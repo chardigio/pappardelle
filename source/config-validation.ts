@@ -19,6 +19,7 @@ import {
 	PROMPT_PLACEHOLDER,
 } from './config-launch-flags.ts';
 import {isPaneWidth} from './layout-sizing.ts';
+import {validatePartnerAgents} from './partner-agents.ts';
 import {BACKEND_NAMES, parseBackendName} from './backend.ts';
 import {railGroupId, STATUS_CATEGORIES} from './rail-groups.ts';
 import {
@@ -261,6 +262,8 @@ export function configErrors(config: unknown): string[] {
 			}
 		}
 	}
+
+	errors.push(...validatePartnerAgents(cfg['agents'], agentProfileNames));
 
 	// Check agent_profile (optional reference into the agent_profiles map;
 	// 'claude' is built in)

@@ -33,6 +33,7 @@ Options:
 - **Change providers** — switch issue tracker or VCS host
 - **Configure Claude settings** — initialization command, permissions
 - **Configure agent profiles** — run codex, agy or another CLI in the agent pane, or set model, effort and mode
+- **Add partner agents** — permanent rows beside the sous-chef (`agents:`)
 - **Set the companion pane command** — what runs in the right pane (`companion_command`; default gitui)
 - **Set the IDE command** — what the `d` key opens (`ide_command`; default Cursor)
 
@@ -376,6 +377,15 @@ Rules to apply when editing:
 - Claude-only behavior (`--name`, the `--model`/`--effort` templates, `~/.claude.json` pre-trust, `--resume {session_id}` default) is gated on the command's basename being `claude` or an explicit `is_claude: true`. agy pre-trusts worktrees in `~/.gemini/antigravity-cli/settings.json` (`trustedWorkspaces`)
 - Environment variables for an agent go in `env:`, never `command: env X=1 claude` (that loses claude gating unless `is_claude: true` is added). The sous-chef launches with `sous_chef.agent_profile` (or the top-level `agent_profile`), so a variable meant only for spaces goes on the agent profiles workspace profiles select, not the sous-chef's. `PAPPARDELLE_` names are rejected
 - Codex, OpenCode, Pi and agy report live status in the rail via native OSC 7501 program status (Pappardelle sets the opt-in env vars for Pi and agy automatically). Other CLIs without OSC 7501 or Claude hooks show an `unknown` status icon in the rail
+
+## Configuring Partner Agents
+
+`agents:` is a top-level map of permanent rows under the sous-chef. Each key is the row name (lowercase, starts with a letter, not `main`). Ask which kind:
+
+- **Launched**: `agent_profile` (optional, falls back to the top-level `agent_profile`) and `initialization_command` (optional, first launch only). It runs in the main repo root on first select.
+- **Attach**: `attach: {socket, session}` for a session that something else keeps running on its own tmux server. Tell the user that process must export `PAPPARDELLE_SPACE=<repo>-agent-<name>`, or its status dot stays `?`.
+
+Offer an `emoji` for each. Do not prompt about partner agents during unrelated edits, and never suggest one for a task that needs its own branch: that is a workspace.
 
 ## Configuring the Companion Pane Command
 

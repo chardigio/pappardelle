@@ -65,6 +65,7 @@ import {createIssueTracker} from './providers/index.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
 import {buildSpawnEnv} from './spawn-env.ts';
+import {findPartnerAgent, keptSessionKeys} from './partner-agents.ts';
 import {
 	readCommitSha,
 	resolveDisplayVersion,
@@ -133,9 +134,13 @@ if (process.argv[2] === 'close') {
 }
 
 function resolveCliSpaceKey(rawKey: string): string {
+	const load = readConfig();
+	// A partner agent's name is its session key as typed.
+	if (load.kind === 'valid' && findPartnerAgent(load.config, rawKey))
+		return rawKey;
 	const resolved = cliSpaceKey(
 		rawKey,
-		readConfig(),
+		load,
 		createIssueTracker().name,
 		readBeadsIssuePrefix,
 	);
@@ -818,7 +823,16 @@ async function maintainSpaces(runtime: TerminalRuntime) {
 		return;
 	}
 
-	const reaped = await runtime.reap(repoName, owned.keys);
+	// Partner agents are not in the registry; a broken config keeps only the
+	// registered spaces.
+	const reaperLoad = readConfig();
+	const reaped = await runtime.reap(
+		repoName,
+		keptSessionKeys(
+			owned.keys,
+			reaperLoad.kind === 'valid' ? reaperLoad.config : null,
+		),
+	);
 	reapingDone?.();
 	if (reaped.kind === 'unavailable') {
 		log.warn(`Skipped the reap: ${reaped.reason}`);
