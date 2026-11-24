@@ -19,12 +19,13 @@ Pappardelle gives each issue a git worktree, an agent session (Claude, or the ag
 - Each space has a worktree, an agent and a companion. Each companion split runs on its own, and the TUI shows it in a pane beside the companion. Splits show only in the TUI, not in the terminal launchers
 - Under `tmux`, the agent, companion and each split are tmux sessions on Pappardelle's inner socket, and the TUI runs in the session `pappardelle-{repo}` on the default tmux server
 - Under `herdr` and `herdr-app`, they are herdr-core (`hc`) terminals, shown in a herdr workspace or the Herdr window. The `tmux` and `panes` fields of `space_get` are null
+- A partner agent (`agents:` in the config) is a permanent agent beside the main checkout's, with no issue or worktree. `PAPPARDELLE_SPACE` is its name, which is also its key for every space tool. A launched partner runs in the main checkout like a space's agent. An attached one, such as a chat bot, runs on its own tmux server, and the space tools reach it there under every backend. `spaces_list` lists them under `partners`
 
 Get a space's worktree path, branch, profile, tmux socket, session names and targets, pane ids, PR, pipeline and status from the `space_get` tool. Never build them from the key. `space` picks the space and defaults to yours, `field` returns one value such as `worktreePath` or `tmux.agentTarget`, and `all` lists the main space and every open space.
 
 Never drive tmux, `hc` or Herdr directly. The sessions are on another socket or core, and Pappardelle handles naming, exact-match targets, and quoting.
 
-In Claude Code, talk to another Claude space with `SendMessage` and `ListAgents`: sessions are named by space key (`SendMessage({to: "STA-696", message: "..."})`, or `sous-chef` for `main` when `sous_chef.enabled` is true and the sous-chef runs Claude Code), and the recipient sees who sent it and can reply. When either side isn't Claude Code (agy, Codex, OpenCode, Pi, etc.), use `spaces_list` and `space_send` instead (never `SendMessage`, which only exists in Claude Code); `space_send` types into that agent's TUI and prepends `[from <caller>]` on non-command prompts.
+In Claude Code, talk to another Claude space with `SendMessage` and `ListAgents`: sessions are named by space key (`SendMessage({to: "STA-696", message: "..."})`, or `sous-chef` for `main` when `sous_chef.enabled` is true and the sous-chef runs Claude Code; a partner agent is its name), and the recipient sees who sent it and can reply. When either side isn't Claude Code (agy, Codex, OpenCode, Pi, etc.), use `spaces_list` and `space_send` instead (never `SendMessage`, which only exists in Claude Code); `space_send` types into that agent's TUI and prepends `[from <caller>]` on non-command prompts.
 
 ## Without the MCP tools
 

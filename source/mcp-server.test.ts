@@ -316,3 +316,39 @@ test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => 
 		workspaceInstructions(undefined, 'repo', {sousChef: true}),
 	).not.toMatch(/SOUS-CHEF\.md/);
 });
+
+test('a partner agent is told who it is and where task work goes, within the limit', () => {
+	const partner = {
+		name: 'trotbot',
+		description: 'iMessage bot for the racing group',
+	};
+	const text = workspaceInstructions('trotbot', 'repo', {
+		sousChef: true,
+		sousChefTakesSendMessage: true,
+		partner,
+	});
+	expect(text).toMatch(
+		/^You are trotbot, a partner agent in Pappardelle \(repo repo\): iMessage bot for the racing group\./,
+	);
+	expect(text).toMatch(/no worktree, issue or PR/);
+	expect(text).toMatch(/`space_open` and a description/);
+	expect(text).toMatch(/SendMessage to `sous-chef`/);
+	expect(text).toMatch(/companion_run/);
+	expect(text).not.toMatch(/You are in Pappardelle space/);
+	expect(workspaceInstructions('trotbot', 'repo', {partner})).not.toMatch(
+		/sous-chef/,
+	);
+	expect(
+		workspaceInstructions('trotbot', 'a-long-repository-name', {
+			sousChef: true,
+			sousChefTakesSendMessage: true,
+			partner: {name: 'a-long-partner-name-here', description: 'x'.repeat(120)},
+		}).length,
+	).toBeLessThan(3000);
+});
+
+test('the sous-chef is told partners are never opened, closed or nudged', () => {
+	expect(workspaceInstructions(undefined, 'repo', {sousChef: true})).toMatch(
+		/partner agents.*never open, close or nudge them/,
+	);
+});
