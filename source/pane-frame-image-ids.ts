@@ -12,6 +12,12 @@ import {Buffer} from 'node:buffer';
 // program's ID, so an ID is uploaded again only frames after the screen
 // moved off it. The IDs are also the frame's own, so programs in two panes
 // that happen to pick the same ID no longer replace each other's images.
+//
+// When the frame sends uploads as files, an upload is one command the
+// terminal takes whole, so an ID on screen can be uploaded again without
+// showing blank. Then each image keeps one ID, and a program that alternates
+// between two IDs to animate one placement has both go to the same ID: its
+// cells keep the same color from frame to frame, and only the pixels change.
 
 /** How many IDs each program image cycles through. */
 const IDS_PER_IMAGE = 4;
@@ -66,9 +72,21 @@ export class ImageIds {
 	private readonly colors = new Map<number, number>();
 	private nextLowBits: number;
 	private sgr: number[] | undefined;
+	private frame = 0;
+	private lastUpload:
+		| {programId: number; size: string; frame: number}
+		| undefined;
 
-	constructor(seed: number) {
+	constructor(
+		seed: number,
+		private readonly uploadsAreWhole = false,
+	) {
 		this.nextLowBits = seed & LOW_BITS;
+	}
+
+	/** Marks the start of the program's next image frame. */
+	nextFrame(): void {
+		this.frame++;
 	}
 
 	/**
@@ -88,10 +106,21 @@ export class ImageIds {
 			const target = keys.find(([key]) => key === 'd')?.[1] ?? 'a';
 			if (!ids || (target !== 'i' && target !== 'I')) return [command];
 			this.forget(programId);
-			return ids.map(id => formatCommand(withId(keys, id), payload));
+			return ids
+				.filter(id => !this.isInUse(id))
+				.map(id => formatCommand(withId(keys, id), payload));
 		}
 
 		const isUpload = action === 't' || action === 'T';
+		if (
+			this.uploadsAreWhole &&
+			isUpload &&
+			showsImage(laterScreen, programId & LOW_BITS)
+		) {
+			const id = this.wholeUploadId(programId, keys, laterScreen);
+			return [formatCommand(withId(keys, id), payload)];
+		}
+
 		if (isUpload && showsImage(laterScreen, programId & LOW_BITS)) {
 			const id = this.nextId(programId);
 			return [formatCommand(withId(keys, id), payload)];
@@ -210,6 +239,43 @@ export class ImageIds {
 		this.idsOf.set(programId, ids);
 		this.colors.set(programId & LOW_BITS, id & LOW_BITS);
 		return id;
+	}
+
+	/**
+	 * The one ID an image keeps. An image the size of the one uploaded in the
+	 * image frame before, whose cells take that image's place, shares its ID.
+	 */
+	private wholeUploadId(
+		programId: number,
+		keys: Keys,
+		laterScreen: Uint8Array[],
+	): number {
+		const size = keys
+			.filter(([key]) => key === 'c' || key === 'r')
+			.map(([key, value]) => `${key}=${value}`)
+			.join(',');
+		const last = this.lastUpload;
+		this.lastUpload = {programId, size, frame: this.frame};
+		const own = this.idsOf.get(programId)?.at(-1);
+		if (own !== undefined) return own;
+		const replaced =
+			last &&
+			last.programId !== programId &&
+			last.frame !== this.frame &&
+			last.size === size &&
+			!showsImage(laterScreen, last.programId & LOW_BITS)
+				? this.idsOf.get(last.programId)?.at(-1)
+				: undefined;
+		const id =
+			replaced ?? ((programId & HIGH_BYTE) | this.allocateLowBits()) >>> 0;
+		if (replaced === undefined) this.programIdOf.set(id, programId);
+		this.idsOf.set(programId, [id]);
+		this.colors.set(programId & LOW_BITS, id & LOW_BITS);
+		return id;
+	}
+
+	private isInUse(id: number): boolean {
+		return [...this.idsOf.values()].some(ids => ids.includes(id));
 	}
 
 	private allocateLowBits(): number {

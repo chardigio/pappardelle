@@ -1,5 +1,5 @@
 /* eslint-disable no-bitwise */
-import {test, expect} from 'bun:test';
+import {test, expect, describe} from 'bun:test';
 import {ImageIds} from './pane-frame-image-ids.ts';
 
 const ESC = '\u001B';
@@ -82,4 +82,54 @@ test('a color split across writes, or among other attributes, is still rewritten
 	expect(text(ids.rewriteCells(bytes(`${ESC}[38:2::0:1:2m`)))).toBe(
 		`${ESC}[38:2::${color.replaceAll(';', ':')}m`,
 	);
+});
+
+describe('when uploads reach the terminal whole', () => {
+	// timg animates one placement by alternating two IDs.
+	const first = 0x7b_00_01_02;
+	const second = 0x7b_00_01_03;
+	const uploadOf = (id: number, size = 'c=4,r=2') =>
+		`${ESC}_Ga=T,i=${id},f=100,U=1,${size};AAAA${ESC}\\`;
+	const cellsOf = (id: number) => cells(0, (id >> 8) & 0xff, id & 0xff);
+
+	test('two IDs that take turns at one placement share one ID, so its cells keep their color', () => {
+		const ids = new ImageIds(0x10, true);
+		const shown = idOf(ids.translate(uploadOf(first), [cellsOf(first)])[0]!);
+		ids.nextFrame();
+		expect(idOf(ids.translate(uploadOf(second), [cellsOf(second)])[0]!)).toBe(
+			shown,
+		);
+		ids.nextFrame();
+		expect(idOf(ids.translate(uploadOf(first), [cellsOf(first)])[0]!)).toBe(
+			shown,
+		);
+		expect(text(ids.rewriteCells(cellsOf(second)))).toBe(
+			text(ids.rewriteCells(cellsOf(first))),
+		);
+	});
+
+	test('images shown together, or of another size, keep IDs of their own', () => {
+		const ids = new ImageIds(0x10, true);
+		const shown = idOf(ids.translate(uploadOf(first), [cellsOf(first)])[0]!);
+		expect(
+			idOf(
+				ids.translate(uploadOf(second), [cellsOf(first), cellsOf(second)])[0]!,
+			),
+		).not.toBe(shown);
+		ids.nextFrame();
+		const third = 0x7b_00_01_04;
+		expect(
+			idOf(ids.translate(uploadOf(third, 'c=8,r=2'), [cellsOf(third)])[0]!),
+		).not.toBe(shown);
+	});
+
+	test('deleting one of two IDs that share an image keeps it for the other', () => {
+		const ids = new ImageIds(0x10, true);
+		ids.translate(uploadOf(first), [cellsOf(first)]);
+		ids.nextFrame();
+		ids.translate(uploadOf(second), [cellsOf(second)]);
+		expect(
+			ids.translate(`${ESC}_Ga=d,d=I,i=${first}${ESC}\\`, []),
+		).toStrictEqual([]);
+	});
 });

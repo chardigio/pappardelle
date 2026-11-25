@@ -20,6 +20,12 @@ import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
+import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
+import {
+	drawsKittyGraphics,
+	isRemoteTerminal,
+	type OuterTerminal,
+} from './companion-graphics-env.ts';
 import {
 	type FrameColors,
 	followTerminalColors,
@@ -133,18 +139,54 @@ const graphics = new GraphicsForwarder(
 		? Math.min(512 * 1024, Number(output.maxAtomicWriteBytes) - 4096)
 		: undefined,
 );
+// A terminal on this machine reads an upload's pixels from a file, which
+// spares every tmux above the frame from parsing them.
+function outerClientTerminal(): OuterTerminal {
+	const [type = '', name = ''] =
+		outerTmux([
+			'list-clients',
+			'-t',
+			paneId,
+			'-F',
+			'#{client_control_mode}\t#{client_termtype}\t#{client_termname}',
+		])
+			.split('\n')
+			.map(line => line.split('\t'))
+			.find(([control]) => control === '0')
+			?.slice(1) ?? [];
+	return {type, name};
+}
+
+const frameFiles =
+	paneId &&
+	!isRemoteTerminal(process.env) &&
+	drawsKittyGraphics(outerClientTerminal())
+		? frameFileWriter()
+		: undefined;
+const fileTransfers = frameFiles
+	? new FileTransfers(frameFiles.write)
+	: undefined;
+process.on('exit', () => frameFiles?.dispose());
 // eslint-disable-next-line no-bitwise
-const imageIds = new ImageIds(Math.imul(process.pid, 0x9e_37_79_b1) >>> 8);
+const imageIds = new ImageIds(
+	Math.imul(process.pid, 0x9e_37_79_b1) >>> 8,
+	fileTransfers !== undefined,
+);
+
 const framedOutput = new FramedOutput({
 	writeScreen(bytes) {
 		terminal.write(imageIds.rewriteCells(bytes));
 	},
-	writeGraphics: commands =>
-		graphics.forward(
-			...commands.flatMap(({command, laterScreen}) =>
-				imageIds.translate(command, laterScreen),
-			),
-		),
+	writeGraphics(commands) {
+		imageIds.nextFrame();
+		return graphics.forward(
+			...commands
+				.flatMap(({command, laterScreen}) =>
+					imageIds.translate(command, laterScreen),
+				)
+				.flatMap(command => fileTransfers?.rewrite(command) ?? [command]),
+		);
+	},
 	requestFrame() {
 		renderer.requestRender();
 	},
