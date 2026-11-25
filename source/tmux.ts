@@ -158,6 +158,15 @@ import type {
 	StartPolicy,
 } from './backend-port.ts';
 import {
+	graphicsEnvironmentArgs,
+	type OuterTerminal,
+} from './companion-graphics-env.ts';
+import {
+	graphicsWatchArgs,
+	resumeAllPanes,
+	graphicsHookArgs,
+} from './graphics-pause.ts';
+import {
 	MAIN_PANE,
 	SPLIT_LIST_FORMAT,
 	owningCompanionSession,
@@ -4003,7 +4012,85 @@ function companionSessionArgs(
 			: []),
 		...hideStatusBarArgs(sessionName),
 		...INNER_SERVER_KEEP_ALIVE_ARGS,
+		...graphicsPausingArgs(exactSessionTarget(sessionName)).flatMap(args => [
+			';',
+			...args,
+		]),
 	];
+}
+
+function graphicsPausingArgs(target: string): string[][] {
+	const socket = statusSocket();
+	return [...graphicsHookArgs(socket), graphicsWatchArgs(target, socket)];
+}
+
+/**
+ * Readies companion panes for Kitty graphics: tells their programs whether the
+ * user's terminal draws them, starts graphics pausing for panes made before it
+ * existed, and resumes any pane a TUI that quit left paused.
+ */
+export async function prepareCompanionGraphics(
+	run: AsyncTmuxRunner = runTmux,
+): Promise<void> {
+	try {
+		await watchCompanionGraphics(run, await outerTerminal(run));
+	} catch (error) {
+		log.warn(`Cannot prepare companion graphics: ${String(error)}`);
+	}
+}
+
+/**
+ * The terminal a user's tmux client on this TUI's session runs in. This
+ * process's own control client is a client too, with no terminal.
+ */
+async function outerTerminal(run: AsyncTmuxRunner): Promise<OuterTerminal> {
+	const pane = process.env['TMUX_PANE'];
+	const clients = await run([
+		'list-clients',
+		...(pane ? ['-t', pane] : []),
+		'-F',
+		'#{client_control_mode}\t#{client_termtype}\t#{client_termname}',
+	]);
+	const [, type = '', name = ''] =
+		clients
+			.split('\n')
+			.map(line => line.split('\t'))
+			.find(([control]) => control === '0') ?? [];
+	return {type, name};
+}
+
+async function watchCompanionGraphics(
+	run: AsyncTmuxRunner,
+	terminal: OuterTerminal,
+): Promise<void> {
+	const panes = await run(
+		innerTmuxArgs([
+			'list-panes',
+			'-a',
+			'-F',
+			'#{pane_id}\t#{session_name}\t#{pane_pipe}',
+		]),
+	);
+	const unwatched = panes
+		.split('\n')
+		.map(line => line.split('\t'))
+		.filter(
+			([, session = '', piped]) =>
+				session.startsWith('companion-') && piped === '0',
+		)
+		.map(([pane = '']) => pane);
+	const socket = statusSocket();
+	const commands = [
+		...graphicsEnvironmentArgs(terminal, process.env),
+		...graphicsHookArgs(socket),
+		...unwatched.map(pane => graphicsWatchArgs(pane, socket)),
+	];
+	await run(
+		innerTmuxArgs(
+			commands.flatMap((args, index) => (index === 0 ? args : [';', ...args])),
+		),
+	);
+	await resumeAllPanes(async args => run(innerTmuxArgs(args)));
 }
 
 export type CreateSplitResult =

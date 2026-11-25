@@ -37,6 +37,7 @@ import {
 	newOuterSessionArgs,
 	panePid,
 	paneSession,
+	prepareCompanionGraphics,
 	reconcilePaneLayout,
 	sessionExists,
 	setSpaceCompanionDragHandler,
@@ -193,6 +194,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 		async setup(inputs): Promise<SetupOutcome> {
 			enableTmuxControlClients();
 			const layout = await setupPappardellLayout(inputs);
+			void prepareCompanionGraphics();
 			if (!layout) {
 				return {
 					kind: 'standalone',

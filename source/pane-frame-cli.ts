@@ -16,7 +16,9 @@ import {FrameInputRouter} from './frame-input.ts';
 import {createLogger} from './logger.ts';
 import {interceptInput} from './lone-escape.ts';
 import {rendererOutput} from './renderer-output.ts';
+import {graphicsEnvironmentArgs} from './companion-graphics-env.ts';
 import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
+import {statusTmuxArgs} from './program-status-monitor.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {
@@ -216,6 +218,15 @@ renderer.on('blur', () => {
 if (outerSocket && paneId)
 	routeDrops(renderer, {socket: outerSocket, paneId, isFocused: isActive});
 
+// Once per frame: the terminal it draws in is the one every companion
+// program draws in until another frame hears otherwise.
+graphics.onTerminalAnswer = () => {
+	graphics.onTerminalAnswer = undefined;
+	const commands = graphicsEnvironmentArgs(process.env).flatMap(
+		(args, index) => (index === 0 ? args : [';', ...args]),
+	);
+	spawnSync('tmux', statusTmuxArgs(commands), {stdio: 'ignore', timeout: 5000});
+};
 graphics.probe();
 
 // Agent text has turned dark on dark over SSH without a reproduction
