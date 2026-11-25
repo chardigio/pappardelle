@@ -23,7 +23,13 @@ test('a size is cells or a share of the column, and main gives up what each spli
 	).toStrictEqual([15, 20]);
 });
 
-test('a split with no size takes half of what main has left, whichever space showed before', () => {
+test('a split with no size takes half the column, whichever space showed before', () => {
+	expect(
+		splitTargets([{split: 'down', size: null}], column, NO_PANE_OVERHEAD),
+	).toStrictEqual([24]);
+});
+
+test('splits with no size share their axis evenly with main, so many still fit', () => {
 	expect(
 		splitTargets(
 			[
@@ -33,7 +39,29 @@ test('a split with no size takes half of what main has left, whichever space sho
 			column,
 			NO_PANE_OVERHEAD,
 		),
-	).toStrictEqual([24, 12]);
+	).toStrictEqual([16, 16]);
+	const sixteen = splitTargets(
+		Array.from({length: 16}, () => ({split: 'right' as const, size: null})),
+		{width: 152, height: 41},
+		NO_PANE_OVERHEAD,
+	);
+	expect(new Set(sixteen).size).toBe(1);
+	expect(
+		152 - sixteen.reduce((sum, cells) => sum + cells + 1, 0),
+	).toBeGreaterThanOrEqual(MIN_MAIN_PANE.width);
+});
+
+test('splits with no size share what the sized ones leave', () => {
+	expect(
+		splitTargets(
+			[
+				{split: 'down', size: 20},
+				{split: 'down', size: null},
+			],
+			column,
+			NO_PANE_OVERHEAD,
+		),
+	).toStrictEqual([20, 14]);
 });
 
 test('a split never leaves main smaller than its frame', () => {

@@ -184,11 +184,14 @@ export type PaneOverhead = {width: number; height: number};
 /** tmux draws nothing between two panes but the border. */
 export const NO_PANE_OVERHEAD: PaneOverhead = {width: 0, height: 0};
 
+type Axis = 'width' | 'height';
+
 /**
  * Each split's size in cells along its axis, in the order the splits are
  * made. Each split comes off main, so main shrinks as they're made: a size
  * is cells or a percentage of the companion column, capped so main keeps
- * `MIN_MAIN_PANE`, and a split with no size takes half of what main has left.
+ * `MIN_MAIN_PANE`. The splits with no size share what the sized ones leave
+ * on their axis evenly with main, so one takes half and many still all fit.
  * `column` is main's own cells before any split, and `overhead` what the
  * host's frames take besides the border.
  */
@@ -197,21 +200,50 @@ export function splitTargets(
 	column: {width: number; height: number},
 	overhead: PaneOverhead,
 ): number[] {
+	const axisOf = (split: SplitDirection): Axis =>
+		split === 'right' ? 'width' : 'height';
+	const gap = (axis: Axis) => 1 + overhead[axis];
+	const sized = place(splits, column, gap, () => 0);
+	const unsized = {width: 0, height: 0};
+	for (const {split, size} of splits)
+		if (size === null) unsized[axisOf(split)]++;
+	const share = (axis: Axis) => {
+		// Every unsized split costs main the gap between them too.
+		const left = sized.main[axis] - unsized[axis] * gap(axis);
+		const count = unsized[axis];
+		if (count === 0) return 0;
+		return Math.min(
+			Math.floor(left / (count + 1)),
+			Math.floor((left - MIN_MAIN_PANE[axis]) / count),
+		);
+	};
+
+	return place(splits, column, gap, share).cells;
+}
+
+function place(
+	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
+	column: {width: number; height: number},
+	gap: (axis: Axis) => number,
+	unsizedShare: (axis: Axis) => number,
+): {cells: number[]; main: {width: number; height: number}} {
 	const main = {...column};
-	return splits.map(({split, size}) => {
-		const axis = split === 'right' ? 'width' : 'height';
+	const shares = {width: unsizedShare('width'), height: unsizedShare('height')};
+	const cells = splits.map(({split, size}) => {
+		const axis: Axis = split === 'right' ? 'width' : 'height';
+		if (size === null && shares[axis] === 0) return 0;
 		// Every split costs main the gap between them as well as its own cells.
-		const gap = 1 + overhead[axis];
-		const room = main[axis] - gap - MIN_MAIN_PANE[axis];
+		const room = main[axis] - gap(axis) - MIN_MAIN_PANE[axis];
 		const length = split === 'right' ? column.width : column.height;
 		const wanted =
 			size === null
-				? Math.floor((main[axis] - gap) / 2)
+				? shares[axis]
 				: typeof size === 'number'
 					? size
 					: Math.floor((length * Number.parseFloat(size)) / 100);
-		const cells = Math.max(1, Math.min(wanted, room));
-		main[axis] -= cells + gap;
-		return cells;
+		const placed = Math.max(1, Math.min(wanted, room));
+		main[axis] -= placed + gap(axis);
+		return placed;
 	});
+	return {cells, main};
 }
