@@ -16,11 +16,10 @@ import {FrameInputRouter} from './frame-input.ts';
 import {createLogger} from './logger.ts';
 import {interceptInput} from './lone-escape.ts';
 import {rendererOutput} from './renderer-output.ts';
-import {graphicsEnvironmentArgs} from './companion-graphics-env.ts';
 import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
-import {statusTmuxArgs} from './program-status-monitor.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
+import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
 import {
 	type FrameColors,
 	followTerminalColors,
@@ -157,6 +156,7 @@ const framedOutput = new FramedOutput({
 	},
 });
 renderer.setFrameCallback(async () => {
+	pixelSizes.learn(terminalCellSize());
 	framedOutput.flushFrame();
 });
 // Keys go to the program as the bytes tmux wrote, without passing through
@@ -218,15 +218,6 @@ renderer.on('blur', () => {
 if (outerSocket && paneId)
 	routeDrops(renderer, {socket: outerSocket, paneId, isFocused: isActive});
 
-// Once per frame: the terminal it draws in is the one every companion
-// program draws in until another frame hears otherwise.
-graphics.onTerminalAnswer = () => {
-	graphics.onTerminalAnswer = undefined;
-	const commands = graphicsEnvironmentArgs(process.env).flatMap(
-		(args, index) => (index === 0 ? args : [';', ...args]),
-	);
-	spawnSync('tmux', statusTmuxArgs(commands), {stdio: 'ignore', timeout: 5000});
-};
 graphics.probe();
 
 // Agent text has turned dark on dark over SSH without a reproduction
@@ -273,16 +264,35 @@ await followTerminalColors(
 	PALETTE_TIMEOUT_MS,
 );
 
-// Bun's pty carries no pixel size, so the nested tmux client asks for it, and
-// while that query is unanswered tmux holds every lone Escape for 500ms
-// waiting to see whether it starts the reply.
-function sizeReply(query: SizeQuery): string {
-	const {cols, rows} = childSize;
-	if (query === 'cells') return `\u001B[8;${rows};${cols}t`;
+function terminalCellSize(): CellSize | undefined {
 	const {resolution} = renderer;
-	const cellWidth = resolution ? resolution.width / renderer.width : 0;
-	const cellHeight = resolution ? resolution.height / renderer.height : 0;
-	return `\u001B[4;${Math.round(cellHeight * rows)};${Math.round(cellWidth * cols)}t`;
+	if (!resolution) return undefined;
+	return {
+		width: resolution.width / renderer.terminalWidth,
+		height: resolution.height / renderer.terminalHeight,
+	};
+}
+
+// The nested tmux client asks for the pane's size, and while a question is
+// unanswered tmux holds every lone Escape waiting to see whether it starts
+// the reply.
+const childReplies: {write?: (reply: string) => void} = {};
+const pixelSizes = new PixelSizeReplies(
+	reply => childReplies.write?.(reply),
+	(callback, ms) => {
+		const timer = setTimeout(callback, ms);
+		return () => {
+			clearTimeout(timer);
+		};
+	},
+);
+function answerSize(query: SizeQuery): void {
+	if (query === 'pixels') {
+		pixelSizes.answer(() => childSize);
+		return;
+	}
+
+	childReplies.write?.(`\u001B[8;${childSize.rows};${childSize.cols}t`);
 }
 
 // The program's keypad mode was passed on to this pane, and a program that is
@@ -357,8 +367,8 @@ const child = Bun.spawn(
 
 				for (const sequence of events.passthrough)
 					process.stdout.write(sequence);
-				for (const query of events.sizeQueries)
-					childTerminal.write(sizeReply(query));
+				childReplies.write ??= reply => childTerminal.write(reply);
+				for (const query of events.sizeQueries) answerSize(query);
 				framedOutput.receive(events.output);
 			},
 		},
