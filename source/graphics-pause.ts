@@ -41,9 +41,11 @@ export class GraphicsSpotter {
 	}
 }
 
+export type PaneProcess = {pid: number; parent: number};
+
 export type PaneProcesses = {
-	/** The pids on a tty, the pane's shell among them. */
-	onTty(tty: string): Promise<number[]>;
+	/** The processes on a tty, the pane's shell among them. */
+	onTty(tty: string): Promise<PaneProcess[]>;
 	signal(pid: number, signal: 'SIGSTOP' | 'SIGCONT'): void;
 };
 
@@ -56,12 +58,13 @@ export const paneProcesses: PaneProcesses = {
 				'-t',
 				tty.replace(/^\/dev\//, ''),
 				'-o',
-				'pid=',
+				'pid=,ppid=',
 			]);
 			return stdout
 				.split('\n')
-				.map(line => Number(line.trim()))
-				.filter(pid => Number.isInteger(pid) && pid > 0);
+				.map(line => line.trim().split(/\s+/).map(Number))
+				.filter(([pid]) => Number.isInteger(pid) && pid! > 0)
+				.map(([pid, parent]) => ({pid: pid!, parent: parent ?? 0}));
 		} catch {
 			// ps exits non-zero when nothing runs on the tty.
 			return [];
@@ -92,7 +95,10 @@ type PaneState = {
 	shell: number;
 	tty: string;
 	isShown: boolean;
+	/** The pane's current shell is the one a pause stopped. */
 	isPaused: boolean;
+	/** Marked paused, even by a pause of a shell respawn-pane has since replaced. */
+	isMarked: boolean;
 };
 
 function parsePanes(output: string): PaneState[] {
@@ -107,7 +113,8 @@ function parsePanes(output: string): PaneState[] {
 				shell: Number(pid),
 				tty,
 				isShown: Number(attached) > 0,
-				isPaused: paused === '1',
+				isPaused: paused !== '' && paused === pid,
+				isMarked: paused !== '',
 			};
 		});
 }
@@ -126,12 +133,20 @@ export async function pauseHiddenPane(
 	);
 	if (!pane || pane.isShown || pane.isPaused) return false;
 	processes.signal(pane.shell, 'SIGSTOP');
-	for (const pid of await processes.onTty(pane.tty))
-		if (pid !== pane.shell) processes.signal(pid, 'SIGSTOP');
+	for (const pid of parentsFirst(await processes.onTty(pane.tty), pane.shell))
+		processes.signal(pid, 'SIGSTOP');
 	// Marked only once every process has stopped, so a resume never runs
 	// between the stops. A client that came while they were being stopped
 	// found no mark to resume, so the pane is looked at once more.
-	await tmux(['set-option', '-p', '-t', paneId, PAUSED_OPTION, '1']);
+	// The mark names the shell, since respawn-pane keeps a pane's options.
+	await tmux([
+		'set-option',
+		'-p',
+		'-t',
+		paneId,
+		PAUSED_OPTION,
+		String(pane.shell),
+	]);
 	const [after] = parsePanes(
 		await tmux(['display-message', '-p', '-t', paneId, PANE_FORMAT]),
 	);
@@ -143,6 +158,25 @@ export async function pauseHiddenPane(
 	return true;
 }
 
+/** The pane's processes other than its shell, each after the one that started it. */
+export function parentsFirst(
+	processes: PaneProcess[],
+	shell: number,
+): number[] {
+	const parentOf = new Map(processes.map(({pid, parent}) => [pid, parent]));
+	const depth = (pid: number): number => {
+		let steps = 0;
+		for (let at = pid; at !== shell && parentOf.has(at); steps++)
+			at = parentOf.get(at)!;
+		return steps;
+	};
+
+	return processes
+		.map(({pid}) => pid)
+		.filter(pid => pid !== shell)
+		.sort((a, b) => depth(a) - depth(b));
+}
+
 async function resume(
 	panes: PaneState[],
 	tmux: GraphicsPauseTmux,
@@ -150,10 +184,15 @@ async function resume(
 ): Promise<string[]> {
 	const resumed: string[] = [];
 	for (const pane of panes) {
-		if (!pane.isPaused) continue;
-		// The shell continues last, once its job is running again.
-		for (const pid of await processes.onTty(pane.tty))
-			if (pid !== pane.shell) processes.signal(pid, 'SIGCONT');
+		if (!pane.isMarked) continue;
+		// A shell with job control that wakes to a stopped job takes it as
+		// suspended and stops waiting on it, so each process continues only
+		// after everything it started, and the pane's shell last.
+		for (const pid of parentsFirst(
+			await processes.onTty(pane.tty),
+			pane.shell,
+		).reverse())
+			processes.signal(pid, 'SIGCONT');
 		processes.signal(pane.shell, 'SIGCONT');
 		await tmux(['set-option', '-p', '-u', '-t', pane.id, PAUSED_OPTION]);
 		resumed.push(pane.id);

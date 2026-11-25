@@ -10,6 +10,7 @@ import {
 	PAUSED_OPTION,
 	graphicsPauseTmux,
 	graphicsWatchArgs,
+	parentsFirst,
 	pauseHiddenPane,
 	graphicsHookArgs,
 	resumeSessionPanes,
@@ -49,8 +50,8 @@ const ticks = (session: string) =>
 		.filter(line => line.startsWith('tick')).length;
 
 const isPaused = (session: string) =>
-	tmux('display-message', '-p', '-t', `=${session}:`, `#{${PAUSED_OPTION}}`) ===
-	'1';
+	tmux('display-message', '-p', '-t', `=${session}:`, `#{${PAUSED_OPTION}}`) !==
+	'';
 
 /** Starts a session whose pane prints a line every 50 ms from a shell loop. */
 function startTicking(session: string): string {
@@ -90,7 +91,10 @@ test('ignores escape sequences that are not graphics', () => {
 test('leaves a pane in a shown session running', async () => {
 	const signals: number[] = [];
 	const processes: PaneProcesses = {
-		onTty: async () => [11, 12],
+		onTty: async () => [
+			{pid: 11, parent: 1},
+			{pid: 12, parent: 11},
+		],
 		signal(pid) {
 			signals.push(pid);
 		},
@@ -211,7 +215,10 @@ tmuxTest(
 test('resumes a pane whose space is shown while it is being paused', async () => {
 	const signals: string[] = [];
 	const processes: PaneProcesses = {
-		onTty: async () => [11, 12],
+		onTty: async () => [
+			{pid: 11, parent: 1},
+			{pid: 12, parent: 11},
+		],
 		signal(pid, signal) {
 			signals.push(`${signal} ${pid}`);
 		},
@@ -225,7 +232,7 @@ test('resumes a pane whose space is shown while it is being paused', async () =>
 			if (args[0] !== 'display-message') return '';
 			looks++;
 			// A client attaches between the first look and the second.
-			return `%1\t11\t/dev/ttys001\t${looks > 1 ? 1 : 0}\t${isMarked ? 1 : ''}\n`;
+			return `%1\t11\t/dev/ttys001\t${looks > 1 ? 1 : 0}\t${isMarked ? 11 : ''}\n`;
 		},
 		processes,
 	);
@@ -268,3 +275,30 @@ tmuxTest(
 		}
 	},
 );
+
+test('a pane is stopped from its shell down and continued from the bottom up', () => {
+	// A job-control shell started after the job it runs, as a loop does.
+	const processes = [
+		{pid: 30, parent: 10},
+		{pid: 10, parent: 1},
+		{pid: 20, parent: 30},
+		{pid: 25, parent: 20},
+	];
+	expect(parentsFirst(processes, 10)).toStrictEqual([30, 20, 25]);
+});
+
+test('a mark left by a pause before respawn-pane does not stop the new shell being paused', async () => {
+	const signals: number[] = [];
+	await pauseHiddenPane(
+		'%1',
+		async args =>
+			args[0] === 'display-message' ? '%1\t11\t/dev/ttys001\t0\t99\n' : '',
+		{
+			onTty: async () => [{pid: 11, parent: 1}],
+			signal(pid) {
+				signals.push(pid);
+			},
+		},
+	);
+	expect(signals).toStrictEqual([11]);
+});
