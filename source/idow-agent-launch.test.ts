@@ -76,6 +76,21 @@ test('idow passes no companion rules without workspace_aware_agents', async () =
 	expect(fs.existsSync(path.join(worktree, '.agents'))).toBe(false);
 });
 
+// Under herdr Pappardelle starts the agent as an hc terminal; a tmux one from
+// idow would be a second agent on the same conversation.
+test('idow leaves the agent session to Pappardelle under a herdr backend', async () => {
+	const fixture = setup();
+	const worktree = path.join(fixture.home, '.worktrees/main checkout/test-abc');
+	fs.mkdirSync(worktree, {recursive: true});
+
+	const output = await fixture.run({
+		extraEnv: {PAPPARDELLE_BACKEND: 'herdr-app'},
+	});
+	// The script still runs, to record the launch; it must not start tmux.
+	expect(fs.existsSync(fixture.launchArgs), output).toBe(true);
+	expect(output).toMatch(/Agent session left to Pappardelle/);
+});
+
 // codex's `resume --last` is not scoped to the cwd, so resuming in a brand new
 // worktree would reopen another workspace's conversation.
 test('a recreated worktree launches the agent without resume args not tied to it', async () => {

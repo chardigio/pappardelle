@@ -27,10 +27,15 @@ import {
 import type {ProgramStatusInfo} from './program-status.ts';
 import {
 	exactSessionTarget,
+	usesHerdrCore,
 	resolveInnerSessionTargetSync,
 	type OuterTmuxRunner,
 } from './tmux.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
+import {
+	herdrAgentScreen,
+	listHerdrAgentSessionsSync,
+} from './herdr/sessions.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -276,9 +281,11 @@ export function listAgentKeys(
 	const listed = identities.list();
 	if (listed.kind === 'unreadable') return [];
 	const live = new Set(
-		(tmuxOut(runner, ['list-sessions', '-F', '#{session_name}']) ?? '').split(
-			'\n',
-		),
+		usesHerdrCore()
+			? listHerdrAgentSessionsSync()
+			: (
+					tmuxOut(runner, ['list-sessions', '-F', '#{session_name}']) ?? ''
+				).split('\n'),
 	);
 	return listed.identities
 		.filter(identity => live.has(identity.tmux.agentSession))
@@ -353,6 +360,12 @@ export async function captureAgentScreen(
 	deps: Pick<AgentStateDeps, 'identities' | 'runner' | 'sleep'>,
 ): Promise<string | null> {
 	const session = agentSessionOf(key, deps);
+	if (usesHerdrCore()) {
+		// hc keeps its own scrollback, so there is no window to grow and no
+		// alternate-screen caveat: the read returns what the agent drew.
+		return session && herdrAgentScreen(session, lines);
+	}
+
 	const target = session && resolveInnerSessionTargetSync(session, deps.runner);
 	if (!target) return null;
 	await growUnviewedWindow(target, deps);

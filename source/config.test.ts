@@ -38,6 +38,7 @@ import {
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_IDE_COMMAND,
 	repoNameFromGitCommonDir,
+	configExists,
 	buildWorkspaceTemplateVars,
 	parseConfigLayer,
 	mergeKeybindings,
@@ -3441,6 +3442,55 @@ test('loadAgentProfileSources names every layer that defines an agent profile, t
 	} finally {
 		fs.rmSync(dir, {recursive: true, force: true});
 	}
+});
+
+// ============================================================================
+// configExists
+// ============================================================================
+
+const existsDir = (files: Record<string, string>) => {
+	const dir = tempDir('pappardelle-exists-');
+	for (const [file, content] of Object.entries(files)) {
+		const target = path.join(dir, file);
+		fs.mkdirSync(path.dirname(target), {recursive: true});
+		fs.writeFileSync(target, content);
+	}
+
+	return dir;
+};
+
+test('configExists is true when the repo has its own .pappardelle.yml', () => {
+	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\n'});
+	expect(
+		configExists({
+			homeConfigDir: path.join(dir, 'home'),
+			repoConfig: () => path.join(dir, 'repo/.pappardelle.yml'),
+		}),
+	).toBe(true);
+});
+
+// The bug this covers: a repo with no config of its own refused to start even
+// though the machine-wide home layer was valid and would have been used.
+test('configExists is true from the home layer alone', () => {
+	const dir = existsDir({
+		'home/.pappardelle.yml': 'version: 1\nbackend: tmux\n',
+	});
+	expect(
+		configExists({
+			homeConfigDir: path.join(dir, 'home'),
+			repoConfig: () => undefined,
+		}),
+	).toBe(true);
+});
+
+test('configExists is false when neither layer has a config', () => {
+	const dir = existsDir({'home/.keep': ''});
+	expect(
+		configExists({
+			homeConfigDir: path.join(dir, 'home'),
+			repoConfig: () => undefined,
+		}),
+	).toBe(false);
 });
 
 test('getAgentProfile resolves a top-level agent_profile reference', () => {

@@ -1671,6 +1671,35 @@ test('validateConfig rejects a non-boolean sous_chef.enabled', () => {
 	);
 });
 
+// ============================================================================
+// backend
+// ============================================================================
+
+const withBackend = (value: unknown) => ({
+	version: 1,
+	profiles: {test: {display_name: 'Test'}},
+	backend: value,
+});
+
+test('validateConfig accepts the three backends and their aliases', () => {
+	expect(() => validateConfig(withBackend('tmux'))).not.toThrow();
+	expect(() => validateConfig(withBackend('herdr'))).not.toThrow();
+	expect(() => validateConfig(withBackend('herdr-app'))).not.toThrow();
+	expect(() => validateConfig({version: 1, profiles: {}})).not.toThrow();
+});
+
+for (const value of ['screen', '', true, 3, null]) {
+	test(`validateConfig rejects backend ${JSON.stringify(value)}`, () => {
+		const error = thrownBy(
+			() => validateConfig(withBackend(value)),
+			ConfigValidationError,
+		);
+		expect(error.message).toContain(
+			'backend: must be one of tmux, herdr, herdr-app',
+		);
+	});
+}
+
 test('validateConfig rejects a sous_chef.agent_profile that names no agent profile', () => {
 	expect(sousChefError(withSousChef({agent_profile: 'nope'}))).toContain(
 		'sous_chef.agent_profile: agent profile "nope" not found in agent_profiles',

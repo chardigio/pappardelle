@@ -434,6 +434,13 @@ export interface PappardelleConfig {
 	/** Optional CLI and model for the approval classifier gate used by `pappardelle answer`. */
 	approval_classifier?: ApprovalClassifierConfig;
 	/**
+	 * Which terminal backend the rail drives: `tmux` (the default), `herdr`
+	 * (herdr-core terminals in a `herdr` workspace), or `herdr-app` (the
+	 * Herdr desktop window, which owns the panes itself).
+	 * The `PAPPARDELLE_BACKEND` environment variable overrides this per run.
+	 */
+	backend?: 'tmux' | 'herdr' | 'herdr-app';
+	/**
 	 * When true, agents in the repo get the pappardelle MCP server's tools and
 	 * instructions, and the companion rules at launch. Off by default.
 	 */
@@ -1142,9 +1149,23 @@ export function loadAgentProfileSources(
 /**
  * Check if a .pappardelle.yml exists at the repo root
  */
-export function configExists(): boolean {
+/**
+ * Whether a config exists for this repo: its own file (working tree or main
+ * checkout), or the machine-wide home layer, which every repo inherits.
+ *
+ * The home layer counting is what lets a repo with no `.pappardelle.yml` run
+ * on machine-wide defaults instead of refusing to start.
+ */
+export function configExists(
+	options: {homeConfigDir?: string; repoConfig?: () => string | undefined} = {},
+): boolean {
 	try {
-		return findRepoConfig('.pappardelle.yml') !== undefined;
+		const repoConfig =
+			options.repoConfig ?? (() => findRepoConfig('.pappardelle.yml'));
+		if (repoConfig() !== undefined) return true;
+
+		const homeConfigDir = options.homeConfigDir ?? getDefaultHomeConfigDir();
+		return fs.existsSync(path.join(homeConfigDir, '.pappardelle.yml'));
 	} catch {
 		return false;
 	}
@@ -1877,6 +1898,13 @@ export function getDangerouslySkipPermissions(
 	config: PappardelleConfig,
 ): boolean {
 	return config.claude?.dangerously_skip_permissions ?? false;
+}
+
+/** The `backend:` setting, or undefined when the config does not set one. */
+export function getConfiguredBackend(
+	config: PappardelleConfig | null,
+): 'tmux' | 'herdr' | 'herdr-app' | undefined {
+	return config?.backend;
 }
 
 /**

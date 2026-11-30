@@ -30,7 +30,13 @@ import {
 	spaceSessionNames,
 	getMainWorktreeInfo,
 	INNER_SOCKET,
+	activeBackend,
+	usesDesktopWindow,
 } from './tmux.ts';
+import {isInHerdr} from './herdr/layout.ts';
+import {locateInApp} from './herdr/app-layout.ts';
+import {launchHerdrWorkspace} from './herdr/launch.ts';
+import {cleanupOrphanedHerdrTerminals} from './herdr/sessions.ts';
 import type {PaneLayout} from './types.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
 import {
@@ -40,6 +46,7 @@ import {
 } from './status-report.ts';
 import {
 	configExists,
+	getDefaultHomeConfigDir,
 	getRepoRoot,
 	getMainRepoRoot,
 	getRepoName,
@@ -78,6 +85,7 @@ import {
 } from './update-check.ts';
 import {linkPr} from './link-pr.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {listOpenSpaces} from './space-registry.ts';
 import {
 	defaultCloseCommandDeps,
 	runCloseCommand,
@@ -312,14 +320,16 @@ function checkConfig(): void {
 	try {
 		if (!configExists()) {
 			console.error(
-				'\x1b[31mError: No .pappardelle.yml found at repository root.\x1b[0m',
+				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
 			);
 			console.error('');
 			console.error(
 				'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
 			);
+			console.error('');
+			console.error(`Create .pappardelle.yml at: ${repoRoot}/.pappardelle.yml`);
 			console.error(
-				`Please create .pappardelle.yml at: ${repoRoot}/.pappardelle.yml`,
+				`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
 			);
 			console.error('');
 			console.error(
@@ -330,11 +340,14 @@ function checkConfig(): void {
 	} catch (error) {
 		if (error instanceof ConfigNotFoundError) {
 			console.error(
-				'\x1b[31mError: No .pappardelle.yml found at repository root.\x1b[0m',
+				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
 			);
 			console.error('');
 			console.error(
-				`Please create .pappardelle.yml at: ${error.repoRoot}/.pappardelle.yml`,
+				`Create .pappardelle.yml at: ${error.repoRoot}/.pappardelle.yml`,
+			);
+			console.error(
+				`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
 			);
 			process.exit(1);
 		} else if (error instanceof ConfigValidationError) {
@@ -389,6 +402,17 @@ configurationDone?.();
 const bootstrapDone = startupTrace.current?.begin('repo-bootstrap');
 const {repoName, daos} = bootstrapRepo();
 bootstrapDone?.();
+
+// Logged once, so a bug report says which pane backend was in play.
+{
+	const backend = activeBackend();
+	// Scripts the TUI spawns (idow) read the choice from the environment; a
+	// config-file `backend:` would otherwise be invisible to them.
+	process.env['PAPPARDELLE_BACKEND'] = backend;
+	if (backend !== 'tmux') {
+		createLogger('cli').info(`Terminal backend: ${backend}`);
+	}
+}
 
 if (isRestart) {
 	process.exit(await restartRepo(repoName, defaultRestartCommandDeps()));
@@ -642,52 +666,95 @@ if (tmuxVersion && tmuxVersionTooOld(tmuxVersion.version)) {
 	process.exit(1);
 }
 
-// If not in tmux, re-exec inside tmux
+// If not in tmux, re-exec inside the backend that owns the panes.
 if (!isInTmux() && cli.flags.layout) {
-	const outerDone = startupTrace.current?.begin('outer-bootstrap');
-	const repoName = getRepoName();
-	let existing = tuiSessionNames(repoName).find(name => sessionExists(name));
-	const cmd = tuiLaunchCommand({
-		execPath: process.execPath,
-		cliPath: cliFilePath(),
-		args: process.argv.slice(2),
-		home: homedir(),
-	});
-
-	if (existing !== undefined && isTuiDead(daos.tuiMarker)) {
-		const revived = reviveTui({
-			session: existing,
-			command: cmd,
-			cwd: process.cwd(),
-			envArgs: startupSessionEnvArgs(),
-			markerPaneId: daos.tuiMarker.read()?.paneId ?? null,
-		});
-		// The session is created again instead, which can race the server's
-		// exit when it was the server's last session.
-		if (!revived.ok) {
-			createLogger('cli').warn(
-				`Could not restart the TUI in ${existing}: ${revived.reason}`,
+	if (usesDesktopWindow()) {
+		// The desktop window owns the panes, and this process must be one of
+		// them: a rail with no window around it has nowhere to put them, so the
+		// launch fails loudly instead of running a rail nobody can see.
+		const located = await locateInApp();
+		if (!located) {
+			console.error(
+				'\x1b[31mError: backend is herdr-app, but this terminal is not inside the Herdr window.\x1b[0m',
 			);
-			killSession(existing);
-			existing = undefined;
+			console.error(
+				'Start pappardelle from a pane in Herdr, or set PAPPARDELLE_BACKEND=tmux.',
+			);
+			process.exit(1);
 		}
-	}
+	} else if (activeBackend() === 'herdr') {
+		const outerDone = startupTrace.current?.begin('outer-bootstrap');
+		if (!isInHerdr()) {
+			const repoName = getRepoName();
+			const command = tuiLaunchCommand({
+				execPath: process.execPath,
+				cliPath: cliFilePath(),
+				args: process.argv.slice(2),
+				home: homedir(),
+			});
 
-	if (existing !== undefined) {
+			const launched = await launchHerdrWorkspace(
+				repoName,
+				command,
+				getRepoRoot(),
+				{},
+			);
+			outerDone?.(launched ? 'delegated' : 'failed');
+			startupTrace.current?.finish('delegated');
+			process.exit(launched ? 0 : 1);
+		}
+
+		outerDone?.('ok');
+	} else {
+		const outerDone = startupTrace.current?.begin('outer-bootstrap');
+		const repoName = getRepoName();
+		let existing = tuiSessionNames(repoName).find(name => sessionExists(name));
+		const cmd = tuiLaunchCommand({
+			execPath: process.execPath,
+			cliPath: cliFilePath(),
+			args: process.argv.slice(2),
+			home: homedir(),
+		});
+
+		if (existing !== undefined && isTuiDead(daos.tuiMarker)) {
+			const revived = reviveTui({
+				session: existing,
+				command: cmd,
+				cwd: process.cwd(),
+				envArgs: startupSessionEnvArgs(),
+				markerPaneId: daos.tuiMarker.read()?.paneId ?? null,
+			});
+			// The session is created again instead, which can race the server's
+			// exit when it was the server's last session.
+			if (!revived.ok) {
+				createLogger('cli').warn(
+					`Could not restart the TUI in ${existing}: ${revived.reason}`,
+				);
+				killSession(existing);
+				existing = undefined;
+			}
+		}
+
+		if (existing !== undefined) {
+			outerDone?.();
+			startupTrace.current?.finish('delegated');
+			exitWithTmux(attachOuterSession(existing));
+		}
+
+		const tmuxArgs = newOuterSessionArgs(
+			repoName,
+			startupSessionEnvArgs(),
+			cmd,
+		);
 		outerDone?.();
 		startupTrace.current?.finish('delegated');
-		exitWithTmux(attachOuterSession(existing));
+		exitWithTmux(
+			spawnSync('tmux', tmuxArgs, {
+				stdio: 'inherit',
+				env: process.env,
+			}),
+		);
 	}
-
-	const tmuxArgs = newOuterSessionArgs(repoName, startupSessionEnvArgs(), cmd);
-	outerDone?.();
-	startupTrace.current?.finish('delegated');
-	exitWithTmux(
-		spawnSync('tmux', tmuxArgs, {
-			stdio: 'inherit',
-			env: process.env,
-		}),
-	);
 }
 
 // Set up tmux layout if in tmux and not disabled
@@ -805,12 +872,40 @@ daos.deferCheckpoints();
 daos.allowStatusDaemonStart();
 const initialWorkspaces = startWorkspaceReads();
 
-// tmux splits the panes while the renderer's modules load below.
+// tmux splits the panes while the renderer's modules load below; under herdr
+// the same split happens through herdr's own pane calls, and the desktop app
+// makes the panes itself.
 let layoutSetup: ReturnType<typeof setupPappardellLayout> | undefined;
-if (isInTmux() && cli.flags.layout) {
-	await maintainSessions();
-	enableTmuxControlClients();
+const inTerminalSession = isInTmux() || isInHerdr() || usesDesktopWindow();
+if (inTerminalSession && cli.flags.layout) {
+	if (activeBackend() === 'tmux') {
+		await maintainSessions();
+		enableTmuxControlClients();
+	} else {
+		maintainHerdrTerminals();
+	}
 	layoutSetup = setupPappardellLayout();
+}
+
+/**
+ * The herdr counterpart of `maintainSessions`: drop terminals left behind by
+ * spaces this repo no longer has registered.
+ */
+function maintainHerdrTerminals() {
+	const reapingDone = startupTrace.current?.begin('inner-reaping');
+	void cleanupOrphanedHerdrTerminals(
+		getRepoName(),
+		new Set(listOpenSpaces(daos.registry)),
+	)
+		.then(reaped => {
+			reapingDone?.();
+			if (reaped > 0) {
+				console.error(
+					`\x1b[33mPappardelle: reaped ${reaped} orphaned herdr terminal(s).\x1b[0m`,
+				);
+			}
+		})
+		.catch(() => reapingDone?.('failed'));
 }
 
 function readDisplayMetadata() {

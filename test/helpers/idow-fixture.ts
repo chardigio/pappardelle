@@ -223,6 +223,8 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			// from inside a Pappardelle session inherits it and the fixture
 			// resolves the real checkout instead of its own.
 			delete env['PAPPARDELLE_MAIN_REPO_ROOT'];
+			// Likewise the backend a Herdr-hosted suite run inherits.
+			delete env['PAPPARDELLE_BACKEND'];
 			return new Promise((resolve, reject) => {
 				const child = execFile(
 					'bash',
