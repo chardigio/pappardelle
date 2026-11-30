@@ -14,7 +14,28 @@ export function isHostPappardelleEnv(name: string): boolean {
 	);
 }
 
-const droppedForTestRuns = new Set([
+/**
+ * What leads a process to a herdr-core, herdr server or Herdr window. The core
+ * sets the HC_* ones in every terminal it runs and herdr the HERDR_* ones in
+ * every pane, so a run started from either would reach the user's own.
+ */
+export const herdrHostEnv = [
+	'HC_SOCKET',
+	'HC_SESSION',
+	'HC_TERMINAL_ID',
+	'HC_TERMINAL_SOCKET',
+	'HC_SCOPE',
+	'HERDR_ENV',
+	'HERDR_SOCKET_PATH',
+	'HERDR_SESSION',
+	'HERDR_PANE_ID',
+	'HERDR_TAB_ID',
+	'HERDR_WORKSPACE_ID',
+	'HERDR_APP_HOME',
+] as const;
+
+const droppedForTestRuns = new Set<string>([
+	...herdrHostEnv,
 	// TMUX makes a tmux client talk to the server the run was started from.
 	'TMUX',
 	'TMUX_PANE',

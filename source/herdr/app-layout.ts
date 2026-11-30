@@ -25,6 +25,7 @@
 
 import {createLogger} from '../logger.ts';
 import {answerField, doCommand, listSpaces, type AppSpace} from './app.ts';
+import {unwrap} from './failure.ts';
 import {
 	findTerminalsByLabels,
 	VIEWER_LABEL,
@@ -52,15 +53,9 @@ export async function locateInApp(
 ): Promise<AppLocation | null> {
 	if (!terminalId) return null;
 
-	let spaces: AppSpace[];
-	try {
-		spaces = await listSpaces();
-	} catch {
-		return null;
-	}
-
-	const found = findTerminalIn(spaces, terminalId);
-	return found;
+	const spaces = await listSpaces();
+	if (!spaces.ok) return null;
+	return findTerminalIn(spaces.value, terminalId);
 }
 
 /** Where a terminal sits: its space, its tab and its pane. */
@@ -93,7 +88,7 @@ export async function findViewerPanes(
 	railTerminal: string,
 ): Promise<{agent: string; companion: string}> {
 	const viewers = await findTerminalsByLabels({[VIEWER_LABEL]: railTerminal});
-	const spaces = await listSpaces();
+	const spaces = unwrap(await listSpaces());
 	return viewerPanesAmong(viewers, address => findTerminalIn(spaces, address));
 }
 
@@ -132,10 +127,12 @@ export async function splitPaneInApp(
 	direction: 'right' | 'down' = 'right',
 ): Promise<{paneId: string; terminalId: string} | null> {
 	try {
-		const answer = await doCommand('pane.split', {
-			pane: paneId,
-			direction,
-		});
+		const answer = unwrap(
+			await doCommand('pane.split', {
+				pane: paneId,
+				direction,
+			}),
+		);
 		const newPane = answerField(answer, 'pane');
 		const newTerminal = answerField(answer, 'terminal');
 		return newPane && newTerminal
@@ -162,7 +159,9 @@ export async function showTerminalInPane(
 	paneId: string,
 ): Promise<boolean> {
 	try {
-		await doCommand('terminal.show', {terminal: terminalId, pane: paneId});
+		unwrap(
+			await doCommand('terminal.show', {terminal: terminalId, pane: paneId}),
+		);
 		return true;
 	} catch (error) {
 		log.warn(
@@ -175,7 +174,7 @@ export async function showTerminalInPane(
 
 /** Focus a pane, which is how the desktop backend puts the keyboard in it. */
 export async function focusPaneInApp(paneId: string): Promise<void> {
-	await doCommand('pane.focus', {pane: paneId});
+	unwrap(await doCommand('pane.focus', {pane: paneId}));
 }
 
 /**
@@ -188,7 +187,7 @@ export async function sizePaneInApp(
 	weight: number,
 ): Promise<boolean> {
 	try {
-		await doCommand('layout.resize', {id: paneId, weight});
+		unwrap(await doCommand('layout.resize', {id: paneId, weight}));
 		return true;
 	} catch (error) {
 		log.warn(
@@ -242,10 +241,10 @@ export async function sizeRailColumnsInApp(layout: {
 
 /** Close a pane the rail split off. */
 export async function closePaneInApp(paneId: string): Promise<void> {
-	await doCommand('pane.close', {pane: paneId});
+	unwrap(await doCommand('pane.close', {pane: paneId}));
 }
 
 /** Name the tab the panes live in, so the window's strip reads like the rail. */
 export async function nameTab(tabId: string, name: string): Promise<void> {
-	await doCommand('tab.rename', {id: tabId, name}).catch(() => undefined);
+	await doCommand('tab.rename', {id: tabId, name});
 }

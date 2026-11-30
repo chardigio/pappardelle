@@ -8,7 +8,11 @@ import {
 	testRunEnv,
 } from '../test/helpers/env.ts';
 import {
+	HC_GUARDED_BINARIES,
+	TEST_HC_GUARD,
+	TEST_HC_REFUSALS,
 	TEST_HOME,
+	TEST_REAL_HC,
 	TEST_TMPDIR,
 	TEST_TMUX_REFUSALS,
 	TEST_TMUX_TMPDIR,
@@ -53,9 +57,18 @@ fs.mkdirSync(runTmuxTmpdir, {recursive: true});
 // its leak check.
 const throwawayHome = makeThrowawayHome();
 
+const hcGuard = setUpHcGuard();
+
 const env: Record<string, string | undefined> = {
 	...testRunEnv(throwawayHome),
 	...guardExports,
+	PATH: [
+		path.join(hcGuard.dir, 'bin'),
+		guardExports['PATH'] ?? testRunEnv(throwawayHome)['PATH'],
+	].join(path.delimiter),
+	[TEST_HC_GUARD]: hcGuard.dir,
+	[TEST_HC_REFUSALS]: hcGuard.refusals,
+	[TEST_REAL_HC]: hcGuard.realHc,
 	TMPDIR: runTmpdir,
 	TMUX_TMPDIR: runTmuxTmpdir,
 	[TEST_HOME]: throwawayHome,
@@ -92,6 +105,9 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 }
 
 const testsExit = await tests.exited;
+// A core outlives whatever started it (launchd on macOS) and names nothing of
+// the run in its command line, so the process sweep would never find it.
+const strayCores = await stopCores(runRoot, hcGuard.realHc);
 // Stops the tmux servers left in the run's directories before the process
 // sweep, which would kill a server and leave its panes' children running.
 // Teardowns often discard tmux's exit status, so the guard logs each refusal,
@@ -109,7 +125,11 @@ const finish = guardRefusals
 			{env, stdio: ['ignore', 2, 'inherit']},
 		)
 	: undefined;
-const leaks = [...sweepProcesses(runRoot), ...sweepProcesses(runTmuxTmpdir)];
+const leaks = [
+	...strayCores,
+	...sweepProcesses(runRoot),
+	...sweepProcesses(runTmuxTmpdir),
+];
 // A failed or interrupted run stops tests before their own cleanup runs, so
 // leftovers then say nothing about the tests.
 if (testsExit === 0) {
@@ -121,6 +141,16 @@ if (testsExit === 0 && leaks.length > 0) {
 		`Tests left ${leaks.length} things behind. Remove what a test creates or starts, e.g. with tempDir(prefix) from test/helpers/temp-dir.ts and teardown() from test/helpers/teardown.ts:`,
 	);
 	for (const leak of leaks) console.error(`  ${leak}`);
+}
+
+// Like the tmux guard's, a refusal fails even a run that already failed.
+const hcRefusals = fs.existsSync(hcGuard.refusals)
+	? fs.readFileSync(hcGuard.refusals, 'utf8').trim()
+	: '';
+if (hcRefusals) {
+	console.error(
+		`The test hc guard refused hc, herdr or herdr-app calls outside the run tmpdir. Give each test an isolated core with HC_SOCKET under its tempDir():\n${hcRefusals}`,
+	);
 }
 
 for (const dir of [runRoot, throwawayHome]) {
@@ -139,7 +169,9 @@ for (const dir of [runRoot, throwawayHome]) {
 }
 
 process.exitCode =
-	finish?.success === false || (testsExit === 0 && leaks.length > 0)
+	finish?.success === false ||
+	hcRefusals !== '' ||
+	(testsExit === 0 && leaks.length > 0)
 		? 1
 		: testsExit;
 
@@ -154,4 +186,112 @@ function sweepProcesses(root: string): string[] {
 	}
 
 	return killed;
+}
+
+/**
+ * The test hc guard: a wrapper for each of hc, herdr and herdr-app, first on
+ * PATH, that runs test/helpers/hc-guard.sh with the real binary found now, or
+ * none. Kept in the run root, outside the run tmpdir its leak check reads.
+ */
+function setUpHcGuard(): {dir: string; refusals: string; realHc: string} {
+	const dir = path.join(runRoot, 'hc-guard');
+	fs.mkdirSync(path.join(dir, 'bin'), {recursive: true});
+	const script = path.join(dir, 'hc-guard.sh');
+	fs.copyFileSync(path.join(repoRoot, 'test/helpers/hc-guard.sh'), script);
+	const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+	const real: Record<string, string> = {};
+	for (const name of HC_GUARDED_BINARIES) {
+		real[name] = Bun.which(name) ?? '';
+		fs.writeFileSync(
+			path.join(dir, 'bin', name),
+			`#!/bin/sh\nexec /bin/sh ${quote(script)} ${name} ${quote(real[name])} "$@"\n`,
+			{mode: 0o755},
+		);
+	}
+
+	return {dir, refusals: path.join(dir, 'refusals.log'), realHc: real['hc']!};
+}
+
+/**
+ * Stops every core still serving a socket under `root` and names each one. A
+ * test's tempDir() removes the socket file with the dir, but not the core, so
+ * cores are also found by the socket they hold open.
+ */
+async function stopCores(root: string, realHc: string): Promise<string[]> {
+	if (!realHc) return [];
+	const roots = [root, fs.realpathSync(root)].map(dir => `${dir}/`);
+	const socketFiles = (
+		fs.readdirSync(root, {recursive: true, encoding: 'utf8'}) as string[]
+	)
+		.map(entry => path.join(root, entry))
+		.filter(entry => entry.endsWith('.sock') && isSocket(entry));
+	const held = coreListeners().filter(({socket}) =>
+		roots.some(dir => socket.startsWith(dir)),
+	);
+	const sockets = new Set([
+		...socketFiles,
+		...held.map(({socket}) => socket).filter(socket => isSocket(socket)),
+	]);
+	const stopped = await Promise.all(
+		[...sockets].map(async socket => {
+			// A socket that isn't a core's never answers; `hc server stop` with
+			// no core behind the socket starts none.
+			const stop = Bun.spawn([realHc, 'server', 'stop', '--json'], {
+				env: {...env, HC_SOCKET: socket},
+				stdout: 'pipe',
+				stderr: 'ignore',
+				timeout: 5000,
+			});
+			const output = await new Response(stop.stdout).text();
+			await stop.exited;
+			return output.includes('"stopped":true') ? socket : null;
+		}),
+	);
+	const stoppedSockets = new Set(stopped.filter(socket => socket !== null));
+	const left = [...stoppedSockets].map(
+		socket => `herdr-core left running on ${socket}`,
+	);
+	for (const {pid, socket} of held) {
+		if (stoppedSockets.has(socket)) continue;
+		try {
+			process.kill(pid, 'SIGKILL');
+			left.push(`herdr-core ${pid} left running on ${socket}, removed`);
+		} catch {}
+	}
+
+	return left;
+}
+
+/** herdr-core processes and the unix sockets they listen on, from lsof. */
+function coreListeners(): Array<{pid: number; socket: string}> {
+	if (!Bun.which('lsof')) return [];
+	const listing = Bun.spawnSync(['lsof', '-U', '-F', 'pcn'], {
+		stdout: 'pipe',
+		stderr: 'ignore',
+	});
+	const found: Array<{pid: number; socket: string}> = [];
+	let pid = 0;
+	let command = '';
+	for (const line of listing.stdout.toString().split('\n')) {
+		const field = line.slice(1);
+		if (line.startsWith('p')) pid = Number(field);
+		else if (line.startsWith('c')) command = field;
+		else if (
+			line.startsWith('n') &&
+			command.startsWith('herdr-co') &&
+			field.startsWith('/')
+		) {
+			found.push({pid, socket: field});
+		}
+	}
+
+	return found;
+}
+
+function isSocket(file: string): boolean {
+	try {
+		return fs.statSync(file).isSocket();
+	} catch {
+		return false;
+	}
 }

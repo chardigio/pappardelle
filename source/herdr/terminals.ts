@@ -13,7 +13,14 @@
 //     sessions today.
 
 import {execFileSync} from 'node:child_process';
-import {coreClient, isHerdrMissing, HerdrRpcError} from './client.ts';
+import {coreClient} from './client.ts';
+import {
+	failureOf,
+	HerdrError,
+	isAbsent,
+	reportedFailure,
+	unwrap,
+} from './failure.ts';
 
 /** The label carrying a space's full session name, e.g. `agent-pappa-STA-1`. */
 export const SESSION_LABEL = 'pappardelle.session';
@@ -179,7 +186,9 @@ export async function runTerminal(
 	if (options.line) params['line'] = options.line;
 	if (options.size) params['size'] = options.size;
 
-	const raw = await coreClient().call<RawTerminal>('terminal.run', params);
+	const raw = unwrap(
+		await coreClient().call<RawTerminal>('terminal.run', params),
+	);
 	return toFacts(raw);
 }
 
@@ -188,9 +197,11 @@ export async function findTerminals(
 	sessionName: string,
 	options: {all?: boolean} = {},
 ): Promise<TerminalFacts[]> {
-	const raw = await coreClient().call<{terminals?: RawTerminal[]}>(
-		'terminal.list',
-		{labels: {[SESSION_LABEL]: sessionName}, all: options.all ?? false},
+	const raw = unwrap(
+		await coreClient().call<{terminals?: RawTerminal[]}>('terminal.list', {
+			labels: {[SESSION_LABEL]: sessionName},
+			all: options.all ?? false,
+		}),
 	);
 	return (raw.terminals ?? []).map(terminal => toFacts(terminal));
 }
@@ -200,9 +211,11 @@ export async function findTerminalsByLabels(
 	labels: Record<string, string>,
 	options: {all?: boolean} = {},
 ): Promise<TerminalFacts[]> {
-	const raw = await coreClient().call<{terminals?: RawTerminal[]}>(
-		'terminal.list',
-		{labels, all: options.all ?? false},
+	const raw = unwrap(
+		await coreClient().call<{terminals?: RawTerminal[]}>('terminal.list', {
+			labels,
+			all: options.all ?? false,
+		}),
 	);
 	return (raw.terminals ?? []).map(terminal => toFacts(terminal));
 }
@@ -212,13 +225,13 @@ export async function labelTerminal(
 	address: string,
 	labels: Record<string, string>,
 ): Promise<boolean> {
-	try {
-		await coreClient().call('terminal.label', {terminal: address, labels});
-		return true;
-	} catch (error) {
-		if (isHerdrMissing(error)) return false;
-		throw error;
-	}
+	const labelled = await coreClient().call('terminal.label', {
+		terminal: address,
+		labels,
+	});
+	if (labelled.ok) return true;
+	if (isAbsent(labelled.failure)) return false;
+	throw new HerdrError(labelled.failure);
 }
 
 /** The one terminal a session name names, live or finished, or null. */
@@ -240,16 +253,27 @@ export async function killTerminal(sessionName: string): Promise<boolean> {
 	try {
 		terminals = await findTerminals(sessionName, {all: true});
 	} catch (error) {
-		if (isHerdrMissing(error)) return true;
+		const failure = failureOf(error);
+		if (
+			failure &&
+			(isAbsent(failure) ||
+				failure.kind === 'server_not_running' ||
+				failure.kind === 'hc_missing' ||
+				failure.transport === 'connect')
+		) {
+			return true;
+		}
+
 		throw error;
 	}
 
 	for (const terminal of terminals) {
 		if (terminal.state === 'live') {
-			try {
-				await coreClient().call('terminal.kill', {terminal: terminal.address});
-			} catch (error) {
-				if (!isHerdrMissing(error)) throw error;
+			const killed = await coreClient().call('terminal.kill', {
+				terminal: terminal.address,
+			});
+			if (!killed.ok) {
+				if (!isAbsent(killed.failure)) throw new HerdrError(killed.failure);
 				continue;
 			}
 		}
@@ -257,9 +281,7 @@ export async function killTerminal(sessionName: string): Promise<boolean> {
 		// A finished terminal still holds its name, so it is removed whether it
 		// just ended or had already ended: recreating the session needs the
 		// name back.
-		await coreClient()
-			.call('terminal.rm', {terminal: terminal.address})
-			.catch(() => undefined);
+		await coreClient().call('terminal.rm', {terminal: terminal.address});
 	}
 
 	return true;
@@ -268,7 +290,7 @@ export async function killTerminal(sessionName: string): Promise<boolean> {
 /** `true` when a program is waiting on an approval or question, so typing at
  * it would answer the dialog rather than reach the agent. */
 export function isBlocked(error: unknown): boolean {
-	return error instanceof HerdrRpcError && error.kind === 'blocked';
+	return failureOf(error)?.kind === 'blocked';
 }
 
 /** The live terminal a session name names, or a `not_found` error. */
@@ -277,10 +299,13 @@ export async function requireTerminal(
 ): Promise<TerminalFacts> {
 	const terminal = await findTerminal(sessionName);
 	if (!terminal) {
-		throw new HerdrRpcError(
-			'terminal.list',
-			'not_found',
-			`no live terminal for ${sessionName}`,
+		throw new HerdrError(
+			reportedFailure({
+				source: 'core',
+				call: 'terminal.list',
+				code: 'not_found',
+				message: `no live terminal for ${sessionName}`,
+			}),
 		);
 	}
 
@@ -294,11 +319,13 @@ export async function sendText(
 	options: {force?: boolean} = {},
 ): Promise<void> {
 	const terminal = await requireTerminal(sessionName);
-	await coreClient().call('terminal.send', {
-		terminal: terminal.address,
-		text,
-		force: options.force ?? false,
-	});
+	unwrap(
+		await coreClient().call('terminal.send', {
+			terminal: terminal.address,
+			text,
+			force: options.force ?? false,
+		}),
+	);
 }
 
 /**
@@ -325,10 +352,12 @@ export async function readScreen(
 	lines = 0,
 ): Promise<string> {
 	const terminal = await requireTerminal(sessionName);
-	const raw = await coreClient().call<{text?: string}>('terminal.read', {
-		terminal: terminal.address,
-		lines,
-	});
+	const raw = unwrap(
+		await coreClient().call<{text?: string}>('terminal.read', {
+			terminal: terminal.address,
+			lines,
+		}),
+	);
 	return raw.text ?? '';
 }
 
@@ -340,9 +369,11 @@ export async function listRepoTerminals(
 	repoName: string,
 	options: {all?: boolean} = {},
 ): Promise<TerminalFacts[]> {
-	const raw = await coreClient().call<{terminals?: RawTerminal[]}>(
-		'terminal.list',
-		{labels: {[REPO_LABEL]: repoName}, all: options.all ?? false},
+	const raw = unwrap(
+		await coreClient().call<{terminals?: RawTerminal[]}>('terminal.list', {
+			labels: {[REPO_LABEL]: repoName},
+			all: options.all ?? false,
+		}),
 	);
 	return (raw.terminals ?? []).map(terminal => toFacts(terminal));
 }

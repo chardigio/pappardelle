@@ -8,15 +8,24 @@
 // The workspace is labelled with the repo, so a second `pappardelle` in the
 // same repo reuses it rather than stacking a duplicate beside it.
 
-import {execFileSync, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {createLogger} from '../logger.ts';
+import {runJsonCli, type CliOutput} from './cli.ts';
+import {describeFailure, type HerdrResult} from './failure.ts';
 
 const log = createLogger('herdr-launch');
 
 export type LaunchDeps = {
-	/** Run a herdr CLI command and return its parsed result. */
-	herdr: (args: readonly string[]) => Promise<Record<string, unknown>>;
+	herdr: (args: readonly string[]) => Promise<HerdrResult<CliOutput>>;
 };
+
+function jsonObject(output: CliOutput): Record<string, unknown> {
+	return output.kind === 'json' &&
+		typeof output.value === 'object' &&
+		output.value !== null
+		? (output.value as Record<string, unknown>)
+		: {};
+}
 
 function workspaceLabel(repoName: string): string {
 	return `pappardelle:${repoName}`;
@@ -29,21 +38,24 @@ export async function findRepoWorkspace(
 	repoName: string,
 	herdr: LaunchDeps['herdr'],
 ): Promise<string | null> {
-	try {
-		const listed = await herdr(['workspace', 'list']);
-		const workspaces =
-			(listed['workspaces'] as Array<Record<string, unknown>> | undefined) ??
-			[];
-		const match = workspaces.find(
-			workspace => workspace['label'] === workspaceLabel(repoName),
+	const listed = await herdr(['workspace', 'list']);
+	if (!listed.ok) {
+		log.debug(
+			`Could not list herdr workspaces: ${describeFailure(listed.failure)}`,
 		);
-		return typeof match?.['workspace_id'] === 'string'
-			? match['workspace_id']
-			: null;
-	} catch (error) {
-		log.debug(`Could not list herdr workspaces: ${String(error)}`);
 		return null;
 	}
+
+	const workspaces =
+		(jsonObject(listed.value)['workspaces'] as
+			| Array<Record<string, unknown>>
+			| undefined) ?? [];
+	const match = workspaces.find(
+		workspace => workspace['label'] === workspaceLabel(repoName),
+	);
+	return typeof match?.['workspace_id'] === 'string'
+		? match['workspace_id']
+		: null;
 }
 
 /**
@@ -64,51 +76,49 @@ export async function openRepoWorkspace(options: {
 		return existing;
 	}
 
-	try {
-		const args = [
-			'workspace',
-			'create',
-			'--label',
-			workspaceLabel(repoName),
-			'--cwd',
-			cwd,
-		];
-		for (const [name, value] of Object.entries(env)) {
-			args.push('--env', `${name}=${value}`);
-		}
+	const args = [
+		'workspace',
+		'create',
+		'--label',
+		workspaceLabel(repoName),
+		'--cwd',
+		cwd,
+	];
+	for (const [name, value] of Object.entries(env)) {
+		args.push('--env', `${name}=${value}`);
+	}
 
-		const created = await herdr(args);
-		const workspace = created['workspace'] as
-			| {workspace_id?: string}
-			| undefined;
-		const rootPane = created['root_pane'] as {pane_id?: string} | undefined;
-		const workspaceId = workspace?.workspace_id;
-		const paneId = rootPane?.pane_id;
-		if (!workspaceId || !paneId) return null;
-
-		await herdr(['pane', 'run', paneId, command]);
-		await herdr(['workspace', 'focus', workspaceId]).catch(() => undefined);
-		return workspaceId;
-	} catch (error) {
+	const created = await herdr(args);
+	if (!created.ok) {
 		log.error(
-			'Could not open a herdr workspace',
-			error instanceof Error ? error : undefined,
+			`Could not open a herdr workspace: ${describeFailure(created.failure)}`,
 		);
 		return null;
 	}
+
+	const answer = jsonObject(created.value);
+	const workspace = answer['workspace'] as {workspace_id?: string} | undefined;
+	const rootPane = answer['root_pane'] as {pane_id?: string} | undefined;
+	const workspaceId = workspace?.workspace_id;
+	const paneId = rootPane?.pane_id;
+	if (!workspaceId || !paneId) return null;
+
+	const ran = await herdr(['pane', 'run', paneId, command]);
+	if (!ran.ok) {
+		log.error(
+			`Could not start the rail in herdr pane ${paneId}: ${describeFailure(ran.failure)}`,
+		);
+		return null;
+	}
+
+	await herdr(['workspace', 'focus', workspaceId]);
+	return workspaceId;
 }
 
 /** `true` when the herdr CLI is on PATH, so the backend can actually run. */
-export function herdrAvailable(): boolean {
-	try {
-		execFileSync('herdr', ['--version'], {
-			stdio: ['ignore', 'ignore', 'ignore'],
-			timeout: 5000,
-		});
-		return true;
-	} catch {
-		return false;
-	}
+async function herdrAvailable(): Promise<boolean> {
+	const version = await runJsonCli('herdr', ['--version']);
+	return version.ok;
 }
 
 /**
@@ -123,7 +133,7 @@ export async function launchHerdrWorkspace(
 	cwd: string,
 	env: Record<string, string>,
 ): Promise<boolean> {
-	if (!herdrAvailable()) {
+	if (!(await herdrAvailable())) {
 		console.error(
 			'\x1b[31mError: backend is herdr but the `herdr` command is not installed.\x1b[0m',
 		);
@@ -133,13 +143,12 @@ export async function launchHerdrWorkspace(
 		return false;
 	}
 
-	const {herdrCli} = await import('./cli.ts');
 	const workspaceId = await openRepoWorkspace({
 		repoName,
 		cwd,
 		command,
 		env,
-		herdr: herdrCli as LaunchDeps['herdr'],
+		herdr: async args => runJsonCli('herdr', args),
 	});
 	if (!workspaceId) {
 		console.error(

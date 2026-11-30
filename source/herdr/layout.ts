@@ -13,7 +13,14 @@
 // Calls go through the `herdr` CLI: the session server answers one request per
 // connection, so it cannot back a long-lived client (see cli.ts).
 
-import {herdrCli, isMissing} from './cli.ts';
+import {runJsonCli} from './cli.ts';
+import {HerdrError, isAbsent, unwrap} from './failure.ts';
+
+/** One `herdr` command's JSON answer; commands that only acknowledge give `{}`. */
+async function herdrCli<T>(args: readonly string[]): Promise<T> {
+	const output = unwrap(await runJsonCli('herdr', args));
+	return (output.kind === 'json' ? output.value : {}) as T;
+}
 
 /** What herdr calls a pane inside this project. */
 export type HerdrPaneId = string;
@@ -111,13 +118,9 @@ export async function focusPane(paneId: HerdrPaneId): Promise<void> {
 /** Close a pane. A pane that has already gone is not an error. */
 export async function closePane(paneId: HerdrPaneId): Promise<boolean> {
 	if (!paneId) return true;
-	try {
-		await herdrCli(['pane', 'close', paneId]);
-		return true;
-	} catch (error) {
-		if (isMissing(error)) return true;
-		throw error;
-	}
+	const closed = await runJsonCli('herdr', ['pane', 'close', paneId]);
+	if (closed.ok || isAbsent(closed.failure)) return true;
+	throw new HerdrError(closed.failure);
 }
 
 /** Type a command line into a pane and press Enter, as `respawn-pane` did. */

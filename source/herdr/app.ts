@@ -13,105 +13,52 @@
 //
 // What matters for Pappardelle is the pane model. In the app a pane *is* a
 // terminal: it is not a viewer that attaches to one. A new pane is
-// `pane.split`, and its new terminal is chosen by `argv`. Unlike the CLI's
-// panes, `terminal.show` does not repoint a pane at another terminal, so a
-// pane's terminal is fixed once made.
+// `pane.split`, and its new terminal is chosen by `argv`. `terminal.show`
+// draws any other core terminal in a pane and resizes it to fit, but `ls`
+// keeps listing the pane's own terminal, so the listing never says what a pane
+// is showing.
 
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {runJsonCli} from './cli.ts';
+import {
+	failed,
+	reportedFailure,
+	succeeded,
+	type HerdrResult,
+} from './failure.ts';
 
-const execFileAsync = promisify(execFile);
-
-const CLI_TIMEOUT_MS = 20_000;
-
-/** A failure the app reported, keeping the message it gave. */
-export class HerdrAppError extends Error {
-	readonly args: readonly string[];
-
-	constructor(args: readonly string[], message: string) {
-		super(`herdr-app ${args.join(' ')} failed: ${message}`);
-		this.name = 'HerdrAppError';
-		this.args = args;
-	}
-}
-
-/**
- * Run one `herdr-app` invocation and return its parsed JSON.
- *
- * `do` prints `{ "space", "tab", "terminal" }` or `{ "pane", "terminal" }`, and
- * `{ "error": "..." }` with a non-zero exit on failure. `ls` and `status`
- * print one object either way.
- */
+/** The object a `herdr-app` command printed, or a failure. */
 async function runHerdrApp(
 	args: readonly string[],
-): Promise<Record<string, unknown>> {
-	let stdout = '';
-	let stderr = '';
-	let failed = false;
-
-	try {
-		const result = await execFileAsync('herdr-app', [...args], {
-			timeout: CLI_TIMEOUT_MS,
-			maxBuffer: 8 * 1024 * 1024,
-			encoding: 'utf8',
-		});
-		stdout = result.stdout;
-	} catch (error) {
-		const shaped = error as {
-			stdout?: string;
-			stderr?: string;
-			message?: string;
-		};
-		stdout = shaped.stdout ?? '';
-		stderr = shaped.stderr ?? '';
-		failed = true;
-		if (!stdout.trim()) {
-			throw new HerdrAppError(
-				args,
-				stderr.trim() || (shaped.message ?? 'no output'),
-			);
-		}
+): Promise<HerdrResult<Record<string, unknown>>> {
+	const ran = await runJsonCli('herdr-app', args);
+	if (!ran.ok) return ran;
+	const output = ran.value;
+	if (
+		output.kind === 'json' &&
+		typeof output.value === 'object' &&
+		output.value !== null
+	) {
+		return succeeded(output.value as Record<string, unknown>);
 	}
 
-	const body = parseJson(stdout);
-	if (body === null) {
-		if (failed) throw new HerdrAppError(args, stderr.trim() || 'no output');
-		throw new HerdrAppError(
-			args,
-			`unparseable output: ${stdout.slice(0, 200)}`,
-		);
-	}
-
-	if (typeof body['error'] === 'string') {
-		throw new HerdrAppError(args, body['error']);
-	}
-
-	return body;
-}
-
-/** The last JSON document printed, which is the command's answer. */
-function parseJson(stdout: string): Record<string, unknown> | null {
-	const trimmed = stdout.trim();
-	if (!trimmed) return null;
-	try {
-		return JSON.parse(trimmed) as Record<string, unknown>;
-	} catch {
-		// A `do` that printed a leading line still ends with one document.
-		const start = trimmed.indexOf('{');
-		if (start === -1) return null;
-		try {
-			return JSON.parse(trimmed.slice(start)) as Record<string, unknown>;
-		} catch {
-			return null;
-		}
-	}
+	return failed(
+		reportedFailure({
+			source: 'herdr-app',
+			call: `herdr-app ${args.slice(0, 2).join(' ')}`,
+			code: null,
+			message:
+				output.kind === 'text'
+					? `unparseable output: ${output.text.slice(0, 200)}`
+					: 'no output',
+		}),
+	);
 }
 
 /** `herdr-app do <command>` with name/value arguments. */
 export async function doCommand(
 	command: string,
 	args: Record<string, unknown> = {},
-): Promise<Record<string, unknown>> {
+): Promise<HerdrResult<Record<string, unknown>>> {
 	const flags: string[] = [];
 	for (const [name, value] of Object.entries(args)) {
 		if (value === undefined || value === null) continue;
@@ -150,29 +97,32 @@ export type AppTerminal = {
 };
 
 /** `herdr-app ls`: every space in the open window, with its tabs and panes. */
-export async function listSpaces(): Promise<AppSpace[]> {
-	const body = await runHerdrApp(['ls']);
-	const spaces = (body['spaces'] as AppSpace[] | undefined) ?? [];
-	return spaces.map(space => ({
-		id: space.id,
-		name: space.name,
-		folder: space.folder ?? null,
-		machine: space.machine ?? null,
-		active: space.active ?? false,
-		tabs: (space.tabs ?? []).map(tab => ({
-			id: tab.id,
-			name: tab.name,
-			active: tab.active ?? false,
-			settled: tab.settled ?? false,
-			terminals: (tab.terminals ?? []).map(terminal => ({
-				terminal: terminal.terminal,
-				pane: terminal.pane,
-				status: terminal.status ?? null,
-				app: terminal.app ?? null,
-				name: terminal.name ?? null,
+export async function listSpaces(): Promise<HerdrResult<AppSpace[]>> {
+	const listed = await runHerdrApp(['ls']);
+	if (!listed.ok) return listed;
+	const spaces = (listed.value['spaces'] as AppSpace[] | undefined) ?? [];
+	return succeeded(
+		spaces.map(space => ({
+			id: space.id,
+			name: space.name,
+			folder: space.folder ?? null,
+			machine: space.machine ?? null,
+			active: space.active ?? false,
+			tabs: (space.tabs ?? []).map(tab => ({
+				id: tab.id,
+				name: tab.name,
+				active: tab.active ?? false,
+				settled: tab.settled ?? false,
+				terminals: (tab.terminals ?? []).map(terminal => ({
+					terminal: terminal.terminal,
+					pane: terminal.pane,
+					status: terminal.status ?? null,
+					app: terminal.app ?? null,
+					name: terminal.name ?? null,
+				})),
 			})),
 		})),
-	}));
+	);
 }
 
 /** A string argument from a `do` answer, or undefined. */
