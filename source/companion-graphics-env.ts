@@ -7,6 +7,10 @@
 /** terminal-browser's switches past its graphics probe and frame transport probe. */
 export const SKIP_GRAPHICS_CHECK = 'PIXEL_SKIP_GRAPHICS_CHECK';
 export const FRAME_TRANSPORT = 'TERMINAL_BROWSER_FRAMES';
+/** Tells a pane frame its terminal reads image uploads from files. */
+export const FRAME_GRAPHICS_FILES_FLAG = '--graphics-files';
+/** Set when the terminal reads image uploads from files on this machine. */
+export const GRAPHICS_FILES = 'PAPPARDELLE_GRAPHICS_FILES';
 
 // Matched against tmux's client_termtype (the terminal's XTVERSION reply,
 // such as `rex 0.1.0`) and client_termname (`xterm-ghostty`, `xterm-kitty`).
@@ -39,11 +43,18 @@ export function graphicsEnvironmentArgs(
 		return [
 			['set-environment', '-gu', SKIP_GRAPHICS_CHECK],
 			['set-environment', '-gu', FRAME_TRANSPORT],
+			['set-environment', '-gu', GRAPHICS_FILES],
 		];
 	return [
 		['set-environment', '-g', SKIP_GRAPHICS_CHECK, '1'],
-		isRemoteTerminal(env)
-			? ['set-environment', '-gu', FRAME_TRANSPORT]
-			: ['set-environment', '-g', FRAME_TRANSPORT, 'file'],
+		...(isRemoteTerminal(env)
+			? [
+					['set-environment', '-gu', FRAME_TRANSPORT],
+					['set-environment', '-gu', GRAPHICS_FILES],
+				]
+			: [
+					['set-environment', '-g', FRAME_TRANSPORT, 'file'],
+					['set-environment', '-g', GRAPHICS_FILES, '1'],
+				]),
 	];
 }

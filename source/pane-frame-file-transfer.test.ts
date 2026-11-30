@@ -1,6 +1,14 @@
 import {Buffer} from 'node:buffer';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {FILE_RING, FileTransfers} from './pane-frame-file-transfer.ts';
+import {
+	FILE_RING,
+	FileTransfers,
+	removeAbandonedFrameFiles,
+} from './pane-frame-file-transfer.ts';
 
 const ESC = '\u001B';
 const command = (control: string, payload?: string) =>
@@ -55,4 +63,32 @@ test('files are written again only after a full ring of newer uploads', () => {
 		...Array.from({length: FILE_RING}, (_, index) => index),
 		0,
 	]);
+});
+
+test('file rings of processes that are gone are removed, and live ones kept', () => {
+	const dir = mkdtempSync(path.join(tmpdir(), 'rings-'));
+	try {
+		const gone = spawnSync('/bin/sh', ['-c', 'exit 0']).pid!;
+		mkdirSync(path.join(dir, `pappardelle-frames-${gone}-abc`));
+		mkdirSync(path.join(dir, `pappardelle-frames-${process.pid}-def`));
+		mkdirSync(path.join(dir, 'unrelated'));
+		removeAbandonedFrameFiles(dir);
+		expect(readdirSync(dir).sort()).toStrictEqual(
+			[`pappardelle-frames-${process.pid}-def`, 'unrelated'].sort(),
+		);
+	} finally {
+		rmSync(dir, {recursive: true, force: true});
+	}
+});
+
+test('an upload whose file cannot be written goes out inline, as it came', () => {
+	const rewriter = new FileTransfers(() => {
+		throw new Error('ENOSPC');
+	});
+	const chunks = [
+		command('a=T,i=7,f=100,m=1', b64('ab')),
+		command('m=0', b64('cd')),
+	];
+	expect(rewriter.rewrite(chunks[0]!)).toStrictEqual([]);
+	expect(rewriter.rewrite(chunks[1]!)).toStrictEqual(chunks);
 });

@@ -15,7 +15,7 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testTmuxState, type TestState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {launchArgv} from './agent-launch.ts';
+import {buildShellLaunchArgs, launchArgv} from './agent-launch.ts';
 import {
 	sessionNamesFor,
 	sessionPrefix,
@@ -23,6 +23,7 @@ import {
 } from './space-identity.ts';
 import {
 	INNER_SOCKET,
+	companionLaunchArgs,
 	cleanupOrphanedInnerSessions,
 	initTmuxState,
 	migrateLegacyAgentSessions,
@@ -134,14 +135,14 @@ test('companion session launches the configurable command, never a hardcoded git
 	// config, default gitui) — not a hardcoded tool. Guard against a regression
 	// that reintroduces a literal `lazygit`/`gitui` invocation here.
 	expect(COMPANION_LAUNCH).toMatch(/\{\s*command,/);
-	expect(COMPANION_BUILDER).toMatch(/launchArgv\(launch\b/);
+	expect(COMPANION_BUILDER).toMatch(/companionLaunchArgs\(launch\.command\b/);
 	expect(
 		TMUX_SOURCE,
 		'the companion command must come from config (DEFAULT_COMPANION_COMMAND lives in config.ts), not a tmux.ts literal',
 	).not.toMatch(/GIT_OPTIONAL_LOCKS=0 (lazygit|gitui)/);
 });
 
-test('companion session launches nothing when the command is empty (plain shell)', () => {
+test('a runtime launches nothing for an empty command (plain shell)', () => {
 	// An empty companion_command means "leave a plain shell", so with no resume
 	// launch the session is created with tmux's default shell rather than a
 	// launch wrapper.
@@ -150,6 +151,34 @@ test('companion session launches nothing when the command is empty (plain shell)
 		launchArgv({command: ' ', reportExit: false}, {tokenFile: '/t'}),
 		'a plain shell still needs the wrapper to hand it its OSC 7577 token',
 	).not.toStrictEqual([]);
+});
+
+test('a companion command runs under the graphics proxy, and an empty one leaves a login shell there', () => {
+	const proxied = (launch: string[]) => {
+		const at = launch.indexOf('--');
+		return {
+			proxy: launch.slice(0, at).some(part => part.includes('graphics-proxy')),
+			program: launch.slice(at + 1),
+		};
+	};
+	expect(proxied(companionLaunchArgs('gitui'))).toStrictEqual({
+		proxy: true,
+		program: buildShellLaunchArgs('gitui'),
+	});
+	expect(proxied(companionLaunchArgs('  '))).toStrictEqual({
+		proxy: true,
+		program: buildShellLaunchArgs('  '),
+	});
+});
+
+test('terminal-browser runs on its own pane tty, outside the proxy', () => {
+	for (const command of [
+		'terminal-browser open https://example.com',
+		'PIXEL_SKIP_GRAPHICS_CHECK=1 /opt/bin/terminal-browser open x',
+	])
+		expect(companionLaunchArgs(command)).toStrictEqual(
+			buildShellLaunchArgs(command),
+		);
 });
 
 test('no bare `tmux new-session -d` survives for per-issue sessions', () => {

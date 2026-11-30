@@ -5,7 +5,13 @@
 // frame writes each upload to one and sends the terminal its path.
 
 import {Buffer} from 'node:buffer';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
@@ -44,11 +50,38 @@ function isInlineUpload(control: Control): boolean {
 
 export type FileWriter = (index: number, bytes: Uint8Array) => string;
 
+const DIR_PREFIX = 'pappardelle-frames-';
+
+function isRunning(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'EPERM';
+	}
+}
+
+/**
+ * Removes the file rings of processes that are gone. A frame or proxy closed
+ * with its pane is often killed before it can remove its own.
+ */
+export function removeAbandonedFrameFiles(dir = tmpdir()): void {
+	for (const name of readdirSync(dir)) {
+		const owner = /^pappardelle-frames-(\d+)-/.exec(name)?.[1];
+		if (owner && !isRunning(Number(owner)))
+			rmSync(path.join(dir, name), {recursive: true, force: true});
+	}
+}
+
 export function frameFileWriter(): {write: FileWriter; dispose(): void} {
-	const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-frames-'));
+	removeAbandonedFrameFiles();
+	const dir = mkdtempSync(path.join(tmpdir(), `${DIR_PREFIX}${process.pid}-`));
 	return {
 		write(index, bytes) {
 			const file = path.join(dir, String(index));
+			// The system's temp cleaning, or another process's sweep, may have
+			// removed the directory under a long-running pane.
+			mkdirSync(dir, {recursive: true});
 			writeFileSync(file, bytes);
 			return file;
 		},
@@ -59,14 +92,18 @@ export function frameFileWriter(): {write: FileWriter; dispose(): void} {
 }
 
 export class FileTransfers {
-	private upload: {control: Control; payload: string[]} | undefined;
+	private upload:
+		| {control: Control; payload: string[]; commands: string[]}
+		| undefined;
+
 	private written = 0;
 
 	constructor(private readonly write: FileWriter) {}
 
 	/**
 	 * The commands to send instead of this one: none while an inline upload's
-	 * chunks are still coming, one file upload once its last chunk has.
+	 * chunks are still coming, one file upload once its last chunk has, or the
+	 * upload's own chunks when its file could not be written.
 	 */
 	rewrite(command: string): string[] {
 		const match = COMMAND.exec(command);
@@ -76,26 +113,35 @@ export class FileTransfers {
 
 		if (this.upload) {
 			this.upload.payload.push(payload);
-			if (control.get('m') === '1') return [];
-			return [this.finish()];
+			this.upload.commands.push(command);
+		} else if (isInlineUpload(control)) {
+			this.upload = {control, payload: [payload], commands: [command]};
+		} else {
+			return [command];
 		}
 
-		if (!isInlineUpload(control)) return [command];
-		this.upload = {control, payload: [payload]};
 		if (control.get('m') === '1') return [];
-		return [this.finish()];
+		return this.finish();
 	}
 
-	private finish(): string {
-		const {control, payload} = this.upload!;
+	private finish(): string[] {
+		const {control, payload, commands} = this.upload!;
 		this.upload = undefined;
 		const bytes = Buffer.concat(
 			payload.map(chunk => Buffer.from(chunk, 'base64')),
 		);
-		const file = this.write(this.written++ % FILE_RING, bytes);
+		let file: string;
+		try {
+			file = this.write(this.written++ % FILE_RING, bytes);
+		} catch {
+			return commands;
+		}
+
 		control.delete('m');
 		control.set('t', 'f');
 		control.set('S', String(bytes.length));
-		return `${ESC}_G${formatControl(control)};${Buffer.from(file).toString('base64')}${ESC}\\`;
+		return [
+			`${ESC}_G${formatControl(control)};${Buffer.from(file).toString('base64')}${ESC}\\`,
+		];
 	}
 }

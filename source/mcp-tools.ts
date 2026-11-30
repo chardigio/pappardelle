@@ -188,7 +188,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_read',
 		description:
-			'Read the last lines a companion pane is showing: what the user sees, not evidence that your work runs. A pane that draws Kitty graphics is paused while its space is off screen, so its text stops changing until the user opens the space',
+			'Read the last lines a companion pane is showing: what the user sees, not evidence that your work runs',
 		readOnly: true,
 		inputSchema: {
 			lines: z

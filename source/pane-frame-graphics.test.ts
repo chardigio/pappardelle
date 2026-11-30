@@ -16,25 +16,22 @@ test('outside tmux a command is written as it came', () => {
 	expect(written).toStrictEqual([command]);
 });
 
-test('inside tmux commands wait for the probe, then go out wrapped for the depth that answered', () => {
+test('inside tmux commands go out at once for one tmux, and for the depth a probe answers from then on', () => {
 	const written: string[] = [];
 	const forwarder = new GraphicsForwarder(sequence => {
 		written.push(sequence);
 		return true;
 	}, true);
+	forwarder.forward(command);
+	expect(written.splice(0)).toStrictEqual([wrapForTmux(command, 1)]);
+
 	forwarder.probe();
 	const probes = written.splice(0);
-	expect(probes.length).toBe(1);
+	expect(probes).toHaveLength(1);
 	expect(probes[0]!.includes('i=31342')).toBe(true);
-
-	forwarder.forward(command);
-	expect(written).toStrictEqual([]);
 	forwarder.readReplies(`${ESC}_Gi=65537;OK${ESC}\\${ESC}_Gi=31342;OK${ESC}\\`);
-	expect(written).toStrictEqual([wrapForTmux(command, 2)]);
-
 	forwarder.forward(command);
-	expect(written.at(-1)).toStrictEqual(wrapForTmux(command, 2));
-	forwarder.dispose();
+	expect(written).toStrictEqual([wrapForTmux(command, 2)]);
 });
 
 // Records what reaches the terminal in order, runs timers by hand and counts
@@ -190,7 +187,6 @@ test("an upload's chunks go out in one passthrough sequence, split only past the
 		wrapForTmux(first + first, 1),
 		wrapForTmux(last, 1),
 	]);
-	forwarder.dispose();
 });
 
 test('an upload slower than the hold is not given to the renderer until its last chunk', () => {

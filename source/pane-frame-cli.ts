@@ -21,11 +21,7 @@ import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
-import {
-	drawsKittyGraphics,
-	isRemoteTerminal,
-	type OuterTerminal,
-} from './companion-graphics-env.ts';
+import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
 	type FrameColors,
 	followTerminalColors,
@@ -62,18 +58,42 @@ function outerTmux(tmuxArgs: string[]): string {
 	return result.status === 0 ? result.stdout.trim() : '';
 }
 
-let title =
-	titleFlag !== -1 && (separator === -1 || titleFlag < separator)
-		? (args[titleFlag + 1] ?? '')
-		: outerTmux([
-				'display-message',
-				'-p',
-				'-t',
-				paneId,
-				`#{${PANE_TITLE_OPTION}}`,
-			]);
-let isActive =
-	outerTmux(['display-message', '-p', '-t', paneId, '#{pane_active}']) === '1';
+const flags = separator === -1 ? args : args.slice(0, separator);
+const hasTitle = titleFlag !== -1 && flags.includes('--title');
+// A space's frames all start at once, and each waits its turn on the outer
+// tmux, which a switch keeps busy: a frame that waited for an answer here
+// drew nothing for most of a second. Only a frame told no title asks first.
+let title = hasTitle
+	? (args[titleFlag + 1] ?? '')
+	: outerTmux([
+			'display-message',
+			'-p',
+			'-t',
+			paneId,
+			`#{${PANE_TITLE_OPTION}}`,
+		]);
+// Drawn dim until tmux says otherwise.
+let isActive = false;
+function readActive(): void {
+	if (!outerSocket || !paneId) return;
+	const query = Bun.spawn(
+		[
+			'tmux',
+			'-S',
+			outerSocket,
+			'display-message',
+			'-p',
+			'-t',
+			paneId,
+			'#{pane_active}',
+		],
+		{stdout: 'pipe', stderr: 'ignore'},
+	);
+	void new Response(query.stdout).text().then(active => {
+		isActive = active.trim() === '1';
+		renderer.requestRender();
+	});
+}
 
 // Everything a pane's program draws waits for this renderer's next frame, so
 // the cap is twice the default 60.
@@ -98,6 +118,7 @@ const frame = new BoxRenderable(renderer, {
 	},
 });
 renderer.root.add(frame);
+readActive();
 
 // Filled once the child starts; the terminal's callbacks need it first.
 const childPty: {current?: Bun.Terminal} = {};
@@ -141,28 +162,9 @@ const graphics = new GraphicsForwarder(
 );
 // A terminal on this machine reads an upload's pixels from a file, which
 // spares every tmux above the frame from parsing them.
-function outerClientTerminal(): OuterTerminal {
-	const [type = '', name = ''] =
-		outerTmux([
-			'list-clients',
-			'-t',
-			paneId,
-			'-F',
-			'#{client_control_mode}\t#{client_termtype}\t#{client_termname}',
-		])
-			.split('\n')
-			.map(line => line.split('\t'))
-			.find(([control]) => control === '0')
-			?.slice(1) ?? [];
-	return {type, name};
-}
-
-const frameFiles =
-	paneId &&
-	!isRemoteTerminal(process.env) &&
-	drawsKittyGraphics(outerClientTerminal())
-		? frameFileWriter()
-		: undefined;
+const frameFiles = flags.includes(FRAME_GRAPHICS_FILES_FLAG)
+	? frameFileWriter()
+	: undefined;
 const fileTransfers = frameFiles
 	? new FileTransfers(frameFiles.write)
 	: undefined;
@@ -294,7 +296,7 @@ await followTerminalColors(
 	({colors, ms, timedOut}, reason) => {
 		const environment =
 			reason === 'start'
-				? ` TERM=${process.env['TERM'] ?? ''} COLORTERM=${process.env['COLORTERM'] ?? ''} ssh=${process.env['SSH_CONNECTION'] ? 'yes' : 'no'}`
+				? ` startedMs=${Math.round(startedAt)} TERM=${process.env['TERM'] ?? ''} COLORTERM=${process.env['COLORTERM'] ?? ''} ssh=${process.env['SSH_CONNECTION'] ? 'yes' : 'no'}`
 				: '';
 		log.info(
 			`palette ${reason} ${paneLabel()} atMs=${Math.round(performance.now() - startedAt)} ms=${ms} timedOut=${timedOut} ${describeColors(colors)}${environment}`,

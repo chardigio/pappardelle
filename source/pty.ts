@@ -1,0 +1,152 @@
+// A pty whose window size carries pixels. Bun's own pty takes columns and
+// rows only, and a program that reads its cell size from the pty (terminal-
+// browser placing itself on screen, an image viewer sizing its image) would
+// see zero. The few libc calls this needs are compiled at runtime by Bun's
+// built-in C compiler: ioctl is variadic, which an FFI call cannot pass on
+// arm64, and declaring them here needs no system headers.
+
+import {Buffer} from 'node:buffer';
+import {cc, ptr} from 'bun:ffi';
+import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+
+const SHIM = String.raw`
+struct winsize { unsigned short row, col, xpixel, ypixel; };
+int openpty(int *, int *, char *, void *, struct winsize *);
+int ioctl(int, unsigned long, ...);
+int fork(void);
+int setsid(void);
+int dup2(int, int);
+int close(int);
+int execvp(const char *, char *const[]);
+void _exit(int);
+int waitpid(int, int *, int);
+#if defined(__APPLE__)
+#define GET_SIZE 0x40087468UL
+#define SET_SIZE 0x80087467UL
+#define TAKE_TTY 0x20007461UL
+#else
+#define GET_SIZE 0x5413UL
+#define SET_SIZE 0x5414UL
+#define TAKE_TTY 0x540EUL
+#endif
+int pty_open(int *master, int *slave, unsigned short *size) {
+	struct winsize w = {size[0], size[1], size[2], size[3]};
+	return openpty(master, slave, 0, 0, &w);
+}
+int pty_get_size(int fd, unsigned short *size) {
+	struct winsize w;
+	int rc = ioctl(fd, GET_SIZE, &w);
+	size[0] = w.row; size[1] = w.col; size[2] = w.xpixel; size[3] = w.ypixel;
+	return rc;
+}
+int pty_set_size(int fd, unsigned short *size) {
+	struct winsize w = {size[0], size[1], size[2], size[3]};
+	return ioctl(fd, SET_SIZE, &w);
+}
+/* Between fork and exec the child makes only async-signal-safe calls. */
+int pty_spawn(int master, int slave, char *const argv[]) {
+	int pid = fork();
+	if (pid != 0) return pid;
+	setsid();
+	ioctl(slave, TAKE_TTY, 0);
+	dup2(slave, 0); dup2(slave, 1); dup2(slave, 2);
+	if (slave > 2) close(slave);
+	close(master);
+	execvp(argv[0], argv);
+	_exit(127);
+	return -1;
+}
+/* The exit status once the child has exited, or -1 while it runs. */
+int pty_reap(int pid) {
+	int status = 0;
+	if (waitpid(pid, &status, 1) != pid) return -1;
+	if ((status & 0x7f) == 0) return (status >> 8) & 0xff;
+	return 128 + (status & 0x7f);
+}
+`;
+
+function loadShim() {
+	// TinyCC reads its source from disk, which a compiled executable's embedded
+	// files are not on. A private directory of its own each time, so nothing
+	// another user left in a shared temp directory is ever compiled.
+	const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-pty-'));
+	try {
+		const source = path.join(dir, 'shim.c');
+		writeFileSync(source, SHIM, {mode: 0o600, flag: 'wx'});
+		return cc({
+			source,
+			library: process.platform === 'darwin' ? [] : ['util'],
+			symbols: {
+				pty_open: {args: ['ptr', 'ptr', 'ptr'], returns: 'int'},
+				pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
+				pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
+				pty_spawn: {args: ['int', 'int', 'ptr'], returns: 'int'},
+				pty_reap: {args: ['int'], returns: 'int'},
+			},
+		}).symbols;
+	} finally {
+		rmSync(dir, {recursive: true, force: true});
+	}
+}
+
+let shim: ReturnType<typeof loadShim> | undefined;
+function libc() {
+	shim ??= loadShim();
+	return shim;
+}
+
+export type WindowSize = {
+	rows: number;
+	cols: number;
+	xPixels: number;
+	yPixels: number;
+};
+
+function toWords(size: WindowSize): Uint16Array {
+	return Uint16Array.of(size.rows, size.cols, size.xPixels, size.yPixels);
+}
+
+/** The window size of the terminal on `fd`, pixels included. */
+export function windowSize(fd: number): WindowSize | undefined {
+	const words = new Uint16Array(4);
+	if (libc().pty_get_size(fd, ptr(words)) !== 0) return undefined;
+	const [rows = 0, cols = 0, xPixels = 0, yPixels = 0] = words;
+	return {rows, cols, xPixels, yPixels};
+}
+
+export type Pty = {master: number; slave: number};
+
+export function openPty(size: WindowSize): Pty {
+	const master = new Int32Array(1);
+	const slave = new Int32Array(1);
+	if (libc().pty_open(ptr(master), ptr(slave), ptr(toWords(size))) !== 0)
+		throw new Error('openpty failed');
+	return {master: master[0]!, slave: slave[0]!};
+}
+
+/** Resizes the pty; its program gets SIGWINCH. */
+export function resizePty(pty: Pty, size: WindowSize): void {
+	libc().pty_set_size(pty.master, ptr(toWords(size)));
+}
+
+/**
+ * Runs a program in a session of its own whose controlling terminal is the
+ * pty, so job control and Ctrl-C work in it as in any terminal. Returns its pid.
+ */
+export function spawnOnPty(pty: Pty, argv: string[]): number {
+	const strings = argv.map(arg => Buffer.from(`${arg}\0`));
+	const pointers = new BigUint64Array(argv.length + 1);
+	for (const [index, string] of strings.entries())
+		pointers[index] = BigInt(ptr(string));
+	const pid = libc().pty_spawn(pty.master, pty.slave, ptr(pointers));
+	if (pid < 0) throw new Error('fork failed');
+	return pid;
+}
+
+/** The program's exit status once it has exited. */
+export function exitStatus(pid: number): number | undefined {
+	const status = libc().pty_reap(pid);
+	return status < 0 ? undefined : status;
+}

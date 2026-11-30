@@ -158,14 +158,12 @@ import type {
 	StartPolicy,
 } from './backend-port.ts';
 import {
+	FRAME_GRAPHICS_FILES_FLAG,
+	drawsKittyGraphics,
 	graphicsEnvironmentArgs,
+	isRemoteTerminal,
 	type OuterTerminal,
 } from './companion-graphics-env.ts';
-import {
-	graphicsWatchArgs,
-	resumeAllPanes,
-	graphicsHookArgs,
-} from './graphics-pause.ts';
 import {
 	MAIN_PANE,
 	SPLIT_LIST_FORMAT,
@@ -239,7 +237,11 @@ import {
 	type ProgramStatusDao,
 } from './program-status-monitor.ts';
 import type {ResumePane} from './program-resume.ts';
-import {launchFiles, type PaneLaunch} from './resume-launch.ts';
+import {
+	launchFiles,
+	type PaneLaunch,
+	type PaneLaunchFiles,
+} from './resume-launch.ts';
 import type {SplitArrangement} from './resume-records-sqlite.ts';
 import {ResumePanes} from './resume-panes.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
@@ -323,7 +325,7 @@ export function respawnCompanionPane(
 		// has cd'd elsewhere in the pane.
 		'-c',
 		'#{session_path}',
-		...buildShellLaunchArgs(command, false, launchFiles(launch)),
+		...companionLaunchArgs(command, launchFiles(launch)),
 	];
 	const result = runner(
 		launch
@@ -603,6 +605,7 @@ const awaitingFrames = new Set<string>();
 function awaitingFrameCommand(title: string): string {
 	return [
 		...internalEntryCommand('--internal-pane-frame', 'pane-frame-cli'),
+		...frameGraphicsFlags(),
 		'--title',
 		title,
 		'--await',
@@ -658,6 +661,7 @@ function frameHostCommand(
 ): string {
 	return [
 		...internalEntryCommand('--internal-pane-frame', 'pane-frame-cli'),
+		...frameGraphicsFlags(),
 		...(title === undefined ? [] : ['--title', title]),
 		'--',
 		'/bin/sh',
@@ -3998,7 +4002,7 @@ function companionSessionArgs(
 		'-c',
 		tmuxFormatLiteral(launch.cwd),
 		...envFlags(launch.env),
-		...launchArgv(launch, launchFiles(resume)),
+		...companionLaunchArgs(launch.command, launchFiles(resume)),
 		...(resume
 			? [
 					';',
@@ -4012,28 +4016,61 @@ function companionSessionArgs(
 			: []),
 		...hideStatusBarArgs(sessionName),
 		...INNER_SERVER_KEEP_ALIVE_ARGS,
-		...graphicsPausingArgs(exactSessionTarget(sessionName)).flatMap(args => [
-			';',
-			...args,
-		]),
 	];
 }
 
-function graphicsPausingArgs(target: string): string[][] {
-	const socket = statusSocket();
-	return [...graphicsHookArgs(socket), graphicsWatchArgs(target, socket)];
+// terminal-browser sends its frames as files itself, and finds its own tmux
+// pane by the tty it runs on, which under the proxy would be the proxy's.
+const UNPROXIED_PROGRAMS = new Set(['terminal-browser']);
+
+function programOf(command: string): string {
+	const words = command.trim().split(/\s+/);
+	const program = words.find(word => !/^[A-Za-z_]\w*=/.test(word)) ?? '';
+	return program.split('/').at(-1) ?? '';
 }
 
 /**
- * Readies companion panes for Kitty graphics: tells their programs whether the
- * user's terminal draws them, starts graphics pausing for panes made before it
- * existed, and resumes any pane a TUI that quit left paused.
+ * How a companion pane runs `command`: under the graphics proxy, which turns
+ * the images a program draws into file uploads before the inner tmux parses
+ * them. An empty command leaves a login shell, under the proxy too.
  */
+export function companionLaunchArgs(
+	command: string,
+	files: PaneLaunchFiles = {},
+): string[] {
+	const launch = buildShellLaunchArgs(command, false, files);
+	if (UNPROXIED_PROGRAMS.has(programOf(command))) return launch;
+	return [
+		...internalEntryCommand('--internal-graphics-proxy', 'graphics-proxy-cli'),
+		'--',
+		...launch,
+	];
+}
+
+// Whether this TUI's terminal reads image uploads from files. Each frame is
+// told on its command line, as asking tmux from twelve frames starting at
+// once took them seconds.
+let terminalReadsFiles = false;
+
+export function frameGraphicsFlags(): string[] {
+	return terminalReadsFiles ? [FRAME_GRAPHICS_FILES_FLAG] : [];
+}
+
+/** Tells companion programs whether the user's terminal draws Kitty graphics. */
 export async function prepareCompanionGraphics(
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<void> {
 	try {
-		await watchCompanionGraphics(run, await outerTerminal(run));
+		const terminal = await outerTerminal(run);
+		terminalReadsFiles =
+			drawsKittyGraphics(terminal) && !isRemoteTerminal(process.env);
+		await run(
+			innerTmuxArgs(
+				graphicsEnvironmentArgs(terminal, process.env).flatMap((args, index) =>
+					index === 0 ? args : [';', ...args],
+				),
+			),
+		);
 	} catch (error) {
 		log.warn(`Cannot prepare companion graphics: ${String(error)}`);
 	}
@@ -4057,40 +4094,6 @@ async function outerTerminal(run: AsyncTmuxRunner): Promise<OuterTerminal> {
 			.map(line => line.split('\t'))
 			.find(([control]) => control === '0') ?? [];
 	return {type, name};
-}
-
-async function watchCompanionGraphics(
-	run: AsyncTmuxRunner,
-	terminal: OuterTerminal,
-): Promise<void> {
-	const panes = await run(
-		innerTmuxArgs([
-			'list-panes',
-			'-a',
-			'-F',
-			'#{pane_id}\t#{session_name}\t#{pane_pipe}',
-		]),
-	);
-	const unwatched = panes
-		.split('\n')
-		.map(line => line.split('\t'))
-		.filter(
-			([, session = '', piped]) =>
-				session.startsWith('companion-') && piped === '0',
-		)
-		.map(([pane = '']) => pane);
-	const socket = statusSocket();
-	const commands = [
-		...graphicsEnvironmentArgs(terminal, process.env),
-		...graphicsHookArgs(socket),
-		...unwatched.map(pane => graphicsWatchArgs(pane, socket)),
-	];
-	await run(
-		innerTmuxArgs(
-			commands.flatMap((args, index) => (index === 0 ? args : [';', ...args])),
-		),
-	);
-	await resumeAllPanes(async args => run(innerTmuxArgs(args)));
 }
 
 export type CreateSplitResult =
