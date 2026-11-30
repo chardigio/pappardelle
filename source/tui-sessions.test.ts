@@ -400,6 +400,18 @@ const RAIL_CLEARED = [
 		'-t',
 		'%3',
 		'client-focus-out[7501003]',
+		';',
+		'set-hook',
+		'-u',
+		'-t',
+		'%3',
+		'client-attached[7501003]',
+		';',
+		'set-hook',
+		'-u',
+		'-t',
+		'%3',
+		'client-session-changed[7501003]',
 	],
 ];
 

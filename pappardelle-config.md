@@ -1138,6 +1138,7 @@ sous_chef:
   enabled: true # default: false
   agent_profile: claude # default: the top-level agent_profile
   key: M-s # default: M-s; false or '' turns it off
+  terminal_status: sous_chef # default: sous_chef; all or off
 ```
 
 ```typescript
@@ -1145,8 +1146,11 @@ sous_chef?: {
 	enabled?: boolean;
 	agent_profile?: string;
 	key?: string | false;
+	terminal_status?: 'sous_chef' | 'all' | 'off';
 };
 ```
+
+`sous_chef.terminal_status` sets which spaces the TUI reports to its terminal as [program status](README.md#program-status). `sous_chef` (the default) reports only the main space, so a terminal that notifies when a turn finishes does so for the coordinator, not for every agent running in parallel. `all` reports every space, and `off` reports nothing.
 
 | Field           | Type              | Default                   | Description                                                                                                                                                                                                                   |
 | --------------- | ----------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

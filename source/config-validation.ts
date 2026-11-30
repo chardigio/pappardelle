@@ -11,6 +11,7 @@ import {
 } from './builtin-agents.ts';
 import type {AgentProfileConfig, PappardelleConfig} from './config.ts';
 import {ConfigValidationError} from './config-errors.ts';
+import {TERMINAL_STATUS_SCOPES} from './terminal-status-scope.ts';
 import {
 	AGENT_PROFILE_LAUNCH_FIELDS,
 	builtinAgentDefaults,
@@ -801,7 +802,9 @@ function validateSousChef(
 	agentProfileNames: Set<string>,
 ): string[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return ['sous_chef: must be a map (enabled, agent_profile, key)'];
+		return [
+			'sous_chef: must be a map (enabled, agent_profile, key, terminal_status)',
+		];
 	}
 	const sousChef = value as Record<string, unknown>;
 	const errors: string[] = [];
@@ -830,6 +833,15 @@ function validateSousChef(
 	) {
 		errors.push(
 			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
+		);
+	}
+	const terminalStatus = sousChef['terminal_status'];
+	if (
+		terminalStatus !== undefined &&
+		!(TERMINAL_STATUS_SCOPES as readonly unknown[]).includes(terminalStatus)
+	) {
+		errors.push(
+			`sous_chef.terminal_status: must be one of ${TERMINAL_STATUS_SCOPES.join(', ')}`,
 		);
 	}
 	return errors;

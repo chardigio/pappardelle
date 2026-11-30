@@ -117,6 +117,7 @@ import {
 	getRepoRoot,
 	getMainRepoRoot,
 	getSousChefKey,
+	getTerminalStatusScope,
 	getRepoName,
 	getKeybindings,
 	getResolvedWatchlists,
@@ -207,6 +208,7 @@ import {
 	takePendingSplitSync,
 	closeCompanionSplitPanes,
 	companionSplitPaneIds,
+	watchStatusResync,
 	watchTerminalFocus,
 } from './tmux.ts';
 import {rendererOutput} from './renderer-output.ts';
@@ -274,10 +276,6 @@ const VIEW_SETTLE_MS = 400;
 
 // Long enough for one clear to reach the terminal; quitting waits no longer.
 const QUIT_REPORT_DRAIN_MS = 200;
-
-// tmux passes nothing on for a pane that was gone a moment ago, and a client
-// that missed reports has no other way to get them back.
-const STATUS_RESYNC_MS = 10_000;
 
 /**
  * Workspace sessions stay alive; only the layout closes. The terminal keeps a
@@ -2768,21 +2766,25 @@ export default function App({
 			rows.filter(row => isSpaceRow(row)).map(row => row.space),
 			unread.names,
 			space => railLabel(space) ?? space.name,
+			getTerminalStatusScope(configMemo),
 		);
-	}, [railGrouped, displaySpaces, railGroups, unread, railLabel]);
+	}, [railGrouped, displaySpaces, railGroups, unread, railLabel, configMemo]);
 	const statusReportsRef = useRef(statusReports);
 	statusReportsRef.current = statusReports;
 	useEffect(() => {
 		statusReporter.update(statusReports);
 	}, [statusReporter, statusReports]);
-	useEffect(() => {
-		const interval = setInterval(() => {
-			statusReporter.resync(statusReportsRef.current);
-		}, STATUS_RESYNC_MS);
-		return () => {
-			clearInterval(interval);
-		};
-	}, [statusReporter]);
+	// Rex announces every report it gets, so records are sent again only to a
+	// client that missed them, never on a timer.
+	useEffect(
+		() =>
+			listPaneId
+				? watchStatusResync(listPaneId, () => {
+						statusReporter.resync(statusReportsRef.current);
+					})
+				: undefined,
+		[listPaneId, statusReporter],
+	);
 	const allRows =
 		railRows ??
 		(isSearching ? searchRailRows(activeSpaces) : flatRailRows(activeSpaces));

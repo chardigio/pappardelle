@@ -9,6 +9,7 @@ import {
 	type ProgramReport,
 	type ProgramState,
 } from './program-status.ts';
+import type {TerminalStatusScope} from './terminal-status-scope.ts';
 import type {SpaceData} from './types.ts';
 
 const log = createLogger('status-report');
@@ -68,7 +69,6 @@ function childReport(
 	return {
 		state,
 		id: space.name,
-		...(info?.app ? {app: info.app} : {}),
 		...(state === 'blocked' && info?.kind ? {kind: info.kind} : {}),
 		...((state === 'working' || state === 'blocked') &&
 		info?.progress !== undefined
@@ -79,17 +79,29 @@ function childReport(
 	};
 }
 
+function reportedSpaces(
+	rows: readonly SpaceData[],
+	scope: TerminalStatusScope,
+): readonly SpaceData[] {
+	if (scope === 'all') return rows;
+	if (scope === 'off') return [];
+	return rows.filter(space => space.isMainWorktree);
+}
+
 /**
- * One child record per space with a known status, in rail order, then the
- * root record for the most urgent of them. Ties go to the higher row.
+ * One child record per space in `scope` with a known status, in rail order,
+ * then the root record for the most urgent of them. Ties go to the higher row.
+ * Children carry no `app`: they inherit the root's, so the terminal's icon for
+ * the TUI doesn't change with whichever agent reported last.
  */
 export function spaceStatusReports(
 	rows: readonly SpaceData[],
 	unread: ReadonlySet<string>,
 	labelOf: (space: SpaceData) => string,
+	scope: TerminalStatusScope,
 ): ProgramReport[] {
 	const children: Array<{report: ProgramReport; label: string}> = [];
-	for (const space of rows) {
+	for (const space of reportedSpaces(rows, scope)) {
 		// A key kept as typed may not fit the protocol's id grammar; such a space
 		// is left out rather than renamed onto an id another space could share.
 		if (space.isPending || !ID_SEGMENT_PATTERN.test(space.name)) continue;
@@ -122,7 +134,8 @@ export function spaceStatusReports(
 /**
  * Keeps the terminal's records in step with the spaces. tmux passes a report
  * on only while it can, so a write the renderer refused is retried at the next
- * update, and `resync` rebuilds everything for a client that missed reports.
+ * update, and `resync` rebuilds everything for a client that missed reports. The
+ * terminal announces every report it gets, so nothing is sent again on a timer.
  */
 export class StatusReporter {
 	private readonly sent = new Map<string, ProgramReport>();

@@ -40,7 +40,7 @@ try {
 	repo = getRepoName();
 	writeFileSync(
 		path.join(harness.root, '.pappardelle.yml'),
-		'version: 1\ndefault_profile: fixture\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
+		'version: 1\ndefault_profile: fixture\nsous_chef:\n  terminal_status: all\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
 	);
 	assert.equal(
 		getResolvedWatchlists(loadConfig()).length,

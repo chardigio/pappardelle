@@ -6,6 +6,7 @@ import {
 	type ProgramStatusInfo,
 } from './program-status.ts';
 import {spaceStatusReports, StatusReporter} from './status-report.ts';
+import type {TerminalStatusScope} from './terminal-status-scope.ts';
 import type {SpaceData} from './types.ts';
 
 function space(
@@ -18,8 +19,11 @@ function space(
 
 const label = (row: SpaceData) =>
 	row.name === 'main' ? '⌂ pappardelle' : row.name;
-const reports = (rows: SpaceData[], unread: string[] = []) =>
-	spaceStatusReports(rows, new Set(unread), label);
+const reports = (
+	rows: SpaceData[],
+	unread: string[] = [],
+	scope: TerminalStatusScope = 'all',
+) => spaceStatusReports(rows, new Set(unread), label, scope);
 const stateOf = (list: ProgramReport[], id: string) =>
 	list.find(report => report.id === id)?.state;
 
@@ -71,7 +75,6 @@ test('a blocked space carries its kind, message and app, titled with its issue',
 	expect(child).toStrictEqual({
 		state: 'blocked',
 		id: 'STA-1',
-		app: 'codex',
 		kind: 'permission',
 		progress: 30,
 		title: 'STA-1 Ship it',
@@ -97,6 +100,31 @@ test('the root record carries the most urgent space, ties going to the higher ro
 	]);
 	expect(working.at(-1)?.message).toBe('⌂ pappardelle: Reading');
 	expect(working[0]?.title).toBe('⌂ pappardelle');
+});
+
+test('children carry no app, so the terminal shows the root app whichever agent reported', () => {
+	const list = reports([
+		space('A', {status: 'working', app: 'claude-code'}),
+		space('B', {status: 'idle', app: 'codex'}),
+	]);
+	expect(list.slice(0, -1).map(report => report.app)).toStrictEqual([
+		undefined,
+		undefined,
+	]);
+	expect(list.at(-1)?.app).toBe('pappardelle');
+});
+
+test('the sous_chef scope reports only the main space, and off reports nothing', () => {
+	const rows = [
+		space('main', {status: 'idle'}, {isMainWorktree: true}),
+		space('A', {status: 'blocked', kind: 'permission'}),
+	];
+	const sousChef = reports(rows, ['main'], 'sous_chef');
+	expect(sousChef.map(report => [report.id, report.state])).toStrictEqual([
+		['main', 'done'],
+		['', 'done'],
+	]);
+	expect(reports(rows, [], 'off')).toStrictEqual([]);
 });
 
 function recorder(accept: () => boolean = () => true) {
