@@ -1,4 +1,4 @@
-import type {ColorInput} from '@opentui/core';
+import type {ColorInput, WidthMethod} from '@opentui/core';
 import stringWidth from 'string-width';
 import {terminalColor, textAttributes} from '../../source/tui-style.ts';
 import {truncateToWidth} from '../../source/truncate-to-width.ts';
@@ -36,6 +36,12 @@ export type Seg = {
  * pipeline and PR glyphs carry failures, so they outrank the title's minimum.
  */
 export const DROP = {decoration: 1, age: 1, comments: 2, pipeline: 3} as const;
+
+/**
+ * tmux forces the unicode width method, and the offscreen renderer uses it
+ * too, so every frame is laid out the way the rail draws inside tmux.
+ */
+export const WIDTH_METHOD: WidthMethod = 'unicode';
 
 /** Cells a title keeps before a row starts giving up its extras. */
 export const MIN_SHRINK = 6;
@@ -92,7 +98,7 @@ export function Line({
 	const shrink = sized.find(seg => seg.shrink);
 	if (over > 0 && shrink?.text) {
 		const target = Math.max(1, stringWidth(shrink.text) - over);
-		shrink.text = truncateToWidth(shrink.text, target);
+		shrink.text = truncateToWidth(shrink.text, target, WIDTH_METHOD);
 		over = width(sized) - cols;
 	}
 

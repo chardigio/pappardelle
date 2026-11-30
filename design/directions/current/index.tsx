@@ -81,6 +81,7 @@ export function CurrentConfirm({destructive}: ConfirmProps) {
 			title="Close Space"
 			message="Close space PAP-390?"
 			detail="The worktree and git branch will remain on disk."
+			isDestructive
 			onConfirm={noop}
 			onCancel={noop}
 		/>
@@ -89,6 +90,7 @@ export function CurrentConfirm({destructive}: ConfirmProps) {
 			title="Update Pappardelle"
 			message="Update from v0.8.0 to v0.9.0?"
 			detail="Downloads and runs the installer, then restarts Pappardelle."
+			isDestructive={false}
 			onConfirm={noop}
 			onCancel={noop}
 		/>

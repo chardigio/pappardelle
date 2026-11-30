@@ -1,9 +1,13 @@
 import stringWidth from 'string-width';
 import {resolveEmojiSlot} from '../../source/emoji-rail-width.ts';
-import {maybeStripSkinTones} from '../../source/tmux-skin-tone.ts';
+import {
+	maybeStripSkinTones,
+	tmuxDrawsSkinToneWide,
+} from '../../source/tmux-skin-tone.ts';
 import {truncateToWidth} from '../../source/truncate-to-width.ts';
 import type {PipelineStatus} from '../../source/providers/types.ts';
 import type {FleetSpace} from '../fixtures.ts';
+import {WIDTH_METHOD} from './line.tsx';
 
 /** Agent state as a direction draws it: one case per visual treatment. */
 export type AgentState =
@@ -90,7 +94,9 @@ export function describeSpace(space: FleetSpace): RowModel {
 	const state = agentState(space);
 	const issue = space.linearIssue ?? space.trackerIssue;
 	const status = space.programStatus;
-	const slot = resolveEmojiSlot(maybeStripSkinTones(space.profileEmoji));
+	const slot = resolveEmojiSlot(
+		maybeStripSkinTones(space.profileEmoji, tmuxDrawsSkinToneWide()),
+	);
 	const pipeline = space.railStatus?.pipeline ?? undefined;
 	const tool =
 		status?.tool && status.tool !== 'AskUserQuestion' ? status.tool : undefined;
@@ -117,7 +123,7 @@ export function describeSpace(space: FleetSpace): RowModel {
 
 /** Pads or clips text to exactly `cells` terminal cells. */
 export function fit(text: string, cells: number): string {
-	const clipped = truncateToWidth(text, cells);
+	const clipped = truncateToWidth(text, cells, WIDTH_METHOD);
 	return clipped + ' '.repeat(Math.max(0, cells - stringWidth(clipped)));
 }
 

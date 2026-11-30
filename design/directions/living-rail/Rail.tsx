@@ -11,7 +11,14 @@ import {
 	type Look,
 } from '../../kit/color.ts';
 import {terminalColor} from '../../../source/tui-style.ts';
-import {Block, DROP, dropExtras, Line, type Seg} from '../../kit/line.tsx';
+import {
+	Block,
+	DROP,
+	dropExtras,
+	Line,
+	WIDTH_METHOD,
+	type Seg,
+} from '../../kit/line.tsx';
 import {
 	cycle,
 	ease,
@@ -239,7 +246,7 @@ function rowBlock(
 			? cols - prefixCells + stringWidth(row.key)
 			: cols - prefixCells - rightCells,
 	);
-	const title = truncateToWidth(row.title, titleCells);
+	const title = truncateToWidth(row.title, titleCells, WIDTH_METHOD);
 
 	// A highlight band sweeps the title whenever the agent says something new.
 	const shimmering =
@@ -280,7 +287,7 @@ function rowBlock(
 	// Every row with something to say shows it, so moving the selection never
 	// reflows the list.
 	if (row.detail) {
-		const detailText = truncateToWidth(row.detail, cols - 6);
+		const detailText = truncateToWidth(row.detail, cols - 6, WIDTH_METHOD);
 		lines.push([
 			{text: '    '},
 			{text: '› ', fg: paint(tokens.live, look)},
