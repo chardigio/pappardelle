@@ -113,7 +113,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_run',
 		description:
-			"Run a command in a pane of a space's companion, replacing what runs there. An existing pane restarts with the new command, so running again with the same name doesn't add a pane. A missing pane is split off main, and the TUI shows it in a framed pane of its own. Use a named split for an app, dev server or test watcher so the user can watch it start. The result says whether the TUI is showing it or when it will",
+			"Run a command in a pane of a space's companion, replacing what runs there. An existing pane restarts with the new command, so running again with the same name doesn't add a pane. A missing pane is split off main, and the TUI shows it in a framed pane of its own. Check companion_list and companion_read first and reuse a pane that already shows what you need; add a split only when none does. Use a named split for an app, dev server or test watcher so the user can watch it start. The result says whether the TUI is showing it or when it will",
 		inputSchema: {
 			command: z
 				.string()

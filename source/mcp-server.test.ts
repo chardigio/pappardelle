@@ -263,6 +263,12 @@ test('instructions fit before Claude Code truncates them', () => {
 		workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo').length < 3000,
 	).toBe(true);
 	expect(
+		workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo', {
+			sousChef: true,
+			sousChefTakesSendMessage: true,
+		}).length < 3000,
+	).toBe(true);
+	expect(
 		workspaceInstructions(undefined, 'repo', {
 			sousChef: true,
 			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
