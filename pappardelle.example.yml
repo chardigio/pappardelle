@@ -106,6 +106,12 @@ team_prefix: ENG
 #   agent_profile: claude   # Default: the top-level agent_profile
 #   key: M-s                # Jumps to the sous-chef. false or '' turns it off
 
+# How spaces show in the terminal Pappardelle runs in (OSC 7501 program
+# status, e.g. Rex's tab and session picker), and which can make it notify.
+# sous_chef (default): every space shows, only the sous-chef rings on done,
+# blocked or error. all: every space can ring. off: nothing is reported.
+# status_notifications: sous_chef
+
 # Override the ticket-rail color for named issue statuses. Names match
 # case-insensitively; values are hex (#rgb / #rrggbb) or an ANSI color name
 # (red, cyan, blueBright, ...). Any status you leave out keeps the color the
