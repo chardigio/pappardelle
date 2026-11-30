@@ -98,7 +98,9 @@ try {
 		if (event.type === 'report') reported.push(event.report);
 	});
 	const reportedFor = (id: string) =>
-		reported.filter(report => report.id === id).map(report => report.state);
+		reported
+			.filter(report => report.id.endsWith(`.${id}`))
+			.map(report => report.state);
 	view = await render(
 		React.createElement(App, {
 			daos,

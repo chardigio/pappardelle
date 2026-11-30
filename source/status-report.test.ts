@@ -24,8 +24,9 @@ const reports = (
 	unread: string[] = [],
 	scope: StatusNotificationsMode = 'all',
 ) => spaceStatusReports(rows, new Set(unread), label, scope);
-const stateOf = (list: ProgramReport[], id: string) =>
-	list.find(report => report.id === id)?.state;
+// Child ids lead with the space's rail position, such as 01.A.
+const stateOf = (list: ProgramReport[], key: string) =>
+	list.find(report => report.id.endsWith(`.${key}`))?.state;
 
 test('unread reports done, and a native done that has been seen reports idle', () => {
 	const list = reports(
@@ -74,7 +75,7 @@ test('a blocked space carries its kind, message and app, titled with its issue',
 	]);
 	expect(child).toStrictEqual({
 		state: 'blocked',
-		id: 'STA-1',
+		id: '01.STA-1',
 		kind: 'permission',
 		progress: 30,
 		title: 'STA-1 Ship it',
@@ -137,21 +138,21 @@ test('under the sous_chef scope only the main space reports states the terminal 
 		})),
 	).toStrictEqual([
 		{
-			id: 'A',
+			id: '01.A',
 			state: 'idle',
 			kind: undefined,
 			progress: undefined,
 			message: 'blocked: Approve rm build/',
 		},
 		{
-			id: 'B',
+			id: '02.B',
 			state: 'idle',
 			kind: undefined,
 			progress: undefined,
 			message: 'done',
 		},
 		{
-			id: 'C',
+			id: '03.C',
 			state: 'working',
 			kind: undefined,
 			progress: undefined,
@@ -168,11 +169,20 @@ test('under the sous_chef scope only the main space reports states the terminal 
 	]);
 });
 
+test("the terminal's sort by id keeps the rail's order", () => {
+	const keys = Array.from({length: 12}, (_, index) => `S-${12 - index}`);
+	const ids = reports(keys.map(key => space(key, {status: 'idle'})))
+		.slice(0, -1)
+		.map(report => report.id);
+	expect(ids.toSorted()).toStrictEqual(ids);
+	expect(ids.map(id => id.slice(id.indexOf('.') + 1))).toStrictEqual(keys);
+});
+
 test('a quiet space alone gets no root record, and off reports nothing', () => {
 	const rows = [space('A', {status: 'blocked', kind: 'question'})];
 	expect(
 		reports(rows, [], 'sous_chef').map(report => [report.id, report.state]),
-	).toStrictEqual([['A', 'idle']]);
+	).toStrictEqual([['01.A', 'idle']]);
 	expect(reports(rows, [], 'off')).toStrictEqual([]);
 });
 

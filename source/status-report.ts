@@ -62,13 +62,14 @@ function childReport(
 	space: SpaceData,
 	state: ProgramState,
 	label: string,
+	id: string,
 ): ProgramReport {
 	const info = space.programStatus;
 	const issueTitle = (space.trackerIssue ?? space.linearIssue)?.title;
 	const message = info?.message ?? info?.tool;
 	return {
 		state,
-		id: space.name,
+		id,
 		...(state === 'blocked' && info?.kind ? {kind: info.kind} : {}),
 		...((state === 'working' || state === 'blocked') &&
 		info?.progress !== undefined
@@ -110,21 +111,37 @@ export function spaceStatusReports(
 	scope: StatusNotificationsMode,
 ): ProgramReport[] {
 	if (scope === 'off') return [];
+	const reported = rows.flatMap(space => {
+		const state = space.isPending
+			? undefined
+			: reportedState(space, unread.has(space.name));
+		return state ? [{space, state}] : [];
+	});
+	// Under the sous_chef scope the sous-chef is the root record, not a child.
+	const isRoot = (space: SpaceData) =>
+		scope === 'sous_chef' && space.isMainWorktree === true;
+	// The terminal lists child records by id, so each id leads with the space's
+	// place in the rail to keep the rail's order there.
+	const digits = Math.max(
+		2,
+		String(reported.filter(({space}) => !isRoot(space)).length).length,
+	);
+	let position = 0;
 	const children: ProgramReport[] = [];
 	const ringing: Array<{report: ProgramReport; label: string}> = [];
-	for (const space of rows) {
+	for (const {space, state} of reported) {
+		const id = isRoot(space)
+			? space.name
+			: `${String(++position).padStart(digits, '0')}.${space.name}`;
 		// A key kept as typed may not fit the protocol's id grammar; such a space
 		// is left out rather than renamed onto an id another space could share.
-		if (space.isPending || !ID_SEGMENT_PATTERN.test(space.name)) continue;
-		const state = reportedState(space, unread.has(space.name));
-		if (!state) continue;
+		if (!ID_SEGMENT_PATTERN.test(id)) continue;
 		const label = labelOf(space);
-		const report = childReport(space, state, label);
+		const report = childReport(space, state, label, id);
 		if (scope === 'all') {
 			children.push(report);
 			ringing.push({report, label});
-		} else if (space.isMainWorktree) {
-			// The root record follows the sous-chef alone, so a child would repeat it.
+		} else if (isRoot(space)) {
 			ringing.push({report, label});
 		} else {
 			children.push(quietReport(report));
