@@ -2,12 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
-import {
-	SESSION_LABEL,
-	envArgsToMap,
-	terminalLabels,
-	terminalName,
-} from './terminals.ts';
+import {envArgsToMap, terminalName} from './terminals.ts';
 
 // herdr refuses a name that is not 1-32 of [a-z0-9-_.], or that looks like a
 // terminal address (`t7`). These are the shapes Pappardelle actually meets.
@@ -57,13 +52,6 @@ test('terminalName copes with a name that folds to nothing', () => {
 test('terminalName drops characters hc would reject', () => {
 	const name = terminalName('agent-repo-STA_313:x/y');
 	expect(name).toMatch(LEGAL_NAME);
-});
-
-test('terminalLabels carries the session, kind and repo', () => {
-	const labels = terminalLabels('agent-repo-STA-1', 'companion', 'repo');
-	expect(labels[SESSION_LABEL]).toBe('agent-repo-STA-1');
-	expect(labels['pappardelle.kind']).toBe('companion');
-	expect(labels['pappardelle.repo']).toBe('repo');
 });
 
 test('envArgsToMap folds tmux -e pairs into a map', () => {

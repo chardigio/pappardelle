@@ -44,7 +44,6 @@ import {
 	listRepoTerminals,
 	readScreen,
 	runTerminal,
-	sendKeys,
 	sendKeysSync,
 	sendText,
 	terminalExists,
@@ -256,25 +255,9 @@ export async function sendToHerdrAgent(
 	}
 }
 
-/** `pappardelle send --keys`: press keys in a space's agent. */
-export async function sendKeysToHerdrAgent(
-	issueKey: string,
-	keys: readonly string[],
-	options: {repoName?: string} = {},
-): Promise<'sent' | 'no-session' | 'prompt' | 'failed'> {
-	const sessionName = sessionNames(issueKey, options.repoName).agent;
-	if (!(await terminalExists(sessionName))) return 'no-session';
-	try {
-		await sendKeys(sessionName, keys);
-		return 'sent';
-	} catch (error) {
-		return isBlocked(error) ? 'prompt' : 'failed';
-	}
-}
-
 /**
- * `sendKeysToHerdrAgent`, synchronously: for the supervision path, which
- * presses keys without awaiting and reports a plain outcome.
+ * Press keys in a space's agent, synchronously: for the supervision path,
+ * which presses keys without awaiting and reports a plain outcome.
  */
 export function sendKeysToHerdrAgentSync(
 	issueKey: string,
@@ -336,16 +319,6 @@ export async function herdrAgentScreen(
 	} catch {
 		return null;
 	}
-}
-
-/** The live terminal a session name names, or null. */
-export async function herdrTerminal(
-	issueKey: string,
-	kind: 'agent' | 'companion',
-	repoName?: string,
-): Promise<{address: string; name: string | null} | null> {
-	const terminal = await findTerminal(sessionNames(issueKey, repoName)[kind]);
-	return terminal ? {address: terminal.address, name: terminal.name} : null;
 }
 
 /**

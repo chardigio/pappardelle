@@ -18,23 +18,8 @@ import {herdrCli, isMissing} from './cli.ts';
 /** What herdr calls a pane inside this project. */
 export type HerdrPaneId = string;
 
-export type HerdrLayout = {
-	workspaceId: string;
-	tabId: string;
-	listPaneId: HerdrPaneId;
-	agentPaneId: HerdrPaneId;
-	/** Empty when the screen is too narrow for a companion. */
-	companionPaneId: HerdrPaneId | '';
-};
-
 type RawPane = {
 	pane_id: string;
-	tab_id?: string;
-	workspace_id?: string;
-	focused?: boolean;
-	cwd?: string | null;
-	label?: string | null;
-	terminal_title?: string | null;
 };
 
 type SplitDirection = 'right' | 'down';
@@ -110,76 +95,6 @@ export function toHerdrRatio(newPaneShare: number): number {
 	return Math.round(target * 10_000) / 10_000;
 }
 
-export type PaneListing = {
-	paneId: HerdrPaneId;
-	tabId: string;
-	workspaceId: string;
-	label: string | null;
-	title: string | null;
-	cwd: string | null;
-	focused: boolean;
-};
-
-export async function listPanes(workspaceId: string): Promise<PaneListing[]> {
-	const raw = await herdrCli<{panes?: RawPane[]}>([
-		'pane',
-		'list',
-		'--workspace',
-		workspaceId,
-	]);
-	return (raw.panes ?? []).map(pane => ({
-		paneId: pane.pane_id,
-		tabId: pane.tab_id ?? '',
-		workspaceId: pane.workspace_id ?? workspaceId,
-		label: pane.label ?? null,
-		title: pane.terminal_title ?? null,
-		cwd: pane.cwd ?? null,
-		focused: pane.focused ?? false,
-	}));
-}
-
-export async function getPane(
-	paneId: HerdrPaneId,
-): Promise<PaneListing | null> {
-	try {
-		const raw = await herdrCli<{
-			pane?: RawPane;
-			pane_id?: string;
-		}>(['pane', 'get', paneId]);
-		const {pane} = raw;
-		if (pane) {
-			return {
-				paneId: pane.pane_id,
-				tabId: pane.tab_id ?? '',
-				workspaceId: pane.workspace_id ?? '',
-				label: pane.label ?? null,
-				title: pane.terminal_title ?? null,
-				cwd: pane.cwd ?? null,
-				focused: pane.focused ?? false,
-			};
-		}
-
-		// Some responses are the pane itself rather than a wrapper.
-		if (raw.pane_id) {
-			const self = raw as unknown as RawPane;
-			return {
-				paneId: self.pane_id,
-				tabId: self.tab_id ?? '',
-				workspaceId: self.workspace_id ?? '',
-				label: self.label ?? null,
-				title: self.terminal_title ?? null,
-				cwd: self.cwd ?? null,
-				focused: self.focused ?? false,
-			};
-		}
-
-		return null;
-	} catch (error) {
-		if (isMissing(error)) return null;
-		throw error;
-	}
-}
-
 /** Name the rail's own pane, so a later run can find it again. */
 export async function labelPane(
 	paneId: HerdrPaneId,
@@ -214,41 +129,12 @@ export async function runInPane(
 	await herdrCli(['pane', 'run', paneId, command]);
 }
 
-/** Type text into a pane without pressing Enter. */
-export async function sendTextToPane(
-	paneId: HerdrPaneId,
-	text: string,
-): Promise<void> {
-	await herdrCli(['pane', 'send-text', paneId, text]);
-}
-
 /** Press named keys in a pane. */
 export async function sendKeysToPane(
 	paneId: HerdrPaneId,
 	keys: readonly string[],
 ): Promise<void> {
 	await herdrCli(['pane', 'send-keys', paneId, ...keys]);
-}
-
-/**
- * The pane's text as Pappardelle's screen parsers want it: the last screenful
- * plus recent output, with soft wraps joined. `ansi` keeps escape sequences,
- * which the prompt and composer parsers read.
- */
-export async function readPane(
-	paneId: HerdrPaneId,
-	options: {lines?: number; ansi?: boolean} = {},
-): Promise<string> {
-	const args = ['pane', 'read', paneId, '--source', 'recent-unwrapped'];
-	if (options.lines !== undefined) args.push('--lines', String(options.lines));
-	if (options.ansi) args.push('--format', 'ansi');
-
-	const raw = await herdrCli<{
-		read?: {text?: string};
-		text?: string;
-		content?: string;
-	}>(args);
-	return raw.read?.text ?? raw.text ?? raw.content ?? '';
 }
 
 /**
@@ -284,38 +170,4 @@ export async function paneGeometry(
 	} catch {
 		return null;
 	}
-}
-
-/** Create a workspace for a layout that has none yet, returning its root pane. */
-export async function createWorkspace(options: {
-	label: string;
-	cwd: string;
-	env?: Record<string, string>;
-}): Promise<{workspaceId: string; tabId: string; paneId: HerdrPaneId}> {
-	const args = [
-		'workspace',
-		'create',
-		'--label',
-		options.label,
-		'--cwd',
-		options.cwd,
-	];
-	for (const [name, value] of Object.entries(options.env ?? {})) {
-		args.push('--env', `${name}=${value}`);
-	}
-
-	const raw = await herdrCli<{
-		workspace?: {workspace_id?: string};
-		tab?: {tab_id?: string};
-		root_pane?: {pane_id?: string};
-	}>(args);
-
-	const workspaceId = raw.workspace?.workspace_id;
-	const tabId = raw.tab?.tab_id;
-	const paneId = raw.root_pane?.pane_id;
-	if (!workspaceId || !tabId || !paneId) {
-		throw new Error('workspace create returned an incomplete workspace');
-	}
-
-	return {workspaceId, tabId, paneId};
 }

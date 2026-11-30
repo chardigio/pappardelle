@@ -302,11 +302,11 @@ export async function sendText(
 }
 
 /**
- * `sendKeys`, synchronously, for the callers that run tmux synchronously.
+ * Press named keys (`enter`, `esc`, `ctrl+c`) in order, synchronously, for the
+ * callers that run tmux synchronously.
  *
  * `hc keys` takes a terminal name or address, and the CLI owns the socket
- * handshake, so a blocking spawn is enough. A missing terminal reports the
- * same `not_found` kind as the async path.
+ * handshake, so a blocking spawn is enough.
  */
 export function sendKeysSync(
 	sessionName: string,
@@ -316,18 +316,6 @@ export function sendKeysSync(
 		encoding: 'utf8',
 		timeout: 5000,
 		stdio: ['pipe', 'pipe', 'pipe'],
-	});
-}
-
-/** Press named keys (`enter`, `esc`, `ctrl+c`) in order. */
-export async function sendKeys(
-	sessionName: string,
-	keys: readonly string[],
-): Promise<void> {
-	const terminal = await requireTerminal(sessionName);
-	await coreClient().call('terminal.keys', {
-		terminal: terminal.address,
-		keys: [...keys],
 	});
 }
 
@@ -342,19 +330,6 @@ export async function readScreen(
 		lines,
 	});
 	return raw.text ?? '';
-}
-
-/**
- * The screen with its escape sequences kept, for the parsers that read colour
- * or cursor position. hc's read returns text only, so this asks the underlying
- * pane for its ANSI form when the terminal is one herdr is showing; otherwise
- * the plain screen is all there is.
- */
-export async function readScreenAnsi(
-	sessionName: string,
-	lines = 0,
-): Promise<string> {
-	return readScreen(sessionName, lines);
 }
 
 /**

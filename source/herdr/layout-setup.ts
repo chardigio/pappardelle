@@ -13,7 +13,7 @@
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
 import type {PaneLayout} from '../types.ts';
-import {herdrAttachCommand} from '../backend.ts';
+import {shellQuote} from '../shell-quote.ts';
 import {calculateLayoutForSize, MIN_COMPANION_WIDTH} from '../layout-sizing.ts';
 import {terminalName} from './terminals.ts';
 import {
@@ -47,7 +47,7 @@ const COMPANION_LABEL = 'companion';
  * every other terminal lookup maps it.
  */
 export function herdrViewerCommand(sessionName: string): string {
-	return `${herdrAttachCommand(terminalName(sessionName))} || exec "$SHELL" -l`;
+	return `hc attach ${shellQuote(terminalName(sessionName))} || exec "$SHELL" -l`;
 }
 
 /** The pane ids this function created, so a failed setup can undo them. */

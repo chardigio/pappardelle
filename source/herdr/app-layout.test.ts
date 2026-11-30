@@ -1,9 +1,6 @@
 import {test, expect} from 'bun:test';
 import {
-	findSpace,
 	findTerminalIn,
-	paneHoldingTerminal,
-	panesOfTab,
 	railColumnWidths,
 	viewerPanesAmong,
 } from './app-layout.ts';
@@ -70,35 +67,6 @@ test('findTerminalIn locates a terminal by its address', () => {
 test('findTerminalIn returns null for a terminal the window does not show', () => {
 	expect(findTerminalIn(SPACES, 't404')).toBe(null);
 	expect(findTerminalIn([], 't1')).toBe(null);
-});
-
-test('findSpace finds a space by id', () => {
-	expect(findSpace(SPACES, 'spB')?.name).toBe('other');
-	expect(findSpace(SPACES, 'spZ')).toBe(undefined);
-});
-
-test('panesOfTab lists a tab pane in the window order', () => {
-	expect(panesOfTab(SPACES, 't1')).toStrictEqual(['p1', 'p8', 'p9']);
-	expect(panesOfTab(SPACES, 't2')).toStrictEqual(['p2']);
-	expect(panesOfTab(SPACES, 'nope')).toStrictEqual([]);
-});
-
-// `paneHoldingTerminal` is how a labelled viewer terminal is turned back into
-// the pane it is drawn in, which is what `terminal.show` needs.
-test('paneHoldingTerminal finds the pane a terminal is drawn in', () => {
-	expect(paneHoldingTerminal(SPACES, 't1')).toStrictEqual({
-		spaceId: 'spA',
-		tabId: 'tbRail',
-		paneId: 'p1',
-	});
-	expect(paneHoldingTerminal(SPACES, 't404')).toBe(null);
-});
-
-// The case the caller relies on: a labelled viewer the window is no longer
-// drawing (its tab was closed) has no pane, so the layout makes a new one
-// instead of showing into a pane that is gone.
-test('paneHoldingTerminal is null for a viewer the window stopped showing', () => {
-	expect(paneHoldingTerminal(SPACES, 't-split-tab-closed')).toBe(null);
 });
 
 // The panes the layout may reuse are the ones it labelled. A pane the person

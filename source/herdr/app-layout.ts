@@ -81,35 +81,6 @@ export function findTerminalIn(
 	return null;
 }
 
-/** The space with this id, from a listing. */
-export function findSpace(
-	spaces: readonly AppSpace[],
-	spaceId: string,
-): AppSpace | undefined {
-	return spaces.find(space => space.id === spaceId);
-}
-
-/** The pane ids of the tab holding a terminal, in the window's order. */
-export function panesOfTab(
-	spaces: readonly AppSpace[],
-	terminalId: string,
-): string[] {
-	const location = findTerminalIn(spaces, terminalId);
-	if (!location) return [];
-	const tab = findSpace(spaces, location.spaceId)?.tabs.find(
-		candidate => candidate.id === location.tabId,
-	);
-	return tab ? tab.terminals.map(terminal => terminal.pane) : [];
-}
-
-/** Where a terminal is drawn: its pane, and the space and tab holding it. */
-export function paneHoldingTerminal(
-	spaces: readonly AppSpace[],
-	terminalId: string,
-): {paneId: string; spaceId: string; tabId: string} | null {
-	return findTerminalIn(spaces, terminalId);
-}
-
 /**
  * The rail's own viewer panes, found by the label `pane.split` put on them.
  *
@@ -123,9 +94,7 @@ export async function findViewerPanes(
 ): Promise<{agent: string; companion: string}> {
 	const viewers = await findTerminalsByLabels({[VIEWER_LABEL]: railTerminal});
 	const spaces = await listSpaces();
-	return viewerPanesAmong(viewers, address =>
-		paneHoldingTerminal(spaces, address),
-	);
+	return viewerPanesAmong(viewers, address => findTerminalIn(spaces, address));
 }
 
 /**
@@ -274,24 +243,6 @@ export async function sizeRailColumnsInApp(layout: {
 /** Close a pane the rail split off. */
 export async function closePaneInApp(paneId: string): Promise<void> {
 	await doCommand('pane.close', {pane: paneId});
-}
-
-/** Show a space and a tab, which is how the rail brings its window forward. */
-export async function selectSpaceTab(
-	spaceId: string,
-	tabId: string,
-): Promise<boolean> {
-	try {
-		await doCommand('space.select', {id: spaceId});
-		await doCommand('tab.select', {id: tabId});
-		return true;
-	} catch (error) {
-		log.warn(
-			`Could not show space ${spaceId}, tab ${tabId}`,
-			error instanceof Error ? error : undefined,
-		);
-		return false;
-	}
 }
 
 /** Name the tab the panes live in, so the window's strip reads like the rail. */

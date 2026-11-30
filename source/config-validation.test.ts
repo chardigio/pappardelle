@@ -1681,14 +1681,24 @@ const withBackend = (value: unknown) => ({
 	backend: value,
 });
 
-test('validateConfig accepts the three backends and their aliases', () => {
+test('validateConfig accepts the three backends', () => {
 	expect(() => validateConfig(withBackend('tmux'))).not.toThrow();
 	expect(() => validateConfig(withBackend('herdr'))).not.toThrow();
 	expect(() => validateConfig(withBackend('herdr-app'))).not.toThrow();
 	expect(() => validateConfig({version: 1, profiles: {}})).not.toThrow();
 });
 
-for (const value of ['screen', '', true, 3, null]) {
+for (const value of [
+	'screen',
+	'',
+	'desktop',
+	'hc',
+	'Herdr-App',
+	' herdr ',
+	true,
+	3,
+	null,
+]) {
 	test(`validateConfig rejects backend ${JSON.stringify(value)}`, () => {
 		const error = thrownBy(
 			() => validateConfig(withBackend(value)),

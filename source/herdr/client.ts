@@ -1,16 +1,6 @@
 // JSON-RPC client for herdr-core ("hc"), the terminal runtime that keeps
-// programs alive in terminals of its own, and for the herdr session server
-// that arranges those terminals into workspaces, tabs and panes.
-//
-// Two endpoints matter:
-//   - herdr-core: `$HC_TERMINAL_SOCKET` (default ~/.local/state/herdr-core/
-//     default/default.sock). One message per line, JSON-RPC 2.0, generation 1.
-//     Terminals live here: run, send, keys, read, kill, labels.
-//   - herdr: ~/.config/herdr/herdr.sock. Layout lives here: workspaces, tabs,
-//     panes. Each pane is backed by an hc terminal.
-//
-// Both accept the same line-delimited JSON-RPC shape, so one connection class
-// serves them; only the socket path and method names differ.
+// programs alive in terminals of its own: run, send, keys, read, kill, labels.
+// One message per line, JSON-RPC 2.0, generation 1.
 
 import {connect, type Socket} from 'node:net';
 import {homedir} from 'node:os';
@@ -50,33 +40,15 @@ export function isHerdrMissing(error: unknown): boolean {
 	);
 }
 
-export type HerdrSocket = 'core' | 'session';
-
 /**
- * Where each server keeps its socket. `HC_TERMINAL_SOCKET` lets a caller point
- * at an isolated core (tests, a second machine's core over a tunnel); without
- * it the standard per-user path applies.
+ * Where the core keeps its socket. `HC_TERMINAL_SOCKET` lets a caller point at
+ * an isolated core (tests, a second machine's core over a tunnel); without it
+ * the standard per-user path applies.
  */
-export function herdrSocketPath(
-	which: HerdrSocket,
-	env: NodeJS.ProcessEnv = process.env,
-): string {
-	if (which === 'core') {
-		return (
-			env['HC_TERMINAL_SOCKET'] ??
-			join(
-				homedir(),
-				'.local',
-				'state',
-				'herdr-core',
-				'default',
-				'default.sock',
-			)
-		);
-	}
-
+export function herdrSocketPath(env: NodeJS.ProcessEnv = process.env): string {
 	return (
-		env['HERDR_SOCKET'] ?? join(homedir(), '.config', 'herdr', 'herdr.sock')
+		env['HC_TERMINAL_SOCKET'] ??
+		join(homedir(), '.local', 'state', 'herdr-core', 'default', 'default.sock')
 	);
 }
 
@@ -259,22 +231,8 @@ export class HerdrConnection {
 
 /** The core connection the process shares, opened on first use. */
 let coreConnection: HerdrConnection | null = null;
-let sessionConnection: HerdrConnection | null = null;
 
 export function coreClient(): HerdrConnection {
-	coreConnection ??= new HerdrConnection(herdrSocketPath('core'));
+	coreConnection ??= new HerdrConnection(herdrSocketPath());
 	return coreConnection;
-}
-
-export function sessionClient(): HerdrConnection {
-	sessionConnection ??= new HerdrConnection(herdrSocketPath('session'));
-	return sessionConnection;
-}
-
-/** Drop both connections, so a test or a retry reconnects cleanly. */
-export function resetHerdrConnections(): void {
-	coreConnection?.close();
-	sessionConnection?.close();
-	coreConnection = null;
-	sessionConnection = null;
 }

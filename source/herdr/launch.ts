@@ -16,10 +16,6 @@ const log = createLogger('herdr-launch');
 export type LaunchDeps = {
 	/** Run a herdr CLI command and return its parsed result. */
 	herdr: (args: readonly string[]) => Promise<Record<string, unknown>>;
-	/** Hand the terminal to the herdr client. */
-	attach: () => void;
-	/** Print what happened, for the cases where this returns false. */
-	print: (line: string) => void;
 };
 
 function workspaceLabel(repoName: string): string {

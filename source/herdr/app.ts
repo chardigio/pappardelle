@@ -175,24 +175,6 @@ export async function listSpaces(): Promise<AppSpace[]> {
 	}));
 }
 
-/** `herdr-app status`: what the window is showing. */
-export async function appStatus(): Promise<Record<string, unknown>> {
-	return runHerdrApp(['status']);
-}
-
-/**
- * `true` when the desktop app answers. A window that is not running has no
- * socket, which is the signal to fall back rather than fail.
- */
-export async function appAvailable(): Promise<boolean> {
-	try {
-		await runHerdrApp(['status']);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
 /** A string argument from a `do` answer, or undefined. */
 export function answerField(
 	answer: Record<string, unknown>,
