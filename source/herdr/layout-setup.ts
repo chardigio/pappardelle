@@ -15,6 +15,7 @@ import {startupTrace} from '../startup-trace.ts';
 import type {PaneLayout} from '../types.ts';
 import {shellQuote} from '../shell-quote.ts';
 import {calculateLayoutForSize, MIN_COMPANION_WIDTH} from '../layout-sizing.ts';
+import {describeFailure, succeeded, type HerdrResult} from './failure.ts';
 import {terminalName} from './terminals.ts';
 import {
 	closePane,
@@ -22,9 +23,10 @@ import {
 	focusPane,
 	labelPane,
 	paneGeometry,
-	runInPane,
+	runInPaneResult,
 	sendKeysToPane,
 	splitPane,
+	type HerdrPaneId,
 } from './layout.ts';
 
 /** hc's detach key for an attached viewer. */
@@ -71,80 +73,101 @@ export async function setupHerdrLayout(
 	const done = startupTrace.current?.begin('layout-setup');
 	const {paneId: listPaneId} = workspace;
 	const created: Created = {};
-
-	try {
-		const geometry = await paneGeometry(listPaneId);
-		const totalWidth = geometry?.cols ?? process.stdout.columns ?? 120;
-		const totalHeight = geometry?.rows ?? process.stdout.rows ?? 40;
-		// Same maths as the tmux path: the space count decides the rail's
-		// height, and the pinned main-worktree row is always drawn.
-		const layout = calculateLayoutForSize(totalWidth, totalHeight, spaceCount);
-
-		log.info(
-			`Terminal size: ${totalWidth}x${totalHeight}, layout: ${layout.direction}`,
-		);
-
-		if (layout.direction === 'vertical') {
-			// Rail on top, agent below, no companion.
-			created.agent = await splitPane(listPaneId, 'down', {
-				ratio: share(layout.agentHeight ?? totalHeight / 2, totalHeight),
-				cwd: process.cwd(),
-			});
-		} else {
-			const hasCompanion = (layout.companionWidth ?? 0) >= MIN_COMPANION_WIDTH;
-			const agentWidth = layout.agentWidth ?? 40;
-			const companionWidth = layout.companionWidth ?? 0;
-
-			if (hasCompanion) {
-				// First carve the agent + companion band off the rail, then split
-				// that band so the companion takes the rightmost share.
-				const bandWidth = agentWidth + companionWidth;
-				const band = await splitPane(listPaneId, 'right', {
-					ratio: share(bandWidth, totalWidth),
-					cwd: process.cwd(),
-				});
-				created.agent = band;
-				created.companion = await splitPane(band, 'right', {
-					ratio: share(companionWidth, bandWidth),
-					cwd: process.cwd(),
-				});
-			} else {
-				log.info(
-					`Not enough space for companion pane (need ${MIN_COMPANION_WIDTH}, have ${companionWidth})`,
-				);
-				created.agent = await splitPane(listPaneId, 'right', {
-					ratio: share(agentWidth + companionWidth, totalWidth),
-					cwd: process.cwd(),
-				});
-			}
-		}
-
-		await focusPane(listPaneId).catch(() => undefined);
-		await labelPanes(listPaneId, created);
-
-		done?.();
-		log.info(
-			`Set up pappardelle layout: list=${listPaneId}, agent=${created.agent}, companion=${created.companion ?? '(none)'}`,
-		);
-
-		return {
-			listPaneId,
-			agentViewerPaneId: created.agent!,
-			companionViewerPaneId: created.companion ?? '',
-		};
-	} catch (error) {
+	const split = await splitForLayout(listPaneId, spaceCount, created);
+	if (!split.ok) {
 		log.error(
-			'Failed to set up pappardelle layout',
-			error instanceof Error ? error : undefined,
+			`Failed to set up pappardelle layout: ${describeFailure(split.failure)}`,
 		);
 		done?.('failed');
 		// Leave the window as it was rather than half split.
 		for (const paneId of [created.companion, created.agent]) {
-			if (paneId) await closePane(paneId).catch(() => undefined);
+			if (!paneId) continue;
+			const closed = await closePane(paneId);
+			if (!closed.ok) log.warn(describeFailure(closed.failure));
 		}
 
 		return null;
 	}
+
+	const focused = await focusPane(listPaneId);
+	if (!focused.ok) log.warn(describeFailure(focused.failure));
+	await labelPanes(listPaneId, created);
+
+	done?.();
+	log.info(
+		`Set up pappardelle layout: list=${listPaneId}, agent=${created.agent}, companion=${created.companion ?? '(none)'}`,
+	);
+
+	return {
+		listPaneId,
+		agentViewerPaneId: created.agent!,
+		companionViewerPaneId: created.companion ?? '',
+	};
+}
+
+/** Split the rail's pane, recording each pane in `created` as it is made. */
+async function splitForLayout(
+	listPaneId: HerdrPaneId,
+	spaceCount: number,
+	created: Created,
+): Promise<HerdrResult<void>> {
+	const geometry = await paneGeometry(listPaneId);
+	if (!geometry.ok) log.warn(describeFailure(geometry.failure));
+	const measured = geometry.ok ? geometry.value : null;
+	const totalWidth = measured?.cols ?? process.stdout.columns ?? 120;
+	const totalHeight = measured?.rows ?? process.stdout.rows ?? 40;
+	// Same maths as the tmux path: the space count decides the rail's
+	// height, and the pinned main-worktree row is always drawn.
+	const layout = calculateLayoutForSize(totalWidth, totalHeight, spaceCount);
+
+	log.info(
+		`Terminal size: ${totalWidth}x${totalHeight}, layout: ${layout.direction}`,
+	);
+
+	if (layout.direction === 'vertical') {
+		// Rail on top, agent below, no companion.
+		const agent = await splitPane(listPaneId, 'down', {
+			ratio: share(layout.agentHeight ?? totalHeight / 2, totalHeight),
+			cwd: process.cwd(),
+		});
+		if (!agent.ok) return agent;
+		created.agent = agent.value;
+		return succeeded(undefined);
+	}
+
+	const hasCompanion = (layout.companionWidth ?? 0) >= MIN_COMPANION_WIDTH;
+	const agentWidth = layout.agentWidth ?? 40;
+	const companionWidth = layout.companionWidth ?? 0;
+
+	if (!hasCompanion) {
+		log.info(
+			`Not enough space for companion pane (need ${MIN_COMPANION_WIDTH}, have ${companionWidth})`,
+		);
+		const agent = await splitPane(listPaneId, 'right', {
+			ratio: share(agentWidth + companionWidth, totalWidth),
+			cwd: process.cwd(),
+		});
+		if (!agent.ok) return agent;
+		created.agent = agent.value;
+		return succeeded(undefined);
+	}
+
+	// First carve the agent + companion band off the rail, then split that
+	// band so the companion takes the rightmost share.
+	const bandWidth = agentWidth + companionWidth;
+	const band = await splitPane(listPaneId, 'right', {
+		ratio: share(bandWidth, totalWidth),
+		cwd: process.cwd(),
+	});
+	if (!band.ok) return band;
+	created.agent = band.value;
+	const companion = await splitPane(band.value, 'right', {
+		ratio: share(companionWidth, bandWidth),
+		cwd: process.cwd(),
+	});
+	if (!companion.ok) return companion;
+	created.companion = companion.value;
+	return succeeded(undefined);
 }
 
 /**
@@ -159,13 +182,15 @@ function share(part: number, whole: number): number {
 
 /** Name the three panes so a reader can tell them apart in `herdr pane list`. */
 async function labelPanes(listPaneId: string, created: Created): Promise<void> {
-	await labelPane(listPaneId, RAIL_LABEL).catch(() => undefined);
-	if (created.agent) {
-		await labelPane(created.agent, AGENT_LABEL).catch(() => undefined);
-	}
-
-	if (created.companion) {
-		await labelPane(created.companion, COMPANION_LABEL).catch(() => undefined);
+	const labels: Array<[string | undefined, string]> = [
+		[listPaneId, RAIL_LABEL],
+		[created.agent, AGENT_LABEL],
+		[created.companion, COMPANION_LABEL],
+	];
+	for (const [paneId, label] of labels) {
+		if (!paneId) continue;
+		const labelled = await labelPane(paneId, label);
+		if (!labelled.ok) log.warn(describeFailure(labelled.failure));
 	}
 }
 
@@ -179,21 +204,42 @@ async function labelPanes(listPaneId: string, created: Created): Promise<void> {
  * at a shell prompt does nothing harmful, so the same sequence works before the
  * first attach and after any number of switches.
  */
+export async function attachViewersResult(options: {
+	layout: PaneLayout;
+	agentTerminal: string;
+	companionTerminal: string;
+}): Promise<HerdrResult<void>> {
+	const {layout, agentTerminal, companionTerminal} = options;
+
+	const agent = await retargetViewer(layout.agentViewerPaneId, agentTerminal);
+	if (!agent.ok || !layout.companionViewerPaneId || !companionTerminal) {
+		return agent;
+	}
+
+	return retargetViewer(layout.companionViewerPaneId, companionTerminal);
+}
+
+/**
+ * `attachViewersResult` for tmux.ts, whose caller counts a throw as a failed
+ * attachment.
+ */
 export async function attachHerdrViewers(options: {
 	layout: PaneLayout;
 	agentTerminal: string;
 	companionTerminal: string;
 }): Promise<void> {
-	const {layout, agentTerminal, companionTerminal} = options;
-
-	await retargetViewer(layout.agentViewerPaneId, agentTerminal);
-	if (layout.companionViewerPaneId && companionTerminal) {
-		await retargetViewer(layout.companionViewerPaneId, companionTerminal);
-	}
+	const attached = await attachViewersResult(options);
+	if (!attached.ok) throw new Error(describeFailure(attached.failure));
 }
 
 /** Detach whatever a viewer is showing, then attach it to `terminal`. */
-async function retargetViewer(paneId: string, terminal: string): Promise<void> {
-	await sendKeysToPane(paneId, [DETACH_KEY]).catch(() => undefined);
-	await runInPane(paneId, herdrViewerCommand(terminal));
+async function retargetViewer(
+	paneId: string,
+	terminal: string,
+): Promise<HerdrResult<void>> {
+	// A viewer at a shell prompt has nothing to detach, so a failed detach
+	// still leaves the pane ready for the attach.
+	const detached = await sendKeysToPane(paneId, [DETACH_KEY]);
+	if (!detached.ok) log.debug(describeFailure(detached.failure));
+	return runInPaneResult(paneId, herdrViewerCommand(terminal));
 }

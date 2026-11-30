@@ -18,19 +18,28 @@
 // keeps listing the pane's own terminal, so the listing never says what a pane
 // is showing.
 
-import {runJsonCli} from './cli.ts';
+import {runJsonCli, type CliOutput} from './cli.ts';
 import {
 	failed,
 	reportedFailure,
 	succeeded,
+	transportFailure,
 	type HerdrResult,
 } from './failure.ts';
+
+/** Runs `herdr-app` with these arguments. */
+export type AppCli = (
+	args: readonly string[],
+) => Promise<HerdrResult<CliOutput>>;
+
+export const herdrAppCli: AppCli = async args => runJsonCli('herdr-app', args);
 
 /** The object a `herdr-app` command printed, or a failure. */
 async function runHerdrApp(
 	args: readonly string[],
+	cli: AppCli,
 ): Promise<HerdrResult<Record<string, unknown>>> {
-	const ran = await runJsonCli('herdr-app', args);
+	const ran = await cli(args);
 	if (!ran.ok) return ran;
 	const output = ran.value;
 	if (
@@ -58,6 +67,7 @@ async function runHerdrApp(
 export async function doCommand(
 	command: string,
 	args: Record<string, unknown> = {},
+	cli: AppCli = herdrAppCli,
 ): Promise<HerdrResult<Record<string, unknown>>> {
 	const flags: string[] = [];
 	for (const [name, value] of Object.entries(args)) {
@@ -68,7 +78,7 @@ export async function doCommand(
 		);
 	}
 
-	return runHerdrApp(['do', command, ...flags]);
+	return runHerdrApp(['do', command, ...flags], cli);
 }
 
 export type AppSpace = {
@@ -97,32 +107,118 @@ export type AppTerminal = {
 };
 
 /** `herdr-app ls`: every space in the open window, with its tabs and panes. */
-export async function listSpaces(): Promise<HerdrResult<AppSpace[]>> {
-	const listed = await runHerdrApp(['ls']);
+export async function listSpaces(
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<AppSpace[]>> {
+	const listed = await runHerdrApp(['ls'], cli);
 	if (!listed.ok) return listed;
-	const spaces = (listed.value['spaces'] as AppSpace[] | undefined) ?? [];
-	return succeeded(
-		spaces.map(space => ({
-			id: space.id,
-			name: space.name,
-			folder: space.folder ?? null,
-			machine: space.machine ?? null,
-			active: space.active ?? false,
-			tabs: (space.tabs ?? []).map(tab => ({
-				id: tab.id,
-				name: tab.name,
-				active: tab.active ?? false,
-				settled: tab.settled ?? false,
-				terminals: (tab.terminals ?? []).map(terminal => ({
-					terminal: terminal.terminal,
-					pane: terminal.pane,
-					status: terminal.status ?? null,
-					app: terminal.app ?? null,
-					name: terminal.name ?? null,
-				})),
-			})),
-		})),
-	);
+	const spaces = parseSpaces(listed.value['spaces']);
+	if (typeof spaces === 'string') {
+		return failed(
+			transportFailure(
+				'herdr-app',
+				'herdr-app ls',
+				'unreadable',
+				`unexpected listing: ${spaces}`,
+			),
+		);
+	}
+
+	return succeeded(spaces);
+}
+
+/** What one listing field held, or why it is not what `ls` prints. */
+type Parsed<T> = T | string;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringOrNull(value: unknown): value is string | null | undefined {
+	return value === undefined || value === null || typeof value === 'string';
+}
+
+function parseList<T>(
+	value: unknown,
+	what: string,
+	parse: (entry: Record<string, unknown>) => Parsed<T>,
+): Parsed<T[]> {
+	if (!Array.isArray(value)) return `${what} is not a list`;
+	const parsed: T[] = [];
+	for (const entry of value) {
+		if (!isRecord(entry)) return `${what} holds a non-object`;
+		const one = parse(entry);
+		if (typeof one === 'string') return one;
+		parsed.push(one);
+	}
+
+	return parsed;
+}
+
+/** `herdr-app ls`'s spaces, checked field by field. */
+export function parseSpaces(value: unknown): Parsed<AppSpace[]> {
+	return parseList(value, 'spaces', space => {
+		const {id, name, folder, machine, active, tabs} = space;
+		if (typeof id !== 'string' || typeof name !== 'string') {
+			return 'a space has no id or name';
+		}
+
+		if (!stringOrNull(folder) || !stringOrNull(machine)) {
+			return `space ${id} has a non-string folder or machine`;
+		}
+
+		const parsedTabs = parseList(tabs, `space ${id}'s tabs`, parseTab);
+		if (typeof parsedTabs === 'string') return parsedTabs;
+		return {
+			id,
+			name,
+			folder: folder ?? null,
+			machine: machine ?? null,
+			active: active === true,
+			tabs: parsedTabs,
+		};
+	});
+}
+
+function parseTab(tab: Record<string, unknown>): Parsed<AppTab> {
+	const {id, name, active, settled, terminals} = tab;
+	if (typeof id !== 'string' || typeof name !== 'string') {
+		return 'a tab has no id or name';
+	}
+
+	const parsed = parseList(terminals, `tab ${id}'s terminals`, parseTerminal);
+	if (typeof parsed === 'string') return parsed;
+	return {
+		id,
+		name,
+		active: active === true,
+		settled: settled === true,
+		terminals: parsed,
+	};
+}
+
+function parseTerminal(terminal: Record<string, unknown>): Parsed<AppTerminal> {
+	const {terminal: address, pane, status, app, name} = terminal;
+	if (typeof address !== 'string' || typeof pane !== 'string') {
+		return 'a terminal has no address or pane';
+	}
+
+	if (!stringOrNull(status) || !stringOrNull(app) || !stringOrNull(name)) {
+		return `terminal ${address} has a non-string status, app or name`;
+	}
+
+	const subAgents = terminal['sub_agents'];
+	if (subAgents !== undefined && !Array.isArray(subAgents)) {
+		return `terminal ${address} has a sub_agents that is not a list`;
+	}
+
+	return {
+		terminal: address,
+		pane,
+		status: status ?? null,
+		app: app ?? null,
+		name: name ?? null,
+	};
 }
 
 /** A string argument from a `do` answer, or undefined. */

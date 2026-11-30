@@ -4,8 +4,11 @@
 // running with nobody watching. The differences that matter here:
 //
 //   - hc names are 1-32 of [a-z0-9-_.], so `agent-pappa-chex-STA-313` cannot be
-//     a name. The full session name rides on a label instead, and every lookup
-//     goes through labels.
+//     a name. It is folded into a legal name (`terminalName`), and the full
+//     session name rides on a label so listings can match it.
+//   - A finished terminal keeps its record, but not its name: the name
+//     resolves to the newest terminal, and a new run may take it. The record
+//     stays until `terminal.rm`.
 //   - hc does not inherit the caller's environment, so a terminal's env is
 //     passed explicitly (tmux's `-e K=V` becomes the run call's `env` map).
 //   - A terminal has one program, not a shell with panes. The companion's
@@ -13,15 +16,25 @@
 //     sessions today.
 
 import {execFileSync} from 'node:child_process';
-import {coreClient} from './client.ts';
+import {createLogger} from '../logger.ts';
+import {coreClient, type CoreConnection} from './client.ts';
 import {
-	failureOf,
-	HerdrError,
+	describeFailure,
 	isAbsent,
-	reportedFailure,
-	unwrap,
+	outcomeOf,
+	succeeded,
+	type Failed,
+	type HerdrResult,
+	type Unavailable,
 } from './failure.ts';
 
+const log = createLogger('herdr-terminals');
+
+/** What the terminal calls need of a core connection. */
+export type Core = Pick<CoreConnection, 'call'>;
+
+/** The space a terminal belongs to, by its key; the sweep matches it exactly. */
+export const SPACE_LABEL = 'pappardelle.space';
 /** The label carrying a space's full session name, e.g. `agent-pappa-STA-1`. */
 export const SESSION_LABEL = 'pappardelle.session';
 /** Which half of a space a terminal is: `agent`, `companion` or `split`. */
@@ -111,8 +124,10 @@ export function terminalLabels(
 	sessionName: string,
 	kind: 'agent' | 'companion' | 'split',
 	repoName: string,
+	spaceKey: string,
 ): Record<string, string> {
 	return {
+		[SPACE_LABEL]: spaceKey,
 		[SESSION_LABEL]: sessionName,
 		[KIND_LABEL]: kind,
 		[REPO_LABEL]: repoName,
@@ -143,6 +158,7 @@ export function envArgsToMap(args: readonly string[]): EnvMap {
 
 export type RunTerminalOptions = {
 	sessionName: string;
+	spaceKey: string;
 	kind: 'agent' | 'companion' | 'split';
 	repoName: string;
 	/** Program and arguments, or `line` for a shell command. */
@@ -162,15 +178,21 @@ export type RunTerminalOptions = {
 	extraLabels?: Record<string, string>;
 };
 
-/** Start a terminal, whether or not one already exists (hc refuses a taken name). */
+/** Start a terminal. hc refuses the name while a live terminal holds it. */
 export async function runTerminal(
 	options: RunTerminalOptions,
-): Promise<TerminalFacts> {
+	core: Core = coreClient(),
+): Promise<HerdrResult<TerminalFacts>> {
 	const params: Record<string, unknown> = {
 		name: terminalName(options.sessionName),
 		cwd: options.cwd,
 		labels: {
-			...terminalLabels(options.sessionName, options.kind, options.repoName),
+			...terminalLabels(
+				options.sessionName,
+				options.kind,
+				options.repoName,
+				options.spaceKey,
+			),
 			...options.extraLabels,
 		},
 		env: options.env ?? {},
@@ -186,146 +208,140 @@ export async function runTerminal(
 	if (options.line) params['line'] = options.line;
 	if (options.size) params['size'] = options.size;
 
-	const raw = unwrap(
-		await coreClient().call<RawTerminal>('terminal.run', params),
-	);
-	return toFacts(raw);
+	const ran = await core.call<RawTerminal>('terminal.run', params);
+	return ran.ok ? succeeded(toFacts(ran.value)) : ran;
 }
 
-/** Every live terminal carrying this session's label, or none. */
-export async function findTerminals(
-	sessionName: string,
-	options: {all?: boolean} = {},
-): Promise<TerminalFacts[]> {
-	const raw = unwrap(
-		await coreClient().call<{terminals?: RawTerminal[]}>('terminal.list', {
-			labels: {[SESSION_LABEL]: sessionName},
-			all: options.all ?? false,
-		}),
-	);
-	return (raw.terminals ?? []).map(terminal => toFacts(terminal));
-}
-
-/** Every terminal carrying all of these labels, or none. */
+/** Every terminal carrying all of these labels; finished ones too with `all`. */
 export async function findTerminalsByLabels(
 	labels: Record<string, string>,
 	options: {all?: boolean} = {},
-): Promise<TerminalFacts[]> {
-	const raw = unwrap(
-		await coreClient().call<{terminals?: RawTerminal[]}>('terminal.list', {
-			labels,
-			all: options.all ?? false,
-		}),
+	core: Core = coreClient(),
+): Promise<HerdrResult<TerminalFacts[]>> {
+	const listed = await core.call<{terminals?: RawTerminal[]}>('terminal.list', {
+		labels,
+		all: options.all ?? false,
+	});
+	if (!listed.ok) return listed;
+	return succeeded(
+		(listed.value.terminals ?? []).map(terminal => toFacts(terminal)),
 	);
-	return (raw.terminals ?? []).map(terminal => toFacts(terminal));
 }
 
 /** Put a label on a terminal, so a later run can find it again. */
 export async function labelTerminal(
 	address: string,
 	labels: Record<string, string>,
-): Promise<boolean> {
-	const labelled = await coreClient().call('terminal.label', {
+	core: Core = coreClient(),
+): Promise<HerdrResult<void>> {
+	const labelled = await core.call('terminal.label', {
 		terminal: address,
 		labels,
 	});
-	if (labelled.ok) return true;
-	if (isAbsent(labelled.failure)) return false;
-	throw new HerdrError(labelled.failure);
+	return labelled.ok ? succeeded(undefined) : labelled;
 }
 
-/** The one terminal a session name names, live or finished, or null. */
+export type TerminalLookup =
+	| {kind: 'found'; terminal: TerminalFacts}
+	| {kind: 'finished'; terminal: TerminalFacts}
+	| {kind: 'absent'}
+	| Unavailable;
+
+/**
+ * The terminal a session name names. hc resolves a name to its newest
+ * terminal, live or finished, and a finished one no longer holds the name.
+ */
+export async function lookupTerminal(
+	sessionName: string,
+	core: Core = coreClient(),
+): Promise<TerminalLookup> {
+	const got = await core.call<RawTerminal>('terminal.get', {
+		terminal: terminalName(sessionName),
+	});
+	if (got.ok) {
+		const terminal = toFacts(got.value);
+		return terminal.state === 'live'
+			? {kind: 'found', terminal}
+			: {kind: 'finished', terminal};
+	}
+
+	if (isAbsent(got.failure)) return {kind: 'absent'};
+	return {kind: 'unavailable', reason: describeFailure(got.failure)};
+}
+
+/** The live terminal a session name names, or null. */
 export async function findTerminal(
 	sessionName: string,
+	core: Core = coreClient(),
 ): Promise<TerminalFacts | null> {
-	const live = await findTerminals(sessionName).catch(() => []);
-	return live[0] ?? null;
-}
-
-/** `has-session`: true when the session has a live terminal. */
-export async function terminalExists(sessionName: string): Promise<boolean> {
-	return (await findTerminal(sessionName)) !== null;
-}
-
-/** `kill-session`, addressed by session name. Missing is a success. */
-export async function killTerminal(sessionName: string): Promise<boolean> {
-	let terminals: TerminalFacts[];
-	try {
-		terminals = await findTerminals(sessionName, {all: true});
-	} catch (error) {
-		const failure = failureOf(error);
-		if (
-			failure &&
-			(isAbsent(failure) ||
-				failure.kind === 'server_not_running' ||
-				failure.kind === 'hc_missing' ||
-				failure.transport === 'connect')
-		) {
-			return true;
-		}
-
-		throw error;
+	const lookup = await lookupTerminal(sessionName, core);
+	if (lookup.kind === 'unavailable') {
+		log.warn(`Could not look up ${sessionName}: ${lookup.reason}`);
 	}
 
-	for (const terminal of terminals) {
-		if (terminal.state === 'live') {
-			const killed = await coreClient().call('terminal.kill', {
-				terminal: terminal.address,
-			});
-			if (!killed.ok) {
-				if (!isAbsent(killed.failure)) throw new HerdrError(killed.failure);
-				continue;
-			}
-		}
+	return lookup.kind === 'found' ? lookup.terminal : null;
+}
 
-		// A finished terminal still holds its name, so it is removed whether it
-		// just ended or had already ended: recreating the session needs the
-		// name back.
-		await coreClient().call('terminal.rm', {terminal: terminal.address});
+export type KillOutcome = {kind: 'killed'} | Failed | Unavailable;
+
+/**
+ * End a terminal and delete its record. hc keeps a finished terminal's record
+ * until it is removed, and refuses to remove a live one.
+ */
+export async function removeTerminal(
+	terminal: TerminalFacts,
+	core: Core = coreClient(),
+): Promise<KillOutcome> {
+	if (terminal.state === 'live') {
+		const killed = await core.call('terminal.kill', {
+			terminal: terminal.address,
+		});
+		if (!killed.ok && !isAbsent(killed.failure)) {
+			return outcomeOf(killed.failure);
+		}
 	}
 
-	return true;
+	const removed = await core.call('terminal.rm', {terminal: terminal.address});
+	if (!removed.ok && !isAbsent(removed.failure)) {
+		return outcomeOf(removed.failure);
+	}
+
+	return {kind: 'killed'};
 }
 
-/** `true` when a program is waiting on an approval or question, so typing at
- * it would answer the dialog rather than reach the agent. */
-export function isBlocked(error: unknown): boolean {
-	return failureOf(error)?.kind === 'blocked';
-}
-
-/** The live terminal a session name names, or a `not_found` error. */
-export async function requireTerminal(
+/** `kill-session`, addressed by session name. None left is a success. */
+export async function killTerminal(
 	sessionName: string,
-): Promise<TerminalFacts> {
-	const terminal = await findTerminal(sessionName);
-	if (!terminal) {
-		throw new HerdrError(
-			reportedFailure({
-				source: 'core',
-				call: 'terminal.list',
-				code: 'not_found',
-				message: `no live terminal for ${sessionName}`,
-			}),
-		);
+	core: Core = coreClient(),
+): Promise<KillOutcome> {
+	const terminals = await findTerminalsByLabels(
+		{[SESSION_LABEL]: sessionName},
+		{all: true},
+		core,
+	);
+	if (!terminals.ok) return outcomeOf(terminals.failure);
+
+	for (const terminal of terminals.value) {
+		const removed = await removeTerminal(terminal, core);
+		if (removed.kind !== 'killed') return removed;
 	}
 
-	return terminal;
+	return {kind: 'killed'};
 }
 
 /** `send-keys`: paste text and submit it, waiting out a typing person. */
 export async function sendText(
-	sessionName: string,
+	address: string,
 	text: string,
 	options: {force?: boolean} = {},
-): Promise<void> {
-	const terminal = await requireTerminal(sessionName);
-	unwrap(
-		await coreClient().call('terminal.send', {
-			terminal: terminal.address,
-			text,
-			force: options.force ?? false,
-		}),
-	);
+	core: Core = coreClient(),
+): Promise<HerdrResult<void>> {
+	const sent = await core.call('terminal.send', {
+		terminal: address,
+		text,
+		force: options.force ?? false,
+	});
+	return sent.ok ? succeeded(undefined) : sent;
 }
 
 /**
@@ -348,32 +364,13 @@ export function sendKeysSync(
 
 /** The screen plus `lines` of history, as plain text. */
 export async function readScreen(
-	sessionName: string,
+	address: string,
 	lines = 0,
-): Promise<string> {
-	const terminal = await requireTerminal(sessionName);
-	const raw = unwrap(
-		await coreClient().call<{text?: string}>('terminal.read', {
-			terminal: terminal.address,
-			lines,
-		}),
-	);
-	return raw.text ?? '';
-}
-
-/**
- * Every terminal this repo owns, live or finished. Backs the orphan reapers:
- * a session whose space is gone from the registry is swept from here.
- */
-export async function listRepoTerminals(
-	repoName: string,
-	options: {all?: boolean} = {},
-): Promise<TerminalFacts[]> {
-	const raw = unwrap(
-		await coreClient().call<{terminals?: RawTerminal[]}>('terminal.list', {
-			labels: {[REPO_LABEL]: repoName},
-			all: options.all ?? false,
-		}),
-	);
-	return (raw.terminals ?? []).map(terminal => toFacts(terminal));
+	core: Core = coreClient(),
+): Promise<HerdrResult<string>> {
+	const read = await core.call<{text?: string}>('terminal.read', {
+		terminal: address,
+		lines,
+	});
+	return read.ok ? succeeded(read.value.text ?? '') : read;
 }

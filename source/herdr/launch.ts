@@ -11,7 +11,14 @@
 import {spawnSync} from 'node:child_process';
 import {createLogger} from '../logger.ts';
 import {runJsonCli, type CliOutput} from './cli.ts';
-import {describeFailure, type HerdrResult} from './failure.ts';
+import {
+	describeFailure,
+	failed,
+	reportedFailure,
+	succeeded,
+	type Failed,
+	type HerdrResult,
+} from './failure.ts';
 
 const log = createLogger('herdr-launch');
 
@@ -31,20 +38,13 @@ function workspaceLabel(repoName: string): string {
 	return `pappardelle:${repoName}`;
 }
 
-/**
- * Find the workspace already labelled for this repo, if a live one exists.
- */
+/** The workspace already labelled for this repo, or null when there is none. */
 export async function findRepoWorkspace(
 	repoName: string,
 	herdr: LaunchDeps['herdr'],
-): Promise<string | null> {
+): Promise<HerdrResult<string | null>> {
 	const listed = await herdr(['workspace', 'list']);
-	if (!listed.ok) {
-		log.debug(
-			`Could not list herdr workspaces: ${describeFailure(listed.failure)}`,
-		);
-		return null;
-	}
+	if (!listed.ok) return listed;
 
 	const workspaces =
 		(jsonObject(listed.value)['workspaces'] as
@@ -53,28 +53,37 @@ export async function findRepoWorkspace(
 	const match = workspaces.find(
 		workspace => workspace['label'] === workspaceLabel(repoName),
 	);
-	return typeof match?.['workspace_id'] === 'string'
-		? match['workspace_id']
-		: null;
+	return succeeded(
+		typeof match?.['workspace_id'] === 'string' ? match['workspace_id'] : null,
+	);
 }
 
-/**
- * Create (or reuse) the repo's workspace and run `command` in its root pane.
- * Returns the workspace id, or null when herdr would not cooperate.
- */
+function launchFailure(message: string): HerdrResult<never> {
+	return failed(
+		reportedFailure({
+			source: 'herdr',
+			call: 'herdr workspace create',
+			code: null,
+			message,
+		}),
+	);
+}
+
+/** Create (or reuse) the repo's workspace and run `command` in its root pane. */
 export async function openRepoWorkspace(options: {
 	repoName: string;
 	cwd: string;
 	command: string;
 	env?: Record<string, string>;
 	herdr: LaunchDeps['herdr'];
-}): Promise<string | null> {
+}): Promise<HerdrResult<string>> {
 	const {repoName, cwd, command, env = {}, herdr} = options;
 
+	// A listing that failed says nothing about whether the workspace exists,
+	// and creating one anyway would stack a duplicate beside it.
 	const existing = await findRepoWorkspace(repoName, herdr);
-	if (existing) {
-		return existing;
-	}
+	if (!existing.ok) return existing;
+	if (existing.value) return succeeded(existing.value);
 
 	const args = [
 		'workspace',
@@ -89,76 +98,99 @@ export async function openRepoWorkspace(options: {
 	}
 
 	const created = await herdr(args);
-	if (!created.ok) {
-		log.error(
-			`Could not open a herdr workspace: ${describeFailure(created.failure)}`,
-		);
-		return null;
-	}
+	if (!created.ok) return created;
 
 	const answer = jsonObject(created.value);
 	const workspace = answer['workspace'] as {workspace_id?: string} | undefined;
 	const rootPane = answer['root_pane'] as {pane_id?: string} | undefined;
 	const workspaceId = workspace?.workspace_id;
 	const paneId = rootPane?.pane_id;
-	if (!workspaceId || !paneId) return null;
-
-	const ran = await herdr(['pane', 'run', paneId, command]);
-	if (!ran.ok) {
-		log.error(
-			`Could not start the rail in herdr pane ${paneId}: ${describeFailure(ran.failure)}`,
-		);
-		return null;
+	if (!workspaceId || !paneId) {
+		return launchFailure('the new workspace named no workspace or root pane');
 	}
 
-	await herdr(['workspace', 'focus', workspaceId]);
-	return workspaceId;
+	const ran = await herdr(['pane', 'run', paneId, command]);
+	if (!ran.ok) return ran;
+
+	const focused = await herdr(['workspace', 'focus', workspaceId]);
+	if (!focused.ok) log.warn(describeFailure(focused.failure));
+	return succeeded(workspaceId);
 }
 
-/** `true` when the herdr CLI is on PATH, so the backend can actually run. */
-async function herdrAvailable(): Promise<boolean> {
-	const version = await runJsonCli('herdr', ['--version']);
-	return version.ok;
-}
+export type WorkspaceAttach =
+	| {kind: 'attached'; exitCode: number}
+	| {kind: 'not-installed'}
+	| Failed;
 
 /**
- * Start the rail in a herdr workspace and attach the terminal to it.
- *
- * Returns true once the client has been handed the terminal (which normally
- * ends this process), false when herdr could not be used at all.
+ * Start the rail in a herdr workspace and hand the terminal to the herdr
+ * client, as the tmux path attaches to its session. Ends when the client does.
  */
-export async function launchHerdrWorkspace(
+export async function attachHerdrWorkspace(
 	repoName: string,
 	command: string,
 	cwd: string,
 	env: Record<string, string>,
-): Promise<boolean> {
-	if (!(await herdrAvailable())) {
-		console.error(
-			'\x1b[31mError: backend is herdr but the `herdr` command is not installed.\x1b[0m',
-		);
-		console.error(
-			'Install it from https://herdr.dev, or set PAPPARDELLE_BACKEND=tmux.',
-		);
-		return false;
+): Promise<WorkspaceAttach> {
+	const version = await runJsonCli('herdr', ['--version']);
+	if (!version.ok) {
+		return version.failure.transport === 'spawn'
+			? {kind: 'not-installed'}
+			: {kind: 'failed', reason: describeFailure(version.failure)};
 	}
 
-	const workspaceId = await openRepoWorkspace({
+	const workspace = await openRepoWorkspace({
 		repoName,
 		cwd,
 		command,
 		env,
 		herdr: async args => runJsonCli('herdr', args),
 	});
-	if (!workspaceId) {
-		console.error(
-			'\x1b[31mError: could not open a herdr workspace for this repo.\x1b[0m',
-		);
-		return false;
+	if (!workspace.ok) {
+		return {kind: 'failed', reason: describeFailure(workspace.failure)};
 	}
 
-	// Attach the terminal to the herdr client, as the tmux path attaches to its
-	// session. stdio is inherited so the client owns the terminal from here on.
-	spawnSync('herdr', [], {stdio: 'inherit', env: process.env});
-	return true;
+	// stdio is inherited so the client owns the terminal from here on.
+	const client = spawnSync('herdr', [], {stdio: 'inherit', env: process.env});
+	if (client.error) {
+		return {kind: 'failed', reason: `herdr: ${client.error.message}`};
+	}
+
+	if (client.status === null) {
+		return {kind: 'failed', reason: `herdr ended by ${client.signal}`};
+	}
+
+	return {kind: 'attached', exitCode: client.status};
+}
+
+/** `attachHerdrWorkspace` for cli.tsx: true once the client had the terminal. */
+export async function launchHerdrWorkspace(
+	repoName: string,
+	command: string,
+	cwd: string,
+	env: Record<string, string>,
+): Promise<boolean> {
+	const attached = await attachHerdrWorkspace(repoName, command, cwd, env);
+	switch (attached.kind) {
+		case 'attached': {
+			return true;
+		}
+
+		case 'not-installed': {
+			console.error(
+				'\x1b[31mError: backend is herdr but the `herdr` command is not installed.\x1b[0m',
+			);
+			console.error(
+				'Install it from https://herdr.dev, or set PAPPARDELLE_BACKEND=tmux.',
+			);
+			return false;
+		}
+
+		case 'failed': {
+			console.error(
+				`\x1b[31mError: could not open a herdr workspace for this repo: ${attached.reason}\x1b[0m`,
+			);
+			return false;
+		}
+	}
 }

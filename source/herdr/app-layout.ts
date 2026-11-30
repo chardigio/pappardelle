@@ -24,12 +24,26 @@
 // adopt them into a tab behind the person's back) shown in those two panes.
 
 import {createLogger} from '../logger.ts';
-import {answerField, doCommand, listSpaces, type AppSpace} from './app.ts';
-import {unwrap} from './failure.ts';
+import {
+	answerField,
+	doCommand,
+	herdrAppCli,
+	listSpaces,
+	type AppCli,
+	type AppSpace,
+} from './app.ts';
+import {
+	describeFailure,
+	failed,
+	reportedFailure,
+	succeeded,
+	type HerdrResult,
+} from './failure.ts';
 import {
 	findTerminalsByLabels,
 	VIEWER_LABEL,
 	VIEWER_ROLE_LABEL,
+	type Core,
 } from './terminals.ts';
 
 const log = createLogger('herdr-app-layout');
@@ -41,21 +55,40 @@ export type AppLocation = {
 	paneId: string;
 };
 
+function acknowledged(
+	result: HerdrResult<Record<string, unknown>>,
+): HerdrResult<void> {
+	return result.ok ? succeeded(undefined) : result;
+}
+
 /**
  * The space and tab whose pane holds this process, found by matching
- * `HC_TERMINAL_ID` against the window's listing.
- *
- * Null when the app is not running, or when this process runs outside it --
- * which is the signal to use another backend instead of guessing.
+ * `HC_TERMINAL_ID` against the window's listing. Null when this process runs
+ * outside the window, which is the signal to use another backend instead of
+ * guessing.
  */
+export async function locateResult(
+	terminalId: string | undefined,
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<AppLocation | null>> {
+	if (!terminalId) return succeeded(null);
+	const spaces = await listSpaces(cli);
+	return spaces.ok
+		? succeeded(findTerminalIn(spaces.value, terminalId))
+		: spaces;
+}
+
+/** `locateResult`, with a window that could not be asked read as outside it. */
 export async function locateInApp(
 	terminalId: string | undefined = process.env['HC_TERMINAL_ID'],
+	cli: AppCli = herdrAppCli,
 ): Promise<AppLocation | null> {
-	if (!terminalId) return null;
-
-	const spaces = await listSpaces();
-	if (!spaces.ok) return null;
-	return findTerminalIn(spaces.value, terminalId);
+	const located = await locateResult(terminalId, cli);
+	if (located.ok) return located.value;
+	log.warn(
+		`Could not ask the Herdr window: ${describeFailure(located.failure)}`,
+	);
+	return null;
 }
 
 /** Where a terminal sits: its space, its tab and its pane. */
@@ -86,10 +119,21 @@ export function findTerminalIn(
  */
 export async function findViewerPanes(
 	railTerminal: string,
-): Promise<{agent: string; companion: string}> {
-	const viewers = await findTerminalsByLabels({[VIEWER_LABEL]: railTerminal});
-	const spaces = unwrap(await listSpaces());
-	return viewerPanesAmong(viewers, address => findTerminalIn(spaces, address));
+	deps: {cli: AppCli; core: Core},
+): Promise<HerdrResult<{agent: string; companion: string}>> {
+	const viewers = await findTerminalsByLabels(
+		{[VIEWER_LABEL]: railTerminal},
+		{},
+		deps.core,
+	);
+	if (!viewers.ok) return viewers;
+	const spaces = await listSpaces(deps.cli);
+	if (!spaces.ok) return spaces;
+	return succeeded(
+		viewerPanesAmong(viewers.value, address =>
+			findTerminalIn(spaces.value, address),
+		),
+	);
 }
 
 /**
@@ -124,27 +168,25 @@ export function viewerPanesAmong(
  */
 export async function splitPaneInApp(
 	paneId: string,
-	direction: 'right' | 'down' = 'right',
-): Promise<{paneId: string; terminalId: string} | null> {
-	try {
-		const answer = unwrap(
-			await doCommand('pane.split', {
-				pane: paneId,
-				direction,
-			}),
-		);
-		const newPane = answerField(answer, 'pane');
-		const newTerminal = answerField(answer, 'terminal');
-		return newPane && newTerminal
-			? {paneId: newPane, terminalId: newTerminal}
-			: null;
-	} catch (error) {
-		log.error(
-			`Could not split pane ${paneId}`,
-			error instanceof Error ? error : undefined,
-		);
-		return null;
+	direction: 'right' | 'down',
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<{paneId: string; terminalId: string}>> {
+	const answer = await doCommand('pane.split', {pane: paneId, direction}, cli);
+	if (!answer.ok) return answer;
+	const newPane = answerField(answer.value, 'pane');
+	const newTerminal = answerField(answer.value, 'terminal');
+	if (newPane && newTerminal) {
+		return succeeded({paneId: newPane, terminalId: newTerminal});
 	}
+
+	return failed(
+		reportedFailure({
+			source: 'herdr-app',
+			call: 'pane.split',
+			code: null,
+			message: `split of ${paneId} named no pane and terminal`,
+		}),
+	);
 }
 
 /**
@@ -154,27 +196,51 @@ export async function splitPaneInApp(
  * terminal takes the keys, and it stays shown across tab and space switches
  * until another `terminal.show` replaces it.
  */
+export async function showTerminalResult(
+	terminalId: string,
+	paneId: string,
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<void>> {
+	return acknowledged(
+		await doCommand('terminal.show', {terminal: terminalId, pane: paneId}, cli),
+	);
+}
+
+/** `showTerminalResult` as a boolean, with the failure logged. */
 export async function showTerminalInPane(
 	terminalId: string,
 	paneId: string,
+	cli: AppCli = herdrAppCli,
 ): Promise<boolean> {
-	try {
-		unwrap(
-			await doCommand('terminal.show', {terminal: terminalId, pane: paneId}),
-		);
-		return true;
-	} catch (error) {
+	const shown = await showTerminalResult(terminalId, paneId, cli);
+	if (!shown.ok) {
 		log.warn(
-			`Could not show ${terminalId} in pane ${paneId}`,
-			error instanceof Error ? error : undefined,
+			`Could not show ${terminalId} in pane ${paneId}: ${describeFailure(shown.failure)}`,
 		);
-		return false;
 	}
+
+	return shown.ok;
 }
 
 /** Focus a pane, which is how the desktop backend puts the keyboard in it. */
-export async function focusPaneInApp(paneId: string): Promise<void> {
-	unwrap(await doCommand('pane.focus', {pane: paneId}));
+export async function focusPaneResult(
+	paneId: string,
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<void>> {
+	return acknowledged(await doCommand('pane.focus', {pane: paneId}, cli));
+}
+
+/** `focusPaneResult`, with the failure logged. */
+export async function focusPaneInApp(
+	paneId: string,
+	cli: AppCli = herdrAppCli,
+): Promise<void> {
+	const focused = await focusPaneResult(paneId, cli);
+	if (!focused.ok) {
+		log.warn(
+			`Could not focus pane ${paneId}: ${describeFailure(focused.failure)}`,
+		);
+	}
 }
 
 /**
@@ -185,17 +251,11 @@ export async function focusPaneInApp(paneId: string): Promise<void> {
 export async function sizePaneInApp(
 	paneId: string,
 	weight: number,
-): Promise<boolean> {
-	try {
-		unwrap(await doCommand('layout.resize', {id: paneId, weight}));
-		return true;
-	} catch (error) {
-		log.warn(
-			`Could not weight pane ${paneId} at ${weight}`,
-			error instanceof Error ? error : undefined,
-		);
-		return false;
-	}
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<void>> {
+	return acknowledged(
+		await doCommand('layout.resize', {id: paneId, weight}, cli),
+	);
 }
 
 /**
@@ -223,28 +283,60 @@ export function railColumnWidths(layout: {
 }
 
 /**
- * Size the rail's three columns at 1/4 : 1/2 : 1/4.
+ * Size the rail's three columns at 1/4 : 1/2 : 1/4. Every column is tried; the
+ * first failure is reported.
  *
  * Called when the layout is first built and again whenever a space is shown,
  * since showing one does not touch the widths and a person may have dragged
  * the dividers.
  */
-export async function sizeRailColumnsInApp(layout: {
-	listPaneId: string;
-	agentViewerPaneId: string;
-	companionViewerPaneId: string;
-}): Promise<void> {
+export async function sizeRailColumnsResult(
+	layout: {
+		listPaneId: string;
+		agentViewerPaneId: string;
+		companionViewerPaneId: string;
+	},
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<void>> {
+	let first: HerdrResult<void> = succeeded(undefined);
 	for (const {paneId, weight} of railColumnWidths(layout)) {
-		await sizePaneInApp(paneId, weight);
+		const sized = await sizePaneInApp(paneId, weight, cli);
+		if (first.ok && !sized.ok) first = sized;
+	}
+
+	return first;
+}
+
+/** `sizeRailColumnsResult`, with the failure logged. */
+export async function sizeRailColumnsInApp(
+	layout: {
+		listPaneId: string;
+		agentViewerPaneId: string;
+		companionViewerPaneId: string;
+	},
+	cli: AppCli = herdrAppCli,
+): Promise<void> {
+	const sized = await sizeRailColumnsResult(layout, cli);
+	if (!sized.ok) {
+		log.warn(
+			`Could not size the rail's columns: ${describeFailure(sized.failure)}`,
+		);
 	}
 }
 
 /** Close a pane the rail split off. */
-export async function closePaneInApp(paneId: string): Promise<void> {
-	unwrap(await doCommand('pane.close', {pane: paneId}));
+export async function closePaneInApp(
+	paneId: string,
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<void>> {
+	return acknowledged(await doCommand('pane.close', {pane: paneId}, cli));
 }
 
 /** Name the tab the panes live in, so the window's strip reads like the rail. */
-export async function nameTab(tabId: string, name: string): Promise<void> {
-	await doCommand('tab.rename', {id: tabId, name});
+export async function nameTab(
+	tabId: string,
+	name: string,
+	cli: AppCli = herdrAppCli,
+): Promise<HerdrResult<void>> {
+	return acknowledged(await doCommand('tab.rename', {id: tabId, name}, cli));
 }

@@ -36,18 +36,24 @@ import {
 	buildShellLaunchArgs,
 	pretrustDirectoryForClaude,
 } from '../tmux.ts';
+import {coreClient} from './client.ts';
+import {describeFailure, type HerdrResult} from './failure.ts';
 import {
 	envArgsToMap,
-	findTerminal,
-	isBlocked,
+	findTerminalsByLabels,
 	killTerminal,
-	listRepoTerminals,
+	lookupTerminal,
 	readScreen,
+	removeTerminal,
+	REPO_LABEL,
 	runTerminal,
 	sendKeysSync,
 	sendText,
-	terminalExists,
+	SESSION_LABEL,
+	SPACE_LABEL,
 	VIEWER_LABEL,
+	type Core,
+	type TerminalFacts,
 } from './terminals.ts';
 
 const log = createLogger('herdr-sessions');
@@ -103,6 +109,64 @@ export function consumePendingAgentCommand(
 	}
 }
 
+type Slot = {kind: 'live'} | {kind: 'free'} | {kind: 'blocked'; reason: string};
+
+/**
+ * Whether a session's name is free to run. A finished terminal no longer
+ * holds the name, but its record would stay behind, so it is removed first.
+ */
+async function claimSlot(sessionName: string, core: Core): Promise<Slot> {
+	const lookup = await lookupTerminal(sessionName, core);
+	switch (lookup.kind) {
+		case 'found': {
+			return {kind: 'live'};
+		}
+
+		case 'absent': {
+			return {kind: 'free'};
+		}
+
+		case 'finished': {
+			const removed = await killTerminal(sessionName, core);
+			return removed.kind === 'killed'
+				? {kind: 'free'}
+				: {kind: 'blocked', reason: removed.reason};
+		}
+
+		case 'unavailable': {
+			return {kind: 'blocked', reason: lookup.reason};
+		}
+	}
+}
+
+/**
+ * Run a session's terminal unless a live one holds its name. `start` runs
+ * only when one must be started.
+ */
+async function ensureTerminal(
+	sessionName: string,
+	core: Core,
+	start: () => Promise<HerdrResult<TerminalFacts>>,
+): Promise<boolean> {
+	const slot = await claimSlot(sessionName, core);
+	if (slot.kind === 'live') return true;
+	if (slot.kind === 'blocked') {
+		log.warn(`Could not start ${sessionName}: ${slot.reason}`);
+		return false;
+	}
+
+	const ran = await start();
+	if (!ran.ok) {
+		log.error(
+			`Failed to create terminal ${sessionName}: ${describeFailure(ran.failure)}`,
+		);
+		return false;
+	}
+
+	log.info(`Created terminal: ${sessionName}`);
+	return true;
+}
+
 /**
  * Start a space's agent unless one is already live. Mirrors
  * `ensureAgentSession` in tmux.ts: the same resume command, the same
@@ -118,64 +182,60 @@ export async function ensureHerdrAgentSession(
 		launch?: AgentLaunch;
 		sessionId?: string;
 		repoName?: string;
+		core?: Core;
 	} = {},
 ): Promise<boolean> {
 	const repoName = options.repoName ?? getRepoName();
 	const profile = options.profile ?? DEFAULT_RESOLVED_AGENT_PROFILE;
 	const sessionName = sessionNames(issueKey, repoName).agent;
+	const core = options.core ?? coreClient();
 
-	if (await terminalExists(sessionName)) return true;
+	return ensureTerminal(sessionName, core, async () => {
+		if (profile.isClaude) pretrustDirectoryForClaude(worktreePath);
 
-	if (profile.isClaude) pretrustDirectoryForClaude(worktreePath);
-
-	if (options.launch?.rules) {
-		try {
-			await installAgentRules(profile.command, worktreePath, {
-				space: issueKey,
-				repo: repoName,
-				role: options.launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
-			});
-		} catch (error) {
-			log.warn(
-				`Could not write the companion rules for ${issueKey}: ${
-					error instanceof Error ? error.message : String(error)
-				}`,
-			);
+		if (options.launch?.rules) {
+			try {
+				await installAgentRules(profile.command, worktreePath, {
+					space: issueKey,
+					repo: repoName,
+					role: options.launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
+				});
+			} catch (error) {
+				log.warn(
+					`Could not write the companion rules for ${issueKey}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				);
+			}
 		}
-	}
 
-	// `buildAgentResumeCommand` already folds in the rules flag when the launch
-	// asks for it, so the command is taken as it comes. That keeps an agent
-	// launched here byte-identical to one launched under tmux.
-	const command =
-		consumePendingAgentCommand(repoName, issueKey) ??
-		buildAgentResumeCommand(
-			issueKey,
-			options.skipPermissions ?? false,
-			profile,
-			options.sessionId,
-			options.launch,
-		);
+		// `buildAgentResumeCommand` already folds in the rules flag when the
+		// launch asks for it, so the command is taken as it comes. That keeps an
+		// agent launched here byte-identical to one launched under tmux.
+		const command =
+			consumePendingAgentCommand(repoName, issueKey) ??
+			buildAgentResumeCommand(
+				issueKey,
+				options.skipPermissions ?? false,
+				profile,
+				options.sessionId,
+				options.launch,
+			);
 
-	try {
-		await runTerminal({
-			sessionName,
-			kind: 'agent',
-			repoName,
-			argv: buildShellLaunchArgs(command, true),
-			cwd: worktreePath,
-			env: agentEnv(issueKey, repoName, profile),
-			keep: true,
-		});
-		log.info(`Created agent terminal: ${sessionName}`);
-		return true;
-	} catch (error) {
-		log.error(
-			`Failed to create agent terminal for ${issueKey}`,
-			error instanceof Error ? error : undefined,
+		return runTerminal(
+			{
+				sessionName,
+				spaceKey: issueKey,
+				kind: 'agent',
+				repoName,
+				argv: buildShellLaunchArgs(command, true),
+				cwd: worktreePath,
+				env: agentEnv(issueKey, repoName, profile),
+				keep: true,
+			},
+			core,
 		);
-		return false;
-	}
+	});
 }
 
 /**
@@ -188,47 +248,56 @@ export async function ensureHerdrCompanionSession(
 	options: {
 		command?: string;
 		repoName?: string;
+		core?: Core;
 	} = {},
 ): Promise<boolean> {
 	const repoName = options.repoName ?? getRepoName();
 	const sessionName = sessionNames(issueKey, repoName).companion;
 	const command = options.command ?? DEFAULT_COMPANION_COMMAND;
-	if (await terminalExists(sessionName)) return true;
+	const core = options.core ?? coreClient();
 
-	try {
-		await runTerminal({
-			sessionName,
-			kind: 'companion',
-			repoName,
-			...(command.trim() === '' ? {} : {argv: buildShellLaunchArgs(command)}),
-			cwd: worktreePath,
-			env: spaceEnv(issueKey, repoName),
-			keep: true,
-		});
-		log.info(`Created companion terminal: ${sessionName}`);
-		return true;
-	} catch (error) {
-		log.error(
-			`Failed to create companion terminal for ${issueKey}`,
-			error instanceof Error ? error : undefined,
-		);
-		return false;
-	}
+	return ensureTerminal(sessionName, core, async () =>
+		runTerminal(
+			{
+				sessionName,
+				spaceKey: issueKey,
+				kind: 'companion',
+				repoName,
+				...(command.trim() === '' ? {} : {argv: buildShellLaunchArgs(command)}),
+				cwd: worktreePath,
+				env: spaceEnv(issueKey, repoName),
+				keep: true,
+			},
+			core,
+		),
+	);
 }
 
-/** Both of a space's terminals, and the legacy name if one is still around. */
+/**
+ * Both of a space's terminals, and the legacy name if one is still around.
+ * False unless every one is gone, including when the core could not be asked.
+ */
 export async function killHerdrSpaceSessions(
 	issueKey: string,
 	repoName?: string,
+	core: Core = coreClient(),
 ): Promise<boolean> {
 	const sessions = sessionNames(issueKey, repoName);
 	// Keep the agent, as the tmux path does, until the companion is gone:
 	// reattaching after a companion failure must not restart the agent.
-	if (!(await killTerminal(sessions.companion))) return false;
+	for (const session of [
+		sessions.companion,
+		sessions.agent,
+		sessions.legacyAgent,
+	]) {
+		const killed = await killTerminal(session, core);
+		if (killed.kind !== 'killed') {
+			log.warn(`Could not kill ${session}: ${killed.reason}`);
+			return false;
+		}
+	}
 
-	const agentKilled = await killTerminal(sessions.agent);
-	const legacyKilled = await killTerminal(sessions.legacyAgent);
-	return agentKilled && legacyKilled;
+	return true;
 }
 
 /**
@@ -242,17 +311,29 @@ export async function killHerdrSpaceSessions(
 export async function sendToHerdrAgent(
 	issueKey: string,
 	text: string,
-	options: {repoName?: string; force?: boolean} = {},
+	options: {repoName?: string; force?: boolean; core?: Core} = {},
 ): Promise<'sent' | 'no-session' | 'prompt' | 'failed'> {
 	const sessionName = sessionNames(issueKey, options.repoName).agent;
-	const terminal = await findTerminal(sessionName);
-	if (!terminal) return 'no-session';
-	try {
-		await sendText(sessionName, text, {force: options.force ?? false});
-		return 'sent';
-	} catch (error) {
-		return isBlocked(error) ? 'prompt' : 'failed';
+	const core = options.core ?? coreClient();
+	const lookup = await lookupTerminal(sessionName, core);
+	if (lookup.kind === 'unavailable') {
+		log.warn(`Could not send to ${sessionName}: ${lookup.reason}`);
+		return 'failed';
 	}
+
+	if (lookup.kind !== 'found') return 'no-session';
+	const sent = await sendText(
+		lookup.terminal.address,
+		text,
+		{force: options.force ?? false},
+		core,
+	);
+	if (sent.ok) return 'sent';
+	if (sent.failure.kind === 'blocked') return 'prompt';
+	log.warn(
+		`Could not send to ${sessionName}: ${describeFailure(sent.failure)}`,
+	);
+	return 'failed';
 }
 
 /**
@@ -292,19 +373,27 @@ export function listHerdrAgentSessionsSync(): string[] {
 			timeout: 5000,
 			stdio: ['ignore', 'pipe', 'pipe'],
 		});
-	} catch {
+	} catch (error) {
+		log.warn(
+			'Could not list herdr-core terminals',
+			error instanceof Error ? error : undefined,
+		);
 		return [];
 	}
 
 	let parsed: {terminals?: Array<{labels?: Record<string, string>}>};
 	try {
 		parsed = JSON.parse(raw);
-	} catch {
+	} catch (error) {
+		log.warn(
+			'Could not read the herdr-core terminal listing',
+			error instanceof Error ? error : undefined,
+		);
 		return [];
 	}
 
 	return (parsed.terminals ?? []).flatMap(
-		terminal => terminal.labels?.['pappardelle.session'] ?? [],
+		terminal => terminal.labels?.[SESSION_LABEL] ?? [],
 	);
 }
 
@@ -312,13 +401,19 @@ export function listHerdrAgentSessionsSync(): string[] {
 export async function herdrAgentScreen(
 	sessionName: string,
 	lines = 0,
+	core: Core = coreClient(),
 ): Promise<string | null> {
-	if (!(await terminalExists(sessionName))) return null;
-	try {
-		return await readScreen(sessionName, lines);
-	} catch {
+	const lookup = await lookupTerminal(sessionName, core);
+	if (lookup.kind === 'unavailable') {
+		log.warn(`Could not read ${sessionName}: ${lookup.reason}`);
 		return null;
 	}
+
+	if (lookup.kind !== 'found') return null;
+	const screen = await readScreen(lookup.terminal.address, lines, core);
+	if (screen.ok) return screen.value;
+	log.warn(`Could not read ${sessionName}: ${describeFailure(screen.failure)}`);
+	return null;
 }
 
 /**
@@ -329,27 +424,38 @@ export async function herdrAgentScreen(
 export async function cleanupOrphanedHerdrTerminals(
 	repoName: string,
 	registered: ReadonlySet<string>,
+	core: Core = coreClient(),
 ): Promise<number> {
-	let terminals;
-	try {
-		terminals = await listRepoTerminals(repoName, {all: true});
-	} catch {
+	const terminals = await findTerminalsByLabels(
+		{[REPO_LABEL]: repoName},
+		{all: true},
+		core,
+	);
+	if (!terminals.ok) {
+		log.warn(
+			`Could not list ${repoName}'s terminals to sweep: ${describeFailure(terminals.failure)}`,
+		);
 		return 0;
 	}
 
-	// The main worktree is not in the registry (it is always there, so it is
-	// never added), and its agent is the one the rail shows on every launch.
-	// Reaping it would kill the terminal the window is about to show.
-	const keys = [...registered, MAIN_WORKTREE_KEY];
 	let swept = 0;
-	for (const terminal of terminals) {
-		const session = terminal.labels['pappardelle.session'];
-		if (!session) continue;
+	for (const terminal of terminals.value) {
+		const space = terminal.labels[SPACE_LABEL];
+		// The main worktree is not in the registry (it is always there, so it is
+		// never added), and its agent is the one the rail shows on every launch.
+		if (!space || space === MAIN_WORKTREE_KEY || registered.has(space)) {
+			continue;
+		}
+
 		// A viewer pane's terminal belongs to the window's layout, not to a
 		// space. Killing it would empty a pane the rail is drawing into.
 		if (terminal.labels[VIEWER_LABEL]) continue;
-		if (keys.some(key => session.endsWith(key))) continue;
-		if (await killTerminal(session)) swept++;
+		const removed = await removeTerminal(terminal, core);
+		if (removed.kind === 'killed') {
+			swept++;
+		} else {
+			log.warn(`Could not sweep ${terminal.address}: ${removed.reason}`);
+		}
 	}
 
 	return swept;

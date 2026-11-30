@@ -102,22 +102,22 @@ export function describeFailure(failure: HerdrFailure): string {
 	return `${failure.source} ${failure.call} failed (${kind}): ${failure.message}${hint}`;
 }
 
-/**
- * A failure carried through code that still reports by throwing. Those modules
- * return results directly once their own callers take them.
- */
-export class HerdrError extends Error {
-	constructor(readonly failure: HerdrFailure) {
-		super(describeFailure(failure));
-		this.name = 'HerdrError';
-	}
+export type Failed = {kind: 'failed'; reason: string};
+export type Unavailable = {kind: 'unavailable'; reason: string};
+
+/** The program could not be asked at all, as opposed to answering with a refusal. */
+function isUnreachable(failure: HerdrFailure): boolean {
+	return (
+		failure.kind === 'transport' ||
+		failure.kind === 'server_not_running' ||
+		failure.kind === 'hc_missing' ||
+		failure.kind === 'no_window'
+	);
 }
 
-export function unwrap<T>(result: HerdrResult<T>): T {
-	if (!result.ok) throw new HerdrError(result.failure);
-	return result.value;
-}
-
-export function failureOf(error: unknown): HerdrFailure | null {
-	return error instanceof HerdrError ? error.failure : null;
+export function outcomeOf(failure: HerdrFailure): Failed | Unavailable {
+	return {
+		kind: isUnreachable(failure) ? 'unavailable' : 'failed',
+		reason: describeFailure(failure),
+	};
 }

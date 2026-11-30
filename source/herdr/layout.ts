@@ -13,13 +13,31 @@
 // Calls go through the `herdr` CLI: the session server answers one request per
 // connection, so it cannot back a long-lived client (see cli.ts).
 
+import {createLogger} from '../logger.ts';
 import {runJsonCli} from './cli.ts';
-import {HerdrError, isAbsent, unwrap} from './failure.ts';
+import {
+	describeFailure,
+	failed,
+	isAbsent,
+	reportedFailure,
+	succeeded,
+	type HerdrResult,
+} from './failure.ts';
+
+const log = createLogger('herdr-layout');
 
 /** One `herdr` command's JSON answer; commands that only acknowledge give `{}`. */
-async function herdrCli<T>(args: readonly string[]): Promise<T> {
-	const output = unwrap(await runJsonCli('herdr', args));
-	return (output.kind === 'json' ? output.value : {}) as T;
+async function herdrCli<T>(args: readonly string[]): Promise<HerdrResult<T>> {
+	const ran = await runJsonCli('herdr', args);
+	if (!ran.ok) return ran;
+	return succeeded((ran.value.kind === 'json' ? ran.value.value : {}) as T);
+}
+
+async function herdrCommand(
+	args: readonly string[],
+): Promise<HerdrResult<void>> {
+	const ran = await herdrCli(args);
+	return ran.ok ? succeeded(undefined) : ran;
 }
 
 /** What herdr calls a pane inside this project. */
@@ -67,7 +85,7 @@ export async function splitPane(
 		env?: Record<string, string>;
 		focus?: boolean;
 	} = {},
-): Promise<HerdrPaneId> {
+): Promise<HerdrResult<HerdrPaneId>> {
 	const args = ['pane', 'split', paneId, '--direction', direction];
 	if (options.ratio !== undefined) {
 		args.push('--ratio', String(toHerdrRatio(options.ratio)));
@@ -80,10 +98,18 @@ export async function splitPane(
 
 	args.push(options.focus ? '--focus' : '--no-focus');
 
-	const raw = await herdrCli<{pane?: RawPane}>(args);
-	const id = raw.pane?.pane_id;
-	if (!id) throw new Error(`pane split returned no pane for ${paneId}`);
-	return id;
+	const split = await herdrCli<{pane?: RawPane}>(args);
+	if (!split.ok) return split;
+	const id = split.value.pane?.pane_id;
+	if (id) return succeeded(id);
+	return failed(
+		reportedFailure({
+			source: 'herdr',
+			call: 'herdr pane split',
+			code: null,
+			message: `pane split returned no pane for ${paneId}`,
+		}),
+	);
 }
 
 const MIN_RATIO = 0.05;
@@ -106,71 +132,86 @@ export function toHerdrRatio(newPaneShare: number): number {
 export async function labelPane(
 	paneId: HerdrPaneId,
 	label: string,
-): Promise<void> {
-	await herdrCli(['pane', 'rename', paneId, label]).catch(() => undefined);
+): Promise<HerdrResult<void>> {
+	return herdrCommand(['pane', 'rename', paneId, label]);
 }
 
 /** Focus a pane, as tmux's `select-pane` does. */
-export async function focusPane(paneId: HerdrPaneId): Promise<void> {
-	await herdrCli(['pane', 'focus', '--pane', paneId]).catch(() => undefined);
+export async function focusPane(
+	paneId: HerdrPaneId,
+): Promise<HerdrResult<void>> {
+	return herdrCommand(['pane', 'focus', '--pane', paneId]);
 }
 
 /** Close a pane. A pane that has already gone is not an error. */
-export async function closePane(paneId: HerdrPaneId): Promise<boolean> {
-	if (!paneId) return true;
-	const closed = await runJsonCli('herdr', ['pane', 'close', paneId]);
-	if (closed.ok || isAbsent(closed.failure)) return true;
-	throw new HerdrError(closed.failure);
+export async function closePane(
+	paneId: HerdrPaneId,
+): Promise<HerdrResult<void>> {
+	const closed = await herdrCommand(['pane', 'close', paneId]);
+	return closed.ok || isAbsent(closed.failure) ? succeeded(undefined) : closed;
 }
 
 /** Type a command line into a pane and press Enter, as `respawn-pane` did. */
+export async function runInPaneResult(
+	paneId: HerdrPaneId,
+	command: string,
+): Promise<HerdrResult<void>> {
+	// `pane run` acknowledges by exiting; it prints no JSON body.
+	return herdrCommand(['pane', 'run', paneId, command]);
+}
+
+/** `runInPaneResult`, with the failure logged. */
 export async function runInPane(
 	paneId: HerdrPaneId,
 	command: string,
 ): Promise<void> {
-	// `pane run` acknowledges by exiting; it prints no JSON body.
-	await herdrCli(['pane', 'run', paneId, command]);
+	const ran = await runInPaneResult(paneId, command);
+	if (!ran.ok) {
+		log.warn(
+			`Could not run a command in pane ${paneId}: ${describeFailure(ran.failure)}`,
+		);
+	}
 }
 
 /** Press named keys in a pane. */
 export async function sendKeysToPane(
 	paneId: HerdrPaneId,
 	keys: readonly string[],
-): Promise<void> {
-	await herdrCli(['pane', 'send-keys', paneId, ...keys]);
+): Promise<HerdrResult<void>> {
+	return herdrCommand(['pane', 'send-keys', paneId, ...keys]);
 }
 
 /**
  * The dimensions of a tab, for the layout maths that decides how wide the rail
  * should be. This must be the whole area, not one pane's rectangle: the layout
- * is computed before any split, when the rail pane still covers the tab.
+ * is computed before any split, when the rail pane still covers the tab. Null
+ * when the layout names no size.
  */
 export async function paneGeometry(
 	paneId: HerdrPaneId,
-): Promise<{cols: number; rows: number} | null> {
-	try {
-		const raw = await herdrCli<{
-			layout?: {
-				area?: {width?: number; height?: number};
-				panes?: Array<{
-					pane_id?: string;
-					rect?: {width?: number; height?: number};
-				}>;
-			};
-		}>(['pane', 'layout', '--pane', paneId]);
+): Promise<HerdrResult<{cols: number; rows: number} | null>> {
+	const laidOut = await herdrCli<{
+		layout?: {
+			area?: {width?: number; height?: number};
+			panes?: Array<{
+				pane_id?: string;
+				rect?: {width?: number; height?: number};
+			}>;
+		};
+	}>(['pane', 'layout', '--pane', paneId]);
+	if (!laidOut.ok) return laidOut;
 
-		// Before any split the area is the pane; after one the area stays the
-		// tab's, which is what the ratios are relative to.
-		const area = raw.layout?.area;
-		if (area?.width && area.height) {
-			return {cols: area.width, rows: area.height};
-		}
-
-		const pane = raw.layout?.panes?.find(entry => entry.pane_id === paneId);
-		const rect = pane?.rect;
-		if (!rect?.width || !rect.height) return null;
-		return {cols: rect.width, rows: rect.height};
-	} catch {
-		return null;
+	// Before any split the area is the pane; after one the area stays the
+	// tab's, which is what the ratios are relative to.
+	const area = laidOut.value.layout?.area;
+	if (area?.width && area.height) {
+		return succeeded({cols: area.width, rows: area.height});
 	}
+
+	const pane = laidOut.value.layout?.panes?.find(
+		entry => entry.pane_id === paneId,
+	);
+	const rect = pane?.rect;
+	if (!rect?.width || !rect.height) return succeeded(null);
+	return succeeded({cols: rect.width, rows: rect.height});
 }
