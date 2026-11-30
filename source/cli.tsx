@@ -18,11 +18,8 @@ import {
 	migrateLegacyAgentSessions,
 	killSession,
 	isInTmux,
-	sendKeysToSpaceAgent,
 	newOuterSessionArgs,
 	attachOuterSession,
-	sendToSpaceAgent,
-	type SendToSpaceAgentResult,
 	sessionExists,
 	setupPappardellLayout,
 	enableTmuxControlClients,
@@ -33,6 +30,11 @@ import {
 	activeBackend,
 	usesDesktopWindow,
 } from './tmux.ts';
+import {
+	sendKeysToSpaceAgent,
+	sendToSpaceAgent,
+	type SendToSpaceAgentResult,
+} from './tmux-send.ts';
 import {invalidBackendMessage} from './backend.ts';
 import {isInHerdr} from './herdr/layout.ts';
 import {locateInApp} from './herdr/app-layout.ts';

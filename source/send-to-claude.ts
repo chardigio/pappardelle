@@ -1,5 +1,5 @@
 import type {LatestTask} from './latest-task.ts';
-import type {SendToSpaceAgentResult} from './tmux.ts';
+import type {SendToSpaceAgentResult} from './tmux-send.ts';
 
 export type SendToClaudeResult = SendToSpaceAgentResult | 'wrong-space';
 

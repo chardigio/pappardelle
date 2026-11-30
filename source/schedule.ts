@@ -3,7 +3,7 @@
 // when it sits idle. An OS user timer runs `pappardelle schedule fire ID` for
 // each job.
 
-import type {SendToSpaceAgentResult} from './tmux.ts';
+import type {SendToSpaceAgentResult} from './tmux-send.ts';
 import {randomUUID} from 'node:crypto';
 import {isEndedAgentState, type AgentStateReport} from './agent-state.ts';
 

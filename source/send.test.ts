@@ -17,7 +17,7 @@ import {
 	sendKeysToSpaceAgent,
 	sendToSpaceAgent,
 	type SendTmuxRunner,
-} from './tmux.ts';
+} from './tmux-send.ts';
 
 // tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];

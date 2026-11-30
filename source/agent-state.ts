@@ -28,14 +28,12 @@ import type {ProgramStatusInfo} from './program-status.ts';
 import {
 	exactSessionTarget,
 	usesHerdrCore,
-	resolveInnerSessionTargetSync,
 	type OuterTmuxRunner,
 } from './tmux.ts';
+import {resolveInnerSessionTargetSync} from './tmux-send.ts';
+import {herdrAgentScreen} from './herdr/agent-input.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
-import {
-	herdrAgentScreen,
-	listHerdrAgentSessionsSync,
-} from './herdr/sessions.ts';
+import {listHerdrAgentSessionsSync} from './herdr/sessions.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [

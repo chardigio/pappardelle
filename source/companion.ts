@@ -15,9 +15,9 @@ import {
 	exactSessionTarget,
 	storedIdentity,
 	INNER_SOCKET,
-	resolveInnerSessionTargetSync,
 	type OuterTmuxRunner,
 } from './tmux.ts';
+import {resolveInnerSessionTargetSync} from './tmux-send.ts';
 
 // main is the companion session's own pane, named with the pane user option
 // @pappa_pane. Every other pane is a split: a session of its own (see

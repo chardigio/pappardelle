@@ -187,7 +187,6 @@ import {
 	getMainWorktreeInfo,
 	attachToSpace,
 	displayMessageInPane,
-	sendToSpaceAgent,
 	focusPane,
 	getCurrentlyViewingSpace,
 	killSession,
@@ -213,6 +212,7 @@ import {
 	watchStatusResync,
 	watchTerminalFocus,
 } from './tmux.ts';
+import {sendToSpaceAgent} from './tmux-send.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';

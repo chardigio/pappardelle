@@ -9,7 +9,7 @@
 // equal. Splitting the rail's pane right twice gives rail | agent | companion,
 // and the person can drag the boundaries afterwards (the app's dividers are
 // resizable). Nothing here reattaches: the viewers are panes, and showing a
-// space in them is `terminal.show` (see attachDesktopSpace in tmux.ts).
+// space in them is `terminal.show` (see attachDesktopSpace in attach.ts).
 //
 // The panes outlive this process, so a relaunch finds them here and reuses
 // them instead of splitting again.

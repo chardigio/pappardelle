@@ -34,12 +34,9 @@ import {
 	findTerminalsByLabels,
 	killTerminal,
 	lookupTerminal,
-	readScreen,
 	removeTerminal,
 	REPO_LABEL,
 	runTerminal,
-	sendKeysSync,
-	sendText,
 	SESSION_LABEL,
 	SPACE_LABEL,
 	VIEWER_LABEL,
@@ -50,7 +47,7 @@ import {
 const log = createLogger('herdr-sessions');
 
 /** The terminal names a space's sessions go by, as tmux names its sessions. */
-function sessionNames(issueKey: string, repoName = getRepoName()) {
+export function sessionNames(issueKey: string, repoName = getRepoName()) {
 	const names = sessionNamesFor(issueKey, repoName);
 	return {...names, legacyAgent: legacyAgentSession(names.agent)};
 }
@@ -234,62 +231,6 @@ export async function killHerdrSpaceSessions(
 }
 
 /**
- * `pappardelle send`: submit text to a space's agent.
- *
- * hc refuses to type into a program that is waiting on an approval or a
- * question (`blocked`), which is exactly the case Pappardelle's own `prompt`
- * result covers: the keys would answer the dialog instead of reaching the
- * agent. Both report the same thing to the caller.
- */
-export async function sendToHerdrAgent(
-	issueKey: string,
-	text: string,
-	options: {repoName?: string; force?: boolean; core?: Core} = {},
-): Promise<'sent' | 'no-session' | 'prompt' | 'failed'> {
-	const sessionName = sessionNames(issueKey, options.repoName).agent;
-	const core = options.core ?? coreClient();
-	const lookup = await lookupTerminal(sessionName, core);
-	if (lookup.kind === 'unavailable') {
-		log.warn(`Could not send to ${sessionName}: ${lookup.reason}`);
-		return 'failed';
-	}
-
-	if (lookup.kind !== 'found') return 'no-session';
-	const sent = await sendText(
-		lookup.terminal.address,
-		text,
-		{force: options.force ?? false},
-		core,
-	);
-	if (sent.ok) return 'sent';
-	if (sent.failure.kind === 'blocked') return 'prompt';
-	log.warn(
-		`Could not send to ${sessionName}: ${describeFailure(sent.failure)}`,
-	);
-	return 'failed';
-}
-
-/**
- * Press keys in a space's agent, synchronously: for the supervision path,
- * which presses keys without awaiting and reports a plain outcome.
- */
-export function sendKeysToHerdrAgentSync(
-	issueKey: string,
-	keys: readonly string[],
-	options: {repoName?: string} = {},
-): 'sent' | 'no-session' | 'prompt' | 'failed' {
-	const sessionName = sessionNames(issueKey, options.repoName).agent;
-	try {
-		sendKeysSync(sessionName, keys);
-		return 'sent';
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		if (/not_found|no terminal/i.test(message)) return 'no-session';
-		return /blocked/i.test(message) ? 'prompt' : 'failed';
-	}
-}
-
-/**
  * The session names of every live Pappardelle terminal, synchronously. The
  * caller matches them against the spaces' stored session names, which scopes
  * them to a repo.
@@ -328,25 +269,6 @@ export function listHerdrAgentSessionsSync(): string[] {
 	return (parsed.terminals ?? []).flatMap(
 		terminal => terminal.labels?.[SESSION_LABEL] ?? [],
 	);
-}
-
-/** A space's agent screen, for the parsers that read what it is showing. */
-export async function herdrAgentScreen(
-	sessionName: string,
-	lines = 0,
-	core: Core = coreClient(),
-): Promise<string | null> {
-	const lookup = await lookupTerminal(sessionName, core);
-	if (lookup.kind === 'unavailable') {
-		log.warn(`Could not read ${sessionName}: ${lookup.reason}`);
-		return null;
-	}
-
-	if (lookup.kind !== 'found') return null;
-	const screen = await readScreen(lookup.terminal.address, lines, core);
-	if (screen.ok) return screen.value;
-	log.warn(`Could not read ${sessionName}: ${describeFailure(screen.failure)}`);
-	return null;
 }
 
 /**

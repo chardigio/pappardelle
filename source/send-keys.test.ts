@@ -2,7 +2,8 @@ import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testTmuxSpaces} from '../test/helpers/state.ts';
-import {sendKeysToSpaceAgent, type OuterTmuxRunner} from './tmux.ts';
+import type {OuterTmuxRunner} from './tmux.ts';
+import {sendKeysToSpaceAgent} from './tmux-send.ts';
 
 // tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];

@@ -39,13 +39,15 @@ import {createLogger} from './logger.ts';
 import {
 	getWorktreePath,
 	spaceSessionNames,
+	supervisedInnerTmuxRunner,
+	supervisedServerTmuxRunner,
+} from './tmux.ts';
+import {
 	resolveInnerSessionTargetSync,
 	sendKeysToSpaceAgent,
 	type SendToSpaceAgentResult,
 	sendToSpaceAgent,
-	supervisedInnerTmuxRunner,
-	supervisedServerTmuxRunner,
-} from './tmux.ts';
+} from './tmux-send.ts';
 
 const log = createLogger('supervise');
 const execFileAsync = promisify(execFile);
