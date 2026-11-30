@@ -98,7 +98,8 @@ function quietReport(report: ProgramReport): ProgramReport {
  * One child record per space with a known status, in rail order, then the
  * root record for the most urgent of those that may ring the terminal. Ties
  * go to the higher row. Under the `sous_chef` scope only the main space may
- * ring; every other space reports quietly. Children carry no `app`: they
+ * ring, and it is the root record rather than a child; every other space
+ * reports quietly. Children carry no `app`: they
  * inherit the root's, so the terminal's icon for the TUI doesn't change with
  * whichever agent reported last.
  */
@@ -119,8 +120,11 @@ export function spaceStatusReports(
 		if (!state) continue;
 		const label = labelOf(space);
 		const report = childReport(space, state, label);
-		if (scope === 'all' || space.isMainWorktree) {
+		if (scope === 'all') {
 			children.push(report);
+			ringing.push({report, label});
+		} else if (space.isMainWorktree) {
+			// The root record follows the sous-chef alone, so a child would repeat it.
 			ringing.push({report, label});
 		} else {
 			children.push(quietReport(report));

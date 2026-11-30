@@ -137,13 +137,6 @@ test('under the sous_chef scope only the main space reports states the terminal 
 		})),
 	).toStrictEqual([
 		{
-			id: 'main',
-			state: 'done',
-			kind: undefined,
-			progress: undefined,
-			message: undefined,
-		},
-		{
 			id: 'A',
 			state: 'idle',
 			kind: undefined,
@@ -164,7 +157,7 @@ test('under the sous_chef scope only the main space reports states the terminal 
 			progress: undefined,
 			message: 'Running tests',
 		},
-		// The root follows the sous-chef, not the blocked space.
+		// The root is the sous-chef, not the blocked space, and stands in for its child.
 		{
 			id: '',
 			state: 'done',
