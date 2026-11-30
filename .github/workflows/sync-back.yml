@@ -100,13 +100,19 @@ jobs:
 
           # Clone stardust-labs monorepo (shallow)
           git clone --depth=1 "https://x-access-token:${STARDUST_LABS_PAT}@github.com/stardust-labs-io/stardust-labs.git" /tmp/monorepo
-          cd /tmp/monorepo
 
-          # Apply the diff under the pappardelle directory
-          git apply --directory=_dev/scripts/pappardelle /tmp/pr.diff || {
-            echo "::error::git apply failed — the monorepo may have diverged. See _docs/2026-03-11-pappardelle-bidirectional-sync.md for manual fallback steps."
+          # Apply the diff under the pappardelle directory. The script fetches
+          # master again and waits when the diff does not apply yet: when two
+          # PRs merge close together, this diff can hold the other PR's lines
+          # before the other job has pushed them (#112, STA-3171).
+          status=0
+          "$GITHUB_WORKSPACE/.github/scripts/sync-back-apply.sh" /tmp/pr.diff /tmp/monorepo || status=$?
+          if [ "$status" -eq 2 ]; then
+            exit 0
+          elif [ "$status" -ne 0 ]; then
             exit 1
-          }
+          fi
+          cd /tmp/monorepo
 
           # Commit with original author attribution
           git config user.name "pappardelle-sync[bot]"
