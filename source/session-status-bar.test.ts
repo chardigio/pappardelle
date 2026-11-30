@@ -6,7 +6,7 @@ import {sessionNamesFor} from './space-identity.ts';
 import {expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {ensureCompanionSession} from './tmux.ts';
+import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {getRepoName} from './config.ts';
 
@@ -53,7 +53,12 @@ tmuxTest(
 			rmSync(root, {recursive: true, force: true});
 		});
 
-		expect(await ensureCompanionSession('BAR-1', root, '')).toBe(true);
+		expect(
+			await ensureCompanionSession(
+				'BAR-1',
+				companionStartPolicy('BAR-1', {worktreePath: root, command: ''}),
+			),
+		).toBe(true);
 
 		const session = sessionNamesFor('BAR-1', getRepoName()).companion;
 		const status = spawnSync(

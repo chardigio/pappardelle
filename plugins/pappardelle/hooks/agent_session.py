@@ -7,8 +7,8 @@ directory (codex's `resume --last` resumes whichever space ran codex last), so
 the id is what keeps each space on its own conversation.
 
 The space is the one the tmux session's PAPPARDELLE_REPO and PAPPARDELLE_SPACE
-name. The main space's sessions have no PAPPARDELLE_SPACE (buildSessionEnvArgs
-in source/spawn-env.ts), so a repo without a space is main. The space's record
+name. The main space's sessions have no PAPPARDELLE_SPACE (sessionEnv in
+source/spawn-env.ts), so a repo without a space is main. The space's record
 says which agent profile its agent session was last started with and whether
 it is a claude one (SpaceState.agentProfile in source/space-state.ts), and the
 id is recorded under that agent profile, in the state database (state_db.py).

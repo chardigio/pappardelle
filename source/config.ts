@@ -2104,7 +2104,7 @@ function resolveAgentProfile(
 
 /**
  * What getAgentProfile returns for a config with no agent profile settings.
- * buildAgentResumeCommand and ensureAgentSession default to it.
+ * buildAgentResumeCommand defaults to it.
  */
 export const DEFAULT_RESOLVED_AGENT_PROFILE: ResolvedAgentProfile =
 	resolveAgentProfile('claude', BUILTIN_CLAUDE_AGENT_PROFILE);

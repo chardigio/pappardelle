@@ -10,7 +10,7 @@ import {
 	companionRules,
 	installAgentRules,
 } from './companion-rules.ts';
-import {buildAgentResumeCommand} from './tmux.ts';
+import {buildAgentResumeCommand} from './agent-launch.ts';
 import {getNamedAgentProfile} from './config.ts';
 
 /** What a shell hands the agent for a launch-flag string. */

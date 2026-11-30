@@ -1,0 +1,501 @@
+// How a space's agent and companion are launched, whichever backend runs them.
+//
+// Everything a launch needs that is not about the terminal it runs in lives
+// here: the folder-trust writes, the companion rules, the recorded agent
+// profile, the command and the env. Each backend takes the result and starts
+// it in its own way, so an agent started under tmux and one started as an hc
+// terminal run the same command with the same env.
+
+import {randomUUID} from 'node:crypto';
+import {
+	chmodSync,
+	mkdirSync,
+	readFileSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from 'node:fs';
+import {homedir} from 'node:os';
+import {dirname, join} from 'node:path';
+import type {TerminalBackendName} from './backend.ts';
+import {agentRulesFlags, installAgentRules} from './companion-rules.ts';
+import {
+	DEFAULT_COMPANION_COMMAND,
+	DEFAULT_RESOLVED_AGENT_PROFILE,
+	getCompanionCommand,
+	getDangerouslySkipPermissions,
+	getNamedAgentProfile,
+	SOUS_CHEF_NAME,
+	sousChefLaunch,
+	spaceAgentProfileName,
+	workspaceAwareAgents,
+	type AgentLaunch,
+	type ConfigLoad,
+	type ResolvedAgentProfile,
+} from './config.ts';
+import {
+	bindResumeArgs,
+	isAgyCommand,
+	quoteLaunchValue,
+	renderAgentLaunchFlags,
+	renderAgentPrompt,
+} from './config-launch-flags.ts';
+import {reportWhileInvalid} from './config-report.ts';
+import {createLogger} from './logger.ts';
+import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
+import type {SpaceStateDao} from './space-state.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+
+const log = createLogger('agent-launch');
+
+export type SpaceRef = {repo: string; key: string};
+export type Failed = {kind: 'failed'; reason: string};
+
+/** A program to start: what runs, where, and with which env. */
+export type PreparedLaunch = {
+	argv: readonly string[];
+	cwd: string;
+	env: Readonly<Record<string, string>>;
+};
+export type Prepared = {kind: 'prepared'; launch: PreparedLaunch} | Failed;
+
+/** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
+export type StartPolicy =
+	| {kind: 'start'; prepare: () => Promise<Prepared>}
+	| {kind: 'existing-only'};
+
+export const EXISTING_ONLY: StartPolicy = {kind: 'existing-only'};
+
+/** What a launch needs to know of the process preparing it. */
+export type LaunchContext = {
+	backend: TerminalBackendName;
+	/** The main checkout, or undefined when it can't be found: the hook can still work it out. */
+	mainRepoRoot(): string | undefined;
+	/** A space's stored worktree, or null when it has none or it is gone. */
+	worktreePath(key: string): string | null;
+};
+
+export type AgentLaunchDeps = LaunchContext & {
+	states: Pick<SpaceStateDao, 'write'>;
+};
+
+export type AgentLaunchInputs = {
+	/** Where the agent runs; the space's stored worktree when absent. */
+	worktreePath?: string;
+	skipPermissions: boolean;
+	profile: ResolvedAgentProfile;
+	sessionId?: string;
+	launch?: AgentLaunch;
+};
+
+export type CompanionLaunchInputs = {
+	/** Where the companion runs; the space's stored worktree when absent. */
+	worktreePath?: string;
+	/** Empty leaves a plain shell. */
+	command: string;
+};
+
+/** How a space is launched, as its config says, or why it is held back. */
+export type SpaceLaunch =
+	| {
+			kind: 'launch';
+			agent: Omit<AgentLaunchInputs, 'worktreePath'>;
+			companionCommand: string;
+	  }
+	| {kind: 'held-back'; errors: readonly string[]};
+
+/** What the stores remember of a space's launches. */
+export type StoredLaunch = {
+	/** The profile the space was created with; the main space has none. */
+	profile: string | undefined;
+	sessionId(agentProfile: string): string | undefined;
+};
+
+/**
+ * Argv that runs `command` as a pane's or terminal's process instead of
+ * typing it at a prompt, so it never lands in the user's shell history
+ * (pappardelle-2i0).
+ *
+ * The trailing `:` stops the interactive shell from exec'ing its last command
+ * in place, so it hands the terminal back when it exits. Without it, bash 3.2
+ * (macOS /bin/sh and /bin/bash) starts the login shell outside the terminal's
+ * foreground process group, where it spins at 100% CPU and never reads input.
+ */
+export function buildShellLaunchArgs(
+	command: string,
+	reportExit = false,
+): string[] {
+	const shell = process.env['SHELL'] || '/bin/sh';
+	return [
+		'/bin/sh',
+		'-c',
+		reportExit
+			? '"$1" -ic "$2$(printf "\\n:")"; printf "\\033]133;A\\007"; exec "$1" -l'
+			: '"$1" -ic "$2$(printf "\\n:")"; exec "$1" -l',
+		'sh',
+		shell,
+		command,
+	];
+}
+/**
+ * Build the shell command for starting the agent pane's agent with a
+ * resume-then-launch fallback. Tries to resume the space's own conversation
+ * (see bindResumeArgs), falling back to a fresh launch if that fails.
+ * The ANSI escape clears the "No conversation found" error line on failure.
+ *
+ * Claude agent profiles (the default when `agentProfile` is omitted) get the
+ * claude-specific injections: `--name <issueKey>` on both branches so the
+ * session shows up under the issue key in `/resume` and the terminal title,
+ * plus the skip-permissions flag. Model/effort/mode flags come from the agent
+ * profile's templates, for any CLI that has them. Without `resumeArgs` there
+ * is no resume attempt at all (a made-up resume flag would error confusingly
+ * on unknown CLIs).
+ *
+ * The model/effort/mode flags sit before `--name` and the resume args, so a
+ * subcommand like codex's `resume` still comes after every flag. Flag order
+ * (`--dangerously-skip-permissions`, args, model, effort, mode, `--name`) and the
+ * agent composition rule are mirrored by start-agent-session.sh and the
+ * open-*-agent.sh launchers; keep them in sync so a session created by the TUI
+ * and one created by idow are indistinguishable.
+ */
+export function buildAgentResumeCommand(
+	issueKey: string,
+	skipPermissions = false,
+	agentProfile: ResolvedAgentProfile = DEFAULT_RESOLVED_AGENT_PROFILE,
+	sessionId?: string,
+	launch?: AgentLaunch,
+): string {
+	let base: string;
+	const prompt = launch?.prompt
+		? renderAgentPrompt(launch.prompt, agentProfile.promptArgs)
+		: '';
+	const launchFlags = `${renderAgentLaunchFlags(agentProfile)}${launch?.rules ? agentRulesFlags(agentProfile.rulesArgs) : ''}`;
+	if (agentProfile.isClaude) {
+		const safeKey = quoteLaunchValue(launch?.name ?? issueKey);
+		const withDsp = skipPermissions
+			? `${agentProfile.command} --dangerously-skip-permissions`
+			: agentProfile.command;
+		const withArgs = agentProfile.args
+			? `${withDsp} ${agentProfile.args}`
+			: withDsp;
+		base = `${withArgs}${launchFlags} --name ${safeKey}`;
+	} else {
+		const withArgs = agentProfile.args
+			? `${agentProfile.command} ${agentProfile.args}`
+			: agentProfile.command;
+		base = `${withArgs}${launchFlags}`;
+	}
+
+	const resumeArgs = bindResumeArgs(agentProfile, sessionId);
+	if (!resumeArgs) {
+		return `${base}${prompt}`;
+	}
+	return `${base} ${resumeArgs}${prompt} || { printf '\\033[A\\033[2K'; false; } || ${base}${prompt}`;
+}
+
+/**
+ * Pre-trust a directory for Claude Code by writing hasTrustDialogAccepted
+ * to ~/.claude.json. Without this, every new worktree directory triggers
+ * a "do you trust this folder?" prompt that blocks the interactive session.
+ *
+ * This trust dialog was introduced in Claude Code v2.1.53 for directories
+ * with risky project settings (e.g. .claude/commands/ with Bash tool access).
+ */
+export function pretrustDirectoryForClaude(
+	worktreePath: string,
+	configPath?: string,
+): void {
+	const resolvedConfigPath =
+		configPath ??
+		process.env['PAPPARDELLE_CLAUDE_CONFIG_PATH'] ??
+		join(homedir(), '.claude.json');
+	try {
+		let config: Record<string, unknown> = {};
+		try {
+			config = JSON.parse(readFileSync(resolvedConfigPath, 'utf-8'));
+		} catch {
+			// File doesn't exist or is invalid JSON - start fresh
+		}
+
+		const projects = (config['projects'] ?? {}) as Record<
+			string,
+			Record<string, unknown>
+		>;
+		if (!projects[worktreePath]) {
+			projects[worktreePath] = {};
+		}
+		if (!projects[worktreePath]!['hasTrustDialogAccepted']) {
+			projects[worktreePath]!['hasTrustDialogAccepted'] = true;
+			config['projects'] = projects;
+			writeFileSync(
+				resolvedConfigPath,
+				JSON.stringify(config, null, 2),
+				'utf-8',
+			);
+			log.info(`Pre-trusted directory for Claude: ${worktreePath}`);
+		}
+	} catch (err) {
+		log.warn(
+			`Failed to pre-trust directory for Claude: ${worktreePath}`,
+			err instanceof Error ? err : undefined,
+		);
+	}
+}
+
+/**
+ * Pre-trust a directory for Antigravity CLI (agy) by adding it to
+ * `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`.
+ * Never overwrites an existing file whose JSON cannot be parsed.
+ */
+export function pretrustDirectoryForAgy(
+	worktreePath: string,
+	settingsPath?: string,
+): void {
+	const resolvedSettingsPath =
+		settingsPath ??
+		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
+		join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
+	try {
+		let targetPath = resolvedSettingsPath;
+		let fileMode = 0o600;
+		let raw: string | undefined;
+		try {
+			targetPath = realpathSync(resolvedSettingsPath);
+			fileMode = statSync(targetPath).mode % 0o1000;
+			raw = readFileSync(targetPath, 'utf-8');
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+				log.warn(
+					`Failed to read agy settings (${resolvedSettingsPath})`,
+					err instanceof Error ? err : undefined,
+				);
+				return;
+			}
+		}
+
+		let settings: Record<string, unknown> = {};
+		if (raw !== undefined) {
+			let parsed: unknown;
+			try {
+				parsed = JSON.parse(raw);
+			} catch (err) {
+				log.warn(
+					`Refusing to overwrite invalid JSON in agy settings (${targetPath})`,
+					err instanceof Error ? err : undefined,
+				);
+				return;
+			}
+
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				log.warn(
+					`Refusing to overwrite non-object agy settings (${targetPath})`,
+				);
+				return;
+			}
+
+			settings = parsed as Record<string, unknown>;
+		}
+
+		const existing = settings['trustedWorkspaces'] ?? [];
+		if (!Array.isArray(existing)) {
+			log.warn(
+				`Refusing to overwrite non-array trustedWorkspaces in agy settings (${targetPath})`,
+			);
+			return;
+		}
+
+		if (existing.includes(worktreePath)) return;
+
+		settings['trustedWorkspaces'] = [...existing, worktreePath];
+		mkdirSync(dirname(targetPath), {recursive: true});
+		const tmpPath = `${targetPath}.tmp.${process.pid}.${randomUUID()}`;
+		try {
+			writeFileSync(tmpPath, JSON.stringify(settings, null, 2) + '\n', {
+				encoding: 'utf-8',
+				mode: fileMode,
+			});
+			chmodSync(tmpPath, fileMode);
+			renameSync(tmpPath, targetPath);
+			log.info(`Pre-trusted directory for agy: ${worktreePath}`);
+		} catch (err) {
+			try {
+				rmSync(tmpPath, {force: true});
+			} catch {}
+
+			throw err;
+		}
+	} catch (err) {
+		log.warn(
+			`Failed to pre-trust directory for agy: ${worktreePath}`,
+			err instanceof Error ? err : undefined,
+		);
+	}
+}
+/** Says once that a space's programs were not started because the config is invalid. */
+export function reportHeldBack(key: string): void {
+	reportWhileInvalid(`Sessions of ${key} not started: the config is invalid`);
+}
+
+/**
+ * How a space is launched. The profile the space was created with wins over
+ * issue-title keyword matching, which remains the fallback for spaces that
+ * predate it: recreating a dead session must not launch a different agent or
+ * model than the space was created with. Without a config there is no agent
+ * profile to lose, so the built-in one is right; an invalid config holds the
+ * space back, since its programs would keep running with the wrong commands
+ * after it is fixed.
+ */
+export function resolveSpaceLaunch(
+	key: string,
+	title: string | undefined,
+	load: ConfigLoad,
+	stored: StoredLaunch,
+): SpaceLaunch {
+	switch (load.kind) {
+		case 'invalid': {
+			return {kind: 'held-back', errors: load.errors};
+		}
+
+		case 'missing': {
+			return {
+				kind: 'launch',
+				agent: {
+					skipPermissions: false,
+					profile: DEFAULT_RESOLVED_AGENT_PROFILE,
+					launch: {rules: false},
+				},
+				companionCommand: DEFAULT_COMPANION_COMMAND,
+			};
+		}
+
+		case 'valid': {
+			const {config} = load;
+			const profile = getNamedAgentProfile(
+				config,
+				spaceAgentProfileName(config, key, title, stored.profile),
+				title,
+				stored.profile,
+			);
+			return {
+				kind: 'launch',
+				agent: {
+					skipPermissions: getDangerouslySkipPermissions(config),
+					profile,
+					sessionId: stored.sessionId(profile.name),
+					launch: {
+						rules: workspaceAwareAgents(config),
+						...(key === MAIN_WORKTREE_KEY
+							? sousChefLaunch(config, profile)
+							: {}),
+					},
+				},
+				companionCommand: getCompanionCommand(config, title, stored.profile),
+			};
+		}
+	}
+}
+
+/**
+ * Everything a space's agent needs before it starts: the folder trust, the
+ * companion rules, the recorded profile, its command and its env.
+ */
+export async function prepareAgentLaunch(
+	space: SpaceRef,
+	inputs: AgentLaunchInputs,
+	deps: AgentLaunchDeps,
+): Promise<Prepared> {
+	const cwd = inputs.worktreePath ?? deps.worktreePath(space.key);
+	if (!cwd) return {kind: 'failed', reason: `no worktree for ${space.key}`};
+	const {profile, launch} = inputs;
+
+	// Without it Claude or agy stops on a folder-trust prompt on first launch.
+	if (profile.isClaude) {
+		pretrustDirectoryForClaude(cwd);
+	} else if (isAgyCommand(profile.command)) {
+		pretrustDirectoryForAgy(cwd);
+	}
+
+	if (launch?.rules) {
+		try {
+			await installAgentRules(profile.command, cwd, {
+				space: space.key,
+				repo: space.repo,
+				role: launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
+			});
+		} catch (error) {
+			log.warn(
+				`Could not write the companion rules for ${space.key}: ${
+					error instanceof Error ? error.message : String(error)
+				}`,
+			);
+		}
+	}
+
+	// Without it the agent's hook records no session ids, which costs less
+	// than not starting the agent.
+	await deps.states
+		.write(space.key, {
+			agentProfile: {name: profile.name, isClaude: profile.isClaude},
+		})
+		.catch((error: unknown) => {
+			log.warn(
+				`Could not record the agent profile of ${space.key}`,
+				error instanceof Error ? error : undefined,
+			);
+		});
+
+	return {
+		kind: 'prepared',
+		launch: {
+			argv: buildShellLaunchArgs(
+				buildAgentResumeCommand(
+					space.key,
+					inputs.skipPermissions,
+					profile,
+					inputs.sessionId,
+					launch,
+				),
+				true,
+			),
+			cwd,
+			env: {
+				...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
+				...agentSessionEnv(profile.env),
+			},
+		},
+	};
+}
+
+/** A space's companion, or one of its splits, started in `cwd`. */
+export function companionLaunch(
+	space: SpaceRef,
+	cwd: string,
+	command: string,
+	context: LaunchContext,
+): PreparedLaunch {
+	return {
+		argv: command.trim() === '' ? [] : buildShellLaunchArgs(command),
+		cwd,
+		env: sessionEnv(
+			space.key,
+			space.repo,
+			context.mainRepoRoot(),
+			context.backend,
+		),
+	};
+}
+
+export function prepareCompanionLaunch(
+	space: SpaceRef,
+	inputs: CompanionLaunchInputs,
+	context: LaunchContext,
+): Prepared {
+	const cwd = inputs.worktreePath ?? context.worktreePath(space.key);
+	if (!cwd) return {kind: 'failed', reason: `no worktree for ${space.key}`};
+	return {
+		kind: 'prepared',
+		launch: companionLaunch(space, cwd, inputs.command, context),
+	};
+}

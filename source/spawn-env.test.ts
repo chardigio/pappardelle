@@ -1,5 +1,5 @@
 import {test, expect} from 'bun:test';
-import {buildSessionEnvArgs, buildSpawnEnv} from './spawn-env.ts';
+import {agentSessionEnv, buildSpawnEnv, sessionEnv} from './spawn-env.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 test('buildSpawnEnv includes PAPPARDELLE_PROJECT_ROOT', () => {
@@ -41,40 +41,36 @@ test('buildSpawnEnv tells idow to record the space', () => {
 	}
 });
 
-test('buildSessionEnvArgs names the space and its repo for an issue space', () => {
-	expect(buildSessionEnvArgs('STA-42', 'repo')).toStrictEqual([
-		'-e',
-		'PAPPARDELLE_REPO=repo',
-		'-e',
-		'PAPPARDELLE_SPACE=STA-42',
-	]);
+test('sessionEnv names the space, its repo and the backend for an issue space', () => {
+	expect(sessionEnv('STA-42', 'repo', undefined, 'herdr')).toStrictEqual({
+		PAPPARDELLE_REPO: 'repo',
+		PAPPARDELLE_SPACE: 'STA-42',
+		PAPPARDELLE_BACKEND: 'herdr',
+	});
 });
 
-test('buildSessionEnvArgs adds the main repo root when given one', () => {
-	expect(buildSessionEnvArgs('STA-42', 'repo', '/tmp/fake-main')).toStrictEqual(
-		[
-			'-e',
-			'PAPPARDELLE_REPO=repo',
-			'-e',
-			'PAPPARDELLE_SPACE=STA-42',
-			'-e',
-			'PAPPARDELLE_MAIN_REPO_ROOT=/tmp/fake-main',
+test('sessionEnv adds the main repo root when given one', () => {
+	expect(
+		sessionEnv('STA-42', 'repo', '/tmp/fake-main', 'tmux')[
+			'PAPPARDELLE_MAIN_REPO_ROOT'
 		],
-	);
+	).toBe('/tmp/fake-main');
 });
 
-test('buildSessionEnvArgs does not name the main space', () => {
+test('sessionEnv does not name the main space', () => {
 	// The hook finds main from its stored worktree.
 	expect(
-		buildSessionEnvArgs(MAIN_WORKTREE_KEY, 'repo', '/tmp/fake-main'),
-	).toStrictEqual([
-		'-e',
-		'PAPPARDELLE_REPO=repo',
-		'-e',
-		'PAPPARDELLE_MAIN_REPO_ROOT=/tmp/fake-main',
-	]);
-	expect(buildSessionEnvArgs(MAIN_WORKTREE_KEY, 'repo')).toStrictEqual([
-		'-e',
-		'PAPPARDELLE_REPO=repo',
-	]);
+		'PAPPARDELLE_SPACE' in
+			sessionEnv(MAIN_WORKTREE_KEY, 'repo', '/tmp/fake-main', 'tmux'),
+	).toBe(false);
+});
+
+test("agentSessionEnv lets pappardelle's own variables win over the profile's", () => {
+	expect(
+		agentSessionEnv({CODE_MODE: '1', PI_PROGRAM_STATUS: '0'}),
+	).toStrictEqual({
+		CODE_MODE: '1',
+		PI_PROGRAM_STATUS: '1',
+		AGY_CLI_OSC7501: 'on',
+	});
 });

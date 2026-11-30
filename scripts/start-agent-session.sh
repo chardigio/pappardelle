@@ -220,7 +220,7 @@ SESSION_ENV=(-e "PAPPARDELLE_REPO=$REPO_NAME" -e "PAPPARDELLE_SPACE=$ISSUE_KEY")
 if [[ -n "${PAPPARDELLE_MAIN_REPO_ROOT:-}" ]]; then
     SESSION_ENV+=(-e "PAPPARDELLE_MAIN_REPO_ROOT=$PAPPARDELLE_MAIN_REPO_ROOT")
 fi
-# Only the agent session gets these, mirroring buildAgentSessionEnvArgs() in
+# Only the agent session gets these, mirroring agentSessionEnv() in
 # source/spawn-env.ts: Pi and agy report their status to the pane monitor only
 # when asked.
 AGENT_SESSION_ENV=(
@@ -382,7 +382,7 @@ if ! tmux "${TMUX_SOCKET_ARGS[@]}" has-session -t "=$AGENT_SESSION:" 2>/dev/null
         # Claude agents get --dangerously-skip-permissions and --name set to the issue key so the session is findable via /resume
         # and shows up in the terminal title. Other agents run `{command} {args}`
         # plus their rendered launch flags. Flag order matches
-        # buildAgentResumeCommand() in source/tmux.ts and open-iterm-agent.sh:
+        # buildAgentResumeCommand() in source/agent-launch.ts and open-iterm-agent.sh:
         #   command → --dangerously-skip-permissions → args → model/effort → extra args → --name
         # Model/effort flags precede the resume args so a resume subcommand
         # (codex's `resume`) still follows every flag.

@@ -2,20 +2,11 @@
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
 import {execFile, execFileSync, spawn, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {
-	chmodSync,
-	mkdirSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from 'node:fs';
+import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {homedir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {join} from 'node:path';
 import {promisify} from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -131,15 +122,12 @@ const runTmux: AsyncTmuxRunner = async args => {
 	}
 };
 import {
-	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	checkAgentProfile,
 	type ConfigLoad,
 	getNamedAgentProfile,
 	getSpaceAgentProfile,
-	getCompanionCommand,
 	getCompanionSplits,
-	getDangerouslySkipPermissions,
 	getMainRepoRoot,
 	getListLayout,
 	getPaneWidths,
@@ -149,21 +137,8 @@ import {
 	type ResolvedCompanionSplit,
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
-	SOUS_CHEF_NAME,
-	sousChefLaunch,
-	spaceAgentProfileName,
-	type AgentLaunch,
-	workspaceAwareAgents,
 } from './config.ts';
-import {
-	AGENT_NAME_FALLBACK,
-	agentDisplayName,
-	bindResumeArgs,
-	isAgyCommand,
-	renderAgentLaunchFlags,
-	renderAgentPrompt,
-	quoteLaunchValue,
-} from './config-launch-flags.ts';
+import {AGENT_NAME_FALLBACK, agentDisplayName} from './config-launch-flags.ts';
 import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
 import {
 	ensureHerdrAgentSession,
@@ -181,7 +156,22 @@ import {
 } from './herdr/app-layout.ts';
 import {findTerminal} from './herdr/terminals.ts';
 import {runInPane} from './herdr/layout.ts';
-import {agentRulesFlags, installAgentRules} from './companion-rules.ts';
+import {
+	companionLaunch,
+	EXISTING_ONLY,
+	prepareAgentLaunch,
+	prepareCompanionLaunch,
+	reportHeldBack,
+	resolveSpaceLaunch,
+	type AgentLaunchInputs,
+	type CompanionLaunchInputs,
+	type LaunchContext,
+	type PreparedLaunch,
+	type SpaceLaunch,
+	type SpaceRef,
+	type StartPolicy,
+	type StoredLaunch,
+} from './agent-launch.ts';
 import {
 	MAIN_PANE,
 	SPLIT_LIST_FORMAT,
@@ -196,7 +186,7 @@ import {
 	type SplitDirection,
 } from './companion-splits.ts';
 import {createLogger} from './logger.ts';
-import {readReportedConfig, reportWhileInvalid} from './config-report.ts';
+import {readReportedConfig} from './config-report.ts';
 import {
 	ControlClientNeverStarted,
 	TmuxControlClient,
@@ -230,7 +220,6 @@ import {sameFile} from './same-file.ts';
 import {SendLockTimeout, withSendLock} from './send-lock.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {shellQuote} from './shell-quote.ts';
-import {buildAgentSessionEnvArgs, buildSessionEnvArgs} from './spawn-env.ts';
 import {listOpenSpaces, type SpaceRegistryDao} from './space-registry.ts';
 import {listKnownRepos} from './state-db.ts';
 import type {StateDaos} from './state-daos.ts';
@@ -341,12 +330,6 @@ export function storedIdentity(issueKey: string): SpaceIdentity | null {
 			lookup.error instanceof Error ? lookup.error : undefined,
 		);
 	return null;
-}
-
-function reportHeldBack(issueKey: string): void {
-	reportWhileInvalid(
-		`Sessions of ${issueKey} not started: the config is invalid`,
-	);
 }
 
 function sessionNamesOf(identity: SpaceIdentity): SpaceSessionNames {
@@ -557,32 +540,6 @@ export function innerSessionExists(sessionName: string): boolean {
 	} catch {
 		return false;
 	}
-}
-
-/**
- * Argv that runs `command` as a tmux pane's process instead of typing it at a
- * prompt, so it never lands in the user's shell history (pappardelle-2i0).
- *
- * The trailing `:` stops the interactive shell from exec'ing its last command
- * in place, so it hands the terminal back when it exits. Without it, bash 3.2
- * (macOS /bin/sh and /bin/bash) starts the login shell outside the terminal's
- * foreground process group, where it spins at 100% CPU and never reads input.
- */
-export function buildShellLaunchArgs(
-	command: string,
-	reportExit = false,
-): string[] {
-	const shell = process.env['SHELL'] || '/bin/sh';
-	return [
-		'/bin/sh',
-		'-c',
-		reportExit
-			? '"$1" -ic "$2$(printf "\\n:")"; printf "\\033]133;A\\007"; exec "$1" -l'
-			: '"$1" -ic "$2$(printf "\\n:")"; exec "$1" -l',
-		'sh',
-		shell,
-		command,
-	];
 }
 
 /**
@@ -1077,62 +1034,6 @@ export async function installSousChefKey(
 			error instanceof Error ? error : undefined,
 		);
 	}
-}
-
-/**
- * Build the shell command for starting the agent pane's agent with a
- * resume-then-launch fallback. Tries to resume the space's own conversation
- * (see bindResumeArgs), falling back to a fresh launch if that fails.
- * The ANSI escape clears the "No conversation found" error line on failure.
- *
- * Claude agent profiles (the default when `agentProfile` is omitted) get the
- * claude-specific injections: `--name <issueKey>` on both branches so the
- * session shows up under the issue key in `/resume` and the terminal title,
- * plus the skip-permissions flag. Model/effort/mode flags come from the agent
- * profile's templates, for any CLI that has them. Without `resumeArgs` there
- * is no resume attempt at all (a made-up resume flag would error confusingly
- * on unknown CLIs).
- *
- * The model/effort/mode flags sit before `--name` and the resume args, so a
- * subcommand like codex's `resume` still comes after every flag. Flag order
- * (`--dangerously-skip-permissions`, args, model, effort, mode, `--name`) and the
- * agent composition rule are mirrored by start-agent-session.sh and the
- * open-*-agent.sh launchers; keep them in sync so a session created by the TUI
- * and one created by idow are indistinguishable.
- */
-export function buildAgentResumeCommand(
-	issueKey: string,
-	skipPermissions = false,
-	agentProfile: ResolvedAgentProfile = DEFAULT_RESOLVED_AGENT_PROFILE,
-	sessionId?: string,
-	launch?: AgentLaunch,
-): string {
-	let base: string;
-	const prompt = launch?.prompt
-		? renderAgentPrompt(launch.prompt, agentProfile.promptArgs)
-		: '';
-	const launchFlags = `${renderAgentLaunchFlags(agentProfile)}${launch?.rules ? agentRulesFlags(agentProfile.rulesArgs) : ''}`;
-	if (agentProfile.isClaude) {
-		const safeKey = quoteLaunchValue(launch?.name ?? issueKey);
-		const withDsp = skipPermissions
-			? `${agentProfile.command} --dangerously-skip-permissions`
-			: agentProfile.command;
-		const withArgs = agentProfile.args
-			? `${withDsp} ${agentProfile.args}`
-			: withDsp;
-		base = `${withArgs}${launchFlags} --name ${safeKey}`;
-	} else {
-		const withArgs = agentProfile.args
-			? `${agentProfile.command} ${agentProfile.args}`
-			: agentProfile.command;
-		base = `${withArgs}${launchFlags}`;
-	}
-
-	const resumeArgs = bindResumeArgs(agentProfile, sessionId);
-	if (!resumeArgs) {
-		return `${base}${prompt}`;
-	}
-	return `${base} ${resumeArgs}${prompt} || { printf '\\033[A\\033[2K'; false; } || ${base}${prompt}`;
 }
 
 const CLIENT_TTY_WAIT_MS = 3000;
@@ -3169,36 +3070,12 @@ async function attachHerdrSpace(
 	try {
 		signal?.throwIfAborted();
 
-		// Same resolution order as the tmux path: the saved profile wins, and
-		// the issue title is the fallback for spaces that predate it.
-		let skipPermissions = false;
-		let companionCommand = DEFAULT_COMPANION_COMMAND;
-		let agentProfile: ResolvedAgentProfile | undefined;
-		let sessionId: string | undefined;
-		let launch: AgentLaunch = {rules: false};
-		const profileName = savedSpaceProfile(issueKey);
-		const load = readReportedConfig();
-		if (load.kind === 'valid') {
-			const {config} = load;
-			skipPermissions = getDangerouslySkipPermissions(config);
-			companionCommand = getCompanionCommand(config, issueTitle, profileName);
-			agentProfile = getNamedAgentProfile(
-				config,
-				spaceAgentProfileName(config, issueKey, issueTitle, profileName),
-				issueTitle,
-				profileName,
-			);
-			launch = {
-				rules: workspaceAwareAgents(config),
-				...(issueKey === MAIN_WORKTREE_KEY
-					? sousChefLaunch(config, agentProfile)
-					: {}),
-			};
-		}
-
-		if (agentProfile)
-			sessionId = agentSessions().read(issueKey, agentProfile.name);
-
+		const launch = resolveSpaceLaunch(
+			issueKey,
+			issueTitle,
+			readReportedConfig(),
+			storedLaunch(issueKey),
+		);
 		const worktreePath =
 			mainWorktreePath ?? getWorktreePath(issueKey) ?? undefined;
 		if (!worktreePath) {
@@ -3207,17 +3084,11 @@ async function attachHerdrSpace(
 			return false;
 		}
 
+		const policies = spaceStartPolicies(issueKey, launch, worktreePath);
 		const [agentReady, companionReady] = await Promise.all([
-			ensureHerdrAgentSession(issueKey, worktreePath, {
-				skipPermissions,
-				profile: agentProfile,
-				sessionId,
-				launch,
-			}),
+			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent),
 			companionViewerPaneId
-				? ensureHerdrCompanionSession(issueKey, worktreePath, {
-						command: companionCommand,
-					})
+				? ensureHerdrCompanionSession(spaceRef(issueKey), policies.companion)
 				: Promise.resolve(false),
 		]);
 		signal?.throwIfAborted();
@@ -3294,34 +3165,12 @@ async function attachDesktopSpace(
 	try {
 		signal?.throwIfAborted();
 
-		let skipPermissions = false;
-		let companionCommand = DEFAULT_COMPANION_COMMAND;
-		let agentProfile: ResolvedAgentProfile | undefined;
-		let sessionId: string | undefined;
-		let launch: AgentLaunch = {rules: false};
-		const profileName = savedSpaceProfile(issueKey);
-		const load = readReportedConfig();
-		if (load.kind === 'valid') {
-			const {config} = load;
-			skipPermissions = getDangerouslySkipPermissions(config);
-			companionCommand = getCompanionCommand(config, issueTitle, profileName);
-			agentProfile = getNamedAgentProfile(
-				config,
-				spaceAgentProfileName(config, issueKey, issueTitle, profileName),
-				issueTitle,
-				profileName,
-			);
-			launch = {
-				rules: workspaceAwareAgents(config),
-				...(issueKey === MAIN_WORKTREE_KEY
-					? sousChefLaunch(config, agentProfile)
-					: {}),
-			};
-		}
-
-		if (agentProfile)
-			sessionId = agentSessions().read(issueKey, agentProfile.name);
-
+		const launch = resolveSpaceLaunch(
+			issueKey,
+			issueTitle,
+			readReportedConfig(),
+			storedLaunch(issueKey),
+		);
 		const worktreePath =
 			mainWorktreePath ?? getWorktreePath(issueKey) ?? undefined;
 		if (!worktreePath) {
@@ -3339,16 +3188,10 @@ async function attachDesktopSpace(
 		// No `appTab`: these terminals are shown in the rail's panes, not
 		// adopted into tabs of their own. A space's tab per workspace is what
 		// left the rail stranded in a tab by itself.
+		const policies = spaceStartPolicies(issueKey, launch, worktreePath);
 		const [agentReady, companionReady] = await Promise.all([
-			ensureHerdrAgentSession(issueKey, worktreePath, {
-				skipPermissions,
-				profile: agentProfile,
-				sessionId,
-				launch,
-			}),
-			ensureHerdrCompanionSession(issueKey, worktreePath, {
-				command: companionCommand,
-			}),
+			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent),
+			ensureHerdrCompanionSession(spaceRef(issueKey), policies.companion),
 		]);
 		signal?.throwIfAborted();
 
@@ -3605,44 +3448,20 @@ async function attachViewers(
 			viewerPaneIds = paneIds;
 		}
 	}
-	// The profile persisted in the space-state file (the one actually picked at
-	// creation) wins over issue-title keyword matching, which remains the
-	// fallback for spaces that predate profile persistence. Without it,
-	// recreating a dead session could launch a different agent or model than
-	// the space was created with.
-	let skipPermissions = false;
-	let companionCommand = DEFAULT_COMPANION_COMMAND;
-	let agentProfile: ResolvedAgentProfile | undefined;
-	let sessionId: string | undefined;
-	let launch: AgentLaunch = {rules: false};
 	let splitListing: string | undefined;
-	const profileName = savedSpaceProfile(issueKey);
-	// Without a config there is no agent profile to lose, so the built-in one
-	// is right. A broken config would replace the space's own.
 	const load = readReportedConfig();
 	latestConfigLoad = load;
-	const invalidConfig = load.kind === 'invalid';
-	if (load.kind === 'valid') {
-		const {config} = load;
-		skipPermissions = getDangerouslySkipPermissions(config);
-		companionCommand = getCompanionCommand(config, issueTitle, profileName);
-		configuredSplits = getCompanionSplits(config, issueTitle, profileName);
-		agentProfile = getNamedAgentProfile(
-			config,
-			spaceAgentProfileName(config, issueKey, issueTitle, profileName),
+	if (load.kind === 'valid')
+		configuredSplits = getCompanionSplits(
+			load.config,
 			issueTitle,
-			profileName,
+			savedSpaceProfile(issueKey),
 		);
-		launch = {
-			rules: workspaceAwareAgents(config),
-			...(issueKey === MAIN_WORKTREE_KEY
-				? sousChefLaunch(config, agentProfile)
-				: {}),
-		};
-	}
-
-	if (agentProfile)
-		sessionId = agentSessions().read(issueKey, agentProfile.name);
+	const policies = spaceStartPolicies(
+		issueKey,
+		resolveSpaceLaunch(issueKey, issueTitle, load, storedLaunch(issueKey)),
+		mainWorktreePath,
+	);
 
 	try {
 		// Complete session creation and command launch together so a superseded
@@ -3650,30 +3469,13 @@ async function attachViewers(
 		// A broken config would start the space's programs with the wrong
 		// commands, and they keep running after the config is fixed.
 		const prepared = await Promise.allSettled([
-			invalidConfig
-				? resumeHeldBackAgent(issueKey, sessions.agent, options.run ?? runTmux)
-				: ensureAgentSession(
-						issueKey,
-						mainWorktreePath,
-						skipPermissions,
-						options.run ?? runTmux,
-						agentProfile,
-						sessionId,
-						launch,
-					),
+			ensureAgentSession(issueKey, policies.agent, options.run ?? runTmux),
 			companionViewerPaneId
-				? invalidConfig
-					? resumeHeldBackCompanion(
-							issueKey,
-							sessions.companion,
-							options.run ?? runTmux,
-						)
-					: ensureCompanionSession(
-							issueKey,
-							mainWorktreePath,
-							companionCommand,
-							options.run ?? runTmux,
-						)
+				? ensureCompanionSession(
+						issueKey,
+						policies.companion,
+						options.run ?? runTmux,
+					)
 				: Promise.resolve(false),
 		]);
 		signal?.throwIfAborted();
@@ -4896,161 +4698,83 @@ export async function getMainWorktreeInfo(): Promise<{
 	}
 }
 
-/**
- * Pre-trust a directory for Claude Code by writing hasTrustDialogAccepted
- * to ~/.claude.json. Without this, every new worktree directory triggers
- * a "do you trust this folder?" prompt that blocks the interactive session.
- *
- * This trust dialog was introduced in Claude Code v2.1.53 for directories
- * with risky project settings (e.g. .claude/commands/ with Bash tool access).
- */
-export function pretrustDirectoryForClaude(
-	worktreePath: string,
-	configPath?: string,
-): void {
-	const resolvedConfigPath =
-		configPath ??
-		process.env['PAPPARDELLE_CLAUDE_CONFIG_PATH'] ??
-		join(homedir(), '.claude.json');
+/** A failure to find the main checkout must not stop a launch: the hook can still work it out. */
+function mainRepoRootIfKnown(): string | undefined {
 	try {
-		let config: Record<string, unknown> = {};
-		try {
-			config = JSON.parse(readFileSync(resolvedConfigPath, 'utf-8'));
-		} catch {
-			// File doesn't exist or is invalid JSON - start fresh
-		}
-
-		const projects = (config['projects'] ?? {}) as Record<
-			string,
-			Record<string, unknown>
-		>;
-		if (!projects[worktreePath]) {
-			projects[worktreePath] = {};
-		}
-		if (!projects[worktreePath]!['hasTrustDialogAccepted']) {
-			projects[worktreePath]!['hasTrustDialogAccepted'] = true;
-			config['projects'] = projects;
-			writeFileSync(
-				resolvedConfigPath,
-				JSON.stringify(config, null, 2),
-				'utf-8',
-			);
-			log.info(`Pre-trusted directory for Claude: ${worktreePath}`);
-		}
-	} catch (err) {
-		log.warn(
-			`Failed to pre-trust directory for Claude: ${worktreePath}`,
-			err instanceof Error ? err : undefined,
-		);
-	}
-}
-
-/**
- * Pre-trust a directory for Antigravity CLI (agy) by adding it to
- * `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`.
- * Never overwrites an existing file whose JSON cannot be parsed.
- */
-export function pretrustDirectoryForAgy(
-	worktreePath: string,
-	settingsPath?: string,
-): void {
-	const resolvedSettingsPath =
-		settingsPath ??
-		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
-		join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
-	try {
-		let targetPath = resolvedSettingsPath;
-		let fileMode = 0o600;
-		let raw: string | undefined;
-		try {
-			targetPath = realpathSync(resolvedSettingsPath);
-			fileMode = statSync(targetPath).mode % 0o1000;
-			raw = readFileSync(targetPath, 'utf-8');
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-				log.warn(
-					`Failed to read agy settings (${resolvedSettingsPath})`,
-					err instanceof Error ? err : undefined,
-				);
-				return;
-			}
-		}
-
-		let settings: Record<string, unknown> = {};
-		if (raw !== undefined) {
-			let parsed: unknown;
-			try {
-				parsed = JSON.parse(raw);
-			} catch (err) {
-				log.warn(
-					`Refusing to overwrite invalid JSON in agy settings (${targetPath})`,
-					err instanceof Error ? err : undefined,
-				);
-				return;
-			}
-
-			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-				log.warn(
-					`Refusing to overwrite non-object agy settings (${targetPath})`,
-				);
-				return;
-			}
-
-			settings = parsed as Record<string, unknown>;
-		}
-
-		const existing = settings['trustedWorkspaces'] ?? [];
-		if (!Array.isArray(existing)) {
-			log.warn(
-				`Refusing to overwrite non-array trustedWorkspaces in agy settings (${targetPath})`,
-			);
-			return;
-		}
-
-		if (existing.includes(worktreePath)) return;
-
-		settings['trustedWorkspaces'] = [...existing, worktreePath];
-		mkdirSync(dirname(targetPath), {recursive: true});
-		const tmpPath = `${targetPath}.tmp.${process.pid}.${randomUUID()}`;
-		try {
-			writeFileSync(tmpPath, JSON.stringify(settings, null, 2) + '\n', {
-				encoding: 'utf-8',
-				mode: fileMode,
-			});
-			chmodSync(tmpPath, fileMode);
-			renameSync(tmpPath, targetPath);
-			log.info(`Pre-trusted directory for agy: ${worktreePath}`);
-		} catch (err) {
-			try {
-				rmSync(tmpPath, {force: true});
-			} catch {}
-
-			throw err;
-		}
-	} catch (err) {
-		log.warn(
-			`Failed to pre-trust directory for agy: ${worktreePath}`,
-			err instanceof Error ? err : undefined,
-		);
-	}
-}
-
-/**
- * The session environment for a space the TUI makes itself. A failure to find
- * the main checkout must not stop the session: the hook can still work it out.
- */
-function spaceSessionEnvArgs(
-	issueKey: string,
-	repoName = getRepoName(),
-): string[] {
-	let mainRepoRoot: string | undefined;
-	try {
-		mainRepoRoot = getMainRepoRoot();
+		return getMainRepoRoot();
 	} catch {
-		// Leave it unset
+		return undefined;
 	}
+}
 
-	return buildSessionEnvArgs(issueKey, repoName, mainRepoRoot);
+function launchContext(): LaunchContext {
+	return {
+		backend: activeBackend(),
+		mainRepoRoot: mainRepoRootIfKnown,
+		worktreePath: getWorktreePath,
+	};
+}
+
+function spaceRef(issueKey: string): SpaceRef {
+	return {repo: getRepoName(), key: issueKey};
+}
+
+/** Starts a space's agent as `inputs` say, preparing it only when it must start. */
+export function agentStartPolicy(
+	issueKey: string,
+	inputs: AgentLaunchInputs,
+): StartPolicy {
+	return {
+		kind: 'start',
+		prepare: async () =>
+			prepareAgentLaunch(spaceRef(issueKey), inputs, {
+				...launchContext(),
+				states: spaceState(),
+			}),
+	};
+}
+
+export function companionStartPolicy(
+	issueKey: string,
+	inputs: CompanionLaunchInputs,
+): StartPolicy {
+	return {
+		kind: 'start',
+		prepare: async () =>
+			prepareCompanionLaunch(spaceRef(issueKey), inputs, launchContext()),
+	};
+}
+
+function storedLaunch(issueKey: string): StoredLaunch {
+	return {
+		profile: savedSpaceProfile(issueKey),
+		sessionId: profile => agentSessions().read(issueKey, profile),
+	};
+}
+
+/** What a space starts when it is shown: nothing new while it is held back. */
+function spaceStartPolicies(
+	issueKey: string,
+	launch: SpaceLaunch,
+	worktreePath: string | undefined,
+): {agent: StartPolicy; companion: StartPolicy} {
+	if (launch.kind === 'held-back')
+		return {agent: EXISTING_ONLY, companion: EXISTING_ONLY};
+	return {
+		agent: agentStartPolicy(issueKey, {...launch.agent, worktreePath}),
+		companion: companionStartPolicy(issueKey, {
+			worktreePath,
+			command: launch.companionCommand,
+		}),
+	};
+}
+
+/** `new-session`'s `-e` flags for a launch's env. */
+export function envFlags(env: Readonly<Record<string, string>>): string[] {
+	return Object.entries(env).flatMap(([name, value]) => [
+		'-e',
+		`${name}=${value}`,
+	]);
 }
 
 const STARTUP_GATE_OPTION = '@pappardelle_startup_gate';
@@ -5176,29 +4900,9 @@ async function resumeAgentSession(
 	}
 }
 
-async function resumeHeldBackAgent(
-	issueKey: string,
-	sessionName: string,
-	run: AsyncTmuxRunner,
-): Promise<boolean> {
-	const resumed = await resumeAgentSession(issueKey, sessionName, run);
-	if (resumed === 'absent') reportHeldBack(issueKey);
-	return resumed === 'resumed';
-}
-
-async function resumeHeldBackCompanion(
-	issueKey: string,
-	sessionName: string,
-	run: AsyncTmuxRunner,
-): Promise<boolean> {
-	const exists = await innerSessionExistsAsync(sessionName, run);
-	if (!exists) reportHeldBack(issueKey);
-	return exists;
-}
-
 /**
- * Create an agent session for an issue if it doesn't exist
- * Returns true if session exists or was created successfully
+ * Start a space's agent session unless one is already there. True when the
+ * session exists or was created.
  *
  * The session outlives the agent: a login shell takes over the pane when the
  * agent exits (see buildShellLaunchArgs).
@@ -5208,31 +4912,17 @@ async function resumeHeldBackCompanion(
  */
 export async function ensureAgentSession(
 	issueKey: string,
-	explicitWorktreePath?: string,
-	skipPermissions = false,
+	policy: StartPolicy,
 	run: AsyncTmuxRunner = runTmux,
-	agentProfile: ResolvedAgentProfile = DEFAULT_RESOLVED_AGENT_PROFILE,
-	sessionId?: string,
-	launch?: AgentLaunch,
 ): Promise<boolean> {
-	if (usesHerdrCore()) {
-		const worktreePath = explicitWorktreePath ?? getWorktreePath(issueKey);
-		if (!worktreePath) {
-			log.warn(
-				`Cannot create agent session for ${issueKey}: no worktree found`,
-			);
-			return false;
-		}
+	if (usesHerdrCore())
+		return ensureHerdrAgentSession(spaceRef(issueKey), policy);
 
-		return ensureHerdrAgentSession(issueKey, worktreePath, {
-			skipPermissions,
-			profile: agentProfile,
-			sessionId,
-			launch,
-		});
-	}
-
-	const traceDone = startupTrace.current?.begin('agent-session');
+	// A held-back space only picks up what is already running.
+	const traceDone =
+		policy.kind === 'start'
+			? startupTrace.current?.begin('agent-session')
+			: undefined;
 	const identity = storedIdentity(issueKey);
 	if (!identity) {
 		traceDone?.('failed');
@@ -5246,68 +4936,21 @@ export async function ensureAgentSession(
 		return resumed === 'resumed';
 	}
 
-	const worktreePath = explicitWorktreePath ?? existingDirectory(identity);
-	if (!worktreePath) {
-		log.warn(`Cannot create agent session for ${issueKey}: no worktree found`);
+	if (policy.kind === 'existing-only') {
+		reportHeldBack(issueKey);
+		return false;
+	}
+
+	const prepared = await policy.prepare();
+	if (prepared.kind === 'failed') {
+		log.warn(`Cannot create agent session for ${issueKey}: ${prepared.reason}`);
 		traceDone?.('failed');
 		return false;
 	}
 
-	// Pre-trust the worktree directory so Claude or agy doesn't stop on a
-	// folder-trust prompt on first launch.
-	if (agentProfile.isClaude) {
-		pretrustDirectoryForClaude(worktreePath);
-	} else if (isAgyCommand(agentProfile.command)) {
-		pretrustDirectoryForAgy(worktreePath);
-	}
-
-	if (launch?.rules) {
-		try {
-			await installAgentRules(agentProfile.command, worktreePath, {
-				space: issueKey,
-				repo: identity.repo,
-				role: launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
-			});
-		} catch (err) {
-			log.warn(
-				`Could not write the companion rules for ${issueKey}: ${err instanceof Error ? err.message : String(err)}`,
-			);
-		}
-	}
-
+	const {launch} = prepared;
 	// Native agents report at startup, before an ungated monitor could attach.
 	const gate = `pappardelle-status-${randomUUID()}`;
-	const launchArgs = [
-		'/bin/sh',
-		'-c',
-		'tmux "$1" "$2" wait-for "$3"; shift 3; exec "$@"',
-		'sh',
-		...innerTmuxArgs([]),
-		gate,
-		...buildShellLaunchArgs(
-			buildAgentResumeCommand(
-				issueKey,
-				skipPermissions,
-				agentProfile,
-				sessionId,
-				launch,
-			),
-			true,
-		),
-	];
-
-	// Without it the agent's hook records no session ids, which costs less
-	// than not starting the agent.
-	await spaceState()
-		.write(issueKey, {
-			agentProfile: {name: agentProfile.name, isClaude: agentProfile.isClaude},
-		})
-		.catch((error: unknown) => {
-			log.warn(
-				`Could not record the agent profile of ${issueKey}`,
-				error instanceof Error ? error : undefined,
-			);
-		});
 	try {
 		await run(
 			innerTmuxArgs([
@@ -5316,10 +4959,15 @@ export async function ensureAgentSession(
 				'-s',
 				sessionName,
 				'-c',
-				tmuxFormatLiteral(worktreePath),
-				...spaceSessionEnvArgs(issueKey),
-				...buildAgentSessionEnvArgs(agentProfile.env),
-				...launchArgs,
+				tmuxFormatLiteral(launch.cwd),
+				...envFlags(launch.env),
+				'/bin/sh',
+				'-c',
+				'tmux "$1" "$2" wait-for "$3"; shift 3; exec "$@"',
+				'sh',
+				...innerTmuxArgs([]),
+				gate,
+				...launch.argv,
 				';',
 				'set-option',
 				'-t',
@@ -5336,9 +4984,7 @@ export async function ensureAgentSession(
 			await releaseStartupGate(sessionName, run, gate);
 		}
 
-		log.info(
-			`Created agent session: ${sessionName} (agent profile: ${agentProfile.name})`,
-		);
+		log.info(`Created agent session: ${sessionName}`);
 		traceDone?.();
 		return true;
 	} catch (err) {
@@ -5352,18 +4998,15 @@ export async function ensureAgentSession(
 }
 
 /**
- * `new-session` for a space's companion or one of its splits. An empty command
- * means "leave a plain shell". The default command carries
- * GIT_OPTIONAL_LOCKS=0, which keeps the git UI from acquiring locks for
- * read-only ops like `git status`, avoiding contention with Claude's
- * concurrent git calls. Custom commands run verbatim.
+ * `new-session` for a space's companion or one of its splits. An empty argv
+ * leaves a plain shell. The default command carries GIT_OPTIONAL_LOCKS=0,
+ * which keeps the git UI from acquiring locks for read-only ops like
+ * `git status`, avoiding contention with Claude's concurrent git calls. Custom
+ * commands run verbatim.
  */
 function companionSessionArgs(
-	issueKey: string,
 	sessionName: string,
-	cwd: string,
-	command: string,
-	repoName?: string,
+	launch: PreparedLaunch,
 ): string[] {
 	return [
 		'new-session',
@@ -5371,9 +5014,9 @@ function companionSessionArgs(
 		'-s',
 		sessionName,
 		'-c',
-		tmuxFormatLiteral(cwd),
-		...spaceSessionEnvArgs(issueKey, repoName),
-		...(command.trim() === '' ? [] : buildShellLaunchArgs(command)),
+		tmuxFormatLiteral(launch.cwd),
+		...envFlags(launch.env),
+		...launch.argv,
 		...hideStatusBarArgs(sessionName),
 		...INNER_SERVER_KEEP_ALIVE_ARGS,
 	];
@@ -5416,11 +5059,13 @@ export function createCompanionSplit(
 	const session = splitSessionName(main, split.name);
 	const createArgs = [
 		...companionSessionArgs(
-			identity.key,
 			session,
-			cwd.stdout.trim(),
-			split.command,
-			identity.repo,
+			companionLaunch(
+				{repo: identity.repo, key: identity.key},
+				cwd.stdout.trim(),
+				split.command,
+				launchContext(),
+			),
 		),
 		';',
 		...splitOptionArgs(session, 'split', split.split),
@@ -5437,37 +5082,24 @@ export function createCompanionSplit(
 }
 
 /**
- * Create a companion session for an issue if it doesn't exist
- * Returns true if session exists or was created successfully
+ * Start a space's companion session unless one is already there. True when
+ * the session exists or was created.
  *
- * Like claude sessions, a login shell takes over the pane when the command
- * exits.
- *
- * `companionCommand` is the shell command run in the pane — defaults to gitui
- * (see DEFAULT_COMPANION_COMMAND) and is overridable via the `companion_command`
- * config field. An empty/whitespace-only command leaves a plain shell.
+ * Like the agent's, a login shell takes over the pane when the command exits.
  */
 export async function ensureCompanionSession(
 	issueKey: string,
-	explicitWorktreePath?: string,
-	companionCommand: string = DEFAULT_COMPANION_COMMAND,
+	policy: StartPolicy,
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<boolean> {
-	if (usesHerdrCore()) {
-		const worktreePath = explicitWorktreePath ?? getWorktreePath(issueKey);
-		if (!worktreePath) {
-			log.warn(
-				`Cannot create companion session for ${issueKey}: no worktree found`,
-			);
-			return false;
-		}
+	if (usesHerdrCore())
+		return ensureHerdrCompanionSession(spaceRef(issueKey), policy);
 
-		return ensureHerdrCompanionSession(issueKey, worktreePath, {
-			command: companionCommand,
-		});
-	}
-
-	const traceDone = startupTrace.current?.begin('companion-session');
+	// A held-back space only picks up what is already running.
+	const traceDone =
+		policy.kind === 'start'
+			? startupTrace.current?.begin('companion-session')
+			: undefined;
 	const identity = storedIdentity(issueKey);
 	if (!identity) {
 		traceDone?.('failed');
@@ -5475,17 +5107,20 @@ export async function ensureCompanionSession(
 	}
 
 	const sessionName = identity.tmux.companionSession;
-
-	// Already exists on the inner socket?
 	if (await innerSessionExistsAsync(sessionName, run)) {
 		traceDone?.();
 		return true;
 	}
 
-	const worktreePath = explicitWorktreePath ?? existingDirectory(identity);
-	if (!worktreePath) {
+	if (policy.kind === 'existing-only') {
+		reportHeldBack(issueKey);
+		return false;
+	}
+
+	const prepared = await policy.prepare();
+	if (prepared.kind === 'failed') {
 		log.warn(
-			`Cannot create companion session for ${issueKey}: no worktree found`,
+			`Cannot create companion session for ${issueKey}: ${prepared.reason}`,
 		);
 		traceDone?.('failed');
 		return false;
@@ -5493,14 +5128,7 @@ export async function ensureCompanionSession(
 
 	try {
 		await run(
-			innerTmuxArgs(
-				companionSessionArgs(
-					issueKey,
-					sessionName,
-					worktreePath,
-					companionCommand,
-				),
-			),
+			innerTmuxArgs(companionSessionArgs(sessionName, prepared.launch)),
 		);
 
 		// `pappardelle companion` addresses panes by name; the first one is main.

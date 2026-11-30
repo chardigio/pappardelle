@@ -5,7 +5,8 @@ import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
-import {buildAgentSessionEnvArgs} from '../source/spawn-env.ts';
+import {agentSessionEnv} from '../source/spawn-env.ts';
+import {envFlags} from '../source/tmux.ts';
 import {StatusHarness} from './program-status-harness.ts';
 
 assert.ok(process.argv.includes('--live'), 'Pass --live to run interactive Pi');
@@ -109,7 +110,7 @@ try {
 		harness.root,
 		'-e',
 		`HISTFILE=${path.join(harness.root, 'shell-history')}`,
-		...buildAgentSessionEnvArgs(),
+		...envFlags(agentSessionEnv()),
 		'/bin/bash',
 		'-l',
 	]);

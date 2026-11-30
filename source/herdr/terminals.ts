@@ -134,38 +134,16 @@ export function terminalLabels(
 	};
 }
 
-export type EnvMap = Record<string, string>;
-
-/**
- * tmux takes env as repeated `-e K=V`; the run call takes a map. The helpers
- * in spawn-env.ts already build the `-e` form, so the pair is folded back into
- * a map here rather than duplicating every caller's list.
- */
-export function envArgsToMap(args: readonly string[]): EnvMap {
-	const map: EnvMap = {};
-	for (let index = 0; index < args.length; index++) {
-		if (args[index] !== '-e') continue;
-		const pair = args[index + 1];
-		if (!pair) continue;
-		const split = pair.indexOf('=');
-		if (split <= 0) continue;
-		map[pair.slice(0, split)] = pair.slice(split + 1);
-		index++;
-	}
-
-	return map;
-}
-
 export type RunTerminalOptions = {
 	sessionName: string;
 	spaceKey: string;
 	kind: 'agent' | 'companion' | 'split';
 	repoName: string;
 	/** Program and arguments, or `line` for a shell command. */
-	argv?: string[];
+	argv?: readonly string[];
 	line?: string;
 	cwd: string;
-	env?: EnvMap;
+	env?: Readonly<Record<string, string>>;
 	/** Replace a lost program with a shell instead of rerunning it. */
 	keep?: boolean;
 	/** Initial size, so a program that queries it at start gets a sane answer. */

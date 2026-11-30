@@ -1,10 +1,9 @@
 // A space's agent and companion as herdr-core terminals.
 //
 // The tmux versions of these live in tmux.ts and build `new-session` argument
-// lists; these build terminals instead. The pieces that are not about tmux --
-// the resume command, the login-shell handoff, the env a session needs -- are
-// reused as they are, so an agent launched here and one launched under tmux
-// run the same command.
+// lists; these build terminals instead. Both start what agent-launch.ts
+// prepares, so an agent launched here and one launched under tmux run the
+// same command with the same env.
 //
 // Two tmux behaviours have no herdr equivalent and are intentionally dropped:
 //
@@ -19,27 +18,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-	DEFAULT_COMPANION_COMMAND,
-	DEFAULT_RESOLVED_AGENT_PROFILE,
-	getRepoName,
-	SOUS_CHEF_NAME,
-	type AgentLaunch,
-	type ResolvedAgentProfile,
-} from '../config.ts';
-import {installAgentRules} from '../companion-rules.ts';
+	buildShellLaunchArgs,
+	reportHeldBack,
+	type PreparedLaunch,
+	type SpaceRef,
+	type StartPolicy,
+} from '../agent-launch.ts';
+import {getRepoName} from '../config.ts';
 import {createLogger} from '../logger.ts';
 import {legacyAgentSession, sessionNamesFor} from '../space-identity.ts';
 import {MAIN_WORKTREE_KEY} from '../space-utils.ts';
-import {buildSessionEnvArgs, buildAgentSessionEnvArgs} from '../spawn-env.ts';
-import {
-	buildAgentResumeCommand,
-	buildShellLaunchArgs,
-	pretrustDirectoryForClaude,
-} from '../tmux.ts';
 import {coreClient} from './client.ts';
 import {describeFailure, type HerdrResult} from './failure.ts';
 import {
-	envArgsToMap,
 	findTerminalsByLabels,
 	killTerminal,
 	lookupTerminal,
@@ -62,25 +53,6 @@ const log = createLogger('herdr-sessions');
 function sessionNames(issueKey: string, repoName = getRepoName()) {
 	const names = sessionNamesFor(issueKey, repoName);
 	return {...names, legacyAgent: legacyAgentSession(names.agent)};
-}
-
-/** The env a space's terminal needs, in the map form hc takes. */
-function spaceEnv(issueKey: string, repoName: string): Record<string, string> {
-	// The launcher already told us the main checkout when it started the rail,
-	// so this avoids a git fork per session.
-	const mainRepoRoot = process.env['PAPPARDELLE_MAIN_REPO_ROOT'];
-	return envArgsToMap(buildSessionEnvArgs(issueKey, repoName, mainRepoRoot));
-}
-
-function agentEnv(
-	issueKey: string,
-	repoName: string,
-	profile: ResolvedAgentProfile,
-): Record<string, string> {
-	return {
-		...spaceEnv(issueKey, repoName),
-		...envArgsToMap(buildAgentSessionEnvArgs(profile.env)),
-	};
 }
 
 /**
@@ -140,13 +112,14 @@ async function claimSlot(sessionName: string, core: Core): Promise<Slot> {
 }
 
 /**
- * Run a session's terminal unless a live one holds its name. `start` runs
- * only when one must be started.
+ * Run a session's terminal unless a live one holds its name. The policy
+ * prepares the launch only when one must be started.
  */
 async function ensureTerminal(
-	sessionName: string,
+	{space, sessionName}: {space: SpaceRef; sessionName: string},
+	policy: StartPolicy,
 	core: Core,
-	start: () => Promise<HerdrResult<TerminalFacts>>,
+	run: (launch: PreparedLaunch) => Promise<HerdrResult<TerminalFacts>>,
 ): Promise<boolean> {
 	const slot = await claimSlot(sessionName, core);
 	if (slot.kind === 'live') return true;
@@ -155,7 +128,18 @@ async function ensureTerminal(
 		return false;
 	}
 
-	const ran = await start();
+	if (policy.kind === 'existing-only') {
+		reportHeldBack(space.key);
+		return false;
+	}
+
+	const prepared = await policy.prepare();
+	if (prepared.kind === 'failed') {
+		log.warn(`Could not start ${sessionName}: ${prepared.reason}`);
+		return false;
+	}
+
+	const ran = await run(prepared.launch);
 	if (!ran.ok) {
 		log.error(
 			`Failed to create terminal ${sessionName}: ${describeFailure(ran.failure)}`,
@@ -168,69 +152,26 @@ async function ensureTerminal(
 }
 
 /**
- * Start a space's agent unless one is already live. Mirrors
- * `ensureAgentSession` in tmux.ts: the same resume command, the same
- * login-shell handoff, and `keep` so a lost program leaves a shell rather than
- * a dead pane.
+ * Start a space's agent unless one is already live, with `keep` so a lost
+ * program leaves a shell rather than a dead pane.
  */
 export async function ensureHerdrAgentSession(
-	issueKey: string,
-	worktreePath: string,
-	options: {
-		skipPermissions?: boolean;
-		profile?: ResolvedAgentProfile;
-		launch?: AgentLaunch;
-		sessionId?: string;
-		repoName?: string;
-		core?: Core;
-	} = {},
+	space: SpaceRef,
+	policy: StartPolicy,
+	core: Core = coreClient(),
 ): Promise<boolean> {
-	const repoName = options.repoName ?? getRepoName();
-	const profile = options.profile ?? DEFAULT_RESOLVED_AGENT_PROFILE;
-	const sessionName = sessionNames(issueKey, repoName).agent;
-	const core = options.core ?? coreClient();
-
-	return ensureTerminal(sessionName, core, async () => {
-		if (profile.isClaude) pretrustDirectoryForClaude(worktreePath);
-
-		if (options.launch?.rules) {
-			try {
-				await installAgentRules(profile.command, worktreePath, {
-					space: issueKey,
-					repo: repoName,
-					role: options.launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
-				});
-			} catch (error) {
-				log.warn(
-					`Could not write the companion rules for ${issueKey}: ${
-						error instanceof Error ? error.message : String(error)
-					}`,
-				);
-			}
-		}
-
-		// `buildAgentResumeCommand` already folds in the rules flag when the
-		// launch asks for it, so the command is taken as it comes. That keeps an
-		// agent launched here byte-identical to one launched under tmux.
-		const command =
-			consumePendingAgentCommand(repoName, issueKey) ??
-			buildAgentResumeCommand(
-				issueKey,
-				options.skipPermissions ?? false,
-				profile,
-				options.sessionId,
-				options.launch,
-			);
-
+	const sessionName = sessionNames(space.key, space.repo).agent;
+	return ensureTerminal({space, sessionName}, policy, core, async launch => {
+		const pending = consumePendingAgentCommand(space.repo, space.key);
 		return runTerminal(
 			{
 				sessionName,
-				spaceKey: issueKey,
+				spaceKey: space.key,
 				kind: 'agent',
-				repoName,
-				argv: buildShellLaunchArgs(command, true),
-				cwd: worktreePath,
-				env: agentEnv(issueKey, repoName, profile),
+				repoName: space.repo,
+				argv: pending ? buildShellLaunchArgs(pending, true) : launch.argv,
+				cwd: launch.cwd,
+				env: launch.env,
 				keep: true,
 			},
 			core,
@@ -239,33 +180,25 @@ export async function ensureHerdrAgentSession(
 }
 
 /**
- * Start a space's companion unless one is already live. An empty command
- * leaves the terminal's own shell, which is what the tmux path does too.
+ * Start a space's companion unless one is already live. An empty argv leaves
+ * the terminal's own shell, which is what the tmux path does too.
  */
 export async function ensureHerdrCompanionSession(
-	issueKey: string,
-	worktreePath: string,
-	options: {
-		command?: string;
-		repoName?: string;
-		core?: Core;
-	} = {},
+	space: SpaceRef,
+	policy: StartPolicy,
+	core: Core = coreClient(),
 ): Promise<boolean> {
-	const repoName = options.repoName ?? getRepoName();
-	const sessionName = sessionNames(issueKey, repoName).companion;
-	const command = options.command ?? DEFAULT_COMPANION_COMMAND;
-	const core = options.core ?? coreClient();
-
-	return ensureTerminal(sessionName, core, async () =>
+	const sessionName = sessionNames(space.key, space.repo).companion;
+	return ensureTerminal({space, sessionName}, policy, core, async launch =>
 		runTerminal(
 			{
 				sessionName,
-				spaceKey: issueKey,
+				spaceKey: space.key,
 				kind: 'companion',
-				repoName,
-				...(command.trim() === '' ? {} : {argv: buildShellLaunchArgs(command)}),
-				cwd: worktreePath,
-				env: spaceEnv(issueKey, repoName),
+				repoName: space.repo,
+				...(launch.argv.length === 0 ? {} : {argv: launch.argv}),
+				cwd: launch.cwd,
+				env: launch.env,
 				keep: true,
 			},
 			core,

@@ -4,7 +4,8 @@ import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
-import {buildAgentSessionEnvArgs} from '../source/spawn-env.ts';
+import {agentSessionEnv} from '../source/spawn-env.ts';
+import {envFlags} from '../source/tmux.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
 assert.ok(
@@ -60,7 +61,7 @@ try {
 		harness.root,
 		'-e',
 		`HISTFILE=${path.join(harness.root, 'shell-history')}`,
-		...buildAgentSessionEnvArgs(),
+		...envFlags(agentSessionEnv()),
 		'/bin/bash',
 		'--noprofile',
 		'--rcfile',

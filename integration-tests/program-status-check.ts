@@ -4,9 +4,13 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {getRepoName} from '../source/config.ts';
+import {DEFAULT_RESOLVED_AGENT_PROFILE, getRepoName} from '../source/config.ts';
 import {createStateDaos} from '../source/state-daos.ts';
-import {ensureAgentSession, initTmuxState} from '../source/tmux.ts';
+import {
+	agentStartPolicy,
+	ensureAgentSession,
+	initTmuxState,
+} from '../source/tmux.ts';
 import {
 	shellQuoteStatus,
 	statusSocket,
@@ -43,8 +47,11 @@ await daos.spaceIdentities.record(
 try {
 	const launched = await ensureAgentSession(
 		key,
-		harness.root,
-		false,
+		agentStartPolicy(key, {
+			worktreePath: harness.root,
+			skipPermissions: false,
+			profile: DEFAULT_RESOLVED_AGENT_PROFILE,
+		}),
 		async args => {
 			const fixtureArgs = args.slice(2);
 			if (fixtureArgs.includes('new-session')) {

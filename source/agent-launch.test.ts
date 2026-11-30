@@ -1,0 +1,247 @@
+import {readFileSync} from 'node:fs';
+import path from 'node:path';
+import {expect, test} from 'bun:test';
+import {startFakeCore} from '../test/helpers/fake-hc.ts';
+import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {
+	EXISTING_ONLY,
+	prepareAgentLaunch,
+	prepareCompanionLaunch,
+	resolveSpaceLaunch,
+	type AgentLaunchDeps,
+	type PreparedLaunch,
+	type SpaceRef,
+	type StartPolicy,
+} from './agent-launch.ts';
+import {
+	DEFAULT_RESOLVED_AGENT_PROFILE,
+	getRepoName,
+	type ResolvedAgentProfile,
+} from './config.ts';
+import {CoreConnection} from './herdr/client.ts';
+import {succeeded} from './herdr/failure.ts';
+import {ensureHerdrAgentSession} from './herdr/sessions.ts';
+import {ensureAgentSession, type AsyncTmuxRunner} from './tmux.ts';
+
+const SPACE: SpaceRef = {repo: 'r', key: 'K-1'};
+
+const CODEX: ResolvedAgentProfile = {
+	...DEFAULT_RESOLVED_AGENT_PROFILE,
+	name: 'codex',
+	command: 'codex',
+	isClaude: false,
+};
+
+/** A core with no terminals that keeps the params of every run it is asked for. */
+async function recordingCore() {
+	const runs: Array<Record<string, unknown>> = [];
+	const socket = path.join(tempDir('alc-'), 'core.sock');
+	await startFakeCore(socket, (method, params) => {
+		switch (method) {
+			case 'terminal.get': {
+				return {error: {kind: 'not_found', message: 'no such terminal'}};
+			}
+
+			case 'terminal.run': {
+				runs.push(params);
+				return {
+					result: {
+						address: `t${runs.length}`,
+						name: params['name'],
+						cwd: params['cwd'],
+						state: 'live',
+						labels: params['labels'],
+					},
+				};
+			}
+
+			default: {
+				return {error: {kind: 'unknown_method', message: method}};
+			}
+		}
+	});
+	const core = new CoreConnection({
+		socket,
+		start: async () => succeeded(undefined),
+	});
+	teardown(() => {
+		core.close();
+	});
+	return {runs, core};
+}
+
+function launchDeps(overrides: Partial<AgentLaunchDeps> = {}) {
+	const recorded = new Map<string, unknown>();
+	const deps: AgentLaunchDeps = {
+		backend: 'herdr',
+		mainRepoRoot: () => undefined,
+		worktreePath: () => null,
+		states: {
+			async write(key, patch) {
+				recorded.set(key, patch.agentProfile);
+			},
+		},
+		...overrides,
+	};
+	return {deps, recorded};
+}
+
+function startAgent(
+	profile: ResolvedAgentProfile,
+	worktreePath: string,
+	deps: AgentLaunchDeps,
+): StartPolicy {
+	return {
+		kind: 'start',
+		prepare: async () =>
+			prepareAgentLaunch(
+				SPACE,
+				{worktreePath, skipPermissions: false, profile},
+				deps,
+			),
+	};
+}
+
+function ranEnv(run: Record<string, unknown> | undefined) {
+	return run?.['env'] as Record<string, string> | undefined;
+}
+
+test('a herdr agent is told the main checkout the launcher found', async () => {
+	const {runs, core} = await recordingCore();
+	const {deps} = launchDeps({mainRepoRoot: () => '/main'});
+
+	expect(
+		await ensureHerdrAgentSession(
+			SPACE,
+			startAgent(CODEX, tempDir('wt-'), deps),
+			core,
+		),
+	).toBe(true);
+
+	expect(ranEnv(runs[0])?.['PAPPARDELLE_MAIN_REPO_ROOT']).toBe('/main');
+});
+
+test('a herdr agent pretrusts its worktree for agy', async () => {
+	const settings = path.join(tempDir('agy-'), 'settings.json');
+	setTestEnv('PAPPARDELLE_AGY_SETTINGS_PATH', settings);
+	const {core} = await recordingCore();
+	const {deps} = launchDeps();
+	const worktree = tempDir('wt-');
+
+	await ensureHerdrAgentSession(
+		SPACE,
+		startAgent({...CODEX, name: 'agy', command: 'agy'}, worktree, deps),
+		core,
+	);
+
+	expect(JSON.parse(readFileSync(settings, 'utf8'))).toStrictEqual({
+		trustedWorkspaces: [worktree],
+	});
+});
+
+// The agent's hook records session ids under the stored agent profile.
+test('a herdr agent records the agent profile it starts with', async () => {
+	const {core} = await recordingCore();
+	const {deps, recorded} = launchDeps();
+
+	await ensureHerdrAgentSession(
+		SPACE,
+		startAgent(CODEX, tempDir('wt-'), deps),
+		core,
+	);
+
+	expect(recorded.get('K-1')).toStrictEqual({name: 'codex', isClaude: false});
+});
+
+test('a held-back space starts no herdr terminal', async () => {
+	const {runs, core} = await recordingCore();
+
+	expect(await ensureHerdrAgentSession(SPACE, EXISTING_ONLY, core)).toBe(false);
+	expect(runs).toStrictEqual([]);
+});
+
+test('an invalid config holds a space back', () => {
+	expect(
+		resolveSpaceLaunch(
+			'K-1',
+			undefined,
+			{kind: 'invalid', errors: ['bad']},
+			{profile: undefined, sessionId: () => undefined},
+		).kind,
+	).toBe('held-back');
+});
+
+test("every space program's env names the backend that runs it", async () => {
+	const {deps} = launchDeps({backend: 'herdr-app'});
+	const worktreePath = tempDir('wt-');
+	const agent = await prepareAgentLaunch(
+		SPACE,
+		{worktreePath, skipPermissions: false, profile: CODEX},
+		deps,
+	);
+	const companion = prepareCompanionLaunch(
+		SPACE,
+		{worktreePath, command: 'gitui'},
+		deps,
+	);
+
+	for (const prepared of [agent, companion]) {
+		expect(
+			prepared.kind === 'prepared' &&
+				prepared.launch.env['PAPPARDELLE_BACKEND'],
+		).toBe('herdr-app');
+	}
+});
+
+/** The launch a tmux `new-session` for an agent starts. */
+function tmuxLaunch(args: readonly string[]): PreparedLaunch {
+	const env: Record<string, string> = {};
+	for (const [index, arg] of args.entries()) {
+		if (arg !== '-e') continue;
+		const pair = args[index + 1]!;
+		env[pair.slice(0, pair.indexOf('='))] = pair.slice(pair.indexOf('=') + 1);
+	}
+
+	const gate = args.findIndex(arg => arg.startsWith('pappardelle-status-'));
+	return {
+		argv: args.slice(gate + 1, args.indexOf(';')),
+		cwd: args[args.indexOf('-c') + 1]!,
+		env,
+	};
+}
+
+test('tmux and herdr start the same prepared launch', async () => {
+	const repo = getRepoName();
+	await testTmuxSpaces(repo, ['K-1']);
+	const launch: PreparedLaunch = {
+		argv: ['/bin/sh', '-c', 'codex', 'sh'],
+		cwd: tempDir('wt-'),
+		env: {PAPPARDELLE_SPACE: 'K-1', PAPPARDELLE_BACKEND: 'tmux', A: 'x=y'},
+	};
+	const policy: StartPolicy = {
+		kind: 'start',
+		prepare: async () => ({kind: 'prepared', launch}),
+	};
+
+	const calls: string[][] = [];
+	const run: AsyncTmuxRunner = async args => {
+		calls.push(args);
+		if (args.includes('has-session')) throw new Error('no session');
+		return '';
+	};
+	expect(await ensureAgentSession('K-1', policy, run)).toBe(true);
+	const {runs, core} = await recordingCore();
+	expect(await ensureHerdrAgentSession({repo, key: 'K-1'}, policy, core)).toBe(
+		true,
+	);
+
+	const created = calls.find(args => args.includes('new-session'))!;
+	expect(tmuxLaunch(created)).toStrictEqual(launch);
+	expect({
+		argv: runs[0]?.['argv'],
+		cwd: runs[0]?.['cwd'],
+		env: runs[0]?.['env'],
+	}).toStrictEqual(launch);
+});

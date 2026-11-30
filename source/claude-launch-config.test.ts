@@ -8,7 +8,7 @@ import {
 } from './config.ts';
 import {validateConfig} from './config-validation.ts';
 import {ConfigValidationError} from './config-errors.ts';
-import {buildAgentResumeCommand} from './tmux.ts';
+import {buildAgentResumeCommand} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
 
 // ============================================================================

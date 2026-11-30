@@ -33,56 +33,50 @@ export function buildSpawnEnv(
 }
 
 /**
- * Build the `-e` flags for `tmux new-session` on a space's claude and
- * companion sessions. Mirrors SESSION_ENV in start-agent-session.sh, which
- * covers sessions that idow makes; this covers the ones the TUI makes itself
- * (the main space, and any space whose sessions are gone after a reboot).
+ * The env of a space's agent, companion and splits. Mirrors SESSION_ENV in
+ * start-agent-session.sh, which covers sessions that idow makes; this covers
+ * the ones the TUI makes itself (the main space, and any space whose sessions
+ * are gone after a reboot).
  *
- * The variables go on the session because the inner tmux server is long-lived:
- * its global environment is whatever the process that started it had.
+ * The variables go on each program because the server running it is
+ * long-lived: its own environment is whatever the process that started it
+ * had.
  *
  * PAPPARDELLE_REPO qualifies the hook's status key, since spaces of two repos
- * can share a key.
+ * can share a key. PAPPARDELLE_BACKEND tells anything the program runs which
+ * backend holds it, so none resolves one of its own.
  *
  * The main space gets no PAPPARDELLE_SPACE: the hook finds main from its
  * stored worktree.
  */
-export function buildSessionEnvArgs(
+export function sessionEnv(
 	spaceKey: string,
 	repoName: string,
-	mainRepoRoot?: string,
-): string[] {
-	return [
-		'-e',
-		`PAPPARDELLE_REPO=${repoName}`,
-		...(spaceKey === MAIN_WORKTREE_KEY
-			? []
-			: ['-e', `PAPPARDELLE_SPACE=${spaceKey}`]),
-		...(mainRepoRoot
-			? ['-e', `PAPPARDELLE_MAIN_REPO_ROOT=${mainRepoRoot}`]
-			: []),
-	];
+	mainRepoRoot: string | undefined,
+	backend: TerminalBackendName,
+): Record<string, string> {
+	return {
+		PAPPARDELLE_REPO: repoName,
+		...(spaceKey === MAIN_WORKTREE_KEY ? {} : {PAPPARDELLE_SPACE: spaceKey}),
+		...(mainRepoRoot ? {PAPPARDELLE_MAIN_REPO_ROOT: mainRepoRoot} : {}),
+		PAPPARDELLE_BACKEND: backend,
+	};
 }
 
 /**
- * The `-e` flags only the agent session gets, mirroring AGENT_SESSION_ENV in
+ * The env only the agent gets, mirroring AGENT_SESSION_ENV in
  * start-agent-session.sh. The agent profile's env comes first, so
- * pappardelle's own variables win a name clash (tmux keeps the last). Pi and
- * agy report their status to the pane monitor only when asked, since tmux
- * cannot answer the terminal probe they would otherwise send; the monitor
- * captures the reports without changing the terminal transport.
+ * pappardelle's own variables win a name clash. Pi and agy report their status
+ * to the pane monitor only when asked, since tmux cannot answer the terminal
+ * probe they would otherwise send; the monitor captures the reports without
+ * changing the terminal transport.
  */
-export function buildAgentSessionEnvArgs(
+export function agentSessionEnv(
 	profileEnv: Record<string, string> = {},
-): string[] {
-	return [
-		...Object.entries(profileEnv).flatMap(([name, value]) => [
-			'-e',
-			`${name}=${value}`,
-		]),
-		'-e',
-		'PI_PROGRAM_STATUS=1',
-		'-e',
-		'AGY_CLI_OSC7501=on',
-	];
+): Record<string, string> {
+	return {
+		...profileEnv,
+		PI_PROGRAM_STATUS: '1',
+		AGY_CLI_OSC7501: 'on',
+	};
 }

@@ -8,8 +8,8 @@ import {
 	type SplitDirection,
 } from './companion-splits.ts';
 import type {PaneWidth} from './layout-sizing.ts';
+import {buildShellLaunchArgs} from './agent-launch.ts';
 import {
-	buildShellLaunchArgs,
 	createCompanionSplit,
 	defaultInnerTmuxRunner,
 	exactSessionTarget,

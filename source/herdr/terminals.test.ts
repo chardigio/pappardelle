@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {startIsolatedCore} from '../../test/helpers/isolated-hc.ts';
@@ -8,7 +7,6 @@ import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
 import {CoreConnection} from './client.ts';
 import {succeeded} from './failure.ts';
 import {
-	envArgsToMap,
 	killTerminal,
 	lookupTerminal,
 	runTerminal,
@@ -63,34 +61,6 @@ test('terminalName copes with a name that folds to nothing', () => {
 test('terminalName drops characters hc would reject', () => {
 	const name = terminalName('agent-repo-STA_313:x/y');
 	expect(name).toMatch(LEGAL_NAME);
-});
-
-test('envArgsToMap folds tmux -e pairs into a map', () => {
-	expect(envArgsToMap(['-e', 'A=1', '-e', 'B=2'])).toStrictEqual({
-		A: '1',
-		B: '2',
-	});
-});
-
-test('envArgsToMap keeps an equals sign inside a value', () => {
-	expect(envArgsToMap(['-e', 'OPTS=a=b=c'])).toStrictEqual({OPTS: 'a=b=c'});
-});
-
-test('envArgsToMap ignores anything that is not a -e pair', () => {
-	expect(envArgsToMap([])).toStrictEqual({});
-	expect(envArgsToMap(['-d', '-s', 'name'])).toStrictEqual({});
-	// An empty name would be meaningless in the environment.
-	expect(envArgsToMap(['-e', '=value'])).toStrictEqual({});
-});
-
-test('consumePendingAgentCommand returns the recorded command once', async () => {
-	const {consumePendingAgentCommand} = await import('./sessions.ts');
-	const home = tempDir('pending-');
-	const dir = path.join(home, '.pappardelle/repos/r/pending-agent');
-	fs.mkdirSync(dir, {recursive: true});
-	fs.writeFileSync(path.join(dir, 'K-1.cmd'), 'claude K-1');
-	expect(consumePendingAgentCommand('r', 'K-1', home)).toBe('claude K-1');
-	expect(consumePendingAgentCommand('r', 'K-1', home)).toBe(null);
 });
 
 function downCore(): CoreConnection {

@@ -172,7 +172,7 @@ AGENT_PROMPT="$PROMPT"
 # Build the launch-flag string appended to every agent invocation below.
 # Claude agents: --dangerously-skip-permissions → agent args → launch flags
 # (model, effort, extra args), in that order, matching start-agent-session.sh and
-# buildAgentResumeCommand() in source/tmux.ts. Non-claude agents get only
+# buildAgentResumeCommand() in source/agent-launch.ts. Non-claude agents get only
 # their free-form args and the agent profile's launch flags, since
 # --dangerously-skip-permissions would be meaningless to them.
 # Leading spaces are intentional: the value is concatenated onto the agent

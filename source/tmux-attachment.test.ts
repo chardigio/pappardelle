@@ -19,6 +19,8 @@ import {
 	attachToSpace,
 	clearCurrentlyViewingSpace,
 	getCurrentlyViewingSpace,
+	agentStartPolicy,
+	companionStartPolicy,
 	ensureAgentSession,
 	ensureCompanionSession,
 	initTmuxState,
@@ -136,7 +138,14 @@ test('background monitor discovery does not consume the selected startup trace',
 		async () => '',
 	);
 	expect(records.some(record => record.stage === 'monitor-ready')).toBe(false);
-	await ensureAgentSession('TEST-SELECTED', undefined, false, async () => '');
+	await ensureAgentSession(
+		'TEST-SELECTED',
+		agentStartPolicy('TEST-SELECTED', {
+			skipPermissions: false,
+			profile: DEFAULT_RESOLVED_AGENT_PROFILE,
+		}),
+		async () => '',
+	);
 	expect(
 		records.filter(
 			record => record.stage === 'monitor-ready' && record.phase === 'begin',
@@ -760,8 +769,24 @@ test('a switch and a session start use the names stored for the space', async ()
 		if (args.includes('has-session')) throw new Error('no session');
 		return '';
 	};
-	expect(await ensureCompanionSession('TEST-HAND', '/tmp', '', run)).toBe(true);
-	expect(await ensureAgentSession('TEST-HAND', '/tmp', false, run)).toBe(true);
+	expect(
+		await ensureCompanionSession(
+			'TEST-HAND',
+			companionStartPolicy('TEST-HAND', {worktreePath: '/tmp', command: ''}),
+			run,
+		),
+	).toBe(true);
+	expect(
+		await ensureAgentSession(
+			'TEST-HAND',
+			agentStartPolicy('TEST-HAND', {
+				worktreePath: '/tmp',
+				skipPermissions: false,
+				profile: DEFAULT_RESOLVED_AGENT_PROFILE,
+			}),
+			run,
+		),
+	).toBe(true);
 	expect(
 		started
 			.filter(args => args.includes('new-session'))
@@ -1101,7 +1126,14 @@ test('cold companion creation completes its command before reporting success', a
 		return '';
 	};
 	expect(
-		await ensureCompanionSession('TEST-NEW', '/tmp', 'custom-ui', run),
+		await ensureCompanionSession(
+			'TEST-NEW',
+			companionStartPolicy('TEST-NEW', {
+				worktreePath: '/tmp',
+				command: 'custom-ui',
+			}),
+			run,
+		),
 	).toBe(true);
 	expect(calls.map(args => args[2])).toStrictEqual([
 		'has-session',
@@ -1139,7 +1171,15 @@ test('a new agent session stores the agent profile it was started with', async (
 		return '';
 	};
 	expect(
-		await ensureAgentSession('TEST-NEW', '/tmp', false, run, CODEX_PROFILE),
+		await ensureAgentSession(
+			'TEST-NEW',
+			agentStartPolicy('TEST-NEW', {
+				worktreePath: '/tmp',
+				skipPermissions: false,
+				profile: CODEX_PROFILE,
+			}),
+			run,
+		),
 	).toBe(true);
 	expect(derived.daos.spaceState.read('TEST-NEW')?.agentProfile).toStrictEqual({
 		name: 'codex',
@@ -1165,7 +1205,15 @@ test('a new agent session starts when its agent profile cannot be stored', async
 		return '';
 	};
 	expect(
-		await ensureAgentSession('TEST-NEW', '/tmp', false, run, CODEX_PROFILE),
+		await ensureAgentSession(
+			'TEST-NEW',
+			agentStartPolicy('TEST-NEW', {
+				worktreePath: '/tmp',
+				skipPermissions: false,
+				profile: CODEX_PROFILE,
+			}),
+			run,
+		),
 	).toBe(true);
 	expect(calls.some(args => args.includes('new-session'))).toBe(true);
 });
@@ -1177,11 +1225,19 @@ test("a new agent session carries its agent profile's env, one -e per variable",
 		if (args.includes('has-session')) throw new Error('no session');
 		return '';
 	};
-	await ensureAgentSession('TEST-ENV', '/tmp', false, run, {
-		...DEFAULT_RESOLVED_AGENT_PROFILE,
-		name: 'opus',
-		env: {CODE_MODE: '1', SPACED: "a b'c", PI_PROGRAM_STATUS: '0'},
-	});
+	await ensureAgentSession(
+		'TEST-ENV',
+		agentStartPolicy('TEST-ENV', {
+			worktreePath: '/tmp',
+			skipPermissions: false,
+			profile: {
+				...DEFAULT_RESOLVED_AGENT_PROFILE,
+				name: 'opus',
+				env: {CODE_MODE: '1', SPACED: "a b'c", PI_PROGRAM_STATUS: '0'},
+			},
+		}),
+		run,
+	);
 	const created = calls.find(args => args.includes('new-session'))!;
 	const envFlags = created.flatMap((arg, i) =>
 		arg === '-e' ? [created[i + 1]!] : [],
@@ -1205,25 +1261,43 @@ test('ensureAgentSession pre-trusts agy and wrapped agy commands without touchin
 
 	await ensureAgentSession(
 		'TEST-NEW',
-		'/tmp/wt-codex',
-		false,
+		agentStartPolicy('TEST-NEW', {
+			worktreePath: '/tmp/wt-codex',
+			skipPermissions: false,
+			profile: CODEX_PROFILE,
+		}),
 		run,
-		CODEX_PROFILE,
 	);
 	expect(existsSync(settingsPath)).toBe(false);
 
-	await ensureAgentSession('TEST-NEW', '/tmp/wt-agy', false, run, {
-		...DEFAULT_RESOLVED_AGENT_PROFILE,
-		name: 'agy',
-		command: 'agy',
-		isClaude: false,
-	});
-	await ensureAgentSession('TEST-NEW', '/tmp/wt-agy-wrap', false, run, {
-		...DEFAULT_RESOLVED_AGENT_PROFILE,
-		name: 'agy-wrap',
-		command: 'env FOO=1 agy',
-		isClaude: false,
-	});
+	await ensureAgentSession(
+		'TEST-NEW',
+		agentStartPolicy('TEST-NEW', {
+			worktreePath: '/tmp/wt-agy',
+			skipPermissions: false,
+			profile: {
+				...DEFAULT_RESOLVED_AGENT_PROFILE,
+				name: 'agy',
+				command: 'agy',
+				isClaude: false,
+			},
+		}),
+		run,
+	);
+	await ensureAgentSession(
+		'TEST-NEW',
+		agentStartPolicy('TEST-NEW', {
+			worktreePath: '/tmp/wt-agy-wrap',
+			skipPermissions: false,
+			profile: {
+				...DEFAULT_RESOLVED_AGENT_PROFILE,
+				name: 'agy-wrap',
+				command: 'env FOO=1 agy',
+				isClaude: false,
+			},
+		}),
+		run,
+	);
 
 	expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))).toStrictEqual({
 		trustedWorkspaces: ['/tmp/wt-agy', '/tmp/wt-agy-wrap'],

@@ -1,14 +1,17 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startFakeCore} from '../../test/helpers/fake-hc.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
+import {companionLaunch, type StartPolicy} from '../agent-launch.ts';
 import {sessionNamesFor} from '../space-identity.ts';
 import {tearDownSpace} from '../space-utils.ts';
 import {CoreConnection} from './client.ts';
 import {succeeded} from './failure.ts';
 import {
 	cleanupOrphanedHerdrTerminals,
+	consumePendingAgentCommand,
 	ensureHerdrCompanionSession,
 	killHerdrSpaceSessions,
 } from './sessions.ts';
@@ -131,17 +134,31 @@ function spaceTerminal(
 	};
 }
 
+function plainShell(cwd: string): StartPolicy {
+	return {
+		kind: 'start',
+		prepare: async () => ({
+			kind: 'prepared',
+			launch: companionLaunch({repo: 'r', key: 'K-1'}, cwd, '', {
+				backend: 'herdr',
+				mainRepoRoot: () => undefined,
+				worktreePath: () => null,
+			}),
+		}),
+	};
+}
+
 test('ensure removes a finished terminal before it runs a new one', async () => {
 	const {terminals, core} = await terminalCore([
 		spaceTerminal('K-1', 'finished'),
 	]);
 
 	expect(
-		await ensureHerdrCompanionSession('K-1', tempDir('cwd-'), {
-			command: '',
-			repoName: 'r',
+		await ensureHerdrCompanionSession(
+			{repo: 'r', key: 'K-1'},
+			plainShell(tempDir('cwd-')),
 			core,
-		}),
+		),
 	).toBe(true);
 
 	expect(terminals.map(t => t.state)).toEqual(['live']);
@@ -151,11 +168,11 @@ test('ensure keeps a live terminal rather than running a second', async () => {
 	const {terminals, core} = await terminalCore([spaceTerminal('K-1', 'live')]);
 
 	expect(
-		await ensureHerdrCompanionSession('K-1', tempDir('cwd-'), {
-			command: '',
-			repoName: 'r',
+		await ensureHerdrCompanionSession(
+			{repo: 'r', key: 'K-1'},
+			plainShell(tempDir('cwd-')),
 			core,
-		}),
+		),
 	).toBe(true);
 
 	expect(terminals.map(t => t.address)).toEqual(['t1']);
@@ -189,4 +206,13 @@ test('a space whose terminals the core could not be asked about stays open', asy
 
 	expect(result).toEqual({outcome: 'kill-failed'});
 	expect(removed).toBe(false);
+});
+
+test('consumePendingAgentCommand returns the recorded command once', () => {
+	const home = tempDir('pending-');
+	const dir = path.join(home, '.pappardelle/repos/r/pending-agent');
+	fs.mkdirSync(dir, {recursive: true});
+	fs.writeFileSync(path.join(dir, 'K-1.cmd'), 'claude K-1');
+	expect(consumePendingAgentCommand('r', 'K-1', home)).toBe('claude K-1');
+	expect(consumePendingAgentCommand('r', 'K-1', home)).toBe(null);
 });

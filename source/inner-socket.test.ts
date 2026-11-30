@@ -61,6 +61,10 @@ const NOTHING: ProtectedSessions = {names: new Set(), keys: new Set()};
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TMUX_SOURCE = readFileSync(join(__dirname, 'tmux.ts'), 'utf-8');
+const COMPANION_LAUNCH =
+	/function companionLaunch\([^]*?\n}\n/.exec(
+		readFileSync(join(__dirname, 'agent-launch.ts'), 'utf-8'),
+	)?.[0] ?? '';
 
 test('INNER_SOCKET is pappardelle_inner', () => {
 	expect(INNER_SOCKET).toBe('pappardelle_inner');
@@ -118,23 +122,15 @@ test('every per-issue new-session carries the space session environment', () => 
 	const agent =
 		TMUX_SOURCE.match(/innerTmuxArgs\(\[\s*['"]new-session['"][^\]]*\]/g) ?? [];
 	expect(agent.length).toBe(1);
-	expect(agent[0]!.includes('...spaceSessionEnvArgs(issueKey)')).toBe(true);
-	expect(
-		COMPANION_BUILDER.includes('...spaceSessionEnvArgs(issueKey, repoName)'),
-	).toBe(true);
+	expect(agent[0]!.includes('...envFlags(launch.env)')).toBe(true);
+	expect(COMPANION_BUILDER.includes('...envFlags(launch.env)')).toBe(true);
 });
 
 test('companion session launches the configurable command, never a hardcoded git UI', () => {
 	// STA-1464: the companion pane runs `companionCommand` (resolved from
 	// config, default gitui) — not a hardcoded tool. Guard against a regression
 	// that reintroduces a literal `lazygit`/`gitui` invocation here.
-	expect(
-		TMUX_SOURCE,
-		'ensureCompanionSession must launch the companionCommand variable',
-	).toMatch(
-		/companionSessionArgs\(\s*issueKey,\s*sessionName,\s*worktreePath,\s*companionCommand,?\s*\)/,
-	);
-	expect(COMPANION_BUILDER).toMatch(/buildShellLaunchArgs\(command\)/);
+	expect(COMPANION_LAUNCH).toMatch(/buildShellLaunchArgs\(command\)/);
 	expect(
 		TMUX_SOURCE,
 		'the companion command must come from config (DEFAULT_COMPANION_COMMAND lives in config.ts), not a tmux.ts literal',
@@ -145,8 +141,8 @@ test('companion session launches nothing when the command is empty (plain shell)
 	// An empty companion_command means "leave a plain shell", so the session
 	// must be created with tmux's default shell rather than a launch wrapper.
 	expect(
-		COMPANION_BUILDER,
-		'the companion builder must skip the launch args for an empty command',
+		COMPANION_LAUNCH,
+		'the companion launch must skip the launch args for an empty command',
 	).toMatch(/command\.trim\(\)\s*===\s*''\s*\?\s*\[\]/);
 });
 
