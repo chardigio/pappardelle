@@ -1138,7 +1138,6 @@ sous_chef:
   enabled: true # default: false
   agent_profile: claude # default: the top-level agent_profile
   key: M-s # default: M-s; false or '' turns it off
-  terminal_status: sous_chef # default: sous_chef; all or off
 ```
 
 ```typescript
@@ -1146,11 +1145,8 @@ sous_chef?: {
 	enabled?: boolean;
 	agent_profile?: string;
 	key?: string | false;
-	terminal_status?: 'sous_chef' | 'all' | 'off';
 };
 ```
-
-`sous_chef.terminal_status` sets which spaces the TUI reports to its terminal as [program status](README.md#program-status). `sous_chef` (the default) reports only the main space, so a terminal that notifies when a turn finishes does so for the coordinator, not for every agent running in parallel. `all` reports every space, and `off` reports nothing.
 
 | Field           | Type              | Default                   | Description                                                                                                                                                                                                                   |
 | --------------- | ----------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1183,6 +1179,24 @@ sous_chef:
 - Set it in `.pappardelle.local.yml` to change it for yourself only
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
+
+## Status Notifications
+
+The top-level `status_notifications` mode sets how the TUI reports spaces to the terminal it runs in as [program status](README.md#program-status), and so which spaces can make the terminal notify. Terminals such as Rex ring for blocked, error and done.
+
+```yaml
+status_notifications: sous_chef # default: sous_chef; all or off
+```
+
+```typescript
+status_notifications?: 'sous_chef' | 'all' | 'off';
+```
+
+| Mode        | What the terminal gets                                                                                                                                                                                                |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sous_chef` | Every space shows in the terminal's preview, but only the main space reports blocked, error and done. Every other space reports working or idle, with its real state in the message, so only the coordinator notifies |
+| `all`       | Every space with its real state, so any of them can notify                                                                                                                                                            |
+| `off`       | Nothing                                                                                                                                                                                                               |
 
 ## State Database
 

@@ -39,9 +39,9 @@ import {
 } from './config-launch-flags.ts';
 import {configErrors} from './config-validation.ts';
 import {
-	DEFAULT_TERMINAL_STATUS_SCOPE,
-	type TerminalStatusScope,
-} from './terminal-status-scope.ts';
+	DEFAULT_STATUS_NOTIFICATIONS,
+	type StatusNotificationsMode,
+} from './status-notifications.ts';
 
 // ============================================================================
 // Types
@@ -388,11 +388,6 @@ export interface SousChefConfig {
 	 * `false` or '' turns it off. Absent ⇒ DEFAULT_SOUS_CHEF_KEY.
 	 */
 	key?: string | false;
-	/**
-	 * Which spaces the TUI reports to its terminal as OSC 7501 program status.
-	 * Absent ⇒ DEFAULT_TERMINAL_STATUS_SCOPE.
-	 */
-	terminal_status?: TerminalStatusScope;
 }
 
 export interface PappardelleConfig {
@@ -431,6 +426,11 @@ export interface PappardelleConfig {
 	 */
 	auto_remove_when_done?: boolean;
 	sous_chef?: SousChefConfig;
+	/**
+	 * How spaces are reported to the TUI's terminal, and which can make it
+	 * notify. Absent ⇒ DEFAULT_STATUS_NOTIFICATIONS.
+	 */
+	status_notifications?: StatusNotificationsMode;
 	/** Optional CLI and model for the approval classifier gate used by `pappardelle answer`. */
 	approval_classifier?: ApprovalClassifierConfig;
 	/**
@@ -2347,10 +2347,10 @@ export function getSousChefKey(
 	return key ?? DEFAULT_SOUS_CHEF_KEY;
 }
 
-export function getTerminalStatusScope(
+export function getStatusNotifications(
 	config: PappardelleConfig | null,
-): TerminalStatusScope {
-	return config?.sous_chef?.terminal_status ?? DEFAULT_TERMINAL_STATUS_SCOPE;
+): StatusNotificationsMode {
+	return config?.status_notifications ?? DEFAULT_STATUS_NOTIFICATIONS;
 }
 
 export function getPaneWidths(config: PappardelleConfig | null): PaneWidths {

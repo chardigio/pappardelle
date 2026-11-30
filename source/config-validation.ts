@@ -11,7 +11,7 @@ import {
 } from './builtin-agents.ts';
 import type {AgentProfileConfig, PappardelleConfig} from './config.ts';
 import {ConfigValidationError} from './config-errors.ts';
-import {TERMINAL_STATUS_SCOPES} from './terminal-status-scope.ts';
+import {STATUS_NOTIFICATIONS_MODES} from './status-notifications.ts';
 import {
 	AGENT_PROFILE_LAUNCH_FIELDS,
 	builtinAgentDefaults,
@@ -309,6 +309,16 @@ export function configErrors(config: unknown): string[] {
 		typeof cfg['workspace_aware_agents'] !== 'boolean'
 	) {
 		errors.push('workspace_aware_agents: must be a boolean');
+	}
+	if (
+		cfg['status_notifications'] !== undefined &&
+		!(STATUS_NOTIFICATIONS_MODES as readonly unknown[]).includes(
+			cfg['status_notifications'],
+		)
+	) {
+		errors.push(
+			`status_notifications: must be one of ${STATUS_NOTIFICATIONS_MODES.join(', ')}`,
+		);
 	}
 
 	if (cfg['approval_classifier'] !== undefined) {
@@ -802,9 +812,7 @@ function validateSousChef(
 	agentProfileNames: Set<string>,
 ): string[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return [
-			'sous_chef: must be a map (enabled, agent_profile, key, terminal_status)',
-		];
+		return ['sous_chef: must be a map (enabled, agent_profile, key)'];
 	}
 	const sousChef = value as Record<string, unknown>;
 	const errors: string[] = [];
@@ -833,15 +841,6 @@ function validateSousChef(
 	) {
 		errors.push(
 			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
-		);
-	}
-	const terminalStatus = sousChef['terminal_status'];
-	if (
-		terminalStatus !== undefined &&
-		!(TERMINAL_STATUS_SCOPES as readonly unknown[]).includes(terminalStatus)
-	) {
-		errors.push(
-			`sous_chef.terminal_status: must be one of ${TERMINAL_STATUS_SCOPES.join(', ')}`,
 		);
 	}
 	return errors;

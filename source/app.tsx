@@ -117,7 +117,7 @@ import {
 	getRepoRoot,
 	getMainRepoRoot,
 	getSousChefKey,
-	getTerminalStatusScope,
+	getStatusNotifications,
 	getRepoName,
 	getKeybindings,
 	getResolvedWatchlists,
@@ -2766,7 +2766,7 @@ export default function App({
 			rows.filter(row => isSpaceRow(row)).map(row => row.space),
 			unread.names,
 			space => railLabel(space) ?? space.name,
-			getTerminalStatusScope(configMemo),
+			getStatusNotifications(configMemo),
 		);
 	}, [railGrouped, displaySpaces, railGroups, unread, railLabel, configMemo]);
 	const statusReportsRef = useRef(statusReports);

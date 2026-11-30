@@ -6,7 +6,7 @@ import {
 	type ProgramStatusInfo,
 } from './program-status.ts';
 import {spaceStatusReports, StatusReporter} from './status-report.ts';
-import type {TerminalStatusScope} from './terminal-status-scope.ts';
+import type {StatusNotificationsMode} from './status-notifications.ts';
 import type {SpaceData} from './types.ts';
 
 function space(
@@ -22,7 +22,7 @@ const label = (row: SpaceData) =>
 const reports = (
 	rows: SpaceData[],
 	unread: string[] = [],
-	scope: TerminalStatusScope = 'all',
+	scope: StatusNotificationsMode = 'all',
 ) => spaceStatusReports(rows, new Set(unread), label, scope);
 const stateOf = (list: ProgramReport[], id: string) =>
 	list.find(report => report.id === id)?.state;
@@ -114,16 +114,72 @@ test('children carry no app, so the terminal shows the root app whichever agent 
 	expect(list.at(-1)?.app).toBe('pappardelle');
 });
 
-test('the sous_chef scope reports only the main space, and off reports nothing', () => {
+test('under the sous_chef scope only the main space reports states the terminal rings for', () => {
 	const rows = [
 		space('main', {status: 'idle'}, {isMainWorktree: true}),
-		space('A', {status: 'blocked', kind: 'permission'}),
+		space('A', {
+			status: 'blocked',
+			kind: 'permission',
+			message: 'Approve rm build/',
+			progress: 40,
+		}),
+		space('B', {status: 'idle'}),
+		space('C', {status: 'working', message: 'Running tests'}),
 	];
-	const sousChef = reports(rows, ['main'], 'sous_chef');
-	expect(sousChef.map(report => [report.id, report.state])).toStrictEqual([
-		['main', 'done'],
-		['', 'done'],
+	const list = reports(rows, ['main', 'B'], 'sous_chef');
+	expect(
+		list.map(({id, state, kind, progress, message}) => ({
+			id,
+			state,
+			kind,
+			progress,
+			message,
+		})),
+	).toStrictEqual([
+		{
+			id: 'main',
+			state: 'done',
+			kind: undefined,
+			progress: undefined,
+			message: undefined,
+		},
+		{
+			id: 'A',
+			state: 'idle',
+			kind: undefined,
+			progress: undefined,
+			message: 'blocked: Approve rm build/',
+		},
+		{
+			id: 'B',
+			state: 'idle',
+			kind: undefined,
+			progress: undefined,
+			message: 'done',
+		},
+		{
+			id: 'C',
+			state: 'working',
+			kind: undefined,
+			progress: undefined,
+			message: 'Running tests',
+		},
+		// The root follows the sous-chef, not the blocked space.
+		{
+			id: '',
+			state: 'done',
+			kind: undefined,
+			progress: undefined,
+			message: '⌂ pappardelle: done',
+		},
 	]);
+});
+
+test('a quiet space alone gets no root record, and off reports nothing', () => {
+	const rows = [space('A', {status: 'blocked', kind: 'question'})];
+	expect(
+		reports(rows, [], 'sous_chef').map(report => [report.id, report.state]),
+	).toStrictEqual([['A', 'idle']]);
 	expect(reports(rows, [], 'off')).toStrictEqual([]);
 });
 

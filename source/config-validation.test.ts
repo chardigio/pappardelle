@@ -1637,7 +1637,7 @@ test('validateConfig accepts the sous_chef map', () => {
 for (const value of [true, false, 'on', ['enabled']]) {
 	test(`validateConfig rejects sous_chef ${JSON.stringify(value)}`, () => {
 		expect(sousChefError(withSousChef(value))).toContain(
-			'sous_chef: must be a map (enabled, agent_profile, key, terminal_status)',
+			'sous_chef: must be a map (enabled, agent_profile, key)',
 		);
 	});
 }
@@ -1655,14 +1655,14 @@ test('validateConfig rejects sous_chef.enabled without workspace_aware_agents', 
 	).not.toThrow();
 });
 
-test('validateConfig accepts each sous_chef.terminal_status and rejects anything else', () => {
-	for (const scope of ['sous_chef', 'all', 'off'])
+test('validateConfig accepts each status_notifications mode and rejects anything else', () => {
+	for (const mode of ['sous_chef', 'all', 'off'])
 		expect(() =>
-			validateConfig(withSousChef({terminal_status: scope})),
+			validateConfig(withSousChef({}, {status_notifications: mode})),
 		).not.toThrow();
-	expect(sousChefError(withSousChef({terminal_status: 'main'}))).toContain(
-		'sous_chef.terminal_status: must be one of sous_chef, all, off',
-	);
+	expect(
+		sousChefError(withSousChef({}, {status_notifications: 'main'})),
+	).toContain('status_notifications: must be one of sous_chef, all, off');
 });
 
 test('validateConfig rejects a non-boolean sous_chef.enabled', () => {

@@ -9,7 +9,7 @@ import {
 	type ProgramReport,
 	type ProgramState,
 } from './program-status.ts';
-import type {TerminalStatusScope} from './terminal-status-scope.ts';
+import type {StatusNotificationsMode} from './status-notifications.ts';
 import type {SpaceData} from './types.ts';
 
 const log = createLogger('status-report');
@@ -79,46 +79,62 @@ function childReport(
 	};
 }
 
-function reportedSpaces(
-	rows: readonly SpaceData[],
-	scope: TerminalStatusScope,
-): readonly SpaceData[] {
-	if (scope === 'all') return rows;
-	if (scope === 'off') return [];
-	return rows.filter(space => space.isMainWorktree);
+/**
+ * A record the terminal won't ring for: it notifies on blocked, error and
+ * done, so a space that isn't the sous-chef reports only working or idle,
+ * with its real state in the message for the terminal's preview.
+ */
+function quietReport(report: ProgramReport): ProgramReport {
+	if (report.state === 'working' || report.state === 'idle') return report;
+	const {kind: _kind, progress: _progress, message, ...rest} = report;
+	return {
+		...rest,
+		state: 'idle',
+		message: message ? `${report.state}: ${message}` : report.state,
+	};
 }
 
 /**
- * One child record per space in `scope` with a known status, in rail order,
- * then the root record for the most urgent of them. Ties go to the higher row.
- * Children carry no `app`: they inherit the root's, so the terminal's icon for
- * the TUI doesn't change with whichever agent reported last.
+ * One child record per space with a known status, in rail order, then the
+ * root record for the most urgent of those that may ring the terminal. Ties
+ * go to the higher row. Under the `sous_chef` scope only the main space may
+ * ring; every other space reports quietly. Children carry no `app`: they
+ * inherit the root's, so the terminal's icon for the TUI doesn't change with
+ * whichever agent reported last.
  */
 export function spaceStatusReports(
 	rows: readonly SpaceData[],
 	unread: ReadonlySet<string>,
 	labelOf: (space: SpaceData) => string,
-	scope: TerminalStatusScope,
+	scope: StatusNotificationsMode,
 ): ProgramReport[] {
-	const children: Array<{report: ProgramReport; label: string}> = [];
-	for (const space of reportedSpaces(rows, scope)) {
+	if (scope === 'off') return [];
+	const children: ProgramReport[] = [];
+	const ringing: Array<{report: ProgramReport; label: string}> = [];
+	for (const space of rows) {
 		// A key kept as typed may not fit the protocol's id grammar; such a space
 		// is left out rather than renamed onto an id another space could share.
 		if (space.isPending || !ID_SEGMENT_PATTERN.test(space.name)) continue;
 		const state = reportedState(space, unread.has(space.name));
 		if (!state) continue;
 		const label = labelOf(space);
-		children.push({report: childReport(space, state, label), label});
+		const report = childReport(space, state, label);
+		if (scope === 'all' || space.isMainWorktree) {
+			children.push(report);
+			ringing.push({report, label});
+		} else {
+			children.push(quietReport(report));
+		}
 	}
 
-	let urgent = children[0];
-	for (const child of children)
+	let urgent = ringing[0];
+	for (const candidate of ringing)
 		if (
-			statusPriority[child.report.state as ProgramState] >
+			statusPriority[candidate.report.state as ProgramState] >
 			statusPriority[urgent!.report.state as ProgramState]
 		)
-			urgent = child;
-	if (!urgent) return [];
+			urgent = candidate;
+	if (!urgent) return children;
 	const {report, label} = urgent;
 	const root: ProgramReport = {
 		state: report.state,
@@ -128,7 +144,7 @@ export function spaceStatusReports(
 		...(report.progress === undefined ? {} : {progress: report.progress}),
 		message: `${label}: ${report.message ?? report.state}`,
 	};
-	return [...children.map(child => child.report), root];
+	return [...children, root];
 }
 
 /**

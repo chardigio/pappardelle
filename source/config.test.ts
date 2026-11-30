@@ -34,7 +34,7 @@ import {
 	getIdeCommand,
 	getStateColors,
 	getSousChefKey,
-	getTerminalStatusScope,
+	getStatusNotifications,
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_IDE_COMMAND,
 	repoNameFromGitCommonDir,
@@ -3768,11 +3768,11 @@ test('getSousChefKey defaults to M-s, also when the config failed to load', () =
 
 test('only the sous-chef reports to the terminal unless the config says otherwise', () => {
 	const base = testConfig();
-	expect(getTerminalStatusScope(base)).toBe('sous_chef');
-	expect(getTerminalStatusScope(null)).toBe('sous_chef');
-	expect(
-		getTerminalStatusScope({...base, sous_chef: {terminal_status: 'all'}}),
-	).toBe('all');
+	expect(getStatusNotifications(base)).toBe('sous_chef');
+	expect(getStatusNotifications(null)).toBe('sous_chef');
+	expect(getStatusNotifications({...base, status_notifications: 'all'})).toBe(
+		'all',
+	);
 });
 
 test('getSousChefKey returns the configured key, and null when turned off', () => {
