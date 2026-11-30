@@ -1,15 +1,7 @@
 import {Buffer} from 'node:buffer';
-import {
-	closeSync,
-	createReadStream,
-	readdirSync,
-	rmSync,
-	writeSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
-import path from 'node:path';
+import {closeSync, createReadStream, writeSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {test, expect, afterAll} from 'bun:test';
+import {test, expect} from 'bun:test';
 import {
 	exitStatus,
 	openPty,
@@ -18,13 +10,6 @@ import {
 	windowSize,
 	type Pty,
 } from './pty.ts';
-
-// The compiled shim and Bun's compiler workspace are kept for the next run.
-afterAll(() => {
-	for (const name of readdirSync(tmpdir()))
-		if (name.startsWith('pappardelle-pty-') || name.startsWith('bun-cc-'))
-			rmSync(path.join(tmpdir(), name), {recursive: true, force: true});
-});
 
 const size = {rows: 40, cols: 120, xPixels: 1680, yPixels: 1280};
 

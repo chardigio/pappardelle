@@ -6,7 +6,6 @@ import {
 	existsSync,
 	mkdtempSync,
 	readFileSync,
-	readdirSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -33,9 +32,6 @@ function tmux(...args: string[]): string {
 afterAll(() => {
 	spawnSync('tmux', ['-S', socket, 'kill-server']);
 	rmSync(dir, {recursive: true, force: true});
-	for (const name of readdirSync(tmpdir()))
-		if (name.startsWith('pappardelle-pty-') || name.startsWith('bun-cc-'))
-			rmSync(path.join(tmpdir(), name), {recursive: true, force: true});
 });
 
 const ESC = '\u001B';
