@@ -800,10 +800,12 @@ export function focusHookIndex(listPaneId: string): number {
 function railHooks(listPaneId: string): Array<[hook: string, command: string]> {
 	const focus = `wait-for -S ${terminalFocusChannel(listPaneId)}`;
 	const arrived = `${focus} ; wait-for -S ${statusResyncChannel(listPaneId)}`;
+	// An attach fires client-session-changed as well as client-attached, so only
+	// the first signals an arrival. tmux keeps one signal for a watcher that
+	// isn't waiting yet, and a second signal clears it.
 	return [
 		['client-focus-in', focus],
 		['client-focus-out', focus],
-		['client-attached', arrived],
 		['client-session-changed', arrived],
 	];
 }

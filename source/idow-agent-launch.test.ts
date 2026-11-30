@@ -45,7 +45,7 @@ test('idow launches Codex with the companion rules and writes agy its rule file'
 			path.join(worktree, '.agents/rules/pappardelle.md'),
 			'utf8',
 		),
-	).toMatch(/first call companion_run/);
+	).toMatch(/companion_list and companion_read/);
 });
 
 test('idow passes no companion rules without workspace_aware_agents', async () => {

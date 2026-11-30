@@ -1,4 +1,4 @@
-import {execFile, spawn} from 'node:child_process';
+import {execFile, spawn, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -194,7 +194,6 @@ tmuxTest(
 		const arrived = `${focus} ; wait-for -S ${statusResyncChannel(listPaneId)}`;
 		const hooks = await railHooks();
 		expect(hooks.map(line => line.replaceAll('"', ''))).toStrictEqual([
-			`client-attached[${index}] ${arrived}`,
 			`client-focus-in[${index}] ${focus}`,
 			`client-focus-out[${index}] ${focus}`,
 			`client-session-changed[${index}] ${arrived}`,
@@ -244,6 +243,48 @@ tmuxTest(
 		});
 		expect(await passthrough()).toBe('');
 		expect(await railHooks()).toStrictEqual([]);
+	},
+);
+
+tmuxTest(
+	'a client that arrives before the watcher waits still leaves it a resync',
+	async () => {
+		const {run, listPaneId} = await isolatedPane(200);
+		expect(await setupPappardellLayout()).toBeTruthy();
+		const control = spawn(
+			'tmux',
+			[
+				'-S',
+				process.env['TMUX']!.split(',')[0]!,
+				'-C',
+				'attach',
+				'-t',
+				listPaneId,
+			],
+			{stdio: ['pipe', 'ignore', 'ignore']},
+		);
+		teardown(() => {
+			control.kill();
+		});
+		await untilValue(
+			async () => run(['list-clients', '-F', '#{client_flags}']),
+			clients => clients.includes('control-mode'),
+			{what: 'the control-mode client to attach', intervalMs: 50},
+		);
+
+		// tmux keeps one signal for a waiter yet to come, and a second clears it.
+		const waiter = spawnSync(
+			'tmux',
+			[
+				'-S',
+				process.env['TMUX']!.split(',')[0]!,
+				'wait-for',
+				statusResyncChannel(listPaneId),
+			],
+			{timeout: 3000},
+		);
+		expect(waiter.error).toBeUndefined();
+		expect(waiter.status).toBe(0);
 	},
 );
 

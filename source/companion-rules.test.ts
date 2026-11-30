@@ -40,7 +40,7 @@ test('Codex gets the rules as one -c developer_instructions value', () => {
 	expect(flag).toBe('-c');
 	expect(rest).toStrictEqual([]);
 	expect(value!).toMatch(
-		/^developer_instructions="[^"\n]*first call companion_run[^"\n]*"$/,
+		/^developer_instructions="[^"\n]*companion_list and companion_read[^"\n]*"$/,
 	);
 });
 
@@ -49,7 +49,7 @@ test('Pi gets the rules as one --append-system-prompt value', () => {
 	expect(flag).toBe('--append-system-prompt');
 	expect(rest).toStrictEqual([]);
 	expect(value!).not.toMatch(/\n/);
-	expect(value!).toMatch(/first call companion_run/);
+	expect(value!).toMatch(/companion_list and companion_read/);
 });
 
 test('agents that get the rules another way get no flags', () => {
@@ -122,7 +122,7 @@ test('agy gets an always-on rule the worktree stays clean of', async () => {
 		'utf8',
 	);
 	expect(rule.startsWith('---\ntrigger: always_on\n---\n')).toBe(true);
-	expect(rule).toMatch(/first call companion_run/);
+	expect(rule).toMatch(/companion_list and companion_read/);
 	expect(git(tree, 'status', '--porcelain').stdout).toBe('');
 
 	const exclude = fs.readFileSync(
