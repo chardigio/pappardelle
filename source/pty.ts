@@ -10,6 +10,7 @@ import {cc, ptr} from 'bun:ffi';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 
 const SHIM = String.raw`
 struct winsize { unsigned short row, col, xpixel, ypixel; };
@@ -67,11 +68,14 @@ int pty_reap(int pid) {
 }
 `;
 
+const SHIM_DIR = 'pappardelle-pty';
+
 function loadShim() {
 	// TinyCC reads its source from disk, which a compiled executable's embedded
 	// files are not on. A private directory of its own each time, so nothing
 	// another user left in a shared temp directory is ever compiled.
-	const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-pty-'));
+	removeAbandonedTempDirs(SHIM_DIR);
+	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(SHIM_DIR)));
 	try {
 		const source = path.join(dir, 'shim.c');
 		writeFileSync(source, SHIM, {mode: 0o600, flag: 'wx'});

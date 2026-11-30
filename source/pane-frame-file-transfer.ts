@@ -5,13 +5,8 @@
 // frame writes each upload to one and sends the terminal its path.
 
 import {Buffer} from 'node:buffer';
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	rmSync,
-	writeFileSync,
-} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
@@ -50,32 +45,16 @@ function isInlineUpload(control: Control): boolean {
 
 export type FileWriter = (index: number, bytes: Uint8Array) => string;
 
-const DIR_PREFIX = 'pappardelle-frames-';
+const RING_DIR = 'pappardelle-frames';
 
-function isRunning(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === 'EPERM';
-	}
-}
-
-/**
- * Removes the file rings of processes that are gone. A frame or proxy closed
- * with its pane is often killed before it can remove its own.
- */
+/** Removes the file rings of processes that are gone. */
 export function removeAbandonedFrameFiles(dir = tmpdir()): void {
-	for (const name of readdirSync(dir)) {
-		const owner = /^pappardelle-frames-(\d+)-/.exec(name)?.[1];
-		if (owner && !isRunning(Number(owner)))
-			rmSync(path.join(dir, name), {recursive: true, force: true});
-	}
+	removeAbandonedTempDirs(RING_DIR, dir);
 }
 
 export function frameFileWriter(): {write: FileWriter; dispose(): void} {
 	removeAbandonedFrameFiles();
-	const dir = mkdtempSync(path.join(tmpdir(), `${DIR_PREFIX}${process.pid}-`));
+	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(RING_DIR)));
 	return {
 		write(index, bytes) {
 			const file = path.join(dir, String(index));
