@@ -765,6 +765,168 @@ function windowChromeArgs(listPaneId: string): string[] {
 	];
 }
 
+// The rail's status reports reach the terminal through tmux's passthrough.
+// `all` passes them on while another window of the rail's session or a zoomed
+// pane hides the rail. A client switched to another session gets none; the
+// rail hooks resync it when it comes back. Set on the rail pane only, which
+// Pappardelle draws itself.
+export function railPassthroughArgs(listPaneId: string): string[] {
+	return ['set-option', '-p', '-t', listPaneId, 'allow-passthrough', 'all'];
+}
+
+export function clearRailPassthroughArgs(listPaneId: string): string[] {
+	return ['set-option', '-p', '-u', '-t', listPaneId, 'allow-passthrough'];
+}
+
+/** The wait-for channel the rail hooks signal when terminal focus may have changed. */
+export function terminalFocusChannel(listPaneId: string): string {
+	return `pappardelle-focus-${listPaneId}`;
+}
+
+/**
+ * The wait-for channel the rail hooks signal when a client arrives on the
+ * rail's session, attaching or switching back, having missed reports.
+ */
+export function statusResyncChannel(listPaneId: string): string {
+	return `pappardelle-resync-${listPaneId}`;
+}
+
+// An index of its own in the hook arrays for each rail pane, so a hook the user
+// set on the same session, or another TUI's in another pane, is left alone.
+export function focusHookIndex(listPaneId: string): number {
+	return 7_501_000 + Number(listPaneId.slice(1));
+}
+
+function railHooks(listPaneId: string): Array<[hook: string, command: string]> {
+	const focus = `wait-for -S ${terminalFocusChannel(listPaneId)}`;
+	const arrived = `${focus} ; wait-for -S ${statusResyncChannel(listPaneId)}`;
+	return [
+		['client-focus-in', focus],
+		['client-focus-out', focus],
+		['client-attached', arrived],
+		['client-session-changed', arrived],
+	];
+}
+
+export function railHookArgs(listPaneId: string): string[] {
+	return railHooks(listPaneId).flatMap(([hook, command], index) => [
+		...(index > 0 ? [';'] : []),
+		'set-hook',
+		'-t',
+		listPaneId,
+		`${hook}[${focusHookIndex(listPaneId)}]`,
+		command,
+	]);
+}
+
+export function clearRailHookArgs(listPaneId: string): string[] {
+	return railHooks(listPaneId).flatMap(([hook], index) => [
+		...(index > 0 ? [';'] : []),
+		'set-hook',
+		'-u',
+		'-t',
+		listPaneId,
+		`${hook}[${focusHookIndex(listPaneId)}]`,
+	]);
+}
+
+/**
+ * Whether some terminal showing the rail's session has focus. Control-mode
+ * clients, such as the one the TUI sends its own commands over, have no
+ * terminal and always carry the focused flag.
+ */
+export async function readTerminalFocus(
+	listPaneId: string,
+	run: AsyncTmuxRunner = runTmux,
+): Promise<boolean> {
+	const flags = await run([
+		'list-clients',
+		'-t',
+		listPaneId,
+		'-F',
+		'#{client_flags}',
+	]);
+	return flags.split('\n').some(line => {
+		const flag = line.split(',');
+		return flag.includes('focused') && !flag.includes('control-mode');
+	});
+}
+
+/**
+ * Calls `onSignal` each time a rail hook signals `channel`. `wait-for`
+ * blocks, so it runs in a process of its own rather than on the control
+ * client every other command shares.
+ */
+function watchChannel(
+	channel: string,
+	onSignal: () => Promise<void> | void,
+): () => void {
+	let stopped = false;
+	let waiter: ReturnType<typeof spawn> | undefined;
+	const waitForSignal = async () =>
+		new Promise<boolean>(resolve => {
+			waiter = spawn('tmux', ['wait-for', channel], {
+				cwd: TMUX_SERVER_CWD,
+				stdio: 'ignore',
+			});
+			waiter.once('error', () => {
+				resolve(false);
+			});
+			waiter.once('exit', code => {
+				resolve(code === 0);
+			});
+		});
+
+	const follow = async (): Promise<void> => {
+		if (stopped) return;
+		if (!(await waitForSignal())) {
+			if (!stopped)
+				log.warn(`Stopped following ${channel}: tmux wait-for failed`);
+			return;
+		}
+
+		if (!stopped) await onSignal();
+		return follow();
+	};
+
+	void follow();
+	return () => {
+		stopped = true;
+		waiter?.kill();
+	};
+}
+
+/** Calls `onChange` with the terminal focus now and whenever it may have changed. */
+export function watchTerminalFocus(
+	listPaneId: string,
+	onChange: (focused: boolean) => void,
+): () => void {
+	let stopped = false;
+	const read = async () => {
+		try {
+			const focused = await readTerminalFocus(listPaneId);
+			if (!stopped) onChange(focused);
+		} catch (error) {
+			log.warn('Could not read terminal focus', error as Error);
+		}
+	};
+
+	void read();
+	const stop = watchChannel(terminalFocusChannel(listPaneId), read);
+	return () => {
+		stopped = true;
+		stop();
+	};
+}
+
+/** Calls `onArrival` when a client attaches or switches back to the rail's session. */
+export function watchStatusResync(
+	listPaneId: string,
+	onArrival: () => void,
+): () => void {
+	return watchChannel(statusResyncChannel(listPaneId), onArrival);
+}
+
 // tmux's dividers become a blank gap between frames. A command of its own,
 // because tmux drops the rest of a command list at the first error and
 // `spaces` only arrived in tmux 3.6. Older releases draw their dividers beside
@@ -2593,6 +2755,10 @@ export async function setupPappardellLayout(): Promise<PaneLayout | null> {
 			listPaneId,
 			';',
 			...paneGeometryArgs(listPaneId),
+			';',
+			...railPassthroughArgs(listPaneId),
+			';',
+			...railHookArgs(listPaneId),
 			';',
 			...FOCUS_EVENTS_ARGS,
 			';',

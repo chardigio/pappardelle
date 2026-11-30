@@ -128,6 +128,9 @@ jobs:
       - name: Verify program status transport, lifecycle, cleanup and app
         run: bun run test:integration program-status program-status-lifecycle program-status-cleanup program-status-app
 
+      - name: Verify status reports reach the terminal through tmux
+        run: bun run test:integration status-report
+
   shell-tests:
     name: Shell Tests
     runs-on: ubuntu-latest

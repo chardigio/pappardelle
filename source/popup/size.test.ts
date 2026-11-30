@@ -1,6 +1,10 @@
 import {test, expect} from 'bun:test';
 import stringWidth from 'string-width';
-import {buildHelpLines, buildHelpRows} from '../components/help-rows.ts';
+import {
+	buildHelpLines,
+	buildHelpRows,
+	headingText,
+} from '../components/help-rows.ts';
 import {popupSize} from './size.ts';
 
 const client = {cols: 200, rows: 50};
@@ -95,7 +99,7 @@ test('help is wide enough for every heading, the status legend included', () => 
 		client,
 	);
 	const headings = buildHelpLines(buildHelpRows([])).flatMap(line =>
-		line.kind === 'heading' ? [line.text] : [],
+		line.kind === 'heading' ? [headingText(line.segments)] : [],
 	);
 
 	const borderAndPadding = 6;

@@ -32,6 +32,12 @@ import {
 	INNER_SOCKET,
 } from './tmux.ts';
 import type {PaneLayout} from './types.ts';
+import {rendererOutput, type RendererOutput} from './renderer-output.ts';
+import {
+	StatusReporter,
+	statusReportWriter,
+	TUI_TMUX_DEPTH,
+} from './status-report.ts';
 import {
 	configExists,
 	getRepoRoot,
@@ -887,6 +893,15 @@ function finishStartup() {
 		});
 	}, REARM_SCHEDULES_DELAY_MS);
 }
+// The renderer exists only once the app is rendered; reports refused before
+// then go out at the first update after it.
+const statusOutput: {current?: RendererOutput} = {};
+const statusReporter = new StatusReporter(
+	statusReportWriter(
+		() => statusOutput.current,
+		isInTmux() ? TUI_TMUX_DEPTH : 0,
+	),
+);
 const app = () => (
 	<App
 		daos={daos}
@@ -896,16 +911,18 @@ const app = () => (
 		initialWorkspaces={initialWorkspaces}
 		firstRailPaint={firstRailPaint}
 		onFirstRailPaint={finishStartup}
+		statusReporter={statusReporter}
 	/>
 );
 const {renderer, rerender} = await renderTui(
 	app(),
 	{exitOnCtrlC: false, exitSignals: rendererExitSignals},
 	renderer => {
-		quitTui(renderer, repoName, paneLayout);
+		void quitTui(renderer, repoName, paneLayout, statusReporter);
 	},
 	railReady.promise,
 );
+statusOutput.current = rendererOutput(renderer);
 rendererDone?.();
 
 const [tmuxSocket] = (process.env['TMUX'] ?? '').split(',');

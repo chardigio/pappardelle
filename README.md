@@ -95,7 +95,8 @@ The ticket rail reads [OSC 7501 Program Status Protocol](https://www.superlogica
 | Status                                                   | Indicator                                    |
 | -------------------------------------------------------- | -------------------------------------------- |
 | Working                                                  | Orange animation                             |
-| Idle or done                                             | Green dot                                    |
+| Idle, or done and already looked at                      | Green dot                                    |
+| Finished a turn you haven't looked at (unread)           | Blue dot                                     |
 | Blocked on a question                                    | Blue question mark and attention highlight   |
 | Blocked on permission, authentication, or another reason | Red exclamation mark and attention highlight |
 | Error                                                    | Red cross                                    |
@@ -110,6 +111,14 @@ Native working and blocked records have no timeout. Returning from the agent com
 A read-only `pipe-pane` monitor parses status without wrapping the agent and sends each snapshot to the [status daemon](pappardelle-config.md#status-daemon). Agent sessions set Pi and agy's reporting overrides so they report through tmux without capability negotiation. The monitor never injects replies or keyboard input. Existing unrelated pane pipes are left with their owner, with hooks providing fallback. See [installed-agent results and QA evidence](integration-tests/STE-37-verification.md) and [local protocol verification](integration-tests/README.md#program-status).
 
 Existing sessions gain a monitor when the TUI opens.
+
+#### Reporting to the terminal
+
+The TUI reports status back to the terminal it runs in, with the same protocol, so a terminal that supports it ([Rex](https://www.superlogical.com/rex/docs/build/program-status), for one) can show a tab as working or blocked while you are elsewhere. Each space with a known status gets a child record titled with its issue. Its `id` is its place in the rail and its key, such as `01.STA-12`, because the terminal lists child records by id. By default only the main space, where the sous-chef runs, reports blocked, error and done; every other space reports working or idle with its real state in the message, so a terminal that rings for those states rings for the coordinator and not for every agent working in parallel. [`status_notifications`](pappardelle-config.md#status-notifications) reports every space's real state, or nothing, instead. Under the default the root record is the sous-chef's own; otherwise it carries the most urgent space (blocked, error, working, done, then idle; ties go to the higher row in the rail) with `app=pappardelle`, which the children inherit. Terminals that don't know the protocol ignore it. Standalone `idow` windows report nothing.
+
+A space is **unread** when its agent finishes a turn (working to idle, or a native `done`) while you aren't looking at it: the agent viewer shows another space, or the terminal doesn't have focus. The rail draws it with a blue dot and the terminal gets `done`; once you look at it, or it starts working again, it goes back to green and `idle`. Unread lives in the TUI process, so a restart starts every space as read.
+
+Reports reach the terminal through tmux's passthrough. The TUI sets `allow-passthrough all` on its own rail pane, which keeps reports flowing while another window of its session or a zoomed pane hides the rail, and unsets it when it closes in your own session. A client that attaches, or switches back to the TUI's session, gets every record again; otherwise nothing is reported twice, since a terminal announces every report it gets. Quitting clears the TUI's records; a TUI that crashed leaves its records until the next one starts and clears them.
 
 ### tmux version
 

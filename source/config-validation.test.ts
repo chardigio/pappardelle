@@ -1655,6 +1655,16 @@ test('validateConfig rejects sous_chef.enabled without workspace_aware_agents', 
 	).not.toThrow();
 });
 
+test('validateConfig accepts each status_notifications mode and rejects anything else', () => {
+	for (const mode of ['sous_chef', 'all', 'off'])
+		expect(() =>
+			validateConfig(withSousChef({}, {status_notifications: mode})),
+		).not.toThrow();
+	expect(
+		sousChefError(withSousChef({}, {status_notifications: 'main'})),
+	).toContain('status_notifications: must be one of sous_chef, all, off');
+});
+
 test('validateConfig rejects a non-boolean sous_chef.enabled', () => {
 	expect(sousChefError(withSousChef({enabled: 'yes'}))).toContain(
 		'sous_chef.enabled: must be a boolean',

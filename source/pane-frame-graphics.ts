@@ -3,6 +3,8 @@
 // above it takes a raw command for a pane title, so the command is wrapped in
 // tmux's passthrough sequence once for each of them.
 
+import {wrapForTmux} from './tmux-passthrough.ts';
+
 /** The image ID of the renderer's own Kitty graphics query. */
 const RENDERER_QUERY_ID = 31_337;
 const FIRST_PROBE_ID = 31_340;
@@ -18,13 +20,6 @@ export function isFrameGraphicsReply(id: number): boolean {
 		id === RENDERER_QUERY_ID ||
 		(id > FIRST_PROBE_ID && id <= FIRST_PROBE_ID + MAX_PROBED_DEPTH)
 	);
-}
-
-export function wrapForTmux(command: string, depth: number): string {
-	let wrapped = command;
-	for (let layer = 0; layer < depth; layer++)
-		wrapped = `\u001BPtmux;${wrapped.replaceAll('\u001B', '\u001B\u001B')}\u001B\\`;
-	return wrapped;
 }
 
 /**

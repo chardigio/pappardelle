@@ -1,8 +1,10 @@
 import {test, expect} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
 import React from 'react';
+import {parseColor} from '@opentui/core';
 import {render} from '../../test/helpers/render.ts';
 import {until} from '../../test/helpers/wait.ts';
+import {terminalColor} from '../tui-style.ts';
 import HelpOverlay from './HelpOverlay.tsx';
 
 function open(availableHeight?: number) {
@@ -72,4 +74,25 @@ test('keys that arrive together each scroll a line', async () => {
 		frame: view.lastFrame,
 	});
 	expect().pass();
+});
+
+test('the status legend draws each icon in its rail color', async () => {
+	const view = await open(60);
+	teardown(async () => {
+		await view.unmount();
+	});
+	await until(() => view.lastFrame().includes('unread'), {
+		frame: view.lastFrame,
+	});
+	const legend = view
+		.captureSpans()
+		.lines.find(line => line.spans.some(span => span.text.includes('unread')))!;
+	const dots = legend.spans.filter(span => span.text.trim() === '●');
+	expect(
+		dots.map(span =>
+			['green', 'blue'].find(color =>
+				span.fg.equals(parseColor(terminalColor(color))),
+			),
+		),
+	).toStrictEqual(['green', 'blue']);
 });

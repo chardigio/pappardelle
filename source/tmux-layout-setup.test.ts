@@ -1,4 +1,4 @@
-import {execFile} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,14 +6,22 @@ import {promisify} from 'node:util';
 import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {untilValue} from '../test/helpers/wait.ts';
 import {PANE_FRAME_SIZE, PANE_TITLE_OPTION} from './pane-frame-options.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {
+	defaultOuterTmuxRunner,
+	focusHookIndex,
 	INNER_SOCKET,
+	readTerminalFocus,
 	SYNC_TERMINAL_FEATURE,
 	reconcilePaneLayout,
 	setupPappardellLayout,
+	statusResyncChannel,
+	terminalFocusChannel,
+	watchStatusResync,
 } from './tmux.ts';
+import {closeTuiLayout} from './tui-sessions.ts';
 
 const exec = promisify(execFile);
 
@@ -160,6 +168,82 @@ tmuxTest(
 		expect(await run(['show-options', '-gv', 'focus-events'])).toBe('on');
 		const features = await run(['show-options', '-gqv', 'terminal-features']);
 		expect(features.split('\n').includes(SYNC_TERMINAL_FEATURE)).toBe(true);
+	},
+);
+
+tmuxTest(
+	"the rail's passthrough and hooks are set with the layout, a client arriving asks for a resync, and both are cleared when it closes in the user's session",
+	async () => {
+		const {run, listPaneId} = await isolatedPane(200);
+		const layout = await setupPappardellLayout();
+		expect(layout).toBeTruthy();
+		const passthrough = async () =>
+			run(['show-options', '-pqv', '-t', listPaneId, 'allow-passthrough']);
+		const railHooks = async () => {
+			const hooks = await run(['show-hooks', '-t', listPaneId]);
+			// An unset hook is still listed, by name alone.
+			return hooks
+				.split('\n')
+				.filter(line => line.includes(`[${focusHookIndex(listPaneId)}] `))
+				.sort();
+		};
+		expect(await passthrough()).toBe('all');
+		// tmux quotes the % in the channel name when it lists a hook.
+		const index = focusHookIndex(listPaneId);
+		const focus = `wait-for -S ${terminalFocusChannel(listPaneId)}`;
+		const arrived = `${focus} ; wait-for -S ${statusResyncChannel(listPaneId)}`;
+		const hooks = await railHooks();
+		expect(hooks.map(line => line.replaceAll('"', ''))).toStrictEqual([
+			`client-attached[${index}] ${arrived}`,
+			`client-focus-in[${index}] ${focus}`,
+			`client-focus-out[${index}] ${focus}`,
+			`client-session-changed[${index}] ${arrived}`,
+		]);
+		let resyncs = 0;
+		teardown(
+			watchStatusResync(listPaneId, () => {
+				resyncs++;
+			}),
+		);
+		// The TUI's own control-mode client is there, with no terminal to focus.
+		const control = spawn(
+			'tmux',
+			[
+				'-S',
+				process.env['TMUX']!.split(',')[0]!,
+				'-C',
+				'attach',
+				'-t',
+				listPaneId,
+			],
+			{stdio: ['pipe', 'ignore', 'ignore']},
+		);
+		teardown(() => {
+			control.kill();
+		});
+		await untilValue(
+			async () => run(['list-clients', '-F', '#{client_flags}']),
+			clients => clients.includes('control-mode'),
+			{what: 'the control-mode client to attach', intervalMs: 50},
+		);
+
+		expect(await readTerminalFocus(listPaneId, run)).toBe(false);
+		await untilValue(
+			() => resyncs,
+			count => count > 0,
+			{what: 'the attaching client to ask for a resync', intervalMs: 50},
+		);
+
+		closeTuiLayout('fixture', layout!, {
+			currentSession: () => 'fixture',
+			killSession() {
+				throw new Error("the user's own session is not killed");
+			},
+			layoutTmux: defaultOuterTmuxRunner,
+			splitPanes: () => [],
+		});
+		expect(await passthrough()).toBe('');
+		expect(await railHooks()).toStrictEqual([]);
 	},
 );
 

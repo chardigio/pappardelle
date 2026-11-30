@@ -1,9 +1,11 @@
 import {Buffer} from 'node:buffer';
 import {test, expect} from 'bun:test';
 import {
+	encodeProgramReport,
 	parseProgramReport,
 	ProgramStatusStore,
 	TerminalStatusParser,
+	type ProgramReport,
 	type TerminalStatusEvent,
 } from './program-status.ts';
 
@@ -221,4 +223,57 @@ test('cancellation and oversized streams recover without retaining screen output
 	parser.feed(Buffer.alloc(100000, 65));
 	expect(reports).toStrictEqual(['done']);
 	expect(parser.bufferedBytes).toBe(0);
+});
+
+function readBack(sequence: string): ProgramReport[] {
+	const events: TerminalStatusEvent[] = [];
+	new TerminalStatusParser(event => events.push(event)).feed(
+		Buffer.from(sequence),
+	);
+	return events.flatMap(event =>
+		event.type === 'report' ? [event.report] : [],
+	);
+}
+
+test('an encoded report reads back as the same report', () => {
+	const reports: ProgramReport[] = [
+		{state: 'idle', id: ''},
+		{state: 'working', id: 'STA-12', app: 'codex', progress: 40},
+		{
+			state: 'blocked',
+			id: 'STA-12',
+			app: 'claude-code',
+			kind: 'permission',
+			title: 'STA-12 Fix the 🍝 rail',
+			message: 'Approve rm -rf build/ — ça va?',
+		},
+		{state: 'done', id: 'main', title: 'main', message: 'Finished'},
+		{state: 'error', id: ''},
+		{state: 'clear', id: 'STA-12'},
+	];
+	for (const report of reports)
+		expect(readBack(encodeProgramReport(report))).toStrictEqual([report]);
+});
+
+test('an over-long title is cut at a whole character and still reads back', () => {
+	// 63 three-byte characters fill 189 of the 192 bytes; the 4-byte emoji
+	// that follows does not fit.
+	const title = `${'語'.repeat(63)}🍝🍝`;
+	const [report] = readBack(
+		encodeProgramReport({state: 'idle', id: '', title}),
+	);
+	expect(report?.title).toBe('語'.repeat(63));
+});
+
+test('control characters in titles and messages are dropped instead of the report', () => {
+	const [report] = readBack(
+		encodeProgramReport({
+			state: 'done',
+			id: '',
+			title: 'two\nlines',
+			message: 'tab\there\u0007',
+		}),
+	);
+	expect(report?.title).toBe('twolines');
+	expect(report?.message).toBe('tabhere');
 });

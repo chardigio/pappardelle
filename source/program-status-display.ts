@@ -1,11 +1,15 @@
 import type {ProgramStatusInfo} from './program-status.ts';
 import {COLORS} from './types.ts';
 
-export function programStatusDisplay(info?: ProgramStatusInfo): {
+export function programStatusDisplay(
+	info?: ProgramStatusInfo,
+	isUnread = false,
+): {
 	color?: string;
 	icon?: string;
 	dim?: boolean;
 } {
+	if (isUnread) return {color: 'blue', icon: '●'};
 	if (info?.status === 'working')
 		return info.activity === 'compacting'
 			? {color: 'yellow', icon: '◇'}

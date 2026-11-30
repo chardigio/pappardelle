@@ -27,6 +27,12 @@ export interface ProgramReport {
 	message?: string;
 }
 
+/** Protocol limits on a base64 text value, in bytes. */
+export const TITLE_LIMIT = {encoded: 256, decoded: 192};
+export const MESSAGE_LIMIT = {encoded: 2732, decoded: 2048};
+export const APP_PATTERN = /^[A-Za-z0-9_.+-]{1,32}$/;
+export const ID_SEGMENT_PATTERN = /^[A-Za-z0-9_.+-]{1,32}$/;
+
 const states = new Set([
 	'idle',
 	'working',
@@ -40,8 +46,7 @@ const decoder = new TextDecoder('utf-8', {fatal: true});
 
 function decodeText(
 	value: string,
-	encodedLimit: number,
-	decodedLimit: number,
+	{encoded: encodedLimit, decoded: decodedLimit}: typeof TITLE_LIMIT,
 ): string {
 	if (value.length > encodedLimit || !/^[A-Za-z0-9+/]*={0,2}$/.test(value))
 		throw new Error('base64');
@@ -82,13 +87,11 @@ export function parseProgramReport(
 				key === 'id' &&
 				(value.length > 128 ||
 					value.split('/').length > 8 ||
-					value
-						.split('/')
-						.some(segment => !/^[A-Za-z0-9_.+-]{1,32}$/.test(segment)))
+					value.split('/').some(segment => !ID_SEGMENT_PATTERN.test(segment)))
 			)
 				return null;
-			if (key === 'msg') decodeText(value, 2732, 2048);
-			if (key === 'title') decodeText(value, 256, 192);
+			if (key === 'msg') decodeText(value, MESSAGE_LIMIT);
+			if (key === 'title') decodeText(value, TITLE_LIMIT);
 			values.set(key, value);
 		}
 		const state = values.get('state');
@@ -98,7 +101,7 @@ export function parseProgramReport(
 			id: values.get('id') ?? '',
 		};
 		const app = values.get('app');
-		if (app && /^[A-Za-z0-9_.+-]{1,32}$/.test(app)) report.app = app;
+		if (app && APP_PATTERN.test(app)) report.app = app;
 		const kind = values.get('kind');
 		if (state === 'blocked' && kind && kinds.has(kind))
 			report.kind = kind as BlockingKind;
@@ -111,16 +114,16 @@ export function parseProgramReport(
 		)
 			report.progress = Number(progress);
 		if (values.has('msg'))
-			report.message = decodeText(values.get('msg')!, 2732, 2048);
+			report.message = decodeText(values.get('msg')!, MESSAGE_LIMIT);
 		if (values.has('title'))
-			report.title = decodeText(values.get('title')!, 256, 192);
+			report.title = decodeText(values.get('title')!, TITLE_LIMIT);
 		return report;
 	} catch {
 		return null;
 	}
 }
 
-const priority: Record<ProgramStatusInfo['status'], number> = {
+export const statusPriority: Record<ProgramStatusInfo['status'], number> = {
 	blocked: 5,
 	error: 4,
 	working: 3,
@@ -128,6 +131,34 @@ const priority: Record<ProgramStatusInfo['status'], number> = {
 	idle: 1,
 	unknown: 0,
 };
+
+// Issue titles and agent messages are user text: control characters would
+// get the whole report refused, and the limits are in UTF-8 bytes.
+function encodeText(text: string, decodedLimit: number): string {
+	let kept = '';
+	let bytes = 0;
+	for (const character of text.replaceAll(/\p{Cc}/gu, '')) {
+		bytes += Buffer.byteLength(character);
+		if (bytes > decodedLimit) break;
+		kept += character;
+	}
+
+	return Buffer.from(kept).toString('base64');
+}
+
+/** The OSC 7501 sequence `parseProgramReport` reads back as `report`. */
+export function encodeProgramReport(report: ProgramReport): string {
+	const pairs = [`state=${report.state}`];
+	if (report.id) pairs.push(`id=${report.id}`);
+	if (report.app) pairs.push(`app=${report.app}`);
+	if (report.kind) pairs.push(`kind=${report.kind}`);
+	if (report.progress !== undefined) pairs.push(`progress=${report.progress}`);
+	if (report.title !== undefined)
+		pairs.push(`title=${encodeText(report.title, TITLE_LIMIT.decoded)}`);
+	if (report.message !== undefined)
+		pairs.push(`msg=${encodeText(report.message, MESSAGE_LIMIT.decoded)}`);
+	return `\u001B]7501;${pairs.join(':')}\u001B\\`;
+}
 
 export class ProgramStatusStore {
 	authoritative = false;
@@ -163,8 +194,8 @@ export class ProgramStatusStore {
 	status(): ProgramStatusInfo {
 		const selected = [...this.entries.values()].sort(
 			(a, b) =>
-				priority[b.report.state as ProgramState] -
-					priority[a.report.state as ProgramState] ||
+				statusPriority[b.report.state as ProgramState] -
+					statusPriority[a.report.state as ProgramState] ||
 				Number(b.report.id === '') - Number(a.report.id === '') ||
 				b.order - a.order ||
 				a.report.id.localeCompare(b.report.id),

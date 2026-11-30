@@ -1180,6 +1180,24 @@ sous_chef:
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
 
+## Status Notifications
+
+The top-level `status_notifications` mode sets how the TUI reports spaces to the terminal it runs in as [program status](README.md#program-status), and so which spaces can make the terminal notify. Terminals such as Rex ring for blocked, error and done.
+
+```yaml
+status_notifications: sous_chef # default: sous_chef; all or off
+```
+
+```typescript
+status_notifications?: 'sous_chef' | 'all' | 'off';
+```
+
+| Mode        | What the terminal gets                                                                                                                                                                                                |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sous_chef` | Every space shows in the terminal's preview, but only the main space reports blocked, error and done. Every other space reports working or idle, with its real state in the message, so only the coordinator notifies |
+| `all`       | Every space with its real state, so any of them can notify                                                                                                                                                            |
+| `off`       | Nothing                                                                                                                                                                                                               |
+
 ## State Database
 
 Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, shared by every repo. Claude hook status and program status are the exception: they are stored nowhere and go through the [status daemon](#status-daemon).
