@@ -38,6 +38,8 @@ interface Props {
 	layout: ListLayout;
 	/** Shown in place of the space's key. */
 	label?: string;
+	/** The agent finished a turn the user hasn't looked at (an unread space). */
+	isUnread?: boolean;
 	onSelect?: (name: string) => void;
 }
 
@@ -63,6 +65,7 @@ function SpaceListItem({
 	width,
 	layout,
 	label,
+	isUnread = false,
 	onSelect,
 }: Props) {
 	const handleClick = (event: MouseEvent) => {
@@ -76,7 +79,7 @@ function SpaceListItem({
 		isTwoLine,
 		isPending: space.isPending,
 	});
-	const statusInfo = programStatusDisplay(space.programStatus);
+	const statusInfo = programStatusDisplay(space.programStatus, isUnread);
 	const attention = spaceAttention(space);
 	const isQuestion = attention === 'question';
 

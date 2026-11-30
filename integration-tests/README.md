@@ -14,7 +14,7 @@ bun run test:integration program-status program-status-app program-status-lifecy
 
 The checks that use your own HOME and logins, below, run through `test/helpers/tmux-guard-run.sh`, which puts them under the same guard. Every check that starts tmux refuses to run without it.
 
-The transport test exercises both launch paths on an isolated tmux socket, including read-only capability-query handling, status persistence, source precedence, child records, resizing, pane replacement, and cleanup. The app test mounts the real `App` under OpenTUI, its watcher, and `WorkspaceRefresh`, with fixture issue and VCS providers. Narrow row rendering is covered by the transport harness and the component unit tests. The app test requires no automatic watchlists in the project and local configuration.
+The transport test exercises both launch paths on an isolated tmux socket, including read-only capability-query handling, status persistence, source precedence, child records, resizing, pane replacement, and cleanup. The app test mounts the real `App` under OpenTUI, its watcher, and `WorkspaceRefresh`, with fixture issue and VCS providers, and reads back the status reports the App sends its terminal: a clear before the first report, and a finished turn reported as `done` with no `idle` before it. Narrow row rendering is covered by the transport harness and the component unit tests. The app test requires no automatic watchlists in the project and local configuration.
 
 The harness keeps its state database and the status daemon's socket under its own temporary root, and fails a run that leaves a hook status file or a snapshot file. It starts its tmux servers with `-f /dev/null`, so your own tmux config does not apply. Under the throwaway HOME nothing under your home directory applies or is written to, such as your `~/.pappardelle` config and your shell history.
 
@@ -45,6 +45,14 @@ bun run test:integration popup-close
 ```
 
 Attaches a real tmux client in a pty to a throwaway server, opens popups through `openPopupTerminal`, and checks that `close()` makes each one go away even after a renderer-style read on its input, that the process keeps no fd on the closed popup's pty (Linux only), and that a popup opened right after a close stays open. Runs in CI.
+
+## Status reports
+
+```bash
+bun run test:integration status-report
+```
+
+Attaches real tmux clients in ptys to a throwaway server, sets the rail pane's passthrough with the same arguments the layout uses, and sends reports through the production `StatusReporter` and writer. Each client reads its output back with the protocol parser: a report reaches the client showing the rail, still arrives while another window of the session hides it, and a client that showed another session or attached later gets every record at the next resync. Runs in CI.
 
 ## Interactive agents
 

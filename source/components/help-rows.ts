@@ -1,4 +1,5 @@
 import type {KeybindingConfig} from '../config.ts';
+import {programStatusDisplay} from '../program-status-display.ts';
 
 export type HelpRow = {key: string; description: string; isCustom: boolean};
 
@@ -64,9 +65,24 @@ export function buildHelpRows(customKeybindings: KeybindingConfig[] = []): {
 	return {fixed: fixedShortcuts, overridable, extraCustom, maxKeyLength};
 }
 
+/** Part of a heading; a segment without a color takes the heading's own. */
+export type HeadingSegment = {text: string; color?: string};
+
+export function headingText(segments: readonly HeadingSegment[]): string {
+	return segments.map(segment => segment.text).join('');
+}
+
+/** The rail's own status icon, in the rail's color for it. */
+function railIcon(
+	...display: Parameters<typeof programStatusDisplay>
+): HeadingSegment {
+	const {icon, color} = programStatusDisplay(...display);
+	return {text: icon ?? '', color};
+}
+
 export type HelpLine =
 	| {kind: 'row'; row: HelpRow}
-	| {kind: 'heading'; text: string}
+	| {kind: 'heading'; segments: HeadingSegment[]}
 	| {kind: 'blank'};
 
 /**
@@ -94,7 +110,7 @@ export function buildHelpLines(rows: {
 	if (rows.extraCustom.length > 0) {
 		lines.push(
 			{kind: 'blank'},
-			{kind: 'heading', text: 'Custom Commands'},
+			{kind: 'heading', segments: [{text: 'Custom Commands'}]},
 			{kind: 'blank'},
 			...rows.extraCustom.map(row => ({kind: 'row' as const, row})),
 		);
@@ -102,8 +118,30 @@ export function buildHelpLines(rows: {
 	// Split so the legend fits the width the shortcut rows already need.
 	lines.push(
 		{kind: 'blank'},
-		{kind: 'heading', text: 'Program status: ✢ working · ● idle/done'},
-		{kind: 'heading', text: '                ? question · ! blocked · ✗ error'},
+		{
+			kind: 'heading',
+			segments: [
+				{text: 'Program status: '},
+				{text: '✢', color: programStatusDisplay({status: 'working'}).color},
+				{text: ' working · '},
+				railIcon({status: 'idle'}),
+				{text: ' idle · '},
+				railIcon({status: 'idle'}, true),
+				{text: ' unread'},
+			],
+		},
+		{
+			kind: 'heading',
+			segments: [
+				{text: '                '},
+				railIcon({status: 'blocked', kind: 'question'}),
+				{text: ' question · '},
+				railIcon({status: 'blocked', kind: 'permission'}),
+				{text: ' blocked · '},
+				railIcon({status: 'error'}),
+				{text: ' error'},
+			],
+		},
 	);
 
 	return lines;

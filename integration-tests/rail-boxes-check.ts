@@ -6,6 +6,7 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
+import {StatusReporter} from '../source/status-report.ts';
 import {getRepoName} from '../source/config.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
 import {initTmuxState} from '../source/tmux.ts';
@@ -56,6 +57,7 @@ async function mount(width = 80, height = 40) {
 			paneLayout: null,
 			commitSha: 'fixture',
 			installedVersion: null,
+			statusReporter: new StatusReporter(() => true),
 		}),
 		{width, height},
 	);

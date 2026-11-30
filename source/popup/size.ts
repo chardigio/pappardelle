@@ -1,5 +1,6 @@
 import {
 	buildHelpLines,
+	headingText,
 	buildHelpRows,
 	helpFooter,
 	HELP_CHROME_ROWS,
@@ -107,7 +108,7 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 				rowWidth,
 				...lines.map(line =>
 					line.kind === 'heading'
-						? displayWidth(line.text, POPUP_WIDTH_METHOD)
+						? displayWidth(headingText(line.segments), POPUP_WIDTH_METHOD)
 						: 0,
 				),
 				displayWidth(

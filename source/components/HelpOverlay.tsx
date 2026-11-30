@@ -100,13 +100,14 @@ export default function HelpOverlay({
 						return (
 							<TruncatedLine
 								key={top + index}
-								runs={[
-									{
-										text: line.text,
-										fg: terminalColor('cyan'),
-										attributes: textAttributes({bold: true}),
-									},
-								]}
+								runs={line.segments.map(segment => ({
+									text: segment.text,
+									fg: terminalColor(segment.color ?? 'cyan'),
+									// The rail draws its status icons regular weight.
+									attributes: textAttributes({
+										bold: segment.color === undefined,
+									}),
+								}))}
 							/>
 						);
 					}

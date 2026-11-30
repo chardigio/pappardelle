@@ -4,7 +4,9 @@ import {sameFile} from './same-file.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
+	clearRailPassthroughArgs,
 	clearSousChefKeyArgs,
+	clearTerminalFocusHookArgs,
 	defaultServerTmuxRunner,
 	OUTER_SESSION_PREFIX,
 	outerDetachOnDestroyArgs,
@@ -426,6 +428,10 @@ function closeViewerPanes(layout: PaneLayout, deps: CloseLayoutDeps): void {
 	])
 		if (paneId) deps.layoutTmux(['kill-pane', '-t', paneId]);
 	deps.layoutTmux(clearSousChefKeyArgs(layout.listPaneId));
+	// The rail pane goes back to the user's shell, which shouldn't keep the
+	// rail's passthrough or wake a TUI that is gone.
+	deps.layoutTmux(clearRailPassthroughArgs(layout.listPaneId));
+	deps.layoutTmux(clearTerminalFocusHookArgs(layout.listPaneId));
 }
 
 // Quitting takes the TUI's own session down with it. A TUI started inside the

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {Buffer} from 'node:buffer';
 import {execFileSync} from 'node:child_process';
 import {homedir} from 'node:os';
 import {rmSync, writeFileSync} from 'node:fs';
@@ -6,6 +7,11 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
+import {
+	TerminalStatusParser,
+	type ProgramReport,
+} from '../source/program-status.ts';
+import {StatusReporter} from '../source/status-report.ts';
 import {
 	getRepoName,
 	getResolvedWatchlists,
@@ -86,12 +92,23 @@ try {
 	]);
 	await daos.programStatus.attach(key, session);
 	await harness.fixture(session);
+	// What the App reports to its terminal, read back the way a terminal would.
+	const reported: ProgramReport[] = [];
+	const reportParser = new TerminalStatusParser(event => {
+		if (event.type === 'report') reported.push(event.report);
+	});
+	const reportedFor = (id: string) =>
+		reported.filter(report => report.id === id).map(report => report.state);
 	view = await render(
 		React.createElement(App, {
 			daos,
 			paneLayout: null,
 			commitSha: 'fixture',
 			installedVersion: null,
+			statusReporter: new StatusReporter(sequence => {
+				reportParser.feed(Buffer.from(sequence));
+				return true;
+			}),
 		}),
 	);
 	const frames: Array<{scenario: string; frame: string}> = [];
@@ -114,6 +131,34 @@ try {
 	await harness.emit(session, 'state=done:app=fixture');
 	await expect('●', 'done displays completion while tracker remains open');
 	assert.ok(view.lastFrame()?.includes(key));
+
+	assert.deepEqual(
+		reported[0],
+		{state: 'clear', id: ''},
+		'the first report clears what an earlier TUI left',
+	);
+	console.log('PASS the App clears earlier records before its first report');
+	// Nothing is looked at without a pane layout, so finishing a turn leaves
+	// the space unread: done to the terminal, never idle first.
+	await harness.emit(session, 'state=working:app=fixture');
+	await untilSeen(
+		() => reportedFor(key).at(-1),
+		state => state === 'working',
+		'working reaches the terminal',
+	);
+	const finishedFrom = reportedFor(key).length;
+	await harness.emit(session, 'state=idle:app=fixture');
+	await untilSeen(
+		() => reportedFor(key).at(-1),
+		state => state === 'done',
+		'a finished turn is reported as done',
+	);
+	assert.deepEqual(reportedFor(key).slice(finishedFrom), ['done']);
+	assert.equal(reported.at(-1)?.id, '', 'the root record follows the child');
+	assert.equal(reported.at(-1)?.state, 'done');
+	console.log(
+		'PASS a finished turn goes to the terminal as done, with no idle before it',
+	);
 	writeFileSync(
 		path.join(harness.root, 'app-verification.json'),
 		JSON.stringify({frames}, null, 2),

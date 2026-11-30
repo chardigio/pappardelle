@@ -10,6 +10,7 @@ import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 import TextInput from './components/TextInput.tsx';
 import PaneFrame from './components/PaneFrame.tsx';
 import {spawn, spawnSync} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
 import {spawnQuietCommand} from './quiet-command.ts';
 import {once} from 'node:events';
 import {openPR} from './open-pr.ts';
@@ -206,7 +207,10 @@ import {
 	takePendingSplitSync,
 	closeCompanionSplitPanes,
 	companionSplitPaneIds,
+	watchTerminalFocus,
 } from './tmux.ts';
+import {rendererOutput} from './renderer-output.ts';
+import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
 import {railWindow, spaceCountLabel} from './list-view-sizing.ts';
@@ -263,17 +267,37 @@ const closeLayoutDeps = {
 	splitPanes: companionSplitPaneIds,
 };
 
+// The viewer switches spaces faster than key repeat, so a space counts as
+// looked at only once the selection has stayed on it this long: holding j/k
+// past an unread space leaves it unread.
+const VIEW_SETTLE_MS = 400;
+
+// Long enough for one clear to reach the terminal; quitting waits no longer.
+const QUIT_REPORT_DRAIN_MS = 200;
+
+// tmux passes nothing on for a pane that was gone a moment ago, and a client
+// that missed reports has no other way to get them back.
+const STATUS_RESYNC_MS = 10_000;
+
 /**
- * Workspace sessions stay alive; only the layout closes. The renderer resets
- * the terminal first: closing the layout can kill the session that owns this
- * pty.
+ * Workspace sessions stay alive; only the layout closes. The terminal keeps a
+ * `done` record after this process exits, so the TUI's records are cleared
+ * first, and the clear has to go out before the layout closes: that can kill
+ * the session that owns this pty. The renderer resets the terminal next, for
+ * the same reason.
  */
-export function quitTui(
+export async function quitTui(
 	renderer: CliRenderer,
 	repoName: string,
 	paneLayout: PaneLayout | null,
-): void {
-	renderer.destroy();
+	statusReporter: StatusReporter,
+): Promise<void> {
+	if (statusReporter.clear())
+		await Promise.race([
+			rendererOutput(renderer)?.idle(),
+			delay(QUIT_REPORT_DRAIN_MS),
+		]);
+	if (!renderer.isDestroyed) renderer.destroy();
 	if (paneLayout) closeTuiLayout(repoName, paneLayout, closeLayoutDeps);
 }
 
@@ -294,6 +318,7 @@ interface AppProps {
 	// the help-overlay version with a `-dev` marker (STA-1494).
 	isDevBuild?: boolean;
 	updateCheckPromise?: Promise<UpdateInfo | null>;
+	statusReporter: StatusReporter;
 }
 
 export default function App({
@@ -306,6 +331,7 @@ export default function App({
 	installedVersion,
 	isDevBuild,
 	updateCheckPromise,
+	statusReporter,
 }: AppProps) {
 	const {
 		registry,
@@ -348,6 +374,9 @@ export default function App({
 		moveSelection,
 		selectSpace,
 		current: currentSelection,
+		unread,
+		setViewed,
+		setTerminalFocused,
 	} = useSpaceSelection();
 	const selectedSpaceNow = useCallback(() => {
 		const {spaces, selectedIndex} = currentSelection();
@@ -506,6 +535,11 @@ export default function App({
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo)?.name;
+	/** What the rail shows in place of a space's key, if anything. */
+	const railLabel = useCallback(
+		(space: SpaceData) => (space.isMainWorktree ? mainLabel : undefined),
+		[mainLabel],
+	);
 
 	// Install the user's issue-status color overrides before anything renders,
 	// so the ticket rail's first paint already uses them (STA-2070). A useMemo
@@ -795,6 +829,7 @@ export default function App({
 
 	const startupQueue = useMemo(() => new StartupQueue(2), []);
 	const attachmentTask = useMemo(() => new LatestTask(), []);
+	const viewSettleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const sendTask = useMemo(() => new LatestTask(), []);
 	const [attachmentRevision, setAttachmentRevision] = useState(0);
 	useEffect(
@@ -809,6 +844,13 @@ export default function App({
 	paneLayoutRef.current = paneLayout;
 
 	const listPaneId = paneLayout?.listPaneId;
+	useEffect(
+		() =>
+			listPaneId
+				? watchTerminalFocus(listPaneId, setTerminalFocused)
+				: undefined,
+		[listPaneId, setTerminalFocused],
+	);
 	useEffect(() => {
 		if (!listPaneId) return;
 		void installSousChefKey(
@@ -825,7 +867,7 @@ export default function App({
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			quitTui(renderer, repoName, paneLayoutRef.current);
+			void quitTui(renderer, repoName, paneLayoutRef.current, statusReporter);
 		};
 
 		quitOnCtrlC(renderer, quit);
@@ -847,7 +889,7 @@ export default function App({
 				renderer.destroy();
 			else quit();
 		});
-	}, [renderer, repoName]);
+	}, [renderer, repoName, statusReporter]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
 	if (dialogRequest.current.zoomed !== railInputBlocked) {
@@ -1167,11 +1209,14 @@ export default function App({
 					selectedIssueTitle,
 					{
 						signal,
-						label: selectedSpace?.isMainWorktree ? mainLabel : undefined,
+						label: selectedSpace ? railLabel(selectedSpace) : undefined,
 						configLoad,
 					},
 				);
 				if (success && !signal.aborted) {
+					viewSettleTimer.current = setTimeout(() => {
+						setViewed(selectedSpaceName);
+					}, VIEW_SETTLE_MS);
 					panesInitialized.current = true;
 					startupTrace.current?.attachmentReady();
 				}
@@ -1185,6 +1230,7 @@ export default function App({
 		return () => {
 			queued?.('cancelled');
 			attachmentTask.cancel();
+			clearTimeout(viewSettleTimer.current);
 		};
 	}, [
 		selectedSpaceName,
@@ -1192,10 +1238,11 @@ export default function App({
 		selectedSpace?.isMainWorktree,
 		selectedSpace?.isPending,
 		selectedIssueTitle,
-		mainLabel,
+		railLabel,
 		paneLayout,
 		attachmentTask,
 		attachmentRevision,
+		setViewed,
 	]);
 
 	// Initialize panes with empty state message on first load
@@ -1798,7 +1845,7 @@ export default function App({
 					break;
 				}
 				case 'q': {
-					quitTui(renderer, repoName, paneLayout);
+					void quitTui(renderer, repoName, paneLayout, statusReporter);
 					break;
 				}
 				case '?': {
@@ -2710,6 +2757,32 @@ export default function App({
 	const cursorRow = railRows
 		? resolveCursorRow(railRows, spaces[selectedIndex])
 		: -1;
+
+	// Reported in the order the rail draws them without a search, which only
+	// narrows what is drawn.
+	const statusReports = useMemo(() => {
+		const rows = railGrouped
+			? buildRailRows({displaySpaces, groups: railGroups, headers: false})
+			: flatRailRows(displaySpaces);
+		return spaceStatusReports(
+			rows.filter(row => isSpaceRow(row)).map(row => row.space),
+			unread.names,
+			space => railLabel(space) ?? space.name,
+		);
+	}, [railGrouped, displaySpaces, railGroups, unread, railLabel]);
+	const statusReportsRef = useRef(statusReports);
+	statusReportsRef.current = statusReports;
+	useEffect(() => {
+		statusReporter.update(statusReports);
+	}, [statusReporter, statusReports]);
+	useEffect(() => {
+		const interval = setInterval(() => {
+			statusReporter.resync(statusReportsRef.current);
+		}, STATUS_RESYNC_MS);
+		return () => {
+			clearInterval(interval);
+		};
+	}, [statusReporter]);
 	const allRows =
 		railRows ??
 		(isSearching ? searchRailRows(activeSpaces) : flatRailRows(activeSpaces));
@@ -2808,7 +2881,8 @@ export default function App({
 				isSelected={isSelected}
 				width={termDimensions.cols}
 				layout={isAgentSpace(row.space) ? 'single_line' : listLayout}
-				label={row.space.isMainWorktree ? mainLabel : undefined}
+				label={railLabel(row.space)}
+				isUnread={unread.names.has(row.space.name)}
 			/>
 		);
 

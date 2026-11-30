@@ -5,6 +5,8 @@ import {promisify} from 'node:util';
 // any pane sets the cursor colour (OSC 12), which every visible OpenTUI cursor
 // does: ncurses' tparm refuses the colour string and 3.3a writes the NULL it
 // returns. tmux 3.4 switched to tiparm_s.
+// It is also where `allow-passthrough all` arrived, which lets the rail's
+// status reports reach the terminal while its pane is hidden.
 export const MIN_TMUX_VERSION = {major: 3, minor: 4};
 
 const execFileAsync = promisify(execFile);

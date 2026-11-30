@@ -384,6 +384,25 @@ const SOUS_CHEF_CLEARED = [
 	'@pappardelle-sous-chef',
 ];
 
+// Left set, the rail's passthrough and focus hooks outlive the TUI in the
+// user's own pane.
+const RAIL_CLEARED = [
+	['set-option', '-p', '-u', '-t', '%3', 'allow-passthrough'],
+	[
+		'set-hook',
+		'-u',
+		'-t',
+		'%3',
+		'client-focus-in[7501003]',
+		';',
+		'set-hook',
+		'-u',
+		'-t',
+		'%3',
+		'client-focus-out[7501003]',
+	],
+];
+
 const layout = {
 	listPaneId: '%3',
 	agentViewerPaneId: '%4',
@@ -457,6 +476,7 @@ test("U inside the user's own tmux session closes only the viewer panes and rest
 		['kill-pane', '-t', '%4'],
 		['kill-pane', '-t', '%5'],
 		SOUS_CHEF_CLEARED,
+		...RAIL_CLEARED,
 	]);
 });
 
@@ -497,6 +517,7 @@ test("q inside the user's own tmux session closes only the viewer panes", () => 
 		['kill-pane', '-t', '%4'],
 		['kill-pane', '-t', '%5'],
 		SOUS_CHEF_CLEARED,
+		...RAIL_CLEARED,
 	]);
 });
 
@@ -511,6 +532,7 @@ test("q inside the user's own tmux session also closes the companion split panes
 		['kill-pane', '-t', '%8'],
 		['kill-pane', '-t', '%9'],
 		SOUS_CHEF_CLEARED,
+		...RAIL_CLEARED,
 	]);
 });
 
@@ -519,7 +541,7 @@ test('q still closes the companion viewer when the agent viewer was closed by ha
 
 	closeTuiLayout('app', layout, h.deps);
 
-	expect(h.layoutCalls.at(-2)).toStrictEqual(['kill-pane', '-t', '%5']);
+	expect(h.layoutCalls.at(-4)).toStrictEqual(['kill-pane', '-t', '%5']);
 });
 
 test('q in a vertical layout closes its one viewer pane', () => {
@@ -530,6 +552,7 @@ test('q in a vertical layout closes its one viewer pane', () => {
 	expect(h.layoutCalls).toStrictEqual([
 		['kill-pane', '-t', '%4'],
 		SOUS_CHEF_CLEARED,
+		...RAIL_CLEARED,
 	]);
 });
 

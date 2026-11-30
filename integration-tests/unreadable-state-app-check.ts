@@ -5,6 +5,7 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
+import {StatusReporter} from '../source/status-report.ts';
 import {getRepoName} from '../source/config.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -74,6 +75,7 @@ try {
 			paneLayout: null,
 			commitSha: 'fixture',
 			installedVersion: null,
+			statusReporter: new StatusReporter(() => true),
 		}),
 	);
 

@@ -16,6 +16,7 @@ const CHECKS = [
 	'program-status-app',
 	'unreadable-state-app',
 	'popup-close',
+	'status-report',
 	'rail-boxes',
 ];
 

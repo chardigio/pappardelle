@@ -765,6 +765,127 @@ function windowChromeArgs(listPaneId: string): string[] {
 	];
 }
 
+// The rail's status reports reach the terminal through tmux's passthrough.
+// `all` passes them on while another window of the rail's session or a zoomed
+// pane hides the rail. A client switched to another session gets none until
+// the next resync. Set on the rail pane only, which Pappardelle draws itself.
+export function railPassthroughArgs(listPaneId: string): string[] {
+	return ['set-option', '-p', '-t', listPaneId, 'allow-passthrough', 'all'];
+}
+
+export function clearRailPassthroughArgs(listPaneId: string): string[] {
+	return ['set-option', '-p', '-u', '-t', listPaneId, 'allow-passthrough'];
+}
+
+/** The wait-for channel the focus hooks signal when a client's terminal focus changes. */
+export function terminalFocusChannel(listPaneId: string): string {
+	return `pappardelle-focus-${listPaneId}`;
+}
+
+// An index of its own in the hook arrays for each rail pane, so a hook the user
+// set on the same session, or another TUI's in another pane, is left alone.
+export function focusHookIndex(listPaneId: string): number {
+	return 7_501_000 + Number(listPaneId.slice(1));
+}
+const FOCUS_HOOKS = ['client-focus-in', 'client-focus-out'];
+
+export function terminalFocusHookArgs(listPaneId: string): string[] {
+	return FOCUS_HOOKS.flatMap((hook, index) => [
+		...(index > 0 ? [';'] : []),
+		'set-hook',
+		'-t',
+		listPaneId,
+		`${hook}[${focusHookIndex(listPaneId)}]`,
+		`wait-for -S ${terminalFocusChannel(listPaneId)}`,
+	]);
+}
+
+/**
+ * Whether some terminal showing the rail's session has focus. Control-mode
+ * clients, such as the one the TUI sends its own commands over, have no
+ * terminal and always carry the focused flag.
+ */
+export async function readTerminalFocus(
+	listPaneId: string,
+	run: AsyncTmuxRunner = runTmux,
+): Promise<boolean> {
+	const flags = await run([
+		'list-clients',
+		'-t',
+		listPaneId,
+		'-F',
+		'#{client_flags}',
+	]);
+	return flags.split('\n').some(line => {
+		const flag = line.split(',');
+		return flag.includes('focused') && !flag.includes('control-mode');
+	});
+}
+
+/**
+ * Calls `onChange` with the terminal focus now and after each change the
+ * focus hooks signal. `wait-for` blocks, so it runs in a process of its own
+ * rather than on the control client every other command shares.
+ */
+export function watchTerminalFocus(
+	listPaneId: string,
+	onChange: (focused: boolean) => void,
+): () => void {
+	let stopped = false;
+	let waiter: ReturnType<typeof spawn> | undefined;
+	const read = async () => {
+		try {
+			const focused = await readTerminalFocus(listPaneId);
+			if (!stopped) onChange(focused);
+		} catch (error) {
+			log.warn('Could not read terminal focus', error as Error);
+		}
+	};
+
+	const waitForChange = async () =>
+		new Promise<boolean>(resolve => {
+			waiter = spawn('tmux', ['wait-for', terminalFocusChannel(listPaneId)], {
+				cwd: TMUX_SERVER_CWD,
+				stdio: 'ignore',
+			});
+			waiter.once('error', () => {
+				resolve(false);
+			});
+			waiter.once('exit', code => {
+				resolve(code === 0);
+			});
+		});
+
+	const follow = async (): Promise<void> => {
+		if (stopped) return;
+		if (!(await waitForChange())) {
+			if (!stopped)
+				log.warn('Stopped following terminal focus: tmux wait-for failed');
+			return;
+		}
+
+		await read();
+		return follow();
+	};
+
+	void read().then(follow);
+	return () => {
+		stopped = true;
+		waiter?.kill();
+	};
+}
+
+export function clearTerminalFocusHookArgs(listPaneId: string): string[] {
+	return FOCUS_HOOKS.flatMap((hook, index) => [
+		...(index > 0 ? [';'] : []),
+		'set-hook',
+		'-u',
+		'-t',
+		listPaneId,
+		`${hook}[${focusHookIndex(listPaneId)}]`,
+	]);
+}
+
 // tmux's dividers become a blank gap between frames. A command of its own,
 // because tmux drops the rest of a command list at the first error and
 // `spaces` only arrived in tmux 3.6. Older releases draw their dividers beside
@@ -2593,6 +2714,10 @@ export async function setupPappardellLayout(): Promise<PaneLayout | null> {
 			listPaneId,
 			';',
 			...paneGeometryArgs(listPaneId),
+			';',
+			...railPassthroughArgs(listPaneId),
+			';',
+			...terminalFocusHookArgs(listPaneId),
 			';',
 			...FOCUS_EVENTS_ARGS,
 			';',
