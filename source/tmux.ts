@@ -140,16 +140,12 @@ import {
 	getCompanionCommand,
 	getCompanionSplits,
 	getDangerouslySkipPermissions,
-	getConfiguredBackend,
-	getDefaultHomeConfigDir,
-	configLayerFiles,
-	parseConfigLayer,
-	getRepoRoot,
 	getMainRepoRoot,
 	getListLayout,
 	getPaneWidths,
 	getRepoName,
 	readConfig,
+	resolveBackend,
 	type ResolvedCompanionSplit,
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
@@ -168,7 +164,7 @@ import {
 	renderAgentPrompt,
 	quoteLaunchValue,
 } from './config-launch-flags.ts';
-import {selectBackend, type TerminalBackendName} from './backend.ts';
+import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
 import {
 	ensureHerdrAgentSession,
 	ensureHerdrCompanionSession,
@@ -368,90 +364,17 @@ export function spaceSessionNames(issueKey: string): SpaceSessionNames | null {
 
 /**
  * Which terminal backend this process drives. Resolved once, on first use:
- * the environment can override the config, and the config can override the
- * default, but a process does not change backend mid-run.
+ * a process does not change backend mid-run. The CLI exits on an invalid
+ * choice before anything asks.
  */
-let resolvedBackend: TerminalBackendName | null = null;
+let resolvedBackend: TerminalBackendName | undefined;
 
 export function activeBackend(): TerminalBackendName {
 	if (resolvedBackend) return resolvedBackend;
-
-	// A developer's machine-wide ~/.pappardelle/.pappardelle.yml must not choose
-	// the backend for a test run: before this, `backend: herdr-app` at home made
-	// the whole tmux suite take the herdr path. A repo's own config still
-	// counts. An explicit PAPPARDELLE_BACKEND wins
-	// either way, and PAPPARDELLE_HOME_CONFIG opts a test back in.
-	const homeCounts =
-		!underTest() || Boolean(process.env['PAPPARDELLE_HOME_CONFIG']);
-
-	let configured: string | undefined;
-	const load = readConfig();
-	if (load.kind === 'valid') {
-		configured = getConfiguredBackend(load.config);
-	} else if (load.kind === 'invalid') {
-		// A config that will not load must not silently pick a backend: with
-		// `backend: herdr-app` in the home layer, an invalid *repo* config used
-		// to fall back to tmux and start a tmux layout the user never asked
-		// for. Say so, and keep the configured intent when it can be read.
-		configured = readBackendIgnoringValidation({repoOnly: !homeCounts});
-		if (configured === undefined) {
-			log.error(
-				`Could not read the configured backend; falling back to tmux: ${load.errors.join('; ')}`,
-			);
-		} else {
-			log.warn(
-				`Config did not validate, but its backend: ${configured} still applies`,
-			);
-		}
-	}
-
-	// Under test the home layer was skipped above, so read the repo's own key
-	// rather than accepting whatever merged value that produced.
-	if (!homeCounts) configured = readBackendIgnoringValidation({repoOnly: true});
-
-	resolvedBackend = selectBackend({configured}).name;
+	const choice = resolveBackend(process.env);
+	if (choice.kind !== 'chosen') throw new Error(invalidBackendMessage(choice));
+	resolvedBackend = choice.name;
 	return resolvedBackend;
-}
-
-/** Whether this process is a test run: `bun test` sets NODE_ENV=test. */
-function underTest(): boolean {
-	return process.env.NODE_ENV === 'test';
-}
-
-/**
- * The `backend:` value from the config files, read without validation.
- *
- * `loadConfig` throws on any invalid key, and losing the backend to an
- * unrelated mistake (a missing `profiles:`, say) is worse than reading the one
- * key this function needs.
- */
-function readBackendIgnoringValidation(
-	options: {repoOnly?: boolean} = {},
-): string | undefined {
-	try {
-		const layers = configLayerFiles({
-			homeConfigDir: options.repoOnly ? undefined : getDefaultHomeConfigDir(),
-			projectDir: getRepoRoot(),
-			fallbackProjectDir: getMainRepoRoot,
-		});
-		// Highest priority last, as the loader merges them.
-		let backend: string | undefined;
-		for (const {path: filePath} of layers) {
-			if (!filePath) continue;
-			const layer = parseConfigLayer(filePath, readFileSync(filePath, 'utf8'));
-			const value = layer?.['backend'];
-			if (typeof value === 'string') backend = value;
-		}
-
-		return backend;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Forget the cached choice. Tests only: a real process picks one backend. */
-export function resetActiveBackendForTests(): void {
-	resolvedBackend = null;
 }
 
 /**

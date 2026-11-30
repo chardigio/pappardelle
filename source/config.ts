@@ -39,6 +39,11 @@ import {
 } from './config-launch-flags.ts';
 import {configErrors} from './config-validation.ts';
 import {
+	selectBackend,
+	type BackendChoice,
+	type TerminalBackendName,
+} from './backend.ts';
+import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
 } from './status-notifications.ts';
@@ -439,7 +444,7 @@ export interface PappardelleConfig {
 	 * Herdr desktop window, which owns the panes itself).
 	 * The `PAPPARDELLE_BACKEND` environment variable overrides this per run.
 	 */
-	backend?: 'tmux' | 'herdr' | 'herdr-app';
+	backend?: TerminalBackendName;
 	/**
 	 * When true, agents in the repo get the pappardelle MCP server's tools and
 	 * instructions, and the companion rules at launch. Off by default.
@@ -570,23 +575,6 @@ function resolveMainRepoRoot(): string {
 	}
 
 	return getRepoRoot();
-}
-
-/**
- * Working tree first, main checkout second, resolved per file. A committed
- * `.pappardelle.yml` is checked out into the worktree and found there; one kept
- * out of git exists only in the main checkout. `.pappardelle.local.yml` is
- * gitignored but copied into each worktree by workspace setup, so the worktree's
- * copy wins. Mirrors `find_repo_config` in plugins/pappardelle/hooks/tracker_config.py.
- */
-export function findRepoConfig(filename: string): string | undefined {
-	const inWorkingTree = path.join(getRepoRoot(), filename);
-	if (fs.existsSync(inWorkingTree)) return inWorkingTree;
-
-	const inMainCheckout = path.join(getMainRepoRoot(), filename);
-	if (fs.existsSync(inMainCheckout)) return inMainCheckout;
-
-	return undefined;
 }
 
 /**
@@ -1147,25 +1135,48 @@ export function loadAgentProfileSources(
 }
 
 /**
- * Check if a .pappardelle.yml exists at the repo root
+ * The `backend:` the config layers name, merged as the config merges them
+ * but without validating the rest: an unrelated mistake (a missing
+ * `profiles:`, say) must not lose the backend and start a layout the user
+ * never asked for. Outside a git repo only the home layer counts.
  */
+export function loadBackendSetting(paths?: ConfigPaths): string | undefined {
+	const files = readConfigLayers(paths ?? backendConfigPaths());
+	const value = mergeConfigLayers(files.map(file => layerOf(file)))['backend'];
+	return value === undefined ? undefined : String(value);
+}
+
+function backendConfigPaths(): ConfigPaths {
+	try {
+		return defaultConfigPaths();
+	} catch (error) {
+		if (error instanceof NotInGitRepoError)
+			return {homeConfigDir: getDefaultHomeConfigDir()};
+		throw error;
+	}
+}
+
+/** The backend this process runs: the environment's, else the config's, else tmux. */
+export function resolveBackend(
+	env: NodeJS.ProcessEnv,
+	paths?: ConfigPaths,
+): BackendChoice {
+	return selectBackend({env, configured: loadBackendSetting(paths)});
+}
+
 /**
- * Whether a config exists for this repo: its own file (working tree or main
- * checkout), or the machine-wide home layer, which every repo inherits.
+ * Whether a config exists for this repo in any layer: its own files (working
+ * tree or main checkout), or the machine-wide home layer, which every repo
+ * inherits.
  *
  * The home layer counting is what lets a repo with no `.pappardelle.yml` run
  * on machine-wide defaults instead of refusing to start.
  */
-export function configExists(
-	options: {homeConfigDir?: string; repoConfig?: () => string | undefined} = {},
-): boolean {
+export function configExists(paths?: ConfigPaths): boolean {
 	try {
-		const repoConfig =
-			options.repoConfig ?? (() => findRepoConfig('.pappardelle.yml'));
-		if (repoConfig() !== undefined) return true;
-
-		const homeConfigDir = options.homeConfigDir ?? getDefaultHomeConfigDir();
-		return fs.existsSync(path.join(homeConfigDir, '.pappardelle.yml'));
+		return configLayerFiles(paths ?? defaultConfigPaths()).some(
+			({path: filePath}) => filePath !== undefined,
+		);
 	} catch {
 		return false;
 	}
@@ -1898,13 +1909,6 @@ export function getDangerouslySkipPermissions(
 	config: PappardelleConfig,
 ): boolean {
 	return config.claude?.dangerously_skip_permissions ?? false;
-}
-
-/** The `backend:` setting, or undefined when the config does not set one. */
-export function getConfiguredBackend(
-	config: PappardelleConfig | null,
-): 'tmux' | 'herdr' | 'herdr-app' | undefined {
-	return config?.backend;
 }
 
 /**

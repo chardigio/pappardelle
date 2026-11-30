@@ -39,6 +39,7 @@ import {
 	DEFAULT_IDE_COMMAND,
 	repoNameFromGitCommonDir,
 	configExists,
+	loadBackendSetting,
 	buildWorkspaceTemplateVars,
 	parseConfigLayer,
 	mergeKeybindings,
@@ -3459,14 +3460,14 @@ const existsDir = (files: Record<string, string>) => {
 	return dir;
 };
 
+const layerPaths = (dir: string) => ({
+	homeConfigDir: path.join(dir, 'home'),
+	projectDir: path.join(dir, 'repo'),
+});
+
 test('configExists is true when the repo has its own .pappardelle.yml', () => {
 	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\n'});
-	expect(
-		configExists({
-			homeConfigDir: path.join(dir, 'home'),
-			repoConfig: () => path.join(dir, 'repo/.pappardelle.yml'),
-		}),
-	).toBe(true);
+	expect(configExists(layerPaths(dir))).toBe(true);
 });
 
 // The bug this covers: a repo with no config of its own refused to start even
@@ -3475,22 +3476,45 @@ test('configExists is true from the home layer alone', () => {
 	const dir = existsDir({
 		'home/.pappardelle.yml': 'version: 1\nbackend: tmux\n',
 	});
-	expect(
-		configExists({
-			homeConfigDir: path.join(dir, 'home'),
-			repoConfig: () => undefined,
-		}),
-	).toBe(true);
+	expect(configExists(layerPaths(dir))).toBe(true);
+});
+
+test('configExists counts a `.pappardelle.local.yml` alone', () => {
+	const dir = existsDir({'repo/.pappardelle.local.yml': 'version: 1\n'});
+	expect(configExists(layerPaths(dir))).toBe(true);
 });
 
 test('configExists is false when neither layer has a config', () => {
-	const dir = existsDir({'home/.keep': ''});
-	expect(
-		configExists({
-			homeConfigDir: path.join(dir, 'home'),
-			repoConfig: () => undefined,
-		}),
-	).toBe(false);
+	const dir = existsDir({'home/.keep': '', 'repo/.keep': ''});
+	expect(configExists(layerPaths(dir))).toBe(false);
+});
+
+// ============================================================================
+// loadBackendSetting
+// ============================================================================
+
+// The bug this covers: with `backend: herdr-app` in the home layer and an
+// invalid repo config, the backend was lost and a tmux layout started.
+test("loadBackendSetting keeps the home layer's backend when the repo layer is invalid", () => {
+	for (const repoConfig of [
+		'version: 1\nprofiles: 3\n',
+		'version: 1\nprofiles: [\n',
+	]) {
+		const dir = existsDir({
+			'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
+			'repo/.pappardelle.yml': repoConfig,
+		});
+		expect(loadBackendSetting(layerPaths(dir))).toBe('herdr-app');
+	}
+});
+
+test("a local layer overrides the project layer's backend", () => {
+	const dir = existsDir({
+		'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
+		'repo/.pappardelle.yml': 'version: 1\nbackend: herdr\n',
+		'repo/.pappardelle.local.yml': 'version: 1\nbackend: tmux\n',
+	});
+	expect(loadBackendSetting(layerPaths(dir))).toBe('tmux');
 });
 
 test('getAgentProfile resolves a top-level agent_profile reference', () => {

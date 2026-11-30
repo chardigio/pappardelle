@@ -25,28 +25,39 @@ test('parseBackendName rejects anything else', () => {
 });
 
 test('selectBackend defaults to tmux', () => {
-	expect(selectBackend({env: {}}).name).toBe('tmux');
+	expect(selectBackend({env: {}, configured: undefined})).toEqual({
+		kind: 'chosen',
+		name: 'tmux',
+	});
 });
 
 test('selectBackend reads the config when the environment is silent', () => {
-	expect(selectBackend({env: {}, configured: 'herdr'}).name).toBe('herdr');
-	expect(selectBackend({env: {}, configured: 'herdr-app'}).name).toBe(
-		'herdr-app',
-	);
+	for (const env of [{}, {PAPPARDELLE_BACKEND: ''}]) {
+		expect(selectBackend({env, configured: 'herdr-app'})).toEqual({
+			kind: 'chosen',
+			name: 'herdr-app',
+		});
+	}
 });
 
 test('selectBackend lets the environment override the config', () => {
-	const selection = selectBackend({
-		env: {PAPPARDELLE_BACKEND: 'herdr-app'},
-		configured: 'tmux',
-	});
-	expect(selection.name).toBe('herdr-app');
+	expect(
+		selectBackend({
+			env: {PAPPARDELLE_BACKEND: 'herdr-app'},
+			configured: 'tmux',
+		}),
+	).toEqual({kind: 'chosen', name: 'herdr-app'});
 });
 
-test('selectBackend ignores an unknown environment value', () => {
-	const selection = selectBackend({
-		env: {PAPPARDELLE_BACKEND: 'screen'},
-		configured: 'herdr',
+test('an unknown PAPPARDELLE_BACKEND is reported, not ignored', () => {
+	expect(
+		selectBackend({env: {PAPPARDELLE_BACKEND: 'screen'}, configured: 'herdr'}),
+	).toEqual({kind: 'invalid-env', value: 'screen'});
+});
+
+test('an unknown configured backend is reported, not replaced by tmux', () => {
+	expect(selectBackend({env: {}, configured: 'desktop'})).toEqual({
+		kind: 'invalid-config',
+		value: 'desktop',
 	});
-	expect(selection.name).toBe('herdr');
 });

@@ -1,3 +1,4 @@
+import type {TerminalBackendName} from './backend.ts';
 import {bunForChildren, isStandalone} from './runtime.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
@@ -11,10 +12,14 @@ import {MAIN_WORKTREE_KEY} from './space-utils.ts';
  *
  * PAPPARDELLE_REGISTER_SPACE tells idow that a Pappardelle that lists spaces
  * started it, so idow records the space before it starts any session.
+ *
+ * PAPPARDELLE_BACKEND carries the backend this process resolved, so idow and
+ * the sessions it starts never resolve one of their own.
  */
 export function buildSpawnEnv(
 	repoRoot: string,
 	mainRepoRoot: string,
+	backend: TerminalBackendName,
 ): NodeJS.ProcessEnv {
 	return {
 		...process.env,
@@ -23,6 +28,7 @@ export function buildSpawnEnv(
 		PAPPARDELLE_PROJECT_ROOT: repoRoot,
 		PAPPARDELLE_REGISTER_SPACE: '1',
 		PAPPARDELLE_MAIN_REPO_ROOT: mainRepoRoot,
+		PAPPARDELLE_BACKEND: backend,
 	};
 }
 

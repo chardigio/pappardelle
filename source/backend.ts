@@ -17,18 +17,15 @@
 //   herdr-app   the Herdr desktop window; a pane draws a core terminal, and
 //               `terminal.show` points it at another one
 
-export type TerminalBackendName = 'tmux' | 'herdr' | 'herdr-app';
+export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app'] as const;
 
-/** Every name a config may use for a backend, for the error message. */
-export const BACKEND_NAMES: readonly TerminalBackendName[] = [
-	'tmux',
-	'herdr',
-	'herdr-app',
-];
+export type TerminalBackendName = (typeof BACKEND_NAMES)[number];
 
-export type BackendSelection = {
-	name: TerminalBackendName;
-};
+/** The backend a process runs, or the value that names none. */
+export type BackendChoice =
+	| {kind: 'chosen'; name: TerminalBackendName}
+	| {kind: 'invalid-env'; value: string}
+	| {kind: 'invalid-config'; value: string};
 
 export function parseBackendName(
 	value: string | undefined,
@@ -39,20 +36,42 @@ export function parseBackendName(
 /**
  * Pick the backend. The environment wins so a single run can try one without
  * editing a repo's config; otherwise the config's `backend:` decides;
- * otherwise tmux.
+ * otherwise tmux. A value that names no backend is reported rather than
+ * skipped, since skipping it would start a layout the user did not ask for.
+ * An empty PAPPARDELLE_BACKEND counts as unset, as the scripts read it.
  */
-export function selectBackend(
-	options: {
-		env?: NodeJS.ProcessEnv;
-		configured?: string | undefined;
-	} = {},
-): BackendSelection {
-	const env = options.env ?? process.env;
-	const fromEnv = parseBackendName(env['PAPPARDELLE_BACKEND']);
-	if (fromEnv) return {name: fromEnv};
+export function selectBackend({
+	env,
+	configured,
+}: {
+	env: NodeJS.ProcessEnv;
+	configured: string | undefined;
+}): BackendChoice {
+	const fromEnv = env['PAPPARDELLE_BACKEND'];
+	if (fromEnv) {
+		const name = parseBackendName(fromEnv);
+		return name
+			? {kind: 'chosen', name}
+			: {kind: 'invalid-env', value: fromEnv};
+	}
 
-	const fromConfig = parseBackendName(options.configured);
-	if (fromConfig) return {name: fromConfig};
+	if (configured !== undefined) {
+		const name = parseBackendName(configured);
+		return name
+			? {kind: 'chosen', name}
+			: {kind: 'invalid-config', value: configured};
+	}
 
-	return {name: 'tmux'};
+	return {kind: 'chosen', name: 'tmux'};
+}
+
+/** Why an invalid choice names no backend, for the user. */
+export function invalidBackendMessage(
+	choice: Exclude<BackendChoice, {kind: 'chosen'}>,
+): string {
+	const named =
+		choice.kind === 'invalid-env'
+			? `PAPPARDELLE_BACKEND=${choice.value}`
+			: `backend: ${choice.value}`;
+	return `${named} is not a backend. Use one of: ${BACKEND_NAMES.join(', ')}`;
 }

@@ -33,6 +33,7 @@ import {
 	activeBackend,
 	usesDesktopWindow,
 } from './tmux.ts';
+import {invalidBackendMessage} from './backend.ts';
 import {isInHerdr} from './herdr/layout.ts';
 import {locateInApp} from './herdr/app-layout.ts';
 import {launchHerdrWorkspace} from './herdr/launch.ts';
@@ -51,6 +52,7 @@ import {
 	getMainRepoRoot,
 	getRepoName,
 	readConfig,
+	resolveBackend,
 	DEFAULT_TEAM_PREFIX,
 	checkAgentProfile,
 	unknownAgentProfileMessage,
@@ -240,6 +242,12 @@ if (isSuperviseVerb(process.argv[2])) {
 
 const cli = parseCli();
 
+const backendChoice = resolveBackend(process.env);
+if (backendChoice.kind !== 'chosen') {
+	console.error(invalidBackendMessage(backendChoice));
+	process.exit(2);
+}
+
 if (
 	cli.flags.profile !== undefined &&
 	(!cli.flags.profile.trim() || cli.input.length === 0)
@@ -404,14 +412,8 @@ const {repoName, daos} = bootstrapRepo();
 bootstrapDone?.();
 
 // Logged once, so a bug report says which pane backend was in play.
-{
-	const backend = activeBackend();
-	// Scripts the TUI spawns (idow) read the choice from the environment; a
-	// config-file `backend:` would otherwise be invisible to them.
-	process.env['PAPPARDELLE_BACKEND'] = backend;
-	if (backend !== 'tmux') {
-		createLogger('cli').info(`Terminal backend: ${backend}`);
-	}
+if (backendChoice.name !== 'tmux') {
+	createLogger('cli').info(`Terminal backend: ${backendChoice.name}`);
 }
 
 if (isRestart) {
@@ -618,7 +620,7 @@ if (cli.input.length > 0) {
 		agentProfileName: agentProfile,
 		resume: cli.flags.resume ?? worktreeOnDisk(normalizedIssueKey),
 		cwd: getRepoRoot(),
-		env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot()),
+		env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendChoice.name),
 		registry: daos.registry,
 		waitForAgent: cli.flags.wait
 			? async (issueKey, since) => {

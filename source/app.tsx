@@ -179,6 +179,7 @@ import {
 	type SendToClaudeResult,
 } from './send-to-claude.ts';
 import {
+	activeBackend,
 	isInTmux,
 	usesHerdrCore,
 	getWorktreePath,
@@ -1966,7 +1967,11 @@ export default function App({
 						}),
 						{
 							cwd: getRepoRoot(),
-							env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot()),
+							env: buildSpawnEnv(
+								getRepoRoot(),
+								getMainRepoRoot(),
+								activeBackend(),
+							),
 						},
 					);
 					if (result.code !== 0) {
@@ -2507,7 +2512,7 @@ export default function App({
 			{
 				detached: true,
 				cwd: getRepoRoot(),
-				env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot()),
+				env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), activeBackend()),
 			},
 		);
 

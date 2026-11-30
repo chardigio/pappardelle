@@ -3,24 +3,24 @@ import {buildSessionEnvArgs, buildSpawnEnv} from './spawn-env.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 test('buildSpawnEnv includes PAPPARDELLE_PROJECT_ROOT', () => {
-	const env = buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main');
+	const env = buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main', 'tmux');
 	expect(env['PAPPARDELLE_PROJECT_ROOT']).toBe('/tmp/fake-project');
 });
 
 test('buildSpawnEnv preserves existing env vars', () => {
-	const env = buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main');
+	const env = buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main', 'tmux');
 	// Should still have PATH from process.env
 	expect(env['PATH']).toBeTruthy();
 });
 
 test('buildSpawnEnv does not mutate process.env', () => {
 	const before = process.env['PAPPARDELLE_PROJECT_ROOT'];
-	buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main');
+	buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main', 'tmux');
 	expect(process.env['PAPPARDELLE_PROJECT_ROOT']).toBe(before);
 });
 
 test('buildSpawnEnv passes the main repo root', () => {
-	const env = buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main');
+	const env = buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main', 'tmux');
 	expect(env['PAPPARDELLE_MAIN_REPO_ROOT']).toBe('/tmp/fake-main');
 });
 
@@ -31,7 +31,7 @@ test('buildSpawnEnv tells idow to record the space', () => {
 	delete process.env['PAPPARDELLE_REGISTER_SPACE'];
 	try {
 		expect(
-			buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main')[
+			buildSpawnEnv('/tmp/fake-project', '/tmp/fake-main', 'tmux')[
 				'PAPPARDELLE_REGISTER_SPACE'
 			],
 		).toBe('1');
