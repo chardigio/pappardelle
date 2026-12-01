@@ -24,7 +24,11 @@ import type {
 	TerminalRuntime,
 } from './backend-port.ts';
 import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
-import {MAIN_PANE, splitSessionName} from './companion-splits.ts';
+import {
+	MAIN_PANE,
+	MIN_MAIN_PANE,
+	splitSessionName,
+} from './companion-splits.ts';
 import {getRepoName} from './config.ts';
 import {showSpace} from './show-space.ts';
 import type {AppCli} from './herdr/app.ts';
@@ -627,6 +631,8 @@ type SplitHost = {
 	companion: () => string | null;
 	/** Each split viewer: the run it shows and its cells. */
 	splits: () => Array<{address: string; cells: Geometry}>;
+	/** The companion viewer's cells. */
+	companionCells: () => Geometry | null;
 	/** A new rail over the same screen, as after a restart. */
 	relaunch: () => Promise<LayoutSession>;
 	/** The companion viewer's program exited, as `hc attach` does when its run ends. */
@@ -671,6 +677,12 @@ const splitHosts = {
 			runtime: backend.runtime,
 			terminals,
 			companion: () => attached('companion')[0]?.command?.[2] ?? null,
+			companionCells() {
+				const pane = attached('companion')[0];
+				return pane
+					? (herdrCells(root(), {cols: 200, rows: 50}).get(pane.id) ?? null)
+					: null;
+			},
 			splits() {
 				const cells = herdrCells(root(), {cols: 200, rows: 50});
 				return attached('split').map(pane => ({
@@ -708,6 +720,10 @@ const splitHosts = {
 			companion() {
 				const pane = window.panes().find(id => role(id) === 'companion');
 				return pane ? (window.showing.get(pane) ?? null) : null;
+			},
+			companionCells() {
+				const pane = window.panes().find(id => role(id) === 'companion');
+				return pane ? (window.cells().get(pane) ?? null) : null;
 			},
 			splits() {
 				const cells = window.cells();
@@ -765,6 +781,23 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		expect(host.splits().map(split => split.address)).toEqual([
 			liveRun(terminals, 'tests'),
 		]);
+	});
+
+	// tmux keeps main this wide whatever the split asks for; the window's
+	// frames around each pane must not take it below that.
+	test(`${name}: a split bigger than the column leaves main as wide as tmux would`, async () => {
+		const host = await splitHosts[name]();
+		await host.session.show(space, startingRequest());
+		await host.runtime.companionPanes.run(space, 'logs', {
+			command: 'tail',
+			split: 'right',
+			size: 500,
+		});
+
+		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
+		const main = host.companionCells()!.cols;
+		expect(main).toBeGreaterThanOrEqual(MIN_MAIN_PANE.width);
+		expect(main).toBeLessThanOrEqual(MIN_MAIN_PANE.width + 1);
 	});
 
 	test(`${name}: a restarted main and split are shown as they run anew`, async () => {

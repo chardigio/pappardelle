@@ -151,16 +151,20 @@ const PANE_CHROME = {width: 3, height: 2};
 /**
  * The share main keeps as each split comes off it, in the order they are
  * made, for main's `column` of the tab (in cells). Each split gets the cells
- * `splitTargets` gives it, as tmux would size it, plus its border.
+ * `splitTargets` gives it plus its border, which main loses too.
  */
 export function splitRatios(
 	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
 	column: {width: number; height: number},
 ): number[] {
-	const targets = splitTargets(splits, {
-		width: column.width - PANE_CHROME.width,
-		height: column.height - PANE_CHROME.height,
-	});
+	const targets = splitTargets(
+		splits,
+		{
+			width: column.width - PANE_CHROME.width,
+			height: column.height - PANE_CHROME.height,
+		},
+		{width: PANE_CHROME.width - 1, height: PANE_CHROME.height - 1},
+	);
 	const main = {...column};
 	return splits.map(({split}, index) => {
 		const axis = split === 'right' ? 'width' : 'height';

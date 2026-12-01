@@ -16,6 +16,7 @@ import type {
 import type {BackendEnv} from '../backends.ts';
 import {
 	DEFAULT_SPLIT,
+	NO_PANE_OVERHEAD,
 	splitSessionName,
 	splitTargets,
 } from '../companion-splits.ts';
@@ -280,10 +281,9 @@ function appLayoutSession(
 			split: pane.split ?? DEFAULT_SPLIT,
 			size: pane.size,
 		}));
-		const targets = splitTargets(arrangement, {
-			width: column.value.cols,
-			height: column.value.rows,
-		});
+		// The window's frame between two panes is measured as each split is
+		// made, and the sizes worked out again with it.
+		const overhead = {...NO_PANE_OVERHEAD};
 		const splitDeps = {
 			cli,
 			core,
@@ -293,13 +293,22 @@ function appLayoutSession(
 			railTerminal: deps.env.terminalId,
 		};
 		for (const [index, {pane, address}] of wanted.entries()) {
+			const direction = arrangement[index]!.split;
+			const axis = direction === 'right' ? 'width' : 'height';
 			const made = await addSplitViewer(
 				{pane: panes.companion, address: main.address},
 				{
 					name: pane.name,
-					direction: arrangement[index]!.split,
+					direction,
 					address,
-					cells: targets[index]!,
+					cells(margin) {
+						overhead[axis] = Math.max(0, margin - 1);
+						return splitTargets(
+							arrangement,
+							{width: column.value.cols, height: column.value.rows},
+							overhead,
+						)[index]!;
+					},
 				},
 				splitDeps,
 			);

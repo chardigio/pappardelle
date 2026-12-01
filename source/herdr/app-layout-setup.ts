@@ -413,7 +413,8 @@ export type SplitViewerDeps = DesktopLayoutDeps & {
 
 /**
  * Split main's pane for the companion split `split`, show the split's
- * terminal in the new pane and size it to `cells` along the way it comes off.
+ * terminal in the new pane and size it to the cells `split.cells` gives for
+ * the margin, along the way it comes off.
  *
  * Main and the split share main's weight among its siblings, so the panes
  * beside them keep their sizes. Each draws its share less the cells its
@@ -426,7 +427,7 @@ export async function addSplitViewer(
 		name: string;
 		direction: SplitDirection;
 		address: string;
-		cells: number;
+		cells: (margin: number) => number;
 	},
 	deps: SplitViewerDeps,
 ): Promise<HerdrResult<string>> {
@@ -470,7 +471,7 @@ export async function addSplitViewer(
 		before.value[way] - mainCells.value[way] - splitCells.value[way],
 	);
 	const whole = before.value[way] + margin;
-	const cells = Math.min(split.cells, before.value[way] - 1);
+	const cells = Math.min(split.cells(margin), before.value[way] - 1);
 	for (const [pane, share] of [
 		[main.pane, before.value[way] - cells],
 		[paneId, cells + margin],

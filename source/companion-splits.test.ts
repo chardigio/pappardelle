@@ -1,6 +1,7 @@
 import {test, expect} from 'bun:test';
 import {
 	MIN_MAIN_PANE,
+	NO_PANE_OVERHEAD,
 	parseCompanionListing,
 	splitSignature,
 	splitTargets,
@@ -16,6 +17,7 @@ test('a size is cells or a share of the column, and main gives up what each spli
 				{split: 'right', size: 20},
 			],
 			column,
+			NO_PANE_OVERHEAD,
 		),
 	).toStrictEqual([15, 20]);
 });
@@ -28,12 +30,17 @@ test('a split with no size takes half of what main has left, whichever space sho
 				{split: 'down', size: null},
 			],
 			column,
+			NO_PANE_OVERHEAD,
 		),
 	).toStrictEqual([24, 12]);
 });
 
 test('a split never leaves main smaller than its frame', () => {
-	const [logs] = splitTargets([{split: 'right', size: 85}], column);
+	const [logs] = splitTargets(
+		[{split: 'right', size: 85}],
+		column,
+		NO_PANE_OVERHEAD,
+	);
 	expect(column.width - logs! - 1).toBe(MIN_MAIN_PANE.width);
 	const [tests, more] = splitTargets(
 		[
@@ -41,9 +48,18 @@ test('a split never leaves main smaller than its frame', () => {
 			{split: 'down', size: 10},
 		],
 		column,
+		NO_PANE_OVERHEAD,
 	);
 	expect(tests).toBe(column.height - 1 - MIN_MAIN_PANE.height);
 	expect(more).toBe(1);
+});
+
+test("a host's frame between panes comes out of main too, never out of its minimum", () => {
+	const frame = {width: 4, height: 3};
+	const [logs] = splitTargets([{split: 'right', size: 85}], column, frame);
+	expect(column.width - logs! - 1 - frame.width).toBe(MIN_MAIN_PANE.width);
+	const [half] = splitTargets([{split: 'down', size: null}], column, frame);
+	expect(half).toBe(Math.floor((column.height - 1 - frame.height) / 2));
 });
 
 const listing = [

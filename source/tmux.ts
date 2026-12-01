@@ -162,6 +162,7 @@ import {
 	parseCompanionListing,
 	splitOptionArgs,
 	splitTargets,
+	NO_PANE_OVERHEAD,
 	splitSessionName,
 	splitSignature,
 	type SplitSessionListing,
@@ -2853,10 +2854,11 @@ export async function syncCompanionSplits(
 
 	let column = companionColumnWidth(measured, layout);
 	await rememberSplitDrags(measured, column, splits, run);
-	const targets = splitTargets(splits, {
-		width: column ?? 0,
-		height: measured.window.height,
-	});
+	const targets = splitTargets(
+		splits,
+		{width: column ?? 0, height: measured.window.height},
+		NO_PANE_OVERHEAD,
+	);
 	const fit = (panes: WindowGeometry) =>
 		shownSplits.every((split, index) => {
 			const pane = panes.panes.get(split.paneId);

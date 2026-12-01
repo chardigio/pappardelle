@@ -166,30 +166,40 @@ export function splitSignature(
 /** The smallest the companion's main pane is left, so its frame still shows. */
 export const MIN_MAIN_PANE = {width: 10, height: 5};
 
+/** The cells a host's frame takes between two panes beyond tmux's one-cell border. */
+export type PaneOverhead = {width: number; height: number};
+
+/** tmux draws nothing between two panes but the border. */
+export const NO_PANE_OVERHEAD: PaneOverhead = {width: 0, height: 0};
+
 /**
  * Each split's size in cells along its axis, in the order the splits are
  * made. Each split comes off main, so main shrinks as they're made: a size
  * is cells or a percentage of the companion column, capped so main keeps
  * `MIN_MAIN_PANE`, and a split with no size takes half of what main has left.
+ * `column` is main's own cells before any split, and `overhead` what the
+ * host's frames take besides the border.
  */
 export function splitTargets(
 	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
 	column: {width: number; height: number},
+	overhead: PaneOverhead,
 ): number[] {
 	const main = {...column};
 	return splits.map(({split, size}) => {
 		const axis = split === 'right' ? 'width' : 'height';
-		// One cell of every split is the gap between it and main.
-		const room = main[axis] - 1 - MIN_MAIN_PANE[axis];
+		// Every split costs main the gap between them as well as its own cells.
+		const gap = 1 + overhead[axis];
+		const room = main[axis] - gap - MIN_MAIN_PANE[axis];
 		const length = split === 'right' ? column.width : column.height;
 		const wanted =
 			size === null
-				? Math.floor((main[axis] - 1) / 2)
+				? Math.floor((main[axis] - gap) / 2)
 				: typeof size === 'number'
 					? size
 					: Math.floor((length * Number.parseFloat(size)) / 100);
 		const cells = Math.max(1, Math.min(wanted, room));
-		main[axis] -= cells + 1;
+		main[axis] -= cells + gap;
 		return cells;
 	});
 }
