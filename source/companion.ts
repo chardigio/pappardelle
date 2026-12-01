@@ -15,9 +15,6 @@ import type {
 import {MAIN_PANE, type SplitDirection} from './companion-splits.ts';
 import type {ResolvedCompanionSplit} from './config.ts';
 import type {PaneWidth} from './layout-sizing.ts';
-import {createLogger} from './logger.ts';
-
-const log = createLogger('companion');
 
 export class CompanionError extends Error {}
 
@@ -200,22 +197,34 @@ export async function closeCompanionPane(
 }
 
 /**
+ * What seeding a companion's splits came to. `not-due`: it has no companion,
+ * was seeded before, or has no config to seed from. `incomplete`: it is
+ * seeded again the next time. `started` says whether any split was started.
+ */
+export type SeedOutcome =
+	| {kind: 'seeded'; started: boolean}
+	| {kind: 'not-due'}
+	| {kind: 'incomplete'; started: boolean; reason: string}
+	| Unavailable;
+
+/**
  * Start the configured splits once per companion, so a split the user closes
  * stays closed. They're made in the order listed. One that fails to start is
- * tried again the next time. Returns whether it started any.
+ * tried again the next time.
  */
 export async function seedCompanionSplits(
-	panes: CompanionPanes,
+	panes: Pick<CompanionPanes, 'list' | 'run' | 'markSeeded'>,
 	space: SpaceRef,
 	configured: () => readonly ResolvedCompanionSplit[] | undefined,
-): Promise<boolean> {
+): Promise<SeedOutcome> {
 	const listing = await panes.list(space);
-	if (listing.kind !== 'panes' || listing.seeded) return false;
+	if (listing.kind === 'unavailable') return listing;
+	if (listing.kind !== 'panes' || listing.seeded) return {kind: 'not-due'};
 	const splits = configured();
 	// Without a config there are no splits to seed, and an invalid one is
 	// seeded once it is fixed.
-	if (!splits) return false;
-	let failed = false;
+	if (!splits) return {kind: 'not-due'};
+	const failures: string[] = [];
 	let started = false;
 	for (const split of splits) {
 		if (listing.panes.some(pane => pane.name === split.name)) continue;
@@ -227,15 +236,27 @@ export async function seedCompanionSplits(
 		if (ran.kind === 'created' || ran.kind === 'restarted') {
 			started = true;
 		} else {
-			failed = true;
-			log.warn(
-				`Failed to start companion split ${split.name} for ${space.key}: ${ran.reason}`,
-			);
+			failures.push(`${split.name}: ${ran.reason}`);
 		}
 	}
 
-	if (!failed) await panes.markSeeded(space);
-	return started;
+	if (failures.length > 0)
+		return {kind: 'incomplete', started, reason: failures.join('; ')};
+	const marked = await panes.markSeeded(space);
+	switch (marked.kind) {
+		case 'done': {
+			return {kind: 'seeded', started};
+		}
+
+		case 'no-pane': {
+			return {kind: 'incomplete', started, reason: 'the companion is gone'};
+		}
+
+		case 'failed':
+		case 'unavailable': {
+			return {kind: 'incomplete', started, reason: marked.reason};
+		}
+	}
 }
 
 function shownText(shown: boolean | null): string {

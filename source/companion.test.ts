@@ -12,6 +12,7 @@ import {
 	readCompanionPane,
 	resizeCompanionPane,
 	runInCompanion,
+	seedCompanionSplits,
 	sendCompanionKeys,
 } from './companion.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
@@ -503,4 +504,87 @@ test('the pane list says when the runtime cannot tell whether a pane is shown', 
 			'tests  zsh  80x24  right',
 		].join('\n'),
 	);
+});
+
+/** A companion with only main, whose runtime answers `list` and `markSeeded` as given. */
+function seedingPanes({
+	listed,
+	marked,
+}: {
+	listed: Awaited<ReturnType<CompanionPanes['list']>>;
+	marked?: Awaited<ReturnType<CompanionPanes['markSeeded']>>;
+}) {
+	const ran: string[] = [];
+	let markings = 0;
+	const panes: Pick<CompanionPanes, 'list' | 'run' | 'markSeeded'> = {
+		list: async () => listed,
+		async run(_space, pane) {
+			ran.push(pane);
+			return {kind: 'created'};
+		},
+		async markSeeded() {
+			markings++;
+			return marked ?? {kind: 'done'};
+		},
+	};
+	return {panes, ran, markings: () => markings};
+}
+
+const onlyMain = {
+	kind: 'panes',
+	seeded: false,
+	panes: [
+		{
+			name: 'main',
+			command: 'zsh',
+			startCommand: 'zsh',
+			split: null,
+			size: null,
+			order: 0,
+			cols: 80,
+			rows: 24,
+			shown: null,
+		},
+	],
+} as const;
+const configured = () => [
+	{name: 'logs', command: 'cat', split: 'down' as const},
+];
+
+test('splits are not seeded from a runtime that cannot be asked, and the caller hears why', async () => {
+	const {panes, ran} = seedingPanes({
+		listed: {kind: 'unavailable', reason: 'the core stopped answering'},
+	});
+	expect(await seedCompanionSplits(panes, SPACE, configured)).toStrictEqual({
+		kind: 'unavailable',
+		reason: 'the core stopped answering',
+	});
+	expect(ran).toStrictEqual([]);
+});
+
+test('a companion whose seeding could not be recorded is seeded again next time, and says so', async () => {
+	const {panes, ran} = seedingPanes({
+		listed: onlyMain,
+		marked: {kind: 'failed', reason: 'the label did not stick'},
+	});
+	expect(await seedCompanionSplits(panes, SPACE, configured)).toStrictEqual({
+		kind: 'incomplete',
+		started: true,
+		reason: 'the label did not stick',
+	});
+	expect(ran).toStrictEqual(['logs']);
+});
+
+test('a companion seeded in full is marked, and one already seeded starts nothing', async () => {
+	const fresh = seedingPanes({listed: onlyMain});
+	expect(
+		await seedCompanionSplits(fresh.panes, SPACE, configured),
+	).toStrictEqual({kind: 'seeded', started: true});
+	expect(fresh.markings()).toBe(1);
+
+	const seeded = seedingPanes({listed: {...onlyMain, seeded: true}});
+	expect(
+		await seedCompanionSplits(seeded.panes, SPACE, configured),
+	).toStrictEqual({kind: 'not-due'});
+	expect(seeded.ran).toStrictEqual([]);
 });

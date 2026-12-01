@@ -151,11 +151,16 @@ export function companionPanesContract(
 				{name: 'tests', command: 'cat', split: 'down' as const},
 				{name: 'app', command: 'cat', split: 'right' as const},
 			];
-			expect(await seedCompanionSplits(panes, space, configured)).toBe(true);
+			expect(await seedCompanionSplits(panes, space, configured)).toEqual({
+				kind: 'seeded',
+				started: true,
+			});
 			expect(names(await panes.list(space))).toEqual(['main', 'tests', 'app']);
 			await panes.close(space, 'tests');
 
-			expect(await seedCompanionSplits(panes, space, configured)).toBe(false);
+			expect(await seedCompanionSplits(panes, space, configured)).toEqual({
+				kind: 'not-due',
+			});
 			expect(names(await panes.list(space))).toEqual(['main', 'app']);
 		},
 	);

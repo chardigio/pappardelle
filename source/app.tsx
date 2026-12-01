@@ -1202,12 +1202,22 @@ export default function App({
 				// The companion may be new, or made by idow, and start its
 				// configured splits now.
 				if (shown.kind === 'shown' && !signal.aborted) {
-					const started = await seedCompanionSplits(
+					const seeded = await seedCompanionSplits(
 						backend.runtime.companionPanes,
 						space,
 						configuredSplits,
 					);
-					if (started && !signal.aborted) {
+					if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete') {
+						log.warn(
+							`Companion splits of ${space.key} not all started; tried again next time: ${seeded.reason}`,
+						);
+					}
+
+					if (
+						(seeded.kind === 'seeded' || seeded.kind === 'incomplete') &&
+						seeded.started &&
+						!signal.aborted
+					) {
 						await layout.syncSplits(
 							space,
 							await backend.runtime.companionPanes.list(space),
