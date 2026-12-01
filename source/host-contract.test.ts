@@ -478,6 +478,25 @@ test('herdr: the tab narrowing past stacking lays the panes out again though the
 	);
 });
 
+test('herdr: a viewer that closed when its terminal ended is made again, and the space shown again', async () => {
+	const {herdr, session, relaid} = await glancingSession();
+	await session.show(space, startingRequest());
+	const agent = herdr.railTab().find(pane => pane.label === 'agent')!;
+
+	herdr.exit(agent.id);
+	expect(await relaid()).toBe(true);
+	const reconciled = await session.reconcile(false, INPUTS);
+	expect(reconciled.kind === 'reconciled' && reconciled.rebuilt).toBe(true);
+	expect(herdr.railTab().map(pane => pane.label)).toEqual([
+		'rail',
+		'agent',
+		'companion',
+	]);
+
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	expect(herdr.railTab()[1]!.command).toEqual(agent.command);
+});
+
 function enteringHost(
 	herdr: ReturnType<typeof fakeHerdr>,
 	runtime: TerminalRuntime,

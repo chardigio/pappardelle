@@ -315,7 +315,8 @@ export type LayoutEvents = {
 	drag?(key: string, columns: number): void;
 	/**
 	 * The screen changed in a way the rail's own size does not show: the tab
-	 * narrowed or widened around it. The TUI lays the panes out again.
+	 * narrowed or widened around it, or a viewer closed. The TUI lays the
+	 * panes out again.
 	 */
 	relayout?(): void;
 };

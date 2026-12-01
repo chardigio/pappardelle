@@ -198,8 +198,10 @@ export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 
 type Viewer = {pane: string; target: ViewerTarget | null};
 
-const glanceSignature = (area: {cols: number; rows: number} | null) =>
-	JSON.stringify([area?.cols, area?.rows]);
+const glanceSignature = (
+	area: {cols: number; rows: number} | null,
+	lost: readonly ViewerRole[],
+) => JSON.stringify([area?.cols, area?.rows, lost]);
 type SplitViewer = {name: string; pane: string; target: ViewerTarget};
 type Placement = {target: string; split: SplitDirection; ratio: number};
 
@@ -582,6 +584,32 @@ export function herdrLayoutSession(
 		return succeeded(undefined);
 	};
 
+	/**
+	 * Makes empty viewers in place of any that closed, as one does when the
+	 * terminal it showed ends. True when one was made, so the space is shown
+	 * again.
+	 */
+	const restoreViewers = async (
+		panes: Set<string>,
+	): Promise<HerdrResult<boolean>> => {
+		const lost = (['agent', 'companion'] as const).filter(role => {
+			const viewer = viewers[role];
+			return viewer && !panes.has(viewer.pane);
+		});
+		if (lost.length === 0) return succeeded(false);
+		for (const role of lost) viewers[role] = null;
+		if (lost.includes('companion')) {
+			const closed = await closeSplitViewers();
+			if (!closed.ok) return closed;
+		}
+
+		const made = await pointAll(blankViewers());
+		if (!made.ok) return made;
+		const focused = await focusPane(tab.rail, rpc);
+		if (!focused.ok) log.warn(describeFailure(focused.failure));
+		return succeeded(true);
+	};
+
 	/** Empty viewers for the roles that have none and the plan has room for. */
 	const blankViewers = (): Array<[ViewerRole, ViewerTarget]> => {
 		const blank: ViewerTarget = {kind: 'message', text: ''};
@@ -733,6 +761,9 @@ export function herdrLayoutSession(
 				plan = next;
 				area = measured.value.area;
 				if (!zoomed) {
+					const restored = await restoreViewers(measured.value.panes);
+					if (!restored.ok) return outcomeOf(restored.failure);
+					rebuilt = restored.value;
 					const resized = await resize();
 					if (!resized.ok) return outcomeOf(resized.failure);
 				}
@@ -756,7 +787,7 @@ export function herdrLayoutSession(
 
 		watch(events) {
 			const stopResize = watchRailResize(events);
-			let seen = glanceSignature(area);
+			let seen = glanceSignature(area, []);
 			let glancing = false;
 			const timer = setInterval(() => {
 				if (glancing) return;
@@ -764,7 +795,11 @@ export function herdrLayoutSession(
 				void glanceAtTab(tab.rail, rpc)
 					.then(glanced => {
 						if (!glanced.ok) return;
-						const now = glanceSignature(glanced.value.area);
+						const lost = (['agent', 'companion'] as const).filter(role => {
+							const viewer = viewers[role];
+							return viewer && !glanced.value.panes.has(viewer.pane);
+						});
+						const now = glanceSignature(glanced.value.area, lost);
 						if (now === seen) return;
 						seen = now;
 						events.relayout?.();
