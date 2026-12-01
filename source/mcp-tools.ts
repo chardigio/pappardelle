@@ -6,6 +6,7 @@
 // other ends every session, so both should take a deliberate command.
 
 import {z} from 'zod';
+import {KEY_NAMES_HINT, parseAgentKeys} from './agent-keys.ts';
 import {PANE_NAME_PATTERN, PANE_NAME_RULE} from './companion-splits.ts';
 import {MAX_WAIT_SECONDS} from './supervise-args.ts';
 import {WATCH_TARGETS, type WatchTarget} from './space-watch.ts';
@@ -64,10 +65,19 @@ const key = z
 	.describe(
 		'Space key, such as STA-696. main is the main checkout. A bare number takes the team prefix',
 	);
-const tmuxKeys = z
+const keyNames = z
 	.array(z.string())
 	.min(1)
-	.describe('tmux key names, such as Escape, S-Tab or C-c, pressed in order');
+	.superRefine((names, context) => {
+		const parsed = parseAgentKeys(names);
+		if (parsed.kind === 'invalid') {
+			context.addIssue({
+				code: 'custom',
+				message: `Unknown key ${JSON.stringify(parsed.name)}; ${parsed.hint}`,
+			});
+		}
+	});
+const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
 
 /**
  * Approved without a prompt on every agent: the companion tools because an
@@ -145,7 +155,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			enter: z
 				.boolean()
 				.optional()
-				.describe('Press Enter after the text. Defaults to true'),
+				.describe(
+					'Press Enter after the text. Defaults to true; false works only under the tmux backend',
+				),
 			pane,
 			space,
 		},
@@ -163,7 +175,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: 'companion_press_keys',
 		description:
 			'Press keys in the program running in a companion pane, with no Enter after them',
-		inputSchema: {keys: tmuxKeys, pane, space},
+		inputSchema: {keys: agentKeys, pane, space},
 		toCli: ({keys, pane, space}) => ({
 			args: [
 				'companion',
@@ -217,7 +229,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_list',
 		description:
-			"List a space's companion panes: name, pane id, command, size in cells, which way and how big each split was asked for, and whether the TUI is showing it",
+			"List a space's companion panes: name, command, size in cells, which way and how big each split was asked for, and whether the TUI is showing it (unknown where the backend cannot tell)",
 		readOnly: true,
 		inputSchema: {space},
 		toCli: ({space}) => ({
@@ -227,7 +239,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_width',
 		description:
-			"Set a space's companion column width in the TUI. It applies while that space is selected and survives a TUI restart. The result says whether the TUI applied it (it may clamp it to fit) or when it will",
+			"Set a space's companion column width in the TUI. It applies while that space is selected and survives a TUI restart. The result says whether the TUI applied it (it may clamp it to fit) or when it will. tmux backend only: under herdr and herdr-app the window sets the width",
 		inputSchema: {
 			width: z
 				.string()
@@ -348,7 +360,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: 'space_press_keys',
 		description:
 			"Press keys in a space's agent TUI, without clearing or submitting anything. In Claude Code and agy, Escape interrupts the turn and S-Tab cycles the mode (agy vim insert mode and idle banners are handled automatically); in Claude Code, C-c clears the input and twice in a row exits",
-		inputSchema: {key, keys: tmuxKeys},
+		inputSchema: {key, keys: agentKeys},
 		toCli: ({key, keys}) => ({
 			args: ['send', key, ...keys.flatMap(name => ['--keys', name])],
 		}),
@@ -493,12 +505,10 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.describe(
 					"Typed into a single-select question's free-text row (Type something) and submitted",
 				),
-			keys: z
-				.array(z.string())
-				.min(1)
+			keys: keyNames
 				.optional()
 				.describe(
-					'tmux key names instead of an option. On a permission prompt only Escape, which declines',
+					`${KEY_NAMES_HINT}, instead of an option. On a permission prompt only Escape, which declines`,
 				),
 		},
 		toCli: ({key, option, options, text, keys}) => ({
@@ -686,7 +696,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'tui_panes',
 		description:
-			"Diagnostics: what each running TUI's rail and viewer panes are running (pane_start_command), to check which build they're on",
+			"Diagnostics: what each running TUI's rail and viewer panes are running (pane_start_command), to check which build they're on. tmux backend only",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['tui', 'panes']}),
@@ -694,7 +704,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'tui_focus_log',
 		description:
-			'Diagnostics: log every change of the active pane in the TUIs and of client focus flags for a number of seconds, while the user reproduces a focus problem',
+			'Diagnostics: log every change of the active pane in the TUIs and of client focus flags for a number of seconds, while the user reproduces a focus problem. tmux backend only',
 		readOnly: true,
 		inputSchema: {
 			seconds: z
@@ -710,7 +720,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'tui_restart',
 		description:
-			"Restart this repo's TUI when it looks frozen or stale, and confirm it came back. Agent sessions keep running",
+			"Restart this repo's TUI when it looks frozen or stale, and confirm it came back. Agent sessions keep running. tmux backend only: under herdr and herdr-app the user quits the TUI with q and runs pappardelle again",
 		inputSchema: {},
 		toCli: () => ({args: ['restart']}),
 	}),

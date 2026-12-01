@@ -6,6 +6,7 @@
 import path from 'node:path';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import {
+	draftIn,
 	isAgyArtifactBanner,
 	parseAgentScreen,
 	type AgentScreen,
@@ -15,22 +16,8 @@ import {
 	type QuestionDialog,
 	type UsageLimit,
 } from './agent-screen.ts';
-import {
-	AGENT_PANE_FORMAT,
-	parseStatusPane,
-	selectedStatusPaneRow,
-	statusPaneOf,
-	statusSocket,
-	type ProgramStatusSnapshot,
-	type StatusPane,
-} from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
-import {
-	exactSessionTarget,
-	resolveInnerSessionTargetSync,
-	type OuterTmuxRunner,
-} from './tmux.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
+import type {SpaceRef, TerminalRuntime, Unavailable} from './backend-port.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -95,6 +82,7 @@ export type AgentStateReport = {
 	usageLimit: UsageLimit | null;
 	codexDialog: CodexDialog | null;
 	agyDialog: AgyDialogKind | null;
+	/** Null also when an unstyled capture could not tell a draft from the placeholder. */
 	composer: string | null;
 	/** Deferred one-shot wake-ups waiting on this space, when any. */
 	deferredSchedules?: DeferredSchedule[];
@@ -167,7 +155,7 @@ export function classifyAgent(
 
 	if (screen.usageLimit) return 'usage_limit';
 	if (status?.status === 'working' || screen.spinner) return 'working';
-	if (screen.composer) return 'draft';
+	if (draftIn(screen) !== null) return 'draft';
 	// Require a prior status source from this session so a newly started shell
 	// (including a respawned Claude space with a stale hook on disk) or an
 	// unmonitored stub does not report as exited before the agent launches.
@@ -186,217 +174,83 @@ export function classifyAgent(
 }
 
 export type AgentStateDeps = {
-	identities: Pick<SpaceIdentityDao, 'get'>;
-	runner: OuterTmuxRunner;
+	repo: string;
+	runtime: TerminalRuntime;
 	now: () => Date;
-	sleep: (ms: number) => Promise<void>;
 	/** The hook's status key: the space key, or `{repo}-{branch}` for main. */
 	hookKey: string;
 	readHook: (key: string) => Promise<ClaudeStatusInfo>;
-	readSnapshot: (
-		key: string,
-		pane: StatusPane,
-	) => Promise<ProgramStatusSnapshot | null>;
 };
 
 const SCREEN_TAIL_LINES = 40;
 
-function tmuxOut(runner: OuterTmuxRunner, args: string[]): string | null {
-	const result = runner(args);
-	return result.error || result.status !== 0 ? null : result.stdout;
+/** The keys of every space with a live agent or companion. */
+export async function listAgentKeys(
+	runtime: Pick<TerminalRuntime, 'liveSpaces'>,
+	repo: string,
+): Promise<{kind: 'keys'; keys: string[]} | Unavailable> {
+	const live = await runtime.liveSpaces(repo);
+	return live.kind === 'live' ? {kind: 'keys', keys: [...live.keys]} : live;
 }
 
-export {AGENT_PANE_FORMAT, statusPaneOf};
+/** The agent's screen, parsed. */
+export type ScreenRead =
+	| {kind: 'screen'; screen: AgentScreen}
+	| {kind: 'no-session'}
+	| Unavailable;
 
-export type PinnedStatusPaneInfo = {
-	pane: StatusPane | null;
-	dead: boolean;
-	currentCommand: string | undefined;
-	sessionCreatedAtMs: number | undefined;
-};
-
-/**
- * The pane the TUI's status monitor pinned, read without attaching one: that
- * stays the TUI's job, and attaching from here would race it.
- */
-export function pinnedStatusPaneInfo(
-	session: string,
-	runner: OuterTmuxRunner,
-	socket = statusSocket(),
-): PinnedStatusPaneInfo | null {
-	const listing = tmuxOut(runner, [
-		'list-panes',
-		'-s',
-		'-t',
-		exactSessionTarget(session),
-		'-F',
-		`${AGENT_PANE_FORMAT}\t#{pane_current_command}\t#{session_created}`,
-	]);
-	if (!listing) return null;
-	const row = selectedStatusPaneRow(listing.split('\n').filter(Boolean));
-	if (!row) return null;
-	const fields = row.split('\t');
-	if (fields.length < 6) return null;
-	const paneRow = fields.slice(0, 5).join('\t');
-	const pane = parseStatusPane(paneRow, socket);
-	// On tmux 3.8+, an unmonitored dead remain-on-exit pane has an empty
-	// pane_pid and empty marker, so parseStatusPane returns null; read
-	// pane_dead directly from the row so dead panes still classify as exited.
-	const dead = pane?.dead ?? fields[2] === '1';
-	const currentCommand = fields[5] || undefined;
-	const rawCreated = fields[6];
-	const sessionCreatedAtMs =
-		rawCreated !== undefined && /^\d+$/.test(rawCreated)
-			? Number(rawCreated) * 1000
-			: undefined;
-	return {pane, dead, currentCommand, sessionCreatedAtMs};
-}
-
-/**
- * A space's status as the rail shows it: the hook's record merged with what
- * the agent reported on its pane, when the pane is known.
- */
-export async function readAgentStatus(
-	key: string,
-	pane: StatusPane | null,
-	deps: Pick<AgentStateDeps, 'hookKey' | 'readHook' | 'readSnapshot'>,
-): Promise<ProgramStatusInfo | null> {
-	return mergeProgramStatus(
-		await deps.readHook(deps.hookKey),
-		pane ? await deps.readSnapshot(key, pane) : null,
-		pane,
-	);
-}
-
-/** The keys of every space whose stored agent session is live. */
-export function listAgentKeys(
-	identities: Pick<SpaceIdentityDao, 'list'>,
-	runner: OuterTmuxRunner,
-): string[] {
-	const listed = identities.list();
-	if (listed.kind === 'unreadable') return [];
-	const live = new Set(
-		(tmuxOut(runner, ['list-sessions', '-F', '#{session_name}']) ?? '').split(
-			'\n',
-		),
-	);
-	return listed.identities
-		.filter(identity => live.has(identity.tmux.agentSession))
-		.map(identity => identity.key);
-}
-
-// A window nobody is viewing keeps the size of whatever last showed it: a
-// phone's, or for one never shown the agent viewer's size when it was created
-// (tmux's 80x24 if no rail had laid out since the inner server started). The
-// agent draws a dialog only within it, on the alternate screen with no
-// scrollback to read the rest from, so a question with a few described
-// options loses its top. Before a read, a window no client shows grows to at
-// least this, and the next client to show it sizes it to itself again.
-export const READ_WINDOW = {columns: 120, rows: 60};
-// Claude redraws within about 35 ms of a resize.
-const REDRAW_MS = 200;
-
-async function growUnviewedWindow(
-	target: string,
-	deps: Pick<AgentStateDeps, 'runner' | 'sleep'>,
-): Promise<void> {
-	const [attached, columns, rows] = (
-		tmuxOut(deps.runner, [
-			'display-message',
-			'-p',
-			'-t',
-			target,
-			'#{session_attached} #{window_width} #{window_height}',
-		]) ?? ''
-	)
-		.trim()
-		.split(' ')
-		.map(Number);
-	if (
-		attached !== 0 ||
-		columns === undefined ||
-		rows === undefined ||
-		(columns >= READ_WINDOW.columns && rows >= READ_WINDOW.rows)
-	)
-		return;
-	const resized = deps.runner([
-		'resize-window',
-		'-t',
-		target,
-		'-x',
-		String(Math.max(columns, READ_WINDOW.columns)),
-		'-y',
-		String(Math.max(rows, READ_WINDOW.rows)),
-		';',
-		// resize-window pins the window at its size; unset, it follows the
-		// next client that shows it.
-		'set-option',
-		'-wu',
-		'-t',
-		target,
-		'window-size',
-	]);
-	if (!resized.error && resized.status === 0) await deps.sleep(REDRAW_MS);
-}
-
-function agentSessionOf(
-	key: string,
-	deps: Pick<AgentStateDeps, 'identities'>,
-): string | null {
-	const lookup = deps.identities.get(key);
-	return lookup.kind === 'identity' ? lookup.identity.tmux.agentSession : null;
-}
-
-export async function captureAgentScreen(
-	key: string,
+/** The agent's screen with `lines` of history. */
+export async function readAgentScreen(
+	space: SpaceRef,
 	lines: number,
-	deps: Pick<AgentStateDeps, 'identities' | 'runner' | 'sleep'>,
-): Promise<string | null> {
-	const session = agentSessionOf(key, deps);
-	const target = session && resolveInnerSessionTargetSync(session, deps.runner);
-	if (!target) return null;
-	await growUnviewedWindow(target, deps);
-	return tmuxOut(deps.runner, [
-		'capture-pane',
-		'-p',
-		'-e',
-		'-J',
-		'-S',
-		`-${lines}`,
-		'-t',
-		target,
-	]);
+	runtime: Pick<TerminalRuntime, 'capture'>,
+	now: Date,
+): Promise<ScreenRead> {
+	const captured = await runtime.capture(space, lines);
+	return captured.kind === 'screen'
+		? {
+				kind: 'screen',
+				screen: parseAgentScreen(captured.text, now, {
+					styled: captured.styled,
+				}),
+			}
+		: captured;
 }
+
+/** An unreachable runtime is no answer about the agent, never `no_session`. */
+export type AgentStateRead =
+	| {kind: 'report'; report: AgentStateReport}
+	| Unavailable;
 
 export async function readAgentState(
 	key: string,
 	deps: AgentStateDeps,
-): Promise<AgentStateReport> {
-	const {runner} = deps;
-	const capture = await captureAgentScreen(key, SCREEN_TAIL_LINES, deps);
-	const screen =
-		capture === null ? null : parseAgentScreen(capture, deps.now());
-	const session = agentSessionOf(key, deps);
-	const paneInfo =
-		screen && session ? pinnedStatusPaneInfo(session, runner) : null;
-	const pane = paneInfo?.pane ?? null;
-	const hook = await deps.readHook(deps.hookKey);
-	const status = mergeProgramStatus(
-		hook,
-		pane ? await deps.readSnapshot(key, pane) : null,
-		pane,
+): Promise<AgentStateRead> {
+	const space = {repo: deps.repo, key};
+	const read = await readAgentScreen(
+		space,
+		SCREEN_TAIL_LINES,
+		deps.runtime,
+		deps.now(),
 	);
+	if (read.kind === 'unavailable') return read;
+	const screen = read.kind === 'screen' ? read.screen : null;
+	const lookup = screen ? await deps.runtime.agentFacts(space) : null;
+	if (lookup?.kind === 'unavailable') return lookup;
+	const facts = lookup?.kind === 'agent' ? lookup.facts : null;
+	const hook = await deps.readHook(deps.hookKey);
+	const status = mergeProgramStatus(hook, facts?.reported ?? null);
 	const hookFresh =
-		hook?.lastUpdate !== undefined && paneInfo?.sessionCreatedAtMs !== undefined
-			? hook.lastUpdate >= paneInfo.sessionCreatedAtMs
+		hook?.lastUpdate !== undefined && typeof facts?.startedAtMs === 'number'
+			? hook.lastUpdate >= facts.startedAtMs
 			: true;
 	const state = classifyAgent(status, screen, {
-		dead: paneInfo?.dead,
-		currentCommand: paneInfo?.currentCommand,
+		dead: facts?.exited,
+		currentCommand: facts?.currentCommand,
 		hookFresh,
 	});
 	const live = state !== 'exited';
-	return {
+	const report: AgentStateReport = {
 		key,
 		state,
 		app: status?.app ?? null,
@@ -406,11 +260,13 @@ export async function readAgentState(
 		usageLimit: live ? (screen?.usageLimit ?? null) : null,
 		codexDialog: live ? (screen?.codexDialog ?? null) : null,
 		agyDialog: live ? (screen?.agyDialog ?? null) : null,
-		composer: live ? (screen?.composer ?? null) : null,
+		composer:
+			live && typeof screen?.composer === 'string' ? screen.composer : null,
 		screen: (screen?.lines ?? [])
 			.map(line => line.trimEnd())
 			.filter(line => line !== '')
 			.slice(-SCREEN_TAIL_LINES)
 			.join('\n'),
 	};
+	return {kind: 'report', report};
 }

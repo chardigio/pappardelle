@@ -1,6 +1,7 @@
-// A companion split is a tmux session of its own next to the space's
-// companion session, so the TUI can show it in a framed pane of its own.
-// Its arrangement lives in session options, read back in one list-sessions:
+// A companion's panes, named: `main`, the companion's own program, and the
+// splits beside it. Under tmux a split is a session of its own next to the
+// space's companion session, so the TUI can show it in a framed pane of its
+// own. Its arrangement lives in session options, read back in one list-sessions:
 // @pappa_split is the way it was split off main, @pappa_size its size along
 // that axis, and @pappa_order when it was made, so the TUI replays the splits
 // in the order they were made.
@@ -86,7 +87,7 @@ const LIST_FIELDS = [
 
 export const SPLIT_LIST_FORMAT = LIST_FIELDS.join('\t');
 
-export type CompanionListing = {
+export type SplitSessionListing = {
 	/** The companion session itself, or null when it isn't running. */
 	companion: {seeded: boolean} | null;
 	splits: CompanionSplit[];
@@ -96,9 +97,9 @@ export type CompanionListing = {
 export function parseCompanionListing(
 	stdout: string,
 	companionSession: string,
-): CompanionListing {
+): SplitSessionListing {
 	const prefix = splitSessionName(companionSession, '');
-	let companion: CompanionListing['companion'] = null;
+	let companion: SplitSessionListing['companion'] = null;
 	const splits: CompanionSplit[] = [];
 	for (const line of stdout.split('\n')) {
 		const [
@@ -156,37 +157,61 @@ export function splitOptionArgs(
  * size is a resize of the panes already there, and so is when they were
  * made, so two spaces with the same splits share their panes.
  */
-export function splitSignature(splits: readonly CompanionSplit[]): string {
+export function splitSignature(
+	splits: ReadonlyArray<{name: string; split: SplitDirection}>,
+): string {
 	return JSON.stringify(splits.map(split => [split.name, split.split]));
+}
+
+/**
+ * The order a new split is shown in, after every split already there: when
+ * it was made, except that two made within one tick keep the order they were
+ * made in.
+ */
+export function nextSplitOrder(
+	existing: readonly number[],
+	now: number,
+): number {
+	return Math.max(now, ...existing.map(order => order + 1));
 }
 
 /** The smallest the companion's main pane is left, so its frame still shows. */
 export const MIN_MAIN_PANE = {width: 10, height: 5};
+
+/** The cells a host's frame takes between two panes beyond tmux's one-cell border. */
+export type PaneOverhead = {width: number; height: number};
+
+/** tmux draws nothing between two panes but the border. */
+export const NO_PANE_OVERHEAD: PaneOverhead = {width: 0, height: 0};
 
 /**
  * Each split's size in cells along its axis, in the order the splits are
  * made. Each split comes off main, so main shrinks as they're made: a size
  * is cells or a percentage of the companion column, capped so main keeps
  * `MIN_MAIN_PANE`, and a split with no size takes half of what main has left.
+ * `column` is main's own cells before any split, and `overhead` what the
+ * host's frames take besides the border.
  */
 export function splitTargets(
-	splits: ReadonlyArray<Pick<CompanionSplit, 'split' | 'size'>>,
+	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
 	column: {width: number; height: number},
+	overhead: PaneOverhead,
 ): number[] {
 	const main = {...column};
 	return splits.map(({split, size}) => {
 		const axis = split === 'right' ? 'width' : 'height';
-		// One cell of every split is the gap between it and main.
-		const room = main[axis] - 1 - MIN_MAIN_PANE[axis];
+		// Every split costs main the gap between them as well as its own cells.
+		const gap = 1 + overhead[axis];
+		const room = main[axis] - gap - MIN_MAIN_PANE[axis];
 		const length = split === 'right' ? column.width : column.height;
 		const wanted =
 			size === null
-				? Math.floor((main[axis] - 1) / 2)
+				? Math.floor((main[axis] - gap) / 2)
 				: typeof size === 'number'
 					? size
 					: Math.floor((length * Number.parseFloat(size)) / 100);
 		const cells = Math.max(1, Math.min(wanted, room));
-		main[axis] -= cells + 1;
+		main[axis] -= cells + gap;
 		return cells;
 	});
 }

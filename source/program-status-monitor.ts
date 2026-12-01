@@ -51,7 +51,8 @@ export function shellQuoteStatus(value: string): string {
 	return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function segment(value: string): string {
+/** `value` as one path segment of a file Pappardelle keeps per repo or space: never `..`, never a `/`. */
+export function pathSegment(value: string): string {
 	return encodeURIComponent(value).replaceAll('.', '%2E');
 }
 /**
@@ -62,7 +63,7 @@ export function programStatusDir(repo: string, stateDir: string): string {
 	return path.join(
 		process.env['PAPPARDELLE_PROGRAM_STATUS_DIR'] ??
 			path.join(stateDir, 'program-status'),
-		segment(repo),
+		pathSegment(repo),
 	);
 }
 export function programStatusPath(
@@ -70,7 +71,7 @@ export function programStatusPath(
 	key: string,
 	generation: string,
 ): string {
-	return path.join(dir, `${segment(key)}--${generation}.json`);
+	return path.join(dir, `${pathSegment(key)}--${generation}.json`);
 }
 /** Whether the pane may publish. Closing its space deletes the lease. */
 export function programStatusLeased(
@@ -349,6 +350,8 @@ export function removeProgramStatusLeases(
 			removed.push(lease.generation);
 		}
 	} catch (error) {
+		// No folder: no pane of this repo ever took a lease.
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return removed;
 		log.warn(
 			`Could not remove every program status lease of ${key}`,
 			error instanceof Error ? error : undefined,
@@ -450,7 +453,7 @@ export function monitorPane(
 			mkdirSync(traceDir, {recursive: true});
 			const file = path.join(
 				traceDir,
-				`${segment(key)}--${pane.generation}.jsonl`,
+				`${pathSegment(key)}--${pane.generation}.jsonl`,
 			);
 			const line = `${JSON.stringify({at: Date.now(), ...entry})}\n`;
 			traceBytes += Buffer.byteLength(line);

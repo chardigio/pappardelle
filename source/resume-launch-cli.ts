@@ -14,7 +14,7 @@ import {launchFiles, preparePaneLaunch} from './resume-launch.ts';
 import {resumeMonitorCommand} from './resume-monitor.ts';
 import {tokenHash} from './resume-records-sqlite.ts';
 import {createStateDaos} from './state-daos.ts';
-import {buildShellLaunchArgs} from './tmux.ts';
+import {buildShellLaunchArgs} from './agent-launch.ts';
 
 export async function runLaunchVerb(
 	verb: 'prepare' | 'commit',

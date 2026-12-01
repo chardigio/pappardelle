@@ -5,17 +5,20 @@
 import {readFileSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {
-	captureAgentScreen,
 	isEndedAgentState,
 	listAgentKeys,
+	readAgentScreen,
 	readAgentState,
 	WAIT_TARGETS,
 	type AgentState,
 	type AgentStateDeps,
+	type AgentStateRead,
 	type AgentStateReport,
 	type DeferredSchedule,
 } from './agent-state.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
+import {keyName, named, type AgentKey} from './agent-keys.ts';
+import type {RailTools, TerminalRuntime} from './backend-port.ts';
+import type {TerminalBackendName} from './backend.ts';
 import {
 	changesSince,
 	encodeCursor,
@@ -25,8 +28,8 @@ import {
 	type WatchCursor,
 } from './space-watch.ts';
 import {
-	parseAgentScreen,
 	parseAgySubagentManageApproval,
+	type AgentScreen,
 	type AgyQuotaParseResult,
 	type QuestionDialog,
 } from './agent-screen.ts';
@@ -34,7 +37,9 @@ import {
 	arrowKeys,
 	decideAnswer,
 	holdPlan,
+	keysShown,
 	matchesSubagentManage,
+	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
 	type CheckRequest,
@@ -78,7 +83,6 @@ import {
 	type SpaceChange,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
-import type {OuterTmuxRunner} from './tmux.ts';
 
 export {
 	formatState,
@@ -93,21 +97,21 @@ export type AgyQuotaResult =
 
 export type SuperviseDeps = {
 	repo: () => string;
-	identities: Pick<SpaceIdentityDao, 'list' | 'get'>;
 	resolveKey: (raw: string) => string;
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
 	readHook: AgentStateDeps['readHook'];
 	/** The whole record the hook last wrote, with the prompt's file and cwd. */
 	readHookState: (hookKey: string) => Promise<StoredClaudeStatus>;
-	readSnapshot: AgentStateDeps['readSnapshot'];
 	/** On-demand `agy -p /quota` lookup, called only for `state` on a limit notice without reset time, `--after-limit`, or `fire` of an `after_limit` job. */
 	readAgyQuota?: (
 		key: string,
 		report: AgentStateReport,
 	) => Promise<AgyQuotaResult>;
-	runner: OuterTmuxRunner;
-	serverRunner: OuterTmuxRunner;
+	runtime: TerminalRuntime;
+	backend: TerminalBackendName;
+	/** Null where the rail cannot be reached from outside the TUI. */
+	railTools: RailTools | null;
 	now: () => Date;
 	sleep: (ms: number) => Promise<void>;
 	/** Resolves early when a reported status changes, else after `ms`. */
@@ -115,13 +119,16 @@ export type SuperviseDeps = {
 	send: (key: string, text: string) => Promise<SendOutcome>;
 	sendKeys: (
 		key: string,
-		keys: string[],
+		keys: readonly AgentKey[],
 	) => Promise<'sent' | 'no-session' | 'failed'>;
-	/** Types text as it is, where sendKeys would read `Enter` as the key. */
+	/**
+	 * Types text as it is, where sendKeys would read `Enter` as the key, and
+	 * presses nothing after it. `unsupported` where the backend can only submit.
+	 */
 	typeText: (
 		key: string,
 		text: string,
-	) => Promise<'sent' | 'no-session' | 'failed'>;
+	) => Promise<'sent' | 'no-session' | 'failed' | 'unsupported'>;
 	/** The model check a call passes after the hard stops. */
 	classify: (key: string, request: CheckRequest) => Promise<ClassifierVerdict>;
 	/** What is inside a space, read for each answer. */
@@ -184,27 +191,44 @@ function withDeferredSchedules(
 	return deferredSchedules.length > 0 ? {...report, deferredSchedules} : report;
 }
 
+/** Why a verb stops: the backend's runtime could not be asked about `what`. */
+type NotAsked = {kind: 'unavailable'; what: string; reason: string};
+
+const notAsked = (key: string, {reason}: {reason: string}): NotAsked => ({
+	kind: 'unavailable',
+	what: `${key}'s agent`,
+	reason,
+});
+
+const notAskedMessage = ({what, reason}: NotAsked) =>
+	`Could not reach ${what}: ${reason}`;
+
+function reportNotAsked(read: NotAsked, deps: SuperviseDeps): number {
+	deps.err(notAskedMessage(read));
+	return 1;
+}
+
 async function readState(
 	key: string,
 	deps: SuperviseDeps,
 	{quota = 'on_notice'}: {quota?: 'on_notice' | 'always' | 'never'} = {},
-): Promise<AgentStateReport> {
+): Promise<AgentStateRead> {
 	const stateDeps: AgentStateDeps = {
-		identities: deps.identities,
-		runner: deps.runner,
+		repo: deps.repo(),
+		runtime: deps.runtime,
 		now: deps.now,
-		sleep: deps.sleep,
 		hookKey: await deps.hookKey(key),
 		readHook: deps.readHook,
-		readSnapshot: deps.readSnapshot,
 	};
-	const report = await readAgentState(key, stateDeps);
+	const read = await readAgentState(key, stateDeps);
+	if (read.kind === 'unavailable') return read;
+	const {report} = read;
 	if (
 		quota === 'never' ||
 		!deps.readAgyQuota ||
 		isEndedAgentState(report.state)
 	) {
-		return report;
+		return read;
 	}
 
 	const stalePanel = report.agyDialog === 'quota_panel';
@@ -214,15 +238,53 @@ async function readState(
 			: Boolean(
 					report.usageLimit && (!report.usageLimit.resetAt || stalePanel),
 				);
-	if (!shouldLookup) return report;
+	if (!shouldLookup) return read;
 
 	const result = await deps.readAgyQuota(key, report);
-	if (result.kind === 'limited') return {...report, usageLimit: result.limit};
-	if (result.kind === 'available' && report.usageLimit) {
-		return withoutUsageLimit(report);
+	if (result.kind === 'limited') {
+		return {kind: 'report', report: {...report, usageLimit: result.limit}};
 	}
 
-	return report;
+	if (result.kind === 'available' && report.usageLimit) {
+		return {kind: 'report', report: withoutUsageLimit(report)};
+	}
+
+	return read;
+}
+
+/** The agent's report, or why the runtime could not be asked. */
+async function readReport(
+	key: string,
+	deps: SuperviseDeps,
+	options: {quota?: 'on_notice' | 'always' | 'never'} = {},
+): Promise<AgentStateReport | NotAsked> {
+	const read = await readState(key, deps, options);
+	return read.kind === 'report' ? read.report : notAsked(key, read);
+}
+
+function isNotAsked<T>(read: T | NotAsked): read is NotAsked {
+	return (
+		typeof read === 'object' &&
+		read !== null &&
+		'kind' in read &&
+		read.kind === 'unavailable'
+	);
+}
+
+/** The agent's screen, or null when it has no session. */
+async function readScreen(
+	key: string,
+	lines: number,
+	deps: SuperviseDeps,
+): Promise<AgentScreen | null | NotAsked> {
+	const read = await readAgentScreen(
+		{repo: deps.repo(), key},
+		lines,
+		deps.runtime,
+		deps.now(),
+	);
+	if (read.kind === 'unavailable') return notAsked(key, read);
+	return read.kind === 'screen' ? read.screen : null;
 }
 
 const paneText = (screen: string) => screen.trim() || '(the pane is blank)';
@@ -247,30 +309,24 @@ async function readQuestionTabs(
 	key: string,
 	report: AgentStateReport,
 	deps: SuperviseDeps,
-): Promise<QuestionTab[]> {
+): Promise<QuestionTab[] | NotAsked> {
 	const first = report.question;
 	if (!first) throw new SuperviseUsageError(`${key} is not showing a question`);
 	const tabs: QuestionTab[] = [asTab(first)];
 	const press = async (direction: 'Right' | 'Left') => {
-		if ((await deps.sendKeys(key, [direction])) !== 'sent') {
+		if ((await deps.sendKeys(key, [named(direction)])) !== 'sent') {
 			throw new Error(`Could not press ${direction} in ${key}`);
 		}
 	};
 
-	const current = async () => {
-		const capture = await captureAgentScreen(key, 60, {
-			identities: deps.identities,
-			runner: deps.runner,
-			sleep: deps.sleep,
-		});
-		return capture ? parseAgentScreen(capture, deps.now()).question : null;
-	};
+	const current = async () => readScreen(key, 60, deps);
 
 	for (let index = 1; index < first.tabs.length; index++) {
 		await press('Right');
 		await deps.sleep(TAB_SETTLE_MS);
-		const tab = await current();
-		if (tab) tabs.push(asTab(tab));
+		const screen = await current();
+		if (isNotAsked(screen)) return screen;
+		if (screen?.question) tabs.push(asTab(screen.question));
 	}
 
 	for (let index = 1; index < first.tabs.length; index++) {
@@ -278,7 +334,8 @@ async function readQuestionTabs(
 	}
 	await deps.sleep(TAB_SETTLE_MS);
 	const back = await current();
-	if (back?.question !== first.question) {
+	if (isNotAsked(back)) return back;
+	if (back?.question?.question !== first.question) {
 		throw new Error(`${key}'s question dialog did not return to its first tab`);
 	}
 
@@ -289,9 +346,10 @@ async function waitFor(
 	command: Extract<SuperviseCommand, {verb: 'wait'}>,
 	key: string,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport & {timedOut: boolean}> {
+): Promise<(AgentStateReport & {timedOut: boolean}) | NotAsked> {
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
-	const first = await readState(key, deps, {quota: 'never'});
+	const first = await readReport(key, deps, {quota: 'never'});
+	if (isNotAsked(first)) return first;
 	const matches = (report: AgentStateReport) =>
 		command.until === 'changed'
 			? report.state !== first.state
@@ -311,7 +369,9 @@ async function waitFor(
 		await deps.waitForStatusChange(
 			Math.min(SCREEN_POLL_MS, deadline - deps.now().getTime()),
 		);
-		report = await readState(key, deps, {quota: 'never'});
+		const next = await readReport(key, deps, {quota: 'never'});
+		if (isNotAsked(next)) return next;
+		report = next;
 		if (matches(report) || isEndedAgentState(report.state))
 			return {...report, timedOut: false};
 	}
@@ -374,17 +434,19 @@ function ownSpace(deps: SuperviseDeps): string | null {
 async function watchSpaces(
 	command: Extract<SuperviseCommand, {verb: 'watch'}>,
 	deps: SuperviseDeps,
-): Promise<WatchResult> {
+): Promise<WatchResult | NotAsked> {
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
 	const named = command.keys.map(raw => deps.resolveKey(raw));
 	const own = ownSpace(deps);
-	const keys = () => {
+	const keys = async () => {
 		if (named.length > 0) return named;
 		// A space in the cursor that has since closed still reports, as no_session.
-		const all = new Set([
-			...listAgentKeys(deps.identities, deps.runner),
-			...Object.keys(command.since ?? {}),
-		]);
+		const live = await listAgentKeys(deps.runtime, deps.repo());
+		if (live.kind === 'unavailable') {
+			return {...live, what: "the spaces' agents"};
+		}
+
+		const all = new Set([...live.keys, ...Object.keys(command.since ?? {})]);
 		if (own) all.delete(own);
 		return [...all];
 	};
@@ -401,19 +463,24 @@ async function watchSpaces(
 					),
 		);
 
-	const read = async () => {
+	const read = async (): Promise<AgentStateReport[] | NotAsked> => {
 		const jobs = deps.store().list();
-		return Promise.all(
-			keys().map(async key =>
-				withDeferredSchedules(
-					await readState(key, deps, {quota: 'never'}),
-					jobs,
-				),
-			),
+		const watched = await keys();
+		if (!Array.isArray(watched)) return watched;
+		const reads = await Promise.all(
+			watched.map(async key => readReport(key, deps, {quota: 'never'})),
 		);
+		const reports: AgentStateReport[] = [];
+		for (const report of reads) {
+			if (isNotAsked(report)) return report;
+			reports.push(withDeferredSchedules(report, jobs));
+		}
+
+		return reports;
 	};
 	const targets = targetStates(command.until);
 	let reports = await read();
+	if (isNotAsked(reports)) return reports;
 	// Without a cursor, every space already in a target state is news; with no
 	// targets either, only what changes from here on is.
 	let baseline =
@@ -444,7 +511,9 @@ async function watchSpaces(
 		// The screen-only states (a usage limit, a draft) change no reported
 		// status.
 		await deps.waitForStatusChange(Math.min(SCREEN_POLL_MS, left));
-		reports = await read();
+		const next = await read();
+		if (isNotAsked(next)) return next;
+		reports = next;
 	}
 }
 
@@ -477,7 +546,7 @@ async function answerTaken(
 	key: string,
 	before: AgentStateReport,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport | null> {
+): Promise<AgentStateReport | null | NotAsked> {
 	const shown = promptShown(before);
 	return settlesOn(key, report => promptShown(report) !== shown, deps);
 }
@@ -492,7 +561,7 @@ async function answerSettled(
 	before: AgentStateReport,
 	option: number | undefined,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport | null> {
+): Promise<AgentStateReport | null | NotAsked> {
 	const taken = await answerTaken(key, before, deps);
 	if (taken) return taken;
 	const {permission} = before;
@@ -502,7 +571,8 @@ async function answerSettled(
 		permission.source === 'agy'
 	)
 		return null;
-	const now = await readState(key, deps);
+	const now = await readReport(key, deps);
+	if (isNotAsked(now)) return now;
 	const selected = now.permission?.options.find(
 		candidate => candidate.selected,
 	);
@@ -517,12 +587,12 @@ async function answerSettled(
 		]);
 	if (call(now.permission) !== call(permission) || selected?.number !== option)
 		return null;
-	if ((await deps.sendKeys(key, ['Enter'])) !== 'sent') return null;
+	if ((await deps.sendKeys(key, [named('Enter')])) !== 'sent') return null;
 	return answerTaken(key, before, deps);
 }
 
 type AnswerStep = {
-	keys?: string[];
+	keys?: AgentKey[];
 	text?: string;
 	/** What the screen shows once the agent took the step. */
 	expect: string;
@@ -543,7 +613,7 @@ function planQuestionAnswer(
 ): {steps: AnswerStep[]; sent: string} | string {
 	const asked = question.question;
 	const left: AnswerStep = {
-		keys: ['Enter'],
+		keys: [named('Enter')],
 		expect: 'the next question or the end of the dialog',
 		shows: report =>
 			report.state !== 'question' || report.question?.question !== asked,
@@ -555,7 +625,7 @@ function planQuestionAnswer(
 	const leaveRow: AnswerStep[] = row?.open
 		? [
 				{
-					keys: [row.closeKey ?? 'Up'],
+					keys: [named(row.closeKey ?? 'Up')],
 					expect: 'the cursor off the free-text row',
 					shows: report =>
 						report.question?.question === asked &&
@@ -579,7 +649,7 @@ function planQuestionAnswer(
 					? []
 					: [
 							{
-								keys: [String(row.number)],
+								keys: numberKeys(row.number),
 								expect: 'the free-text row open for typing',
 								shows: (report: AgentStateReport) =>
 									report.question?.textOption?.open === true,
@@ -615,7 +685,7 @@ function planQuestionAnswer(
 			return 'more than one --option answers a multi-select question; this is a single-select one';
 		return {
 			sent: labels.join(', '),
-			steps: [...leaveRow, {...left, keys: [String(wanted[0])]}],
+			steps: [...leaveRow, {...left, keys: numberKeys(wanted[0]!)}],
 		};
 	}
 
@@ -642,7 +712,7 @@ function planQuestionAnswer(
 			...(toggles.length > 0
 				? [
 						{
-							keys: toggles.map(String),
+							keys: toggles.flatMap(number => numberKeys(number)),
 							expect: `options ${wanted.join(', ')} ticked`,
 							shows: (report: AgentStateReport) =>
 								sameRows(tickedOn(report), wanted),
@@ -652,7 +722,7 @@ function planQuestionAnswer(
 			...(downs > 0
 				? [
 						{
-							keys: Array.from({length: downs}, () => 'Down'),
+							keys: Array.from({length: downs}, () => named('Down')),
 							expect: 'the cursor on Submit or Next',
 							shows: (report: AgentStateReport) =>
 								report.question?.question === asked &&
@@ -666,19 +736,63 @@ function planQuestionAnswer(
 	};
 }
 
-/** Runs each step and waits for it on screen; the step that never showed, if any. */
+function companionLines(text: string | null): string[] | null {
+	return text === null ? null : stripVTControlCharacters(text).split('\n');
+}
+
+async function agentLines(
+	key: string,
+	lines: number,
+	deps: SuperviseDeps,
+): Promise<string[] | null | NotAsked> {
+	const screen = await readScreen(key, lines, deps);
+	return isNotAsked(screen) ? screen : (screen?.lines ?? null);
+}
+
+/**
+ * Why the backend cannot take one of `steps`, checked before any runs: a
+ * dialog left half answered is worse than one not touched.
+ */
+function unsupportedStep(
+	steps: readonly AnswerStep[],
+	deps: SuperviseDeps,
+): string | null {
+	for (const step of steps) {
+		if (
+			step.text !== undefined &&
+			deps.runtime.textEntry.mode === 'submit-only'
+		) {
+			return `typing an answer without Enter is not supported under backend: ${deps.backend}`;
+		}
+
+		const key = step.keys?.find(key => !deps.runtime.canPress(key));
+		if (key) {
+			return `${keyName(key)} cannot be typed under backend: ${deps.backend}`;
+		}
+	}
+
+	return null;
+}
+
+/** Runs each step and waits for it on screen; why it stopped, if it did. */
 async function runSteps(
 	key: string,
 	steps: AnswerStep[],
 	deps: SuperviseDeps,
-): Promise<string | null> {
+): Promise<string | null | NotAsked> {
 	for (const step of steps) {
 		const sent =
 			step.text === undefined
 				? await deps.sendKeys(key, step.keys ?? [])
 				: await deps.typeText(key, step.text);
-		if (sent !== 'sent') return step.expect;
-		if (!(await settlesOn(key, step.shows, deps))) return step.expect;
+		if (sent === 'unsupported') {
+			return `typing an answer without Enter is not supported under backend: ${deps.backend}`;
+		}
+
+		const settled =
+			sent === 'sent' ? await settlesOn(key, step.shows, deps) : null;
+		if (isNotAsked(settled)) return settled;
+		if (!settled) return `${step.expect} didn't show on screen`;
 	}
 
 	return null;
@@ -688,11 +802,11 @@ async function settlesOn(
 	key: string,
 	shows: (report: AgentStateReport) => boolean,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport | null> {
+): Promise<AgentStateReport | null | NotAsked> {
 	for (let waited = 0; waited < ANSWER_SETTLE_MS; waited += ANSWER_POLL_MS) {
 		await deps.sleep(ANSWER_POLL_MS);
-		const report = await readState(key, deps, {quota: 'never'});
-		if (shows(report)) return report;
+		const report = await readReport(key, deps, {quota: 'never'});
+		if (isNotAsked(report) || shows(report)) return report;
 	}
 
 	return null;
@@ -745,9 +859,11 @@ async function promptHook(
 async function denyAgySubagentBanner(
 	key: string,
 	before: AgentStateReport,
-	openKeys: string[],
+	openKeys: AgentKey[],
 	deps: SuperviseDeps,
-): Promise<{ok: true; after: AgentStateReport} | {ok: false; stuck: string}> {
+): Promise<
+	{ok: true; after: AgentStateReport} | {ok: false; stuck: string} | NotAsked
+> {
 	if ((await deps.sendKeys(key, openKeys)) !== 'sent') {
 		return {ok: false, stuck: 'the subagent manage view'};
 	}
@@ -757,15 +873,16 @@ async function denyAgySubagentBanner(
 		report => report.agyDialog === 'subagent_manage',
 		deps,
 	);
+	if (isNotAsked(managed)) return managed;
 	if (!managed) return {ok: false, stuck: 'the subagent manage view'};
 	const approval = parseAgySubagentManageApproval(managed.screen);
 	if (!approval) {
-		await deps.sendKeys(key, ['Escape']);
+		await deps.sendKeys(key, [named('Escape')]);
 		return {ok: false, stuck: 'the No, deny option in subagent manage'};
 	}
 
 	if (!matchesSubagentManage(before.permission, approval)) {
-		await deps.sendKeys(key, ['Escape']);
+		await deps.sendKeys(key, [named('Escape')]);
 		return {ok: false, stuck: 'the matching approval in subagent manage'};
 	}
 
@@ -781,9 +898,10 @@ async function denyAgySubagentBanner(
 			!report.screen.includes('Approval Required'),
 		deps,
 	);
+	if (isNotAsked(after)) return after;
 	if (!after) return {ok: false, stuck: 'the subagent action denied'};
 	if (after.agyDialog === 'subagent_manage') {
-		if ((await deps.sendKeys(key, ['Escape'])) !== 'sent') {
+		if ((await deps.sendKeys(key, [named('Escape')])) !== 'sent') {
 			return {ok: false, stuck: 'closing the subagent manage view'};
 		}
 
@@ -792,6 +910,7 @@ async function denyAgySubagentBanner(
 			report => report.agyDialog !== 'subagent_manage',
 			deps,
 		);
+		if (isNotAsked(closed)) return closed;
 		if (!closed) return {ok: false, stuck: 'closing the subagent manage view'};
 		after = closed;
 	}
@@ -808,15 +927,26 @@ async function pressAndSettle(
 		keys,
 		option,
 		denyingSubagent,
-	}: {keys: string[]; option: number | undefined; denyingSubagent: boolean},
+	}: {
+		keys: AgentKey[];
+		option: number | undefined;
+		denyingSubagent: boolean;
+	},
 	deps: SuperviseDeps,
 ): Promise<
 	| {ok: true; after: AgentStateReport}
 	| {ok: false; detail?: string; message: string; sent: string}
 > {
-	const sent = keys.join(' ');
+	const sent = keysShown(keys);
+	const notPressed = (read: NotAsked) => ({
+		ok: false as const,
+		sent,
+		detail: `unavailable: ${read.reason}`,
+		message: notAskedMessage(read),
+	});
 	if (denyingSubagent) {
 		const denied = await denyAgySubagentBanner(key, before, keys, deps);
+		if (isNotAsked(denied)) return notPressed(denied);
 		return denied.ok
 			? denied
 			: {
@@ -832,6 +962,7 @@ async function pressAndSettle(
 	}
 
 	const after = await answerSettled(key, before, option, deps);
+	if (isNotAsked(after)) return notPressed(after);
 	if (!after) {
 		return {
 			ok: false,
@@ -866,7 +997,9 @@ async function holdPrompt(
 	log: (entry: SuperviseEntry) => void,
 ): Promise<number> {
 	const {reason, prompt, entry} = plan;
-	if (promptShown(await readState(key, deps)) !== promptShown(before)) {
+	const now = await readReport(key, deps);
+	if (isNotAsked(now)) return reportNotAsked(now, deps);
+	if (promptShown(now) !== promptShown(before)) {
 		log({...entry, detail: 'the prompt changed before it could be held'});
 		deps.err(
 			`${key}'s prompt changed before it could be held; nothing was pressed`,
@@ -877,7 +1010,7 @@ async function holdPrompt(
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
 	const keys = (permission && deny && optionKeys(permission, deny.number)) ?? [
-		'Escape',
+		named('Escape'),
 	];
 	const outcome = await pressAndSettle(
 		key,
@@ -939,7 +1072,7 @@ async function newJob(
 	key: string,
 	request: ScheduleRequest,
 	deps: SuperviseDeps,
-): Promise<Job> {
+): Promise<Job | NotAsked> {
 	const id = newJobId();
 	const now = deps.now();
 	switch (request.kind) {
@@ -961,7 +1094,8 @@ async function newJob(
 		}
 
 		case 'after_limit': {
-			const report = await readState(key, deps, {quota: 'always'});
+			const report = await readReport(key, deps, {quota: 'always'});
+			if (isNotAsked(report)) return report;
 			const lifts = limitLiftsAt(report);
 			if (!lifts) {
 				throw new SuperviseUsageError(
@@ -1016,66 +1150,9 @@ async function newJob(
 	}
 }
 
-const PANE_FIELDS = [
-	'#{session_name}',
-	'#{pane_id}',
-	'#{@pappardelle_title}',
-	'#{pane_current_command}',
-	'#{pane_start_command}',
-].join('\t');
-
-function tuiPanes(deps: SuperviseDeps): string {
-	const result = deps.serverRunner(['list-panes', '-a', '-F', PANE_FIELDS]);
-	if (result.error || result.status !== 0) {
-		throw new Error(
-			`tmux list-panes failed: ${result.stderr?.trim() ?? result.error?.message}`,
-		);
-	}
-
-	const rows = result.stdout
-		.split('\n')
-		.filter(line => line.startsWith('pappardelle-'))
-		.map(line => line.split('\t'));
-	return [['SESSION', 'PANE', 'TITLE', 'RUNNING', 'STARTED AS'], ...rows]
-		.map(row => row.join('\t'))
-		.join('\n');
-}
-
-async function focusLog(seconds: number, deps: SuperviseDeps): Promise<void> {
-	const end = deps.now().getTime() + seconds * 1000;
-	let previous = '';
-	const read = (args: string[]) => {
-		const result = deps.serverRunner(args);
-		return result.status === 0 ? result.stdout : '';
-	};
-
-	while (deps.now().getTime() < end) {
-		const active = read([
-			'list-panes',
-			'-a',
-			'-F',
-			'#{session_name}:#{pane_id}:#{pane_active}',
-		])
-			.split('\n')
-			.filter(line => line.startsWith('pappardelle-') && line.endsWith(':1'))
-			.map(line => line.slice(0, -2))
-			.join(' ');
-		const clients = read([
-			'list-clients',
-			'-F',
-			'#{client_session}:#{client_flags}',
-		])
-			.split('\n')
-			.filter(Boolean)
-			.join(' ');
-		const line = `${active} | ${clients}`;
-		if (line !== previous) {
-			deps.out(`${deps.now().toISOString().slice(11, 23)} ${line}`);
-			previous = line;
-		}
-
-		await deps.sleep(50);
-	}
+function notSupported(verb: string, deps: SuperviseDeps): number {
+	deps.err(`${verb} is not supported under backend: ${deps.backend}`);
+	return 1;
 }
 
 async function execute(
@@ -1087,41 +1164,39 @@ async function execute(
 	switch (command.verb) {
 		case 'screen': {
 			const key = deps.resolveKey(command.key);
-			const text = command.companion
-				? readCompanionPane(
-						key,
-						{pane: command.pane, lines: command.lines},
-						{runner: deps.runner},
+			const lines = command.companion
+				? companionLines(
+						await readCompanionPane(
+							deps.runtime.companionPanes,
+							{repo: deps.repo(), key},
+							{pane: command.pane, lines: command.lines},
+						),
 					)
-				: await captureAgentScreen(key, command.lines, {
-						identities: deps.identities,
-						runner: deps.runner,
-						sleep: deps.sleep,
-					});
-			if (text === null) {
+				: await agentLines(key, command.lines, deps);
+			if (isNotAsked(lines)) return reportNotAsked(lines, deps);
+			if (!lines) {
 				deps.err(`No agent session for ${key}`);
 				return 1;
 			}
 
-			const lines = (
-				command.companion
-					? stripVTControlCharacters(text).split('\n')
-					: parseAgentScreen(text, deps.now()).lines
-			).map(line => line.trimEnd());
-			const shown = lines.slice(-command.lines).join('\n').trim();
+			const shown = lines
+				.map(line => line.trimEnd())
+				.slice(-command.lines)
+				.join('\n')
+				.trim();
 			deps.out(paneText(shown));
 			return 0;
 		}
 
 		case 'state': {
 			const key = deps.resolveKey(command.key);
-			const report = withDeferredSchedules(
-				await readState(key, deps),
-				deps.store().list(),
-			);
+			const read = await readReport(key, deps);
+			if (isNotAsked(read)) return reportNotAsked(read, deps);
+			const report = withDeferredSchedules(read, deps.store().list());
 			const tabs = command.tabs
 				? await readQuestionTabs(key, report, deps)
 				: undefined;
+			if (isNotAsked(tabs)) return reportNotAsked(tabs, deps);
 			deps.out(
 				command.json
 					? JSON.stringify({...report, ...(tabs ? {tabs} : {})}, null, 2)
@@ -1136,6 +1211,7 @@ async function execute(
 		case 'wait': {
 			const key = deps.resolveKey(command.key);
 			const report = await waitFor(command, key, deps);
+			if (isNotAsked(report)) return reportNotAsked(report, deps);
 			deps.out(
 				command.json
 					? JSON.stringify(report, null, 2)
@@ -1146,6 +1222,7 @@ async function execute(
 
 		case 'watch': {
 			const result = await watchSpaces(command, deps);
+			if (isNotAsked(result)) return reportNotAsked(result, deps);
 			for (const change of result.changes) {
 				log({
 					action: 'watch',
@@ -1175,7 +1252,8 @@ async function execute(
 			}
 
 			const key = deps.resolveKey(command.key);
-			const before = await readState(key, deps);
+			const before = await readReport(key, deps);
+			if (isNotAsked(before)) return reportNotAsked(before, deps);
 			const {question} = before;
 			if (
 				before.state === 'question' &&
@@ -1194,11 +1272,25 @@ async function execute(
 					sent: plan.sent,
 					detail: question.question,
 				};
+				const unsupported = unsupportedStep(plan.steps, deps);
+				if (unsupported) {
+					deps.err(`Nothing typed in ${key}: ${unsupported}`);
+					return 1;
+				}
+
 				const stuck = await runSteps(key, plan.steps, deps);
+				if (isNotAsked(stuck)) {
+					log({
+						...entry,
+						detail: `${question.question}; unavailable: ${stuck.reason}`,
+					});
+					return reportNotAsked(stuck, deps);
+				}
+
 				if (stuck) {
 					log({...entry, detail: `${question.question}; stuck: ${stuck}`});
 					deps.err(
-						`Answering ${key} stopped: ${stuck} didn't show on screen. Check it with \`pappardelle screen ${key}\``,
+						`Answering ${key} stopped: ${stuck}. Check it with \`pappardelle screen ${key}\``,
 					);
 					return 1;
 				}
@@ -1259,7 +1351,9 @@ async function execute(
 
 				// The check takes seconds, and the key must answer the prompt it
 				// judged, not one that replaced it meanwhile.
-				if (promptShown(await readState(key, deps)) !== promptShown(before)) {
+				const judged = await readReport(key, deps);
+				if (isNotAsked(judged)) return reportNotAsked(judged, deps);
+				if (promptShown(judged) !== promptShown(before)) {
 					log({...entry, detail: 'the prompt changed during the check'});
 					deps.err(
 						`${key}'s prompt changed while its command was being checked; nothing was pressed`,
@@ -1269,14 +1363,16 @@ async function execute(
 
 				allowed = verdict.reason ?? '';
 				entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
-			} else if (
+			} else {
 				// The wait for Claude's prompt record can outlast the prompt it was for.
-				promptShown(await readState(key, deps)) !== promptShown(before)
-			) {
-				deps.err(
-					`${key}'s prompt changed before it was answered; nothing was pressed`,
-				);
-				return 1;
+				const current = await readReport(key, deps);
+				if (isNotAsked(current)) return reportNotAsked(current, deps);
+				if (promptShown(current) !== promptShown(before)) {
+					deps.err(
+						`${key}'s prompt changed before it was answered; nothing was pressed`,
+					);
+					return 1;
+				}
 			}
 
 			const denyingSubagent =
@@ -1285,7 +1381,7 @@ async function execute(
 				before.permission.options.find(
 					option => option.number === command.options[0],
 				)?.kind === 'deny';
-			const shown = entry.sent ?? pressed.join(' ');
+			const shown = entry.sent ?? keysShown(pressed);
 			const outcome = await pressAndSettle(
 				key,
 				before,
@@ -1326,6 +1422,10 @@ async function execute(
 				throw new SuperviseUsageError(
 					'queue needs text, as an argument or on stdin',
 				);
+			// Queued text waits for a send that an unreachable runtime never makes.
+			const read = await readState(key, deps, {quota: 'never'});
+			if (read.kind === 'unavailable')
+				return reportNotAsked(notAsked(key, read), deps);
 			await deps.store().queue(key, text);
 			log({action: 'queue', key, sent: text});
 			deps.out(`Queued for ${key}'s next scheduled send`);
@@ -1335,6 +1435,7 @@ async function execute(
 		case 'schedule': {
 			const key = deps.resolveKey(command.key);
 			const job = await newJob(key, command.request, deps);
+			if (isNotAsked(job)) return reportNotAsked(job, deps);
 			await deps.store().save(job);
 			try {
 				deps.timers().create(job, timerWhen(job));
@@ -1364,11 +1465,11 @@ async function execute(
 				store: deps.store(),
 				now: deps.now(),
 				async readState(key) {
-					const report = await readState(key, deps, {
+					const read = await readState(key, deps, {
 						quota: job.kind === 'after_limit' ? 'always' : 'on_notice',
 					});
-					lastState = report.state;
-					return report;
+					lastState = read.kind === 'report' ? read.report.state : null;
+					return read;
 				},
 				async send(key, text) {
 					const outcome = await deps.send(key, text);
@@ -1376,7 +1477,7 @@ async function execute(
 					return outcome;
 				},
 				async dismissDialog(key, report) {
-					const outcome = await deps.sendKeys(key, ['Escape']);
+					const outcome = await deps.sendKeys(key, [named('Escape')]);
 					const label =
 						report.agyDialog === 'quota_panel'
 							? 'closed Models & Quota panel'
@@ -1520,13 +1621,23 @@ async function execute(
 		}
 
 		case 'panes': {
-			deps.out(tuiPanes(deps));
+			if (!deps.railTools) return notSupported('panes', deps);
+			const panes = await deps.railTools.panes();
+			if (panes.kind === 'failed') {
+				deps.err(panes.reason);
+				return 1;
+			}
+
+			deps.out(panes.text);
 			return 0;
 		}
 
 		case 'focus-log': {
-			await focusLog(command.seconds, deps);
-			return 0;
+			if (!deps.railTools) return notSupported('focus-log', deps);
+			const logged = await deps.railTools.focusLog(command.seconds, deps.out);
+			if (logged.kind === 'done') return 0;
+			deps.err(logged.reason);
+			return 1;
 		}
 	}
 }

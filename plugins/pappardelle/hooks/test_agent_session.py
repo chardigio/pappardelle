@@ -870,3 +870,89 @@ def test_without_a_database_nothing_is_recorded_or_created_and_the_failure_is_lo
     assert not missing.parent.exists()
     log = (Path.home() / ".pappardelle" / "logs" / "hook-events.log").read_text()
     assert "State database read failed" in log
+
+
+# Under herdr-core the agent runs in a terminal the core holds, not under tmux:
+# the hook's chain goes on past the launch shells to the core's processes.
+HERDR_CLAUDE = {
+    100: (99, "python3 /Users/me/.pappardelle/hooks/update-status.py"),
+    99: (98, "/bin/sh -c python3 ~/.pappardelle/hooks/update-status.py"),
+    98: (97, "claude --model opus"),
+    97: (96, "/bin/zsh -ic claude --model opus"),
+    96: (95, "/bin/sh -c \"$1\" -ic \"$2\""),
+    95: (94, "/Applications/Herdr Core.app/Contents/MacOS/herdr-core hold --socket /tmp/c.holder.sock"),
+    94: (1, "/Users/me/.local/bin/hc --hc-launchd /tmp/ready"),
+    1: (0, "/sbin/launchd"),
+}
+
+# Claude running codex for a review, in the space's agent terminal.
+HERDR_CODEX_INSIDE_CLAUDE = {
+    100: (99, "python3 record-agent-session.py"),
+    99: (98, "sh -c python3 record-agent-session.py"),
+    98: (97, "codex exec review"),
+    97: (96, "zsh -c codex exec review"),
+    96: (95, "claude"),
+    95: (94, "zsh -ic claude"),
+    94: (93, "/bin/sh -c \"$1\" -ic \"$2\""),
+    93: (1, "/Applications/Herdr Core.app/Contents/MacOS/herdr-core hold"),
+    1: (0, "/sbin/launchd"),
+}
+
+
+def herdr_env(tmp_path: Path, role: str, key: str = "STA-1") -> dict[str, str]:
+    """A space's env under herdr, with a pappardelle on PATH whose runtime
+    says the hook runs in the space's `role` terminal."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    binary = bin_dir / "pappardelle"
+    binary.write_text(
+        "#!/bin/sh\n"
+        f'[ "$*" = "--internal-runtime current-space --repo repo --json" ] || exit 2\n'
+        f"echo '{{\"kind\":\"space\",\"key\":\"{key}\",\"role\":\"{role}\"}}'\n"
+    )
+    binary.chmod(0o755)
+    return {**env_for(), "PAPPARDELLE_BACKEND": "herdr", "PATH": f"{bin_dir}:/usr/bin:/bin"}
+
+
+def record_under_herdr(session_id: str, is_claude: bool, env, table) -> bool:
+    return record_agent_session(payload(session_id), is_claude, env, HOOK_PID, lambda: table, no_session, no_tmux)
+
+
+def no_tmux(_env):
+    raise AssertionError("asked tmux for the pane of a hook outside tmux")
+
+
+def test_under_herdr_the_spaces_agent_terminal_records_its_session(tmp_path: Path):
+    launch(agent_profile="claude", is_claude=True)
+    assert record_under_herdr("herdr-id", True, herdr_env(tmp_path, "agent"), HERDR_CLAUDE)
+    assert entries() == {"claude": {"session_id": "herdr-id", "pid": 98, "started": STARTED}}
+
+
+@pytest.mark.parametrize(
+    ("role", "key"),
+    [
+        # An agent run by hand in the companion, which carries the same space.
+        ("companion", "STA-1"),
+        # Another space's agent terminal carrying this space's variables.
+        ("agent", "STA-2"),
+    ],
+)
+def test_under_herdr_another_terminal_records_nothing(tmp_path: Path, role: str, key: str):
+    launch(agent_profile="claude", is_claude=True)
+    assert not record_under_herdr("other-id", True, herdr_env(tmp_path, role, key), HERDR_CLAUDE)
+    assert entries() == {}
+
+
+def test_under_herdr_a_nested_agent_does_not_overwrite_the_id(tmp_path: Path):
+    launch(agent_profile="claude", is_claude=True)
+    env = herdr_env(tmp_path, "agent")
+    record_under_herdr("claude-id", True, env, HERDR_CLAUDE)
+    assert not record_under_herdr("codex-id", False, env, HERDR_CODEX_INSIDE_CLAUDE)
+    assert recorded() == {"claude": "claude-id"}
+
+
+def test_outside_tmux_under_the_tmux_backend_nothing_is_recorded(tmp_path: Path):
+    launch(agent_profile="claude", is_claude=True)
+    env = {**herdr_env(tmp_path, "agent"), "PAPPARDELLE_BACKEND": "tmux"}
+    assert not record_under_herdr("herdr-id", True, env, HERDR_CLAUDE)
+    assert entries() == {}

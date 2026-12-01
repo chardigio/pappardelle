@@ -9,7 +9,7 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {until, REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
-import {buildShellLaunchArgs} from './tmux.ts';
+import {buildShellLaunchArgs} from './agent-launch.ts';
 
 function alive(pid: number) {
 	try {

@@ -60,7 +60,6 @@ export function closeShownPopups(): void {
 export type PopupDeps = {
 	show?: ShowPopup;
 	client?: () => Promise<PopupClient>;
-	env?: NodeJS.ProcessEnv;
 };
 
 const showInTmux: ShowPopup = async (spec, size, actions, client) => {
@@ -126,15 +125,10 @@ export async function runCommandPopup(
 	});
 }
 
-export function isPopupAvailable(
-	env: NodeJS.ProcessEnv = process.env,
-): boolean {
-	return Boolean(env['TMUX']);
-}
-
 /**
  * Show a dialog in a tmux popup over the current client and resolve once the
- * user has answered and any action the answer triggered has finished.
+ * user has answered and any action the answer triggered has finished. Callers
+ * open one only where the layout says popups are available.
  *
  * The TUI process renders the dialog into the popup's terminal itself. Once a
  * confirm or clear has started, the popup disappearing does not cut it short:
@@ -147,8 +141,6 @@ export async function openPopup(
 	handlers: PopupHandlers = {},
 	deps: PopupDeps = {},
 ): Promise<PopupOutcome> {
-	if (!isPopupAvailable(deps.env)) return 'unavailable';
-
 	const {popupSize} = await import('./size.ts');
 	const client = await (deps.client ?? findPopupClient)();
 

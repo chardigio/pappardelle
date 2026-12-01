@@ -7,8 +7,8 @@ directory (codex's `resume --last` resumes whichever space ran codex last), so
 the id is what keeps each space on its own conversation.
 
 The space is the one the tmux session's PAPPARDELLE_REPO and PAPPARDELLE_SPACE
-name. The main space's sessions have no PAPPARDELLE_SPACE (buildSessionEnvArgs
-in source/spawn-env.ts), so a repo without a space is main. The space's record
+name. The main space's sessions have no PAPPARDELLE_SPACE (sessionEnv in
+source/spawn-env.ts), so a repo without a space is main. The space's record
 says which agent profile its agent session was last started with and whether
 it is a claude one (SpaceState.agentProfile in source/space-state.ts), and the
 id is recorded under that agent profile, in the state database (state_db.py).
@@ -18,6 +18,12 @@ records from the first pane of the space's agent session, the session stored
 for the space. An agent run
 by hand in the companion, or in a pane split off the agent's own (an Agent
 Teams teammate), is not the space's agent.
+
+Off tmux (PAPPARDELLE_BACKEND names another backend), the hook asks the
+pappardelle binary which space and role its program runs in
+(`--internal-runtime current-space`), and records only for the space's own
+agent. The process walk then goes on past the launch shells to whatever holds
+the terminal, and those processes are left out of the agent's run.
 
 Anything the agent spawns runs in its pane too, including other agents: Claude
 running codex for a review, or `claude -p` in a script. Those must not
@@ -58,6 +64,7 @@ live owner's id.
 """
 
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -98,6 +105,13 @@ class AgentPane(NamedTuple):
 
     space: Space
     pid: int
+
+
+class RuntimeSpace(NamedTuple):
+    """The space and role (agent, companion, split) the backend says a program runs in."""
+
+    key: str
+    role: str
 
 
 class PaneSession(NamedTuple):
@@ -184,6 +198,15 @@ def sole_agent_run(chain: Chain) -> Optional[list[str]]:
     return runs[0] if len(runs) == 1 else None
 
 
+def below_host(chain: Chain) -> Chain:
+    """The chain without the processes above the launch shells, which hold the
+    terminal: the last run, when the walk reached no tmux."""
+    end = len(chain)
+    while end > 0 and _name(chain[end - 1][1]) not in SHELLS:
+        end -= 1
+    return chain[:end]
+
+
 def pane_agent_pid(pane_pid: int, table: ProcessTable) -> Optional[int]:
     """The agent under a pane's launch shells: the first non-shell process."""
     pids = [pane_pid]
@@ -262,6 +285,29 @@ def tmux_pane_session(environ: Mapping[str, str]) -> Optional[PaneSession]:
     return PaneSession(session, first == pane)
 
 
+def runtime_space(environ: Mapping[str, str], repo: str) -> Optional[RuntimeSpace]:
+    """The space and role the binary's runtime says the hook's program runs
+    in, or None when it runs in none or could not be asked."""
+    binary = shutil.which("pappardelle", path=environ.get("PATH"))
+    if not binary:
+        return None
+    try:
+        result = subprocess.run(
+            [binary, "--internal-runtime", "current-space", "--repo", repo, "--json"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            env=dict(environ),
+        )
+        current = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(current, dict) or current.get("kind") != "space":
+        return None
+    key, role = current.get("key"), current.get("role")
+    return RuntimeSpace(key, role) if isinstance(key, str) and isinstance(role, str) else None
+
+
 def is_agy_payload(payload: Any) -> bool:
     return isinstance(payload, dict) and "conversationId" in payload
 
@@ -275,6 +321,7 @@ def record_agent_session(
     agent_pane_for_cwd: Callable[[str], Optional[AgentPane]] = tmux_agent_pane,
     pane_session: Callable[[Mapping[str, str]], Optional[PaneSession]] = tmux_pane_session,
     started: Optional[Callable[[int], Optional[str]]] = None,
+    current_space: Callable[[Mapping[str, str], str], Optional[RuntimeSpace]] = runtime_space,
 ) -> bool:
     """
     Record the id and the agent's pid under the launched agent profile's name
@@ -325,6 +372,13 @@ def record_agent_session(
             return False
         session = pane_session(env)
         if session is None or not session.first or state_db.agent_session_name(*pane_space) != session.name:
+            return False
+        space = pane_space
+        agent_pid = hook_agent
+    elif env.get("PAPPARDELLE_BACKEND", "tmux") != "tmux" and not daemons and pane_space is not None:
+        if sole_agent_run(below_host(chain)) is None:
+            return False
+        if current_space(env, pane_space.repo) != RuntimeSpace(pane_space.key, "agent"):
             return False
         space = pane_space
         agent_pid = hook_agent

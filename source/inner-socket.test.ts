@@ -15,6 +15,7 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testTmuxState, type TestState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {launchArgv} from './agent-launch.ts';
 import {
 	sessionNamesFor,
 	sessionPrefix,
@@ -61,6 +62,12 @@ const NOTHING: ProtectedSessions = {names: new Set(), keys: new Set()};
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TMUX_SOURCE = readFileSync(join(__dirname, 'tmux.ts'), 'utf-8');
+const TMUX_SEND_SOURCE = readFileSync(join(__dirname, 'tmux-send.ts'), 'utf-8');
+const BACKENDS_SOURCE = readFileSync(join(__dirname, 'backends.ts'), 'utf-8');
+const COMPANION_LAUNCH =
+	/function companionLaunch\([^]*?\n}\n/.exec(
+		readFileSync(join(__dirname, 'agent-launch.ts'), 'utf-8'),
+	)?.[0] ?? '';
 
 test('INNER_SOCKET is pappardelle_inner', () => {
 	expect(INNER_SOCKET).toBe('pappardelle_inner');
@@ -118,23 +125,16 @@ test('every per-issue new-session carries the space session environment', () => 
 	const agent =
 		TMUX_SOURCE.match(/innerTmuxArgs\(\[\s*['"]new-session['"][^\]]*\]/g) ?? [];
 	expect(agent.length).toBe(1);
-	expect(agent[0]!.includes('...spaceSessionEnvArgs(issueKey)')).toBe(true);
-	expect(
-		COMPANION_BUILDER.includes('...spaceSessionEnvArgs(issueKey, repoName)'),
-	).toBe(true);
+	expect(agent[0]!.includes('...envFlags(launch.env)')).toBe(true);
+	expect(COMPANION_BUILDER.includes('...envFlags(launch.env)')).toBe(true);
 });
 
 test('companion session launches the configurable command, never a hardcoded git UI', () => {
 	// STA-1464: the companion pane runs `companionCommand` (resolved from
 	// config, default gitui) — not a hardcoded tool. Guard against a regression
 	// that reintroduces a literal `lazygit`/`gitui` invocation here.
-	expect(
-		TMUX_SOURCE,
-		'ensureCompanionSession must launch the companionCommand variable',
-	).toMatch(
-		/companionSessionArgs\(\s*issueKey,\s*sessionName,\s*worktreePath,\s*companionCommand,/,
-	);
-	expect(COMPANION_BUILDER).toMatch(/buildShellLaunchArgs\(command\b/);
+	expect(COMPANION_LAUNCH).toMatch(/\{\s*command,/);
+	expect(COMPANION_BUILDER).toMatch(/launchArgv\(launch\b/);
 	expect(
 		TMUX_SOURCE,
 		'the companion command must come from config (DEFAULT_COMPANION_COMMAND lives in config.ts), not a tmux.ts literal',
@@ -145,10 +145,11 @@ test('companion session launches nothing when the command is empty (plain shell)
 	// An empty companion_command means "leave a plain shell", so with no resume
 	// launch the session is created with tmux's default shell rather than a
 	// launch wrapper.
+	expect(launchArgv({command: '', reportExit: false})).toStrictEqual([]);
 	expect(
-		COMPANION_BUILDER,
-		'the companion builder must skip the launch args for an empty command',
-	).toMatch(/command\.trim\(\)\s*===\s*''\s*&&\s*!launch\s*\?\s*\[\]/);
+		launchArgv({command: ' ', reportExit: false}, {tokenFile: '/t'}),
+		'a plain shell still needs the wrapper to hand it its OSC 7577 token',
+	).not.toStrictEqual([]);
 });
 
 test('no bare `tmux new-session -d` survives for per-issue sessions', () => {
@@ -268,17 +269,14 @@ test('kill-session for per-issue sessions routes through innerTmuxArgs', () => {
 });
 
 test('pappardelle send resolves and pastes on the inner socket by default', () => {
-	// sendToSpaceAgent and resolveInnerSessionTarget accept a runner for tests;
-	// production must default to the inner-socket runner or relays land on the
-	// default socket, where no per-issue session exists.
-	expect(TMUX_SOURCE).toMatch(
+	// The tmux runtime accepts a runner for tests;
+	// production must use the inner-socket runner or relays land on the default
+	// socket, where no per-issue session exists.
+	expect(TMUX_SEND_SOURCE).toMatch(
 		/const defaultInnerSendRunner = spawnTmuxRunnerAsync\(innerTmuxArgs\)/,
 	);
-	expect(TMUX_SOURCE).toMatch(
-		/export async function resolveInnerSessionTarget\([^)]*runner: SendTmuxRunner = defaultInnerSendRunner/,
-	);
-	expect(TMUX_SOURCE).toMatch(
-		/export async function sendToSpaceAgent[\s\S]*?options\.runner \?\? defaultInnerSendRunner/,
+	expect(BACKENDS_SOURCE).toMatch(
+		/export function processBackendDeps[\s\S]*?send: defaultInnerSendRunner/,
 	);
 });
 

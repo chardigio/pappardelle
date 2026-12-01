@@ -3,7 +3,6 @@
 // Each test file gets a database of its own: the files share one throwaway
 // HOME (scripts/unit-tests.ts).
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {afterAll, beforeEach, expect} from 'bun:test';
 import {
@@ -11,11 +10,12 @@ import {
 	setDefaultStateDbPathForTests,
 	stateDbPath,
 } from '../../source/state-db.ts';
+import {stateDirPrefix} from './temp-dir.ts';
 
 // Not an environment variable: a CLI that a test starts under a throwaway
 // HOME has to keep its database there, apart from every other test's. The
 // status daemon's socket is beside the database, so this moves it too.
-const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-test-state-'));
+const directory = fs.mkdtempSync(stateDirPrefix());
 setDefaultStateDbPathForTests(path.join(directory, 'state.db'));
 // A preload's afterAll runs after the file's own, so nothing the file still
 // closes is removed under it.

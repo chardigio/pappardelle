@@ -121,18 +121,26 @@ export function fitSidePanes(
 // ============================================================================
 
 /**
- * Layout configuration returned by calculateLayoutForSize
+ * Layout configuration returned by calculateLayoutForSize: heights when
+ * stacked, widths side by side.
  */
-export interface LayoutConfig {
-	direction: 'horizontal' | 'vertical';
-	// For horizontal layout: widths
-	listWidth?: number;
-	agentWidth?: number;
-	companionWidth?: number;
-	// For vertical layout: heights
-	listHeight?: number;
-	agentHeight?: number;
-}
+export type LayoutConfig =
+	| {
+			direction: 'vertical';
+			listHeight: number;
+			agentHeight: number;
+			listWidth?: undefined;
+			agentWidth?: undefined;
+			companionWidth?: undefined;
+	  }
+	| {
+			direction: 'horizontal';
+			listWidth: number;
+			agentWidth: number;
+			companionWidth: number;
+			listHeight?: undefined;
+			agentHeight?: undefined;
+	  };
 
 // ============================================================================
 // Pure Layout Calculation Functions

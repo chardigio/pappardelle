@@ -3,7 +3,7 @@ import {Fragment} from 'react';
 import {typedText} from '../key-press.ts';
 import {textAttributes, terminalColor, dimText} from '../tui-style.ts';
 
-import type {LogEntry} from '../logger.ts';
+import {isErrorEntry, type LogEntry} from '../logger.ts';
 import Gap from './Gap.tsx';
 
 interface Props {
@@ -20,6 +20,8 @@ export default function ErrorDialog({
 	onClear,
 	isFullHeight,
 }: Props) {
+	const errorCount = errors.filter(entry => isErrorEntry(entry)).length;
+	const noticeCount = errors.length - errorCount;
 	useKeyboard(event => {
 		if (event.name === 'escape') {
 			onClose();
@@ -45,7 +47,9 @@ export default function ErrorDialog({
 					attributes={textAttributes({bold: true})}
 					fg={terminalColor('red')}
 				>
-					Errors ({errors.length})
+					Errors ({errorCount})
+					{noticeCount > 0 &&
+						` · ${noticeCount} notice${noticeCount === 1 ? '' : 's'}`}
 				</text>
 				<text {...dimText()}>
 					<span fg={terminalColor('yellow')}>c</span> clear{' '}
@@ -66,7 +70,13 @@ export default function ErrorDialog({
 							<box flexDirection="row">
 								<text
 									flexShrink={1}
-									fg={terminalColor(entry.level === 'error' ? 'red' : 'yellow')}
+									fg={terminalColor(
+										entry.level === 'error'
+											? 'red'
+											: entry.level === 'notice'
+												? 'cyan'
+												: 'yellow',
+									)}
 								>
 									[{entry.component}]
 								</text>

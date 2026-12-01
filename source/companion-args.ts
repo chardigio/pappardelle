@@ -1,4 +1,5 @@
 import {parseArgs} from 'node:util';
+import {parseAgentKeys, type AgentKey} from './agent-keys.ts';
 import {
 	DEFAULT_SPLIT,
 	isPaneName,
@@ -35,7 +36,7 @@ export type CompanionCommand =
 			space?: string;
 			pane: string;
 			enter: boolean;
-			keys: string[];
+			keys: AgentKey[];
 			text?: string;
 	  }
 	| {verb: 'read'; space?: string; pane: string; lines: number}
@@ -60,7 +61,7 @@ const companionHelp = `
 
 	Changes the companion pane of a Pappardelle space. Every verb takes
 	--space KEY and defaults to $PAPPARDELLE_SPACE. Only the space's companion
-	session is ever touched, never its agent session.
+	is ever touched, never its agent.
 
 	With no verb, the arguments are a command for the main pane of this
 	space's own companion: \`pappardelle companion hunk diff --watch\` is
@@ -71,15 +72,16 @@ const companionHelp = `
 	(\`run -- 'make 2>&1 | less'\`). Several arguments are quoted one by one.
 
 	Pane names are lowercase letters, digits and dashes. Each pane other than
-	main is a tmux session of its own, which the TUI shows in a framed pane
-	of its own beside the companion. --size counts that whole pane, frame
-	included, in cells or as a percentage of the companion column.
+	main runs on its own, and the TUI shows it in a pane of its own beside the
+	companion. --size counts that whole pane, frame included, in cells or as a
+	percentage of the companion column.
 
 	Commands
 	  run     Run a command in pane NAME (default main). An existing pane is
 	          restarted with the command; a missing one is split off main
-	  keys    Type text into a pane and press Enter (--no-enter skips it),
-	          or send tmux key names such as Escape, C-c, q with --keys
+	  keys    Type text into a pane and press Enter (--no-enter skips it,
+	          under tmux only), or press tmux key names such as Escape, C-c,
+	          M-Enter, C-Left, F5, PageUp or one character with --keys
 	  read    Print the last N lines of a pane (default 50)
 	  resize  Resize pane NAME along the way it was split
 	  close   Close pane NAME. main can't be closed; run something else in it
@@ -250,9 +252,16 @@ export function parseCompanionArgs(argv: readonly string[]): CompanionCommand {
 			);
 			if (values.help) return {verb: 'help', text: companionHelp};
 			const words = [...positionals, ...(afterDash ?? [])];
-			const keys = values.keys ?? [];
-			if (keys.length > 0 && words.length > 0) {
+			const names = values.keys ?? [];
+			if (names.length > 0 && words.length > 0) {
 				throw new CompanionUsageError('Pass text or --keys, not both');
+			}
+
+			const parsed = parseAgentKeys(names);
+			if (parsed.kind === 'invalid') {
+				throw new CompanionUsageError(
+					`Unknown key ${JSON.stringify(parsed.name)}; ${parsed.hint}`,
+				);
 			}
 
 			return {
@@ -260,7 +269,7 @@ export function parseCompanionArgs(argv: readonly string[]): CompanionCommand {
 				space: values.space,
 				pane: paneName(values.pane),
 				enter: !values['no-enter'],
-				keys,
+				keys: parsed.keys,
 				text: words.length > 0 ? words.join(' ') : undefined,
 			};
 		}

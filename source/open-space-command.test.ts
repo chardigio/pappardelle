@@ -231,6 +231,8 @@ test('CLI saves a normalized issue from a non-TTY sous-chef invocation', async (
 	const spaces = await gatherSpaces({
 		repoName: 'project',
 		...f.stores(),
+		runtime: {agents: async () => ({kind: 'agents', facts: new Map()})},
+		tmuxDetails: null,
 		home: f.home,
 		fetchTitles: async () => new Map(),
 		gitSummary: async () => null,

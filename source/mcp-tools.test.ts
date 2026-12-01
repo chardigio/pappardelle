@@ -1,9 +1,11 @@
 // Tool inputs against the real CLI parsers, so a flag renamed on one side
 // fails here instead of at an agent's first call.
+import {tmuxBackendOver} from '../test/helpers/tmux-status.ts';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {z} from 'zod';
 import {testState} from '../test/helpers/state.ts';
 import {runAgentProfileCommand} from './agent-profile-command.ts';
 import {parseCli, parseSendArgs, subcommandGate} from './cli-args.ts';
@@ -85,7 +87,10 @@ test('companion_press_keys presses names in order', () => {
 			.command,
 	).toMatchObject({
 		verb: 'keys',
-		keys: ['q', 'Escape'],
+		keys: [
+			{kind: 'char', char: 'q'},
+			{kind: 'named', name: 'Escape'},
+		],
 		space: 'STA-1',
 		pane: 'main',
 	});
@@ -171,7 +176,11 @@ test('space_get maps onto space get, and all onto space list', async () => {
 			daos: () => state.daos,
 			env: {PAPPARDELLE_SPACE: 'STA-1'},
 			cwd: '/',
-			runner: () => ({status: 1, stdout: ''}),
+			backend: () =>
+				tmuxBackendOver(state.daos.spaceIdentities, () => ({
+					status: 1,
+					stdout: '',
+				})),
 			gitBranch: async () => null,
 			resolveKey: raw => raw,
 			out: text => outputs.push(text),
@@ -280,6 +289,19 @@ test('space_press_keys sends repeated --keys', () => {
 		keys: ['Escape', 'S-Tab'],
 		force: false,
 	});
+});
+
+test('space_press_keys and space_answer refuse a name that is no key, naming the keys there are', () => {
+	for (const name of ['space_press_keys', 'space_answer']) {
+		const tool = MCP_TOOLS.find(candidate => candidate.name === name)!;
+		const parsed = z
+			.object(tool.inputSchema)
+			.safeParse({key: 'STA-1', keys: ['Escape', 'Esc']});
+		expect(parsed.success, name).toBe(false);
+		expect(parsed.error?.issues[0]?.message, name).toMatch(
+			/Unknown key "Esc"; valid keys: Enter, Escape/,
+		);
+	}
 });
 
 test('space_open keeps a description that starts with a dash as the input', () => {

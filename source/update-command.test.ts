@@ -7,10 +7,13 @@ import {
 	tuiStateRoot,
 	restarted,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
+import type {RailTools} from './backend-port.ts';
 import {runUpdateCommand, type UpdateCommandDeps} from './update-command.ts';
 
 type Harness = {
 	deps: UpdateCommandDeps;
+	installs: () => number;
 	sessions: string[];
 	tmuxCalls: string[][];
 	printed: string[];
@@ -27,12 +30,16 @@ function harness(
 		currentSession?: string | null;
 		isTTY?: boolean;
 		confirmAnswer?: boolean;
+		railTools?: RailTools | null;
+		/** What the config's `backend:` names, when it is no backend. */
+		invalidBackend?: string;
 	} = {},
 ): Harness {
 	const {repoStateRoot, tuiMarker} = tuiStateRoot(options.repos ?? []);
 
 	const printed: string[] = [];
 	const confirmCalls: string[] = [];
+	let installs = 0;
 	const {tmux, calls: tmuxCalls} = fakeTuiTmux({
 		tuiMarker,
 		sessions: options.sessions,
@@ -41,13 +48,30 @@ function harness(
 	});
 
 	return {
+		installs: () => installs,
 		sessions: options.sessions ?? [],
 		tmuxCalls,
 		printed,
 		confirmCalls,
 		deps: {
 			installedVersion: 'v1.2.3',
-			runInstaller: () => options.installerStatus ?? 0,
+			rail:
+				options.invalidBackend === undefined
+					? {
+							kind: 'chosen',
+							backend: {
+								name: options.railTools === null ? 'herdr' : 'tmux',
+								railTools:
+									options.railTools === undefined
+										? TMUX_RAIL
+										: options.railTools,
+							},
+						}
+					: {kind: 'invalid', message: options.invalidBackend},
+			runInstaller() {
+				installs++;
+				return options.installerStatus ?? 0;
+			},
 			tmux,
 			repoStateRoot,
 			knownRepos: () => options.repos ?? [],
@@ -68,6 +92,13 @@ function harness(
 }
 
 const SHIM = "'/home/me/.local/bin/pappardelle'";
+
+/** Rail tools nothing in these tests calls: the update restarts TUIs itself. */
+const TMUX_RAIL: RailTools = {
+	restart: () => unreachable('the update restarts TUIs itself'),
+	panes: () => unreachable('the update lists no panes'),
+	focusLog: () => unreachable('the update watches no focus'),
+};
 
 function restartedTuis(h: Harness): string[] {
 	return restarted(h.tmuxCalls, h.sessions);
@@ -251,4 +282,39 @@ test('the restart command is chosen after the install, which is what creates the
 	await runUpdateCommand({restartTuis: true}, h.deps);
 
 	expect(h.tmuxCalls.find(args => args[0] === 'kill-pane')!.at(-1)).toBe(SHIM);
+});
+
+test('under a backend with no rail tools, an update installs and asks no TUI to restart', async () => {
+	const h = harness({
+		sessions: ['pappardelle-app'],
+		repos: ['app'],
+		railTools: null,
+		isTTY: true,
+		confirmAnswer: true,
+	});
+
+	expect(await runUpdateCommand({}, h.deps)).toBe(0);
+	expect(await runUpdateCommand({restartTuis: true}, h.deps)).toBe(1);
+	expect(h.confirmCalls).toEqual([]);
+	expect(restartedTuis(h)).toEqual([]);
+	expect(h.printed.at(-1)).toContain('is not supported under backend: herdr');
+});
+
+test('with no valid backend an update still installs, and only --restart-tuis says why it restarts nothing', async () => {
+	const h = harness({
+		sessions: ['pappardelle-app'],
+		repos: ['app'],
+		isTTY: true,
+		confirmAnswer: true,
+		invalidBackend: 'backend: hc is not a backend',
+	});
+
+	expect(await runUpdateCommand({}, h.deps)).toBe(0);
+	expect(await runUpdateCommand({restartTuis: false}, h.deps)).toBe(0);
+	expect(h.printed.join('\n')).not.toContain('hc is not a backend');
+	expect(await runUpdateCommand({restartTuis: true}, h.deps)).toBe(2);
+	expect(h.printed.at(-1)).toContain('backend: hc is not a backend');
+	expect(h.installs()).toBe(3);
+	expect(h.confirmCalls).toEqual([]);
+	expect(restartedTuis(h)).toEqual([]);
 });

@@ -167,8 +167,8 @@ tmuxTest(
 			'fixture-AB',
 			'sleep 60',
 		]);
-		expect(await innerKillSession('fixture-A', run)).toBe(true);
-		expect(await innerKillSession('fixture-A', run)).toBe(true);
+		expect(await innerKillSession('fixture-A', run)).toEqual({kind: 'killed'});
+		expect(await innerKillSession('fixture-A', run)).toEqual({kind: 'killed'});
 		const {stdout} = await execFileAsync('tmux', [
 			'-S',
 			socket,
@@ -177,7 +177,7 @@ tmuxTest(
 			'#{session_name}',
 		]);
 		expect(stdout.trim()).toBe('fixture-AB');
-		expect(await innerKillSession('fixture-AB', run)).toBe(true);
-		expect(await innerKillSession('fixture-AB', run)).toBe(true);
+		expect(await innerKillSession('fixture-AB', run)).toEqual({kind: 'killed'});
+		expect(await innerKillSession('fixture-AB', run)).toEqual({kind: 'killed'});
 	},
 );

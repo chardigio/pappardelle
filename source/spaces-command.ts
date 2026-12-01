@@ -14,14 +14,8 @@ import {
 	type StoredClaudeStatus,
 } from './claude-status.ts';
 import type {PappardelleConfig} from './config.ts';
+import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
-import {
-	listStatusPanes,
-	type LocatedStatusPane,
-	type ProgramStatusDao,
-	type ProgramStatusSnapshot,
-	type StatusPane,
-} from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {
@@ -71,7 +65,16 @@ export type SpaceEntry = {
 };
 
 export type SpacesReport =
-	| {totalSpaces: number; spaces: SpaceEntry[]; timestamp: number}
+	| {
+			totalSpaces: number;
+			spaces: SpaceEntry[];
+			timestamp: number;
+			/**
+			 * Why the terminal runtime could not be asked which agents run; each
+			 * status is then the hook's last record. Absent when it answered.
+			 */
+			runtimeUnavailable?: string;
+	  }
 	| {error: string; spaces: []};
 
 export interface SpacesDeps {
@@ -79,7 +82,8 @@ export interface SpacesDeps {
 	registry: Pick<SpaceRegistryDao, 'openSpaces'>;
 	spaceIdentities: Pick<SpaceIdentityDao, 'get'>;
 	claudeStatus: Pick<ClaudeStatusDao, 'readableKey' | 'readState'>;
-	programStatus?: Pick<ProgramStatusDao, 'read'>;
+	runtime: Pick<TerminalRuntime, 'agents'>;
+	tmuxDetails: TmuxDetails | null;
 	spaceState: Pick<SpaceStateDao, 'read'>;
 	issueMeta: Pick<IssueMetaDao, 'read'>;
 	agentSessions?: Pick<AgentSessionsDao, 'read'>;
@@ -88,7 +92,6 @@ export interface SpacesDeps {
 	now?: number;
 	fetchTitles: (keys: string[]) => Promise<Map<string, string | null>>;
 	gitSummary: (worktreePath: string) => Promise<GitSummary | null>;
-	listStatusPanes?: (socket: string) => Promise<Map<string, LocatedStatusPane>>;
 	titleTimeoutMs?: number;
 }
 
@@ -180,18 +183,17 @@ function oscStatusLabel(info: ProgramStatusInfo): ClaudeStatus {
 
 function spaceStatusFields(
 	stored: StoredClaudeStatus,
-	snapshot: ProgramStatusSnapshot | null,
-	pane: StatusPane | null,
+	facts: AgentFacts | null,
 ): Pick<SpaceEntry, 'status' | 'currentTool' | 'lastUpdate' | 'sessionId'> {
 	const hook = stored.kind === 'state' ? stored.state : null;
-	if (snapshot?.authoritative && pane) {
+	if (facts?.reported?.authoritative) {
+		const {reported} = facts;
 		const merged = mergeProgramStatus(
 			hook ? statusInfo(hook) : null,
-			snapshot,
-			pane,
+			reported,
 		)!;
 		const status: ClaudeStatus =
-			snapshot.exited || pane.dead
+			reported.exited || facts.exited
 				? 'ended'
 				: hook?.status === 'ended' || hook?.status === 'compacting'
 					? hook.status
@@ -200,8 +202,8 @@ function spaceStatusFields(
 			status,
 			currentTool: status === 'ended' ? null : (merged.tool ?? null),
 			lastUpdate: hook
-				? Math.max(snapshot.updatedAt, hook.lastUpdate)
-				: snapshot.updatedAt,
+				? Math.max(reported.updatedAt, hook.lastUpdate)
+				: reported.updatedAt,
 			...(hook ? {sessionId: hook.sessionId} : {}),
 		};
 	}
@@ -273,18 +275,9 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 		new Map<string, string | null>(),
 	);
 
-	const paneReader = deps.listStatusPanes ?? listStatusPanes;
-	const panesBySocket = new Map<string, Map<string, LocatedStatusPane>>();
-	if (deps.programStatus) {
-		const sockets = new Set(
-			[...identities.values()].map(identity => identity.tmux.socket),
-		);
-		await Promise.all(
-			[...sockets].map(async socket => {
-				panesBySocket.set(socket, await paneReader(socket));
-			}),
-		);
-	}
+	const listed = await deps.runtime.agents(repoName);
+	const agents =
+		listed.kind === 'agents' ? listed.facts : new Map<string, AgentFacts>();
 
 	const entries = await Promise.all(
 		keys.map(async (name): Promise<SpaceEntry> => {
@@ -292,23 +285,13 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 			const identity = identities.get(name);
 			const state = deps.spaceState.read(name);
 			const {kind} = resolveSpaceAgentKind(name, state, deps.config);
-			const pane = identity
-				? (panesBySocket
-						.get(identity.tmux.socket)
-						?.get(identity.tmux.agentSession)?.pane ?? null)
-				: null;
-
-			const [stored, snapshot] = await Promise.all([
+			const stored =
 				kind === 'claude'
-					? deps.claudeStatus.readState(
+					? await deps.claudeStatus.readState(
 							await deps.claudeStatus.readableKey(repoName, name),
 						)
-					: Promise.resolve({kind: 'none'} as const),
-				deps.programStatus && pane
-					? deps.programStatus.read(name, pane)
-					: Promise.resolve(null),
-			]);
-			Object.assign(entry, spaceStatusFields(stored, snapshot, pane));
+					: ({kind: 'none'} as const);
+			Object.assign(entry, spaceStatusFields(stored, agents.get(name) ?? null));
 
 			if (entry.lastUpdate)
 				entry.minutesAgo = roundTenth((now - entry.lastUpdate) / 60_000);
@@ -359,7 +342,9 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 				entry.logMinutesAgo = roundTenth((now - log.mtimeMs) / 60_000);
 			}
 
-			entry.tmuxSession = identity?.tmux.agentSession ?? null;
+			entry.tmuxSession =
+				deps.tmuxDetails?.sessions({repo: repoName, key: name})?.agentSession ??
+				null;
 			entry.prUrl = prUrl;
 			entry.git =
 				worktree && fs.existsSync(worktree)
@@ -372,7 +357,14 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	);
 
 	entries.sort((a, b) => (b.lastUpdate ?? 0) - (a.lastUpdate ?? 0));
-	return {totalSpaces: keys.length, spaces: entries, timestamp: now};
+	return {
+		totalSpaces: keys.length,
+		spaces: entries,
+		timestamp: now,
+		...(listed.kind === 'unavailable'
+			? {runtimeUnavailable: listed.reason}
+			: {}),
+	};
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -448,35 +440,41 @@ function age(minutes: number | undefined): string {
 
 export function formatSpaces(report: SpacesReport): string {
 	if ('error' in report) return report.error;
-	if (report.spaces.length === 0) return 'No open spaces';
-	return report.spaces
-		.map(space => {
-			const recap = isRecord(space.recap) ? space.recap : {};
-			const title =
-				space.title ??
-				(typeof recap['customTitle'] === 'string' ? recap['customTitle'] : '');
-			const flags = [
-				space.git && space.git.ahead > 0 ? `+${space.git.ahead} commits` : '',
-				space.git && space.git.untracked > 0
-					? `+${space.git.untracked} new files`
-					: '',
-				space.pipeline === 'failing' ? '[pipeline red]' : '',
-				typeof space.unresolvedCommentCount === 'number' &&
-				space.unresolvedCommentCount > 0
-					? `[${space.unresolvedCommentCount} unresolved]`
-					: '',
-			];
-			return [space.name, space.status, age(space.minutesAgo), title, ...flags]
-				.filter(Boolean)
-				.join('  ');
-		})
-		.join('\n');
+	const notice =
+		report.runtimeUnavailable === undefined
+			? []
+			: [
+					`Could not ask the terminal runtime about the agents (${report.runtimeUnavailable}); each status is the hook's last record`,
+				];
+	if (report.spaces.length === 0)
+		return [...notice, 'No open spaces'].join('\n');
+	const lines = report.spaces.map(space => {
+		const recap = isRecord(space.recap) ? space.recap : {};
+		const title =
+			space.title ??
+			(typeof recap['customTitle'] === 'string' ? recap['customTitle'] : '');
+		const flags = [
+			space.git && space.git.ahead > 0 ? `+${space.git.ahead} commits` : '',
+			space.git && space.git.untracked > 0
+				? `+${space.git.untracked} new files`
+				: '',
+			space.pipeline === 'failing' ? '[pipeline red]' : '',
+			typeof space.unresolvedCommentCount === 'number' &&
+			space.unresolvedCommentCount > 0
+				? `[${space.unresolvedCommentCount} unresolved]`
+				: '',
+		];
+		return [space.name, space.status, age(space.minutesAgo), title, ...flags]
+			.filter(Boolean)
+			.join('  ');
+	});
+	return [...notice, ...lines].join('\n');
 }
 
 export async function runSpacesCommand(
 	options: Omit<
 		SpacesDeps,
-		'fetchTitles' | 'gitSummary' | 'now' | 'listStatusPanes' | 'titleTimeoutMs'
+		'fetchTitles' | 'gitSummary' | 'now' | 'titleTimeoutMs'
 	> & {
 		json: boolean;
 		out: (text: string) => void;
@@ -494,5 +492,5 @@ export async function runSpacesCommand(
 		gitSummary: worktreeGitSummary,
 	});
 	out(json ? JSON.stringify(report, null, 2) : formatSpaces(report));
-	return 0;
+	return 'runtimeUnavailable' in report ? 1 : 0;
 }

@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import type {ClaudeSessionState} from '../../source/claude-status.ts';
 import {statusSocket} from '../../source/program-status-monitor.ts';
@@ -19,6 +18,7 @@ import {
 } from '../../source/state-db.ts';
 import {initTmuxState} from '../../source/tmux.ts';
 import {sendHookEvent, serveTestHub} from './status-daemon.ts';
+import {stateDirPrefix} from './temp-dir.ts';
 import {teardown, type Cleanup} from './teardown.ts';
 import {until} from './wait.ts';
 
@@ -51,8 +51,7 @@ export function testState(
 	const cleanup = options.cleanup ?? teardown;
 	const repo = options.repo ?? 'repo';
 	const stateDir =
-		options.stateDir ??
-		fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'papp-test-state-')));
+		options.stateDir ?? fs.realpathSync(fs.mkdtempSync(stateDirPrefix()));
 	fs.mkdirSync(stateDir, {recursive: true});
 	serveTestHub(statusSocketPath(stateDir), cleanup);
 	const daos = createStateDaos({

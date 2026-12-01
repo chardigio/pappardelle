@@ -126,7 +126,7 @@ function fixture(python: boolean, staleNode = false) {
 			worker,
 			`
 import {execFileSync} from 'node:child_process';
-import {ensureAgentSession, initTmuxState} from ${JSON.stringify(pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
+import {agentStartPolicy, ensureAgentSession, initTmuxState} from ${JSON.stringify(pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
 import {createStateDaos} from ${JSON.stringify(pathToFileURL(path.join(project, 'source/state-daos.ts')).href)};
 import {buildSpawnEnv} from ${JSON.stringify(pathToFileURL(path.join(project, 'source/spawn-env.ts')).href)};
 import {newSpaceIdentity} from ${JSON.stringify(pathToFileURL(path.join(project, 'source/space-identity.ts')).href)};
@@ -136,7 +136,8 @@ const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(stateDir)
 initTmuxState(daos);
 await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: statusSocket()}));
 if (${JSON.stringify(launcher)} === 'tui') {
-  if (!await ensureAgentSession('TEST-1', process.cwd(), false, undefined, profile)) throw new Error('Launch failed');
+  const launched = await ensureAgentSession('TEST-1', agentStartPolicy('TEST-1', {worktreePath: process.cwd(), skipPermissions: false, profile}));
+  if (launched.kind !== 'started' && launched.kind !== 'running') throw new Error('Launch failed');
 } else {
   // idow records the agent profile before it starts the session.
   await daos.spaceState.write('TEST-1', {agentProfile: {name: profile.name, isClaude: profile.isClaude}});
@@ -144,7 +145,7 @@ if (${JSON.stringify(launcher)} === 'tui') {
     '--issue-key', 'TEST-1', '--repo-name', 'repo', '--worktree', process.cwd(),
     '--agent-session', 'agent-repo-TEST-1', '--companion-session', 'companion-repo-TEST-1', '--legacy-agent-session', 'claude-repo-TEST-1', '--companion-command', '',
     '--agent-command', profile.command, '--agent-args', profile.args, '--agent-is-claude', String(profile.isClaude),
-    '--agent-resume-args', ''], {env: {...buildSpawnEnv(process.cwd(), process.cwd()), ...(${JSON.stringify(launcher)} === 'compiled-shell' ? {PAPPARDELLE_BUN: '', PAPPARDELLE_EXECUTABLE: ${JSON.stringify(path.join(project, 'dist/pappardelle'))}} : {})}});
+    '--agent-resume-args', ''], {env: {...buildSpawnEnv(process.cwd(), process.cwd(), 'tmux'), ...(${JSON.stringify(launcher)} === 'compiled-shell' ? {PAPPARDELLE_BUN: '', PAPPARDELLE_EXECUTABLE: ${JSON.stringify(path.join(project, 'dist/pappardelle'))}} : {})}});
 }
 `,
 		);

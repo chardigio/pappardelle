@@ -45,6 +45,7 @@ export interface ReadyWork {
 export function useReadyWork(
 	tracker: IssueTrackerProvider | null,
 	isActive: boolean,
+	popupAvailable: boolean,
 ): ReadyWork {
 	const [issues, setIssues] = useState<TrackerIssue[]>([]);
 	// Resolved up front so trackers without a ready query never flash a loading
@@ -121,7 +122,7 @@ export function useReadyWork(
 		if (openKeyActive && input === OPEN_KEY) {
 			// Read-only, so the cursor stays where it is: the popup is a detour
 			// on the way to picking this row up, not a replacement for it.
-			void openIssueForKey(issue.identifier).then(result => {
+			void openIssueForKey(issue.identifier, {popupAvailable}).then(result => {
 				setErrorMessage(result.ok ? null : result.message);
 			});
 		}

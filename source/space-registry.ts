@@ -5,6 +5,7 @@
 // that drops another's space destroys work. Each change is its own write
 // transaction in the state database (space-registry-sqlite.ts).
 
+import type {LiveSpaces} from './backend-port.ts';
 import type {Unreadable} from './state-db.ts';
 
 export type SpacePhase = 'starting' | 'open' | 'closing';
@@ -30,8 +31,8 @@ export type ProtectedSpaces =
 export type SettleDeps = {
 	/** Closes this process is still running. */
 	closing: Pick<ReadonlySet<string>, 'has'>;
-	/** Every live inner tmux session, or null when tmux did not answer. */
-	liveSessions: () => ReadonlySet<string> | null;
+	/** The spaces whose programs are running. */
+	liveSpaces: () => Promise<LiveSpaces>;
 };
 
 /**

@@ -7,7 +7,8 @@ import path from 'node:path';
 import {format, stripVTControlCharacters} from 'node:util';
 import sonicBoom from 'sonic-boom';
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+/** `notice`: something the person should read that is not a fault. */
+export type LogLevel = 'debug' | 'info' | 'notice' | 'warn' | 'error';
 
 export interface LogEntry {
 	timestamp: string;
@@ -307,8 +308,8 @@ function log(
 
 	sink.write(entry);
 
-	// Add errors and warnings to recent errors for TUI display
-	if (level === 'error' || level === 'warn') {
+	// Errors, warnings and notices are listed in the TUI
+	if (level === 'error' || level === 'warn' || level === 'notice') {
 		addToRecentErrors(entry);
 	}
 }
@@ -318,11 +319,17 @@ export function createLogger(component: string) {
 	return {
 		debug: (message: string) => log('debug', component, message),
 		info: (message: string) => log('info', component, message),
+		notice: (message: string) => log('notice', component, message),
 		warn: (message: string, error?: Error) =>
 			log('warn', component, message, error),
 		error: (message: string, error?: Error) =>
 			log('error', component, message, error),
 	};
+}
+
+/** Whether a listed entry is a fault the rail counts, rather than a notice. */
+export function isErrorEntry(entry: LogEntry): boolean {
+	return entry.level !== 'notice';
 }
 
 // Subscribe to error updates for TUI display

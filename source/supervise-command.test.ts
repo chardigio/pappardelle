@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {keyName} from './agent-keys.ts';
 import {parseSuperviseArgs, SuperviseUsageError} from './supervise-args.ts';
 import type {AgyQuotaResult} from './supervise-command.ts';
 import {
@@ -15,10 +16,12 @@ import type {ClassifierVerdict} from './approve-classifier.ts';
 import type {ClaudeSessionState, ClaudeStatusInfo} from './claude-status.ts';
 import type {Hold} from './holds.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
+import type {ProgramStatusDao} from './program-status-monitor.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testState} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 
 const fixtures = path.join(
 	import.meta.dirname,
@@ -68,11 +71,14 @@ function harness(
 		readSnapshot,
 		paneListings,
 		hookStatus = {status: 'unknown'},
+		submitOnly = false,
 	}: {
+		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
+		submitOnly?: boolean;
 		ignoresKeys?: boolean;
 		caller?: string;
 		readAgyQuota?: SuperviseDeps['readAgyQuota'];
-		readSnapshot?: SuperviseDeps['readSnapshot'];
+		readSnapshot?: ProgramStatusDao['read'];
 		paneListings?: string[];
 		hookStatus?: ClaudeStatusInfo;
 	} = {},
@@ -136,16 +142,19 @@ function harness(
 			return sendOutcome;
 		},
 		async sendKeys(_key, keys) {
-			pressed.push(keys);
+			const names = keys.map(key => keyName(key));
+			pressed.push(names);
 			// Moving between question tabs is read back by the test's own screens.
-			const movesTab = keys.every(name => name === 'Right' || name === 'Left');
+			const movesTab = names.every(name => name === 'Right' || name === 'Left');
 			if (!ignoresKeys && !movesTab) redraws = 1;
 			return 'sent';
 		},
 		async typeText(_key, text) {
+			if (submitOnly) return 'unsupported';
 			typed.push(text);
 			return 'sent';
 		},
+		...(submitOnly ? {backend: 'herdr' as const} : {}),
 		async classify(_key, request) {
 			classified.push(request.command);
 			return (
@@ -164,6 +173,10 @@ function harness(
 		}),
 		caller,
 	});
+	if (submitOnly) {
+		deps.runtime = {...deps.runtime, textEntry: {mode: 'submit-only'}};
+	}
+
 	return {
 		pressed,
 		typed,
@@ -587,6 +600,29 @@ test("don't-ask-again is an error even for a command inside the space", async ()
 	expect(h.pressed).toStrictEqual([['2']]);
 });
 
+test('an option the prompt does not list is refused, and one above 9 on a prompt that could not be read, with nothing pressed', async () => {
+	const listed = harness([permission('ls')]);
+	expect(await listed.run('answer', 'STA-1', '--option', '12', '--force')).toBe(
+		1,
+	);
+	expect(listed.pressed).toStrictEqual([]);
+	expect(listed.err.at(-1)).toBe("STA-1's prompt has no option 12");
+
+	const unread = harness(['a prompt the parser does not know'], {
+		hookStatus: {status: 'waiting_for_approval', lastUpdate: Date.now()},
+	});
+	expect(await unread.run('answer', 'STA-1', '--option', '12', '--force')).toBe(
+		1,
+	);
+	expect(unread.pressed).toStrictEqual([]);
+	expect(unread.err.at(-1)).toBe(
+		"Option 12 can't be picked on STA-1's prompt, which could not be read: only 1 to 9 are typed as one key. Check it with `pappardelle screen STA-1`",
+	);
+	// One digit is still one key, typed though the prompt can't be read.
+	await unread.run('answer', 'STA-1', '--option', '2', '--force');
+	expect(unread.pressed).toStrictEqual([['2']]);
+});
+
 test('a Codex command is approved with its y key, wherever the highlight is, and a relative delete held', async () => {
 	const h = harness([fixture('codex-permission-command')]);
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
@@ -854,6 +890,9 @@ test('a timeout past the cap and a missing --until are usage errors', () => {
 	expect(() =>
 		parseSuperviseArgs(['schedule', 'STA-1', '--after-limit', '--keep-going']),
 	).toThrow(SuperviseUsageError);
+	expect(() =>
+		parseSuperviseArgs(['answer', 'STA-1', '--keys', 'Esc']),
+	).toThrow(/Unknown key "Esc"; valid keys: Enter, Escape/);
 });
 
 test('state and answer handle agy question lists without misreading codexDialog', async () => {
@@ -918,6 +957,26 @@ test('agy Write-in row works with --text, refuses pre-filled overwrite, and clos
 	);
 	expect(await optionFromOpen.run('answer', 'STA-1', '--option', '2')).toBe(0);
 	expect(optionFromOpen.pressed).toStrictEqual([['Escape'], ['2']]);
+});
+
+test('a typed answer stops, saying why, under a backend that can only submit text', async () => {
+	const writeIn = [
+		'Question 1/1: Which color do you choose?',
+		'  1. red',
+		'> 2. Write-in...',
+		'',
+		'  Your answer:',
+		'',
+		'  enter Submit · esc Back',
+		'esc to cancel    auto · Gemini 4 Hydrogen · medium',
+	].join('\n');
+	const h = harness([writeIn], {ignoresKeys: true, submitOnly: true});
+	expect(await h.run('answer', 'STA-1', '--text', 'purple')).toBe(1);
+	expect(h.err[0]!).toMatch(
+		/Nothing typed in STA-1: typing an answer without Enter is not supported under backend: herdr/,
+	);
+	expect(h.pressed).toStrictEqual([]);
+	expect(h.typed).toStrictEqual([]);
 });
 
 test('schedule --after-limit, state clearing, wait/watch isolation, and schedule fire re-check for agy quota', async () => {
@@ -1105,7 +1164,9 @@ test('agy trust dialog refuses answer without --force and formats as dialog', as
 
 test('wait returns immediately when the agent has exited or exits mid-wait', async () => {
 	const alreadyExited = harness(['[user@host STA-1]$ '], {
-		paneListings: ['11\t%1\t%1\t42\t0\t1\t42.marker\tbash\n'],
+		paneListings: [
+			'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tbash\t/work\t\n',
+		],
 		hookStatus: {status: 'ended'},
 	});
 	expect(
@@ -1129,8 +1190,8 @@ test('wait returns immediately when the agent has exited or exits mid-wait', asy
 		[fixture('claude-working'), '[user@host STA-1]$ '],
 		{
 			paneListings: [
-				'11\t%1\t%1\t42\t0\t1\t42.marker\tclaude\n',
-				'11\t%1\t%1\t42\t0\t1\t42.marker\tbash\n',
+				'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t/work\t\n',
+				'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tbash\t/work\t\n',
 			],
 			hookStatus: {status: 'ended'},
 		},
@@ -1443,7 +1504,8 @@ test('agy subagent approval banner approves with Escape+C-k / C-k and denies/hol
 });
 
 test('holdPrompt waits for promptless stale OSC blocked to clear before sending, without stalling on a real new screen prompt', async () => {
-	const paneListing = '11\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t1700000000\n';
+	const paneListing =
+		'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t/work\t1700000000\n';
 	const disallowed = fixture('agy-permission-shell').replaceAll(
 		'printf qa > qa.txt',
 		'doctl account get',
@@ -1500,4 +1562,69 @@ test('agy /config, /model and /quota dialogs format as dialog and refuse answer 
 			POLICY_REFUSED_EXIT,
 		);
 	}
+});
+
+test('an unreachable runtime is no answer: every verb that reads the agent says so and fails', async () => {
+	const {schedules} = testState().daos;
+	const {deps, out, err} = superviseDeps({
+		runtime: unreachableHerdrRuntime(),
+		backend: 'herdr',
+		store: () => schedules,
+	});
+	const run = async (...argv: string[]) => runSuperviseCommand(argv, deps);
+
+	for (const argv of [
+		['state', 'STA-1'],
+		['state', 'STA-1', '--json'],
+		['wait', 'STA-1', '--until', 'ready', '--timeout', '5'],
+		['watch', '--timeout', '5'],
+		['watch', 'STA-1', '--timeout', '5'],
+		['screen', 'STA-1'],
+		['queue', 'STA-1', 'later'],
+		['answer', 'STA-1', '--option', '1'],
+		['schedule', 'STA-1', '--after-limit'],
+	]) {
+		expect({argv, exit: await run(...argv)}).toEqual({argv, exit: 1});
+	}
+
+	expect(out).toEqual([]);
+	expect(err).toHaveLength(9);
+	for (const line of err) {
+		expect(line).toContain('hc is not installed');
+		expect(line).toContain('curl -fsSL https://releases.herdr.dev');
+	}
+
+	expect(schedules.queued('STA-1')).toBeNull();
+});
+
+test('a wake-up that fires while the runtime is unreachable keeps its job and tries again later', async () => {
+	const {schedules} = testState().daos;
+	const now = new Date(2026, 10, 9, 12, 0);
+	await schedules.save({
+		kind: 'at',
+		id: 'w1',
+		key: 'STA-1',
+		at: now.toISOString(),
+		message: 'carry on',
+		arm: 0,
+	});
+	const sent: string[] = [];
+	const {deps, out} = superviseDeps({
+		runtime: unreachableHerdrRuntime(),
+		backend: 'herdr',
+		store: () => schedules,
+		async send(_key, text) {
+			sent.push(text);
+			return 'sent';
+		},
+		timers: () => ({create() {}, remove() {}, exists: () => true}),
+	});
+
+	expect(await runSuperviseCommand(['schedule', 'fire', 'w1'], deps)).toBe(0);
+	expect(out).toEqual(['w1: unavailable']);
+	expect(sent).toEqual([]);
+	expect(schedules.load('w1')).toMatchObject({
+		arm: 1,
+		at: new Date(now.getTime() + 5 * 60_000).toISOString(),
+	});
 });

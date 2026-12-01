@@ -5,6 +5,7 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
+import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {getRepoName} from '../source/config.ts';
 import {getRecentErrors} from '../source/logger.ts';
@@ -72,7 +73,9 @@ try {
 	view = await render(
 		React.createElement(App, {
 			daos,
-			paneLayout: null,
+			backend: createBackend('tmux', processBackendDeps(daos)),
+			layout: null,
+			isStandalone: false,
 			commitSha: 'fixture',
 			installedVersion: null,
 			statusReporter: new StatusReporter(() => true),

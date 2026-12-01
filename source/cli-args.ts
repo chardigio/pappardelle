@@ -38,8 +38,9 @@ const helpText = `
 	                   included. Reads stdin when no text is given
 	  close <key>      Close a space, same as x in the TUI
 	  send <key> --keys <key>
-	                   Press tmux key names (Escape, S-Tab, C-c) in the space's
-	                   agent session, in order, without submitting anything.
+	                   Press keys (tmux key names such as Escape, S-Tab, C-c,
+	                   M-Enter, C-Left, F5, PageUp, or one character) in the
+	                   space's agent, in order, without submitting anything.
 	                   Repeat --keys for several
 	  spaces           List open spaces with status, title, PR and branch
 	                   summary (--json for the full record)
@@ -131,7 +132,8 @@ export const SPACE_HELP = `
 	repo, key, phase (starting, open, closing or closed), title, worktreePath,
 	branch, profile, agentSessions, tmux (socket, socketFlag, agentSession,
 	companionSession, agentTarget, companionTarget), panes (agent, companion),
-	prNumber, prLinks, pipeline, unresolvedCommentCount and status. With no
+	prNumber, prLinks, pipeline, unresolvedCommentCount, status and
+	runtimeUnavailable (why the runtime could not be asked, else null). With no
 	key it answers for the space it runs in: PAPPARDELLE_SPACE, else the
 	worktree or main checkout that holds the working directory.
 
@@ -149,6 +151,11 @@ export const SPACE_HELP = `
 	  2  Usage
 	  3  A state store could not be read. space list still prints the
 	     spaces it could read and names each one it could not
+	  4  The terminal runtime could not be asked about the agent. For a
+	     registered space the record is still printed, its status the hook's
+	     last record and runtimeUnavailable saying why; for a key the
+	     registry lacks, nothing is printed, since only the runtime can tell
+	     whether that space is starting
 `;
 
 export const AGENT_PROFILE_USAGE =

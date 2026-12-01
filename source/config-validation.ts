@@ -19,6 +19,7 @@ import {
 	PROMPT_PLACEHOLDER,
 } from './config-launch-flags.ts';
 import {isPaneWidth} from './layout-sizing.ts';
+import {BACKEND_NAMES, parseBackendName} from './backend.ts';
 import {railGroupId, STATUS_CATEGORIES} from './rail-groups.ts';
 import {
 	ANSI_COLOR_NAMES,
@@ -292,6 +293,14 @@ export function configErrors(config: unknown): string[] {
 		typeof cfg['auto_remove_when_done'] !== 'boolean'
 	) {
 		errors.push('auto_remove_when_done: must be a boolean');
+	}
+
+	const {backend} = cfg;
+	if (
+		backend !== undefined &&
+		(typeof backend !== 'string' || parseBackendName(backend) === null)
+	) {
+		errors.push(`backend: must be one of ${BACKEND_NAMES.join(', ')}`);
 	}
 
 	if (cfg['sous_chef'] !== undefined) {

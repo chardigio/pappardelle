@@ -19,7 +19,7 @@ import {
 	type WatchlistReservation,
 	type WatchlistSlots,
 } from './space-registry.ts';
-import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import type {SpaceIdentityDao} from './space-identity.ts';
 import type {StateDb} from './state-db.ts';
 
 type SpaceRow = {key: string; state: SpacePhase; owner_pid: number | null};
@@ -122,29 +122,19 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 				return row.owner_pid === null || !this.isPidAlive(row.owner_pid);
 			});
 		if (unsettled().length === 0) return;
-		const live = deps.liveSessions();
-		if (!live) return;
-		const names = new Map<string, SpaceIdentity>();
+		// Without its names a space's sessions can't be told apart from none,
+		// and dropping its row would hand them to the reaper.
 		for (const row of unsettled()) {
-			const lookup = this.identities.get(row.key);
-			// Without its names a space's sessions can't be told apart from
-			// none, and dropping its row would hand them to the reaper.
-			if (lookup.kind !== 'identity') return;
-			names.set(row.key, lookup.identity);
+			if (this.identities.get(row.key).kind !== 'identity') return;
 		}
 
-		const running = (key: string) => {
-			const identity = names.get(key);
-			return (
-				identity !== undefined &&
-				(live.has(identity.tmux.agentSession) ||
-					live.has(identity.tmux.companionSession))
-			);
-		};
+		// Unknown is not none: settling against it would drop running spaces.
+		const live = await deps.liveSpaces();
+		if (live.kind === 'unavailable') return;
 		await this.openDb().write(() => {
 			for (const row of unsettled()) {
 				// What the owner meant to do no longer matters; what exists does.
-				if (running(row.key)) {
+				if (live.keys.has(row.key)) {
 					this.setOpen(row.key);
 				} else {
 					this.delete(row.key);

@@ -15,12 +15,14 @@ Pappardelle gives each issue a git worktree, an agent session (Claude, or the ag
 
 - `PAPPARDELLE_SPACE` is the key of your space, such as `STA-696` or `pappardelle-dq9`. The main checkout's session has no `PAPPARDELLE_SPACE`; its key is `main`
 - `PAPPARDELLE_MAIN_REPO_ROOT` is the main checkout
-- Each space has a worktree and two tmux sessions on Pappardelle's inner socket: the agent's and the companion's. Each companion split is a session of its own, which the TUI shows in a framed pane beside the companion. Splits show only in the TUI, not in the terminal launchers
-- The TUI runs in the session `pappardelle-{repo}` on the default tmux server
+- `PAPPARDELLE_BACKEND` names the terminal backend: `tmux` (the default and supported one), or the experimental `herdr` or `herdr-app`
+- Each space has a worktree, an agent and a companion. Each companion split runs on its own, and the TUI shows it in a pane beside the companion. Splits show only in the TUI, not in the terminal launchers
+- Under `tmux`, the agent, companion and each split are tmux sessions on Pappardelle's inner socket, and the TUI runs in the session `pappardelle-{repo}` on the default tmux server
+- Under `herdr` and `herdr-app`, they are herdr-core (`hc`) terminals, shown in a herdr workspace or the Herdr window. The `tmux` and `panes` fields of `space_get` are null
 
 Get a space's worktree path, branch, profile, tmux socket, session names and targets, pane ids, PR, pipeline and status from the `space_get` tool. Never build them from the key. `space` picks the space and defaults to yours, `field` returns one value such as `worktreePath` or `tmux.agentTarget`, and `all` lists the main space and every open space.
 
-Never drive tmux directly. The sessions are on another socket, and Pappardelle handles naming, exact-match targets, and quoting.
+Never drive tmux, `hc` or Herdr directly. The sessions are on another socket or core, and Pappardelle handles naming, exact-match targets, and quoting.
 
 In Claude Code, talk to another Claude space with `SendMessage` and `ListAgents`: sessions are named by space key (`SendMessage({to: "STA-696", message: "..."})`, or `sous-chef` for `main` when `sous_chef.enabled` is true and the sous-chef runs Claude Code), and the recipient sees who sent it and can reply. When either side isn't Claude Code (agy, Codex, OpenCode, Pi, etc.), use `spaces_list` and `space_send` instead (never `SendMessage`, which only exists in Claude Code); `space_send` types into that agent's TUI and prepends `[from <caller>]` on non-command prompts.
 
@@ -84,4 +86,5 @@ Every send, answer, schedule and reported watch change is logged in `~/.papparde
 3. Use `pappardelle restart` when the TUI looks frozen or stale. If it exits nonzero, relay its reason
 4. `install.sh` installs a copy of the checkout it runs from. Run it from the worktree whose build the user wants. Processes already running (MCP servers, pane monitors, the status daemon) keep their binary until they restart; hooks and anything they start afterwards use the new build
 5. `--help` on `restart` or `update` changes nothing. Both reject unknown flags with exit 2
-6. Run `restart --hard --yes` only when the user explicitly asks to reset every session. Say first that it ends every agent session including yours, and wait for the go. Your reply won't arrive after it runs
+6. Under `herdr` and `herdr-app`, `restart`, `restart --hard`, `update --restart-tuis` and `tui panes`/`focus-log` say they are not supported and exit 1; `update` still installs first. Ask the user to quit the TUI with q and run `pappardelle` again
+7. Run `restart --hard --yes` only when the user explicitly asks to reset every session. Say first that it ends every agent session including yours, and wait for the go. Your reply won't arrive after it runs

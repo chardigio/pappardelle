@@ -298,12 +298,16 @@ test('a space whose agent exited wakes a blocked watch once and stays in the cur
 	const h = spaces(
 		{'STA-1': fixture('claude-working')},
 		['STA-1'],
-		{'STA-1': '11\t%1\t%1\t42\t0\t1\t42.marker\tclaude\n'},
+		{
+			'STA-1':
+				'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t/work\t\n',
+		},
 		{'STA-1': {status: 'processing'}},
 	);
 	h.onWait(() => {
 		h.screens['STA-1'] = '[user@host STA-1]$ ';
-		h.paneListings['STA-1'] = '11\t%1\t%1\t42\t0\t1\t42.marker\tbash\n';
+		h.paneListings['STA-1'] =
+			'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tbash\t/work\t\n';
 		h.hooks['STA-1'] = {status: 'ended'};
 	});
 	const first = await h.watch('--until', 'blocked');

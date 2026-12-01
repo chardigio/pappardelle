@@ -12,7 +12,7 @@ import {
 	type PaneLaunch,
 } from './resume-launch.ts';
 import {resumeMonitorCommand} from './resume-monitor.ts';
-import type {SplitLaunch} from './resume-records-sqlite.ts';
+import type {SplitLaunch, StoredSplit} from './resume-records-sqlite.ts';
 import type {SpaceIdentity} from './space-identity.ts';
 import type {StateDaos} from './state-daos.ts';
 
@@ -96,6 +96,11 @@ export class ResumePanes {
 					error instanceof Error ? error : undefined,
 				);
 			});
+	}
+
+	/** The splits opened with `companion run` that a restart brings back, in their order. */
+	storedSplits(spaceKey: string): StoredSplit[] {
+		return this.daos.resumeRecords.storedSplits(spaceKey);
 	}
 
 	/** A companion pane closed on purpose takes its records with it. */

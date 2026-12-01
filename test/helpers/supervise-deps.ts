@@ -1,14 +1,29 @@
 import type {SuperviseDeps} from '../../source/supervise-command.ts';
+import {tmuxRailTools} from '../../source/tmux-rail-tools.ts';
+import {tmuxRuntime} from '../../source/tmux-runtime.ts';
 import type {SuperviseEntry} from '../../source/supervise-log.ts';
+import type {ProgramStatusDao} from '../../source/program-status-monitor.ts';
+import type {SpaceIdentityDao} from '../../source/space-identity.ts';
+import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import {idowIdentities} from './state.ts';
+import {innerServerOver} from './tmux-command-list.ts';
+import {OUTSIDE_TMUX, readStatus} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
 
 /**
  * Supervise deps for repo `repo` with one space, STA-1, whose agent is
  * unknown to the hooks. A dep the test does not pass fails the test when
- * called, so each test states what its command reads.
+ * called, so each test states what its command reads. `identities` and
+ * `readSnapshot` are what the runtime reads the agents' names and reports from.
  */
-export function superviseDeps(overrides: Partial<SuperviseDeps> = {}): {
+export function superviseDeps(
+	options: Partial<SuperviseDeps> & {
+		identities?: Pick<SpaceIdentityDao, 'get' | 'list'>;
+		readSnapshot?: ProgramStatusDao['read'];
+		/** The inner tmux server the runtime reaches. */
+		runner?: OuterTmuxRunner;
+	} = {},
+): {
 	deps: SuperviseDeps;
 	logged: SuperviseEntry[];
 	out: string[];
@@ -17,16 +32,44 @@ export function superviseDeps(overrides: Partial<SuperviseDeps> = {}): {
 	const logged: SuperviseEntry[] = [];
 	const out: string[] = [];
 	const err: string[] = [];
+	const {
+		identities: givenIdentities,
+		readSnapshot,
+		runner: givenRunner,
+		...overrides
+	} = options;
+	const identities = givenIdentities ?? idowIdentities('repo', () => ['STA-1']);
+	const runner: OuterTmuxRunner =
+		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
-		identities: idowIdentities('repo', () => ['STA-1']),
 		resolveKey: raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
 		readHookState: () => unreachable('readHookState is not stubbed'),
-		readSnapshot: () => unreachable('readSnapshot is not stubbed'),
-		runner: () => unreachable('runner is not stubbed'),
-		serverRunner: () => ({status: 1, stdout: ''}),
+		// The agent's screen is read through the runtime, over the same tmux.
+		runtime: tmuxRuntime({
+			identities,
+			runners: {
+				inner: innerServerOver(runner),
+				outer: () => unreachable('supervise never reaches the default server'),
+			},
+			place: OUTSIDE_TMUX,
+			status: readStatus({
+				runner,
+				read:
+					readSnapshot ??
+					(async () => unreachable('readSnapshot is not stubbed')),
+			}),
+			sleep: async () => undefined,
+		}),
+		backend: 'tmux',
+		railTools: tmuxRailTools({
+			server: () => ({status: 1, stdout: ''}),
+			restart: () => unreachable('supervise never restarts the rail'),
+			now: () => new Date(2026, 10, 9, 12, 0),
+			async sleep() {},
+		}),
 		now: () => new Date(2026, 10, 9, 12, 0),
 		async sleep() {},
 		async waitForStatusChange() {},

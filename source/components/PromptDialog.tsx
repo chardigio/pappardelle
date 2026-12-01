@@ -80,8 +80,8 @@ interface Props {
 	availableWidth: number;
 	/** Rows available to the dialog, which drops to a compact layout to fit. */
 	availableHeight?: number;
-	/** The agent profile popup is a tmux popup, so the override needs tmux. */
-	isInTmux: boolean;
+	/** The agent profile override opens in a popup, which not every host has. */
+	hasPopup: boolean;
 }
 
 export default function PromptDialog({
@@ -90,7 +90,7 @@ export default function PromptDialog({
 	savedProfileFor,
 	availableWidth,
 	availableHeight,
-	isInTmux,
+	hasPopup,
 }: Props) {
 	const [prompt, setPrompt] = useState('');
 	// Both boxes are always on screen; this is purely which one has focus.
@@ -188,6 +188,7 @@ export default function PromptDialog({
 	const ready = useReadyWork(
 		tracker,
 		!isPicking && !isCompleting && !isSkillFocused,
+		hasPopup,
 	);
 	const widthMethod = useWidthMethod();
 	const errorMessage =
@@ -214,8 +215,8 @@ export default function PromptDialog({
 	}, [config, effectiveInput]);
 	const canOverrideAgent = useMemo(
 		() =>
-			isInTmux && config !== null && listAgentProfiles(config, {}).length > 1,
-		[config, isInTmux],
+			hasPopup && config !== null && listAgentProfiles(config, {}).length > 1,
+		[config, hasPopup],
 	);
 	const opensPicker =
 		preview?.kind === 'resolved' ||

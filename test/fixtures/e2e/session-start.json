@@ -1,0 +1,6 @@
+{
+	"hook_event_name": "SessionStart",
+	"session_id": "00000000-0000-4000-8000-000000000e2e",
+	"source": "startup",
+	"cwd": "/tmp/pappardelle-e2e"
+}

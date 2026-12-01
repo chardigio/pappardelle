@@ -1,4 +1,10 @@
 import {readFileSync} from 'node:fs';
+import type {TerminalBackendName} from './backend.ts';
+import type {
+	CompanionPanes,
+	CompanionWidthSupport,
+	SpaceRef,
+} from './backend-port.ts';
 import {
 	CompanionUsageError,
 	parseCompanionArgs,
@@ -24,9 +30,19 @@ import {NoTargetSpaceError} from './space-target.ts';
 import type {StateDaos} from './state-daos.ts';
 import {processIsAlive, type TuiMarkerDao} from './tui-marker.ts';
 
+/** Where the verbs reach a space's companion. */
+export type CompanionRuntime = {
+	repo: string;
+	backend: TerminalBackendName;
+	panes: CompanionPanes;
+	companionWidth: CompanionWidthSupport;
+};
+
 export interface CompanionCommandDeps {
 	/** Resolves --space (or $PAPPARDELLE_SPACE when undefined) to a key. */
 	resolveSpace: (flag: string | undefined) => string;
+	/** Built once a verb needs it, so --help works outside a repo. */
+	runtime: () => CompanionRuntime;
 	/** The repo's stores, built once they are used so --help works outside a repo. */
 	daos: () => Pick<
 		StateDaos,
@@ -49,22 +65,32 @@ function tuiIsRunning(tuiMarker: TuiMarkerDao): boolean {
 
 async function execute(
 	command: Exclude<CompanionCommand, {verb: 'help'}>,
-	space: string,
+	key: string,
 	deps: Required<CompanionCommandDeps>,
 ): Promise<number> {
+	const runtime = () => {
+		const {repo, backend, panes} = deps.runtime();
+		const space: SpaceRef = {repo, key};
+		return {space, backend, panes};
+	};
+
 	switch (command.verb) {
 		case 'run': {
-			const {created} = runInCompanion(space, command);
-			const label = `${created ? 'Opened' : 'Restarted'} ${command.pane} in ${space}'s companion`;
-			if (
-				command.pane === MAIN_PANE ||
-				(!created && command.size === undefined)
-			) {
+			const {space, panes} = runtime();
+			const ran = await runInCompanion(panes, space, command);
+			const label = `${ran.kind === 'created' ? 'Opened' : 'Restarted'} ${command.pane} in ${key}'s companion`;
+			// A pane restarted in place goes on showing in its viewer; one that
+			// runs under a new terminal, main too, must be shown again.
+			const unchanged =
+				ran.kind === 'restarted' &&
+				!ran.replaced &&
+				(command.pane === MAIN_PANE || command.size === undefined);
+			if (unchanged) {
 				deps.out(label);
 				return 0;
 			}
 
-			return relayout(deps, label, space);
+			return relayout(deps, label, key);
 		}
 
 		case 'keys': {
@@ -79,87 +105,93 @@ async function execute(
 				return 1;
 			}
 
-			sendCompanionKeys(space, {...command, text});
+			const {space, panes, backend} = runtime();
+			const sent = await sendCompanionKeys(panes, space, {...command, text});
+			if (sent.kind === 'unsupported') {
+				deps.err(
+					`Nothing typed: ${sent.what} is not supported under backend: ${backend}`,
+				);
+				return 1;
+			}
+
 			return 0;
 		}
 
 		case 'read': {
-			deps.out(readCompanionPane(space, command));
+			const {space, panes} = runtime();
+			deps.out(await readCompanionPane(panes, space, command));
 			return 0;
 		}
 
 		case 'resize': {
-			resizeCompanionPane(space, command);
+			const {space, panes} = runtime();
+			await resizeCompanionPane(panes, space, command);
 			return relayout(
 				deps,
-				`Resized ${command.pane} in ${space}'s companion to ${command.size}`,
-				space,
+				`Resized ${command.pane} in ${key}'s companion to ${command.size}`,
+				key,
 			);
 		}
 
 		case 'close': {
-			closeCompanionPane(space, command.pane);
+			const {space, panes} = runtime();
+			await closeCompanionPane(panes, space, command.pane);
 			return relayout(
 				deps,
-				`Closed ${command.pane} in ${space}'s companion`,
-				space,
+				`Closed ${command.pane} in ${key}'s companion`,
+				key,
 			);
 		}
 
 		case 'list': {
-			const panes = listCompanion(space);
+			const {space, panes} = runtime();
+			const listed = await listCompanion(panes, space);
 			deps.out(
 				command.json
 					? JSON.stringify(
-							panes.map(
-								({
-									name,
-									paneId,
-									split,
-									size,
-									command,
-									width,
-									height,
-									shown,
-								}) => ({
-									name,
-									paneId,
-									split,
-									size,
-									command,
-									width,
-									height,
-									shown,
-								}),
-							),
+							listed.map(pane => ({
+								name: pane.name,
+								split: pane.split,
+								size: pane.size,
+								command: pane.command,
+								width: pane.cols,
+								height: pane.rows,
+								shown: pane.shown ?? 'unknown',
+							})),
 							null,
 							2,
 						)
-					: formatPaneList(panes),
+					: formatPaneList(listed),
 			);
 			return 0;
 		}
 
 		case 'width': {
+			const support = deps.runtime().companionWidth;
+			if (support.kind === 'unsupported') {
+				deps.err(`Nothing stored: ${support.reason}`);
+				return 1;
+			}
+
 			const width = command.width === 'reset' ? null : command.width;
 			const label =
 				width === null
-					? `Reset ${space}'s companion width`
-					: `Stored ${space} companion width ${width}`;
+					? `Reset ${key}'s companion width`
+					: `Stored ${key} companion width ${width}`;
 			const {companionWidths, companionRequests, tuiMarker} = deps.daos();
 			const result = await requestCompanionWidth({
 				widths: companionWidths,
 				requests: companionRequests,
-				space,
+				space: key,
 				width,
 				tuiIsRunning: () => tuiIsRunning(tuiMarker),
 			});
 			if (result.outcome === 'applied') {
-				deps.out(`Applied ${space} companion width: ${result.columns} columns`);
+				deps.out(`Applied ${key} companion width: ${result.columns} columns`);
 				return 0;
 			}
 
-			return report(deps, label, 'applies', result, space);
+			return report(deps, label, 'applies', result, key);
 		}
 	}
 }

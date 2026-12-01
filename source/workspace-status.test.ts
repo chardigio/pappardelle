@@ -14,6 +14,9 @@ import {
 import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
 import {until} from '../test/helpers/wait.ts';
 import {workspaceRefreshDeps} from '../test/helpers/workspace-refresh-deps.ts';
+import {OUTSIDE_TMUX} from '../test/helpers/tmux-status.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 import {WorkspaceStatuses} from './workspace-status.ts';
 import {WorkspaceRefresh} from './workspace-refresh.ts';
 import {
@@ -21,7 +24,10 @@ import {
 	type ProgramStatusDao,
 	type ProgramStatusSnapshot,
 	type StatusPane,
+	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
+import type {SpaceIdentityDao} from './space-identity.ts';
+import {tmuxRuntime} from './tmux-runtime.ts';
 import {statusSocketPath} from './state-db.ts';
 import {
 	mapClaudeStatus,
@@ -30,6 +36,48 @@ import {
 } from './claude-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceData} from './types.ts';
+
+/**
+ * The rail's statuses over tmux: agent sessions named by `session`, of which
+ * `listed` are the repo's spaces, on the `test-status` server `run` answers for.
+ */
+function railStatuses(
+	programStatus: ProgramStatusDao,
+	claudeStatus: ConstructorParameters<typeof WorkspaceStatuses>[2],
+	options: {
+		session: (key: string) => string;
+		listed: string[];
+		run: StatusTmuxRunner;
+	},
+) {
+	const identity = (key: string) => ({
+		repo: 'repo',
+		key,
+		worktreePath: `/wt/${key}`,
+		tmux: {
+			socket: 'test-status',
+			agentSession: options.session(key),
+			companionSession: `companion-${key}`,
+		},
+	});
+	const identities: Pick<SpaceIdentityDao, 'get' | 'list'> = {
+		get: key => ({kind: 'identity', identity: identity(key)}),
+		list: () => ({
+			kind: 'identities',
+			identities: options.listed.map(key => identity(key)),
+		}),
+	};
+	const runtime = tmuxRuntime({
+		identities,
+		runners: {
+			inner: () => unreachable('statuses are read without blocking'),
+			outer: () => unreachable('statuses are read on the inner server'),
+		},
+		place: {...OUTSIDE_TMUX, innerSocket: 'test-status'},
+		status: {snapshots: programStatus, monitors: 'start', run: options.run},
+	});
+	return new WorkspaceStatuses('repo', runtime, claudeStatus);
+}
 
 function setup() {
 	const oldSocket = process.env['PAPPARDELLE_TMUX_SOCKET'];
@@ -43,17 +91,16 @@ function setup() {
 	});
 	let paneOutput = '%1\t12\t0\t1\t12.owner';
 	let queries = 0;
-	const status = new WorkspaceStatuses(
-		programStatus,
-		key => `claude-repo-${key}`,
-		claudeStatus,
-		async () => {
+	const status = railStatuses(programStatus, claudeStatus, {
+		session: key => `claude-repo-${key}`,
+		listed: ['TASK-1', 'main'],
+		async run() {
 			queries++;
 			return ['claude-repo-TASK-1', 'claude-repo-main']
 				.map(session => `${session}\t1\t%1\t${paneOutput}`)
 				.join('\n');
 		},
-	);
+	});
 	const writeHook = async (
 		status: ClaudeStatus,
 		currentTool?: string,
@@ -389,13 +436,16 @@ test('a refresh locates every space with one tmux call and pipes only unmonitore
 				return `agent-${key}\t1\t${pinned}\t${pane}\t${pid}\t${dead}\t${pipe}\t`;
 			})
 			.join('\n');
-	const statuses = new WorkspaceStatuses(
+	const statuses = railStatuses(
 		state.daos.programStatus,
-		key => `agent-${key}`,
 		state.daos.claudeStatus,
-		async args => {
-			calls.push(args);
-			return args.includes('list-panes') ? listing() : '';
+		{
+			session: key => `agent-${key}`,
+			listed: [...keys, 'main'],
+			async run(args) {
+				calls.push(args);
+				return args.includes('list-panes') ? listing() : '';
+			},
 		},
 	);
 	let spaces: SpaceData[] = [];
@@ -472,10 +522,18 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 		},
 		async waitForChange() {},
 	};
-	const statuses = new WorkspaceStatuses(programStatus, key => key, {
-		read: async () => ({status: 'unknown'}),
-		watch: () => () => {},
-	});
+	const statuses = railStatuses(
+		programStatus,
+		{
+			read: async () => ({status: 'unknown'}),
+			watch: () => () => {},
+		},
+		{
+			session: key => key,
+			listed: ['TASK-1'],
+			run: async () => 'TASK-1\t1\t\t%1\t12\t0\t1\t12.first',
+		},
+	);
 	await statuses.read('TASK-1');
 	const delivered: Array<string | undefined> = [];
 	teardown(
@@ -562,21 +620,13 @@ async function readField(
 	return info?.[field];
 }
 
-test("a space's session name is looked up once, however often its status is read", async () => {
-	const state = testState();
-	let lookups = 0;
-	const statuses = new WorkspaceStatuses(
-		state.daos.programStatus,
-		key => {
-			lookups++;
-			return `agent-repo-${key}`;
-		},
-		state.daos.claudeStatus,
-		async () => '',
-	);
-	for (let read = 0; read < 3; read++) {
-		await statuses.read('TASK-1');
-	}
-
-	expect(lookups).toBe(1);
+test("a status the runtime could not be asked about is unknown, not the hook's last record", async () => {
+	const statuses = new WorkspaceStatuses('repo', unreachableHerdrRuntime(), {
+		read: async () => ({status: 'processing', lastUpdate: Date.now()}),
+		watch: () => () => undefined,
+	});
+	expect(await statuses.reader()('TASK-1', 'TASK-1')).toStrictEqual({
+		status: 'unknown',
+	});
+	expect(await statuses.read('TASK-1')).toStrictEqual({status: 'unknown'});
 });

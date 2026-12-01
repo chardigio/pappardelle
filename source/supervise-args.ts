@@ -1,4 +1,5 @@
 import {parseArgs, type ParseArgsConfig} from 'node:util';
+import {parseAgentKeys, type AgentKey} from './agent-keys.ts';
 import type {WaitTarget} from './agent-state.ts';
 import {
 	decodeCursor,
@@ -73,7 +74,7 @@ export type SuperviseCommand =
 			/** More than one only on a multi-select question. */
 			options: number[];
 			text?: string;
-			keys: string[];
+			keys: AgentKey[];
 			force: boolean;
 	  }
 	| {verb: 'queue'; key: string; text?: string}
@@ -393,12 +394,19 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				throw new SuperviseUsageError('--text needs some text');
 			}
 
+			const parsedKeys = parseAgentKeys(keys);
+			if (parsedKeys.kind === 'invalid') {
+				throw new SuperviseUsageError(
+					`Unknown key ${JSON.stringify(parsedKeys.name)}; ${parsedKeys.hint}`,
+				);
+			}
+
 			return {
 				verb,
 				key: oneKey(positionals, verb),
 				options,
 				...(text === undefined ? {} : {text}),
-				keys,
+				keys: parsedKeys.keys,
 				force: Boolean(values.force),
 			};
 		}

@@ -6,11 +6,8 @@ import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import type {ClaudeSessionState} from './claude-status.ts';
 import type {PappardelleConfig} from './config.ts';
-import {
-	parseStatusPane,
-	type ProgramStatusSnapshot,
-	type StatusPane,
-} from './program-status-monitor.ts';
+import type {AgentFacts} from './backend-port.ts';
+import type {ProgramStatusInfo} from './program-status.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {stateDbPath} from './state-db.ts';
 import {claudeProjectDir} from './space-state.ts';
@@ -28,6 +25,8 @@ import {
 	type TestState,
 	recordAgentSessions,
 } from '../test/helpers/state.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
+import {tmuxDetails} from './tmux-details.ts';
 
 const REPO = 'test-repo';
 
@@ -53,6 +52,24 @@ function tempHome(options: {clock?: () => Date} = {}): string {
 
 /** The stores a process run with this home directory would read. */
 const stores = (home: string) => states.get(home)!.daos;
+
+/** The stores, a runtime with no agent running, and tmux names from the stored identities. */
+function spacesDeps(home: string) {
+	const daos = stores(home);
+	return {
+		...daos,
+		runtime: {
+			agents: async () => ({
+				kind: 'agents' as const,
+				facts: new Map<string, AgentFacts>(),
+			}),
+		},
+		tmuxDetails: tmuxDetails({
+			identities: daos.spaceIdentities,
+			runner: () => unreachable('spaces lists no panes'),
+		}),
+	};
+}
 
 function writeJson(file: string, data: unknown): void {
 	fs.mkdirSync(path.dirname(file), {recursive: true});
@@ -106,7 +123,7 @@ async function gather(
 ): Promise<SpaceEntry[]> {
 	const report = await gatherSpaces({
 		repoName: REPO,
-		...stores(home),
+		...spacesDeps(home),
 		home,
 		fetchTitles: async () => new Map(),
 		gitSummary: async () => null,
@@ -120,7 +137,7 @@ test('a registry that cannot be read reports the failure and its cause, not that
 	const home = tempHome();
 	const report = await gatherSpaces({
 		repoName: REPO,
-		...stores(home),
+		...spacesDeps(home),
 		registry: {
 			...stores(home).registry,
 			openSpaces() {
@@ -135,6 +152,37 @@ test('a registry that cannot be read reports the failure and its cause, not that
 		error: 'Could not read the open spaces: database is locked',
 		spaces: [],
 	});
+});
+
+test('a runtime that cannot be asked about the agents is said, in the report and the text, not read as none running', async () => {
+	const home = tempHome();
+	const now = Date.now();
+	await openSpaces(home, ['STA-100']);
+	await writeStatus(home, statusKey('STA-100'), {
+		status: 'processing',
+		lastUpdate: now,
+	});
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		runtime: {
+			agents: async () => ({
+				kind: 'unavailable' as const,
+				reason: 'hc is not installed',
+			}),
+		},
+		home,
+		now,
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	expect(report).toMatchObject({
+		runtimeUnavailable: 'hc is not installed',
+		spaces: [{name: 'STA-100', status: 'processing'}],
+	});
+	expect(formatSpaces(report).split('\n')[0]).toBe(
+		"Could not ask the terminal runtime about the agents (hc is not installed); each status is the hook's last record",
+	);
 });
 
 test('status is what the hook last recorded, however old', async () => {
@@ -534,52 +582,36 @@ async function setupOscSpaces(
 	home: string,
 	specs: Array<{
 		key: string;
-		info: ProgramStatusSnapshot['info'];
+		info: ProgramStatusInfo;
 		updatedAt: number;
 		authoritative?: boolean;
 		exited?: boolean;
 		dead?: boolean;
 	}>,
-): Promise<Pick<SpacesDeps, 'listStatusPanes' | 'programStatus'>> {
+): Promise<Pick<SpacesDeps, 'runtime'>> {
 	await openSpaces(
 		home,
 		specs.map(spec => spec.key),
 	);
-	const panes = new Map<string, StatusPane>();
-	const snapshots = new Map<string, ProgramStatusSnapshot>();
-	for (const [index, spec] of specs.entries()) {
-		const {identity} = await recordIdentity(home, spec.key);
-		const pid = String(10 + index);
-		const pane = parseStatusPane(
-			`%${pid}\t${pid}\t${spec.dead ? '1' : '0'}\t1\t${pid}.m`,
-			'pappardelle_inner',
-		)!;
-		panes.set(identity.tmux.agentSession, pane);
-		snapshots.set(spec.key, {
-			version: 1,
-			repo: REPO,
-			key: spec.key,
-			pane,
-			authoritative: spec.authoritative ?? true,
-			exited: spec.exited ?? false,
-			updatedAt: spec.updatedAt,
-			records: [],
-			info: spec.info,
-		});
-	}
-
-	return {
-		listStatusPanes: async () =>
-			new Map(
-				[...panes].map(([session, pane]) => [session, {pinned: pane.id, pane}]),
-			),
-		programStatus: {
-			async read(key, pane) {
-				const snap = snapshots.get(key);
-				return snap && snap.pane.generation === pane.generation ? snap : null;
+	const facts = new Map<string, AgentFacts>(
+		specs.map(spec => [
+			spec.key,
+			{
+				reported: {
+					info: spec.info,
+					authoritative: spec.authoritative ?? true,
+					exited: spec.exited ?? false,
+					generation: `g-${spec.key}`,
+					updatedAt: spec.updatedAt,
+				},
+				cwd: null,
+				currentCommand: null,
+				exited: spec.dead ?? false,
+				startedAtMs: null,
 			},
-		},
-	};
+		]),
+	);
+	return {runtime: {agents: async () => ({kind: 'agents', facts})}};
 }
 
 test('OSC program status reports Claude-vocabulary status and minutesAgo for agy and Codex spaces without Claude hooks', async () => {

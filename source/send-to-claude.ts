@@ -1,7 +1,7 @@
 import type {LatestTask} from './latest-task.ts';
-import type {SendToSpaceAgentResult} from './tmux.ts';
+import type {SendResultName} from './agent-send.ts';
 
-export type SendToClaudeResult = SendToSpaceAgentResult | 'wrong-space';
+export type SendToClaudeResult = SendResultName | 'wrong-space';
 
 /**
  * Attachment is async, so the Claude viewer can still show the previous
@@ -16,7 +16,7 @@ export async function sendToSelectedAgent(options: {
 	sends: Pick<LatestTask, 'exclusive'>;
 	targetSpace: string;
 	viewingSpace: () => string | null;
-	send: () => Promise<SendToSpaceAgentResult>;
+	send: () => Promise<SendResultName>;
 }): Promise<SendToClaudeResult> {
 	const queued = await options.queue.exclusive(async () =>
 		options.viewingSpace() === options.targetSpace

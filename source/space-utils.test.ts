@@ -2,6 +2,7 @@ import {test, expect} from 'bun:test';
 import {spaceData} from '../test/helpers/space-fixtures.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
+import type {KillOutcome} from './backend-port.ts';
 import {shouldShowLoadingTitle, tearDownSpace} from './space-utils.ts';
 
 // ============================================================================
@@ -59,8 +60,8 @@ test('does not show loading when name is empty', () => {
 // ============================================================================
 
 test('tearDownSpace waits for an asynchronous kill before unregistering', async () => {
-	let finish = (_success: boolean) => {};
-	const killed = new Promise<boolean>(resolve => {
+	let finish = (_outcome: KillOutcome) => {};
+	const killed = new Promise<KillOutcome>(resolve => {
 		finish = resolve;
 	});
 	const removed: string[] = [];
@@ -79,7 +80,7 @@ test('tearDownSpace waits for an asynchronous kill before unregistering', async 
 	});
 	await nextTurn();
 	expect(removed).toStrictEqual([]);
-	finish(true);
+	finish({kind: 'killed'});
 	expect(await result).toStrictEqual({outcome: 'closed'});
 	expect(removed).toStrictEqual(['A']);
 });
@@ -100,7 +101,9 @@ function recordingDeps(
 		},
 		async killSpaceSessions(key) {
 			sequence.push(`kill ${key}`);
-			return !fail.kill;
+			return fail.kill
+				? {kind: 'unavailable', reason: 'tmux did not answer'}
+				: {kind: 'killed'};
 		},
 		removeSpace(key) {
 			sequence.push(`remove ${key}`);

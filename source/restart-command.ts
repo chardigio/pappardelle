@@ -1,3 +1,5 @@
+import type {TerminalBackend} from './backend-port.ts';
+import type {TerminalBackendName} from './backend.ts';
 import {listKnownRepos} from './state-db.ts';
 import {cliFilePath} from './runtime.ts';
 import {spawn} from 'node:child_process';
@@ -54,6 +56,30 @@ export type RestartCommandDeps = {
 	confirm: (question: string) => Promise<boolean>;
 	print: (line: string) => void;
 };
+
+/** The backend a restart reaches the rail through. */
+export type RailBackend = Pick<TerminalBackend, 'name' | 'railTools'>;
+
+export function railNotSupported(
+	command: string,
+	backend: TerminalBackendName,
+): string {
+	return `${command} is not supported under backend: ${backend}`;
+}
+
+/** `pappardelle restart`: rerun this repo's rail, where its backend can. */
+export async function restartRail(
+	rail: RailBackend,
+	print: (line: string) => void,
+): Promise<number> {
+	if (!rail.railTools) {
+		print(railNotSupported('pappardelle restart', rail.name));
+		return 1;
+	}
+
+	const restarted = await rail.railTools.restart();
+	return restarted.kind === 'restarted' ? 0 : 1;
+}
 
 export async function restartRepo(
 	repoName: string,

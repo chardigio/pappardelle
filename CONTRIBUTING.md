@@ -78,6 +78,31 @@ It fails on a refusal, and fails a suite that passed but left a tmux server runn
 - Prettier handles formatting (see `.prettierignore`)
 - Keep changes focused — one logical change per PR
 
+## Terminal backends
+
+A terminal backend runs each space's agent, companion and splits, and shows them next to the rail. Three ship: `tmux`, the default and supported one, and `herdr` and `herdr-app`, which are experimental.
+
+- `source/backend.ts` holds the names (`BACKEND_NAMES`) and picks one from the config and `PAPPARDELLE_BACKEND`
+- `source/backend-port.ts` holds the types everything above the backends uses. Code above the port never names a session, pane id, terminal address or host env var, and every outcome is a closed union where `unavailable` means the backend could not be asked, never that the thing is absent
+- `source/backends.ts` is the only place a name becomes adapters (`createBackend`, `railToolsFor`), and `processBackendDeps` the only place the host env is read for them (`readBackendEnv`)
+
+A `TerminalBackend` has three parts:
+
+- `runtime` (`TerminalRuntime`): starts, lists, reads, types into and kills a space's programs, with `companionPanes` for the companion and its splits. It needs no screen: CLI verbs, `idow`, timers and supervision use only the runtime
+- `layout` (`LayoutHost`): enters the rail's screen; its `setup` returns the `LayoutSession` the TUI shows spaces through. Only the TUI uses it
+- `railTools` (`RailTools`, or null): restarting the rail and listing or watching its panes from outside the TUI. tmux only
+
+The adapters: tmux in `tmux-runtime.ts`, `tmux-companion-panes.ts`, `tmux-host.ts` and `tmux-rail-tools.ts`; herdr-core, shared by both herdr backends, in `herdr/runtime.ts` and `herdr/companion-panes.ts`; the hosts in `herdr/herdr-host.ts` and `herdr/app-host.ts`. Rules that hold for every backend live above the port: the send rule (`agent-send.ts`), the layout plan (`planLayout` in `layout-plan.ts`) and companion split seeding (`companion.ts`).
+
+To add a backend:
+
+1. Add its name to `BACKEND_NAMES`. Typecheck then fails at each switch over names, `createBackend` and `railToolsFor` among them
+2. Read its settings in `readBackendEnv` and hand its client to the adapters through `BackendDeps`
+3. Write its `TerminalRuntime`. Declare `textEntry`: `paste` if it can type without Enter, which gets the send flow that watches the text land, else `submit-only`. Map every `AgentKey` it can type and answer `canPress` false for the rest. Say whether `capture` kept styles, since only a styled capture gets the draft check. Start each `PreparedLaunch` with the argv `launchArgv` makes of it. Answer `storedSplits` with `unsupported` unless it implements [program resume](README.md#program-resume), which only tmux does. Answer `unavailable` when its server can't be reached
+4. Write its `LayoutHost`: render the `PlannedLayout` from `planLayout` in its own units (tmux cells, herdr split ratios, Herdr window weights), and place splits from the `CompanionListing` that `syncSplits` is given
+5. Run the contract suites against it with a fake of its server: `runtimeContract` (`test/helpers/runtime-contract.ts`), `companionPanesContract` and `hostContract`. The herdr-core suites also run against an isolated core when the run finds a real `hc` (`PAPPARDELLE_TEST_REAL_HC`). Unit test runs drop every `HC_*` and `HERDR_*` variable and put guards for `hc`, `herdr` and `herdr-app` first on PATH, so no test reaches your own core or window
+6. Leave the shell alone: `idow`, `start-agent-session.sh` and the session hook know tmux and "anything else", which goes through `pappardelle --internal-runtime`
+
 ## Adding a built-in agent
 
 `scripts/builtin-agents.json` holds the defaults each known agent CLI gets (model, effort and prompt flag templates, resume args, skill prefix, and `rules_args`, the flag that hands it the companion rules at launch), keyed by the command's basename. An entry holds only what its CLI has, so pi's has just `rules_args`. The claude entry follows Claude gating (`is_claude`). Both the TUI (`source/builtin-agents.ts`) and `idow` (`scripts/resolve-agent-config.sh`) read it, so supporting a new CLI is one entry there. If the CLI has hooks, `plugins/pappardelle/hooks/record-agent-session.py` can record its session id for `{session_id}`; register it from `source/plugin-install.ts`, in the plugin the way `.antigravity-plugin/` does for agy, or in the CLI's own hooks file the way Codex gets it when the CLI trusts plugin hooks by the whole plugin's contents.

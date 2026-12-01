@@ -442,11 +442,8 @@ export class BeadsProvider implements IssueTrackerProvider {
 		return '';
 	}
 
-	async openIssue(issueKey: string): Promise<boolean> {
-		return viewIssue(
-			buildIssuePopupArgv(this.resolveCwd(), issueKey),
-			issueKey,
-		);
+	openIssue(issueKey: string): void {
+		viewIssue(buildIssuePopupArgv(this.resolveCwd(), issueKey), issueKey);
 	}
 
 	async searchAssignedIssues(

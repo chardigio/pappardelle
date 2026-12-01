@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {chmodSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test, expect} from 'bun:test';
-import {buildShellLaunchArgs} from './tmux.ts';
+import {buildShellLaunchArgs} from './agent-launch.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 
 function restoreShell(value: string | undefined): void {

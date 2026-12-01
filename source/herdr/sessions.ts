@@ -1,0 +1,246 @@
+// A space's agent and companion as herdr-core terminals.
+//
+// The tmux versions of these live in tmux.ts and build `new-session` argument
+// lists; these build terminals instead. Both start what agent-launch.ts
+// prepares, so an agent launched here and one launched under tmux run the
+// same command with the same env.
+//
+// Two tmux behaviours have no herdr equivalent and are intentionally dropped:
+//
+//   - the startup gate (`wait-for`), which held an agent until the status
+//     monitor attached. The agent reports its status over OSC 7501 to hc,
+//     which keeps it on the terminal, so there is no monitor to wait for.
+//   - hidden status bars and `destroy-unattached`, which are about tmux's own
+//     chrome and session lifecycle.
+
+import {launchArgv, reportHeldBack} from '../agent-launch.ts';
+import type {
+	EnsureOutcome,
+	Failed,
+	KillOutcome,
+	MaintenanceOutcome,
+	PreparedLaunch,
+	SpaceRef,
+	StartPolicy,
+	Unavailable,
+} from '../backend-port.ts';
+import {getRepoName} from '../config.ts';
+import {createLogger} from '../logger.ts';
+import {legacyAgentSession, sessionNamesFor} from '../space-identity.ts';
+import {MAIN_WORKTREE_KEY} from '../space-utils.ts';
+import {describeFailure, outcomeOf, type HerdrResult} from './failure.ts';
+import {
+	findTerminalsByLabels,
+	killTerminal,
+	lookupTerminal,
+	removeTerminal,
+	REPO_LABEL,
+	runTerminal,
+	SPACE_LABEL,
+	VIEWER_LABEL,
+	type Core,
+	type TerminalFacts,
+} from './terminals.ts';
+
+const log = createLogger('herdr-sessions');
+
+/** The terminal names a space's sessions go by, as tmux names its sessions. */
+export function sessionNames(issueKey: string, repoName = getRepoName()) {
+	const names = sessionNamesFor(issueKey, repoName);
+	return {...names, legacyAgent: legacyAgentSession(names.agent)};
+}
+
+type Slot = {kind: 'live'} | {kind: 'free'} | Failed | Unavailable;
+
+/**
+ * Whether a session's name is free to run. A finished terminal no longer
+ * holds the name, but its record would stay behind, so it is removed first.
+ */
+async function claimSlot(sessionName: string, core: Core): Promise<Slot> {
+	const lookup = await lookupTerminal(sessionName, core);
+	switch (lookup.kind) {
+		case 'found': {
+			return {kind: 'live'};
+		}
+
+		case 'absent': {
+			return {kind: 'free'};
+		}
+
+		case 'finished': {
+			const removed = await killTerminal(sessionName, core);
+			return removed.kind === 'killed' ? {kind: 'free'} : removed;
+		}
+
+		case 'unavailable': {
+			return lookup;
+		}
+	}
+}
+
+/**
+ * Run a session's terminal unless a live one holds its name. The policy
+ * prepares the launch only when one must be started.
+ */
+async function ensureTerminal(
+	{space, sessionName}: {space: SpaceRef; sessionName: string},
+	policy: StartPolicy,
+	core: Core,
+	run: (launch: PreparedLaunch) => Promise<HerdrResult<TerminalFacts>>,
+): Promise<EnsureOutcome> {
+	const slot = await claimSlot(sessionName, core);
+	if (slot.kind === 'live') return {kind: 'running'};
+	if (slot.kind !== 'free') {
+		log.warn(`Could not start ${sessionName}: ${slot.reason}`);
+		return slot;
+	}
+
+	if (policy.kind === 'existing-only') {
+		reportHeldBack(space.key);
+		return {kind: 'held-back'};
+	}
+
+	const prepared = await policy.prepare();
+	if (prepared.kind === 'failed') {
+		log.warn(`Could not start ${sessionName}: ${prepared.reason}`);
+		return prepared;
+	}
+
+	const ran = await run(prepared.launch);
+	if (!ran.ok) {
+		log.error(
+			`Failed to create terminal ${sessionName}: ${describeFailure(ran.failure)}`,
+		);
+		return outcomeOf(ran.failure);
+	}
+
+	log.info(`Created terminal: ${sessionName}`);
+	return {kind: 'started'};
+}
+
+/**
+ * Start a space's agent unless one is already live. An empty command leaves
+ * the terminal's own shell, as `--no-agent` does under tmux.
+ *
+ * Not with hc's `keep`: it puts a login shell in place of a program lost to a
+ * signal or a core restart, which would pass for a live agent and run the next
+ * prompt as shell commands. Finished instead, the agent is relaunched with
+ * resume, as when its terminal is gone.
+ */
+export async function ensureHerdrAgentSession(
+	space: SpaceRef,
+	policy: StartPolicy,
+	core: Core,
+): Promise<EnsureOutcome> {
+	const sessionName = sessionNames(space.key, space.repo).agent;
+	return ensureTerminal({space, sessionName}, policy, core, async launch => {
+		const argv = launchArgv(launch);
+		return runTerminal(
+			{
+				sessionName,
+				spaceKey: space.key,
+				kind: 'agent',
+				repoName: space.repo,
+				...(argv.length === 0 ? {} : {argv}),
+				cwd: launch.cwd,
+				env: launch.env,
+			},
+			core,
+		);
+	});
+}
+
+/**
+ * Start a space's companion unless one is already live. An empty command
+ * leaves the terminal's own shell, which is what the tmux path does too.
+ */
+export async function ensureHerdrCompanionSession(
+	space: SpaceRef,
+	policy: StartPolicy,
+	core: Core,
+): Promise<EnsureOutcome> {
+	const sessionName = sessionNames(space.key, space.repo).companion;
+	return ensureTerminal({space, sessionName}, policy, core, async launch => {
+		const argv = launchArgv(launch);
+		return runTerminal(
+			{
+				sessionName,
+				spaceKey: space.key,
+				kind: 'companion',
+				repoName: space.repo,
+				...(argv.length === 0 ? {} : {argv}),
+				cwd: launch.cwd,
+				env: launch.env,
+			},
+			core,
+		);
+	});
+}
+
+/** Both of a space's terminals, and the legacy name if one is still around. */
+export async function killHerdrSpaceSessions(
+	issueKey: string,
+	repoName: string,
+	core: Core,
+): Promise<KillOutcome> {
+	const sessions = sessionNames(issueKey, repoName);
+	// Keep the agent, as the tmux path does, until the companion is gone:
+	// reattaching after a companion failure must not restart the agent.
+	for (const session of [
+		sessions.companion,
+		sessions.agent,
+		sessions.legacyAgent,
+	]) {
+		const killed = await killTerminal(session, core);
+		if (killed.kind !== 'killed') {
+			log.warn(`Could not kill ${session}: ${killed.reason}`);
+			return killed;
+		}
+	}
+
+	return {kind: 'killed'};
+}
+
+/**
+ * Terminals left behind by a space that is no longer registered: the herdr
+ * equivalent of `cleanupOrphanedInnerSessions`. Only this repo's terminals are
+ * considered, so a core shared with other repos is left alone there.
+ */
+export async function cleanupOrphanedHerdrTerminals(
+	repoName: string,
+	registered: ReadonlySet<string>,
+	core: Core,
+): Promise<MaintenanceOutcome> {
+	const terminals = await findTerminalsByLabels(
+		{[REPO_LABEL]: repoName},
+		{all: true},
+		core,
+	);
+	if (!terminals.ok) {
+		const reason = `Could not list ${repoName}'s terminals to sweep: ${describeFailure(terminals.failure)}`;
+		log.warn(reason);
+		return {kind: 'unavailable', reason};
+	}
+
+	let swept = 0;
+	for (const terminal of terminals.value) {
+		const space = terminal.labels[SPACE_LABEL];
+		// The main worktree is not in the registry (it is always there, so it is
+		// never added), and its agent is the one the rail shows on every launch.
+		if (!space || space === MAIN_WORKTREE_KEY || registered.has(space)) {
+			continue;
+		}
+
+		// A viewer pane's terminal belongs to the window's layout, not to a
+		// space. Killing it would empty a pane the rail is drawing into.
+		if (terminal.labels[VIEWER_LABEL]) continue;
+		const removed = await removeTerminal(terminal, core);
+		if (removed.kind === 'killed') {
+			swept++;
+		} else {
+			log.warn(`Could not sweep ${terminal.address}: ${removed.reason}`);
+		}
+	}
+
+	return {kind: 'done', changed: swept};
+}

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testState} from '../test/helpers/state.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
 import {until} from '../test/helpers/wait.ts';
 import {clearRecentErrors, subscribeToErrors} from './logger.ts';
 import {stateDbPath} from './state-db.ts';
@@ -84,14 +85,15 @@ test('watches begun over a database that cannot be read deliver its changes once
 			daos.highlight.watch(request => seen.highlight.push(request.issueKey)),
 			daos.companionRequests.watch(request => seen.requests.push(request.id)),
 			// The rail's own subscription, which the app makes in an effect. No
-			// key is relevant to it, so it reads no status and runs no tmux.
+			// key is relevant to it, so it reads no status.
 			new WorkspaceStatuses(
-				daos.programStatus,
-				key => key,
-				daos.claudeStatus,
-				async () => {
-					throw new Error('This test runs no tmux');
+				'repo',
+				{
+					agents: async () => unreachable('no status is read'),
+					agentFacts: async () => unreachable('no status is read'),
+					watchReports: (_repo, listener) => daos.programStatus.watch(listener),
 				},
+				daos.claudeStatus,
 			).watch(
 				() => {},
 				() => false,

@@ -11,13 +11,13 @@ import {
 	OUTER_SESSION_PREFIX,
 	outerDetachOnDestroyArgs,
 	outerSessionName,
-	sleepSync,
 	tmuxFailure,
 	type OuterTmuxRunner,
+	type PaneLayout,
 } from './tmux.ts';
+import {sleepSync} from './tmux-send.ts';
 import {shellQuote} from './shell-quote.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
-import type {PaneLayout} from './types.ts';
 import {
 	tryRestartLock,
 	type TuiMarker,

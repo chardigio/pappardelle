@@ -63,7 +63,7 @@ async function renderDialog() {
 			},
 			onCancel() {},
 			availableWidth: 80,
-			isInTmux: false,
+			hasPopup: false,
 		}),
 	);
 	teardown(async () => view.unmount());

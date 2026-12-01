@@ -1110,6 +1110,63 @@ auto_remove_when_done?: boolean;
 - No safety guards: a Done ticket is removed even if its branch has uncommitted changes or an open PR. Pair with `pre_workspace_deinit` if you want a guard.
 - Piggybacks on the 10s `loadSpaces` refresh, so newly-Done tickets disappear within a poll cycle.
 
+## Terminal backend
+
+The top-level `backend` chooses what runs each space's agent, companion and splits, and where the rail shows them: `tmux` (the default), `herdr` or `herdr-app`. `PAPPARDELLE_BACKEND` overrides it for one run, so `PAPPARDELLE_BACKEND=herdr pappardelle` tries a backend without editing a config.
+
+`tmux` is the default and the supported backend. `herdr` and `herdr-app` are experimental: some things work only under tmux (see the table below), and their behaviour may change between releases.
+
+```yaml
+backend: herdr # experimental; default: tmux
+```
+
+```typescript
+backend?: 'tmux' | 'herdr' | 'herdr-app';
+```
+
+- Names are exact and case-sensitive, with no aliases. An unknown value in the config or in `PAPPARDELLE_BACKEND` is an error: Pappardelle prints `<value> is not a backend. Use one of: tmux, herdr, herdr-app` and exits 2
+- `tmux` runs a `pappardelle-<repo>` session for the rail, and per-space `agent-<repo>-<key>` / `companion-<repo>-<key>` sessions on the `pappardelle_inner` socket. Viewer panes run `tmux attach`
+- `herdr` and `herdr-app` both run each space's programs as [herdr-core](https://herdr.dev) (`hc`) terminals, labelled with the space's key and repo. They differ in what shows them
+- `herdr` shows them in a `herdr` workspace for the repo. Viewer panes run `hc attach`. Running `pappardelle` outside a herdr pane, inside tmux included, opens or focuses that workspace, starting a herdr server if none is running. Quitting the rail leaves its pane at a shell, and the next `pappardelle` runs the rail there again
+- `herdr-app` shows them in the Herdr desktop window. Start Pappardelle from a pane in Herdr: it lays out the tab it starts in, with the rail, the agent pane and the companion pane. Outside the window it says so and exits
+- The agent command, env, resume and companion command are the same under every backend. Each space's programs get `PAPPARDELLE_BACKEND`
+- Programs keep running when the rail quits, as tmux sessions do: hc keeps a terminal alive with no viewer attached
+- Pappardelle doesn't ask hc to replace a program that dies (hc's `keep`): an agent or companion ended by a signal, or by a restart of the core, finishes as if it had exited. The agent resumes its session the next time the space is shown
+- A send into an agent showing an approval or question is refused under every backend. Under herdr-core, hc reports the prompt and Pappardelle gives the same `prompt` result
+- Agent status under herdr-core comes from what the agent reports to hc. The tmux startup gate, which holds an agent until its status monitor attaches, and the hidden status bar on inner sessions have no equivalent
+
+What each backend needs installed, beside Pappardelle's own prerequisites:
+
+| Backend     | Needs                                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `tmux`      | tmux                                                                                                            |
+| `herdr`     | `hc` (`curl -fsSL https://releases.herdr.dev/core/install.sh \| sh`) and the `herdr` CLI (`brew install herdr`) |
+| `herdr-app` | `hc`, and the Herdr app (`brew install --cask herdr-app`), with Pappardelle started from a pane in its window   |
+
+What differs between them:
+
+| Behaviour                                                                                                 | `tmux`                                                               | `herdr`                                                                                                                                                                                                                       | `herdr-app`                                                    |
+| --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Pane sizes                                                                                                | Pappardelle's layout, kept on every resize                           | Pappardelle's layout, set again when the tab resizes                                                                                                                                                                          | Pappardelle's layout once at startup; a drag of yours stays    |
+| Split border drags remembered                                                                             | Yes                                                                  | No                                                                                                                                                                                                                            | No                                                             |
+| `pappardelle companion width` / `companion_width`                                                         | Yes                                                                  | No: `Nothing stored`, exit 1                                                                                                                                                                                                  | No: `Nothing stored`, exit 1                                   |
+| Typing without Enter (`companion keys --no-enter`, `companion_type` with `enter: false`, `answer --text`) | Yes                                                                  | No: refused, exit 1                                                                                                                                                                                                           | No: refused, exit 1                                            |
+| A draft in the agent's input box                                                                          | Pappardelle refuses the send unless forced; scheduled sends wait     | hc holds the send up to 60 s while someone types                                                                                                                                                                              | hc holds the send up to 60 s while someone types               |
+| `sous_chef.key`                                                                                           | Bound in tmux                                                        | Not bound; with the sous-chef enabled, the rail shows a notice                                                                                                                                                                | Not bound; with the sous-chef enabled, the rail shows a notice |
+| `restart`, `restart --hard`, `update --restart-tuis`, `tui panes`, `tui focus-log` and their tools        | Yes                                                                  | `… is not supported under backend: herdr`, exit 1                                                                                                                                                                             | `… is not supported under backend: herdr-app`, exit 1          |
+| Keys                                                                                                      | Every key name                                                       | Not shifted symbols (`!`, `?`, `:`, `~`), Alt with a capital or a shifted symbol, Ctrl on a digit or a symbol other than `@ [ \ ] /`, Shift on Space or BSpace, Ctrl with Shift on a letter, the keypad (`KP…`), or non-ASCII | Same as `herdr`                                                |
+| `shown` in `companion list`                                                                               | `true` or `false`                                                    | `unknown`                                                                                                                                                                                                                     | `unknown`                                                      |
+| Dialogs                                                                                                   | tmux popups                                                          | Inside the rail; no `a` agent override, beads issue viewer or config-fix offer                                                                                                                                                | Same as `herdr`                                                |
+| [Program resume](README.md#program-resume) (OSC 7577)                                                     | Panes restore their records; the rail reports itself to its terminal | No: panes start their configured programs, and nothing is reported                                                                                                                                                            | Same as `herdr`                                                |
+| `tmux` and `panes` in `space get`, `tmuxSession` in `spaces`                                              | Filled                                                               | `null`                                                                                                                                                                                                                        | `null`                                                         |
+
+- Keys are tmux's key names under every backend: `Escape`, `Enter`, `Tab`, `BTab`, `Space`, `BSpace`, the arrows, `Home`, `End`, `PageUp` (`PPage`, `PgUp`), `PageDown` (`NPage`, `PgDn`), `Delete` (`DC`), `Insert` (`IC`), `F1` to `F12`, the keypad (`KP0` to `KP9`, `KP/`, `KP*`, `KP-`, `KP+`, `KP.`, `KPEnter`) or one character, each after any of the modifiers `C-` (or `^`), `M-` and `S-`, such as `M-Enter`, `C-Left`, `S-Up` or `C-M-x`
+- A key herdr-core cannot type stops the whole press before anything is typed: `Nothing pressed: ~ cannot be typed under backend: herdr`. Capital letters are typed as Shift plus the letter
+- When the terminal runtime can't be asked (say hc isn't installed, or the core doesn't answer), nothing reads that as no agent running: `spaces` exits 1 and `space get`/`space list` exit 4, each saying why in its text and in `runtimeUnavailable` in its JSON, with statuses from the hook's last record; the rail shows the spaces' status as unknown and lists the reason with its errors
+- Plain `pappardelle update` under a herdr backend installs, then says the running TUIs need restarting by hand (quit with `q` and run `pappardelle` again) and exits 0
+- Under `herdr-app`, a space's terminal takes the size of the pane that shows it. When you select another space it goes back to hc's headless size, 200x120, so an agent's screen reflows on every switch
+- Companion splits work under both herdr backends. Under `herdr-app`, a change to which splits exist or how they are arranged makes the split panes again; a restarted program is shown in its existing pane
+
 ## Workspace-Aware Agents
 
 The top-level `workspace_aware_agents` flag lets agents in the repo see and change their workspace. Off by default.
@@ -1179,6 +1236,7 @@ sous_chef:
 - Set it in `.pappardelle.local.yml` to change it for yourself only
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
+- Only the tmux [backend](#terminal-backend) binds it. Under `herdr` and `herdr-app`, with the sous-chef enabled, the rail's header says `M-s: tmux only` for 10 s at startup, and `e` lists the full notice (not counted as an error); select the main row instead, and set `sous_chef.key: false` to drop the notice
 
 ## Status Notifications
 

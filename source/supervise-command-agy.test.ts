@@ -3,6 +3,7 @@ import {agentScreenFixture as fixture} from '../test/helpers/agent-screens.ts';
 import {testState} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {keyName} from './agent-keys.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import {runSuperviseCommand, type SuperviseDeps} from './supervise-command.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
@@ -74,7 +75,7 @@ function agyHarness(
 			return sendOutcome;
 		},
 		async sendKeys(_key, keys) {
-			pressed.push(keys);
+			pressed.push(keys.map(key => keyName(key)));
 			redraws = 1;
 			return 'sent';
 		},

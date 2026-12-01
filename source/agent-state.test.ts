@@ -1,8 +1,10 @@
 import {agentScreenFixture as fixture} from '../test/helpers/agent-screens.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
+import {innerServerOver} from '../test/helpers/tmux-command-list.ts';
 import {parseAgentScreen} from './agent-screen.ts';
 import {classifyAgent, readAgentState, WAIT_TARGETS} from './agent-state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
@@ -16,6 +18,7 @@ import {
 	supervisedServerTmuxRunner,
 	type OuterTmuxRunner,
 } from './tmux.ts';
+import {tmuxRuntime} from './tmux-runtime.ts';
 
 /** One live agent session, `agent-repo-STA-1`, showing `screen`. */
 function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
@@ -33,23 +36,40 @@ function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
 	};
 }
 
+/** The space's runtime over one tmux, reading `snapshot` for its agent. */
+function tmuxOver(tmux: OuterTmuxRunner, snapshot?: ProgramStatusSnapshot) {
+	return {
+		runtime: tmuxRuntime({
+			identities: idowIdentities('repo', () => ['STA-1']),
+			runners: {
+				inner: innerServerOver(tmux),
+				outer: () => ({status: 1, stdout: ''}),
+			},
+			place: OUTSIDE_TMUX,
+			status: readStatus({runner: tmux, read: async () => snapshot ?? null}),
+			sleep: async () => undefined,
+		}),
+	};
+}
+
 const state = async (
 	screen: string | null,
 	hook: Partial<ClaudeStatusInfo> = {},
 	options: {
 		paneListing?: string;
-		snapshot?: ProgramStatusSnapshot | null;
+		snapshot?: ProgramStatusSnapshot;
 	} = {},
-) =>
-	readAgentState('STA-1', {
-		identities: idowIdentities('repo', () => ['STA-1']),
-		runner: runner(screen, options.paneListing),
+) => {
+	const read = await readAgentState('STA-1', {
+		repo: 'repo',
+		...tmuxOver(runner(screen, options.paneListing), options.snapshot),
 		now: () => new Date(2026, 10, 9, 12, 0),
-		async sleep() {},
 		hookKey: 'STA-1',
 		readHook: async () => ({status: 'unknown', ...hook}),
-		readSnapshot: async () => options.snapshot ?? null,
 	});
+	if (read.kind === 'unavailable') throw new Error(read.reason);
+	return read.report;
+};
 const stateOf = async (
 	screen: string | null,
 	hook: Partial<ClaudeStatusInfo> = {},
@@ -119,7 +139,8 @@ const paneRow = (
 	} = {},
 ) =>
 	[
-		'11',
+		'agent-repo-STA-1',
+		'1',
 		pinned,
 		'%1',
 		pid,
@@ -127,7 +148,8 @@ const paneRow = (
 		piped ? '1' : '0',
 		marker,
 		command,
-		...(createdSeconds === undefined ? [] : [String(createdSeconds)]),
+		'/work',
+		createdSeconds === undefined ? '' : String(createdSeconds),
 	].join('\t') + '\n';
 
 test('dead pane and exited-to-shell panes classify as exited, not idle or permission', async () => {
@@ -267,21 +289,23 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 	expect(
 		classifyAgent(
 			oscBlocked('Trust this folder?'),
-			parseAgentScreen(fixture('agy-trust'), now),
+			parseAgentScreen(fixture('agy-trust'), now, {styled: true}),
 		),
 	).toBe('dialog');
 
 	expect(
 		classifyAgent(
 			oscBlocked('Approve plan'),
-			parseAgentScreen(fixture('agy-plan-artifact-review'), now),
+			parseAgentScreen(fixture('agy-plan-artifact-review'), now, {
+				styled: true,
+			}),
 		),
 	).toBe('dialog');
 
 	expect(
 		classifyAgent(
 			oscBlocked('Approve plan'),
-			parseAgentScreen(fixture('agy-plan-approval'), now),
+			parseAgentScreen(fixture('agy-plan-approval'), now, {styled: true}),
 		),
 	).toBe('idle');
 
@@ -289,7 +313,7 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 	expect(
 		classifyAgent(
 			oscBlocked('Approve Bash: rm -rf /'),
-			parseAgentScreen(fixture('agy-plan-approval'), now),
+			parseAgentScreen(fixture('agy-plan-approval'), now, {styled: true}),
 		),
 	).toBe('permission');
 
@@ -302,6 +326,7 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 			'-- INSERT -- ? for shortcuts   plan · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		now,
+		{styled: true},
 	);
 	expect(classifyAgent(oscBlocked('Approve plan'), planWithDraft)).toBe(
 		'draft',

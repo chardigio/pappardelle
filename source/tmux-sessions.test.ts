@@ -14,7 +14,7 @@ import {
 	pretrustDirectoryForAgy,
 	pretrustDirectoryForClaude,
 	buildAgentResumeCommand,
-} from './tmux.ts';
+} from './agent-launch.ts';
 import {setTestEnv} from '../test/helpers/teardown.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,

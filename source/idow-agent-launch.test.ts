@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {stringify} from 'yaml';
 import {agentRulesFlags} from './companion-rules.ts';
@@ -75,6 +76,69 @@ test('idow passes no companion rules without workspace_aware_agents', async () =
 	await fixture.run({profile: 'ag'});
 	expect(fs.existsSync(path.join(worktree, '.agents'))).toBe(false);
 });
+
+/** A tmux that answers no session exists, keeping every call's argv in `calls`. */
+function recordingTmux(bin: string, calls: string, sessionExists = false) {
+	writeScript(
+		path.join(bin, 'tmux'),
+		`printf '%s\\n' "$@" >> ${JSON.stringify(calls)}
+[[ " $* " != *" has-session "* ]] || exit ${sessionExists ? 0 : 1}`,
+	);
+}
+
+// Under herdr-core the binary starts the space's programs. A tmux session from
+// idow as well would be a second agent on the same conversation, and the
+// launch must be the one tmux would run, first prompt and resume args alike.
+test.each(['herdr', 'herdr-app'])(
+	'idow starts the space through the binary under %s, with the command tmux would run',
+	async backend => {
+		const underTmux = setup(false, {realStartAgentSession: true});
+		const tmuxCalls = path.join(underTmux.home, 'tmux-calls');
+		recordingTmux(underTmux.bin, tmuxCalls);
+		await underTmux.run();
+		const tmuxArgs = fs.readFileSync(tmuxCalls, 'utf8').split('\n');
+
+		const fixture = setup(false, {realStartAgentSession: true});
+		const offTmuxCalls = path.join(fixture.home, 'tmux-calls');
+		const {socket} = await terminalCore();
+		const env = {PAPPARDELLE_BACKEND: backend, HC_SOCKET: socket};
+		const startSpace = () =>
+			fs
+				.readFileSync(path.join(fixture.runtimeCalls, 'start-space'), 'utf8')
+				.split('\n');
+
+		recordingTmux(fixture.bin, offTmuxCalls);
+		const output = await fixture.run({extraEnv: env});
+		expect(output).toMatch(
+			`Space started: agent started, companion started (backend: ${backend})`,
+		);
+		const args = startSpace();
+		const command = args[args.indexOf('--') + 1]!;
+		expect(command).toMatch(/^claude .*--name test-abc/);
+		expect(tmuxArgs).toContain(command);
+		expect(args.slice(0, 6)).toStrictEqual([
+			'--repo',
+			'main checkout',
+			'--key',
+			'test-abc',
+			'--worktree',
+			fixture.workspace,
+		]);
+
+		// The agent runs, and a tmux session of its name would answer too: the
+		// space still goes through the binary, which leaves the agent alone.
+		fs.rmSync(path.join(fixture.runtimeCalls, 'start-space'));
+		recordingTmux(fixture.bin, offTmuxCalls, true);
+		await fixture.run({extraEnv: {...env, IDOW_TEST_AGENT_LIVE: '0'}});
+		expect(startSpace()).toContain('--');
+
+		expect(fs.existsSync(offTmuxCalls)).toBe(false);
+		// Nothing is left behind for the TUI to start the agent from later.
+		expect(fs.existsSync(path.join(fixture.home, '.pappardelle/repos'))).toBe(
+			false,
+		);
+	},
+);
 
 // codex's `resume --last` is not scoped to the cwd, so resuming in a brand new
 // worktree would reopen another workspace's conversation.

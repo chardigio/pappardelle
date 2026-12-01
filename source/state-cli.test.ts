@@ -292,6 +292,36 @@ test('check-config passes a valid or missing config and fails an invalid one wit
 	);
 });
 
+// idow and the sessions it starts run on the backend the TUI would pick, even
+// when the repo's own config is broken.
+test('backend names the configured backend, the environment winning, and exits 2 on one that names none', () => {
+	const home = tempDir('papp-state-cli-');
+	const project = path.join(home, 'project');
+	fs.mkdirSync(path.join(home, '.pappardelle'), {recursive: true});
+	fs.mkdirSync(project);
+	fs.writeFileSync(
+		path.join(home, '.pappardelle', '.pappardelle.yml'),
+		'backend: herdr-app\n',
+	);
+	fs.writeFileSync(path.join(project, '.pappardelle.yml'), 'version: [1\n');
+	const backend = (env: Record<string, string> = {}) =>
+		pappardelleState(
+			['backend', '--project-root', project, '--main-root', project],
+			home,
+			env,
+		);
+
+	const configured = backend();
+	expect(configured.status, `stderr: ${configured.stderr}`).toBe(0);
+	expect(configured.stdout).toBe('herdr-app\n');
+	expect(backend({PAPPARDELLE_BACKEND: 'herdr'}).stdout).toBe('herdr\n');
+
+	const invalid = backend({PAPPARDELLE_BACKEND: 'screen'});
+	expect(invalid.status).toBe(2);
+	expect(invalid.stdout).toBe('');
+	expect(invalid.stderr).toMatch(/PAPPARDELLE_BACKEND=screen is not a backend/);
+});
+
 test('migrate takes at most one database path', () => {
 	const dir = tempDir('papp-state-cli-');
 	const migrate = (...args: string[]) =>

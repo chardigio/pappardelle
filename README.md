@@ -168,7 +168,7 @@ curl -fsSL https://raw.githubusercontent.com/chardigio/pappardelle/main/examples
 
 ### Jumping to the sous-chef
 
-Press `Option+s` (`M-s`) from any pane in the Pappardelle window (the rail, an agent pane or a companion pane) to select the `main` space and focus its agent, where the [sous-chef](#skills) runs. The terminal must send Option as Meta (an "Option as Meta" or "Option as Alt" setting). Pappardelle installs this as a tmux key binding, so in your other tmux windows `M-s` still reaches the program running there. Change or turn off the key with [`sous_chef.key`](pappardelle-config.md#sous-chef-key). When the rail has focus, plain `s` does the same. From a script, `pappardelle highlight main --focus` does.
+Press `Option+s` (`M-s`) from any pane in the Pappardelle window (the rail, an agent pane or a companion pane) to select the `main` space and focus its agent, where the [sous-chef](#skills) runs. The terminal must send Option as Meta (an "Option as Meta" or "Option as Alt" setting). Pappardelle installs this as a tmux key binding, so in your other tmux windows `M-s` still reaches the program running there. Change or turn off the key with [`sous_chef.key`](pappardelle-config.md#sous-chef-key). Only the tmux backend binds it. When the rail has focus, plain `s` does the same. From a script, `pappardelle highlight main --focus` does.
 
 ### Exiting Pappardelle
 
@@ -181,9 +181,15 @@ tmux -L pappardelle_inner kill-server
 tmux kill-server
 ```
 
+### Other terminal backends
+
+tmux is the default and the supported backend. The herdr integration (`herdr` and `herdr-app`) is experimental: it has known gaps, and its behaviour may change between releases.
+
+`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. Some things work only under tmux: typing without Enter, the draft check before a send, `companion width`, the sous-chef key, [program resume](#program-resume), `restart` and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
+
 ## Program resume
 
-Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions.
+Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions.
 
 As the terminal of a space's agent pane, its companion main pane and every companion split, it gives each pane's first process a fresh `OSC7577_TOKEN` and keeps what the program in the pane reports. When the pane is made again after the tmux server dies, a reboot or `pappardelle restart --hard`, the pane runs the reported command instead of what it runs by default:
 
@@ -251,7 +257,7 @@ pappardelle schedule STE-20 --after-limit          # send continue when its usag
 pappardelle schedule STE-20 --keep-going --every 10m --nudge 'keep going'
 ```
 
-`space get` answers from Pappardelle's stores, so use it instead of building session names or worktree paths from the issue key. With no key it answers for the space it runs in: `PAPPARDELLE_SPACE`, else the worktree or main checkout that holds the working directory. It exits 1 when the space is unknown, 2 on a usage error and 3 when a state store can't be read. Run `pappardelle space --help` for every field.
+`space get` answers from Pappardelle's stores, so use it instead of building session names or worktree paths from the issue key. With no key it answers for the space it runs in: `PAPPARDELLE_SPACE`, else the worktree or main checkout that holds the working directory. It exits 1 when the space is unknown, 2 on a usage error, 3 when a state store can't be read and 4 when the terminal runtime can't be asked about the agent (a registered space's record still prints, with `runtimeUnavailable` saying why; for a key the registry lacks nothing prints, since only the runtime can tell whether it is starting). Run `pappardelle space --help` for every field.
 
 Each companion pane other than `main` runs in a tmux session of its own, and the TUI shows it in a framed pane of its own in the companion column. The terminal launchers attach only `main`, so splits show only in the TUI. Run `pappardelle companion --help` for every companion verb.
 
@@ -512,18 +518,21 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 ### Prerequisites
 
-| Tool                                                                   | Required   | Install                                                                              |
-| ---------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------ |
-| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                            |
-| git                                                                    | Yes        | `brew install git`                                                                   |
-| tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version) |
-| jq                                                                     | Yes        | `brew install jq`                                                                    |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes        | `curl -fsSL https://claude.ai/install.sh \| bash`                                    |
-| [linctl](https://github.com/raegislabs/linctl)                         | Optional   | `brew tap raegislabs/linctl && brew install linctl` (for Linear)                     |
-| [gh](https://cli.github.com/)                                          | Optional   | `brew install gh` (for GitHub)                                                       |
-| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional   | `brew install glab` (for GitLab)                                                     |
-| [acli](https://developer.atlassian.com/)                               | Optional   | `brew tap atlassian/homebrew-acli && brew install acli` (for Jira)                   |
-| [bd](https://github.com/gastownhall/beads)                             | Optional   | See the beads install docs (for Beads)                                               |
+| Tool                                                                   | Required   | Install                                                                                                           |
+| ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                                         |
+| git                                                                    | Yes        | `brew install git`                                                                                                |
+| tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
+| jq                                                                     | Yes        | `brew install jq`                                                                                                 |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes        | `curl -fsSL https://claude.ai/install.sh \| bash`                                                                 |
+| [linctl](https://github.com/raegislabs/linctl)                         | Optional   | `brew tap raegislabs/linctl && brew install linctl` (for Linear)                                                  |
+| [gh](https://cli.github.com/)                                          | Optional   | `brew install gh` (for GitHub)                                                                                    |
+| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional   | `brew install glab` (for GitLab)                                                                                  |
+| [acli](https://developer.atlassian.com/)                               | Optional   | `brew tap atlassian/homebrew-acli && brew install acli` (for Jira)                                                |
+| [bd](https://github.com/gastownhall/beads)                             | Optional   | See the beads install docs (for Beads)                                                                            |
+| [hc](https://herdr.dev) (herdr-core)                                   | Optional   | `curl -fsSL https://releases.herdr.dev/core/install.sh \| sh` (for `backend: herdr` or `herdr-app`, experimental) |
+| [herdr](https://herdr.dev)                                             | Optional   | `brew install herdr` (for `backend: herdr`, experimental)                                                         |
+| [Herdr](https://herdr.dev)                                             | Optional   | `brew install --cask herdr-app` (for `backend: herdr-app`, experimental)                                          |
 
 ### Manual installation
 

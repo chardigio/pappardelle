@@ -39,6 +39,12 @@ import {
 } from './config-launch-flags.ts';
 import {configErrors} from './config-validation.ts';
 import {
+	selectBackend,
+	type BackendChoice,
+	type BackendSetting,
+	type TerminalBackendName,
+} from './backend.ts';
+import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
 } from './status-notifications.ts';
@@ -434,6 +440,14 @@ export interface PappardelleConfig {
 	/** Optional CLI and model for the approval classifier gate used by `pappardelle answer`. */
 	approval_classifier?: ApprovalClassifierConfig;
 	/**
+	 * Which terminal backend the rail drives: `tmux` (the default and
+	 * supported one), or the experimental `herdr` (herdr-core terminals in a
+	 * `herdr` workspace) and `herdr-app` (the Herdr desktop window, which
+	 * owns the panes itself).
+	 * The `PAPPARDELLE_BACKEND` environment variable overrides this per run.
+	 */
+	backend?: TerminalBackendName;
+	/**
 	 * When true, agents in the repo get the pappardelle MCP server's tools and
 	 * instructions, and the companion rules at launch. Off by default.
 	 */
@@ -563,23 +577,6 @@ function resolveMainRepoRoot(): string {
 	}
 
 	return getRepoRoot();
-}
-
-/**
- * Working tree first, main checkout second, resolved per file. A committed
- * `.pappardelle.yml` is checked out into the worktree and found there; one kept
- * out of git exists only in the main checkout. `.pappardelle.local.yml` is
- * gitignored but copied into each worktree by workspace setup, so the worktree's
- * copy wins. Mirrors `find_repo_config` in plugins/pappardelle/hooks/tracker_config.py.
- */
-export function findRepoConfig(filename: string): string | undefined {
-	const inWorkingTree = path.join(getRepoRoot(), filename);
-	if (fs.existsSync(inWorkingTree)) return inWorkingTree;
-
-	const inMainCheckout = path.join(getMainRepoRoot(), filename);
-	if (fs.existsSync(inMainCheckout)) return inMainCheckout;
-
-	return undefined;
 }
 
 /**
@@ -1140,11 +1137,54 @@ export function loadAgentProfileSources(
 }
 
 /**
- * Check if a .pappardelle.yml exists at the repo root
+ * The `backend:` the config layers name, merged as the config merges them
+ * but without validating the rest: an unrelated mistake (a missing
+ * `profiles:`, say) must not lose the backend and start a layout the user
+ * never asked for. A file that could not be read or parsed may be the one
+ * naming it, so with none named it makes the backend unknown. Outside a git
+ * repo only the home layer counts.
  */
-export function configExists(): boolean {
+export function loadBackendSetting(paths?: ConfigPaths): BackendSetting {
+	const files = readConfigLayers(paths ?? backendConfigPaths());
+	const value = mergeConfigLayers(files.map(file => layerOf(file)))['backend'];
+	if (value !== undefined) return {kind: 'named', value: String(value)};
+	const unreadable = files.find(file => file.kind === 'invalid');
+	return unreadable?.kind === 'invalid'
+		? {kind: 'unreadable', path: unreadable.path, errors: unreadable.errors}
+		: {kind: 'unnamed'};
+}
+
+function backendConfigPaths(): ConfigPaths {
 	try {
-		return findRepoConfig('.pappardelle.yml') !== undefined;
+		return defaultConfigPaths();
+	} catch (error) {
+		if (error instanceof NotInGitRepoError)
+			return {homeConfigDir: getDefaultHomeConfigDir()};
+		throw error;
+	}
+}
+
+/** The backend this process runs: the environment's, else the config's, else tmux. */
+export function resolveBackend(
+	env: NodeJS.ProcessEnv,
+	paths?: ConfigPaths,
+): BackendChoice {
+	return selectBackend({env, configured: loadBackendSetting(paths)});
+}
+
+/**
+ * Whether a config exists for this repo in any layer: its own files (working
+ * tree or main checkout), or the machine-wide home layer, which every repo
+ * inherits.
+ *
+ * The home layer counting is what lets a repo with no `.pappardelle.yml` run
+ * on machine-wide defaults instead of refusing to start.
+ */
+export function configExists(paths?: ConfigPaths): boolean {
+	try {
+		return configLayerFiles(paths ?? defaultConfigPaths()).some(
+			({path: filePath}) => filePath !== undefined,
+		);
 	} catch {
 		return false;
 	}
@@ -2072,7 +2112,7 @@ function resolveAgentProfile(
 
 /**
  * What getAgentProfile returns for a config with no agent profile settings.
- * buildAgentResumeCommand and ensureAgentSession default to it.
+ * buildAgentResumeCommand defaults to it.
  */
 export const DEFAULT_RESOLVED_AGENT_PROFILE: ResolvedAgentProfile =
 	resolveAgentProfile('claude', BUILTIN_CLAUDE_AGENT_PROFILE);

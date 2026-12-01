@@ -5,7 +5,6 @@ import {once} from 'node:events';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {WorkspaceStatuses} from '../source/workspace-status.ts';
 import {
 	LIVENESS_CHECK_MS,
 	STATUS_MONITOR_OPTION,
@@ -58,15 +57,10 @@ try {
 	await harness.fixture(session);
 	await harness.emit(session, 'state=working:app=fixture');
 	let queries = 0;
-	const statuses = new WorkspaceStatuses(
-		programStatus,
-		() => session,
-		harness.claudeStatus,
-		async args => {
-			queries++;
-			return runStatusTmux(args);
-		},
-	);
+	const statuses = harness.statuses(repo, key, session, async args => {
+		queries++;
+		return runStatusTmux(args);
+	});
 	const initial = await untilSeen(
 		async () => statuses.read(key),
 		info => info?.status === 'working',

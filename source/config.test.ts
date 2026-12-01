@@ -38,6 +38,9 @@ import {
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_IDE_COMMAND,
 	repoNameFromGitCommonDir,
+	configExists,
+	loadBackendSetting,
+	resolveBackend,
 	buildWorkspaceTemplateVars,
 	parseConfigLayer,
 	mergeKeybindings,
@@ -3441,6 +3444,106 @@ test('loadAgentProfileSources names every layer that defines an agent profile, t
 	} finally {
 		fs.rmSync(dir, {recursive: true, force: true});
 	}
+});
+
+// ============================================================================
+// configExists
+// ============================================================================
+
+const existsDir = (files: Record<string, string>) => {
+	const dir = tempDir('pappardelle-exists-');
+	for (const [file, content] of Object.entries(files)) {
+		const target = path.join(dir, file);
+		fs.mkdirSync(path.dirname(target), {recursive: true});
+		fs.writeFileSync(target, content);
+	}
+
+	return dir;
+};
+
+const layerPaths = (dir: string) => ({
+	homeConfigDir: path.join(dir, 'home'),
+	projectDir: path.join(dir, 'repo'),
+});
+
+test('configExists is true when the repo has its own .pappardelle.yml', () => {
+	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\n'});
+	expect(configExists(layerPaths(dir))).toBe(true);
+});
+
+// The bug this covers: a repo with no config of its own refused to start even
+// though the machine-wide home layer was valid and would have been used.
+test('configExists is true from the home layer alone', () => {
+	const dir = existsDir({
+		'home/.pappardelle.yml': 'version: 1\nbackend: tmux\n',
+	});
+	expect(configExists(layerPaths(dir))).toBe(true);
+});
+
+test('configExists counts a `.pappardelle.local.yml` alone', () => {
+	const dir = existsDir({'repo/.pappardelle.local.yml': 'version: 1\n'});
+	expect(configExists(layerPaths(dir))).toBe(true);
+});
+
+test('configExists is false when neither layer has a config', () => {
+	const dir = existsDir({'home/.keep': '', 'repo/.keep': ''});
+	expect(configExists(layerPaths(dir))).toBe(false);
+});
+
+// ============================================================================
+// loadBackendSetting
+// ============================================================================
+
+// The bug this covers: with `backend: herdr-app` in the home layer and an
+// invalid repo config, the backend was lost and a tmux layout started.
+test("loadBackendSetting keeps the home layer's backend when the repo layer is invalid", () => {
+	for (const repoConfig of [
+		'version: 1\nprofiles: 3\n',
+		'version: 1\nprofiles: [\n',
+	]) {
+		const dir = existsDir({
+			'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
+			'repo/.pappardelle.yml': repoConfig,
+		});
+		expect(loadBackendSetting(layerPaths(dir))).toEqual({
+			kind: 'named',
+			value: 'herdr-app',
+		});
+	}
+});
+
+test("a local layer overrides the project layer's backend", () => {
+	const dir = existsDir({
+		'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
+		'repo/.pappardelle.yml': 'version: 1\nbackend: herdr\n',
+		'repo/.pappardelle.local.yml': 'version: 1\nbackend: tmux\n',
+	});
+	expect(loadBackendSetting(layerPaths(dir))).toEqual({
+		kind: 'named',
+		value: 'tmux',
+	});
+});
+
+// A file that could not be read may be the one naming the backend: tmux
+// would then start a layout the user never asked for.
+test('the backend is unknown, not tmux, when a layer cannot be parsed and none names one', () => {
+	const dir = existsDir({
+		'home/.pappardelle.yml': 'version: 1\n',
+		'repo/.pappardelle.yml': 'version: 1\nbackend: [\n',
+	});
+
+	const choice = resolveBackend({}, layerPaths(dir));
+	expect(choice.kind).toBe('unreadable-config');
+	expect(choice.kind === 'unreadable-config' && choice.path).toBe(
+		path.join(dir, 'repo/.pappardelle.yml'),
+	);
+});
+
+test('the environment still picks the backend when a layer cannot be parsed', () => {
+	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\nbackend: [\n'});
+	expect(
+		resolveBackend({PAPPARDELLE_BACKEND: 'herdr'}, layerPaths(dir)),
+	).toEqual({kind: 'chosen', name: 'herdr'});
 });
 
 test('getAgentProfile resolves a top-level agent_profile reference', () => {

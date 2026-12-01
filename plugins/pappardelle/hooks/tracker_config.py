@@ -18,7 +18,7 @@ def find_up(filename: str, start: Optional[str] = None) -> Optional[str]:
 
     The walk stops at the working tree it started in — the first ancestor
     holding a `.git` entry — so a stray `.pappardelle.yml` in a parent of the
-    repo is never picked up. `findRepoConfig` in source/config.ts tests the
+    repo is never picked up. `configLayerFiles` in source/config.ts tests the
     working-tree root and nothing above it, and a hook that read further would
     resolve a different provider than the TUI for the same workspace.
     """
@@ -58,7 +58,7 @@ def find_repo_config(filename: str, start: Optional[str] = None) -> Optional[str
     `.pappardelle.yml` is checked out into the worktree and found there; one kept
     out of git, and `.beads/`, exist only in the main checkout.
     `.pappardelle.local.yml` is gitignored but copied into each worktree by
-    workspace setup, so the worktree's copy wins. Mirrors `findRepoConfig` in
+    workspace setup, so the worktree's copy wins. Mirrors `configLayerFiles` in
     source/config.ts.
     """
     try:

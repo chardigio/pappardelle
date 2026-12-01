@@ -17,10 +17,12 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import {ensuredRunning} from '../source/agent-launch.ts';
 import {
 	closeCompanionPane,
 	resizeCompanionPane,
 	runInCompanion,
+	seedCompanionSplits,
 } from '../source/companion.ts';
 import {getRepoName} from '../source/config.ts';
 import {
@@ -34,12 +36,14 @@ import {createStateDaos} from '../source/state-daos.ts';
 import {resumeDir} from '../source/resume-launch.ts';
 import {buildResumeReport} from '../source/program-resume.ts';
 import {
+	agentStartPolicy,
+	companionStartPolicy,
 	ensureAgentSession,
 	ensureCompanionSession,
 	initTmuxState,
 	socketTmuxRunner,
-	syncCompanionSplits,
 } from '../source/tmux.ts';
+import {tmuxCompanionPanes} from '../source/tmux-companion-panes.ts';
 import {
 	defaultRestartCommandDeps,
 	hardRestart,
@@ -123,16 +127,33 @@ try {
 	const agent = {kind: 'agent'} as const;
 	const main = {kind: 'main'} as const;
 	const logs = {kind: 'split', name: 'logs'} as const;
+	const space = {repo, key};
+	const inner = socketTmuxRunner(harness.socket);
+	const panes = tmuxCompanionPanes({
+		identities: daos.spaceIdentities,
+		run: inner,
+		inner,
+	});
+	const startAgent = async (command: string) =>
+		ensuredRunning(
+			await ensureAgentSession(
+				key,
+				agentStartPolicy(key, {
+					worktreePath: worktree,
+					skipPermissions: false,
+					profile: profile(command),
+				}),
+			),
+		);
+	const startCompanion = async (command: string) =>
+		ensuredRunning(
+			await ensureCompanionSession(
+				key,
+				companionStartPolicy(key, {worktreePath: worktree, command}),
+			),
+		);
 
-	assert.ok(
-		await ensureAgentSession(
-			key,
-			worktree,
-			false,
-			undefined,
-			profile(run('agent', 'first')),
-		),
-	);
+	assert.ok(await startAgent(run('agent', 'first')));
 	await started('agent', ['first'], 'the agent starts');
 	await recorded(agent, ['first'], "the agent's report is recorded");
 	assert.equal(records(agent)[0]!.cwd, worktree);
@@ -146,16 +167,16 @@ try {
 		'PASS the agent pane gets a token and its report becomes a record',
 	);
 
-	assert.ok(await ensureCompanionSession(key, worktree, run('main', 'one')));
+	assert.ok(await startCompanion(run('main', 'one')));
 	await recorded(main, ['one'], "the companion main pane's report is recorded");
-	runInCompanion(key, {
+	await runInCompanion(panes, space, {
 		pane: 'logs',
 		split: 'right',
 		size: '30%',
 		command: run('logs', 'one'),
 	});
 	await recorded(logs, ['one'], "the split's report is recorded");
-	resizeCompanionPane(key, {pane: 'logs', size: '40%'});
+	await resizeCompanionPane(panes, space, {pane: 'logs', size: '40%'});
 	await untilSeen(
 		() => daos.resumeRecords.storedSplits(key),
 		splits => splits[0]?.size === '40%',
@@ -168,7 +189,7 @@ try {
 			? readFileSync(path.join(out, `${name}.runs`), 'utf8').split('\n')
 					.length - 1
 			: 0;
-	runInCompanion(key, {
+	await runInCompanion(panes, space, {
 		pane: 'quiet',
 		split: 'down',
 		command: `sh -c 'echo run >> ${out}/quiet.runs; exec sleep 600'`,
@@ -180,7 +201,11 @@ try {
 	);
 	const storedNames = () =>
 		daos.resumeRecords.storedSplits(key).map(split => split.name);
-	runInCompanion(key, {pane: 'gone', split: 'down', command: 'sleep 600'});
+	await runInCompanion(panes, space, {
+		pane: 'gone',
+		split: 'down',
+		command: 'sleep 600',
+	});
 	await untilSeen(storedNames, names => names.includes('gone'), 'gone is kept');
 	await harness.tmux(['kill-session', '-t', `=${sessions.companion}~gone:`]);
 	await untilSeen(
@@ -195,7 +220,7 @@ try {
 	// An interactive shell running a loop, which a hangup of the terminal's
 	// foreground job alone would leave running once its pane is gone.
 	const marker = `loop-${process.pid}`;
-	runInCompanion(key, {
+	await runInCompanion(panes, space, {
 		pane: 'loop',
 		split: 'down',
 		command: `while true; do sleep 1; done # ${marker}`,
@@ -207,7 +232,6 @@ try {
 	await untilSeen(loops, count => count > 0, 'the loop runs');
 
 	// `restart --hard` ends the server; the records outlive it.
-	const inner = socketTmuxRunner(harness.socket);
 	assert.equal(
 		await hardRestart(true, {
 			...defaultRestartCommandDeps(),
@@ -248,29 +272,15 @@ try {
 		'PASS records survive restart --hard, and nothing of a pane outlives it',
 	);
 
-	assert.ok(
-		await ensureAgentSession(
-			key,
-			worktree,
-			false,
-			undefined,
-			profile(run('agent', 'fallback')),
-		),
-	);
+	assert.ok(await startAgent(run('agent', 'fallback')));
 	await started(
 		'agent',
 		['first'],
 		'the agent pane restores its record, not the profile command',
 	);
-	assert.ok(
-		await ensureCompanionSession(key, worktree, run('main', 'fallback')),
-	);
+	assert.ok(await startCompanion(run('main', 'fallback')));
 	await started('main', ['one'], 'the companion main pane restores its record');
-	await syncCompanionSplits(
-		{agentViewerPaneId: '', companionViewerPaneId: ''},
-		key,
-		{seed: () => []},
-	);
+	await seedCompanionSplits(panes, space, () => []);
 	await started(
 		'logs',
 		['one'],
@@ -373,13 +383,13 @@ try {
 	);
 
 	// A replaced pane drops its records and the new program's report is taken.
-	runInCompanion(key, {
+	await runInCompanion(panes, space, {
 		pane: 'logs',
 		split: 'right',
 		command: run('logs', 'two'),
 	});
 	await recorded(logs, ['two'], "the replacing program's report is recorded");
-	closeCompanionPane(key, 'logs');
+	await closeCompanionPane(panes, space, 'logs');
 	await untilSeen(
 		() => records(logs),
 		value => value.length === 0,
@@ -402,7 +412,7 @@ try {
 	// record runs the command it was given, and a split killed from outside
 	// while the server runs takes its records with it.
 	const notes = {kind: 'split', name: 'notes'} as const;
-	runInCompanion(key, {
+	await runInCompanion(panes, space, {
 		pane: 'notes',
 		split: 'down',
 		command: run('notes', 'one'),
@@ -411,10 +421,8 @@ try {
 	await harness.tmux(['kill-server']);
 	await delay(1000);
 	assert.equal(records(notes).length, 1);
-	assert.ok(
-		await ensureCompanionSession(key, worktree, run('main', 'fallback')),
-	);
-	runInCompanion(key, {
+	assert.ok(await startCompanion(run('main', 'fallback')));
+	await runInCompanion(panes, space, {
 		pane: 'notes',
 		split: 'down',
 		command: run('notes', 'asked'),
@@ -437,15 +445,7 @@ try {
 
 	// A monitor attached again, with no token, still drops the record of an
 	// owner that exits.
-	assert.ok(
-		await ensureAgentSession(
-			key,
-			worktree,
-			false,
-			undefined,
-			profile(run('agent', 'fallback')),
-		),
-	);
+	assert.ok(await startAgent(run('agent', 'fallback')));
 	const agentPid = () =>
 		Number(readFileSync(path.join(out, 'agent.pid'), 'utf8'));
 	await untilSeen(
@@ -475,15 +475,7 @@ try {
 		return piped.trim() === '0';
 	};
 	await untilSeen(pipeClosed, closed => closed, 'tmux sees the monitor gone');
-	assert.ok(
-		await ensureAgentSession(
-			key,
-			worktree,
-			false,
-			undefined,
-			profile(run('agent', 'fallback')),
-		),
-	);
+	assert.ok(await startAgent(run('agent', 'fallback')));
 	await untilSeen(
 		() => watchMonitors(),
 		pids => pids.length === 1 && pids[0] !== monitor,
