@@ -343,6 +343,8 @@ export function removeProgramStatusLeases(
 			removed.push(lease.generation);
 		}
 	} catch (error) {
+		// No folder: no pane of this repo ever took a lease.
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return removed;
 		log.warn(
 			`Could not remove every program status lease of ${key}`,
 			error instanceof Error ? error : undefined,

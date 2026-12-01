@@ -11,11 +11,14 @@ import {
 	snapshotOf,
 } from '../test/helpers/program-status.ts';
 import type {TestState} from '../test/helpers/state.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
+import {clearRecentErrors, getRecentErrors} from './logger.ts';
 import {
 	parseStatusPane,
 	programStatusDir,
 	PublishWindow,
+	removeProgramStatusLeases,
 	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
 import {statusSocketPath} from './state-db.ts';
@@ -304,4 +307,11 @@ test('a cancelled publish does not go out later', () => {
 	publishing.cancel();
 	timers.advance(100);
 	expect(published).toBe(1);
+});
+
+test('closing a space that never had a status lease reports no error', () => {
+	clearRecentErrors();
+	const missing = path.join(tempDir('psl-'), 'program-status', 'repo');
+	expect(removeProgramStatusLeases(missing, 'K-1')).toEqual([]);
+	expect(getRecentErrors()).toEqual([]);
 });
