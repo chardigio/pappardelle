@@ -10,7 +10,9 @@ import {sessionNamesFor} from './space-identity.ts';
 import {expect, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {LatestTask} from './latest-task.ts';
+import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
+import {teardown} from '../test/helpers/teardown.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import {getRepoName} from './config.ts';
 import {
@@ -116,6 +118,9 @@ tmuxTest(
 			repo: getRepoName(),
 			spaces: ['KEY-A', 'KEY-B', 'KEY-C'],
 		});
+		// The panes' monitors outlive the test on the file's server and write
+		// to the state, so they end before it is removed.
+		teardown(async () => stopProcessesNaming(state.stateDir, 0));
 		// The repo that holds this test can set companion_width in its own
 		// .pappardelle.yml (the monorepo sets 20). A pane that narrow cuts the
 		// split titles, so the test uses the built-in widths.

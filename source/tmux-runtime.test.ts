@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {expect, test} from 'bun:test';
 import path from 'node:path';
 import {companionPanesContract} from '../test/helpers/companion-panes-contract.ts';
+import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {runtimeContract} from '../test/helpers/runtime-contract.ts';
 import {
 	recordIdentities,
@@ -37,10 +38,12 @@ async function tmuxHarness() {
 	const socket = path.join(root, 's');
 	setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
 	const state = testTmuxState({repo: getRepoName()});
-	// The agents' status monitors start a status daemon of their own when the
-	// state's goes, so they end first.
-	teardown(() => {
+	// The panes' monitors write to the state and start a status daemon of
+	// their own when the state's goes, so they end first. kill-server returns
+	// before they have.
+	teardown(async () => {
 		spawnSync('tmux', ['-S', socket, 'kill-server']);
+		await stopProcessesNaming(state.stateDir);
 	});
 	const space = {repo: state.repo, key: 'RT-1'};
 	await recordIdentities(state, [space.key]);
