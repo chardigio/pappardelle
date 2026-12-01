@@ -1,4 +1,4 @@
-import type {TerminalBackendName} from './backend.ts';
+import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
 import {bunForChildren, isStandalone} from './runtime.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
@@ -28,7 +28,7 @@ export function buildSpawnEnv(
 		PAPPARDELLE_PROJECT_ROOT: repoRoot,
 		PAPPARDELLE_REGISTER_SPACE: '1',
 		PAPPARDELLE_MAIN_REPO_ROOT: mainRepoRoot,
-		PAPPARDELLE_BACKEND: backend,
+		[BACKEND_ENV_VAR]: backend,
 	};
 }
 
@@ -78,7 +78,7 @@ export function sessionEnv(
 		PAPPARDELLE_REPO: repoName,
 		PAPPARDELLE_SPACE: spaceKey === MAIN_WORKTREE_KEY ? '' : spaceKey,
 		...(mainRepoRoot ? {PAPPARDELLE_MAIN_REPO_ROOT: mainRepoRoot} : {}),
-		PAPPARDELLE_BACKEND: backend,
+		[BACKEND_ENV_VAR]: backend,
 	};
 }
 

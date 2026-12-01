@@ -20,6 +20,9 @@
 
 export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app'] as const;
 
+/** The environment variable that picks the backend for one run, and tells programs which one holds them. */
+export const BACKEND_ENV_VAR = 'PAPPARDELLE_BACKEND';
+
 export type TerminalBackendName = (typeof BACKEND_NAMES)[number];
 
 /**
@@ -59,7 +62,7 @@ export function selectBackend({
 	env: NodeJS.ProcessEnv;
 	configured: BackendSetting;
 }): BackendChoice {
-	const fromEnv = env['PAPPARDELLE_BACKEND'];
+	const fromEnv = env[BACKEND_ENV_VAR];
 	if (fromEnv) {
 		const name = parseBackendName(fromEnv);
 		return name
@@ -95,7 +98,7 @@ export function invalidBackendMessage(
 ): string {
 	switch (choice.kind) {
 		case 'invalid-env': {
-			return `PAPPARDELLE_BACKEND=${choice.value} is not a backend. Use one of: ${BACKEND_NAMES.join(', ')}`;
+			return `${BACKEND_ENV_VAR}=${choice.value} is not a backend. Use one of: ${BACKEND_NAMES.join(', ')}`;
 		}
 
 		case 'invalid-config': {
@@ -103,7 +106,7 @@ export function invalidBackendMessage(
 		}
 
 		case 'unreadable-config': {
-			return `The backend is unknown: ${choice.path} could not be read (${choice.errors.join('; ')}). Fix it, or set PAPPARDELLE_BACKEND.`;
+			return `The backend is unknown: ${choice.path} could not be read (${choice.errors.join('; ')}). Fix it, or set ${BACKEND_ENV_VAR}.`;
 		}
 	}
 }

@@ -16,6 +16,7 @@ import type {
 	SyncOutcome,
 	TerminalRuntime,
 } from '../backend-port.ts';
+import {BACKEND_ENV_VAR} from '../backend.ts';
 import type {BackendEnv} from '../backends.ts';
 import {DEFAULT_SPLIT, splitSessionName} from '../companion-splits.ts';
 import {
@@ -128,7 +129,7 @@ export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 					repo: launch.repo,
 					cwd: launch.cwd,
 					command: launch.command,
-					env: {...coreEnv(env), PAPPARDELLE_BACKEND: 'herdr'},
+					env: {...coreEnv(env), [BACKEND_ENV_VAR]: 'herdr'},
 				},
 				deps,
 			);

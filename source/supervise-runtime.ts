@@ -29,7 +29,7 @@ import {
 } from './schedule-timers.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
-import type {TerminalBackendName} from './backend.ts';
+import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
 import {keyName, parseAgentKeys} from './agent-keys.ts';
 import {
 	pressAgentKeys,
@@ -205,7 +205,7 @@ export function timerEnv(
 			}),
 		),
 		...backend.runtime.detachedEnv(),
-		PAPPARDELLE_BACKEND: backend.name,
+		[BACKEND_ENV_VAR]: backend.name,
 	};
 }
 

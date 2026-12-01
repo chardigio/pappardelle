@@ -13,6 +13,7 @@ import type {
 	SyncOutcome,
 	TuiLaunch,
 } from './backend-port.ts';
+import {BACKEND_ENV_VAR} from './backend.ts';
 import type {BackendEnv} from './backends.ts';
 import {getRepoName} from './config.ts';
 import type {LayoutInputs} from './layout-plan.ts';
@@ -106,7 +107,7 @@ function exitCodeOf(result: ReturnType<typeof spawnSync>): number {
  * run must hold for the rail it starts.
  */
 export function outerSessionEnvArgs(): string[] {
-	return [...startupSessionEnvArgs(), '-e', 'PAPPARDELLE_BACKEND=tmux'];
+	return [...startupSessionEnvArgs(), '-e', `${BACKEND_ENV_VAR}=tmux`];
 }
 
 /**
