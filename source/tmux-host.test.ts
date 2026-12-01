@@ -13,59 +13,63 @@ import {tmuxLayoutSession} from './tmux-host.ts';
 
 const exec = promisify(execFile);
 
+async function wideSession() {
+	const socket = path.join(tempDir('tmux-host-'), 'outer');
+	const run = async (args: string[]) => {
+		const {stdout} = await exec('tmux', ['-S', socket, ...args], {
+			env: {...process.env, TMUX: ''},
+			timeout: 5000,
+		});
+		return stdout;
+	};
+
+	const state = testTmuxState();
+	teardown(async () => {
+		await exec('tmux', ['-S', socket, 'kill-server']).catch(() => undefined);
+	});
+	await run([
+		'-f',
+		'/dev/null',
+		'new-session',
+		'-d',
+		'-s',
+		'fixture',
+		'-x',
+		'220',
+		'-y',
+		'50',
+	]);
+	await run(['set-option', '-g', 'status', 'off']);
+	const shown = await run(['display-message', '-p', '#{pane_id}']);
+	const pane = shown.trim();
+	const built = await rebuildLayout(pane, '', '', run);
+	if (!built) throw new Error('no layout was built');
+
+	const session = tmuxLayoutSession(built.layout, {
+		repo: state.repo,
+		closeLayout: {
+			currentSession: () => unreachable('the layout is not closed'),
+			killSession: () => unreachable('the layout is not closed'),
+			layoutTmux: () => unreachable('the layout is not closed'),
+			splitPanes: () => [],
+		},
+		relaunch: {
+			tmux: () => unreachable('the rail is not rerun'),
+			repoStateRoot: tempDir('tmux-host-state-'),
+			print: () => unreachable('the rail is not rerun'),
+			waitForKey: () => unreachable('the rail is not rerun'),
+		},
+		railPid: () => undefined,
+		socket: null,
+		run,
+	});
+	return {run, session, layout: built.layout};
+}
+
 tmuxTest(
 	'the first reconcile after the window narrowed since setup reports the viewers made anew',
 	async () => {
-		const socket = path.join(tempDir('tmux-host-'), 'outer');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
-
-		const state = testTmuxState();
-		teardown(async () => {
-			await exec('tmux', ['-S', socket, 'kill-server']).catch(() => undefined);
-		});
-		await run([
-			'-f',
-			'/dev/null',
-			'new-session',
-			'-d',
-			'-s',
-			'fixture',
-			'-x',
-			'220',
-			'-y',
-			'50',
-		]);
-		await run(['set-option', '-g', 'status', 'off']);
-		const shown = await run(['display-message', '-p', '#{pane_id}']);
-		const pane = shown.trim();
-		const built = await rebuildLayout(pane, '', '', run);
-		if (!built) throw new Error('no layout was built');
-
-		const session = tmuxLayoutSession(built.layout, {
-			repo: state.repo,
-			closeLayout: {
-				currentSession: () => unreachable('the layout is not closed'),
-				killSession: () => unreachable('the layout is not closed'),
-				layoutTmux: () => unreachable('the layout is not closed'),
-				splitPanes: () => [],
-			},
-			relaunch: {
-				tmux: () => unreachable('the rail is not rerun'),
-				repoStateRoot: tempDir('tmux-host-state-'),
-				print: () => unreachable('the rail is not rerun'),
-				waitForKey: () => unreachable('the rail is not rerun'),
-			},
-			railPid: () => undefined,
-			configuredCompanion: null,
-			socket: null,
-			run,
-		});
+		const {run, session} = await wideSession();
 		await run(['resize-window', '-x', '80', '-y', '40']);
 
 		const narrowed = await session.reconcile(false, INPUTS);
@@ -73,5 +77,20 @@ tmuxTest(
 		expect(narrowed.kind === 'reconciled' && narrowed.plan.stacked).toBe(true);
 		const again = await session.reconcile(false, INPUTS);
 		expect(again).toMatchObject({kind: 'reconciled', rebuilt: false});
+	},
+);
+
+tmuxTest(
+	'a closed companion pane is reported as no companion, though the plan has room for one',
+	async () => {
+		const {run, session, layout} = await wideSession();
+		await run(['kill-pane', '-t', layout.companionViewerPaneId]);
+
+		const reconciled = await session.reconcile(false, INPUTS);
+		expect(reconciled).toMatchObject({
+			kind: 'reconciled',
+			plan: {stacked: false, hasCompanion: false},
+			companionColumns: null,
+		});
 	},
 );

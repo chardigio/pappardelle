@@ -1,9 +1,8 @@
 // What the rail's herdr tab holds and how big each pane is: the same rail,
-// agent viewer and companion viewer the tmux layout builds, sized by the same
-// maths, with herdr's split ratios standing in for tmux's pane widths.
+// agent viewer and companion viewer the tmux layout builds, from the same
+// plan, with herdr's split ratios standing in for tmux's pane sizes.
 
-import type {LayoutInputs, LayoutPlan} from '../layout-plan.ts';
-import {calculateLayoutForSize, MIN_COMPANION_WIDTH} from '../layout-sizing.ts';
+import type {PlannedLayout} from '../layout-plan.ts';
 import type {HerdrNode, SplitDirection, ViewerRole} from './layout.ts';
 import {terminalName} from './terminals.ts';
 
@@ -54,70 +53,22 @@ export function viewerNode(
 	};
 }
 
-/** The panes' sizes in cells, as weights; `companion` is null where it does not fit. */
-export type HerdrPlan = {
-	direction: SplitDirection;
-	rail: number;
-	agent: number;
-	companion: number | null;
-};
-
-/** Today's tmux sizes for a tab of `area`. */
-export function herdrPlan(
-	area: {cols: number; rows: number},
-	inputs: LayoutInputs,
-): HerdrPlan {
-	const sized = calculateLayoutForSize(
-		area.cols,
-		area.rows,
-		inputs.spaceCount,
-		inputs.paneWidths,
-		inputs.listLines,
-	);
-	if (sized.direction === 'vertical') {
-		const rail = sized.listHeight ?? Math.floor(area.rows / 2);
-		return {
-			direction: 'down',
-			rail,
-			agent: sized.agentHeight ?? area.rows - rail,
-			companion: null,
-		};
-	}
-
-	const companion = sized.companionWidth ?? 0;
-	return {
-		direction: 'right',
-		rail: sized.listWidth ?? Math.floor(area.cols / 4),
-		agent: sized.agentWidth ?? Math.floor(area.cols / 2),
-		companion: companion >= MIN_COMPANION_WIDTH ? companion : null,
-	};
+/** The way the plan splits the rail's tab. */
+export function splitDirection(plan: PlannedLayout): SplitDirection {
+	return plan.stacked ? 'down' : 'right';
 }
 
-/** Each pane's weight, for the panes that exist. */
+/** Each pane's weight, the plan's cells, for the panes that exist. */
 export function planWeights(
-	plan: HerdrPlan,
+	plan: PlannedLayout,
 	panes: {rail: string; agent: string | null; companion: string | null},
 ): Map<string, number> {
-	const weights = new Map([[panes.rail, plan.rail]]);
-	if (panes.agent) weights.set(panes.agent, plan.agent);
-	if (panes.companion && plan.companion !== null)
-		weights.set(panes.companion, plan.companion);
+	const weights = new Map([
+		[panes.rail, plan.stacked ? plan.listHeight : plan.listWidth],
+	]);
+	if (panes.agent)
+		weights.set(panes.agent, plan.stacked ? plan.agentHeight : plan.agentWidth);
+	if (panes.companion && plan.companionWidth !== null)
+		weights.set(panes.companion, plan.companionWidth);
 	return weights;
-}
-
-export function layoutPlanOf(
-	plan: HerdrPlan,
-	hasCompanion: boolean,
-): LayoutPlan {
-	const stacked = plan.direction === 'down';
-	return {
-		direction: stacked ? 'vertical' : 'horizontal',
-		stacked,
-		listWidth: stacked ? null : plan.rail,
-		agentWidth: stacked ? null : plan.agent,
-		companionWidth: plan.companion,
-		listHeight: stacked ? plan.rail : null,
-		agentHeight: stacked ? plan.agent : null,
-		hasCompanion,
-	};
 }

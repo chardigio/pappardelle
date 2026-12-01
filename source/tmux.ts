@@ -214,35 +214,19 @@ import {
 	type SpaceSessionNames,
 } from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
 import {
-	calculateIdealListHeightForCount,
-	calculateLayoutForSize,
-	MIN_COMPANION_WIDTH,
-	NARROW_SCREEN_THRESHOLD,
-	type LayoutConfig,
-	type PaneWidth,
-	type PaneWidths,
-} from './layout-sizing.ts';
+	DEFAULT_GEOMETRY,
+	planLayout,
+	type LayoutInputs,
+	type PlannedLayout,
+} from './layout-plan.ts';
 import {nextSizeOverride, type WindowSize} from './pane-drag.ts';
 import {
 	statusSocket,
 	statusTmuxArgs,
 	type ProgramStatusDao,
 } from './program-status-monitor.ts';
-
-// Re-export sizing constants and functions for external use
-export {
-	calculateIdealListHeightForCount,
-	calculateLayoutForSize,
-	NARROW_SCREEN_THRESHOLD,
-	MIN_LIST_WIDTH,
-	MIN_CLAUDE_WIDTH,
-	MIN_COMPANION_WIDTH,
-	MIN_RAIL_OVERRIDE_WIDTH,
-	MAX_LIST_HEIGHT,
-	DEFAULT_MIN_LIST_HEIGHT,
-	type LayoutConfig,
-} from './layout-sizing.ts';
 
 const log = createLogger('tmux');
 
@@ -1924,67 +1908,56 @@ export function getActiveSpaceCount(): number {
 	return listOpenSpaces(registry()).length;
 }
 
-// ============================================================================
-// Internal Wrapper Functions (use persisted space registry for counts)
-// ============================================================================
-
 /**
- * Number of items the list pane renders in addition to each registered space:
- * the always-pinned main-worktree row that app.tsx prepends to the list. Layout
- * sizing must include this row or the bottom of the list gets clipped on
- * narrow screens.
+ * What the layout depends on, read from the repo's config and the space
+ * registry: for a layout no host passed its inputs to.
  */
-const PINNED_LIST_ROWS = 1;
-
-/**
- * Calculate the ideal list pane height based on current space count.
- * Reads from the persisted space registry and adds the pinned main-worktree row.
- */
-export function calculateIdealListHeight(): number {
-	return calculateIdealListHeightForCount(
-		getActiveSpaceCount(),
-		getConfiguredListLines(),
-		PINNED_LIST_ROWS,
-	);
-}
-
-/**
- * Calculate pane layout based on terminal dimensions.
- * Reads space count from the persisted registry and reserves a line for the
- * pinned main-worktree row.
- */
-export function calculateLayout(
-	totalWidth: number,
-	totalHeight: number,
-): LayoutConfig {
-	return calculateLayoutForSize(
-		totalWidth,
-		totalHeight,
-		getActiveSpaceCount(),
-		currentPaneWidths(),
-		getConfiguredListLines(),
-		PINNED_LIST_ROWS,
-	);
-}
-
-/**
- * A dragged width replaces the configured one for that pane. Once either side
- * has been dragged, claude takes whatever is left, the same as under the mouse.
- */
-function currentPaneWidths(): PaneWidths {
-	const configured = getConfiguredPaneWidths();
-	const dragged =
-		railWidthOverride !== null ||
-		companionWidthOverride !== null ||
-		spaceCompanionWidth !== null;
+function storedLayoutInputs(): LayoutInputs {
 	return {
-		rail: railWidthOverride ?? configured.rail,
-		companion:
-			spaceCompanionWidth?.width ??
-			companionWidthOverride ??
-			configured.companion,
-		claude: dragged ? null : configured.claude,
+		spaceCount: getActiveSpaceCount(),
+		paneWidths: getConfiguredPaneWidths(),
+		spaceCompanionWidth: null,
+		listLines: getConfiguredListLines(),
 	};
+}
+
+/**
+ * The plan for a window of `geometry` cells, with the user's drags and the
+ * shown space's own companion width. A dragged width replaces the configured
+ * one for that pane. Once either side has been dragged, claude takes whatever
+ * is left, the same as under the mouse.
+ */
+function planWindow(
+	geometry: {cols: number; rows: number},
+	inputs: LayoutInputs,
+): PlannedLayout {
+	const dragged = railWidthOverride !== null || companionWidthOverride !== null;
+	return planLayout(geometry, {
+		...inputs,
+		paneWidths: {
+			rail: railWidthOverride ?? inputs.paneWidths.rail,
+			companion: companionWidthOverride ?? inputs.paneWidths.companion,
+			claude: dragged ? null : inputs.paneWidths.claude,
+		},
+		spaceCompanionWidth: spaceCompanionWidth?.width ?? null,
+	});
+}
+
+/**
+ * The viewer panes a plan splits off the rail, each taking its cells from the
+ * rail's pane. The rightmost is made first, so no split needs another's id:
+ * rail on top and the agent below, or rail, agent and companion from left to
+ * right.
+ */
+export function viewerSplits(
+	plan: PlannedLayout,
+): Array<{role: 'agent' | 'companion'; flag: '-h' | '-v'; cells: number}> {
+	if (plan.stacked)
+		return [{role: 'agent', flag: '-v', cells: plan.agentHeight}];
+	const agent = {role: 'agent', flag: '-h', cells: plan.agentWidth} as const;
+	return plan.companionWidth === null
+		? [agent]
+		: [{role: 'companion', flag: '-h', cells: plan.companionWidth}, agent];
 }
 
 /**
@@ -1997,7 +1970,9 @@ function currentPaneWidths(): PaneWidths {
  *
  * Asynchronous so the caller can load the renderer while tmux works.
  */
-export async function setupPappardellLayout(): Promise<PaneLayout | null> {
+export async function setupPappardellLayout(
+	inputs?: LayoutInputs,
+): Promise<PaneLayout | null> {
 	const done = startupTrace.current?.begin('layout-setup');
 	try {
 		const listPaneId = process.env['TMUX_PANE'];
@@ -2015,66 +1990,43 @@ export async function setupPappardellLayout(): Promise<PaneLayout | null> {
 			columns && rows
 				? {cols: columns, rows}
 				: readGeometrySync(listPaneId)?.panes.get(listPaneId);
-		const totalWidth = initial?.cols ?? 120;
-		const totalHeight = initial?.rows ?? 40;
-		const layout = calculateLayout(totalWidth, totalHeight);
+		const size = initial ?? DEFAULT_GEOMETRY;
+		const layout = planWindow(size, inputs ?? storedLayoutInputs());
 
 		log.info(
-			`Terminal size: ${totalWidth}x${totalHeight}, layout: ${layout.direction}`,
+			`Terminal size: ${size.cols}x${size.rows}, layout: ${layout.direction}`,
 		);
 
 		// A split makes its new pane the target of an untargeted command that
 		// follows it in the same list, which is how each pane gets its title
 		// before its id is known.
-		const split = (
-			direction: '-h' | '-v',
-			size: number | undefined,
-			title: string,
-		) => [
-			'split-window',
-			direction,
-			'-t',
-			listPaneId,
-			'-c',
-			tmuxFormatLiteral(cwd),
-			'-l',
-			String(size),
-			'-P',
-			'-F',
-			'#{pane_id}',
-			awaitingFrameCommand(title),
-			';',
-			'set-option',
-			'-p',
-			PANE_TITLE_OPTION,
-			title,
-		];
-		const hasCompanion =
-			layout.direction !== 'vertical' &&
-			(layout.companionWidth ?? 0) >= MIN_COMPANION_WIDTH;
-		const agentWidth = layout.agentWidth ?? 40;
-		let splits: string[];
-		if (layout.direction === 'vertical') {
-			// List on top, agent below, no companion.
-			splits = split('-v', layout.agentHeight, AGENT_PANE_TITLE);
-		} else if (hasCompanion) {
-			// Both splits take their columns from the list pane, so the rightmost
-			// pane is made first and neither needs the other's id.
-			splits = [
-				...split('-h', layout.companionWidth, COMPANION_FRAME_TITLE),
-				';',
-				...split('-h', agentWidth, AGENT_PANE_TITLE),
-			];
-		} else {
-			log.info(
-				`Not enough space for companion pane (need ${MIN_COMPANION_WIDTH}, have ${layout.companionWidth})`,
-			);
-			splits = split(
-				'-h',
-				agentWidth + (layout.companionWidth ?? 0) + 1,
-				AGENT_PANE_TITLE,
-			);
-		}
+		const splits = viewerSplits(layout).flatMap(
+			({role, flag, cells}, index) => {
+				const title =
+					role === 'agent' ? AGENT_PANE_TITLE : COMPANION_FRAME_TITLE;
+				return [
+					...(index === 0 ? [] : [';']),
+					'split-window',
+					flag,
+					'-t',
+					listPaneId,
+					'-c',
+					tmuxFormatLiteral(cwd),
+					'-l',
+					String(cells),
+					'-P',
+					'-F',
+					'#{pane_id}',
+					awaitingFrameCommand(title),
+					';',
+					'set-option',
+					'-p',
+					PANE_TITLE_OPTION,
+					title,
+				];
+			},
+		);
+		const {hasCompanion} = layout;
 
 		// Ordered so the measurements are taken before the two server options,
 		// the likeliest to be refused.
@@ -2133,7 +2085,7 @@ export async function setupPappardellLayout(): Promise<PaneLayout | null> {
 
 		panesDone?.();
 		log.info(
-			layout.direction === 'vertical'
+			layout.stacked
 				? `Vertical layout: list=${layout.listHeight} rows, agent=${layout.agentHeight} rows`
 				: `Horizontal layout: list=${layout.listWidth}, agent=${layout.agentWidth}, companion=${layout.companionWidth}`,
 		);
@@ -3201,7 +3153,12 @@ export async function rebuildLayout(
 	oldCompanionViewerPaneId: string,
 	run: AsyncTmuxRunner = runTmux,
 	snapshot?: WindowGeometry,
-): Promise<{layout: PaneLayout; geometry: WindowGeometry} | null> {
+	inputs?: LayoutInputs,
+): Promise<{
+	layout: PaneLayout;
+	geometry: WindowGeometry;
+	plan: PlannedLayout;
+} | null> {
 	try {
 		const before =
 			snapshot ?? parseWindowGeometry(await run(paneGeometryArgs(listPaneId)));
@@ -3241,7 +3198,10 @@ export async function rebuildLayout(
 		const cwd = process.cwd();
 
 		const {width: totalWidth, height: totalHeight} = windowDims;
-		const layout = calculateLayout(totalWidth, totalHeight);
+		const layout = planWindow(
+			{cols: totalWidth, rows: totalHeight},
+			inputs ?? storedLayoutInputs(),
+		);
 
 		log.info(
 			`Rebuilding layout: ${totalWidth}x${totalHeight}, mode=${layout.direction}`,
@@ -3250,7 +3210,7 @@ export async function rebuildLayout(
 		let agentViewerPaneId: string;
 		let companionViewerPaneId = '';
 
-		if (layout.direction === 'vertical') {
+		if (layout.stacked) {
 			// VERTICAL: list on top, agent below
 			const agentResult = await runLayoutCommand(
 				[
@@ -3283,7 +3243,8 @@ export async function rebuildLayout(
 		} else {
 			// HORIZONTAL: list | claude | companion
 			const rightPortionWidth =
-				(layout.agentWidth ?? 40) + (layout.companionWidth ?? 0) + 1;
+				layout.agentWidth +
+				(layout.companionWidth === null ? 0 : layout.companionWidth + 1);
 
 			const agentResult = await runLayoutCommand(
 				[
@@ -3310,7 +3271,7 @@ export async function rebuildLayout(
 			}
 			agentViewerPaneId = agentResult.stdout.trim();
 
-			if ((layout.companionWidth ?? 0) >= MIN_COMPANION_WIDTH) {
+			if (layout.companionWidth !== null) {
 				const companionResult = await runLayoutCommand(
 					[
 						'split-window',
@@ -3355,6 +3316,7 @@ export async function rebuildLayout(
 		return {
 			layout: layoutPanes,
 			geometry: await recordPaneSampleAsync(layoutPanes, run),
+			plan: layout,
 		};
 	} catch (err) {
 		log.error(
@@ -3370,7 +3332,8 @@ async function relayoutGeometry(
 	run: AsyncTmuxRunner,
 	geometry: WindowGeometry,
 	spaceWidth: typeof spaceCompanionWidth,
-): Promise<WindowGeometry | null> {
+	inputs: LayoutInputs,
+): Promise<{geometry: WindowGeometry; plan: PlannedLayout} | null> {
 	const {listPaneId, agentViewerPaneId} = layout;
 	try {
 		const windowDims = geometry.window;
@@ -3416,7 +3379,7 @@ async function relayoutGeometry(
 		// that width is dropped once anything is dragged or a space sets its own
 		// companion width. Pinning the other side keeps it where it was instead
 		// of jumping to its derived width.
-		if (getConfiguredPaneWidths().claude !== undefined) {
+		if (inputs.paneWidths.claude !== undefined) {
 			if (railWidthOverride !== previousRail)
 				companionWidthOverride ??= measuredCompanionWidth;
 			if (companionWidthOverride !== previousCompanion || spaceWidth)
@@ -3435,7 +3398,7 @@ async function relayoutGeometry(
 			);
 		}
 
-		const sizes = calculateLayout(totalWidth, totalHeight);
+		const sizes = planWindow({cols: totalWidth, rows: totalHeight}, inputs);
 
 		log.info(
 			`Relayout: ${totalWidth}x${totalHeight}, mode=${sizes.direction}` +
@@ -3445,12 +3408,9 @@ async function relayoutGeometry(
 					: `, companion=${companionWidthOverride}`),
 		);
 
-		if (sizes.direction === 'vertical') {
+		if (sizes.stacked) {
 			// Vertical: resize list pane height, claude gets remainder
-			if (
-				sizes.listHeight !== undefined &&
-				sizes.listHeight !== measuredRail.rows
-			) {
+			if (sizes.listHeight !== measuredRail.rows) {
 				resizeAttempted = true;
 				const result = await runLayoutCommand(
 					['resize-pane', '-t', listPaneId, '-y', String(sizes.listHeight)],
@@ -3463,8 +3423,7 @@ async function relayoutGeometry(
 			}
 		} else {
 			// Horizontal: resize list width and companion width, claude gets remainder
-			const resizeRail =
-				sizes.listWidth !== undefined && sizes.listWidth !== measuredRailWidth;
+			const resizeRail = sizes.listWidth !== measuredRailWidth;
 			if (resizeRail) {
 				resizeAttempted = true;
 				const result = await runLayoutCommand(
@@ -3481,7 +3440,6 @@ async function relayoutGeometry(
 			// may hold splits beside main, and it takes what the agent leaves.
 			if (
 				measuredCompanionWidth !== null &&
-				sizes.agentWidth !== undefined &&
 				(resizeRail ||
 					sizes.agentWidth !== paneGeometry(geometry, agentViewerPaneId).cols)
 			) {
@@ -3513,7 +3471,7 @@ async function relayoutGeometry(
 			await syncCompanionSplits(layout, shownSplitsSpace, {run});
 
 		log.info('Relayout completed successfully');
-		return measured;
+		return {geometry: measured, plan: sizes};
 	} catch (err) {
 		log.error(
 			'Failed to relayout panes',
@@ -3527,11 +3485,12 @@ export async function reconcilePaneLayout(
 	layout: PaneLayout,
 	zoomed: boolean,
 	run: AsyncTmuxRunner = runTmux,
+	given?: LayoutInputs,
 ): Promise<{
 	layout: PaneLayout;
 	dimensions: {rows: number; cols: number};
-	/** The narrow layout: rail across the top, agent below, no companion. */
-	stacked: boolean;
+	/** What the layout was built to, or what it would be once unzoomed. */
+	plan: PlannedLayout;
 	/** The window as the layout left it. */
 	geometry: WindowGeometry;
 }> {
@@ -3547,35 +3506,41 @@ export async function reconcilePaneLayout(
 			await run(paneGeometryArgs(layout.listPaneId)),
 		);
 	}
-	const stacked = geometry.window.width < NARROW_SCREEN_THRESHOLD;
+	const inputs = given ?? storedLayoutInputs();
+	let plan = planWindow(
+		{cols: geometry.window.width, rows: geometry.window.height},
+		inputs,
+	);
 	if (!zoomed) {
 		const vertical =
 			paneGeometry(geometry, layout.listPaneId).cols === geometry.window.width;
-		if (vertical !== stacked) {
+		if (vertical !== plan.stacked) {
 			const rebuilt = await rebuildLayout(
 				layout.listPaneId,
 				layout.agentViewerPaneId,
 				layout.companionViewerPaneId,
 				run,
 				geometry,
+				inputs,
 			);
 			if (!rebuilt) throw new Error('Failed to rebuild pane layout');
-			({layout, geometry} = rebuilt);
+			({layout, geometry, plan} = rebuilt);
 		} else {
-			const measured = await relayoutGeometry(
+			const relaid = await relayoutGeometry(
 				layout,
 				run,
 				geometry,
 				spaceWidth,
+				inputs,
 			);
-			if (!measured) throw new Error('Failed to resize pane layout');
-			geometry = measured;
+			if (!relaid) throw new Error('Failed to resize pane layout');
+			({geometry, plan} = relaid);
 		}
 
 		await setInnerDefaultSize(geometry, layout.agentViewerPaneId, run);
 	}
 	const {cols, rows} = paneGeometry(geometry, layout.listPaneId);
-	return {layout, dimensions: {cols, rows}, stacked, geometry};
+	return {layout, dimensions: {cols, rows}, plan, geometry};
 }
 
 function existingDirectory(identity: SpaceIdentity): string | null {

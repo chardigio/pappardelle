@@ -4,8 +4,6 @@ import {expect, test} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {ratioChanges, type HerdrNode} from './layout.ts';
-import {herdrPlan, planWeights} from './layout-setup.ts';
-import {layoutInputs} from '../layout-plan.ts';
 import {herdrRpc} from './rpc.ts';
 
 const pane = (id: string): HerdrNode => ({type: 'pane', pane_id: id});
@@ -79,15 +77,6 @@ test('a split already at its share, or holding a pane of the person, is left alo
 			]),
 		),
 	).toEqual([]);
-});
-
-test('a narrow tab stacks the rail over the agent, with no companion', () => {
-	const plan = herdrPlan({cols: 60, rows: 40}, layoutInputs(null, 2));
-	expect(plan.direction).toBe('down');
-	expect(plan.companion).toBeNull();
-	expect([
-		...planWeights(plan, {rail: 'r', agent: 'a', companion: 'c'}).keys(),
-	]).toEqual(['r', 'a']);
 });
 
 async function herdrServer(answer: (line: string) => string | null) {

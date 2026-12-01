@@ -433,7 +433,6 @@ async function quit(
 		closeLayout: deps,
 		relaunch: deps,
 		railPid: () => undefined,
-		configuredCompanion: null,
 		socket: null,
 	}).close();
 }

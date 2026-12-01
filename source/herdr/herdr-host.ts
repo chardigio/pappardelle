@@ -12,7 +12,11 @@ import type {
 	TerminalRuntime,
 } from '../backend-port.ts';
 import type {BackendEnv} from '../backends.ts';
-import type {LayoutInputs} from '../layout-plan.ts';
+import {
+	planLayout,
+	type LayoutInputs,
+	type PlannedLayout,
+} from '../layout-plan.ts';
 import {createLogger} from '../logger.ts';
 import {sessionNamesFor} from '../space-identity.ts';
 import {startupTrace} from '../startup-trace.ts';
@@ -44,12 +48,10 @@ import {
 	type ViewerRole,
 } from './layout.ts';
 import {
-	herdrPlan,
-	layoutPlanOf,
 	planWeights,
 	sameTarget,
+	splitDirection,
 	viewerNode,
-	type HerdrPlan,
 	type ViewerContext,
 	type ViewerTarget,
 } from './layout-setup.ts';
@@ -177,7 +179,7 @@ export function herdrLayoutSession(
 		agent: null,
 		companion: null,
 	};
-	let plan: HerdrPlan | null = null;
+	let plan: PlannedLayout | null = null;
 
 	const present = async (): Promise<HerdrResult<Set<string>>> => {
 		const exported = await exportTab(tab.tabId, rpc);
@@ -228,7 +230,10 @@ export function herdrLayoutSession(
 			? {target: kept.pane, split: 'right' as const}
 			: role === 'companion' && agentViewer
 				? {target: viewers.agent!.pane, split: 'right' as const}
-				: {target: tab.rail, split: plan?.direction ?? 'right'};
+				: {
+						target: tab.rail,
+						split: plan ? splitDirection(plan) : ('right' as const),
+					};
 		const moved = await movePane(
 			made.value,
 			{tabId: tab.tabId, ...place, ratio: 0.5},
@@ -296,7 +301,7 @@ export function herdrLayoutSession(
 		async layOut(inputs) {
 			const area = await tabArea(tab.rail, rpc);
 			if (!area.ok) return area;
-			plan = herdrPlan(area.value, inputs);
+			plan = planLayout(area.value, inputs);
 			const exported = await exportTab(tab.tabId, rpc);
 			if (!exported.ok) return exported;
 			const found = viewersIn(exported.value, tab.rail);
@@ -307,7 +312,7 @@ export function herdrLayoutSession(
 			const blank: ViewerTarget = {kind: 'message', text: ''};
 			const missing: Array<[ViewerRole, ViewerTarget]> = [];
 			if (!viewers.agent) missing.push(['agent', blank]);
-			if (!viewers.companion && plan.companion !== null)
+			if (!viewers.companion && plan.hasCompanion)
 				missing.push(['companion', blank]);
 			const pointed = await pointAll(missing);
 			if (!pointed.ok) return pointed;
@@ -387,18 +392,21 @@ export function herdrLayoutSession(
 		async reconcile(zoomed, inputs) {
 			const area = await tabArea(tab.rail, rpc);
 			if (!area.ok) return outcomeOf(area.failure);
-			const measured = herdrPlan(area.value, inputs);
-			// The panes keep the direction they were made in.
-			plan = {...measured, direction: plan?.direction ?? measured.direction};
-			if (!zoomed) {
-				const resized = await resize();
-				if (!resized.ok) return outcomeOf(resized.failure);
+			const measured = planLayout(area.value, inputs);
+			// The panes keep the direction they were made in, so a tab that
+			// crossed the stacking width keeps the sizes it was last given.
+			if (!plan || plan.stacked === measured.stacked) {
+				plan = measured;
+				if (!zoomed) {
+					const resized = await resize();
+					if (!resized.ok) return outcomeOf(resized.failure);
+				}
 			}
 
 			return {
 				kind: 'reconciled',
 				dimensions: railDimensions(),
-				plan: layoutPlanOf(plan, viewers.companion !== null),
+				plan,
 				companionColumns: null,
 				rebuilt: false,
 			};

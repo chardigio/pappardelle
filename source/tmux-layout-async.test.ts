@@ -7,6 +7,7 @@ import {setImmediate as nextTurn} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {layoutInputs} from './layout-plan.ts';
 import {rebuildLayout, reconcilePaneLayout} from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 
@@ -48,18 +49,21 @@ test('zoom reconciliation waits for geometry without blocking other work or togg
 		agentViewerPaneId: '%agent',
 		companionViewerPaneId: '',
 	};
-	const reconciling = reconcilePaneLayout(layout, true, run).then(result => {
-		finished = true;
-		return result;
-	});
+	const inputs = layoutInputs(null, 0);
+	const reconciling = reconcilePaneLayout(layout, true, run, inputs).then(
+		result => {
+			finished = true;
+			return result;
+		},
+	);
 	await nextTurn();
 	expect(finished).toBe(false);
 	expect(zoomed).toBe(false);
 	release();
 	const result = await reconciling;
 	expect(result.dimensions).toStrictEqual({cols: 160, rows: 50});
-	expect(result.stacked).toBe(false);
-	await reconcilePaneLayout(layout, true, run);
+	expect(result.plan.stacked).toBe(false);
+	await reconcilePaneLayout(layout, true, run, inputs);
 	expect(mutations).toStrictEqual([['resize-pane', '-Z', '-t', '%fixture']]);
 });
 
@@ -189,9 +193,9 @@ tmuxTest(
 			`env -u TMUX tmux -S '${inner}' attach-session -t work`,
 		]);
 		await run(['resize-window', '-x', '80', '-y', '40']);
-		let stacked: boolean;
-		({layout, stacked} = await reconcilePaneLayout(layout, false, run));
-		expect(stacked).toBe(true);
+		let plan: {stacked: boolean};
+		({layout, plan} = await reconcilePaneLayout(layout, false, run));
+		expect(plan.stacked).toBe(true);
 		expect(layout).toBeTruthy();
 		if (!layout) return;
 		expect(layout.companionViewerPaneId).toBe('');

@@ -15,8 +15,7 @@ import type {
 } from './backend-port.ts';
 import type {BackendEnv} from './backends.ts';
 import {getRepoName} from './config.ts';
-import type {LayoutInputs, LayoutPlan} from './layout-plan.ts';
-import type {PaneWidth} from './layout-sizing.ts';
+import type {LayoutInputs} from './layout-plan.ts';
 import {routeDrops} from './drop-routing.ts';
 import {createLogger} from './logger.ts';
 import {startupSessionEnvArgs, startupTrace} from './startup-trace.ts';
@@ -51,7 +50,6 @@ import {
 	type AsyncTmuxRunner,
 	type PaneLayout,
 } from './tmux.ts';
-import type {WindowGeometry} from './tmux-geometry.ts';
 import {
 	readTmuxVersion,
 	tmuxTooOldMessage,
@@ -87,8 +85,6 @@ export type TmuxSessionDeps = {
 	relaunch: Omit<RestartOwnTuiDeps, keyof CloseLayoutDeps>;
 	/** The rail process's pid as its pane started it, once read. */
 	railPid: () => string | undefined;
-	/** The companion width the config sets, which a shown space's own width replaces. */
-	configuredCompanion: PaneWidth | null;
 	/** The user's tmux server the rail's window is on. */
 	socket: string | null;
 	run?: AsyncTmuxRunner;
@@ -183,7 +179,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 
 		async setup(inputs): Promise<SetupOutcome> {
 			enableTmuxControlClients();
-			const layout = await setupPappardellLayout();
+			const layout = await setupPappardellLayout(inputs);
 			if (!layout) {
 				return {
 					kind: 'standalone',
@@ -214,7 +210,6 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 						waitForKey,
 					},
 					railPid: () => railPid,
-					configuredCompanion: inputs.paneWidths.companion ?? null,
 					socket: env.tmux.socket,
 				}),
 			};
@@ -227,26 +222,6 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 		statusReportDepth() {
 			return env.tmux.socket ? TUI_TMUX_DEPTH : 0;
 		},
-	};
-}
-
-function planOf(
-	geometry: WindowGeometry,
-	layout: PaneLayout,
-	stacked: boolean,
-): LayoutPlan {
-	const rail = geometry.panes.get(layout.listPaneId);
-	const agent = geometry.panes.get(layout.agentViewerPaneId);
-	const companionColumns = companionColumnWidth(geometry, layout);
-	return {
-		direction: stacked ? 'vertical' : 'horizontal',
-		stacked,
-		listWidth: rail?.cols ?? null,
-		agentWidth: agent?.cols ?? null,
-		companionWidth: companionColumns,
-		listHeight: rail?.rows ?? null,
-		agentHeight: agent?.rows ?? null,
-		hasCompanion: companionColumns !== null,
 	};
 }
 
@@ -266,14 +241,8 @@ export function tmuxLayoutSession(
 
 	// The shown space's own companion width beats a dragged one, and a drag
 	// while it applies is that space's to store.
-	const spaceWidth = (inputs: LayoutInputs) => {
-		const width = inputs.paneWidths.companion ?? null;
-		return shownKey === null ||
-			width === null ||
-			width === deps.configuredCompanion
-			? null
-			: {key: shownKey, width};
-	};
+	const spaceWidth = ({spaceCompanionWidth: width}: LayoutInputs) =>
+		shownKey === null || width === null ? null : {key: shownKey, width};
 
 	const close = async () => {
 		const pid = deps.railPid();
@@ -341,7 +310,12 @@ export function tmuxLayoutSession(
 			setSpaceCompanionWidth(spaceWidth(inputs));
 			try {
 				const previous = layout;
-				const reconciled = await reconcilePaneLayout(layout, zoomed, deps.run);
+				const reconciled = await reconcilePaneLayout(
+					layout,
+					zoomed,
+					deps.run,
+					inputs,
+				);
 				if (reconciled.layout === layout) {
 					const viewing = getCurrentlyViewingSpace();
 					if (!zoomed && takePendingSplitSync() && viewing)
@@ -352,12 +326,20 @@ export function tmuxLayoutSession(
 					takePendingSplitSync();
 				}
 
+				const companionColumns = companionColumnWidth(
+					reconciled.geometry,
+					layout,
+				);
 				return {
 					kind: 'reconciled',
 					rebuilt: reconciled.layout !== previous,
 					dimensions: reconciled.dimensions,
-					plan: planOf(reconciled.geometry, layout, reconciled.stacked),
-					companionColumns: companionColumnWidth(reconciled.geometry, layout),
+					// A relayout never brings back a companion pane that was closed.
+					plan:
+						companionColumns === null
+							? {...reconciled.plan, companionWidth: null, hasCompanion: false}
+							: reconciled.plan,
+					companionColumns,
 				};
 			} catch (error) {
 				return {
