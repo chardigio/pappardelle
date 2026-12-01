@@ -168,7 +168,15 @@ function tmuxPaneState(socket: string, paneId: string) {
 }
 
 function hangUpSession(sessionId: number): void {
-	spawnSync('pkill', ['-HUP', '-s', String(sessionId)]);
+	// macOS's pkill takes a pattern even with -s.
+	const result = spawnSync('pkill', ['-HUP', '-s', String(sessionId), '.'], {
+		encoding: 'utf8',
+	});
+	// 0 is a match and 1 none; anything else is pkill failing.
+	if (result.error || (result.status !== 0 && result.status !== 1))
+		log.warn(
+			`Could not hang up session ${sessionId}: ${result.error?.message ?? result.stderr.trim()}`,
+		);
 }
 
 const inertWatcher: ResumeWatcher = {
