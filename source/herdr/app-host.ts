@@ -14,7 +14,6 @@ import type {
 	SyncOutcome,
 	TerminalRuntime,
 } from '../backend-port.ts';
-import type {BackendEnv} from '../backends.ts';
 import {
 	DEFAULT_SPLIT,
 	NO_PANE_OVERHEAD,
@@ -60,7 +59,8 @@ import {
 const log = createLogger('herdr-app-host');
 
 export type AppHostDeps = {
-	env: BackendEnv;
+	/** `HC_TERMINAL_ID`: the hc terminal this process runs in, a pane of the window. */
+	terminalId: string | null;
 	runtime: TerminalRuntime;
 	cli: AppCli;
 	core: Core;
@@ -72,7 +72,7 @@ const NOT_IN_WINDOW = [
 ].join('\n');
 
 export function appLayoutHost(deps: AppHostDeps): LayoutHost {
-	const {env} = deps;
+	const {terminalId} = deps;
 	const frameFile = path.join(tmpdir(), `pappardelle-frame-${process.pid}.png`);
 	return {
 		// The window owns the panes, and this process must be one of them: a
@@ -81,8 +81,8 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 		// terminal carries the space and tab it sits in; any other hc terminal
 		// has `HC_TERMINAL_ID` too.
 		async enter() {
-			if (!env.terminalId) return {kind: 'refused', message: NOT_IN_WINDOW};
-			const terminal = await terminalAt(env.terminalId, deps.core);
+			if (!terminalId) return {kind: 'refused', message: NOT_IN_WINDOW};
+			const terminal = await terminalAt(terminalId, deps.core);
 			if (!terminal.ok) {
 				log.warn(
 					`Could not read this terminal's labels: ${describeFailure(terminal.failure)}`,
@@ -100,7 +100,7 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 			const laidOut = await setupDesktopLayout(tab => planLayout(tab, inputs), {
 				cli: deps.cli,
 				core: deps.core,
-				terminalId: env.terminalId,
+				terminalId,
 				frameFile,
 			});
 			if (laidOut.ok) {
@@ -245,7 +245,7 @@ function appLayoutSession(
 			listing.kind !== 'panes' ||
 			!panes.companion ||
 			main?.session !== session ||
-			!deps.env.terminalId
+			!deps.terminalId
 		) {
 			const closed = await closeSplitPanes();
 			return closed.ok ? succeeded('no-pane') : closed;
@@ -290,9 +290,9 @@ function appLayoutSession(
 			cli,
 			core,
 			frameFile,
-			terminalId: deps.env.terminalId,
+			terminalId: deps.terminalId,
 			tabId,
-			railTerminal: deps.env.terminalId,
+			railTerminal: deps.terminalId,
 		};
 		for (const [index, {pane, address}] of wanted.entries()) {
 			const direction = arrangement[index]!.split;
@@ -360,14 +360,14 @@ function appLayoutSession(
 		message: string,
 	): Promise<HostOutcome> => {
 		const pane = panes[role];
-		if (!pane || !deps.env.terminalId) return {kind: 'done'};
+		if (!pane || !deps.terminalId) return {kind: 'done'};
 		if (role === 'companion') {
 			main = null;
 			const closed = await closeSplitPanes();
 			if (!closed.ok) return outcomeOf(closed.failure);
 		}
 
-		const ran = await runMessage(message, deps.env.terminalId, core);
+		const ran = await runMessage(message, deps.terminalId, core);
 		if (!ran.ok) return outcomeOf(ran.failure);
 		const showed = await showAndDraw(ran.value.address, pane, deps);
 		await dropMessages([role]);

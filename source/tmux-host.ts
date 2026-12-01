@@ -14,7 +14,6 @@ import type {
 	TuiLaunch,
 } from './backend-port.ts';
 import {BACKEND_ENV_VAR} from './backend.ts';
-import type {BackendEnv} from './backends.ts';
 import {getRepoName} from './config.ts';
 import type {LayoutInputs} from './layout-plan.ts';
 import {routeDrops} from './drop-routing.ts';
@@ -51,6 +50,7 @@ import {
 	type AsyncTmuxRunner,
 	type PaneLayout,
 } from './tmux.ts';
+import type {TmuxPlace} from './tmux-runtime.ts';
 import {
 	readTmuxVersion,
 	tmuxTooOldMessage,
@@ -74,7 +74,8 @@ import {
 const log = createLogger('tmux-host');
 
 export type TmuxHostDeps = {
-	env: BackendEnv;
+	/** The tmux server and pane this process runs in. */
+	place: TmuxPlace;
 	/** The rail's ready marker, which says whether a TUI still runs in its session. */
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
 };
@@ -168,7 +169,7 @@ function waitForKey(): void {
 }
 
 export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
-	const {env} = deps;
+	const {place} = deps;
 	return {
 		async enter(launch) {
 			// Checked before the session is made, where the message stays on
@@ -183,7 +184,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 				};
 			}
 
-			return env.tmux.socket || !launch.laidOut
+			return place.socket || !launch.laidOut
 				? {kind: 'inside'}
 				: enterSession(launch, deps.tuiMarker);
 		},
@@ -208,8 +209,8 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 					repo: getRepoName(),
 					closeLayout: {
 						currentSession: () =>
-							env.tmux.onDefault && env.tmux.pane
-								? paneSession(env.tmux.pane, defaultServerTmuxRunner)
+							place.onDefault && place.pane
+								? paneSession(place.pane, defaultServerTmuxRunner)
 								: null,
 						killSession,
 						layoutTmux: defaultOuterTmuxRunner,
@@ -224,17 +225,17 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 						waitForKey,
 					},
 					railPid: () => railPid,
-					socket: env.tmux.socket,
+					socket: place.socket,
 				}),
 			};
 		},
 
 		popupAvailable() {
-			return env.tmux.socket !== null;
+			return place.socket !== null;
 		},
 
 		statusReportDepth() {
-			return env.tmux.socket ? TUI_TMUX_DEPTH : 0;
+			return place.socket ? TUI_TMUX_DEPTH : 0;
 		},
 
 		companionWidth: {kind: 'adjustable'},

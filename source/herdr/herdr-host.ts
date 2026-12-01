@@ -17,7 +17,6 @@ import type {
 	TerminalRuntime,
 } from '../backend-port.ts';
 import {BACKEND_ENV_VAR} from '../backend.ts';
-import type {BackendEnv} from '../backends.ts';
 import {DEFAULT_SPLIT, splitSessionName} from '../companion-splits.ts';
 import {
 	planLayout,
@@ -83,8 +82,19 @@ import {sessionTerminal, type Core} from './terminals.ts';
 
 const log = createLogger('herdr-host');
 
+/** The herdr server this process reaches, and the pane it runs in, if any. */
+export type HerdrPlace = {
+	/** `HERDR_SOCKET_PATH`, else `$HERDR_SESSION`'s socket, else the default session's. */
+	socket: string;
+	/** `HERDR_SESSION`: the session `herdr server` is started as when none answers. */
+	session: string | null;
+	paneId: string | null;
+	tabId: string | null;
+	workspaceId: string | null;
+};
+
 export type HerdrHostDeps = {
-	env: BackendEnv;
+	place: HerdrPlace;
 	runtime: TerminalRuntime;
 	rpc: HerdrRpc;
 	/** The core the space's terminals run in, asked which run of each a viewer shows. */
@@ -106,8 +116,7 @@ export type HerdrHostDeps = {
 export const HERDR_GLANCE_INTERVAL_MS = 500;
 
 export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
-	const {env} = deps;
-	const {paneId, tabId, workspaceId} = env.herdr;
+	const {paneId, tabId, workspaceId} = deps.place;
 	return {
 		// Outside a herdr pane (inside tmux included), the rail belongs in the
 		// repo's workspace, and this process only hands the terminal to it.

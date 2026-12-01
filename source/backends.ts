@@ -12,7 +12,11 @@ import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
 import {CoreConnection, coreStarter, type CoreEvents} from './herdr/client.ts';
-import {HERDR_GLANCE_INTERVAL_MS, herdrLayoutHost} from './herdr/herdr-host.ts';
+import {
+	HERDR_GLANCE_INTERVAL_MS,
+	herdrLayoutHost,
+	type HerdrPlace,
+} from './herdr/herdr-host.ts';
 import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
 import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
@@ -48,15 +52,7 @@ export type BackendEnv = {
 	core: CoreAddress;
 	/** `HC_TERMINAL_ID`: the hc terminal this process runs in. */
 	terminalId: string | null;
-	herdr: {
-		/** `HERDR_SOCKET_PATH`, else `$HERDR_SESSION`'s socket, else the default session's. */
-		socket: string;
-		/** `HERDR_SESSION`: the session `herdr server` is started as when none answers. */
-		session: string | null;
-		paneId: string | null;
-		tabId: string | null;
-		workspaceId: string | null;
-	};
+	herdr: HerdrPlace;
 	/** `HERDR_APP_HOME`: which Herdr window `herdr-app` drives. */
 	herdrApp: {home: string | null};
 	/** The env the programs this process starts begin from. */
@@ -180,7 +176,10 @@ export function createBackend(
 					place: deps.env.tmux,
 					status: deps.tmux.status,
 				}),
-				layout: tmuxLayoutHost({env: deps.env, tuiMarker: deps.tuiMarker}),
+				layout: tmuxLayoutHost({
+					place: deps.env.tmux,
+					tuiMarker: deps.tuiMarker,
+				}),
 				railTools: railToolsFor(name, deps.tmux.server),
 				tmuxDetails: tmuxDetails({
 					identities: deps.identities,
@@ -195,7 +194,7 @@ export function createBackend(
 				name,
 				runtime,
 				layout: herdrLayoutHost({
-					env: deps.env,
+					place: deps.env.herdr,
 					runtime,
 					rpc: deps.herdr,
 					core,
@@ -220,7 +219,7 @@ export function createBackend(
 				name,
 				runtime,
 				layout: appLayoutHost({
-					env: deps.env,
+					terminalId: deps.env.terminalId,
 					runtime,
 					cli: deps.herdrApp,
 					core,

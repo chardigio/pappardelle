@@ -512,11 +512,11 @@ async function glancingSession() {
 		herdrDeps(core, herdr.rpc, async () => unreachable('no Herdr window')),
 	);
 	const host = herdrLayoutHost({
-		env: readBackendEnv({
+		place: readBackendEnv({
 			HERDR_PANE_ID: 'h0',
 			HERDR_TAB_ID: 'tab1',
 			HERDR_WORKSPACE_ID: 'ws1',
-		}),
+		}).herdr,
 		runtime: backend.runtime,
 		rpc: herdr.rpc,
 		core,
@@ -586,7 +586,7 @@ function enteringHost(
 	env: NodeJS.ProcessEnv,
 ) {
 	return herdrLayoutHost({
-		env: readBackendEnv(env),
+		place: readBackendEnv(env).herdr,
 		runtime,
 		rpc: herdr.rpc,
 		core: {call: async () => unreachable('no space is shown')},
