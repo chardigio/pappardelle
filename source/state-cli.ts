@@ -19,7 +19,7 @@ import {
 	unknownAgentProfileMessage,
 	type ConfigPaths,
 } from './config.ts';
-import {invalidBackendMessage} from './backend.ts';
+import {backendNameOrExit} from './backend.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {createStateDaos} from './state-daos.ts';
 import {isParseArgsError} from './parse-args-error.ts';
@@ -209,11 +209,7 @@ const verbs: Record<string, Verb> = {
 			defaultSpaceCommandDeps({
 				repo,
 				resolveKey: key => key,
-				backendName() {
-					const choice = resolveBackend(process.env);
-					if (choice.kind === 'chosen') return choice.name;
-					throw new Error(invalidBackendMessage(choice));
-				},
+				backendName: () => backendNameOrExit(resolveBackend(process.env)),
 			}),
 		);
 	},
@@ -263,13 +259,7 @@ const verbs: Record<string, Verb> = {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		const choice = resolveBackend(process.env, paths);
-		if (choice.kind !== 'chosen') {
-			console.error(invalidBackendMessage(choice));
-			return 2;
-		}
-
-		console.log(choice.name);
+		console.log(backendNameOrExit(resolveBackend(process.env, paths)));
 		return 0;
 	},
 

@@ -9,7 +9,7 @@ import {
 	mainRepoRootIfKnown,
 	type LaunchContext,
 } from './agent-launch.ts';
-import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
+import {backendNameOrExit, type TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
 	SpaceRef,
@@ -188,14 +188,12 @@ const verbs: Record<string, Verb> = {
 
 const [name, ...args] = process.argv.slice(2);
 const verb = name ? verbs[name] : undefined;
-const choice = resolveBackend(process.env);
-if (!verb) {
-	process.exitCode = usage(name ? `unknown verb ${name}` : 'missing verb');
-} else if (choice.kind === 'chosen') {
+if (verb) {
+	const backend = backendNameOrExit(resolveBackend(process.env));
 	process.exitCode = await verb(args, {
-		backend: choice.name,
+		backend,
 		runtime: repo =>
-			createBackend(choice.name, processBackendDeps(createStateDaos({repo})))
+			createBackend(backend, processBackendDeps(createStateDaos({repo})))
 				.runtime,
 	}).catch((error: unknown) => {
 		if (isParseArgsError(error)) return usage(`${name}: ${error.message}`);
@@ -205,6 +203,5 @@ if (!verb) {
 		return 3;
 	});
 } else {
-	console.error(invalidBackendMessage(choice));
-	process.exitCode = 2;
+	process.exitCode = usage(name ? `unknown verb ${name}` : 'missing verb');
 }

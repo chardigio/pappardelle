@@ -5,7 +5,11 @@ import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
 import {getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
-import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
+import {
+	backendNameOrExit,
+	invalidBackendMessage,
+	type TerminalBackendName,
+} from './backend.ts';
 import {
 	pressAgentKeys,
 	submitPrompt,
@@ -154,12 +158,7 @@ if (process.argv[2] === 'space') {
 			process.argv.slice(3),
 			defaultSpaceCommandDeps({
 				resolveKey: resolveCliSpaceKey,
-				backendName() {
-					const choice = resolveBackend(process.env);
-					if (choice.kind === 'chosen') return choice.name;
-					console.error(invalidBackendMessage(choice));
-					process.exit(2);
-				},
+				backendName: () => backendNameOrExit(resolveBackend(process.env)),
 			}),
 		),
 	);
@@ -200,19 +199,11 @@ if (process.argv[2] === 'companion') {
 				});
 			},
 			runtime() {
-				const choice = resolveBackend(process.env);
-				if (choice.kind !== 'chosen') {
-					console.error(invalidBackendMessage(choice));
-					process.exit(2);
-				}
-
-				const backend = createBackend(
-					choice.name,
-					processBackendDeps(bootstrap()),
-				);
+				const name = backendNameOrExit(resolveBackend(process.env));
+				const backend = createBackend(name, processBackendDeps(bootstrap()));
 				return {
 					repo: getRepoName(),
-					backend: choice.name,
+					backend: name,
 					panes: backend.runtime.companionPanes,
 					companionWidth: backend.layout.companionWidth,
 				};
@@ -226,9 +217,7 @@ const backendChoice = resolveBackend(process.env);
 
 /** The backend this process drives; a verb that needs one exits on an invalid name. */
 function chosenBackendName(): TerminalBackendName {
-	if (backendChoice.kind === 'chosen') return backendChoice.name;
-	console.error(invalidBackendMessage(backendChoice));
-	process.exit(2);
+	return backendNameOrExit(backendChoice);
 }
 
 /** The backend this process drives, reaching the spaces `daos` stores. */

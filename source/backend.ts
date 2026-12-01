@@ -107,3 +107,11 @@ export function invalidBackendMessage(
 		}
 	}
 }
+
+/** The chosen backend's name; otherwise says why there is none and exits 2. */
+export function backendNameOrExit(choice: BackendChoice): TerminalBackendName {
+	if (choice.kind === 'chosen') return choice.name;
+	console.error(invalidBackendMessage(choice));
+	// eslint-disable-next-line unicorn/no-process-exit
+	process.exit(2);
+}
