@@ -76,6 +76,9 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {
 		const {repo, dir} = this;
+		// The token is read by the monitor this attach starts. Without one, no
+		// one would delete the file.
+		let started = false;
 		try {
 			if (!located?.pane) return null;
 			const target = `=${session}:`;
@@ -171,7 +174,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				),
 				socket,
 			);
-			if (attached?.generation === pane.generation) {
+			started = attached?.generation === pane.generation;
+			if (started) {
 				// A session has one status pane, so earlier generations' leases
 				// belong to panes that no longer exist.
 				await this.remove(key, pane.generation);
@@ -183,6 +187,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		} catch (error) {
 			log.debug(`Cannot monitor ${session}: ${String(error)}`);
 			return null;
+		} finally {
+			if (!started && monitorTokenFile) rmSync(monitorTokenFile, {force: true});
 		}
 	}
 
