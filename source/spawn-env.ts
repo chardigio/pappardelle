@@ -33,24 +33,6 @@ export function buildSpawnEnv(
 }
 
 /**
- * The env a long-lived server (the herdr server, a herdr-core) is started
- * with. Every program it runs later inherits it, so nothing naming the space
- * or tmux pane of whoever happened to start it goes in.
- */
-export function serverEnv(
-	env: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-	return Object.fromEntries(
-		Object.entries(env).filter(
-			([name]) =>
-				!name.startsWith('PAPPARDELLE_') &&
-				name !== 'TMUX' &&
-				name !== 'TMUX_PANE',
-		),
-	);
-}
-
-/**
  * The env of a space's agent, companion and splits. Mirrors SESSION_ENV in
  * start-agent-session.sh, which covers sessions that idow makes; this covers
  * the ones the TUI makes itself (the main space, and any space whose sessions

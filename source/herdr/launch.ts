@@ -8,7 +8,6 @@
 
 import {spawn, spawnSync} from 'node:child_process';
 import type {Failed} from '../backend-port.ts';
-import {serverEnv} from '../spawn-env.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	describeFailure,
@@ -204,20 +203,50 @@ export async function attachHerdrWorkspace(
 		: client;
 }
 
+/**
+ * The env a long-lived server (the herdr server, a herdr-core) is started
+ * with. Every program it runs later inherits it, so nothing naming the space
+ * or tmux pane of whoever happened to start it goes in.
+ */
+export function serverEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(env).filter(
+			([name]) =>
+				!name.startsWith('PAPPARDELLE_') &&
+				name !== 'TMUX' &&
+				name !== 'TMUX_PANE',
+		),
+	);
+}
+
 const SERVER_START_WAIT_MS = 10_000;
+const SERVER_START_POLL_MS = 100;
 
 /** Runs `herdr server` in the background and waits until `rpc` is answered. */
-export function herdrServerStarter(
-	session: string | null,
-	rpc: HerdrRpc,
-): () => Promise<ServerStart> {
+export function herdrServerStarter({
+	session,
+	rpc,
+	env,
+	now = Date.now,
+	sleep = async ms =>
+		new Promise(resolve => {
+			setTimeout(resolve, ms);
+		}),
+}: {
+	session: string | null;
+	rpc: HerdrRpc;
+	/** The env this process's children start from. */
+	env: NodeJS.ProcessEnv;
+	now?: () => number;
+	sleep?: (ms: number) => Promise<unknown>;
+}): () => Promise<ServerStart> {
 	return async () => {
 		const sessionArgs = session ? ['--session', session] : [];
 		const spawned = await new Promise<ServerStart>(resolve => {
 			const server = spawn('herdr', [...sessionArgs, 'server'], {
 				detached: true,
 				stdio: 'ignore',
-				env: serverEnv(),
+				env: serverEnv(env),
 			});
 			server.once('error', (error: NodeJS.ErrnoException) => {
 				resolve(
@@ -233,14 +262,12 @@ export function herdrServerStarter(
 		});
 		if (spawned.kind !== 'started') return spawned;
 
-		const deadline = Date.now() + SERVER_START_WAIT_MS;
-		while (Date.now() < deadline) {
+		const deadline = now() + SERVER_START_WAIT_MS;
+		while (now() < deadline) {
 			const answered = await rpc('workspace.list', {});
 			if (answered.ok || answered.failure.kind !== 'server_not_running')
 				return spawned;
-			await new Promise(resolve => {
-				setTimeout(resolve, 100);
-			});
+			await sleep(SERVER_START_POLL_MS);
 		}
 
 		return {
@@ -251,11 +278,14 @@ export function herdrServerStarter(
 }
 
 /** Runs the herdr client against `socket` with this terminal. */
-export function herdrClient(socket: string): () => ClientExit {
+export function herdrClient(
+	socket: string,
+	env: NodeJS.ProcessEnv,
+): () => ClientExit {
 	return () => {
 		const client = spawnSync('herdr', [], {
 			stdio: 'inherit',
-			env: {...process.env, HERDR_SOCKET_PATH: socket},
+			env: {...env, HERDR_SOCKET_PATH: socket},
 		});
 		if (client.error) {
 			return (client.error as NodeJS.ErrnoException).code === 'ENOENT'

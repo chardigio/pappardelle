@@ -3,8 +3,8 @@
 // One message per line, JSON-RPC 2.0, generation 1.
 
 import {connect, type Socket} from 'node:net';
-import {serverEnv} from '../spawn-env.ts';
 import {runJsonCli} from './cli.ts';
+import {serverEnv} from './launch.ts';
 import {
 	failed,
 	reportedFailure,
@@ -23,10 +23,7 @@ export type CoreStarter = () => Promise<HerdrResult<void>>;
 
 export function coreStarter(
 	socket: string,
-	{
-		executable = 'hc',
-		env = process.env,
-	}: {executable?: string; env?: NodeJS.ProcessEnv} = {},
+	{executable = 'hc', env}: {executable?: string; env: NodeJS.ProcessEnv},
 ): CoreStarter {
 	return async () => {
 		const started = await runJsonCli('hc', ['server', 'start', '--json'], {

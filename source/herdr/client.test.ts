@@ -80,6 +80,7 @@ test('with no hc installed the failure is hc_missing', async () => {
 		socket,
 		start: coreStarter(socket, {
 			executable: path.join(tempDir('nohc-'), 'hc'),
+			env: {PATH: process.env['PATH']},
 		}),
 	});
 

@@ -38,10 +38,13 @@ export type AppCli = (
  * window when null. The window gives its panes no `HERDR_*` variables, so
  * the home is passed on rather than left to whatever env a caller inherited.
  */
-export function herdrAppCliFor(home: string | null): AppCli {
+export function herdrAppCliFor(
+	home: string | null,
+	env: NodeJS.ProcessEnv,
+): AppCli {
 	return async args =>
 		runJsonCli('herdr-app', args, {
-			env: home === null ? undefined : {...process.env, HERDR_APP_HOME: home},
+			env: home === null ? env : {...env, HERDR_APP_HOME: home},
 		});
 }
 

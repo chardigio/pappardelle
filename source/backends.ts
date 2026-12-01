@@ -59,6 +59,8 @@ export type BackendEnv = {
 	};
 	/** `HERDR_APP_HOME`: which Herdr window `herdr-app` drives. */
 	herdrApp: {home: string | null};
+	/** The env the programs this process starts begin from. */
+	inherited: NodeJS.ProcessEnv;
 };
 
 export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
@@ -102,6 +104,7 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 			workspaceId: value('HERDR_WORKSPACE_ID'),
 		},
 		herdrApp: {home: value('HERDR_APP_HOME')},
+		inherited: env,
 	};
 }
 
@@ -188,8 +191,12 @@ export function createBackend(
 					rpc: deps.herdr,
 					core,
 					tuiMarker: deps.tuiMarker,
-					startServer: herdrServerStarter(deps.env.herdr.session, deps.herdr),
-					attachClient: herdrClient(deps.env.herdr.socket),
+					startServer: herdrServerStarter({
+						session: deps.env.herdr.session,
+						rpc: deps.herdr,
+						env: deps.env.inherited,
+					}),
+					attachClient: herdrClient(deps.env.herdr.socket, deps.env.inherited),
 					cwd: process.cwd(),
 					glanceIntervalMs: HERDR_GLANCE_INTERVAL_MS,
 				}),
@@ -240,7 +247,7 @@ export function processBackendDeps(
 		identities: daos.spaceIdentities,
 		tuiMarker: daos.tuiMarker,
 		herdr: herdrRpc(env.herdr.socket),
-		herdrApp: herdrAppCliFor(env.herdrApp.home),
+		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
 		tmux: {
 			inner: defaultInnerTmuxRunner,
 			send: defaultInnerSendRunner,
@@ -256,7 +263,7 @@ export function processBackendDeps(
 		connectCore(address) {
 			return new CoreConnection({
 				socket: address.socket,
-				start: coreStarter(address.socket),
+				start: coreStarter(address.socket, {env: env.inherited}),
 			});
 		},
 	};

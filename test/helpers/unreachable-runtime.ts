@@ -14,7 +14,10 @@ export function unreachableHerdrRuntime(): TerminalRuntime {
 	const socket = path.join(dir, 'core.sock');
 	const core = new CoreConnection({
 		socket,
-		start: coreStarter(socket, {executable: path.join(dir, 'hc')}),
+		start: coreStarter(socket, {
+			executable: path.join(dir, 'hc'),
+			env: {PATH: process.env['PATH']},
+		}),
 	});
 	teardown(() => {
 		core.close();
