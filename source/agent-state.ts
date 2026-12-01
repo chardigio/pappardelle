@@ -15,19 +15,8 @@ import {
 	type QuestionDialog,
 	type UsageLimit,
 } from './agent-screen.ts';
-import {
-	AGENT_PANE_FORMAT,
-	parseStatusPane,
-	selectedStatusPaneRow,
-	statusPaneOf,
-	statusSocket,
-	type ProgramStatusSnapshot,
-	type StatusPane,
-} from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
-import {exactSessionTarget, type OuterTmuxRunner} from './tmux.ts';
 import type {SpaceRef, TerminalRuntime} from './backend-port.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -185,86 +174,13 @@ export function classifyAgent(
 export type AgentStateDeps = {
 	repo: string;
 	runtime: TerminalRuntime;
-	identities: Pick<SpaceIdentityDao, 'get'>;
-	runner: OuterTmuxRunner;
 	now: () => Date;
 	/** The hook's status key: the space key, or `{repo}-{branch}` for main. */
 	hookKey: string;
 	readHook: (key: string) => Promise<ClaudeStatusInfo>;
-	readSnapshot: (
-		key: string,
-		pane: StatusPane,
-	) => Promise<ProgramStatusSnapshot | null>;
 };
 
 const SCREEN_TAIL_LINES = 40;
-
-function tmuxOut(runner: OuterTmuxRunner, args: string[]): string | null {
-	const result = runner(args);
-	return result.error || result.status !== 0 ? null : result.stdout;
-}
-
-export {AGENT_PANE_FORMAT, statusPaneOf};
-
-export type PinnedStatusPaneInfo = {
-	pane: StatusPane | null;
-	dead: boolean;
-	currentCommand: string | undefined;
-	sessionCreatedAtMs: number | undefined;
-};
-
-/**
- * The pane the TUI's status monitor pinned, read without attaching one: that
- * stays the TUI's job, and attaching from here would race it.
- */
-export function pinnedStatusPaneInfo(
-	session: string,
-	runner: OuterTmuxRunner,
-	socket = statusSocket(),
-): PinnedStatusPaneInfo | null {
-	const listing = tmuxOut(runner, [
-		'list-panes',
-		'-s',
-		'-t',
-		exactSessionTarget(session),
-		'-F',
-		`${AGENT_PANE_FORMAT}\t#{pane_current_command}\t#{session_created}`,
-	]);
-	if (!listing) return null;
-	const row = selectedStatusPaneRow(listing.split('\n').filter(Boolean));
-	if (!row) return null;
-	const fields = row.split('\t');
-	if (fields.length < 6) return null;
-	const paneRow = fields.slice(0, 5).join('\t');
-	const pane = parseStatusPane(paneRow, socket);
-	// On tmux 3.8+, an unmonitored dead remain-on-exit pane has an empty
-	// pane_pid and empty marker, so parseStatusPane returns null; read
-	// pane_dead directly from the row so dead panes still classify as exited.
-	const dead = pane?.dead ?? fields[2] === '1';
-	const currentCommand = fields[5] || undefined;
-	const rawCreated = fields[6];
-	const sessionCreatedAtMs =
-		rawCreated !== undefined && /^\d+$/.test(rawCreated)
-			? Number(rawCreated) * 1000
-			: undefined;
-	return {pane, dead, currentCommand, sessionCreatedAtMs};
-}
-
-/**
- * A space's status as the rail shows it: the hook's record merged with what
- * the agent reported on its pane, when the pane is known.
- */
-export async function readAgentStatus(
-	key: string,
-	pane: StatusPane | null,
-	deps: Pick<AgentStateDeps, 'hookKey' | 'readHook' | 'readSnapshot'>,
-): Promise<ProgramStatusInfo | null> {
-	return mergeProgramStatus(
-		await deps.readHook(deps.hookKey),
-		pane ? await deps.readSnapshot(key, pane) : null,
-		pane,
-	);
-}
 
 /** The keys of every space with a live agent or companion. */
 export async function listAgentKeys(
@@ -273,14 +189,6 @@ export async function listAgentKeys(
 ): Promise<string[]> {
 	const live = await runtime.liveSpaces(repo);
 	return live.kind === 'live' ? [...live.keys] : [];
-}
-
-function agentSessionOf(
-	key: string,
-	deps: Pick<AgentStateDeps, 'identities'>,
-): string | null {
-	const lookup = deps.identities.get(key);
-	return lookup.kind === 'identity' ? lookup.identity.tmux.agentSession : null;
 }
 
 /** The agent's screen with `lines` of history, or null when there is none to read. */
@@ -297,31 +205,25 @@ export async function readAgentState(
 	key: string,
 	deps: AgentStateDeps,
 ): Promise<AgentStateReport> {
-	const {runner} = deps;
+	const space = {repo: deps.repo, key};
 	const capture = await captureAgentScreen(
-		{repo: deps.repo, key},
+		space,
 		SCREEN_TAIL_LINES,
 		deps.runtime,
 	);
 	const screen =
 		capture === null ? null : parseAgentScreen(capture, deps.now());
-	const session = agentSessionOf(key, deps);
-	const paneInfo =
-		screen && session ? pinnedStatusPaneInfo(session, runner) : null;
-	const pane = paneInfo?.pane ?? null;
+	const lookup = screen ? await deps.runtime.agentFacts(space) : null;
+	const facts = lookup?.kind === 'agent' ? lookup.facts : null;
 	const hook = await deps.readHook(deps.hookKey);
-	const status = mergeProgramStatus(
-		hook,
-		pane ? await deps.readSnapshot(key, pane) : null,
-		pane,
-	);
+	const status = mergeProgramStatus(hook, facts?.reported ?? null);
 	const hookFresh =
-		hook?.lastUpdate !== undefined && paneInfo?.sessionCreatedAtMs !== undefined
-			? hook.lastUpdate >= paneInfo.sessionCreatedAtMs
+		hook?.lastUpdate !== undefined && typeof facts?.startedAtMs === 'number'
+			? hook.lastUpdate >= facts.startedAtMs
 			: true;
 	const state = classifyAgent(status, screen, {
-		dead: paneInfo?.dead,
-		currentCommand: paneInfo?.currentCommand,
+		dead: facts?.exited,
+		currentCommand: facts?.currentCommand,
 		hookFresh,
 	});
 	const live = state !== 'exited';

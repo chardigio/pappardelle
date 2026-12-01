@@ -5,16 +5,19 @@ import {
 	runCloseTeardown,
 } from './close-command.ts';
 import type {TrackerIssue} from './providers/types.ts';
-import {
-	killSpaceSessions,
-	spaceSessionNames,
-	type AsyncTmuxRunner,
-} from './tmux.ts';
+import {readBackendEnv} from './backends.ts';
+import {herdrRuntime} from './herdr/runtime.ts';
+import {KIND_LABEL, REPO_LABEL, SPACE_LABEL} from './herdr/terminals.ts';
+import {killSpaceSessions, type AsyncTmuxRunner} from './tmux.ts';
+import {tmuxRuntime} from './tmux-runtime.ts';
+import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {
 	recordIdentities,
 	testState,
 	testTmuxState,
 } from '../test/helpers/state.ts';
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
 
 const ISSUE: TrackerIssue = {
 	identifier: 'STA-1',
@@ -64,11 +67,7 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 			events.push(`cleanup ${key}`);
 			return true;
 		},
-		sessionNames: key => ({
-			agent: `agent-repo-${key}`,
-			companion: `companion-repo-${key}`,
-		}),
-		currentInnerSession: () => null,
+		currentSpace: async () => ({kind: 'none'}),
 		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
 		mainRepoRoot: '/repo',
 		spawnTeardown(key, cwd) {
@@ -204,12 +203,10 @@ test('a tracker failure warns and still runs the global hooks', async () => {
 });
 
 test('closing the space this process runs in hands teardown to a detached child', async () => {
-	for (const session of [
-		'agent-repo-STA-1',
-		'companion-repo-STA-1',
-		'claude-repo-STA-1',
-	]) {
-		const {deps, events} = fakeDeps({currentInnerSession: () => session});
+	for (const role of ['agent', 'companion', 'split'] as const) {
+		const {deps, events} = fakeDeps({
+			currentSpace: async () => ({kind: 'space', key: 'STA-1', role}),
+		});
 		expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(0);
 		expect(events).toStrictEqual([
 			'print Running pre_workspace_deinit hooks...',
@@ -222,11 +219,36 @@ test('closing the space this process runs in hands teardown to a detached child'
 
 test("another space's session tears down in-process", async () => {
 	const {deps, events} = fakeDeps({
-		currentInnerSession: () => 'agent-repo-STA-2',
+		currentSpace: async () => ({kind: 'space', key: 'STA-2', role: 'agent'}),
 	});
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(0);
 	expect(events.some(event => event.startsWith('spawn'))).toBe(false);
 	expect(events.includes('kill STA-1')).toBe(true);
+});
+
+test('closing a space from inside its own herdr-core terminal hands teardown to a detached child', async () => {
+	const {core, terminals} = await terminalCore([
+		{
+			name: 'agent-sta-1',
+			cwd: '/wt/STA-1',
+			state: 'live',
+			labels: {
+				[SPACE_LABEL]: 'STA-1',
+				[KIND_LABEL]: 'agent',
+				[REPO_LABEL]: 'repo',
+			},
+		},
+	]);
+	const runtime = herdrRuntime({
+		core,
+		address: readBackendEnv({}).core,
+		terminalId: terminals[0]!.address,
+	});
+	const {deps, events} = fakeDeps({
+		currentSpace: async () => runtime.currentSpace(),
+	});
+	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(0);
+	expect(events.at(-1)).toBe('spawn STA-1 /repo');
 });
 
 test('teardown-only skips the prompt and hooks and logs failures', async () => {
@@ -329,7 +351,6 @@ test('a space whose setup died is closed when its sessions run, and is gone when
 		await state.daos.registry.reserveStart('STA-1', DEAD_PID);
 		const {deps, events} = fakeDeps({
 			registry: state.daos.registry,
-			sessionNames: () => null,
 			liveSpaces: async () => ({
 				kind: 'live',
 				keys: new Set(running ? ['STA-1'] : []),
@@ -400,7 +421,6 @@ test('close kills the sessions stored for the space, and knows its own session b
 
 	const {deps} = fakeDeps({
 		killSpaceSessions: async key => killSpaceSessions(key, {run}),
-		sessionNames: spaceSessionNames,
 	});
 	expect(await runCloseTeardown('STA-1', deps)).toBe(0);
 	expect(killed).toStrictEqual([
@@ -409,9 +429,20 @@ test('close kills the sessions stored for the space, and knows its own session b
 		'=claude-hand-named:',
 	]);
 
+	const runtime = tmuxRuntime({
+		identities: state.daos.spaceIdentities,
+		runners: {
+			inner: args =>
+				args[0] === 'display-message'
+					? {status: 0, stdout: 'agent-hand-named\n'}
+					: {status: 1, stdout: ''},
+			outer: () => unreachable('close reads only the inner server'),
+		},
+		place: {...OUTSIDE_TMUX, pane: '%9', onInner: true},
+		status: readStatus(),
+	});
 	const inside = fakeDeps({
-		sessionNames: spaceSessionNames,
-		currentInnerSession: () => 'agent-hand-named',
+		currentSpace: async () => runtime.currentSpace(),
 	});
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, inside.deps)).toBe(0);
 	expect(inside.events.includes('spawn STA-1 /repo')).toBe(true);

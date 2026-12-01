@@ -1,3 +1,4 @@
+import {realpathSync} from 'node:fs';
 import {expect, test} from 'bun:test';
 import type {
 	SpaceRef,
@@ -9,9 +10,12 @@ import type {
 export type RuntimeHarness = {
 	runtime: TerminalRuntime;
 	space: SpaceRef;
-	/** Starts a program that keeps running until it is killed. */
+	/** Starts a program that keeps running until it is killed, in `cwd`. */
 	start: StartPolicy;
+	cwd: string;
 	down: TerminalRuntime;
+	/** The same runtime as a process in the space's running agent sees it. */
+	inside: (space: SpaceRef) => Promise<TerminalRuntime>;
 };
 
 /**
@@ -77,6 +81,36 @@ export function runtimeContract(
 			const {down, space} = await make();
 			const killed = await down.kill(space);
 			expect(killed.kind).toBe('unavailable');
+		},
+	);
+
+	define(`${name}: a started agent's facts say where it runs`, async () => {
+		const {runtime, space, start, cwd} = await make();
+		await runtime.ensureAgent(space, start);
+		const lookup = await runtime.agentFacts(space);
+		expect(lookup.kind).toBe('agent');
+		const facts = lookup.kind === 'agent' ? lookup.facts : null;
+		expect(facts?.exited).toBe(false);
+		expect(realpathSync(facts?.cwd ?? '')).toBe(realpathSync(cwd));
+		const listed = await runtime.agents(space.repo);
+		expect(listed.kind === 'agents' && listed.facts.has(space.key)).toBe(true);
+
+		await runtime.kill(space);
+		expect(await runtime.agentFacts(space)).toEqual({kind: 'no-session'});
+	});
+
+	define(
+		`${name}: inside a space's agent, the current space is that agent`,
+		async () => {
+			const {runtime, space, start, inside} = await make();
+			expect(await runtime.currentSpace()).toEqual({kind: 'none'});
+			await runtime.ensureAgent(space, start);
+			const inAgent = await inside(space);
+			expect(await inAgent.currentSpace()).toEqual({
+				kind: 'space',
+				key: space.key,
+				role: 'agent',
+			});
 		},
 	);
 }

@@ -11,6 +11,12 @@ export type FakeTerminal = {
 	cwd: string;
 	state: 'live' | 'finished';
 	labels: Record<string, string>;
+	created_ms?: number;
+	foreground?: {name: string; cwd: string} | null;
+	/** What the program reported of itself over OSC 7501; set by a test. */
+	reported?: boolean;
+	status?: {state: string; app?: string; kind?: string} | null;
+	status_ms?: number | null;
 };
 
 /**
@@ -45,12 +51,16 @@ export async function terminalCore(
 					return {error: {kind: 'name_taken', message: name}};
 				}
 
+				const cwd = String(params['cwd']);
+				const argv = params['argv'] as string[] | undefined;
 				return {
 					result: add({
 						name,
-						cwd: String(params['cwd']),
+						cwd,
 						state: 'live',
 						labels: params['labels'] as Record<string, string>,
+						created_ms: Date.now(),
+						foreground: {name: path.basename(argv?.[0] ?? 'zsh'), cwd},
 					}),
 				};
 			}
@@ -85,6 +95,8 @@ export async function terminalCore(
 				const terminal = byRef(params['terminal']);
 				if (!terminal) return notFound;
 				terminal.state = 'finished';
+				terminal.foreground = null;
+				terminal.status = null;
 				return {result: terminal};
 			}
 

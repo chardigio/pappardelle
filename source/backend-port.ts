@@ -10,6 +10,7 @@ import type {CliRenderer} from '@opentui/core';
 import type {TerminalBackendName} from './backend.ts';
 import type {ResolvedCompanionSplit} from './config.ts';
 import type {LayoutInputs, LayoutPlan} from './layout-plan.ts';
+import type {ProgramStatusInfo} from './program-status.ts';
 
 export type SpaceRef = {repo: string; key: string};
 export type Unavailable = {kind: 'unavailable'; reason: string};
@@ -69,6 +70,43 @@ export type KeyPressOptions = {
 	literal?: boolean;
 };
 
+// ---- Facts about running agents ----
+
+/** What the agent last reported of itself over OSC 7501. */
+export type ReportedStatus = {
+	info: ProgramStatusInfo;
+	/** The program has reported natively, so its word outranks the hook's. */
+	authoritative: boolean;
+	/** The program that reported has ended. */
+	exited: boolean;
+	/** Which run of the agent reported; a new run starts a new one. */
+	generation: string;
+	updatedAt: number;
+};
+export type AgentFacts = {
+	reported: ReportedStatus | null;
+	/** The folder the agent's foreground program is in now. */
+	cwd: string | null;
+	/** The name of the agent's foreground program, such as `claude` or `zsh`. */
+	currentCommand: string | null;
+	/** Nothing runs in the agent's terminal any more. */
+	exited: boolean;
+	startedAtMs: number | null;
+};
+export type AgentFactsLookup =
+	| {kind: 'agent'; facts: AgentFacts}
+	| {kind: 'no-session'}
+	| Unavailable;
+/** By space key, for every agent of the repo that runs. */
+export type AgentListing =
+	| {kind: 'agents'; facts: ReadonlyMap<string, AgentFacts>}
+	| Unavailable;
+/** The space whose terminal this process runs in. */
+export type CurrentSpace =
+	| {kind: 'space'; key: string; role: 'agent' | 'companion' | 'split'}
+	| {kind: 'none'}
+	| Unavailable;
+
 // ---- The runtime ----
 
 /** Runs a space's programs and answers for them. Needs no screen. */
@@ -86,6 +124,9 @@ export type TerminalRuntime = {
 	capture(space: SpaceRef, lines: number): Promise<Capture>;
 	/** Env a detached `pappardelle` (timers) needs to reach this runtime. */
 	detachedEnv(): Readonly<Record<string, string>>;
+	agentFacts(space: SpaceRef): Promise<AgentFactsLookup>;
+	agents(repo: string): Promise<AgentListing>;
+	currentSpace(): Promise<CurrentSpace>;
 	/** Submit `text` to the agent; `force` sends over a draft, never over a prompt. */
 	sendPrompt(
 		space: SpaceRef,
@@ -228,10 +269,29 @@ export type RailTools = {
 	focusLog(seconds: number, out: (line: string) => void): Promise<HostOutcome>;
 };
 
+/** A space's tmux sessions and panes as `pappardelle space` and `spaces` report them. */
+export type TmuxSessions = {
+	socket: string;
+	socketFlag: '-S' | '-L';
+	agentSession: string;
+	companionSession: string;
+	/** What the agent session was called before it was renamed to agent-. */
+	legacyAgentSession: string;
+	agentTarget: string;
+	companionTarget: string;
+};
+export type TmuxDetails = {
+	/** Null for a space closed before its names were stored. */
+	sessions(space: SpaceRef): TmuxSessions | null;
+	panes(space: SpaceRef): {agent: string | null; companion: string | null};
+};
+
 export type TerminalBackend = {
 	name: TerminalBackendName;
 	runtime: TerminalRuntime;
 	layout: LayoutHost;
 	/** Null where the rail cannot be reached from outside the TUI. */
 	railTools: RailTools | null;
+	/** Null under backends that run no tmux sessions. */
+	tmuxDetails: TmuxDetails | null;
 };

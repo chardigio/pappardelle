@@ -4,21 +4,20 @@
 
 import {execFile} from 'node:child_process';
 import {parseArgs, promisify} from 'node:util';
-import {
-	AGENT_PANE_FORMAT,
-	readAgentStatus,
-	statusPaneOf,
-} from './agent-state.ts';
+import type {TerminalBackendName} from './backend.ts';
+import type {
+	AgentFactsLookup,
+	TerminalBackend,
+	TmuxSessions,
+} from './backend-port.ts';
+import {createBackend, processBackendDeps} from './backends.ts';
 import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
-import {companionMainPane} from './companion.ts';
 import {getMainRepoRoot, getRepoName} from './config.ts';
 import {readCurrentBranch} from './git-status.ts';
-import {statusSocketFlag} from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {PipelineStatus} from './providers/types.ts';
 import type {SpacePhase} from './space-registry.ts';
 import type {SpaceState} from './space-state.ts';
-import {legacyAgentSession, type SpaceIdentity} from './space-identity.ts';
 import {
 	callerSpace,
 	readCheckout,
@@ -27,11 +26,7 @@ import {
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
-import {
-	exactSessionTarget,
-	supervisedInnerTmuxRunner,
-	type OuterTmuxRunner,
-} from './tmux.ts';
+import {mergeProgramStatus} from './workspace-status.ts';
 
 const STATUS_FIELDS = [
 	'status',
@@ -62,16 +57,8 @@ export type SpaceRecord = {
 	profile: string | null;
 	/** Agent profile to its recorded session id. */
 	agentSessions: Record<string, string>;
-	tmux: {
-		socket: string;
-		socketFlag: '-S' | '-L';
-		agentSession: string;
-		companionSession: string;
-		/** What the agent session was called before it was renamed to agent-. */
-		legacyAgentSession: string;
-		agentTarget: string;
-		companionTarget: string;
-	} | null;
+	/** Null under backends that run no tmux sessions. */
+	tmux: TmuxSessions | null;
 	panes: {agent: string | null; companion: string | null};
 	prNumber: number | null;
 	prLinks: Array<{url: string; number: number; remoteBranch: string}>;
@@ -104,8 +91,10 @@ export type SpaceDaos = Pick<
 	| 'spaceState'
 	| 'agentSessions'
 	| 'claudeStatus'
-	| 'programStatus'
 >;
+
+/** What `pappardelle space` asks of a repo's backend. */
+export type SpaceBackend = Pick<TerminalBackend, 'runtime' | 'tmuxDetails'>;
 
 export type SpaceCommandDeps = {
 	/** The checkout the command runs in. */
@@ -113,8 +102,7 @@ export type SpaceCommandDeps = {
 	daos: (repo: string) => SpaceDaos;
 	env: NodeJS.ProcessEnv;
 	cwd: string;
-	/** The inner tmux server, read only. */
-	runner: OuterTmuxRunner;
+	backend: (repo: string) => SpaceBackend;
 	/** The branch checked out in a directory; null when detached or missing. */
 	gitBranch: (directory: string) => Promise<string | null>;
 	/** A typed issue key as Pappardelle normalizes it. */
@@ -123,66 +111,29 @@ export type SpaceCommandDeps = {
 	err: (text: string) => void;
 };
 
-type PaneRow = {paneId: string; name: string | null; agentLine: string};
-
-/** One read of every pane on the inner server, by session. */
-class PaneListing {
-	private sessions: Map<string, PaneRow[]> | undefined;
-
-	constructor(private readonly runner: OuterTmuxRunner) {}
-
-	rows(session: string): PaneRow[] {
-		this.sessions ??= this.read();
-		return this.sessions.get(session) ?? [];
-	}
-
-	private read(): Map<string, PaneRow[]> {
-		const result = this.runner([
-			'list-panes',
-			'-a',
-			'-F',
-			`#{session_name}\t#{pane_id}\t#{@pappa_pane}\t${AGENT_PANE_FORMAT}`,
-		]);
-		const sessions = new Map<string, PaneRow[]>();
-		if (result.error || result.status !== 0) return sessions;
-		for (const line of result.stdout.split('\n').filter(Boolean)) {
-			const [session = '', paneId = '', name = '', ...rest] = line.split('\t');
-			const rows = sessions.get(session) ?? [];
-			rows.push({paneId, name: name || null, agentLine: rest.join('\t')});
-			sessions.set(session, rows);
-		}
-
-		return sessions;
-	}
-}
+/** Where a space's record is read: its key, in its repo. */
+type SpaceAt = {key: string; repo: string};
 
 type PhaseLookup =
 	| {kind: 'phase'; phase: SpaceRecord['phase']}
 	| {kind: 'unknown'}
 	| Unreadable;
 
-function storedPhase(
-	key: string,
+async function storedPhase(
+	{key, repo}: SpaceAt,
 	daos: SpaceDaos,
-	identity: SpaceIdentity | null,
-	runner: OuterTmuxRunner,
+	backend: SpaceBackend,
 	state: SpaceState | null,
-): PhaseLookup {
+): Promise<PhaseLookup> {
 	if (key === MAIN_WORKTREE_KEY) return {kind: 'phase', phase: 'open'};
 	const lookup = daos.registry.phase(key);
 	if (lookup.kind !== 'unknown') return lookup;
 	// The registry lacks a space idow is still setting up wherever idow does
 	// not register it as it starts: without lifecycle records it is added only
-	// once idow finishes, and idow run by hand never registers it. A live
-	// agent session is what shows such a space exists.
-	if (
-		identity &&
-		runner([
-			'has-session',
-			'-t',
-			exactSessionTarget(identity.tmux.agentSession),
-		]).status === 0
-	)
+	// once idow finishes, and idow run by hand never registers it. Its running
+	// programs are what show such a space exists.
+	const live = await backend.runtime.liveSpaces(repo);
+	if (live.kind === 'live' && live.keys.has(key))
 		return {kind: 'phase', phase: 'starting'};
 	return state ? {kind: 'phase', phase: 'closed'} : {kind: 'unknown'};
 }
@@ -197,16 +148,19 @@ function statusOf(info: ProgramStatusInfo | null): SpaceStatus | null {
 	return status as SpaceStatus;
 }
 
-/** Where a space's record is read: its key, in its repo. */
-type SpaceAt = {key: string; repo: string};
+/** One space's agent, or each from one listing of the repo's agents. */
+type FactsOf = (space: SpaceAt) => Promise<AgentFactsLookup>;
 
 export async function spaceRecord(
 	{key, repo}: SpaceAt,
 	deps: SpaceCommandDeps,
 	groups: ReadonlySet<SpaceGroup>,
-	listing = new PaneListing(deps.runner),
+	factsOf: FactsOf = async space =>
+		deps.backend(space.repo).runtime.agentFacts(space),
 ): Promise<SpaceLookup> {
 	const daos = deps.daos(repo);
+	const backend = deps.backend(repo);
+	const space = {key, repo};
 	const stateLookup = daos.spaceState.lookup(key);
 	if (stateLookup.kind === 'unreadable') return stateLookup;
 	const state = stateLookup.kind === 'state' ? stateLookup.state : null;
@@ -214,37 +168,31 @@ export async function spaceRecord(
 	if (identityLookup.kind === 'unreadable') return identityLookup;
 	const identity =
 		identityLookup.kind === 'identity' ? identityLookup.identity : null;
-	const phase = storedPhase(key, daos, identity, deps.runner, state);
+	const phase = await storedPhase(space, daos, backend, state);
 	if (phase.kind !== 'phase') return phase;
 	const agentSessions = groups.has('agentSessions')
 		? daos.agentSessions.sessions(key)
 		: {kind: 'sessions' as const, sessions: {}};
 	if (agentSessions.kind === 'unreadable') return agentSessions;
 
-	const tmux = identity?.tmux;
 	const branch =
 		identity && groups.has('branch')
 			? await deps.gitBranch(identity.worktreePath)
 			: null;
-	const agentPane =
-		tmux && (groups.has('panes') || groups.has('status'))
-			? statusPaneOf(
-					listing.rows(tmux.agentSession).map(row => row.agentLine),
-					tmux.socket,
-				)
-			: null;
-	const companionPane =
-		tmux && groups.has('panes')
-			? companionMainPane(listing.rows(tmux.companionSession))
-			: undefined;
-	const status = groups.has('status')
-		? await readAgentStatus(key, agentPane, {
-				hookKey: await daos.claudeStatus.readableKey(repo, key),
-				readHook: async hookKey => daos.claudeStatus.read(hookKey),
-				readSnapshot: async (space, pane) =>
-					daos.programStatus.read(space, pane),
-			})
-		: null;
+	const panes =
+		backend.tmuxDetails && groups.has('panes')
+			? backend.tmuxDetails.panes(space)
+			: {agent: null, companion: null};
+	let status: ProgramStatusInfo | null = null;
+	if (groups.has('status')) {
+		const facts = await factsOf(space);
+		status = mergeProgramStatus(
+			await daos.claudeStatus.read(
+				await daos.claudeStatus.readableKey(repo, key),
+			),
+			facts.kind === 'agent' ? facts.facts.reported : null,
+		);
+	}
 
 	return {
 		kind: 'space',
@@ -257,19 +205,8 @@ export async function spaceRecord(
 			branch,
 			profile: state?.profile ?? null,
 			agentSessions: agentSessions.sessions,
-			tmux: tmux
-				? {
-						...tmux,
-						legacyAgentSession: legacyAgentSession(tmux.agentSession),
-						socketFlag: statusSocketFlag(tmux.socket),
-						agentTarget: exactSessionTarget(tmux.agentSession),
-						companionTarget: exactSessionTarget(tmux.companionSession),
-					}
-				: null,
-			panes: {
-				agent: agentPane?.id ?? null,
-				companion: companionPane?.paneId ?? null,
-			},
+			tmux: backend.tmuxDetails?.sessions(space) ?? null,
+			panes,
 			prNumber: state?.prNumber ?? null,
 			prLinks: (state?.prLinks ?? []).map(({url, number, remoteBranch}) => ({
 				url,
@@ -555,10 +492,16 @@ async function runList(
 		return 3;
 	}
 
-	const listing = new PaneListing(deps.runner);
 	const keys = [MAIN_WORKTREE_KEY, ...open.sort(compareSpaceNames)];
+	const listing = deps.backend(repo).runtime.agents(repo);
+	const factsOf: FactsOf = async ({key}) => {
+		const listed = await listing;
+		if (listed.kind === 'unavailable') return listed;
+		const facts = listed.facts.get(key);
+		return facts ? {kind: 'agent', facts} : {kind: 'no-session'};
+	};
 	const lookups = await Promise.all(
-		keys.map(async key => spaceRecord({key, repo}, deps, ALL_GROUPS, listing)),
+		keys.map(async key => spaceRecord({key, repo}, deps, ALL_GROUPS, factsOf)),
 	);
 	const records: SpaceRecord[] = [];
 	const unreadable: string[] = [];
@@ -612,17 +555,30 @@ export function defaultSpaceCommandDeps(options: {
 	/** The repo to answer for, in place of the one the checkout names. */
 	repo?: string;
 	resolveKey: (raw: string) => string;
+	/** The configured backend, read only when a record needs it. */
+	backendName: () => TerminalBackendName;
 }): SpaceCommandDeps {
-	const {repo, resolveKey} = options;
+	const {repo, resolveKey, backendName} = options;
+	const daos = stateDaosByRepo();
+	const backends = new Map<string, SpaceBackend>();
 	return {
 		checkout: () =>
 			readCheckout({
 				repoName: repo === undefined ? getRepoName : () => repo,
 				mainRoot: getMainRepoRoot,
 			}),
-		daos: stateDaosByRepo(),
+		daos,
+		backend(forRepo) {
+			const known = backends.get(forRepo);
+			if (known) return known;
+			const backend = createBackend(
+				backendName(),
+				processBackendDeps(daos(forRepo)),
+			);
+			backends.set(forRepo, backend);
+			return backend;
+		},
 		resolveKey,
-		runner: supervisedInnerTmuxRunner,
 		env: process.env,
 		cwd: process.cwd(),
 		gitBranch,

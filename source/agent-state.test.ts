@@ -1,6 +1,7 @@
 import {agentScreenFixture as fixture} from '../test/helpers/agent-screens.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
 import {parseAgentScreen} from './agent-screen.ts';
@@ -34,18 +35,17 @@ function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
 	};
 }
 
-/** The space's stores and runtime over one tmux. */
-function tmuxOver(tmux: OuterTmuxRunner) {
-	const identities = idowIdentities('repo', () => ['STA-1']);
+/** The space's runtime over one tmux, reading `snapshot` for its agent. */
+function tmuxOver(tmux: OuterTmuxRunner, snapshot?: ProgramStatusSnapshot) {
 	return {
-		identities,
-		runner: tmux,
 		runtime: tmuxRuntime({
-			identities,
+			identities: idowIdentities('repo', () => ['STA-1']),
 			runners: {
 				inner: tmux,
 				outer: () => ({status: 1, stdout: ''}),
 			},
+			place: OUTSIDE_TMUX,
+			status: readStatus({runner: tmux, read: async () => snapshot ?? null}),
 			sleep: async () => undefined,
 		}),
 	};
@@ -56,16 +56,15 @@ const state = async (
 	hook: Partial<ClaudeStatusInfo> = {},
 	options: {
 		paneListing?: string;
-		snapshot?: ProgramStatusSnapshot | null;
+		snapshot?: ProgramStatusSnapshot;
 	} = {},
 ) =>
 	readAgentState('STA-1', {
 		repo: 'repo',
-		...tmuxOver(runner(screen, options.paneListing)),
+		...tmuxOver(runner(screen, options.paneListing), options.snapshot),
 		now: () => new Date(2026, 10, 9, 12, 0),
 		hookKey: 'STA-1',
 		readHook: async () => ({status: 'unknown', ...hook}),
-		readSnapshot: async () => options.snapshot ?? null,
 	});
 const stateOf = async (
 	screen: string | null,
@@ -136,7 +135,8 @@ const paneRow = (
 	} = {},
 ) =>
 	[
-		'11',
+		'agent-repo-STA-1',
+		'1',
 		pinned,
 		'%1',
 		pid,
@@ -144,7 +144,8 @@ const paneRow = (
 		piped ? '1' : '0',
 		marker,
 		command,
-		...(createdSeconds === undefined ? [] : [String(createdSeconds)]),
+		'/work',
+		createdSeconds === undefined ? '' : String(createdSeconds),
 	].join('\t') + '\n';
 
 test('dead pane and exited-to-shell panes classify as exited, not idle or permission', async () => {

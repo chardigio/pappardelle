@@ -1,5 +1,6 @@
 // Tool inputs against the real CLI parsers, so a flag renamed on one side
 // fails here instead of at an agent's first call.
+import {tmuxBackendOver} from '../test/helpers/tmux-status.ts';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -171,7 +172,11 @@ test('space_get maps onto space get, and all onto space list', async () => {
 			daos: () => state.daos,
 			env: {PAPPARDELLE_SPACE: 'STA-1'},
 			cwd: '/',
-			runner: () => ({status: 1, stdout: ''}),
+			backend: () =>
+				tmuxBackendOver(state.daos.spaceIdentities, () => ({
+					status: 1,
+					stdout: '',
+				})),
 			gitBranch: async () => null,
 			resolveKey: raw => raw,
 			out: text => outputs.push(text),

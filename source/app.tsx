@@ -75,7 +75,6 @@ import {
 } from './watchlist.ts';
 import {createIssueTracker, createVcsHost} from './providers/index.ts';
 import {WorkspaceStatuses} from './workspace-status.ts';
-import {spaceSessionNames} from './tmux.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
 import {openIssueForKey} from './open-issue.ts';
@@ -363,12 +362,10 @@ export default function App({
 	const statusKeysRef = useRef(new Set<string>());
 	const workspaceStatuses = useMemo(
 		() =>
-			new WorkspaceStatuses(
-				programStatus,
-				key => spaceSessionNames(key)?.agent ?? null,
-				claudeStatus,
+			new WorkspaceStatuses(repoName, backend.runtime, claudeStatus, listener =>
+				programStatus.watch(listener),
 			),
-		[programStatus, claudeStatus],
+		[repoName, backend, programStatus, claudeStatus],
 	);
 	statusKeysRef.current = useMemo(
 		() => new Set(spaces.map(space => space.statusKey ?? space.name)),

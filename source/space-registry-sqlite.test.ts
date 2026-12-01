@@ -1,3 +1,4 @@
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {Database} from 'bun:sqlite';
 import {execFile, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -231,6 +232,8 @@ test('settle opens a starting space whose stored session is live and drops one w
 			}),
 			outer: () => unreachable('settle reads only the inner server'),
 		},
+		place: OUTSIDE_TMUX,
+		status: readStatus(),
 	});
 	await registry.settle({
 		closing: new Set(),
@@ -274,6 +277,8 @@ tmuxTest(
 		const runtime = tmuxRuntime({
 			identities: state.daos.spaceIdentities,
 			runners: {inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+			place: OUTSIDE_TMUX,
+			status: readStatus(),
 		});
 
 		await runtime.migrate(state.repo);

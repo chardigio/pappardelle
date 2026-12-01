@@ -14,14 +14,8 @@ import {
 	type StoredClaudeStatus,
 } from './claude-status.ts';
 import type {PappardelleConfig} from './config.ts';
+import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
-import {
-	listStatusPanes,
-	type LocatedStatusPane,
-	type ProgramStatusDao,
-	type ProgramStatusSnapshot,
-	type StatusPane,
-} from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {
@@ -79,7 +73,8 @@ export interface SpacesDeps {
 	registry: Pick<SpaceRegistryDao, 'openSpaces'>;
 	spaceIdentities: Pick<SpaceIdentityDao, 'get'>;
 	claudeStatus: Pick<ClaudeStatusDao, 'readableKey' | 'readState'>;
-	programStatus?: Pick<ProgramStatusDao, 'read'>;
+	runtime: Pick<TerminalRuntime, 'agents'>;
+	tmuxDetails: TmuxDetails | null;
 	spaceState: Pick<SpaceStateDao, 'read'>;
 	issueMeta: Pick<IssueMetaDao, 'read'>;
 	agentSessions?: Pick<AgentSessionsDao, 'read'>;
@@ -88,7 +83,6 @@ export interface SpacesDeps {
 	now?: number;
 	fetchTitles: (keys: string[]) => Promise<Map<string, string | null>>;
 	gitSummary: (worktreePath: string) => Promise<GitSummary | null>;
-	listStatusPanes?: (socket: string) => Promise<Map<string, LocatedStatusPane>>;
 	titleTimeoutMs?: number;
 }
 
@@ -180,18 +174,17 @@ function oscStatusLabel(info: ProgramStatusInfo): ClaudeStatus {
 
 function spaceStatusFields(
 	stored: StoredClaudeStatus,
-	snapshot: ProgramStatusSnapshot | null,
-	pane: StatusPane | null,
+	facts: AgentFacts | null,
 ): Pick<SpaceEntry, 'status' | 'currentTool' | 'lastUpdate' | 'sessionId'> {
 	const hook = stored.kind === 'state' ? stored.state : null;
-	if (snapshot?.authoritative && pane) {
+	if (facts?.reported?.authoritative) {
+		const {reported} = facts;
 		const merged = mergeProgramStatus(
 			hook ? statusInfo(hook) : null,
-			snapshot,
-			pane,
+			reported,
 		)!;
 		const status: ClaudeStatus =
-			snapshot.exited || pane.dead
+			reported.exited || facts.exited
 				? 'ended'
 				: hook?.status === 'ended' || hook?.status === 'compacting'
 					? hook.status
@@ -200,8 +193,8 @@ function spaceStatusFields(
 			status,
 			currentTool: status === 'ended' ? null : (merged.tool ?? null),
 			lastUpdate: hook
-				? Math.max(snapshot.updatedAt, hook.lastUpdate)
-				: snapshot.updatedAt,
+				? Math.max(reported.updatedAt, hook.lastUpdate)
+				: reported.updatedAt,
 			...(hook ? {sessionId: hook.sessionId} : {}),
 		};
 	}
@@ -273,18 +266,8 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 		new Map<string, string | null>(),
 	);
 
-	const paneReader = deps.listStatusPanes ?? listStatusPanes;
-	const panesBySocket = new Map<string, Map<string, LocatedStatusPane>>();
-	if (deps.programStatus) {
-		const sockets = new Set(
-			[...identities.values()].map(identity => identity.tmux.socket),
-		);
-		await Promise.all(
-			[...sockets].map(async socket => {
-				panesBySocket.set(socket, await paneReader(socket));
-			}),
-		);
-	}
+	const listed = await deps.runtime.agents(repoName);
+	const agents = listed.kind === 'agents' ? listed.facts : new Map();
 
 	const entries = await Promise.all(
 		keys.map(async (name): Promise<SpaceEntry> => {
@@ -292,23 +275,13 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 			const identity = identities.get(name);
 			const state = deps.spaceState.read(name);
 			const {kind} = resolveSpaceAgentKind(name, state, deps.config);
-			const pane = identity
-				? (panesBySocket
-						.get(identity.tmux.socket)
-						?.get(identity.tmux.agentSession)?.pane ?? null)
-				: null;
-
-			const [stored, snapshot] = await Promise.all([
+			const stored =
 				kind === 'claude'
-					? deps.claudeStatus.readState(
+					? await deps.claudeStatus.readState(
 							await deps.claudeStatus.readableKey(repoName, name),
 						)
-					: Promise.resolve({kind: 'none'} as const),
-				deps.programStatus && pane
-					? deps.programStatus.read(name, pane)
-					: Promise.resolve(null),
-			]);
-			Object.assign(entry, spaceStatusFields(stored, snapshot, pane));
+					: ({kind: 'none'} as const);
+			Object.assign(entry, spaceStatusFields(stored, agents.get(name) ?? null));
 
 			if (entry.lastUpdate)
 				entry.minutesAgo = roundTenth((now - entry.lastUpdate) / 60_000);
@@ -359,7 +332,9 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 				entry.logMinutesAgo = roundTenth((now - log.mtimeMs) / 60_000);
 			}
 
-			entry.tmuxSession = identity?.tmux.agentSession ?? null;
+			entry.tmuxSession =
+				deps.tmuxDetails?.sessions({repo: repoName, key: name})?.agentSession ??
+				null;
 			entry.prUrl = prUrl;
 			entry.git =
 				worktree && fs.existsSync(worktree)
@@ -476,7 +451,7 @@ export function formatSpaces(report: SpacesReport): string {
 export async function runSpacesCommand(
 	options: Omit<
 		SpacesDeps,
-		'fetchTitles' | 'gitSummary' | 'now' | 'listStatusPanes' | 'titleTimeoutMs'
+		'fetchTitles' | 'gitSummary' | 'now' | 'titleTimeoutMs'
 	> & {
 		json: boolean;
 		out: (text: string) => void;

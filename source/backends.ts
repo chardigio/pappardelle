@@ -6,6 +6,7 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
+import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
 import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
@@ -22,18 +23,25 @@ import {
 	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
+	isOnInnerServer,
 	type OuterTmuxRunner,
 } from './tmux.ts';
+import {tmuxDetails} from './tmux-details.ts';
 import {tmuxLayoutHost} from './tmux-host.ts';
 import {tmuxRailTools} from './tmux-rail-tools.ts';
-import {tmuxRuntime, type TmuxRunners} from './tmux-runtime.ts';
+import {
+	tmuxRuntime,
+	type TmuxPlace,
+	type TmuxRunners,
+	type TmuxStatus,
+} from './tmux-runtime.ts';
 import type {TuiMarkerDao} from './tui-marker.ts';
 
 export type BackendEnv = {
 	home: string;
 	path: string;
 	/** `TMUX` and `TMUX_PANE`: the tmux server and pane this process runs in. */
-	tmux: {socket: string | null; pane: string | null};
+	tmux: TmuxPlace;
 	/** `HC_SOCKET`, else the session's socket under the state dir, as `hc` resolves it. */
 	core: CoreAddress;
 	/** `HC_TERMINAL_ID`: the hc terminal this process runs in. */
@@ -65,7 +73,12 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 	return {
 		home,
 		path: env['PATH'] ?? '',
-		tmux: {socket: tmuxSocket || null, pane: value('TMUX_PANE')},
+		tmux: {
+			socket: tmuxSocket || null,
+			pane: value('TMUX_PANE'),
+			innerSocket: statusSocket(env),
+			onInner: isOnInnerServer(env),
+		},
 		core: {
 			socket:
 				env['HC_SOCKET'] ||
@@ -95,7 +108,7 @@ export type BackendDeps = {
 	/** The rail's ready marker, which says whether a TUI still runs. */
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
 	/** `server`: the user's own tmux server, where the rails' sessions are. */
-	tmux: TmuxRunners & {server?: OuterTmuxRunner};
+	tmux: TmuxRunners & {server?: OuterTmuxRunner; status: TmuxStatus};
 	/** Opens the core connection; it starts the core when nothing listens. */
 	connectCore: (address: CoreAddress) => Core;
 	/** Requests to the herdr server at `env.herdr.socket`. */
@@ -142,15 +155,25 @@ export function createBackend(
 				runtime: tmuxRuntime({
 					identities: deps.identities,
 					runners: deps.tmux,
+					place: deps.env.tmux,
+					status: deps.tmux.status,
 				}),
 				layout: tmuxLayoutHost({env: deps.env, tuiMarker: deps.tuiMarker}),
 				railTools: railToolsFor(name, deps.tmux.server),
+				tmuxDetails: tmuxDetails({
+					identities: deps.identities,
+					runner: deps.tmux.inner,
+				}),
 			};
 		}
 
 		case 'herdr': {
 			const core = deps.connectCore(deps.env.core);
-			const runtime = herdrRuntime({core, address: deps.env.core});
+			const runtime = herdrRuntime({
+				core,
+				address: deps.env.core,
+				terminalId: deps.env.terminalId,
+			});
 			return {
 				name,
 				runtime,
@@ -164,12 +187,17 @@ export function createBackend(
 					cwd: process.cwd(),
 				}),
 				railTools: railToolsFor(name),
+				tmuxDetails: null,
 			};
 		}
 
 		case 'herdr-app': {
 			const core = deps.connectCore(deps.env.core);
-			const runtime = herdrRuntime({core, address: deps.env.core});
+			const runtime = herdrRuntime({
+				core,
+				address: deps.env.core,
+				terminalId: deps.env.terminalId,
+			});
 			return {
 				name,
 				runtime,
@@ -180,15 +208,22 @@ export function createBackend(
 					core,
 				}),
 				railTools: railToolsFor(name),
+				tmuxDetails: null,
 			};
 		}
 	}
 }
 
-/** This process's real tmux servers, core, herdr and window, from its env. */
+/**
+ * This process's real tmux servers, core, herdr and window, from its env.
+ * The rail passes `monitors: 'start'`; see `TmuxStatus`.
+ */
 export function processBackendDeps(
-	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker'>,
-	tmux: Partial<BackendDeps['tmux']> = {},
+	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker' | 'programStatus'>,
+	options: {
+		tmux?: Partial<TmuxRunners & {server: OuterTmuxRunner}>;
+		monitors?: TmuxStatus['monitors'];
+	} = {},
 ): BackendDeps {
 	const env = readBackendEnv(process.env);
 	return {
@@ -201,7 +236,12 @@ export function processBackendDeps(
 			inner: defaultInnerTmuxRunner,
 			outer: defaultOuterTmuxRunner,
 			server: defaultServerTmuxRunner,
-			...tmux,
+			status: {
+				snapshots: daos.programStatus,
+				monitors: options.monitors ?? 'read',
+				run: runStatusTmux,
+			},
+			...options.tmux,
 		},
 		connectCore(address) {
 			return new CoreConnection({

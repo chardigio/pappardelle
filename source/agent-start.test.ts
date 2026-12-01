@@ -1,15 +1,17 @@
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
+import {readStatus} from '../test/helpers/tmux-status.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
 import {waitForAgentStart} from './agent-start.ts';
+import type {
+	AgentFacts,
+	AgentFactsLookup,
+	ReportedStatus,
+} from './backend-port.ts';
+import {createBackend, readBackendEnv} from './backends.ts';
 import type {ClaudeSessionState} from './claude-status.ts';
-import {
-	parseStatusPane,
-	type ProgramStatusSnapshot,
-	type StatusPane,
-} from './program-status-monitor.ts';
-import {newSpaceIdentity} from './space-identity.ts';
-import type {OuterTmuxRunner} from './tmux.ts';
 
 function fixture() {
 	const state = testState();
@@ -104,9 +106,8 @@ test('an agent that starts during the wait is confirmed', async () => {
 	expect(await f.wait(5000)).toBe(true);
 });
 
-async function oscFixture(
-	paneState: {dead?: boolean; marker?: string; command?: string} = {},
-) {
+/** A space whose agent the runtime reports with `facts`, read on each poll. */
+function oscFixture() {
 	const state = testState();
 	const issueKey = 'TEST-1';
 	const worktree = path.join(
@@ -115,27 +116,8 @@ async function oscFixture(
 		state.repo,
 		issueKey,
 	);
-	const identity = newSpaceIdentity({
-		repo: state.repo,
-		key: issueKey,
-		worktreePath: worktree,
-		socket: 'pappardelle_inner',
-	});
-	await state.daos.spaceIdentities.record(identity);
-	const marker = paneState.marker ?? '42.abc';
-	const deadFlag = paneState.dead ? '1' : '0';
-	const command = paneState.command ?? 'agy';
-	const paneLine = `%5\t42\t${deadFlag}\t1\t${marker}`;
-	const pane = parseStatusPane(paneLine, identity.tmux.socket)!;
-	const runner: OuterTmuxRunner = args => {
-		if (args[0] === 'list-panes') {
-			return {status: 0, stdout: `11\t%5\t${paneLine}\t${command}\n`};
-		}
-
-		return {status: 1, stdout: ''};
-	};
 	const wait = async (
-		read: () => Promise<ProgramStatusSnapshot | null>,
+		facts: () => AgentFactsLookup,
 		options: {since: number; timeoutMs?: number},
 	) =>
 		waitForAgentStart({
@@ -145,95 +127,146 @@ async function oscFixture(
 			since: options.since,
 			timeoutMs: options.timeoutMs ?? 0,
 			pollMs: 20,
-			osc: {
-				programStatus: {read},
-				spaceIdentities: state.daos.spaceIdentities,
-				issueKey,
-				runner,
-			},
+			agentFacts: async () => facts(),
 		});
-	return {issueKey, identity, pane, wait};
+	return {wait};
 }
 
-function oscSnapshot(
-	key: string,
-	pane: StatusPane,
-	overrides: Partial<ProgramStatusSnapshot> = {},
-): ProgramStatusSnapshot {
+function reportedAgent(
+	overrides: Partial<ReportedStatus> = {},
+	agent: Partial<AgentFacts> = {},
+): AgentFactsLookup {
 	return {
-		version: 1,
-		repo: 'repo',
-		key,
-		pane,
-		authoritative: true,
-		exited: false,
-		updatedAt: Date.now(),
-		records: [],
-		info: {status: 'idle', app: 'antigravity'},
-		...overrides,
+		kind: 'agent',
+		facts: {
+			reported: {
+				info: {status: 'idle', app: 'antigravity'},
+				authoritative: true,
+				exited: false,
+				generation: 'g1',
+				updatedAt: Date.now(),
+				...overrides,
+			},
+			cwd: '/work',
+			currentCommand: 'agy',
+			exited: false,
+			startedAtMs: null,
+			...agent,
+		},
 	};
 }
 
-test('a fresh OSC snapshot arriving during the wait confirms an agy or Codex start', async () => {
-	const f = await oscFixture();
+test('a fresh OSC report arriving during the wait confirms an agy or Codex start', async () => {
+	const f = oscFixture();
 	const since = Date.now();
-	let current: ProgramStatusSnapshot | null = null;
+	let current: AgentFactsLookup = {kind: 'no-session'};
 	setTimeout(() => {
-		current = oscSnapshot(f.issueKey, f.pane, {updatedAt: Date.now()});
+		current = reportedAgent({updatedAt: Date.now()});
 	}, 60);
 
-	expect(await f.wait(async () => current, {since, timeoutMs: 5000})).toBe(
-		true,
-	);
+	expect(await f.wait(() => current, {since, timeoutMs: 5000})).toBe(true);
 });
 
-test('an already-running idle OSC pane opened with --resume confirms even when snapshot predates since', async () => {
-	const f = await oscFixture();
+test('an already-running idle OSC agent opened with --resume confirms even when its report predates since', async () => {
+	const f = oscFixture();
 	const since = Date.now();
-	const prior = oscSnapshot(f.issueKey, f.pane, {updatedAt: since - 60_000});
-
-	expect(await f.wait(async () => prior, {since})).toBe(true);
+	expect(
+		await f.wait(() => reportedAgent({updatedAt: since - 60_000}), {since}),
+	).toBe(true);
 });
 
 test('an agent that reported idle and then exited to a shell with the same generation does not confirm', async () => {
+	const f = oscFixture();
 	for (const shell of ['bash', '-zsh', 'nu']) {
-		const f = await oscFixture({command: shell});
 		const since = Date.now();
-		const prior = oscSnapshot(f.issueKey, f.pane, {updatedAt: since - 60_000});
-		expect(await f.wait(async () => prior, {since})).toBe(false);
+		const prior = reportedAgent(
+			{updatedAt: since - 60_000},
+			{currentCommand: shell},
+		);
+		expect(await f.wait(() => prior, {since})).toBe(false);
 	}
 
 	const previousShell = process.env['SHELL'];
 	process.env['SHELL'] = '/usr/local/bin/custom-shell';
 	try {
-		const f = await oscFixture({command: '-custom-shell'});
 		const since = Date.now();
-		const prior = oscSnapshot(f.issueKey, f.pane, {updatedAt: since - 60_000});
-		expect(await f.wait(async () => prior, {since})).toBe(false);
+		const prior = reportedAgent(
+			{updatedAt: since - 60_000},
+			{currentCommand: '-custom-shell'},
+		);
+		expect(await f.wait(() => prior, {since})).toBe(false);
 	} finally {
 		if (previousShell === undefined) delete process.env['SHELL'];
 		else process.env['SHELL'] = previousShell;
 	}
 });
 
-test('a dead pane, exited monitor, unknown status, or mismatched generation does not confirm', async () => {
+test('an exited agent, an ended report, a hook-only status or an unknown status does not confirm', async () => {
+	const f = oscFixture();
 	const since = Date.now();
-	const dead = await oscFixture({dead: true});
-	expect(
-		await dead.wait(async () => oscSnapshot(dead.issueKey, dead.pane), {since}),
-	).toBe(false);
-
-	const live = await oscFixture();
-	const otherPane = parseStatusPane(
-		'%5\t42\t0\t1\t42.other',
-		live.identity.tmux.socket,
-	)!;
 	for (const bad of [
-		oscSnapshot(live.issueKey, live.pane, {exited: true}),
-		oscSnapshot(live.issueKey, live.pane, {authoritative: false}),
-		oscSnapshot(live.issueKey, live.pane, {info: {status: 'unknown'}}),
-		oscSnapshot(live.issueKey, otherPane),
+		reportedAgent({}, {exited: true}),
+		reportedAgent({exited: true}),
+		reportedAgent({authoritative: false}),
+		reportedAgent({info: {status: 'unknown'}}),
+		{kind: 'unavailable', reason: 'down'} as const,
 	]) {
-		expect(await live.wait(async () => bad, {since})).toBe(false);
+		expect(await f.wait(() => bad, {since})).toBe(false);
 	}
+});
+
+// The herdr-core runtime runs no tmux: a start is confirmed from what the
+// agent reported to hc.
+test('under herdr-core, an agent whose OSC report is newer than the open confirms its start', async () => {
+	const {core, terminals} = await terminalCore();
+	const {runtime} = createBackend('herdr', {
+		env: readBackendEnv({}),
+		identities: {
+			get: () => unreachable('herdr names terminals by key'),
+			list: () => unreachable('herdr names terminals by key'),
+		},
+		tmux: {
+			inner() {
+				throw new Error('herdr runs no tmux');
+			},
+			outer() {
+				throw new Error('herdr runs no tmux');
+			},
+			status: readStatus(),
+		},
+		connectCore: () => core,
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		herdr: async () => unreachable('no herdr pane is laid out'),
+		herdrApp: async () => unreachable('no Herdr window is laid out'),
+	});
+	const space = {repo: 'repo', key: 'TEST-1'};
+	const since = Date.now();
+	expect(
+		await runtime.ensureAgent(space, {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {argv: ['codex'], cwd: '/work', env: {}},
+			}),
+		}),
+	).toEqual({kind: 'started'});
+	setTimeout(() => {
+		Object.assign(terminals[0]!, {
+			reported: true,
+			status: {state: 'idle', app: 'codex'},
+			status_ms: Date.now(),
+		});
+	}, 60);
+
+	expect(
+		await waitForAgentStart({
+			claudeStatus: testState().daos.claudeStatus,
+			statusKey: 'repo-TEST-1',
+			worktree: '/work',
+			since,
+			timeoutMs: 5000,
+			pollMs: 20,
+			agentFacts: async () => runtime.agentFacts(space),
+		}),
+	).toBe(true);
 });

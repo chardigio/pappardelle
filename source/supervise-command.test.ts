@@ -15,6 +15,7 @@ import type {ClassifierVerdict} from './approve-classifier.ts';
 import type {ClaudeSessionState, ClaudeStatusInfo} from './claude-status.ts';
 import type {Hold} from './holds.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
+import type {ProgramStatusDao} from './program-status-monitor.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testState} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
@@ -72,7 +73,7 @@ function harness(
 		ignoresKeys?: boolean;
 		caller?: string;
 		readAgyQuota?: SuperviseDeps['readAgyQuota'];
-		readSnapshot?: SuperviseDeps['readSnapshot'];
+		readSnapshot?: ProgramStatusDao['read'];
 		paneListings?: string[];
 		hookStatus?: ClaudeStatusInfo;
 	} = {},
@@ -1105,7 +1106,9 @@ test('agy trust dialog refuses answer without --force and formats as dialog', as
 
 test('wait returns immediately when the agent has exited or exits mid-wait', async () => {
 	const alreadyExited = harness(['[user@host STA-1]$ '], {
-		paneListings: ['11\t%1\t%1\t42\t0\t1\t42.marker\tbash\n'],
+		paneListings: [
+			'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tbash\t/work\t\n',
+		],
 		hookStatus: {status: 'ended'},
 	});
 	expect(
@@ -1129,8 +1132,8 @@ test('wait returns immediately when the agent has exited or exits mid-wait', asy
 		[fixture('claude-working'), '[user@host STA-1]$ '],
 		{
 			paneListings: [
-				'11\t%1\t%1\t42\t0\t1\t42.marker\tclaude\n',
-				'11\t%1\t%1\t42\t0\t1\t42.marker\tbash\n',
+				'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t/work\t\n',
+				'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tbash\t/work\t\n',
 			],
 			hookStatus: {status: 'ended'},
 		},
@@ -1443,7 +1446,8 @@ test('agy subagent approval banner approves with Escape+C-k / C-k and denies/hol
 });
 
 test('holdPrompt waits for promptless stale OSC blocked to clear before sending, without stalling on a real new screen prompt', async () => {
-	const paneListing = '11\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t1700000000\n';
+	const paneListing =
+		'agent-repo-STA-1\t1\t%1\t%1\t42\t0\t1\t42.marker\tclaude\t/work\t1700000000\n';
 	const disallowed = fixture('agy-permission-shell').replaceAll(
 		'printf qa > qa.txt',
 		'doctl account get',

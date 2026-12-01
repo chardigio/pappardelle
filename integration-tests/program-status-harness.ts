@@ -40,7 +40,9 @@ import {
 	runStatusTmux,
 	shellQuoteStatus,
 	type ProgramStatusDao,
+	type StatusTmuxRunner,
 } from '../source/program-status-monitor.ts';
+import {tmuxRuntime} from '../source/tmux-runtime.ts';
 import type {ProgramStatusInfo} from '../source/program-status.ts';
 import type {SpaceData} from '../source/types.ts';
 
@@ -228,13 +230,54 @@ export class StatusHarness {
 		);
 	}
 
+	/** The rail's statuses of `repo`, whose one space `key` runs its agent in `session`. */
+	statuses(
+		repo: string,
+		key: string,
+		session: string,
+		run: StatusTmuxRunner = runStatusTmux,
+	): WorkspaceStatuses {
+		const programStatus = this.programStatus(repo);
+		const identity = {
+			repo,
+			key,
+			worktreePath: this.root,
+			tmux: {
+				socket: this.socket,
+				agentSession: session,
+				companionSession: `companion-${session}`,
+			},
+		};
+		const runtime = tmuxRuntime({
+			identities: {
+				get: wanted =>
+					wanted === key ? {kind: 'identity', identity} : {kind: 'unknown'},
+				list: () => ({kind: 'identities', identities: [identity]}),
+			},
+			runners: {
+				inner() {
+					throw new Error('statuses are read without blocking');
+				},
+				outer() {
+					throw new Error('statuses are read on the inner server');
+				},
+			},
+			place: {
+				socket: null,
+				pane: null,
+				innerSocket: this.socket,
+				onInner: false,
+			},
+			status: {snapshots: programStatus, monitors: 'start', run},
+		});
+		return new WorkspaceStatuses(repo, runtime, this.claudeStatus, listener =>
+			programStatus.watch(listener),
+		);
+	}
+
 	async mount(repo: string, key: string, session: string) {
 		this.unmount();
-		const statuses = new WorkspaceStatuses(
-			this.programStatus(repo),
-			() => session,
-			this.claudeStatus,
-		);
+		const statuses = this.statuses(repo, key, session);
 		this.spaces = [
 			{
 				name: key,

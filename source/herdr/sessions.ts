@@ -8,8 +8,8 @@
 // Two tmux behaviours have no herdr equivalent and are intentionally dropped:
 //
 //   - the startup gate (`wait-for`), which held an agent until the status
-//     monitor attached. Status here is read from the terminal's screen, so
-//     there is nothing to wait for.
+//     monitor attached. The agent reports its status over OSC 7501 to hc,
+//     which keeps it on the terminal, so there is no monitor to wait for.
 //   - hidden status bars and `destroy-unattached`, which are about tmux's own
 //     chrome and session lifecycle.
 

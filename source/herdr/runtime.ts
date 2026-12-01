@@ -2,7 +2,19 @@
 // shared by the `herdr` and `herdr-app` backends, which differ only in how
 // they show them.
 
-import type {LiveSpaces, TerminalRuntime} from '../backend-port.ts';
+import type {
+	AgentFacts,
+	AgentFactsLookup,
+	AgentListing,
+	CurrentSpace,
+	LiveSpaces,
+	TerminalRuntime,
+} from '../backend-port.ts';
+import type {
+	BlockingKind,
+	ProgramState,
+	ProgramStatusInfo,
+} from '../program-status.ts';
 import {
 	captureHerdrAgent,
 	sendKeysToHerdrAgentSync,
@@ -19,19 +31,74 @@ import {
 import {
 	findTerminalsByLabels,
 	KIND_LABEL,
+	lookupTerminal,
 	REPO_LABEL,
 	SPACE_LABEL,
+	terminalAt,
 	type Core,
+	type TerminalFacts,
+	type TerminalStatus,
 } from './terminals.ts';
 
 /** Where the core is, as `hc` resolves it, for a process started later. */
 export type CoreAddress = {socket: string; session: string; stateHome: string};
 
+const PROGRAM_STATES: readonly ProgramState[] = [
+	'idle',
+	'working',
+	'done',
+	'blocked',
+	'error',
+];
+const BLOCKING_KINDS: readonly BlockingKind[] = [
+	'permission',
+	'question',
+	'auth',
+];
+
+function statusInfo(status: TerminalStatus | null): ProgramStatusInfo {
+	const state = PROGRAM_STATES.find(each => each === status?.state);
+	if (!status || !state) return {status: 'unknown'};
+	const info: ProgramStatusInfo = {status: state};
+	if (status.app) info.app = status.app;
+	const kind = BLOCKING_KINDS.find(each => each === status.kind);
+	if (kind) info.kind = kind;
+
+	if (typeof status.progress === 'number') info.progress = status.progress;
+	if (status.title) info.title = status.title;
+	if (status.msg) info.message = status.msg;
+	return info;
+}
+
+/** An agent terminal as the port reports it; a new run of it has a new generation. */
+export function agentFactsOf(terminal: TerminalFacts): AgentFacts {
+	const exited = terminal.state !== 'live';
+	return {
+		reported: terminal.reported
+			? {
+					info: statusInfo(terminal.status),
+					authoritative: true,
+					exited,
+					generation: `${terminal.address}:${terminal.createdMs ?? ''}`,
+					updatedAt: terminal.statusMs ?? terminal.createdMs ?? 0,
+				}
+			: null,
+		cwd: terminal.foreground?.cwd ?? terminal.cwd,
+		currentCommand: terminal.foreground?.name ?? null,
+		exited,
+		startedAtMs: terminal.createdMs,
+	};
+}
+
+const ROLES = ['agent', 'companion', 'split'] as const;
+
 export function herdrRuntime(deps: {
 	core: Core;
 	address: CoreAddress;
+	/** The hc terminal this process runs in, if any. */
+	terminalId: string | null;
 }): TerminalRuntime {
-	const {core, address} = deps;
+	const {core, address, terminalId} = deps;
 	return {
 		async ensureAgent(space, start) {
 			return ensureHerdrAgentSession(space, start, core);
@@ -88,6 +155,58 @@ export function herdrRuntime(deps: {
 				HC_SESSION: address.session,
 				XDG_STATE_HOME: address.stateHome,
 			};
+		},
+
+		async agentFacts(space): Promise<AgentFactsLookup> {
+			const lookup = await lookupTerminal(
+				sessionNames(space.key, space.repo).agent,
+				core,
+			);
+			switch (lookup.kind) {
+				case 'found':
+				case 'finished': {
+					return {kind: 'agent', facts: agentFactsOf(lookup.terminal)};
+				}
+
+				case 'absent': {
+					return {kind: 'no-session'};
+				}
+
+				case 'unavailable': {
+					return lookup;
+				}
+			}
+		},
+
+		async agents(repo): Promise<AgentListing> {
+			const listed = await findTerminalsByLabels(
+				{[REPO_LABEL]: repo, [KIND_LABEL]: 'agent'},
+				{all: false},
+				core,
+			);
+			if (!listed.ok) {
+				return {kind: 'unavailable', reason: describeFailure(listed.failure)};
+			}
+
+			const facts = new Map<string, AgentFacts>();
+			for (const terminal of listed.value) {
+				const key = terminal.labels[SPACE_LABEL];
+				if (key) facts.set(key, agentFactsOf(terminal));
+			}
+
+			return {kind: 'agents', facts};
+		},
+
+		async currentSpace(): Promise<CurrentSpace> {
+			if (!terminalId) return {kind: 'none'};
+			const got = await terminalAt(terminalId, core);
+			if (!got.ok) {
+				return {kind: 'unavailable', reason: describeFailure(got.failure)};
+			}
+
+			const key = got.value.labels[SPACE_LABEL];
+			const role = ROLES.find(each => each === got.value.labels[KIND_LABEL]);
+			return key && role ? {kind: 'space', key, role} : {kind: 'none'};
 		},
 
 		async sendPrompt(space, text, {force}) {

@@ -1,3 +1,4 @@
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {expect, test} from 'bun:test';
 import {fakeWindow} from '../test/helpers/fake-herdr-window.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
@@ -67,6 +68,7 @@ function herdrDeps(core: Core, herdr: HerdrRpc, herdrApp: AppCli): BackendDeps {
 			inner: () => unreachable('herdr runs no tmux'),
 			outer: () => unreachable('herdr runs no tmux'),
 			run: async () => unreachable('herdr runs no tmux'),
+			status: readStatus(),
 		},
 		connectCore: () => core,
 		herdr,
@@ -153,6 +155,8 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 			outer: () => unreachable('no outer server is asked'),
 			run,
 		},
+		place: OUTSIDE_TMUX,
+		status: readStatus(),
 	});
 	const session = tmuxLayoutSession(
 		{listPaneId: '%0', agentViewerPaneId: '%1', companionViewerPaneId: '%2'},

@@ -1,21 +1,29 @@
 // The runtime contract against a tmux server of the test's own, on a socket
 // under the run's tmpdir.
 import {spawnSync} from 'node:child_process';
+import {expect, test} from 'bun:test';
 import path from 'node:path';
 import {runtimeContract} from '../test/helpers/runtime-contract.ts';
-import {recordIdentities, testTmuxState} from '../test/helpers/state.ts';
+import {
+	recordIdentities,
+	testState,
+	testTmuxState,
+} from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import type {StartPolicy} from './backend-port.ts';
+import type {SpaceRef, StartPolicy} from './backend-port.ts';
 import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
 import {getRepoName} from './config.ts';
+import {runStatusTmux} from './program-status-monitor.ts';
 import {
 	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
 	type AsyncTmuxRunner,
 } from './tmux.ts';
+import {tmuxRuntime} from './tmux-runtime.ts';
 
 /** tmux as it fails when it is not installed. */
 const missingTmux: AsyncTmuxRunner = async () => {
@@ -26,16 +34,32 @@ async function tmuxHarness() {
 	const root = tempDir('tmux-runtime-');
 	const socket = path.join(root, 's');
 	setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
+	const state = testTmuxState({repo: getRepoName()});
+	// The agents' status monitors start a status daemon of their own when the
+	// state's goes, so they end first.
 	teardown(() => {
 		spawnSync('tmux', ['-S', socket, 'kill-server']);
 	});
-	const state = testTmuxState({repo: getRepoName()});
 	const space = {repo: state.repo, key: 'RT-1'};
 	await recordIdentities(state, [space.key]);
-	const deps = (tmux: BackendDeps['tmux']): BackendDeps => ({
-		env: readBackendEnv({}),
+	const deps = (
+		tmux: Omit<BackendDeps['tmux'], 'status'>,
+		env: NodeJS.ProcessEnv = {},
+	): BackendDeps => ({
+		env: readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
 		identities: state.daos.spaceIdentities,
-		tmux,
+		tmux: {
+			...tmux,
+			status: {
+				snapshots: {
+					read: async () => null,
+					monitor: () => unreachable('only the rail monitors panes'),
+					monitored: () => unreachable('only the rail monitors panes'),
+				},
+				monitors: 'read',
+				run: runStatusTmux,
+			},
+		},
 		connectCore: () => unreachable('tmux reaches no core'),
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		herdr: async () => unreachable('no herdr pane is laid out'),
@@ -63,7 +87,64 @@ async function tmuxHarness() {
 		).runtime,
 		space,
 		start,
+		cwd: root,
+		async inside(inSpace: SpaceRef) {
+			const lookup = state.daos.spaceIdentities.get(inSpace.key);
+			if (lookup.kind !== 'identity') throw new Error('no stored names');
+			const pane = defaultInnerTmuxRunner([
+				'display-message',
+				'-p',
+				'-t',
+				`=${lookup.identity.tmux.agentSession}:`,
+				'#{pane_id}',
+			]).stdout.trim();
+			return createBackend(
+				'tmux',
+				deps(
+					{inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+					{TMUX: `${socket},1,0`, TMUX_PANE: pane},
+				),
+			).runtime;
+		},
 	};
 }
 
 runtimeContract('tmux', tmuxHarness, tmuxTest);
+
+test("inside a space's agent, companion or still-unrenamed claude session, the current space is that space", async () => {
+	const state = testState({repo: getRepoName()});
+	await recordIdentities(state, ['RT-2']);
+	const lookup = state.daos.spaceIdentities.get('RT-2');
+	if (lookup.kind !== 'identity') throw new Error('no stored names');
+	const {agentSession, companionSession} = lookup.identity.tmux;
+	const inSession = (session: string) =>
+		tmuxRuntime({
+			identities: state.daos.spaceIdentities,
+			runners: {
+				inner: args =>
+					args[0] === 'display-message' && args[3] === '%7'
+						? {status: 0, stdout: `${session}\n`}
+						: {status: 1, stdout: ''},
+				outer: () => unreachable('only the inner server is asked'),
+			},
+			place: {...OUTSIDE_TMUX, pane: '%7', onInner: true},
+			status: readStatus(),
+		}).currentSpace();
+
+	expect(await inSession(agentSession)).toEqual({
+		kind: 'space',
+		key: 'RT-2',
+		role: 'agent',
+	});
+	expect(await inSession(agentSession.replace(/^agent-/, 'claude-'))).toEqual({
+		kind: 'space',
+		key: 'RT-2',
+		role: 'agent',
+	});
+	expect(await inSession(companionSession)).toEqual({
+		kind: 'space',
+		key: 'RT-2',
+		role: 'companion',
+	});
+	expect(await inSession('pappardelle-elsewhere')).toEqual({kind: 'none'});
+});

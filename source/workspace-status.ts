@@ -1,17 +1,14 @@
 import {isDeepStrictEqual} from 'node:util';
+import type {
+	AgentListing,
+	ReportedStatus,
+	TerminalRuntime,
+} from './backend-port.ts';
 import {
 	mapClaudeStatus,
 	type ClaudeStatusDao,
 	type ClaudeStatusInfo,
 } from './claude-status.ts';
-import {
-	listStatusPanes,
-	statusSocket,
-	type ProgramStatusDao,
-	type StatusTmuxRunner,
-	type StatusPane,
-	type ProgramStatusSnapshot,
-} from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceData} from './types.ts';
 
@@ -30,19 +27,18 @@ export function applyStatusUpdates(
 }
 
 /**
- * An agent's status from its hook record and its pane's status snapshot. Once
- * the agent has reported natively, the snapshot is the authority.
+ * An agent's status from its hook record and what it reported of itself. Once
+ * the agent has reported natively, its report is the authority.
  */
 export function mergeProgramStatus(
 	hook: ClaudeStatusInfo | null,
-	snapshot: ProgramStatusSnapshot | null,
-	pane: StatusPane | null,
+	reported: ReportedStatus | null,
 ): ProgramStatusInfo | null {
-	if (snapshot?.authoritative && pane) {
+	if (reported?.authoritative) {
 		const info: ProgramStatusInfo = {
-			...snapshot.info,
+			...reported.info,
 			source: 'osc',
-			generation: pane.generation,
+			generation: reported.generation,
 		};
 		const fallback = hook ? mapClaudeStatus(hook) : null;
 		if (
@@ -61,60 +57,42 @@ export function mergeProgramStatus(
 	return hook ? mapClaudeStatus(hook) : null;
 }
 
-/** Reads statuses against one tmux listing, taken on the first read. */
+/** Reads statuses against one listing of the agents, taken on the first read. */
 export type StatusReader = (
 	key: string,
 	sessionKey: string,
 ) => Promise<ProgramStatusInfo | null>;
 
+/**
+ * The rail's statuses: each hook record merged with what its agent reported.
+ * A refresh lists every agent once; a change to one status reads only its own.
+ */
 export class WorkspaceStatuses {
+	/** The space key each hook key was last read for. */
 	private readonly sessionKeys = new Map<string, string>();
-	/** A space's names never change once stored, so each is looked up once. */
-	private readonly sessionNames = new Map<string, string>();
-	private readonly panes = new Map<
-		string,
-		{
-			socket: string;
-			sessionKey: string;
-			session: string | null;
-			pane: Promise<StatusPane | null>;
-		}
-	>();
 
 	constructor(
-		private readonly programStatus: ProgramStatusDao,
-		/** Null for a space with no stored session names, which has no pane. */
-		private readonly sessionName: (key: string) => string | null,
+		private readonly repo: string,
+		private readonly runtime: Pick<TerminalRuntime, 'agents' | 'agentFacts'>,
 		private readonly claudeStatus: Pick<ClaudeStatusDao, 'read' | 'watch'>,
-		private readonly run?: StatusTmuxRunner,
+		/** Calls back with a space key whenever its agent reports. */
+		private readonly watchReports: (
+			listener: (key: string) => void,
+		) => () => void,
 	) {}
 
 	reader(): StatusReader {
-		const socket = statusSocket();
-		let listing: ReturnType<typeof listStatusPanes> | undefined;
+		let listing: Promise<AgentListing> | undefined;
 		return async (key, sessionKey) => {
 			this.sessionKeys.set(key, sessionKey);
-			const session = this.storedSession(sessionKey);
-			if (session) listing ??= listStatusPanes(socket, this.run);
-			const entry = {
-				socket,
-				sessionKey,
-				session,
-				pane:
-					session && listing
-						? listing.then(async panes =>
-								this.programStatus.monitor(
-									sessionKey,
-									session,
-									panes.get(session),
-									socket,
-									this.run,
-								),
-							)
-						: Promise.resolve(null),
-			};
-			this.panes.set(key, entry);
-			return this.readPane(key, sessionKey, await entry.pane);
+			listing ??= this.runtime.agents(this.repo);
+			const listed = await listing;
+			const facts =
+				listed.kind === 'agents' ? listed.facts.get(sessionKey) : undefined;
+			return mergeProgramStatus(
+				await this.claudeStatus.read(key),
+				facts?.reported ?? null,
+			);
 		};
 	}
 
@@ -122,50 +100,15 @@ export class WorkspaceStatuses {
 		return this.reader()(key, sessionKey);
 	}
 
-	private async readKnown(key: string): Promise<ProgramStatusInfo | null> {
+	private async readOne(key: string): Promise<ProgramStatusInfo | null> {
 		const sessionKey = this.sessionKeys.get(key) ?? key;
-		const entry = this.panes.get(key);
-		if (
-			!entry ||
-			entry.socket !== statusSocket() ||
-			entry.sessionKey !== sessionKey ||
-			entry.session !== this.storedSession(sessionKey)
-		)
-			return this.read(key, sessionKey);
-		const pane = await entry.pane;
-		if (this.panes.get(key) !== entry) return this.readKnown(key);
-		const snapshot = pane
-			? await this.programStatus.read(sessionKey, pane)
-			: null;
-		if (this.panes.get(key) !== entry) return this.readKnown(key);
-		if (
-			!pane ||
-			!snapshot ||
-			snapshot.exited ||
-			!this.programStatus.monitored(sessionKey, pane.generation)
-		)
-			return this.read(key, sessionKey);
-		const info = await this.readPane(key, sessionKey, pane);
-		return this.panes.get(key) === entry ? info : this.readKnown(key);
-	}
-
-	private storedSession(sessionKey: string): string | null {
-		const known = this.sessionNames.get(sessionKey);
-		if (known) return known;
-		const session = this.sessionName(sessionKey);
-		if (session) this.sessionNames.set(sessionKey, session);
-		return session;
-	}
-
-	private async readPane(
-		key: string,
-		sessionKey: string,
-		pane: StatusPane | null,
-	): Promise<ProgramStatusInfo | null> {
+		const lookup = await this.runtime.agentFacts({
+			repo: this.repo,
+			key: sessionKey,
+		});
 		return mergeProgramStatus(
 			await this.claudeStatus.read(key),
-			pane ? await this.programStatus.read(sessionKey, pane) : null,
-			pane,
+			lookup.kind === 'agent' ? lookup.facts.reported : null,
 		);
 	}
 
@@ -191,7 +134,7 @@ export class WorkspaceStatuses {
 						await Promise.all(
 							keys.slice(offset, offset + 4).map(async key => {
 								if (!relevant(key)) return;
-								const info = await this.readKnown(key);
+								const info = await this.readOne(key);
 								if (info) updates.set(key, info);
 							}),
 						);
@@ -210,16 +153,16 @@ export class WorkspaceStatuses {
 			}
 		};
 		const stopHookWatch = this.claudeStatus.watch(queue);
-		const stopSnapshotWatch = this.programStatus.watch(snapshotKey => {
+		const stopReportWatch = this.watchReports(reportKey => {
 			for (const [key, sessionKey] of this.sessionKeys)
-				if (sessionKey === snapshotKey) queue(key);
+				if (sessionKey === reportKey) queue(key);
 		});
 		return () => {
 			stopped = true;
 			clearTimeout(timer);
 			pending.clear();
 			stopHookWatch();
-			stopSnapshotWatch();
+			stopReportWatch();
 		};
 	}
 }

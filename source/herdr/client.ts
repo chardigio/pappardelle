@@ -144,6 +144,9 @@ export class CoreConnection {
 	private adopt(socket: Socket): Socket {
 		this.socket = socket;
 		this.buffer = '';
+		// A CLI verb that read the core ends when its work does; a call in
+		// flight is held open by its timer.
+		socket.unref();
 		socket.setEncoding('utf8');
 		socket.on('data', (chunk: string) => {
 			this.receive(chunk);

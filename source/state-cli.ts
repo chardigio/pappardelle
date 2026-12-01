@@ -15,9 +15,11 @@ import {
 	getMainRepoRoot,
 	loadConfigFromPaths,
 	readConfig,
+	resolveBackend,
 	unknownAgentProfileMessage,
 	type ConfigPaths,
 } from './config.ts';
+import {invalidBackendMessage} from './backend.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {createStateDaos} from './state-daos.ts';
 import {DEFAULT_STATE_DIR, stateDbPath} from './state-db.ts';
@@ -212,7 +214,15 @@ const verbs: Record<string, Verb> = {
 			await import('./space-command.ts');
 		return runSpaceCommand(
 			args.filter((_, index) => !repoArgs.has(index)),
-			defaultSpaceCommandDeps({repo, resolveKey: key => key}),
+			defaultSpaceCommandDeps({
+				repo,
+				resolveKey: key => key,
+				backendName() {
+					const choice = resolveBackend(process.env);
+					if (choice.kind === 'chosen') return choice.name;
+					throw new Error(invalidBackendMessage(choice));
+				},
+			}),
 		);
 	},
 

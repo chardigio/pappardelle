@@ -17,7 +17,6 @@ import {
 } from './agent-state.ts';
 import type {RailTools, TerminalRuntime} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
 import {
 	changesSince,
 	encodeCursor,
@@ -95,14 +94,12 @@ export type AgyQuotaResult =
 
 export type SuperviseDeps = {
 	repo: () => string;
-	identities: Pick<SpaceIdentityDao, 'list' | 'get'>;
 	resolveKey: (raw: string) => string;
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
 	readHook: AgentStateDeps['readHook'];
 	/** The whole record the hook last wrote, with the prompt's file and cwd. */
 	readHookState: (hookKey: string) => Promise<StoredClaudeStatus>;
-	readSnapshot: AgentStateDeps['readSnapshot'];
 	/** On-demand `agy -p /quota` lookup, called only for `state` on a limit notice without reset time, `--after-limit`, or `fire` of an `after_limit` job. */
 	readAgyQuota?: (
 		key: string,
@@ -197,12 +194,9 @@ async function readState(
 	const stateDeps: AgentStateDeps = {
 		repo: deps.repo(),
 		runtime: deps.runtime,
-		identities: deps.identities,
-		runner: deps.runner,
 		now: deps.now,
 		hookKey: await deps.hookKey(key),
 		readHook: deps.readHook,
-		readSnapshot: deps.readSnapshot,
 	};
 	const report = await readAgentState(key, stateDeps);
 	if (

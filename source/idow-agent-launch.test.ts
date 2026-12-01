@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {startFakeCore} from '../test/helpers/fake-hc.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {stringify} from 'yaml';
 import {agentRulesFlags} from './companion-rules.ts';
@@ -83,8 +85,15 @@ test('idow leaves the agent session to Pappardelle under a herdr backend', async
 	const worktree = path.join(fixture.home, '.worktrees/main checkout/test-abc');
 	fs.mkdirSync(worktree, {recursive: true});
 
+	// idow asks Pappardelle whether the space's programs run, which reads the core.
+	const socket = path.join(tempDir('idow-core-'), 'core.sock');
+	await startFakeCore(socket, method =>
+		method === 'terminal.list'
+			? {result: {terminals: []}}
+			: {error: {kind: 'unknown_method', message: method}},
+	);
 	const output = await fixture.run({
-		extraEnv: {PAPPARDELLE_BACKEND: 'herdr-app'},
+		extraEnv: {PAPPARDELLE_BACKEND: 'herdr-app', HC_SOCKET: socket},
 	});
 	// The script still runs, to record the launch; it must not start tmux.
 	expect(fs.existsSync(fixture.launchArgs), output).toBe(true);

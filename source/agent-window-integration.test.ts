@@ -1,6 +1,7 @@
 // Reading a space's agent against a real tmux server. The servers run on their
 // own sockets in a short temp directory, never the user's servers, and are
 // killed through those sockets only.
+import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
@@ -38,6 +39,8 @@ const runner = on(inner);
 const runtime = tmuxRuntime({
 	identities: idowIdentities('itest', () => ['KEY-1']),
 	runners: {inner: runner, outer: on(viewer)},
+	place: OUTSIDE_TMUX,
+	status: readStatus(),
 	sleep: delay,
 });
 const space = {repo: 'itest', key: 'KEY-1'};

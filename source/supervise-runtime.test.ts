@@ -1,3 +1,4 @@
+import {readStatus} from '../test/helpers/tmux-status.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
@@ -135,6 +136,7 @@ test('a timer started under herdr reaches the same backend and core', () => {
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),
 			outer: () => unreachable('herdr runs no tmux'),
+			status: readStatus(),
 		},
 		connectCore: address => connection(address.socket),
 		tuiMarker: {read: () => unreachable('no rail is entered')},

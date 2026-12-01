@@ -146,7 +146,15 @@ if (process.argv[2] === 'space') {
 	await exitAfterFlush(
 		await runSpaceCommand(
 			process.argv.slice(3),
-			defaultSpaceCommandDeps({resolveKey: resolveCliSpaceKey}),
+			defaultSpaceCommandDeps({
+				resolveKey: resolveCliSpaceKey,
+				backendName() {
+					const choice = resolveBackend(process.env);
+					if (choice.kind === 'chosen') return choice.name;
+					console.error(invalidBackendMessage(choice));
+					process.exit(2);
+				},
+			}),
 		),
 	);
 }
@@ -199,8 +207,11 @@ if (backendChoice.kind !== 'chosen') {
 const backendName = backendChoice.name;
 
 /** The backend this process drives, reaching the spaces `daos` stores. */
-function terminalBackend(daos: StateDaos): TerminalBackend {
-	return createBackend(backendName, processBackendDeps(daos));
+function terminalBackend(
+	daos: StateDaos,
+	options: Parameters<typeof processBackendDeps>[1] = {},
+): TerminalBackend {
+	return createBackend(backendName, processBackendDeps(daos, options));
 }
 
 // Dispatched before meow for the same reason as `companion`: their flags
@@ -503,13 +514,15 @@ function readOptionalConfig() {
 
 if (cli.input[0] === 'spaces') {
 	const {runSpacesCommand} = await import('./spaces-command.ts');
+	const {runtime, tmuxDetails} = terminalBackend(daos);
 	await exitAfterFlush(
 		await runSpacesCommand({
 			repoName,
 			registry: daos.registry,
 			spaceIdentities: daos.spaceIdentities,
 			claudeStatus: daos.claudeStatus,
-			programStatus: daos.programStatus,
+			runtime,
+			tmuxDetails,
 			spaceState: daos.spaceState,
 			issueMeta: daos.issueMeta,
 			agentSessions: daos.agentSessions,
@@ -615,6 +628,7 @@ if (cli.input.length > 0) {
 		waitForAgent: cli.flags.wait
 			? async (issueKey, since) => {
 					const worktree = getWorktreePath(issueKey);
+					const {runtime} = terminalBackend(daos);
 					return (
 						worktree !== null &&
 						waitForAgentStart({
@@ -623,11 +637,11 @@ if (cli.input.length > 0) {
 							worktree,
 							since,
 							timeoutMs: 60_000,
-							osc: {
-								programStatus: daos.programStatus,
-								spaceIdentities: daos.spaceIdentities,
-								issueKey,
-							},
+							agentFacts: async () =>
+								runtime.agentFacts({
+									repo: repoName,
+									key: issueKey,
+								}),
 						})
 					);
 				}
@@ -637,7 +651,8 @@ if (cli.input.length > 0) {
 	process.exit(status);
 }
 
-const backend = terminalBackend(daos);
+// The rail starts the status monitors of the agents it lists.
+const backend = terminalBackend(daos, {monitors: 'start'});
 
 // Outside the program that owns the panes, the rail is started or found there
 // and this process only waits on it.

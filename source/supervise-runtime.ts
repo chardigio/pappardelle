@@ -41,11 +41,9 @@ import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {createLogger} from './logger.ts';
 import {
 	getWorktreePath,
-	spaceSessionNames,
 	supervisedInnerTmuxRunner,
 	supervisedServerTmuxRunner,
 } from './tmux.ts';
-import {resolveInnerSessionTargetSync} from './tmux-send.ts';
 
 const log = createLogger('supervise');
 const execFileAsync = promisify(execFile);
@@ -226,22 +224,6 @@ function timerBackend(backend: TerminalBackend): TimerBackend {
 	throw new Error(`Scheduling isn't supported on ${process.platform}`);
 }
 
-function agentCwd(key: string): string | null {
-	const session = spaceSessionNames(key)?.agent;
-	const target =
-		session &&
-		resolveInnerSessionTargetSync(session, supervisedInnerTmuxRunner);
-	if (!target) return null;
-	const result = supervisedInnerTmuxRunner([
-		'display-message',
-		'-p',
-		'-t',
-		target,
-		'#{pane_current_path}',
-	]);
-	return result.status === 0 ? result.stdout.trim() || null : null;
-}
-
 const unique = (paths: string[]) => [...new Set(paths)];
 
 function tempRoots(): string[] {
@@ -349,24 +331,28 @@ export function defaultSuperviseDeps(
 	const backend = createBackend(
 		backendName,
 		processBackendDeps(
-			{spaceIdentities, tuiMarker},
+			{spaceIdentities, tuiMarker, programStatus},
 			{
-				inner: supervisedInnerTmuxRunner,
-				outer: supervisedServerTmuxRunner,
-				server: supervisedServerTmuxRunner,
+				tmux: {
+					inner: supervisedInnerTmuxRunner,
+					outer: supervisedServerTmuxRunner,
+					server: supervisedServerTmuxRunner,
+				},
 			},
 		),
 	);
 	const {runtime} = backend;
 	const space = (key: string) => ({repo: getRepoName(), key});
+	const agentCwd = async (key: string) => {
+		const lookup = await runtime.agentFacts(space(key));
+		return lookup.kind === 'agent' ? lookup.facts.cwd : null;
+	};
 	return {
 		repo: getRepoName,
-		identities: spaceIdentities,
 		resolveKey,
 		hookKey: async key => claudeStatus.readableKey(getRepoName(), key),
 		readHook: async hookKey => claudeStatus.read(hookKey),
 		readHookState: async hookKey => claudeStatus.readState(hookKey),
-		readSnapshot: async (key, pane) => programStatus.read(key, pane),
 		async readAgyQuota(key, report) {
 			const target = agyQuotaTargetForSpace(key, report, spaceState);
 			return target
@@ -416,7 +402,7 @@ export function defaultSuperviseDeps(
 				{
 					...request,
 					worktree: worktreeOf(key),
-					cwd: request.cwd ?? agentCwd(key),
+					cwd: request.cwd ?? (await agentCwd(key)),
 					tempRoots: tempRoots(),
 				},
 				{

@@ -48,9 +48,20 @@ export const VIEWER_LABEL = 'pappardelle.viewer';
 /** Which of that rail's viewers a terminal is: `agent` or `companion`. */
 export const VIEWER_ROLE_LABEL = 'pappardelle.viewer-role';
 
+/** The program's own OSC 7501 word, as hc keeps it: untranslated. */
+export type TerminalStatus = {
+	state: string;
+	app?: string;
+	kind?: string | null;
+	msg?: string;
+	progress?: number | null;
+	title?: string;
+};
+
 export type TerminalFacts = {
 	address: string;
 	name: string | null;
+	/** The folder it was started in. */
 	cwd: string;
 	state: 'live' | 'finished' | string;
 	labels: Record<string, string>;
@@ -58,6 +69,15 @@ export type TerminalFacts = {
 	args: string[];
 	exitCode: number | null;
 	reason: string | null;
+	createdMs: number | null;
+	/** The program has sent at least one OSC 7501 report. */
+	reported: boolean;
+	/** Null if it never reported, and once it has finished. */
+	status: TerminalStatus | null;
+	/** When `status` last changed. */
+	statusMs: number | null;
+	/** What runs in it now and where; null once it has finished. */
+	foreground: {name: string; cwd: string} | null;
 };
 
 type RawTerminal = {
@@ -70,6 +90,11 @@ type RawTerminal = {
 	argv?: string[];
 	exit_code?: number | null;
 	reason?: string | null;
+	created_ms?: number;
+	reported?: boolean;
+	status?: TerminalStatus | null;
+	status_ms?: number | null;
+	foreground?: {name: string; cwd: string} | null;
 };
 
 function toFacts(raw: RawTerminal): TerminalFacts {
@@ -83,6 +108,13 @@ function toFacts(raw: RawTerminal): TerminalFacts {
 		args: raw.argv ?? [],
 		exitCode: raw.exit_code ?? null,
 		reason: raw.reason ?? null,
+		createdMs: raw.created_ms ?? null,
+		reported: raw.reported ?? false,
+		status: raw.status ?? null,
+		statusMs: raw.status_ms ?? null,
+		foreground: raw.foreground
+			? {name: raw.foreground.name, cwd: raw.foreground.cwd}
+			: null,
 	};
 }
 

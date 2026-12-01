@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
+import {readStatus, tmuxBackendOver} from '../test/helpers/tmux-status.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {
 	testState,
@@ -13,9 +16,12 @@ import {
 	recordAgentSessions,
 } from '../test/helpers/state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
-import type {
-	ProgramStatusSnapshot,
-	StatusPane,
+import {createBackend, readBackendEnv} from './backends.ts';
+import {KIND_LABEL, REPO_LABEL, SPACE_LABEL} from './herdr/terminals.ts';
+import {
+	AGENT_PANE_FORMAT,
+	type ProgramStatusDao,
+	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
 import {
 	runSpaceCommand,
@@ -45,33 +51,31 @@ function fakeTmux(panes: Pane[] = []) {
 	const verbs: string[] = [];
 	const runner: OuterTmuxRunner = args => {
 		verbs.push(args[0]!);
-		if (args[0] === 'list-panes') {
+		if (args[0] === 'list-sessions') {
 			return {
 				status: 0,
-				stdout: panes
-					.map(pane =>
-						[
-							pane.session,
-							pane.id,
-							pane.name ?? '',
-							pane.current ? '11' : '10',
-							pane.pinned ?? '',
-							pane.id,
-							'4242',
-							'0',
-							'1',
-							'',
-						].join('\t'),
-					)
-					.join('\n'),
+				stdout: [...new Set(panes.map(pane => pane.session))].join('\n'),
 			};
 		}
 
-		if (args[0] === 'has-session') {
-			const session = args[2]!.slice(1, -1);
+		if (args[0] === 'list-panes') {
+			const session = args[args.indexOf('-t') + 1]!.slice(1, -1);
+			const format = args.at(-1)!;
 			return {
-				status: panes.some(pane => pane.session === session) ? 0 : 1,
-				stdout: '',
+				status: 0,
+				stdout: panes
+					.filter(pane => pane.session === session)
+					.map(pane => {
+						const status = [pane.pinned ?? '', pane.id, '4242', '0', '1', ''];
+						if (format === AGENT_PANE_FORMAT) {
+							return [pane.current ? '11' : '10', ...status].join('\t');
+						}
+
+						return format.startsWith('#{session_name}')
+							? [pane.session, pane.current ? '1' : '0', ...status].join('\t')
+							: [pane.id, pane.name ?? ''].join('\t');
+					})
+					.join('\n'),
 			};
 		}
 
@@ -112,10 +116,14 @@ async function openSpace(
 
 function deps(
 	state: TestState,
-	overrides: Partial<SpaceCommandDeps> = {},
+	overrides: Partial<SpaceCommandDeps> & {
+		runner?: OuterTmuxRunner;
+		readSnapshot?: ProgramStatusDao['read'];
+	} = {},
 ): SpaceCommandDeps & {output: () => string; errors: () => string} {
 	const out: string[] = [];
 	const err: string[] = [];
+	const {runner = fakeTmux().runner, readSnapshot, ...rest} = overrides;
 	return {
 		checkout: () => ({
 			kind: 'checkout',
@@ -124,13 +132,14 @@ function deps(
 		daos: () => state.daos,
 		env: {},
 		cwd: '/',
-		runner: fakeTmux().runner,
+		backend: () =>
+			tmuxBackendOver(state.daos.spaceIdentities, runner, readSnapshot),
 		gitBranch: async directory =>
 			directory === MAIN_ROOT ? 'master' : path.basename(directory),
 		resolveKey: raw => raw,
 		out: text => out.push(text),
 		err: text => err.push(text),
-		...overrides,
+		...rest,
 		output: () => out.join('\n'),
 		errors: () => err.join('\n'),
 	};
@@ -303,6 +312,44 @@ storeTest(
 		expect(result).toStrictEqual({code: 0, stdout: 'starting', stderr: ''});
 	},
 );
+
+test('an unregistered key with a live agent under herdr-core is starting, with no tmux fields', async () => {
+	const state = stateOf();
+	const {core} = await terminalCore([
+		{
+			name: 'agent-sta-5',
+			cwd: '/wt',
+			state: 'live',
+			labels: {
+				[SPACE_LABEL]: 'STA-5',
+				[KIND_LABEL]: 'agent',
+				[REPO_LABEL]: state.repo,
+			},
+		},
+	]);
+	const backend = createBackend('herdr', {
+		env: readBackendEnv({}),
+		identities: state.daos.spaceIdentities,
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		tmux: {
+			inner: () => unreachable('herdr runs no tmux'),
+			outer: () => unreachable('herdr runs no tmux'),
+			status: readStatus(),
+		},
+		connectCore: () => core,
+		herdr: async () => unreachable('no herdr pane is laid out'),
+		herdrApp: async () => unreachable('no Herdr window is laid out'),
+	});
+	const result = await run(
+		['get', 'STA-5', '--field', 'phase', '--field', 'tmux', '--field', 'panes'],
+		deps(state, {backend: () => backend}),
+	);
+	expect(JSON.parse(result.stdout)).toStrictEqual({
+		phase: 'starting',
+		tmux: null,
+		panes: {agent: null, companion: null},
+	});
+});
 
 test('a key that is not open but has stored state is closed, and one with neither is unknown', async () => {
 	const state = stateOf();
@@ -595,12 +642,8 @@ test('a stored or tmux field starts no process', async () => {
 	expect(gitCalls).toBe(0);
 });
 
-/** A hook status and a program status snapshot for STA-1's agent. */
-function statusDaos(
-	state: TestState,
-	hook: ClaudeStatusInfo,
-	snapshotPanes: string[],
-): SpaceDaos {
+/** STA-1's hook status, as the hook store answers for it. */
+function statusDaos(state: TestState, hook: ClaudeStatusInfo): SpaceDaos {
 	return {
 		...state.daos,
 		claudeStatus: {
@@ -608,24 +651,25 @@ function statusDaos(
 			readableKey: async (repo, name) => `${repo}-${name}`,
 			read: async key => (key === 'repo-STA-1' ? hook : {status: 'unknown'}),
 		},
-		programStatus: {
-			...state.daos.programStatus,
-			async read(key: string, pane: StatusPane) {
-				snapshotPanes.push(pane.id);
-				const snapshot: ProgramStatusSnapshot = {
-					version: 1,
-					repo: 'repo',
-					key,
-					pane,
-					authoritative: true,
-					exited: false,
-					updatedAt: 0,
-					records: [],
-					info: {status: 'working', app: 'claude-code'},
-				};
-				return snapshot;
-			},
-		},
+	};
+}
+
+/** Snapshots of a working Claude, recording the pane each was read for. */
+function workingSnapshots(snapshotPanes: string[]): ProgramStatusDao['read'] {
+	return async (key, pane) => {
+		snapshotPanes.push(pane.id);
+		const snapshot: ProgramStatusSnapshot = {
+			version: 1,
+			repo: 'repo',
+			key,
+			pane,
+			authoritative: true,
+			exited: false,
+			updatedAt: 0,
+			records: [],
+			info: {status: 'working', app: 'claude-code'},
+		};
+		return snapshot;
 	};
 }
 
@@ -644,12 +688,8 @@ test("status merges the hook's record with the snapshot of the session's pinned 
 		['get', 'STA-1', '--field', 'status', '--field', 'panes'],
 		deps(state, {
 			runner: tmux.runner,
-			daos: () =>
-				statusDaos(
-					state,
-					{status: 'running_tool', tool: 'Bash'},
-					snapshotPanes,
-				),
+			readSnapshot: workingSnapshots(snapshotPanes),
+			daos: () => statusDaos(state, {status: 'running_tool', tool: 'Bash'}),
 		}),
 	);
 	expect(JSON.parse(result.stdout)).toStrictEqual({
@@ -663,7 +703,6 @@ test("status merges the hook's record with the snapshot of the session's pinned 
 		panes: {agent: '%2', companion: '%7'},
 	});
 	expect(snapshotPanes).toStrictEqual(['%2']);
-	expect(tmux.verbs).toStrictEqual(['list-panes']);
 });
 
 test('without a session there are no panes and only the hook status', async () => {
@@ -673,8 +712,8 @@ test('without a session there are no panes and only the hook status', async () =
 	const result = await run(
 		['get', 'STA-1', '--field', 'status', '--field', 'panes'],
 		deps(state, {
-			daos: () =>
-				statusDaos(state, {status: 'waiting_for_input'}, snapshotPanes),
+			readSnapshot: workingSnapshots(snapshotPanes),
+			daos: () => statusDaos(state, {status: 'waiting_for_input'}),
 		}),
 	);
 	expect(JSON.parse(result.stdout)).toStrictEqual({

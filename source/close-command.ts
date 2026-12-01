@@ -1,5 +1,9 @@
-import {legacyAgentSession, type SpaceSessionNames} from './space-identity.ts';
-import type {KillOutcome, LiveSpaces, TerminalRuntime} from './backend-port.ts';
+import type {
+	CurrentSpace,
+	KillOutcome,
+	LiveSpaces,
+	TerminalRuntime,
+} from './backend-port.ts';
 import {spawn} from 'node:child_process';
 import {selfLaunchArgs} from './runtime.ts';
 import {getMainRepoRoot, getRepoName} from './config.ts';
@@ -16,12 +20,7 @@ import type {TrackerIssue} from './providers/types.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY, tearDownSpace} from './space-utils.ts';
-import {
-	currentInnerServerSession,
-	deleteQaSimulator,
-	getWorktreePath,
-	spaceSessionNames,
-} from './tmux.ts';
+import {deleteQaSimulator, getWorktreePath} from './tmux.ts';
 import {getIssue} from './tracker.ts';
 
 // `pappardelle close <space>`: the CLI twin of pressing x in the TUI, for
@@ -41,8 +40,8 @@ export type CloseCommandDeps = {
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
 	killSpaceSessions: (key: string) => Promise<KillOutcome>;
 	cleanup: (key: string) => Promise<boolean>;
-	sessionNames: (key: string) => SpaceSessionNames | null;
-	currentInnerSession: () => string | null;
+	/** The space whose terminal this process runs in. */
+	currentSpace: () => Promise<CurrentSpace>;
 	// The detached teardown starts here: a hook may have deleted the worktree
 	// the close was run from.
 	mainRepoRoot: string;
@@ -108,17 +107,8 @@ export async function runCloseCommand(
 		}
 	}
 
-	const sessions = deps.sessionNames(key);
-	const current = deps.currentInnerSession();
-	if (
-		current !== null &&
-		sessions !== null &&
-		[
-			sessions.agent,
-			sessions.companion,
-			legacyAgentSession(sessions.agent),
-		].includes(current)
-	) {
+	const current = await deps.currentSpace();
+	if (current.kind === 'space' && current.key === key) {
 		deps.print('Ending this session; teardown finishes in the background');
 		deps.spawnTeardown(key, deps.mainRepoRoot);
 		return 0;
@@ -219,9 +209,8 @@ export function defaultCloseCommandDeps(
 			await daos.programStatus.remove(key);
 			return deleteQaSimulator(key);
 		},
-		sessionNames: spaceSessionNames,
 		liveSpaces: async () => runtime.liveSpaces(repo),
-		currentInnerSession: () => currentInnerServerSession(process.env),
+		currentSpace: async () => runtime.currentSpace(),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {
 			spawn(

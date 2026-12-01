@@ -3,18 +3,35 @@
 
 import {setTimeout as delay} from 'node:timers/promises';
 import type {
+	AgentFacts,
+	AgentFactsLookup,
+	AgentListing,
 	Capture,
+	CurrentSpace,
 	LiveSpaces,
 	MaintenanceOutcome,
 	SpaceRef,
 	TerminalRuntime,
+	Unavailable,
 } from './backend-port.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
+import {
+	parseStatusPane,
+	STATUS_PANE_FORMAT,
+	STATUS_PANE_OPTION,
+	statusTmuxArgs,
+	type LocatedStatusPane,
+	type ProgramStatusDao,
+	type ProgramStatusSnapshot,
+	type StatusPane,
+	type StatusTmuxRunner,
+} from './program-status-monitor.ts';
+import {legacyAgentSession, type SpaceIdentityDao} from './space-identity.ts';
 import {
 	cleanupOrphanedInnerSessions,
 	cleanupOrphanedOuterSessions,
 	ensureAgentSession,
 	ensureCompanionSession,
+	exactSessionTarget,
 	killSpaceSessions,
 	liveInnerSessions,
 	migrateLegacyAgentSessions,
@@ -38,10 +55,140 @@ export type TmuxRunners = {
 	run?: AsyncTmuxRunner;
 };
 
+/** Where this process sits among tmux servers, from `TMUX` and `TMUX_PANE`. */
+export type TmuxPlace = {
+	/** The server this process runs in, if any. */
+	socket: string | null;
+	pane: string | null;
+	/** The inner server, as `PAPPARDELLE_TMUX_SOCKET` names it. */
+	innerSocket: string;
+	/** This process runs in a pane of the inner server: a space's own. */
+	onInner: boolean;
+};
+
+/** How agents' OSC reports are read under tmux, where a monitor on each agent pane collects them. */
+export type TmuxStatus = {
+	snapshots: Pick<ProgramStatusDao, 'read' | 'monitor' | 'monitored'>;
+	/**
+	 * The rail starts a monitor on each agent pane it reads, and keeps reading
+	 * a pane while its monitor holds the lease. Any other process only reads:
+	 * a second monitor would race the rail's.
+	 */
+	monitors: 'start' | 'read';
+	/** The inner server without blocking, given whole tmux argv. */
+	run: StatusTmuxRunner;
+};
+
 export type TmuxRuntimeDeps = {
 	identities: Pick<SpaceIdentityDao, 'get' | 'list'>;
 	runners: TmuxRunners;
+	place: TmuxPlace;
+	status: TmuxStatus;
 	sleep?: (ms: number) => Promise<void>;
+};
+
+/** An agent session's status pane, with what runs in it. */
+type AgentPane = {
+	located: LocatedStatusPane;
+	dead: boolean;
+	command: string | null;
+	cwd: string | null;
+	startedAtMs: number | null;
+};
+
+const AGENT_LISTING_FORMAT = [
+	'#{session_name}',
+	'#{&&:#{window_active},#{pane_active}}',
+	`#{${STATUS_PANE_OPTION}}`,
+	STATUS_PANE_FORMAT,
+	'#{pane_current_command}',
+	'#{pane_current_path}',
+	'#{session_created}',
+].join('\t');
+const STATUS_PANE_FIELDS = 5;
+
+/** Each session's status pane: the pinned one once pinned, else its current one. */
+function parseAgentPanes(
+	output: string,
+	socket: string,
+): Map<string, AgentPane> {
+	const rows = new Map<
+		string,
+		Array<{current: boolean; pinned: string; fields: string[]}>
+	>();
+	for (const line of output.split('\n')) {
+		const [session, current, pinned = '', ...fields] = line.split('\t');
+		if (!session) continue;
+		const sessionRows = rows.get(session) ?? [];
+		sessionRows.push({current: current === '1', pinned, fields});
+		rows.set(session, sessionRows);
+	}
+
+	return new Map(
+		[...rows].map(([session, sessionRows]) => {
+			const pinned = sessionRows.find(row => row.pinned)?.pinned ?? '';
+			const chosen = pinned
+				? sessionRows.find(row => row.fields[0] === pinned)
+				: sessionRows.find(row => row.current);
+			const fields = chosen?.fields ?? [];
+			const pane = chosen
+				? parseStatusPane(
+						fields.slice(0, STATUS_PANE_FIELDS).join('\t'),
+						socket,
+					)
+				: null;
+			const [command, cwd, created] = fields.slice(STATUS_PANE_FIELDS);
+			return [
+				session,
+				{
+					located: {pinned, pane},
+					// tmux 3.8 lists no pid for an unmonitored dead pane, which
+					// then parses to no status pane.
+					dead: pane?.dead ?? fields[2] === '1',
+					command: command || null,
+					cwd: cwd || null,
+					startedAtMs:
+						created && /^\d+$/.test(created) ? Number(created) * 1000 : null,
+				},
+			];
+		}),
+	);
+}
+
+function factsOf(
+	agent: AgentPane,
+	pane: StatusPane | null,
+	snapshot: ProgramStatusSnapshot | null,
+): AgentFacts {
+	return {
+		reported:
+			pane && snapshot
+				? {
+						info: snapshot.info,
+						authoritative: snapshot.authoritative,
+						exited: snapshot.exited,
+						generation: pane.generation,
+						updatedAt: snapshot.updatedAt,
+					}
+				: null,
+		cwd: agent.cwd,
+		currentCommand: agent.command,
+		exited: agent.dead,
+		startedAtMs: agent.startedAtMs,
+	};
+}
+
+function unreadableNames(error: unknown): Unavailable {
+	return {
+		kind: 'unavailable',
+		reason: `could not read the stored session names: ${String(error)}`,
+	};
+}
+
+/** A status pane as it was found and, in the rail, monitored. */
+type SeenPane = {
+	session: string;
+	found: Promise<{agent: AgentPane; pane: StatusPane | null}>;
 };
 
 // A window nobody is viewing keeps the size of whatever last showed it: a
@@ -105,8 +252,10 @@ async function growUnviewedWindow(
 }
 
 export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
-	const {identities, runners} = deps;
+	const {identities, runners, place, status} = deps;
 	const sleep = deps.sleep ?? delay;
+	// The rail's last look at each space's status pane, by space key.
+	const seen = new Map<string, SeenPane>();
 	let migrated = false;
 	// Startup migrates, then reaps; a listing the migration left unchanged
 	// serves the reap too.
@@ -131,6 +280,113 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		);
 	};
 
+	const listAgentPanes = async (
+		session?: string,
+	): Promise<Map<string, AgentPane> | Unavailable> => {
+		try {
+			return parseAgentPanes(
+				await status.run(
+					statusTmuxArgs(
+						[
+							'list-panes',
+							...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
+							'-F',
+							AGENT_LISTING_FORMAT,
+						],
+						place.innerSocket,
+					),
+				),
+				place.innerSocket,
+			);
+		} catch (error) {
+			// tmux exits with a code when the session or the server is not there.
+			const {code} = error as {code?: unknown};
+			return typeof code === 'number'
+				? new Map()
+				: {kind: 'unavailable', reason: String(error)};
+		}
+	};
+
+	const statusPane = async (
+		key: string,
+		session: string,
+		agent: AgentPane,
+	): Promise<StatusPane | null> =>
+		status.monitors === 'start'
+			? status.snapshots.monitor(
+					key,
+					session,
+					agent.located,
+					place.innerSocket,
+					status.run,
+				)
+			: agent.located.pane;
+
+	const look = (key: string, session: string, agent: AgentPane): SeenPane => {
+		const entry: SeenPane = {
+			session,
+			found: statusPane(key, session, agent).then(pane => ({agent, pane})),
+		};
+		if (status.monitors === 'start') seen.set(key, entry);
+		return entry;
+	};
+
+	const factsFrom = async (
+		key: string,
+		entry: SeenPane,
+	): Promise<AgentFacts> => {
+		const found = await entry.found;
+		const snapshot = found.pane
+			? await status.snapshots.read(key, found.pane)
+			: null;
+		return factsOf(found.agent, found.pane, snapshot);
+	};
+
+	/** The facts of the pane the rail already monitors, while its monitor still may publish. */
+	const knownFacts = async (
+		key: string,
+		session: string,
+	): Promise<AgentFacts | 'stale' | 'overtaken'> => {
+		const entry = seen.get(key);
+		if (!entry || entry.session !== session) return 'stale';
+		const found = await entry.found;
+		if (seen.get(key) !== entry) return 'overtaken';
+		if (!found.pane) return 'stale';
+		const snapshot = await status.snapshots.read(key, found.pane);
+		if (seen.get(key) !== entry) return 'overtaken';
+		if (
+			!snapshot ||
+			snapshot.exited ||
+			!status.snapshots.monitored(key, found.pane.generation)
+		)
+			return 'stale';
+		return factsOf(found.agent, found.pane, snapshot);
+	};
+
+	const agentFacts = async (space: SpaceRef): Promise<AgentFactsLookup> => {
+		const lookup = identities.get(space.key);
+		if (lookup.kind === 'unknown') return {kind: 'no-session'};
+		if (lookup.kind === 'unreadable') return unreadableNames(lookup.error);
+		const session = lookup.identity.tmux.agentSession;
+		if (status.monitors === 'start') {
+			const known = await knownFacts(space.key, session);
+			if (known === 'overtaken') return agentFacts(space);
+			if (known !== 'stale') return {kind: 'agent', facts: known};
+		}
+
+		const listed = await listAgentPanes(session);
+		if (!(listed instanceof Map)) return listed;
+		const agent = listed.get(session);
+		if (!agent) return {kind: 'no-session'};
+		const entry = look(space.key, session, agent);
+		const facts = await factsFrom(space.key, entry);
+		if (status.monitors === 'start' && seen.get(space.key) !== entry) {
+			return agentFacts(space);
+		}
+
+		return {kind: 'agent', facts};
+	};
+
 	return {
 		async ensureAgent(space, start) {
 			return ensureAgentSession(space.key, start, runners.run);
@@ -152,10 +408,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 
 			const listed = identities.list();
 			if (listed.kind === 'unreadable') {
-				return {
-					kind: 'unavailable',
-					reason: `could not read the stored session names: ${String(listed.error)}`,
-				};
+				return unreadableNames(listed.error);
 			}
 
 			return {
@@ -188,10 +441,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			startupListing = undefined;
 			const listed = identities.list();
 			if (listed.kind === 'unreadable') {
-				return {
-					kind: 'unavailable',
-					reason: `could not read the stored session names: ${String(listed.error)}`,
-				};
+				return unreadableNames(listed.error);
 			}
 
 			const kept = listed.identities.filter(identity => keep.has(identity.key));
@@ -245,6 +495,67 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 
 		detachedEnv() {
 			return {};
+		},
+
+		agentFacts,
+
+		async agents(): Promise<AgentListing> {
+			const listed = identities.list();
+			if (listed.kind === 'unreadable') {
+				return unreadableNames(listed.error);
+			}
+
+			const panes = await listAgentPanes();
+			if (!(panes instanceof Map)) return panes;
+			const facts = new Map<string, AgentFacts>();
+			await Promise.all(
+				listed.identities.map(async identity => {
+					const session = identity.tmux.agentSession;
+					const agent = panes.get(session);
+					if (!agent) return;
+					facts.set(
+						identity.key,
+						await factsFrom(identity.key, look(identity.key, session, agent)),
+					);
+				}),
+			);
+			return {kind: 'agents', facts};
+		},
+
+		async currentSpace(): Promise<CurrentSpace> {
+			if (!place.onInner || !place.pane) return {kind: 'none'};
+			const shown = runners.inner([
+				'display-message',
+				'-p',
+				'-t',
+				place.pane,
+				'#{session_name}',
+			]);
+			if (shown.error) {
+				return {kind: 'unavailable', reason: tmuxFailure(shown)};
+			}
+
+			const session = shown.status === 0 ? shown.stdout.trim() : '';
+			if (!session) return {kind: 'none'};
+			const listed = identities.list();
+			if (listed.kind === 'unreadable') {
+				return unreadableNames(listed.error);
+			}
+
+			for (const {key, tmux} of listed.identities) {
+				if (
+					session === tmux.agentSession ||
+					session === legacyAgentSession(tmux.agentSession)
+				) {
+					return {kind: 'space', key, role: 'agent'};
+				}
+
+				if (session === tmux.companionSession) {
+					return {kind: 'space', key, role: 'companion'};
+				}
+			}
+
+			return {kind: 'none'};
 		},
 
 		async sendPrompt(space, text, {force}) {
