@@ -151,9 +151,11 @@ export const SPACE_HELP = `
 	  2  Usage
 	  3  A state store could not be read. space list still prints the
 	     spaces it could read and names each one it could not
-	  4  The terminal runtime could not be asked about the agent. The record
-	     is still printed, its status the hook's last record and
-	     runtimeUnavailable saying why
+	  4  The terminal runtime could not be asked about the agent. For a
+	     registered space the record is still printed, its status the hook's
+	     last record and runtimeUnavailable saying why; for a key the
+	     registry lacks, nothing is printed, since only the runtime can tell
+	     whether that space is starting
 `;
 
 export const AGENT_PROFILE_USAGE =
