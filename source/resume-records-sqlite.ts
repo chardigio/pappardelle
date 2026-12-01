@@ -23,14 +23,13 @@ export type SplitArrangement = {
 	order: number;
 };
 
-/** A split's arrangement and the command it was opened with. */
-export type SplitLaunch = SplitArrangement & {command: string};
+/**
+ * A split's arrangement and the command it was opened with, none for one
+ * that comes back from the config instead.
+ */
+export type SplitLaunch = SplitArrangement & {command: string | null};
 
-export type StoredSplit = {
-	name: string;
-	arrangement: SplitArrangement;
-	command: string;
-};
+export type StoredSplit = SplitLaunch & {name: string};
 
 export interface ResumeRecordDao {
 	read(key: string, pane: ResumePane): ResumeState;
@@ -59,13 +58,16 @@ export interface ResumeRecordDao {
 		pane: ResumePane,
 		arrangement: SplitArrangement,
 	): Promise<void>;
-	/** The splits a restart brings back, in their order. */
+	/**
+	 * The splits a restart brings back, in their order: those with a command
+	 * of their own or a record.
+	 */
 	storedSplits(key: string): StoredSplit[];
 	/**
-	 * A pane closed on purpose: its rows go, only while `hash` is its
-	 * launch's, so a newer launch of the pane keeps its own.
+	 * Delete the pane's rows only while `hash` is its launch's, so a newer
+	 * launch of the pane keeps its own.
 	 */
-	close(key: string, pane: ResumePane, hash: string): Promise<void>;
+	removeLaunch(key: string, pane: ResumePane, hash: string): Promise<void>;
 	/** Delete one pane's rows, or every pane's of the space. */
 	remove(key: string, pane?: ResumePane): Promise<void>;
 }
@@ -259,9 +261,13 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 					},
 					[string, string]
 				>(
-					`SELECT pane, split, size, split_order, command FROM resume_panes
-					WHERE repo = ? AND key = ? AND split IS NOT NULL
-					ORDER BY split_order, pane`,
+					`SELECT pane, split, size, split_order, command FROM resume_panes p
+					WHERE repo = ? AND key = ? AND split IS NOT NULL AND (
+						command IS NOT NULL OR EXISTS (
+							SELECT 1 FROM resume_records r
+							WHERE r.repo = p.repo AND r.key = p.key AND r.pane = p.pane
+						)
+					) ORDER BY split_order, pane`,
 				)
 				.all(this.repo, key)
 				.flatMap(row => {
@@ -270,22 +276,25 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 					return [
 						{
 							name: pane.name,
-							arrangement: {
-								split: row.split,
-								size: row.size === null ? null : parsePaneWidth(row.size),
-								order: row.split_order,
-							},
-							command: row.command ?? '',
+							split: row.split,
+							size: row.size === null ? null : parsePaneWidth(row.size),
+							order: row.split_order,
+							command: row.command,
 						},
 					];
 				}),
 		);
 	}
 
-	async close(key: string, pane: ResumePane, hash: string): Promise<void> {
-		await this.openDb().write(() => {
-			this.openDb()
-				.db.query(
+	async removeLaunch(
+		key: string,
+		pane: ResumePane,
+		hash: string,
+	): Promise<void> {
+		const state = this.openDb();
+		await state.write(() => {
+			state.db
+				.query(
 					'DELETE FROM resume_panes WHERE repo = ? AND key = ? AND pane = ? AND token_hash = ?',
 				)
 				.run(this.repo, key, resumePaneId(pane), hash);

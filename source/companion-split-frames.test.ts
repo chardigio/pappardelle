@@ -229,13 +229,10 @@ tmuxTest(
 		await run(['resize-pane', '-t', splitPanes[0]!, '-y', '8']);
 		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
 		expect(await option(session(b, 'tests'), '@pappa_size')).toBe('8');
-		await until(
-			() => resumeRecords.storedSplits(b)[0]?.arrangement.size === 8,
-			{
-				what: "the drag kept as the tests split's resume arrangement",
-				frame: () => JSON.stringify(resumeRecords.storedSplits(b)),
-			},
-		);
+		await until(() => resumeRecords.storedSplits(b)[0]?.size === 8, {
+			what: "the drag kept as the tests split's resume arrangement",
+			frame: () => JSON.stringify(resumeRecords.storedSplits(b)),
+		});
 		expect(companionSplitPaneIds()).toStrictEqual([]);
 		expect(await paneCount()).toBe(3);
 

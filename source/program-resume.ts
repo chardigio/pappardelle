@@ -3,7 +3,7 @@
 
 import {Buffer} from 'node:buffer';
 import {createHash, timingSafeEqual} from 'node:crypto';
-import {decodeText} from './program-status.ts';
+import {decodeText, hasControlCharacter} from './program-status.ts';
 import {depthBelow, type ProcessInspector} from './process-tree.ts';
 
 /** One of a space's panes that can hold records. */
@@ -310,7 +310,8 @@ export class ResumeRecords {
 		// hold a control character either, so the pane's starting directory
 		// stands in for one that does.
 		const ownCwd = report.cwd ? undefined : this.options.inspector.cwd(pid);
-		const processCwd = ownCwd && !/\p{Cc}/u.test(ownCwd) ? ownCwd : undefined;
+		const processCwd =
+			ownCwd && !hasControlCharacter(ownCwd) ? ownCwd : undefined;
 		this.records.set(pid, {
 			pid,
 			started: owner.started,

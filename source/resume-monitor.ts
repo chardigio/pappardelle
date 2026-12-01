@@ -278,7 +278,7 @@ export function watchResume(
 			);
 			// Its row goes too, so a split closed on purpose stays closed.
 			if (hash)
-				dao.close(args.key, args.pane, hash).catch((error: unknown) => {
+				dao.removeLaunch(args.key, args.pane, hash).catch((error: unknown) => {
 					log.warn(
 						`Could not drop the resume records of ${label}`,
 						error instanceof Error ? error : undefined,

@@ -44,6 +44,11 @@ const states = new Set([
 const kinds = new Set(['permission', 'question', 'auth']);
 const decoder = new TextDecoder('utf-8', {fatal: true});
 
+/** Text a terminal report or a restore line can't carry: C0, DEL and C1. */
+export function hasControlCharacter(text: string): boolean {
+	return /\p{Cc}/u.test(text);
+}
+
 export function decodeText(
 	value: string,
 	{encoded: encodedLimit, decoded: decodedLimit}: typeof TITLE_LIMIT,
@@ -63,7 +68,7 @@ export function decodeText(
 	)
 		throw new Error('base64');
 	const result = decoder.decode(bytes);
-	if (/[\p{Cc}]/u.test(result)) throw new Error('control character');
+	if (hasControlCharacter(result)) throw new Error('control character');
 	return result;
 }
 

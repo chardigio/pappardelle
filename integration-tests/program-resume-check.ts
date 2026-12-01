@@ -158,7 +158,7 @@ try {
 	resizeCompanionPane(key, {pane: 'logs', size: '40%'});
 	await untilSeen(
 		() => daos.resumeRecords.storedSplits(key),
-		splits => splits[0]?.arrangement.size === '40%',
+		splits => splits[0]?.size === '40%',
 		'a resize after the last report is kept',
 	);
 	// A split whose program never reports, and one closed while the server

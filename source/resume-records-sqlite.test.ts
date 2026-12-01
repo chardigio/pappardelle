@@ -85,26 +85,42 @@ test('a split named agent is its own pane, and every split carries its arrangeme
 		order: 1,
 	});
 	expect(dao.read('k', agent).records).toStrictEqual([]);
+	// A configured split has no command of its own: it comes back from the
+	// config, or from a record.
+	await dao.commitLaunch('k', split('configured'), tokenHash('c'), {
+		split: 'right',
+		size: null,
+		order: 4,
+		command: null,
+	});
+	await dao.commitLaunch('k', split('reported'), tokenHash('r'), {
+		split: 'right',
+		size: null,
+		order: 5,
+		command: null,
+	});
+	await dao.save('k', split('reported'), tokenHash('r'), state(record(7)));
 	expect(dao.storedSplits('k')).toStrictEqual([
 		{
 			name: 'logs',
-			arrangement: {split: 'down', size: '40%', order: 1},
+			split: 'down',
+			size: '40%',
+			order: 1,
 			command: 'tail -f log',
 		},
-		{
-			name: 'agent',
-			arrangement: {split: 'right', size: '30%', order: 2},
-			command: 'vim',
-		},
+		{name: 'agent', split: 'right', size: '30%', order: 2, command: 'vim'},
 		{
 			name: 'empty',
-			arrangement: {split: 'down', size: null, order: 3},
+			split: 'down',
+			size: null,
+			order: 3,
 			command: 'less findings',
 		},
+		{name: 'reported', split: 'right', size: null, order: 5, command: null},
 	]);
 });
 
-test("closing a pane drops its rows only while the launch that closed it is the pane's", async () => {
+test("a launch's rows are removed only while it is the pane's current one", async () => {
 	const {daos} = testState();
 	const dao = daos.resumeRecords;
 	const logs = split('logs');
@@ -117,10 +133,10 @@ test("closing a pane drops its rows only while the launch that closed it is the 
 	await dao.commitLaunch('k', logs, tokenHash('old'), launch);
 	await dao.commitLaunch('k', logs, tokenHash('new'), launch);
 	await dao.save('k', logs, tokenHash('new'), state(record(1)));
-	await dao.close('k', logs, tokenHash('old'));
+	await dao.removeLaunch('k', logs, tokenHash('old'));
 	expect(dao.storedSplits('k')).toHaveLength(1);
 	expect(dao.read('k', logs).records).toHaveLength(1);
-	await dao.close('k', logs, tokenHash('new'));
+	await dao.removeLaunch('k', logs, tokenHash('new'));
 	expect(dao.storedSplits('k')).toStrictEqual([]);
 	expect(dao.read('k', logs)).toStrictEqual({records: [], times: {}});
 });

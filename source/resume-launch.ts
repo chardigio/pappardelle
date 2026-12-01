@@ -23,6 +23,7 @@ import {
 	type ResumeRecordDao,
 	type SplitLaunch,
 } from './resume-records-sqlite.ts';
+import {hasControlCharacter} from './program-status.ts';
 import {DEFAULT_STATE_DIR} from './state-db.ts';
 
 const log = createLogger('resume-launch');
@@ -129,7 +130,7 @@ export function preparePaneLaunch(
 		return launch;
 	}
 	// The restore file holds one element a line.
-	if ([cwd, ...record.argv].some(line => /\p{Cc}/u.test(line))) {
+	if ([cwd, ...record.argv].some(line => hasControlCharacter(line))) {
 		log.warn(
 			`Not restoring ${key} ${resumePaneId(pane)}: a control character in its directory or argv`,
 		);

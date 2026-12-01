@@ -28,7 +28,7 @@ async function attach(args: string[]): Promise<number> {
 		socketPath,
 		statusClient: new StatusClient(socketPath),
 		dbPath: stateDbPath(),
-	}).attach(key, session, socket, undefined, monitorTokenFile || undefined);
+	}).attach(key, session, socket, undefined, monitorTokenFile);
 	return 0;
 }
 

@@ -3627,12 +3627,7 @@ async function rememberSplitDrags(
 		// The splits listed may be another space's, the one being switched to,
 		// so the arrangement kept is the shown split's own.
 		if (shownSplitsSpace)
-			resumePanes()?.keepArrangement(shownSplitsSpace, {
-				name: split.name,
-				split: split.split,
-				size: dragged,
-				order: split.order,
-			});
+			resumePanes()?.keepArrangement(shownSplitsSpace, split);
 		try {
 			await run(innerTmuxArgs(splitOptionArgs(split.session, 'size', dragged)));
 		} catch (err) {
@@ -3731,22 +3726,27 @@ async function seedCompanionSplits(
 	// the command it was opened with when it left none.
 	const stored = (stateDaos?.resumeRecords.storedSplits(identity.key) ?? [])
 		.filter(({name}) => !configured.some(split => split.name === name))
-		.map(({name, arrangement, command}, index) => ({
-			name,
-			command,
-			split: arrangement.split,
-			...(arrangement.size === null ? {} : {size: arrangement.size}),
-			// After the configured splits, as when they were first made; the
-			// listing is already in their stored order.
-			order: order + configured.length + index,
+		.map(({size, command, ...split}, index) => ({
+			split: {
+				...split,
+				command: command ?? '',
+				...(size === null ? {} : {size}),
+				// After the configured splits, as when they were first made; the
+				// listing is already in their stored order.
+				order: order + configured.length + index,
+			},
+			remember: command !== null,
 		}));
 	const toStart = [
-		...configured.map((split, index) => ({...split, order: order + index})),
+		...configured.map((split, index) => ({
+			split: {...split, order: order + index},
+			remember: false,
+		})),
 		...stored,
 	];
-	for (const split of toStart) {
+	for (const {split, remember} of toStart) {
 		if (splits.some(existing => existing.name === split.name)) continue;
-		const result = createCompanionSplit(identity, split);
+		const result = createCompanionSplit(identity, split, {remember});
 		if (result.ok) {
 			started = true;
 		} else {
@@ -3899,10 +3899,12 @@ async function switchSplitClients(
 			';',
 			...viewerSessionArgs(split.session, split.name),
 		);
-		shown.name = split.name;
-		shown.session = split.session;
-		shown.order = split.order;
-		shown.stored = split.size;
+		Object.assign(shown, {
+			name: split.name,
+			session: split.session,
+			order: split.order,
+			stored: split.size,
+		});
 	}
 
 	try {
@@ -5056,7 +5058,15 @@ export function createCompanionSplit(
 		size?: PaneWidth;
 		order?: number;
 	},
-	options: {runner?: OuterTmuxRunner; restore?: boolean} = {},
+	options: {
+		runner?: OuterTmuxRunner;
+		restore?: boolean;
+		/**
+		 * Keep the command for a restart. A configured split comes back from
+		 * the config instead, so one removed from it stays gone.
+		 */
+		remember?: boolean;
+	} = {},
 ): CreateSplitResult {
 	const runner = options.runner ?? defaultInnerTmuxRunner;
 	const failure = (args: string[], result: ReturnType<OuterTmuxRunner>) =>
@@ -5105,7 +5115,7 @@ export function createCompanionSplit(
 		split: split.split,
 		size: split.size ?? null,
 		order,
-		command: split.command,
+		command: options.remember === false ? null : split.command,
 	});
 	if (!ok) return {ok: false, reason: failure(createArgs, created)};
 	return {ok: true, session};
