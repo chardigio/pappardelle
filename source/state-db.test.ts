@@ -23,6 +23,25 @@ import {
 
 const run = promisify(execFile);
 
+test('a database moved into a directory of its own keeps that directory as it was, and only its files private', () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-db-'));
+	fs.chmodSync(dir, 0o755);
+	const dbPath = path.join(dir, 'state.db');
+	const before = process.env['PAPPARDELLE_STATE_DB'];
+	process.env['PAPPARDELLE_STATE_DB'] = dbPath;
+	teardown(() => {
+		if (before === undefined) delete process.env['PAPPARDELLE_STATE_DB'];
+		else process.env['PAPPARDELLE_STATE_DB'] = before;
+		closeStateDb(dbPath);
+		fs.rmSync(dir, {recursive: true, force: true});
+	});
+	openStateDb(dbPath);
+	// eslint-disable-next-line no-bitwise -- Permission bits.
+	expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
+	// eslint-disable-next-line no-bitwise -- Permission bits.
+	expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
+});
+
 function fixture() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-db-'));
 	const dbPath = path.join(dir, 'state.db');

@@ -460,7 +460,11 @@ function enableWal(db: Database): void {
 function keepPrivate(dbPath: string): void {
 	const dir = path.dirname(dbPath);
 	fs.mkdirSync(dir, {recursive: true, mode: 0o700});
-	fs.chmodSync(dir, 0o700);
+	// A database moved by PAPPARDELLE_STATE_DB may sit in a directory that
+	// isn't Pappardelle's, such as /tmp, so only the files are made private.
+	const moved = readStateEnv().dbPath;
+	if (moved === undefined || path.resolve(moved) !== path.resolve(dbPath))
+		fs.chmodSync(dir, 0o700);
 	fs.closeSync(fs.openSync(dbPath, 'a', 0o600));
 	for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
 		try {
