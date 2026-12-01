@@ -146,3 +146,21 @@ test("root gets no token and restores nothing, and another user's record never r
 			.restoreFile,
 	).toBeUndefined();
 });
+
+test('a directory or argv with a control character is never restored', async () => {
+	const cases: Array<[Partial<ResumeRecord>, string]> = [
+		[{cwd: '/repo/x\n/usr/bin/touch'}, '/repo'],
+		[{cwdSource: 'process', cwd: undefined}, '/repo\n/usr/bin/touch'],
+		[{argv: ['/bin/echo', 'a\nb']}, '/repo'],
+	];
+	for (const [over, startDir] of cases) {
+		const {deps} = await withRecords(record(over));
+		const launch = preparePaneLaunch(
+			{...deps, exists: () => true},
+			'k',
+			agent,
+			startDir,
+		)!;
+		expect(launch.restoreFile).toBeUndefined();
+	}
+});

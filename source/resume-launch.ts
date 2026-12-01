@@ -128,6 +128,13 @@ export function preparePaneLaunch(
 		);
 		return launch;
 	}
+	// The restore file holds one element a line.
+	if ([cwd, ...record.argv].some(line => /\p{Cc}/u.test(line))) {
+		log.warn(
+			`Not restoring ${key} ${resumePaneId(pane)}: a control character in its directory or argv`,
+		);
+		return launch;
+	}
 	launch.restoreFile = path.join(dir, `${id}.restore`);
 	writePrivate(
 		launch.restoreFile,
