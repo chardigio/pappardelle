@@ -16,7 +16,7 @@ import {
 	type AgentStateReport,
 	type DeferredSchedule,
 } from './agent-state.ts';
-import {keyName, parseAgentKeys} from './agent-keys.ts';
+import {keyName, named, type AgentKey} from './agent-keys.ts';
 import type {RailTools, TerminalRuntime} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {
@@ -37,7 +37,9 @@ import {
 	arrowKeys,
 	decideAnswer,
 	holdPlan,
+	keysShown,
 	matchesSubagentManage,
+	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
 	type CheckRequest,
@@ -117,7 +119,7 @@ export type SuperviseDeps = {
 	send: (key: string, text: string) => Promise<SendOutcome>;
 	sendKeys: (
 		key: string,
-		keys: string[],
+		keys: readonly AgentKey[],
 	) => Promise<'sent' | 'no-session' | 'failed'>;
 	/**
 	 * Types text as it is, where sendKeys would read `Enter` as the key, and
@@ -295,7 +297,7 @@ async function readQuestionTabs(
 	if (!first) throw new SuperviseUsageError(`${key} is not showing a question`);
 	const tabs: QuestionTab[] = [asTab(first)];
 	const press = async (direction: 'Right' | 'Left') => {
-		if ((await deps.sendKeys(key, [direction])) !== 'sent') {
+		if ((await deps.sendKeys(key, [named(direction)])) !== 'sent') {
 			throw new Error(`Could not press ${direction} in ${key}`);
 		}
 	};
@@ -559,12 +561,12 @@ async function answerSettled(
 		]);
 	if (call(now.permission) !== call(permission) || selected?.number !== option)
 		return null;
-	if ((await deps.sendKeys(key, ['Enter'])) !== 'sent') return null;
+	if ((await deps.sendKeys(key, [named('Enter')])) !== 'sent') return null;
 	return answerTaken(key, before, deps);
 }
 
 type AnswerStep = {
-	keys?: string[];
+	keys?: AgentKey[];
 	text?: string;
 	/** What the screen shows once the agent took the step. */
 	expect: string;
@@ -585,7 +587,7 @@ function planQuestionAnswer(
 ): {steps: AnswerStep[]; sent: string} | string {
 	const asked = question.question;
 	const left: AnswerStep = {
-		keys: ['Enter'],
+		keys: [named('Enter')],
 		expect: 'the next question or the end of the dialog',
 		shows: report =>
 			report.state !== 'question' || report.question?.question !== asked,
@@ -597,7 +599,7 @@ function planQuestionAnswer(
 	const leaveRow: AnswerStep[] = row?.open
 		? [
 				{
-					keys: [row.closeKey ?? 'Up'],
+					keys: [named(row.closeKey ?? 'Up')],
 					expect: 'the cursor off the free-text row',
 					shows: report =>
 						report.question?.question === asked &&
@@ -621,7 +623,7 @@ function planQuestionAnswer(
 					? []
 					: [
 							{
-								keys: [String(row.number)],
+								keys: numberKeys(row.number),
 								expect: 'the free-text row open for typing',
 								shows: (report: AgentStateReport) =>
 									report.question?.textOption?.open === true,
@@ -657,7 +659,7 @@ function planQuestionAnswer(
 			return 'more than one --option answers a multi-select question; this is a single-select one';
 		return {
 			sent: labels.join(', '),
-			steps: [...leaveRow, {...left, keys: [String(wanted[0])]}],
+			steps: [...leaveRow, {...left, keys: numberKeys(wanted[0]!)}],
 		};
 	}
 
@@ -684,7 +686,7 @@ function planQuestionAnswer(
 			...(toggles.length > 0
 				? [
 						{
-							keys: toggles.map(String),
+							keys: toggles.flatMap(number => numberKeys(number)),
 							expect: `options ${wanted.join(', ')} ticked`,
 							shows: (report: AgentStateReport) =>
 								sameRows(tickedOn(report), wanted),
@@ -694,7 +696,7 @@ function planQuestionAnswer(
 			...(downs > 0
 				? [
 						{
-							keys: Array.from({length: downs}, () => 'Down'),
+							keys: Array.from({length: downs}, () => named('Down')),
 							expect: 'the cursor on Submit or Next',
 							shows: (report: AgentStateReport) =>
 								report.question?.question === asked &&
@@ -737,9 +739,7 @@ function unsupportedStep(
 			return `typing an answer without Enter is not supported under backend: ${deps.backend}`;
 		}
 
-		const parsed = parseAgentKeys(step.keys ?? []);
-		if (parsed.kind === 'invalid') return `${parsed.name} is no key name`;
-		const key = parsed.keys.find(key => !deps.runtime.canPress(key));
+		const key = step.keys?.find(key => !deps.runtime.canPress(key));
 		if (key) {
 			return `${keyName(key)} cannot be typed under backend: ${deps.backend}`;
 		}
@@ -832,7 +832,7 @@ async function promptHook(
 async function denyAgySubagentBanner(
 	key: string,
 	before: AgentStateReport,
-	openKeys: string[],
+	openKeys: AgentKey[],
 	deps: SuperviseDeps,
 ): Promise<{ok: true; after: AgentStateReport} | {ok: false; stuck: string}> {
 	if ((await deps.sendKeys(key, openKeys)) !== 'sent') {
@@ -847,12 +847,12 @@ async function denyAgySubagentBanner(
 	if (!managed) return {ok: false, stuck: 'the subagent manage view'};
 	const approval = parseAgySubagentManageApproval(managed.screen);
 	if (!approval) {
-		await deps.sendKeys(key, ['Escape']);
+		await deps.sendKeys(key, [named('Escape')]);
 		return {ok: false, stuck: 'the No, deny option in subagent manage'};
 	}
 
 	if (!matchesSubagentManage(before.permission, approval)) {
-		await deps.sendKeys(key, ['Escape']);
+		await deps.sendKeys(key, [named('Escape')]);
 		return {ok: false, stuck: 'the matching approval in subagent manage'};
 	}
 
@@ -870,7 +870,7 @@ async function denyAgySubagentBanner(
 	);
 	if (!after) return {ok: false, stuck: 'the subagent action denied'};
 	if (after.agyDialog === 'subagent_manage') {
-		if ((await deps.sendKeys(key, ['Escape'])) !== 'sent') {
+		if ((await deps.sendKeys(key, [named('Escape')])) !== 'sent') {
 			return {ok: false, stuck: 'closing the subagent manage view'};
 		}
 
@@ -895,13 +895,17 @@ async function pressAndSettle(
 		keys,
 		option,
 		denyingSubagent,
-	}: {keys: string[]; option: number | undefined; denyingSubagent: boolean},
+	}: {
+		keys: AgentKey[];
+		option: number | undefined;
+		denyingSubagent: boolean;
+	},
 	deps: SuperviseDeps,
 ): Promise<
 	| {ok: true; after: AgentStateReport}
 	| {ok: false; detail?: string; message: string; sent: string}
 > {
-	const sent = keys.join(' ');
+	const sent = keysShown(keys);
 	if (denyingSubagent) {
 		const denied = await denyAgySubagentBanner(key, before, keys, deps);
 		return denied.ok
@@ -964,7 +968,7 @@ async function holdPrompt(
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
 	const keys = (permission && deny && optionKeys(permission, deny.number)) ?? [
-		'Escape',
+		named('Escape'),
 	];
 	const outcome = await pressAndSettle(
 		key,
@@ -1318,7 +1322,7 @@ async function execute(
 				before.permission.options.find(
 					option => option.number === command.options[0],
 				)?.kind === 'deny';
-			const shown = entry.sent ?? pressed.join(' ');
+			const shown = entry.sent ?? keysShown(pressed);
 			const outcome = await pressAndSettle(
 				key,
 				before,
@@ -1411,7 +1415,7 @@ async function execute(
 					return outcome;
 				},
 				async dismissDialog(key, report) {
-					const outcome = await deps.sendKeys(key, ['Escape']);
+					const outcome = await deps.sendKeys(key, [named('Escape')]);
 					const label =
 						report.agyDialog === 'quota_panel'
 							? 'closed Models & Quota panel'

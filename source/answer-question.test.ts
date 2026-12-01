@@ -1,5 +1,6 @@
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
 import {test, expect} from 'bun:test';
+import {keyName} from './agent-keys.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 
@@ -124,8 +125,9 @@ function harness(dialog: Dialog) {
 			list: () => [],
 		}),
 		async sendKeys(_key, keys) {
-			sent.push(...keys);
-			for (const key of keys) dialog.press(key);
+			const names = keys.map(key => keyName(key));
+			sent.push(...names);
+			for (const name of names) dialog.press(name);
 			return 'sent';
 		},
 		async typeText(_key, text) {

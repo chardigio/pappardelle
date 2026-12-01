@@ -30,7 +30,7 @@ import {
 import type {SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
-import {keyName, parseAgentKeys} from './agent-keys.ts';
+import {keyName} from './agent-keys.ts';
 import {
 	pressAgentKeys,
 	resultName,
@@ -397,13 +397,7 @@ export function defaultSuperviseDeps(
 			return resultName(result);
 		},
 		async sendKeys(key, keys) {
-			const parsed = parseAgentKeys(keys);
-			if (parsed.kind === 'invalid') {
-				log.warn(`Not pressed in ${key}: ${parsed.name} is no key name`);
-				return 'failed';
-			}
-
-			const result = await pressAgentKeys(runtime, space(key), parsed.keys, {
+			const result = await pressAgentKeys(runtime, space(key), keys, {
 				answering: true,
 			});
 			if (result.kind === 'unsupported') {

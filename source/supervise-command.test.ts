@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {keyName} from './agent-keys.ts';
 import {parseSuperviseArgs, SuperviseUsageError} from './supervise-args.ts';
 import type {AgyQuotaResult} from './supervise-command.ts';
 import {
@@ -141,9 +142,10 @@ function harness(
 			return sendOutcome;
 		},
 		async sendKeys(_key, keys) {
-			pressed.push(keys);
+			const names = keys.map(key => keyName(key));
+			pressed.push(names);
 			// Moving between question tabs is read back by the test's own screens.
-			const movesTab = keys.every(name => name === 'Right' || name === 'Left');
+			const movesTab = names.every(name => name === 'Right' || name === 'Left');
 			if (!ignoresKeys && !movesTab) redraws = 1;
 			return 'sent';
 		},
