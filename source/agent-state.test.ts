@@ -58,14 +58,17 @@ const state = async (
 		paneListing?: string;
 		snapshot?: ProgramStatusSnapshot;
 	} = {},
-) =>
-	readAgentState('STA-1', {
+) => {
+	const read = await readAgentState('STA-1', {
 		repo: 'repo',
 		...tmuxOver(runner(screen, options.paneListing), options.snapshot),
 		now: () => new Date(2026, 10, 9, 12, 0),
 		hookKey: 'STA-1',
 		readHook: async () => ({status: 'unknown', ...hook}),
 	});
+	if (read.kind === 'unavailable') throw new Error(read.reason);
+	return read.report;
+};
 const stateOf = async (
 	screen: string | null,
 	hook: Partial<ClaudeStatusInfo> = {},

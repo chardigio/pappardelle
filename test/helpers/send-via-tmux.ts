@@ -2,7 +2,7 @@ import {parseAgentKeys} from '../../source/agent-keys.ts';
 import {
 	pressAgentKeys,
 	submitPrompt,
-	type AgentSendResult,
+	type SendResult,
 } from '../../source/agent-send.ts';
 import type {SpaceRef, TerminalRuntime} from '../../source/backend-port.ts';
 import type {
@@ -96,7 +96,7 @@ export async function sendToSpaceAgent(
 		sleep?: (ms: number) => Promise<void>;
 		readSnapshot?: SnapshotReader;
 	} = {},
-): Promise<AgentSendResult> {
+): Promise<SendResult> {
 	return submitPrompt(
 		runtimeOver(options.runner ?? defaultInnerSendRunner, options.readSnapshot),
 		spaceOf(key),
@@ -119,7 +119,7 @@ export async function sendKeysToSpaceAgent(
 		pause?: (ms: number) => void;
 		readSnapshot?: SnapshotReader;
 	} = {},
-): Promise<'sent' | 'prompt' | 'no-session' | 'failed'> {
+): Promise<'sent' | 'prompt' | 'no-session' | 'failed' | 'unavailable'> {
 	const parsed = parseAgentKeys(names);
 	if (parsed.kind === 'invalid') throw new Error(parsed.hint);
 	const result = await pressAgentKeys(

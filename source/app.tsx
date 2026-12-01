@@ -1,5 +1,5 @@
 import {recordSupervision} from './supervise-log.ts';
-import {submitPrompt} from './agent-send.ts';
+import {resultName, submitPrompt} from './agent-send.ts';
 import {stripVTControlCharacters} from 'node:util';
 import {flushSync, useKeyboard, useRenderer} from '@opentui/react';
 import {quitOnCtrlC, quitOnSignals} from './render-tui.ts';
@@ -1509,17 +1509,20 @@ export default function App({
 					{repo: repoName, key: targetSpace},
 					text,
 				);
+				const name = resultName(result);
 				recordSupervision(
 					repoName,
 					'tui',
-					{action: 'send', key: targetSpace, sent: text, detail: result},
+					{action: 'send', key: targetSpace, sent: text, detail: name},
 					new Date(),
 				);
 				if (result !== 'sent') {
-					log.error(`Send to ${targetSpace}'s agent session: ${result}`);
+					log.error(
+						`Send to ${targetSpace}'s agent session: ${typeof result === 'string' ? result : result.reason}`,
+					);
 				}
 
-				return result;
+				return name;
 			},
 		}).then(result => {
 			setHeaderWithTimeout(sendResultMessage(result, targetSpace, text), 3000);
@@ -3208,6 +3211,10 @@ function sendResultMessage(
 
 		case 'failed': {
 			return '✗ Failed to send to the agent';
+		}
+
+		case 'unavailable': {
+			return `✗ Not sent: could not reach ${targetSpace}'s agent`;
 		}
 	}
 }

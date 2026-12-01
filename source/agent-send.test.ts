@@ -8,6 +8,7 @@ import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxBackendOver} from '../test/helpers/tmux-status.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 import {parseAgentKeys, type AgentKey} from './agent-keys.ts';
 import {pressAgentKeys, submitPrompt, typeAnswerText} from './agent-send.ts';
 import {herdrRuntime} from './herdr/runtime.ts';
@@ -207,4 +208,18 @@ test('under tmux, typed answer text is pasted as text, never pressed as a key', 
 	expect(await typeAnswerText(runtime, space, 'Enter')).toBe('sent');
 	expect(pasted).toStrictEqual(['Enter']);
 	expect(calls.some(args => args[0] === 'send-keys')).toBe(false);
+});
+
+test('a send or a press to an unreachable runtime says it is unavailable, not that it failed', async () => {
+	const runtime = unreachableHerdrRuntime();
+	const unavailable = {
+		kind: 'unavailable' as const,
+		reason: expect.stringContaining('hc is not installed'),
+	};
+	expect(
+		await submitPrompt(runtime, space, 'hello', {lock: lock()}),
+	).toStrictEqual(unavailable);
+	expect(await pressAgentKeys(runtime, space, keys('Escape'))).toStrictEqual(
+		unavailable,
+	);
 });

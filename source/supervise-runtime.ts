@@ -31,7 +31,12 @@ import type {SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {keyName, parseAgentKeys} from './agent-keys.ts';
-import {pressAgentKeys, submitPrompt, typeAnswerText} from './agent-send.ts';
+import {
+	pressAgentKeys,
+	resultName,
+	submitPrompt,
+	typeAnswerText,
+} from './agent-send.ts';
 import type {TerminalBackend} from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
 import {
@@ -379,7 +384,12 @@ export function defaultSuperviseDeps(
 			]);
 		},
 		async send(key, text) {
-			return submitPrompt(runtime, space(key), text);
+			const result = await submitPrompt(runtime, space(key), text);
+			if (typeof result !== 'string') {
+				log.warn(`Not sent to ${key}: ${result.reason}`);
+			}
+
+			return resultName(result);
 		},
 		async sendKeys(key, keys) {
 			const parsed = parseAgentKeys(keys);

@@ -17,7 +17,7 @@ import {
 	type UsageLimit,
 } from './agent-screen.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
-import type {SpaceRef, TerminalRuntime} from './backend-port.ts';
+import type {SpaceRef, TerminalRuntime, Unavailable} from './backend-port.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -188,46 +188,55 @@ const SCREEN_TAIL_LINES = 40;
 export async function listAgentKeys(
 	runtime: Pick<TerminalRuntime, 'liveSpaces'>,
 	repo: string,
-): Promise<string[]> {
+): Promise<{kind: 'keys'; keys: string[]} | Unavailable> {
 	const live = await runtime.liveSpaces(repo);
-	return live.kind === 'live' ? [...live.keys] : [];
+	return live.kind === 'live' ? {kind: 'keys', keys: [...live.keys]} : live;
 }
 
-/** The agent's screen with `lines` of history, or null when there is none to read. */
-export async function captureAgentScreen(
-	space: SpaceRef,
-	lines: number,
-	runtime: Pick<TerminalRuntime, 'capture'>,
-): Promise<string | null> {
-	const captured = await runtime.capture(space, lines);
-	return captured.kind === 'screen' ? captured.text : null;
-}
+/** The agent's screen, parsed. */
+export type ScreenRead =
+	| {kind: 'screen'; screen: AgentScreen}
+	| {kind: 'no-session'}
+	| Unavailable;
 
-/** `captureAgentScreen`, parsed. */
+/** The agent's screen with `lines` of history. */
 export async function readAgentScreen(
 	space: SpaceRef,
 	lines: number,
 	runtime: Pick<TerminalRuntime, 'capture'>,
 	now: Date,
-): Promise<AgentScreen | null> {
+): Promise<ScreenRead> {
 	const captured = await runtime.capture(space, lines);
 	return captured.kind === 'screen'
-		? parseAgentScreen(captured.text, now, {styled: captured.styled})
-		: null;
+		? {
+				kind: 'screen',
+				screen: parseAgentScreen(captured.text, now, {
+					styled: captured.styled,
+				}),
+			}
+		: captured;
 }
+
+/** An unreachable runtime is no answer about the agent, never `no_session`. */
+export type AgentStateRead =
+	| {kind: 'report'; report: AgentStateReport}
+	| Unavailable;
 
 export async function readAgentState(
 	key: string,
 	deps: AgentStateDeps,
-): Promise<AgentStateReport> {
+): Promise<AgentStateRead> {
 	const space = {repo: deps.repo, key};
-	const screen = await readAgentScreen(
+	const read = await readAgentScreen(
 		space,
 		SCREEN_TAIL_LINES,
 		deps.runtime,
 		deps.now(),
 	);
+	if (read.kind === 'unavailable') return read;
+	const screen = read.kind === 'screen' ? read.screen : null;
 	const lookup = screen ? await deps.runtime.agentFacts(space) : null;
+	if (lookup?.kind === 'unavailable') return lookup;
 	const facts = lookup?.kind === 'agent' ? lookup.facts : null;
 	const hook = await deps.readHook(deps.hookKey);
 	const status = mergeProgramStatus(hook, facts?.reported ?? null);
@@ -241,7 +250,7 @@ export async function readAgentState(
 		hookFresh,
 	});
 	const live = state !== 'exited';
-	return {
+	const report: AgentStateReport = {
 		key,
 		state,
 		app: status?.app ?? null,
@@ -259,4 +268,5 @@ export async function readAgentState(
 			.slice(-SCREEN_TAIL_LINES)
 			.join('\n'),
 	};
+	return {kind: 'report', report};
 }

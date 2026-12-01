@@ -3,9 +3,13 @@
 // when it sits idle. An OS user timer runs `pappardelle schedule fire ID` for
 // each job.
 
-import type {AgentSendResult} from './agent-send.ts';
+import type {SendResultName} from './agent-send.ts';
 import {randomUUID} from 'node:crypto';
-import {isEndedAgentState, type AgentStateReport} from './agent-state.ts';
+import {
+	isEndedAgentState,
+	type AgentStateRead,
+	type AgentStateReport,
+} from './agent-state.ts';
 
 type OneShot = {
 	id: string;
@@ -48,9 +52,11 @@ export type FireResult =
 	| 'unsubmitted'
 	| 'exited'
 	| 'no_session'
+	/** The runtime could not be reached; a one-shot tries again later. */
+	| 'unavailable'
 	| 'expired';
 
-export type SendOutcome = AgentSendResult;
+export type SendOutcome = SendResultName;
 
 // Codex can refuse a message sent the second its limit resets.
 export const RESET_MARGIN_MS = 60_000;
@@ -108,7 +114,7 @@ export function limitLiftsAt(report: AgentStateReport): Date | null {
 export type FireDeps = {
 	store: ScheduleDao;
 	now: Date;
-	readState: (key: string) => Promise<AgentStateReport>;
+	readState: (key: string) => Promise<AgentStateRead>;
 	send: (key: string, text: string) => Promise<SendOutcome>;
 	/**
 	 * Escape on a dismissable dialog (Codex's model-switch offer or agy's
@@ -186,7 +192,13 @@ async function fireOneShot(
 	deps: FireDeps,
 ): Promise<FireResult> {
 	const {now} = deps;
-	const report = await deps.readState(job.key);
+	const read = await deps.readState(job.key);
+	if (read.kind === 'unavailable') {
+		await rearm(job, new Date(now.getTime() + RETRY_MS), deps);
+		return 'unavailable';
+	}
+
+	const {report} = read;
 	if (isEndedAgentState(report.state)) {
 		await finish(job, deps);
 		return report.state;
@@ -225,7 +237,12 @@ async function fireOneShot(
 }
 
 function nudgeResult(outcome: SendOutcome): FireResult {
-	if (outcome === 'sent' || outcome === 'unsubmitted') return outcome;
+	if (
+		outcome === 'sent' ||
+		outcome === 'unsubmitted' ||
+		outcome === 'unavailable'
+	)
+		return outcome;
 	return outcome === 'draft' ? 'skipped_draft' : 'waiting';
 }
 
@@ -237,7 +254,9 @@ export async function fireJob(job: Job, deps: FireDeps): Promise<FireResult> {
 		return 'expired';
 	}
 
-	const report = await deps.readState(job.key);
+	const read = await deps.readState(job.key);
+	if (read.kind === 'unavailable') return 'unavailable';
+	const {report} = read;
 	const save = async (idleChecks: number) =>
 		deps.store.save({...job, idleChecks});
 	switch (underDismissableDialog(report)) {

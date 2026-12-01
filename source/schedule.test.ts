@@ -76,7 +76,10 @@ function harness(
 			return fireJob(store.load(job.id) ?? job, {
 				store,
 				now,
-				readState: async () => states.shift() ?? report('idle'),
+				readState: async () => ({
+					kind: 'report',
+					report: states.shift() ?? report('idle'),
+				}),
 				async send(_key, text) {
 					sent.push(text);
 					return sendOutcome;

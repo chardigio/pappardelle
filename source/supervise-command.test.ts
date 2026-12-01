@@ -20,6 +20,7 @@ import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testState} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 
 const fixtures = path.join(
 	import.meta.dirname,
@@ -1531,4 +1532,67 @@ test('agy /config, /model and /quota dialogs format as dialog and refuse answer 
 			POLICY_REFUSED_EXIT,
 		);
 	}
+});
+
+test('an unreachable runtime is no answer: every verb that reads the agent says so and fails', async () => {
+	const {schedules} = testState().daos;
+	const {deps, out, err} = superviseDeps({
+		runtime: unreachableHerdrRuntime(),
+		backend: 'herdr',
+		store: () => schedules,
+	});
+	const run = async (...argv: string[]) => runSuperviseCommand(argv, deps);
+
+	for (const argv of [
+		['state', 'STA-1'],
+		['state', 'STA-1', '--json'],
+		['wait', 'STA-1', '--until', 'ready', '--timeout', '5'],
+		['watch', '--timeout', '5'],
+		['watch', 'STA-1', '--timeout', '5'],
+		['screen', 'STA-1'],
+		['queue', 'STA-1', 'later'],
+	]) {
+		expect({argv, exit: await run(...argv)}).toEqual({argv, exit: 1});
+	}
+
+	expect(out).toEqual([]);
+	expect(err).toHaveLength(7);
+	for (const line of err) {
+		expect(line).toContain('hc is not installed');
+		expect(line).toContain('curl -fsSL https://releases.herdr.dev');
+	}
+
+	expect(schedules.queued('STA-1')).toBeNull();
+});
+
+test('a wake-up that fires while the runtime is unreachable keeps its job and tries again later', async () => {
+	const {schedules} = testState().daos;
+	const now = new Date(2026, 10, 9, 12, 0);
+	await schedules.save({
+		kind: 'at',
+		id: 'w1',
+		key: 'STA-1',
+		at: now.toISOString(),
+		message: 'carry on',
+		arm: 0,
+	});
+	const sent: string[] = [];
+	const {deps, out} = superviseDeps({
+		runtime: unreachableHerdrRuntime(),
+		backend: 'herdr',
+		store: () => schedules,
+		async send(_key, text) {
+			sent.push(text);
+			return 'sent';
+		},
+		timers: () => ({create() {}, remove() {}, exists: () => true}),
+	});
+
+	expect(await runSuperviseCommand(['schedule', 'fire', 'w1'], deps)).toBe(0);
+	expect(out).toEqual(['w1: unavailable']);
+	expect(sent).toEqual([]);
+	expect(schedules.load('w1')).toMatchObject({
+		arm: 1,
+		at: new Date(now.getTime() + 5 * 60_000).toISOString(),
+	});
 });

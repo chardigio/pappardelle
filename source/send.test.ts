@@ -267,8 +267,8 @@ test('sendToSpaceAgent sends nothing when it cannot read the screen for a prompt
 		sessions: ['agent-r-STA-1'],
 		captureFails: true,
 	});
-	expect(await sendToSpaceAgent('STA-1', '1', {runner, lockDir})).toBe(
-		'failed',
+	expect(await sendToSpaceAgent('STA-1', '1', {runner, lockDir})).toMatchObject(
+		{kind: 'unavailable'},
 	);
 	expect(calls).toStrictEqual([]);
 });

@@ -20,6 +20,9 @@ import {
 
 export type CliBinary = 'hc' | 'herdr-app';
 
+export const HC_INSTALL_HINT =
+	'install it with: curl -fsSL https://releases.herdr.dev/core/install.sh | sh';
+
 export type CliOutput =
 	| {kind: 'json'; value: unknown}
 	| {kind: 'text'; text: string}
@@ -80,6 +83,7 @@ export async function runJsonCli(
 							call,
 							code: 'hc_missing',
 							message: 'hc is not installed',
+							hint: HC_INSTALL_HINT,
 						})
 					: transportFailure(
 							source,

@@ -121,7 +121,9 @@ test('--keys never touches a Codex dialog, where Escape can quit Codex', async (
 
 test('--keys presses nothing when it cannot read the screen for a prompt', async () => {
 	const {runner, calls} = recorder(['agent-repo-STA-1'], undefined, '', 1);
-	expect(await sendKeysToSpaceAgent('STA-1', ['1'], {runner})).toBe('failed');
+	expect(await sendKeysToSpaceAgent('STA-1', ['1'], {runner})).toBe(
+		'unavailable',
+	);
 	expect(calls.some(args => args[0] === 'send-keys')).toBe(false);
 });
 

@@ -986,7 +986,7 @@ function sendRefusal(
 	}
 }
 
-/** What `pappardelle send --keys` prints when the keys were not pressed. */
+/** What `pappardelle send --keys` prints when the keys were not pressed, and any send to an unreachable runtime. */
 function keyRefusal(
 	result: KeyPressResult,
 	issueKey: string,
@@ -1011,6 +1011,10 @@ function keyRefusal(
 
 		case 'failed': {
 			return `Failed to press keys in ${issueKey}`;
+		}
+
+		case 'unavailable': {
+			return `Could not reach ${issueKey}'s agent: ${result.reason}`;
 		}
 	}
 }

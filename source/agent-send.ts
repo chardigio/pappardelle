@@ -10,7 +10,12 @@ import {
 	type AgentScreen,
 	type AgyComposerState,
 } from './agent-screen.ts';
-import type {PressOutcome, SpaceRef, TerminalRuntime} from './backend-port.ts';
+import type {
+	PressOutcome,
+	SpaceRef,
+	TerminalRuntime,
+	Unavailable,
+} from './backend-port.ts';
 import {createLogger} from './logger.ts';
 import {
 	SendLockTimeout,
@@ -20,7 +25,7 @@ import {
 
 const log = createLogger('agent-send');
 
-/** What a submitted prompt came to. */
+/** What a submitted prompt came to, when the runtime could be reached. */
 export type AgentSendResult =
 	| 'sent'
 	| 'draft'
@@ -31,13 +36,24 @@ export type AgentSendResult =
 	| 'unsubmitted'
 	| 'failed';
 
+/** What a send came to: nothing was typed when the runtime was unavailable. */
+export type SendResult = AgentSendResult | Unavailable;
+
+/** A send's result as one word, for logs and a deferred job's reason. */
+export type SendResultName = AgentSendResult | 'unavailable';
+
+export function resultName(result: SendResult): SendResultName {
+	return typeof result === 'string' ? result : result.kind;
+}
+
 /** What a key press came to. `unsupported`: nothing was typed. */
 export type KeyPressResult =
 	| {kind: 'sent'}
 	| {kind: 'prompt'}
 	| {kind: 'no-session'}
 	| {kind: 'unsupported'; key: AgentKey}
-	| {kind: 'failed'};
+	| {kind: 'failed'}
+	| Unavailable;
 
 // Claude Code, Codex and agy have no key that empties the whole composer, and
 // C-u alone clears only from the cursor to the start of its line, so a draft
@@ -105,7 +121,7 @@ type Agent = {
 type Look =
 	| {kind: 'screen'; screen: AgentScreen}
 	| {kind: 'no-session'}
-	| {kind: 'unreadable'};
+	| Unavailable;
 
 /** The agent's screen as it shows now, with no history above it. */
 async function look({runtime, space, now}: Agent): Promise<Look> {
@@ -120,13 +136,9 @@ async function look({runtime, space, now}: Agent): Promise<Look> {
 			};
 		}
 
-		case 'no-session': {
-			return captured;
-		}
-
+		case 'no-session':
 		case 'unavailable': {
-			log.warn(`Could not read ${space.key}'s agent: ${captured.reason}`);
-			return {kind: 'unreadable'};
+			return captured;
 		}
 	}
 }
@@ -305,7 +317,7 @@ export async function submitPrompt(
 	space: SpaceRef,
 	text: string,
 	options: PromptOptions = {},
-): Promise<AgentSendResult> {
+): Promise<SendResult> {
 	const agent: Agent = {
 		runtime,
 		space,
@@ -321,7 +333,7 @@ export async function submitPrompt(
 				const seen = await look(agent);
 				if (seen.kind === 'no-session') return 'no-session';
 				// Unread, the screen may hold a prompt the keys would answer.
-				if (seen.kind === 'unreadable') return 'failed';
+				if (seen.kind === 'unavailable') return seen;
 				const {screen} = seen;
 				const blocker = sendBlocker(screen, options.force ?? false);
 				if (blocker === 'prompt') return 'prompt';
@@ -427,12 +439,12 @@ const pressResult = (
 	switch (outcome.kind) {
 		case 'sent':
 		case 'no-session':
-		case 'unsupported': {
+		case 'unsupported':
+		case 'unavailable': {
 			return outcome;
 		}
 
-		case 'failed':
-		case 'unavailable': {
+		case 'failed': {
 			log.warn(`Pressing keys in ${space.key} failed: ${outcome.reason}`);
 			return {kind: 'failed'};
 		}
@@ -470,8 +482,7 @@ export async function pressAgentKeys(
 	// anyone, but on a folder-trust dialog it can quit the agent.
 	if (!options.answering) {
 		const seen = await look(agent);
-		if (seen.kind === 'no-session') return seen;
-		if (seen.kind === 'unreadable') return {kind: 'failed'};
+		if (seen.kind !== 'screen') return seen;
 		const {screen} = seen;
 		if (screen.codexDialog || screen.agyDialog === 'trust') {
 			return {kind: 'prompt'};

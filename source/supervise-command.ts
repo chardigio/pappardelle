@@ -12,6 +12,7 @@ import {
 	WAIT_TARGETS,
 	type AgentState,
 	type AgentStateDeps,
+	type AgentStateRead,
 	type AgentStateReport,
 	type DeferredSchedule,
 } from './agent-state.ts';
@@ -27,6 +28,7 @@ import {
 } from './space-watch.ts';
 import {
 	parseAgySubagentManageApproval,
+	type AgentScreen,
 	type AgyQuotaParseResult,
 	type QuestionDialog,
 } from './agent-screen.ts';
@@ -186,11 +188,18 @@ function withDeferredSchedules(
 	return deferredSchedules.length > 0 ? {...report, deferredSchedules} : report;
 }
 
-async function readState(
+/** Why a verb stops: the backend's runtime could not be asked about `key`. */
+class RuntimeUnavailable extends Error {
+	constructor(key: string, reason: string) {
+		super(`Could not reach ${key}'s agent: ${reason}`);
+	}
+}
+
+async function readStateOrUnavailable(
 	key: string,
 	deps: SuperviseDeps,
 	{quota = 'on_notice'}: {quota?: 'on_notice' | 'always' | 'never'} = {},
-): Promise<AgentStateReport> {
+): Promise<AgentStateRead> {
 	const stateDeps: AgentStateDeps = {
 		repo: deps.repo(),
 		runtime: deps.runtime,
@@ -198,13 +207,15 @@ async function readState(
 		hookKey: await deps.hookKey(key),
 		readHook: deps.readHook,
 	};
-	const report = await readAgentState(key, stateDeps);
+	const read = await readAgentState(key, stateDeps);
+	if (read.kind === 'unavailable') return read;
+	const {report} = read;
 	if (
 		quota === 'never' ||
 		!deps.readAgyQuota ||
 		isEndedAgentState(report.state)
 	) {
-		return report;
+		return read;
 	}
 
 	const stalePanel = report.agyDialog === 'quota_panel';
@@ -214,15 +225,46 @@ async function readState(
 			: Boolean(
 					report.usageLimit && (!report.usageLimit.resetAt || stalePanel),
 				);
-	if (!shouldLookup) return report;
+	if (!shouldLookup) return read;
 
 	const result = await deps.readAgyQuota(key, report);
-	if (result.kind === 'limited') return {...report, usageLimit: result.limit};
-	if (result.kind === 'available' && report.usageLimit) {
-		return withoutUsageLimit(report);
+	if (result.kind === 'limited') {
+		return {kind: 'report', report: {...report, usageLimit: result.limit}};
 	}
 
-	return report;
+	if (result.kind === 'available' && report.usageLimit) {
+		return {kind: 'report', report: withoutUsageLimit(report)};
+	}
+
+	return read;
+}
+
+async function readState(
+	key: string,
+	deps: SuperviseDeps,
+	options: {quota?: 'on_notice' | 'always' | 'never'} = {},
+): Promise<AgentStateReport> {
+	const read = await readStateOrUnavailable(key, deps, options);
+	if (read.kind === 'unavailable')
+		throw new RuntimeUnavailable(key, read.reason);
+	return read.report;
+}
+
+/** The agent's screen, or null when it has no session. */
+async function readScreen(
+	key: string,
+	lines: number,
+	deps: SuperviseDeps,
+): Promise<AgentScreen | null> {
+	const read = await readAgentScreen(
+		{repo: deps.repo(), key},
+		lines,
+		deps.runtime,
+		deps.now(),
+	);
+	if (read.kind === 'unavailable')
+		throw new RuntimeUnavailable(key, read.reason);
+	return read.kind === 'screen' ? read.screen : null;
 }
 
 const paneText = (screen: string) => screen.trim() || '(the pane is blank)';
@@ -258,12 +300,7 @@ async function readQuestionTabs(
 	};
 
 	const current = async () => {
-		const screen = await readAgentScreen(
-			{repo: deps.repo(), key},
-			60,
-			deps.runtime,
-			deps.now(),
-		);
+		const screen = await readScreen(key, 60, deps);
 		return screen?.question ?? null;
 	};
 
@@ -382,10 +419,12 @@ async function watchSpaces(
 	const keys = async () => {
 		if (named.length > 0) return named;
 		// A space in the cursor that has since closed still reports, as no_session.
-		const all = new Set([
-			...(await listAgentKeys(deps.runtime, deps.repo())),
-			...Object.keys(command.since ?? {}),
-		]);
+		const live = await listAgentKeys(deps.runtime, deps.repo());
+		if (live.kind === 'unavailable') {
+			throw new Error(`Could not list the spaces' agents: ${live.reason}`);
+		}
+
+		const all = new Set([...live.keys, ...Object.keys(command.since ?? {})]);
 		if (own) all.delete(own);
 		return [...all];
 	};
@@ -677,12 +716,7 @@ async function agentLines(
 	lines: number,
 	deps: SuperviseDeps,
 ): Promise<string[] | null> {
-	const screen = await readAgentScreen(
-		{repo: deps.repo(), key},
-		lines,
-		deps.runtime,
-		deps.now(),
-	);
+	const screen = await readScreen(key, lines, deps);
 	return screen?.lines ?? null;
 }
 
@@ -1291,6 +1325,8 @@ async function execute(
 				throw new SuperviseUsageError(
 					'queue needs text, as an argument or on stdin',
 				);
+			// Queued text waits for a send that an unreachable runtime never makes.
+			await readState(key, deps, {quota: 'never'});
 			await deps.store().queue(key, text);
 			log({action: 'queue', key, sent: text});
 			deps.out(`Queued for ${key}'s next scheduled send`);
@@ -1329,11 +1365,11 @@ async function execute(
 				store: deps.store(),
 				now: deps.now(),
 				async readState(key) {
-					const report = await readState(key, deps, {
+					const read = await readStateOrUnavailable(key, deps, {
 						quota: job.kind === 'after_limit' ? 'always' : 'on_notice',
 					});
-					lastState = report.state;
-					return report;
+					lastState = read.kind === 'report' ? read.report.state : null;
+					return read;
 				},
 				async send(key, text) {
 					const outcome = await deps.send(key, text);
