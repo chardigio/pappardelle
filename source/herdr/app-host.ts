@@ -35,7 +35,6 @@ import {showAndDraw, showInWindow} from './attach.ts';
 import {viewerCommand} from './layout-setup.ts';
 import {
 	describeFailure,
-	isAbsent,
 	outcomeOf,
 	succeeded,
 	type HerdrResult,
@@ -48,7 +47,7 @@ import {
 import {
 	removeTerminal,
 	terminalAt,
-	terminalName,
+	sessionTerminal,
 	VIEWER_LABEL,
 	VIEWER_ROLE_LABEL,
 	type Core,
@@ -184,9 +183,9 @@ function appLayoutSession(
 	const current = async (
 		session: string,
 	): Promise<HerdrResult<string | null>> => {
-		const got = await terminalAt(terminalName(session), core);
-		if (!got.ok) return isAbsent(got.failure) ? succeeded(null) : got;
-		return succeeded(got.value.state === 'live' ? got.value.address : null);
+		const got = await sessionTerminal(session, core);
+		if (!got.ok) return got;
+		return succeeded(got.value?.state === 'live' ? got.value.address : null);
 	};
 
 	/** The shows take the keyboard, which the rail gets back. */

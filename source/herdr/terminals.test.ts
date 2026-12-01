@@ -10,7 +10,9 @@ import {
 	killTerminal,
 	lookupTerminal,
 	runTerminal,
+	SESSION_LABEL,
 	terminalName,
+	type Core,
 } from './terminals.ts';
 
 // herdr refuses a name that is not 1-32 of [a-z0-9-_.], or that looks like a
@@ -42,6 +44,32 @@ test('terminalName tells apart names that fold to the same slug', () => {
 	expect(dotted).not.toBe(dashed);
 	expect(dotted).toMatch(LEGAL_NAME);
 	expect(dashed).toMatch(LEGAL_NAME);
+});
+
+test('terminalName tells apart space keys one apart', () => {
+	expect(terminalName('companion-pappardelle-STE-91')).not.toBe(
+		terminalName('companion-pappardelle-STE-92'),
+	);
+	expect(terminalName('agent-pappardelle-STE-1001')).not.toBe(
+		terminalName('agent-pappardelle-STE-1002'),
+	);
+});
+
+test('a lookup never answers with another session that folded to the same name', async () => {
+	const core: Core = {
+		async call() {
+			return succeeded({
+				address: 't4',
+				cwd: '/w',
+				state: 'live',
+				labels: {[SESSION_LABEL]: 'agent-repo-OTHER-1'},
+			}) as never;
+		},
+	};
+
+	expect(await lookupTerminal('agent-repo-K-1', core)).toEqual({
+		kind: 'absent',
+	});
 });
 
 test('terminalName fits the 32-character ceiling', () => {

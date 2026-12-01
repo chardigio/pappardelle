@@ -134,6 +134,9 @@ function toFacts(raw: RawTerminal): TerminalFacts {
 	};
 }
 
+/** A 32-bit hash in base 36, whole: dropping a digit folds `STE-91` into `STE-92`. */
+const HASH_DIGITS = 7;
+
 /**
  * hc rejects a name that is not 1-32 of [a-z0-9-_.], and refuses one shaped
  * like a terminal address (`t7`). Session names are neither, so they are
@@ -155,7 +158,7 @@ export function terminalName(sessionName: string): string {
 		hash = (hash * 31 + character.codePointAt(0)!) % 2 ** 32;
 	}
 
-	const suffix = hash.toString(36).slice(0, 6);
+	const suffix = hash.toString(36).padStart(HASH_DIGITS, '0');
 	const room = 32 - suffix.length - 1;
 	const head = slug.slice(0, room).replaceAll(/[-_.]+$/g, '') || 'pappardelle';
 	// A bare `t<digits>` looks like an address and is refused.
@@ -267,25 +270,40 @@ export type TerminalLookup =
 	| Unavailable;
 
 /**
- * The terminal a session name names. hc resolves a name to its newest
- * terminal, live or finished, and a finished one no longer holds the name.
+ * The newest terminal a session name names, live or finished, or null. hc
+ * resolves a name to its newest terminal, and a finished one no longer holds
+ * the name. Two session names can still fold to one terminal name, so a
+ * terminal labelled with another session is none of this one's.
  */
+export async function sessionTerminal(
+	sessionName: string,
+	core: Core,
+): Promise<HerdrResult<TerminalFacts | null>> {
+	const got = await core.call<RawTerminal>('terminal.get', {
+		terminal: terminalName(sessionName),
+	});
+	if (!got.ok) return isAbsent(got.failure) ? succeeded(null) : got;
+	const terminal = toFacts(got.value);
+	return succeeded(
+		terminal.labels[SESSION_LABEL] === sessionName ? terminal : null,
+	);
+}
+
+/** The terminal a session name names. */
 export async function lookupTerminal(
 	sessionName: string,
 	core: Core,
 ): Promise<TerminalLookup> {
-	const got = await core.call<RawTerminal>('terminal.get', {
-		terminal: terminalName(sessionName),
-	});
-	if (got.ok) {
-		const terminal = toFacts(got.value);
-		return terminal.state === 'live'
-			? {kind: 'found', terminal}
-			: {kind: 'finished', terminal};
+	const got = await sessionTerminal(sessionName, core);
+	if (!got.ok) {
+		return {kind: 'unavailable', reason: describeFailure(got.failure)};
 	}
 
-	if (isAbsent(got.failure)) return {kind: 'absent'};
-	return {kind: 'unavailable', reason: describeFailure(got.failure)};
+	const terminal = got.value;
+	if (!terminal) return {kind: 'absent'};
+	return terminal.state === 'live'
+		? {kind: 'found', terminal}
+		: {kind: 'finished', terminal};
 }
 
 /** The terminal at `address` (`t9`), which names no session. */

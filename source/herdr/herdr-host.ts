@@ -76,7 +76,7 @@ import {
 	type ViewerTarget,
 } from './layout-setup.ts';
 import type {HerdrRpc} from './rpc.ts';
-import {terminalAt, terminalName, type Core} from './terminals.ts';
+import {sessionTerminal, type Core} from './terminals.ts';
 
 const log = createLogger('herdr-host');
 
@@ -236,10 +236,10 @@ export function herdrLayoutSession(
 	const current = async (
 		session: string,
 	): Promise<HerdrResult<ViewerTarget | null>> => {
-		const got = await terminalAt(terminalName(session), core);
-		if (!got.ok) return isAbsent(got.failure) ? succeeded(null) : got;
+		const got = await sessionTerminal(session, core);
+		if (!got.ok) return got;
 		return succeeded(
-			got.value.state === 'live'
+			got.value?.state === 'live'
 				? {kind: 'terminal', session, address: got.value.address}
 				: null,
 		);
