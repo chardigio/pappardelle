@@ -87,6 +87,27 @@ test('a key press without answering is refused while the agent reports itself bl
 	expect(agent.pressed).toStrictEqual([{name, keys: ['esc']}]);
 });
 
+test("when the agent's status cannot be asked, a send or a key press types nothing and says so", async () => {
+	const agent = await herdrAgent({screen: 'a prompt the parser does not know'});
+	const runtime = {
+		...agent.runtime,
+		agentFacts: async () =>
+			({kind: 'unavailable', reason: 'the core stopped answering'}) as const,
+	};
+	const unavailable = {
+		kind: 'unavailable',
+		reason: 'the core stopped answering',
+	} as const;
+	expect(await pressAgentKeys(runtime, space, keys('y'))).toStrictEqual(
+		unavailable,
+	);
+	expect(
+		await submitPrompt(runtime, space, 'hello', {lock: lock()}),
+	).toStrictEqual(unavailable);
+	expect(agent.pressed).toStrictEqual([]);
+	expect(agent.sent).toStrictEqual([]);
+});
+
 test('an answer presses its keys into the prompt', async () => {
 	const agent = await herdrAgent({screen: plain('claude-permission-bash')});
 	expect(

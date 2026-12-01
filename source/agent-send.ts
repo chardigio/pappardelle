@@ -294,8 +294,9 @@ function sendBlocker(
 async function reportsBlocked(
 	{runtime, space}: Agent,
 	screen: AgentScreen,
-): Promise<boolean> {
+): Promise<boolean | Unavailable> {
 	const lookup = await runtime.agentFacts(space);
+	if (lookup.kind === 'unavailable') return lookup;
 	if (lookup.kind !== 'agent') return false;
 	const {reported} = lookup.facts;
 	if (!reported?.authoritative || reported.info.status !== 'blocked')
@@ -343,7 +344,8 @@ export async function submitPrompt(
 				const {screen} = seen;
 				const blocker = sendBlocker(screen, options.force ?? false);
 				if (blocker === 'prompt') return 'prompt';
-				if (await reportsBlocked(agent, screen)) return 'prompt';
+				const blocked = await reportsBlocked(agent, screen);
+				if (blocked !== false) return blocked === true ? 'prompt' : blocked;
 				if (blocker) return blocker;
 				return submit(agent, text, screen);
 			},
@@ -493,14 +495,13 @@ export async function pressAgentKeys(
 		}
 
 		const answers = keys.some(key => !isNamed(key, 'Escape'));
-		if (
-			answers &&
-			(screen.permission ||
-				screen.question ||
-				screen.agyDialog ||
-				(await reportsBlocked(agent, screen)))
-		)
-			return {kind: 'prompt'};
+		if (answers) {
+			if (screen.permission || screen.question || screen.agyDialog)
+				return {kind: 'prompt'};
+			const blocked = await reportsBlocked(agent, screen);
+			if (blocked !== false)
+				return blocked === true ? {kind: 'prompt'} : blocked;
+		}
 		const adapted = screen.agyComposer
 			? adaptAgySupervisorKeys(keys, screen.agyComposer)
 			: {keys: [...keys], settleAfterEscape: false};
