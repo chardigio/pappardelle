@@ -1,0 +1,160 @@
+import {execFile} from 'node:child_process';
+import path from 'node:path';
+import {expect, test} from 'bun:test';
+import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {KIND_LABEL} from './herdr/terminals.ts';
+
+const cli = path.resolve(import.meta.dirname, 'runtime-cli.ts');
+
+type Ran = {status: number; stdout: string; stderr: string};
+
+/** `pappardelle --internal-runtime` under herdr, against the fake core at `socket`. */
+async function runtimeCli(
+	args: string[],
+	socket: string,
+	env: Record<string, string> = {},
+): Promise<Ran> {
+	const home = tempDir('rtc-home-');
+	return new Promise(resolve => {
+		execFile(
+			process.execPath,
+			['--no-env-file', '--config=/dev/null', cli, ...args],
+			{
+				cwd: home,
+				encoding: 'utf8',
+				env: {
+					PATH: process.env['PATH'],
+					HOME: home,
+					HC_SOCKET: socket,
+					PAPPARDELLE_BACKEND: 'herdr',
+					...env,
+				},
+			},
+			(error, stdout, stderr) => {
+				resolve({
+					status: typeof error?.code === 'number' ? error.code : 0,
+					stdout,
+					stderr,
+				});
+			},
+		);
+	});
+}
+
+function startSpace(socket: string, ...rest: string[]): Promise<Ran> {
+	return runtimeCli(
+		[
+			'start-space',
+			'--repo',
+			'repo',
+			'--key',
+			'STA-1',
+			'--worktree',
+			tempDir('rtc-wt-'),
+			'--companion-command',
+			'gitui',
+			...rest,
+		],
+		socket,
+	);
+}
+
+test('start-space starts a space once, and a later run leaves the live agent alone', async () => {
+	const {terminals, socket} = await terminalCore();
+
+	const first = await startSpace(socket, '--', 'claude --name STA-1 STA-1');
+	expect(first.status, first.stderr).toBe(0);
+	expect(first.stdout).toBe('agent started, companion started\n');
+	const second = await startSpace(socket, '--', 'claude --continue');
+	expect(second.status, second.stderr).toBe(0);
+	expect(second.stdout).toBe('agent running, companion running\n');
+
+	const agents = terminals.filter(t => t.labels[KIND_LABEL] === 'agent');
+	expect(agents.map(t => t.argv?.at(-1))).toStrictEqual([
+		'claude --name STA-1 STA-1',
+	]);
+	expect(
+		terminals.filter(t => t.labels[KIND_LABEL] === 'companion'),
+	).toHaveLength(1);
+});
+
+// A finished terminal no longer holds its name, so idow's next launch of the
+// space must run what it asks for now: the first prompt was for the first run.
+test('after the agent exits, start-space runs the command it is given, not the first prompt', async () => {
+	const {terminals, socket} = await terminalCore();
+	await startSpace(socket, '--', 'claude --name STA-1 STA-1');
+	for (const terminal of terminals) terminal.state = 'finished';
+
+	const resumed = await startSpace(socket, '--', 'claude --continue');
+	expect(resumed.status, resumed.stderr).toBe(0);
+
+	const live = terminals.filter(
+		t => t.labels[KIND_LABEL] === 'agent' && t.state === 'live',
+	);
+	expect(live.map(t => t.argv?.at(-1))).toStrictEqual(['claude --continue']);
+});
+
+test('start-space --no-agent leaves shells in both terminals', async () => {
+	const {terminals, socket} = await terminalCore();
+
+	const started = await startSpace(socket, '--no-agent');
+	expect(started.status, started.stderr).toBe(0);
+	expect(terminals.map(t => t.argv)).toStrictEqual([undefined, undefined]);
+});
+
+// idow skips recording a launch for a space whose agent still runs.
+test('agent-live answers 0 for a live agent, 1 for none or a finished one', async () => {
+	const {terminals, socket} = await terminalCore();
+	const agentLive = async () => {
+		const asked = await runtimeCli(
+			['agent-live', '--repo', 'repo', 'STA-1'],
+			socket,
+		);
+		return asked.status;
+	};
+
+	expect(await agentLive()).toBe(1);
+	await startSpace(socket, '--', 'claude');
+	expect(await agentLive()).toBe(0);
+	for (const terminal of terminals) terminal.state = 'finished';
+	expect(await agentLive()).toBe(1);
+});
+
+test('agent-live answers 3 when the core cannot be asked', async () => {
+	const socket = path.join(tempDir('rtc-none-'), 'core.sock');
+	const asked = await runtimeCli(
+		['agent-live', '--repo', 'repo', 'STA-1'],
+		socket,
+		// Nothing to start a core with, so none comes up at the socket.
+		{PATH: tempDir('rtc-path-')},
+	);
+	expect(asked.status, asked.stderr).toBe(3);
+});
+
+// The agent's hook asks this to tell the space's agent from its companion.
+test('current-space names the space and role of the terminal it runs in', async () => {
+	const {terminals, socket} = await terminalCore();
+	await startSpace(socket, '--', 'claude');
+	const current = async (terminal: string): Promise<unknown> => {
+		const asked = await runtimeCli(
+			['current-space', '--repo', 'repo', '--json'],
+			socket,
+			{HC_TERMINAL_ID: terminal},
+		);
+		return JSON.parse(asked.stdout);
+	};
+
+	const agent = terminals.find(t => t.labels[KIND_LABEL] === 'agent')!;
+	const companion = terminals.find(t => t.labels[KIND_LABEL] === 'companion')!;
+	expect(await current(agent.address)).toStrictEqual({
+		kind: 'space',
+		key: 'STA-1',
+		role: 'agent',
+	});
+	expect(await current(companion.address)).toStrictEqual({
+		kind: 'space',
+		key: 'STA-1',
+		role: 'companion',
+	});
+});

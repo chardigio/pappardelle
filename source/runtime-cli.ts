@@ -1,0 +1,210 @@
+// `--internal-runtime <verb>`: what bash and the agent hooks ask of the
+// backend that runs a space's programs, so neither names a tmux session, an
+// hc terminal or the env that leads to one.
+
+import {parseArgs} from 'node:util';
+import {
+	buildShellLaunchArgs,
+	companionLaunch,
+	mainRepoRootIfKnown,
+	type LaunchContext,
+} from './agent-launch.ts';
+import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
+import type {
+	EnsureOutcome,
+	SpaceRef,
+	StartPolicy,
+	TerminalRuntime,
+} from './backend-port.ts';
+import {createBackend, processBackendDeps} from './backends.ts';
+import {DEFAULT_COMPANION_COMMAND, resolveBackend} from './config.ts';
+import {isParseArgsError} from './parse-args-error.ts';
+import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
+import {createStateDaos} from './state-daos.ts';
+
+type Runtimes = {
+	backend: TerminalBackendName;
+	runtime(repo: string): TerminalRuntime;
+};
+type Verb = (args: string[], runtimes: Runtimes) => Promise<number>;
+
+function usage(message: string): number {
+	console.error(`pappardelle --internal-runtime: ${message}`);
+	return 2;
+}
+
+/** 1 for a program that did not start, 3 for a runtime that could not be asked. */
+function exitStatus(outcomes: readonly EnsureOutcome[]): number {
+	if (outcomes.some(outcome => outcome.kind === 'unavailable')) return 3;
+	return outcomes.some(outcome => outcome.kind === 'failed') ? 1 : 0;
+}
+
+/** `K=V` as given to `--env`, split at its first `=`. */
+function envEntry(entry: string): [string, string] | null {
+	const index = entry.indexOf('=');
+	return index > 0 ? [entry.slice(0, index), entry.slice(index + 1)] : null;
+}
+
+const verbs: Record<string, Verb> = {
+	/** Exit 0 when the space's agent runs, 1 when none does, 3 when the runtime can't tell. */
+	async 'agent-live'(args, {runtime}) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {repo: {type: 'string'}},
+		});
+		const [key] = positionals;
+		const {repo} = values;
+		if (!repo || !key || positionals.length !== 1)
+			return usage('agent-live needs --repo <name> and one space key');
+		const lookup = await runtime(repo).agentFacts({repo, key});
+		switch (lookup.kind) {
+			case 'agent': {
+				return lookup.facts.exited ? 1 : 0;
+			}
+
+			case 'no-session': {
+				return 1;
+			}
+
+			case 'unavailable': {
+				console.error(lookup.reason);
+				return 3;
+			}
+		}
+	},
+
+	/** The space and role of the program this process runs in, as JSON. */
+	async 'current-space'(args, {runtime}) {
+		const {values} = parseArgs({
+			args,
+			options: {repo: {type: 'string'}, json: {type: 'boolean'}},
+		});
+		const {repo} = values;
+		if (!repo || !values.json)
+			return usage('current-space needs --repo <name> and --json');
+		const current = await runtime(repo).currentSpace();
+		if (current.kind === 'unavailable') {
+			console.error(current.reason);
+			return 3;
+		}
+
+		console.log(JSON.stringify(current));
+		return 0;
+	},
+
+	/**
+	 * Start a space's agent and companion unless they run: what
+	 * start-agent-session.sh does with tmux. The command after `--` is the
+	 * agent's launch, already built by the script; `--no-agent` leaves shells.
+	 * `--env K=V` is the agent profile's env, given once per variable.
+	 */
+	async 'start-space'(args, {backend, runtime}) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {
+				repo: {type: 'string'},
+				key: {type: 'string'},
+				worktree: {type: 'string'},
+				'no-agent': {type: 'boolean'},
+				'companion-command': {type: 'string'},
+				env: {type: 'string', multiple: true},
+			},
+		});
+		const {repo, key, worktree} = values;
+		const noAgent = values['no-agent'] === true;
+		const [command] = positionals;
+		if (
+			!repo ||
+			!key ||
+			!worktree ||
+			positionals.length !== (noAgent ? 0 : 1) ||
+			(!noAgent && !command)
+		)
+			return usage(
+				'start-space needs --repo <name>, --key <key>, --worktree <path>, and -- <command> or --no-agent',
+			);
+		const profileEnv: Record<string, string> = {};
+		for (const entry of values.env ?? []) {
+			const parsed = envEntry(entry);
+			if (!parsed) return usage(`start-space: --env ${entry} is not K=V`);
+			profileEnv[parsed[0]] = parsed[1];
+		}
+
+		const space: SpaceRef = {repo, key};
+		const context: LaunchContext = {
+			backend,
+			mainRepoRoot: mainRepoRootIfKnown,
+			worktreePath: () => worktree,
+		};
+		const agent: StartPolicy = {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {
+					argv: command ? buildShellLaunchArgs(command, true) : [],
+					cwd: worktree,
+					env: {
+						...sessionEnv(key, repo, context.mainRepoRoot(), backend),
+						...agentSessionEnv(profileEnv),
+					},
+				},
+			}),
+		};
+		const companion: StartPolicy = {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: companionLaunch(
+					space,
+					worktree,
+					noAgent
+						? ''
+						: (values['companion-command'] ?? DEFAULT_COMPANION_COMMAND),
+					context,
+				),
+			}),
+		};
+
+		// The agent first, as tmux does: a companion failure must not cost it.
+		const spaceRuntime = runtime(repo);
+		const agentOutcome = await spaceRuntime.ensureAgent(space, agent);
+		const companionOutcome = await spaceRuntime.ensureCompanion(
+			space,
+			companion,
+		);
+		for (const outcome of [agentOutcome, companionOutcome]) {
+			if (outcome.kind === 'failed' || outcome.kind === 'unavailable')
+				console.error(outcome.reason);
+		}
+
+		console.log(
+			`agent ${agentOutcome.kind}, companion ${companionOutcome.kind}`,
+		);
+		return exitStatus([agentOutcome, companionOutcome]);
+	},
+};
+
+const [name, ...args] = process.argv.slice(2);
+const verb = name ? verbs[name] : undefined;
+const choice = resolveBackend(process.env);
+if (!verb) {
+	process.exitCode = usage(name ? `unknown verb ${name}` : 'missing verb');
+} else if (choice.kind === 'chosen') {
+	process.exitCode = await verb(args, {
+		backend: choice.name,
+		runtime: repo =>
+			createBackend(choice.name, processBackendDeps(createStateDaos({repo})))
+				.runtime,
+	}).catch((error: unknown) => {
+		if (isParseArgsError(error)) return usage(`${name}: ${error.message}`);
+		console.error(
+			`pappardelle --internal-runtime ${name}: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return 3;
+	});
+} else {
+	console.error(invalidBackendMessage(choice));
+	process.exitCode = 2;
+}

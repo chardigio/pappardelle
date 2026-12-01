@@ -1028,6 +1028,44 @@ done
 
 # ==========================================================================
 
+# Under herdr-core the binary starts the space, with the command tmux would
+# have run; a tmux session as well would be a second agent on the conversation.
+section "another backend starts the space through the binary and never runs tmux"
+OFF_DIR="$TMPDIR_ROOT/off-tmux"
+OFF_ARGS="$OFF_DIR/runtime-args"
+OFF_TMUX_RAN="$OFF_DIR/tmux-ran"
+mkdir -p "$OFF_DIR/bin" "$OFF_DIR/worktree"
+cat > "$OFF_DIR/bin/tmux" <<SHIM
+#!/bin/bash
+printf '%s\n' "\$*" >> "$OFF_TMUX_RAN"
+exit 1
+SHIM
+cat > "$OFF_DIR/pappardelle" <<SHIM
+#!/bin/bash
+printf '%s\n' "\$@" > "$OFF_ARGS"
+SHIM
+chmod +x "$OFF_DIR/bin/tmux" "$OFF_DIR/pappardelle"
+off_tmux_session() {
+    PATH="$OFF_DIR/bin:$PATH" PAPPARDELLE_EXECUTABLE="$OFF_DIR/pappardelle" \
+        "$SCRIPT_DIR/start-agent-session.sh" --backend herdr --issue-key OFF-1 --repo-name "$TEST_REPO" \
+        --worktree "$OFF_DIR/worktree" --companion-command 'GIT_OPTIONAL_LOCKS=0 gitui' --agent-env "A=b c" "$@"
+}
+
+assert_eq "exits 0" "0" "$(off_tmux_session --init-cmd /idow --agent-resume-args '' >/dev/null 2>&1; echo $?)"
+assert_eq "the binary starts the space with the launch command" \
+    "$(printf '%s\n' --internal-runtime start-space --repo "$TEST_REPO" --key OFF-1 \
+        --worktree "$OFF_DIR/worktree" --companion-command 'GIT_OPTIONAL_LOCKS=0 gitui' \
+        --env "A=b c" -- "claude --name OFF-1 /idow\\ OFF-1")" \
+    "$(cat "$OFF_ARGS" 2>/dev/null)"
+rm -f "$OFF_ARGS"
+off_tmux_session --no-agent >/dev/null 2>&1 || true
+assert_eq "--no-agent asks for shells" "--no-agent" "$(tail -n 1 "$OFF_ARGS" 2>/dev/null)"
+assert_eq "tmux never ran" "" "$(cat "$OFF_TMUX_RAN" 2>/dev/null)"
+assert_eq "nothing is left for the TUI to start the agent from later" "" \
+    "$(find "$HOME/.pappardelle/repos" 2>/dev/null)"
+
+# ==========================================================================
+
 # The inner server never exits on its own, and a server left running fails
 # the guard's leak check.
 tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-server 2>/dev/null || true

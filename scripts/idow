@@ -286,6 +286,10 @@ space_get() {
 # too, before it fetches the issue or makes a worktree. Run before the yq merge
 # below so a YAML error is reported by the validator, not by yq.
 pappardelle_state check-config --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" || exit 1
+# Resolved once, as the TUI resolves it, and exported so `space get`, the
+# space's programs and their hooks all see the same backend.
+BACKEND=$(pappardelle_state backend --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
+export PAPPARDELLE_BACKEND="$BACKEND"
 
 # From here on, read the merged config so home and local layers apply to
 # every field (profiles, team_prefix, providers, apps, links, hooks, ...),
@@ -973,9 +977,26 @@ if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
     AGENT_SESSION_ARGS+=(--skip-permissions)
 fi
 AGENT_SESSION_ARGS+=("${AGENT_FLAG_ARGS[@]}")
+AGENT_SESSION_ARGS+=(--backend "$BACKEND")
+# agent_running: whether the space's agent runs. Off tmux the binary asks the
+# backend; one it cannot reach stops idow, since a guess either way would
+# record the wrong launch or start a second agent.
+agent_running() {
+    if [[ "$BACKEND" == tmux ]]; then
+        tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null
+        return
+    fi
+    local status=0
+    pappardelle_runtime agent-live --repo "$REPO_NAME" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" || status=$?
+    case "$status" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) error "Could not ask backend $BACKEND whether the agent of $ISSUE_KEY runs: $(cat "$STATE_CLI_ERRORS")" ;;
+    esac
+}
 # start-agent-session.sh leaves a running agent alone, so the space keeps the
 # agent profile its agent was started with.
-if tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null; then
+if agent_running; then
     if [[ -n "$FORCED_AGENT_PROFILE" ]]; then
         print_warning "Agent session already running, so the agent profile override was not applied"
         # Read by idowSkippedAgentOverride() in source/session-routing.ts.
@@ -990,24 +1011,17 @@ else
     pappardelle_state launch-agent "${AGENT_LAUNCH_ARGS[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
         error "Could not record the agent profile of $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 fi
-# Under a herdr backend Pappardelle starts the agent and companion itself, as
-# herdr-core terminals (source/herdr/sessions.ts). Starting tmux ones here too
-# would run a second, invisible agent on the same conversation.
-case "${PAPPARDELLE_BACKEND:-tmux}" in
-herdr | herdr-app) USES_HERDR=true ;;
-*) USES_HERDR=false ;;
-esac
-if [[ "$USES_HERDR" == true ]]; then
-    # Only records the launch command; Pappardelle starts the terminal.
-    "$SCRIPT_DIR/start-agent-session.sh" "${AGENT_SESSION_ARGS[@]}" || print_warning "Failed to record the agent launch"
-    print_success "Agent session left to Pappardelle (backend: $PAPPARDELLE_BACKEND)"
-else
+if [[ "$BACKEND" == tmux ]]; then
     "$SCRIPT_DIR/start-agent-session.sh" "${AGENT_SESSION_ARGS[@]}" || print_warning "Failed to start agent tmux session"
-    if tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null; then
+    if agent_running; then
         print_success "Agent session: $AGENT_SESSION_NAME"
     else
         print_warning "Agent session not created (is tmux running?)"
     fi
+elif SPACE_STARTED=$("$SCRIPT_DIR/start-agent-session.sh" "${AGENT_SESSION_ARGS[@]}"); then
+    print_success "Space started: $SPACE_STARTED (backend: $BACKEND)"
+else
+    print_warning "Space not started (backend: $BACKEND): ${SPACE_STARTED:-no answer}"
 fi
 
 # Steps 7-11: Find the PR, run commands, open apps, links, terminal
@@ -1039,6 +1053,12 @@ run_configured_commands ".profiles.$SELECTED_PROFILE.commands" profile 'command 
     print_success "No commands configured in profile"
 
 # Step 9: Open terminal
+# The launchers attach to tmux sessions; another backend's space is shown by
+# Pappardelle itself.
+if [[ "$BACKEND" != tmux ]]; then
+    print_step 9 "Skipping terminal"
+    print_success "Open the space in Pappardelle (backend: $BACKEND)"
+else
 print_step 9 "Opening terminal..."
 LAUNCHER_ARGS=(--worktree "$WORKTREE_PATH" --issue-key "$ISSUE_KEY" --repo-name "$REPO_NAME" "${SESSION_NAME_ARGS[@]}" --companion-command "$COMPANION_COMMAND")
 if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
@@ -1099,6 +1119,7 @@ else
     print_warning "Failed to open a terminal with the agent"
     TERMINAL_OPEN_FAILED=true
 fi
+fi # end of step 9's tmux check
 
 # Step 10: Open apps from profile
 print_step 10 "Opening profile apps..."
@@ -1223,9 +1244,9 @@ if [[ -n "$PR_URL" ]]; then
 fi
 echo "Worktree:  $WORKTREE_PATH"
 echo ""
-if [[ "$USES_HERDR" == true ]]; then
-    echo "Agent session starts in Pappardelle (backend: $PAPPARDELLE_BACKEND)."
-elif tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null; then
+if [[ "$BACKEND" != tmux ]]; then
+    echo "Space ${SPACE_STARTED:-not started} (backend: $BACKEND)."
+elif agent_running; then
     if [[ "$RESUME_MODE" == true ]]; then
         echo "Agent session ready (resume mode)."
     elif [[ -n "$INIT_CMD" ]]; then

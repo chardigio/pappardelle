@@ -22,19 +22,11 @@ import {
 import {invalidBackendMessage} from './backend.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {createStateDaos} from './state-daos.ts';
+import {isParseArgsError} from './parse-args-error.ts';
 import {DEFAULT_STATE_DIR, stateDbPath} from './state-db.ts';
 import {openImportedStateDb} from './state-import.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
-
-function isParseArgsError(error: unknown): error is Error {
-	return (
-		error instanceof Error &&
-		'code' in error &&
-		typeof error.code === 'string' &&
-		error.code.startsWith('ERR_PARSE_ARGS_')
-	);
-}
 
 function usage(message: string): number {
 	console.error(`pappardelle --internal-state: ${message}`);
@@ -260,6 +252,25 @@ const verbs: Record<string, Verb> = {
 		if (load.kind !== 'invalid') return 0;
 		console.error(`Error: ${formatConfigErrors(load.errors)}`);
 		return 1;
+	},
+
+	/**
+	 * The backend idow's space runs on, resolved as the TUI resolves it, from
+	 * the layers `check-config` reads. A layer that fails to parse is left out,
+	 * so the home layer's choice still holds.
+	 */
+	backend(args) {
+		const {paths, positionals} = idowConfigPaths(args);
+		if (!paths || positionals.length > 0)
+			return usage('backend needs --project-root <dir> and --main-root <dir>');
+		const choice = resolveBackend(process.env, paths);
+		if (choice.kind !== 'chosen') {
+			console.error(invalidBackendMessage(choice));
+			return 2;
+		}
+
+		console.log(choice.name);
+		return 0;
 	},
 
 	/** `pappardelle highlight` for the sous-chef key: `--repo <name> <key> [--focus]`. */

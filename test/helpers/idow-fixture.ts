@@ -16,7 +16,10 @@ export function writeScript(filename: string, body: string) {
 	fs.writeFileSync(filename, script, {mode: 0o755});
 }
 
-export function setup(realWorktree = false) {
+export function setup(
+	realWorktree = false,
+	{realStartAgentSession = false}: {realStartAgentSession?: boolean} = {},
+) {
 	const root = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), 'idow-config-')),
 	);
@@ -38,7 +41,8 @@ export function setup(realWorktree = false) {
 	const openCalls = path.join(root, 'open-calls');
 	const yq = execFileSync('which', ['yq'], {encoding: 'utf8'}).trim();
 	const launchers = path.join(root, 'launchers');
-	for (const dir of [main, scripts, bin, home]) fs.mkdirSync(dir);
+	const runtimeCalls = path.join(root, 'runtime-calls');
+	for (const dir of [main, scripts, bin, home, runtimeCalls]) fs.mkdirSync(dir);
 	const git = (...args: string[]) =>
 		execFileSync('git', ['-C', main, ...args], {stdio: 'pipe'});
 	git('init');
@@ -95,11 +99,27 @@ export function setup(realWorktree = false) {
 	writeScript(path.join(bin, 'tmux'), 'exit 1');
 	// idow records state through the binary. The copied scripts have no build
 	// or sources beside them, so the fixture runs this checkout's state CLI.
+	// The runtime verbs are stubbed: each call's argv is kept under
+	// runtimeCalls by verb, agent-live answers IDOW_TEST_AGENT_LIVE (1, none
+	// runs, by default) and start-space says it started both programs.
 	const stateCli = path.join(bin, 'pappardelle-state');
 	writeScript(
 		stateCli,
-		`shift
-exec ${JSON.stringify(process.execPath)} --no-env-file --config=/dev/null ${JSON.stringify(path.resolve(import.meta.dirname, '../../source/state-cli.ts'))} "$@"`,
+		`case "$1" in
+--internal-state)
+    shift
+    exec ${JSON.stringify(process.execPath)} --no-env-file --config=/dev/null ${JSON.stringify(path.resolve(import.meta.dirname, '../../source/state-cli.ts'))} "$@"
+    ;;
+--internal-runtime)
+    printf '%s\\n' "\${@:3}" > "$IDOW_TEST_RUNTIME_CALLS/$2"
+    case "$2" in
+    agent-live) exit "\${IDOW_TEST_AGENT_LIVE:-1}" ;;
+    start-space) echo 'agent started, companion started' ;;
+    esac
+    ;;
+--internal-status-monitor) ;;
+*) exit 2 ;;
+esac`,
 	);
 	writeScript(
 		path.join(bin, 'open'),
@@ -114,10 +134,17 @@ if [[ "\${IDOW_TEST_FAIL_PR_INSPECTION:-}" == true && "$2" == *'hooks.post_works
 fi
 exec "$IDOW_TEST_YQ" "$@"`,
 	);
-	writeScript(
-		path.join(scripts, 'start-agent-session.sh'),
-		`printf '%s\\n' "$@" > "$IDOW_TEST_LAUNCH_ARGS"`,
-	);
+	if (realStartAgentSession) {
+		fs.copyFileSync(
+			path.join(scriptsDir, 'start-agent-session.sh'),
+			path.join(scripts, 'start-agent-session.sh'),
+		);
+	} else {
+		writeScript(
+			path.join(scripts, 'start-agent-session.sh'),
+			`printf '%s\\n' "$@" > "$IDOW_TEST_LAUNCH_ARGS"`,
+		);
+	}
 	writeScript(
 		path.join(scripts, 'create-worktree.sh'),
 		`while [[ "$1" != --worktree ]]; do shift; done
@@ -191,6 +218,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 		configCalls,
 		openCalls,
 		launchers,
+		runtimeCalls,
 		home,
 		bin,
 		config,
@@ -253,6 +281,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 							IDOW_TEST_OPEN_CALLS: openCalls,
 							IDOW_TEST_YQ: yq,
 							IDOW_TEST_LAUNCHERS: launchers,
+							IDOW_TEST_RUNTIME_CALLS: runtimeCalls,
 							PAPPARDELLE_EXECUTABLE: stateCli,
 							...extraEnv,
 						},

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {
@@ -13,7 +12,6 @@ import {sessionNamesFor} from '../space-identity.ts';
 import {tearDownSpace} from '../space-utils.ts';
 import {
 	cleanupOrphanedHerdrTerminals,
-	consumePendingAgentCommand,
 	ensureHerdrCompanionSession,
 	killHerdrSpaceSessions,
 } from './sessions.ts';
@@ -105,13 +103,4 @@ test('a space whose terminals the core could not be asked about stays open', asy
 
 	expect(result).toEqual({outcome: 'kill-failed'});
 	expect(removed).toBe(false);
-});
-
-test('consumePendingAgentCommand returns the recorded command once', () => {
-	const home = tempDir('pending-');
-	const dir = path.join(home, '.pappardelle/repos/r/pending-agent');
-	fs.mkdirSync(dir, {recursive: true});
-	fs.writeFileSync(path.join(dir, 'K-1.cmd'), 'claude K-1');
-	expect(consumePendingAgentCommand('r', 'K-1', home)).toBe('claude K-1');
-	expect(consumePendingAgentCommand('r', 'K-1', home)).toBe(null);
 });

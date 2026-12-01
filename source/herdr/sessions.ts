@@ -13,10 +13,7 @@
 //   - hidden status bars and `destroy-unattached`, which are about tmux's own
 //     chrome and session lifecycle.
 
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import {buildShellLaunchArgs, reportHeldBack} from '../agent-launch.ts';
+import {reportHeldBack} from '../agent-launch.ts';
 import type {
 	EnsureOutcome,
 	Failed,
@@ -51,32 +48,6 @@ const log = createLogger('herdr-sessions');
 export function sessionNames(issueKey: string, repoName = getRepoName()) {
 	const names = sessionNamesFor(issueKey, repoName);
 	return {...names, legacyAgent: legacyAgentSession(names.agent)};
-}
-
-/**
- * The launch command idow's start-agent-session.sh recorded for a new space,
- * which carries its first prompt. Read once: a later start is a resume.
- */
-export function consumePendingAgentCommand(
-	repoName: string,
-	issueKey: string,
-	home = os.homedir(),
-): string | null {
-	const file = path.join(
-		home,
-		'.pappardelle',
-		'repos',
-		repoName,
-		'pending-agent',
-		`${issueKey}.cmd`,
-	);
-	try {
-		const command = fs.readFileSync(file, 'utf8').trim();
-		fs.rmSync(file, {force: true});
-		return command || null;
-	} catch {
-		return null;
-	}
 }
 
 type Slot = {kind: 'live'} | {kind: 'free'} | Failed | Unavailable;
@@ -149,7 +120,8 @@ async function ensureTerminal(
 
 /**
  * Start a space's agent unless one is already live, with `keep` so a lost
- * program leaves a shell rather than a dead pane.
+ * program leaves a shell rather than a dead pane. An empty argv leaves the
+ * terminal's own shell, as `--no-agent` does under tmux.
  */
 export async function ensureHerdrAgentSession(
 	space: SpaceRef,
@@ -157,22 +129,21 @@ export async function ensureHerdrAgentSession(
 	core: Core,
 ): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).agent;
-	return ensureTerminal({space, sessionName}, policy, core, async launch => {
-		const pending = consumePendingAgentCommand(space.repo, space.key);
-		return runTerminal(
+	return ensureTerminal({space, sessionName}, policy, core, async launch =>
+		runTerminal(
 			{
 				sessionName,
 				spaceKey: space.key,
 				kind: 'agent',
 				repoName: space.repo,
-				argv: pending ? buildShellLaunchArgs(pending, true) : launch.argv,
+				...(launch.argv.length === 0 ? {} : {argv: launch.argv}),
 				cwd: launch.cwd,
 				env: launch.env,
 				keep: true,
 			},
 			core,
-		);
-	});
+		),
+	);
 }
 
 /**
