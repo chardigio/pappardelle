@@ -517,14 +517,14 @@ test("an attach that starts no monitor deletes the monitor's token file", async 
 		tempDir('status-monitor-token-'),
 		'monitor-token',
 	);
-	for (const located of [undefined, {pane, pinned: true}]) {
+	for (const located of [undefined, {pane, pinned: pane.id}]) {
 		writeFileSync(tokenFile, 'tok');
 		await (dao as DaemonProgramStatusDao).monitor(
 			'STA-1',
 			'session',
 			located,
 			'test-status',
-			async () => ({stdout: '', stderr: '', status: 1}),
+			async () => '',
 			tokenFile,
 		);
 		expect(existsSync(tokenFile)).toBe(false);
