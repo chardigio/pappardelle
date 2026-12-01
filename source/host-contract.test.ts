@@ -99,7 +99,12 @@ function herdrDeps(core: Core, herdr: HerdrRpc, herdrApp: AppCli): BackendDeps {
 			run: async () => unreachable('herdr runs no tmux'),
 			status: readStatus(),
 		},
-		connectCore: () => core,
+		connectCore: () => ({
+			call: async (method, params) => core.call(method, params),
+			close() {},
+			onNotification: () => unreachable('a host watches no reports'),
+			onDrop: () => unreachable('a host watches no reports'),
+		}),
 		herdr,
 		herdrApp,
 	};

@@ -21,13 +21,14 @@ import {
 	pressInHerdrAgent,
 	submitToHerdrAgent,
 } from './agent-input.ts';
-import {HC_SEND_TIMEOUT_MS} from './client.ts';
+import {HC_SEND_TIMEOUT_MS, type CoreEvents} from './client.ts';
 import {
 	herdrCompanionPanes,
 	removeSplits,
 	type SplitLaunch,
 } from './companion-panes.ts';
 import {describeFailure, isAbsent} from './failure.ts';
+import {watchAgentReports} from './report-watch.ts';
 import {
 	cleanupOrphanedHerdrTerminals,
 	ensureHerdrAgentSession,
@@ -112,6 +113,8 @@ export function herdrRuntime(deps: {
 	/** The hc terminal this process runs in, if any. */
 	terminalId: string | null;
 	launch: SplitLaunch;
+	/** A connection of its own for each subscription to the core's events. */
+	events: () => CoreEvents;
 }): TerminalRuntime {
 	const {core, address, terminalId} = deps;
 	return {
@@ -212,6 +215,10 @@ export function herdrRuntime(deps: {
 			}
 
 			return {kind: 'agents', facts};
+		},
+
+		watchReports(repo, listener) {
+			return watchAgentReports(deps.events, repo, listener);
 		},
 
 		async currentSpace(repo): Promise<CurrentSpace> {

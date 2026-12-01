@@ -344,11 +344,8 @@ export default function App({
 	spacesRef.current = spaces;
 	const statusKeysRef = useRef(new Set<string>());
 	const workspaceStatuses = useMemo(
-		() =>
-			new WorkspaceStatuses(repoName, backend.runtime, claudeStatus, listener =>
-				programStatus.watch(listener),
-			),
-		[repoName, backend, programStatus, claudeStatus],
+		() => new WorkspaceStatuses(repoName, backend.runtime, claudeStatus),
+		[repoName, backend, claudeStatus],
 	);
 	statusKeysRef.current = useMemo(
 		() => new Set(spaces.map(space => space.statusKey ?? space.name)),

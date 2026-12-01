@@ -57,6 +57,7 @@ async function tmuxHarness() {
 					read: async () => null,
 					monitor: () => unreachable('only the rail monitors panes'),
 					monitored: () => unreachable('only the rail monitors panes'),
+					watch: () => unreachable('no report is watched'),
 				},
 				monitors: 'read',
 				run: runStatusTmux,

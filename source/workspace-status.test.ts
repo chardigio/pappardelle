@@ -75,9 +75,7 @@ function railStatuses(
 		place: {...OUTSIDE_TMUX, innerSocket: 'test-status'},
 		status: {snapshots: programStatus, monitors: 'start', run: options.run},
 	});
-	return new WorkspaceStatuses('repo', runtime, claudeStatus, listener =>
-		programStatus.watch(listener),
-	);
+	return new WorkspaceStatuses('repo', runtime, claudeStatus);
 }
 
 function setup() {

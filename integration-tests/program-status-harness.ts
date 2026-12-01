@@ -270,9 +270,7 @@ export class StatusHarness {
 			},
 			status: {snapshots: programStatus, monitors: 'start', run},
 		});
-		return new WorkspaceStatuses(repo, runtime, this.claudeStatus, listener =>
-			programStatus.watch(listener),
-		);
+		return new WorkspaceStatuses(repo, runtime, this.claudeStatus);
 	}
 
 	async mount(repo: string, key: string, session: string) {

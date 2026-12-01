@@ -73,12 +73,11 @@ export class WorkspaceStatuses {
 
 	constructor(
 		private readonly repo: string,
-		private readonly runtime: Pick<TerminalRuntime, 'agents' | 'agentFacts'>,
+		private readonly runtime: Pick<
+			TerminalRuntime,
+			'agents' | 'agentFacts' | 'watchReports'
+		>,
 		private readonly claudeStatus: Pick<ClaudeStatusDao, 'read' | 'watch'>,
-		/** Calls back with a space key whenever its agent reports. */
-		private readonly watchReports: (
-			listener: (key: string) => void,
-		) => () => void,
 	) {}
 
 	reader(): StatusReader {
@@ -153,7 +152,7 @@ export class WorkspaceStatuses {
 			}
 		};
 		const stopHookWatch = this.claudeStatus.watch(queue);
-		const stopReportWatch = this.watchReports(reportKey => {
+		const stopReportWatch = this.runtime.watchReports(this.repo, reportKey => {
 			for (const [key, sessionKey] of this.sessionKeys)
 				if (sessionKey === reportKey) queue(key);
 		});

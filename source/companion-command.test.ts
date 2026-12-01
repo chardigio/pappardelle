@@ -20,6 +20,7 @@ async function herdrCompanion() {
 		address: {socket: fake.socket, session: 'test', stateHome: '/state'},
 		terminalId: null,
 		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
+		events: () => fake.core,
 	});
 	await runtime.ensureCompanion(SPACE, {
 		kind: 'start',

@@ -47,6 +47,7 @@ async function herdrAgent(
 		address: {socket: fake.socket, session: 'test', stateHome: '/state'},
 		terminalId: null,
 		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
+		events: () => fake.core,
 	});
 	return {...fake, runtime};
 }

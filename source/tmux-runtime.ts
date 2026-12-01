@@ -72,7 +72,7 @@ export type TmuxPlace = {
 
 /** How agents' OSC reports are read under tmux, where a monitor on each agent pane collects them. */
 export type TmuxStatus = {
-	snapshots: Pick<ProgramStatusDao, 'read' | 'monitor' | 'monitored'>;
+	snapshots: Pick<ProgramStatusDao, 'read' | 'monitor' | 'monitored' | 'watch'>;
 	/**
 	 * The rail starts a monitor on each agent pane it reads, and keeps reading
 	 * a pane while its monitor holds the lease. Any other process only reads:
@@ -543,6 +543,11 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		// The identities and session names are the runtime's own repo's.
+		// The monitors publish every pane's reports to the status store.
+		watchReports(_repo, listener) {
+			return deps.status.snapshots.watch(listener);
+		},
+
 		async currentSpace(_repo): Promise<CurrentSpace> {
 			if (!place.onInner || !place.pane) return {kind: 'none'};
 			const shown = runners.inner([

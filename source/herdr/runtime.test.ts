@@ -2,6 +2,7 @@
 // when the run found a real `hc`.
 import {readStatus} from '../../test/helpers/tmux-status.ts';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {expect, test} from 'bun:test';
 import {
 	connection,
@@ -11,21 +12,20 @@ import {startIsolatedCore} from '../../test/helpers/isolated-hc.ts';
 import {companionPanesContract} from '../../test/helpers/companion-panes-contract.ts';
 import {runtimeContract} from '../../test/helpers/runtime-contract.ts';
 import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
+import {until} from '../../test/helpers/wait.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv} from '../backends.ts';
+import type {ProgramStatusInfo} from '../program-status.ts';
+import {WorkspaceStatuses} from '../workspace-status.ts';
+import {watchAgentReports} from './report-watch.ts';
 import {HC_INSTALL_HINT} from './cli.ts';
-import {CoreConnection, coreStarter} from './client.ts';
-import {
-	findTerminalsByLabels,
-	KIND_LABEL,
-	SPACE_LABEL,
-	type Core,
-} from './terminals.ts';
+import {CoreConnection, coreStarter, type CoreEvents} from './client.ts';
+import {findTerminalsByLabels, KIND_LABEL, SPACE_LABEL} from './terminals.ts';
 
-function herdrRuntimeOn(core: Core, terminalId?: string) {
+function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	return createBackend('herdr', {
 		env: readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
 		identities: {
@@ -44,7 +44,7 @@ function herdrRuntimeOn(core: Core, terminalId?: string) {
 	}).runtime;
 }
 
-function harness(core: Core) {
+function harness(core: CoreEvents) {
 	const cwd = tempDir('hrt-');
 	const start: StartPolicy = {
 		kind: 'start',
@@ -89,7 +89,7 @@ runtimeContract(
 // hc puts a login shell in place of a `keep` terminal's program when its core
 // restarts. Text sent there would run as shell commands.
 async function agentAfterCoreRestart(
-	{core, restart}: {core: Core; restart: () => void | Promise<void>},
+	{core, restart}: {core: CoreEvents; restart: () => void | Promise<void>},
 	sent: () => readonly string[],
 ) {
 	const {runtime, space, start} = harness(core);
@@ -144,6 +144,99 @@ test('with hc missing, starting an agent is unavailable with the way to install 
 		HC_INSTALL_HINT,
 	);
 });
+
+test("the rail's statuses hear an agent's own report without waiting for a refresh", async () => {
+	const fake = await terminalCore();
+	const {runtime, space, start} = harness(fake.core);
+	await runtime.ensureAgent(space, start);
+	const statuses = new WorkspaceStatuses(space.repo, runtime, {
+		read: async () => ({status: 'unknown'}),
+		watch: () => () => {},
+	});
+	expect(await statuses.read(space.key)).toEqual({status: 'unknown'});
+	const updates: Array<ReadonlyMap<string, ProgramStatusInfo>> = [];
+	const stop = statuses.watch(
+		update => updates.push(update),
+		() => true,
+	);
+	teardown(stop);
+	await until(() => fake.methods.includes('events.subscribe'));
+
+	fake.report(fake.terminals[0]!.address, {state: 'working', app: 'codex'});
+	await until(() => updates.length > 0);
+	expect(updates.at(-1)?.get(space.key)).toMatchObject({status: 'working'});
+});
+
+test('a report watch subscribes again after the core restarts, and stops when asked', async () => {
+	const fake = await terminalCore();
+	const {runtime, space, start} = harness(fake.core);
+	await runtime.ensureAgent(space, start);
+	const heard: string[] = [];
+	const stop = watchAgentReports(
+		() => connection(fake.socket),
+		space.repo,
+		key => heard.push(key),
+		10,
+	);
+	await until(() => heard.length > 0);
+
+	fake.restart();
+	fake.drop();
+	await until(
+		() => fake.methods.filter(m => m === 'events.subscribe').length > 1,
+	);
+	await runtime.ensureAgent(space, start);
+	const agent = () =>
+		fake.terminals.find(each => each.state === 'live')!.address;
+	heard.length = 0;
+	fake.report(agent(), {state: 'working'});
+	await until(() => heard.includes(space.key));
+
+	stop();
+	heard.length = 0;
+	fake.report(agent(), {state: 'idle'});
+	await delay(50);
+	expect(heard).toEqual([]);
+});
+
+(process.env[TEST_REAL_HC] ? test : test.skip)(
+	"an isolated core tells the watch of an agent's report",
+	async () => {
+		const {core, socket} = await startIsolatedCore();
+		const {runtime, space} = harness(core);
+		const heard: string[] = [];
+		const stop = watchAgentReports(
+			() => connection(socket),
+			space.repo,
+			key => heard.push(key),
+		);
+		teardown(stop);
+		await runtime.ensureAgent(space, {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {
+					argv: [
+						'sh',
+						'-c',
+						String.raw`sleep 1; printf '\033]7501;state=working:app=fixture\007'; sleep 60`,
+					],
+					cwd: tempDir('hrw-'),
+					env: {},
+				},
+			}),
+		});
+		await until(
+			async () => {
+				const facts = await runtime.agentFacts(space);
+				return facts.kind === 'agent' && facts.facts.reported !== null;
+			},
+			{timeoutMs: 10_000},
+		);
+		expect(heard).toContain(space.key);
+	},
+	30_000,
+);
 
 // A split's shell must not read the user's own rc files.
 function splitShell() {

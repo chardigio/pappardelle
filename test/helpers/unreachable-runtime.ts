@@ -24,5 +24,6 @@ export function unreachableHerdrRuntime(): TerminalRuntime {
 		address: {socket, session: 'test', stateHome: dir},
 		terminalId: null,
 		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
+		events: () => core,
 	});
 }

@@ -33,7 +33,8 @@ export type FakeTerminal = {
  * With `echo`, every program shows the text sent to it, as `cat` would.
  * `restart` stops and starts the core as `hc server stop` and the next call
  * do: a terminal run with `keep` comes back at its address as a login shell,
- * any other finishes.
+ * any other finishes. A client subscribed with `events.subscribe` hears what
+ * changes, as hc's events, until `drop`.
  */
 export async function terminalCore(
 	seed: Array<Omit<FakeTerminal, 'address'>> = [],
@@ -55,10 +56,31 @@ export async function terminalCore(
 		terminals.findLast(t => t.address === ref || t.name === ref);
 	const notFound = {error: {kind: 'not_found', message: 'no such terminal'}};
 
+	const subscriptions: Array<Record<string, string>> = [];
+	const matches = (terminal: FakeTerminal, labels: Record<string, string>) =>
+		Object.entries(labels).every(([k, v]) => terminal.labels[k] === v);
+	const emit = (terminal: FakeTerminal, type: string, data: unknown = {}) => {
+		if (subscriptions.some(labels => matches(terminal, labels))) {
+			fake.notify('event', {terminal: terminal.address, type, data});
+		}
+	};
+
 	const socket = path.join(tempDir('hcs-'), 'core.sock');
-	await startFakeCore(socket, (method, params) => {
+	const fake = await startFakeCore(socket, (method, params) => {
 		methods.push(method);
 		switch (method) {
+			case 'events.subscribe': {
+				const labels = (params['labels'] ?? {}) as Record<string, string>;
+				subscriptions.push(labels);
+				return {
+					result: {
+						terminals: terminals.filter(
+							t => t.state === 'live' && matches(t, labels),
+						),
+					},
+				};
+			}
+
 			case 'terminal.run': {
 				const name = String(params['name']);
 				if (terminals.some(t => t.name === name && t.state === 'live')) {
@@ -67,18 +89,18 @@ export async function terminalCore(
 
 				const cwd = String(params['cwd']);
 				const argv = params['argv'] as string[] | undefined;
-				return {
-					result: add({
-						name,
-						cwd,
-						state: 'live',
-						labels: params['labels'] as Record<string, string>,
-						...(argv ? {argv} : {}),
-						keep: params['keep'] === true,
-						created_ms: Date.now(),
-						foreground: {name: path.basename(argv?.[0] ?? 'zsh'), cwd},
-					}),
-				};
+				const terminal = add({
+					name,
+					cwd,
+					state: 'live',
+					labels: params['labels'] as Record<string, string>,
+					...(argv ? {argv} : {}),
+					keep: params['keep'] === true,
+					created_ms: Date.now(),
+					foreground: {name: path.basename(argv?.[0] ?? 'zsh'), cwd},
+				});
+				emit(terminal, 'created', terminal);
+				return {result: terminal};
 			}
 
 			case 'terminal.get': {
@@ -134,6 +156,7 @@ export async function terminalCore(
 				terminal.state = 'finished';
 				terminal.foreground = null;
 				terminal.status = null;
+				emit(terminal, 'finished');
 				return {result: terminal};
 			}
 
@@ -152,6 +175,7 @@ export async function terminalCore(
 				}
 
 				terminals.splice(terminals.indexOf(terminal), 1);
+				emit(terminal, 'removed');
 				return {result: {removed: terminal.address}};
 			}
 
@@ -182,6 +206,20 @@ export async function terminalCore(
 		}
 	};
 
+	/** Ends every connection and subscription, as a core that went away does. */
+	const drop = () => {
+		subscriptions.length = 0;
+		fake.dropClients();
+	};
+
+	/** The program in terminal `ref` reports `status` over OSC 7501. */
+	const report = (ref: string, status: FakeTerminal['status']) => {
+		const terminal = byRef(ref);
+		if (!terminal) throw new Error(`no terminal ${ref}`);
+		Object.assign(terminal, {reported: true, status, status_ms: Date.now()});
+		emit(terminal, 'status', {reported: true, status});
+	};
+
 	return {
 		terminals,
 		sent,
@@ -189,6 +227,8 @@ export async function terminalCore(
 		methods,
 		socket,
 		restart,
+		drop,
+		report,
 		core: connection(socket),
 	};
 }

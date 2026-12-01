@@ -91,9 +91,9 @@ test('watches begun over a database that cannot be read deliver its changes once
 				{
 					agents: async () => unreachable('no status is read'),
 					agentFacts: async () => unreachable('no status is read'),
+					watchReports: (_repo, listener) => daos.programStatus.watch(listener),
 				},
 				daos.claudeStatus,
-				listener => daos.programStatus.watch(listener),
 			).watch(
 				() => {},
 				() => false,

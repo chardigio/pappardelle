@@ -44,6 +44,15 @@ export type CoreConnectionOptions = {
 	callTimeoutMs?: number;
 };
 
+/** A message from the core that answers no call: an event or a heartbeat. */
+export type CoreNotification = {method: string; params: unknown};
+
+/** A connection that also hears the core's notifications, for a subscription. */
+export type CoreEvents = Pick<
+	CoreConnection,
+	'call' | 'close' | 'onNotification' | 'onDrop'
+>;
+
 type Pending = {
 	method: string;
 	resolve: (result: HerdrResult<unknown>) => void;
@@ -68,6 +77,11 @@ export class CoreConnection {
 	private buffer = '';
 	private nextId = 1;
 	private readonly pending = new Map<string, Pending>();
+	private readonly notificationListeners = new Set<
+		(notification: CoreNotification) => void
+	>();
+
+	private readonly dropListeners = new Set<() => void>();
 	private readonly sendTimeoutMs: number;
 	private readonly callTimeoutMs: number;
 
@@ -108,6 +122,23 @@ export class CoreConnection {
 
 		connected.value.write(`${JSON.stringify({id, method, params})}\n`);
 		return answer as Promise<HerdrResult<T>>;
+	}
+
+	/** Returns the function that stops listening. */
+	onNotification(
+		listener: (notification: CoreNotification) => void,
+	): () => void {
+		this.notificationListeners.add(listener);
+		return () => this.notificationListeners.delete(listener);
+	}
+
+	/**
+	 * Called when the connection goes, taking any subscription on it along.
+	 * Returns the function that stops listening.
+	 */
+	onDrop(listener: () => void): () => void {
+		this.dropListeners.add(listener);
+		return () => this.dropListeners.delete(listener);
 	}
 
 	/** Hang up. A later call dials again. */
@@ -178,6 +209,7 @@ export class CoreConnection {
 		}
 
 		this.pending.clear();
+		for (const listener of this.dropListeners) listener();
 	}
 
 	private receive(chunk: string): void {
@@ -194,6 +226,8 @@ export class CoreConnection {
 	private dispatch(line: string): void {
 		let message: {
 			id?: string;
+			method?: string;
+			params?: unknown;
 			result?: unknown;
 			error?: {
 				message?: string;
@@ -207,8 +241,15 @@ export class CoreConnection {
 			return;
 		}
 
-		// Notifications (events, heartbeats) carry no id; nothing here subscribes.
-		if (message.id === undefined) return;
+		if (message.id === undefined) {
+			if (message.method === undefined) return;
+			for (const listener of this.notificationListeners) {
+				listener({method: message.method, params: message.params});
+			}
+
+			return;
+		}
+
 		const pending = this.pending.get(message.id);
 		if (!pending) return;
 

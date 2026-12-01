@@ -73,6 +73,7 @@ function runtimeOver(
 				read: readSnapshot ?? (async () => null),
 				monitor: () => unreachable('only the rail monitors panes'),
 				monitored: () => unreachable('only the rail monitors panes'),
+				watch: () => unreachable('a send watches no reports'),
 			},
 			monitors: 'read',
 			run: statusOver(runner),

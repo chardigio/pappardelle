@@ -11,12 +11,11 @@ import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
 import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
-import {CoreConnection, coreStarter} from './herdr/client.ts';
+import {CoreConnection, coreStarter, type CoreEvents} from './herdr/client.ts';
 import {HERDR_GLANCE_INTERVAL_MS, herdrLayoutHost} from './herdr/herdr-host.ts';
 import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
 import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
-import type {Core} from './herdr/terminals.ts';
 import {defaultRestartCommandDeps, restartRepo} from './restart-command.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import type {StateDaos} from './state-daos.ts';
@@ -111,8 +110,8 @@ export type BackendDeps = {
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
 	/** `server`: the user's own tmux server, where the rails' sessions are. */
 	tmux: TmuxRunners & {server?: OuterTmuxRunner; status: TmuxStatus};
-	/** Opens the core connection; it starts the core when nothing listens. */
-	connectCore: (address: CoreAddress) => Core;
+	/** Opens a core connection; it starts the core when nothing listens. */
+	connectCore: (address: CoreAddress) => CoreEvents;
 	/** Requests to the herdr server at `env.herdr.socket`. */
 	herdr: HerdrRpc;
 	/** `herdr-app`, already pointed at the window `env.herdrApp` names. */
@@ -176,6 +175,7 @@ export function createBackend(
 				address: deps.env.core,
 				terminalId: deps.env.terminalId,
 				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+				events: () => deps.connectCore(deps.env.core),
 			});
 			return {
 				name,
@@ -203,6 +203,7 @@ export function createBackend(
 				address: deps.env.core,
 				terminalId: deps.env.terminalId,
 				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+				events: () => deps.connectCore(deps.env.core),
 			});
 			return {
 				name,

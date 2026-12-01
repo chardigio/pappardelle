@@ -140,6 +140,11 @@ export type TerminalRuntime = {
 	detachedEnv(): Readonly<Record<string, string>>;
 	agentFacts(space: SpaceRef): Promise<AgentFactsLookup>;
 	agents(repo: string): Promise<AgentListing>;
+	/**
+	 * Calls back with a space key of `repo` whenever its agent's reported
+	 * status may have changed, until the returned function is called.
+	 */
+	watchReports(repo: string, listener: (key: string) => void): () => void;
 	/** The space of `repo` this process runs in; a program of another repo is in none. */
 	currentSpace(repo: string): Promise<CurrentSpace>;
 	textEntry: TextEntry;

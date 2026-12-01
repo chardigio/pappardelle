@@ -16,6 +16,8 @@ export type FakeCoreHandler = (
 export type FakeCore = {
 	/** Ends every client connection, as a core that went away would. */
 	dropClients(): void;
+	/** Sends a notification to every client subscribed with `events.subscribe`. */
+	notify(method: string, params: unknown): void;
 	stop(): Promise<void>;
 };
 
@@ -28,10 +30,14 @@ export async function startFakeCore(
 	handler: FakeCoreHandler,
 ): Promise<FakeCore> {
 	const clients = new Set<net.Socket>();
+	const subscribers = new Set<net.Socket>();
 	const server = net.createServer(client => {
 		clients.add(client);
 		client.setEncoding('utf8');
-		client.on('close', () => clients.delete(client));
+		client.on('close', () => {
+			clients.delete(client);
+			subscribers.delete(client);
+		});
 		client.on('error', () => undefined);
 		let buffer = '';
 		client.on('data', (chunk: string) => {
@@ -54,6 +60,10 @@ export async function startFakeCore(
 		};
 		const reply = await handler(request.method, request.params ?? {});
 		if ('silent' in reply || client.destroyed) return;
+		if (request.method === 'events.subscribe' && 'result' in reply) {
+			subscribers.add(client);
+		}
+
 		const body =
 			'result' in reply
 				? {id: request.id, jsonrpc: '2.0', result: reply.result}
@@ -81,6 +91,11 @@ export async function startFakeCore(
 	const fake: FakeCore = {
 		dropClients() {
 			for (const client of clients) client.destroy();
+		},
+		notify(method, params) {
+			for (const client of subscribers) {
+				client.write(`${JSON.stringify({jsonrpc: '2.0', method, params})}\n`);
+			}
 		},
 		async stop() {
 			if (stopped) return;
