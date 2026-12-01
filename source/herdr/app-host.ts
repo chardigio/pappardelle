@@ -410,9 +410,15 @@ function appLayoutSession(
 					);
 			}
 
+			// A split that fails to show leaves the agent and companion shown;
+			// splits that cannot be listed are closed, since those on screen
+			// may be the space shown before.
 			const listing = await deps.runtime.companionPanes.list(space);
-			if (listing.kind !== 'unavailable')
-				splitsShown(space, await placeSplits(space, listing));
+			if (listing.kind === 'unavailable')
+				log.warn(
+					`Could not list the companion splits of ${space.key}: ${listing.reason}`,
+				);
+			splitsShown(space, await placeSplits(space, listing));
 			return shown;
 		},
 

@@ -30,10 +30,8 @@ import type {TuiMarkerDao} from '../tui-marker.ts';
 import {ensureSpace} from './attach.ts';
 import {
 	describeFailure,
-	failed,
 	isAbsent,
 	outcomeOf,
-	reportedFailure,
 	succeeded,
 	type HerdrResult,
 } from './failure.ts';
@@ -702,19 +700,15 @@ export function herdrLayoutSession(
 					: {kind: 'failed', reason: `${space.key} has no agent running`};
 			}
 
-			// A split that fails to show leaves the agent and companion shown.
+			// A split that fails to show leaves the agent and companion shown;
+			// splits that cannot be listed are closed, since those on screen
+			// may be the space shown before.
 			const listing = await deps.runtime.companionPanes.list(space);
-			const placed =
-				listing.kind === 'unavailable'
-					? failed<never>(
-							reportedFailure({
-								source: 'core',
-								call: 'terminal.list',
-								code: null,
-								message: listing.reason,
-							}),
-						)
-					: await placeSplits(space, listing);
+			if (listing.kind === 'unavailable')
+				log.warn(
+					`Could not list the companion splits of ${space.key}: ${listing.reason}`,
+				);
+			const placed = await placeSplits(space, listing);
 			if (!placed.ok) {
 				log.warn(
 					`Failed to show the companion splits of ${space.key}: ${describeFailure(placed.failure)}`,

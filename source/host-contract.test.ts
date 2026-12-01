@@ -862,6 +862,29 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		]);
 	});
 
+	// Splits left up would stand beside another space's companion.
+	test(`${name}: a show whose splits cannot be listed leaves none of the space shown before`, async () => {
+		const host = await splitHosts[name]();
+		const {session, runtime} = host;
+		await session.show(space, startingRequest());
+		await runtime.companionPanes.run(space, 'logs', {
+			command: 'tail',
+			split: 'down',
+		});
+		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
+		expect(host.splits()).toHaveLength(1);
+
+		runtime.companionPanes.list = async () => ({
+			kind: 'unavailable',
+			reason: 'the core did not answer',
+		});
+		const other: SpaceRef = {repo: space.repo, key: 'HC-2'};
+		expect(await session.show(other, startingRequest())).toEqual({
+			kind: 'shown',
+		});
+		expect(host.splits()).toEqual([]);
+	});
+
 	// tmux keeps main this wide whatever the split asks for; the window's
 	// frames around each pane must not take it below that.
 	test(`${name}: a split bigger than the column leaves main as wide as tmux would`, async () => {
