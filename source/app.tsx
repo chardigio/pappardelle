@@ -3,7 +3,8 @@ import {resultName, submitPrompt} from './agent-send.ts';
 import {stripVTControlCharacters} from 'node:util';
 import {flushSync, useKeyboard, useRenderer} from '@opentui/react';
 import {quitOnCtrlC, quitOnSignals} from './render-tui.ts';
-import type {CliRenderer, KeyEvent} from '@opentui/core';
+import {quitTui} from './tui-quit.ts';
+import type {KeyEvent} from '@opentui/core';
 import {typedText} from './key-press.ts';
 import {textAttributes, terminalColor, dimText} from './tui-style.ts';
 import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
@@ -11,7 +12,6 @@ import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 import TextInput from './components/TextInput.tsx';
 import PaneFrame from './components/PaneFrame.tsx';
 import {spawn} from 'node:child_process';
-import {setTimeout as delay} from 'node:timers/promises';
 import {spawnQuietCommand} from './quiet-command.ts';
 import {once} from 'node:events';
 import {openPR} from './open-pr.ts';
@@ -196,7 +196,6 @@ import {
 import {agentFrameTitle} from './config-launch-flags.ts';
 import {layoutInputs, type PlannedLayout} from './layout-plan.ts';
 import type {PaneWidth} from './layout-sizing.ts';
-import {rendererOutput} from './renderer-output.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
@@ -251,30 +250,6 @@ function claimIssueInBackground(issueKey: string): void {
 // looked at only once the selection has stayed on it this long: holding j/k
 // past an unread space leaves it unread.
 const VIEW_SETTLE_MS = 400;
-
-// Long enough for one clear to reach the terminal; quitting waits no longer.
-const QUIT_REPORT_DRAIN_MS = 200;
-
-/**
- * Workspace sessions stay alive; only the layout closes. The terminal keeps a
- * `done` record after this process exits, so the TUI's records are cleared
- * first, and the clear has to go out before the layout closes: that can kill
- * the session that owns this pty. The renderer resets the terminal next, for
- * the same reason.
- */
-export async function quitTui(
-	renderer: CliRenderer,
-	layout: LayoutSession | null,
-	statusReporter: StatusReporter,
-): Promise<void> {
-	if (statusReporter.clear())
-		await Promise.race([
-			rendererOutput(renderer)?.idle(),
-			delay(QUIT_REPORT_DRAIN_MS),
-		]);
-	if (!renderer.isDestroyed) renderer.destroy();
-	await layout?.close();
-}
 
 // Props passed from cli.tsx with pane layout info
 interface AppProps {

@@ -874,13 +874,15 @@ const updateCheckPromise = new Promise<
 });
 
 const importsDone = startupTrace.current?.begin('renderer-imports');
-const [{renderTui, rendererExitSignals}, {default: App, quitTui}] =
-	await Promise.all([import('./render-tui.ts'), import('./app.tsx')]).catch(
-		(error: unknown) => {
-			importsDone?.('failed');
-			throw error;
-		},
-	);
+const [{renderTui, rendererExitSignals}, {default: App}, {quitTui, tuiClosed}] =
+	await Promise.all([
+		import('./render-tui.ts'),
+		import('./app.tsx'),
+		import('./tui-quit.ts'),
+	]).catch((error: unknown) => {
+		importsDone?.('failed');
+		throw error;
+	});
 importsDone?.();
 if (layoutSetup) {
 	const setup = await layoutSetup;
@@ -958,7 +960,7 @@ rendererDone?.();
 
 layout?.routeDrops(renderer);
 
-await renderer.closed;
+await tuiClosed(renderer);
 process.exit(0);
 
 /** What `pappardelle send` prints when the send did not go through. */
