@@ -8,6 +8,7 @@
 
 import {spawn, spawnSync} from 'node:child_process';
 import type {Failed} from '../backend-port.ts';
+import {serverEnv} from '../spawn-env.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	describeFailure,
@@ -201,18 +202,6 @@ export async function attachHerdrWorkspace(
 	return client.kind === 'exited'
 		? {kind: 'attached', exitCode: client.code}
 		: client;
-}
-
-/** The env the herdr server is started with: every pane inherits it. */
-function serverEnv(): NodeJS.ProcessEnv {
-	return Object.fromEntries(
-		Object.entries(process.env).filter(
-			([name]) =>
-				!name.startsWith('PAPPARDELLE_') &&
-				name !== 'TMUX' &&
-				name !== 'TMUX_PANE',
-		),
-	);
 }
 
 const SERVER_START_WAIT_MS = 10_000;

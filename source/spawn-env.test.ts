@@ -57,12 +57,13 @@ test('sessionEnv adds the main repo root when given one', () => {
 	).toBe('/tmp/fake-main');
 });
 
-test('sessionEnv does not name the main space', () => {
+test('sessionEnv names no space for main, even over one the server inherited', () => {
 	// The hook finds main from its stored worktree.
-	expect(
-		'PAPPARDELLE_SPACE' in
-			sessionEnv(MAIN_WORKTREE_KEY, 'repo', '/tmp/fake-main', 'tmux'),
-	).toBe(false);
+	const env = {
+		PAPPARDELLE_SPACE: 'STA-9',
+		...sessionEnv(MAIN_WORKTREE_KEY, 'repo', '/tmp/fake-main', 'tmux'),
+	};
+	expect(env.PAPPARDELLE_SPACE.trim()).toBeFalsy();
 });
 
 test("agentSessionEnv lets pappardelle's own variables win over the profile's", () => {

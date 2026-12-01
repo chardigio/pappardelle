@@ -78,11 +78,42 @@ test('with no hc installed the failure is hc_missing', async () => {
 	const socket = socketPath();
 	const client = connection({
 		socket,
-		start: coreStarter(socket, path.join(tempDir('nohc-'), 'hc')),
+		start: coreStarter(socket, {
+			executable: path.join(tempDir('nohc-'), 'hc'),
+		}),
 	});
 
 	const result = await client.call('terminal.list');
 	expect(result.ok ? null : result.failure.kind).toBe('hc_missing');
+});
+
+test("a core it starts inherits nothing that names the starter's space or tmux pane", async () => {
+	const dir = tempDir('hcenv-');
+	const socket = path.join(dir, 'core.sock');
+	const hc = path.join(dir, 'hc');
+	fs.writeFileSync(
+		hc,
+		`#!/bin/sh\nenv > '${path.join(dir, 'env')}'\necho '{"started":true}'\n`,
+		{mode: 0o755},
+	);
+	const start = coreStarter(socket, {
+		executable: hc,
+		env: {
+			PATH: process.env['PATH'],
+			PAPPARDELLE_SPACE: 'STA-1',
+			PAPPARDELLE_REPO: 'repo',
+			TMUX: '/tmp/tmux-1/default,1,0',
+			TMUX_PANE: '%3',
+			EDITOR: 'vi',
+		},
+	});
+
+	const started = await start();
+	expect(started.ok).toBe(true);
+	const env = fs.readFileSync(path.join(dir, 'env'), 'utf8').split('\n');
+	expect(env).toContain('EDITOR=vi');
+	expect(env).toContain(`HC_SOCKET=${socket}`);
+	expect(env.filter(line => /^(PAPPARDELLE_|TMUX)/.test(line))).toEqual([]);
 });
 
 test('a send may outlast the call timeout and still finishes within the send timeout', async () => {

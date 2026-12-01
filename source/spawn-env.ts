@@ -33,6 +33,24 @@ export function buildSpawnEnv(
 }
 
 /**
+ * The env a long-lived server (the herdr server, a herdr-core) is started
+ * with. Every program it runs later inherits it, so nothing naming the space
+ * or tmux pane of whoever happened to start it goes in.
+ */
+export function serverEnv(
+	env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(env).filter(
+			([name]) =>
+				!name.startsWith('PAPPARDELLE_') &&
+				name !== 'TMUX' &&
+				name !== 'TMUX_PANE',
+		),
+	);
+}
+
+/**
  * The env of a space's agent, companion and splits. Mirrors SESSION_ENV in
  * start-agent-session.sh, which covers sessions that idow makes; this covers
  * the ones the TUI makes itself (the main space, and any space whose sessions
@@ -46,8 +64,9 @@ export function buildSpawnEnv(
  * can share a key. PAPPARDELLE_BACKEND tells anything the program runs which
  * backend holds it, so none resolves one of its own.
  *
- * The main space gets no PAPPARDELLE_SPACE: the hook finds main from its
- * stored worktree.
+ * The main space's PAPPARDELLE_SPACE is empty, set rather than left out so a
+ * value the server inherited never names another space: the hook finds main
+ * from its stored worktree.
  */
 export function sessionEnv(
 	spaceKey: string,
@@ -57,7 +76,7 @@ export function sessionEnv(
 ): Record<string, string> {
 	return {
 		PAPPARDELLE_REPO: repoName,
-		...(spaceKey === MAIN_WORKTREE_KEY ? {} : {PAPPARDELLE_SPACE: spaceKey}),
+		PAPPARDELLE_SPACE: spaceKey === MAIN_WORKTREE_KEY ? '' : spaceKey,
 		...(mainRepoRoot ? {PAPPARDELLE_MAIN_REPO_ROOT: mainRepoRoot} : {}),
 		PAPPARDELLE_BACKEND: backend,
 	};

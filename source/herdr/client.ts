@@ -3,6 +3,7 @@
 // One message per line, JSON-RPC 2.0, generation 1.
 
 import {connect, type Socket} from 'node:net';
+import {serverEnv} from '../spawn-env.ts';
 import {runJsonCli} from './cli.ts';
 import {
 	failed,
@@ -20,10 +21,16 @@ export const HC_CALL_TIMEOUT_MS = 15_000;
 /** Starts the core that serves `socket`. A raw socket client never starts one. */
 export type CoreStarter = () => Promise<HerdrResult<void>>;
 
-export function coreStarter(socket: string, executable = 'hc'): CoreStarter {
+export function coreStarter(
+	socket: string,
+	{
+		executable = 'hc',
+		env = process.env,
+	}: {executable?: string; env?: NodeJS.ProcessEnv} = {},
+): CoreStarter {
 	return async () => {
 		const started = await runJsonCli('hc', ['server', 'start', '--json'], {
-			env: {...process.env, HC_SOCKET: socket},
+			env: {...serverEnv(env), HC_SOCKET: socket},
 			executable,
 		});
 		return started.ok ? succeeded(undefined) : started;
