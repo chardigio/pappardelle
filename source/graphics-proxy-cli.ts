@@ -5,21 +5,15 @@
 
 import {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {createReadStream, writeSync} from 'node:fs';
 import process from 'node:process';
 import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
-import {exitStatus, openPty, resizePty, spawnOnPty, windowSize} from './pty.ts';
+import {PtyProcess, windowSize} from './pty.ts';
 
 const STDIN = 0;
 const command = process.argv.slice(2);
 if (command[0] === '--') command.shift();
-
-const pty = openPty(
-	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-);
-const pid = spawnOnPty(pty, command);
 
 const files = process.env[GRAPHICS_FILES] ? frameFileWriter() : undefined;
 const stream = files
@@ -31,15 +25,17 @@ const stty = (...modes: string[]) =>
 	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
 stty('raw', '-echo');
 
-process.stdin.on('data', (chunk: Buffer) => writeSync(pty.master, chunk));
+const program = new PtyProcess(
+	command,
+	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
+	bytes => process.stdout.write(rewrite(bytes)),
+);
+process.stdin.on('data', (chunk: Buffer) => {
+	program.write(chunk);
+});
 process.on('SIGWINCH', () => {
 	const size = windowSize(STDIN);
-	if (size) resizePty(pty, size);
-});
-
-const output = createReadStream('', {fd: pty.master, highWaterMark: 1 << 16});
-output.on('data', chunk => {
-	process.stdout.write(rewrite(chunk as Buffer));
+	if (size) program.resize(size);
 });
 
 // The program's output goes on as it came rather than not at all.
@@ -51,9 +47,6 @@ function rewrite(bytes: Buffer): Buffer {
 		return bytes;
 	}
 }
-// A master read fails once the program has closed its side; its exit is read
-// from waitpid below.
-output.on('error', () => undefined);
 
 function finish(status: number): never {
 	files?.dispose();
@@ -65,20 +58,8 @@ function finish(status: number): never {
 // hangs up only this process until it passes that on.
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
 	process.on(signal, () => {
-		try {
-			process.kill(-pid, signal);
-		} catch {
-			// The program has already exited.
-		}
-
+		program.kill(signal);
 		finish(128 + (signal === 'SIGHUP' ? 1 : 15));
 	});
 
-// The proxy holds the pty's other side open, so the master never reads EOF.
-const timer = setInterval(() => {
-	const status = exitStatus(pid);
-	if (status === undefined) return;
-	clearInterval(timer);
-	// Lets the last of the program's output through first.
-	setTimeout(() => finish(status), 50);
-}, 50);
+finish(await program.exited);

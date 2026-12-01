@@ -1,8 +1,7 @@
-// Bun's pty carries no pixel size, so the nested tmux client asks the frame
-// for it, and every program in the pane gets whatever the frame answered. The
-// renderer forgets the terminal's resolution on each resize and asks again,
-// which is when a new split's client asks, so an answer read from the renderer
-// then would be zero and tmux would keep it.
+// The nested tmux client also asks the frame for the pixel size. The renderer
+// forgets the terminal's resolution on each resize and asks again, which is
+// when a new split's client asks, so an answer read from the renderer then
+// would be zero and tmux would keep it.
 
 export type CellSize = {width: number; height: number};
 export type PaneSize = {cols: number; rows: number};

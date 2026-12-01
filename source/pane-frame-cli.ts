@@ -20,6 +20,7 @@ import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
+import {PtyProcess, windowSize, type WindowSize} from './pty.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
@@ -121,7 +122,7 @@ renderer.root.add(frame);
 readActive();
 
 // Filled once the child starts; the terminal's callbacks need it first.
-const childPty: {current?: Bun.Terminal} = {};
+const childPty: {current?: PtyProcess} = {};
 const childSize = {
 	cols: Math.max(1, renderer.width - PANE_FRAME_SIZE),
 	rows: Math.max(1, renderer.height - PANE_FRAME_SIZE),
@@ -143,7 +144,7 @@ const terminal = new EmbeddedTerminalRenderable(renderer, {
 	onTerminalResize(cols, rows) {
 		childSize.cols = cols;
 		childSize.rows = rows;
-		childPty.current?.resize(cols, rows);
+		childPty.current?.resize(childWindow());
 	},
 });
 const output = rendererOutput(renderer);
@@ -200,7 +201,7 @@ const framedOutput = new FramedOutput({
 	},
 });
 renderer.setFrameCallback(async () => {
-	pixelSizes.learn(terminalCellSize());
+	learnCellSize(terminalCellSize());
 	framedOutput.flushFrame();
 });
 // Keys go to the program as the bytes tmux wrote, without passing through
@@ -308,7 +309,33 @@ await followTerminalColors(
 	PALETTE_TIMEOUT_MS,
 );
 
+// Programs in the pane, and the tmux client between them and this frame,
+// read the pixel size from the pty. Without it tmux takes its 16x32 default,
+// and terminal-browser lays a page out wider than the cells the terminal
+// draws it in, so its clicks land beside what they were aimed at.
+let cellSize: CellSize | undefined;
+function learnCellSize(cell: CellSize | undefined): void {
+	pixelSizes.learn(cell);
+	if (!cell || cell.width <= 0 || cell.height <= 0) return;
+	if (cell.width === cellSize?.width && cell.height === cellSize.height) return;
+	cellSize = cell;
+	childPty.current?.resize(childWindow());
+}
+
+function childWindow(): WindowSize {
+	return {
+		...childSize,
+		xPixels: Math.round(childSize.cols * (cellSize?.width ?? 0)),
+		yPixels: Math.round(childSize.rows * (cellSize?.height ?? 0)),
+	};
+}
+
+// The frame's own pty carries the outer tmux's pixel size from the start; the
+// renderer learns the resolution only once the terminal has answered.
 function terminalCellSize(): CellSize | undefined {
+	const own = windowSize(0);
+	if (own && own.xPixels > 0 && own.yPixels > 0)
+		return {width: own.xPixels / own.cols, height: own.yPixels / own.rows};
 	const {resolution} = renderer;
 	if (!resolution) return undefined;
 	return {
@@ -360,62 +387,65 @@ function leaveKeypadMode(): void {
 }
 
 const scanner = new OscScanner();
-const childEnv: Record<string, string | undefined> = {
-	...process.env,
-	TERM: 'xterm-256color',
-	COLORTERM: 'truecolor',
-};
-delete childEnv['TMUX'];
-delete childEnv['TMUX_PANE'];
+const childEnv = [
+	'env',
+	'-u',
+	'TMUX',
+	'-u',
+	'TMUX_PANE',
+	'TERM=xterm-256color',
+	'COLORTERM=truecolor',
+];
+
+// tmux takes a client's pixel size only along with a change of rows or
+// columns, so the nested client starts with it.
+learnCellSize(terminalCellSize());
 
 // The rail moves this pane's nested tmux client between sessions by its tty,
 // which only the child can see, so the child publishes it before starting and
 // signals the rail, which is waiting for it. A child without a program yet
 // waits for the rail's signal first, so that its tty still appears only once
 // the program is about to run.
-const child = Bun.spawn(
-	awaitsCommand
-		? [
-				'/bin/sh',
-				'-c',
-				't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4")"',
-				'sh',
-				outerSocket,
-				paneId,
-				CLIENT_TTY_OPTION,
-				FRAME_COMMAND_OPTION,
-				frameReadyChannel(paneId),
-				frameStartedChannel(paneId),
-			]
-		: [
-				'/bin/sh',
-				'-c',
-				'[ -n "$1" ] && tmux -S "$1" set-option -p -t "$2" "$3" "$(tty)" \\; wait-for -S "$4" 2>/dev/null; shift 4; exec "$@"',
-				'sh',
-				outerSocket,
-				paneId,
-				CLIENT_TTY_OPTION,
-				frameStartedChannel(paneId),
-				...command,
-			],
-	{
-		env: childEnv,
-		terminal: {
-			...childSize,
-			data(childTerminal, data) {
-				const events = scanner.feed(data);
-				if (events.title !== undefined && events.title !== title) {
-					title = events.title;
-					renderer.requestRender();
-				}
+const child = new PtyProcess(
+	[
+		...childEnv,
+		...(awaitsCommand
+			? [
+					'/bin/sh',
+					'-c',
+					't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4")"',
+					'sh',
+					outerSocket,
+					paneId,
+					CLIENT_TTY_OPTION,
+					FRAME_COMMAND_OPTION,
+					frameReadyChannel(paneId),
+					frameStartedChannel(paneId),
+				]
+			: [
+					'/bin/sh',
+					'-c',
+					'[ -n "$1" ] && tmux -S "$1" set-option -p -t "$2" "$3" "$(tty)" \\; wait-for -S "$4" 2>/dev/null; shift 4; exec "$@"',
+					'sh',
+					outerSocket,
+					paneId,
+					CLIENT_TTY_OPTION,
+					frameStartedChannel(paneId),
+					...command,
+				]),
+	],
+	childWindow(),
+	data => {
+		const events = scanner.feed(data);
+		if (events.title !== undefined && events.title !== title) {
+			title = events.title;
+			renderer.requestRender();
+		}
 
-				for (const sequence of events.passthrough)
-					process.stdout.write(sequence);
-				childReplies.write ??= reply => childTerminal.write(reply);
-				for (const query of events.sizeQueries) answerSize(query);
-				framedOutput.receive(events.output);
-			},
-		},
+		for (const sequence of events.passthrough) process.stdout.write(sequence);
+		childReplies.write ??= reply => child.write(reply);
+		for (const query of events.sizeQueries) answerSize(query);
+		framedOutput.receive(events.output);
 	},
 );
 
@@ -431,7 +461,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 	});
 }
 
-childPty.current = child.terminal;
+childPty.current = child;
 process.exitCode = await child.exited;
 graphics.forward(...imageIds.deleteAll());
 leaveKeypadMode();

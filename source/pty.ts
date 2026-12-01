@@ -7,7 +7,13 @@
 
 import {Buffer} from 'node:buffer';
 import {cc, ptr} from 'bun:ffi';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+	createReadStream,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+	writeSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
@@ -153,4 +159,67 @@ export function spawnOnPty(pty: Pty, argv: string[]): number {
 export function exitStatus(pid: number): number | undefined {
 	const status = libc().pty_reap(pid);
 	return status < 0 ? undefined : status;
+}
+
+/**
+ * A program running on a pty of its own, read and written like Bun's
+ * terminal-backed subprocess but with the pixel size kept in its window size.
+ */
+export class PtyProcess {
+	readonly pid: number;
+	/** Resolves to the exit status once the program has exited. */
+	readonly exited: Promise<number>;
+	private readonly pty: Pty;
+
+	constructor(
+		argv: string[],
+		size: WindowSize,
+		onData: (bytes: Buffer) => void,
+	) {
+		this.pty = openPty(size);
+		this.pid = spawnOnPty(this.pty, argv);
+		const output = createReadStream('', {
+			fd: this.pty.master,
+			autoClose: false,
+			highWaterMark: 1 << 16,
+		});
+		output.on('data', chunk => {
+			onData(chunk as Buffer);
+		});
+		// A master read fails once the program has closed its side; its exit
+		// is read from waitpid.
+		output.on('error', () => undefined);
+		this.exited = new Promise(resolve => {
+			// The pty's other side stays open here, so the master never reads EOF.
+			const timer = setInterval(() => {
+				const status = exitStatus(this.pid);
+				if (status === undefined) return;
+				clearInterval(timer);
+				// Lets the last of the program's output through first.
+				setTimeout(() => {
+					resolve(status);
+				}, 50);
+			}, 50);
+		});
+	}
+
+	write(data: string | Uint8Array): void {
+		writeSync(
+			this.pty.master,
+			typeof data === 'string' ? Buffer.from(data) : data,
+		);
+	}
+
+	resize(size: WindowSize): void {
+		resizePty(this.pty, size);
+	}
+
+	/** Signals the program's session, everything it started included. */
+	kill(signal: NodeJS.Signals): void {
+		try {
+			process.kill(-this.pid, signal);
+		} catch {
+			// The program has already exited.
+		}
+	}
 }
