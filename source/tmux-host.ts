@@ -375,7 +375,7 @@ export function tmuxLayoutSession(
 				},
 				{...deps.closeLayout, ...deps.relaunch},
 			);
-			return {kind: 'done'};
+			return {kind: 'rerun'};
 		},
 
 		async bindSousChefKey(key, command) {

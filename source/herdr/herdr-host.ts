@@ -40,6 +40,7 @@ import {
 import {
 	herdrSessionDefaults,
 	noCompanionMessage,
+	relaunchByClosing,
 	railDimensions,
 	watchRailResize,
 	windowCompanionWidth,
@@ -624,6 +625,19 @@ export function herdrLayoutSession(
 	const hostOutcome = (result: HerdrResult<unknown>): HostOutcome =>
 		result.ok ? {kind: 'done'} : outcomeOf(result.failure);
 
+	const close = async (): Promise<HostOutcome> => {
+		const closed = await closeSplitViewers();
+		let first: HostOutcome = hostOutcome(closed);
+		for (const viewer of Object.values(viewers)) {
+			if (!viewer) continue;
+			const dropped = await closePane(viewer.pane, rpc);
+			if (!dropped.ok && first.kind === 'done')
+				first = outcomeOf(dropped.failure);
+		}
+
+		return first;
+	};
+
 	return {
 		...herdrSessionDefaults('herdr'),
 		railRef: tab.rail,
@@ -816,17 +830,10 @@ export function herdrLayoutSession(
 			};
 		},
 
-		async close() {
-			const closed = await closeSplitViewers();
-			let first: HostOutcome = hostOutcome(closed);
-			for (const viewer of Object.values(viewers)) {
-				if (!viewer) continue;
-				const dropped = await closePane(viewer.pane, rpc);
-				if (!dropped.ok && first.kind === 'done')
-					first = outcomeOf(dropped.failure);
-			}
+		close,
 
-			return first;
+		async relaunch() {
+			return relaunchByClosing(close);
 		},
 	};
 

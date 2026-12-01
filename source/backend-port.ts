@@ -267,6 +267,16 @@ export type SetupOutcome =
 	| {kind: 'standalone'; reason: string}
 	| Unavailable;
 export type HostOutcome = {kind: 'done'} | Failed | Unavailable;
+/**
+ * `rerun`: the rail is starting again in its pane, and this process ends.
+ * `closed`: the host cannot rerun it, so the layout was closed as a quit
+ * closes it, for the person to start the rail again.
+ */
+export type RelaunchOutcome =
+	| {kind: 'rerun'}
+	| {kind: 'closed'}
+	| Failed
+	| Unavailable;
 
 export type SpaceStart = {
 	agent: StartPolicy;
@@ -370,7 +380,7 @@ export type LayoutSession = {
 	 * After an install: rerun the rail as `command` in its own pane, or close
 	 * the layout where it cannot. Ends this process when the rerun starts.
 	 */
-	relaunch(command: string): Promise<HostOutcome>;
+	relaunch(command: string): Promise<RelaunchOutcome>;
 	bindSousChefKey(key: string | null, command: string): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;

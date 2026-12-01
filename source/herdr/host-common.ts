@@ -3,8 +3,10 @@
 
 import type {
 	CompanionWidthSupport,
+	HostOutcome,
 	LayoutEvents,
 	LayoutSession,
+	RelaunchOutcome,
 } from '../backend-port.ts';
 import type {TerminalBackendName} from '../backend.ts';
 import {DEFAULT_GEOMETRY} from '../layout-plan.ts';
@@ -50,29 +52,28 @@ export function windowCompanionWidth(
 	};
 }
 
+/**
+ * Neither host can rerun the rail in its pane, so after an install the
+ * layout is closed as a quit closes it, and the person starts the rail again.
+ */
+export async function relaunchByClosing(
+	close: () => Promise<HostOutcome>,
+): Promise<RelaunchOutcome> {
+	const closed = await close();
+	return closed.kind === 'done' ? {kind: 'closed'} : closed;
+}
+
 export function herdrSessionDefaults(
 	name: Exclude<TerminalBackendName, 'tmux'>,
 ): Pick<
 	LayoutSession,
-	| 'forget'
-	| 'watch'
-	| 'companionWidth'
-	| 'close'
-	| 'relaunch'
-	| 'bindSousChefKey'
-	| 'routeDrops'
+	'forget' | 'watch' | 'companionWidth' | 'bindSousChefKey' | 'routeDrops'
 > {
 	return {
 		// A show always ensures and retargets, so there is nothing to forget.
 		forget() {},
 		watch: watchRailResize,
 		companionWidth: windowCompanionWidth(name),
-		async close() {
-			return {kind: 'done'};
-		},
-		async relaunch() {
-			return {kind: 'done'};
-		},
 		async bindSousChefKey() {
 			return {kind: 'unsupported'};
 		},

@@ -305,6 +305,17 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 	});
 }
 
+// Neither herdr host can rerun the rail in its pane, and an update that left
+// the viewers up would leave them on a rail that is gone.
+test('herdr: an update closes the viewers for the person to start the rail again', async () => {
+	const {herdr, backend} = await herdrBackend();
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+
+	expect(await session.relaunch('pappardelle')).toEqual({kind: 'closed'});
+	expect(herdr.railTab().map(pane => pane.label)).toEqual(['rail']);
+});
+
 test('herdr: focus puts the keyboard in the pane asked for', async () => {
 	const {herdr, backend} = await herdrBackend();
 	const session = await readySession(backend.layout);

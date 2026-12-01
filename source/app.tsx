@@ -568,13 +568,22 @@ export default function App({
 		runUpdateScript({waitOnFailure: true});
 		// Reruns the TUI through the shim the installer just rewrote (which
 		// still points at the old build after a failed install).
-		await layout?.relaunch(
+		const relaunched = await layout?.relaunch(
 			installedLaunchCommand({
 				execPath: process.execPath,
 				cliPath: cliFilePath(),
 				home: homedir(),
 			}),
 		);
+		if (relaunched?.kind === 'closed')
+			console.log('Run pappardelle to start the updated rail.');
+		else if (
+			relaunched?.kind === 'failed' ||
+			relaunched?.kind === 'unavailable'
+		)
+			console.error(
+				`Could not close the layout: ${relaunched.reason}. Run pappardelle to start the updated rail.`,
+			);
 		// eslint-disable-next-line unicorn/no-process-exit
 		process.exit(0);
 	}, [layout, renderer]);

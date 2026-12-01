@@ -44,6 +44,7 @@ import {
 	herdrSessionDefaults,
 	noCompanionMessage,
 	railDimensions,
+	relaunchByClosing,
 	windowCompanionWidth,
 } from './host-common.ts';
 import {
@@ -376,6 +377,13 @@ function appLayoutSession(
 		return {kind: 'done'};
 	};
 
+	// The panes are the window's, and the person's other spaces and tabs
+	// live in it: quitting must not close any of them.
+	const close = async (): Promise<HostOutcome> => {
+		await dropMessages(['agent', 'companion']);
+		return {kind: 'done'};
+	};
+
 	return {
 		...herdrSessionDefaults('herdr-app'),
 		railRef: panes.rail,
@@ -444,11 +452,10 @@ function appLayoutSession(
 			};
 		},
 
-		// The panes are the window's, and the person's other spaces and tabs
-		// live in it: quitting must not close any of them.
-		async close() {
-			await dropMessages(['agent', 'companion']);
-			return {kind: 'done'};
+		close,
+
+		async relaunch() {
+			return relaunchByClosing(close);
 		},
 	};
 }
