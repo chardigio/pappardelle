@@ -3058,7 +3058,7 @@ export default function App({
 					savedProfileFor={savedProfileFor}
 					availableWidth={termDimensions.cols}
 					availableHeight={dialogHeight}
-					isInTmux={popupAvailable}
+					hasPopup={popupAvailable}
 				/>
 			) : killDoneTargets !== null ? (
 				<ConfirmDialog
