@@ -12,6 +12,7 @@ import {startIsolatedCore} from '../../test/helpers/isolated-hc.ts';
 import {companionPanesContract} from '../../test/helpers/companion-panes-contract.ts';
 import {runtimeContract} from '../../test/helpers/runtime-contract.ts';
 import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
+import {unreachableHerdrRuntime} from '../../test/helpers/unreachable-runtime.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
@@ -22,7 +23,7 @@ import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
 import {watchAgentReports} from './report-watch.ts';
 import {HC_INSTALL_HINT} from './cli.ts';
-import {CoreConnection, coreStarter, type CoreEvents} from './client.ts';
+import type {CoreEvents} from './client.ts';
 import {findTerminalsByLabels, KIND_LABEL, SPACE_LABEL} from './terminals.ts';
 
 function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
@@ -126,19 +127,13 @@ test('after the core restarts, the agent is relaunched and nothing is typed into
 );
 
 test('with hc missing, starting an agent is unavailable with the way to install it', async () => {
-	const socket = path.join(tempDir('hcmiss-'), 'c.sock');
-	const core = new CoreConnection({
-		socket,
-		start: coreStarter(socket, {
-			executable: path.join(tempDir('nohc-'), 'hc'),
-		}),
-	});
-	teardown(() => {
-		core.close();
-	});
-	const {space, start} = harness(core);
-
-	const ensured = await herdrRuntimeOn(core).ensureAgent(space, start);
+	const ensured = await unreachableHerdrRuntime().ensureAgent(
+		{repo: 'r', key: 'K-1'},
+		{
+			kind: 'start',
+			prepare: async () => unreachable('nothing starts without a core'),
+		},
+	);
 	expect(ensured.kind).toBe('unavailable');
 	expect(ensured.kind === 'unavailable' && ensured.reason).toContain(
 		HC_INSTALL_HINT,
