@@ -7,6 +7,7 @@ import path from 'node:path';
 import type {
 	CompanionListing,
 	CompanionPane,
+	HostOutcome,
 	LayoutHost,
 	LayoutSession,
 	SpaceRef,
@@ -41,6 +42,7 @@ import {
 } from './failure.ts';
 import {
 	herdrSessionDefaults,
+	noCompanionMessage,
 	railDimensions,
 	windowCompanionWidth,
 } from './host-common.ts';
@@ -350,6 +352,30 @@ function appLayoutSession(
 		return outcomeOf(placed.failure);
 	};
 
+	// A pane's own terminal is a shell the person may use, so the text
+	// runs in a terminal of its own that the pane shows instead.
+	const showMessageIn = async (
+		role: ViewerRole,
+		message: string,
+	): Promise<HostOutcome> => {
+		const pane = panes[role];
+		if (!pane || !deps.env.terminalId) return {kind: 'done'};
+		if (role === 'companion') {
+			main = null;
+			const closed = await closeSplitPanes();
+			if (!closed.ok) return outcomeOf(closed.failure);
+		}
+
+		const ran = await runMessage(message, deps.env.terminalId, core);
+		if (!ran.ok) return outcomeOf(ran.failure);
+		const showed = await showAndDraw(ran.value.address, pane, deps);
+		await dropMessages([role]);
+		messages.set(role, ran.value);
+		if (!showed.ok) return outcomeOf(showed.failure);
+		await giveRailKeys();
+		return {kind: 'done'};
+	};
+
 	return {
 		...herdrSessionDefaults('herdr-app'),
 		railRef: panes.rail,
@@ -365,6 +391,17 @@ function appLayoutSession(
 			main =
 				address.ok && address.value ? {session, address: address.value} : null;
 			await dropMessages(main ? ['agent', 'companion'] : ['agent']);
+			if (!main && panes.companion) {
+				const messaged = await showMessageIn(
+					'companion',
+					noCompanionMessage(space.key),
+				);
+				if (messaged.kind !== 'done')
+					log.warn(
+						`Could not say ${space.key} has no companion: ${messaged.reason}`,
+					);
+			}
+
 			const listing = await deps.runtime.companionPanes.list(space);
 			if (listing.kind !== 'unavailable')
 				splitsShown(space, await placeSplits(space, listing));
@@ -393,26 +430,7 @@ function appLayoutSession(
 			return focused.ok ? {kind: 'done'} : outcomeOf(focused.failure);
 		},
 
-		// A pane's own terminal is a shell the person may use, so the text
-		// runs in a terminal of its own that the pane shows instead.
-		async showMessage(role, message) {
-			const pane = panes[role];
-			if (!pane || !deps.env.terminalId) return {kind: 'done'};
-			if (role === 'companion') {
-				main = null;
-				const closed = await closeSplitPanes();
-				if (!closed.ok) return outcomeOf(closed.failure);
-			}
-
-			const ran = await runMessage(message, deps.env.terminalId, core);
-			if (!ran.ok) return outcomeOf(ran.failure);
-			const showed = await showAndDraw(ran.value.address, pane, deps);
-			await dropMessages([role]);
-			messages.set(role, ran.value);
-			if (!showed.ok) return outcomeOf(showed.failure);
-			await giveRailKeys();
-			return {kind: 'done'};
-		},
+		showMessage: showMessageIn,
 
 		// The columns were sized once, at setup: a border the person dragged
 		// stays where they put it, and the plan reported is the one built.

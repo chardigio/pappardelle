@@ -400,6 +400,68 @@ test('herdr-app: a space that cannot be shown leaves no viewer on the space show
 	expect(messages.ok && messages.value.terminals).toEqual([]);
 });
 
+/** A space whose agent starts and whose companion cannot. */
+function agentOnlyRequest(): ShowRequest {
+	const started = startingRequest();
+	return {
+		start: async () => ({
+			...(await started.start()),
+			companion: {
+				kind: 'start',
+				prepare: async () => ({kind: 'failed', reason: 'no companion here'}),
+			},
+		}),
+	};
+}
+
+// Typing into a companion viewer left on the space shown before would reach
+// that space's companion.
+test('herdr: a space whose companion did not start leaves no companion viewer on the space shown before', async () => {
+	const {herdr, backend} = await herdrBackend();
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+
+	const other: SpaceRef = {repo: space.repo, key: 'HC-2'};
+	expect(await session.show(other, agentOnlyRequest())).toEqual({
+		kind: 'shown',
+	});
+
+	const companion = herdr.railTab().find(pane => pane.label === 'companion')!;
+	expect(companion.command?.[0]).not.toBe('hc');
+	expect(companion.command?.join(' ')).toContain(
+		'HC-2 has no companion running',
+	);
+});
+
+test('herdr-app: a space whose companion did not start leaves no companion viewer on the space shown before', async () => {
+	const {core} = await windowCore();
+	const window = fakeWindow();
+	const backend = createBackend(
+		'herdr-app',
+		herdrDeps(
+			window.core(core),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
+	);
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	const companion = window.panes()[2];
+
+	const other: SpaceRef = {repo: space.repo, key: 'HC-2'};
+	expect(await session.show(other, agentOnlyRequest())).toEqual({
+		kind: 'shown',
+	});
+
+	const shownThere = await core.call<{labels: Record<string, string>}>(
+		'terminal.get',
+		{terminal: window.showing.get(companion!)},
+	);
+	expect(shownThere.ok && shownThere.value.labels[VIEWER_ROLE_LABEL]).toBe(
+		'message',
+	);
+});
+
 test('herdr: a viewer whose program exited is made again at the next show', async () => {
 	const {herdr, backend} = await herdrBackend();
 	const session = await readySession(backend.layout);

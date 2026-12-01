@@ -9,6 +9,14 @@ import type {
 import type {TerminalBackendName} from '../backend.ts';
 import {DEFAULT_GEOMETRY} from '../layout-plan.ts';
 
+/**
+ * What the companion viewer shows for a space whose companion did not start.
+ * The start already failed, and its reason is in the rail's error list.
+ */
+export function noCompanionMessage(key: string): string {
+	return `${key} has no companion running\n\ne in the rail shows why`;
+}
+
 /** The rail's own pane, which the TUI draws into. */
 export function railDimensions(): {rows: number; cols: number} {
 	return {

@@ -39,6 +39,7 @@ import {
 } from './failure.ts';
 import {
 	herdrSessionDefaults,
+	noCompanionMessage,
 	railDimensions,
 	watchRailResize,
 	windowCompanionWidth,
@@ -844,10 +845,15 @@ export function herdrLayoutSession(
 		if (!agent.ok) return agent;
 		if (!agent.value) return succeeded('no-agent');
 		const targets: Array<[ViewerRole, ViewerTarget]> = [['agent', agent.value]];
-		if (companion && viewers.companion) {
-			const main = await current(sessions.companion);
+		if (viewers.companion) {
+			const main = companion
+				? await current(sessions.companion)
+				: succeeded(null);
 			if (!main.ok) return main;
-			if (main.value) targets.push(['companion', main.value]);
+			targets.push([
+				'companion',
+				main.value ?? {kind: 'message', text: noCompanionMessage(space.key)},
+			]);
 		}
 
 		return pointAndSize(targets, request.signal);
