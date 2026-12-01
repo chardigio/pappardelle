@@ -12,6 +12,8 @@ export type FakeTerminal = {
 	state: 'live' | 'finished';
 	labels: Record<string, string>;
 	argv?: readonly string[];
+	keep?: boolean;
+	reason?: string | null;
 	created_ms?: number;
 	foreground?: {name: string; cwd: string} | null;
 	/** What the program reported of itself over OSC 7501; set by a test. */
@@ -29,6 +31,9 @@ export type FakeTerminal = {
  * reported itself blocked is refused. Text sent to a live terminal is kept in
  * `sent`, keys pressed in `pressed`, and every method called in `methods`.
  * With `echo`, every program shows the text sent to it, as `cat` would.
+ * `restart` stops and starts the core as `hc server stop` and the next call
+ * do: a terminal run with `keep` comes back at its address as a login shell,
+ * any other finishes.
  */
 export async function terminalCore(
 	seed: Array<Omit<FakeTerminal, 'address'>> = [],
@@ -69,6 +74,7 @@ export async function terminalCore(
 						state: 'live',
 						labels: params['labels'] as Record<string, string>,
 						...(argv ? {argv} : {}),
+						keep: params['keep'] === true,
 						created_ms: Date.now(),
 						foreground: {name: path.basename(argv?.[0] ?? 'zsh'), cwd},
 					}),
@@ -155,7 +161,36 @@ export async function terminalCore(
 		}
 	});
 
-	return {terminals, sent, pressed, methods, socket, core: connection(socket)};
+	const restart = () => {
+		for (const terminal of terminals) {
+			if (terminal.state !== 'live') continue;
+			if (terminal.keep) {
+				Object.assign(terminal, {
+					argv: ['/bin/zsh', '-l'],
+					foreground: {name: 'zsh', cwd: terminal.cwd},
+					reported: false,
+					status: null,
+				});
+			} else {
+				Object.assign(terminal, {
+					state: 'finished',
+					reason: 'server_stop',
+					foreground: null,
+					status: null,
+				});
+			}
+		}
+	};
+
+	return {
+		terminals,
+		sent,
+		pressed,
+		methods,
+		socket,
+		restart,
+		core: connection(socket),
+	};
 }
 
 /** A connection to `socket` whose core start does nothing, closed when the test ends. */

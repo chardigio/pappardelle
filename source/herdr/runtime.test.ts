@@ -84,6 +84,45 @@ runtimeContract(
 	process.env[TEST_REAL_HC] ? test : test.skip,
 );
 
+// hc puts a login shell in place of a `keep` terminal's program when its core
+// restarts. Text sent there would run as shell commands.
+async function agentAfterCoreRestart(
+	{core, restart}: {core: Core; restart: () => void | Promise<void>},
+	sent: () => readonly string[],
+) {
+	const {runtime, space, start} = harness(core);
+	expect(await runtime.ensureAgent(space, start)).toEqual({kind: 'started'});
+	await restart();
+
+	expect(await runtime.submitText(space, 'echo hi')).toEqual({
+		kind: 'no-session',
+	});
+	expect(sent()).toEqual([]);
+	const live = await runtime.liveSpaces(space.repo);
+	expect(live.kind === 'live' && live.keys.has(space.key)).toBe(false);
+	const facts = await runtime.agentFacts(space);
+	expect(facts.kind === 'agent' && !facts.facts.exited).toBe(false);
+
+	expect(await runtime.ensureAgent(space, start)).toEqual({kind: 'started'});
+	const relaunched = await runtime.agentFacts(space);
+	expect(relaunched.kind === 'agent' && relaunched.facts.exited).toBe(false);
+	expect(await runtime.submitText(space, 'hi')).toEqual({kind: 'sent'});
+}
+
+test('after the core restarts, the agent is relaunched and nothing is typed into a shell', async () => {
+	const fake = await terminalCore();
+	await agentAfterCoreRestart(fake, () => fake.sent.map(each => each.text));
+});
+
+(process.env[TEST_REAL_HC] ? test : test.skip)(
+	'after an isolated core restarts, the agent is relaunched and nothing is typed into a shell',
+	async () => {
+		const isolated = await startIsolatedCore();
+		await agentAfterCoreRestart(isolated, () => []);
+	},
+	30_000,
+);
+
 // A split's shell must not read the user's own rc files.
 function splitShell() {
 	setTestEnv('SHELL', '/bin/sh');

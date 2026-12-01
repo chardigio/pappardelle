@@ -119,9 +119,13 @@ async function ensureTerminal(
 }
 
 /**
- * Start a space's agent unless one is already live, with `keep` so a lost
- * program leaves a shell rather than a dead pane. An empty argv leaves the
+ * Start a space's agent unless one is already live. An empty argv leaves the
  * terminal's own shell, as `--no-agent` does under tmux.
+ *
+ * Not with hc's `keep`: it puts a login shell in place of a program lost to a
+ * signal or a core restart, which would pass for a live agent and run the next
+ * prompt as shell commands. Finished instead, the agent is relaunched with
+ * resume, as when its terminal is gone.
  */
 export async function ensureHerdrAgentSession(
 	space: SpaceRef,
@@ -139,7 +143,6 @@ export async function ensureHerdrAgentSession(
 				...(launch.argv.length === 0 ? {} : {argv: launch.argv}),
 				cwd: launch.cwd,
 				env: launch.env,
-				keep: true,
 			},
 			core,
 		),
@@ -166,7 +169,6 @@ export async function ensureHerdrCompanionSession(
 				...(launch.argv.length === 0 ? {} : {argv: launch.argv}),
 				cwd: launch.cwd,
 				env: launch.env,
-				keep: true,
 			},
 			core,
 		),

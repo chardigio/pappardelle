@@ -232,7 +232,6 @@ export function herdrCompanionPanes(deps: {
 					...(argv.length === 0 ? {} : {argv}),
 					cwd,
 					env,
-					keep: true,
 					extraLabels: labels,
 				},
 				core,

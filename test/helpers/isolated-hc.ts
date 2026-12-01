@@ -10,6 +10,8 @@ export type IsolatedCore = {
 	/** The env an `hc` command needs to reach this core and no other. */
 	env: NodeJS.ProcessEnv;
 	core: CoreConnection;
+	/** `hc server stop`; the next call starts the core again. */
+	restart: () => Promise<void>;
 };
 
 /**
@@ -43,5 +45,12 @@ export async function startIsolatedCore(): Promise<IsolatedCore> {
 		});
 		if (!stopped.ok) throw new Error(describeFailure(stopped.failure));
 	});
-	return {socket, env, core};
+	const restart = async () => {
+		const stopped = await runJsonCli('hc', ['server', 'stop', '--json'], {
+			env,
+		});
+		if (!stopped.ok) throw new Error(describeFailure(stopped.failure));
+	};
+
+	return {socket, env, core, restart};
 }

@@ -188,8 +188,6 @@ export type RunTerminalOptions = {
 	line?: string;
 	cwd: string;
 	env?: Readonly<Record<string, string>>;
-	/** Replace a lost program with a shell instead of rerunning it. */
-	keep?: boolean;
 	/** Initial size, so a program that queries it at start gets a sane answer. */
 	size?: {cols: number; rows: number};
 	/**
@@ -218,7 +216,6 @@ export async function runTerminal(
 			...options.extraLabels,
 		},
 		env: options.env ?? {},
-		keep: options.keep ?? false,
 		// A child of the rail would end with it; a space's program must not.
 		no_parent: true,
 		// Nothing types notes about these into the user's own terminal.
