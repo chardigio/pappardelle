@@ -125,8 +125,10 @@ import {
 	type ConfigLoad,
 	type KeybindingConfig,
 	type PappardelleConfig,
+	type ResolvedCompanionSplit,
 	type ResolvedWatchlist,
 } from './config.ts';
+import {seedCompanionSplits} from './companion.ts';
 import {useSpaceSelection} from './use-space-selection.ts';
 import {
 	buildRailRows,
@@ -1104,7 +1106,11 @@ export default function App({
 			worktreePath: string | undefined;
 			label: string | undefined;
 			signal: AbortSignal;
-		}): ShowRequest => {
+		}): {
+			request: ShowRequest;
+			/** The splits the space's companion starts with, read only when it was never seeded. */
+			configuredSplits: () => ResolvedCompanionSplit[] | undefined;
+		} => {
 			const stored = () =>
 				storedLaunchOf(target.key, {spaceState, agentSessions});
 			const viewerTitle = (load: ConfigLoad) =>
@@ -1113,7 +1119,7 @@ export default function App({
 					target.label ?? target.key,
 				);
 			let started: ConfigLoad | undefined;
-			return {
+			const request: ShowRequest = {
 				signal: target.signal,
 				label: viewerTitle(latestConfigLoad.current ?? configLoad),
 				async start() {
@@ -1136,10 +1142,11 @@ export default function App({
 						title: () => viewerTitle(load),
 					};
 				},
-				seedSplits() {
+			};
+			return {
+				request,
+				configuredSplits() {
 					const load = started ?? readConfig();
-					// Without a config there are no splits to seed, and an invalid
-					// one is seeded once it is fixed.
 					return load.kind === 'valid'
 						? getCompanionSplits(
 								load.config,
@@ -1187,18 +1194,28 @@ export default function App({
 					return;
 				}
 
-				const shown = await layout.show(
-					{repo: repoName, key: selectedSpaceName},
-					showRequest({
-						key: selectedSpaceName,
-						issueTitle: selectedIssueTitle,
-						worktreePath: selectedWorktreePath,
-						label: selectedSpace ? railLabel(selectedSpace) : undefined,
-						signal,
-					}),
-				);
+				const space = {repo: repoName, key: selectedSpaceName};
+				const {request, configuredSplits} = showRequest({
+					key: selectedSpaceName,
+					issueTitle: selectedIssueTitle,
+					worktreePath: selectedWorktreePath,
+					label: selectedSpace ? railLabel(selectedSpace) : undefined,
+					signal,
+				});
+				const shown = await layout.show(space, request);
 				shownSpaceRef.current =
 					shown.kind === 'shown' ? selectedSpaceName : null;
+				// The companion may be new, or made by idow, and start its
+				// configured splits now.
+				if (shown.kind === 'shown' && !signal.aborted) {
+					const started = await seedCompanionSplits(
+						backend.runtime.companionPanes,
+						space,
+						configuredSplits,
+					);
+					if (started && !signal.aborted) await layout.syncSplits(space);
+				}
+
 				if (shown.kind === 'shown' && !signal.aborted) {
 					viewSettleTimer.current = setTimeout(() => {
 						setViewed(selectedSpaceName);
@@ -1231,6 +1248,7 @@ export default function App({
 		attachmentTask,
 		attachmentRevision,
 		setViewed,
+		backend.runtime.companionPanes,
 	]);
 
 	// Initialize panes with empty state message on first load

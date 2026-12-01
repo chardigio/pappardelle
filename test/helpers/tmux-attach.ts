@@ -1,9 +1,5 @@
 import {EXISTING_ONLY, resolveSpaceLaunch} from '../../source/agent-launch.ts';
-import {
-	getCompanionSplits,
-	readConfig,
-	type ConfigLoad,
-} from '../../source/config.ts';
+import type {ConfigLoad} from '../../source/config.ts';
 import {agentFrameTitle} from '../../source/config-launch-flags.ts';
 import {readReportedConfig} from '../../source/config-report.ts';
 import {
@@ -38,7 +34,6 @@ export async function attachToSpace(
 ): Promise<boolean> {
 	const name = options.label ?? issueKey;
 	const stored = () => storedLaunch(issueKey);
-	let started: ConfigLoad | undefined;
 	const shown = await showInViewers(
 		{listPaneId: listPaneId ?? '', agentViewerPaneId, companionViewerPaneId},
 		issueKey,
@@ -56,7 +51,6 @@ export async function attachToSpace(
 			async start() {
 				const load = readReportedConfig();
 				latestConfigLoad = load;
-				started = load;
 				const launch = resolveSpaceLaunch(issueKey, issueTitle, load, stored());
 				return {
 					...(launch.kind === 'held-back'
@@ -74,12 +68,6 @@ export async function attachToSpace(
 					title: () =>
 						agentFrameTitle(spaceAgentName(load, issueKey, issueTitle), name),
 				};
-			},
-			seedSplits() {
-				const load = started ?? readConfig();
-				return load.kind === 'valid'
-					? getCompanionSplits(load.config, issueTitle, stored().profile)
-					: undefined;
 			},
 		},
 	);

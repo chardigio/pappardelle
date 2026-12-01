@@ -4,6 +4,7 @@
 
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {mainRepoRootIfKnown} from './agent-launch.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
 import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
@@ -174,6 +175,7 @@ export function createBackend(
 				core,
 				address: deps.env.core,
 				terminalId: deps.env.terminalId,
+				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
 			});
 			return {
 				name,
@@ -198,6 +200,7 @@ export function createBackend(
 				core,
 				address: deps.env.core,
 				terminalId: deps.env.terminalId,
+				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
 			});
 			return {
 				name,

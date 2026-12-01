@@ -39,7 +39,6 @@ function plainShell(cwd: string): StartPolicy {
 			launch: companionLaunch({repo: 'r', key: 'K-1'}, cwd, '', {
 				backend: 'herdr',
 				mainRepoRoot: () => undefined,
-				worktreePath: () => null,
 			}),
 		}),
 	};

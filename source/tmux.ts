@@ -129,7 +129,6 @@ import {
 	getListLayout,
 	getPaneWidths,
 	getRepoName,
-	type ResolvedCompanionSplit,
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
@@ -165,7 +164,7 @@ import {
 	splitTargets,
 	splitSessionName,
 	splitSignature,
-	type CompanionListing,
+	type SplitSessionListing,
 	type CompanionSplit,
 	type SplitDirection,
 } from './companion-splits.ts';
@@ -2300,8 +2299,6 @@ export type ViewerRequest = {
 	/** The agent frame's title on a switch that starts nothing. */
 	title: string;
 	start: () => Promise<SpaceStart>;
-	/** The splits a companion never seeded starts with, read only when one is needed. */
-	seedSplits?: () => ResolvedCompanionSplit[] | undefined;
 };
 
 // What tmux says of a pane that no longer exists; the wording depends on the
@@ -2384,7 +2381,6 @@ export async function showInViewers(
 					// stay on screen. The next attach's sync waits for this one.
 					run: request.run ?? runTmux,
 					listing,
-					seed: request.seedSplits,
 				},
 			);
 		} catch (err) {
@@ -2800,52 +2796,11 @@ async function listCompanionSessions(run: AsyncTmuxRunner): Promise<string> {
 async function listCompanion(
 	companionSession: string,
 	run: AsyncTmuxRunner,
-): Promise<CompanionListing> {
+): Promise<SplitSessionListing> {
 	return parseCompanionListing(
 		await listCompanionSessions(run),
 		companionSession,
 	);
-}
-
-/**
- * Start the configured splits once per companion session, so a split the
- * user closes stays closed. They're ordered as listed. One that fails to
- * start is tried again at the next attach. Returns whether it started any.
- */
-async function seedCompanionSplits(
-	identity: SpaceIdentity,
-	splits: CompanionSplit[],
-	configured: ResolvedCompanionSplit[],
-	run: AsyncTmuxRunner,
-): Promise<boolean> {
-	const order = Date.now();
-	let failed = false;
-	let started = false;
-	for (const [index, split] of configured.entries()) {
-		if (splits.some(existing => existing.name === split.name)) continue;
-		const result = createCompanionSplit(identity, {
-			...split,
-			order: order + index,
-		});
-		if (result.ok) {
-			started = true;
-		} else {
-			failed = true;
-			log.warn(
-				`Failed to start companion split ${split.name} for ${identity.key}: ${result.reason}`,
-			);
-		}
-	}
-
-	if (!failed) {
-		await run(
-			innerTmuxArgs(
-				splitOptionArgs(identity.tmux.companionSession, 'seeded', 1),
-			),
-		);
-	}
-
-	return started;
 }
 
 export type SplitSyncOutcome = 'applied' | 'deferred' | 'no-pane';
@@ -2863,8 +2818,6 @@ export async function syncCompanionSplits(
 	issueKey: string,
 	options: {
 		run?: AsyncTmuxRunner;
-		/** The splits to start with, or undefined to leave the companion unseeded for now. */
-		seed?: () => ResolvedCompanionSplit[] | undefined;
 		/** The inner sessions in SPLIT_LIST_FORMAT, when the caller just listed them. */
 		listing?: string;
 	} = {},
@@ -2873,17 +2826,10 @@ export async function syncCompanionSplits(
 	const identity = storedIdentity(issueKey);
 	if (!identity) return 'no-pane';
 	const {companionSession} = identity.tmux;
-	const listing = parseCompanionListing(
+	const {splits} = parseCompanionListing(
 		options.listing ?? (await listCompanionSessions(run)),
 		companionSession,
 	);
-	let {splits} = listing;
-	const seed =
-		listing.companion && !listing.companion.seeded
-			? options.seed?.()
-			: undefined;
-	if (seed && (await seedCompanionSplits(identity, splits, seed, run)))
-		({splits} = await listCompanion(companionSession, run));
 
 	// rebuildLayout takes the split panes down with the companion pane.
 	if (!layout.companionViewerPaneId && shownSplits.length === 0)

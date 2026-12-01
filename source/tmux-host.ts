@@ -222,6 +222,8 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 		statusReportDepth() {
 			return env.tmux.socket ? TUI_TMUX_DEPTH : 0;
 		},
+
+		companionWidth: {kind: 'adjustable'},
 	};
 }
 
@@ -267,7 +269,6 @@ export function tmuxLayoutSession(
 				run: deps.run,
 				title: request.label ?? space.key,
 				start: request.start,
-				seedSplits: request.seedSplits,
 			});
 		},
 

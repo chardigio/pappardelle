@@ -28,9 +28,11 @@ export type FakeTerminal = {
  * newest terminal, `rm` refuses a live one, and a send to a program that
  * reported itself blocked is refused. Text sent to a live terminal is kept in
  * `sent`, keys pressed in `pressed`, and every method called in `methods`.
+ * With `echo`, every program shows the text sent to it, as `cat` would.
  */
 export async function terminalCore(
 	seed: Array<Omit<FakeTerminal, 'address'>> = [],
+	options: {echo?: boolean} = {},
 ) {
 	const terminals: FakeTerminal[] = [];
 	const sent: Array<{name: string; text: string}> = [];
@@ -100,6 +102,10 @@ export async function terminalCore(
 				}
 
 				sent.push({name: terminal.name, text: String(params['text'])});
+				if (options.echo) {
+					terminal.screen = `${terminal.screen ?? ''}${String(params['text'])}\n`;
+				}
+
 				return {result: {}};
 			}
 

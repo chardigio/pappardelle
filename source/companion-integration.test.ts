@@ -6,6 +6,8 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {expect, beforeAll, afterAll} from 'bun:test';
 import {hasTmux, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
+import type {CompanionPanes} from './backend-port.ts';
 import {
 	closeCompanionPane,
 	CompanionError,
@@ -16,6 +18,7 @@ import {
 	sendCompanionKeys,
 } from './companion.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
+import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 
@@ -41,7 +44,7 @@ function tmux(...args: string[]): string {
 	return r.stdout.trim();
 }
 
-const deps = {runner};
+const SPACE = {repo: 'itest', key: 'KEY-1'};
 const COMPANION = 'companion-itest-KEY-1';
 const AGENT = 'agent-itest-KEY-1';
 
@@ -71,11 +74,17 @@ beforeAll(() => {
 // tmux.ts names a space's sessions from the stores, as idow names them when
 // it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
+let panes: CompanionPanes;
 beforeAll(() => {
-	testTmuxState({
+	const state = testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: 'itest',
 		spaces: ['KEY-1'],
+	});
+	panes = tmuxCompanionPanes({
+		identities: state.daos.spaceIdentities,
+		run: runner,
+		inner: runner,
 	});
 });
 afterAll(async () => {
@@ -98,56 +107,66 @@ tmuxTest('companion verbs on a real tmux server', async () => {
 	const agentPidBefore = agentPid();
 
 	expect(
-		runInCompanion(
-			'KEY-1',
-			{pane: 'side', split: 'down', size: '30%', command: 'sleep 600'},
-			deps,
-		).created,
-	).toBe(true);
+		await runInCompanion(panes, SPACE, {
+			pane: 'side',
+			split: 'down',
+			size: '30%',
+			command: 'sleep 600',
+		}),
+	).toStrictEqual({kind: 'created'});
 	expect(sessions().includes(SIDE)).toBe(true);
 	expect(panesOf(COMPANION).length).toBe(1);
 
 	// Running the same pane again replaces it instead of adding a split.
-	const again = runInCompanion(
-		'KEY-1',
-		{pane: 'side', split: 'right', command: 'sleep 601'},
-		deps,
-	);
-	expect(again.created).toBe(false);
-	expect(sessions().filter(name => name.startsWith(COMPANION)).length).toBe(2);
-	const side = listCompanion('KEY-1', deps).find(p => p.name === 'side')!;
-	expect(side).toMatchObject({split: 'down', size: '30%'});
-	const sideCommand = () =>
-		listCompanion('KEY-1', deps).find(p => p.name === 'side')!.startCommand;
-	await until(() => sideCommand().includes('sleep 601'), {
-		frame: sideCommand,
-		timeoutMs: REAL_TMUX_TIMEOUT_MS,
+	const again = await runInCompanion(panes, SPACE, {
+		pane: 'side',
+		split: 'right',
+		command: 'sleep 601',
 	});
+	expect(again).toStrictEqual({kind: 'restarted', replaced: false});
+	expect(sessions().filter(name => name.startsWith(COMPANION)).length).toBe(2);
+	const side = async () => {
+		const listed = await listCompanion(panes, SPACE);
+		return listed.find(p => p.name === 'side')!;
+	};
+	expect(await side()).toMatchObject({split: 'down', size: '30%'});
+	let sideCommand = '';
+	await until(
+		async () => {
+			const pane = await side();
+			sideCommand = pane.startCommand;
+			return sideCommand.includes('sleep 601');
+		},
+		{frame: () => sideCommand, timeoutMs: REAL_TMUX_TIMEOUT_MS},
+	);
 	expect(
 		tmux('display-message', '-p', '-t', `=${SIDE}:`, '#{pane_current_path}'),
 	).toBe(dir);
 
-	sendCompanionKeys(
-		'KEY-1',
-		{pane: 'main', text: 'hello-companion', keys: [], enter: true},
-		deps,
-	);
-	const mainText = () =>
-		readCompanionPane('KEY-1', {pane: 'main', lines: 20}, deps);
-	await until(() => mainText().includes('hello-companion'), {
-		frame: mainText,
-		timeoutMs: REAL_TMUX_TIMEOUT_MS,
+	await sendCompanionKeys(panes, SPACE, {
+		pane: 'main',
+		text: 'hello-companion',
+		keys: [],
+		enter: true,
 	});
-
-	resizeCompanionPane('KEY-1', {pane: 'side', size: 5}, deps);
-	expect(listCompanion('KEY-1', deps).find(p => p.name === 'side')?.size).toBe(
-		5,
+	let mainText = '';
+	await until(
+		async () => {
+			mainText = await readCompanionPane(panes, SPACE, {
+				pane: 'main',
+				lines: 20,
+			});
+			return mainText.includes('hello-companion');
+		},
+		{frame: () => mainText, timeoutMs: REAL_TMUX_TIMEOUT_MS},
 	);
 
-	expect(() => closeCompanionPane('KEY-1', 'main', deps)).toThrow(
-		CompanionError,
-	);
-	closeCompanionPane('KEY-1', 'side', deps);
+	await resizeCompanionPane(panes, SPACE, {pane: 'side', size: 5});
+	const resized = await side();
+	expect(resized.size).toBe(5);
+
+	await rejectionOf(closeCompanionPane(panes, SPACE, 'main'), CompanionError);
+	await closeCompanionPane(panes, SPACE, 'side');
 	expect(sessions().includes(SIDE)).toBe(false);
 	expect(panesOf(COMPANION).length).toBe(1);
 

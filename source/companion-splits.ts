@@ -1,6 +1,7 @@
-// A companion split is a tmux session of its own next to the space's
-// companion session, so the TUI can show it in a framed pane of its own.
-// Its arrangement lives in session options, read back in one list-sessions:
+// A companion's panes, named: `main`, the companion's own program, and the
+// splits beside it. Under tmux a split is a session of its own next to the
+// space's companion session, so the TUI can show it in a framed pane of its
+// own. Its arrangement lives in session options, read back in one list-sessions:
 // @pappa_split is the way it was split off main, @pappa_size its size along
 // that axis, and @pappa_order when it was made, so the TUI replays the splits
 // in the order they were made.
@@ -86,7 +87,7 @@ const LIST_FIELDS = [
 
 export const SPLIT_LIST_FORMAT = LIST_FIELDS.join('\t');
 
-export type CompanionListing = {
+export type SplitSessionListing = {
 	/** The companion session itself, or null when it isn't running. */
 	companion: {seeded: boolean} | null;
 	splits: CompanionSplit[];
@@ -96,9 +97,9 @@ export type CompanionListing = {
 export function parseCompanionListing(
 	stdout: string,
 	companionSession: string,
-): CompanionListing {
+): SplitSessionListing {
 	const prefix = splitSessionName(companionSession, '');
-	let companion: CompanionListing['companion'] = null;
+	let companion: SplitSessionListing['companion'] = null;
 	const splits: CompanionSplit[] = [];
 	for (const line of stdout.split('\n')) {
 		const [
@@ -156,7 +157,9 @@ export function splitOptionArgs(
  * size is a resize of the panes already there, and so is when they were
  * made, so two spaces with the same splits share their panes.
  */
-export function splitSignature(splits: readonly CompanionSplit[]): string {
+export function splitSignature(
+	splits: ReadonlyArray<{name: string; split: SplitDirection}>,
+): string {
 	return JSON.stringify(splits.map(split => [split.name, split.split]));
 }
 
@@ -170,7 +173,7 @@ export const MIN_MAIN_PANE = {width: 10, height: 5};
  * `MIN_MAIN_PANE`, and a split with no size takes half of what main has left.
  */
 export function splitTargets(
-	splits: ReadonlyArray<Pick<CompanionSplit, 'split' | 'size'>>,
+	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
 	column: {width: number; height: number},
 ): number[] {
 	const main = {...column};

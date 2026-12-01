@@ -176,7 +176,7 @@ test('with no PAPPARDELLE_SPACE, the worktree path names the space for the serve
 		arguments: {},
 	});
 	expect(result.isError).toBe(true);
-	expect(text(result)).toMatch(/No companion session for KEY-9/);
+	expect(text(result)).toMatch(/No companion running for KEY-9/);
 });
 
 test('link_pr verifies through gh from the source repository and saves the link', async () => {

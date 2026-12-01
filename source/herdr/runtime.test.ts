@@ -8,7 +8,9 @@ import {
 	terminalCore,
 } from '../../test/helpers/fake-terminal-core.ts';
 import {startIsolatedCore} from '../../test/helpers/isolated-hc.ts';
+import {companionPanesContract} from '../../test/helpers/companion-panes-contract.ts';
 import {runtimeContract} from '../../test/helpers/runtime-contract.ts';
+import {setTestEnv} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
@@ -82,6 +84,28 @@ runtimeContract(
 	process.env[TEST_REAL_HC] ? test : test.skip,
 );
 
+// A split's shell must not read the user's own rc files.
+function splitShell() {
+	setTestEnv('SHELL', '/bin/sh');
+}
+
+companionPanesContract('herdr-core (fake)', async () => {
+	splitShell();
+	const {core} = await terminalCore([], {echo: true});
+	return {...harness(core), replaces: true, timeoutMs: 2000};
+});
+
+// hc waits for a quiet screen before it types, a few seconds each time.
+companionPanesContract(
+	'herdr-core (isolated)',
+	async () => {
+		splitShell();
+		const {core} = await startIsolatedCore();
+		return {...harness(core), replaces: true, timeoutMs: 30_000};
+	},
+	process.env[TEST_REAL_HC] ? test : test.skip,
+);
+
 test('an agent that reported itself blocked on a permission is blocked, by its own word', async () => {
 	const {core, terminals} = await terminalCore();
 	const {runtime} = harness(core);
@@ -117,4 +141,23 @@ test('an agent that never reported has no reported status', async () => {
 	await runtime.ensureAgent(space, start);
 	const lookup = await runtime.agentFacts(space);
 	expect(lookup.kind === 'agent' && lookup.facts.reported).toBe(null);
+});
+
+test('a restarted main keeps its labels, so its splits are not seeded again', async () => {
+	const {core, terminals} = await terminalCore();
+	const {runtime, space, start} = harness(core);
+	await runtime.ensureCompanion(space, start);
+	const panes = runtime.companionPanes;
+	expect(await panes.markSeeded(space)).toEqual({kind: 'done'});
+
+	expect(
+		await panes.run(space, 'main', {command: 'htop', split: 'down'}),
+	).toEqual({kind: 'restarted', replaced: true});
+	const listing = await panes.list(space);
+	expect(listing.kind === 'panes' && listing.seeded).toBe(true);
+	// The old run's record is gone, not left finished beside the new one.
+	expect(
+		terminals.filter(terminal => terminal.labels[KIND_LABEL] === 'companion')
+			.length,
+	).toBe(1);
 });

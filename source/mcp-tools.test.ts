@@ -87,7 +87,10 @@ test('companion_press_keys presses names in order', () => {
 			.command,
 	).toMatchObject({
 		verb: 'keys',
-		keys: ['q', 'Escape'],
+		keys: [
+			{kind: 'char', char: 'q'},
+			{kind: 'named', name: 'Escape'},
+		],
 		space: 'STA-1',
 		pane: 'main',
 	});

@@ -364,7 +364,6 @@ export function defaultSuperviseDeps(
 				: {kind: 'not_agy'};
 		},
 		runtime,
-		runner: supervisedInnerTmuxRunner,
 		backend: backendName,
 		railTools: backend.railTools,
 		now,

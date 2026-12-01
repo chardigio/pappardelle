@@ -22,6 +22,11 @@ import {
 	submitToHerdrAgent,
 } from './agent-input.ts';
 import {HC_SEND_TIMEOUT_MS} from './client.ts';
+import {
+	herdrCompanionPanes,
+	removeSplits,
+	type SplitLaunch,
+} from './companion-panes.ts';
 import {describeFailure} from './failure.ts';
 import {
 	cleanupOrphanedHerdrTerminals,
@@ -106,6 +111,7 @@ export function herdrRuntime(deps: {
 	address: CoreAddress;
 	/** The hc terminal this process runs in, if any. */
 	terminalId: string | null;
+	launch: SplitLaunch;
 }): TerminalRuntime {
 	const {core, address, terminalId} = deps;
 	return {
@@ -118,6 +124,8 @@ export function herdrRuntime(deps: {
 		},
 
 		async kill(space) {
+			const splits = await removeSplits(space, core);
+			if (splits.kind !== 'killed') return splits;
 			return killHerdrSpaceSessions(space.key, space.repo, core);
 		},
 
@@ -239,5 +247,7 @@ export function herdrRuntime(deps: {
 		canPress: key => hcKeyName(key) !== null,
 
 		sendLeaseMs: HC_SEND_LEASE_MS,
+
+		companionPanes: herdrCompanionPanes({core, launch: deps.launch}),
 	};
 }

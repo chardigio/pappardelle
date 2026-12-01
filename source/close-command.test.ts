@@ -243,6 +243,7 @@ test('closing a space from inside its own herdr-core terminal hands teardown to 
 		core,
 		address: readBackendEnv({}).core,
 		terminalId: terminals[0]!.address,
+		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
 	});
 	const {deps, events} = fakeDeps({
 		currentSpace: async () => runtime.currentSpace(),

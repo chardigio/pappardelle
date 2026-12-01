@@ -9,8 +9,9 @@
 import type {CliRenderer} from '@opentui/core';
 import type {AgentKey} from './agent-keys.ts';
 import type {TerminalBackendName} from './backend.ts';
-import type {ResolvedCompanionSplit} from './config.ts';
+import type {SplitDirection} from './companion-splits.ts';
 import type {LayoutInputs, PlannedLayout} from './layout-plan.ts';
+import type {PaneWidth} from './layout-sizing.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 
 export type SpaceRef = {repo: string; key: string};
@@ -152,6 +153,87 @@ export type TerminalRuntime = {
 	canPress(key: AgentKey): boolean;
 	/** Above this, a held send lock may be taken over: longer than the runtime's longest send. */
 	sendLeaseMs: number;
+	companionPanes: CompanionPanes;
+};
+
+// ---- Companion panes ----
+
+/**
+ * One of a companion's panes: `main`, the companion's own program, or a split
+ * beside it. `split` and `size` are null for main.
+ */
+export type CompanionPane = {
+	name: string;
+	split: SplitDirection | null;
+	size: PaneWidth | null;
+	/** Where it sits among the splits: they are shown in this order. */
+	order: number;
+	/** The program in its foreground now. */
+	command: string;
+	/** What it was started with. */
+	startCommand: string;
+	cols: number | null;
+	rows: number | null;
+	/** Whether a viewer shows it; null where the runtime cannot tell. */
+	shown: boolean | null;
+};
+/** `seeded`: the configured splits were started once, so a closed one stays closed. */
+export type CompanionListing =
+	| {kind: 'panes'; seeded: boolean; panes: readonly CompanionPane[]}
+	| {kind: 'no-companion'}
+	| Unavailable;
+export type SplitSpec = {
+	command: string;
+	/** Which way a new split comes off main; an existing pane keeps its own. */
+	split: SplitDirection;
+	size?: PaneWidth;
+};
+/**
+ * `replaced`: the pane's program runs under a new terminal, so whatever showed
+ * the old one must show it again.
+ */
+export type RunPaneOutcome =
+	| {kind: 'created'}
+	| {kind: 'restarted'; replaced: boolean}
+	| Failed
+	| Unavailable;
+/** `submit: false` types the text and leaves it unsubmitted. */
+export type PaneInput =
+	| {kind: 'key'; key: AgentKey}
+	| {kind: 'text'; text: string; submit: boolean};
+/** `unsupported`: nothing was typed; `what` names the input the runtime cannot type. */
+export type PaneInputOutcome =
+	| {kind: 'sent'}
+	| {kind: 'no-pane'}
+	| {kind: 'unsupported'; what: string}
+	| Failed
+	| Unavailable;
+export type PaneRead =
+	| {kind: 'screen'; text: string}
+	| {kind: 'no-pane'}
+	| Unavailable;
+export type PaneChange =
+	| {kind: 'done'}
+	| {kind: 'no-pane'}
+	| Failed
+	| Unavailable;
+
+/** A space's companion panes, addressed by name. */
+export type CompanionPanes = {
+	list(space: SpaceRef): Promise<CompanionListing>;
+	/** Starts `pane`, or restarts it with `spec.command` when it runs already. */
+	run(space: SpaceRef, pane: string, spec: SplitSpec): Promise<RunPaneOutcome>;
+	/** In order; types nothing when any input is unsupported. */
+	input(
+		space: SpaceRef,
+		pane: string,
+		input: readonly PaneInput[],
+	): Promise<PaneInputOutcome>;
+	/** The screen and up to `lines` of history above it. */
+	read(space: SpaceRef, pane: string, lines: number): Promise<PaneRead>;
+	setSize(space: SpaceRef, pane: string, size: PaneWidth): Promise<PaneChange>;
+	close(space: SpaceRef, pane: string): Promise<PaneChange>;
+	markSeeded(space: SpaceRef): Promise<PaneChange>;
 };
 
 // ---- The layout host and its session ----
@@ -192,8 +274,6 @@ export type ShowRequest = {
 	/** The agent viewer's title when the space is shown without starting anything. */
 	label?: string;
 	signal?: AbortSignal;
-	/** The splits a companion never seeded starts with, read only when one is needed. */
-	seedSplits?: () => ResolvedCompanionSplit[] | undefined;
 };
 export type ShowOutcome =
 	| {kind: 'shown'}
@@ -234,6 +314,11 @@ export type LayoutEvents = {
 	drag?(key: string, columns: number): void;
 };
 
+/** Whether `companion width` can set the companion column's width. */
+export type CompanionWidthSupport =
+	| {kind: 'adjustable'}
+	| {kind: 'unsupported'; reason: string};
+
 /** Enters and sets up the rail's screen. Only the TUI uses it. */
 export type LayoutHost = {
 	enter(launch: TuiLaunch): Promise<EnterOutcome>;
@@ -242,6 +327,7 @@ export type LayoutHost = {
 	popupAvailable(): boolean;
 	/** How many tmux servers the rail's status reports cross to reach the terminal. */
 	statusReportDepth(): number;
+	companionWidth: CompanionWidthSupport;
 };
 
 /** The rail's laid-out screen, which the TUI shows spaces through. */
@@ -261,7 +347,7 @@ export type LayoutSession = {
 	reconcile(zoomed: boolean, inputs: LayoutInputs): Promise<ReconcileOutcome>;
 	/** Returns the function that stops watching. */
 	watch(events: LayoutEvents): () => void;
-	companionWidth: {kind: 'adjustable'} | {kind: 'unsupported'; reason: string};
+	companionWidth: CompanionWidthSupport;
 	close(): Promise<HostOutcome>;
 	/**
 	 * After an install: rerun the rail as `command` in its own pane, or close

@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {thrownBy} from '../test/helpers/thrown.ts';
 import {
 	CompanionUsageError,
 	commandFromArgs,
@@ -113,12 +114,23 @@ test('keys takes text, --no-enter, or repeated --keys but not text and keys', ()
 	expect(
 		parseCompanionArgs(['keys', '--keys', 'q', '--keys', 'Escape']),
 	).toMatchObject({
-		keys: ['q', 'Escape'],
+		keys: [
+			{kind: 'char', char: 'q'},
+			{kind: 'named', name: 'Escape'},
+		],
 		text: undefined,
 	});
 	expect(() => parseCompanionArgs(['keys', '--keys', 'q', 'hello'])).toThrow(
 		CompanionUsageError,
 	);
+});
+
+test('a key name that is not one is refused where it was typed, with the names there are', () => {
+	const error = thrownBy(
+		() => parseCompanionArgs(['keys', '--keys', 'q', '--keys', 'Esc']),
+		CompanionUsageError,
+	);
+	expect(error.message).toMatch(/^Unknown key "Esc"; valid keys: .*Escape/);
 });
 
 test('read defaults to 50 lines on main', () => {

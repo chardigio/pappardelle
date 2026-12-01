@@ -46,6 +46,14 @@ export const REPO_LABEL = 'pappardelle.repo';
 export const VIEWER_LABEL = 'pappardelle.viewer';
 /** Which of that rail's viewers a terminal is: `agent` or `companion`. */
 export const VIEWER_ROLE_LABEL = 'pappardelle.viewer-role';
+/** A split's arrangement, as `companion run` asked for it: which way it comes off main. */
+export const SPLIT_DIRECTION_LABEL = 'pappardelle.split-direction';
+/** Its size along that way, in cells or a percentage of the companion column. */
+export const SPLIT_SIZE_LABEL = 'pappardelle.split-size';
+/** When it was made, so the splits are shown in that order. */
+export const SPLIT_ORDER_LABEL = 'pappardelle.split-order';
+/** On the companion: its configured splits were started once. */
+export const SEEDED_LABEL = 'pappardelle.seeded';
 
 /** The program's own OSC 7501 word, as hc keeps it: untranslated. */
 export type TerminalStatus = {
@@ -66,6 +74,9 @@ export type TerminalFacts = {
 	labels: Record<string, string>;
 	pid: number | null;
 	args: string[];
+	/** Its size now: a viewer's while one shows it. */
+	cols: number | null;
+	rows: number | null;
 	exitCode: number | null;
 	reason: string | null;
 	createdMs: number | null;
@@ -87,6 +98,8 @@ type RawTerminal = {
 	labels?: Record<string, string>;
 	pid?: number | null;
 	argv?: string[];
+	cols?: number | null;
+	rows?: number | null;
 	exit_code?: number | null;
 	reason?: string | null;
 	created_ms?: number;
@@ -105,6 +118,8 @@ function toFacts(raw: RawTerminal): TerminalFacts {
 		labels: raw.labels ?? {},
 		pid: raw.pid ?? null,
 		args: raw.argv ?? [],
+		cols: raw.cols ?? null,
+		rows: raw.rows ?? null,
 		exitCode: raw.exit_code ?? null,
 		reason: raw.reason ?? null,
 		createdMs: raw.created_ms ?? null,

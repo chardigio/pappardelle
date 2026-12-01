@@ -3,6 +3,7 @@
 import {spawnSync} from 'node:child_process';
 import {expect, test} from 'bun:test';
 import path from 'node:path';
+import {companionPanesContract} from '../test/helpers/companion-panes-contract.ts';
 import {runtimeContract} from '../test/helpers/runtime-contract.ts';
 import {
 	recordIdentities,
@@ -13,6 +14,7 @@ import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from './backend-port.ts';
 import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
@@ -110,6 +112,20 @@ async function tmuxHarness() {
 }
 
 runtimeContract('tmux', tmuxHarness, tmuxTest);
+
+companionPanesContract(
+	'tmux',
+	async () => {
+		// A split's shell must not read the user's own rc files.
+		setTestEnv('SHELL', '/bin/sh');
+		return {
+			...(await tmuxHarness()),
+			replaces: false,
+			timeoutMs: REAL_TMUX_TIMEOUT_MS,
+		};
+	},
+	tmuxTest,
+);
 
 test("inside a space's agent, companion or still-unrenamed claude session, the current space is that space", async () => {
 	const state = testState({repo: getRepoName()});

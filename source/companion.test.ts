@@ -1,17 +1,21 @@
+// The verbs' rules over the tmux runtime's companion panes, against a tmux
+// stand-in.
 import {test, expect, beforeAll, afterAll} from 'bun:test';
-import {teardown} from '../test/helpers/teardown.ts';
-import {thrownBy} from '../test/helpers/thrown.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
+import {named} from './agent-keys.ts';
+import type {CompanionPanes} from './backend-port.ts';
 import {
 	closeCompanionPane,
 	CompanionError,
+	formatPaneList,
 	listCompanion,
 	readCompanionPane,
 	resizeCompanionPane,
 	runInCompanion,
 	sendCompanionKeys,
-	companionSessionTarget,
 } from './companion.ts';
-import {initTmuxState, type OuterTmuxRunner} from './tmux.ts';
+import type {OuterTmuxRunner} from './tmux.ts';
+import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	testState,
 	testTmuxState,
@@ -48,13 +52,14 @@ type Split = {
 };
 
 const MAIN = 'companion-repo-STA-1';
+const SPACE = {repo: 'repo', key: 'STA-1'};
 
 // A tmux stand-in holding a companion session's panes and its split
 // sessions. It answers what the verbs ask, applies the writes, and records
 // every call.
 function fakeTmux(
 	panes: Pane[],
-	options: {sessions?: string[]; splits?: Split[]} = {},
+	options: {sessions?: string[]; splits?: Split[]; seeded?: boolean} = {},
 ) {
 	const calls: string[][] = [];
 	const splits = options.splits ?? [];
@@ -65,19 +70,25 @@ function fakeTmux(
 		calls.push([...args]);
 		switch (args[0] ?? '') {
 			case 'list-sessions': {
-				if (args.at(-1) === '#{session_name}')
-					return {
-						status: 0,
-						stdout:
-							[
-								...sessions,
-								...splits.map(split => `${MAIN}~${split.name}`),
-							].join('\n') + '\n',
-					};
 				return {
 					status: 0,
-					stdout: splits
-						.map(split =>
+					stdout: [
+						...sessions.map(session =>
+							[
+								session,
+								'',
+								'',
+								'',
+								'%0',
+								'zsh',
+								'80',
+								'24',
+								'1',
+								session === MAIN && options.seeded ? '1' : '',
+								'zsh',
+							].join('\t'),
+						),
+						...splits.map(split =>
 							[
 								`${MAIN}~${split.name}`,
 								split.split,
@@ -88,10 +99,11 @@ function fakeTmux(
 								'60',
 								'20',
 								'1',
+								'',
 								'zsh',
 							].join('\t'),
-						)
-						.join('\n'),
+						),
+					].join('\n'),
 				};
 			}
 
@@ -161,14 +173,17 @@ function fakeTmux(
 		}
 	};
 
-	return {runner, calls, panes, splits};
+	const companionPanes: CompanionPanes = tmuxCompanionPanes({
+		identities: derived.daos.spaceIdentities,
+		run: runner,
+		inner: runner,
+	});
+	return {runner, calls, panes, splits, companionPanes};
 }
 
-const deps = (runner: OuterTmuxRunner) => ({runner});
-
-test('an untagged session names its lowest pane main', () => {
+test('an untagged session names its lowest pane main', async () => {
 	const tmux = fakeTmux([{id: '%7'}, {id: '%3'}]);
-	const panes = listCompanion('STA-1', deps(tmux.runner));
+	await listCompanion(tmux.companionPanes, SPACE);
 	expect(tmux.calls.find(c => c[0] === 'set-option')).toStrictEqual([
 		'set-option',
 		'-p',
@@ -177,24 +192,25 @@ test('an untagged session names its lowest pane main', () => {
 		'@pappa_pane',
 		'main',
 	]);
-	expect(panes.find(p => p.paneId === '%3')?.name).toBe('main');
+	expect(tmux.panes.find(p => p.id === '%3')?.name).toBe('main');
 });
 
-test('a session that already has main is not retagged', () => {
+test('a session that already has main is not retagged', async () => {
 	const tmux = fakeTmux([{id: '%3'}, {id: '%7', name: 'main'}]);
-	listCompanion('STA-1', deps(tmux.runner));
+	await listCompanion(tmux.companionPanes, SPACE);
 	expect(tmux.calls.some(c => c[0] === 'set-option')).toBe(false);
 });
 
-test('run on a missing pane starts a split session in the companion directory', () => {
+test('run on a missing pane starts a split session in the companion directory', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
 	const before = Date.now();
-	const result = runInCompanion(
-		'STA-1',
-		{pane: 'app', split: 'right', size: '30%', command: 'npm run dev'},
-		deps(tmux.runner),
-	);
-	expect(result).toStrictEqual({created: true});
+	const result = await runInCompanion(tmux.companionPanes, SPACE, {
+		pane: 'app',
+		split: 'right',
+		size: '30%',
+		command: 'npm run dev',
+	});
+	expect(result).toStrictEqual({kind: 'created'});
 	const create = tmux.calls.find(c => c[0] === 'new-session')!;
 	expect(create.slice(0, 6)).toStrictEqual([
 		'new-session',
@@ -213,16 +229,32 @@ test('run on a missing pane starts a split session in the companion directory', 
 	expect(tmux.splits[0]!.order >= before).toBe(true);
 });
 
-test('run on an existing split respawns it and keeps the new size', () => {
+test('a split made after one with a later order still comes after it', async () => {
+	const later = Date.now() + 60_000;
+	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
+		splits: [{name: 'logs', split: 'down', order: later, paneId: '%4'}],
+	});
+	await runInCompanion(tmux.companionPanes, SPACE, {
+		pane: 'app',
+		split: 'down',
+		command: 'make',
+	});
+	expect(tmux.splits.find(split => split.name === 'app')!.order).toBe(
+		later + 1,
+	);
+});
+
+test('run on an existing split respawns it in place and keeps the new size', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
 		splits: [{name: 'app', split: 'down', order: 1, paneId: '%4'}],
 	});
-	const result = runInCompanion(
-		'STA-1',
-		{pane: 'app', split: 'right', size: 12, command: 'make'},
-		deps(tmux.runner),
-	);
-	expect(result).toStrictEqual({created: false});
+	const result = await runInCompanion(tmux.companionPanes, SPACE, {
+		pane: 'app',
+		split: 'right',
+		size: 12,
+		command: 'make',
+	});
+	expect(result).toStrictEqual({kind: 'restarted', replaced: false});
 	expect(tmux.calls.some(c => c[0] === 'new-session')).toBe(false);
 	expect(
 		tmux.calls.find(c => c[0] === 'respawn-pane')!.slice(0, 6),
@@ -230,47 +262,52 @@ test('run on an existing split respawns it and keeps the new size', () => {
 	expect(tmux.splits[0]).toMatchObject({split: 'down', size: '12'});
 });
 
-test('main has no size of its own: run --size and resize are refused before tmux', () => {
+test('main has no size of its own: run --size and resize are refused before tmux', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
 	for (const call of [
-		() =>
-			runInCompanion(
-				'STA-1',
-				{pane: 'main', split: 'down', size: 10, command: 'x'},
-				deps(tmux.runner),
-			),
-		() =>
-			resizeCompanionPane('STA-1', {pane: 'main', size: 10}, deps(tmux.runner)),
+		async () =>
+			runInCompanion(tmux.companionPanes, SPACE, {
+				pane: 'main',
+				split: 'down',
+				size: 10,
+				command: 'x',
+			}),
+		async () =>
+			resizeCompanionPane(tmux.companionPanes, SPACE, {pane: 'main', size: 10}),
 	]) {
-		const error = thrownBy(call, CompanionError);
+		const error = await rejectionOf(call(), CompanionError);
 		expect(error.message).toMatch(/companion width/);
 	}
 
 	expect(tmux.calls.length).toBe(0);
 });
 
-test('resize keeps the size on the split for the TUI to apply', () => {
+test('resize keeps the size on the split for the TUI to apply', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
 		splits: [{name: 'log', split: 'right', order: 1, paneId: '%2'}],
 	});
-	resizeCompanionPane('STA-1', {pane: 'log', size: '40%'}, deps(tmux.runner));
+	await resizeCompanionPane(tmux.companionPanes, SPACE, {
+		pane: 'log',
+		size: '40%',
+	});
 	expect(tmux.splits[0]!.size).toBe('40%');
 	expect(tmux.calls.some(c => c[0] === 'resize-pane')).toBe(false);
 });
 
-test('close refuses main without touching tmux', () => {
+test('close refuses main without touching tmux', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
-	expect(() => closeCompanionPane('STA-1', 'main', deps(tmux.runner))).toThrow(
+	await rejectionOf(
+		closeCompanionPane(tmux.companionPanes, SPACE, 'main'),
 		CompanionError,
 	);
 	expect(tmux.calls.length).toBe(0);
 });
 
-test('close ends the split session', () => {
+test('close ends the split session', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
 		splits: [{name: 'log', split: 'down', order: 1, paneId: '%2'}],
 	});
-	closeCompanionPane('STA-1', 'log', deps(tmux.runner));
+	await closeCompanionPane(tmux.companionPanes, SPACE, 'log');
 	expect(tmux.calls.at(-1)).toStrictEqual([
 		'kill-session',
 		'-t',
@@ -279,80 +316,107 @@ test('close ends the split session', () => {
 	expect(tmux.splits).toStrictEqual([]);
 });
 
-test('a pane that is not there is named with the panes that are', () => {
+test('a pane that is not there is named with the panes that are', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
 		splits: [{name: 'log', split: 'down', order: 1, paneId: '%2'}],
 	});
-	const error = thrownBy(
-		() => closeCompanionPane('STA-1', 'tests', deps(tmux.runner)),
-		CompanionError,
-	);
-	expect(error.message).toBe(
-		'No companion pane named tests (panes: main, log)',
-	);
+	for (const call of [
+		closeCompanionPane(tmux.companionPanes, SPACE, 'tests'),
+		readCompanionPane(tmux.companionPanes, SPACE, {pane: 'tests', lines: 5}),
+		sendCompanionKeys(tmux.companionPanes, SPACE, {
+			pane: 'tests',
+			keys: [named('Enter')],
+			enter: true,
+		}),
+	]) {
+		const error = await rejectionOf(call, CompanionError);
+		expect(error.message).toBe(
+			'No companion pane named tests (panes: main, log)',
+		);
+	}
 });
 
-test('list shows main, then the splits in the order they were made', () => {
+test('list shows main, then the splits in the order they were made', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
 		splits: [
 			{name: 'logs', split: 'right', order: 20, paneId: '%3'},
 			{name: 'tests', split: 'down', order: 10, size: '30%', paneId: '%2'},
 		],
 	});
-	const panes = listCompanion('STA-1', deps(tmux.runner));
-	expect(panes.map(p => [p.name, p.split, p.size])).toStrictEqual([
-		['main', null, null],
-		['tests', 'down', '30%'],
-		['logs', 'right', null],
+	const panes = await listCompanion(tmux.companionPanes, SPACE);
+	expect(panes.map(p => [p.name, p.split, p.size, p.shown])).toStrictEqual([
+		['main', null, null, true],
+		['tests', 'down', '30%', true],
+		['logs', 'right', null, true],
 	]);
 });
 
-test('keys types text literally then presses Enter, with no C-u', () => {
+test('keys types text literally then presses Enter, with no C-u', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
-	sendCompanionKeys(
-		'STA-1',
-		{pane: 'main', text: '-x', keys: [], enter: true},
-		deps(tmux.runner),
-	);
+	await sendCompanionKeys(tmux.companionPanes, SPACE, {
+		pane: 'main',
+		text: '-x',
+		keys: [],
+		enter: true,
+	});
 	expect(tmux.calls.filter(c => c[0] === 'send-keys')).toStrictEqual([
 		['send-keys', '-t', '%1', '-l', '--', '-x'],
 		['send-keys', '-t', '%1', 'Enter'],
 	]);
 });
 
-test('keys --keys presses key names in order, without -l or Enter', () => {
+test('keys --keys presses key names in order, without -l or Enter', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
-	sendCompanionKeys(
-		'STA-1',
-		{pane: 'main', keys: ['q', 'Escape'], enter: true},
-		deps(tmux.runner),
-	);
+	await sendCompanionKeys(tmux.companionPanes, SPACE, {
+		pane: 'main',
+		keys: [
+			{kind: 'char', char: 'q'},
+			named('Escape'),
+			{kind: 'ctrl', letter: 'c'},
+		],
+		enter: true,
+	});
 	expect(tmux.calls.filter(c => c[0] === 'send-keys')).toStrictEqual([
 		['send-keys', '-t', '%1', 'q'],
 		['send-keys', '-t', '%1', 'Escape'],
+		['send-keys', '-t', '%1', 'C-c'],
 	]);
 });
 
-test('a space without a companion session errors and names the session', () => {
+test('a space without a companion running says so, naming no session', async () => {
 	const tmux = fakeTmux([], {sessions: ['agent-repo-STA-1']});
-	const error = thrownBy(
-		() => listCompanion('STA-1', deps(tmux.runner)),
+	const error = await rejectionOf(
+		listCompanion(tmux.companionPanes, SPACE),
 		CompanionError,
 	);
-	expect(error.message).toMatch(/companion-repo-STA-1 on pappardelle_inner/);
+	expect(error.message).toBe(
+		'No companion running for STA-1. Select the space in Pappardelle to start it.',
+	);
 });
 
-test('no verb targets the agent session', () => {
+test('no verb targets the agent session', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}], {
 		sessions: ['agent-repo-STA-1', MAIN],
 		splits: [{name: 'app', split: 'down', order: 1, paneId: '%2'}],
 	});
-	const d = deps(tmux.runner);
-	listCompanion('STA-1', d);
-	runInCompanion('STA-1', {pane: 'app', split: 'down', command: 'x'}, d);
-	runInCompanion('STA-1', {pane: 'new', split: 'down', command: 'x'}, d);
-	sendCompanionKeys('STA-1', {pane: 'app', keys: ['q'], enter: true}, d);
-	closeCompanionPane('STA-1', 'app', d);
+	const panes = tmux.companionPanes;
+	await listCompanion(panes, SPACE);
+	await runInCompanion(panes, SPACE, {
+		pane: 'app',
+		split: 'down',
+		command: 'x',
+	});
+	await runInCompanion(panes, SPACE, {
+		pane: 'new',
+		split: 'down',
+		command: 'x',
+	});
+	await sendCompanionKeys(panes, SPACE, {
+		pane: 'app',
+		keys: [{kind: 'char', char: 'q'}],
+		enter: true,
+	});
+	await closeCompanionPane(panes, SPACE, 'app');
 	// One call can chain tmux commands with `;`, and set-option's -s isn't a session.
 	const commands: string[][] = [];
 	for (const call of tmux.calls) {
@@ -378,10 +442,13 @@ test('no verb targets the agent session', () => {
 	).toBe(true);
 });
 
-test('read returns only the last N lines of what tmux captured', () => {
+test('read returns only the last N lines of what tmux captured', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
 	expect(
-		readCompanionPane('STA-1', {pane: 'main', lines: 3}, deps(tmux.runner)),
+		await readCompanionPane(tmux.companionPanes, SPACE, {
+			pane: 'main',
+			lines: 3,
+		}),
 	).toBe('line 28\nline 29\nline 30');
 });
 
@@ -397,18 +464,47 @@ test('the companion verbs target the companion session stored for the space', as
 			companionSession: 'hand-named-companion',
 		},
 	});
-	initTmuxState(stored.daos);
-	teardown(() => {
-		initTmuxState(derived.daos);
-	});
 	const runner: OuterTmuxRunner = args => ({
 		status: 0,
 		stdout:
 			args[0] === 'list-sessions'
-				? 'companion-repo-STA-1\nhand-named-companion\n'
-				: '',
+				? 'companion-repo-STA-1\t\t\t\t%1\nhand-named-companion\t\t\t\t%2\n'
+				: args[0] === 'list-panes' && args[3] === '=hand-named-companion:'
+					? '%2\tmain\tzsh\t80\t24\t0\tzsh\n'
+					: '',
 	});
-	expect(companionSessionTarget('STA-1', {runner}).target).toBe(
-		'=hand-named-companion:',
+	const panes = tmuxCompanionPanes({
+		identities: stored.daos.spaceIdentities,
+		run: runner,
+		inner: runner,
+	});
+	const listed = await listCompanion(panes, SPACE);
+	expect(listed.map(pane => [pane.name, pane.shown])).toStrictEqual([
+		['main', false],
+	]);
+});
+
+test('the pane list says when the runtime cannot tell whether a pane is shown', () => {
+	const pane = {
+		split: null,
+		size: null,
+		order: 0,
+		command: 'zsh',
+		startCommand: 'zsh',
+		cols: 80,
+		rows: 24,
+	};
+	expect(
+		formatPaneList([
+			{...pane, name: 'main', shown: null},
+			{...pane, name: 'logs', split: 'down', size: '30%', shown: true},
+			{...pane, name: 'tests', split: 'right', shown: false},
+		]),
+	).toBe(
+		[
+			'main  zsh  80x24  shown unknown',
+			'logs  zsh  80x24  down 30%  shown',
+			'tests  zsh  80x24  right',
+		].join('\n'),
 	);
 });

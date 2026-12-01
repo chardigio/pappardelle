@@ -78,10 +78,6 @@ const keyNames = z
 		}
 	});
 const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
-const companionKeys = z
-	.array(z.string())
-	.min(1)
-	.describe('Key names such as Escape, C-c or q, pressed in order');
 
 /**
  * Approved without a prompt on every agent: the companion tools because an
@@ -159,7 +155,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			enter: z
 				.boolean()
 				.optional()
-				.describe('Press Enter after the text. Defaults to true'),
+				.describe(
+					'Press Enter after the text. Defaults to true; false works only under the tmux backend',
+				),
 			pane,
 			space,
 		},
@@ -177,7 +175,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: 'companion_press_keys',
 		description:
 			'Press keys in the program running in a companion pane, with no Enter after them',
-		inputSchema: {keys: companionKeys, pane, space},
+		inputSchema: {keys: agentKeys, pane, space},
 		toCli: ({keys, pane, space}) => ({
 			args: [
 				'companion',
@@ -231,7 +229,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_list',
 		description:
-			"List a space's companion panes: name, pane id, command, size in cells, which way and how big each split was asked for, and whether the TUI is showing it",
+			"List a space's companion panes: name, command, size in cells, which way and how big each split was asked for, and whether the TUI is showing it (unknown where the backend cannot tell)",
 		readOnly: true,
 		inputSchema: {space},
 		toCli: ({space}) => ({

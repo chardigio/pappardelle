@@ -179,6 +179,7 @@ test.skipIf(!process.env[TEST_REAL_HC])(
 			core,
 			address: {socket: '', session: '', stateHome: ''},
 			terminalId: null,
+			launch: {backend: 'herdr', mainRepoRoot: () => undefined},
 		});
 		const all = parseAgentKeys([
 			...NAMED_KEYS,

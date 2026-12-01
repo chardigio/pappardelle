@@ -28,7 +28,11 @@ import {
 	succeeded,
 	type HerdrResult,
 } from './failure.ts';
-import {herdrSessionDefaults, railDimensions} from './host-common.ts';
+import {
+	herdrSessionDefaults,
+	railDimensions,
+	windowCompanionWidth,
+} from './host-common.ts';
 import {
 	attachHerdrWorkspace,
 	type ClientExit,
@@ -159,6 +163,8 @@ export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 		statusReportDepth() {
 			return 0;
 		},
+
+		companionWidth: windowCompanionWidth('herdr'),
 	};
 }
 

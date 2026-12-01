@@ -1,7 +1,11 @@
 // What the `herdr` and `herdr-app` layout sessions answer alike: neither
 // shows companion splits yet, binds keys or knows a dragged width.
 
-import type {LayoutEvents, LayoutSession} from '../backend-port.ts';
+import type {
+	CompanionWidthSupport,
+	LayoutEvents,
+	LayoutSession,
+} from '../backend-port.ts';
 import type {TerminalBackendName} from '../backend.ts';
 import {DEFAULT_GEOMETRY} from '../layout-plan.ts';
 
@@ -29,6 +33,15 @@ export function watchRailResize(events: LayoutEvents): () => void {
 	};
 }
 
+export function windowCompanionWidth(
+	name: Exclude<TerminalBackendName, 'tmux'>,
+): CompanionWidthSupport {
+	return {
+		kind: 'unsupported',
+		reason: `the companion column width is the window's under backend: ${name}`,
+	};
+}
+
 export function herdrSessionDefaults(
 	name: Exclude<TerminalBackendName, 'tmux'>,
 ): Pick<
@@ -53,10 +66,7 @@ export function herdrSessionDefaults(
 			return {kind: 'done'};
 		},
 		watch: watchRailResize,
-		companionWidth: {
-			kind: 'unsupported',
-			reason: `the companion column width is the window's under backend: ${name}`,
-		},
+		companionWidth: windowCompanionWidth(name),
 		async close() {
 			return {kind: 'done'};
 		},

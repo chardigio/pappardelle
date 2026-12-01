@@ -524,7 +524,7 @@ export function companionLaunch(
 	space: SpaceRef,
 	cwd: string,
 	command: string,
-	context: LaunchContext,
+	context: Pick<LaunchContext, 'backend' | 'mainRepoRoot'>,
 ): PreparedLaunch {
 	return {
 		argv: command.trim() === '' ? [] : buildShellLaunchArgs(command),

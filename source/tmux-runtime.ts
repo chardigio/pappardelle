@@ -26,6 +26,7 @@ import {
 	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
 import {legacyAgentSession, type SpaceIdentityDao} from './space-identity.ts';
+import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	cleanupOrphanedInnerSessions,
 	cleanupOrphanedOuterSessions,
@@ -603,5 +604,11 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		canPress: () => true,
 
 		sendLeaseMs: TMUX_SEND_LEASE_MS,
+
+		companionPanes: tmuxCompanionPanes({
+			identities,
+			run: send,
+			inner: runners.inner,
+		}),
 	};
 }

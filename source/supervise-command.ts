@@ -78,7 +78,6 @@ import {
 	type SpaceChange,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
-import type {OuterTmuxRunner} from './tmux.ts';
 
 export {
 	formatState,
@@ -105,7 +104,6 @@ export type SuperviseDeps = {
 		report: AgentStateReport,
 	) => Promise<AgyQuotaResult>;
 	runtime: TerminalRuntime;
-	runner: OuterTmuxRunner;
 	backend: TerminalBackendName;
 	/** Null where the rail cannot be reached from outside the TUI. */
 	railTools: RailTools | null;
@@ -1059,10 +1057,10 @@ async function execute(
 			const key = deps.resolveKey(command.key);
 			const lines = command.companion
 				? companionLines(
-						readCompanionPane(
-							key,
+						await readCompanionPane(
+							deps.runtime.companionPanes,
+							{repo: deps.repo(), key},
 							{pane: command.pane, lines: command.lines},
-							{runner: deps.runner},
 						),
 					)
 				: await agentLines(key, command.lines, deps);

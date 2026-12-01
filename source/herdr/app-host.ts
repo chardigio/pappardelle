@@ -16,7 +16,11 @@ import {focusPaneResult} from './app-layout.ts';
 import {setupDesktopLayout, type DesktopLayout} from './app-layout-setup.ts';
 import {showInWindow} from './attach.ts';
 import {describeFailure, outcomeOf} from './failure.ts';
-import {herdrSessionDefaults, railDimensions} from './host-common.ts';
+import {
+	herdrSessionDefaults,
+	railDimensions,
+	windowCompanionWidth,
+} from './host-common.ts';
 import {terminalAt, type Core} from './terminals.ts';
 
 const log = createLogger('herdr-app-host');
@@ -86,6 +90,8 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 		statusReportDepth() {
 			return 0;
 		},
+
+		companionWidth: windowCompanionWidth('herdr-app'),
 	};
 }
 

@@ -2,7 +2,7 @@
 // `pappardelle spaces` report for scripts that drive tmux themselves.
 
 import type {SpaceRef, TmuxDetails, TmuxSessions} from './backend-port.ts';
-import {companionMainPane} from './companion.ts';
+import {companionMainPane} from './tmux-companion-panes.ts';
 import {
 	AGENT_PANE_FORMAT,
 	statusPaneOf,

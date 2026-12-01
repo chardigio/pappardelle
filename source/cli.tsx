@@ -199,6 +199,24 @@ if (process.argv[2] === 'companion') {
 					resolve: resolveCliSpaceKey,
 				});
 			},
+			runtime() {
+				const choice = resolveBackend(process.env);
+				if (choice.kind !== 'chosen') {
+					console.error(invalidBackendMessage(choice));
+					process.exit(2);
+				}
+
+				const backend = createBackend(
+					choice.name,
+					processBackendDeps(bootstrap()),
+				);
+				return {
+					repo: getRepoName(),
+					backend: choice.name,
+					panes: backend.runtime.companionPanes,
+					companionWidth: backend.layout.companionWidth,
+				};
+			},
 			daos: bootstrap,
 		}),
 	);

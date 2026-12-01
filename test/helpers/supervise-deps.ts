@@ -4,6 +4,7 @@ import {tmuxRuntime} from '../../source/tmux-runtime.ts';
 import type {SuperviseEntry} from '../../source/supervise-log.ts';
 import type {ProgramStatusDao} from '../../source/program-status-monitor.ts';
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
+import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import {idowIdentities} from './state.ts';
 import {OUTSIDE_TMUX, readStatus} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
@@ -18,6 +19,8 @@ export function superviseDeps(
 	options: Partial<SuperviseDeps> & {
 		identities?: Pick<SpaceIdentityDao, 'get' | 'list'>;
 		readSnapshot?: ProgramStatusDao['read'];
+		/** The inner tmux server the runtime reaches. */
+		runner?: OuterTmuxRunner;
 	} = {},
 ): {
 	deps: SuperviseDeps;
@@ -28,10 +31,15 @@ export function superviseDeps(
 	const logged: SuperviseEntry[] = [];
 	const out: string[] = [];
 	const err: string[] = [];
-	const {identities: givenIdentities, readSnapshot, ...overrides} = options;
+	const {
+		identities: givenIdentities,
+		readSnapshot,
+		runner: givenRunner,
+		...overrides
+	} = options;
 	const identities = givenIdentities ?? idowIdentities('repo', () => ['STA-1']);
-	const runner: SuperviseDeps['runner'] =
-		overrides.runner ?? (() => unreachable('runner is not stubbed'));
+	const runner: OuterTmuxRunner =
+		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
 		resolveKey: raw => raw,
@@ -54,7 +62,6 @@ export function superviseDeps(
 			}),
 			sleep: async () => undefined,
 		}),
-		runner,
 		backend: 'tmux',
 		railTools: tmuxRailTools({
 			server: () => ({status: 1, stdout: ''}),
