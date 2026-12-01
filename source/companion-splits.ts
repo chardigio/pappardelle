@@ -163,7 +163,6 @@ export function splitSignature(
 	return JSON.stringify(splits.map(split => [split.name, split.split]));
 }
 
-/** The smallest the companion's main pane is left, so its frame still shows. */
 /**
  * The order a new split is shown in, after every split already there: when
  * it was made, except that two made within one tick keep the order they were
@@ -176,6 +175,7 @@ export function nextSplitOrder(
 	return Math.max(now, ...existing.map(order => order + 1));
 }
 
+/** The smallest the companion's main pane is left, so its frame still shows. */
 export const MIN_MAIN_PANE = {width: 10, height: 5};
 
 /** The cells a host's frame takes between two panes beyond tmux's one-cell border. */
