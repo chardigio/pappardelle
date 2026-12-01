@@ -45,6 +45,18 @@ export type ShowPopup = (
 	client: string[],
 ) => Promise<ShownPopup | undefined>;
 
+/** Popups on screen now, so a TUI that is quitting can close them. */
+const shownPopups = new Set<ShownPopup>();
+
+/**
+ * Close every popup on screen. An open popup keeps a read pending on its
+ * terminal, which would keep a quitting TUI's process running and the popup
+ * on the client, taking its keys.
+ */
+export function closeShownPopups(): void {
+	for (const popup of shownPopups) popup.close();
+}
+
 export type PopupDeps = {
 	show?: ShowPopup;
 	client?: () => Promise<PopupClient>;
@@ -217,9 +229,11 @@ export async function openPopup(
 			}
 
 			popup = shown;
+			shownPopups.add(shown);
 			handlers.onShown?.();
 			if (closeRequested) shown.close();
 			void shown.closed.then(() => {
+				shownPopups.delete(shown);
 				markPopupClosed();
 				if (!running) finish('cancelled');
 			});

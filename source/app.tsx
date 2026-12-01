@@ -95,6 +95,7 @@ import {
 	openPopup,
 	runCommandPopup,
 	type PopupHandlers,
+	closeShownPopups,
 } from './popup/host.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
@@ -880,6 +881,7 @@ export default function App({
 		}
 
 		quitOnSignals(() => {
+			closeShownPopups();
 			if (
 				paneId &&
 				startedPid &&
