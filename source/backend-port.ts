@@ -347,7 +347,11 @@ export type LayoutHost = {
 	setup(inputs: LayoutInputs): Promise<SetupOutcome>;
 	/** Whether a dialog can open over the rail in a popup of its own. */
 	popupAvailable(): boolean;
-	/** How many tmux servers the rail's status reports cross to reach the terminal. */
+	/**
+	 * How many terminal layers between the rail and the user's terminal its
+	 * status reports cross, each needing a passthrough wrap. Zero when the rail
+	 * writes to the terminal directly.
+	 */
 	statusReportDepth(): number;
 	companionWidth: CompanionWidthSupport;
 };
