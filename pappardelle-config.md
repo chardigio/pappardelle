@@ -1112,26 +1112,54 @@ auto_remove_when_done?: boolean;
 
 ## Terminal backend
 
-The top-level `backend` chooses what runs the rail's panes and each space's agent: `tmux` (the default), `herdr`, or `herdr-app`. `PAPPARDELLE_BACKEND` overrides it for one run.
+The top-level `backend` chooses what runs each space's agent, companion and splits, and where the rail shows them: `tmux` (the default), `herdr` or `herdr-app`. `PAPPARDELLE_BACKEND` overrides it for one run, so `PAPPARDELLE_BACKEND=herdr pappardelle` tries a backend without editing a config.
 
 ```yaml
-backend: herdr-app # default: tmux
+backend: herdr # default: tmux
 ```
 
 ```typescript
 backend?: 'tmux' | 'herdr' | 'herdr-app';
 ```
 
-- `tmux` is the historical layout: a `pappardelle-<repo>` session, and per-space `agent-<repo>-<key>` / `companion-<repo>-<key>` sessions on the `pappardelle_inner` socket
-- `herdr` runs each space's agent and companion as a [herdr-core](https://herdr.dev) terminal in a `herdr` workspace. A viewer pane runs `hc attach`; the tmux path runs `tmux attach`
-- `herdr-app` runs them in the **Herdr desktop window**. The window owns the panes: Pappardelle starts the terminals and labels them, and Herdr shows them as panes in a tab of its own. You can drag, resize and zoom them with Herdr's own controls
-- The agent command, env, resume behaviour and companion command are the same under every backend, so an agent started under one is the same agent it would be under another
-- Sessions survive a restart: hc keeps terminals alive with no viewer attached, as tmux keeps its sessions
-- A send into an agent showing an approval or question is refused. Under tmux Pappardelle reads the screen; under herdr, `hc` refuses and reports `blocked`, and Pappardelle reports the same `prompt` result
-- `herdr-app` must run **inside** the Herdr window: start Pappardelle from a Herdr pane. Outside it, Pappardelle says so and exits rather than running a rail nobody can see
-- Under `herdr-app`, the window holds one tab with three panes: the rail, the selected space's agent and its companion. Selecting a space shows that space's terminals in the agent and companion panes, as tmux does
-- Two tmux-only behaviours have no equivalent here: the startup gate that held an agent until the status monitor attached (status comes from the terminal's screen) and the hidden status bar on inner sessions. Pane sizing, drag-to-resize and zoom come from Herdr instead of Pappardelle's own layout code
-- `PAPPARDELLE_BACKEND=herdr-app pappardelle` tries a backend without editing a config
+- Names are exact and case-sensitive, with no aliases. An unknown value in the config or in `PAPPARDELLE_BACKEND` is an error: Pappardelle prints `<value> is not a backend. Use one of: tmux, herdr, herdr-app` and exits 2
+- `tmux` runs a `pappardelle-<repo>` session for the rail, and per-space `agent-<repo>-<key>` / `companion-<repo>-<key>` sessions on the `pappardelle_inner` socket. Viewer panes run `tmux attach`
+- `herdr` and `herdr-app` both run each space's programs as [herdr-core](https://herdr.dev) (`hc`) terminals, labelled with the space's key and repo. They differ in what shows them
+- `herdr` shows them in a `herdr` workspace for the repo. Viewer panes run `hc attach`. Running `pappardelle` outside a herdr pane, inside tmux included, opens or focuses that workspace, starting a herdr server if none is running. Quitting the rail leaves its pane at a shell, and the next `pappardelle` runs the rail there again
+- `herdr-app` shows them in the Herdr desktop window. Start Pappardelle from a pane in Herdr: it lays out the tab it starts in, with the rail, the agent pane and the companion pane. Outside the window it says so and exits
+- The agent command, env, resume and companion command are the same under every backend. Each space's programs get `PAPPARDELLE_BACKEND`
+- Programs keep running when the rail quits, as tmux sessions do: hc keeps a terminal alive with no viewer attached
+- A send into an agent showing an approval or question is refused under every backend. Under herdr-core, hc reports the prompt and Pappardelle gives the same `prompt` result
+- Agent status under herdr-core comes from what the agent reports to hc. The tmux startup gate, which holds an agent until its status monitor attaches, and the hidden status bar on inner sessions have no equivalent
+
+What each backend needs installed, beside Pappardelle's own prerequisites:
+
+| Backend     | Needs                                                                                                           |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `tmux`      | tmux                                                                                                            |
+| `herdr`     | `hc` (`curl -fsSL https://releases.herdr.dev/core/install.sh \| sh`) and the `herdr` CLI (`brew install herdr`) |
+| `herdr-app` | `hc`, and the Herdr app (`brew install --cask herdr-app`), with Pappardelle started from a pane in its window   |
+
+What differs between them:
+
+| Behaviour                                                                                                 | `tmux`                                                           | `herdr`                                                                                        | `herdr-app`                                                 |
+| --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Pane sizes                                                                                                | Pappardelle's layout, kept on every resize                       | Pappardelle's layout, set again when the tab resizes                                           | Pappardelle's layout once at startup; a drag of yours stays |
+| Split border drags remembered                                                                             | Yes                                                              | No                                                                                             | No                                                          |
+| `pappardelle companion width` / `companion_width`                                                         | Yes                                                              | No: `Nothing stored`, exit 1                                                                   | No: `Nothing stored`, exit 1                                |
+| Typing without Enter (`companion keys --no-enter`, `companion_type` with `enter: false`, `answer --text`) | Yes                                                              | No: refused, exit 1                                                                            | No: refused, exit 1                                         |
+| A draft in the agent's input box                                                                          | Pappardelle refuses the send unless forced; scheduled sends wait | hc holds the send up to 60 s while someone types                                               | hc holds the send up to 60 s while someone types            |
+| `sous_chef.key`                                                                                           | Bound in tmux                                                    | Not bound; the rail shows a notice                                                             | Not bound; the rail shows a notice                          |
+| `restart`, `restart --hard`, `update --restart-tuis`, `tui panes`, `tui focus-log` and their tools        | Yes                                                              | `… is not supported under backend: herdr`, exit 1                                              | `… is not supported under backend: herdr-app`, exit 1       |
+| Keys                                                                                                      | Every key name                                                   | Not shifted symbols (`!`, `?`, `:`, `~`), Alt with a capital or a shifted symbol, or non-ASCII | Same as `herdr`                                             |
+| `shown` in `companion list`                                                                               | `true` or `false`                                                | `unknown`                                                                                      | `unknown`                                                   |
+| Dialogs                                                                                                   | tmux popups                                                      | Inside the rail; no `a` agent override, beads issue viewer or config-fix offer                 | Same as `herdr`                                             |
+| `tmux` and `panes` in `space get`, `tmuxSession` in `spaces`                                              | Filled                                                           | `null`                                                                                         | `null`                                                      |
+
+- A key herdr-core cannot type stops the whole press before anything is typed: `Nothing pressed: ~ cannot be typed under backend: herdr`. Capital letters are typed as Shift plus the letter
+- Plain `pappardelle update` under a herdr backend installs, then says the running TUIs need restarting by hand (quit with `q` and run `pappardelle` again) and exits 0
+- Under `herdr-app`, a space's terminal takes the size of the pane that shows it. When you select another space it goes back to hc's headless size, 200x120, so an agent's screen reflows on every switch
+- Companion splits work under both herdr backends. Under `herdr-app`, a change to which splits exist or how they are arranged makes the split panes again; a restarted program is shown in its existing pane
 
 ## Workspace-Aware Agents
 
@@ -1202,6 +1230,7 @@ sous_chef:
 - Set it in `.pappardelle.local.yml` to change it for yourself only
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
+- Only the tmux [backend](#terminal-backend) binds it. Under `herdr` and `herdr-app` the rail says for 10 s at startup that the key works only with tmux; select the main row instead, and set `sous_chef.key: false` to drop the notice
 
 ## Status Notifications
 

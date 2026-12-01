@@ -239,7 +239,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_width',
 		description:
-			"Set a space's companion column width in the TUI. It applies while that space is selected and survives a TUI restart. The result says whether the TUI applied it (it may clamp it to fit) or when it will",
+			"Set a space's companion column width in the TUI. It applies while that space is selected and survives a TUI restart. The result says whether the TUI applied it (it may clamp it to fit) or when it will. tmux backend only: under herdr and herdr-app the window sets the width",
 		inputSchema: {
 			width: z
 				.string()
@@ -696,7 +696,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'tui_panes',
 		description:
-			"Diagnostics: what each running TUI's rail and viewer panes are running (pane_start_command), to check which build they're on",
+			"Diagnostics: what each running TUI's rail and viewer panes are running (pane_start_command), to check which build they're on. tmux backend only",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['tui', 'panes']}),
@@ -704,7 +704,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'tui_focus_log',
 		description:
-			'Diagnostics: log every change of the active pane in the TUIs and of client focus flags for a number of seconds, while the user reproduces a focus problem',
+			'Diagnostics: log every change of the active pane in the TUIs and of client focus flags for a number of seconds, while the user reproduces a focus problem. tmux backend only',
 		readOnly: true,
 		inputSchema: {
 			seconds: z
@@ -720,7 +720,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'tui_restart',
 		description:
-			"Restart this repo's TUI when it looks frozen or stale, and confirm it came back. Agent sessions keep running",
+			"Restart this repo's TUI when it looks frozen or stale, and confirm it came back. Agent sessions keep running. tmux backend only: under herdr and herdr-app the user quits the TUI with q and runs pappardelle again",
 		inputSchema: {},
 		toCli: () => ({args: ['restart']}),
 	}),

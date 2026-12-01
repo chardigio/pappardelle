@@ -1,21 +1,22 @@
 // Which terminal backend Pappardelle drives.
 //
-// There are three programs that can hold Pappardelle's panes, and the code
-// supports all three. The choice is made once per process:
+// The choice is made once per process:
 //
 //   backend: tmux | herdr | herdr-app     in .pappardelle.yml, or
 //   PAPPARDELLE_BACKEND                   in the environment (wins, per run).
 //
-// The default is tmux, so nothing changes for anyone who has not asked.
+// The default is tmux, so nothing changes for anyone who has not asked. The
+// names are exact, with no aliases; any other value is an error, never a
+// fallback to tmux. `backends.ts` turns a name into its adapters.
 //
-// What each backend owns:
+// What runs a space's programs, and what shows them:
 //
-//   tmux        sessions (agent/companion) and the pane layout; a pane is a
-//               viewer running `tmux attach`, repointed with `switch-client`
-//   herdr       the `herdr` CLI's workspaces and panes; a pane is a viewer
-//               running `hc attach`
-//   herdr-app   the Herdr desktop window; a pane draws a core terminal, and
-//               `terminal.show` points it at another one
+//   tmux        sessions on the inner server; a viewer pane runs
+//               `tmux attach`, repointed with `switch-client`
+//   herdr       herdr-core (hc) terminals; the herdr server's panes are
+//               viewers running `hc attach`, driven over its socket
+//   herdr-app   herdr-core (hc) terminals; a Herdr window pane draws one,
+//               and `terminal.show` points it at another
 
 export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app'] as const;
 

@@ -261,6 +261,7 @@ Load the pappardelle-agent skill for `update` and `restart --hard`, which stay C
 
 - "Update pappa" means `pappardelle update --restart-tuis` unless the chef says to leave the TUIs alone
 - For `restart --hard`, say first that it ends every session, this one included, and wait for the go
+- Under `herdr` and `herdr-app` (`PAPPARDELLE_BACKEND`), `tui_restart`, `tui_panes`, `tui_focus_log` and `update --restart-tuis` are not supported; `update` still installs first. Ask the chef to quit the TUI with q and run `pappardelle` again
 
 Callouts: "Updated, TUIs restarting." "Pappa restarted." "Resetting the line, all sessions 86'd, back on select."
 
