@@ -18,6 +18,7 @@ import {
 } from '../test/helpers/state.ts';
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 
 const ISSUE: TrackerIssue = {
 	identifier: 'STA-1',
@@ -180,8 +181,20 @@ test('a failed kill leaves the space registered', async () => {
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(1);
 	expect(events.some(event => event.startsWith('unregister'))).toBe(false);
 	expect(
-		events.includes('print Failed to end the tmux sessions for STA-1'),
+		events.includes("print Failed to end STA-1's programs: tmux refused"),
 	).toBe(true);
+});
+
+test('a close under herdr-core with no core to reach says what failed, naming no tmux', async () => {
+	const runtime = unreachableHerdrRuntime();
+	const {deps, events} = fakeDeps({
+		killSpaceSessions: async key => runtime.kill({repo: 'repo', key}),
+	});
+	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(1);
+	const failure = events.find(event => event.startsWith('print Failed'));
+	expect(failure).toStartWith("print Failed to end STA-1's programs: ");
+	expect(failure).toContain('hc is not installed');
+	expect(events.join('\n')).not.toContain('tmux');
 });
 
 test('a tracker failure warns and still runs the global hooks', async () => {
@@ -264,7 +277,7 @@ test('teardown-only skips the prompt and hooks and logs failures', async () => {
 		'closing STA-1',
 		'kill STA-1',
 		'reopen STA-1',
-		'log Failed to end the tmux sessions for STA-1',
+		"log Failed to end STA-1's programs: tmux refused",
 	]);
 
 	const ok = fakeDeps();

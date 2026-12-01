@@ -170,8 +170,8 @@ async function tearDown(key: string, deps: CloseCommandDeps): Promise<boolean> {
 			cleanup = deps.cleanup(cleanupKey);
 			return cleanup;
 		},
-		onKillFailure(failedKey) {
-			deps.print(`Failed to end the tmux sessions for ${failedKey}`);
+		onKillFailure(failedKey, reason) {
+			deps.print(`Failed to end ${failedKey}'s programs: ${reason}`);
 		},
 	});
 	await cleanup?.catch(() => false);

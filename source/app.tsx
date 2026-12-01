@@ -2268,7 +2268,7 @@ export default function App({
 						},
 						onKillFailure: key =>
 							setHeaderWithTimeout(
-								`Failed to kill tmux sessions for ${key} — try again`,
+								`Failed to end ${key}'s programs — try again`,
 								5000,
 							),
 					});

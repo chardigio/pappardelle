@@ -57,7 +57,7 @@ export type TearDownResult =
 	| {outcome: 'unregister-failed'; error: unknown};
 
 /**
- * Kill a space's tmux sessions, then unregister it. STA-1420: the order is
+ * End a space's programs, then unregister it. STA-1420: the order is
  * load-bearing — if the kill fails we must NOT touch the registry, otherwise
  * it advertises "closed" while the inner-socket session is still alive.
  * Post-STA-1416 there's no `seedFromTmux` reaper to recover from that
@@ -77,7 +77,7 @@ export async function tearDownSpace(
 		reopen: (key: string) => Promise<void>;
 		killSpaceSessions: (key: string) => Promise<KillOutcome>;
 		removeSpace: (key: string) => void | Promise<void>;
-		onKillFailure: (key: string) => void;
+		onKillFailure: (key: string, reason: string) => void;
 		cleanup?: (key: string) => Promise<boolean>;
 	},
 ): Promise<TearDownResult> {
@@ -96,7 +96,7 @@ export async function tearDownSpace(
 				error instanceof Error ? error : undefined,
 			);
 		});
-		deps.onKillFailure(issueKey);
+		deps.onKillFailure(issueKey, killed.reason);
 		return {outcome: 'kill-failed'};
 	}
 

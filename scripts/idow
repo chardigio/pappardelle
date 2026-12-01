@@ -911,8 +911,8 @@ fi
 PR_URL=""
 cd "$WORKTREE_PATH"
 
-# Step 6: Ensure agent and companion tmux sessions exist (always, regardless of --open)
-print_step 6 "Starting agent tmux session..."
+# Step 6: Ensure the agent and companion run (always, regardless of --open)
+print_step 6 "Starting the agent and companion..."
 space_get --field tmux --field agentSessions || error "Workspace $ISSUE_KEY was not recorded"
 {
     IFS= read -r -d '' AGENT_SESSION_NAME
@@ -1012,7 +1012,7 @@ else
         error "Could not record the agent profile of $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 fi
 if [[ "$BACKEND" == tmux ]]; then
-    "$SCRIPT_DIR/start-agent-session.sh" "${AGENT_SESSION_ARGS[@]}" || print_warning "Failed to start agent tmux session"
+    "$SCRIPT_DIR/start-agent-session.sh" "${AGENT_SESSION_ARGS[@]}" || print_warning "Failed to start the agent and companion"
     if agent_running; then
         print_success "Agent session: $AGENT_SESSION_NAME"
     else
