@@ -86,7 +86,7 @@ test('a split named agent is its own pane, and every split carries its arrangeme
 	});
 	expect(dao.read('k', agent).records).toStrictEqual([]);
 	// A configured split has no command of its own: it comes back from the
-	// config, or from a record.
+	// config, so one taken out of it stays gone even with a record.
 	await dao.commitLaunch('k', split('configured'), tokenHash('c'), {
 		split: 'right',
 		size: null,
@@ -116,7 +116,6 @@ test('a split named agent is its own pane, and every split carries its arrangeme
 			order: 3,
 			command: 'less findings',
 		},
-		{name: 'reported', split: 'right', size: null, order: 5, command: null},
 	]);
 });
 

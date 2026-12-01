@@ -29,7 +29,8 @@ export type SplitArrangement = {
  */
 export type SplitLaunch = SplitArrangement & {command: string | null};
 
-export type StoredSplit = SplitLaunch & {name: string};
+/** A split opened with `companion run`, which comes back after a restart. */
+export type StoredSplit = SplitArrangement & {name: string; command: string};
 
 export interface ResumeRecordDao {
 	read(key: string, pane: ResumePane): ResumeState;
@@ -257,17 +258,13 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 						split: SplitDirection;
 						size: string | null;
 						split_order: number;
-						command: string | null;
+						command: string;
 					},
 					[string, string]
 				>(
 					`SELECT pane, split, size, split_order, command FROM resume_panes p
-					WHERE repo = ? AND key = ? AND split IS NOT NULL AND (
-						command IS NOT NULL OR EXISTS (
-							SELECT 1 FROM resume_records r
-							WHERE r.repo = p.repo AND r.key = p.key AND r.pane = p.pane
-						)
-					) ORDER BY split_order, pane`,
+					WHERE repo = ? AND key = ? AND split IS NOT NULL AND command IS NOT NULL
+					ORDER BY split_order, pane`,
 				)
 				.all(this.repo, key)
 				.flatMap(row => {
