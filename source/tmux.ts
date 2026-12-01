@@ -1308,6 +1308,11 @@ export function isOnInnerServer(env: NodeJS.ProcessEnv): boolean {
 	return envSocketIs(env, statusSocket(env));
 }
 
+// True inside a pane of the user's default tmux server.
+export function isOnDefaultServer(env: NodeJS.ProcessEnv): boolean {
+	return envSocketIs(env, 'default');
+}
+
 // The default-server session this process runs in, or null when it runs
 // outside tmux or on another server (an inner claude pane, where killing an
 // outer session only detaches the client and leaves this process alive).
@@ -1334,7 +1339,14 @@ function currentSession(
 ): string | null {
 	const pane = env['TMUX_PANE'];
 	if (!pane || !envSocketIs(env, socketName)) return null;
+	return paneSession(pane, runner);
+}
 
+/** The session `pane` is in, on the server `runner` reaches. */
+export function paneSession(
+	pane: string,
+	runner: OuterTmuxRunner,
+): string | null {
 	const result = runner([
 		'display-message',
 		'-p',

@@ -26,7 +26,6 @@ import {
 	closeCompanionSplitPanes,
 	companionColumnWidth,
 	companionSplitPaneIds,
-	currentDefaultServerSession,
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
 	displayMessageInPaneAsync,
@@ -38,6 +37,7 @@ import {
 	killSession,
 	newOuterSessionArgs,
 	panePid,
+	paneSession,
 	reconcilePaneLayout,
 	sessionExists,
 	setSpaceCompanionDragHandler,
@@ -207,7 +207,10 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 				layout: tmuxLayoutSession(layout, {
 					repo: getRepoName(),
 					closeLayout: {
-						currentSession: () => currentDefaultServerSession(process.env),
+						currentSession: () =>
+							env.tmux.onDefault && env.tmux.pane
+								? paneSession(env.tmux.pane, defaultServerTmuxRunner)
+								: null,
 						killSession,
 						layoutTmux: defaultOuterTmuxRunner,
 						splitPanes: companionSplitPaneIds,

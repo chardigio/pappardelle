@@ -23,6 +23,7 @@ import {
 	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
+	isOnDefaultServer,
 	isOnInnerServer,
 	type OuterTmuxRunner,
 } from './tmux.ts';
@@ -79,6 +80,7 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 			pane: value('TMUX_PANE'),
 			innerSocket: statusSocket(env),
 			onInner: isOnInnerServer(env),
+			onDefault: isOnDefaultServer(env),
 		},
 		core: {
 			socket:

@@ -267,6 +267,7 @@ export class StatusHarness {
 				pane: null,
 				innerSocket: this.socket,
 				onInner: false,
+				onDefault: false,
 			},
 			status: {snapshots: programStatus, monitors: 'start', run},
 		});

@@ -16,6 +16,7 @@ export const OUTSIDE_TMUX: TmuxPlace = {
 	pane: null,
 	innerSocket: 'pappardelle_inner',
 	onInner: false,
+	onDefault: false,
 };
 
 /**

@@ -68,6 +68,8 @@ export type TmuxPlace = {
 	innerSocket: string;
 	/** This process runs in a pane of the inner server: a space's own. */
 	onInner: boolean;
+	/** This process runs in a pane of the user's default server. */
+	onDefault: boolean;
 };
 
 /** How agents' OSC reports are read under tmux, where a monitor on each agent pane collects them. */
