@@ -247,3 +247,98 @@ function place(
 	});
 	return {cells, main};
 }
+
+type Area = {width: number; height: number};
+
+/** Where a split goes: beside main at its size, or in a cell of the grid. */
+export type SplitPlacement =
+	| {kind: 'side'; cells: number}
+	| {kind: 'grid'; row: number; column: number; width: number; height: number};
+
+/** The grid's rows, top to bottom, each with its cells' widths left to right. */
+export type GridRow = {height: number; widths: number[]};
+
+export type CompanionLayout = {
+	/** One for each split, in the order the splits were made. */
+	placements: SplitPlacement[];
+	/** Main is the first cell, and the splits with no size fill the rest. */
+	grid: GridRow[];
+};
+
+// Terminal cells are about twice as tall as they are wide, so a grid cell
+// of 40x20 cells looks square.
+const CELL_ASPECT = 2;
+
+/**
+ * How tmux shares the companion column. A split with a size comes off main
+ * on its side, as `splitTargets` places it. Main and the splits with no size
+ * then share what is left as a grid of even cells, as near square as the
+ * area allows; a last row that isn't full stretches its cells across.
+ * `columns` keeps the cells across that a grid already has.
+ */
+export function companionLayout(
+	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
+	column: Area,
+	columns?: number,
+): CompanionLayout {
+	const sides = place(
+		splits,
+		column,
+		() => 1,
+		() => 0,
+	);
+	const grid = gridRows(
+		1 + splits.filter(({size}) => size === null).length,
+		sides.main,
+		columns,
+	);
+	const cells = grid.flatMap((row, rowIndex) =>
+		row.widths.map((width, columnIndex) => ({
+			row: rowIndex,
+			column: columnIndex,
+			width,
+			height: row.height,
+		})),
+	);
+	// Cell 0 is main's.
+	let next = 1;
+	const placements = splits.map(({size}, index): SplitPlacement => {
+		if (size !== null) return {kind: 'side', cells: sides.cells[index]!};
+		return {kind: 'grid', ...cells[next++]!};
+	});
+	return {placements, grid};
+}
+
+function gridRows(count: number, area: Area, kept?: number): GridRow[] {
+	let best: {rows: GridRow[]; skew: number} | undefined;
+	for (let columns = 1; columns <= count; columns++) {
+		if (kept !== undefined && columns !== kept) continue;
+		const rows = Math.ceil(count / columns);
+		const width = (area.width - (columns - 1)) / columns;
+		const height = (area.height - (rows - 1)) / rows;
+		if (width < 1 || height < 1) continue;
+		const skew = Math.abs(Math.log(width / (height * CELL_ASPECT)));
+		if (best && skew >= best.skew) continue;
+		const heights = evenly(area.height, rows);
+		best = {
+			skew,
+			rows: heights.map((rowHeight, row) => ({
+				height: rowHeight,
+				widths: evenly(area.width, Math.min(columns, count - row * columns)),
+			})),
+		};
+	}
+
+	// A kept shape that no longer fits gives way to the best that does.
+	if (!best && kept !== undefined) return gridRows(count, area);
+	return best?.rows ?? [{height: area.height, widths: [area.width]}];
+}
+
+/** `length` cut into `parts` with a one-cell gap between each, the first longest. */
+function evenly(length: number, parts: number): number[] {
+	const room = length - (parts - 1);
+	return Array.from(
+		{length: parts},
+		(_, index) => Math.floor(room / parts) + (index < room % parts ? 1 : 0),
+	);
+}

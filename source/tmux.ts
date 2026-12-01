@@ -170,8 +170,9 @@ import {
 	owningCompanionSession,
 	parseCompanionListing,
 	splitOptionArgs,
-	splitTargets,
-	NO_PANE_OVERHEAD,
+	companionLayout,
+	type CompanionLayout,
+	type SplitPlacement,
 	splitSessionName,
 	splitSignature,
 	type SplitSessionListing,
@@ -2753,6 +2754,8 @@ type ShownSplit = {
 
 const shownSplits: ShownSplit[] = [];
 let shownSplitSignature: string | null = null;
+/** How many cells across the grid on screen is. */
+let shownGridColumns: number | null = null;
 /** The space whose splits are shown. */
 let shownSplitsSpace: string | null = null;
 let splitSizesWindow: WindowSize | null = null;
@@ -2815,6 +2818,8 @@ async function rememberSplitDrags(
 	// A split that closed gave its cells to a neighbour; that's no drag.
 	if (shownSplits.some(split => !measured.panes.has(split.paneId))) return;
 	for (const split of shownSplits) {
+		// A grid cell evens out again at the next layout, so its drag is not kept.
+		if (split.stored === null) continue;
 		// A new column width moves every split beside main with it; that is
 		// `companion width` or the agent pane's border, not this split's.
 		if (split.split === 'right' && column !== splitSizesColumn) continue;
@@ -2891,6 +2896,7 @@ export async function closeCompanionSplitPanes(
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<void> {
 	shownSplitSignature = null;
+	shownGridColumns = null;
 	while (shownSplits.length > 0) {
 		await killPane(shownSplits[0]!.paneId, run);
 		shownSplits.shift();
@@ -2968,24 +2974,26 @@ export async function syncCompanionSplits(
 
 	let column = companionColumnWidth(measured, layout);
 	await rememberSplitDrags(measured, column, splits, run);
-	const targets = splitTargets(
+	const sameShape =
+		splitSignature(splits) === shownSplitSignature &&
+		shownSplits.every(split => split.tty && measured.panes.has(split.paneId));
+	// Panes resize but can't move between rows, so a grid on screen keeps its
+	// shape. The splits it shows changing lays it out afresh.
+	const plan = companionLayout(
 		splits,
 		{width: column ?? 0, height: measured.window.height},
-		NO_PANE_OVERHEAD,
+		sameShape ? (shownGridColumns ?? undefined) : undefined,
 	);
 	const fit = (panes: WindowGeometry) =>
 		shownSplits.every((split, index) => {
 			const pane = panes.panes.get(split.paneId);
-			return pane && alongSplit(pane, split.split) === targets[index];
+			return pane && fitsPlacement(pane, split, plan.placements[index]!);
 		});
-	const sameShape =
-		splitSignature(splits) === shownSplitSignature &&
-		shownSplits.every(split => split.tty && measured.panes.has(split.paneId));
 	// tmux takes a resized pane's cells from whichever neighbour it picks, not
 	// always from main. When the panes don't come out at their sizes, they
 	// are made again at those sizes.
 	if (sameShape && !fit(measured)) {
-		await resizeSplitPanes(targets, run);
+		await resizeSplitPanes(layout.companionViewerPaneId, plan, run);
 		measured = await measure();
 	}
 
@@ -2993,8 +3001,9 @@ export async function syncCompanionSplits(
 		sameShape && fit(measured) && (await switchSplitClients(splits, run));
 	if (!reuse) {
 		await closeCompanionSplitPanes(run);
-		await showSplits(layout.companionViewerPaneId, splits, targets, run);
+		await showSplits(layout.companionViewerPaneId, splits, plan, run);
 		shownSplitSignature = splitSignature(splits);
+		shownGridColumns = plan.grid[0]!.widths.length;
 	}
 
 	shownSplitsSpace = issueKey;
@@ -3004,22 +3013,43 @@ export async function syncCompanionSplits(
 	return 'applied';
 }
 
+function fitsPlacement(
+	pane: PaneGeometry,
+	split: ShownSplit,
+	placement: SplitPlacement,
+): boolean {
+	return placement.kind === 'side'
+		? alongSplit(pane, split.split) === placement.cells
+		: pane.cols === placement.width && pane.rows === placement.height;
+}
+
+// Sized splits first, then the grid: its rows top to bottom, then each row's
+// cells left to right. A resize moves the border after the pane, so the last
+// row and the last cell of each take what is left.
 async function resizeSplitPanes(
-	targets: number[],
+	companionViewerPaneId: string,
+	plan: CompanionLayout,
 	run: AsyncTmuxRunner,
 ): Promise<void> {
+	const resize = async (paneId: string, flag: '-x' | '-y', cells: number) =>
+		runLayoutCommand(['resize-pane', '-t', paneId, flag, String(cells)], run);
+	const cellPanes = new Map<string, string>([['0:0', companionViewerPaneId]]);
 	for (const [index, split] of shownSplits.entries()) {
-		await runLayoutCommand(
-			[
-				'resize-pane',
-				'-t',
+		const placement = plan.placements[index]!;
+		if (placement.kind === 'side')
+			await resize(
 				split.paneId,
 				split.split === 'right' ? '-x' : '-y',
-				String(targets[index]),
-			],
-			run,
-		);
+				placement.cells,
+			);
+		else cellPanes.set(`${placement.row}:${placement.column}`, split.paneId);
 	}
+
+	for (const [row, {height}] of plan.grid.slice(0, -1).entries())
+		await resize(cellPanes.get(`${row}:0`)!, '-y', height);
+	for (const [row, {widths}] of plan.grid.entries())
+		for (const [column, width] of widths.slice(0, -1).entries())
+			await resize(cellPanes.get(`${row}:${column}`)!, '-x', width);
 }
 
 // Each split's client moves on its own call, after the agent and main ones,
@@ -3062,7 +3092,7 @@ async function switchSplitClients(
 async function showSplits(
 	companionViewerPaneId: string,
 	splits: CompanionSplit[],
-	targets: number[],
+	plan: CompanionLayout,
 	run: AsyncTmuxRunner,
 ): Promise<void> {
 	if (splits.length === 0) return;
@@ -3074,25 +3104,31 @@ async function showSplits(
 			...FRAME_ESCAPE_TIME_ARGS,
 		]),
 	);
-	// Each split comes off the companion pane in the order it was made, which
-	// rebuilds the arrangement the splits were asked for.
-	for (const [index, split] of splits.entries()) {
+	const shown: ShownSplit[] = [];
+	// A new pane takes `cells` after the cut, below or right of `target`.
+	const open = async (
+		index: number,
+		across: boolean,
+		cells: number,
+		target: string,
+	): Promise<string> => {
+		const split = splits[index]!;
 		await run(innerTmuxArgs(viewerSessionArgs(split.session, split.name)));
 		const output = await run([
 			'split-window',
 			'-d',
-			split.split === 'right' ? '-h' : '-v',
+			across ? '-h' : '-v',
 			'-l',
-			String(targets[index]),
+			String(cells),
 			'-t',
-			companionViewerPaneId,
+			target,
 			'-P',
 			'-F',
 			'#{pane_id}',
 			frameHostCommand(nestedAttachCommand(split.session), split.name, 'close'),
 		]);
 		const paneId = output.trim();
-		shownSplits.push({
+		shown[index] = {
 			name: split.name,
 			session: split.session,
 			split: split.split,
@@ -3101,9 +3137,54 @@ async function showSplits(
 			tty: '',
 			size: null,
 			stored: split.size,
-		});
+		};
+		return paneId;
+	};
+
+	// The splits with a size come off the companion pane in the order they
+	// were made, which rebuilds the arrangement they were asked for.
+	const inGrid = new Map<string, number>();
+	for (const [index, placement] of plan.placements.entries()) {
+		if (placement.kind === 'grid') {
+			inGrid.set(`${placement.row}:${placement.column}`, index);
+			continue;
+		}
+
+		await open(
+			index,
+			splits[index]!.split === 'right',
+			placement.cells,
+			companionViewerPaneId,
+		);
 	}
 
+	// The companion pane is the grid's first cell. Each row comes off the one
+	// above it, then each cell off the one left of it, the new pane taking
+	// the rest of the grid or of the row.
+	const after = (lengths: number[]) =>
+		lengths.reduce((sum, length) => sum + length + 1, -1);
+	const rowStarts = [companionViewerPaneId];
+	for (let row = 1; row < plan.grid.length; row++)
+		rowStarts.push(
+			await open(
+				inGrid.get(`${row}:0`)!,
+				false,
+				after(plan.grid.slice(row).map(each => each.height)),
+				rowStarts.at(-1)!,
+			),
+		);
+	for (const [row, {widths}] of plan.grid.entries()) {
+		let left = rowStarts[row]!;
+		for (let column = 1; column < widths.length; column++)
+			left = await open(
+				inGrid.get(`${row}:${column}`)!,
+				true,
+				after(widths.slice(column)),
+				left,
+			);
+	}
+
+	shownSplits.push(...shown);
 	// The tty waits overlap, so several splits open as fast as one.
 	await Promise.all(
 		shownSplits.map(async split => {

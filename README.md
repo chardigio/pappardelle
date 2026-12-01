@@ -259,7 +259,7 @@ pappardelle schedule STE-20 --keep-going --every 10m --nudge 'keep going'
 
 `space get` answers from Pappardelle's stores, so use it instead of building session names or worktree paths from the issue key. With no key it answers for the space it runs in: `PAPPARDELLE_SPACE`, else the worktree or main checkout that holds the working directory. It exits 1 when the space is unknown, 2 on a usage error, 3 when a state store can't be read and 4 when the terminal runtime can't be asked about the agent (a registered space's record still prints, with `runtimeUnavailable` saying why; for a key the registry lacks nothing prints, since only the runtime can tell whether it is starting). Run `pappardelle space --help` for every field.
 
-Each companion pane other than `main` runs in a tmux session of its own, and the TUI shows it in a framed pane of its own in the companion column. The terminal launchers attach only `main`, so splits show only in the TUI. Run `pappardelle companion --help` for every companion verb.
+Each companion pane other than `main` runs in a tmux session of its own, and the TUI shows it in a framed pane of its own in the companion column. A split with a size sits beside `main` on its side; `main` and the splits with no size share the rest as a grid of even cells. The terminal launchers attach only `main`, so splits show only in the TUI. Run `pappardelle companion --help` for every companion verb.
 
 ### From the TUI
 

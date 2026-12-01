@@ -11,6 +11,7 @@ import {expect, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {LatestTask} from './latest-task.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
+import {companionLayout} from './companion-splits.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
@@ -406,6 +407,65 @@ tmuxTest(
 		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
 		expect(await option(session(a, 'tests'), '@pappa_size')).toBe('30%');
 		expect(await option(session(a, 'logs'), '@pappa_size')).toBe('');
+
+		// Splits with no size share the column with main as a grid of even
+		// cells, main the first of them.
+		for (const name of ['g1', 'g2', 'g3', 'g4', 'g5']) {
+			expect(
+				createCompanionSplit(storedIdentity(c)!, {
+					name,
+					split: 'right',
+					command: 'sleep 600',
+				}).ok,
+			).toBe(true);
+			// Creation order is by the millisecond.
+			await delay(5);
+		}
+
+		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		const gridPanes = companionSplitPaneIds();
+		expect(gridPanes.length).toBe(5);
+		const {grid} = companionLayout(
+			Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
+			{width: column!, height: 50},
+		);
+		expect(grid.length).toBeGreaterThan(1);
+		expect(
+			await Promise.all(
+				[layout.companionViewerPaneId, ...gridPanes].map(paneSize),
+			),
+		).toStrictEqual(
+			grid.flatMap(row => row.widths.map(w => ({w, h: row.height}))),
+		);
+
+		// A new column width or window height resizes the grid's panes in
+		// place, every cell at its new size.
+		// It keeps its shape: panes can't move between rows.
+		const gridAt = async (height: number) => {
+			const width = (await measureCompanionColumnWidth(layout, run))!;
+			return companionLayout(
+				Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
+				{width, height},
+				grid[0]!.widths.length,
+			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height})));
+		};
+		const gridSizes = async () =>
+			Promise.all([layout.companionViewerPaneId, ...gridPanes].map(paneSize));
+		const agentWidth = (await paneSize(layout.agentViewerPaneId)).w;
+		await run([
+			'resize-pane',
+			'-t',
+			layout.agentViewerPaneId,
+			'-x',
+			String(agentWidth - 17),
+		]);
+		await reconcilePaneLayout(layout, false, run);
+		expect(companionSplitPaneIds()).toStrictEqual(gridPanes);
+		expect(await gridSizes()).toStrictEqual(await gridAt(50));
+		await run(['resize-window', '-t', pane, '-y', '37']);
+		await reconcilePaneLayout(layout, false, run);
+		expect(companionSplitPaneIds()).toStrictEqual(gridPanes);
+		expect(await gridSizes()).toStrictEqual(await gridAt(37));
 
 		// The companion pane closes when the shell left in it exits, and its
 		// splits close with it.

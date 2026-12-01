@@ -1,5 +1,6 @@
 import {test, expect} from 'bun:test';
 import {
+	companionLayout,
 	MIN_MAIN_PANE,
 	NO_PANE_OVERHEAD,
 	nextSplitOrder,
@@ -154,4 +155,74 @@ test('a new split comes after every split already there, even within one tick', 
 	expect(nextSplitOrder([400, 700], 1000)).toBe(1000);
 	expect(nextSplitOrder([1000], 1000)).toBe(1001);
 	expect(nextSplitOrder([1000, 1001], 999)).toBe(1002);
+});
+
+const unsized = (count: number) =>
+	Array.from({length: count}, () => ({split: 'right' as const, size: null}));
+
+test('one split with no size shares the column with main, whichever way it asked to go', () => {
+	for (const split of ['right', 'down'] as const)
+		expect(companionLayout([{split, size: null}], column)).toStrictEqual({
+			placements: [{kind: 'grid', row: 1, column: 0, width: 86, height: 24}],
+			grid: [
+				{height: 25, widths: [86]},
+				{height: 24, widths: [86]},
+			],
+		});
+});
+
+test('twelve splits and main make a four by four grid, the last row stretched across', () => {
+	const {placements, grid} = companionLayout(unsized(12), {
+		width: 150,
+		height: 82,
+	});
+	expect(grid).toStrictEqual([
+		{height: 20, widths: [37, 37, 37, 36]},
+		{height: 20, widths: [37, 37, 37, 36]},
+		{height: 20, widths: [37, 37, 37, 36]},
+		{height: 19, widths: [150]},
+	]);
+	expect(placements[0]).toStrictEqual({
+		kind: 'grid',
+		row: 0,
+		column: 1,
+		width: 37,
+		height: 20,
+	});
+	expect(placements.at(-1)).toStrictEqual({
+		kind: 'grid',
+		row: 3,
+		column: 0,
+		width: 150,
+		height: 19,
+	});
+});
+
+test('the grid fills what the sized splits leave, its cells as near square as it allows', () => {
+	const {placements, grid} = companionLayout(
+		[{split: 'down', size: 20}, ...unsized(3)],
+		{width: 120, height: 50},
+	);
+	expect(placements[0]).toStrictEqual({kind: 'side', cells: 20});
+	// Main and three splits in 120x29: three across and one below are nearer
+	// square than four in a row.
+	expect(grid).toStrictEqual([
+		{height: 14, widths: [40, 39, 39]},
+		{height: 14, widths: [120]},
+	]);
+	for (const row of grid)
+		expect(row.widths.reduce((sum, width) => sum + width + 1, -1)).toBe(120);
+});
+
+test('a grid on screen keeps how many cells across it is, unless they no longer fit', () => {
+	const across = (columns?: number) =>
+		companionLayout(unsized(5), {width: 120, height: 50}, columns).grid.map(
+			row => row.widths.length,
+		);
+	expect(across()).not.toStrictEqual(across(2));
+	expect(across(2)).toStrictEqual([2, 2, 2]);
+	const narrow = companionLayout(unsized(5), {width: 8, height: 50}, 6).grid;
+	expect(narrow.flatMap(row => row.widths).every(width => width >= 1)).toBe(
+		true,
+	);
 });

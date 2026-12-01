@@ -132,7 +132,9 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			split: z
 				.enum(['right', 'down'])
 				.optional()
-				.describe('Direction for a new pane. Defaults to down'),
+				.describe(
+					'Side of main a new pane with a size goes on. Defaults to down. Under tmux, panes with no size share the column with main as a grid of even cells, whichever side they name',
+				),
 			size: splitSize.optional(),
 			space,
 		},
@@ -207,7 +209,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_resize',
 		description:
-			"Resize a companion split along the way it was split: its width for right, its height for down. The size is kept for that split. main's width is the companion column; set it with companion_width",
+			"Resize a companion split along the way it was split: its width for right, its height for down. The size is kept for that split, which then sits beside main on its side instead of in the grid that splits with no size share under tmux. main's width is the companion column; set it with companion_width",
 		inputSchema: {
 			pane: paneName.describe('Pane name'),
 			size: splitSize,
