@@ -6,7 +6,10 @@
 // `unavailable` means the runtime could not be asked: never that what was
 // asked about is absent.
 
+import type {CliRenderer} from '@opentui/core';
 import type {TerminalBackendName} from './backend.ts';
+import type {ResolvedCompanionSplit} from './config.ts';
+import type {LayoutInputs, LayoutPlan} from './layout-plan.ts';
 
 export type SpaceRef = {repo: string; key: string};
 export type Unavailable = {kind: 'unavailable'; reason: string};
@@ -96,7 +99,117 @@ export type TerminalRuntime = {
 	): Promise<AgentSendResult>;
 };
 
+// ---- The layout host and its session ----
+
+export type PaneRole = 'rail' | 'agent' | 'companion';
+/** The rail's own command line, for a host that must start it elsewhere. */
+export type TuiLaunch = {command: string; cwd: string; repo: string};
+/**
+ * `inside`: this process is where the rail belongs. `delegated`: the rail was
+ * started or found elsewhere and this process has only to exit.
+ */
+export type EnterOutcome =
+	| {kind: 'inside'}
+	| {kind: 'delegated'; exitCode: number}
+	| {kind: 'refused'; message: string};
+/** `standalone`: the rail runs with no panes beside it. */
+export type SetupOutcome =
+	| {kind: 'ready'; layout: LayoutSession}
+	| {kind: 'standalone'; reason: string}
+	| Unavailable;
+export type HostOutcome = {kind: 'done'} | Failed | Unavailable;
+
+export type SpaceStart = {
+	agent: StartPolicy;
+	companion: StartPolicy | null;
+	/** The agent viewer's title, read once the agent runs: starting it records the profile the title names. */
+	title: () => string;
+};
+/** `start` is lazy so a switch to an already shown space reads no config. */
+export type ShowRequest = {
+	start: () => Promise<SpaceStart>;
+	/** The agent viewer's title when the space is shown without starting anything. */
+	label?: string;
+	signal?: AbortSignal;
+	/** The splits a companion never seeded starts with, read only when one is needed. */
+	seedSplits?: () => ResolvedCompanionSplit[] | undefined;
+};
+export type ShowOutcome =
+	| {kind: 'shown'}
+	| {kind: 'cancelled'}
+	| Failed
+	| Unavailable;
+/** `deferred`: a dialog has the rail zoomed, and the splits follow when it closes. */
+export type SyncOutcome =
+	| {kind: 'applied'}
+	| {kind: 'deferred'}
+	| {kind: 'no-pane'}
+	| Failed
+	| Unavailable;
+export type ReconcileOutcome =
+	| {
+			kind: 'reconciled';
+			/** The rail's own pane, which the TUI draws into. */
+			dimensions: {rows: number; cols: number};
+			plan: LayoutPlan;
+			/** The companion column as laid out, or null when there is none to measure. */
+			companionColumns: number | null;
+	  }
+	| Failed
+	| Unavailable;
+export type BindOutcome =
+	| {kind: 'bound'}
+	| {kind: 'cleared'}
+	| {kind: 'unsupported'}
+	| Failed;
+export type LayoutEvents = {
+	/** Whether some terminal showing the rail has focus. */
+	focus(focused: boolean): void;
+	/** A client arrived at the rail and may have missed its status reports. */
+	resync(): void;
+	/** Only tmux emits it: the user dragged the companion border while `key` had its own width. */
+	drag?(key: string, columns: number): void;
+};
+
+/** Enters and sets up the rail's screen. Only the TUI uses it. */
+export type LayoutHost = {
+	enter(launch: TuiLaunch): Promise<EnterOutcome>;
+	setup(inputs: LayoutInputs): Promise<SetupOutcome>;
+	/** Whether a dialog can open over the rail in a popup of its own. */
+	popupAvailable(): boolean;
+};
+
+/** The rail's laid-out screen, which the TUI shows spaces through. */
+export type LayoutSession = {
+	/** Opaque id of the rail's own pane, stored in the TUI marker for rail tools and relaunch. */
+	railRef: string;
+	show(space: SpaceRef, request: ShowRequest): Promise<ShowOutcome>;
+	/** After a kill above the port, so the next show re-attaches. */
+	forget(space: SpaceRef): void;
+	syncSplits(space: SpaceRef): Promise<SyncOutcome>;
+	closeSplits(): Promise<HostOutcome>;
+	focus(role: PaneRole): Promise<HostOutcome>;
+	showMessage(
+		role: 'agent' | 'companion',
+		message: string,
+	): Promise<HostOutcome>;
+	reconcile(zoomed: boolean, inputs: LayoutInputs): Promise<ReconcileOutcome>;
+	/** Returns the function that stops watching. */
+	watch(events: LayoutEvents): () => void;
+	companionWidth: {kind: 'adjustable'} | {kind: 'unsupported'; reason: string};
+	close(): Promise<HostOutcome>;
+	/**
+	 * After an install: rerun the rail as `command` in its own pane, or close
+	 * the layout where it cannot. Ends this process when the rerun starts.
+	 */
+	relaunch(command: string): Promise<HostOutcome>;
+	bindSousChefKey(key: string | null, command: string): Promise<BindOutcome>;
+	/** Hands a file dropped on the rail to the pane the pointer was over. */
+	routeDrops(renderer: CliRenderer): void;
+};
+
 export type TerminalBackend = {
 	name: TerminalBackendName;
 	runtime: TerminalRuntime;
+	layout: LayoutHost;
 };

@@ -1,143 +1,99 @@
 // Showing a space in the viewers under the herdr and herdr-app backends.
-import {
-	ensuredRunning,
-	resolveSpaceLaunch,
-	type SpaceLaunch,
-	type StoredLaunch,
-} from '../agent-launch.ts';
-import type {SpaceRef, StartPolicy} from '../backend-port.ts';
-import {getRepoName} from '../config.ts';
-import {readReportedConfig} from '../config-report.ts';
+import {ensuredRunning} from '../agent-launch.ts';
+import type {
+	ShowOutcome,
+	ShowRequest,
+	SpaceRef,
+	TerminalRuntime,
+} from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
 import {sessionNamesFor} from '../space-identity.ts';
-import type {TraceOutcome} from '../startup-trace.ts';
-import {showTerminalInPane, sizeRailColumnsInApp} from './app-layout.ts';
-import {attachHerdrViewers} from './layout-setup.ts';
-import {
-	ensureHerdrAgentSession,
-	ensureHerdrCompanionSession,
-} from './sessions.ts';
-import {findTerminal} from './terminals.ts';
+import {startupTrace} from '../startup-trace.ts';
+import {showTerminalResult, sizeRailColumnsResult} from './app-layout.ts';
+import type {AppCli} from './app.ts';
+import {describeFailure} from './failure.ts';
+import type {HerdrCli, RailPanes} from './layout.ts';
+import {attachViewersResult} from './layout-setup.ts';
+import {lookupTerminal, type Core} from './terminals.ts';
 
 const log = createLogger('herdr-attach');
 
-/** The tmux.ts module state an attach reads and the viewed space it records. */
-export type AttachState = {
-	spaceStartPolicies: (
-		issueKey: string,
-		launch: SpaceLaunch,
-		worktreePath: string | undefined,
-	) => {agent: StartPolicy; companion: StartPolicy};
-	storedLaunch: (issueKey: string) => StoredLaunch;
-	getWorktreePath: (issueKey: string) => string | null;
-	spaceRef: (issueKey: string) => SpaceRef;
-	setCurrentlyViewingSpace: (issueKey: string) => void;
-	clearCurrentlyViewingSpace: () => void;
-};
+type Ensured =
+	| {kind: 'ready'; companion: boolean}
+	| {kind: 'not-ready'; outcome: ShowOutcome};
+
+/**
+ * Make sure the space's terminals run. The agent must; the companion is
+ * optional, since a space with none still shows its agent.
+ */
+async function ensureSpace(
+	space: SpaceRef,
+	request: ShowRequest,
+	runtime: TerminalRuntime,
+): Promise<Ensured> {
+	const {signal} = request;
+	const start = await request.start();
+	const [agent, companion] = await Promise.all([
+		runtime.ensureAgent(space, start.agent),
+		start.companion
+			? runtime.ensureCompanion(space, start.companion)
+			: Promise.resolve(null),
+	]);
+	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
+	if (agent.kind === 'failed' || agent.kind === 'unavailable')
+		return {kind: 'not-ready', outcome: agent};
+	if (!ensuredRunning(agent)) {
+		return {
+			kind: 'not-ready',
+			outcome: {kind: 'failed', reason: `${space.key} has no agent running`},
+		};
+	}
+
+	return {
+		kind: 'ready',
+		companion: companion !== null && ensuredRunning(companion),
+	};
+}
 
 /**
  * Show a space under the herdr backend: make sure its two terminals exist,
  * then point the viewers at them.
  *
- * The tmux path below reasons about nested clients, ttys and copy-mode; an hc
- * viewer has none of that. Its pane simply runs `hc attach`, so the work here
- * is the session side plus retargeting the panes, which mirrors what
- * `switch-client` did.
+ * An hc viewer has no nested client, tty or copy-mode to reason about: its
+ * pane simply runs `hc attach`, so the work here is the space's terminals
+ * plus retargeting the panes, which mirrors what tmux's `switch-client` did.
  */
-export async function attachHerdrSpace(
-	viewers: {
-		agentViewerPaneId: string;
-		companionViewerPaneId: string;
-		issueKey: string;
-		mainWorktreePath: string | undefined;
-		issueTitle: string | undefined;
-		name: string;
-	},
-	options: {signal?: AbortSignal},
-	traceDone: ((outcome?: TraceOutcome) => void) | undefined,
-	{
-		spaceStartPolicies,
-		storedLaunch,
-		getWorktreePath,
-		spaceRef,
-		setCurrentlyViewingSpace,
-		clearCurrentlyViewingSpace,
-	}: AttachState,
-): Promise<boolean> {
-	const {signal} = options;
-	const {
-		agentViewerPaneId,
-		companionViewerPaneId,
-		issueKey,
-		mainWorktreePath,
-		issueTitle,
-		name,
-	} = viewers;
+export async function showInHerdrViewers(
+	panes: RailPanes,
+	space: SpaceRef,
+	request: ShowRequest,
+	deps: {runtime: TerminalRuntime; cli: HerdrCli},
+): Promise<ShowOutcome> {
+	const traceDone = startupTrace.current?.begin('attachment');
 	// The names herdr/sessions.ts gives the space's terminals.
-	const sessions = sessionNamesFor(issueKey, getRepoName());
-
-	try {
-		signal?.throwIfAborted();
-
-		const launch = resolveSpaceLaunch(
-			issueKey,
-			issueTitle,
-			readReportedConfig(),
-			storedLaunch(issueKey),
-		);
-		const worktreePath =
-			mainWorktreePath ?? getWorktreePath(issueKey) ?? undefined;
-		if (!worktreePath) {
-			log.warn(`No worktree for ${issueKey}; leaving the viewers as they are`);
-			traceDone?.('failed');
-			return false;
-		}
-
-		const policies = spaceStartPolicies(issueKey, launch, worktreePath);
-		const [agentReady, companionReady] = await Promise.all([
-			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent).then(
-				ensuredRunning,
-			),
-			companionViewerPaneId
-				? ensureHerdrCompanionSession(
-						spaceRef(issueKey),
-						policies.companion,
-					).then(ensuredRunning)
-				: Promise.resolve(false),
-		]);
-		signal?.throwIfAborted();
-
-		if (!agentReady) {
-			traceDone?.('failed');
-			return false;
-		}
-
-		await attachHerdrViewers({
-			layout: {
-				listPaneId: process.env['HERDR_PANE_ID'] ?? '',
-				agentViewerPaneId,
-				companionViewerPaneId,
-			},
-			agentTerminal: sessions.agent,
-			companionTerminal: companionReady ? sessions.companion : '',
-		});
-
-		setCurrentlyViewingSpace(issueKey);
-		log.info(`Showing ${name} (agent: ${sessions.agent})`);
-		traceDone?.();
-		return true;
-	} catch (error) {
-		clearCurrentlyViewingSpace();
-		if (!signal?.aborted) {
-			log.error(
-				`Failed to attach to space ${issueKey}`,
-				error instanceof Error ? error : undefined,
-			);
-		}
-
-		traceDone?.(signal?.aborted ? 'cancelled' : 'failed');
-		return false;
+	const sessions = sessionNamesFor(space.key, space.repo);
+	const ensured = await ensureSpace(space, request, deps.runtime);
+	if (ensured.kind === 'not-ready') {
+		traceDone?.(ensured.outcome.kind === 'cancelled' ? 'cancelled' : 'failed');
+		return ensured.outcome;
 	}
+
+	const attached = await attachViewersResult({
+		panes,
+		agentTerminal: sessions.agent,
+		companionTerminal: ensured.companion ? sessions.companion : '',
+		cli: deps.cli,
+	});
+	if (!attached.ok) {
+		const reason = describeFailure(attached.failure);
+		log.error(`Failed to attach to space ${space.key}: ${reason}`);
+		traceDone?.('failed');
+		return {kind: 'failed', reason};
+	}
+
+	log.info(`Showing ${request.label ?? space.key} (agent: ${sessions.agent})`);
+	traceDone?.();
+	return {kind: 'shown'};
 }
 
 /**
@@ -149,138 +105,71 @@ export async function attachHerdrSpace(
  * the viewer panes. The rail stays beside them the whole time.
  *
  * A shown terminal takes the keyboard and stays shown across switches, so this
- * needs no tab selection and no reattach.
+ * needs no tab selection and no reattach. A terminal the window refused to
+ * show leaves the space not shown, so the next show tries again.
  */
-export async function attachDesktopSpace(
-	viewers: {
-		agentViewerPaneId: string;
-		companionViewerPaneId: string;
-		issueKey: string;
-		mainWorktreePath: string | undefined;
-		issueTitle: string | undefined;
-		name: string;
-		/** The rail's own pane, whose width the 1/4 : 1/2 : 1/4 layout sets. */
-		listPaneId?: string;
-	},
-	options: {signal?: AbortSignal},
-	traceDone: ((outcome?: TraceOutcome) => void) | undefined,
-	{
-		spaceStartPolicies,
-		storedLaunch,
-		getWorktreePath,
-		spaceRef,
-		setCurrentlyViewingSpace,
-		clearCurrentlyViewingSpace,
-	}: AttachState,
-): Promise<boolean> {
-	const {signal} = options;
-	const {agentViewerPaneId, companionViewerPaneId, issueKey, mainWorktreePath} =
-		viewers;
-	const {issueTitle, name, listPaneId} = viewers;
-	// The names herdr/sessions.ts gives the space's terminals.
-	const sessions = sessionNamesFor(issueKey, getRepoName());
-
-	try {
-		signal?.throwIfAborted();
-
-		const launch = resolveSpaceLaunch(
-			issueKey,
-			issueTitle,
-			readReportedConfig(),
-			storedLaunch(issueKey),
-		);
-		const worktreePath =
-			mainWorktreePath ?? getWorktreePath(issueKey) ?? undefined;
-		if (!worktreePath) {
-			log.warn(`No worktree for ${issueKey}; leaving the window as it is`);
-			traceDone?.('failed');
-			return false;
-		}
-
-		if (!agentViewerPaneId) {
-			log.warn(`No agent pane in the Herdr window for ${issueKey}`);
-			traceDone?.('failed');
-			return false;
-		}
-
-		// No `appTab`: these terminals are shown in the rail's panes, not
-		// adopted into tabs of their own. A space's tab per workspace is what
-		// left the rail stranded in a tab by itself.
-		const policies = spaceStartPolicies(issueKey, launch, worktreePath);
-		const [agentReady, companionReady] = await Promise.all([
-			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent).then(
-				ensuredRunning,
-			),
-			ensureHerdrCompanionSession(spaceRef(issueKey), policies.companion).then(
-				ensuredRunning,
-			),
-		]);
-		signal?.throwIfAborted();
-
-		if (!agentReady) {
-			traceDone?.('failed');
-			return false;
-		}
-
-		// These terminals are not in the window's listing: the listing only has
-		// terminals the window has adopted, and adopting would put each space
-		// in a tab of its own. `terminal.show` takes a core address directly,
-		// so the space's terminals need no listing entry to be shown.
-		const agentTerminal = await findTerminal(sessions.agent);
-		if (!agentTerminal) {
-			log.warn(
-				`No terminal for ${sessions.agent}, so ${issueKey} is not shown`,
-			);
-			traceDone?.('failed');
-			return false;
-		}
-
-		const agentShown = await showTerminalInPane(
-			agentTerminal.address,
-			agentViewerPaneId,
-		);
-		if (!agentShown) {
-			traceDone?.('failed');
-			return false;
-		}
-
-		// The companion is optional: a space with none, or a layout too narrow
-		// for its pane, still shows its agent.
-		if (companionViewerPaneId && companionReady) {
-			const companionTerminal = await findTerminal(sessions.companion);
-			if (companionTerminal) {
-				await showTerminalInPane(
-					companionTerminal.address,
-					companionViewerPaneId,
-				);
-			}
-		}
-
-		// Showing a space does not touch the panes' widths, and a person may
-		// have dragged them, so the three columns are put back to 1/4 : 1/2 :
-		// 1/4 here rather than only when the layout is first built.
-		await sizeRailColumnsInApp({
-			listPaneId: listPaneId ?? '',
-			agentViewerPaneId,
-			companionViewerPaneId,
-		});
-
-		setCurrentlyViewingSpace(issueKey);
-		log.info(
-			`Showing ${name} (agent: ${agentTerminal.address} in pane ${agentViewerPaneId}, companion: ${companionReady ? sessions.companion : 'none'})`,
-		);
-		traceDone?.();
-		return true;
-	} catch (error) {
-		clearCurrentlyViewingSpace();
-		if (!signal?.aborted) {
-			log.error(
-				`Failed to show space ${issueKey}`,
-				error instanceof Error ? error : undefined,
-			);
-		}
-
-		traceDone?.(signal?.aborted ? 'cancelled' : 'failed');
-		return false;
+export async function showInWindow(
+	panes: RailPanes,
+	space: SpaceRef,
+	request: ShowRequest,
+	deps: {runtime: TerminalRuntime; cli: AppCli; core: Core},
+): Promise<ShowOutcome> {
+	const traceDone = startupTrace.current?.begin('attachment');
+	const sessions = sessionNamesFor(space.key, space.repo);
+	const ensured = await ensureSpace(space, request, deps.runtime);
+	if (ensured.kind === 'not-ready') {
+		traceDone?.(ensured.outcome.kind === 'cancelled' ? 'cancelled' : 'failed');
+		return ensured.outcome;
 	}
+
+	// These terminals are not in the window's listing: the listing only has
+	// terminals the window has adopted, and adopting would put each space in a
+	// tab of its own. `terminal.show` takes a core address directly, so the
+	// space's terminals need no listing entry to be shown.
+	const shown: Array<[string, string]> = [[sessions.agent, panes.agent]];
+	if (panes.companion && ensured.companion)
+		shown.push([sessions.companion, panes.companion]);
+	for (const [session, pane] of shown) {
+		const lookup = await lookupTerminal(session, deps.core);
+		if (lookup.kind === 'unavailable') {
+			traceDone?.('failed');
+			return lookup;
+		}
+
+		if (lookup.kind !== 'found') {
+			log.warn(`No terminal for ${session}, so ${space.key} is not shown`);
+			traceDone?.('failed');
+			return {kind: 'failed', reason: `no terminal runs ${session}`};
+		}
+
+		const showed = await showTerminalResult(
+			lookup.terminal.address,
+			pane,
+			deps.cli,
+		);
+		if (!showed.ok) {
+			const reason = describeFailure(showed.failure);
+			log.warn(
+				`Could not show ${lookup.terminal.address} in pane ${pane}: ${reason}`,
+			);
+			traceDone?.('failed');
+			return {kind: 'failed', reason};
+		}
+	}
+
+	// Showing a space does not touch the panes' widths, and a person may
+	// have dragged them, so the three columns are put back to 1/4 : 1/2 :
+	// 1/4 here rather than only when the layout is first built.
+	const sized = await sizeRailColumnsResult(panes, deps.cli);
+	if (!sized.ok) {
+		log.warn(
+			`Could not size the rail's columns: ${describeFailure(sized.failure)}`,
+		);
+	}
+
+	log.info(
+		`Showing ${request.label ?? space.key} (agent in pane ${panes.agent}, companion: ${ensured.companion ? sessions.companion : 'none'})`,
+	);
+	traceDone?.();
+	return {kind: 'shown'};
 }

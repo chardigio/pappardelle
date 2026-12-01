@@ -137,6 +137,9 @@ test('a timer started under herdr reaches the same backend and core', () => {
 			outer: () => unreachable('herdr runs no tmux'),
 		},
 		connectCore: address => connection(address.socket),
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		herdr: async () => unreachable('no herdr pane is laid out'),
+		herdrApp: async () => unreachable('no Herdr window is laid out'),
 	});
 
 	const env = timerEnv(backend, {PATH: '/bin', HC_SOCKET: '/elsewhere.sock'});

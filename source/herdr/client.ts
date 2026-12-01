@@ -242,19 +242,3 @@ async function dial(path: string): Promise<Dialed> {
 		socket.once('error', onError);
 	});
 }
-
-let sharedConnection: CoreConnection | null = null;
-
-/** The connection `coreClient` hands to code that is not given one. */
-export function shareCoreConnection(connection: CoreConnection): void {
-	sharedConnection = connection;
-}
-
-/** The core this process's backend connects to. */
-export function coreClient(): CoreConnection {
-	if (!sharedConnection) {
-		throw new Error('No herdr-core connection: no backend was created');
-	}
-
-	return sharedConnection;
-}

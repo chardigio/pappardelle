@@ -39,12 +39,3 @@ export interface SpaceData {
 	railStatus?: RailStatus; // Snapshot of PR pipeline state + unresolved comment count (from VcsHostProvider.getRailStatus)
 	profileEmoji?: string; // Optional emoji for the active profile, rendered to the left of the Claude status icon
 }
-
-/**
- * Pane layout configuration for the main pappardelle window
- */
-export interface PaneLayout {
-	listPaneId: string;
-	agentViewerPaneId: string; // Viewer pane that attaches to agent-STA-XXX session
-	companionViewerPaneId: string; // Viewer pane that attaches to companion-STA-XXX session
-}

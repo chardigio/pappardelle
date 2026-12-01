@@ -283,3 +283,8 @@ export function agentDisplayName(
 	if (agentProfile.isClaude) return 'claude';
 	return commandName(agentProfile.command) ?? AGENT_NAME_FALLBACK;
 }
+
+/** The agent viewer's title: which agent runs, and in which space. */
+export function agentFrameTitle(agentName: string, space: string): string {
+	return `${agentName} · ${space}`;
+}

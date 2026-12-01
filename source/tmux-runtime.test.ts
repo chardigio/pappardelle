@@ -37,6 +37,9 @@ async function tmuxHarness() {
 		identities: state.daos.spaceIdentities,
 		tmux,
 		connectCore: () => unreachable('tmux reaches no core'),
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		herdr: async () => unreachable('no herdr pane is laid out'),
+		herdrApp: async () => unreachable('no Herdr window is laid out'),
 	});
 	const start: StartPolicy = {
 		kind: 'start',

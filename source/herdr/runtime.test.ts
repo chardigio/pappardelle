@@ -27,6 +27,9 @@ function herdrRuntimeOn(core: Core) {
 			outer: () => unreachable('herdr runs no tmux'),
 		},
 		connectCore: () => core,
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		herdr: async () => unreachable('no herdr pane is laid out'),
+		herdrApp: async () => unreachable('no Herdr window is laid out'),
 	}).runtime;
 }
 

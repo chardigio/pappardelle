@@ -55,8 +55,8 @@ async function mount(width = 80, height = 40) {
 	view = await render(
 		React.createElement(App, {
 			daos: daos!,
-			backend: createBackend('tmux', processBackendDeps(daos!.spaceIdentities)),
-			paneLayout: null,
+			backend: createBackend('tmux', processBackendDeps(daos!)),
+			layout: null,
 			commitSha: 'fixture',
 			installedVersion: null,
 			statusReporter: new StatusReporter(() => true),

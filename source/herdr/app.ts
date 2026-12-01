@@ -44,20 +44,6 @@ export function herdrAppCliFor(home: string | null): AppCli {
 		});
 }
 
-let sharedCli: AppCli | null = null;
-
-/** The runner `herdrAppCli` hands to code that is not given one. */
-export function shareHerdrAppCli(cli: AppCli): void {
-	sharedCli = cli;
-}
-
-/** `herdr-app` as this process's backend runs it. */
-export const herdrAppCli: AppCli = async args => {
-	if (!sharedCli)
-		throw new Error('No herdr-app runner: no backend was created');
-	return sharedCli(args);
-};
-
 /** The object a `herdr-app` command printed, or a failure. */
 async function runHerdrApp(
 	args: readonly string[],
@@ -90,8 +76,8 @@ async function runHerdrApp(
 /** `herdr-app do <command>` with name/value arguments. */
 export async function doCommand(
 	command: string,
-	args: Record<string, unknown> = {},
-	cli: AppCli = herdrAppCli,
+	args: Record<string, unknown>,
+	cli: AppCli,
 ): Promise<HerdrResult<Record<string, unknown>>> {
 	const flags: string[] = [];
 	for (const [name, value] of Object.entries(args)) {
@@ -132,7 +118,7 @@ export type AppTerminal = {
 
 /** `herdr-app ls`: every space in the open window, with its tabs and panes. */
 export async function listSpaces(
-	cli: AppCli = herdrAppCli,
+	cli: AppCli,
 ): Promise<HerdrResult<AppSpace[]>> {
 	const listed = await runHerdrApp(['ls'], cli);
 	if (!listed.ok) return listed;

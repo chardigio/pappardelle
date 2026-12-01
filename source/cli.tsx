@@ -1,39 +1,21 @@
 #!/usr/bin/env bun
-import {routeDrops} from './drop-routing.ts';
-import {
-	startStartupTrace,
-	startupTrace,
-	startupSessionEnvArgs,
-} from './startup-trace.ts';
-import {spawnSync} from 'node:child_process';
+import {startStartupTrace, startupTrace} from './startup-trace.ts';
 import {existsSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
-import {
-	killSession,
-	isInTmux,
-	newOuterSessionArgs,
-	attachOuterSession,
-	sessionExists,
-	setupPappardellLayout,
-	enableTmuxControlClients,
-	getWorktreePath,
-	getMainWorktreeInfo,
-	activeBackend,
-	usesDesktopWindow,
-} from './tmux.ts';
+import {isInTmux, getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
 import {invalidBackendMessage} from './backend.ts';
 import type {
 	AgentSendResult,
+	LayoutSession,
+	SetupOutcome,
 	TerminalBackend,
 	TerminalRuntime,
 } from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
-import {isInHerdr} from './herdr/layout.ts';
-import {locateInApp} from './herdr/app-layout.ts';
-import {launchHerdrWorkspace} from './herdr/launch.ts';
-import type {PaneLayout} from './types.ts';
+import {layoutInputs} from './layout-plan.ts';
+import {listOpenSpaces} from './space-registry.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
 import {
 	StatusReporter,
@@ -93,13 +75,12 @@ import {isSuperviseVerb} from './supervise-args.ts';
 import {runOpenSpaceCommand} from './open-space-command.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
-import {reviveTui, tuiLaunchCommand, tuiSessionNames} from './tui-sessions.ts';
+import {tuiLaunchCommand} from './tui-sessions.ts';
 import {
 	readTmuxVersion,
 	tmuxTooOldMessage,
 	tmuxVersionTooOld,
 } from './tmux-version.ts';
-import {isTuiDead} from './tui-marker.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
 import {
@@ -227,7 +208,7 @@ const backendName = backendChoice.name;
 
 /** The backend this process drives, reaching the spaces `daos` stores. */
 function terminalBackend(daos: StateDaos): TerminalBackend {
-	return createBackend(backendName, processBackendDeps(daos.spaceIdentities));
+	return createBackend(backendName, processBackendDeps(daos));
 }
 
 // Dispatched before meow for the same reason as `companion`: their flags
@@ -652,15 +633,6 @@ if (cli.input.length > 0) {
 	process.exit(status);
 }
 
-function exitWithTmux(result: ReturnType<typeof spawnSync>): never {
-	if (result.error) {
-		console.error(`Could not run tmux: ${result.error.message}`);
-		process.exit(1);
-	}
-
-	process.exit(result.status ?? 0);
-}
-
 // Checked before the re-exec, where the message stays on screen; inside the
 // new session it would vanish with the pane.
 const tmuxVersionDone = startupTrace.current?.begin('tmux-version');
@@ -673,99 +645,31 @@ if (tmuxVersion && tmuxVersionTooOld(tmuxVersion.version)) {
 	process.exit(1);
 }
 
-// If not in tmux, re-exec inside the backend that owns the panes.
-if (!isInTmux() && cli.flags.layout) {
-	if (usesDesktopWindow()) {
-		// The desktop window owns the panes, and this process must be one of
-		// them: a rail with no window around it has nowhere to put them, so the
-		// launch fails loudly instead of running a rail nobody can see.
-		const located = await locateInApp();
-		if (!located) {
-			console.error(
-				'\x1b[31mError: backend is herdr-app, but this terminal is not inside the Herdr window.\x1b[0m',
-			);
-			console.error(
-				'Start pappardelle from a pane in Herdr, or set PAPPARDELLE_BACKEND=tmux.',
-			);
-			process.exit(1);
-		}
-	} else if (activeBackend() === 'herdr') {
-		const outerDone = startupTrace.current?.begin('outer-bootstrap');
-		if (!isInHerdr()) {
-			const repoName = getRepoName();
-			const command = tuiLaunchCommand({
-				execPath: process.execPath,
-				cliPath: cliFilePath(),
-				args: process.argv.slice(2),
-				home: homedir(),
-			});
+const backend = terminalBackend(daos);
 
-			const launched = await launchHerdrWorkspace(
-				repoName,
-				command,
-				getRepoRoot(),
-				{},
-			);
-			outerDone?.(launched ? 'delegated' : 'failed');
-			startupTrace.current?.finish('delegated');
-			process.exit(launched ? 0 : 1);
-		}
-
-		outerDone?.('ok');
-	} else {
-		const outerDone = startupTrace.current?.begin('outer-bootstrap');
-		const repoName = getRepoName();
-		let existing = tuiSessionNames(repoName).find(name => sessionExists(name));
-		const cmd = tuiLaunchCommand({
+// Outside the program that owns the panes, the rail is started or found there
+// and this process only waits on it.
+if (cli.flags.layout) {
+	const entered = await backend.layout.enter({
+		command: tuiLaunchCommand({
 			execPath: process.execPath,
 			cliPath: cliFilePath(),
 			args: process.argv.slice(2),
 			home: homedir(),
-		});
-
-		if (existing !== undefined && isTuiDead(daos.tuiMarker)) {
-			const revived = reviveTui({
-				session: existing,
-				command: cmd,
-				cwd: process.cwd(),
-				envArgs: startupSessionEnvArgs(),
-				markerPaneId: daos.tuiMarker.read()?.paneId ?? null,
-			});
-			// The session is created again instead, which can race the server's
-			// exit when it was the server's last session.
-			if (!revived.ok) {
-				createLogger('cli').warn(
-					`Could not restart the TUI in ${existing}: ${revived.reason}`,
-				);
-				killSession(existing);
-				existing = undefined;
-			}
-		}
-
-		if (existing !== undefined) {
-			outerDone?.();
-			startupTrace.current?.finish('delegated');
-			exitWithTmux(attachOuterSession(existing));
-		}
-
-		const tmuxArgs = newOuterSessionArgs(
-			repoName,
-			startupSessionEnvArgs(),
-			cmd,
-		);
-		outerDone?.();
-		startupTrace.current?.finish('delegated');
-		exitWithTmux(
-			spawnSync('tmux', tmuxArgs, {
-				stdio: 'inherit',
-				env: process.env,
-			}),
-		);
+		}),
+		cwd: process.cwd(),
+		repo: repoName,
+	});
+	if (entered.kind === 'delegated') process.exit(entered.exitCode);
+	if (entered.kind === 'refused') {
+		const [headline, ...details] = entered.message.split('\n');
+		console.error(`\x1b[31m${headline}\x1b[0m`);
+		for (const line of details) console.error(line);
+		process.exit(1);
 	}
 }
 
-// Set up tmux layout if in tmux and not disabled
-let paneLayout: PaneLayout | null = null;
+let layout: LayoutSession | null = null;
 
 /**
  * Settle what a process that died left behind before the rail shows the
@@ -873,16 +777,17 @@ daos.deferCheckpoints();
 daos.allowStatusDaemonStart();
 const initialWorkspaces = startWorkspaceReads();
 
-// tmux splits the panes while the renderer's modules load below; under herdr
-// the same split happens through herdr's own pane calls, and the desktop app
-// makes the panes itself.
-let layoutSetup: ReturnType<typeof setupPappardellLayout> | undefined;
-const backend = terminalBackend(daos);
-const inTerminalSession = isInTmux() || isInHerdr() || usesDesktopWindow();
-if (inTerminalSession && cli.flags.layout) {
+// The host splits the panes while the renderer's modules load below.
+let layoutSetup: Promise<SetupOutcome> | undefined;
+if (cli.flags.layout) {
 	await maintainSpaces(backend.runtime);
-	if (activeBackend() === 'tmux') enableTmuxControlClients();
-	layoutSetup = setupPappardellLayout();
+	const load = readConfig();
+	layoutSetup = backend.layout.setup(
+		layoutInputs(
+			load.kind === 'valid' ? load.config : null,
+			listOpenSpaces(daos.registry).length,
+		),
+	);
 }
 
 function readDisplayMetadata() {
@@ -926,10 +831,11 @@ const [{renderTui, rendererExitSignals}, {default: App, quitTui}] =
 	);
 importsDone?.();
 if (layoutSetup) {
-	paneLayout = await layoutSetup;
-	if (!paneLayout) {
+	const setup = await layoutSetup;
+	if (setup.kind === 'ready') layout = setup.layout;
+	else {
 		console.error(
-			'\x1b[33mWarning: Failed to set up tmux pane layout. Running in standalone mode.\x1b[0m',
+			`\x1b[33mWarning: ${setup.reason}. Running in standalone mode.\x1b[0m`,
 		);
 	}
 }
@@ -978,7 +884,7 @@ const app = () => (
 	<App
 		daos={daos}
 		backend={backend}
-		paneLayout={paneLayout}
+		layout={layout}
 		{...metadata}
 		updateCheckPromise={updateCheckPromise}
 		initialWorkspaces={initialWorkspaces}
@@ -991,21 +897,14 @@ const {renderer, rerender} = await renderTui(
 	app(),
 	{exitOnCtrlC: false, exitSignals: rendererExitSignals},
 	renderer => {
-		void quitTui(renderer, repoName, paneLayout, statusReporter);
+		void quitTui(renderer, layout, statusReporter);
 	},
 	railReady.promise,
 );
 statusOutput.current = rendererOutput(renderer);
 rendererDone?.();
 
-const [tmuxSocket] = (process.env['TMUX'] ?? '').split(',');
-const railPaneId = process.env['TMUX_PANE'];
-if (tmuxSocket && railPaneId)
-	routeDrops(renderer, {
-		socket: tmuxSocket,
-		paneId: railPaneId,
-		isFocused: true,
-	});
+layout?.routeDrops(renderer);
 
 await renderer.closed;
 process.exit(0);

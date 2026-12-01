@@ -15,8 +15,8 @@ import {test, expect, beforeAll, afterAll, beforeEach} from 'bun:test';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {LatestTask} from './latest-task.ts';
+import {attachToSpace} from '../test/helpers/tmux-attach.ts';
 import {
-	attachToSpace,
 	clearCurrentlyViewingSpace,
 	getCurrentlyViewingSpace,
 	agentStartPolicy,

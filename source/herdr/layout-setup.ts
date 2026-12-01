@@ -12,21 +12,21 @@
 
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
-import type {PaneLayout} from '../types.ts';
 import {shellQuote} from '../shell-quote.ts';
 import {calculateLayoutForSize, MIN_COMPANION_WIDTH} from '../layout-sizing.ts';
 import {describeFailure, succeeded, type HerdrResult} from './failure.ts';
 import {terminalName} from './terminals.ts';
 import {
 	closePane,
-	currentHerdrWorkspace,
 	focusPane,
 	labelPane,
 	paneGeometry,
 	runInPaneResult,
 	sendKeysToPane,
 	splitPane,
+	type HerdrCli,
 	type HerdrPaneId,
+	type RailPanes,
 } from './layout.ts';
 
 /** hc's detach key for an attached viewer. */
@@ -55,25 +55,15 @@ export function herdrViewerCommand(sessionName: string): string {
 /** The pane ids this function created, so a failed setup can undo them. */
 type Created = {agent?: string; companion?: string};
 
-/**
- * Split the rail's pane into the layout the screen has room for.
- *
- * Returns null when this process is not running under herdr, which is how the
- * caller knows to keep the tmux path.
- */
+/** Split the rail's pane into the layout the screen has room for. */
 export async function setupHerdrLayout(
+	listPaneId: HerdrPaneId,
 	spaceCount: number,
-): Promise<PaneLayout | null> {
-	const workspace = currentHerdrWorkspace();
-	if (!workspace) {
-		log.error('HERDR_PANE_ID environment variable not set');
-		return null;
-	}
-
+	cli: HerdrCli,
+): Promise<RailPanes | null> {
 	const done = startupTrace.current?.begin('layout-setup');
-	const {paneId: listPaneId} = workspace;
 	const created: Created = {};
-	const split = await splitForLayout(listPaneId, spaceCount, created);
+	const split = await splitForLayout(listPaneId, spaceCount, created, cli);
 	if (!split.ok) {
 		log.error(
 			`Failed to set up pappardelle layout: ${describeFailure(split.failure)}`,
@@ -82,16 +72,16 @@ export async function setupHerdrLayout(
 		// Leave the window as it was rather than half split.
 		for (const paneId of [created.companion, created.agent]) {
 			if (!paneId) continue;
-			const closed = await closePane(paneId);
+			const closed = await closePane(paneId, cli);
 			if (!closed.ok) log.warn(describeFailure(closed.failure));
 		}
 
 		return null;
 	}
 
-	const focused = await focusPane(listPaneId);
+	const focused = await focusPane(listPaneId, cli);
 	if (!focused.ok) log.warn(describeFailure(focused.failure));
-	await labelPanes(listPaneId, created);
+	await labelPanes(listPaneId, created, cli);
 
 	done?.();
 	log.info(
@@ -99,9 +89,9 @@ export async function setupHerdrLayout(
 	);
 
 	return {
-		listPaneId,
-		agentViewerPaneId: created.agent!,
-		companionViewerPaneId: created.companion ?? '',
+		rail: listPaneId,
+		agent: created.agent!,
+		companion: created.companion ?? null,
 	};
 }
 
@@ -110,8 +100,9 @@ async function splitForLayout(
 	listPaneId: HerdrPaneId,
 	spaceCount: number,
 	created: Created,
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
-	const geometry = await paneGeometry(listPaneId);
+	const geometry = await paneGeometry(listPaneId, cli);
 	if (!geometry.ok) log.warn(describeFailure(geometry.failure));
 	const measured = geometry.ok ? geometry.value : null;
 	const totalWidth = measured?.cols ?? process.stdout.columns ?? 120;
@@ -126,10 +117,15 @@ async function splitForLayout(
 
 	if (layout.direction === 'vertical') {
 		// Rail on top, agent below, no companion.
-		const agent = await splitPane(listPaneId, 'down', {
-			ratio: share(layout.agentHeight ?? totalHeight / 2, totalHeight),
-			cwd: process.cwd(),
-		});
+		const agent = await splitPane(
+			listPaneId,
+			'down',
+			{
+				ratio: share(layout.agentHeight ?? totalHeight / 2, totalHeight),
+				cwd: process.cwd(),
+			},
+			cli,
+		);
 		if (!agent.ok) return agent;
 		created.agent = agent.value;
 		return succeeded(undefined);
@@ -143,10 +139,15 @@ async function splitForLayout(
 		log.info(
 			`Not enough space for companion pane (need ${MIN_COMPANION_WIDTH}, have ${companionWidth})`,
 		);
-		const agent = await splitPane(listPaneId, 'right', {
-			ratio: share(agentWidth + companionWidth, totalWidth),
-			cwd: process.cwd(),
-		});
+		const agent = await splitPane(
+			listPaneId,
+			'right',
+			{
+				ratio: share(agentWidth + companionWidth, totalWidth),
+				cwd: process.cwd(),
+			},
+			cli,
+		);
 		if (!agent.ok) return agent;
 		created.agent = agent.value;
 		return succeeded(undefined);
@@ -155,16 +156,26 @@ async function splitForLayout(
 	// First carve the agent + companion band off the rail, then split that
 	// band so the companion takes the rightmost share.
 	const bandWidth = agentWidth + companionWidth;
-	const band = await splitPane(listPaneId, 'right', {
-		ratio: share(bandWidth, totalWidth),
-		cwd: process.cwd(),
-	});
+	const band = await splitPane(
+		listPaneId,
+		'right',
+		{
+			ratio: share(bandWidth, totalWidth),
+			cwd: process.cwd(),
+		},
+		cli,
+	);
 	if (!band.ok) return band;
 	created.agent = band.value;
-	const companion = await splitPane(band.value, 'right', {
-		ratio: share(companionWidth, bandWidth),
-		cwd: process.cwd(),
-	});
+	const companion = await splitPane(
+		band.value,
+		'right',
+		{
+			ratio: share(companionWidth, bandWidth),
+			cwd: process.cwd(),
+		},
+		cli,
+	);
 	if (!companion.ok) return companion;
 	created.companion = companion.value;
 	return succeeded(undefined);
@@ -181,7 +192,11 @@ function share(part: number, whole: number): number {
 }
 
 /** Name the three panes so a reader can tell them apart in `herdr pane list`. */
-async function labelPanes(listPaneId: string, created: Created): Promise<void> {
+async function labelPanes(
+	listPaneId: string,
+	created: Created,
+	cli: HerdrCli,
+): Promise<void> {
 	const labels: Array<[string | undefined, string]> = [
 		[listPaneId, RAIL_LABEL],
 		[created.agent, AGENT_LABEL],
@@ -189,7 +204,7 @@ async function labelPanes(listPaneId: string, created: Created): Promise<void> {
 	];
 	for (const [paneId, label] of labels) {
 		if (!paneId) continue;
-		const labelled = await labelPane(paneId, label);
+		const labelled = await labelPane(paneId, label, cli);
 		if (!labelled.ok) log.warn(describeFailure(labelled.failure));
 	}
 }
@@ -205,41 +220,27 @@ async function labelPanes(listPaneId: string, created: Created): Promise<void> {
  * first attach and after any number of switches.
  */
 export async function attachViewersResult(options: {
-	layout: PaneLayout;
+	panes: RailPanes;
 	agentTerminal: string;
 	companionTerminal: string;
+	cli: HerdrCli;
 }): Promise<HerdrResult<void>> {
-	const {layout, agentTerminal, companionTerminal} = options;
+	const {panes, agentTerminal, companionTerminal, cli} = options;
 
-	const agent = await retargetViewer(layout.agentViewerPaneId, agentTerminal);
-	if (!agent.ok || !layout.companionViewerPaneId || !companionTerminal) {
-		return agent;
-	}
-
-	return retargetViewer(layout.companionViewerPaneId, companionTerminal);
-}
-
-/**
- * `attachViewersResult` for tmux.ts, whose caller counts a throw as a failed
- * attachment.
- */
-export async function attachHerdrViewers(options: {
-	layout: PaneLayout;
-	agentTerminal: string;
-	companionTerminal: string;
-}): Promise<void> {
-	const attached = await attachViewersResult(options);
-	if (!attached.ok) throw new Error(describeFailure(attached.failure));
+	const agent = await retargetViewer(panes.agent, agentTerminal, cli);
+	if (!agent.ok || !panes.companion || !companionTerminal) return agent;
+	return retargetViewer(panes.companion, companionTerminal, cli);
 }
 
 /** Detach whatever a viewer is showing, then attach it to `terminal`. */
 async function retargetViewer(
 	paneId: string,
 	terminal: string,
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
 	// A viewer at a shell prompt has nothing to detach, so a failed detach
 	// still leaves the pane ready for the attach.
-	const detached = await sendKeysToPane(paneId, [DETACH_KEY]);
+	const detached = await sendKeysToPane(paneId, [DETACH_KEY], cli);
 	if (!detached.ok) log.debug(describeFailure(detached.failure));
-	return runInPaneResult(paneId, herdrViewerCommand(terminal));
+	return runInPaneResult(paneId, herdrViewerCommand(terminal), cli);
 }

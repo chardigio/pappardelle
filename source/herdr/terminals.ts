@@ -16,8 +16,7 @@
 //     sessions today.
 
 import {execFileSync} from 'node:child_process';
-import {createLogger} from '../logger.ts';
-import {coreClient, type CoreConnection} from './client.ts';
+import type {CoreConnection} from './client.ts';
 import {
 	describeFailure,
 	isAbsent,
@@ -26,8 +25,6 @@ import {
 	type HerdrResult,
 } from './failure.ts';
 import type {KillOutcome, Unavailable} from '../backend-port.ts';
-
-const log = createLogger('herdr-terminals');
 
 /** What the terminal calls need of a core connection. */
 export type Core = Pick<CoreConnection, 'call'>;
@@ -158,7 +155,7 @@ export type RunTerminalOptions = {
 /** Start a terminal. hc refuses the name while a live terminal holds it. */
 export async function runTerminal(
 	options: RunTerminalOptions,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<HerdrResult<TerminalFacts>> {
 	const params: Record<string, unknown> = {
 		name: terminalName(options.sessionName),
@@ -192,8 +189,8 @@ export async function runTerminal(
 /** Every terminal carrying all of these labels; finished ones too with `all`. */
 export async function findTerminalsByLabels(
 	labels: Record<string, string>,
-	options: {all?: boolean} = {},
-	core: Core = coreClient(),
+	options: {all?: boolean},
+	core: Core,
 ): Promise<HerdrResult<TerminalFacts[]>> {
 	const listed = await core.call<{terminals?: RawTerminal[]}>('terminal.list', {
 		labels,
@@ -209,7 +206,7 @@ export async function findTerminalsByLabels(
 export async function labelTerminal(
 	address: string,
 	labels: Record<string, string>,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<HerdrResult<void>> {
 	const labelled = await core.call('terminal.label', {
 		terminal: address,
@@ -230,7 +227,7 @@ export type TerminalLookup =
  */
 export async function lookupTerminal(
 	sessionName: string,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<TerminalLookup> {
 	const got = await core.call<RawTerminal>('terminal.get', {
 		terminal: terminalName(sessionName),
@@ -246,26 +243,13 @@ export async function lookupTerminal(
 	return {kind: 'unavailable', reason: describeFailure(got.failure)};
 }
 
-/** The live terminal a session name names, or null. */
-export async function findTerminal(
-	sessionName: string,
-	core: Core = coreClient(),
-): Promise<TerminalFacts | null> {
-	const lookup = await lookupTerminal(sessionName, core);
-	if (lookup.kind === 'unavailable') {
-		log.warn(`Could not look up ${sessionName}: ${lookup.reason}`);
-	}
-
-	return lookup.kind === 'found' ? lookup.terminal : null;
-}
-
 /**
  * End a terminal and delete its record. hc keeps a finished terminal's record
  * until it is removed, and refuses to remove a live one.
  */
 export async function removeTerminal(
 	terminal: TerminalFacts,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<KillOutcome> {
 	if (terminal.state === 'live') {
 		const killed = await core.call('terminal.kill', {
@@ -287,7 +271,7 @@ export async function removeTerminal(
 /** `kill-session`, addressed by session name. None left is a success. */
 export async function killTerminal(
 	sessionName: string,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<KillOutcome> {
 	const terminals = await findTerminalsByLabels(
 		{[SESSION_LABEL]: sessionName},
@@ -308,8 +292,8 @@ export async function killTerminal(
 export async function sendText(
 	address: string,
 	text: string,
-	options: {force?: boolean} = {},
-	core: Core = coreClient(),
+	options: {force?: boolean},
+	core: Core,
 ): Promise<HerdrResult<void>> {
 	const sent = await core.call('terminal.send', {
 		terminal: address,
@@ -340,8 +324,8 @@ export function sendKeysSync(
 /** The screen plus `lines` of history, as plain text. */
 export async function readScreen(
 	address: string,
-	lines = 0,
-	core: Core = coreClient(),
+	lines: number,
+	core: Core,
 ): Promise<HerdrResult<string>> {
 	const read = await core.call<{text?: string}>('terminal.read', {
 		terminal: address,

@@ -31,7 +31,6 @@ import {getRepoName} from '../config.ts';
 import {createLogger} from '../logger.ts';
 import {legacyAgentSession, sessionNamesFor} from '../space-identity.ts';
 import {MAIN_WORKTREE_KEY} from '../space-utils.ts';
-import {coreClient} from './client.ts';
 import {describeFailure, outcomeOf, type HerdrResult} from './failure.ts';
 import {
 	findTerminalsByLabels,
@@ -155,7 +154,7 @@ async function ensureTerminal(
 export async function ensureHerdrAgentSession(
 	space: SpaceRef,
 	policy: StartPolicy,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).agent;
 	return ensureTerminal({space, sessionName}, policy, core, async launch => {
@@ -183,7 +182,7 @@ export async function ensureHerdrAgentSession(
 export async function ensureHerdrCompanionSession(
 	space: SpaceRef,
 	policy: StartPolicy,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).companion;
 	return ensureTerminal({space, sessionName}, policy, core, async launch =>
@@ -206,8 +205,8 @@ export async function ensureHerdrCompanionSession(
 /** Both of a space's terminals, and the legacy name if one is still around. */
 export async function killHerdrSpaceSessions(
 	issueKey: string,
-	repoName?: string,
-	core: Core = coreClient(),
+	repoName: string,
+	core: Core,
 ): Promise<KillOutcome> {
 	const sessions = sessionNames(issueKey, repoName);
 	// Keep the agent, as the tmux path does, until the companion is gone:
@@ -235,7 +234,7 @@ export async function killHerdrSpaceSessions(
 export async function cleanupOrphanedHerdrTerminals(
 	repoName: string,
 	registered: ReadonlySet<string>,
-	core: Core = coreClient(),
+	core: Core,
 ): Promise<MaintenanceOutcome> {
 	const terminals = await findTerminalsByLabels(
 		{[REPO_LABEL]: repoName},

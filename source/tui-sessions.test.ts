@@ -15,8 +15,9 @@ import {
 	tuiStateRoot,
 } from '../test/helpers/fake-tui-tmux.ts';
 import {restartLockPath} from './tui-marker.ts';
+import type {PaneLayout} from './tmux.ts';
+import {tmuxLayoutSession} from './tmux-host.ts';
 import {
-	closeTuiLayout,
 	installedLaunchCommand,
 	listRunningTuis,
 	paneRespawned,
@@ -422,6 +423,21 @@ const own = {
 	paneLayout: layout,
 };
 
+/** Quit (q) through the rail's tmux session laid out as `viewers`. */
+async function quit(
+	deps: ReturnType<typeof ownHarness>['deps'],
+	viewers: PaneLayout = layout,
+) {
+	await tmuxLayoutSession(viewers, {
+		repo: 'app',
+		closeLayout: deps,
+		relaunch: deps,
+		railPid: () => undefined,
+		configuredCompanion: null,
+		socket: null,
+	}).close();
+}
+
 test('U reruns its own pane and leaves the lock for the next restart to clear', () => {
 	const h = ownHarness();
 
@@ -500,10 +516,10 @@ test('U without a pane layout leaves tmux alone', () => {
 // Quitting (q)
 // ============================================================================
 
-test('q in its own session closes the whole session', () => {
+test('q in its own session closes the whole session', async () => {
 	const h = ownHarness();
 
-	closeTuiLayout('app', layout, h.deps);
+	await quit(h.deps);
 
 	expect(h.events).toStrictEqual(['kill pappardelle-app']);
 	expect(h.layoutCalls).toStrictEqual([
@@ -513,10 +529,10 @@ test('q in its own session closes the whole session', () => {
 
 // Left behind, the viewers make the rail pane narrow enough that the next
 // pappardelle run in it splits the rail into a second layout.
-test("q inside the user's own tmux session closes only the viewer panes", () => {
+test("q inside the user's own tmux session closes only the viewer panes", async () => {
 	const h = ownHarness({current: 'work'});
 
-	closeTuiLayout('app', layout, h.deps);
+	await quit(h.deps);
 
 	expect(h.events).toStrictEqual([]);
 	expect(h.layoutCalls).toStrictEqual([
@@ -527,10 +543,10 @@ test("q inside the user's own tmux session closes only the viewer panes", () => 
 	]);
 });
 
-test("q inside the user's own tmux session also closes the companion split panes", () => {
+test("q inside the user's own tmux session also closes the companion split panes", async () => {
 	const h = ownHarness({current: 'work', splitPanes: ['%8', '%9']});
 
-	closeTuiLayout('app', layout, h.deps);
+	await quit(h.deps);
 
 	expect(h.layoutCalls).toStrictEqual([
 		['kill-pane', '-t', '%4'],
@@ -542,18 +558,18 @@ test("q inside the user's own tmux session also closes the companion split panes
 	]);
 });
 
-test('q still closes the companion viewer when the agent viewer was closed by hand', () => {
+test('q still closes the companion viewer when the agent viewer was closed by hand', async () => {
 	const h = ownHarness({current: 'work', gonePane: '%4'});
 
-	closeTuiLayout('app', layout, h.deps);
+	await quit(h.deps);
 
 	expect(h.layoutCalls.at(-4)).toStrictEqual(['kill-pane', '-t', '%5']);
 });
 
-test('q in a vertical layout closes its one viewer pane', () => {
+test('q in a vertical layout closes its one viewer pane', async () => {
 	const h = ownHarness({current: 'work'});
 
-	closeTuiLayout('app', {...layout, companionViewerPaneId: ''}, h.deps);
+	await quit(h.deps, {...layout, companionViewerPaneId: ''});
 
 	expect(h.layoutCalls).toStrictEqual([
 		['kill-pane', '-t', '%4'],

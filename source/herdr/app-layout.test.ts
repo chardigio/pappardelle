@@ -1,18 +1,19 @@
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
+import {fakeWindow} from '../../test/helpers/fake-herdr-window.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {
 	findTerminalIn,
 	railColumnWidths,
-	showTerminalInPane,
+	showTerminalResult,
 	viewerPanesAmong,
 } from './app-layout.ts';
 import {setupDesktopLayout} from './app-layout-setup.ts';
 import {CoreConnection} from './client.ts';
-import {failed, reportedFailure, succeeded} from './failure.ts';
+import {succeeded} from './failure.ts';
 import {VIEWER_ROLE_LABEL} from './terminals.ts';
-import {parseSpaces, type AppCli, type AppSpace} from './app.ts';
+import {parseSpaces, type AppSpace} from './app.ts';
 
 // A window shaped like the real one: spaces hold tabs, and a tab holds panes,
 // each pane being a terminal.
@@ -124,9 +125,9 @@ test('viewerPanesAmong drops a viewer the window no longer shows', () => {
 // are asked for directly instead.
 test('railColumnWidths puts the agent at twice the rail and companion', () => {
 	const widths = railColumnWidths({
-		listPaneId: 'pRail',
-		agentViewerPaneId: 'pAgent',
-		companionViewerPaneId: 'pComp',
+		rail: 'pRail',
+		agent: 'pAgent',
+		companion: 'pComp',
 	});
 	const weight = Object.fromEntries(widths.map(w => [w.paneId, w.weight]));
 	expect(weight['pAgent']).toBe(weight['pRail']! * 2);
@@ -138,63 +139,12 @@ test('railColumnWidths puts the agent at twice the rail and companion', () => {
 // does not exist.
 test('railColumnWidths leaves out a missing companion', () => {
 	const widths = railColumnWidths({
-		listPaneId: 'pRail',
-		agentViewerPaneId: 'pAgent',
-		companionViewerPaneId: '',
+		rail: 'pRail',
+		agent: 'pAgent',
+		companion: null,
 	});
 	expect(widths.map(w => w.paneId)).toStrictEqual(['pRail', 'pAgent']);
 });
-
-/**
- * A Herdr window holding one tab with the rail's pane, answering the
- * `herdr-app` commands the layout uses. Commands in `refuse` fail as the
- * window reports a refusal.
- */
-function fakeWindow(refuse: ReadonlySet<string> = new Set()) {
-	const panes = [{terminal: 't1', pane: 'p1'}];
-	const cli: AppCli = async args => {
-		if (args[0] === 'ls') {
-			const terminals = panes.map(pane => ({...pane, sub_agents: []}));
-			return succeeded({
-				kind: 'json',
-				value: {
-					spaces: [
-						{
-							id: 'sp1',
-							name: 'repo',
-							tabs: [{id: 'tb1', name: 'rail', terminals}],
-						},
-					],
-				},
-			});
-		}
-
-		const command = args[1] ?? '';
-		if (refuse.has(command)) {
-			return failed(
-				reportedFailure({
-					source: 'herdr-app',
-					call: command,
-					code: null,
-					message: 'refused',
-				}),
-			);
-		}
-
-		if (command === 'pane.split') {
-			const pane = {
-				terminal: `t${panes.length + 1}`,
-				pane: `p${panes.length + 1}`,
-			};
-			panes.push(pane);
-			return succeeded({kind: 'json', value: pane});
-		}
-
-		return succeeded({kind: 'json', value: {ok: true}});
-	};
-
-	return {panes, cli};
-}
 
 test('a viewer listing that fails leaves the window without new panes', async () => {
 	const window = fakeWindow();
@@ -213,15 +163,15 @@ test('a viewer listing that fails leaves the window without new panes', async ()
 	expect(window.panes.map(pane => pane.pane)).toEqual(['p1']);
 });
 
-test('showTerminalInPane is false when the window refuses terminal.show', async () => {
-	expect(
-		await showTerminalInPane(
-			't9',
-			'p1',
-			fakeWindow(new Set(['terminal.show'])).cli,
-		),
-	).toBe(false);
-	expect(await showTerminalInPane('t9', 'p1', fakeWindow().cli)).toBe(true);
+test('showTerminalResult fails when the window refuses terminal.show', async () => {
+	const refused = await showTerminalResult(
+		't9',
+		'p1',
+		fakeWindow(new Set(['terminal.show'])).cli,
+	);
+	expect(refused.ok).toBe(false);
+	const shown = await showTerminalResult('t9', 'p1', fakeWindow().cli);
+	expect(shown.ok).toBe(true);
 });
 
 test('a listing whose terminal names no pane is not read as a window', () => {

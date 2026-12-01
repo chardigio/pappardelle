@@ -1,7 +1,6 @@
 // Typing into and reading a space's agent terminal under herdr-core.
 
 import {createLogger} from '../logger.ts';
-import {coreClient} from './client.ts';
 import type {Capture} from '../backend-port.ts';
 import {describeFailure, isAbsent} from './failure.ts';
 import {sessionNames} from './sessions.ts';
@@ -26,10 +25,10 @@ const log = createLogger('herdr-agent-input');
 export async function sendToHerdrAgent(
 	issueKey: string,
 	text: string,
-	options: {repoName?: string; force?: boolean; core?: Core} = {},
+	options: {repoName?: string; force?: boolean; core: Core},
 ): Promise<'sent' | 'no-session' | 'prompt' | 'failed'> {
 	const sessionName = sessionNames(issueKey, options.repoName).agent;
-	const core = options.core ?? coreClient();
+	const {core} = options;
 	const lookup = await lookupTerminal(sessionName, core);
 	if (lookup.kind === 'unavailable') {
 		log.warn(`Could not send to ${sessionName}: ${lookup.reason}`);

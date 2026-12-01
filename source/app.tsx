@@ -9,7 +9,7 @@ import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
 import PaneFrame from './components/PaneFrame.tsx';
-import {spawn, spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {spawnQuietCommand} from './quiet-command.ts';
 import {once} from 'node:events';
@@ -30,12 +30,7 @@ import ErrorDialog from './components/ErrorDialog.tsx';
 import UpdateBanner from './components/UpdateBanner.tsx';
 import TruncatedLine, {type Run} from './components/TruncatedLine.tsx';
 import {runUpdateScript, type UpdateInfo} from './update-check.ts';
-import {
-	closeTuiLayout,
-	paneRespawned,
-	installedLaunchCommand,
-	restartOwnTui,
-} from './tui-sessions.ts';
+import {installedLaunchCommand} from './tui-sessions.ts';
 import {DEFAULT_REPO_STATE_ROOT, clearDeadRestartLock} from './tui-marker.ts';
 import {
 	resolveUpdateKeyAction,
@@ -90,12 +85,7 @@ import {
 	type StateChoice,
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
-import {
-	isPopupAvailable,
-	openPopup,
-	runCommandPopup,
-	type PopupHandlers,
-} from './popup/host.ts';
+import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
@@ -130,6 +120,8 @@ import {
 	getIdeCommand,
 	DEFAULT_IDE_COMMAND,
 	resolvePendingProfileEmoji,
+	getCompanionSplits,
+	type ConfigLoad,
 	type KeybindingConfig,
 	type PappardelleConfig,
 	type ResolvedWatchlist,
@@ -179,38 +171,28 @@ import {
 	type SendToClaudeResult,
 } from './send-to-claude.ts';
 import {
-	isInTmux,
-	usesHerdrCore,
 	getWorktreePath,
 	getWorktreePathAsync,
 	getMainWorktreeInfo,
-	attachToSpace,
-	displayMessageInPane,
-	focusPane,
-	getCurrentlyViewingSpace,
-	killSession,
-	panePid,
-	currentDefaultServerSession,
-	defaultOuterTmuxRunner,
-	defaultServerTmuxRunner,
-	killSpaceSessions,
 	deleteQaSimulator,
-	displayMessageInPaneAsync,
-	reconcilePaneLayout,
 	runningAgentProfile,
+	spaceAgentName,
 	storeLaunchedAgentProfiles,
-	installSousChefKey,
-	measureCompanionColumnWidth,
-	setSpaceCompanionWidth,
-	setSpaceCompanionDragHandler,
-	syncCompanionSplits,
-	takePendingSplitSync,
-	closeCompanionSplitPanes,
-	companionSplitPaneIds,
-	watchStatusResync,
-	watchTerminalFocus,
 } from './tmux.ts';
-import type {TerminalBackend} from './backend-port.ts';
+import type {
+	LayoutSession,
+	ShowRequest,
+	TerminalBackend,
+} from './backend-port.ts';
+import {
+	mainRepoRootIfKnown,
+	resolveSpaceLaunch,
+	spaceStartPolicies,
+	storedLaunchOf,
+} from './agent-launch.ts';
+import {agentFrameTitle} from './config-launch-flags.ts';
+import {layoutInputs, type LayoutPlan} from './layout-plan.ts';
+import type {PaneWidth} from './layout-sizing.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
@@ -241,7 +223,7 @@ import {findSpaceIndexByIssueKey, highlightShellCommand} from './highlight.ts';
 import {stateDbPath} from './state-db.ts';
 import {skillRoots, skillSnapshot} from './skill-completion.ts';
 import {startupTrace} from './startup-trace.ts';
-import type {SpaceData, PaneLayout} from './types.ts';
+import type {SpaceData} from './types.ts';
 
 /** A reader whose first answer was already asked for. */
 function firstFrom<T>(
@@ -262,13 +244,6 @@ function claimIssueInBackground(issueKey: string): void {
 	});
 }
 
-const closeLayoutDeps = {
-	currentSession: () => currentDefaultServerSession(process.env),
-	killSession,
-	layoutTmux: defaultOuterTmuxRunner,
-	splitPanes: companionSplitPaneIds,
-};
-
 // The viewer switches spaces faster than key repeat, so a space counts as
 // looked at only once the selection has stayed on it this long: holding j/k
 // past an unread space leaves it unread.
@@ -286,8 +261,7 @@ const QUIT_REPORT_DRAIN_MS = 200;
  */
 export async function quitTui(
 	renderer: CliRenderer,
-	repoName: string,
-	paneLayout: PaneLayout | null,
+	layout: LayoutSession | null,
 	statusReporter: StatusReporter,
 ): Promise<void> {
 	if (statusReporter.clear())
@@ -296,7 +270,7 @@ export async function quitTui(
 			delay(QUIT_REPORT_DRAIN_MS),
 		]);
 	if (!renderer.isDestroyed) renderer.destroy();
-	if (paneLayout) closeTuiLayout(repoName, paneLayout, closeLayoutDeps);
+	await layout?.close();
 }
 
 // Props passed from cli.tsx with pane layout info
@@ -310,7 +284,8 @@ interface AppProps {
 	};
 	firstRailPaint?: Promise<void>;
 	onFirstRailPaint?: () => void;
-	paneLayout: PaneLayout | null;
+	/** The rail's laid-out screen, or null when the rail runs standalone. */
+	layout: LayoutSession | null;
 	commitSha: string;
 	installedVersion: string | null;
 	// True when running a dev/worktree build (no reachable release tag); renders
@@ -326,7 +301,7 @@ export default function App({
 	initialWorkspaces,
 	firstRailPaint,
 	onFirstRailPaint,
-	paneLayout: initialPaneLayout,
+	layout,
 	commitSha,
 	installedVersion,
 	isDevBuild,
@@ -593,11 +568,6 @@ export default function App({
 		return map;
 	}, [keybindings]);
 
-	// Mutable pane layout — updated when layout mode switches (horizontal ↔ vertical)
-	const [paneLayout, setPaneLayout] = useState<PaneLayout | null>(
-		initialPaneLayout,
-	);
-
 	// Run the installer to update to the latest release, then restart. Invoked from
 	// the update confirm dialog's onConfirm (STA-1548) — both the banner's U and
 	// the always-available U funnel through that dialog.
@@ -618,47 +588,28 @@ export default function App({
 		runUpdateScript({waitOnFailure: true});
 		// Reruns the TUI through the shim the installer just rewrote (which
 		// still points at the old build after a failed install).
-		restartOwnTui(
-			{
-				repoName,
-				paneId: process.env['TMUX_PANE'] ?? '',
-				command: installedLaunchCommand({
-					execPath: process.execPath,
-					cliPath: cliFilePath(),
-					home: homedir(),
-				}),
-				paneLayout,
-			},
-			{
-				...closeLayoutDeps,
-				tmux: defaultServerTmuxRunner,
-				repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-				print(line) {
-					process.stdout.write(`\n${line}\n`);
-				},
-				waitForKey() {
-					spawnSync('bash', ['-c', 'read -rsn1 _ </dev/tty 2>/dev/null'], {
-						stdio: 'inherit',
-					});
-				},
-			},
+		await layout?.relaunch(
+			installedLaunchCommand({
+				execPath: process.execPath,
+				cliPath: cliFilePath(),
+				home: homedir(),
+			}),
 		);
 		// eslint-disable-next-line unicorn/no-process-exit
 		process.exit(0);
-	}, [paneLayout, repoName, renderer]);
+	}, [layout, renderer]);
 
 	// Tells `pappardelle restart` which build came up in this pane. Written on
 	// first paint, after display metadata is available.
 	useEffect(() => {
-		const paneId = process.env['TMUX_PANE'];
-		if (!initialPaneLayout || !paneId || !backgroundReady) return;
+		if (!layout || !backgroundReady) return;
 		clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName);
 		void tuiMarker
 			.write({
 				pid: process.pid,
 				cliPath: cliFilePath(),
 				sha: commitSha,
-				paneId,
+				paneId: layout.railRef,
 				startedAt: Date.now(),
 			})
 			.catch((error: unknown) => {
@@ -667,7 +618,7 @@ export default function App({
 					error instanceof Error ? error : undefined,
 				);
 			});
-	}, [initialPaneLayout, repoName, commitSha, backgroundReady, tuiMarker]);
+	}, [layout, repoName, commitSha, backgroundReady, tuiMarker]);
 
 	// Track if panes have been initialized
 	const panesInitialized = useRef(false);
@@ -840,56 +791,31 @@ export default function App({
 		[startupQueue, attachmentTask],
 	);
 
-	const paneLayoutRef = useRef(paneLayout);
-	paneLayoutRef.current = paneLayout;
+	// The space whose programs the viewers last showed, which a send may
+	// type into without waiting.
+	const shownSpaceRef = useRef<string | null>(null);
 
-	const listPaneId = paneLayout?.listPaneId;
-	useEffect(
-		() =>
-			listPaneId
-				? watchTerminalFocus(listPaneId, setTerminalFocused)
-				: undefined,
-		[listPaneId, setTerminalFocused],
-	);
 	useEffect(() => {
-		if (!listPaneId) return;
-		void installSousChefKey(
-			listPaneId,
+		if (!layout) return;
+		void layout.bindSousChefKey(
 			getSousChefKey(configMemo),
 			highlightShellCommand(repoName, stateDbPath(), {
 				issueKey: MAIN_WORKTREE_KEY,
 				focus: true,
 			}),
 		);
-	}, [listPaneId, configMemo, repoName]);
+	}, [layout, configMemo, repoName]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			void quitTui(renderer, repoName, paneLayoutRef.current, statusReporter);
+			void quitTui(renderer, layout, statusReporter);
 		};
 
 		quitOnCtrlC(renderer, quit);
-
-		const paneId = process.env['TMUX_PANE'];
-		let startedPid: string | undefined;
-		if (paneId) {
-			void panePid(paneId).then(pid => {
-				startedPid = pid;
-			});
-		}
-
-		quitOnSignals(() => {
-			if (
-				paneId &&
-				startedPid &&
-				paneRespawned(paneId, startedPid, closeLayoutDeps.layoutTmux)
-			)
-				renderer.destroy();
-			else quit();
-		});
-	}, [renderer, repoName, statusReporter]);
+		quitOnSignals(quit);
+	}, [renderer, layout, statusReporter]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
 	if (dialogRequest.current.zoomed !== railInputBlocked) {
@@ -900,7 +826,7 @@ export default function App({
 	}
 	const [settledRevision, setSettledRevision] = useState<number | null>(null);
 	const isZooming = Boolean(
-		paneLayout && settledRevision !== dialogRequest.current.revision,
+		layout && settledRevision !== dialogRequest.current.revision,
 	);
 	useEffect(() => {
 		if (loading || isZooming || backgroundReady || !onFirstRailPaint) return;
@@ -923,27 +849,44 @@ export default function App({
 	// Whether the most recent pane layout went through, for the ack a
 	// `companion width` request waits on.
 	const layoutSucceeded = useRef(true);
+	// The plan of the most recent pane layout that went through.
+	const laidOut = useRef<LayoutPlan | null>(null);
+	const companionColumns = useRef<number | null>(null);
+	// The selected space's own companion width, or null when it has none.
+	const spaceWidth = useRef<{key: string; width: PaneWidth} | null>(null);
 	const layoutTasks = useMemo(
 		() =>
 			new PaneLayoutTask({
 				queue: attachmentTask,
 				async apply(zoomed) {
-					const layout = paneLayoutRef.current;
 					if (!layout)
 						return {rows: stdout?.rows ?? 40, cols: stdout?.columns ?? 80};
-					const reconciled = await reconcilePaneLayout(layout, zoomed);
-					stackedLayoutRef.current = reconciled.stacked;
-					if (reconciled.layout !== layout) {
-						paneLayoutRef.current = reconciled.layout;
-						setPaneLayout(reconciled.layout);
+					const reconciled = await layout.reconcile(
+						zoomed,
+						layoutInputs(
+							configMemo,
+							listOpenSpaces(registry).length,
+							spaceWidth.current?.width ?? null,
+						),
+					);
+					if (reconciled.kind !== 'reconciled')
+						throw new Error(reconciled.reason);
+					const {plan} = reconciled;
+					stackedLayoutRef.current = plan.stacked;
+					companionColumns.current = reconciled.companionColumns;
+					// Going between stacked and side by side makes the viewers
+					// anew, and they show nothing until the space is shown again.
+					const rebuilt =
+						!zoomed &&
+						laidOut.current !== null &&
+						laidOut.current.stacked !== plan.stacked;
+					if (!zoomed) laidOut.current = plan;
+					if (rebuilt) {
 						panesInitialized.current = false;
-						// The new layout attaches the space again, splits included.
-						takePendingSplitSync();
-					} else if (!zoomed) {
-						const viewing = getCurrentlyViewingSpace();
-						if (takePendingSplitSync() && viewing)
-							await syncCompanionSplits(layout, viewing);
+						shownSpaceRef.current = null;
+						setAttachmentRevision(revision => revision + 1);
 					}
+
 					return reconciled.dimensions;
 				},
 				onReady(_zoomed, dimensions, revision) {
@@ -970,12 +913,12 @@ export default function App({
 					setSettledRevision(revision);
 				},
 			}),
-		[attachmentTask, stdout, renderer],
+		[attachmentTask, stdout, renderer, layout, configMemo, registry],
 	);
 	const dialogOpenRef = useRef(railInputBlocked);
 	dialogOpenRef.current = railInputBlocked;
 	useEffect(() => {
-		if (paneLayoutRef.current) {
+		if (layout) {
 			const done = startupTrace.current?.begin('layout-request', {
 				cause: 'state',
 				loading,
@@ -987,13 +930,13 @@ export default function App({
 				.request(railInputBlocked, dialogRequest.current.revision)
 				.finally(() => done?.());
 		}
-	}, [layoutTasks, railInputBlocked, loading, spaces.length]);
+	}, [layout, layoutTasks, railInputBlocked, loading, spaces.length]);
 	useEffect(() => () => layoutTasks.stop(), [layoutTasks]);
 	useEffect(() => {
 		if (!stdout) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const requestLayout = () => {
-			if (!paneLayoutRef.current) return;
+			if (!layout) return;
 			const done = startupTrace.current?.begin('layout-request', {
 				cause: 'resize',
 				zoomed: dialogOpenRef.current,
@@ -1028,7 +971,7 @@ export default function App({
 			stdout.off('resize', handleResize);
 			clearTimeout(timer);
 		};
-	}, [stdout, layoutTasks]);
+	}, [stdout, layout, layoutTasks]);
 
 	const selectedSpace = spaces[selectedIndex];
 	const selectedSpaceName = selectedSpace?.name;
@@ -1048,33 +991,16 @@ export default function App({
 		if (!selectedSpaceName) return;
 		const width = companionWidths.get(selectedSpaceName);
 		const signature = width === null ? null : `${selectedSpaceName}=${width}`;
-		setSpaceCompanionWidth(
-			width === null ? null : {key: selectedSpaceName, width},
-		);
+		spaceWidth.current =
+			width === null ? null : {key: selectedSpaceName, width};
 		if (signature === appliedSpaceWidth.current) return;
 		appliedSpaceWidth.current = signature;
-		if (paneLayoutRef.current)
+		if (layout)
 			void layoutTasks.request(
 				dialogOpenRef.current,
 				dialogRequest.current.revision,
 			);
-	}, [companionWidths, selectedSpaceName, layoutTasks]);
-
-	useEffect(() => {
-		setSpaceCompanionDragHandler((key, columns) => {
-			if (key === selectedSpaceNameRef.current)
-				appliedSpaceWidth.current = `${key}=${columns}`;
-			companionWidths
-				.set(key, columns)
-				.catch((error: unknown) =>
-					log.warn(
-						`Failed to store the companion width for ${key}`,
-						error instanceof Error ? error : undefined,
-					),
-				);
-		});
-		return () => setSpaceCompanionDragHandler(null);
-	}, [companionWidths]);
+	}, [companionWidths, selectedSpaceName, layout, layoutTasks]);
 
 	// Requests from `pappardelle companion width`. The CLI has already stored
 	// the width; this applies it when the space is showing and says whether
@@ -1100,22 +1026,19 @@ export default function App({
 
 			if (request.kind === 'layout') {
 				void attachmentTask.exclusive(async () => {
-					const layout = paneLayoutRef.current;
-					if (!layout?.companionViewerPaneId) {
+					if (!layout) {
 						ack({id: request.id, result: 'no-pane'});
 						return;
 					}
 
-					try {
-						const result = await syncCompanionSplits(layout, request.space);
-						ack({id: request.id, result});
-					} catch (error) {
-						log.warn(
-							`Failed to show the companion splits of ${request.space}`,
-							error instanceof Error ? error : undefined,
-						);
-						ack({id: request.id, result: 'failed'});
-					}
+					const synced = await layout.syncSplits({
+						repo: repoName,
+						key: request.space,
+					});
+					ack({
+						id: request.id,
+						result: synced.kind === 'unavailable' ? 'failed' : synced.kind,
+					});
 				});
 				return;
 			}
@@ -1123,12 +1046,12 @@ export default function App({
 			// Set even when nothing can show it yet, so the next layout of this
 			// space (a wider window, a closed dialog) uses the new width.
 			const width = companionWidths.get(request.space);
-			setSpaceCompanionWidth(
-				width === null ? null : {key: request.space, width},
-			);
+			spaceWidth.current = width === null ? null : {key: request.space, width};
 			appliedSpaceWidth.current =
 				width === null ? null : `${request.space}=${width}`;
-			if (!paneLayoutRef.current?.companionViewerPaneId) {
+			const noCompanion = () =>
+				!layout || laidOut.current?.hasCompanion === false;
+			if (noCompanion()) {
 				ack({id: request.id, result: 'no-pane'});
 				return;
 			}
@@ -1145,15 +1068,14 @@ export default function App({
 					dialogOpenRef.current,
 					dialogRequest.current.revision,
 				);
-				// The layout may have been rebuilt with new pane ids.
-				const layout = paneLayoutRef.current;
-				if (!layout?.companionViewerPaneId) {
+				// The layout may have been rebuilt without a companion.
+				if (noCompanion()) {
 					ack({id: request.id, result: 'no-pane'});
 					return;
 				}
 
 				const columns = layoutSucceeded.current
-					? await measureCompanionColumnWidth(layout).catch(() => null)
+					? companionColumns.current
 					: null;
 				ack(
 					columns === null
@@ -1162,11 +1084,77 @@ export default function App({
 				);
 			})();
 		});
-	}, [companionWidths, companionRequests, layoutTasks, attachmentTask]);
+	}, [
+		companionWidths,
+		companionRequests,
+		layout,
+		layoutTasks,
+		attachmentTask,
+		repoName,
+	]);
+
+	// Fast switches read no config of their own: they name the agent from the
+	// config the last slow switch read, else the one the TUI started with.
+	const latestConfigLoad = useRef<ConfigLoad | undefined>(undefined);
+	const showRequest = useCallback(
+		(target: {
+			key: string;
+			issueTitle: string | undefined;
+			worktreePath: string | undefined;
+			label: string | undefined;
+			signal: AbortSignal;
+		}): ShowRequest => {
+			const stored = () =>
+				storedLaunchOf(target.key, {spaceState, agentSessions});
+			const viewerTitle = (load: ConfigLoad) =>
+				agentFrameTitle(
+					spaceAgentName(load, target.key, target.issueTitle),
+					target.label ?? target.key,
+				);
+			let started: ConfigLoad | undefined;
+			return {
+				signal: target.signal,
+				label: viewerTitle(latestConfigLoad.current ?? configLoad),
+				async start() {
+					const load = readReportedConfig();
+					latestConfigLoad.current = load;
+					started = load;
+					return {
+						...spaceStartPolicies(
+							{repo: repoName, key: target.key},
+							resolveSpaceLaunch(target.key, target.issueTitle, load, stored()),
+							target.worktreePath,
+							{
+								backend: backend.name,
+								mainRepoRoot: mainRepoRootIfKnown,
+								worktreePath: getWorktreePath,
+								states: spaceState,
+							},
+						),
+						// After the launch, which records the profile it started.
+						title: () => viewerTitle(load),
+					};
+				},
+				seedSplits() {
+					const load = started ?? readConfig();
+					// Without a config there are no splits to seed, and an invalid
+					// one is seeded once it is fixed.
+					return load.kind === 'valid'
+						? getCompanionSplits(
+								load.config,
+								target.issueTitle,
+								stored().profile,
+							)
+						: undefined;
+				},
+			};
+		},
+		[spaceState, agentSessions, configLoad, repoName, backend.name],
+	);
 
 	useEffect(() => {
 		if (
-			!paneLayout ||
+			!layout ||
 			!selectedSpaceName ||
 			closingSpacesRef.current.has(selectedSpaceName) ||
 			(selectedSpace?.isMainWorktree && !selectedWorktreePath)
@@ -1198,22 +1186,19 @@ export default function App({
 					return;
 				}
 
-				const layout = paneLayoutRef.current;
-				if (!layout) return;
-				const success = await attachToSpace(
-					layout.agentViewerPaneId,
-					layout.companionViewerPaneId,
-					selectedSpaceName,
-					layout.listPaneId,
-					selectedWorktreePath,
-					selectedIssueTitle,
-					{
-						signal,
+				const shown = await layout.show(
+					{repo: repoName, key: selectedSpaceName},
+					showRequest({
+						key: selectedSpaceName,
+						issueTitle: selectedIssueTitle,
+						worktreePath: selectedWorktreePath,
 						label: selectedSpace ? railLabel(selectedSpace) : undefined,
-						configLoad,
-					},
+						signal,
+					}),
 				);
-				if (success && !signal.aborted) {
+				shownSpaceRef.current =
+					shown.kind === 'shown' ? selectedSpaceName : null;
+				if (shown.kind === 'shown' && !signal.aborted) {
 					viewSettleTimer.current = setTimeout(() => {
 						setViewed(selectedSpaceName);
 					}, VIEW_SETTLE_MS);
@@ -1239,7 +1224,9 @@ export default function App({
 		selectedSpace?.isPending,
 		selectedIssueTitle,
 		railLabel,
-		paneLayout,
+		layout,
+		repoName,
+		showRequest,
 		attachmentTask,
 		attachmentRevision,
 		setViewed,
@@ -1247,22 +1234,19 @@ export default function App({
 
 	// Initialize panes with empty state message on first load
 	useEffect(() => {
-		if (!paneLayout) return;
+		if (!layout) return;
 		if (panesInitialized.current) return;
 		if (loading) return;
 
 		if (spaces.length === 0) {
-			displayMessageInPane(
-				paneLayout.agentViewerPaneId,
+			void layout.showMessage(
+				'agent',
 				'No spaces found. Press n to create a new space.',
 			);
-			// Only clear companion pane if it exists (may not on narrow screens)
-			if (paneLayout.companionViewerPaneId) {
-				displayMessageInPane(paneLayout.companionViewerPaneId, '');
-			}
+			void layout.showMessage('companion', '');
 			panesInitialized.current = true;
 		}
-	}, [paneLayout, spaces, loading]);
+	}, [layout, spaces, loading, attachmentRevision]);
 
 	// Open the GitHub PR / GitLab MR in browser for the selected space
 	// For main worktree, opens the repo page instead
@@ -1400,12 +1384,11 @@ export default function App({
 	// Focus the Claude viewer pane (Enter or right arrow)
 	const handleFocusAgent = () => {
 		const targetSpace = selectedSpaceNow()?.name;
-		if (!paneLayout || !targetSpace) return;
+		if (!layout || !targetSpace) return;
 
 		// Attaching ends by selecting the rail pane, so focus goes after it.
 		void attachmentTask.exclusive(async () => {
-			const layout = paneLayoutRef.current;
-			if (layout) await focusPane(layout.agentViewerPaneId);
+			await layout.focus('agent');
 		});
 	};
 
@@ -1480,7 +1463,7 @@ export default function App({
 
 	// Send text to the agent pane for the selected workspace
 	const handleSendToAgent = (text: string) => {
-		if (!paneLayout) {
+		if (!layout) {
 			setHeaderWithTimeout('No pane layout available', 2000);
 			return;
 		}
@@ -1491,7 +1474,7 @@ export default function App({
 			queue: attachmentTask,
 			sends: sendTask,
 			targetSpace,
-			viewingSpace: getCurrentlyViewingSpace,
+			viewingSpace: () => shownSpaceRef.current,
 			// Not through the viewer pane: its frame process holds a bracketed
 			// paste briefly while plain keys pass, so Enter would arrive first.
 			async send() {
@@ -1612,7 +1595,7 @@ export default function App({
 		handlers: PopupHandlers,
 		showInline: () => void,
 	) => {
-		if (!isPopupAvailable()) {
+		if (!backend.layout.popupAvailable()) {
 			showInline();
 			return;
 		}
@@ -1646,7 +1629,7 @@ export default function App({
 	const offerConfigFix = (reason: string) => {
 		const warning = `Config not rewritten: ${reason}`;
 		log.warn(warning);
-		if (!isPopupAvailable()) return;
+		if (!backend.layout.popupAvailable()) return;
 		openPopup(
 			{kind: 'confirm', props: buildConfigFixConfirmContent(reason)},
 			{
@@ -1849,7 +1832,7 @@ export default function App({
 					break;
 				}
 				case 'q': {
-					void quitTui(renderer, repoName, paneLayout, statusReporter);
+					void quitTui(renderer, layout, statusReporter);
 					break;
 				}
 				case '?': {
@@ -2237,7 +2220,15 @@ export default function App({
 					const result = await tearDownSpace(space.name, {
 						markClosing: async key => registry.markClosing(key),
 						reopen: async key => registry.reopen(key),
-						killSpaceSessions,
+						async killSpaceSessions(key) {
+							const killed = await backend.runtime.kill({
+								repo: repoName,
+								key,
+							});
+							layout?.forget({repo: repoName, key});
+							if (shownSpaceRef.current === key) shownSpaceRef.current = null;
+							return killed;
+						},
 						async removeSpace(key) {
 							await registry.remove(key);
 							void workspaceRefresh.current?.refreshListOnly();
@@ -2284,24 +2275,17 @@ export default function App({
 						);
 					}
 
-					const layout = paneLayoutRef.current;
 					if (layout && selectedSpaceNow()?.name === space.name) {
-						await closeCompanionSplitPanes();
+						await layout.closeSplits();
 						await Promise.all([
-							displayMessageInPaneAsync(
-								layout.agentViewerPaneId,
-								'Session closed',
-							),
-							displayMessageInPaneAsync(
-								layout.companionViewerPaneId,
-								'Session closed',
-							),
+							layout.showMessage('agent', 'Session closed'),
+							layout.showMessage('companion', 'Session closed'),
 						]);
 					}
 
 					// Optimistically prune from local state so the reattach useEffect
 					// never sees the deleted space (loadSpaces is async, so relying on
-					// it alone leaves a window where attachToSpace would respawn the
+					// it alone leaves a window where showing it would respawn the
 					// killed session). The closingSpacesRef guard above covers the same
 					// window belt-and-suspenders, in case these state updates don't batch.
 					setSpaces(prev => prev.filter(s => s.name !== space.name));
@@ -2324,6 +2308,8 @@ export default function App({
 			repoName,
 			selectedSpaceNow,
 			registry,
+			backend.runtime,
+			layout,
 		],
 	);
 
@@ -2784,16 +2770,31 @@ export default function App({
 	useEffect(() => {
 		statusReporter.update(statusReports);
 	}, [statusReporter, statusReports]);
-	// Rex announces every report it gets, so records are sent again only to a
-	// client that missed them, never on a timer.
 	useEffect(
 		() =>
-			listPaneId
-				? watchStatusResync(listPaneId, () => {
-						statusReporter.resync(statusReportsRef.current);
-					})
-				: undefined,
-		[listPaneId, statusReporter],
+			layout?.watch({
+				focus: setTerminalFocused,
+				// Rex announces every report it gets, so records are sent again
+				// only to a client that missed them, never on a timer.
+				resync() {
+					statusReporter.resync(statusReportsRef.current);
+				},
+				drag(key, columns) {
+					if (key === selectedSpaceNameRef.current)
+						appliedSpaceWidth.current = `${key}=${columns}`;
+					if (spaceWidth.current?.key === key)
+						spaceWidth.current = {key, width: columns};
+					companionWidths
+						.set(key, columns)
+						.catch((error: unknown) =>
+							log.warn(
+								`Failed to store the companion width for ${key}`,
+								error instanceof Error ? error : undefined,
+							),
+						);
+				},
+			}),
+		[layout, setTerminalFocused, statusReporter, companionWidths],
 	);
 	const allRows =
 		railRows ??
@@ -2925,11 +2926,9 @@ export default function App({
 		);
 	};
 
-	// Whether the panes are laid out by a multiplexer at all. The tmux paths
-	// below are genuinely tmux's (a popup, say), so they keep `isInTmux`;
-	// this one is only about whether anything shares the screen.
-	const inTmux = isInTmux();
-	const panesLaidOut = inTmux || usesHerdrCore();
+	// Whether anything shares the screen with the rail.
+	const panesLaidOut = layout !== null;
+	const popupAvailable = backend.layout.popupAvailable();
 	const dialogHeight = listRows;
 
 	if (loading && spaces.length === 0) {
@@ -3021,7 +3020,7 @@ export default function App({
 					savedProfileFor={savedProfileFor}
 					availableWidth={termDimensions.cols}
 					availableHeight={dialogHeight}
-					isInTmux={inTmux}
+					isInTmux={popupAvailable}
 				/>
 			) : killDoneTargets !== null ? (
 				<ConfirmDialog

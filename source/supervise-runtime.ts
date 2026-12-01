@@ -333,6 +333,7 @@ export function defaultSuperviseDeps(
 		programStatus,
 		spaceIdentities,
 		spaceState,
+		tuiMarker,
 	}: Pick<
 		StateDaos,
 		| 'claudeStatus'
@@ -341,15 +342,19 @@ export function defaultSuperviseDeps(
 		| 'programStatus'
 		| 'spaceIdentities'
 		| 'spaceState'
+		| 'tuiMarker'
 	>,
 ): SuperviseDeps {
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
-		processBackendDeps(spaceIdentities, {
-			inner: supervisedInnerTmuxRunner,
-			outer: supervisedServerTmuxRunner,
-		}),
+		processBackendDeps(
+			{spaceIdentities, tuiMarker},
+			{
+				inner: supervisedInnerTmuxRunner,
+				outer: supervisedServerTmuxRunner,
+			},
+		),
 	);
 	const {runtime} = backend;
 	const space = (key: string) => ({repo: getRepoName(), key});

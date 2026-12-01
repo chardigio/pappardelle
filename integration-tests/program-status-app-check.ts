@@ -105,8 +105,8 @@ try {
 	view = await render(
 		React.createElement(App, {
 			daos,
-			backend: createBackend('tmux', processBackendDeps(daos.spaceIdentities)),
-			paneLayout: null,
+			backend: createBackend('tmux', processBackendDeps(daos)),
+			layout: null,
 			commitSha: 'fixture',
 			installedVersion: null,
 			statusReporter: new StatusReporter(sequence => {

@@ -1,6 +1,6 @@
 // Tmux session attachment for pappardelle
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
-import {execFile, execFileSync, spawn, spawnSync} from 'node:child_process';
+import {execFile, spawn, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
@@ -126,52 +126,34 @@ import {
 	type ConfigLoad,
 	getNamedAgentProfile,
 	getSpaceAgentProfile,
-	getCompanionSplits,
-	getMainRepoRoot,
 	getListLayout,
 	getPaneWidths,
 	getRepoName,
-	readConfig,
-	resolveBackend,
 	type ResolvedCompanionSplit,
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
 import {AGENT_NAME_FALLBACK, agentDisplayName} from './config-launch-flags.ts';
-import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
-import {
-	ensureHerdrAgentSession,
-	ensureHerdrCompanionSession,
-	killHerdrSpaceSessions,
-} from './herdr/sessions.ts';
-import {setupHerdrLayout} from './herdr/layout-setup.ts';
-import {setupDesktopLayout} from './herdr/app-layout-setup.ts';
-import {focusPaneInApp} from './herdr/app-layout.ts';
-import {
-	attachDesktopSpace,
-	attachHerdrSpace,
-	type AttachState,
-} from './herdr/attach.ts';
-import {runInPane} from './herdr/layout.ts';
 import {
 	companionLaunch,
 	ensuredRunning,
-	EXISTING_ONLY,
+	mainRepoRootIfKnown,
 	prepareAgentLaunch,
 	prepareCompanionLaunch,
 	reportHeldBack,
-	resolveSpaceLaunch,
+	storedLaunchOf,
 	type AgentLaunchInputs,
 	type CompanionLaunchInputs,
 	type LaunchContext,
-	type SpaceLaunch,
 	type StoredLaunch,
 } from './agent-launch.ts';
 import type {
 	EnsureOutcome,
 	KillOutcome,
 	PreparedLaunch,
+	ShowOutcome,
 	SpaceRef,
+	SpaceStart,
 	StartPolicy,
 } from './backend-port.ts';
 import {
@@ -205,7 +187,6 @@ import {
 } from './pane-frame-options.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {startupTrace} from './startup-trace.ts';
-import type {PaneLayout} from './types.ts';
 import {
 	paneGeometryArgs,
 	parseWindowGeometry,
@@ -340,35 +321,6 @@ export function spaceSessionNames(issueKey: string): SpaceSessionNames | null {
 	return identity && sessionNamesOf(identity);
 }
 
-/**
- * Which terminal backend this process drives. Resolved once, on first use:
- * a process does not change backend mid-run. The CLI exits on an invalid
- * choice before anything asks.
- */
-let resolvedBackend: TerminalBackendName | undefined;
-
-export function activeBackend(): TerminalBackendName {
-	if (resolvedBackend) return resolvedBackend;
-	const choice = resolveBackend(process.env);
-	if (choice.kind !== 'chosen') throw new Error(invalidBackendMessage(choice));
-	resolvedBackend = choice.name;
-	return resolvedBackend;
-}
-
-/**
- * True when herdr-core runs this backend's terminals -- the `herdr` CLI or the
- * Herdr desktop app. Both share the session, send and screen code; only the
- * pane side differs.
- */
-export function usesHerdrCore(): boolean {
-	return activeBackend() !== 'tmux';
-}
-
-/** True when the Herdr desktop window owns the panes. */
-export function usesDesktopWindow(): boolean {
-	return activeBackend() === 'herdr-app';
-}
-
 // Dedicated tmux socket for per-issue claude/companion sessions. The root
 // `pappardelle-{repo}` session and its layout panes stay on the default
 // socket; everything the viewer panes attach to lives here. Routing inner
@@ -385,6 +337,14 @@ export const INNER_SOCKET = 'pappardelle_inner';
 export function innerTmuxArgs(args: readonly string[]): string[] {
 	return statusTmuxArgs([...args]);
 }
+
+/** The rail's tmux window: its own pane and the two viewer panes split off it. */
+export type PaneLayout = {
+	listPaneId: string;
+	agentViewerPaneId: string;
+	/** Empty in the stacked layout, which has no companion viewer. */
+	companionViewerPaneId: string;
+};
 
 // Track which space is currently being viewed
 let currentlyViewingSpace: string | null = null;
@@ -686,10 +646,6 @@ function viewerTitleArgs(
 			...paneTitleArgs(companionViewerPaneId, COMPANION_FRAME_TITLE),
 		);
 	return args;
-}
-
-function agentFrameTitle(agentName: string, title: string): string {
-	return `${agentName} · ${title}`;
 }
 
 function agentTitleAndFocusArgs(
@@ -1013,10 +969,6 @@ export async function installSousChefKey(
 	command: string,
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<void> {
-	// The sous-chef key is a tmux root-table binding. Under the desktop window
-	// the panes are Herdr's, so there is no tmux table to bind into.
-	if (usesDesktopWindow()) return;
-
 	try {
 		await run(
 			key === null
@@ -1744,17 +1696,6 @@ export async function killSpaceSessions(
 		run?: AsyncTmuxRunner;
 	},
 ): Promise<KillOutcome> {
-	if (usesHerdrCore()) {
-		const killed = await killHerdrSpaceSessions(issueKey);
-		if (currentlyViewingSpace === issueKey) {
-			currentlyViewingSpace = null;
-			agentViewerHasClient = false;
-			companionViewerHasClient = false;
-		}
-
-		return killed;
-	}
-
 	const lookup = spaceIdentities().get(issueKey);
 	if (lookup.kind === 'unreadable') {
 		log.warn(
@@ -1796,11 +1737,6 @@ export async function killSpaceSessions(
 		legacyAgentSession(sessions.agent),
 		options?.run,
 	);
-	if (currentlyViewingSpace === issueKey) {
-		currentlyViewingSpace = null;
-		agentViewerHasClient = false;
-		companionViewerHasClient = false;
-	}
 	return killed.kind === 'killed' ? legacyKilled : killed;
 }
 
@@ -1842,19 +1778,6 @@ export async function focusPane(
 	paneId: string,
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<void> {
-	// Under the desktop window the panes are the app's own, so focus is the
-	// app's `pane.focus` rather than tmux's `select-pane`.
-	if (usesDesktopWindow()) {
-		if (!paneId) return;
-		try {
-			await focusPaneInApp(paneId);
-		} catch (error) {
-			log.warn(`Failed to focus pane ${paneId}`, error as Error);
-		}
-
-		return;
-	}
-
 	try {
 		await run(['select-pane', '-t', paneId]);
 	} catch (error) {
@@ -2079,12 +2002,8 @@ function currentPaneWidths(): PaneWidths {
  * Asynchronous so the caller can load the renderer while tmux works.
  */
 export async function setupPappardellLayout(): Promise<PaneLayout | null> {
-	if (usesDesktopWindow()) return setupDesktopLayout();
-	if (usesHerdrCore()) return setupHerdrLayout(getActiveSpaceCount());
-
 	const done = startupTrace.current?.begin('layout-setup');
 	try {
-		// Get current pane from TMUX_PANE env var
 		const listPaneId = process.env['TMUX_PANE'];
 		if (!listPaneId) {
 			log.error('TMUX_PANE environment variable not set');
@@ -2426,41 +2345,16 @@ export async function storeLaunchedAgentProfiles(
 	}
 }
 
-type AttachOptions = {
+/** What showing a space needs from the TUI. */
+export type ViewerRequest = {
 	signal?: AbortSignal;
 	run?: AsyncTmuxRunner;
-	/** Titles the agent frame in place of the key. */
-	label?: string;
-	/** The config the caller loaded, which names the agent on a fast switch. */
-	configLoad: ConfigLoad;
+	/** The agent frame's title on a switch that starts nothing. */
+	title: string;
+	start: () => Promise<SpaceStart>;
+	/** The splits a companion never seeded starts with, read only when one is needed. */
+	seedSplits?: () => ResolvedCompanionSplit[] | undefined;
 };
-
-/**
- * Attach viewer panes to a space's sessions
- *
- * Uses tmux switch-client for instant, invisible session switching when a nested
- * client already exists in the viewer pane. Falls back to respawning the pane
- * with an attach command for the initial attachment.
- */
-export async function attachToSpace(
-	agentViewerPaneId: string,
-	companionViewerPaneId: string,
-	...rest: [
-		issueKey: string,
-		listPaneId: string | undefined,
-		mainWorktreePath: string | undefined,
-		issueTitle: string | undefined,
-		options: AttachOptions,
-	]
-): Promise<boolean> {
-	return attachViewers(
-		agentViewerPaneId,
-		closedCompanionPanes.has(companionViewerPaneId)
-			? ''
-			: companionViewerPaneId,
-		...rest,
-	);
-}
 
 // What tmux says of a pane that no longer exists; the wording depends on the
 // command.
@@ -2471,76 +2365,43 @@ const PANE_GONE = /^(?:can't find pane|no such pane):/m;
  * rebuilt, and a workspace then has only its agent to show. */
 const closedCompanionPanes = new Set<string>();
 
-// Fast switches read no config of their own. The TUI hands over the one it
-// started with, so a newer one a slow attach read wins.
-let latestConfigLoad: ConfigLoad | undefined;
+function notShown(
+	signal: AbortSignal | undefined,
+	reason: string,
+): ShowOutcome {
+	return signal?.aborted ? {kind: 'cancelled'} : {kind: 'failed', reason};
+}
 
-const herdrAttachState: AttachState = {
-	spaceStartPolicies,
-	storedLaunch,
-	getWorktreePath,
-	spaceRef,
-	setCurrentlyViewingSpace(issueKey) {
-		currentlyViewingSpace = issueKey;
-	},
-	clearCurrentlyViewingSpace,
-};
-
-async function attachViewers(
-	agentViewerPaneId: string,
-	companionViewerPaneId: string,
+/**
+ * Attach viewer panes to a space's sessions
+ *
+ * Uses tmux switch-client for instant, invisible session switching when a nested
+ * client already exists in the viewer pane. Falls back to respawning the pane
+ * with an attach command for the initial attachment.
+ */
+export async function showInViewers(
+	layout: PaneLayout,
 	issueKey: string,
-	listPaneId: string | undefined,
-	mainWorktreePath: string | undefined,
-	issueTitle: string | undefined,
-	options: AttachOptions,
-): Promise<boolean> {
+	request: ViewerRequest,
+): Promise<ShowOutcome> {
+	const {agentViewerPaneId, listPaneId} = layout;
+	const companionViewerPaneId = closedCompanionPanes.has(
+		layout.companionViewerPaneId,
+	)
+		? ''
+		: layout.companionViewerPaneId;
 	const traceDone = startupTrace.current?.begin('attachment');
-	const {signal} = options;
-	const name = options.label ?? issueKey;
-
-	if (usesDesktopWindow()) {
-		return attachDesktopSpace(
-			{
-				agentViewerPaneId,
-				companionViewerPaneId,
-				issueKey,
-				mainWorktreePath,
-				issueTitle,
-				name,
-				listPaneId,
-			},
-			options,
-			traceDone,
-			herdrAttachState,
-		);
-	}
-
-	if (usesHerdrCore()) {
-		return attachHerdrSpace(
-			{
-				agentViewerPaneId,
-				companionViewerPaneId,
-				issueKey,
-				mainWorktreePath,
-				issueTitle,
-				name,
-			},
-			options,
-			traceDone,
-			herdrAttachState,
-		);
-	}
+	const {signal} = request;
 
 	const run: AsyncTmuxRunner = async args => {
 		signal?.throwIfAborted();
-		const output = await (options.run ?? runTmux)(args);
+		const output = await (request.run ?? runTmux)(args);
 		signal?.throwIfAborted();
 		return output;
 	};
 	if (signal?.aborted) {
 		traceDone?.('cancelled');
-		return false;
+		return {kind: 'cancelled'};
 	}
 	const paneIds = JSON.stringify([agentViewerPaneId, companionViewerPaneId]);
 	if (viewerPaneIds !== paneIds) {
@@ -2549,7 +2410,7 @@ async function attachViewers(
 	}
 	if (currentlyViewingSpace === issueKey) {
 		traceDone?.();
-		return true;
+		return {kind: 'shown'};
 	}
 	// An interrupted switch may have moved only one pane. Never let the
 	// previous space's cache short-circuit the next request in that case.
@@ -2557,14 +2418,15 @@ async function attachViewers(
 	const sessions = spaceSessionNames(issueKey);
 	if (!sessions) {
 		traceDone?.('failed');
-		return false;
+		return {kind: 'failed', reason: `${issueKey} has no stored session names`};
 	}
 
-	let configuredSplits: ResolvedCompanionSplit[] | undefined;
 	// A split that fails to show leaves the agent and companion attached.
 	// `listing` is the session listing the attach asked for along with its own
 	// commands, which saves this a tmux call of its own.
-	const syncSplitsAfterAttach = async (listing?: string): Promise<boolean> => {
+	const syncSplitsAfterAttach = async (
+		listing?: string,
+	): Promise<ShowOutcome> => {
 		try {
 			await syncCompanionSplits(
 				{agentViewerPaneId, companionViewerPaneId},
@@ -2572,46 +2434,27 @@ async function attachViewers(
 				{
 					// Not cut short by a newer selection: half-made split panes would
 					// stay on screen. The next attach's sync waits for this one.
-					run: options.run ?? runTmux,
+					run: request.run ?? runTmux,
 					listing,
-					seed() {
-						if (configuredSplits) return configuredSplits;
-						const load = readConfig();
-						// Without a config there are no splits to seed, and an
-						// invalid one is seeded once it is fixed.
-						return load.kind === 'valid'
-							? getCompanionSplits(
-									load.config,
-									issueTitle,
-									savedSpaceProfile(issueKey),
-								)
-							: undefined;
-					},
+					seed: request.seedSplits,
 				},
 			);
 		} catch (err) {
-			if (signal?.aborted) return false;
+			if (signal?.aborted) return {kind: 'cancelled'};
 			log.warn(
 				`Failed to show the companion splits of ${issueKey}`,
 				err instanceof Error ? err : undefined,
 			);
 		}
 
-		return true;
+		return {kind: 'shown'};
 	};
 	if (
 		agentViewerHasClient &&
 		agentViewerTty &&
 		(!companionViewerPaneId || (companionViewerHasClient && companionViewerTty))
 	) {
-		const fastAgentTitle = agentFrameTitle(
-			spaceAgentName(
-				latestConfigLoad ?? options.configLoad,
-				issueKey,
-				issueTitle,
-			),
-			name,
-		);
+		const fastAgentTitle = request.title;
 		try {
 			const commands = [
 				'switch-client',
@@ -2647,12 +2490,12 @@ async function attachViewers(
 			);
 			currentlyViewingSpace = issueKey;
 			const shown = await syncSplitsAfterAttach(listing);
-			traceDone?.(shown ? undefined : 'cancelled');
+			traceDone?.(shown.kind === 'shown' ? undefined : 'cancelled');
 			return shown;
 		} catch (err) {
 			if (signal?.aborted) {
 				traceDone?.('cancelled');
-				return false;
+				return {kind: 'cancelled'};
 			}
 			// Sessions are created on first visit, so a workspace that hasn't been
 			// opened yet always misses here, as does a viewer whose client left
@@ -2665,32 +2508,19 @@ async function attachViewers(
 		}
 	}
 	let splitListing: string | undefined;
-	const load = readReportedConfig();
-	latestConfigLoad = load;
-	if (load.kind === 'valid')
-		configuredSplits = getCompanionSplits(
-			load.config,
-			issueTitle,
-			savedSpaceProfile(issueKey),
-		);
-	const policies = spaceStartPolicies(
-		issueKey,
-		resolveSpaceLaunch(issueKey, issueTitle, load, storedLaunch(issueKey)),
-		mainWorktreePath,
-	);
-
 	try {
+		const policies = await request.start();
 		// Complete session creation and command launch together so a superseded
 		// selection can't leave an existing session with no agent running.
 		// A broken config would start the space's programs with the wrong
 		// commands, and they keep running after the config is fixed.
 		const prepared = await Promise.allSettled([
-			ensureAgentSession(issueKey, policies.agent, options.run ?? runTmux),
-			companionViewerPaneId
+			ensureAgentSession(issueKey, policies.agent, request.run ?? runTmux),
+			companionViewerPaneId && policies.companion
 				? ensureCompanionSession(
 						issueKey,
 						policies.companion,
-						options.run ?? runTmux,
+						request.run ?? runTmux,
 					)
 				: Promise.resolve(null),
 		]);
@@ -2706,10 +2536,7 @@ async function attachViewers(
 		const hasCompanionSession =
 			companion.value !== null && ensuredRunning(companion.value);
 		// After the launch, which records the profile it started.
-		const agentTitle = agentFrameTitle(
-			spaceAgentName(load, issueKey, issueTitle),
-			name,
-		);
+		const agentTitle = policies.title();
 
 		const viewersDone = startupTrace.current?.begin('viewer-attachment');
 		try {
@@ -2832,7 +2659,7 @@ async function attachViewers(
 		}
 		currentlyViewingSpace = issueKey;
 		const shown = await syncSplitsAfterAttach(splitListing);
-		traceDone?.(shown ? undefined : 'cancelled');
+		traceDone?.(shown.kind === 'shown' ? undefined : 'cancelled');
 		return shown;
 	} catch (err) {
 		// A respawn can recycle a pty even when its sibling attachment fails.
@@ -2844,7 +2671,7 @@ async function attachViewers(
 			);
 		}
 		traceDone?.(signal?.aborted ? 'cancelled' : 'failed');
-		return false;
+		return notShown(signal, `could not attach the viewers to ${issueKey}`);
 	}
 }
 
@@ -2892,7 +2719,7 @@ export function takePendingSplitSync(): boolean {
  * The companion column is everything right of the agent pane, so a split
  * beside main counts toward `companion width` as main does.
  */
-function companionColumnWidth(
+export function companionColumnWidth(
 	geometry: WindowGeometry,
 	layout: Pick<PaneLayout, 'agentViewerPaneId' | 'companionViewerPaneId'>,
 ): number | null {
@@ -3285,49 +3112,7 @@ async function innerSessionExistsAsync(
 	}
 }
 
-/**
- * Display a message in a pane (for empty state)
- */
-export function displayMessageInPane(paneId: string, message: string): boolean {
-	// The companion viewer does not exist in the vertical layout, and the
-	// desktop window has no message pane to write into.
-	if (!paneId) return false;
-	forgetViewerClient(paneId);
-
-	if (usesDesktopWindow()) {
-		// The window's panes have terminals of their own; showing a message
-		// would replace the space's agent with text. The rail already carries
-		// the empty state, so there is nothing to write here.
-		log.debug(`No message pane under the desktop window (${message})`);
-		return false;
-	}
-
-	// A herdr pane is a terminal like any other: run the message command in it
-	// instead of respawning a tmux pane.
-	if (usesHerdrCore()) {
-		try {
-			runInPaneSync(paneId, viewerMessageCommand(message));
-			return true;
-		} catch (error) {
-			log.error(
-				`Failed to display message in pane ${paneId}: ${String(error)}`,
-			);
-			return false;
-		}
-	}
-
-	const result = spawnSync(
-		'tmux',
-		viewerStartArgs(paneId, viewerMessageCommand(message)),
-		{encoding: 'utf-8', timeout: 5000},
-	);
-	if (result.error || result.status !== 0) {
-		log.error(`Failed to display message in pane ${paneId}: ${result.stderr}`);
-		return false;
-	}
-	return true;
-}
-
+/** Show `message` in a viewer pane in place of a space. */
 export async function displayMessageInPaneAsync(
 	paneId: string,
 	message: string,
@@ -3335,24 +3120,6 @@ export async function displayMessageInPaneAsync(
 ): Promise<void> {
 	if (!paneId) return;
 	forgetViewerClient(paneId);
-
-	if (usesDesktopWindow()) {
-		log.debug(`No message pane under the desktop window (${message})`);
-		return;
-	}
-
-	if (usesHerdrCore()) {
-		try {
-			await runInPane(paneId, viewerMessageCommand(message));
-		} catch (err) {
-			log.error(
-				`Failed to display message in pane ${paneId}`,
-				err instanceof Error ? err : undefined,
-			);
-		}
-
-		return;
-	}
 
 	try {
 		await run(viewerStartArgs(paneId, viewerMessageCommand(message)));
@@ -3362,15 +3129,6 @@ export async function displayMessageInPaneAsync(
 			err instanceof Error ? err : undefined,
 		);
 	}
-}
-
-/** Type a command into a pane now, for the callers that cannot await. */
-function runInPaneSync(paneId: string, command: string): void {
-	execFileSync('herdr', ['pane', 'run', paneId, command], {
-		encoding: 'utf8',
-		timeout: 5000,
-		stdio: ['ignore', 'ignore', 'pipe'],
-	});
 }
 
 // A respawned viewer pane has a new pty and no nested client, so the cached
@@ -3386,6 +3144,14 @@ function forgetViewerClient(paneId: string): void {
  */
 export function getCurrentlyViewingSpace(): string | null {
 	return currentlyViewingSpace;
+}
+
+/** After `issueKey`'s sessions were killed, so showing it again re-attaches. */
+export function forgetViewedSpace(issueKey: string): void {
+	if (currentlyViewingSpace !== issueKey) return;
+	currentlyViewingSpace = null;
+	agentViewerHasClient = false;
+	companionViewerHasClient = false;
 }
 
 /**
@@ -3770,20 +3536,9 @@ export async function reconcilePaneLayout(
 	dimensions: {rows: number; cols: number};
 	/** The narrow layout: rail across the top, agent below, no companion. */
 	stacked: boolean;
+	/** The window as the layout left it. */
+	geometry: WindowGeometry;
 }> {
-	if (usesDesktopWindow()) {
-		// The window owns every pane's size, and the rail gets exactly the
-		// terminal it was given: there is nothing to resize or rebuild.
-		return {
-			layout,
-			dimensions: {
-				rows: process.stdout.rows ?? 40,
-				cols: process.stdout.columns ?? 120,
-			},
-			stacked: false,
-		};
-	}
-
 	// Captured before any await: the selection can change while this waits on
 	// tmux, and a drag belongs to the space that was showing.
 	const spaceWidth = spaceCompanionWidth;
@@ -3824,7 +3579,7 @@ export async function reconcilePaneLayout(
 		await setInnerDefaultSize(geometry, layout.agentViewerPaneId, run);
 	}
 	const {cols, rows} = paneGeometry(geometry, layout.listPaneId);
-	return {layout, dimensions: {cols, rows}, stacked};
+	return {layout, dimensions: {cols, rows}, stacked, geometry};
 }
 
 function existingDirectory(identity: SpaceIdentity): string | null {
@@ -3915,18 +3670,9 @@ export async function getMainWorktreeInfo(): Promise<{
 	}
 }
 
-/** A failure to find the main checkout must not stop a launch: the hook can still work it out. */
-function mainRepoRootIfKnown(): string | undefined {
-	try {
-		return getMainRepoRoot();
-	} catch {
-		return undefined;
-	}
-}
-
 function launchContext(): LaunchContext {
 	return {
-		backend: activeBackend(),
+		backend: 'tmux',
 		mainRepoRoot: mainRepoRootIfKnown,
 		worktreePath: getWorktreePath,
 	};
@@ -3962,28 +3708,12 @@ export function companionStartPolicy(
 	};
 }
 
-function storedLaunch(issueKey: string): StoredLaunch {
-	return {
-		profile: savedSpaceProfile(issueKey),
-		sessionId: profile => agentSessions().read(issueKey, profile),
-	};
-}
-
-/** What a space starts when it is shown: nothing new while it is held back. */
-function spaceStartPolicies(
-	issueKey: string,
-	launch: SpaceLaunch,
-	worktreePath: string | undefined,
-): {agent: StartPolicy; companion: StartPolicy} {
-	if (launch.kind === 'held-back')
-		return {agent: EXISTING_ONLY, companion: EXISTING_ONLY};
-	return {
-		agent: agentStartPolicy(issueKey, {...launch.agent, worktreePath}),
-		companion: companionStartPolicy(issueKey, {
-			worktreePath,
-			command: launch.companionCommand,
-		}),
-	};
+/** What the stores this process was bound to remember of `issueKey`'s launches. */
+export function storedLaunch(issueKey: string): StoredLaunch {
+	return storedLaunchOf(issueKey, {
+		spaceState: spaceState(),
+		agentSessions: agentSessions(),
+	});
 }
 
 /** `new-session`'s `-e` flags for a launch's env. */
@@ -4122,18 +3852,12 @@ async function resumeAgentSession(
  *
  * The session outlives the agent: a login shell takes over the pane when the
  * agent exits (see buildShellLaunchArgs).
- *
- * Under the herdr backend the "session" is an hc terminal (see
- * herdr/sessions.ts); the tmux code below is skipped entirely.
  */
 export async function ensureAgentSession(
 	issueKey: string,
 	policy: StartPolicy,
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<EnsureOutcome> {
-	if (usesHerdrCore())
-		return ensureHerdrAgentSession(spaceRef(issueKey), policy);
-
 	// A held-back space only picks up what is already running.
 	const traceDone =
 		policy.kind === 'start'
@@ -4311,9 +4035,6 @@ export async function ensureCompanionSession(
 	policy: StartPolicy,
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<EnsureOutcome> {
-	if (usesHerdrCore())
-		return ensureHerdrCompanionSession(spaceRef(issueKey), policy);
-
 	// A held-back space only picks up what is already running.
 	const traceDone =
 		policy.kind === 'start'

@@ -9,15 +9,14 @@
 // equal. Splitting the rail's pane right twice gives rail | agent | companion,
 // and the person can drag the boundaries afterwards (the app's dividers are
 // resizable). Nothing here reattaches: the viewers are panes, and showing a
-// space in them is `terminal.show` (see attachDesktopSpace in attach.ts).
+// space in them is `terminal.show` (see showInWindow in attach.ts).
 //
 // The panes outlive this process, so a relaunch finds them here and reuses
 // them instead of splitting again.
 
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
-import type {PaneLayout} from '../types.ts';
-import {herdrAppCli, type AppCli} from './app.ts';
+import type {AppCli} from './app.ts';
 import {
 	closePaneInApp,
 	findViewerPanes,
@@ -27,8 +26,8 @@ import {
 	sizeRailColumnsResult,
 	splitPaneInApp,
 } from './app-layout.ts';
-import {coreClient} from './client.ts';
 import {describeFailure, type HerdrResult} from './failure.ts';
+import type {RailPanes} from './layout.ts';
 import {
 	labelTerminal,
 	VIEWER_LABEL,
@@ -42,7 +41,7 @@ export type DesktopLayoutDeps = {
 	cli: AppCli;
 	core: Core;
 	/** `HC_TERMINAL_ID`: the rail's own terminal, which the viewers are labelled with. */
-	terminalId: string | undefined;
+	terminalId: string | null;
 };
 
 type Viewer = {paneId: string; terminalId: string};
@@ -76,11 +75,11 @@ async function makeViewer(
 }
 
 type Built =
-	| {kind: 'built'; layout: PaneLayout}
+	| {kind: 'built'; panes: RailPanes}
 	| {kind: 'failed'; reason: string};
 
 async function buildDesktopLayout(deps: DesktopLayoutDeps): Promise<Built> {
-	const located = await locateResult(deps.terminalId, deps.cli);
+	const located = await locateResult(deps.terminalId ?? undefined, deps.cli);
 	if (!located.ok) {
 		return {kind: 'failed', reason: describeFailure(located.failure)};
 	}
@@ -140,16 +139,16 @@ async function buildDesktopLayout(deps: DesktopLayoutDeps): Promise<Built> {
 		}
 	}
 
-	const layout: PaneLayout = {
-		listPaneId: location.paneId,
-		agentViewerPaneId,
-		companionViewerPaneId,
+	const panes: RailPanes = {
+		rail: location.paneId,
+		agent: agentViewerPaneId,
+		companion: companionViewerPaneId || null,
 	};
 
 	// The columns asked for: rail at a quarter, agent at half, companion at a
 	// quarter. Splitting alone leaves the half at an edge, so the widths are
 	// set here (see sizeRailColumnsResult).
-	const sized = await sizeRailColumnsResult(layout, deps.cli);
+	const sized = await sizeRailColumnsResult(panes, deps.cli);
 	// The rail keeps the keyboard, as the tmux layout leaves it.
 	const focused = await focusPaneResult(location.paneId, deps.cli);
 	const named = await nameTab(location.tabId, 'pappardelle', deps.cli);
@@ -160,15 +159,7 @@ async function buildDesktopLayout(deps: DesktopLayoutDeps): Promise<Built> {
 	log.info(
 		`Herdr window: rail ${location.paneId}, agent ${agentViewerPaneId}, companion ${companionViewerPaneId || '(none)'}, in space ${location.spaceId}, tab ${location.tabId}`,
 	);
-	return {kind: 'built', layout};
-}
-
-function defaultDesktopLayoutDeps(): DesktopLayoutDeps {
-	return {
-		cli: herdrAppCli,
-		core: coreClient(),
-		terminalId: process.env['HC_TERMINAL_ID'],
-	};
+	return {kind: 'built', panes};
 }
 
 /**
@@ -179,8 +170,8 @@ function defaultDesktopLayoutDeps(): DesktopLayoutDeps {
  * backend.
  */
 export async function setupDesktopLayout(
-	deps: DesktopLayoutDeps = defaultDesktopLayoutDeps(),
-): Promise<PaneLayout | null> {
+	deps: DesktopLayoutDeps,
+): Promise<RailPanes | null> {
 	const done = startupTrace.current?.begin('layout-setup');
 	const built = await buildDesktopLayout(deps);
 	if (built.kind === 'failed') {
@@ -190,5 +181,5 @@ export async function setupDesktopLayout(
 	}
 
 	done?.();
-	return built.layout;
+	return built.panes;
 }

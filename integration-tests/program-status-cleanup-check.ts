@@ -104,8 +104,7 @@ try {
 			const deps = {
 				...defaultCloseCommandDeps(
 					daos,
-					createBackend('tmux', processBackendDeps(daos.spaceIdentities))
-						.runtime,
+					createBackend('tmux', processBackendDeps(daos)).runtime,
 				),
 				async getIssue() {
 					return null;

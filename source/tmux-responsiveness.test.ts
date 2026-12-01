@@ -22,8 +22,11 @@ esac
 		{mode: 0o755},
 	);
 	const moduleUrl = new URL('tmux.ts', import.meta.url).href;
+	const attachUrl = new URL('../test/helpers/tmux-attach.ts', import.meta.url)
+		.href;
 	const script = `
-import {attachToSpace, initTmuxState} from ${JSON.stringify(moduleUrl)};
+import {initTmuxState} from ${JSON.stringify(moduleUrl)};
+import {attachToSpace} from ${JSON.stringify(attachUrl)};
 import {getRepoName} from ${JSON.stringify(new URL('config.ts', import.meta.url).href)};
 import {newSpaceIdentity} from ${JSON.stringify(new URL('space-identity.ts', import.meta.url).href)};
 import {createStateDaos} from ${JSON.stringify(new URL('state-daos.ts', import.meta.url).href)};

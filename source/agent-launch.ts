@@ -27,12 +27,14 @@ import type {
 	SpaceRef,
 	StartPolicy,
 } from './backend-port.ts';
+import type {AgentSessionsDao} from './agent-sessions.ts';
 import {agentRulesFlags, installAgentRules} from './companion-rules.ts';
 import {
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	getCompanionCommand,
 	getDangerouslySkipPermissions,
+	getMainRepoRoot,
 	getNamedAgentProfile,
 	SOUS_CHEF_NAME,
 	sousChefLaunch,
@@ -62,6 +64,15 @@ export const EXISTING_ONLY: StartPolicy = {kind: 'existing-only'};
 /** Whether an ensure left the program running, started now or before. */
 export function ensuredRunning(outcome: EnsureOutcome): boolean {
 	return outcome.kind === 'running' || outcome.kind === 'started';
+}
+
+/** A failure to find the main checkout must not stop a launch: the hook can still work it out. */
+export function mainRepoRootIfKnown(): string | undefined {
+	try {
+		return getMainRepoRoot();
+	} catch {
+		return undefined;
+	}
 }
 
 /** What a launch needs to know of the process preparing it. */
@@ -108,6 +119,23 @@ export type StoredLaunch = {
 	profile: string | undefined;
 	sessionId(agentProfile: string): string | undefined;
 };
+
+/** What the stores remember of `key`'s launches. */
+export function storedLaunchOf(
+	key: string,
+	stores: {
+		spaceState: Pick<SpaceStateDao, 'read'>;
+		agentSessions: Pick<AgentSessionsDao, 'read'>;
+	},
+): StoredLaunch {
+	return {
+		profile:
+			key === MAIN_WORKTREE_KEY
+				? undefined
+				: stores.spaceState.read(key)?.profile,
+		sessionId: profile => stores.agentSessions.read(key, profile),
+	};
+}
 
 /**
  * Argv that runs `command` as a pane's or terminal's process instead of
@@ -391,6 +419,33 @@ export function resolveSpaceLaunch(
 			};
 		}
 	}
+}
+
+/** What a shown space starts: nothing new while it is held back. */
+export function spaceStartPolicies(
+	space: SpaceRef,
+	launch: SpaceLaunch,
+	worktreePath: string | undefined,
+	deps: AgentLaunchDeps,
+): {agent: StartPolicy; companion: StartPolicy} {
+	if (launch.kind === 'held-back')
+		return {agent: EXISTING_ONLY, companion: EXISTING_ONLY};
+	return {
+		agent: {
+			kind: 'start',
+			prepare: async () =>
+				prepareAgentLaunch(space, {...launch.agent, worktreePath}, deps),
+		},
+		companion: {
+			kind: 'start',
+			prepare: async () =>
+				prepareCompanionLaunch(
+					space,
+					{worktreePath, command: launch.companionCommand},
+					deps,
+				),
+		},
+	};
 }
 
 /**

@@ -88,6 +88,13 @@ export async function terminalCore(
 				return {result: terminal};
 			}
 
+			case 'terminal.label': {
+				const terminal = byRef(params['terminal']);
+				if (!terminal) return notFound;
+				Object.assign(terminal.labels, params['labels']);
+				return {result: {}};
+			}
+
 			case 'terminal.rm': {
 				const terminal = byRef(params['terminal']);
 				if (!terminal) return notFound;

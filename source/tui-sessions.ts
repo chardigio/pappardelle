@@ -4,7 +4,6 @@ import {sameFile} from './same-file.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
-	activeBackend,
 	clearRailPassthroughArgs,
 	clearSousChefKeyArgs,
 	clearRailHookArgs,
@@ -14,11 +13,11 @@ import {
 	outerSessionName,
 	tmuxFailure,
 	type OuterTmuxRunner,
+	type PaneLayout,
 } from './tmux.ts';
 import {sleepSync} from './tmux-send.ts';
 import {shellQuote} from './shell-quote.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
-import type {PaneLayout} from './types.ts';
 import {
 	tryRestartLock,
 	type TuiMarker,
@@ -444,10 +443,6 @@ export function closeTuiLayout(
 	layout: PaneLayout,
 	deps: CloseLayoutDeps,
 ): void {
-	// Under the desktop window the panes are the window's, and the person's
-	// other spaces and tabs live in it: quitting must not close any of them.
-	if (activeBackend() === 'herdr-app') return;
-
 	const current = deps.currentSession();
 	if (isOwnTuiSession(repoName, current)) closeOwnSession(current, deps);
 	else closeViewerPanes(layout, deps);

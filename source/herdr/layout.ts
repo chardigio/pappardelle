@@ -13,10 +13,8 @@
 // Calls go through the `herdr` CLI: the session server answers one request per
 // connection, so it cannot back a long-lived client (see cli.ts).
 
-import {createLogger} from '../logger.ts';
-import {runJsonCli} from './cli.ts';
+import {runJsonCli, type CliOutput} from './cli.ts';
 import {
-	describeFailure,
 	failed,
 	isAbsent,
 	reportedFailure,
@@ -24,49 +22,46 @@ import {
 	type HerdrResult,
 } from './failure.ts';
 
-const log = createLogger('herdr-layout');
+/** Runs `herdr` with these arguments. */
+export type HerdrCli = (
+	args: readonly string[],
+) => Promise<HerdrResult<CliOutput>>;
+
+export const herdrCli: HerdrCli = async args => runJsonCli('herdr', args);
 
 /** One `herdr` command's JSON answer; commands that only acknowledge give `{}`. */
-async function herdrCli<T>(args: readonly string[]): Promise<HerdrResult<T>> {
-	const ran = await runJsonCli('herdr', args);
+async function herdrJson<T>(
+	args: readonly string[],
+	cli: HerdrCli,
+): Promise<HerdrResult<T>> {
+	const ran = await cli(args);
 	if (!ran.ok) return ran;
 	return succeeded((ran.value.kind === 'json' ? ran.value.value : {}) as T);
 }
 
 async function herdrCommand(
 	args: readonly string[],
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
-	const ran = await herdrCli(args);
+	const ran = await herdrJson(args, cli);
 	return ran.ok ? succeeded(undefined) : ran;
 }
 
 /** What herdr calls a pane inside this project. */
 export type HerdrPaneId = string;
 
+/** The rail's own pane and its viewers; no companion where the screen has no room for one. */
+export type RailPanes = {
+	rail: string;
+	agent: string;
+	companion: string | null;
+};
+
 type RawPane = {
 	pane_id: string;
 };
 
 type SplitDirection = 'right' | 'down';
-
-/**
- * The workspace this process runs in, from the ids herdr injects into every
- * pane it manages. Null outside herdr, which is what makes the backend a
- * choice rather than a hard dependency.
- */
-export function currentHerdrWorkspace(
-	env: NodeJS.ProcessEnv = process.env,
-): {workspaceId: string; tabId: string; paneId: string} | null {
-	const workspaceId = env['HERDR_WORKSPACE_ID'];
-	const tabId = env['HERDR_TAB_ID'];
-	const paneId = env['HERDR_PANE_ID'];
-	if (!workspaceId || !tabId || !paneId) return null;
-	return {workspaceId, tabId, paneId};
-}
-
-export function isInHerdr(env: NodeJS.ProcessEnv = process.env): boolean {
-	return currentHerdrWorkspace(env) !== null;
-}
 
 /**
  * Split `paneId`, returning the new pane.
@@ -84,7 +79,8 @@ export async function splitPane(
 		cwd?: string;
 		env?: Record<string, string>;
 		focus?: boolean;
-	} = {},
+	},
+	cli: HerdrCli,
 ): Promise<HerdrResult<HerdrPaneId>> {
 	const args = ['pane', 'split', paneId, '--direction', direction];
 	if (options.ratio !== undefined) {
@@ -98,7 +94,7 @@ export async function splitPane(
 
 	args.push(options.focus ? '--focus' : '--no-focus');
 
-	const split = await herdrCli<{pane?: RawPane}>(args);
+	const split = await herdrJson<{pane?: RawPane}>(args, cli);
 	if (!split.ok) return split;
 	const id = split.value.pane?.pane_id;
 	if (id) return succeeded(id);
@@ -132,22 +128,25 @@ export function toHerdrRatio(newPaneShare: number): number {
 export async function labelPane(
 	paneId: HerdrPaneId,
 	label: string,
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
-	return herdrCommand(['pane', 'rename', paneId, label]);
+	return herdrCommand(['pane', 'rename', paneId, label], cli);
 }
 
 /** Focus a pane, as tmux's `select-pane` does. */
 export async function focusPane(
 	paneId: HerdrPaneId,
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
-	return herdrCommand(['pane', 'focus', '--pane', paneId]);
+	return herdrCommand(['pane', 'focus', '--pane', paneId], cli);
 }
 
 /** Close a pane. A pane that has already gone is not an error. */
 export async function closePane(
 	paneId: HerdrPaneId,
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
-	const closed = await herdrCommand(['pane', 'close', paneId]);
+	const closed = await herdrCommand(['pane', 'close', paneId], cli);
 	return closed.ok || isAbsent(closed.failure) ? succeeded(undefined) : closed;
 }
 
@@ -155,30 +154,19 @@ export async function closePane(
 export async function runInPaneResult(
 	paneId: HerdrPaneId,
 	command: string,
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
 	// `pane run` acknowledges by exiting; it prints no JSON body.
-	return herdrCommand(['pane', 'run', paneId, command]);
-}
-
-/** `runInPaneResult`, with the failure logged. */
-export async function runInPane(
-	paneId: HerdrPaneId,
-	command: string,
-): Promise<void> {
-	const ran = await runInPaneResult(paneId, command);
-	if (!ran.ok) {
-		log.warn(
-			`Could not run a command in pane ${paneId}: ${describeFailure(ran.failure)}`,
-		);
-	}
+	return herdrCommand(['pane', 'run', paneId, command], cli);
 }
 
 /** Press named keys in a pane. */
 export async function sendKeysToPane(
 	paneId: HerdrPaneId,
 	keys: readonly string[],
+	cli: HerdrCli,
 ): Promise<HerdrResult<void>> {
-	return herdrCommand(['pane', 'send-keys', paneId, ...keys]);
+	return herdrCommand(['pane', 'send-keys', paneId, ...keys], cli);
 }
 
 /**
@@ -189,8 +177,9 @@ export async function sendKeysToPane(
  */
 export async function paneGeometry(
 	paneId: HerdrPaneId,
+	cli: HerdrCli,
 ): Promise<HerdrResult<{cols: number; rows: number} | null>> {
-	const laidOut = await herdrCli<{
+	const laidOut = await herdrJson<{
 		layout?: {
 			area?: {width?: number; height?: number};
 			panes?: Array<{
@@ -198,7 +187,7 @@ export async function paneGeometry(
 				rect?: {width?: number; height?: number};
 			}>;
 		};
-	}>(['pane', 'layout', '--pane', paneId]);
+	}>(['pane', 'layout', '--pane', paneId], cli);
 	if (!laidOut.ok) return laidOut;
 
 	// Before any split the area is the pane; after one the area stays the
