@@ -313,6 +313,11 @@ export type LayoutEvents = {
 	resync(): void;
 	/** Only tmux emits it: the user dragged the companion border while `key` had its own width. */
 	drag?(key: string, columns: number): void;
+	/**
+	 * The screen changed in a way the rail's own size does not show: the tab
+	 * narrowed or widened around it. The TUI lays the panes out again.
+	 */
+	relayout?(): void;
 };
 
 /** Whether `companion width` can set the companion column's width. */

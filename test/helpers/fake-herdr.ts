@@ -105,8 +105,16 @@ export function fakeHerdr() {
 			}
 
 			case 'pane.layout': {
-				return tabOf(params['pane_id'])
-					? succeeded({layout: {area}})
+				const tab = tabOf(params['pane_id']);
+				return tab
+					? succeeded({
+							layout: {
+								area,
+								panes: panesOf(tab.root).map(pane => ({
+									pane_id: pane.pane_id,
+								})),
+							},
+						})
 					: notFound(params['pane_id']);
 			}
 

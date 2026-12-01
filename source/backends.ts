@@ -12,7 +12,7 @@ import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
 import {CoreConnection, coreStarter} from './herdr/client.ts';
-import {herdrLayoutHost} from './herdr/herdr-host.ts';
+import {HERDR_GLANCE_INTERVAL_MS, herdrLayoutHost} from './herdr/herdr-host.ts';
 import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
 import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
@@ -189,6 +189,7 @@ export function createBackend(
 					startServer: herdrServerStarter(deps.env.herdr.session, deps.herdr),
 					attachClient: herdrClient(deps.env.herdr.socket),
 					cwd: process.cwd(),
+					glanceIntervalMs: HERDR_GLANCE_INTERVAL_MS,
 				}),
 				railTools: railToolsFor(name),
 				tmuxDetails: null,

@@ -2792,6 +2792,12 @@ export default function App({
 				resync() {
 					statusReporter.resync(statusReportsRef.current);
 				},
+				relayout() {
+					void layoutTasks.request(
+						dialogOpenRef.current,
+						dialogRequest.current.revision,
+					);
+				},
 				drag(key, columns) {
 					if (key === selectedSpaceNameRef.current)
 						appliedSpaceWidth.current = `${key}=${columns}`;
@@ -2807,7 +2813,7 @@ export default function App({
 						);
 				},
 			}),
-		[layout, setTerminalFocused, statusReporter, companionWidths],
+		[layout, setTerminalFocused, statusReporter, companionWidths, layoutTasks],
 	);
 	const allRows =
 		railRows ??

@@ -14,6 +14,7 @@ import {
 } from '../test/helpers/host-contract.ts';
 import {testTmuxSpaces} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {teardown} from '../test/helpers/teardown.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import type {
 	LayoutSession,
@@ -417,6 +418,63 @@ test('herdr: the rail is sized to the plan, and a replaced viewer keeps its slot
 	await session.show(space, startingRequest());
 	expect(ratios(herdr.tabs.find(tab => tab.id === 'tab1')!.root)).toEqual(
 		laidOut,
+	);
+});
+
+/** A herdr rail laid out in the fake tab, looking at its tab every few ms. */
+async function glancingSession() {
+	const {core} = await terminalCore();
+	const herdr = fakeHerdr();
+	const backend = createBackend(
+		'herdr',
+		herdrDeps(core, herdr.rpc, async () => unreachable('no Herdr window')),
+	);
+	const host = herdrLayoutHost({
+		env: readBackendEnv({
+			HERDR_PANE_ID: 'h0',
+			HERDR_TAB_ID: 'tab1',
+			HERDR_WORKSPACE_ID: 'ws1',
+		}),
+		runtime: backend.runtime,
+		rpc: herdr.rpc,
+		core,
+		tuiMarker: {read: () => unreachable('the rail is not entered')},
+		startServer: async () => unreachable('the herdr server runs'),
+		attachClient: () => unreachable('the rail is not entered'),
+		cwd: '/',
+		glanceIntervalMs: 5,
+	});
+	const session = await readySession(host);
+	let relayouts = 0;
+	const stop = session.watch({
+		focus() {},
+		resync() {},
+		relayout() {
+			relayouts++;
+		},
+	});
+	teardown(stop);
+	// Long enough for many glances.
+	const relaid = async () => {
+		const before = relayouts;
+		await Bun.sleep(100);
+		return relayouts > before;
+	};
+
+	return {herdr, session, relaid};
+}
+
+// herdr says nothing to the rail when the tab narrows by a column its own
+// pane does not lose.
+test('herdr: the tab narrowing past stacking lays the panes out again though the rail keeps its width', async () => {
+	const {herdr, session, relaid} = await glancingSession();
+	expect(await relaid()).toBe(false);
+
+	herdr.resize(89, 50);
+	expect(await relaid()).toBe(true);
+	const reconciled = await session.reconcile(false, INPUTS);
+	expect(reconciled.kind === 'reconciled' && reconciled.plan.stacked).toBe(
+		true,
 	);
 });
 

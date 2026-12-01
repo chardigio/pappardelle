@@ -150,19 +150,37 @@ export async function setSplitRatio(
 }
 
 /** The size of the tab holding `paneId`, in cells. */
-export async function tabArea(
+export type TabGlance = {
+	/** The whole tab's cells, which the plan is made for. */
+	area: {cols: number; rows: number};
+	/** The panes in the tab now. */
+	panes: Set<string>;
+};
+
+/** The size of the tab holding `paneId`, and the panes in it, from one request. */
+export async function glanceAtTab(
 	paneId: string,
 	rpc: HerdrRpc,
-): Promise<HerdrResult<{cols: number; rows: number}>> {
+): Promise<HerdrResult<TabGlance>> {
 	const laidOut = await rpc('pane.layout', {pane_id: paneId});
 	if (!laidOut.ok) return laidOut;
 	const layout = laidOut.value['layout'] as
-		| {area?: {width?: number; height?: number}}
+		| {
+				area?: {width?: number; height?: number};
+				panes?: Array<{pane_id?: string}>;
+		  }
 		| undefined;
 	const area = layout?.area;
-	return area?.width && area.height
-		? succeeded({cols: area.width, rows: area.height})
-		: answerFailure('pane.layout', `no area for the tab of ${paneId}`);
+	if (!area?.width || !area.height)
+		return answerFailure('pane.layout', `no area for the tab of ${paneId}`);
+	return succeeded({
+		area: {cols: area.width, rows: area.height},
+		panes: new Set(
+			(layout?.panes ?? []).flatMap(pane =>
+				pane.pane_id ? [pane.pane_id] : [],
+			),
+		),
+	});
 }
 
 function panes(node: HerdrNode): Array<Extract<HerdrNode, {type: 'pane'}>> {

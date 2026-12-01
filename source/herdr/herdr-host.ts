@@ -40,6 +40,7 @@ import {
 import {
 	herdrSessionDefaults,
 	railDimensions,
+	watchRailResize,
 	windowCompanionWidth,
 } from './host-common.ts';
 import {
@@ -54,9 +55,9 @@ import {
 	movePane,
 	paneIdsIn,
 	paneInNewTab,
+	glanceAtTab,
 	ratioChanges,
 	setSplitRatio,
-	tabArea,
 	viewersIn,
 	type SplitDirection,
 	type ViewerRole,
@@ -90,7 +91,16 @@ export type HerdrHostDeps = {
 	attachClient: () => ClientExit;
 	/** Where viewers start. */
 	cwd: string;
+	/** How often the rail's tab is looked at for changes herdr sends no event for. */
+	glanceIntervalMs: number;
 };
+
+/**
+ * herdr tells a pane nothing when its tab narrows without its own width
+ * changing, or when a viewer beside it closes, so the tab is looked at this
+ * often.
+ */
+export const HERDR_GLANCE_INTERVAL_MS = 500;
 
 /** The env `hc attach` and the rail need to reach this process's core. */
 function coreEnv(env: BackendEnv): Record<string, string> {
@@ -187,6 +197,9 @@ export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 }
 
 type Viewer = {pane: string; target: ViewerTarget | null};
+
+const glanceSignature = (area: {cols: number; rows: number} | null) =>
+	JSON.stringify([area?.cols, area?.rows]);
 type SplitViewer = {name: string; pane: string; target: ViewerTarget};
 type Placement = {target: string; split: SplitDirection; ratio: number};
 
@@ -587,9 +600,9 @@ export function herdrLayoutSession(
 		railRef: tab.rail,
 
 		async layOut(inputs) {
-			const measured = await tabArea(tab.rail, rpc);
+			const measured = await glanceAtTab(tab.rail, rpc);
 			if (!measured.ok) return measured;
-			area = measured.value;
+			area = measured.value.area;
 			plan = planLayout(area, inputs);
 			const exported = await exportTab(tab.tabId, rpc);
 			if (!exported.ok) return exported;
@@ -712,13 +725,13 @@ export function herdrLayoutSession(
 		},
 
 		async reconcile(zoomed, inputs) {
-			const measured = await tabArea(tab.rail, rpc);
+			const measured = await glanceAtTab(tab.rail, rpc);
 			if (!measured.ok) return outcomeOf(measured.failure);
-			const next = planLayout(measured.value, inputs);
+			const next = planLayout(measured.value.area, inputs);
 			let rebuilt = false;
 			if (!plan || plan.stacked === next.stacked) {
 				plan = next;
-				area = measured.value;
+				area = measured.value.area;
 				if (!zoomed) {
 					const resized = await resize();
 					if (!resized.ok) return outcomeOf(resized.failure);
@@ -726,7 +739,7 @@ export function herdrLayoutSession(
 			} else if (!zoomed) {
 				// The viewers were split the way the old plan runs; ratios
 				// cannot turn a row into a column, so they are made again.
-				area = measured.value;
+				area = measured.value.area;
 				const made = await rebuild(next);
 				if (!made.ok) return outcomeOf(made.failure);
 				rebuilt = true;
@@ -738,6 +751,32 @@ export function herdrLayoutSession(
 				plan,
 				companionColumns: null,
 				rebuilt,
+			};
+		},
+
+		watch(events) {
+			const stopResize = watchRailResize(events);
+			let seen = glanceSignature(area);
+			let glancing = false;
+			const timer = setInterval(() => {
+				if (glancing) return;
+				glancing = true;
+				void glanceAtTab(tab.rail, rpc)
+					.then(glanced => {
+						if (!glanced.ok) return;
+						const now = glanceSignature(glanced.value.area);
+						if (now === seen) return;
+						seen = now;
+						events.relayout?.();
+					})
+					.finally(() => {
+						glancing = false;
+					});
+			}, deps.glanceIntervalMs);
+			timer.unref();
+			return () => {
+				stopResize();
+				clearInterval(timer);
 			};
 		},
 
