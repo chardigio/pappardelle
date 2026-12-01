@@ -3726,16 +3726,15 @@ async function seedCompanionSplits(
 	// the command it was opened with when it left none.
 	const stored = (stateDaos?.resumeRecords.storedSplits(identity.key) ?? [])
 		.filter(({name}) => !configured.some(split => split.name === name))
-		.map(({size, command, ...split}, index) => ({
+		.map(({size, ...split}, index) => ({
 			split: {
 				...split,
-				command: command ?? '',
 				...(size === null ? {} : {size}),
 				// After the configured splits, as when they were first made; the
 				// listing is already in their stored order.
 				order: order + configured.length + index,
 			},
-			remember: command !== null,
+			remember: true,
 		}));
 	const toStart = [
 		...configured.map((split, index) => ({
