@@ -1846,7 +1846,14 @@ export function cleanupOrphanedInnerSessions(
 		// status it reports is the space's own.
 		for (const key of reapedKeys)
 			if (!failedKeys.has(key) && !owned.keys.has(key))
-				void forgetClosedSpace(stateDaos!, repoName ?? getRepoName(), key);
+				forgetClosedSpace(stateDaos!, repoName ?? getRepoName(), key).catch(
+					(error: unknown) => {
+						log.warn(
+							`Could not forget the state of closed space ${key}`,
+							error instanceof Error ? error : undefined,
+						);
+					},
+				);
 		return killed;
 	} catch {
 		return 0;
