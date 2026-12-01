@@ -184,6 +184,7 @@ export function createBackend(
 					env: deps.env,
 					runtime,
 					rpc: deps.herdr,
+					core,
 					tuiMarker: deps.tuiMarker,
 					startServer: herdrServerStarter(deps.env.herdr.session, deps.herdr),
 					attachClient: herdrClient(deps.env.herdr.socket),

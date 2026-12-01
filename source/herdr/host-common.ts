@@ -1,5 +1,5 @@
 // What the `herdr` and `herdr-app` layout sessions answer alike: neither
-// shows companion splits yet, binds keys or knows a dragged width.
+// binds keys or knows a dragged width.
 
 import type {
 	CompanionWidthSupport,
@@ -47,8 +47,6 @@ export function herdrSessionDefaults(
 ): Pick<
 	LayoutSession,
 	| 'forget'
-	| 'syncSplits'
-	| 'closeSplits'
 	| 'watch'
 	| 'companionWidth'
 	| 'close'
@@ -59,12 +57,6 @@ export function herdrSessionDefaults(
 	return {
 		// A show always ensures and retargets, so there is nothing to forget.
 		forget() {},
-		async syncSplits() {
-			return {kind: 'no-pane'};
-		},
-		async closeSplits() {
-			return {kind: 'done'};
-		},
 		watch: watchRailResize,
 		companionWidth: windowCompanionWidth(name),
 		async close() {

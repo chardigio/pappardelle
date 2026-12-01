@@ -10,7 +10,11 @@ import type {
 import {createLogger} from '../logger.ts';
 import {sessionNamesFor} from '../space-identity.ts';
 import {startupTrace} from '../startup-trace.ts';
-import {focusPaneResult, showTerminalResult} from './app-layout.ts';
+import {
+	focusPaneResult,
+	showTerminalResult,
+	terminalCells,
+} from './app-layout.ts';
 import {drawFrame, focusedPane, type AppCli} from './app.ts';
 import {
 	describeFailure,
@@ -62,33 +66,51 @@ export async function ensureSpace(
 	};
 }
 
+/** The size hc keeps a terminal at while no pane draws it. */
+const HEADLESS = {cols: 200, rows: 120};
+/** How often, and how far apart, a show the window dropped is sent again. */
+const SHOW_ATTEMPTS = 8;
+const SHOW_RETRY_MS = 150;
+
 /**
  * Show `address` in `pane`, then make the window draw it: `terminal.show`
  * applies at the window's next frame, and a second show or focus sent before
- * that frame cancels the first. The show focuses its pane once applied, which
- * is how it is confirmed.
+ * that frame cancels the first. A terminal started moments ago is not known
+ * to the window yet, which then drops the show while answering ok, so the
+ * show is sent again until the terminal takes the pane's size (a drawn
+ * terminal leaves hc's headless size) and the pane has the focus a show gives.
  */
-async function showAndDraw(
+export async function showAndDraw(
 	address: string,
 	pane: string,
-	deps: {cli: AppCli; frameFile: string},
+	deps: {cli: AppCli; core: Core; frameFile: string},
 ): Promise<HerdrResult<void>> {
-	const showed = await showTerminalResult(address, pane, deps.cli);
-	if (!showed.ok) return showed;
-	const drawn = await drawFrame(deps.cli, deps.frameFile);
-	if (!drawn.ok) return drawn;
-	const focused = await focusedPane(deps.cli);
-	if (!focused.ok) return focused;
-	return focused.value === pane
-		? succeeded(undefined)
-		: failed(
-				reportedFailure({
-					source: 'herdr-app',
-					call: 'terminal.show',
-					code: null,
-					message: `the window did not show ${address} in pane ${pane}`,
-				}),
-			);
+	for (let attempt = 1; attempt <= SHOW_ATTEMPTS; attempt++) {
+		const showed = await showTerminalResult(address, pane, deps.cli);
+		if (!showed.ok) return showed;
+		const drawn = await drawFrame(deps.cli, deps.frameFile);
+		if (!drawn.ok) return drawn;
+		const focused = await focusedPane(deps.cli);
+		if (!focused.ok) return focused;
+		const cells = await terminalCells(address, deps.core);
+		const headless =
+			cells.ok &&
+			cells.value.cols === HEADLESS.cols &&
+			cells.value.rows === HEADLESS.rows;
+		if (focused.value === pane && !headless) return succeeded(undefined);
+		await new Promise(resolve => {
+			setTimeout(resolve, SHOW_RETRY_MS);
+		});
+	}
+
+	return failed(
+		reportedFailure({
+			source: 'herdr-app',
+			call: 'terminal.show',
+			code: null,
+			message: `the window did not show ${address} in pane ${pane}`,
+		}),
+	);
 }
 
 /**

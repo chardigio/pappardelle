@@ -44,8 +44,10 @@ export const REPO_LABEL = 'pappardelle.repo';
  * relaunch finds its own two viewers and leaves the person's own panes alone.
  */
 export const VIEWER_LABEL = 'pappardelle.viewer';
-/** Which of that rail's viewers a terminal is: `agent` or `companion`. */
+/** Which of that rail's viewers a terminal is: `agent`, `companion` or `split`. */
 export const VIEWER_ROLE_LABEL = 'pappardelle.viewer-role';
+/** On a `split` viewer: the name of the companion split it shows. */
+export const VIEWER_SPLIT_LABEL = 'pappardelle.viewer-split';
 /** A split's arrangement, as `companion run` asked for it: which way it comes off main. */
 export const SPLIT_DIRECTION_LABEL = 'pappardelle.split-direction';
 /** Its size along that way, in cells or a percentage of the companion column. */

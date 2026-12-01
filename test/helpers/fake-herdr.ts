@@ -15,7 +15,7 @@ type Tab = {id: string; workspace: string; root: HerdrNode};
  * trees of splits the way herdr keeps them: `layout.apply` makes a tab,
  * `pane.move` splits the target's slot, `pane.close` gives the slot back to
  * the sibling. Every request is kept in `calls`, and text or keys sent to a
- * pane in `typed`.
+ * pane in `typed`. Every tab's area is 200x50 until `resize`.
  */
 export function fakeHerdr() {
 	const calls: Array<{method: string; params: Record<string, unknown>}> = [];
@@ -30,7 +30,7 @@ export function fakeHerdr() {
 	];
 	let next = 1;
 	let focused = 'h0';
-	const area = {width: 200, height: 50};
+	let area = {width: 200, height: 50};
 
 	const notFound = (id: unknown) =>
 		failed<never>(
@@ -232,6 +232,10 @@ export function fakeHerdr() {
 				label: pane.label ?? null,
 				command: pane.command ?? null,
 			})),
+		/** The client's size changed, so every tab's area did. */
+		resize(width: number, height: number) {
+			area = {width, height};
+		},
 		/** A viewer's program exited, which closes its pane. */
 		exit(paneId: string) {
 			remove(paneId);

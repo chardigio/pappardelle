@@ -28,15 +28,17 @@ type Node = Block | Container;
  * the cells its padding and divider take.
  *
  * Commands in `refuse` fail as the window reports a refusal; the set may change
- * as a test goes. Every `do` command is kept in `commands`. A show or focus
+ * as a test goes. The first `options.droppedShows` shows are answered ok and
+ * drawn never. Every `do` command is kept in `commands`. A show or focus
  * applies at the next `shot`; `status` names the focused pane. `core(base)`
  * adds what the window keeps in the core: the tab tree as the `herdr-app`
  * document, and the size of each terminal it draws.
  */
 export function fakeWindow(
 	refuse: ReadonlySet<string> = new Set(),
-	options: {size?: Geometry; margin?: Geometry} = {},
+	options: {size?: Geometry; margin?: Geometry; droppedShows?: number} = {},
 ) {
+	let dropped = options.droppedShows ?? 0;
 	let size = options.size ?? {cols: 120, rows: 40};
 	const margin = options.margin ?? {cols: 4, rows: 2};
 	const root: Container = {
@@ -210,7 +212,11 @@ export function fakeWindow(
 
 		const flag = (name: string) =>
 			args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1]! : '';
-		if (command === 'terminal.show') {
+		// The window answers ok to a show of a terminal it has not learnt of
+		// yet, and draws nothing.
+		if (command === 'terminal.show' && dropped > 0) {
+			dropped--;
+		} else if (command === 'terminal.show') {
 			pending = {pane: flag('pane'), terminal: flag('terminal') || 'own'};
 		}
 
@@ -261,6 +267,9 @@ export function fakeWindow(
 		},
 		/** The panes in the tab, in layout order. */
 		panes: () => blocks().map(block => block.id),
+		/** The terminal a pane owns, which it draws when nothing is shown in it. */
+		ownTerminal: (pane: string) =>
+			blocks().find(block => block.id === pane)?.terminal ?? null,
 		/** Each pane's cells. */
 		cells,
 		/** Which way the split holding `pane` runs. */

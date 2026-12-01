@@ -337,7 +337,12 @@ export type LayoutSession = {
 	show(space: SpaceRef, request: ShowRequest): Promise<ShowOutcome>;
 	/** After a kill above the port, so the next show re-attaches. */
 	forget(space: SpaceRef): void;
-	syncSplits(space: SpaceRef): Promise<SyncOutcome>;
+	/**
+	 * Shows the companion's splits as `listing` has them, beside main. Each
+	 * pane's current program is looked up on every call: a restarted pane runs
+	 * anew, and whatever showed the old run must show the new one.
+	 */
+	syncSplits(space: SpaceRef, listing: CompanionListing): Promise<SyncOutcome>;
 	closeSplits(): Promise<HostOutcome>;
 	focus(role: PaneRole): Promise<HostOutcome>;
 	showMessage(

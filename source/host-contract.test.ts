@@ -1,7 +1,10 @@
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {expect, test} from 'bun:test';
 import {fakeWindow} from '../test/helpers/fake-herdr-window.ts';
-import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
+import {
+	terminalCore,
+	type FakeTerminal,
+} from '../test/helpers/fake-terminal-core.ts';
 import {fakeHerdr} from '../test/helpers/fake-herdr.ts';
 import {
 	hostContract,
@@ -13,17 +16,22 @@ import {testTmuxSpaces} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import type {
+	LayoutSession,
 	ShowRequest,
 	SpaceRef,
 	StartPolicy,
 	TerminalRuntime,
 } from './backend-port.ts';
 import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
+import {MAIN_PANE, splitSessionName} from './companion-splits.ts';
 import {getRepoName} from './config.ts';
 import type {AppCli} from './herdr/app.ts';
 import {herdrLayoutHost} from './herdr/herdr-host.ts';
+import type {HerdrNode} from './herdr/layout.ts';
 import type {HerdrRpc} from './herdr/rpc.ts';
-import type {Core} from './herdr/terminals.ts';
+import {terminalName, VIEWER_ROLE_LABEL, type Core} from './herdr/terminals.ts';
+import type {Geometry} from './layout-plan.ts';
+import {sessionNamesFor} from './space-identity.ts';
 import type {AsyncTmuxRunner} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
@@ -76,15 +84,20 @@ function herdrDeps(core: Core, herdr: HerdrRpc, herdrApp: AppCli): BackendDeps {
 	};
 }
 
-/** The Herdr window's rail and the two panes it splits come with terminals of their own. */
+/**
+ * The Herdr window's rail and the panes it splits come with terminals of
+ * their own: the window's `t1` and the next ones it makes.
+ */
 async function windowCore() {
 	return terminalCore(
-		['rail', 'pane-a', 'pane-b'].map(name => ({
-			name,
-			cwd: '/',
-			state: 'live' as const,
-			labels: {},
-		})),
+		['rail', ...Array.from({length: 15}, (_, index) => `pane-${index}`)].map(
+			name => ({
+				name,
+				cwd: '/',
+				state: 'live' as const,
+				labels: {},
+			}),
+		),
 	);
 }
 
@@ -229,6 +242,23 @@ test('herdr-app: a space the window refused to show is not shown, and the next s
 	expect(shows.length).toBe(3);
 });
 
+test('herdr-app: a show the window dropped is sent again until the terminal is drawn', async () => {
+	const {core} = await windowCore();
+	const window = fakeWindow(new Set(), {droppedShows: 2});
+	const backend = createBackend(
+		'herdr-app',
+		herdrDeps(
+			window.core(core),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
+	);
+	const session = await readySession(backend.layout);
+
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	expect(window.showing.size).toBe(2);
+});
+
 for (const name of ['herdr', 'herdr-app'] as const) {
 	test(`${name}: a rail is laid out, shows, focuses, resizes and quits without tmux`, async () => {
 		const {core} = name === 'herdr' ? await terminalCore() : await windowCore();
@@ -324,6 +354,7 @@ function enteringHost(
 		env: readBackendEnv(env),
 		runtime,
 		rpc: herdr.rpc,
+		core: {call: async () => unreachable('no space is shown')},
 		tuiMarker: {read: () => marker},
 		startServer: async () => unreachable('the herdr server runs'),
 		attachClient: () => ({kind: 'exited', code: 0}),
@@ -432,4 +463,231 @@ test('herdr-app: showing spaces and reconciling leave the columns alone and give
 	// Both viewers draw the space: neither show was lost to the next.
 	expect(window.showing.size).toBe(2);
 	expect(window.focused()).toBe('p1');
+});
+
+/** What a host shows of a space's companion: what each of its panes attaches to, and how big it is. */
+type SplitHost = {
+	session: LayoutSession;
+	runtime: TerminalRuntime;
+	terminals: FakeTerminal[];
+	/** The run the companion viewer shows. */
+	companion: () => string | null;
+	/** Each split viewer: the run it shows and its cells. */
+	splits: () => Array<{address: string; cells: Geometry}>;
+	/** A new rail over the same screen, as after a restart. */
+	relaunch: () => Promise<LayoutSession>;
+	/** The companion viewer's program exited, as `hc attach` does when its run ends. */
+	viewerExited: () => void;
+};
+
+/** Each pane's cells in a herdr tab `area` big: its share of the tab, less its border. */
+function herdrCells(
+	node: HerdrNode,
+	area: Geometry,
+	cells = new Map<string, Geometry>(),
+): Map<string, Geometry> {
+	if (node.type === 'pane') {
+		cells.set(node.pane_id ?? '', {cols: area.cols - 3, rows: area.rows - 2});
+		return cells;
+	}
+
+	const along = node.direction === 'right' ? 'cols' : 'rows';
+	const first = Math.round(area[along] * node.ratio);
+	herdrCells(node.first, {...area, [along]: first}, cells);
+	herdrCells(node.second, {...area, [along]: area[along] - first}, cells);
+	return cells;
+}
+
+const splitHosts = {
+	async herdr(): Promise<SplitHost> {
+		const {core, terminals} = await terminalCore();
+		const herdr = fakeHerdr();
+		const make = () =>
+			createBackend(
+				'herdr',
+				herdrDeps(core, herdr.rpc, async () => unreachable('no Herdr window')),
+			);
+		const backend = make();
+		const root = () => herdr.tabs.find(tab => tab.id === 'tab1')!.root;
+		const attached = (label: string) =>
+			herdr
+				.railTab()
+				.filter(pane => pane.label === label && pane.command?.[0] === 'hc');
+		return {
+			session: await readySession(backend.layout),
+			runtime: backend.runtime,
+			terminals,
+			companion: () => attached('companion')[0]?.command?.[2] ?? null,
+			splits() {
+				const cells = herdrCells(root(), {cols: 200, rows: 50});
+				return attached('split').map(pane => ({
+					address: pane.command![2]!,
+					cells: cells.get(pane.id)!,
+				}));
+			},
+			relaunch: async () => readySession(make().layout),
+			viewerExited() {
+				herdr.exit(attached('companion')[0]!.id);
+			},
+		};
+	},
+
+	async 'herdr-app'(): Promise<SplitHost> {
+		const {core, terminals} = await windowCore();
+		const window = fakeWindow();
+		const make = () =>
+			createBackend(
+				'herdr-app',
+				herdrDeps(
+					window.core(core),
+					async () => unreachable('no herdr'),
+					window.cli,
+				),
+			);
+		const backend = make();
+		const role = (pane: string) =>
+			terminals.find(terminal => terminal.address === window.ownTerminal(pane))
+				?.labels[VIEWER_ROLE_LABEL];
+		return {
+			session: await readySession(backend.layout),
+			runtime: backend.runtime,
+			terminals,
+			companion() {
+				const pane = window.panes().find(id => role(id) === 'companion');
+				return pane ? (window.showing.get(pane) ?? null) : null;
+			},
+			splits() {
+				const cells = window.cells();
+				return window
+					.panes()
+					.filter(pane => role(pane) === 'split')
+					.map(pane => ({
+						address: window.showing.get(pane) ?? '',
+						cells: cells.get(pane)!,
+					}));
+			},
+			relaunch: async () => readySession(make().layout),
+			viewerExited() {},
+		};
+	},
+};
+
+/** The live run of `space`'s companion pane `name` (`main` for the companion itself). */
+function liveRun(terminals: FakeTerminal[], name: string, of = space): string {
+	const {companion} = sessionNamesFor(of.key, of.repo);
+	const session =
+		name === MAIN_PANE ? companion : splitSessionName(companion, name);
+	return terminals.find(
+		terminal =>
+			terminal.name === terminalName(session) && terminal.state === 'live',
+	)!.address;
+}
+
+async function syncedSplits(host: SplitHost, of = space) {
+	return host.session.syncSplits(
+		of,
+		await host.runtime.companionPanes.list(of),
+	);
+}
+
+for (const name of ['herdr', 'herdr-app'] as const) {
+	test(`${name}: two splits show in two panes at their sizes, and a closed one leaves one`, async () => {
+		const host = await splitHosts[name]();
+		const {session, runtime, terminals} = host;
+		await session.show(space, startingRequest());
+		const panes = runtime.companionPanes;
+		await panes.run(space, 'logs', {command: 'tail', split: 'down', size: 10});
+		await panes.run(space, 'tests', {command: 'top', split: 'right', size: 20});
+
+		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
+		const shown = host.splits();
+		const of = (pane: string) =>
+			shown.find(split => split.address === liveRun(terminals, pane))!;
+		expect(shown).toHaveLength(2);
+		expect(Math.abs(of('logs').cells.rows - 10)).toBeLessThanOrEqual(1);
+		expect(Math.abs(of('tests').cells.cols - 20)).toBeLessThanOrEqual(1);
+
+		await panes.close(space, 'logs');
+		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
+		expect(host.splits().map(split => split.address)).toEqual([
+			liveRun(terminals, 'tests'),
+		]);
+	});
+
+	test(`${name}: a restarted main and split are shown as they run anew`, async () => {
+		const host = await splitHosts[name]();
+		const {session, runtime, terminals} = host;
+		await session.show(space, startingRequest());
+		const panes = runtime.companionPanes;
+		await panes.run(space, 'logs', {command: 'tail', split: 'down'});
+		await syncedSplits(host);
+		const before = liveRun(terminals, MAIN_PANE);
+
+		expect(
+			await panes.run(space, MAIN_PANE, {command: 'top', split: 'down'}),
+		).toEqual({kind: 'restarted', replaced: true});
+		expect(
+			await panes.run(space, 'logs', {command: 'less', split: 'down'}),
+		).toEqual({kind: 'restarted', replaced: true});
+		host.viewerExited();
+
+		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
+		expect(host.companion()).not.toBe(before);
+		expect(host.companion()).toBe(liveRun(terminals, MAIN_PANE));
+		expect(host.splits().map(split => split.address)).toEqual([
+			liveRun(terminals, 'logs'),
+		]);
+	});
+
+	test(`${name}: switching spaces shows the splits of the space shown`, async () => {
+		const host = await splitHosts[name]();
+		const {session, runtime, terminals} = host;
+		const other: SpaceRef = {repo: space.repo, key: 'HC-2'};
+		await session.show(other, startingRequest());
+		await session.show(space, startingRequest());
+		await runtime.companionPanes.run(space, 'logs', {
+			command: 'tail',
+			split: 'down',
+		});
+		await syncedSplits(host);
+
+		await session.show(other, startingRequest());
+		expect(host.splits()).toEqual([]);
+		await session.show(space, startingRequest());
+		expect(host.splits().map(split => split.address)).toEqual([
+			liveRun(terminals, 'logs'),
+		]);
+	});
+
+	test(`${name}: a new rail closes the split viewers an earlier one left`, async () => {
+		const host = await splitHosts[name]();
+		await host.session.show(space, startingRequest());
+		await host.runtime.companionPanes.run(space, 'logs', {
+			command: 'tail',
+			split: 'down',
+		});
+		await syncedSplits(host);
+		expect(host.splits()).toHaveLength(1);
+
+		await host.relaunch();
+		expect(host.splits()).toEqual([]);
+	});
+}
+
+test('herdr: a tab narrowed past the stacking width is laid out again, rail over agent', async () => {
+	const {herdr, backend} = await herdrBackend();
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	const direction = () => {
+		const {root} = herdr.tabs.find(tab => tab.id === 'tab1')!;
+		return root.type === 'split' ? root.direction : null;
+	};
+	expect(direction()).toBe('right');
+
+	herdr.resize(80, 50);
+	const reconciled = await session.reconcile(false, INPUTS);
+
+	expect(reconciled.kind === 'reconciled' && reconciled.rebuilt).toBe(true);
+	expect(direction()).toBe('down');
+	expect(herdr.railTab().map(pane => pane.label)).toEqual(['rail', 'agent']);
 });

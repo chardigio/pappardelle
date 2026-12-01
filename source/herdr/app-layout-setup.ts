@@ -11,13 +11,19 @@
 //
 // The panes outlive this process, so a relaunch finds them here and reuses
 // them instead of splitting again.
+//
+// The shown space's companion splits are panes split off the companion pane,
+// each showing its split's terminal, and made again whenever the splits
+// change.
 
+import type {SplitDirection} from '../companion-splits.ts';
 import type {Geometry, PlannedLayout} from '../layout-plan.ts';
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
-import {drawFrame, type AppCli} from './app.ts';
+import {drawFrame, listSpaces, type AppCli} from './app.ts';
 import {
 	closePaneInApp,
+	findTerminalIn,
 	findViewerPanes,
 	fitExtent,
 	focusPaneResult,
@@ -40,12 +46,15 @@ import {
 	succeeded,
 	type HerdrResult,
 } from './failure.ts';
+import {showAndDraw} from './attach.ts';
 import type {RailPanes} from './layout.ts';
 import {planWeights, splitDirection} from './layout-setup.ts';
 import {
+	findTerminalsByLabels,
 	labelTerminal,
 	VIEWER_LABEL,
 	VIEWER_ROLE_LABEL,
+	VIEWER_SPLIT_LABEL,
 	type Core,
 } from './terminals.ts';
 
@@ -60,8 +69,12 @@ export type DesktopLayoutDeps = {
 	frameFile: string;
 };
 
-/** The panes laid out, and the plan they were sized to. */
-export type DesktopLayout = {panes: RailPanes; plan: PlannedLayout};
+/** The panes laid out in tab `tabId`, and the plan they were sized to. */
+export type DesktopLayout = {
+	panes: RailPanes;
+	plan: PlannedLayout;
+	tabId: string;
+};
 
 function setupFailure(message: string): HerdrResult<never> {
 	return failed(
@@ -103,7 +116,7 @@ async function makeViewer(
 	return labelled;
 }
 
-async function closeViewers(
+export async function closeViewers(
 	panes: ReadonlyArray<string | null>,
 	cli: AppCli,
 ): Promise<HerdrResult<void>> {
@@ -244,6 +257,12 @@ async function buildDesktopLayout(
 		return setupFailure('this process is not a pane in the Herdr window');
 	}
 
+	// An earlier rail's split viewers showed whatever space it had on screen,
+	// and would be measured as if they were the companion's; the first show
+	// makes the shown space's again.
+	const leftSplits = await closeSplitViewersOf(railTerminal, deps);
+	if (!leftSplits.ok) return leftSplits;
+
 	// A listing that could not be read says nothing about which viewers
 	// exist, and splitting anyway would stack a second pair beside the first.
 	const existing = await findViewerPanes(railTerminal, deps);
@@ -328,7 +347,119 @@ async function buildDesktopLayout(
 	log.info(
 		`Herdr window: ${plan.stacked ? 'stacked' : 'side by side'} (margin ${fitted.margin.toFixed(1)} ${wayOf(plan)}), rail ${rail.pane}, agent ${laidOut.agent}, companion ${laidOut.companion ?? '(none)'}, in space ${location.spaceId}, tab ${location.tabId}`,
 	);
-	return succeeded({panes: laidOut, plan});
+	return succeeded({panes: laidOut, plan, tabId: location.tabId});
+}
+
+/** Close the split viewers labelled with `railTerminal` that the window still draws. */
+async function closeSplitViewersOf(
+	railTerminal: string,
+	deps: DesktopLayoutDeps,
+): Promise<HerdrResult<void>> {
+	const found = await findTerminalsByLabels(
+		{[VIEWER_LABEL]: railTerminal, [VIEWER_ROLE_LABEL]: 'split'},
+		{},
+		deps.core,
+	);
+	if (!found.ok) return found;
+	if (found.value.length === 0) return succeeded(undefined);
+	const spaces = await listSpaces(deps.cli);
+	if (!spaces.ok) return spaces;
+	return closeViewers(
+		found.value.map(
+			terminal =>
+				findTerminalIn(spaces.value, terminal.address)?.paneId ?? null,
+		),
+		deps.cli,
+	);
+}
+
+/** The weight of node `id` among its siblings. */
+function weightOf(node: AppNode, id: string): number | null {
+	if (node.id === id) return node.weight;
+	if (node.kind !== 'split') return null;
+	for (const child of node.children) {
+		const found = weightOf(child, id);
+		if (found !== null) return found;
+	}
+
+	return null;
+}
+
+export type SplitViewerDeps = DesktopLayoutDeps & {
+	tabId: string;
+	railTerminal: string;
+};
+
+/**
+ * Split main's pane for the companion split `split`, show the split's
+ * terminal in the new pane and size it to `cells` along the way it comes off.
+ *
+ * Main and the split share main's weight among its siblings, so the panes
+ * beside them keep their sizes. Each draws its share less the cells its
+ * padding and divider take; that margin is what main lost beyond the
+ * split's own cells.
+ */
+export async function addSplitViewer(
+	main: {pane: string; address: string},
+	split: {
+		name: string;
+		direction: SplitDirection;
+		address: string;
+		cells: number;
+	},
+	deps: SplitViewerDeps,
+): Promise<HerdrResult<string>> {
+	const way = split.direction === 'right' ? 'cols' : 'rows';
+	const before = await terminalCells(main.address, deps.core);
+	if (!before.ok) return before;
+	const made = await splitPaneInApp(main.pane, split.direction, deps.cli);
+	if (!made.ok) return made;
+	const {paneId} = made.value;
+	const labelled = await labelTerminal(
+		made.value.terminalId,
+		{
+			[VIEWER_LABEL]: deps.railTerminal,
+			[VIEWER_ROLE_LABEL]: 'split',
+			[VIEWER_SPLIT_LABEL]: split.name,
+		},
+		deps.core,
+	);
+	const shown = labelled.ok
+		? await showAndDraw(split.address, paneId, deps)
+		: labelled;
+	if (!shown.ok) {
+		// Unlabelled or empty, a relaunch could not tell it from the
+		// person's own pane.
+		const closed = await closePaneInApp(paneId, deps.cli);
+		if (!closed.ok) log.warn(describeFailure(closed.failure));
+		return shown;
+	}
+
+	const mainCells = await terminalCells(main.address, deps.core);
+	if (!mainCells.ok) return mainCells;
+	const splitCells = await terminalCells(split.address, deps.core);
+	if (!splitCells.ok) return splitCells;
+	const tree = await tabLayout(deps.tabId, deps.core);
+	if (!tree.ok) return tree;
+	const total =
+		(weightOf(tree.value, main.pane) ?? 0) +
+		(weightOf(tree.value, paneId) ?? 0);
+	const margin = Math.max(
+		0,
+		before.value[way] - mainCells.value[way] - splitCells.value[way],
+	);
+	const whole = before.value[way] + margin;
+	const cells = Math.min(split.cells, before.value[way] - 1);
+	for (const [pane, share] of [
+		[main.pane, before.value[way] - cells],
+		[paneId, cells + margin],
+	] as const) {
+		const sized = await sizePaneInApp(pane, (total * share) / whole, deps.cli);
+		if (!sized.ok) log.warn(describeFailure(sized.failure));
+	}
+
+	const drawn = await drawFrame(deps.cli, deps.frameFile);
+	return drawn.ok ? succeeded(paneId) : drawn;
 }
 
 /**

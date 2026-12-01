@@ -1034,10 +1034,11 @@ export default function App({
 						return;
 					}
 
-					const synced = await layout.syncSplits({
-						repo: repoName,
-						key: request.space,
-					});
+					const space = {repo: repoName, key: request.space};
+					const synced = await layout.syncSplits(
+						space,
+						await backend.runtime.companionPanes.list(space),
+					);
 					ack({
 						id: request.id,
 						result: synced.kind === 'unavailable' ? 'failed' : synced.kind,
@@ -1094,6 +1095,7 @@ export default function App({
 		layoutTasks,
 		attachmentTask,
 		repoName,
+		backend.runtime.companionPanes,
 	]);
 
 	// Fast switches read no config of their own: they name the agent from the
@@ -1213,7 +1215,12 @@ export default function App({
 						space,
 						configuredSplits,
 					);
-					if (started && !signal.aborted) await layout.syncSplits(space);
+					if (started && !signal.aborted) {
+						await layout.syncSplits(
+							space,
+							await backend.runtime.companionPanes.list(space),
+						);
+					}
 				}
 
 				if (shown.kind === 'shown' && !signal.aborted) {
