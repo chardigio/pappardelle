@@ -223,11 +223,27 @@ try {
 	for (const pane of [agent, main, logs]) assert.equal(records(pane).length, 1);
 	for (const name of ['agent', 'main', 'logs'])
 		rmSync(path.join(out, `${name}.argv`));
-	await untilSeen(
-		loops,
-		count => count === 0,
-		'nothing of a pane outlives the server',
-	);
+	try {
+		await untilSeen(
+			loops,
+			count => count === 0,
+			'nothing of a pane outlives the server',
+		);
+	} catch (error) {
+		console.log(
+			execFileSync(
+				'sh',
+				[
+					'-c',
+					'ps -A -o pid=,ppid=,pgid=,stat=,args= | grep -F "$1" | grep -v grep; grep -h -E "program-resume|hang up" "$HOME"/.pappardelle/logs/*.log | tail -20',
+					'sh',
+					marker,
+				],
+				{encoding: 'utf8'},
+			),
+		);
+		throw error;
+	}
 	console.log(
 		'PASS records survive restart --hard, and nothing of a pane outlives it',
 	);
