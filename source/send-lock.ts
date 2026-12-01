@@ -2,6 +2,8 @@ import {mkdir, open, stat, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
+import type {SpaceRef} from './backend-port.ts';
+import {pathSegment} from './program-status-monitor.ts';
 import {processIsAlive} from './tui-marker.ts';
 
 export class SendLockTimeout extends Error {}
@@ -29,17 +31,21 @@ export type SendLockOptions = {
 
 // A send is several calls (clear, paste, Enter). Sous-chef relays, timers and
 // the rail can send to one agent at the same time from separate processes,
-// and without this their pastes and Enters interleave. `key` is the space's
-// repo and key, `<repo>/<key>`.
+// and without this their pastes and Enters interleave. One lock per space,
+// whichever process sends.
 export async function withSendLock<T>(
-	key: string,
+	space: SpaceRef,
 	task: () => Promise<T>,
 	options: SendLockOptions,
 ): Promise<T> {
 	const dir = options.dir ?? path.join(homedir(), '.pappardelle', 'send-locks');
 	const isAlive = options.isAlive ?? processIsAlive;
 	const now = options.now ?? Date.now;
-	const file = path.join(dir, `${key}.lock`);
+	const file = path.join(
+		dir,
+		pathSegment(space.repo),
+		`${pathSegment(space.key)}.lock`,
+	);
 	const deadline = now() + (options.timeoutMs ?? SEND_LOCK_TIMEOUT_MS);
 	await mkdir(path.dirname(file), {recursive: true});
 	let own: FileId;
@@ -61,7 +67,9 @@ export async function withSendLock<T>(
 			continue;
 
 		if (now() >= deadline) {
-			throw new SendLockTimeout(`Another send to ${key} is still running`);
+			throw new SendLockTimeout(
+				`Another send to ${space.key} is still running`,
+			);
 		}
 
 		await delay(25);

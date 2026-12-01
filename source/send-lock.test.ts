@@ -1,6 +1,7 @@
 import {
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -41,14 +42,22 @@ test('sends to one session run one after another', async () => {
 	const dir = lockDir();
 	const events: string[] = [];
 	await Promise.all([
-		withSendLock('r/STA-1', async () => recordSend(events, 'a'), {
-			dir,
-			leaseMs,
-		}),
-		withSendLock('r/STA-1', async () => recordSend(events, 'b'), {
-			dir,
-			leaseMs,
-		}),
+		withSendLock(
+			{repo: 'r', key: 'STA-1'},
+			async () => recordSend(events, 'a'),
+			{
+				dir,
+				leaseMs,
+			},
+		),
+		withSendLock(
+			{repo: 'r', key: 'STA-1'},
+			async () => recordSend(events, 'b'),
+			{
+				dir,
+				leaseMs,
+			},
+		),
 	]);
 	const [first] = events[0]!.split(' ');
 	const second = first === 'a' ? 'b' : 'a';
@@ -64,14 +73,22 @@ test('sends to different sessions do not wait for each other', async () => {
 	const dir = lockDir();
 	const events: string[] = [];
 	await Promise.all([
-		withSendLock('r/STA-1', async () => recordSend(events, 'a'), {
-			dir,
-			leaseMs,
-		}),
-		withSendLock('r/STA-2', async () => recordSend(events, 'b'), {
-			dir,
-			leaseMs,
-		}),
+		withSendLock(
+			{repo: 'r', key: 'STA-1'},
+			async () => recordSend(events, 'a'),
+			{
+				dir,
+				leaseMs,
+			},
+		),
+		withSendLock(
+			{repo: 'r', key: 'STA-2'},
+			async () => recordSend(events, 'b'),
+			{
+				dir,
+				leaseMs,
+			},
+		),
 	]);
 	expect(events.slice(0, 2).sort()).toStrictEqual(['a start', 'b start']);
 });
@@ -80,7 +97,7 @@ test('a failed send releases the lock', async () => {
 	const dir = lockDir();
 	await rejectionOf(
 		withSendLock(
-			'r/STA-1',
+			{repo: 'r', key: 'STA-1'},
 			async () => {
 				throw new Error('tmux died');
 			},
@@ -88,18 +105,25 @@ test('a failed send releases the lock', async () => {
 		),
 	);
 	expect(
-		await withSendLock('r/STA-1', async () => 'sent', {dir, leaseMs}),
+		await withSendLock({repo: 'r', key: 'STA-1'}, async () => 'sent', {
+			dir,
+			leaseMs,
+		}),
 	).toBe('sent');
 });
 
 test('a lock left by a process that died is taken over', async () => {
 	const dir = lockDir();
 	writeFileSync(lockFile(dir), '999999\n');
-	const result = await withSendLock('r/STA-1', async () => 'sent', {
-		dir,
-		leaseMs,
-		isAlive: pid => pid !== 999_999,
-	});
+	const result = await withSendLock(
+		{repo: 'r', key: 'STA-1'},
+		async () => 'sent',
+		{
+			dir,
+			leaseMs,
+			isAlive: pid => pid !== 999_999,
+		},
+	);
 	expect(result).toBe('sent');
 });
 
@@ -108,7 +132,7 @@ test('a stale lock whose takeover another sender holds times out instead of spin
 	writeFileSync(lockFile(dir), '999999\n');
 	writeFileSync(`${lockFile(dir)}.takeover`, '');
 	await rejectionOf(
-		withSendLock('r/STA-1', async () => 'sent', {
+		withSendLock({repo: 'r', key: 'STA-1'}, async () => 'sent', {
 			dir,
 			leaseMs,
 			isAlive: pid => pid !== 999_999,
@@ -122,7 +146,7 @@ test('a lock held by a live process times out instead of waiting forever', async
 	const dir = lockDir();
 	writeFileSync(lockFile(dir), '4242\n');
 	await rejectionOf(
-		withSendLock('r/STA-1', async () => 'sent', {
+		withSendLock({repo: 'r', key: 'STA-1'}, async () => 'sent', {
 			dir,
 			leaseMs,
 			isAlive: () => true,
@@ -138,11 +162,15 @@ test('an empty lock file left by a crash is taken over once it is old', async ()
 	writeFileSync(file, '');
 	const old = new Date(Date.now() - 60_000);
 	utimesSync(file, old, old);
-	const result = await withSendLock('r/STA-1', async () => 'sent', {
-		dir,
-		leaseMs,
-		timeoutMs: 500,
-	});
+	const result = await withSendLock(
+		{repo: 'r', key: 'STA-1'},
+		async () => 'sent',
+		{
+			dir,
+			leaseMs,
+			timeoutMs: 500,
+		},
+	);
 	expect(result).toBe('sent');
 });
 
@@ -151,7 +179,7 @@ test('a sender that judged a lock stale leaves alone the fresh lock another send
 	const file = lockFile(dir);
 	writeFileSync(file, '999999\n');
 	await rejectionOf(
-		withSendLock('r/STA-1', async () => 'sent', {
+		withSendLock({repo: 'r', key: 'STA-1'}, async () => 'sent', {
 			dir,
 			leaseMs,
 			timeoutMs: 100,
@@ -171,7 +199,7 @@ test('a sender whose lock was taken over leaves the new holder lock in place', a
 	const dir = lockDir();
 	const file = lockFile(dir);
 	await withSendLock(
-		'r/STA-1',
+		{repo: 'r', key: 'STA-1'},
 		async () => {
 			unlinkSync(file);
 			writeFileSync(file, '4242\n');
@@ -190,7 +218,7 @@ test('a lock whose live holder is inside its lease is never taken over, and is p
 	writeFileSync(file, '4242\n');
 	const taken = statSync(file).mtimeMs;
 	const sendAt = async (age: number) =>
-		withSendLock('r/STA-1', async () => 'sent', {
+		withSendLock({repo: 'r', key: 'STA-1'}, async () => 'sent', {
 			dir,
 			leaseMs,
 			isAlive: () => true,
@@ -201,4 +229,26 @@ test('a lock whose live holder is inside its lease is never taken over, and is p
 	await rejectionOf(sendAt(leaseMs - 1), SendLockTimeout);
 	expect(readFileSync(file, 'utf8')).toBe('4242\n');
 	expect(await sendAt(leaseMs + 1)).toBe('sent');
+});
+
+test('a space key cannot place or remove a lock outside the lock directory', async () => {
+	const root = lockDir();
+	const dir = path.join(root, 'locks');
+	const outside = path.join(root, 'x.lock');
+	writeFileSync(outside, '999999\n');
+	for (const space of [
+		{repo: 'r', key: '../../x'},
+		{repo: '..', key: 'x'},
+		{repo: 'r', key: '..'},
+	]) {
+		expect(
+			await withSendLock(space, async () => readdirSync(root).sort(), {
+				dir,
+				leaseMs,
+				isAlive: () => false,
+			}),
+		).toStrictEqual(['locks', 'x.lock']);
+	}
+
+	expect(readFileSync(outside, 'utf8')).toBe('999999\n');
 });

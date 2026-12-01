@@ -1,4 +1,12 @@
+import {spawnSync} from 'node:child_process';
+import path from 'node:path';
 import {test, expect, beforeAll, afterAll} from 'bun:test';
+import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {untilValue} from '../test/helpers/wait.ts';
+import {parseAgentKeys} from './agent-keys.ts';
+import {pressInPane, type SendTmuxRunner} from './tmux-send.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testTmuxSpaces} from '../test/helpers/state.ts';
@@ -300,3 +308,37 @@ test('--keys blocks non-Escape on agy prompts, /model, /config and unparsed OSC 
 	).toBe('sent');
 	expect(pauses.length).toBe(1);
 });
+
+// tmux splits its argv into commands at an argument ending in `;`, so an
+// unescaped `;` key would run whatever followed it as a tmux command.
+tmuxTest(
+	'a ; key reaches the pane as itself and never ends the tmux command',
+	async () => {
+		const socket = path.join(tempDir('semi-'), 's');
+		const tmux = tmuxOn(socket);
+		tmux('new-session', '-d', '-s', 'x', '-x', '80', '-y', '10', 'cat -v');
+		teardown(() => tmux('kill-server'));
+		const runner: SendTmuxRunner = (args, input) => {
+			const result = spawnSync('tmux', ['-S', socket, ...args], {
+				encoding: 'utf8',
+				input,
+			});
+			return {
+				status: result.status,
+				stdout: result.stdout,
+				stderr: result.stderr,
+			};
+		};
+
+		const parsed = parseAgentKeys([';', 'M-;', 'x', ';', 'Enter']);
+		if (parsed.kind !== 'keys') throw new Error(parsed.hint);
+		expect(await pressInPane(runner, '=x:', parsed.keys)).toStrictEqual({
+			kind: 'sent',
+		});
+		const screen = await untilValue(
+			() => tmux('capture-pane', '-p', '-t', '=x:').stdout,
+			text => text.includes('x;'),
+		);
+		expect(screen.split('\n')[0]).toBe(';^[;x;');
+	},
+);

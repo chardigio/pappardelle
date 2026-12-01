@@ -137,9 +137,14 @@ const TMUX_NAMED_KEYS: Record<NamedKey, string> = {
 	Space: 'Space',
 };
 
-/** tmux types every key there is. */
+/**
+ * tmux types every key there is. It splits its arguments into commands at one
+ * ending in `;`, so a `;` key (or `M-;`) is escaped: unescaped, whatever came
+ * after it would run as a tmux command.
+ */
 export function tmuxKeyName(key: AgentKey): string {
-	return key.kind === 'named' ? TMUX_NAMED_KEYS[key.name] : keyName(key);
+	const name = key.kind === 'named' ? TMUX_NAMED_KEYS[key.name] : keyName(key);
+	return name.endsWith(';') ? `${name.slice(0, -1)}\\;` : name;
 }
 
 /** Press `keys` in one `send-keys` call, which writes them in order. */

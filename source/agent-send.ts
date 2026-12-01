@@ -296,11 +296,6 @@ export type PromptOptions = {
 	now?: () => Date;
 };
 
-/** `<repo>/<key>`: one lock per space, whichever process sends. */
-export function sendLockKey(space: SpaceRef): string {
-	return `${space.repo}/${space.key}`;
-}
-
 /**
  * Submit `text` as a prompt to a space's agent. Backs `pappardelle send`,
  * which the sous-chef skill relays through, the rail's send keys and timers.
@@ -319,7 +314,7 @@ export async function submitPrompt(
 	};
 	try {
 		return await withSendLock(
-			sendLockKey(space),
+			space,
 			async () => {
 				// Checked under the lock, so no other send changes the screen
 				// between the check and the paste.
