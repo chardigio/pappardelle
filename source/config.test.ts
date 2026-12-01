@@ -40,6 +40,7 @@ import {
 	repoNameFromGitCommonDir,
 	configExists,
 	loadBackendSetting,
+	resolveBackend,
 	buildWorkspaceTemplateVars,
 	parseConfigLayer,
 	mergeKeybindings,
@@ -3504,7 +3505,10 @@ test("loadBackendSetting keeps the home layer's backend when the repo layer is i
 			'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
 			'repo/.pappardelle.yml': repoConfig,
 		});
-		expect(loadBackendSetting(layerPaths(dir))).toBe('herdr-app');
+		expect(loadBackendSetting(layerPaths(dir))).toEqual({
+			kind: 'named',
+			value: 'herdr-app',
+		});
 	}
 });
 
@@ -3514,7 +3518,32 @@ test("a local layer overrides the project layer's backend", () => {
 		'repo/.pappardelle.yml': 'version: 1\nbackend: herdr\n',
 		'repo/.pappardelle.local.yml': 'version: 1\nbackend: tmux\n',
 	});
-	expect(loadBackendSetting(layerPaths(dir))).toBe('tmux');
+	expect(loadBackendSetting(layerPaths(dir))).toEqual({
+		kind: 'named',
+		value: 'tmux',
+	});
+});
+
+// A file that could not be read may be the one naming the backend: tmux
+// would then start a layout the user never asked for.
+test('the backend is unknown, not tmux, when a layer cannot be parsed and none names one', () => {
+	const dir = existsDir({
+		'home/.pappardelle.yml': 'version: 1\n',
+		'repo/.pappardelle.yml': 'version: 1\nbackend: [\n',
+	});
+
+	const choice = resolveBackend({}, layerPaths(dir));
+	expect(choice.kind).toBe('unreadable-config');
+	expect(choice.kind === 'unreadable-config' && choice.path).toBe(
+		path.join(dir, 'repo/.pappardelle.yml'),
+	);
+});
+
+test('the environment still picks the backend when a layer cannot be parsed', () => {
+	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\nbackend: [\n'});
+	expect(
+		resolveBackend({PAPPARDELLE_BACKEND: 'herdr'}, layerPaths(dir)),
+	).toEqual({kind: 'chosen', name: 'herdr'});
 });
 
 test('getAgentProfile resolves a top-level agent_profile reference', () => {

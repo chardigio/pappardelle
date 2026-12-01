@@ -41,6 +41,7 @@ import {configErrors} from './config-validation.ts';
 import {
 	selectBackend,
 	type BackendChoice,
+	type BackendSetting,
 	type TerminalBackendName,
 } from './backend.ts';
 import {
@@ -1138,12 +1139,18 @@ export function loadAgentProfileSources(
  * The `backend:` the config layers name, merged as the config merges them
  * but without validating the rest: an unrelated mistake (a missing
  * `profiles:`, say) must not lose the backend and start a layout the user
- * never asked for. Outside a git repo only the home layer counts.
+ * never asked for. A file that could not be read or parsed may be the one
+ * naming it, so with none named it makes the backend unknown. Outside a git
+ * repo only the home layer counts.
  */
-export function loadBackendSetting(paths?: ConfigPaths): string | undefined {
+export function loadBackendSetting(paths?: ConfigPaths): BackendSetting {
 	const files = readConfigLayers(paths ?? backendConfigPaths());
 	const value = mergeConfigLayers(files.map(file => layerOf(file)))['backend'];
-	return value === undefined ? undefined : String(value);
+	if (value !== undefined) return {kind: 'named', value: String(value)};
+	const unreadable = files.find(file => file.kind === 'invalid');
+	return unreadable?.kind === 'invalid'
+		? {kind: 'unreadable', path: unreadable.path, errors: unreadable.errors}
+		: {kind: 'unnamed'};
 }
 
 function backendConfigPaths(): ConfigPaths {
