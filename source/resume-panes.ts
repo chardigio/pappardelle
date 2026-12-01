@@ -137,12 +137,14 @@ export class ResumePanes {
 /**
  * Run a record: its directory and argv are the shell's arguments, so no part
  * of them is ever parsed as shell source. A non-interactive /bin/sh does the
- * cd and exec, since it reads no rc file that could define functions named
- * after either. What the pane runs today runs only when the record's program
- * could not start.
+ * cd, since it reads no rc file that could define a function named after it,
+ * and env runs only a program, never a builtin. The shell waits for it rather
+ * than exec'ing it, so a program killed by a signal leaves the user's shell
+ * nothing to report but its exit status. What the pane runs today runs only
+ * when the record's program could not start.
  */
 export function restoreScript(fallback: string): string {
-	const run = `/bin/sh -c '[ $# -gt 1 ] && cd -- "$1" || exit 127; shift; exec "$@"' sh "$@"`;
+	const run = `/bin/sh -c '[ $# -gt 1 ] && cd -- "$1" || exit 127; shift; env -- "$@"; exit $?' sh "$@"`;
 	if (fallback.trim() === '') return run;
 	return [
 		`${run}; __pappardelle_resume=$?`,
