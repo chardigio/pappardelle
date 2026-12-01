@@ -1,7 +1,7 @@
 // Typing into a space's agent session on the inner tmux server: the tmux
 // half of the send rule in agent-send.ts.
 import {spawn} from 'node:child_process';
-import {keyName, type AgentKey, type NamedKey} from './agent-keys.ts';
+import {keyName, type AgentKey} from './agent-keys.ts';
 import type {Failed, PasteOutcome} from './backend-port.ts';
 import {
 	innerTmuxArgs,
@@ -117,34 +117,13 @@ export async function pasteIntoPane(
 	return {kind: 'pasted'};
 }
 
-/** tmux's own names, which are also the names people type. */
-const TMUX_NAMED_KEYS: Record<NamedKey, string> = {
-	Enter: 'Enter',
-	Escape: 'Escape',
-	Tab: 'Tab',
-	'S-Tab': 'S-Tab',
-	BTab: 'BTab',
-	Up: 'Up',
-	Down: 'Down',
-	Left: 'Left',
-	Right: 'Right',
-	Home: 'Home',
-	End: 'End',
-	PageUp: 'PageUp',
-	PageDown: 'PageDown',
-	Delete: 'Delete',
-	Insert: 'Insert',
-	BSpace: 'BSpace',
-	Space: 'Space',
-};
-
 /**
  * tmux types every key there is. It splits its arguments into commands at one
  * ending in `;`, so a `;` key (or `M-;`) is escaped: unescaped, whatever came
  * after it would run as a tmux command.
  */
 export function tmuxKeyName(key: AgentKey): string {
-	const name = key.kind === 'named' ? TMUX_NAMED_KEYS[key.name] : keyName(key);
+	const name = keyName(key);
 	return name.endsWith(';') ? `${name.slice(0, -1)}\\;` : name;
 }
 

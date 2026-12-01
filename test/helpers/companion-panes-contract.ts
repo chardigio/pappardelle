@@ -5,6 +5,7 @@ import type {
 	StartPolicy,
 	TerminalRuntime,
 } from '../../source/backend-port.ts';
+import {named} from '../../source/agent-keys.ts';
 import {seedCompanionSplits} from '../../source/companion.ts';
 import {until} from './wait.ts';
 
@@ -130,9 +131,7 @@ export function companionPanesContract(
 		expect(names(await panes.list(space))).toEqual(['main']);
 		expect(await panes.close(space, 'logs')).toEqual({kind: 'no-pane'});
 		expect(
-			await panes.input(space, 'logs', [
-				{kind: 'key', key: {kind: 'named', name: 'Enter'}},
-			]),
+			await panes.input(space, 'logs', [{kind: 'key', key: named('Enter')}]),
 		).toEqual({kind: 'no-pane'});
 	});
 

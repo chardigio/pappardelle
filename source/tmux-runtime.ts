@@ -2,6 +2,7 @@
 // tmux server, answering through the port's outcomes.
 
 import {setTimeout as delay} from 'node:timers/promises';
+import {named} from './agent-keys.ts';
 import type {
 	AgentFacts,
 	AgentFactsLookup,
@@ -609,7 +610,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			if (!target) return {kind: 'no-session'};
 			const pasted = await pasteIntoPane(send, target, text);
 			if (pasted.kind !== 'pasted') return pasted;
-			return pressInPane(send, target, [{kind: 'named', name: 'Enter'}]);
+			return pressInPane(send, target, [named('Enter')]);
 		},
 
 		async press(space, keys) {

@@ -2,7 +2,7 @@
 // stand-in.
 import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {rejectionOf} from '../test/helpers/thrown.ts';
-import {named} from './agent-keys.ts';
+import {char, ctrl, named} from './agent-keys.ts';
 import type {CompanionPanes} from './backend-port.ts';
 import {
 	closeCompanionPane,
@@ -369,11 +369,7 @@ test('keys --keys presses key names in order, without -l or Enter', async () => 
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
 	await sendCompanionKeys(tmux.companionPanes, SPACE, {
 		pane: 'main',
-		keys: [
-			{kind: 'char', char: 'q'},
-			named('Escape'),
-			{kind: 'ctrl', letter: 'c'},
-		],
+		keys: [char('q'), named('Escape'), ctrl('c')],
 		enter: true,
 	});
 	expect(tmux.calls.filter(c => c[0] === 'send-keys')).toStrictEqual([
@@ -413,7 +409,7 @@ test('no verb targets the agent session', async () => {
 	});
 	await sendCompanionKeys(panes, SPACE, {
 		pane: 'app',
-		keys: [{kind: 'char', char: 'q'}],
+		keys: [char('q')],
 		enter: true,
 	});
 	await closeCompanionPane(panes, SPACE, 'app');

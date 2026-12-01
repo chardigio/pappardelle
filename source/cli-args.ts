@@ -38,9 +38,10 @@ const helpText = `
 	                   included. Reads stdin when no text is given
 	  close <key>      Close a space, same as x in the TUI
 	  send <key> --keys <key>
-	                   Press keys (Escape, S-Tab, C-c, M-x, F5, PageUp, or one
-	                   character) in the space's agent, in order, without
-	                   submitting anything. Repeat --keys for several
+	                   Press keys (tmux key names such as Escape, S-Tab, C-c,
+	                   M-Enter, C-Left, F5, PageUp, or one character) in the
+	                   space's agent, in order, without submitting anything.
+	                   Repeat --keys for several
 	  spaces           List open spaces with status, title, PR and branch
 	                   summary (--json for the full record)
 	  space get [key]  What a space is: its phase, title, worktree, branch,

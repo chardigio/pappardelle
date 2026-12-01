@@ -9,7 +9,7 @@ import {idowIdentities} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxBackendOver} from '../test/helpers/tmux-status.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
-import {parseAgentKeys, type AgentKey} from './agent-keys.ts';
+import {char, parseAgentKeys, type AgentKey} from './agent-keys.ts';
 import {pressAgentKeys, submitPrompt, typeAnswerText} from './agent-send.ts';
 import {herdrRuntime} from './herdr/runtime.ts';
 import {sessionNamesFor} from './space-identity.ts';
@@ -118,7 +118,7 @@ test('a key hc cannot type is named, and nothing of the press is typed', async (
 	const agent = await herdrAgent();
 	expect(
 		await pressAgentKeys(agent.runtime, space, keys('Escape', '~')),
-	).toStrictEqual({kind: 'unsupported', key: {kind: 'char', char: '~'}});
+	).toStrictEqual({kind: 'unsupported', key: char('~')});
 	expect(agent.pressed).toStrictEqual([]);
 });
 

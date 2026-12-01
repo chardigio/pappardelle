@@ -3,7 +3,14 @@
 // never over a draft a person is writing. The runtime only types and reads.
 
 import {setTimeout as delay} from 'node:timers/promises';
-import {ctrl, isNamed, named, type AgentKey} from './agent-keys.ts';
+import {
+	char,
+	ctrl,
+	isNamed,
+	isShiftTab,
+	named,
+	type AgentKey,
+} from './agent-keys.ts';
 import {
 	draftIn,
 	parseAgentScreen,
@@ -180,8 +187,7 @@ async function clearComposer(
 	agent: Agent,
 	{agy, enterInsert = false}: {agy: boolean; enterInsert?: boolean},
 ): Promise<boolean> {
-	if (enterInsert && !(await pressed(agent, [{kind: 'char', char: 'i'}])))
-		return false;
+	if (enterInsert && !(await pressed(agent, [char('i')]))) return false;
 	const chunk = agy ? CLEAR_AGY_COMPOSER_CHUNK : CLEAR_COMPOSER_CHUNK;
 	for (let call = 0; call < CLEAR_COMPOSER_CALLS; call++) {
 		if (!(await pressed(agent, chunk))) return false;
@@ -406,9 +412,7 @@ function adaptAgySupervisorKeys(
 		return {keys: [escape, escape], settleAfterEscape: true};
 	}
 
-	const normalized = keys.map(key =>
-		isNamed(key, 'S-Tab') ? named('BTab') : key,
-	);
+	const normalized = keys.map(key => (isShiftTab(key) ? named('BTab') : key));
 	const firstShiftTab = normalized.findIndex(key => isNamed(key, 'BTab'));
 	if (firstShiftTab === -1) return {keys: normalized, settleAfterEscape: false};
 

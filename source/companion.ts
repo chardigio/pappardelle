@@ -3,7 +3,7 @@
 // panes that are, and only the space's companion is ever reached, never its
 // agent. The runtime's `companionPanes` does what they decide.
 
-import type {AgentKey} from './agent-keys.ts';
+import {named, type AgentKey} from './agent-keys.ts';
 import type {
 	CompanionPane,
 	CompanionPanes,
@@ -122,7 +122,7 @@ export async function sendCompanionKeys(
 			: options.text
 				? [{kind: 'text', text: options.text, submit: options.enter}]
 				: options.enter
-					? [{kind: 'key', key: {kind: 'named', name: 'Enter'}}]
+					? [{kind: 'key', key: named('Enter')}]
 					: [];
 	const listed = await existingPane(panes, space, options.pane);
 	const sent = await panes.input(space, options.pane, input);

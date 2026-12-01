@@ -1,7 +1,7 @@
 // Typing into and reading a space's agent terminal under herdr-core: the hc
 // half of the send rule in agent-send.ts.
 
-import type {AgentKey, NamedKey} from '../agent-keys.ts';
+import type {AgentKey, Modifiers, NamedKey} from '../agent-keys.ts';
 import type {
 	Capture,
 	PressOutcome,
@@ -18,13 +18,12 @@ import {
 	type TerminalLookup,
 } from './terminals.ts';
 
-/** hc's names for the named keys, as an isolated core accepted them. */
-const HC_NAMED_KEYS: Record<NamedKey, string> = {
+/** hc's names for the named keys, as an isolated core accepted them; hc has no keypad. */
+const HC_NAMED_KEYS: Record<NamedKey, string | null> = {
 	Enter: 'enter',
 	Escape: 'esc',
 	Tab: 'tab',
-	'S-Tab': 'shift+tab',
-	BTab: 'shift+tab',
+	BTab: 'tab',
 	Up: 'up',
 	Down: 'down',
 	Left: 'left',
@@ -37,41 +36,86 @@ const HC_NAMED_KEYS: Record<NamedKey, string> = {
 	Insert: 'insert',
 	BSpace: 'backspace',
 	Space: 'space',
+	'KP/': null,
+	'KP*': null,
+	'KP-': null,
+	'KP+': null,
+	'KP.': null,
+	KPEnter: null,
+	KP0: null,
+	KP1: null,
+	KP2: null,
+	KP3: null,
+	KP4: null,
+	KP5: null,
+	KP6: null,
+	KP7: null,
+	KP8: null,
+	KP9: null,
 };
 
-const CTRL_ALIASES: Record<string, string> = {i: 'tab', m: 'enter'};
+// The control characters hc types by another name (Tab's, Enter's and
+// Escape's bytes) or under ctrl. It refuses ctrl on any other symbol, and types
+// ctrl on a digit as the digit.
+const HC_CTRL_CHARS: Record<string, {name: string; ctrl: boolean}> = {
+	i: {name: 'tab', ctrl: false},
+	m: {name: 'enter', ctrl: false},
+	'[': {name: 'esc', ctrl: false},
+	'@': {name: 'space', ctrl: true},
+	']': {name: ']', ctrl: true},
+	'\\': {name: '\\', ctrl: true},
+	'/': {name: '/', ctrl: true},
+};
 
 // hc types a key by its unshifted name, and a capital letter as shift and the
 // letter. It has no name for a shifted symbol, `~` or a non-ASCII character.
 const UNSHIFTED = /^[a-z\d',\-./;=[\\\]`]$/;
 
-/** The hc key name that types `key`, or null when hc cannot type it. */
-export function hcKeyName(key: AgentKey): string | null {
+type HcKey = {name: string; mods: Modifiers};
+
+function hcKey(key: AgentKey): HcKey | null {
+	const {mods} = key;
 	switch (key.kind) {
 		case 'named': {
-			return HC_NAMED_KEYS[key.name];
-		}
-
-		// hc has no name for the two that are Tab's and Enter's bytes.
-		case 'ctrl': {
-			return CTRL_ALIASES[key.letter] ?? `ctrl+${key.letter}`;
-		}
-
-		case 'alt': {
-			if (key.char === ' ') return 'alt+space';
-			return UNSHIFTED.test(key.char) ? `alt+${key.char}` : null;
+			const name = HC_NAMED_KEYS[key.name];
+			if (name === null) return null;
+			if (key.name === 'BTab') return {name, mods: {...mods, shift: true}};
+			// hc drops shift on these two, so S-Space would arrive as Space.
+			if (mods.shift && (key.name === 'Space' || key.name === 'BSpace'))
+				return null;
+			return {name, mods};
 		}
 
 		case 'fn': {
-			return `f${key.n}`;
+			return {name: `f${key.n}`, mods};
 		}
 
 		case 'char': {
-			if (key.char === ' ') return 'space';
-			if (/^[A-Z]$/.test(key.char)) return `shift+${key.char.toLowerCase()}`;
-			return UNSHIFTED.test(key.char) ? key.char : null;
+			// hc drops the shift of a letter under alt and refuses it under ctrl.
+			if (/^[A-Z]$/.test(key.char) || (mods.shift && /^[a-z]$/.test(key.char)))
+				return mods.ctrl || mods.alt
+					? null
+					: {name: key.char.toLowerCase(), mods: {...mods, shift: true}};
+			if (mods.shift) return null;
+			if (mods.ctrl) {
+				const alias = HC_CTRL_CHARS[key.char];
+				if (alias) return {name: alias.name, mods: {...mods, ctrl: alias.ctrl}};
+				return /^[a-z]$/.test(key.char) ? {name: key.char, mods} : null;
+			}
+
+			return UNSHIFTED.test(key.char) ? {name: key.char, mods} : null;
 		}
 	}
+}
+
+/** The hc key name that types `key`, or null when hc cannot type it. */
+export function hcKeyName(key: AgentKey): string | null {
+	const typed = hcKey(key);
+	if (!typed) return null;
+	const {ctrl, alt, shift} = typed.mods;
+	return [ctrl && 'ctrl', alt && 'alt', shift && 'shift', typed.name]
+		.filter(Boolean)
+		.join('+');
 }
 
 /** The live agent terminal, or the outcome that says why there is none. */
