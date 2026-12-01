@@ -16,6 +16,7 @@ import {until} from '../test/helpers/wait.ts';
 import {workspaceRefreshDeps} from '../test/helpers/workspace-refresh-deps.ts';
 import {OUTSIDE_TMUX} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 import {WorkspaceStatuses} from './workspace-status.ts';
 import {WorkspaceRefresh} from './workspace-refresh.ts';
 import {
@@ -618,3 +619,14 @@ async function readField(
 	const info = await status.read(key);
 	return info?.[field];
 }
+
+test("a status the runtime could not be asked about is unknown, not the hook's last record", async () => {
+	const statuses = new WorkspaceStatuses('repo', unreachableHerdrRuntime(), {
+		read: async () => ({status: 'processing', lastUpdate: Date.now()}),
+		watch: () => () => undefined,
+	});
+	expect(await statuses.reader()('TASK-1', 'TASK-1')).toStrictEqual({
+		status: 'unknown',
+	});
+	expect(await statuses.read('TASK-1')).toStrictEqual({status: 'unknown'});
+});

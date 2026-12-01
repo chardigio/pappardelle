@@ -65,7 +65,16 @@ export type SpaceEntry = {
 };
 
 export type SpacesReport =
-	| {totalSpaces: number; spaces: SpaceEntry[]; timestamp: number}
+	| {
+			totalSpaces: number;
+			spaces: SpaceEntry[];
+			timestamp: number;
+			/**
+			 * Why the terminal runtime could not be asked which agents run; each
+			 * status is then the hook's last record. Absent when it answered.
+			 */
+			runtimeUnavailable?: string;
+	  }
 	| {error: string; spaces: []};
 
 export interface SpacesDeps {
@@ -267,7 +276,8 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	);
 
 	const listed = await deps.runtime.agents(repoName);
-	const agents = listed.kind === 'agents' ? listed.facts : new Map();
+	const agents =
+		listed.kind === 'agents' ? listed.facts : new Map<string, AgentFacts>();
 
 	const entries = await Promise.all(
 		keys.map(async (name): Promise<SpaceEntry> => {
@@ -347,7 +357,14 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	);
 
 	entries.sort((a, b) => (b.lastUpdate ?? 0) - (a.lastUpdate ?? 0));
-	return {totalSpaces: keys.length, spaces: entries, timestamp: now};
+	return {
+		totalSpaces: keys.length,
+		spaces: entries,
+		timestamp: now,
+		...(listed.kind === 'unavailable'
+			? {runtimeUnavailable: listed.reason}
+			: {}),
+	};
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
@@ -423,29 +440,35 @@ function age(minutes: number | undefined): string {
 
 export function formatSpaces(report: SpacesReport): string {
 	if ('error' in report) return report.error;
-	if (report.spaces.length === 0) return 'No open spaces';
-	return report.spaces
-		.map(space => {
-			const recap = isRecord(space.recap) ? space.recap : {};
-			const title =
-				space.title ??
-				(typeof recap['customTitle'] === 'string' ? recap['customTitle'] : '');
-			const flags = [
-				space.git && space.git.ahead > 0 ? `+${space.git.ahead} commits` : '',
-				space.git && space.git.untracked > 0
-					? `+${space.git.untracked} new files`
-					: '',
-				space.pipeline === 'failing' ? '[pipeline red]' : '',
-				typeof space.unresolvedCommentCount === 'number' &&
-				space.unresolvedCommentCount > 0
-					? `[${space.unresolvedCommentCount} unresolved]`
-					: '',
-			];
-			return [space.name, space.status, age(space.minutesAgo), title, ...flags]
-				.filter(Boolean)
-				.join('  ');
-		})
-		.join('\n');
+	const notice =
+		report.runtimeUnavailable === undefined
+			? []
+			: [
+					`Could not ask the terminal runtime about the agents (${report.runtimeUnavailable}); each status is the hook's last record`,
+				];
+	if (report.spaces.length === 0)
+		return [...notice, 'No open spaces'].join('\n');
+	const lines = report.spaces.map(space => {
+		const recap = isRecord(space.recap) ? space.recap : {};
+		const title =
+			space.title ??
+			(typeof recap['customTitle'] === 'string' ? recap['customTitle'] : '');
+		const flags = [
+			space.git && space.git.ahead > 0 ? `+${space.git.ahead} commits` : '',
+			space.git && space.git.untracked > 0
+				? `+${space.git.untracked} new files`
+				: '',
+			space.pipeline === 'failing' ? '[pipeline red]' : '',
+			typeof space.unresolvedCommentCount === 'number' &&
+			space.unresolvedCommentCount > 0
+				? `[${space.unresolvedCommentCount} unresolved]`
+				: '',
+		];
+		return [space.name, space.status, age(space.minutesAgo), title, ...flags]
+			.filter(Boolean)
+			.join('  ');
+	});
+	return [...notice, ...lines].join('\n');
 }
 
 export async function runSpacesCommand(
@@ -469,5 +492,5 @@ export async function runSpacesCommand(
 		gitSummary: worktreeGitSummary,
 	});
 	out(json ? JSON.stringify(report, null, 2) : formatSpaces(report));
-	return 0;
+	return 'runtimeUnavailable' in report ? 1 : 0;
 }

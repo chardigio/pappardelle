@@ -10,6 +10,7 @@ import type {
 	SpacePanes,
 	TerminalBackend,
 	TmuxSessions,
+	Unavailable,
 } from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
 import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
@@ -66,6 +67,11 @@ export type SpaceRecord = {
 	pipeline: PipelineStatus | null;
 	unresolvedCommentCount: number | null;
 	status: SpaceStatus | null;
+	/**
+	 * Why the terminal runtime could not be asked about the agent; `status` is
+	 * then the hook's last record. Null when it answered or was not asked.
+	 */
+	runtimeUnavailable: string | null;
 };
 
 /**
@@ -80,9 +86,14 @@ const ALL_GROUPS: ReadonlySet<SpaceGroup> = new Set([
 	'agentSessions',
 ]);
 
+/** When the terminal runtime could not be asked what runs in a space. */
+const RUNTIME_UNAVAILABLE_EXIT = 4;
+
 export type SpaceLookup =
 	| {kind: 'space'; record: SpaceRecord}
 	| {kind: 'unknown'}
+	/** The registry lacks the key, and the runtime could not say whether it is starting. */
+	| Unavailable
 	| Unreadable;
 
 export type SpaceDaos = Pick<
@@ -118,6 +129,7 @@ type SpaceAt = {key: string; repo: string};
 type PhaseLookup =
 	| {kind: 'phase'; phase: SpaceRecord['phase']}
 	| {kind: 'unknown'}
+	| Unavailable
 	| Unreadable;
 
 async function storedPhase(
@@ -134,8 +146,8 @@ async function storedPhase(
 	// once idow finishes, and idow run by hand never registers it. Its running
 	// programs are what show such a space exists.
 	const live = await backend.runtime.liveSpaces(repo);
-	if (live.kind === 'live' && live.keys.has(key))
-		return {kind: 'phase', phase: 'starting'};
+	if (live.kind === 'unavailable') return live;
+	if (live.keys.has(key)) return {kind: 'phase', phase: 'starting'};
 	return state ? {kind: 'phase', phase: 'closed'} : {kind: 'unknown'};
 }
 
@@ -199,8 +211,10 @@ export async function spaceRecord(
 			? reads.panes(space)
 			: {agent: null, companion: null};
 	let status: ProgramStatusInfo | null = null;
+	let runtimeUnavailable: string | null = null;
 	if (groups.has('status')) {
 		const facts = await reads.facts(space);
+		if (facts.kind === 'unavailable') runtimeUnavailable = facts.reason;
 		status = mergeProgramStatus(
 			await daos.claudeStatus.read(
 				await daos.claudeStatus.readableKey(repo, key),
@@ -231,6 +245,7 @@ export async function spaceRecord(
 			pipeline: state?.pipeline ?? null,
 			unresolvedCommentCount: state?.unresolvedCommentCount ?? null,
 			status: statusOf(status),
+			runtimeUnavailable,
 		},
 	};
 }
@@ -271,6 +286,7 @@ const SCHEMA: SchemaNode = {
 	status: Object.fromEntries(
 		STATUS_FIELDS.map(field => [field, 'status' as const]),
 	),
+	runtimeUnavailable: 'status',
 };
 
 function leafGroups(node: SchemaNode): SpaceGroup[] {
@@ -463,6 +479,13 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		return 3;
 	}
 
+	if (lookup.kind === 'unavailable') {
+		deps.err(
+			`Could not ask the terminal runtime whether ${space.key} is starting: ${lookup.reason}`,
+		);
+		return RUNTIME_UNAVAILABLE_EXIT;
+	}
+
 	const {record} = lookup;
 	if (fields.length === 1) deps.out(fieldText(valueAt(record, fields[0]!)));
 	else if (fields.length > 1)
@@ -475,7 +498,11 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		);
 	else if (values.json) deps.out(JSON.stringify(record, null, 2));
 	else deps.out(plainLines(record, '').join('\n'));
-	return 0;
+	if (record.runtimeUnavailable === null) return 0;
+	deps.err(
+		`Could not ask the terminal runtime about ${record.key}'s agent; its status is the hook's last record: ${record.runtimeUnavailable}`,
+	);
+	return RUNTIME_UNAVAILABLE_EXIT;
 }
 
 async function runList(
@@ -534,10 +561,19 @@ async function runList(
 
 	deps.out(json ? JSON.stringify(records, null, 2) : table(records));
 	for (const line of unreadable) deps.err(line);
-	return unreadable.length > 0 ? 3 : 0;
+	if (unreadable.length > 0) return 3;
+	const listed = await listing;
+	if (listed.kind !== 'unavailable') return 0;
+	deps.err(
+		`Could not ask the terminal runtime about the agents; each status is the hook's last record: ${listed.reason}`,
+	);
+	return RUNTIME_UNAVAILABLE_EXIT;
 }
 
-/** Exit codes: 0, 1 for no such space, 2 for usage, 3 when a store cannot be read. */
+/**
+ * Exit codes: 0, 1 for no such space, 2 for usage, 3 when a store cannot be
+ * read, 4 when the terminal runtime could not be asked.
+ */
 export async function runSpaceCommand(
 	argv: string[],
 	deps: SpaceCommandDeps,

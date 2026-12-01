@@ -8,6 +8,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {readStatus, tmuxBackendOver} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {
 	testState,
@@ -394,6 +395,49 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 		tmux: null,
 		panes: {agent: null, companion: null},
 	});
+});
+
+test('a runtime that cannot be asked is said, and exits 4: the status is the hook record alone, and a key the registry lacks may be starting', async () => {
+	const state = stateOf();
+	await openSpace(state, 'STA-1');
+	const unreachableBackend = deps(state, {
+		backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+	});
+
+	const got = await run(['get', 'STA-1', '--json'], unreachableBackend);
+	expect(got.code).toBe(4);
+	expect(JSON.parse(got.stdout)).toMatchObject({
+		key: 'STA-1',
+		phase: 'open',
+		runtimeUnavailable: expect.stringContaining('hc is not installed'),
+	});
+	expect(got.stderr).toStartWith(
+		"Could not ask the terminal runtime about STA-1's agent; its status is the hook's last record:",
+	);
+
+	const unregistered = await run(
+		['get', 'STA-9'],
+		deps(state, {
+			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+		}),
+	);
+	expect(unregistered.code).toBe(4);
+	expect(unregistered.stdout).toBe('');
+	expect(unregistered.stderr).toStartWith(
+		'Could not ask the terminal runtime whether STA-9 is starting:',
+	);
+
+	const listed = await run(
+		['list'],
+		deps(state, {
+			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+		}),
+	);
+	expect(listed.code).toBe(4);
+	expect(listed.stdout).toContain('STA-1');
+	expect(listed.stderr).toStartWith(
+		"Could not ask the terminal runtime about the agents; each status is the hook's last record:",
+	);
 });
 
 test('a key that is not open but has stored state is closed, and one with neither is unknown', async () => {

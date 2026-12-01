@@ -154,6 +154,37 @@ test('a registry that cannot be read reports the failure and its cause, not that
 	});
 });
 
+test('a runtime that cannot be asked about the agents is said, in the report and the text, not read as none running', async () => {
+	const home = tempHome();
+	const now = Date.now();
+	await openSpaces(home, ['STA-100']);
+	await writeStatus(home, statusKey('STA-100'), {
+		status: 'processing',
+		lastUpdate: now,
+	});
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		runtime: {
+			agents: async () => ({
+				kind: 'unavailable' as const,
+				reason: 'hc is not installed',
+			}),
+		},
+		home,
+		now,
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	expect(report).toMatchObject({
+		runtimeUnavailable: 'hc is not installed',
+		spaces: [{name: 'STA-100', status: 'processing'}],
+	});
+	expect(formatSpaces(report).split('\n')[0]).toBe(
+		"Could not ask the terminal runtime about the agents (hc is not installed); each status is the hook's last record",
+	);
+});
+
 test('status is what the hook last recorded, however old', async () => {
 	const home = tempHome();
 	const now = Date.now();

@@ -3,14 +3,18 @@ import type {
 	AgentListing,
 	ReportedStatus,
 	TerminalRuntime,
+	Unavailable,
 } from './backend-port.ts';
 import {
 	mapClaudeStatus,
 	type ClaudeStatusDao,
 	type ClaudeStatusInfo,
 } from './claude-status.ts';
+import {createLogger} from './logger.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceData} from './types.ts';
+
+const log = createLogger('workspace-status');
 
 export function applyStatusUpdates(
 	spaces: SpaceData[],
@@ -70,6 +74,8 @@ export type StatusReader = (
 export class WorkspaceStatuses {
 	/** The space key each hook key was last read for. */
 	private readonly sessionKeys = new Map<string, string>();
+	/** Why the runtime last could not be asked, while it still can't. */
+	private unavailableReason: string | null = null;
 
 	constructor(
 		private readonly repo: string,
@@ -86,13 +92,28 @@ export class WorkspaceStatuses {
 			this.sessionKeys.set(key, sessionKey);
 			listing ??= this.runtime.agents(this.repo);
 			const listed = await listing;
-			const facts =
-				listed.kind === 'agents' ? listed.facts.get(sessionKey) : undefined;
+			if (listed.kind === 'unavailable') return this.unknown(listed);
+			this.unavailableReason = null;
 			return mergeProgramStatus(
 				await this.claudeStatus.read(key),
-				facts?.reported ?? null,
+				listed.facts.get(sessionKey)?.reported ?? null,
 			);
 		};
+	}
+
+	/**
+	 * A hook record may be long out of date, and only the runtime can say what
+	 * the agent does now, so a status it could not be asked about is unknown.
+	 */
+	private unknown({reason}: Unavailable): ProgramStatusInfo {
+		if (reason !== this.unavailableReason) {
+			this.unavailableReason = reason;
+			log.warn(
+				`Agent statuses are unknown: the terminal runtime could not be asked (${reason})`,
+			);
+		}
+
+		return {status: 'unknown'};
 	}
 
 	async read(key: string, sessionKey = key): Promise<ProgramStatusInfo | null> {
@@ -105,6 +126,8 @@ export class WorkspaceStatuses {
 			repo: this.repo,
 			key: sessionKey,
 		});
+		if (lookup.kind === 'unavailable') return this.unknown(lookup);
+		this.unavailableReason = null;
 		return mergeProgramStatus(
 			await this.claudeStatus.read(key),
 			lookup.kind === 'agent' ? lookup.facts.reported : null,
