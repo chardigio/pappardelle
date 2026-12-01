@@ -1,7 +1,13 @@
 import {test, expect} from 'bun:test';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
-import type {LogEntry} from '../logger.ts';
+import {
+	clearRecentErrors,
+	createLogger,
+	getRecentErrors,
+	isErrorEntry,
+	type LogEntry,
+} from '../logger.ts';
 import type {PopupActions, PopupSpec} from '../popup/spec.ts';
 import PopupRoot from './PopupRoot.tsx';
 
@@ -64,4 +70,17 @@ test('an error list taller than its popup keeps the header and its keys', async 
 	expect(lines.at(-1)!.startsWith('╚'), 'the list stays inside the frame').toBe(
 		true,
 	);
+});
+
+test('the error list carries a notice in full, without counting it as an error', async () => {
+	const log = createLogger('app');
+	clearRecentErrors();
+	log.notice('sous_chef.key (M-s) works only with backend: tmux.');
+	const errors = getRecentErrors();
+	expect(errors.filter(entry => isErrorEntry(entry))).toEqual([]);
+	const lines = await frame({kind: 'errors', props: {errors}}, 70, 12);
+	const text = lines.join('\n');
+	expect(text, `Rendered dialog:\n${text}`).toContain('Errors (0) · 1 notice');
+	expect(text).toContain('sous_chef.key (M-s) works only with backend: tmux.');
+	clearRecentErrors();
 });

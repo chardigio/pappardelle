@@ -1,9 +1,9 @@
 import type {BindOutcome} from './backend-port.ts';
 
 export type SousChefKeyNotice = {
-	/** For the rail's header, for a few seconds. */
+	/** For the rail's header for a few seconds, short enough for its narrowest. */
 	header: string;
-	/** For the log, with the way to turn it off. */
+	/** For the rail's list of notices and errors, with the way to turn it off. */
 	detail: string;
 };
 
@@ -23,7 +23,7 @@ export function sousChefKeyNotice(
 	}
 
 	return {
-		header: `${key} needs backend: tmux; select the main row for the sous-chef`,
+		header: `${key}: tmux only`,
 		detail: `sous_chef.key (${key}) works only with backend: tmux. Select the main row to reach the sous-chef, or set sous_chef.key: false to drop this notice.`,
 	};
 }

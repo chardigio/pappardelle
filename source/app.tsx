@@ -50,6 +50,7 @@ import {
 	clearRecentErrors,
 	dismissRecentErrors,
 	getRecentErrors,
+	isErrorEntry,
 	setStderrTerminalPassthrough,
 	type LogEntry,
 } from './logger.ts';
@@ -380,7 +381,8 @@ export default function App({
 	const [headerMessage, setHeaderMessage] = useState('');
 	const headerGeneration = useRef(0);
 	const [recentErrors, setRecentErrors] = useState<LogEntry[]>([]);
-	const errorCount = recentErrors.length;
+	const errorCount = recentErrors.filter(entry => isErrorEntry(entry)).length;
+	const noticeCount = recentErrors.length - errorCount;
 	const [runningCommand, setRunningCommand] = useState<string | null>(null);
 	// One key reaches the rail's key handler and then the search input's
 	// onChange before it is committed, and a click is not committed before a
@@ -791,7 +793,7 @@ export default function App({
 					sousChefLaunch(configMemo) !== undefined,
 				);
 				if (!notice) return;
-				log.info(notice.detail);
+				log.notice(notice.detail);
 				setHeaderWithTimeout(notice.header, 10_000);
 			});
 	}, [layout, configMemo, repoName, setHeaderWithTimeout]);
@@ -1888,7 +1890,7 @@ export default function App({
 					break;
 				}
 				case 'e': {
-					if (errorCount > 0) {
+					if (recentErrors.length > 0) {
 						showDialog(
 							{kind: 'errors', props: {errors: getRecentErrors()}},
 							{
@@ -2985,6 +2987,7 @@ export default function App({
 		repoName,
 		isStandalone,
 		errorCount,
+		noticeCount,
 	});
 	const banner = updateInfo && (
 		<UpdateBanner info={updateInfo} onMeasure={setBannerHeight} />

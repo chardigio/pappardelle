@@ -1230,7 +1230,7 @@ sous_chef:
 - Set it in `.pappardelle.local.yml` to change it for yourself only
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
-- Only the tmux [backend](#terminal-backend) binds it. Under `herdr` and `herdr-app`, with the sous-chef enabled, the rail says for 10 s at startup that the key needs tmux; select the main row instead, and set `sous_chef.key: false` to drop the notice
+- Only the tmux [backend](#terminal-backend) binds it. Under `herdr` and `herdr-app`, with the sous-chef enabled, the rail's header says `M-s: tmux only` for 10 s at startup, and `e` lists the full notice (not counted as an error); select the main row instead, and set `sous_chef.key: false` to drop the notice
 
 ## Status Notifications
 

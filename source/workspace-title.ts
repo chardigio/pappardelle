@@ -7,6 +7,7 @@ export function workspaceTitleRuns(header: {
 	/** Panes were asked for and could not be laid out. */
 	isStandalone: boolean;
 	errorCount: number;
+	noticeCount: number;
 }): Run[] {
 	const dim = {attributes: textAttributes({dim: true})};
 	const separator = {text: ' · ', ...dim};
@@ -20,11 +21,16 @@ export function workspaceTitleRuns(header: {
 			? [separator, {text: 'Standalone', fg: terminalColor('yellow')}]
 			: []),
 		...(header.errorCount > 0
+			? [separator, {text: `✗ ${header.errorCount}`, fg: terminalColor('red')}]
+			: []),
+		...(header.noticeCount > 0
 			? [
 					separator,
-					{text: `✗ ${header.errorCount}`, fg: terminalColor('red')},
-					{text: ' (e)', ...dim},
+					{text: `ℹ ${header.noticeCount}`, fg: terminalColor('cyan')},
 				]
+			: []),
+		...(header.errorCount + header.noticeCount > 0
+			? [{text: ' (e)', ...dim}]
 			: []),
 	];
 }
