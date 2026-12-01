@@ -47,11 +47,7 @@ import {
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
-import {
-	getWorktreePath,
-	supervisedInnerTmuxRunner,
-	supervisedServerTmuxRunner,
-} from './tmux.ts';
+import {getWorktreePath} from './tmux.ts';
 
 const log = createLogger('supervise');
 const execFileAsync = promisify(execFile);
@@ -335,13 +331,7 @@ export function defaultSuperviseDeps(
 		backendName,
 		processBackendDeps(
 			{spaceIdentities, tuiMarker, programStatus},
-			{
-				tmux: {
-					inner: supervisedInnerTmuxRunner,
-					outer: supervisedServerTmuxRunner,
-					server: supervisedServerTmuxRunner,
-				},
-			},
+			{supervised: true},
 		),
 	);
 	const {runtime} = backend;

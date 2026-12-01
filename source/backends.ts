@@ -29,6 +29,8 @@ import {
 	defaultServerTmuxRunner,
 	isOnDefaultServer,
 	isOnInnerServer,
+	supervisedInnerTmuxRunner,
+	supervisedServerTmuxRunner,
 	type OuterTmuxRunner,
 } from './tmux.ts';
 import {tmuxDetails} from './tmux-details.ts';
@@ -234,12 +236,14 @@ export function createBackend(
 
 /**
  * This process's real tmux servers, core, herdr and window, from its env.
- * The rail passes `monitors: 'start'`; see `TmuxStatus`.
+ * The rail passes `monitors: 'start'`; see `TmuxStatus`. Supervision passes
+ * `supervised`: it reads and types into other spaces but never ends a
+ * server, so its runners refuse to.
  */
 export function processBackendDeps(
 	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker' | 'programStatus'>,
 	options: {
-		tmux?: Partial<TmuxRunners & {server: OuterTmuxRunner}>;
+		supervised?: boolean;
 		monitors?: TmuxStatus['monitors'];
 	} = {},
 ): BackendDeps {
@@ -251,16 +255,23 @@ export function processBackendDeps(
 		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
 		tmux: {
-			inner: defaultInnerTmuxRunner,
+			...(options.supervised
+				? {
+						inner: supervisedInnerTmuxRunner,
+						outer: supervisedServerTmuxRunner,
+						server: supervisedServerTmuxRunner,
+					}
+				: {
+						inner: defaultInnerTmuxRunner,
+						outer: defaultOuterTmuxRunner,
+						server: defaultServerTmuxRunner,
+					}),
 			send: defaultInnerSendRunner,
-			outer: defaultOuterTmuxRunner,
-			server: defaultServerTmuxRunner,
 			status: {
 				snapshots: daos.programStatus,
 				monitors: options.monitors ?? 'read',
 				run: runStatusTmux,
 			},
-			...options.tmux,
 		},
 		connectCore(address) {
 			return new CoreConnection({

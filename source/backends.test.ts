@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
-import {readBackendEnv} from './backends.ts';
+import {testState} from '../test/helpers/state.ts';
+import {processBackendDeps, readBackendEnv} from './backends.ts';
 
 test('the core socket follows HC_SOCKET, else the session under the state dir', () => {
 	expect(
@@ -26,4 +27,14 @@ test('the herdr socket follows HERDR_SOCKET_PATH, else the named session, else t
 	expect(readBackendEnv({HOME: '/h'}).herdr.socket).toBe(
 		'/h/.config/herdr/herdr.sock',
 	);
+});
+
+test('a supervised backend never ends a tmux server or session, on any server it reaches', () => {
+	const {daos} = testState();
+	const {tmux} = processBackendDeps(daos, {supervised: true});
+	for (const run of [tmux.inner, tmux.outer, tmux.server!]) {
+		for (const verb of ['kill-server', 'kill-session']) {
+			expect(() => run([verb])).toThrow(`Supervision never runs tmux ${verb}`);
+		}
+	}
 });
