@@ -384,6 +384,8 @@ prepare_launch() {
         RESUME_MONITOR_TOKEN=""
         RESUME_TOKEN_HASH=""
         RESUME_PIPE=""
+        # An empty command leaves a plain shell, as without the binary.
+        [[ -n "$command" ]] || return 0
         # shellcheck disable=SC2016 # expanded by the inner sh, not here
         local handoff='"$1" -ic "$2$(printf "\n:")"; exec "$1" -l'
         if [[ "$report_exit" == 1 ]]; then
