@@ -105,15 +105,6 @@ export type HerdrHostDeps = {
  */
 export const HERDR_GLANCE_INTERVAL_MS = 500;
 
-/** The env `hc attach` and the rail need to reach this process's core. */
-function coreEnv(env: BackendEnv): Record<string, string> {
-	return {
-		HC_SOCKET: env.core.socket,
-		HC_SESSION: env.core.session,
-		XDG_STATE_HOME: env.core.stateHome,
-	};
-}
-
 export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 	const {env} = deps;
 	const {paneId, tabId, workspaceId} = env.herdr;
@@ -129,7 +120,7 @@ export function herdrLayoutHost(deps: HerdrHostDeps): LayoutHost {
 					repo: launch.repo,
 					cwd: launch.cwd,
 					command: launch.command,
-					env: {...coreEnv(env), [BACKEND_ENV_VAR]: 'herdr'},
+					env: {...deps.runtime.detachedEnv(), [BACKEND_ENV_VAR]: 'herdr'},
 				},
 				deps,
 			);
@@ -218,7 +209,10 @@ export function herdrLayoutSession(
 	layOut(inputs: LayoutInputs): Promise<HerdrResult<void>>;
 } {
 	const {rpc, core} = deps;
-	const context: ViewerContext = {cwd: deps.cwd, coreEnv: coreEnv(deps.env)};
+	const context: ViewerContext = {
+		cwd: deps.cwd,
+		coreEnv: deps.runtime.detachedEnv(),
+	};
 	const viewers: Record<ViewerRole, Viewer | null> = {
 		agent: null,
 		companion: null,

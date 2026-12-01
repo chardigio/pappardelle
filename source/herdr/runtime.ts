@@ -169,6 +169,8 @@ export function herdrRuntime(deps: {
 			);
 		},
 
+		// The env `hc attach`, the rail and anything started apart from this
+		// process need to reach this core.
 		detachedEnv() {
 			return {
 				HC_SOCKET: address.socket,
