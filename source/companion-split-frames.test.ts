@@ -112,7 +112,10 @@ afterAll(() => {
 tmuxTest(
 	'splits show in framed panes of their own, move between spaces and keep a dragged size',
 	async () => {
-		testTmuxState({repo: getRepoName(), spaces: ['KEY-A', 'KEY-B', 'KEY-C']});
+		const state = testTmuxState({
+			repo: getRepoName(),
+			spaces: ['KEY-A', 'KEY-B', 'KEY-C'],
+		});
 		// The repo that holds this test can set companion_width in its own
 		// .pappardelle.yml (the monorepo sets 20). A pane that narrow cuts the
 		// split titles, so the test uses the built-in widths.
@@ -200,10 +203,39 @@ tmuxTest(
 			session(b, 'tests'),
 		]);
 
-		// A drag while B shows belongs to B's tests split.
+		// A drag while B shows belongs to B's tests split, and is the size its
+		// resume record brings it back at.
+		const testsPane = {kind: 'split', name: 'tests'} as const;
+		const {resumeRecords} = state.daos;
+		await resumeRecords.save(
+			b,
+			testsPane,
+			resumeRecords.launchHash(b, testsPane)!,
+			{
+				records: [
+					{
+						pid: 1,
+						started: 'a',
+						uid: process.getuid!(),
+						depth: 1,
+						time: 1,
+						argv: ['vim'],
+						cwdSource: 'report',
+					},
+				],
+				times: {},
+			},
+		);
 		await run(['resize-pane', '-t', splitPanes[0]!, '-y', '8']);
 		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
 		expect(await option(session(b, 'tests'), '@pappa_size')).toBe('8');
+		await until(
+			() => resumeRecords.splitsWithRecords(b)[0]?.arrangement.size === 8,
+			{
+				what: "the drag kept as the tests split's resume arrangement",
+				frame: () => JSON.stringify(resumeRecords.splitsWithRecords(b)),
+			},
+		);
 		expect(companionSplitPaneIds()).toStrictEqual([]);
 		expect(await paneCount()).toBe(3);
 

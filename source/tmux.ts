@@ -3532,6 +3532,7 @@ type ShownSplit = {
 	name: string;
 	session: string;
 	split: SplitDirection;
+	order: number;
 	paneId: string;
 	tty: string;
 	/** Its size along its axis when the TUI last moved the panes. */
@@ -3623,10 +3624,14 @@ async function rememberSplitDrags(
 		split.stored = dragged;
 		if (listed) listed.size = dragged;
 		log.info(`Companion split ${split.session} resized by hand: ${dragged}`);
-		if (listed && shownSplitsSpace)
+		// The splits listed may be another space's, the one being switched to,
+		// so the arrangement kept is the shown split's own.
+		if (shownSplitsSpace)
 			resumePanes()?.keepArrangement(shownSplitsSpace, {
-				...listed,
+				name: split.name,
+				split: split.split,
 				size: dragged,
+				order: split.order,
 			});
 		try {
 			await run(innerTmuxArgs(splitOptionArgs(split.session, 'size', dragged)));
@@ -3895,7 +3900,9 @@ async function switchSplitClients(
 			';',
 			...viewerSessionArgs(split.session, split.name),
 		);
+		shown.name = split.name;
 		shown.session = split.session;
+		shown.order = split.order;
 		shown.stored = split.size;
 	}
 
@@ -3946,6 +3953,7 @@ async function showSplits(
 			name: split.name,
 			session: split.session,
 			split: split.split,
+			order: split.order,
 			paneId,
 			tty: '',
 			size: null,
