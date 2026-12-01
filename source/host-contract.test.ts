@@ -32,7 +32,7 @@ import {
 import {getRepoName} from './config.ts';
 import {showSpace} from './show-space.ts';
 import type {AppCli} from './herdr/app.ts';
-import {herdrLayoutHost} from './herdr/herdr-host.ts';
+import {HERDR_GLANCE_INTERVAL_MS, herdrLayoutHost} from './herdr/herdr-host.ts';
 import type {HerdrNode} from './herdr/layout.ts';
 import type {HerdrRpc} from './herdr/rpc.ts';
 import {terminalName, VIEWER_ROLE_LABEL, type Core} from './herdr/terminals.ts';
@@ -521,6 +521,7 @@ function enteringHost(
 		startServer: async () => unreachable('the herdr server runs'),
 		attachClient: () => ({kind: 'exited', code: 0}),
 		cwd: '/',
+		glanceIntervalMs: HERDR_GLANCE_INTERVAL_MS,
 	});
 }
 
