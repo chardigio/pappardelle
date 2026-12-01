@@ -192,6 +192,7 @@ test("a monitor keeps the stored records of owners still under its pane, and dro
 		records: [gone, stored],
 		times: {200: 50, 300: 40},
 	});
+	expect(saves).toStrictEqual([{records: [stored], times: {200: 50, 300: 40}}]);
 	expect(records.handle(set(300, 39))).toBe('ignored: stale');
 	records.handle(set(300, 41));
 	expect(saves.at(-1)!.records.map(record => record.pid)).toStrictEqual([

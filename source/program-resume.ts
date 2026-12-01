@@ -274,6 +274,8 @@ export class ResumeRecords {
 				this.records.set(record.pid, record);
 		for (const [pid, time] of Object.entries(options.initial?.times ?? {}))
 			this.times.set(Number(pid), time);
+		// A monitor attached again has no launch to clear what it skipped.
+		if (this.records.size < initial.length) this.save();
 	}
 
 	handle(report: ResumeReport): ResumeOutcome {
