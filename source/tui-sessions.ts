@@ -367,15 +367,16 @@ export function tuiLaunchArgv(options: {
 	exists?: (file: string) => boolean;
 }): string[] {
 	const exists = options.exists ?? existsSync;
-	const releaseExecutable = path.join(
-		options.home,
-		'.pappardelle',
-		'repo',
-		'dist',
-		'pappardelle',
+	// The curl install's release and a local install's snapshot, which the
+	// shim runs.
+	const installedExecutables = ['repo', 'local'].map(install =>
+		path.join(options.home, '.pappardelle', install, 'dist', 'pappardelle'),
 	);
 	const shim = path.join(options.home, '.local', 'bin', 'pappardelle');
-	if (path.resolve(options.cliPath) === releaseExecutable && exists(shim))
+	if (
+		installedExecutables.includes(path.resolve(options.cliPath)) &&
+		exists(shim)
+	)
 		return [shim];
 	return options.execPath === options.cliPath
 		? [options.execPath]
