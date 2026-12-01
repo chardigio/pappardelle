@@ -31,3 +31,20 @@ export function killProcessesNaming(...texts: string[]): void {
 		} catch {}
 	}
 }
+
+/**
+ * Let what `processesNaming` finds exit on its own for a while, then kill
+ * it, and resolve once none is left. For a teardown about to remove a
+ * directory those processes may still write to.
+ */
+export async function stopProcessesNaming(
+	text: string,
+	graceMs = 3000,
+): Promise<void> {
+	const deadline = Date.now() + graceMs;
+	while (processesNaming(text).length > 0 && Date.now() < deadline)
+		await Bun.sleep(50);
+	const left = processesNaming(text);
+	killProcessesNaming(text);
+	while (left.some(pid => isAlive(pid))) await Bun.sleep(20);
+}
