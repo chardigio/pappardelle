@@ -10,12 +10,14 @@ import {
 import {startIsolatedCore} from '../../test/helpers/isolated-hc.ts';
 import {companionPanesContract} from '../../test/helpers/companion-panes-contract.ts';
 import {runtimeContract} from '../../test/helpers/runtime-contract.ts';
-import {setTestEnv} from '../../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv} from '../backends.ts';
+import {HC_INSTALL_HINT} from './cli.ts';
+import {CoreConnection, coreStarter} from './client.ts';
 import {
 	findTerminalsByLabels,
 	KIND_LABEL,
@@ -122,6 +124,26 @@ test('after the core restarts, the agent is relaunched and nothing is typed into
 	},
 	30_000,
 );
+
+test('with hc missing, starting an agent is unavailable with the way to install it', async () => {
+	const socket = path.join(tempDir('hcmiss-'), 'c.sock');
+	const core = new CoreConnection({
+		socket,
+		start: coreStarter(socket, {
+			executable: path.join(tempDir('nohc-'), 'hc'),
+		}),
+	});
+	teardown(() => {
+		core.close();
+	});
+	const {space, start} = harness(core);
+
+	const ensured = await herdrRuntimeOn(core).ensureAgent(space, start);
+	expect(ensured.kind).toBe('unavailable');
+	expect(ensured.kind === 'unavailable' && ensured.reason).toContain(
+		HC_INSTALL_HINT,
+	);
+});
 
 // A split's shell must not read the user's own rc files.
 function splitShell() {
