@@ -32,23 +32,22 @@ async function run(
 	});
 }
 
-test('herdr reporting pane_not_found on stderr is absent', async () => {
-	const result = await run('herdr', {
-		stderr:
-			'{"error":{"code":"pane_not_found","message":"pane w1:p3 not found"}}\n',
+test('hc reporting not_found on stderr is absent', async () => {
+	const result = await run('hc', {
+		stderr: '{"error":{"code":"not_found","message":"no terminal w1"}}\n',
 		code: 1,
 	});
 
 	expect(result.ok).toBe(false);
 	if (result.ok) return;
-	expect(result.failure.kind).toBe('pane_not_found');
+	expect(result.failure.kind).toBe('not_found');
 	expect(isAbsent(result.failure)).toBe(true);
 });
 
-test('herdr with no server running is not absent', async () => {
-	const result = await run('herdr', {
+test('hc with no server running is not absent', async () => {
+	const result = await run('hc', {
 		stderr:
-			'{"error":{"code":"server_not_running","message":"no herdr server is running at /x"}}\n',
+			'{"error":{"code":"server_not_running","message":"no core is running at /x"}}\n',
 		code: 1,
 	});
 
@@ -57,11 +56,11 @@ test('herdr with no server running is not absent', async () => {
 });
 
 test('a command that prints nothing and exits 0 is done', async () => {
-	expect(await run('herdr', {})).toEqual({ok: true, value: {kind: 'done'}});
+	expect(await run('hc', {})).toEqual({ok: true, value: {kind: 'done'}});
 });
 
 test('a JSON answer is its result', async () => {
-	const result = await run('herdr', {
+	const result = await run('hc', {
 		stdout: '{"id":"1","result":{"pane":{"pane_id":"w1:p2"}}}\n',
 	});
 	expect(result).toEqual({
@@ -71,7 +70,7 @@ test('a JSON answer is its result', async () => {
 });
 
 test('plain output is text', async () => {
-	const result = await run('herdr', {stdout: '$ ls\nfile\n'});
+	const result = await run('hc', {stdout: '$ ls\nfile\n'});
 	expect(result).toEqual({
 		ok: true,
 		value: {kind: 'text', text: '$ ls\nfile\n'},

@@ -86,6 +86,7 @@ import {
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
 import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
+import {sousChefKeyNotice} from './sous-chef-notice.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
@@ -797,14 +798,22 @@ export default function App({
 
 	useEffect(() => {
 		if (!layout) return;
-		void layout.bindSousChefKey(
-			getSousChefKey(configMemo),
-			highlightShellCommand(repoName, stateDbPath(), {
-				issueKey: MAIN_WORKTREE_KEY,
-				focus: true,
-			}),
-		);
-	}, [layout, configMemo, repoName]);
+		const key = getSousChefKey(configMemo);
+		void layout
+			.bindSousChefKey(
+				key,
+				highlightShellCommand(repoName, stateDbPath(), {
+					issueKey: MAIN_WORKTREE_KEY,
+					focus: true,
+				}),
+			)
+			.then(bound => {
+				const notice = sousChefKeyNotice(bound, key);
+				if (!notice) return;
+				log.warn(notice);
+				setHeaderWithTimeout(notice, 10_000);
+			});
+	}, [layout, configMemo, repoName, setHeaderWithTimeout]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
@@ -874,14 +883,8 @@ export default function App({
 					const {plan} = reconciled;
 					stackedLayoutRef.current = plan.stacked;
 					companionColumns.current = reconciled.companionColumns;
-					// Going between stacked and side by side makes the viewers
-					// anew, and they show nothing until the space is shown again.
-					const rebuilt =
-						!zoomed &&
-						laidOut.current !== null &&
-						laidOut.current.stacked !== plan.stacked;
 					if (!zoomed) laidOut.current = plan;
-					if (rebuilt) {
+					if (reconciled.rebuilt) {
 						panesInitialized.current = false;
 						shownSpaceRef.current = null;
 						setAttachmentRevision(revision => revision + 1);

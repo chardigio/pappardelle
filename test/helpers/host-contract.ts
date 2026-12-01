@@ -6,8 +6,6 @@ import type {
 	SpaceRef,
 	TerminalRuntime,
 } from '../../source/backend-port.ts';
-import {succeeded} from '../../source/herdr/failure.ts';
-import type {HerdrCli} from '../../source/herdr/layout.ts';
 import {layoutInputs} from '../../source/layout-plan.ts';
 
 /** A layout session under test, the runtime its spaces run in, and what reached its viewers. */
@@ -28,37 +26,6 @@ export async function readySession(host: LayoutHost): Promise<LayoutSession> {
 	const setup = await host.setup(INPUTS);
 	if (setup.kind !== 'ready') throw new Error(`not laid out: ${setup.kind}`);
 	return setup.layout;
-}
-
-/**
- * A `herdr` CLI that answers the pane calls the layout makes, for a tab
- * 200x50 cells wide holding the rail's pane `h0`. Every call is kept.
- */
-export function fakeHerdr() {
-	const calls: string[][] = [];
-	let panes = 0;
-	const cli: HerdrCli = async args => {
-		calls.push([...args]);
-		const [noun, verb] = args;
-		if (noun === 'pane' && verb === 'layout') {
-			return succeeded({
-				kind: 'json',
-				value: {layout: {area: {width: 200, height: 50}}},
-			});
-		}
-
-		if (noun === 'pane' && verb === 'split') {
-			panes++;
-			return succeeded({
-				kind: 'json',
-				value: {pane: {pane_id: `h${panes}`}},
-			});
-		}
-
-		return succeeded({kind: 'done'});
-	};
-
-	return {calls, cli};
 }
 
 /**

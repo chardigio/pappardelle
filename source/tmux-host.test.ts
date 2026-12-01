@@ -1,0 +1,77 @@
+import {execFile} from 'node:child_process';
+import path from 'node:path';
+import {promisify} from 'node:util';
+import {expect} from 'bun:test';
+import {INPUTS} from '../test/helpers/host-contract.ts';
+import {testTmuxState} from '../test/helpers/state.ts';
+import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
+import {rebuildLayout} from './tmux.ts';
+import {tmuxLayoutSession} from './tmux-host.ts';
+
+const exec = promisify(execFile);
+
+tmuxTest(
+	'the first reconcile after the window narrowed since setup reports the viewers made anew',
+	async () => {
+		const socket = path.join(tempDir('tmux-host-'), 'outer');
+		const run = async (args: string[]) => {
+			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
+				env: {...process.env, TMUX: ''},
+				timeout: 5000,
+			});
+			return stdout;
+		};
+
+		const state = testTmuxState();
+		teardown(async () => {
+			await exec('tmux', ['-S', socket, 'kill-server']).catch(() => undefined);
+		});
+		await run([
+			'-f',
+			'/dev/null',
+			'new-session',
+			'-d',
+			'-s',
+			'fixture',
+			'-x',
+			'220',
+			'-y',
+			'50',
+		]);
+		await run(['set-option', '-g', 'status', 'off']);
+		const shown = await run(['display-message', '-p', '#{pane_id}']);
+		const pane = shown.trim();
+		const built = await rebuildLayout(pane, '', '', run);
+		if (!built) throw new Error('no layout was built');
+
+		const session = tmuxLayoutSession(built.layout, {
+			repo: state.repo,
+			closeLayout: {
+				currentSession: () => unreachable('the layout is not closed'),
+				killSession: () => unreachable('the layout is not closed'),
+				layoutTmux: () => unreachable('the layout is not closed'),
+				splitPanes: () => [],
+			},
+			relaunch: {
+				tmux: () => unreachable('the rail is not rerun'),
+				repoStateRoot: tempDir('tmux-host-state-'),
+				print: () => unreachable('the rail is not rerun'),
+				waitForKey: () => unreachable('the rail is not rerun'),
+			},
+			railPid: () => undefined,
+			configuredCompanion: null,
+			socket: null,
+			run,
+		});
+		await run(['resize-window', '-x', '80', '-y', '40']);
+
+		const narrowed = await session.reconcile(false, INPUTS);
+		expect(narrowed).toMatchObject({kind: 'reconciled', rebuilt: true});
+		expect(narrowed.kind === 'reconciled' && narrowed.plan.stacked).toBe(true);
+		const again = await session.reconcile(false, INPUTS);
+		expect(again).toMatchObject({kind: 'reconciled', rebuilt: false});
+	},
+);

@@ -1,16 +1,14 @@
 // Starting the rail outside herdr, on the herdr backend.
 //
-// The tmux path re-execs Pappardelle inside a `pappardelle-<repo>` session and
-// attaches to it. The herdr equivalent is a workspace whose root pane runs the
-// same TUI command, with the user's terminal then attached to the herdr client
-// that shows it.
-//
-// The workspace is labelled with the repo, so a second `pappardelle` in the
-// same repo reuses it rather than stacking a duplicate beside it.
+// The tmux path makes a `pappardelle-<repo>` session around the TUI and
+// attaches to it. The herdr equivalent is a workspace labelled with the repo
+// whose rail tab runs the same TUI command, with the user's terminal then
+// handed to a herdr client showing it. A second `pappardelle` in the same repo
+// finds the workspace by its label instead of stacking a duplicate beside it.
 
-import {spawnSync} from 'node:child_process';
-import {createLogger} from '../logger.ts';
-import {runJsonCli, type CliOutput} from './cli.ts';
+import {spawn, spawnSync} from 'node:child_process';
+import type {Failed} from '../backend-port.ts';
+import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	describeFailure,
 	failed,
@@ -18,179 +16,266 @@ import {
 	succeeded,
 	type HerdrResult,
 } from './failure.ts';
-import type {Failed} from '../backend-port.ts';
+import type {HerdrNode} from './layout.ts';
+import type {HerdrRpc} from './rpc.ts';
 
-const log = createLogger('herdr-launch');
+export type ServerStart = {kind: 'started'} | {kind: 'not-installed'} | Failed;
+export type ClientExit =
+	| {kind: 'exited'; code: number}
+	| {kind: 'not-installed'}
+	| Failed;
 
 export type LaunchDeps = {
-	herdr: (args: readonly string[]) => Promise<HerdrResult<CliOutput>>;
+	rpc: HerdrRpc;
+	/** Starts the herdr server the rpc talks to; called only when none answers. */
+	startServer: () => Promise<ServerStart>;
+	/** Hands this terminal to a herdr client until it exits. */
+	attachClient: () => ClientExit;
+	/** The rail's ready marker, which says whether a TUI still runs. */
+	tuiMarker: Pick<TuiMarkerDao, 'read'>;
+	isAlive?: (pid: number) => boolean;
 };
 
-function jsonObject(output: CliOutput): Record<string, unknown> {
-	return output.kind === 'json' &&
-		typeof output.value === 'object' &&
-		output.value !== null
-		? (output.value as Record<string, unknown>)
-		: {};
-}
-
-function workspaceLabel(repoName: string): string {
-	return `pappardelle:${repoName}`;
-}
-
-/** The workspace already labelled for this repo, or null when there is none. */
-export async function findRepoWorkspace(
-	repoName: string,
-	herdr: LaunchDeps['herdr'],
-): Promise<HerdrResult<string | null>> {
-	const listed = await herdr(['workspace', 'list']);
-	if (!listed.ok) return listed;
-
-	const workspaces =
-		(jsonObject(listed.value)['workspaces'] as
-			| Array<Record<string, unknown>>
-			| undefined) ?? [];
-	const match = workspaces.find(
-		workspace => workspace['label'] === workspaceLabel(repoName),
-	);
-	return succeeded(
-		typeof match?.['workspace_id'] === 'string' ? match['workspace_id'] : null,
-	);
-}
-
-function launchFailure(message: string): HerdrResult<never> {
-	return failed(
-		reportedFailure({
-			source: 'herdr',
-			call: 'herdr workspace create',
-			code: null,
-			message,
-		}),
-	);
-}
-
-/** Create (or reuse) the repo's workspace and run `command` in its root pane. */
-export async function openRepoWorkspace(options: {
-	repoName: string;
+export type RailLaunch = {
+	repo: string;
 	cwd: string;
+	/** The TUI's command line, run by a shell. */
 	command: string;
-	env?: Record<string, string>;
-	herdr: LaunchDeps['herdr'];
-}): Promise<HerdrResult<string>> {
-	const {repoName, cwd, command, env = {}, herdr} = options;
-
-	// A listing that failed says nothing about whether the workspace exists,
-	// and creating one anyway would stack a duplicate beside it.
-	const existing = await findRepoWorkspace(repoName, herdr);
-	if (!existing.ok) return existing;
-	if (existing.value) return succeeded(existing.value);
-
-	const args = [
-		'workspace',
-		'create',
-		'--label',
-		workspaceLabel(repoName),
-		'--cwd',
-		cwd,
-	];
-	for (const [name, value] of Object.entries(env)) {
-		args.push('--env', `${name}=${value}`);
-	}
-
-	const created = await herdr(args);
-	if (!created.ok) return created;
-
-	const answer = jsonObject(created.value);
-	const workspace = answer['workspace'] as {workspace_id?: string} | undefined;
-	const rootPane = answer['root_pane'] as {pane_id?: string} | undefined;
-	const workspaceId = workspace?.workspace_id;
-	const paneId = rootPane?.pane_id;
-	if (!workspaceId || !paneId) {
-		return launchFailure('the new workspace named no workspace or root pane');
-	}
-
-	const ran = await herdr(['pane', 'run', paneId, command]);
-	if (!ran.ok) return ran;
-
-	const focused = await herdr(['workspace', 'focus', workspaceId]);
-	if (!focused.ok) log.warn(describeFailure(focused.failure));
-	return succeeded(workspaceId);
-}
+	env: Readonly<Record<string, string>>;
+};
 
 export type WorkspaceAttach =
 	| {kind: 'attached'; exitCode: number}
 	| {kind: 'not-installed'}
 	| Failed;
 
-/**
- * Start the rail in a herdr workspace and hand the terminal to the herdr
- * client, as the tmux path attaches to its session. Ends when the client does.
- */
-export async function attachHerdrWorkspace(
-	repoName: string,
-	command: string,
-	cwd: string,
-	env: Record<string, string>,
-): Promise<WorkspaceAttach> {
-	const version = await runJsonCli('herdr', ['--version']);
-	if (!version.ok) {
-		return version.failure.transport === 'spawn'
-			? {kind: 'not-installed'}
-			: {kind: 'failed', reason: describeFailure(version.failure)};
-	}
-
-	const workspace = await openRepoWorkspace({
-		repoName,
-		cwd,
-		command,
-		env,
-		herdr: async args => runJsonCli('herdr', args),
-	});
-	if (!workspace.ok) {
-		return {kind: 'failed', reason: describeFailure(workspace.failure)};
-	}
-
-	// stdio is inherited so the client owns the terminal from here on.
-	const client = spawnSync('herdr', [], {stdio: 'inherit', env: process.env});
-	if (client.error) {
-		return {kind: 'failed', reason: `herdr: ${client.error.message}`};
-	}
-
-	if (client.status === null) {
-		return {kind: 'failed', reason: `herdr ended by ${client.signal}`};
-	}
-
-	return {kind: 'attached', exitCode: client.status};
+function workspaceLabel(repoName: string): string {
+	return `pappardelle:${repoName}`;
 }
 
-/** `attachHerdrWorkspace` for cli.tsx: true once the client had the terminal. */
-export async function launchHerdrWorkspace(
-	repoName: string,
-	command: string,
-	cwd: string,
-	env: Record<string, string>,
-): Promise<boolean> {
-	const attached = await attachHerdrWorkspace(repoName, command, cwd, env);
-	switch (attached.kind) {
-		case 'attached': {
-			return true;
+/**
+ * The rail's pane. A shell is left behind when the TUI quits, so the next
+ * `pappardelle` from outside finds the pane and runs the TUI in it again.
+ */
+export function railNode(launch: RailLaunch): HerdrNode {
+	return {
+		type: 'pane',
+		label: 'rail',
+		cwd: launch.cwd,
+		command: [
+			'/bin/sh',
+			'-c',
+			`${launch.command}; exec "\${SHELL:-/bin/sh}" -l`,
+		],
+		env: launch.env,
+	};
+}
+
+function record(value: unknown): Record<string, unknown> {
+	return typeof value === 'object' && value !== null
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+async function listWorkspaces(
+	deps: LaunchDeps,
+): Promise<
+	HerdrResult<Array<Record<string, unknown>>> | {kind: 'not-installed'}
+> {
+	let listed = await deps.rpc('workspace.list', {});
+	if (!listed.ok && listed.failure.kind === 'server_not_running') {
+		const started = await deps.startServer();
+		if (started.kind === 'not-installed') return started;
+		if (started.kind === 'failed') {
+			return failed(
+				reportedFailure({
+					source: 'herdr',
+					call: 'herdr server',
+					code: 'server_not_running',
+					message: started.reason,
+				}),
+			);
 		}
 
-		case 'not-installed': {
-			console.error(
-				'\x1b[31mError: backend is herdr but the `herdr` command is not installed.\x1b[0m',
-			);
-			console.error(
-				'Install it from https://herdr.dev, or set PAPPARDELLE_BACKEND=tmux.',
-			);
-			return false;
-		}
-
-		case 'failed': {
-			console.error(
-				`\x1b[31mError: could not open a herdr workspace for this repo: ${attached.reason}\x1b[0m`,
-			);
-			return false;
-		}
+		listed = await deps.rpc('workspace.list', {});
 	}
+
+	if (!listed.ok) return listed;
+	const {workspaces} = listed.value;
+	return succeeded(
+		Array.isArray(workspaces) ? workspaces.map(entry => record(entry)) : [],
+	);
+}
+
+/**
+ * Bring the repo's rail up in its workspace: a workspace whose TUI runs is left
+ * as it is; one whose TUI died gets the TUI again in its rail pane, or in a new
+ * rail tab when that pane is gone; a repo with no workspace gets one.
+ */
+async function openRailWorkspace(
+	launch: RailLaunch,
+	deps: LaunchDeps,
+): Promise<HerdrResult<void> | {kind: 'not-installed'}> {
+	const listed = await listWorkspaces(deps);
+	if ('kind' in listed) return listed;
+	if (!listed.ok) return listed;
+
+	const existing = listed.value.find(
+		workspace => workspace['label'] === workspaceLabel(launch.repo),
+	)?.['workspace_id'];
+	if (typeof existing === 'string') {
+		if (!isTuiDead(deps.tuiMarker, deps.isAlive)) {
+			const focused = await deps.rpc('workspace.focus', {
+				workspace_id: existing,
+			});
+			return focused.ok ? succeeded(undefined) : focused;
+		}
+
+		const railPane = deps.tuiMarker.read()?.paneId ?? '';
+		const pane = await deps.rpc('pane.get', {pane_id: railPane});
+		if (pane.ok && record(pane.value['pane'])['workspace_id'] === existing) {
+			const ran = await deps.rpc('pane.send_input', {
+				pane_id: railPane,
+				text: launch.command,
+				keys: ['Enter'],
+			});
+			if (!ran.ok) return ran;
+			const focused = await deps.rpc('pane.focus', {pane_id: railPane});
+			return focused.ok ? succeeded(undefined) : focused;
+		}
+
+		const applied = await deps.rpc('layout.apply', {
+			workspace_id: existing,
+			tab_label: 'rail',
+			focus: true,
+			root: railNode(launch),
+		});
+		return applied.ok ? succeeded(undefined) : applied;
+	}
+
+	const created = await deps.rpc('workspace.create', {
+		cwd: launch.cwd,
+		label: workspaceLabel(launch.repo),
+		focus: true,
+	});
+	if (!created.ok) return created;
+	const tab = record(created.value['tab'])['tab_id'];
+	if (typeof tab !== 'string') {
+		return failed(
+			reportedFailure({
+				source: 'herdr',
+				call: 'workspace.create',
+				code: null,
+				message: 'the new workspace named no tab',
+			}),
+		);
+	}
+
+	// `workspace.create` takes no command, so its first tab is replaced by
+	// the rail's.
+	const applied = await deps.rpc('layout.apply', {
+		tab_id: tab,
+		tab_label: 'rail',
+		focus: true,
+		root: railNode(launch),
+	});
+	return applied.ok ? succeeded(undefined) : applied;
+}
+
+/**
+ * Start or find the rail in a herdr workspace and hand the terminal to the
+ * herdr client, as the tmux path attaches to its session. Ends when the
+ * client does.
+ */
+export async function attachHerdrWorkspace(
+	launch: RailLaunch,
+	deps: LaunchDeps,
+): Promise<WorkspaceAttach> {
+	const opened = await openRailWorkspace(launch, deps);
+	if ('kind' in opened) return opened;
+	if (!opened.ok) {
+		return {kind: 'failed', reason: describeFailure(opened.failure)};
+	}
+
+	const client = deps.attachClient();
+	return client.kind === 'exited'
+		? {kind: 'attached', exitCode: client.code}
+		: client;
+}
+
+/** The env the herdr server is started with: every pane inherits it. */
+function serverEnv(): NodeJS.ProcessEnv {
+	return Object.fromEntries(
+		Object.entries(process.env).filter(
+			([name]) =>
+				!name.startsWith('PAPPARDELLE_') &&
+				name !== 'TMUX' &&
+				name !== 'TMUX_PANE',
+		),
+	);
+}
+
+const SERVER_START_WAIT_MS = 10_000;
+
+/** Runs `herdr server` in the background and waits until `rpc` is answered. */
+export function herdrServerStarter(
+	session: string | null,
+	rpc: HerdrRpc,
+): () => Promise<ServerStart> {
+	return async () => {
+		const sessionArgs = session ? ['--session', session] : [];
+		const spawned = await new Promise<ServerStart>(resolve => {
+			const server = spawn('herdr', [...sessionArgs, 'server'], {
+				detached: true,
+				stdio: 'ignore',
+				env: serverEnv(),
+			});
+			server.once('error', (error: NodeJS.ErrnoException) => {
+				resolve(
+					error.code === 'ENOENT'
+						? {kind: 'not-installed'}
+						: {kind: 'failed', reason: `herdr server: ${error.message}`},
+				);
+			});
+			server.once('spawn', () => {
+				server.unref();
+				resolve({kind: 'started'});
+			});
+		});
+		if (spawned.kind !== 'started') return spawned;
+
+		const deadline = Date.now() + SERVER_START_WAIT_MS;
+		while (Date.now() < deadline) {
+			const answered = await rpc('workspace.list', {});
+			if (answered.ok || answered.failure.kind !== 'server_not_running')
+				return spawned;
+			await new Promise(resolve => {
+				setTimeout(resolve, 100);
+			});
+		}
+
+		return {
+			kind: 'failed',
+			reason: `herdr server did not answer within ${SERVER_START_WAIT_MS}ms`,
+		};
+	};
+}
+
+/** Runs the herdr client against `socket` with this terminal. */
+export function herdrClient(socket: string): () => ClientExit {
+	return () => {
+		const client = spawnSync('herdr', [], {
+			stdio: 'inherit',
+			env: {...process.env, HERDR_SOCKET_PATH: socket},
+		});
+		if (client.error) {
+			return (client.error as NodeJS.ErrnoException).code === 'ENOENT'
+				? {kind: 'not-installed'}
+				: {kind: 'failed', reason: `herdr: ${client.error.message}`};
+		}
+
+		return client.status === null
+			? {kind: 'failed', reason: `herdr ended by ${client.signal}`}
+			: {kind: 'exited', code: client.status};
+	};
 }

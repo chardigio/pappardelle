@@ -15,7 +15,8 @@ import {
 	type AgentStateReport,
 	type DeferredSchedule,
 } from './agent-state.ts';
-import type {TerminalRuntime} from './backend-port.ts';
+import type {RailTools, TerminalRuntime} from './backend-port.ts';
+import type {TerminalBackendName} from './backend.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import {
 	changesSince,
@@ -109,7 +110,9 @@ export type SuperviseDeps = {
 	) => Promise<AgyQuotaResult>;
 	runtime: TerminalRuntime;
 	runner: OuterTmuxRunner;
-	serverRunner: OuterTmuxRunner;
+	backend: TerminalBackendName;
+	/** Null where the rail cannot be reached from outside the TUI. */
+	railTools: RailTools | null;
 	now: () => Date;
 	sleep: (ms: number) => Promise<void>;
 	/** Resolves early when a reported status changes, else after `ms`. */
@@ -1020,66 +1023,9 @@ async function newJob(
 	}
 }
 
-const PANE_FIELDS = [
-	'#{session_name}',
-	'#{pane_id}',
-	'#{@pappardelle_title}',
-	'#{pane_current_command}',
-	'#{pane_start_command}',
-].join('\t');
-
-function tuiPanes(deps: SuperviseDeps): string {
-	const result = deps.serverRunner(['list-panes', '-a', '-F', PANE_FIELDS]);
-	if (result.error || result.status !== 0) {
-		throw new Error(
-			`tmux list-panes failed: ${result.stderr?.trim() ?? result.error?.message}`,
-		);
-	}
-
-	const rows = result.stdout
-		.split('\n')
-		.filter(line => line.startsWith('pappardelle-'))
-		.map(line => line.split('\t'));
-	return [['SESSION', 'PANE', 'TITLE', 'RUNNING', 'STARTED AS'], ...rows]
-		.map(row => row.join('\t'))
-		.join('\n');
-}
-
-async function focusLog(seconds: number, deps: SuperviseDeps): Promise<void> {
-	const end = deps.now().getTime() + seconds * 1000;
-	let previous = '';
-	const read = (args: string[]) => {
-		const result = deps.serverRunner(args);
-		return result.status === 0 ? result.stdout : '';
-	};
-
-	while (deps.now().getTime() < end) {
-		const active = read([
-			'list-panes',
-			'-a',
-			'-F',
-			'#{session_name}:#{pane_id}:#{pane_active}',
-		])
-			.split('\n')
-			.filter(line => line.startsWith('pappardelle-') && line.endsWith(':1'))
-			.map(line => line.slice(0, -2))
-			.join(' ');
-		const clients = read([
-			'list-clients',
-			'-F',
-			'#{client_session}:#{client_flags}',
-		])
-			.split('\n')
-			.filter(Boolean)
-			.join(' ');
-		const line = `${active} | ${clients}`;
-		if (line !== previous) {
-			deps.out(`${deps.now().toISOString().slice(11, 23)} ${line}`);
-			previous = line;
-		}
-
-		await deps.sleep(50);
-	}
+function notSupported(verb: string, deps: SuperviseDeps): number {
+	deps.err(`${verb} is not supported under backend: ${deps.backend}`);
+	return 1;
 }
 
 async function execute(
@@ -1524,13 +1470,23 @@ async function execute(
 		}
 
 		case 'panes': {
-			deps.out(tuiPanes(deps));
+			if (!deps.railTools) return notSupported('panes', deps);
+			const panes = await deps.railTools.panes();
+			if (panes.kind === 'failed') {
+				deps.err(panes.reason);
+				return 1;
+			}
+
+			deps.out(panes.text);
 			return 0;
 		}
 
 		case 'focus-log': {
-			await focusLog(command.seconds, deps);
-			return 0;
+			if (!deps.railTools) return notSupported('focus-log', deps);
+			const logged = await deps.railTools.focusLog(command.seconds, deps.out);
+			if (logged.kind === 'done') return 0;
+			deps.err(logged.reason);
+			return 1;
 		}
 	}
 }

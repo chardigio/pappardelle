@@ -1,14 +1,12 @@
-// One runner for the three herdr command lines: `hc`, `herdr` and `herdr-app`.
+// One runner for the herdr command lines Pappardelle runs: `hc` and
+// `herdr-app`. herdr-core serves many requests per connection, so terminals
+// talk to its socket directly (client.ts) and only start it through `hc`; the
+// `herdr` server is asked over its socket too (rpc.ts).
 //
-// The herdr session server answers one request per connection, so a
-// long-lived client cannot hold it open and its calls go through the `herdr`
-// CLI. herdr-core serves many requests per connection, so terminals talk to its
-// socket directly (client.ts) and only start it through `hc`.
-//
-// The three report failure differently: `herdr` and `hc` print a JSON error on
-// stderr with nothing on stdout, `herdr-app do` prints `{"error": "..."}`, and
-// `herdr-app` with no window open prints a plain line and exits 2. Commands
-// that only acknowledge print nothing at all.
+// The two report failure differently: `hc` prints a JSON error on stderr with
+// nothing on stdout, `herdr-app do` prints `{"error": "..."}`, and `herdr-app`
+// with no window open prints a plain line and exits 2. Commands that only
+// acknowledge print nothing at all.
 
 import {execFile} from 'node:child_process';
 import {
@@ -20,14 +18,13 @@ import {
 	type HerdrSource,
 } from './failure.ts';
 
-export type CliBinary = 'hc' | 'herdr' | 'herdr-app';
+export type CliBinary = 'hc' | 'herdr-app';
 
 export type CliOutput =
 	| {kind: 'json'; value: unknown}
 	| {kind: 'text'; text: string}
 	| {kind: 'done'};
 
-export const HERDR_CLI_TIMEOUT_MS = 15_000;
 // The window answers after it has drawn the change.
 export const HERDR_APP_CLI_TIMEOUT_MS = 20_000;
 export const HC_CLI_TIMEOUT_MS = 15_000;
@@ -35,13 +32,11 @@ export const CLI_MAX_BUFFER = 8 * 1024 * 1024;
 
 const DEFAULT_TIMEOUTS: Record<CliBinary, number> = {
 	hc: HC_CLI_TIMEOUT_MS,
-	herdr: HERDR_CLI_TIMEOUT_MS,
 	'herdr-app': HERDR_APP_CLI_TIMEOUT_MS,
 };
 
 const SOURCES: Record<CliBinary, HerdrSource> = {
 	hc: 'core',
-	herdr: 'herdr',
 	'herdr-app': 'herdr-app',
 };
 

@@ -6,7 +6,7 @@
 //   - herdr-core (`hc`) runs the terminals. It has a socket and many requests
 //     per connection, so terminals.ts talks to it directly.
 //   - `herdr` is the older terminal multiplexer. Its server answers one request
-//     per connection, so layout.ts drives it through the CLI.
+//     per connection, so rpc.ts dials it once per request.
 //   - `herdr-app` is this: a GUI window. Every change goes through `herdr-app
 //     do <command>`, which prints one JSON document, and `herdr-app ls` reads
 //     the current window's spaces, tabs and panes.
@@ -18,6 +18,7 @@
 // keeps listing the pane's own terminal, so the listing never says what a pane
 // is showing.
 
+import {rmSync} from 'node:fs';
 import {runJsonCli, type CliOutput} from './cli.ts';
 import {
 	failed,
@@ -229,6 +230,30 @@ function parseTerminal(terminal: Record<string, unknown>): Parsed<AppTerminal> {
 		app: app ?? null,
 		name: name ?? null,
 	};
+}
+
+/** The pane the window has focused, from `herdr-app status`. */
+export async function focusedPane(
+	cli: AppCli,
+): Promise<HerdrResult<string | null>> {
+	const status = await runHerdrApp(['status'], cli);
+	if (!status.ok) return status;
+	const focused = status.value['focused_pane'];
+	return succeeded(typeof focused === 'string' ? focused : null);
+}
+
+/**
+ * Make the window draw a frame now. A window that is off screen draws only
+ * when asked, and a change it has not drawn yet is lost to the next one.
+ */
+export async function drawFrame(
+	cli: AppCli,
+	file: string,
+): Promise<HerdrResult<void>> {
+	const drawn = await cli(['shot', file]);
+	// Only the drawing matters; the picture is not kept.
+	rmSync(file, {force: true});
+	return drawn.ok ? succeeded(undefined) : drawn;
 }
 
 /** A string argument from a `do` answer, or undefined. */

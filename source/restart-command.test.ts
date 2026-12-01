@@ -1,6 +1,7 @@
 import {test, expect} from 'bun:test';
 import {
 	hardRestart,
+	restartRail,
 	restartRepo,
 	type RestartCommandDeps,
 } from './restart-command.ts';
@@ -320,4 +321,16 @@ test('--hard with no inner server still restarts the TUIs', async () => {
 
 	expect(await hardRestart(true, h.deps)).toBe(0);
 	expect(mutations(h).includes(restartOf('%0'))).toBe(true);
+});
+
+test('pappardelle restart under a backend with no rail tools exits 1 and says why', async () => {
+	const printed: string[] = [];
+	const status = await restartRail({name: 'herdr-app', railTools: null}, line =>
+		printed.push(line),
+	);
+
+	expect(status).toBe(1);
+	expect(printed).toEqual([
+		'pappardelle restart is not supported under backend: herdr-app',
+	]);
 });

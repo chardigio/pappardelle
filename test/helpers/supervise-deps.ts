@@ -1,4 +1,5 @@
 import type {SuperviseDeps} from '../../source/supervise-command.ts';
+import {tmuxRailTools} from '../../source/tmux-rail-tools.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
 import type {SuperviseEntry} from '../../source/supervise-log.ts';
 import {idowIdentities} from './state.ts';
@@ -40,7 +41,13 @@ export function superviseDeps(overrides: Partial<SuperviseDeps> = {}): {
 			sleep: async () => undefined,
 		}),
 		runner,
-		serverRunner: () => ({status: 1, stdout: ''}),
+		backend: 'tmux',
+		railTools: tmuxRailTools({
+			server: () => ({status: 1, stdout: ''}),
+			restart: () => unreachable('supervise never restarts the rail'),
+			now: () => new Date(2026, 10, 9, 12, 0),
+			async sleep() {},
+		}),
 		now: () => new Date(2026, 10, 9, 12, 0),
 		async sleep() {},
 		async waitForStatusChange() {},

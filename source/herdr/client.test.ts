@@ -111,19 +111,19 @@ test('a core that does not answer in time is a transport timeout', async () => {
 	});
 });
 
-test('a herdr command that does not answer in time is a transport timeout', async () => {
-	const dir = tempDir('slowherdr-');
-	const herdr = path.join(dir, 'herdr');
-	fs.writeFileSync(herdr, '#!/bin/sh\nexec sleep 5\n', {mode: 0o755});
+test('a herdr-app command that does not answer in time is a transport timeout', async () => {
+	const dir = tempDir('slowapp-');
+	const app = path.join(dir, 'herdr-app');
+	fs.writeFileSync(app, '#!/bin/sh\nexec sleep 5\n', {mode: 0o755});
 
-	const result = await runJsonCli('herdr', ['pane', 'list'], {
-		executable: herdr,
+	const result = await runJsonCli('herdr-app', ['ls'], {
+		executable: app,
 		timeoutMs: 50,
 	});
 	expect(result.ok ? null : result.failure).toMatchObject({
 		kind: 'transport',
 		transport: 'timeout',
-		source: 'herdr',
+		source: 'herdr-app',
 	});
 });
 

@@ -114,10 +114,17 @@ export async function runCommandPopup(
 	});
 }
 
+/**
+ * A herdr pane, or a pane of the Herdr window, can inherit `TMUX` from wherever
+ * its server was started, and a popup there would open on that tmux client
+ * instead of over the rail.
+ */
 export function isPopupAvailable(
 	env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-	return Boolean(env['TMUX']);
+	return (
+		Boolean(env['TMUX']) && !env['HERDR_PANE_ID'] && !env['HC_TERMINAL_ID']
+	);
 }
 
 /**

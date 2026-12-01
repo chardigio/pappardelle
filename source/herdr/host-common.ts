@@ -1,9 +1,21 @@
-// What the `herdr` and `herdr-app` layout sessions answer alike: the window
-// or workspace sizes the panes, and neither shows companion splits yet.
+// What the `herdr` and `herdr-app` layout sessions answer alike: neither
+// shows companion splits yet, binds keys or knows a dragged width.
 
-import type {LayoutSession, ReconcileOutcome} from '../backend-port.ts';
+import type {
+	LayoutEvents,
+	LayoutSession,
+	ReconcileOutcome,
+} from '../backend-port.ts';
 import type {TerminalBackendName} from '../backend.ts';
 import type {RailPanes} from './layout.ts';
+
+/** The rail's own pane, which the TUI draws into. */
+export function railDimensions(): {rows: number; cols: number} {
+	return {
+		rows: process.stdout.rows ?? 40,
+		cols: process.stdout.columns ?? 120,
+	};
+}
 
 /**
  * The rail's own pane as it is: the host resizes nothing, so the plan says
@@ -12,10 +24,7 @@ import type {RailPanes} from './layout.ts';
 export function railReconcile(panes: RailPanes): ReconcileOutcome {
 	return {
 		kind: 'reconciled',
-		dimensions: {
-			rows: process.stdout.rows ?? 40,
-			cols: process.stdout.columns ?? 120,
-		},
+		dimensions: railDimensions(),
 		plan: {
 			direction: 'horizontal',
 			stacked: false,
@@ -27,6 +36,23 @@ export function railReconcile(panes: RailPanes): ReconcileOutcome {
 			hasCompanion: panes.companion !== null,
 		},
 		companionColumns: null,
+		rebuilt: false,
+	};
+}
+
+/**
+ * Neither host says when its window or tab has focus, so the rail counts as
+ * looked at throughout and sends no focus events. A client arriving at the
+ * tab resizes the rail, which is when reports may have been missed.
+ */
+export function watchRailResize(events: LayoutEvents): () => void {
+	const onResize = () => {
+		events.resync();
+	};
+
+	process.stdout.on('resize', onResize);
+	return () => {
+		process.stdout.off('resize', onResize);
 	};
 }
 
@@ -53,9 +79,7 @@ export function herdrSessionDefaults(
 		async closeSplits() {
 			return {kind: 'done'};
 		},
-		watch() {
-			return () => {};
-		},
+		watch: watchRailResize,
 		companionWidth: {
 			kind: 'unsupported',
 			reason: `the companion column width is the window's under backend: ${name}`,

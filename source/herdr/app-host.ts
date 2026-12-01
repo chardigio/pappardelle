@@ -1,6 +1,8 @@
 // The `herdr-app` layout host: the rail as a pane of the Herdr window, with
 // viewer panes beside it that `terminal.show` the space's hc terminals.
 
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import type {
 	LayoutHost,
 	LayoutSession,
@@ -9,13 +11,13 @@ import type {
 import type {BackendEnv} from '../backends.ts';
 import {createLogger} from '../logger.ts';
 import type {AppCli} from './app.ts';
-import {focusPaneResult, locateResult} from './app-layout.ts';
+import {focusPaneResult} from './app-layout.ts';
 import {setupDesktopLayout} from './app-layout-setup.ts';
 import {showInWindow} from './attach.ts';
 import {describeFailure, outcomeOf} from './failure.ts';
 import {herdrSessionDefaults, railReconcile} from './host-common.ts';
 import type {RailPanes} from './layout.ts';
-import type {Core} from './terminals.ts';
+import {terminalAt, type Core} from './terminals.ts';
 
 const log = createLogger('herdr-app-host');
 
@@ -36,17 +38,21 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 	return {
 		// The window owns the panes, and this process must be one of them: a
 		// rail with no window around it has nowhere to put them, so the launch
-		// fails loudly instead of running a rail nobody can see.
+		// fails loudly instead of running a rail nobody can see. A pane's
+		// terminal carries the space and tab it sits in; any other hc terminal
+		// has `HC_TERMINAL_ID` too.
 		async enter() {
-			if (env.tmux.socket) return {kind: 'inside'};
-			const located = await locateResult(env.terminalId ?? undefined, deps.cli);
-			if (!located.ok) {
+			if (!env.terminalId) return {kind: 'refused', message: NOT_IN_WINDOW};
+			const terminal = await terminalAt(env.terminalId, deps.core);
+			if (!terminal.ok) {
 				log.warn(
-					`Could not ask the Herdr window: ${describeFailure(located.failure)}`,
+					`Could not read this terminal's labels: ${describeFailure(terminal.failure)}`,
 				);
+				return {kind: 'refused', message: NOT_IN_WINDOW};
 			}
 
-			return located.ok && located.value
+			const {labels} = terminal.value;
+			return labels['herdr.space'] && labels['herdr.tab']
 				? {kind: 'inside'}
 				: {kind: 'refused', message: NOT_IN_WINDOW};
 		},
@@ -68,6 +74,11 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 		popupAvailable() {
 			return false;
 		},
+
+		// No tmux sits between the rail and the terminal.
+		statusReportDepth() {
+			return 0;
+		},
 	};
 }
 
@@ -75,12 +86,13 @@ export function appLayoutSession(
 	panes: RailPanes,
 	deps: AppHostDeps,
 ): LayoutSession {
+	const frameFile = path.join(tmpdir(), `pappardelle-frame-${process.pid}.png`);
 	return {
 		...herdrSessionDefaults('herdr-app'),
 		railRef: panes.rail,
 
 		async show(space, request) {
-			return showInWindow(panes, space, request, deps);
+			return showInWindow(panes, space, request, {...deps, frameFile});
 		},
 
 		async focus(role) {

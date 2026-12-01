@@ -243,6 +243,15 @@ export async function lookupTerminal(
 	return {kind: 'unavailable', reason: describeFailure(got.failure)};
 }
 
+/** The terminal at `address` (`t9`), which names no session. */
+export async function terminalAt(
+	address: string,
+	core: Core,
+): Promise<HerdrResult<TerminalFacts>> {
+	const got = await core.call<RawTerminal>('terminal.get', {terminal: address});
+	return got.ok ? succeeded(toFacts(got.value)) : got;
+}
+
 /**
  * End a terminal and delete its record. hc keeps a finished terminal's record
  * until it is removed, and refuses to remove a live one.

@@ -1,19 +1,18 @@
-// The rail's pane layout, arranged by herdr instead of tmux.
+// The rail's panes in a herdr tab.
 //
-// Pappardelle shows three panes: the rail (this process), an agent viewer and
-// a companion viewer. Under tmux those viewers are panes running a nested
-// `tmux attach`; under herdr they are panes running a nested `hc attach`.
-// The shape is the same, so the layout maths is the same too -- only the calls
-// that build it differ.
+// A herdr pane is a herdr terminal running one program; Pappardelle's viewer
+// panes run `hc attach <terminal>`, so a viewer is a herdr terminal showing an
+// hc terminal through hc's own client. Nothing is ever typed into a viewer: a
+// person may be attached to it, and typed text would reach the space's agent.
+// A viewer is made with its command already in it (`layout.apply` with a pane
+// `command`), and pointing one at another terminal means making a new viewer
+// in its place and closing the old one.
 //
-// A pane is created by splitting, and each split returns the new pane's id.
-// The three-pane shape is a right split (rail | rest), then the rest split
-// again (agent | companion), which is what tmux's own layout produces.
-//
-// Calls go through the `herdr` CLI: the session server answers one request per
-// connection, so it cannot back a long-lived client (see cli.ts).
+// `layout.apply` on an existing tab rebuilds the whole tab and kills the rail,
+// so a new viewer is made alone in a tab of its own and moved beside the pane
+// it joins or replaces. A pane closes when its program exits, which is how a
+// viewer whose terminal ended disappears.
 
-import {runJsonCli, type CliOutput} from './cli.ts';
 import {
 	failed,
 	isAbsent,
@@ -21,34 +20,7 @@ import {
 	succeeded,
 	type HerdrResult,
 } from './failure.ts';
-
-/** Runs `herdr` with these arguments. */
-export type HerdrCli = (
-	args: readonly string[],
-) => Promise<HerdrResult<CliOutput>>;
-
-export const herdrCli: HerdrCli = async args => runJsonCli('herdr', args);
-
-/** One `herdr` command's JSON answer; commands that only acknowledge give `{}`. */
-async function herdrJson<T>(
-	args: readonly string[],
-	cli: HerdrCli,
-): Promise<HerdrResult<T>> {
-	const ran = await cli(args);
-	if (!ran.ok) return ran;
-	return succeeded((ran.value.kind === 'json' ? ran.value.value : {}) as T);
-}
-
-async function herdrCommand(
-	args: readonly string[],
-	cli: HerdrCli,
-): Promise<HerdrResult<void>> {
-	const ran = await herdrJson(args, cli);
-	return ran.ok ? succeeded(undefined) : ran;
-}
-
-/** What herdr calls a pane inside this project. */
-export type HerdrPaneId = string;
+import type {HerdrRpc} from './rpc.ts';
 
 /** The rail's own pane and its viewers; no companion where the screen has no room for one. */
 export type RailPanes = {
@@ -57,150 +29,185 @@ export type RailPanes = {
 	companion: string | null;
 };
 
-type RawPane = {
-	pane_id: string;
-};
+export type ViewerRole = 'agent' | 'companion';
+export type SplitDirection = 'right' | 'down';
 
-type SplitDirection = 'right' | 'down';
+/** A node of a tab's layout, as herdr exports and applies it. */
+export type HerdrNode =
+	| {
+			type: 'pane';
+			pane_id?: string | null;
+			label?: string | null;
+			cwd?: string | null;
+			command?: readonly string[] | null;
+			env?: Readonly<Record<string, string>>;
+	  }
+	| {
+			type: 'split';
+			direction: SplitDirection;
+			/** The first child's share. */
+			ratio: number;
+			first: HerdrNode;
+			second: HerdrNode;
+	  };
+
+/** A split's place in its tab: `false` steps into the first child, `true` into the second. */
+export type SplitPath = readonly boolean[];
+
+function answerFailure(call: string, message: string): HerdrResult<never> {
+	return failed(reportedFailure({source: 'herdr', call, code: null, message}));
+}
+
+function layoutRoot(answer: Record<string, unknown>): HerdrNode | undefined {
+	const layout = answer['layout'] as {root?: HerdrNode} | undefined;
+	return layout?.root;
+}
+
+/** The layout of the tab `tabId`. */
+export async function exportTab(
+	tabId: string,
+	rpc: HerdrRpc,
+): Promise<HerdrResult<HerdrNode>> {
+	const exported = await rpc('layout.export', {tab_id: tabId});
+	if (!exported.ok) return exported;
+	const root = layoutRoot(exported.value);
+	return root
+		? succeeded(root)
+		: answerFailure('layout.export', `tab ${tabId} came back with no layout`);
+}
 
 /**
- * Split `paneId`, returning the new pane.
- *
- * herdr's `ratio` is the share the *target* pane keeps (0.7 leaves the target
- * 70% and the new pane 30%), so callers pass the share the pane should end
- * up with. `toHerdrRatio` converts a desired new-pane share.
+ * Make `node` as the only pane of a new, unfocused tab in `workspaceId`, ready
+ * to be moved where it belongs. The tab goes away when its pane is moved out.
  */
-export async function splitPane(
-	paneId: HerdrPaneId,
-	direction: SplitDirection,
-	options: {
-		/** Share of the space the new pane takes, 0-1. */
-		ratio?: number;
-		cwd?: string;
-		env?: Record<string, string>;
-		focus?: boolean;
-	},
-	cli: HerdrCli,
-): Promise<HerdrResult<HerdrPaneId>> {
-	const args = ['pane', 'split', paneId, '--direction', direction];
-	if (options.ratio !== undefined) {
-		args.push('--ratio', String(toHerdrRatio(options.ratio)));
-	}
-
-	if (options.cwd) args.push('--cwd', options.cwd);
-	for (const [name, value] of Object.entries(options.env ?? {})) {
-		args.push('--env', `${name}=${value}`);
-	}
-
-	args.push(options.focus ? '--focus' : '--no-focus');
-
-	const split = await herdrJson<{pane?: RawPane}>(args, cli);
-	if (!split.ok) return split;
-	const id = split.value.pane?.pane_id;
-	if (id) return succeeded(id);
-	return failed(
-		reportedFailure({
-			source: 'herdr',
-			call: 'herdr pane split',
-			code: null,
-			message: `pane split returned no pane for ${paneId}`,
-		}),
-	);
+export async function paneInNewTab(
+	workspaceId: string,
+	node: HerdrNode,
+	rpc: HerdrRpc,
+): Promise<HerdrResult<string>> {
+	const applied = await rpc('layout.apply', {
+		workspace_id: workspaceId,
+		tab_label: 'pappardelle-new-pane',
+		focus: false,
+		root: node,
+	});
+	if (!applied.ok) return applied;
+	const root = layoutRoot(applied.value);
+	return root?.type === 'pane' && root.pane_id
+		? succeeded(root.pane_id)
+		: answerFailure('layout.apply', 'the new tab came back with no pane');
 }
 
-const MIN_RATIO = 0.05;
-const MAX_RATIO = 0.95;
-
-/**
- * Turn the share the new pane should take into the ratio herdr wants, which is
- * the share the pane being split keeps.
- *
- * Rounded to four places: `1 - 0.7` is 0.30000000000000004, and a ratio is a
- * fraction of whole columns, so the extra digits are noise.
- */
-export function toHerdrRatio(newPaneShare: number): number {
-	const clamped = Math.min(MAX_RATIO, Math.max(MIN_RATIO, newPaneShare));
-	const target = Math.min(MAX_RATIO, Math.max(MIN_RATIO, 1 - clamped));
-	return Math.round(target * 10_000) / 10_000;
-}
-
-/** Name the rail's own pane, so a later run can find it again. */
-export async function labelPane(
-	paneId: HerdrPaneId,
-	label: string,
-	cli: HerdrCli,
+/** Put `paneId` beside `target`, which keeps `ratio` of the space they share. */
+export async function movePane(
+	paneId: string,
+	to: {tabId: string; target: string; split: SplitDirection; ratio: number},
+	rpc: HerdrRpc,
 ): Promise<HerdrResult<void>> {
-	return herdrCommand(['pane', 'rename', paneId, label], cli);
+	const moved = await rpc('pane.move', {
+		pane_id: paneId,
+		destination: {
+			type: 'tab',
+			tab_id: to.tabId,
+			target_pane_id: to.target,
+			split: to.split,
+			ratio: to.ratio,
+		},
+	});
+	return moved.ok ? succeeded(undefined) : moved;
 }
 
-/** Focus a pane, as tmux's `select-pane` does. */
-export async function focusPane(
-	paneId: HerdrPaneId,
-	cli: HerdrCli,
-): Promise<HerdrResult<void>> {
-	return herdrCommand(['pane', 'focus', '--pane', paneId], cli);
-}
-
-/** Close a pane. A pane that has already gone is not an error. */
+/** Close a pane, ending its program. A pane that has already gone is not an error. */
 export async function closePane(
-	paneId: HerdrPaneId,
-	cli: HerdrCli,
+	paneId: string,
+	rpc: HerdrRpc,
 ): Promise<HerdrResult<void>> {
-	const closed = await herdrCommand(['pane', 'close', paneId], cli);
+	const closed = await rpc('pane.close', {pane_id: paneId});
 	return closed.ok || isAbsent(closed.failure) ? succeeded(undefined) : closed;
 }
 
-/** Type a command line into a pane and press Enter, as `respawn-pane` did. */
-export async function runInPaneResult(
-	paneId: HerdrPaneId,
-	command: string,
-	cli: HerdrCli,
+export async function focusPane(
+	paneId: string,
+	rpc: HerdrRpc,
 ): Promise<HerdrResult<void>> {
-	// `pane run` acknowledges by exiting; it prints no JSON body.
-	return herdrCommand(['pane', 'run', paneId, command], cli);
+	const focused = await rpc('pane.focus', {pane_id: paneId});
+	return focused.ok ? succeeded(undefined) : focused;
 }
 
-/** Press named keys in a pane. */
-export async function sendKeysToPane(
-	paneId: HerdrPaneId,
-	keys: readonly string[],
-	cli: HerdrCli,
+/** Set one split's ratio; the panes' programs keep running and are resized. */
+export async function setSplitRatio(
+	tabId: string,
+	path: SplitPath,
+	ratio: number,
+	rpc: HerdrRpc,
 ): Promise<HerdrResult<void>> {
-	return herdrCommand(['pane', 'send-keys', paneId, ...keys], cli);
+	const set = await rpc('layout.set_split_ratio', {
+		tab_id: tabId,
+		path,
+		ratio,
+	});
+	return set.ok ? succeeded(undefined) : set;
+}
+
+/** The size of the tab holding `paneId`, in cells. */
+export async function tabArea(
+	paneId: string,
+	rpc: HerdrRpc,
+): Promise<HerdrResult<{cols: number; rows: number}>> {
+	const laidOut = await rpc('pane.layout', {pane_id: paneId});
+	if (!laidOut.ok) return laidOut;
+	const layout = laidOut.value['layout'] as
+		| {area?: {width?: number; height?: number}}
+		| undefined;
+	const area = layout?.area;
+	return area?.width && area.height
+		? succeeded({cols: area.width, rows: area.height})
+		: answerFailure('pane.layout', `no area for the tab of ${paneId}`);
+}
+
+function panes(node: HerdrNode): Array<Extract<HerdrNode, {type: 'pane'}>> {
+	return node.type === 'pane'
+		? [node]
+		: [...panes(node.first), ...panes(node.second)];
+}
+
+export function paneIdsIn(node: HerdrNode): Set<string> {
+	return new Set(
+		panes(node).flatMap(pane => (pane.pane_id ? [pane.pane_id] : [])),
+	);
+}
+
+/** The viewers a rail made in this tab, found by the label each was made with. */
+export function viewersIn(
+	node: HerdrNode,
+	rail: string,
+): Record<ViewerRole, string | null> {
+	const labelled = (role: ViewerRole) =>
+		panes(node).find(pane => pane.label === role && pane.pane_id !== rail)
+			?.pane_id ?? null;
+	return {agent: labelled('agent'), companion: labelled('companion')};
 }
 
 /**
- * The dimensions of a tab, for the layout maths that decides how wide the rail
- * should be. This must be the whole area, not one pane's rectangle: the layout
- * is computed before any split, when the rail pane still covers the tab. Null
- * when the layout names no size.
+ * The ratio every split of the tab should have for its panes to get the
+ * sizes in `weights`, for the splits whose ratio is off. A split holding a
+ * pane with no weight (one the person made) is left as it is.
  */
-export async function paneGeometry(
-	paneId: HerdrPaneId,
-	cli: HerdrCli,
-): Promise<HerdrResult<{cols: number; rows: number} | null>> {
-	const laidOut = await herdrJson<{
-		layout?: {
-			area?: {width?: number; height?: number};
-			panes?: Array<{
-				pane_id?: string;
-				rect?: {width?: number; height?: number};
-			}>;
-		};
-	}>(['pane', 'layout', '--pane', paneId], cli);
-	if (!laidOut.ok) return laidOut;
+export function ratioChanges(
+	root: HerdrNode,
+	weights: ReadonlyMap<string, number>,
+): Array<{path: SplitPath; ratio: number}> {
+	const changes: Array<{path: SplitPath; ratio: number}> = [];
+	const weigh = (node: HerdrNode, path: SplitPath): number | null => {
+		if (node.type === 'pane') return weights.get(node.pane_id ?? '') ?? null;
+		const first = weigh(node.first, [...path, false]);
+		const second = weigh(node.second, [...path, true]);
+		if (first === null || second === null) return null;
+		const ratio = Math.round((first / (first + second)) * 10_000) / 10_000;
+		if (Math.abs(ratio - node.ratio) > 0.001) changes.push({path, ratio});
+		return first + second;
+	};
 
-	// Before any split the area is the pane; after one the area stays the
-	// tab's, which is what the ratios are relative to.
-	const area = laidOut.value.layout?.area;
-	if (area?.width && area.height) {
-		return succeeded({cols: area.width, rows: area.height});
-	}
-
-	const pane = laidOut.value.layout?.panes?.find(
-		entry => entry.pane_id === paneId,
-	);
-	const rect = pane?.rect;
-	if (!rect?.width || !rect.height) return succeeded(null);
-	return succeeded({cols: rect.width, rows: rect.height});
+	weigh(root, []);
+	return changes;
 }

@@ -1,3 +1,4 @@
+import {railNotSupported, type RailBackend} from './restart-command.ts';
 import {listKnownRepos} from './state-db.ts';
 import {cliFilePath} from './runtime.ts';
 import {homedir} from 'node:os';
@@ -25,6 +26,8 @@ import {resolveDisplayVersion, runUpdateScript} from './update-check.ts';
 
 export type UpdateCommandDeps = {
 	installedVersion: string | null;
+	/** Restarting running TUIs goes through its rail tools. */
+	rail: RailBackend;
 	runInstaller: () => number;
 	tmux: OuterTmuxRunner;
 	repoStateRoot: string;
@@ -52,6 +55,12 @@ export async function runUpdateCommand(
 
 	const status = deps.runInstaller();
 	if (status !== 0) return status;
+	if (!deps.rail.railTools) {
+		deps.print(
+			`${railNotSupported('Restarting the running TUIs', deps.rail.name)}. Quit each with q and relaunch.`,
+		);
+		return options.restartTuis ? 1 : 0;
+	}
 
 	const running = listRunningTuis(deps.tmux, deps.knownRepos());
 	if (running.length === 0) return 0;
@@ -89,11 +98,13 @@ export async function runUpdateCommand(
 
 export function defaultUpdateCommandDeps(
 	pappardelleDir: string,
+	rail: RailBackend,
 ): UpdateCommandDeps {
 	const {version, isDev} = resolveDisplayVersion(pappardelleDir);
 	const daosFor = stateDaosByRepo();
 	return {
 		installedVersion: version && isDev ? `${version}-dev` : version,
+		rail,
 		runInstaller: () => runUpdateScript({waitOnFailure: false}),
 		tmux: defaultServerTmuxRunner,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,

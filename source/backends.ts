@@ -5,18 +5,27 @@
 import {homedir} from 'node:os';
 import path from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
-import type {TerminalBackend} from './backend-port.ts';
+import type {RailTools, TerminalBackend} from './backend-port.ts';
+import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
 import {CoreConnection, coreStarter} from './herdr/client.ts';
 import {herdrLayoutHost} from './herdr/herdr-host.ts';
-import {herdrCli, type HerdrCli} from './herdr/layout.ts';
+import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
+import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
 import type {Core} from './herdr/terminals.ts';
+import {defaultRestartCommandDeps, restartRepo} from './restart-command.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import type {StateDaos} from './state-daos.ts';
-import {defaultInnerTmuxRunner, defaultOuterTmuxRunner} from './tmux.ts';
+import {
+	defaultInnerTmuxRunner,
+	defaultOuterTmuxRunner,
+	defaultServerTmuxRunner,
+	type OuterTmuxRunner,
+} from './tmux.ts';
 import {tmuxLayoutHost} from './tmux-host.ts';
+import {tmuxRailTools} from './tmux-rail-tools.ts';
 import {tmuxRuntime, type TmuxRunners} from './tmux-runtime.ts';
 import type {TuiMarkerDao} from './tui-marker.ts';
 
@@ -32,6 +41,8 @@ export type BackendEnv = {
 	herdr: {
 		/** `HERDR_SOCKET_PATH`, else `$HERDR_SESSION`'s socket, else the default session's. */
 		socket: string;
+		/** `HERDR_SESSION`: the session `herdr server` is started as when none answers. */
+		session: string | null;
 		paneId: string | null;
 		tabId: string | null;
 		workspaceId: string | null;
@@ -69,6 +80,7 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 				(herdrSession
 					? path.join(herdrDir, 'sessions', herdrSession, 'herdr.sock')
 					: path.join(herdrDir, 'herdr.sock')),
+			session: herdrSession || null,
 			paneId: value('HERDR_PANE_ID'),
 			tabId: value('HERDR_TAB_ID'),
 			workspaceId: value('HERDR_WORKSPACE_ID'),
@@ -82,13 +94,42 @@ export type BackendDeps = {
 	identities: Pick<SpaceIdentityDao, 'get' | 'list'>;
 	/** The rail's ready marker, which says whether a TUI still runs. */
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
-	tmux: TmuxRunners;
+	/** `server`: the user's own tmux server, where the rails' sessions are. */
+	tmux: TmuxRunners & {server?: OuterTmuxRunner};
 	/** Opens the core connection; it starts the core when nothing listens. */
 	connectCore: (address: CoreAddress) => Core;
-	herdr: HerdrCli;
+	/** Requests to the herdr server at `env.herdr.socket`. */
+	herdr: HerdrRpc;
 	/** `herdr-app`, already pointed at the window `env.herdrApp` names. */
 	herdrApp: AppCli;
 };
+
+/** What reaches the rail from outside the TUI, or null where nothing can. */
+export function railToolsFor(
+	name: TerminalBackendName,
+	server: OuterTmuxRunner = defaultServerTmuxRunner,
+): RailTools | null {
+	switch (name) {
+		case 'tmux': {
+			return tmuxRailTools({
+				server,
+				restart: async () =>
+					restartRepo(getRepoName(), defaultRestartCommandDeps()),
+				now: () => new Date(),
+				async sleep(ms) {
+					await new Promise(resolve => {
+						setTimeout(resolve, ms);
+					});
+				},
+			});
+		}
+
+		case 'herdr':
+		case 'herdr-app': {
+			return null;
+		}
+	}
+}
 
 export function createBackend(
 	name: TerminalBackendName,
@@ -103,6 +144,7 @@ export function createBackend(
 					runners: deps.tmux,
 				}),
 				layout: tmuxLayoutHost({env: deps.env, tuiMarker: deps.tuiMarker}),
+				railTools: railToolsFor(name, deps.tmux.server),
 			};
 		}
 
@@ -112,7 +154,16 @@ export function createBackend(
 			return {
 				name,
 				runtime,
-				layout: herdrLayoutHost({env: deps.env, runtime, cli: deps.herdr}),
+				layout: herdrLayoutHost({
+					env: deps.env,
+					runtime,
+					rpc: deps.herdr,
+					tuiMarker: deps.tuiMarker,
+					startServer: herdrServerStarter(deps.env.herdr.session, deps.herdr),
+					attachClient: herdrClient(deps.env.herdr.socket),
+					cwd: process.cwd(),
+				}),
+				railTools: railToolsFor(name),
 			};
 		}
 
@@ -128,6 +179,7 @@ export function createBackend(
 					cli: deps.herdrApp,
 					core,
 				}),
+				railTools: railToolsFor(name),
 			};
 		}
 	}
@@ -136,18 +188,19 @@ export function createBackend(
 /** This process's real tmux servers, core, herdr and window, from its env. */
 export function processBackendDeps(
 	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker'>,
-	tmux: Partial<TmuxRunners> = {},
+	tmux: Partial<BackendDeps['tmux']> = {},
 ): BackendDeps {
 	const env = readBackendEnv(process.env);
 	return {
 		env,
 		identities: daos.spaceIdentities,
 		tuiMarker: daos.tuiMarker,
-		herdr: herdrCli,
+		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home),
 		tmux: {
 			inner: defaultInnerTmuxRunner,
 			outer: defaultOuterTmuxRunner,
+			server: defaultServerTmuxRunner,
 			...tmux,
 		},
 		connectCore(address) {

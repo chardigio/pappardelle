@@ -7,6 +7,8 @@ import {
 	tuiStateRoot,
 	restarted,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
+import type {RailTools} from './backend-port.ts';
 import {runUpdateCommand, type UpdateCommandDeps} from './update-command.ts';
 
 type Harness = {
@@ -27,6 +29,7 @@ function harness(
 		currentSession?: string | null;
 		isTTY?: boolean;
 		confirmAnswer?: boolean;
+		railTools?: RailTools | null;
 	} = {},
 ): Harness {
 	const {repoStateRoot, tuiMarker} = tuiStateRoot(options.repos ?? []);
@@ -47,6 +50,11 @@ function harness(
 		confirmCalls,
 		deps: {
 			installedVersion: 'v1.2.3',
+			rail: {
+				name: options.railTools === null ? 'herdr' : 'tmux',
+				railTools:
+					options.railTools === undefined ? TMUX_RAIL : options.railTools,
+			},
 			runInstaller: () => options.installerStatus ?? 0,
 			tmux,
 			repoStateRoot,
@@ -68,6 +76,13 @@ function harness(
 }
 
 const SHIM = "'/home/me/.local/bin/pappardelle'";
+
+/** Rail tools nothing in these tests calls: the update restarts TUIs itself. */
+const TMUX_RAIL: RailTools = {
+	restart: () => unreachable('the update restarts TUIs itself'),
+	panes: () => unreachable('the update lists no panes'),
+	focusLog: () => unreachable('the update watches no focus'),
+};
 
 function restartedTuis(h: Harness): string[] {
 	return restarted(h.tmuxCalls, h.sessions);
@@ -251,4 +266,20 @@ test('the restart command is chosen after the install, which is what creates the
 	await runUpdateCommand({restartTuis: true}, h.deps);
 
 	expect(h.tmuxCalls.find(args => args[0] === 'kill-pane')!.at(-1)).toBe(SHIM);
+});
+
+test('under a backend with no rail tools, an update installs and asks no TUI to restart', async () => {
+	const h = harness({
+		sessions: ['pappardelle-app'],
+		repos: ['app'],
+		railTools: null,
+		isTTY: true,
+		confirmAnswer: true,
+	});
+
+	expect(await runUpdateCommand({}, h.deps)).toBe(0);
+	expect(await runUpdateCommand({restartTuis: true}, h.deps)).toBe(1);
+	expect(h.confirmCalls).toEqual([]);
+	expect(restartedTuis(h)).toEqual([]);
+	expect(h.printed.at(-1)).toContain('is not supported under backend: herdr');
 });

@@ -103,7 +103,13 @@ export type TerminalRuntime = {
 
 export type PaneRole = 'rail' | 'agent' | 'companion';
 /** The rail's own command line, for a host that must start it elsewhere. */
-export type TuiLaunch = {command: string; cwd: string; repo: string};
+export type TuiLaunch = {
+	command: string;
+	cwd: string;
+	repo: string;
+	/** False: the rail runs where it was started, with no panes beside it. */
+	laidOut: boolean;
+};
 /**
  * `inside`: this process is where the rail belongs. `delegated`: the rail was
  * started or found elsewhere and this process has only to exit.
@@ -154,6 +160,8 @@ export type ReconcileOutcome =
 			plan: LayoutPlan;
 			/** The companion column as laid out, or null when there is none to measure. */
 			companionColumns: number | null;
+			/** The viewers were made anew and show nothing until a space is shown again. */
+			rebuilt: boolean;
 	  }
 	| Failed
 	| Unavailable;
@@ -177,6 +185,8 @@ export type LayoutHost = {
 	setup(inputs: LayoutInputs): Promise<SetupOutcome>;
 	/** Whether a dialog can open over the rail in a popup of its own. */
 	popupAvailable(): boolean;
+	/** How many tmux servers the rail's status reports cross to reach the terminal. */
+	statusReportDepth(): number;
 };
 
 /** The rail's laid-out screen, which the TUI shows spaces through. */
@@ -208,8 +218,20 @@ export type LayoutSession = {
 	routeDrops(renderer: CliRenderer): void;
 };
 
+/** `pappardelle restart`, `tui_panes` and `tui_focus_log`: the rail seen from outside the TUI. */
+export type RailTools = {
+	/** Reruns this repo's rail in its pane on this build. */
+	restart(): Promise<{kind: 'restarted'} | Failed>;
+	/** The rails' panes, one tab-separated row each under a header. */
+	panes(): Promise<{kind: 'rows'; text: string} | Failed>;
+	/** Writes a line each time the focused rail pane or the attached clients change. */
+	focusLog(seconds: number, out: (line: string) => void): Promise<HostOutcome>;
+};
+
 export type TerminalBackend = {
 	name: TerminalBackendName;
 	runtime: TerminalRuntime;
 	layout: LayoutHost;
+	/** Null where the rail cannot be reached from outside the TUI. */
+	railTools: RailTools | null;
 };

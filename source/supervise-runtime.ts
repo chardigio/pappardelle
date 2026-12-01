@@ -353,6 +353,7 @@ export function defaultSuperviseDeps(
 			{
 				inner: supervisedInnerTmuxRunner,
 				outer: supervisedServerTmuxRunner,
+				server: supervisedServerTmuxRunner,
 			},
 		),
 	);
@@ -379,7 +380,8 @@ export function defaultSuperviseDeps(
 		},
 		runtime,
 		runner: supervisedInnerTmuxRunner,
-		serverRunner: supervisedServerTmuxRunner,
+		backend: backendName,
+		railTools: backend.railTools,
 		now,
 		async sleep(ms) {
 			await new Promise(resolve => {

@@ -4,7 +4,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
-import {isInTmux, getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
+import {getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
 import {invalidBackendMessage} from './backend.ts';
 import type {
 	AgentSendResult,
@@ -13,15 +13,11 @@ import type {
 	TerminalBackend,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {createBackend, processBackendDeps} from './backends.ts';
+import {createBackend, processBackendDeps, railToolsFor} from './backends.ts';
 import {layoutInputs} from './layout-plan.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
-import {
-	StatusReporter,
-	statusReportWriter,
-	TUI_TMUX_DEPTH,
-} from './status-report.ts';
+import {StatusReporter, statusReportWriter} from './status-report.ts';
 import {
 	configExists,
 	getDefaultHomeConfigDir,
@@ -76,17 +72,13 @@ import {runOpenSpaceCommand} from './open-space-command.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {tuiLaunchCommand} from './tui-sessions.ts';
-import {
-	readTmuxVersion,
-	tmuxTooOldMessage,
-	tmuxVersionTooOld,
-} from './tmux-version.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
 import {
 	defaultRestartCommandDeps,
 	hardRestart,
-	restartRepo,
+	railNotSupported,
+	restartRail,
 } from './restart-command.ts';
 import {
 	protectedSessionNames,
@@ -265,7 +257,10 @@ if (cli.input.length === 1 && cli.input[0] === 'update') {
 	process.exit(
 		await runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
-			defaultUpdateCommandDeps(pappardelleDir),
+			defaultUpdateCommandDeps(pappardelleDir, {
+				name: backendName,
+				railTools: railToolsFor(backendName),
+			}),
 		),
 	);
 }
@@ -290,6 +285,11 @@ if (process.argv[2] === 'plugin') {
 }
 
 if (isRestart && cli.flags.hard) {
+	if (!railToolsFor(backendName)) {
+		console.log(railNotSupported('pappardelle restart --hard', backendName));
+		process.exit(1);
+	}
+
 	process.exit(
 		await hardRestart(cli.flags.yes ?? false, defaultRestartCommandDeps()),
 	);
@@ -402,7 +402,11 @@ if (backendChoice.name !== 'tmux') {
 }
 
 if (isRestart) {
-	process.exit(await restartRepo(repoName, defaultRestartCommandDeps()));
+	process.exit(
+		await restartRail(terminalBackend(daos), line => {
+			console.log(line);
+		}),
+	);
 }
 
 // Handle `pappardelle highlight STA-XXX`: record the request and exit
@@ -633,40 +637,27 @@ if (cli.input.length > 0) {
 	process.exit(status);
 }
 
-// Checked before the re-exec, where the message stays on screen; inside the
-// new session it would vanish with the pane.
-const tmuxVersionDone = startupTrace.current?.begin('tmux-version');
-const tmuxVersion = await readTmuxVersion();
-tmuxVersionDone?.();
-if (tmuxVersion && tmuxVersionTooOld(tmuxVersion.version)) {
-	const [headline, ...details] = tmuxTooOldMessage(tmuxVersion);
-	console.error(`\x1b[31m${headline}\x1b[0m`);
-	for (const line of details) console.error(line);
-	process.exit(1);
-}
-
 const backend = terminalBackend(daos);
 
 // Outside the program that owns the panes, the rail is started or found there
 // and this process only waits on it.
-if (cli.flags.layout) {
-	const entered = await backend.layout.enter({
-		command: tuiLaunchCommand({
-			execPath: process.execPath,
-			cliPath: cliFilePath(),
-			args: process.argv.slice(2),
-			home: homedir(),
-		}),
-		cwd: process.cwd(),
-		repo: repoName,
-	});
-	if (entered.kind === 'delegated') process.exit(entered.exitCode);
-	if (entered.kind === 'refused') {
-		const [headline, ...details] = entered.message.split('\n');
-		console.error(`\x1b[31m${headline}\x1b[0m`);
-		for (const line of details) console.error(line);
-		process.exit(1);
-	}
+const entered = await backend.layout.enter({
+	command: tuiLaunchCommand({
+		execPath: process.execPath,
+		cliPath: cliFilePath(),
+		args: process.argv.slice(2),
+		home: homedir(),
+	}),
+	cwd: process.cwd(),
+	repo: repoName,
+	laidOut: cli.flags.layout,
+});
+if (entered.kind === 'delegated') process.exit(entered.exitCode);
+if (entered.kind === 'refused') {
+	const [headline, ...details] = entered.message.split('\n');
+	console.error(`\x1b[31m${headline}\x1b[0m`);
+	for (const line of details) console.error(line);
+	process.exit(1);
 }
 
 let layout: LayoutSession | null = null;
@@ -877,7 +868,7 @@ const statusOutput: {current?: RendererOutput} = {};
 const statusReporter = new StatusReporter(
 	statusReportWriter(
 		() => statusOutput.current,
-		isInTmux() ? TUI_TMUX_DEPTH : 0,
+		backend.layout.statusReportDepth(),
 	),
 );
 const app = () => (

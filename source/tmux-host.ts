@@ -20,6 +20,7 @@ import type {PaneWidth} from './layout-sizing.ts';
 import {routeDrops} from './drop-routing.ts';
 import {createLogger} from './logger.ts';
 import {startupSessionEnvArgs, startupTrace} from './startup-trace.ts';
+import {TUI_TMUX_DEPTH} from './status-report.ts';
 import {
 	attachOuterSession,
 	closeCompanionSplitPanes,
@@ -51,6 +52,11 @@ import {
 	type PaneLayout,
 } from './tmux.ts';
 import type {WindowGeometry} from './tmux-geometry.ts';
+import {
+	readTmuxVersion,
+	tmuxTooOldMessage,
+	tmuxVersionTooOld,
+} from './tmux-version.ts';
 import {
 	closeTuiLayout,
 	paneRespawned,
@@ -158,7 +164,19 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 	const {env} = deps;
 	return {
 		async enter(launch) {
-			return env.tmux.socket
+			// Checked before the session is made, where the message stays on
+			// screen; inside the new session it would vanish with the pane.
+			const versionDone = startupTrace.current?.begin('tmux-version');
+			const version = await readTmuxVersion();
+			versionDone?.();
+			if (version && tmuxVersionTooOld(version.version)) {
+				return {
+					kind: 'refused',
+					message: tmuxTooOldMessage(version).join('\n'),
+				};
+			}
+
+			return env.tmux.socket || !launch.laidOut
 				? {kind: 'inside'}
 				: enterSession(launch, deps.tuiMarker);
 		},
@@ -204,6 +222,10 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 
 		popupAvailable() {
 			return env.tmux.socket !== null;
+		},
+
+		statusReportDepth() {
+			return env.tmux.socket ? TUI_TMUX_DEPTH : 0;
 		},
 	};
 }
@@ -318,6 +340,7 @@ export function tmuxLayoutSession(
 		async reconcile(zoomed, inputs): Promise<ReconcileOutcome> {
 			setSpaceCompanionWidth(spaceWidth(inputs));
 			try {
+				const previous = layout;
 				const reconciled = await reconcilePaneLayout(layout, zoomed, deps.run);
 				if (reconciled.layout === layout) {
 					const viewing = getCurrentlyViewingSpace();
@@ -331,6 +354,7 @@ export function tmuxLayoutSession(
 
 				return {
 					kind: 'reconciled',
+					rebuilt: reconciled.layout !== previous,
 					dimensions: reconciled.dimensions,
 					plan: planOf(reconciled.geometry, layout, reconciled.stacked),
 					companionColumns: companionColumnWidth(reconciled.geometry, layout),

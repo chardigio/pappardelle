@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {unreachable} from '../../test/helpers/unreachable.ts';
 import {spawnSync} from 'node:child_process';
 import {openPopup, type ShowPopup} from './host.ts';
 import type {PopupActions, PopupSpec} from './spec.ts';
@@ -102,6 +103,20 @@ test('without tmux the popup is unavailable and nothing is shown', async () => {
 
 	expect(outcome).toBe('unavailable');
 	expect(shown).toBe(false);
+});
+
+test('in a herdr pane that inherited TMUX the popup is unavailable', async () => {
+	for (const pane of [{HERDR_PANE_ID: 'w1:p1'}, {HC_TERMINAL_ID: 't9'}]) {
+		const outcome = await openPopup(
+			CONFIRM,
+			{},
+			{
+				env: {TMUX: '/tmp/tmux-1/default,1,0', ...pane},
+				show: async () => unreachable('no popup opens in a herdr pane'),
+			},
+		);
+		expect(outcome).toBe('unavailable');
+	}
 });
 
 test('a popup that cannot be shown is unavailable', async () => {
