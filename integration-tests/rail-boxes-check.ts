@@ -57,6 +57,7 @@ async function mount(width = 80, height = 40) {
 			daos: daos!,
 			backend: createBackend('tmux', processBackendDeps(daos!)),
 			layout: null,
+			isStandalone: false,
 			commitSha: 'fixture',
 			installedVersion: null,
 			statusReporter: new StatusReporter(() => true),

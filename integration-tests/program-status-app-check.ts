@@ -107,6 +107,7 @@ try {
 			daos,
 			backend: createBackend('tmux', processBackendDeps(daos)),
 			layout: null,
+			isStandalone: false,
 			commitSha: 'fixture',
 			installedVersion: null,
 			statusReporter: new StatusReporter(sequence => {
