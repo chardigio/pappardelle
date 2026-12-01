@@ -183,7 +183,9 @@ tmux kill-server
 
 ### Other terminal backends
 
-tmux is the default. `backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. Some things work only under tmux: typing without Enter, the draft check before a send, `companion width`, the sous-chef key, [program resume](#program-resume), `restart` and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
+tmux is the default and the supported backend. The herdr integration (`herdr` and `herdr-app`) is experimental: it has known gaps, and its behaviour may change between releases.
+
+`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. Some things work only under tmux: typing without Enter, the draft check before a send, `companion width`, the sous-chef key, [program resume](#program-resume), `restart` and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
 
 ## Program resume
 
@@ -516,21 +518,21 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 ### Prerequisites
 
-| Tool                                                                   | Required   | Install                                                                                             |
-| ---------------------------------------------------------------------- | ---------- | --------------------------------------------------------------------------------------------------- |
-| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                           |
-| git                                                                    | Yes        | `brew install git`                                                                                  |
-| tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                |
-| jq                                                                     | Yes        | `brew install jq`                                                                                   |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes        | `curl -fsSL https://claude.ai/install.sh \| bash`                                                   |
-| [linctl](https://github.com/raegislabs/linctl)                         | Optional   | `brew tap raegislabs/linctl && brew install linctl` (for Linear)                                    |
-| [gh](https://cli.github.com/)                                          | Optional   | `brew install gh` (for GitHub)                                                                      |
-| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional   | `brew install glab` (for GitLab)                                                                    |
-| [acli](https://developer.atlassian.com/)                               | Optional   | `brew tap atlassian/homebrew-acli && brew install acli` (for Jira)                                  |
-| [bd](https://github.com/gastownhall/beads)                             | Optional   | See the beads install docs (for Beads)                                                              |
-| [hc](https://herdr.dev) (herdr-core)                                   | Optional   | `curl -fsSL https://releases.herdr.dev/core/install.sh \| sh` (for `backend: herdr` or `herdr-app`) |
-| [herdr](https://herdr.dev)                                             | Optional   | `brew install herdr` (for `backend: herdr`)                                                         |
-| [Herdr](https://herdr.dev)                                             | Optional   | `brew install --cask herdr-app` (for `backend: herdr-app`)                                          |
+| Tool                                                                   | Required   | Install                                                                                                           |
+| ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                                         |
+| git                                                                    | Yes        | `brew install git`                                                                                                |
+| tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
+| jq                                                                     | Yes        | `brew install jq`                                                                                                 |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes        | `curl -fsSL https://claude.ai/install.sh \| bash`                                                                 |
+| [linctl](https://github.com/raegislabs/linctl)                         | Optional   | `brew tap raegislabs/linctl && brew install linctl` (for Linear)                                                  |
+| [gh](https://cli.github.com/)                                          | Optional   | `brew install gh` (for GitHub)                                                                                    |
+| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional   | `brew install glab` (for GitLab)                                                                                  |
+| [acli](https://developer.atlassian.com/)                               | Optional   | `brew tap atlassian/homebrew-acli && brew install acli` (for Jira)                                                |
+| [bd](https://github.com/gastownhall/beads)                             | Optional   | See the beads install docs (for Beads)                                                                            |
+| [hc](https://herdr.dev) (herdr-core)                                   | Optional   | `curl -fsSL https://releases.herdr.dev/core/install.sh \| sh` (for `backend: herdr` or `herdr-app`, experimental) |
+| [herdr](https://herdr.dev)                                             | Optional   | `brew install herdr` (for `backend: herdr`, experimental)                                                         |
+| [Herdr](https://herdr.dev)                                             | Optional   | `brew install --cask herdr-app` (for `backend: herdr-app`, experimental)                                          |
 
 ### Manual installation
 

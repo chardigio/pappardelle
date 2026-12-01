@@ -1114,8 +1114,10 @@ auto_remove_when_done?: boolean;
 
 The top-level `backend` chooses what runs each space's agent, companion and splits, and where the rail shows them: `tmux` (the default), `herdr` or `herdr-app`. `PAPPARDELLE_BACKEND` overrides it for one run, so `PAPPARDELLE_BACKEND=herdr pappardelle` tries a backend without editing a config.
 
+`tmux` is the default and the supported backend. `herdr` and `herdr-app` are experimental: some things work only under tmux (see the table below), and their behaviour may change between releases.
+
 ```yaml
-backend: herdr # default: tmux
+backend: herdr # experimental; default: tmux
 ```
 
 ```typescript

@@ -440,9 +440,10 @@ export interface PappardelleConfig {
 	/** Optional CLI and model for the approval classifier gate used by `pappardelle answer`. */
 	approval_classifier?: ApprovalClassifierConfig;
 	/**
-	 * Which terminal backend the rail drives: `tmux` (the default), `herdr`
-	 * (herdr-core terminals in a `herdr` workspace), or `herdr-app` (the
-	 * Herdr desktop window, which owns the panes itself).
+	 * Which terminal backend the rail drives: `tmux` (the default and
+	 * supported one), or the experimental `herdr` (herdr-core terminals in a
+	 * `herdr` workspace) and `herdr-app` (the Herdr desktop window, which
+	 * owns the panes itself).
 	 * The `PAPPARDELLE_BACKEND` environment variable overrides this per run.
 	 */
 	backend?: TerminalBackendName;

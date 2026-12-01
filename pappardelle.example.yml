@@ -22,10 +22,11 @@ default_emoji: ''
 team_prefix: ENG
 
 # Which terminal backend runs each space's programs and shows them.
-#   tmux       (default) the pappardelle-<repo> session plus tmux sessions per space
-#   herdr      herdr-core (hc) terminals shown in a herdr workspace; needs hc and herdr
-#   herdr-app  herdr-core (hc) terminals shown in the Herdr window; needs hc, and
-#              Pappardelle started from a pane in that window
+#   tmux       (default, supported) the pappardelle-<repo> session plus tmux sessions per space
+#   herdr      (experimental) herdr-core (hc) terminals shown in a herdr workspace;
+#              needs hc and herdr
+#   herdr-app  (experimental) herdr-core (hc) terminals shown in the Herdr window;
+#              needs hc, and Pappardelle started from a pane in that window
 # PAPPARDELLE_BACKEND=<name> overrides this for a single run. Any other value is
 # an error. What works only under tmux: pappardelle-config.md, "Terminal backend".
 # backend: herdr

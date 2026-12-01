@@ -15,7 +15,7 @@ Pappardelle gives each issue a git worktree, an agent session (Claude, or the ag
 
 - `PAPPARDELLE_SPACE` is the key of your space, such as `STA-696` or `pappardelle-dq9`. The main checkout's session has no `PAPPARDELLE_SPACE`; its key is `main`
 - `PAPPARDELLE_MAIN_REPO_ROOT` is the main checkout
-- `PAPPARDELLE_BACKEND` names the terminal backend: `tmux`, `herdr` or `herdr-app`
+- `PAPPARDELLE_BACKEND` names the terminal backend: `tmux` (the default and supported one), or the experimental `herdr` or `herdr-app`
 - Each space has a worktree, an agent and a companion. Each companion split runs on its own, and the TUI shows it in a pane beside the companion. Splits show only in the TUI, not in the terminal launchers
 - Under `tmux`, the agent, companion and each split are tmux sessions on Pappardelle's inner socket, and the TUI runs in the session `pappardelle-{repo}` on the default tmux server
 - Under `herdr` and `herdr-app`, they are herdr-core (`hc`) terminals, shown in a herdr workspace or the Herdr window. The `tmux` and `panes` fields of `space_get` are null
