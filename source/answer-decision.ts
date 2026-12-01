@@ -313,6 +313,25 @@ export function decideAnswer(
 		};
 	}
 
+	// A digit picks an option on its own, so a number the prompt doesn't show,
+	// or one of two digits on a prompt that could not be read, would type
+	// keys that answer something else.
+	const listed =
+		report.state === 'question'
+			? report.question?.options
+			: permission?.options;
+	if (listed && !listed.some(option => option.number === chosen))
+		return {
+			kind: 'error',
+			exit: 1,
+			message: `${key}'s prompt has no option ${chosen}`,
+		};
+	if (!listed && chosen > 9)
+		return {
+			kind: 'error',
+			exit: 1,
+			message: `Option ${chosen} can't be picked on ${key}'s prompt, which could not be read: only 1 to 9 are typed as one key. Check it with \`pappardelle screen ${key}\``,
+		};
 	const pressed = numberKeys(chosen);
 	if (report.state === 'question') {
 		const label = report.question?.options.find(

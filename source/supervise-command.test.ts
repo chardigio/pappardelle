@@ -600,6 +600,29 @@ test("don't-ask-again is an error even for a command inside the space", async ()
 	expect(h.pressed).toStrictEqual([['2']]);
 });
 
+test('an option the prompt does not list is refused, and one above 9 on a prompt that could not be read, with nothing pressed', async () => {
+	const listed = harness([permission('ls')]);
+	expect(await listed.run('answer', 'STA-1', '--option', '12', '--force')).toBe(
+		1,
+	);
+	expect(listed.pressed).toStrictEqual([]);
+	expect(listed.err.at(-1)).toBe("STA-1's prompt has no option 12");
+
+	const unread = harness(['a prompt the parser does not know'], {
+		hookStatus: {status: 'waiting_for_approval', lastUpdate: Date.now()},
+	});
+	expect(await unread.run('answer', 'STA-1', '--option', '12', '--force')).toBe(
+		1,
+	);
+	expect(unread.pressed).toStrictEqual([]);
+	expect(unread.err.at(-1)).toBe(
+		"Option 12 can't be picked on STA-1's prompt, which could not be read: only 1 to 9 are typed as one key. Check it with `pappardelle screen STA-1`",
+	);
+	// One digit is still one key, typed though the prompt can't be read.
+	await unread.run('answer', 'STA-1', '--option', '2', '--force');
+	expect(unread.pressed).toStrictEqual([['2']]);
+});
+
 test('a Codex command is approved with its y key, wherever the highlight is, and a relative delete held', async () => {
 	const h = harness([fixture('codex-permission-command')]);
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
