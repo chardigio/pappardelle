@@ -1,5 +1,5 @@
 import {execFileSync, spawn, spawnSync} from 'node:child_process';
-import {mkdirSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {expect} from 'bun:test';
 import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
@@ -15,6 +15,7 @@ import {
 	sessionExists,
 } from './tmux.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
+import {outerSessionEnvArgs} from './tmux-host.ts';
 import {closeTuiLayout, reviveTui} from './tui-sessions.ts';
 
 function privateDefaultServer(): void {
@@ -288,5 +289,44 @@ tmuxTest(
 				);
 			},
 		);
+	},
+);
+
+// A server that already runs gives a new session its own environment, not
+// the caller's: `PAPPARDELLE_BACKEND=tmux pappardelle` would rerun the rail
+// on whatever backend the server or config names.
+tmuxTest(
+	"the rail's new session runs on tmux whatever the server it joins was started with",
+	async () => {
+		const dir = tempDir('pappardelle-tmux-');
+		const tmux = tmuxOn(join(dir, 's'));
+		teardown(() => tmux('kill-server'));
+		expect(
+			tmux(
+				'new-session',
+				'-d',
+				'-s',
+				'first',
+				'-e',
+				'PAPPARDELLE_BACKEND=herdr',
+				'sleep 30',
+			).status,
+		).toBe(0);
+		tmux('set-environment', '-g', 'PAPPARDELLE_BACKEND', 'herdr');
+
+		const seen = join(dir, 'backend');
+		const [command, ...rest] = newOuterSessionArgs(
+			'pasta',
+			outerSessionEnvArgs(),
+			`printenv PAPPARDELLE_BACKEND > ${seen}; sleep 30`,
+		);
+		expect(tmux(command!, '-d', ...rest).status).toBe(0);
+
+		await until(() => existsSync(seen) && readFileSync(seen, 'utf8') !== '', {
+			what: 'the rail command to write its backend',
+			frame: () => (existsSync(seen) ? readFileSync(seen, 'utf8') : ''),
+			intervalMs: 50,
+		});
+		expect(readFileSync(seen, 'utf8').trim()).toBe('tmux');
 	},
 );

@@ -100,6 +100,16 @@ function exitCodeOf(result: ReturnType<typeof spawnSync>): number {
 }
 
 /**
+ * The env the rail's own session runs its command with. A server that already
+ * runs gives a new session its own env, not this process's, so the backend
+ * this process resolved is passed on, as a `PAPPARDELLE_BACKEND` set for one
+ * run must hold for the rail it starts.
+ */
+export function outerSessionEnvArgs(): string[] {
+	return [...startupSessionEnvArgs(), '-e', 'PAPPARDELLE_BACKEND=tmux'];
+}
+
+/**
  * Outside tmux, the rail runs in its repo's own session: an existing one is
  * attached (its dead TUI rerun first), else one is made around `launch`.
  */
@@ -114,7 +124,7 @@ function enterSession(
 			session: existing,
 			command: launch.command,
 			cwd: launch.cwd,
-			envArgs: startupSessionEnvArgs(),
+			envArgs: outerSessionEnvArgs(),
 			markerPaneId: tuiMarker.read()?.paneId ?? null,
 		});
 		// The session is created again instead, which can race the server's
@@ -137,7 +147,7 @@ function enterSession(
 
 	const tmuxArgs = newOuterSessionArgs(
 		launch.repo,
-		startupSessionEnvArgs(),
+		outerSessionEnvArgs(),
 		launch.command,
 	);
 	outerDone?.();
