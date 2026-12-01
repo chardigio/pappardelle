@@ -5,7 +5,7 @@ import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
 import {getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
-import {invalidBackendMessage} from './backend.ts';
+import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
 import {
 	pressAgentKeys,
 	submitPrompt,
@@ -223,19 +223,20 @@ if (process.argv[2] === 'companion') {
 }
 
 const backendChoice = resolveBackend(process.env);
-if (backendChoice.kind !== 'chosen') {
+
+/** The backend this process drives; a verb that needs one exits on an invalid name. */
+function chosenBackendName(): TerminalBackendName {
+	if (backendChoice.kind === 'chosen') return backendChoice.name;
 	console.error(invalidBackendMessage(backendChoice));
 	process.exit(2);
 }
-
-const backendName = backendChoice.name;
 
 /** The backend this process drives, reaching the spaces `daos` stores. */
 function terminalBackend(
 	daos: StateDaos,
 	options: Parameters<typeof processBackendDeps>[1] = {},
 ): TerminalBackend {
-	return createBackend(backendName, processBackendDeps(daos, options));
+	return createBackend(chosenBackendName(), processBackendDeps(daos, options));
 }
 
 // Dispatched before meow for the same reason as `companion`: their flags
@@ -250,7 +251,7 @@ if (isSuperviseVerb(process.argv[2])) {
 	await exitAfterFlush(
 		await runSuperviseCommand(
 			process.argv.slice(2),
-			defaultSuperviseDeps(resolveCliSpaceKey, backendName, daos),
+			defaultSuperviseDeps(resolveCliSpaceKey, chosenBackendName(), daos),
 		),
 	);
 }
@@ -292,13 +293,23 @@ if (cli.input.length === 1 && cli.input[0] === 'update') {
 	process.exit(
 		await runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
-			defaultUpdateCommandDeps(pappardelleDir, {
-				name: backendName,
-				railTools: railToolsFor(backendName),
-			}),
+			defaultUpdateCommandDeps(
+				pappardelleDir,
+				backendChoice.kind === 'chosen'
+					? {
+							kind: 'chosen',
+							backend: {
+								name: backendChoice.name,
+								railTools: railToolsFor(backendChoice.name),
+							},
+						}
+					: {kind: 'invalid', message: invalidBackendMessage(backendChoice)},
+			),
 		),
 	);
 }
+
+const backendName = chosenBackendName();
 
 // The detached half of a self-close. Its cwd is the main repo root and its key
 // is already resolved, and the worktree it was asked from may be gone.
@@ -432,8 +443,8 @@ const {repoName, daos} = bootstrapRepo();
 bootstrapDone?.();
 
 // Logged once, so a bug report says which pane backend was in play.
-if (backendChoice.name !== 'tmux') {
-	createLogger('cli').info(`Terminal backend: ${backendChoice.name}`);
+if (backendName !== 'tmux') {
+	createLogger('cli').info(`Terminal backend: ${backendName}`);
 }
 
 if (isRestart) {
@@ -658,7 +669,7 @@ if (cli.input.length > 0) {
 		agentProfileName: agentProfile,
 		resume: cli.flags.resume ?? worktreeOnDisk(normalizedIssueKey),
 		cwd: getRepoRoot(),
-		env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendChoice.name),
+		env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendName),
 		registry: daos.registry,
 		waitForAgent: cli.flags.wait
 			? async (issueKey, since) => {

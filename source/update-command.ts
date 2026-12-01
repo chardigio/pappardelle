@@ -24,10 +24,14 @@ import {resolveDisplayVersion, runUpdateScript} from './update-check.ts';
 // may be several TUIs (one per repo) still on the old build, so the user
 // decides whether to restart them.
 
+export type RailChoice =
+	| {kind: 'chosen'; backend: RailBackend}
+	| {kind: 'invalid'; message: string};
+
 export type UpdateCommandDeps = {
 	installedVersion: string | null;
-	/** Restarting running TUIs goes through its rail tools. */
-	rail: RailBackend;
+	/** Restarting running TUIs goes through its rail tools; an invalid backend has none to name. */
+	rail: RailChoice;
 	runInstaller: () => number;
 	tmux: OuterTmuxRunner;
 	repoStateRoot: string;
@@ -55,9 +59,16 @@ export async function runUpdateCommand(
 
 	const status = deps.runInstaller();
 	if (status !== 0) return status;
-	if (!deps.rail.railTools) {
+	if (deps.rail.kind === 'invalid') {
+		if (!options.restartTuis) return 0;
+		deps.print(`Not restarting the running TUIs: ${deps.rail.message}`);
+		return 2;
+	}
+
+	const {backend} = deps.rail;
+	if (!backend.railTools) {
 		deps.print(
-			`${railNotSupported('Restarting the running TUIs', deps.rail.name)}. Quit each with q and relaunch.`,
+			`${railNotSupported('Restarting the running TUIs', backend.name)}. Quit each with q and relaunch.`,
 		);
 		return options.restartTuis ? 1 : 0;
 	}
@@ -98,7 +109,7 @@ export async function runUpdateCommand(
 
 export function defaultUpdateCommandDeps(
 	pappardelleDir: string,
-	rail: RailBackend,
+	rail: RailChoice,
 ): UpdateCommandDeps {
 	const {version, isDev} = resolveDisplayVersion(pappardelleDir);
 	const daosFor = stateDaosByRepo();
