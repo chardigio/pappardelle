@@ -143,11 +143,12 @@ async function storedPhase(
 	if (lookup.kind !== 'unknown') return lookup;
 	// The registry lacks a space idow is still setting up wherever idow does
 	// not register it as it starts: without lifecycle records it is added only
-	// once idow finishes, and idow run by hand never registers it. Its running
-	// programs are what show such a space exists.
-	const live = await backend.runtime.liveSpaces(repo);
-	if (live.kind === 'unavailable') return live;
-	if (live.keys.has(key)) return {kind: 'phase', phase: 'starting'};
+	// once idow finishes, and idow run by hand never registers it. A running
+	// agent is what shows such a space exists.
+	const agent = await backend.runtime.agentFacts({repo, key});
+	if (agent.kind === 'unavailable') return agent;
+	if (agent.kind === 'agent' && !agent.facts.exited)
+		return {kind: 'phase', phase: 'starting'};
 	return state ? {kind: 'phase', phase: 'closed'} : {kind: 'unknown'};
 }
 

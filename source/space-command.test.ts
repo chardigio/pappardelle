@@ -18,7 +18,7 @@ import {
 } from '../test/helpers/state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import {createBackend, readBackendEnv} from './backends.ts';
-import {KIND_LABEL, REPO_LABEL, SPACE_LABEL} from './herdr/terminals.ts';
+import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {
 	AGENT_PANE_FORMAT,
 	type ProgramStatusDao,
@@ -29,7 +29,11 @@ import {
 	type SpaceCommandDeps,
 	type SpaceDaos,
 } from './space-command.ts';
-import {newSpaceIdentity, worktreePathFor} from './space-identity.ts';
+import {
+	newSpaceIdentity,
+	sessionNamesFor,
+	worktreePathFor,
+} from './space-identity.ts';
 import {stateDbPath} from './state-db.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 
@@ -361,16 +365,13 @@ storeTest(
 
 test('an unregistered key with a live agent under herdr-core is starting, with no tmux fields', async () => {
 	const state = stateOf();
+	const session = sessionNamesFor('STA-5', state.repo).agent;
 	const {core} = await terminalCore([
 		{
-			name: 'agent-sta-5',
+			name: terminalName(session),
 			cwd: '/wt',
 			state: 'live',
-			labels: {
-				[SPACE_LABEL]: 'STA-5',
-				[KIND_LABEL]: 'agent',
-				[REPO_LABEL]: state.repo,
-			},
+			labels: terminalLabels(session, 'agent', state.repo, 'STA-5'),
 		},
 	]);
 	const backend = createBackend('herdr', {
