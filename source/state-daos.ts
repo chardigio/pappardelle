@@ -131,6 +131,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		stateDir,
 		socketPath,
 		statusClient,
+		dbPath,
 	});
 	const spaceIdentities = new SqliteSpaceIdentityDao(openDb, identityDefaults);
 	return {

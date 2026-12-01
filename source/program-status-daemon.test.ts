@@ -134,6 +134,7 @@ test('with no daemon running a pane reads as unpublished, a remove revokes its l
 		stateDir,
 		socketPath,
 		statusClient: client,
+		dbPath: path.join(stateDir, 'state.db'),
 	});
 	const leases = programStatusDir('repo', stateDir);
 	mkdirSync(leases, {recursive: true});

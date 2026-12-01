@@ -13,27 +13,22 @@ import {
 	watchResume,
 } from './resume-monitor.ts';
 import {DEFAULT_STATE_DIR, stateDbPath, statusSocketPath} from './state-db.ts';
-import {parseResumePaneId} from './program-resume.ts';
 import {StatusClient} from './status-client.ts';
 
 // This entry runs once per agent launch and stays up for the life of each
 // agent pane, and once per companion pane for its resume records.
 
 async function attach(args: string[]): Promise<number> {
-	const [repo, key, session, socket, resumePane, monitorTokenFile] = args;
+	const [repo, key, session, socket, monitorTokenFile] = args;
 	if (!repo || !key || !session) return 1;
-	const pane = resumePane ? parseResumePaneId(resumePane) : undefined;
 	const socketPath = statusSocketPath();
 	await createProgramStatusDao({
 		repo,
 		stateDir: DEFAULT_STATE_DIR,
 		socketPath,
 		statusClient: new StatusClient(socketPath),
-	}).attach(key, session, socket, undefined, {
-		pane: pane ?? {kind: 'agent'},
-		monitorTokenFile: monitorTokenFile || undefined,
 		dbPath: stateDbPath(),
-	});
+	}).attach(key, session, socket, undefined, monitorTokenFile || undefined);
 	return 0;
 }
 

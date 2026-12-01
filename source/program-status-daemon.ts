@@ -8,7 +8,6 @@ import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {createLogger} from './logger.ts';
 import {
 	type LocatedStatusPane,
-	type MonitorResume,
 	checkedProgramSnapshot,
 	listStatusPanes,
 	markerPid,
@@ -46,6 +45,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		readonly dir: string,
 		readonly socketPath: string,
 		private readonly client: StatusClient,
+		/** The state database the agent panes' resume records are in. */
+		private readonly dbPath: string,
 	) {}
 
 	async attach(
@@ -53,10 +54,17 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		session: string,
 		socket?: string,
 		run?: StatusTmuxRunner,
-		resume?: MonitorResume,
+		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {
 		const panes = await listStatusPanes(socket, run);
-		return this.monitor(key, session, panes.get(session), socket, run, resume);
+		return this.monitor(
+			key,
+			session,
+			panes.get(session),
+			socket,
+			run,
+			monitorTokenFile,
+		);
 	}
 
 	async monitor(
@@ -65,7 +73,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		located: LocatedStatusPane | undefined,
 		socket = statusSocket(),
 		run: StatusTmuxRunner = runStatusTmux,
-		resume?: MonitorResume,
+		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {
 		const {repo, dir} = this;
 		try {
@@ -108,16 +116,18 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				// pipe-pane starts the monitor with the tmux server's environment,
 				// which may name another socket than this process uses.
 				this.socketPath,
-				...(resume
-					? resumeWatchArgv({
-							...resume,
-							repo,
-							key,
-							panePid: Number(pane.pid),
-							tmuxPaneId: pane.id,
-							tmuxSocket: socket,
-						})
-					: []),
+				// Attached again without a launch, it still looks after the
+				// pane's records, dropping them as their owners exit.
+				...resumeWatchArgv({
+					repo,
+					key,
+					pane: {kind: 'agent'},
+					panePid: Number(pane.pid),
+					tmuxPaneId: pane.id,
+					tmuxSocket: socket,
+					monitorTokenFile,
+					dbPath: this.dbPath,
+				}),
 			]
 				.map(value => shellQuoteStatus(value))
 				.join(' ');
@@ -228,12 +238,14 @@ export function createProgramStatusDao(options: {
 	stateDir: string;
 	socketPath: string;
 	statusClient: StatusClient;
+	dbPath: string;
 }): ProgramStatusDao {
 	return new DaemonProgramStatusDao(
 		options.repo,
 		programStatusDir(options.repo, options.stateDir),
 		options.socketPath,
 		options.statusClient,
+		options.dbPath,
 	);
 }
 

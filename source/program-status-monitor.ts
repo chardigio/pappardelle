@@ -18,11 +18,7 @@ import {
 	type ProgramStatusInfo,
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
-import type {
-	MonitorStop,
-	ResumeWatchArgs,
-	ResumeWatcher,
-} from './resume-monitor.ts';
+import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
 
 const execute = promisify(execFile);
 const log = createLogger('program-status');
@@ -295,12 +291,6 @@ export async function listStatusPanes(
 	}
 }
 
-/** What a launch hands the agent pane's monitor for its resume records. */
-export type MonitorResume = Pick<
-	ResumeWatchArgs,
-	'pane' | 'monitorTokenFile' | 'dbPath'
->;
-
 /** The status snapshots of one repo's agent panes. */
 export interface ProgramStatusDao {
 	/**
@@ -312,7 +302,11 @@ export interface ProgramStatusDao {
 		session: string,
 		socket?: string,
 		run?: StatusTmuxRunner,
-		resume?: MonitorResume,
+		/**
+		 * The launch's one-shot token file for the pane's resume records.
+		 * Without one, the monitor keeps the stored records but records nothing.
+		 */
+		monitorTokenFile?: string,
 	): Promise<StatusPane | null>;
 	/** `attach` for a pane already found by `listStatusPanes`. */
 	monitor(
@@ -321,7 +315,7 @@ export interface ProgramStatusDao {
 		located: LocatedStatusPane | undefined,
 		socket?: string,
 		run?: StatusTmuxRunner,
-		resume?: MonitorResume,
+		monitorTokenFile?: string,
 	): Promise<StatusPane | null>;
 	/** Whether the monitor of this pane generation may still publish. */
 	monitored(key: string, generation: string): boolean;

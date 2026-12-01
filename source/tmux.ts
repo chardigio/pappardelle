@@ -4759,13 +4759,7 @@ async function attachStartupMonitor(
 			session,
 			statusSocket(),
 			run,
-			// Attached again without a launch, it still looks after the pane's
-			// records, dropping them as their owners exit.
-			{
-				pane: {kind: 'agent'},
-				monitorTokenFile: launch?.monitorTokenFile,
-				dbPath: stateDaos!.dbPath,
-			},
+			launch?.monitorTokenFile,
 		);
 		done?.(pane && !pane.dead ? 'ok' : 'unavailable');
 	} catch (error) {

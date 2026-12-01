@@ -485,7 +485,7 @@ fi
 if [[ ${#STATUS_MONITOR[@]} -gt 0 ]]; then
     # A new agent pane's monitor also keeps its resume records.
     resume_args=()
-    [[ -n "$RESUME_MONITOR_TOKEN" ]] && resume_args=(agent "$RESUME_MONITOR_TOKEN")
+    [[ -n "$RESUME_MONITOR_TOKEN" ]] && resume_args=("$RESUME_MONITOR_TOKEN")
     "${STATUS_MONITOR[@]}" attach "$REPO_NAME" "$ISSUE_KEY" "$AGENT_SESSION" "$PAPPARDELLE_TMUX_SOCKET" "${resume_args[@]}" || true
 fi
 STATUS_GATE="$(tmux "${TMUX_SOCKET_ARGS[@]}" show-option -qv -t "=$AGENT_SESSION:" "$STARTUP_GATE_OPTION")"
