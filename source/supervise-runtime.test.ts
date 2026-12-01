@@ -2,13 +2,16 @@ import {readStatus} from '../test/helpers/tmux-status.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
-import {connection} from '../test/helpers/fake-terminal-core.ts';
+import {connection, terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {publishSnapshot, snapshotOf} from '../test/helpers/program-status.ts';
 import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {setTestEnv} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {createBackend, readBackendEnv} from './backends.ts';
 import {parseStatusPane} from './program-status-monitor.ts';
+import {runSuperviseCommand} from './supervise-command.ts';
 import {
 	defaultSuperviseDeps,
 	readAgyQuota,
@@ -54,6 +57,49 @@ test('a supervised wait ends early when a hook status or a native status changes
 			);
 		})) < 2000,
 	).toBe(true);
+});
+
+test("a wait under herdr wakes on the agent's own report, not the next screen poll", async () => {
+	const state = testState();
+	const fake = await terminalCore();
+	setTestEnv('HC_SOCKET', fake.socket);
+	const out: string[] = [];
+	const deps = {
+		...defaultSuperviseDeps(raw => raw, 'herdr', state.daos),
+		out(text: string) {
+			out.push(text);
+		},
+		err(text: string) {
+			out.push(text);
+		},
+	};
+	const space = {repo: deps.repo(), key: 'STA-1'};
+	await deps.runtime.ensureAgent(space, {
+		kind: 'start',
+		prepare: async () => ({
+			kind: 'prepared',
+			launch: {argv: ['codex'], cwd: tempDir('wait-'), env: {}},
+		}),
+	});
+
+	const started = performance.now();
+	let ended = Number.POSITIVE_INFINITY;
+	const waiting = runSuperviseCommand(
+		['wait', 'STA-1', '--until', 'blocked', '--timeout', '30'],
+		deps,
+	).then(() => {
+		ended = performance.now();
+	});
+	await until(() => fake.methods.includes('events.subscribe'));
+	fake.report(fake.terminals[0]!.address, {
+		state: 'blocked',
+		kind: 'permission',
+		app: 'codex',
+	});
+	await until(() => ended < Number.POSITIVE_INFINITY, {timeoutMs: 1500});
+	await waiting;
+	expect(ended - started).toBeLessThan(1500);
+	expect(out.join('\n')).toContain('STA-1: permission');
 });
 
 test('readAgyQuota strips PAPPARDELLE_* and TMUX*, expands ~/, forwards env/unset/model, and handles errors', async () => {

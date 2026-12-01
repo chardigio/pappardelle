@@ -26,8 +26,8 @@ const STATUS_EVENTS = new Set([
 /**
  * Subscribes to `repo`'s agent terminals on a connection of its own and calls
  * `listener` with a space key each time one's report may have changed. A
- * dropped subscription (the core stopped) is made again; on each one every
- * agent counts as changed, since events in between were missed.
+ * dropped subscription (the core stopped) is made again, and every agent
+ * then counts as changed, since events in between were missed.
  */
 export function watchAgentReports(
 	connect: () => CoreEvents,
@@ -41,12 +41,16 @@ export function watchAgentReports(
 	let unlisten: Array<() => void> = [];
 	const spaces = new Map<string, string>();
 
-	const learn = (terminals: readonly EventTerminal[]) => {
+	let subscriptions = 0;
+	const learn = (
+		terminals: readonly EventTerminal[],
+		{changed}: {changed: boolean},
+	) => {
 		for (const terminal of terminals) {
 			const key = terminal.labels?.[SPACE_LABEL];
 			if (key) {
 				spaces.set(terminal.address, key);
-				listener(key);
+				if (changed) listener(key);
 			}
 		}
 	};
@@ -55,7 +59,9 @@ export function watchAgentReports(
 		// A subscriber that fell behind lost events, so every agent may have changed.
 		if (method === 'missed') {
 			for (const key of new Set(spaces.values())) listener(key);
-			learn((params as {terminals?: EventTerminal[]}).terminals ?? []);
+			learn((params as {terminals?: EventTerminal[]}).terminals ?? [], {
+				changed: true,
+			});
 			return;
 		}
 
@@ -67,7 +73,7 @@ export function watchAgentReports(
 		};
 		if (!event.terminal || !STATUS_EVENTS.has(event.type)) return;
 		if (event.type === 'created' && event.data) {
-			learn([{...event.data, address: event.terminal}]);
+			learn([{...event.data, address: event.terminal}], {changed: true});
 			return;
 		}
 
@@ -94,7 +100,10 @@ export function watchAgentReports(
 		);
 		if (stopped || connection !== current) return;
 		if (subscribed.ok) {
-			learn(subscribed.value.terminals ?? []);
+			// What the first snapshot shows is where watching starts; a later one
+			// follows a gap whose events were missed.
+			learn(subscribed.value.terminals ?? [], {changed: subscriptions > 0});
+			subscriptions++;
 		} else {
 			current.close();
 			later();

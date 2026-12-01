@@ -46,6 +46,7 @@ import {
 } from './supervise-command.ts';
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {createLogger} from './logger.ts';
+import {firstChange} from './status-client.ts';
 import {
 	getWorktreePath,
 	supervisedInnerTmuxRunner,
@@ -378,10 +379,14 @@ export function defaultSuperviseDeps(
 			});
 		},
 		async waitForStatusChange(ms) {
-			await Promise.race([
-				claudeStatus.waitForChange(ms),
-				programStatus.waitForChange(ms),
-			]);
+			await firstChange(listener => {
+				const stopHooks = claudeStatus.watch(listener);
+				const stopReports = runtime.watchReports(getRepoName(), listener);
+				return () => {
+					stopHooks();
+					stopReports();
+				};
+			}, ms);
 		},
 		async send(key, text) {
 			const result = await submitPrompt(runtime, space(key), text);

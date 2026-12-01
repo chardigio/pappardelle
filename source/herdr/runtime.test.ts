@@ -173,7 +173,7 @@ test('a report watch subscribes again after the core restarts, and stops when as
 		key => heard.push(key),
 		10,
 	);
-	await until(() => heard.length > 0);
+	await until(() => fake.methods.includes('events.subscribe'));
 
 	fake.restart();
 	fake.drop();
