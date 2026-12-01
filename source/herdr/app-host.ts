@@ -134,19 +134,19 @@ type SplitPane = {name: string; pane: string; address: string};
 
 type ViewerRole = 'agent' | 'companion';
 
-let messageRuns = 0;
-
 /**
  * A terminal holding `text` on screen, for a viewer pane to show in place of
  * a space. It carries no `herdr.space`, so the window makes no pane of it.
+ * `run` numbers this session's messages, so no two share a name.
  */
 async function runMessage(
 	text: string,
+	run: number,
 	railTerminal: string,
 	core: Core,
 ): Promise<HerdrResult<TerminalFacts>> {
 	const ran = await core.call<{address: string}>('terminal.run', {
-		name: `pappardelle-message-${process.pid}-${++messageRuns}`,
+		name: `pappardelle-message-${process.pid}-${run}`,
 		cwd: tmpdir(),
 		argv: viewerCommand({kind: 'message', text}),
 		labels: {[VIEWER_LABEL]: railTerminal, [VIEWER_ROLE_LABEL]: 'message'},
@@ -169,6 +169,7 @@ function appLayoutSession(
 	let splitShape: string | null = null;
 	// The message each viewer pane shows in place of a space, if any.
 	const messages = new Map<ViewerRole, TerminalFacts>();
+	let messageRuns = 0;
 
 	/** Ends the message terminals of `roles`, whose panes show something else now. */
 	const dropMessages = async (roles: readonly ViewerRole[]) => {
@@ -367,7 +368,7 @@ function appLayoutSession(
 			if (!closed.ok) return outcomeOf(closed.failure);
 		}
 
-		const ran = await runMessage(message, deps.terminalId, core);
+		const ran = await runMessage(message, ++messageRuns, deps.terminalId, core);
 		if (!ran.ok) return outcomeOf(ran.failure);
 		const showed = await showAndDraw(ran.value.address, pane, deps);
 		await dropMessages([role]);
