@@ -17,6 +17,7 @@ import {
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
+import {signalSession} from './process-tree.ts';
 
 const SHIM = String.raw`
 struct winsize { unsigned short row, col, xpixel, ypixel; };
@@ -216,10 +217,6 @@ export class PtyProcess {
 
 	/** Signals the program's session, everything it started included. */
 	kill(signal: NodeJS.Signals): void {
-		try {
-			process.kill(-this.pid, signal);
-		} catch {
-			// The program has already exited.
-		}
+		signalSession(this.pid, signal);
 	}
 }

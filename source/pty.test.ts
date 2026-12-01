@@ -1,10 +1,12 @@
 import {Buffer} from 'node:buffer';
+import {spawnSync} from 'node:child_process';
 import {closeSync, createReadStream, writeSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {
 	exitStatus,
 	openPty,
+	PtyProcess,
 	resizePty,
 	spawnOnPty,
 	windowSize,
@@ -66,4 +68,29 @@ test("the pty is the program's controlling terminal, so Ctrl-C interrupts it", a
 		'\u0003',
 	);
 	expect(status).toBe(42);
+});
+
+test('a hangup reaches every process of the program, an interactive shell in a job of its own included', async () => {
+	const marker = `pty-loop-${process.pid}`;
+	const loops = () =>
+		spawnSync('pgrep', ['-f', marker], {encoding: 'utf8'}).stdout.trim();
+	// The launch shell starts an interactive bash, which puts itself and its
+	// loop in process groups of their own, as a companion pane's launch does.
+	const program = new PtyProcess(
+		[
+			'/bin/sh',
+			'-c',
+			`bash -ic 'while true; do sleep 1; done # ${marker}'; exit 0`,
+		],
+		size,
+		() => undefined,
+	);
+	for (let attempt = 0; attempt < 100 && loops() === ''; attempt++)
+		await delay(50);
+	expect(loops()).not.toBe('');
+	program.kill('SIGHUP');
+	await program.exited;
+	for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
+		await delay(50);
+	expect(loops()).toBe('');
 });

@@ -5,7 +5,11 @@ import type {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {createLogger} from './logger.ts';
-import {systemProcesses, type ProcessInspector} from './process-tree.ts';
+import {
+	signalSession,
+	systemProcesses,
+	type ProcessInspector,
+} from './process-tree.ts';
 import {
 	parseResumePaneId,
 	ResumeRecords,
@@ -167,16 +171,6 @@ function tmuxPaneState(socket: string, paneId: string) {
 	};
 }
 
-/** Hang up every process left in a session, as a closing terminal would. */
-function hangUpSession(inspector: ProcessInspector, sessionId: number): void {
-	for (const pid of inspector.processes().keys()) {
-		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
-		try {
-			process.kill(pid, 'SIGHUP');
-		} catch {}
-	}
-}
-
 const inertWatcher: ResumeWatcher = {
 	event: () => undefined,
 	tick() {},
@@ -246,7 +240,10 @@ export function watchResume(
 	const paneState =
 		deps.paneState ?? tmuxPaneState(args.tmuxSocket, args.tmuxPaneId);
 	const hangUp =
-		deps.hangUp ?? ((session: number) => hangUpSession(inspector, session));
+		deps.hangUp ??
+		((session: number) => {
+			signalSession(session, 'SIGHUP', inspector);
+		});
 	let lastPromptCheck = Number.NEGATIVE_INFINITY;
 	let stopped = false;
 	return {
