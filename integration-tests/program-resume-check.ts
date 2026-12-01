@@ -157,9 +157,36 @@ try {
 	await recorded(logs, ['one'], "the split's report is recorded");
 	resizeCompanionPane(key, {pane: 'logs', size: '40%'});
 	await untilSeen(
-		() => daos.resumeRecords.splitsWithRecords(key),
+		() => daos.resumeRecords.storedSplits(key),
 		splits => splits[0]?.arrangement.size === '40%',
 		'a resize after the last report is kept',
+	);
+	// A split whose program never reports, and one closed while the server
+	// runs.
+	const runs = (name: string) =>
+		existsSync(path.join(out, `${name}.runs`))
+			? readFileSync(path.join(out, `${name}.runs`), 'utf8').split('\n')
+					.length - 1
+			: 0;
+	runInCompanion(key, {
+		pane: 'quiet',
+		split: 'down',
+		command: `sh -c 'echo run >> ${out}/quiet.runs; exec sleep 600'`,
+	});
+	await untilSeen(
+		() => runs('quiet'),
+		count => count === 1,
+		'quiet runs',
+	);
+	const storedNames = () =>
+		daos.resumeRecords.storedSplits(key).map(split => split.name);
+	runInCompanion(key, {pane: 'gone', split: 'down', command: 'sleep 600'});
+	await untilSeen(storedNames, names => names.includes('gone'), 'gone is kept');
+	await harness.tmux(['kill-session', '-t', `=${sessions.companion}~gone:`]);
+	await untilSeen(
+		storedNames,
+		names => !names.includes('gone'),
+		'a split closed while the server runs is forgotten',
 	);
 	console.log(
 		'PASS companion panes record their reports, and a split keeps its arrangement',
@@ -228,6 +255,20 @@ try {
 		).trim();
 	assert.equal(split('@pappa_split'), 'right');
 	assert.equal(split('@pappa_size'), '40%');
+	await untilSeen(
+		() => runs('quiet'),
+		count => count === 2,
+		'a split that left no record comes back running its command',
+	);
+	const sessionNames = await harness.tmux([
+		'list-sessions',
+		'-F',
+		'#{session_name}',
+	]);
+	assert.ok(
+		!sessionNames.includes('~gone'),
+		'a split closed on purpose stays closed',
+	);
 	assert.equal(
 		readFileSync(path.join(out, 'agent.cwd'), 'utf8').trim(),
 		worktree,
@@ -235,7 +276,7 @@ try {
 	// The restored programs report again, under their new pids.
 	await recorded(agent, ['first'], 'the restored agent reports again');
 	console.log(
-		'PASS every pane comes back from its record after the server died',
+		'PASS every pane comes back from its record after the server died, a split with no record runs its command, and a closed one stays closed',
 	);
 
 	// Reports the agent pane's monitor must ignore: another token, an older time.

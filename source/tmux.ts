@@ -376,7 +376,7 @@ export function respawnCompanionPane(
 		identity,
 		launch,
 		!result.error && result.status === 0,
-		arrangement,
+		arrangement && {...arrangement, command},
 	);
 	return result;
 }
@@ -3727,14 +3727,13 @@ async function seedCompanionSplits(
 	const order = Date.now();
 	let failed = false;
 	let started = false;
-	// A split opened with `companion run` comes back when it left a record.
-	const recorded = (
-		stateDaos?.resumeRecords.splitsWithRecords(identity.key) ?? []
-	)
+	// A split opened with `companion run` comes back running its record, or
+	// the command it was opened with when it left none.
+	const stored = (stateDaos?.resumeRecords.storedSplits(identity.key) ?? [])
 		.filter(({name}) => !configured.some(split => split.name === name))
-		.map(({name, arrangement}, index) => ({
+		.map(({name, arrangement, command}, index) => ({
 			name,
-			command: '',
+			command,
 			split: arrangement.split,
 			...(arrangement.size === null ? {} : {size: arrangement.size}),
 			// After the configured splits, as when they were first made; the
@@ -3743,7 +3742,7 @@ async function seedCompanionSplits(
 		}));
 	const toStart = [
 		...configured.map((split, index) => ({...split, order: order + index})),
-		...recorded,
+		...stored,
 	];
 	for (const split of toStart) {
 		if (splits.some(existing => existing.name === split.name)) continue;
@@ -5106,6 +5105,7 @@ export function createCompanionSplit(
 		split: split.split,
 		size: split.size ?? null,
 		order,
+		command: split.command,
 	});
 	if (!ok) return {ok: false, reason: failure(createArgs, created)};
 	return {ok: true, session};

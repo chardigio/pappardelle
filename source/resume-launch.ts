@@ -21,7 +21,7 @@ import {
 import {
 	tokenHash,
 	type ResumeRecordDao,
-	type SplitArrangement,
+	type SplitLaunch,
 } from './resume-records-sqlite.ts';
 import {DEFAULT_STATE_DIR} from './state-db.ts';
 
@@ -156,7 +156,7 @@ export async function finishPaneLaunch(
 	key: string,
 	launch: PaneLaunch | undefined,
 	created: boolean,
-	arrangement?: SplitArrangement,
+	split?: SplitLaunch,
 ): Promise<void> {
 	if (!launch) return;
 	if (created) {
@@ -164,7 +164,7 @@ export async function finishPaneLaunch(
 			key,
 			launch.pane,
 			tokenHash(launch.token),
-			arrangement,
+			split,
 		);
 		return;
 	}

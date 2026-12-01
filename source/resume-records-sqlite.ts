@@ -23,7 +23,14 @@ export type SplitArrangement = {
 	order: number;
 };
 
-export type SplitWithRecords = {name: string; arrangement: SplitArrangement};
+/** A split's arrangement and the command it was opened with. */
+export type SplitLaunch = SplitArrangement & {command: string};
+
+export type StoredSplit = {
+	name: string;
+	arrangement: SplitArrangement;
+	command: string;
+};
 
 export interface ResumeRecordDao {
 	read(key: string, pane: ResumePane): ResumeState;
@@ -45,14 +52,20 @@ export interface ResumeRecordDao {
 		key: string,
 		pane: ResumePane,
 		hash: string,
-		arrangement?: SplitArrangement,
+		split?: SplitLaunch,
 	): Promise<void>;
 	setArrangement(
 		key: string,
 		pane: ResumePane,
 		arrangement: SplitArrangement,
 	): Promise<void>;
-	splitsWithRecords(key: string): SplitWithRecords[];
+	/** The splits a restart brings back, in their order. */
+	storedSplits(key: string): StoredSplit[];
+	/**
+	 * A pane closed on purpose: its rows go, only while `hash` is its
+	 * launch's, so a newer launch of the pane keeps its own.
+	 */
+	close(key: string, pane: ResumePane, hash: string): Promise<void>;
 	/** Delete one pane's rows, or every pane's of the space. */
 	remove(key: string, pane?: ResumePane): Promise<void>;
 }
@@ -184,7 +197,7 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 		key: string,
 		pane: ResumePane,
 		hash: string,
-		arrangement?: SplitArrangement,
+		split?: SplitLaunch,
 	): Promise<void> {
 		const id = resumePaneId(pane);
 		await this.openDb().write(() => {
@@ -193,18 +206,20 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 				'DELETE FROM resume_panes WHERE repo = ? AND key = ? AND pane = ?',
 			).run(this.repo, key, id);
 			db.query(
-				`INSERT INTO resume_panes (repo, key, pane, token_hash, split, size, split_order)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO resume_panes
+				(repo, key, pane, token_hash, split, size, split_order, command)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			).run(
 				this.repo,
 				key,
 				id,
 				hash,
-				arrangement?.split ?? null,
-				arrangement?.size === undefined || arrangement.size === null
+				split?.split ?? null,
+				split?.size === undefined || split.size === null
 					? null
-					: String(arrangement.size),
-				arrangement?.order ?? null,
+					: String(split.size),
+				split?.order ?? null,
+				split?.command ?? null,
 			);
 		});
 	}
@@ -231,7 +246,7 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 		});
 	}
 
-	splitsWithRecords(key: string): SplitWithRecords[] {
+	storedSplits(key: string): StoredSplit[] {
 		return this.reads.or([], () =>
 			this.openDb()
 				.db.query<
@@ -240,14 +255,13 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 						split: SplitDirection;
 						size: string | null;
 						split_order: number;
+						command: string | null;
 					},
 					[string, string]
 				>(
-					`SELECT pane, split, size, split_order FROM resume_panes p
-					WHERE repo = ? AND key = ? AND split IS NOT NULL AND EXISTS (
-						SELECT 1 FROM resume_records r
-						WHERE r.repo = p.repo AND r.key = p.key AND r.pane = p.pane
-					) ORDER BY split_order, pane`,
+					`SELECT pane, split, size, split_order, command FROM resume_panes
+					WHERE repo = ? AND key = ? AND split IS NOT NULL
+					ORDER BY split_order, pane`,
 				)
 				.all(this.repo, key)
 				.flatMap(row => {
@@ -261,10 +275,21 @@ export class SqliteResumeRecordDao implements ResumeRecordDao {
 								size: row.size === null ? null : parsePaneWidth(row.size),
 								order: row.split_order,
 							},
+							command: row.command ?? '',
 						},
 					];
 				}),
 		);
+	}
+
+	async close(key: string, pane: ResumePane, hash: string): Promise<void> {
+		await this.openDb().write(() => {
+			this.openDb()
+				.db.query(
+					'DELETE FROM resume_panes WHERE repo = ? AND key = ? AND pane = ? AND token_hash = ?',
+				)
+				.run(this.repo, key, resumePaneId(pane), hash);
+		});
 	}
 
 	async remove(key: string, pane?: ResumePane): Promise<void> {

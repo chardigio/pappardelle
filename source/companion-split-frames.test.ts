@@ -230,10 +230,10 @@ tmuxTest(
 		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
 		expect(await option(session(b, 'tests'), '@pappa_size')).toBe('8');
 		await until(
-			() => resumeRecords.splitsWithRecords(b)[0]?.arrangement.size === 8,
+			() => resumeRecords.storedSplits(b)[0]?.arrangement.size === 8,
 			{
 				what: "the drag kept as the tests split's resume arrangement",
-				frame: () => JSON.stringify(resumeRecords.splitsWithRecords(b)),
+				frame: () => JSON.stringify(resumeRecords.storedSplits(b)),
 			},
 		);
 		expect(companionSplitPaneIds()).toStrictEqual([]);

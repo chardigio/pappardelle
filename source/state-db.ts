@@ -249,6 +249,9 @@ const MIGRATIONS: string[] = [
 		PRIMARY KEY (repo, key, pane, pid),
 		FOREIGN KEY (repo, key, pane) REFERENCES resume_panes ON DELETE CASCADE
 	) STRICT`,
+	// The command a `companion run` split was opened with, which brings it back
+	// after a restart when it left no record.
+	`ALTER TABLE resume_panes ADD COLUMN command TEXT`,
 ];
 
 let defaultPathForTests: string | undefined;

@@ -187,15 +187,15 @@ Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superl
 
 As the terminal of a space's agent pane, its companion main pane and every companion split, it gives each pane's first process a fresh `OSC7577_TOKEN` and keeps what the program in the pane reports. When the pane is made again after the tmux server dies, a reboot or `pappardelle restart --hard`, the pane runs the reported command instead of what it runs by default:
 
-| Pane                                | Runs when there is no record, or the record's program can't start        |
-| ----------------------------------- | ------------------------------------------------------------------------ |
-| Agent                               | The profile's resume-or-fresh launch                                     |
-| Companion main                      | The companion command                                                    |
-| A configured split                  | Its configured command                                                   |
-| A split opened with `companion run` | Nothing: it comes back only from its record, with its direction and size |
+| Pane                                | Runs when there is no record, or the record's program can't start |
+| ----------------------------------- | ----------------------------------------------------------------- |
+| Agent                               | The profile's resume-or-fresh launch                              |
+| Companion main                      | The companion command                                             |
+| A configured split                  | Its configured command                                            |
+| A split opened with `companion run` | The command it was opened with, in its direction and size         |
 
 - A record is used once: the pane that restores it starts without it until its program reports again
-- Closing a space, closing a split, replacing a pane's program with `companion run` and exiting a pane's shell discard that pane's records. A program that exits on its own loses its record within a few seconds: two after the pane next checks, which it does at its next prompt or at most five seconds later
+- Closing a space, closing a split, replacing a pane's program with `companion run` and exiting a pane's shell discard that pane's records. A split that is closed, or whose shell exits, stays closed after a restart. A program that exits on its own loses its record within a few seconds: two after the pane next checks, which it does at its next prompt or at most five seconds later
 - Each argument of a record reaches the program as one argument, never as shell source, after the user's shell has run its startup files. A record whose reported directory is gone is not restored
 - Records are rows in the [state database](pappardelle-config.md#state-database), which only the user can read. Running as root, Pappardelle gives no token and restores nothing
 

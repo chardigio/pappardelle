@@ -12,7 +12,7 @@ import {
 	type PaneLaunch,
 } from './resume-launch.ts';
 import {resumeMonitorCommand} from './resume-monitor.ts';
-import type {SplitArrangement} from './resume-records-sqlite.ts';
+import type {SplitLaunch} from './resume-records-sqlite.ts';
 import type {SpaceIdentity} from './space-identity.ts';
 import type {StateDaos} from './state-daos.ts';
 
@@ -61,7 +61,7 @@ export class ResumePanes {
 		identity: SpaceIdentity,
 		launch: PaneLaunch | undefined,
 		created: boolean,
-		arrangement?: SplitArrangement,
+		split?: SplitLaunch,
 	): Promise<void> {
 		try {
 			await finishPaneLaunch(
@@ -69,7 +69,7 @@ export class ResumePanes {
 				identity.key,
 				launch,
 				created,
-				arrangement,
+				split,
 			);
 		} catch (error) {
 			log.warn(

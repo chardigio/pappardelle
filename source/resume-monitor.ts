@@ -276,7 +276,14 @@ export function watchResume(
 			log.debug(
 				`Resume records of ${label} dropped: the pane closed (${state})`,
 			);
-			save({records: [], times: {}});
+			// Its row goes too, so a split closed on purpose stays closed.
+			if (hash)
+				dao.close(args.key, args.pane, hash).catch((error: unknown) => {
+					log.warn(
+						`Could not drop the resume records of ${label}`,
+						error instanceof Error ? error : undefined,
+					);
+				});
 		},
 	};
 }
