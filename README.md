@@ -195,7 +195,7 @@ As the terminal of a space's agent pane, its companion main pane and every compa
 | A split opened with `companion run` | Nothing: it comes back only from its record, with its direction and size |
 
 - A record is used once: the pane that restores it starts without it until its program reports again
-- Closing a space, closing a split, replacing a pane's program with `companion run` and exiting a pane's shell discard that pane's records. A program that exits on its own loses its record two seconds later
+- Closing a space, closing a split, replacing a pane's program with `companion run` and exiting a pane's shell discard that pane's records. A program that exits on its own loses its record within a few seconds: two after the pane next checks, which it does at its next prompt or at most five seconds later
 - Each argument of a record reaches the program as one argument, never as shell source, after the user's shell has run its startup files. A record whose reported directory is gone is not restored
 - Records are rows in the [state database](pappardelle-config.md#state-database), which only the user can read. Running as root, Pappardelle gives no token and restores nothing
 

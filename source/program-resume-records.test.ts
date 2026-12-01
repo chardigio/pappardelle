@@ -224,3 +224,11 @@ test("the restore picks this user's shallowest record, the latest on a tie", () 
 	).toBe(2);
 	expect(chooseResumeRecord([record(1, 0, 9, 0)], UID)).toBeUndefined();
 });
+
+test("the owner's directory is left out when it holds a control character", () => {
+	const {records, saves, cwds} = setup();
+	cwds.set(300, '/work/x\n/usr/bin/touch');
+	expect(records.handle(set(300, 10))).toBe('accepted');
+	expect(saves.at(-1)!.records[0]).not.toHaveProperty('cwd');
+	expect(saves.at(-1)!.records[0]!.cwdSource).toBe('process');
+});

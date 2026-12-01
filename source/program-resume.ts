@@ -306,7 +306,11 @@ export class ResumeRecords {
 			this.save();
 			return 'rejected: owner';
 		}
-		const processCwd = report.cwd ? undefined : this.options.inspector.cwd(pid);
+		// A restore passes the directory as one line, and a reported one can't
+		// hold a control character either, so the pane's starting directory
+		// stands in for one that does.
+		const ownCwd = report.cwd ? undefined : this.options.inspector.cwd(pid);
+		const processCwd = ownCwd && !/\p{Cc}/u.test(ownCwd) ? ownCwd : undefined;
 		this.records.set(pid, {
 			pid,
 			started: owner.started,
