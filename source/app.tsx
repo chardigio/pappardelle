@@ -6,7 +6,7 @@ import {quitOnCtrlC, quitOnSignals} from './render-tui.ts';
 import {quitTui} from './tui-quit.ts';
 import type {KeyEvent} from '@opentui/core';
 import {typedText} from './key-press.ts';
-import {textAttributes, terminalColor, dimText} from './tui-style.ts';
+import {terminalColor, dimText} from './tui-style.ts';
 import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
@@ -29,7 +29,8 @@ import ConfirmDialog from './components/ConfirmDialog.tsx';
 import HelpOverlay from './components/HelpOverlay.tsx';
 import ErrorDialog from './components/ErrorDialog.tsx';
 import UpdateBanner from './components/UpdateBanner.tsx';
-import TruncatedLine, {type Run} from './components/TruncatedLine.tsx';
+import TruncatedLine from './components/TruncatedLine.tsx';
+import {workspaceTitleRuns} from './workspace-title.ts';
 import {runUpdateScript, type UpdateInfo} from './update-check.ts';
 import {installedLaunchCommand} from './tui-sessions.ts';
 import {DEFAULT_REPO_STATE_ROOT, clearDeadRestartLock} from './tui-marker.ts';
@@ -264,6 +265,8 @@ interface AppProps {
 	onFirstRailPaint?: () => void;
 	/** The rail's laid-out screen, or null when the rail runs standalone. */
 	layout: LayoutSession | null;
+	/** Panes were asked for and could not be laid out. */
+	isStandalone: boolean;
 	commitSha: string;
 	installedVersion: string | null;
 	// True when running a dev/worktree build (no reachable release tag); renders
@@ -280,6 +283,7 @@ export default function App({
 	firstRailPaint,
 	onFirstRailPaint,
 	layout,
+	isStandalone,
 	commitSha,
 	installedVersion,
 	isDevBuild,
@@ -2934,8 +2938,6 @@ export default function App({
 		);
 	};
 
-	// Whether anything shares the screen with the rail.
-	const panesLaidOut = layout !== null;
 	const popupAvailable = backend.layout.popupAvailable();
 	const dialogHeight = listRows;
 
@@ -2977,7 +2979,7 @@ export default function App({
 	);
 	const workspaceTitle = workspaceTitleRuns({
 		repoName,
-		inTmux: panesLaidOut,
+		isStandalone,
 		errorCount,
 	});
 	const banner = updateInfo && (
@@ -3109,33 +3111,6 @@ export default function App({
 			</PaneFrame>
 		</box>
 	);
-}
-
-/** The workspace box's title: the repo, then anything wrong with the TUI. */
-function workspaceTitleRuns(header: {
-	repoName: string;
-	inTmux: boolean;
-	errorCount: number;
-}): Run[] {
-	const dim = {attributes: textAttributes({dim: true})};
-	const separator = {text: ' · ', ...dim};
-	return [
-		{
-			text: `🍝 ${header.repoName}`,
-			fg: terminalColor('cyan'),
-			attributes: textAttributes({bold: true}),
-		},
-		...(header.inTmux
-			? []
-			: [separator, {text: 'Not in tmux', fg: terminalColor('yellow')}]),
-		...(header.errorCount > 0
-			? [
-					separator,
-					{text: `✗ ${header.errorCount}`, fg: terminalColor('red')},
-					{text: ' (e)', ...dim},
-				]
-			: []),
-	];
 }
 
 // The new-space dialog picks a profile for every space, so it can't open

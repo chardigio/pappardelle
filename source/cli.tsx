@@ -939,6 +939,7 @@ const app = () => (
 		daos={daos}
 		backend={backend}
 		layout={layout}
+		isStandalone={layoutSetup !== undefined && layout === null}
 		{...metadata}
 		updateCheckPromise={updateCheckPromise}
 		initialWorkspaces={initialWorkspaces}
