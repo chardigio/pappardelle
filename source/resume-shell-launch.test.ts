@@ -11,6 +11,15 @@ import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {until, REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {buildShellLaunchArgs} from './tmux.ts';
 
+function alive(pid: number) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 const HOSTILE = [
 	'$(touch pwned)',
 	'a; b',
@@ -55,7 +64,19 @@ function fixture(shellName: 'bash' | 'zsh') {
 	);
 	const socket = path.join(root, 'tmux.sock');
 	const tmux = tmuxOn(socket);
-	teardown(() => tmux('kill-server'));
+	// The panes' shells write their history as they exit, so the directory
+	// is removed only once they are gone.
+	teardown(async () => {
+		const pids = tmux('list-panes', '-a', '-F', '#{pane_pid}')
+			.stdout.split('\n')
+			.filter(Boolean)
+			.map(Number);
+		tmux('kill-server');
+		await until(() => pids.every(pid => !alive(pid)), {
+			what: 'the panes to exit',
+			timeoutMs: REAL_TMUX_TIMEOUT_MS,
+		});
+	});
 	const shell = spawnSync('which', [shellName], {
 		encoding: 'utf8',
 	}).stdout.trim();
