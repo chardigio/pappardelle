@@ -11,7 +11,7 @@ const NOW = new Date(2026, 10, 9, 12, 0);
 const AGY_RULE = '────────────────────────────────────────';
 const AGY_FOOTER = 'esc to cancel    auto · Gemini 4 Hydrogen · medium';
 const screen = (name: string, now = NOW) =>
-	parseAgentScreen(agentScreenFixture(name), now);
+	parseAgentScreen(agentScreenFixture(name), now, {styled: true});
 
 function agyPermissionScreen({
 	above = [],
@@ -43,6 +43,7 @@ function agyPermissionScreen({
 			AGY_FOOTER,
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 }
 
@@ -65,6 +66,7 @@ function agySubagentBannerScreen(
 			'? for shortcuts    auto · Gemini 4 Hydrogen · medium · 1 subagent(s)',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 }
 
@@ -419,6 +421,7 @@ test('agy permission parser resists inner rules, rejects unknown headers, guards
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(expandedConfig.agyDialog).toBe('config');
 	expect(expandedConfig.composer).toBe(null);
@@ -431,6 +434,7 @@ test('agy permission parser resists inner rules, rejects unknown headers, guards
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(scrollbackSettings.agyDialog).toBe(null);
 });
@@ -481,6 +485,7 @@ test('agy Models & Quota panel, Refreshes in durations, and AI credits exhaustio
 			'? for shortcuts    auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(creditsOnly.usageLimit).toStrictEqual({
 		resetText: '',
@@ -493,6 +498,7 @@ test('agy Models & Quota panel, Refreshes in durations, and AI credits exhaustio
 	const creditsWithHealthyPanel = parseAgentScreen(
 		`  Your AI credits balance is too low to continue\n${agentScreenFixture('agy-quota-panel')}`,
 		NOW,
+		{styled: true},
 	);
 	expect(creditsWithHealthyPanel.agyDialog).toBe('quota_panel');
 	expect(creditsWithHealthyPanel.usageLimit).toStrictEqual({
@@ -516,6 +522,7 @@ test('agy Models & Quota panel, Refreshes in durations, and AI credits exhaustio
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(noCrossBucketBleed.usageLimit).toStrictEqual({
 		resetText: '',
@@ -535,6 +542,7 @@ test('agy Models & Quota panel, Refreshes in durations, and AI credits exhaustio
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(bareZeroPercent.usageLimit).toStrictEqual({
 		resetText: 'Refreshes in 1h 20m',
@@ -553,6 +561,7 @@ test('agy Models & Quota panel, Refreshes in durations, and AI credits exhaustio
 	const indentedReply = parseAgentScreen(
 		['  Error: GitHub API rate limit exceeded', ...composerLines].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(indentedReply.usageLimit).toBe(null);
 	expect(classifyAgent(null, indentedReply)).toBe('idle');
@@ -560,6 +569,7 @@ test('agy Models & Quota panel, Refreshes in durations, and AI credits exhaustio
 	const col0Error = parseAgentScreen(
 		['Error: rate limit exceeded', ...composerLines].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(col0Error.usageLimit).toStrictEqual({
 		resetText: '',

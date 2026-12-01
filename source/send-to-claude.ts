@@ -1,5 +1,5 @@
 import type {LatestTask} from './latest-task.ts';
-import type {AgentSendResult} from './backend-port.ts';
+import type {AgentSendResult} from './agent-send.ts';
 
 export type SendToClaudeResult = AgentSendResult | 'wrong-space';
 

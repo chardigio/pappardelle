@@ -1,4 +1,5 @@
 import {recordSupervision} from './supervise-log.ts';
+import {submitPrompt} from './agent-send.ts';
 import {stripVTControlCharacters} from 'node:util';
 import {flushSync, useKeyboard, useRenderer} from '@opentui/react';
 import {quitOnCtrlC, quitOnSignals} from './render-tui.ts';
@@ -1478,10 +1479,10 @@ export default function App({
 			// Not through the viewer pane: its frame process holds a bracketed
 			// paste briefly while plain keys pass, so Enter would arrive first.
 			async send() {
-				const result = await backend.runtime.sendPrompt(
+				const result = await submitPrompt(
+					backend.runtime,
 					{repo: repoName, key: targetSpace},
 					text,
-					{force: false},
 				);
 				recordSupervision(
 					repoName,

@@ -5,9 +5,9 @@
 import {readFileSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {
-	captureAgentScreen,
 	isEndedAgentState,
 	listAgentKeys,
+	readAgentScreen,
 	readAgentState,
 	WAIT_TARGETS,
 	type AgentState,
@@ -26,7 +26,6 @@ import {
 	type WatchCursor,
 } from './space-watch.ts';
 import {
-	parseAgentScreen,
 	parseAgySubagentManageApproval,
 	type AgyQuotaParseResult,
 	type QuestionDialog,
@@ -119,11 +118,14 @@ export type SuperviseDeps = {
 		key: string,
 		keys: string[],
 	) => Promise<'sent' | 'no-session' | 'failed'>;
-	/** Types text as it is, where sendKeys would read `Enter` as the key. */
+	/**
+	 * Types text as it is, where sendKeys would read `Enter` as the key, and
+	 * presses nothing after it. `unsupported` where the backend can only submit.
+	 */
 	typeText: (
 		key: string,
 		text: string,
-	) => Promise<'sent' | 'no-session' | 'failed'>;
+	) => Promise<'sent' | 'no-session' | 'failed' | 'unsupported'>;
 	/** The model check a call passes after the hard stops. */
 	classify: (key: string, request: CheckRequest) => Promise<ClassifierVerdict>;
 	/** What is inside a space, read for each answer. */
@@ -258,12 +260,13 @@ async function readQuestionTabs(
 	};
 
 	const current = async () => {
-		const capture = await captureAgentScreen(
+		const screen = await readAgentScreen(
 			{repo: deps.repo(), key},
 			60,
 			deps.runtime,
+			deps.now(),
 		);
-		return capture ? parseAgentScreen(capture, deps.now()).question : null;
+		return screen?.question ?? null;
 	};
 
 	for (let index = 1; index < first.tabs.length; index++) {
@@ -667,7 +670,25 @@ function planQuestionAnswer(
 	};
 }
 
-/** Runs each step and waits for it on screen; the step that never showed, if any. */
+function companionLines(text: string | null): string[] | null {
+	return text === null ? null : stripVTControlCharacters(text).split('\n');
+}
+
+async function agentLines(
+	key: string,
+	lines: number,
+	deps: SuperviseDeps,
+): Promise<string[] | null> {
+	const screen = await readAgentScreen(
+		{repo: deps.repo(), key},
+		lines,
+		deps.runtime,
+		deps.now(),
+	);
+	return screen?.lines ?? null;
+}
+
+/** Runs each step and waits for it on screen; why it stopped, if it did. */
 async function runSteps(
 	key: string,
 	steps: AnswerStep[],
@@ -678,8 +699,13 @@ async function runSteps(
 			step.text === undefined
 				? await deps.sendKeys(key, step.keys ?? [])
 				: await deps.typeText(key, step.text);
-		if (sent !== 'sent') return step.expect;
-		if (!(await settlesOn(key, step.shows, deps))) return step.expect;
+		if (sent === 'unsupported') {
+			return `typing an answer without Enter is not supported under backend: ${deps.backend}`;
+		}
+
+		if (sent !== 'sent' || !(await settlesOn(key, step.shows, deps))) {
+			return `${step.expect} didn't show on screen`;
+		}
 	}
 
 	return null;
@@ -1031,28 +1057,25 @@ async function execute(
 	switch (command.verb) {
 		case 'screen': {
 			const key = deps.resolveKey(command.key);
-			const text = command.companion
-				? readCompanionPane(
-						key,
-						{pane: command.pane, lines: command.lines},
-						{runner: deps.runner},
+			const lines = command.companion
+				? companionLines(
+						readCompanionPane(
+							key,
+							{pane: command.pane, lines: command.lines},
+							{runner: deps.runner},
+						),
 					)
-				: await captureAgentScreen(
-						{repo: deps.repo(), key},
-						command.lines,
-						deps.runtime,
-					);
-			if (text === null) {
+				: await agentLines(key, command.lines, deps);
+			if (!lines) {
 				deps.err(`No agent session for ${key}`);
 				return 1;
 			}
 
-			const lines = (
-				command.companion
-					? stripVTControlCharacters(text).split('\n')
-					: parseAgentScreen(text, deps.now()).lines
-			).map(line => line.trimEnd());
-			const shown = lines.slice(-command.lines).join('\n').trim();
+			const shown = lines
+				.map(line => line.trimEnd())
+				.slice(-command.lines)
+				.join('\n')
+				.trim();
 			deps.out(paneText(shown));
 			return 0;
 		}
@@ -1142,7 +1165,7 @@ async function execute(
 				if (stuck) {
 					log({...entry, detail: `${question.question}; stuck: ${stuck}`});
 					deps.err(
-						`Answering ${key} stopped: ${stuck} didn't show on screen. Check it with \`pappardelle screen ${key}\``,
+						`Answering ${key} stopped: ${stuck}. Check it with \`pappardelle screen ${key}\``,
 					);
 					return 1;
 				}

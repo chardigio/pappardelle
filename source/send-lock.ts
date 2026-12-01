@@ -9,33 +9,39 @@ export class SendLockTimeout extends Error {}
 /** How long a send waits for another send to the same agent. */
 export const SEND_LOCK_TIMEOUT_MS = 30_000;
 
-// A send holds the lock for about 20 s at most, while it waits on the agent's
-// screen, so one held past the timeout was left by a sender that died, even
-// when its pid has since been reused by a live process.
-const ABANDONED_LOCK_MS = SEND_LOCK_TIMEOUT_MS;
-
 // A lock file is empty for a moment between its creation and the pid write,
 // and a takeover guard exists only while one stale lock is removed. Either one
 // still there after this was left by a process that died in between.
 const HALF_WRITTEN_MS = 5000;
 
-// A send is several tmux calls (clear, paste, Enter). Sous-chef relays,
-// timers and the rail can send to one agent at the same time from separate
-// processes, and without this their pastes and Enters interleave.
+export type SendLockOptions = {
+	/**
+	 * A lock held longer than this was left by a sender that died, even when
+	 * its pid has since been reused by a live process. The runtime's longest
+	 * send stays under it, so a live holder is never taken over.
+	 */
+	leaseMs: number;
+	dir?: string;
+	timeoutMs?: number;
+	isAlive?: (pid: number) => boolean;
+	now?: () => number;
+};
+
+// A send is several calls (clear, paste, Enter). Sous-chef relays, timers and
+// the rail can send to one agent at the same time from separate processes,
+// and without this their pastes and Enters interleave. `key` is the space's
+// repo and key, `<repo>/<key>`.
 export async function withSendLock<T>(
-	session: string,
+	key: string,
 	task: () => Promise<T>,
-	options: {
-		dir?: string;
-		timeoutMs?: number;
-		isAlive?: (pid: number) => boolean;
-	} = {},
+	options: SendLockOptions,
 ): Promise<T> {
 	const dir = options.dir ?? path.join(homedir(), '.pappardelle', 'send-locks');
 	const isAlive = options.isAlive ?? processIsAlive;
-	const file = path.join(dir, `${session}.lock`);
-	const deadline = Date.now() + (options.timeoutMs ?? SEND_LOCK_TIMEOUT_MS);
-	await mkdir(dir, {recursive: true});
+	const now = options.now ?? Date.now;
+	const file = path.join(dir, `${key}.lock`);
+	const deadline = now() + (options.timeoutMs ?? SEND_LOCK_TIMEOUT_MS);
+	await mkdir(path.dirname(file), {recursive: true});
 	let own: FileId;
 	for (;;) {
 		try {
@@ -49,13 +55,13 @@ export async function withSendLock<T>(
 		const holder = await readHolder(file);
 		if (
 			holder &&
-			isStale(holder, isAlive) &&
-			(await removeStale(file, holder.id))
+			isStale(holder, now() - holder.mtimeMs, options.leaseMs, isAlive) &&
+			(await removeStale(file, holder.id, now))
 		)
 			continue;
 
-		if (Date.now() >= deadline) {
-			throw new SendLockTimeout(`Another send to ${session} is still running`);
+		if (now() >= deadline) {
+			throw new SendLockTimeout(`Another send to ${key} is still running`);
 		}
 
 		await delay(25);
@@ -75,10 +81,14 @@ export async function withSendLock<T>(
 type FileId = {ino: bigint; ctimeNs: bigint};
 type Holder = {pid: number | null; id: FileId; mtimeMs: number};
 
-function isStale(holder: Holder, isAlive: (pid: number) => boolean) {
-	const age = Date.now() - holder.mtimeMs;
+function isStale(
+	holder: Holder,
+	age: number,
+	leaseMs: number,
+	isAlive: (pid: number) => boolean,
+) {
 	if (holder.pid === null) return age > HALF_WRITTEN_MS;
-	return age > ABANDONED_LOCK_MS || !isAlive(holder.pid);
+	return age > leaseMs || !isAlive(holder.pid);
 }
 
 function fileId(stats: {ino: bigint; ctimeNs: bigint}): FileId {
@@ -97,14 +107,18 @@ async function unlinkIfSame(file: string, id: FileId): Promise<void> {
 // take turns behind a guard file, and each removes only the file it judged.
 // Reports whether this sender got to take the lock over. When another sender
 // holds the takeover, the caller waits its turn like any other busy lock.
-async function removeStale(file: string, stale: FileId): Promise<boolean> {
+async function removeStale(
+	file: string,
+	stale: FileId,
+	now: () => number,
+): Promise<boolean> {
 	const guard = `${file}.takeover`;
 	try {
 		await writeFile(guard, '', {flag: 'wx'});
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
 		const guardStat = await stat(guard).catch(() => undefined);
-		if (guardStat && Date.now() - guardStat.mtimeMs > HALF_WRITTEN_MS) {
+		if (guardStat && now() - guardStat.mtimeMs > HALF_WRITTEN_MS) {
 			await unlink(guard).catch(() => {});
 		}
 

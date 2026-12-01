@@ -29,6 +29,7 @@ import {
 import {tmuxDetails} from './tmux-details.ts';
 import {tmuxLayoutHost} from './tmux-host.ts';
 import {tmuxRailTools} from './tmux-rail-tools.ts';
+import {defaultInnerSendRunner} from './tmux-send.ts';
 import {
 	tmuxRuntime,
 	type TmuxPlace,
@@ -234,6 +235,7 @@ export function processBackendDeps(
 		herdrApp: herdrAppCliFor(env.herdrApp.home),
 		tmux: {
 			inner: defaultInnerTmuxRunner,
+			send: defaultInnerSendRunner,
 			outer: defaultOuterTmuxRunner,
 			server: defaultServerTmuxRunner,
 			status: {

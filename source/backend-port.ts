@@ -7,6 +7,7 @@
 // asked about is absent.
 
 import type {CliRenderer} from '@opentui/core';
+import type {AgentKey} from './agent-keys.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {ResolvedCompanionSplit} from './config.ts';
 import type {LayoutInputs, LayoutPlan} from './layout-plan.ts';
@@ -52,23 +53,35 @@ export type Capture =
 	| {kind: 'no-session'}
 	| Unavailable;
 
-/** What a submitted prompt or a key press came to. */
-export type AgentSendResult =
-	| 'sent'
-	| 'draft'
-	| 'prompt'
-	| 'no-session'
-	| 'busy'
-	/** The text showed in the input box and was still there after two Enters. */
-	| 'unsubmitted'
-	| 'failed';
-
-export type KeyPressOptions = {
-	/** Set by `pappardelle answer`, which has already checked the prompt. */
-	answering?: boolean;
-	/** Type each entry as text rather than as a key name such as Enter. */
-	literal?: boolean;
-};
+export type PasteOutcome =
+	| {kind: 'pasted'}
+	| {kind: 'no-session'}
+	| Failed
+	| Unavailable;
+/** `prompt`: the runtime refused because the program reported itself blocked. */
+export type SubmitOutcome =
+	| {kind: 'sent'}
+	| {kind: 'prompt'}
+	| {kind: 'no-session'}
+	| Failed
+	| Unavailable;
+export type PressOutcome =
+	| {kind: 'sent'}
+	| {kind: 'no-session'}
+	| {kind: 'unsupported'; key: AgentKey}
+	| Failed
+	| Unavailable;
+/**
+ * How the runtime takes text. `paste` puts it in the agent's input box without
+ * Enter, so the send rule can watch it land; `submit-only` types and submits
+ * it in one call.
+ */
+export type TextEntry =
+	| {
+			mode: 'paste';
+			paste(space: SpaceRef, text: string): Promise<PasteOutcome>;
+	  }
+	| {mode: 'submit-only'};
 
 // ---- Facts about running agents ----
 
@@ -127,17 +140,18 @@ export type TerminalRuntime = {
 	agentFacts(space: SpaceRef): Promise<AgentFactsLookup>;
 	agents(repo: string): Promise<AgentListing>;
 	currentSpace(): Promise<CurrentSpace>;
-	/** Submit `text` to the agent; `force` sends over a draft, never over a prompt. */
-	sendPrompt(
-		space: SpaceRef,
-		text: string,
-		options: {force: boolean},
-	): Promise<AgentSendResult>;
-	sendKeys(
-		space: SpaceRef,
-		keys: readonly string[],
-		options: KeyPressOptions,
-	): Promise<AgentSendResult>;
+	textEntry: TextEntry;
+	/** Text and Enter, refused with `prompt` where the runtime itself sees the program blocked. */
+	submitText(space: SpaceRef, text: string): Promise<SubmitOutcome>;
+	/**
+	 * Writes `keys` in one go. Never guarded by the runtime; the send rule
+	 * decides. Types nothing if any key is unsupported.
+	 */
+	press(space: SpaceRef, keys: readonly AgentKey[]): Promise<PressOutcome>;
+	/** Whether `press` can type `key`, so a press split over several calls types all or nothing. */
+	canPress(key: AgentKey): boolean;
+	/** Above this, a held send lock may be taken over: longer than the runtime's longest send. */
+	sendLeaseMs: number;
 };
 
 // ---- The layout host and its session ----

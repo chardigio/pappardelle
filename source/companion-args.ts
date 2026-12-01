@@ -79,7 +79,7 @@ const companionHelp = `
 	  run     Run a command in pane NAME (default main). An existing pane is
 	          restarted with the command; a missing one is split off main
 	  keys    Type text into a pane and press Enter (--no-enter skips it),
-	          or send tmux key names such as Escape, C-c, q with --keys
+	          or press keys such as Escape, C-c, q with --keys
 	  read    Print the last N lines of a pane (default 50)
 	  resize  Resize pane NAME along the way it was split
 	  close   Close pane NAME. main can't be closed; run something else in it

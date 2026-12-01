@@ -15,7 +15,6 @@
 //     splits are separate terminals, the same as they are separate tmux
 //     sessions today.
 
-import {execFileSync} from 'node:child_process';
 import type {CoreConnection} from './client.ts';
 import {
 	describeFailure,
@@ -329,37 +328,27 @@ export async function killTerminal(
 	return {kind: 'killed'};
 }
 
-/** `send-keys`: paste text and submit it, waiting out a typing person. */
+/**
+ * Paste text and submit it, waiting out a typing person. Never forced: hc
+ * refuses (`blocked`) while the program reports a dialog the text would answer.
+ */
 export async function sendText(
 	address: string,
 	text: string,
-	options: {force?: boolean},
 	core: Core,
 ): Promise<HerdrResult<void>> {
-	const sent = await core.call('terminal.send', {
-		terminal: address,
-		text,
-		force: options.force ?? false,
-	});
+	const sent = await core.call('terminal.send', {terminal: address, text});
 	return sent.ok ? succeeded(undefined) : sent;
 }
 
-/**
- * Press named keys (`enter`, `esc`, `ctrl+c`) in order, synchronously, for the
- * callers that run tmux synchronously.
- *
- * `hc keys` takes a terminal name or address, and the CLI owns the socket
- * handshake, so a blocking spawn is enough.
- */
-export function sendKeysSync(
-	sessionName: string,
+/** Press hc key names (`enter`, `esc`, `ctrl+c`) in order. hc never refuses them for `blocked`. */
+export async function pressKeys(
+	address: string,
 	keys: readonly string[],
-): void {
-	execFileSync('hc', ['keys', terminalName(sessionName), ...keys], {
-		encoding: 'utf8',
-		timeout: 5000,
-		stdio: ['pipe', 'pipe', 'pipe'],
-	});
+	core: Core,
+): Promise<HerdrResult<void>> {
+	const pressed = await core.call('terminal.keys', {terminal: address, keys});
+	return pressed.ok ? succeeded(undefined) : pressed;
 }
 
 /** The screen plus `lines` of history, as plain text. */

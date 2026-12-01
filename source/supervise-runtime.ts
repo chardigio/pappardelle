@@ -30,7 +30,9 @@ import {
 import type {SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import type {TerminalBackendName} from './backend.ts';
-import type {AgentSendResult, TerminalBackend} from './backend-port.ts';
+import {keyName, parseAgentKeys} from './agent-keys.ts';
+import {pressAgentKeys, submitPrompt, typeAnswerText} from './agent-send.ts';
+import type {TerminalBackend} from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
 import {
 	defaultReadStdin,
@@ -302,9 +304,6 @@ export async function rearmSchedules(
 	}
 }
 
-const keyOutcome = (result: AgentSendResult) =>
-	result === 'sent' || result === 'no-session' ? result : 'failed';
-
 export function defaultSuperviseDeps(
 	resolveKey: (raw: string) => string,
 	backendName: TerminalBackendName,
@@ -381,20 +380,30 @@ export function defaultSuperviseDeps(
 			]);
 		},
 		async send(key, text) {
-			return runtime.sendPrompt(space(key), text, {force: false});
+			return submitPrompt(runtime, space(key), text);
 		},
 		async sendKeys(key, keys) {
-			const result = await runtime.sendKeys(space(key), keys, {
+			const parsed = parseAgentKeys(keys);
+			if (parsed.kind === 'invalid') {
+				log.warn(`Not pressed in ${key}: ${parsed.name} is no key name`);
+				return 'failed';
+			}
+
+			const result = await pressAgentKeys(runtime, space(key), parsed.keys, {
 				answering: true,
 			});
-			return keyOutcome(result);
+			if (result.kind === 'unsupported') {
+				log.warn(
+					`Not pressed in ${key}: ${keyName(result.key)} cannot be typed under backend: ${backendName}`,
+				);
+			}
+
+			return result.kind === 'sent' || result.kind === 'no-session'
+				? result.kind
+				: 'failed';
 		},
 		async typeText(key, text) {
-			const result = await runtime.sendKeys(space(key), [text], {
-				answering: true,
-				literal: true,
-			});
-			return keyOutcome(result);
+			return typeAnswerText(runtime, space(key), text);
 		},
 		async classify(key, request) {
 			const load = readConfig();

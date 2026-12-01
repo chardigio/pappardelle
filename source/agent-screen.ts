@@ -136,6 +136,16 @@ export type AgyComposerState = {
 	inlineApproval?: true;
 };
 
+export const UNKNOWN_COMPOSER = {kind: 'unknown'} as const;
+export type Composer = string | null | typeof UNKNOWN_COMPOSER;
+
+/** The text typed into the input box, when the screen shows it for certain. */
+export function draftIn(screen: Pick<AgentScreen, 'composer'>): string | null {
+	return typeof screen.composer === 'string' && screen.composer !== ''
+		? screen.composer
+		: null;
+}
+
 export type AgentScreen = {
 	spinner: boolean;
 	permission: PermissionPrompt | null;
@@ -144,9 +154,10 @@ export type AgentScreen = {
 	/**
 	 * The agent's input box text, `''` when it shows only its placeholder, and
 	 * null while a dialog is open. A command typed in Claude's shell mode starts
-	 * with `!`.
+	 * with `!`. `unknown` when the box shows but the capture lost the styles
+	 * that tell a placeholder from a draft.
 	 */
-	composer: string | null;
+	composer: Composer;
 	/**
 	 * Claude's input box is in shell mode (`!`), where Enter runs the box as a
 	 * shell command. Clearing the box leaves it.
@@ -1602,7 +1613,12 @@ function parseAgyComposer(
 	};
 }
 
-export function parseAgentScreen(capture: string, now: Date): AgentScreen {
+/** `styled`: the capture kept its escape sequences, as `capture-pane -e` does. */
+export function parseAgentScreen(
+	capture: string,
+	now: Date,
+	{styled}: {styled: boolean},
+): AgentScreen {
 	const raw = capture.replace(/\n+$/, '').split('\n');
 	const lines = raw.map(line => stripVTControlCharacters(line));
 	const codexDialog = parseCodexDialog(raw, lines);
@@ -1618,7 +1634,11 @@ export function parseAgentScreen(capture: string, now: Date): AgentScreen {
 		codexDialog || agyDialog || permission || question
 			? null
 			: composerLine(lines, raw);
-	const composer = input ? parseComposer(raw, lines, input) : null;
+	const composer: Composer = input
+		? styled
+			? parseComposer(raw, lines, input)
+			: UNKNOWN_COMPOSER
+		: null;
 	// Claude Code shows a suggested next prompt as the placeholder. In plain
 	// text it reads as typed, so a supervisor would take it for a draft.
 	if (input && composer === '') {

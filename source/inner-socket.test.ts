@@ -62,6 +62,7 @@ const NOTHING: ProtectedSessions = {names: new Set(), keys: new Set()};
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TMUX_SOURCE = readFileSync(join(__dirname, 'tmux.ts'), 'utf-8');
 const TMUX_SEND_SOURCE = readFileSync(join(__dirname, 'tmux-send.ts'), 'utf-8');
+const BACKENDS_SOURCE = readFileSync(join(__dirname, 'backends.ts'), 'utf-8');
 const COMPANION_LAUNCH =
 	/function companionLaunch\([^]*?\n}\n/.exec(
 		readFileSync(join(__dirname, 'agent-launch.ts'), 'utf-8'),
@@ -264,17 +265,17 @@ test('kill-session for per-issue sessions routes through innerTmuxArgs', () => {
 });
 
 test('pappardelle send resolves and pastes on the inner socket by default', () => {
-	// sendToSpaceAgent and resolveInnerSessionTarget accept a runner for tests;
-	// production must default to the inner-socket runner or relays land on the
-	// default socket, where no per-issue session exists.
+	// The tmux runtime and resolveInnerSessionTarget accept a runner for tests;
+	// production must use the inner-socket runner or relays land on the default
+	// socket, where no per-issue session exists.
 	expect(TMUX_SEND_SOURCE).toMatch(
 		/const defaultInnerSendRunner = spawnTmuxRunnerAsync\(innerTmuxArgs\)/,
 	);
 	expect(TMUX_SEND_SOURCE).toMatch(
 		/export async function resolveInnerSessionTarget\([^)]*runner: SendTmuxRunner = defaultInnerSendRunner/,
 	);
-	expect(TMUX_SEND_SOURCE).toMatch(
-		/export async function sendToSpaceAgent[\s\S]*?options\.runner \?\? defaultInnerSendRunner/,
+	expect(BACKENDS_SOURCE).toMatch(
+		/export function processBackendDeps[\s\S]*?send: defaultInnerSendRunner/,
 	);
 });
 

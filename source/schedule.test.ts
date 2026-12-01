@@ -8,7 +8,7 @@ import {storeTest} from '../test/helpers/store-test.ts';
 import {testState, type TestState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {parseAgentScreen, parseAgyQuota} from './agent-screen.ts';
+import {draftIn, parseAgentScreen, parseAgyQuota} from './agent-screen.ts';
 import {
 	classifyAgent,
 	type AgentState,
@@ -689,10 +689,12 @@ console.log(JSON.stringify({job, queued}));
 });
 
 storeTest('keep_going skips and at retries over an agy draft', async state => {
-	const screen = parseAgentScreen(agentScreenFixture('agy-draft-normal'), NOW);
+	const screen = parseAgentScreen(agentScreenFixture('agy-draft-normal'), NOW, {
+		styled: true,
+	});
 	const draftReport: AgentStateReport = {
 		...report(classifyAgent(null, screen)),
-		composer: screen.composer,
+		composer: draftIn(screen),
 	};
 	const kg = harness(state, [draftReport]);
 	await kg.store.save({...keepGoing(), idleChecks: 1});

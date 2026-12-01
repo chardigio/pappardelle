@@ -17,9 +17,11 @@ import type {
 } from '../program-status.ts';
 import {
 	captureHerdrAgent,
-	sendKeysToHerdrAgentSync,
-	sendToHerdrAgent,
+	hcKeyName,
+	pressInHerdrAgent,
+	submitToHerdrAgent,
 } from './agent-input.ts';
+import {HC_SEND_TIMEOUT_MS} from './client.ts';
 import {describeFailure} from './failure.ts';
 import {
 	cleanupOrphanedHerdrTerminals,
@@ -91,6 +93,13 @@ export function agentFactsOf(terminal: TerminalFacts): AgentFacts {
 }
 
 const ROLES = ['agent', 'companion', 'split'] as const;
+
+/**
+ * hc holds a send for up to 60 s while a person finishes a draft, and the
+ * client waits `HC_SEND_TIMEOUT_MS` for it, so a send holding the lock this
+ * long was left by a sender that died.
+ */
+export const HC_SEND_LEASE_MS = HC_SEND_TIMEOUT_MS + 10_000;
 
 export function herdrRuntime(deps: {
 	core: Core;
@@ -209,16 +218,26 @@ export function herdrRuntime(deps: {
 			return key && role ? {kind: 'space', key, role} : {kind: 'none'};
 		},
 
-		async sendPrompt(space, text, {force}) {
-			return sendToHerdrAgent(space.key, text, {
-				repoName: space.repo,
-				force,
+		textEntry: {mode: 'submit-only'},
+
+		async submitText(space, text) {
+			return submitToHerdrAgent(
+				sessionNames(space.key, space.repo).agent,
+				text,
 				core,
-			});
+			);
 		},
 
-		async sendKeys(space, keys) {
-			return sendKeysToHerdrAgentSync(space.key, keys, {repoName: space.repo});
+		async press(space, keys) {
+			return pressInHerdrAgent(
+				sessionNames(space.key, space.repo).agent,
+				keys,
+				core,
+			);
 		},
+
+		canPress: key => hcKeyName(key) !== null,
+
+		sendLeaseMs: HC_SEND_LEASE_MS,
 	};
 }

@@ -6,6 +6,7 @@
 // other ends every session, so both should take a deliberate command.
 
 import {z} from 'zod';
+import {KEY_NAMES_HINT, parseAgentKeys} from './agent-keys.ts';
 import {PANE_NAME_PATTERN, PANE_NAME_RULE} from './companion-splits.ts';
 import {MAX_WAIT_SECONDS} from './supervise-args.ts';
 import {WATCH_TARGETS, type WatchTarget} from './space-watch.ts';
@@ -64,10 +65,23 @@ const key = z
 	.describe(
 		'Space key, such as STA-696. main is the main checkout. A bare number takes the team prefix',
 	);
-const tmuxKeys = z
+const keyNames = z
 	.array(z.string())
 	.min(1)
-	.describe('tmux key names, such as Escape, S-Tab or C-c, pressed in order');
+	.superRefine((names, context) => {
+		const parsed = parseAgentKeys(names);
+		if (parsed.kind === 'invalid') {
+			context.addIssue({
+				code: 'custom',
+				message: `Unknown key ${JSON.stringify(parsed.name)}; ${parsed.hint}`,
+			});
+		}
+	});
+const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
+const companionKeys = z
+	.array(z.string())
+	.min(1)
+	.describe('Key names such as Escape, C-c or q, pressed in order');
 
 /**
  * Approved without a prompt on every agent: the companion tools because an
@@ -163,7 +177,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: 'companion_press_keys',
 		description:
 			'Press keys in the program running in a companion pane, with no Enter after them',
-		inputSchema: {keys: tmuxKeys, pane, space},
+		inputSchema: {keys: companionKeys, pane, space},
 		toCli: ({keys, pane, space}) => ({
 			args: [
 				'companion',
@@ -348,7 +362,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		name: 'space_press_keys',
 		description:
 			"Press keys in a space's agent TUI, without clearing or submitting anything. In Claude Code and agy, Escape interrupts the turn and S-Tab cycles the mode (agy vim insert mode and idle banners are handled automatically); in Claude Code, C-c clears the input and twice in a row exits",
-		inputSchema: {key, keys: tmuxKeys},
+		inputSchema: {key, keys: agentKeys},
 		toCli: ({key, keys}) => ({
 			args: ['send', key, ...keys.flatMap(name => ['--keys', name])],
 		}),
@@ -493,12 +507,10 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.describe(
 					"Typed into a single-select question's free-text row (Type something) and submitted",
 				),
-			keys: z
-				.array(z.string())
-				.min(1)
+			keys: keyNames
 				.optional()
 				.describe(
-					'tmux key names instead of an option. On a permission prompt only Escape, which declines',
+					`${KEY_NAMES_HINT}, instead of an option. On a permission prompt only Escape, which declines`,
 				),
 		},
 		toCli: ({key, option, options, text, keys}) => ({

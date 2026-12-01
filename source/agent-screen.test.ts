@@ -1,17 +1,20 @@
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
+import {stripVTControlCharacters} from 'node:util';
 import {
+	draftIn,
 	parseAgentScreen,
 	parseAgyQuota,
 	parseResetTime,
+	UNKNOWN_COMPOSER,
 } from './agent-screen.ts';
 
 // Captured from real Claude Code (2.1.319, 2.1.327, 2.1.330, 2.1.331) and Codex
 // (0.166, 0.170) sessions.
 const NOW = new Date(2026, 10, 9, 12, 0);
 const screen = (name: string, now = NOW) =>
-	parseAgentScreen(agentScreenFixture(name), now);
+	parseAgentScreen(agentScreenFixture(name), now, {styled: true});
 
 test('a Bash prompt gives its command and which options approve once or for good', () => {
 	const {permission, question} = screen('claude-permission-bash');
@@ -149,7 +152,8 @@ test('a spinner means working; the done line after a turn does not', () => {
 	expect(screen('claude-working').spinner).toBe(true);
 	expect(screen('claude-idle').spinner).toBe(false);
 	expect(
-		parseAgentScreen('• Working (12s • esc to interrupt)', NOW).spinner,
+		parseAgentScreen('• Working (12s • esc to interrupt)', NOW, {styled: true})
+			.spinner,
 	).toBe(true);
 	expect(screen('claude-idle').permission).toBe(null);
 });
@@ -174,7 +178,7 @@ test('a usage limit that work has continued past is over', () => {
 		'› continue',
 		'• Ran ls',
 	].join('\n');
-	expect(parseAgentScreen(capture, NOW).usageLimit).toBe(null);
+	expect(parseAgentScreen(capture, NOW, {styled: true}).usageLimit).toBe(null);
 });
 
 test('a bare reset time up to six hours past has passed; older means tomorrow', () => {
@@ -199,6 +203,21 @@ test('the input box is empty under its dim placeholder and holds a typed draft',
 	expect(screen('claude-placeholder').composer).toBe('');
 	expect(screen('claude-idle').composer).toBe('');
 	expect(screen('claude-draft').composer).toBe('a draft I have not sent yet');
+});
+
+// herdr-core reads its terminals as plain text, which loses the dim style
+// that tells Claude's placeholder from a draft.
+test('an unstyled read cannot tell the placeholder from a draft, and reports neither', () => {
+	const unstyled = (name: string) =>
+		parseAgentScreen(stripVTControlCharacters(agentScreenFixture(name)), NOW, {
+			styled: false,
+		});
+	expect(unstyled('claude-placeholder').composer).toStrictEqual(
+		UNKNOWN_COMPOSER,
+	);
+	expect(draftIn(unstyled('claude-placeholder'))).toBe(null);
+	expect(unstyled('claude-draft').composer).toStrictEqual(UNKNOWN_COMPOSER);
+	expect(unstyled('claude-permission-bash').composer).toBe(null);
 });
 
 test("Claude's suggested prompt is no draft and is left out of the screen text", () => {
@@ -234,7 +253,9 @@ test("a message echoed into Claude's transcript is not taken for Codex's compose
 	const echo =
 		'\u001B[2m\u001B[37m›\u001B[0m \u001B[2m\u001B[37mMessage from @sous-chef\u001B[3m: keep going\u001B[0m';
 	const capture = agentScreenFixture('claude-suggestion-named');
-	const {composer, lines} = parseAgentScreen(`${echo}\n${capture}`, NOW);
+	const {composer, lines} = parseAgentScreen(`${echo}\n${capture}`, NOW, {
+		styled: true,
+	});
 	expect(composer).toBe('');
 	expect(lines.some(line => line.includes('Message from @sous-chef'))).toBe(
 		true,
@@ -262,6 +283,7 @@ test("a Codex dialog holds the keyboard, so there's no composer to read", () => 
 			'  enter continue · esc quit',
 		].join('\n'),
 		new Date(),
+		{styled: true},
 	);
 	expect(trust.codexDialog).toMatchObject({kind: 'other'});
 });
@@ -279,6 +301,7 @@ test("a permission option's wrapped label is read whole", () => {
 			' Esc to cancel · Tab to amend',
 		].join('\n'),
 		new Date(),
+		{styled: true},
 	);
 	expect(permission?.options[1]?.label).toBe(
 		'Yes, and switch to accept edits for this session; Yes, and always allow access to /tmp/q-a for this session (shift+tab)',
@@ -295,6 +318,7 @@ test('a same-day reset with a one-digit hour is read', () => {
 			'› Ask Codex to do anything',
 		].join('\n'),
 		now,
+		{styled: true},
 	);
 	expect(usageLimit?.resetText).toBe('9:31 AM');
 	expect(usageLimit?.resetAt).toStrictEqual(new Date(2026, 10, 9, 9, 31));
@@ -314,19 +338,24 @@ test("a question dialog's Submit step is still a question", () => {
 		'❯ 1. Submit answers',
 		'  2. Cancel',
 	].join('\n');
-	expect(parseAgentScreen(capture, NOW).question).toMatchObject({
-		question: 'Ready to submit your answers?',
-		options: [
-			{number: 1, label: 'Submit answers', kind: 'other', selected: true},
-			{number: 2, label: 'Cancel', kind: 'other', selected: false},
-		],
-	});
+	expect(parseAgentScreen(capture, NOW, {styled: true}).question).toMatchObject(
+		{
+			question: 'Ready to submit your answers?',
+			options: [
+				{number: 1, label: 'Submit answers', kind: 'other', selected: true},
+				{number: 2, label: 'Cancel', kind: 'other', selected: false},
+			],
+		},
+	);
 });
 
 test('the first seconds of a Claude turn, before its timer shows, are working', () => {
-	expect(parseAgentScreen('· Warping…', NOW).spinner).toBe(true);
+	expect(parseAgentScreen('· Warping…', NOW, {styled: true}).spinner).toBe(
+		true,
+	);
 	expect(
-		parseAgentScreen('✻ Cogitated for 17s · done 7:32 AM', NOW).spinner,
+		parseAgentScreen('✻ Cogitated for 17s · done 7:32 AM', NOW, {styled: true})
+			.spinner,
 	).toBe(false);
 });
 
@@ -430,6 +459,7 @@ test('a command line starting with Tip: inside the box is part of the command', 
 			' Esc to cancel',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(permission?.command).toBe(
 		'  echo hi\n  Tip: ; git push --force origin main',
@@ -444,6 +474,7 @@ test("the limit notice's words printed by an agent aren't a usage limit", () => 
 			"     ■ You've hit your usage limit. Try again at 4:28 AM.",
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(usageLimit).toBe(null);
 });
@@ -495,7 +526,9 @@ test('a Codex prompt whose command is off the screen reads as no command', () =>
 		/ {2}\$ .*\n/,
 		'\n',
 	);
-	expect(parseAgentScreen(text, NOW).permission?.command).toBe('');
+	expect(parseAgentScreen(text, NOW, {styled: true}).permission?.command).toBe(
+		'',
+	);
 });
 
 test('a Codex command with a blank line in it is read whole', () => {
@@ -503,7 +536,7 @@ test('a Codex command with a blank line in it is read whole', () => {
 		/ {2}\$ .*\n/,
 		'  $ echo hi\n \n  doctl apps list\n',
 	);
-	expect(parseAgentScreen(text, NOW).permission?.command).toBe(
+	expect(parseAgentScreen(text, NOW, {styled: true}).permission?.command).toBe(
 		'echo hi\n\ndoctl apps list',
 	);
 });
@@ -511,7 +544,8 @@ test('a Codex command with a blank line in it is read whole', () => {
 test('a Codex prompt left in the scrollback is not the prompt on screen', () => {
 	const text = agentScreenFixture('codex-permission-command');
 	expect(
-		parseAgentScreen(`${text}\n● Done.\n`, NOW).permission?.choose,
+		parseAgentScreen(`${text}\n● Done.\n`, NOW, {styled: true}).permission
+			?.choose,
 	).not.toBe('shortcut');
 });
 
@@ -589,6 +623,7 @@ test('agy idle screens read an empty composer and strip the grey placeholder fro
 			'────────────────────',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(theme256Idle.composer).toBe('');
 	expect(theme256Idle.lines.some(line => line.includes('Auto mode:'))).toBe(
@@ -602,6 +637,7 @@ test('agy idle screens read an empty composer and strip the grey placeholder fro
 			'────────────────────',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(truecolorIdle.composer).toBe('');
 
@@ -614,6 +650,7 @@ test('agy idle screens read an empty composer and strip the grey placeholder fro
 		const draft = parseAgentScreen(
 			['────────────────────', styled, '────────────────────'].join('\n'),
 			NOW,
+			{styled: true},
 		);
 		expect(Boolean(draft.composer)).toBe(true);
 	}
@@ -621,6 +658,7 @@ test('agy idle screens read an empty composer and strip the grey placeholder fro
 	const codexNonDim = parseAgentScreen(
 		'› \u001B[38;5;246mcodex typed text\n',
 		NOW,
+		{styled: true},
 	);
 	expect(codexNonDim.composer).toBe('codex typed text');
 });
@@ -644,6 +682,7 @@ test('agy draft screens read drafts in insert, normal and factory modes, includi
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(multiline.composer).toBe(
 		'first line of agy draft\nsecond line of agy draft',
@@ -663,7 +702,7 @@ test('agy transcript prompt echoes are not misread as a composer draft', () => {
 			'● Bash(ls)',
 			'\u001B[90m────────────────────────────────────────────────────────────\u001B[39m',
 		].join('\n');
-		expect(parseAgentScreen(capture, NOW).composer).toBe(null);
+		expect(parseAgentScreen(capture, NOW, {styled: true}).composer).toBe(null);
 	}
 });
 
@@ -703,6 +742,7 @@ test('agy question lists parse into QuestionDialog and never as codexDialog', ()
 			'esc to cancel    auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(writeInHovered.question?.cursor).toBe(4);
 	expect(writeInHovered.question?.textOption).toStrictEqual({
@@ -725,6 +765,7 @@ test('agy question lists parse into QuestionDialog and never as codexDialog', ()
 			'esc to cancel    auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(writeInEmpty.question?.textOption).toStrictEqual({
 		number: 4,
@@ -748,6 +789,7 @@ test('agy question lists parse into QuestionDialog and never as codexDialog', ()
 			'esc to cancel    auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(writeInTyped.question?.textOption).toStrictEqual({
 		number: 4,
@@ -765,6 +807,7 @@ test('agy question lists parse into QuestionDialog and never as codexDialog', ()
 			'────────────────────',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(scrollbackQuestion.question).toBe(null);
 });
@@ -786,6 +829,7 @@ test('agy subagent manage view is flagged as agyDialog and never as codexDialog 
 			'────────────────────',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(scrollbackManage.agyDialog).toBe(null);
 
@@ -798,6 +842,7 @@ test('agy subagent manage view is flagged as agyDialog and never as codexDialog 
 			'                                                                       auto · Gemini 4 Hydrogen · medium · 1 subagent(s)',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(postDenyDetail.agyDialog).toBe('subagent_manage');
 	expect(postDenyDetail.composer).toBe(null);
@@ -815,6 +860,7 @@ test('agy trust dialog and /artifact review parse as agyDialog with no false dra
 		const trustEffort = parseAgentScreen(
 			agentScreenFixture('agy-trust').replace('· medium', `· ${effort}`),
 			NOW,
+			{styled: true},
 		);
 		expect(trustEffort.agyDialog).toBe('trust');
 	}
@@ -828,6 +874,7 @@ test('agy trust dialog and /artifact review parse as agyDialog with no false dra
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(scrollbackTrust.agyDialog).toBe(null);
 	expect(scrollbackTrust.composer).toBe('');
@@ -852,6 +899,7 @@ test('agy trust dialog and /artifact review parse as agyDialog with no false dra
 			'plan · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(emptyArtifacts.agyDialog).toBe('artifact_review');
 	expect(emptyArtifacts.composer).toBe(null);
@@ -866,6 +914,7 @@ test('agy trust dialog and /artifact review parse as agyDialog with no false dra
 			'plan · Gemini 4 Hydrogen · xhigh',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(overlayRow.agyComposer).not.toBe(null);
 	expect(overlayRow.composer).toBe('');
@@ -891,6 +940,7 @@ test('agy plan approval banner, vim insert, announcement banner and working sign
 			'-- INSERT -- ? for shortcuts   plan · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(planDraft.agyComposer?.artifactReview).toBe(true);
 	expect(planDraft.composer).toBe('refine step 2');
@@ -906,6 +956,7 @@ test('agy plan approval banner, vim insert, announcement banner and working sign
 			'-- INSERT -- ? for shortcuts   plan · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(subagentBannerWithArtifact.agyComposer?.artifactReview).toBe(false);
 
@@ -939,6 +990,7 @@ test('agy plan approval banner, vim insert, announcement banner and working sign
 			'-- INSERT -- esc to cancel    auto · Gemini 4 Hydrogen · max',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(workingInsert.agyComposer).toStrictEqual({
 		vimInsert: true,
@@ -956,6 +1008,7 @@ test('agy plan approval banner, vim insert, announcement banner and working sign
 			'esc to cancel    auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(workingNormal.agyComposer).toStrictEqual({
 		vimInsert: false,
@@ -1075,6 +1128,7 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 			'auto · Gemini 4 Hydrogen · medium · AI: Out of credits',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(footer.usageLimit).toBe(null);
 
@@ -1087,6 +1141,7 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(outOfCreditsNotice.usageLimit).toBe(null);
 
@@ -1098,6 +1153,7 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 			'────────────────────',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(claudeShell.usageLimit).toBe(null);
 	const claudeWithFooter = parseAgentScreen(
@@ -1109,12 +1165,14 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 			'Esc to cancel · Tab to amend',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(claudeWithFooter.usageLimit).toBe(null);
 
 	const codexOutput = parseAgentScreen(
 		['■ rate limit docs printed here', '› '].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(codexOutput.usageLimit).toBe(null);
 	const codexWithRateLimit = parseAgentScreen(
@@ -1124,6 +1182,7 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 			'  GPT-6-Astra medium · ~/.worktrees/repo/STA-1',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(codexWithRateLimit.usageLimit).toBe(null);
 
@@ -1136,6 +1195,7 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 			'auto · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		NOW,
+		{styled: true},
 	);
 	expect(quotaNotice.usageLimit).toStrictEqual({
 		resetText: '',
@@ -1159,6 +1219,7 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 				'auto · Gemini 4 Hydrogen · medium',
 			].join('\n'),
 			NOW,
+			{styled: true},
 		);
 		expect(stale.usageLimit).toBe(null);
 	}

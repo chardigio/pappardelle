@@ -23,13 +23,14 @@ import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
 import {sessionNamesFor} from './space-identity.ts';
 import {
-	CLEAR_COMPOSER_ROUNDS,
-	CLEAR_COMPOSER_ROUNDS_PER_CALL,
-	resolveInnerSessionTarget,
 	sendKeysToSpaceAgent,
 	sendToSpaceAgent,
-	type SendTmuxRunner,
-} from './tmux-send.ts';
+} from '../test/helpers/send-via-tmux.ts';
+import {
+	CLEAR_COMPOSER_ROUNDS,
+	CLEAR_COMPOSER_ROUNDS_PER_CALL,
+} from './agent-send.ts';
+import {resolveInnerSessionTarget, type SendTmuxRunner} from './tmux-send.ts';
 
 // tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];
@@ -133,7 +134,7 @@ test('resolveInnerSessionTarget returns null when no inner server is running', a
 	expect(await resolveInnerSessionTarget('agent-r-STA-1', runner)).toBe(null);
 });
 
-test('sendToSpaceAgent targets the encoded session of a dotted key, leaves copy-mode, empties the composer, pastes the text from stdin as a bracketed paste, then sends Enter as its own call', async () => {
+test('sendToSpaceAgent targets the encoded session of a dotted key, leaves copy-mode before each write, empties the composer, pastes the text from stdin as a bracketed paste, then sends Enter as its own call', async () => {
 	const text = `-it's "quoted" \`tick\` $HOME\nline two; rm -rf nope`;
 	const {runner, calls, inputs} = makeRunner({
 		sessions: ['agent-r-agc_17'],
@@ -144,24 +145,29 @@ test('sendToSpaceAgent targets the encoded session of a dotted key, leaves copy-
 	expect(await sendToSpaceAgent('agc.17', text, {runner, lockDir})).toBe(
 		'sent',
 	);
+	const leaveCopyMode = ['copy-mode', '-q', '-t', '=agent-r-agc_17:'];
 	expect(calls).toStrictEqual([
-		['copy-mode', '-q', '-t', '=agent-r-agc_17:'],
 		...Array.from(
 			{length: CLEAR_COMPOSER_ROUNDS / CLEAR_COMPOSER_ROUNDS_PER_CALL},
 			() => [
-				'send-keys',
-				'-t',
-				'=agent-r-agc_17:',
-				...Array.from({length: CLEAR_COMPOSER_ROUNDS_PER_CALL}, () => [
-					'C-e',
-					'C-k',
-					'C-u',
-					'BSpace',
-				]).flat(),
+				leaveCopyMode,
+				[
+					'send-keys',
+					'-t',
+					'=agent-r-agc_17:',
+					...Array.from({length: CLEAR_COMPOSER_ROUNDS_PER_CALL}, () => [
+						'C-e',
+						'C-k',
+						'C-u',
+						'BSpace',
+					]).flat(),
+				],
 			],
-		),
+		).flat(),
+		leaveCopyMode,
 		['load-buffer', '-b', buffer, '-'],
 		['paste-buffer', '-p', '-d', '-r', '-b', buffer, '-t', '=agent-r-agc_17:'],
+		leaveCopyMode,
 		['send-keys', '-t', '=agent-r-agc_17:', 'Enter'],
 	]);
 	expect(inputs.filter(input => input !== undefined).length).toBe(1);
@@ -534,7 +540,8 @@ test('sendToSpaceAgent reports busy and sends nothing while another live sender 
 	teardown(() => {
 		rmSync(heldDir, {recursive: true, force: true});
 	});
-	writeFileSync(path.join(heldDir, 'agent-r-STA-1.lock'), `${process.pid}\n`);
+	mkdirSync(path.join(heldDir, 'r'));
+	writeFileSync(path.join(heldDir, 'r', 'STA-1.lock'), `${process.pid}\n`);
 	const calls: string[][] = [];
 	const runner: SendTmuxRunner = async args => {
 		calls.push([...args]);
@@ -550,7 +557,7 @@ test('sendToSpaceAgent reports busy and sends nothing while another live sender 
 			lockTimeoutMs: 100,
 		}),
 	).toBe('busy');
-	expect(calls.map(call => call[0])).toStrictEqual(['list-sessions']);
+	expect(calls).toStrictEqual([]);
 });
 
 test('resolveSpaceKey expands a bare number with the team prefix', () => {
@@ -780,7 +787,8 @@ test('sendKeysToSpaceAgent allows Escape on agy question and subagent manage vie
 			'sent',
 		);
 		expect(calls).toStrictEqual([
-			['send-keys', '-t', '=agent-r-STA-1:', '--', 'Escape'],
+			['copy-mode', '-q', '-t', '=agent-r-STA-1:'],
+			['send-keys', '-t', '=agent-r-STA-1:', 'Escape'],
 		]);
 	}
 });
@@ -837,7 +845,8 @@ test('sendToSpaceAgent blocks on agy trust dialog, /artifact review, /config, /m
 		expect(calls, name).toStrictEqual([]);
 	}
 
-	const paneListing = '11\t%1\t%1\t42\t0\t1\t42.marker\n';
+	const paneListing =
+		'agent-r-STA-1\t1\t\t%1\t42\t0\t1\t42.marker\tagy\t/w\t0\n';
 	const makeOscSendRunner = (
 		screen:
 			| string
@@ -992,4 +1001,33 @@ test('pappardelle send under herdr reaches the core and runs no tmux', async () 
 	expect({code, stderr}).toEqual({code: 0, stderr: ''});
 	expect(sent).toStrictEqual([{name: terminalName(session), text: 'hello'}]);
 	expect(existsSync(tmuxRan)).toBe(false);
+});
+
+test('pappardelle send --keys refuses a name that is no key, before reaching any agent', async () => {
+	const repo = tempDir('send-keys-name-');
+	execFileSync('git', ['init', '--quiet', repo]);
+	writeFileSync(
+		path.join(repo, '.pappardelle.yml'),
+		'version: 1\nteam_prefix: STE\nissue_tracker:\n  provider: jira\n  base_url: https://example.invalid\nprofiles:\n  test:\n    display_name: Test\n    tracker_projects: [ste]\n',
+	);
+	const child = spawn(
+		process.execPath,
+		[
+			path.resolve(import.meta.dirname, 'cli.tsx'),
+			'send',
+			'STE-1',
+			'--keys',
+			'Esc',
+		],
+		{cwd: repo, stdio: ['ignore', 'pipe', 'pipe']},
+	);
+	teardown(() => child.kill());
+	let stderr = '';
+	child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+		stderr += chunk;
+	});
+	const [code] = (await once(child, 'close')) as [number];
+
+	expect(code).toBe(2);
+	expect(stderr).toMatch(/Unknown key "Esc"; valid keys: Enter, Escape/);
 });

@@ -285,21 +285,23 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 	expect(
 		classifyAgent(
 			oscBlocked('Trust this folder?'),
-			parseAgentScreen(fixture('agy-trust'), now),
+			parseAgentScreen(fixture('agy-trust'), now, {styled: true}),
 		),
 	).toBe('dialog');
 
 	expect(
 		classifyAgent(
 			oscBlocked('Approve plan'),
-			parseAgentScreen(fixture('agy-plan-artifact-review'), now),
+			parseAgentScreen(fixture('agy-plan-artifact-review'), now, {
+				styled: true,
+			}),
 		),
 	).toBe('dialog');
 
 	expect(
 		classifyAgent(
 			oscBlocked('Approve plan'),
-			parseAgentScreen(fixture('agy-plan-approval'), now),
+			parseAgentScreen(fixture('agy-plan-approval'), now, {styled: true}),
 		),
 	).toBe('idle');
 
@@ -307,7 +309,7 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 	expect(
 		classifyAgent(
 			oscBlocked('Approve Bash: rm -rf /'),
-			parseAgentScreen(fixture('agy-plan-approval'), now),
+			parseAgentScreen(fixture('agy-plan-approval'), now, {styled: true}),
 		),
 	).toBe('permission');
 
@@ -320,6 +322,7 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 			'-- INSERT -- ? for shortcuts   plan · Gemini 4 Hydrogen · medium',
 		].join('\n'),
 		now,
+		{styled: true},
 	);
 	expect(classifyAgent(oscBlocked('Approve plan'), planWithDraft)).toBe(
 		'draft',

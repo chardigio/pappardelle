@@ -1,4 +1,5 @@
 import {parseArgs, type ParseArgsConfig} from 'node:util';
+import {parseAgentKeys} from './agent-keys.ts';
 import type {WaitTarget} from './agent-state.ts';
 import {
 	decodeCursor,
@@ -391,6 +392,13 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 
 			if (text?.trim() === '') {
 				throw new SuperviseUsageError('--text needs some text');
+			}
+
+			const parsedKeys = parseAgentKeys(keys);
+			if (parsedKeys.kind === 'invalid') {
+				throw new SuperviseUsageError(
+					`Unknown key ${JSON.stringify(parsedKeys.name)}; ${parsedKeys.hint}`,
+				);
 			}
 
 			return {

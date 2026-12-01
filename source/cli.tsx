@@ -6,8 +6,14 @@ import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
 import {getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
 import {invalidBackendMessage} from './backend.ts';
+import {
+	pressAgentKeys,
+	submitPrompt,
+	type AgentSendResult,
+	type KeyPressResult,
+} from './agent-send.ts';
+import {keyName, parseAgentKeys} from './agent-keys.ts';
 import type {
-	AgentSendResult,
 	LayoutSession,
 	SetupOutcome,
 	TerminalBackend,
@@ -460,13 +466,21 @@ if (cli.input[0] === 'send') {
 		process.exit(1);
 	}
 
+	const parsed = parseAgentKeys(keys);
+	if (parsed.kind === 'invalid') {
+		console.error(`Unknown key ${JSON.stringify(parsed.name)}; ${parsed.hint}`);
+		process.exit(2);
+	}
+
 	const issueKey = resolveCliSpaceKey(rawKey);
-	const {runtime} = terminalBackend(daos);
+	const backend = terminalBackend(daos);
 	const space = {repo: repoName, key: issueKey};
-	const result =
+	const pressed =
 		keys.length > 0
-			? await runtime.sendKeys(space, keys, {})
-			: await runtime.sendPrompt(space, text, {force});
+			? await pressAgentKeys(backend.runtime, space, parsed.keys)
+			: null;
+	const result =
+		pressed ?? (await submitPrompt(backend.runtime, space, text, {force}));
 	recordSupervision(
 		getRepoName(),
 		callerFromEnv(process.env),
@@ -474,11 +488,14 @@ if (cli.input[0] === 'send') {
 			action: 'send',
 			key: issueKey,
 			sent: keys.join(' ') || text,
-			detail: result,
+			detail: typeof result === 'string' ? result : result.kind,
 		},
 		new Date(),
 	);
-	const refusal = sendRefusal(result, issueKey, {typedText: keys.length === 0});
+	const refusal =
+		typeof result === 'string'
+			? sendRefusal(result, issueKey)
+			: keyRefusal(result, issueKey, backend.name);
 	if (refusal) {
 		console.error(refusal);
 		process.exit(1);
@@ -919,7 +936,6 @@ process.exit(0);
 function sendRefusal(
 	result: AgentSendResult,
 	issueKey: string,
-	{typedText}: {typedText: boolean},
 ): string | undefined {
 	switch (result) {
 		case 'sent': {
@@ -947,9 +963,36 @@ function sendRefusal(
 		}
 
 		case 'failed': {
-			return typedText
-				? `Failed to send to ${issueKey}. The text may still have reached its input box: check it with \`pappardelle screen ${issueKey}\``
-				: `Failed to press keys in ${issueKey}`;
+			return `Failed to send to ${issueKey}. The text may still have reached its input box: check it with \`pappardelle screen ${issueKey}\``;
+		}
+	}
+}
+
+/** What `pappardelle send --keys` prints when the keys were not pressed. */
+function keyRefusal(
+	result: KeyPressResult,
+	issueKey: string,
+	backend: string,
+): string | undefined {
+	switch (result.kind) {
+		case 'sent': {
+			return undefined;
+		}
+
+		case 'prompt': {
+			return sendRefusal('prompt', issueKey);
+		}
+
+		case 'no-session': {
+			return sendRefusal('no-session', issueKey);
+		}
+
+		case 'unsupported': {
+			return `Nothing pressed: ${keyName(result.key)} cannot be typed under backend: ${backend}`;
+		}
+
+		case 'failed': {
+			return `Failed to press keys in ${issueKey}`;
 		}
 	}
 }

@@ -11,25 +11,31 @@ export type FakeTerminal = {
 	cwd: string;
 	state: 'live' | 'finished';
 	labels: Record<string, string>;
+	argv?: readonly string[];
 	created_ms?: number;
 	foreground?: {name: string; cwd: string} | null;
 	/** What the program reported of itself over OSC 7501; set by a test. */
 	reported?: boolean;
 	status?: {state: string; app?: string; kind?: string} | null;
 	status_ms?: number | null;
+	/** What `terminal.read` returns; set by a test. */
+	screen?: string;
 };
 
 /**
  * A core that keeps terminals the way hc does: a live terminal holds its name,
  * a finished one keeps its record but not its name, a name resolves to the
- * newest terminal, and `rm` refuses a live one. Text sent to a live terminal
- * is kept in `sent`.
+ * newest terminal, `rm` refuses a live one, and a send to a program that
+ * reported itself blocked is refused. Text sent to a live terminal is kept in
+ * `sent`, keys pressed in `pressed`, and every method called in `methods`.
  */
 export async function terminalCore(
 	seed: Array<Omit<FakeTerminal, 'address'>> = [],
 ) {
 	const terminals: FakeTerminal[] = [];
 	const sent: Array<{name: string; text: string}> = [];
+	const pressed: Array<{name: string; keys: string[]}> = [];
+	const methods: string[] = [];
 	let next = 1;
 	const add = (terminal: Omit<FakeTerminal, 'address'>) => {
 		const added = {...terminal, address: `t${next++}`};
@@ -44,6 +50,7 @@ export async function terminalCore(
 
 	const socket = path.join(tempDir('hcs-'), 'core.sock');
 	await startFakeCore(socket, (method, params) => {
+		methods.push(method);
 		switch (method) {
 			case 'terminal.run': {
 				const name = String(params['name']);
@@ -59,6 +66,7 @@ export async function terminalCore(
 						cwd,
 						state: 'live',
 						labels: params['labels'] as Record<string, string>,
+						...(argv ? {argv} : {}),
 						created_ms: Date.now(),
 						foreground: {name: path.basename(argv?.[0] ?? 'zsh'), cwd},
 					}),
@@ -87,8 +95,25 @@ export async function terminalCore(
 			case 'terminal.send': {
 				const terminal = byRef(params['terminal']);
 				if (terminal?.state !== 'live') return notFound;
+				if (terminal.status?.state === 'blocked' && params['force'] !== true) {
+					return {error: {kind: 'blocked', message: terminal.address}};
+				}
+
 				sent.push({name: terminal.name, text: String(params['text'])});
 				return {result: {}};
+			}
+
+			case 'terminal.keys': {
+				const terminal = byRef(params['terminal']);
+				if (terminal?.state !== 'live') return notFound;
+				pressed.push({name: terminal.name, keys: params['keys'] as string[]});
+				return {result: {}};
+			}
+
+			case 'terminal.read': {
+				const terminal = byRef(params['terminal']);
+				if (!terminal) return notFound;
+				return {result: {text: terminal.screen ?? ''}};
 			}
 
 			case 'terminal.kill': {
@@ -124,7 +149,7 @@ export async function terminalCore(
 		}
 	});
 
-	return {terminals, sent, socket, core: connection(socket)};
+	return {terminals, sent, pressed, methods, socket, core: connection(socket)};
 }
 
 /** A connection to `socket` whose core start does nothing, closed when the test ends. */

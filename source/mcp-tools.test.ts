@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {z} from 'zod';
 import {testState} from '../test/helpers/state.ts';
 import {runAgentProfileCommand} from './agent-profile-command.ts';
 import {parseCli, parseSendArgs, subcommandGate} from './cli-args.ts';
@@ -285,6 +286,19 @@ test('space_press_keys sends repeated --keys', () => {
 		keys: ['Escape', 'S-Tab'],
 		force: false,
 	});
+});
+
+test('space_press_keys and space_answer refuse a name that is no key, naming the keys there are', () => {
+	for (const name of ['space_press_keys', 'space_answer']) {
+		const tool = MCP_TOOLS.find(candidate => candidate.name === name)!;
+		const parsed = z
+			.object(tool.inputSchema)
+			.safeParse({key: 'STA-1', keys: ['Escape', 'Esc']});
+		expect(parsed.success, name).toBe(false);
+		expect(parsed.error?.issues[0]?.message, name).toMatch(
+			/Unknown key "Esc"; valid keys: Enter, Escape/,
+		);
+	}
 });
 
 test('space_open keeps a description that starts with a dash as the input', () => {

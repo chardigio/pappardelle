@@ -69,7 +69,10 @@ function harness(
 		readSnapshot,
 		paneListings,
 		hookStatus = {status: 'unknown'},
+		submitOnly = false,
 	}: {
+		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
+		submitOnly?: boolean;
 		ignoresKeys?: boolean;
 		caller?: string;
 		readAgyQuota?: SuperviseDeps['readAgyQuota'];
@@ -144,9 +147,11 @@ function harness(
 			return 'sent';
 		},
 		async typeText(_key, text) {
+			if (submitOnly) return 'unsupported';
 			typed.push(text);
 			return 'sent';
 		},
+		...(submitOnly ? {backend: 'herdr' as const} : {}),
 		async classify(_key, request) {
 			classified.push(request.command);
 			return (
@@ -855,6 +860,9 @@ test('a timeout past the cap and a missing --until are usage errors', () => {
 	expect(() =>
 		parseSuperviseArgs(['schedule', 'STA-1', '--after-limit', '--keep-going']),
 	).toThrow(SuperviseUsageError);
+	expect(() =>
+		parseSuperviseArgs(['answer', 'STA-1', '--keys', 'Esc']),
+	).toThrow(/Unknown key "Esc"; valid keys: Enter, Escape/);
 });
 
 test('state and answer handle agy question lists without misreading codexDialog', async () => {
@@ -919,6 +927,25 @@ test('agy Write-in row works with --text, refuses pre-filled overwrite, and clos
 	);
 	expect(await optionFromOpen.run('answer', 'STA-1', '--option', '2')).toBe(0);
 	expect(optionFromOpen.pressed).toStrictEqual([['Escape'], ['2']]);
+});
+
+test('a typed answer stops, saying why, under a backend that can only submit text', async () => {
+	const writeIn = [
+		'Question 1/1: Which color do you choose?',
+		'  1. red',
+		'> 2. Write-in...',
+		'',
+		'  Your answer:',
+		'',
+		'  enter Submit · esc Back',
+		'esc to cancel    auto · Gemini 4 Hydrogen · medium',
+	].join('\n');
+	const h = harness([writeIn], {ignoresKeys: true, submitOnly: true});
+	expect(await h.run('answer', 'STA-1', '--text', 'purple')).toBe(1);
+	expect(h.err[0]!).toMatch(
+		/typing an answer without Enter is not supported under backend: herdr/,
+	);
+	expect(h.typed).toStrictEqual([]);
 });
 
 test('schedule --after-limit, state clearing, wait/watch isolation, and schedule fire re-check for agy quota', async () => {

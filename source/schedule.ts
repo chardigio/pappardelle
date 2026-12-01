@@ -3,7 +3,7 @@
 // when it sits idle. An OS user timer runs `pappardelle schedule fire ID` for
 // each job.
 
-import type {AgentSendResult} from './backend-port.ts';
+import type {AgentSendResult} from './agent-send.ts';
 import {randomUUID} from 'node:crypto';
 import {isEndedAgentState, type AgentStateReport} from './agent-state.ts';
 

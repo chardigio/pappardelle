@@ -257,10 +257,6 @@ export function initTmuxState(daos: StateDaos): void {
 	stateDaos = daos;
 }
 
-export function tmuxStateBound(): boolean {
-	return stateDaos !== undefined;
-}
-
 function registry(): SpaceRegistryDao {
 	if (!stateDaos) throw new Error('initTmuxState() was not called');
 	return stateDaos.registry;
@@ -281,7 +277,7 @@ function spaceIdentities(): SpaceIdentityDao {
 	return stateDaos.spaceIdentities;
 }
 
-export function programStatus(): ProgramStatusDao {
+function programStatus(): ProgramStatusDao {
 	if (!stateDaos) throw new Error('initTmuxState() was not called');
 	return stateDaos.programStatus;
 }

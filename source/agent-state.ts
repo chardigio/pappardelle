@@ -6,6 +6,7 @@
 import path from 'node:path';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import {
+	draftIn,
 	isAgyArtifactBanner,
 	parseAgentScreen,
 	type AgentScreen,
@@ -81,6 +82,7 @@ export type AgentStateReport = {
 	usageLimit: UsageLimit | null;
 	codexDialog: CodexDialog | null;
 	agyDialog: AgyDialogKind | null;
+	/** Null also when an unstyled capture could not tell a draft from the placeholder. */
 	composer: string | null;
 	/** Deferred one-shot wake-ups waiting on this space, when any. */
 	deferredSchedules?: DeferredSchedule[];
@@ -153,7 +155,7 @@ export function classifyAgent(
 
 	if (screen.usageLimit) return 'usage_limit';
 	if (status?.status === 'working' || screen.spinner) return 'working';
-	if (screen.composer) return 'draft';
+	if (draftIn(screen) !== null) return 'draft';
 	// Require a prior status source from this session so a newly started shell
 	// (including a respawned Claude space with a stale hook on disk) or an
 	// unmonitored stub does not report as exited before the agent launches.
@@ -201,18 +203,30 @@ export async function captureAgentScreen(
 	return captured.kind === 'screen' ? captured.text : null;
 }
 
+/** `captureAgentScreen`, parsed. */
+export async function readAgentScreen(
+	space: SpaceRef,
+	lines: number,
+	runtime: Pick<TerminalRuntime, 'capture'>,
+	now: Date,
+): Promise<AgentScreen | null> {
+	const captured = await runtime.capture(space, lines);
+	return captured.kind === 'screen'
+		? parseAgentScreen(captured.text, now, {styled: captured.styled})
+		: null;
+}
+
 export async function readAgentState(
 	key: string,
 	deps: AgentStateDeps,
 ): Promise<AgentStateReport> {
 	const space = {repo: deps.repo, key};
-	const capture = await captureAgentScreen(
+	const screen = await readAgentScreen(
 		space,
 		SCREEN_TAIL_LINES,
 		deps.runtime,
+		deps.now(),
 	);
-	const screen =
-		capture === null ? null : parseAgentScreen(capture, deps.now());
 	const lookup = screen ? await deps.runtime.agentFacts(space) : null;
 	const facts = lookup?.kind === 'agent' ? lookup.facts : null;
 	const hook = await deps.readHook(deps.hookKey);
@@ -237,7 +251,8 @@ export async function readAgentState(
 		usageLimit: live ? (screen?.usageLimit ?? null) : null,
 		codexDialog: live ? (screen?.codexDialog ?? null) : null,
 		agyDialog: live ? (screen?.agyDialog ?? null) : null,
-		composer: live ? (screen?.composer ?? null) : null,
+		composer:
+			live && typeof screen?.composer === 'string' ? screen.composer : null,
 		screen: (screen?.lines ?? [])
 			.map(line => line.trimEnd())
 			.filter(line => line !== '')
