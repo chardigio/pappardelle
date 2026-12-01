@@ -11,7 +11,9 @@ import {
 	prepareAgentLaunch,
 	prepareCompanionLaunch,
 	resolveSpaceLaunch,
+	spaceStartPolicies,
 	type AgentLaunchDeps,
+	type StoredLaunch,
 } from './agent-launch.ts';
 import type {PreparedLaunch, SpaceRef, StartPolicy} from './backend-port.ts';
 import {
@@ -19,7 +21,9 @@ import {
 	getRepoName,
 	type ResolvedAgentProfile,
 } from './config.ts';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {CoreConnection} from './herdr/client.ts';
+import {clearRecentErrors, getRecentErrors} from './logger.ts';
 import {succeeded} from './herdr/failure.ts';
 import {ensureHerdrAgentSession} from './herdr/sessions.ts';
 import {NoTargetSpaceError, resolveTargetSpace} from './space-target.ts';
@@ -171,9 +175,90 @@ test('an invalid config holds a space back', () => {
 			'K-1',
 			undefined,
 			{kind: 'invalid', errors: ['bad']},
-			{profile: undefined, sessionId: () => undefined},
+			{profile: undefined, lastRun: {kind: 'none'}, sessionId: () => undefined},
 		).kind,
 	).toBe('held-back');
+});
+
+const SWITCHED_TO_PI = {
+	kind: 'valid',
+	config: testConfig({
+		agent_profile: 'pi',
+		agent_profiles: {
+			pi: {command: 'pi'},
+			codex: {command: 'codex', resume_args: 'resume {session_id}'},
+		},
+	}),
+} as const;
+
+function lastRan(lastRun: StoredLaunch['lastRun']): StoredLaunch {
+	return {
+		profile: undefined,
+		lastRun,
+		sessionId: profile => ({codex: 'thread-9', pi: 'conversation-1'})[profile],
+	};
+}
+
+test('a herdr agent relaunches on the agent profile its space last ran, with its conversation', async () => {
+	const {runs, core} = await recordingCore();
+	const {deps} = launchDeps();
+	const launch = resolveSpaceLaunch(
+		'K-1',
+		undefined,
+		SWITCHED_TO_PI,
+		lastRan({kind: 'last-run', name: 'codex'}),
+	);
+
+	await ensureHerdrAgentSession(
+		SPACE,
+		spaceStartPolicies(SPACE, launch, tempDir('wt-'), deps).agent,
+		core,
+	);
+
+	expect(runs[0]?.['argv']).toContainEqual(
+		expect.stringMatching(/codex.*resume thread-9/),
+	);
+});
+
+test("a herdr agent stays down when the agent profile its space last ran can't be read, and its companion starts", async () => {
+	const {runs, core} = await recordingCore();
+	const {deps} = launchDeps();
+	const launch = resolveSpaceLaunch(
+		'K-1',
+		undefined,
+		SWITCHED_TO_PI,
+		lastRan({kind: 'unreadable', error: new Error('database is locked')}),
+	);
+	const policies = spaceStartPolicies(SPACE, launch, tempDir('wt-'), deps);
+	clearRecentErrors();
+
+	expect(await ensureHerdrAgentSession(SPACE, policies.agent, core)).toEqual({
+		kind: 'held-back',
+	});
+	expect(runs).toStrictEqual([]);
+	expect(getRecentErrors().map(error => error.message)).toContain(
+		"Agent of K-1 not started: the agent profile it last ran can't be read",
+	);
+	expect(policies.companion.kind).toBe('start');
+});
+
+test('an agent started on config says its last-run agent profile is gone', async () => {
+	const {deps} = launchDeps();
+	const launch = resolveSpaceLaunch(
+		'K-1',
+		undefined,
+		SWITCHED_TO_PI,
+		lastRan({kind: 'last-run', name: 'zeta'}),
+	);
+	const {agent} = spaceStartPolicies(SPACE, launch, tempDir('wt-'), deps);
+	clearRecentErrors();
+
+	const prepared = agent.kind === 'start' ? await agent.prepare() : undefined;
+
+	expect(prepared?.kind).toBe('prepared');
+	expect(getRecentErrors().map(error => error.message)).toStrictEqual([
+		'K-1 last ran agent profile "zeta", which is no longer in agent_profiles; relaunching pi, so its conversation won\'t resume',
+	]);
 });
 
 test("every space program's env names the backend that runs it", async () => {

@@ -412,3 +412,131 @@ test('a highlight request made through the highlight verb reaches the TUI watchi
 	await until(() => seen.length > 0, {what: 'the request to reach the watch'});
 	expect(seen).toStrictEqual([{issueKey: 'STA-1', focus: true}]);
 });
+
+test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+	const home = tempDir('papp-state-cli-');
+	const stateDir = path.join(home, '.pappardelle');
+	const project = path.join(home, 'linked');
+	const main = path.join(home, 'main');
+	fs.mkdirSync(project);
+	fs.mkdirSync(main);
+	fs.writeFileSync(
+		path.join(project, '.pappardelle.yml'),
+		'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n',
+	);
+	const resume = (key: string) => {
+		const result = spawnSync(
+			process.execPath,
+			[
+				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+				'resume-agent-profile',
+				'--project-root',
+				project,
+				'--main-root',
+				main,
+				'--repo',
+				'repo',
+				'--profile',
+				'dev',
+				key,
+			],
+			{
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					HOME: home,
+					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+				},
+			},
+		);
+		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+		return JSON.parse(result.stdout) as unknown;
+	};
+	const {spaceState} = testState({stateDir}).daos;
+	await spaceState.write('STA-1', {
+		agentProfile: {name: 'opus', isClaude: true},
+	});
+	await spaceState.write('STA-2', {
+		agentProfile: {name: 'gone', isClaude: false},
+	});
+
+	expect(resume('STA-1')).toStrictEqual({
+		kind: 'last-run',
+		configured: 'codex',
+		name: 'opus',
+	});
+	expect(resume('STA-2')).toStrictEqual({
+		kind: 'last-run-undefined',
+		lastRun: 'gone',
+		name: 'codex',
+	});
+	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
+});
+
+test("resume-agent-profile fails on a store it can't read rather than report no last run", () => {
+	const home = tempDir('papp-state-cli-');
+	const project = path.join(home, 'linked');
+	fs.mkdirSync(project);
+	fs.writeFileSync(
+		path.join(project, '.pappardelle.yml'),
+		'version: 1\nissue_tracker:\n  provider: beads\nprofiles:\n  dev:\n    display_name: Dev\n',
+	);
+	const dbPath = path.join(home, 'state.db');
+	fs.writeFileSync(dbPath, 'not a database');
+	const result = spawnSync(
+		process.execPath,
+		[
+			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			'resume-agent-profile',
+			'--project-root',
+			project,
+			'--main-root',
+			project,
+			'--repo',
+			'repo',
+			'--profile',
+			'dev',
+			'STA-1',
+		],
+		{
+			encoding: 'utf8',
+			env: {...process.env, HOME: home, PAPPARDELLE_STATE_DB: dbPath},
+		},
+	);
+	expect(result.status).toBe(3);
+	expect(result.stdout).toBe('');
+});
+
+test("prepare-space --fresh forgets the agent profile the key's earlier issue ran", async () => {
+	const home = tempDir('papp-state-cli-');
+	const stateDir = path.join(home, '.pappardelle');
+	const {spaceState} = testState({stateDir}).daos;
+	await spaceState.write('STA-1', {
+		agentProfile: {name: 'opus', isClaude: true},
+	});
+	const result = spawnSync(
+		process.execPath,
+		[
+			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			'prepare-space',
+			'--repo',
+			'repo',
+			'--worktree',
+			path.join(home, '.worktrees', 'repo', 'STA-1'),
+			'--main-root',
+			path.join(home, 'repo'),
+			'--fresh',
+			'STA-1',
+		],
+		{
+			encoding: 'utf8',
+			env: {
+				...process.env,
+				HOME: home,
+				PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+			},
+		},
+	);
+	expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.agentProfile).toBeUndefined();
+});

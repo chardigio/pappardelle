@@ -8,6 +8,7 @@ import {
 	agyTranscriptPath,
 	extractRecapFromJsonl,
 	findLatestSessionJsonl,
+	lastRunAgentProfile,
 	resolveSpaceAgentKind,
 	type SpaceState,
 	type SpacePrLink,
@@ -549,4 +550,43 @@ test('extractRecapFromJsonl supports agy truncation and format-scoped caching', 
 	const recap = await extractRecapFromJsonl(p, 'agy');
 	expect(recap?.lastPrompt).toBe('fix bug');
 	expect(recap?.lastAssistantExcerpt).toBe('y'.repeat(500));
+});
+
+test("a space's last-run agent profile is the one stored at launch, else the latest recorded session", () => {
+	const unreadable = {kind: 'unreadable', error: new Error('locked')} as const;
+	const lastRun = (
+		stored: string | undefined | typeof unreadable,
+		latest: string | undefined | typeof unreadable,
+	) =>
+		lastRunAgentProfile('STA-1', {
+			spaceState: {
+				lookup: () =>
+					stored === undefined
+						? {kind: 'none'}
+						: typeof stored === 'string'
+							? {
+									kind: 'state',
+									state: {agentProfile: {name: stored, isClaude: false}},
+								}
+							: stored,
+			},
+			agentSessions: {
+				sessions: () =>
+					latest === unreadable ? unreadable : {kind: 'sessions', sessions: {}},
+				latestProfile: () => (typeof latest === 'string' ? latest : undefined),
+			},
+		});
+
+	expect(lastRun('codex', 'claude')).toStrictEqual({
+		kind: 'last-run',
+		name: 'codex',
+	});
+	expect(lastRun(undefined, 'claude')).toStrictEqual({
+		kind: 'last-run',
+		name: 'claude',
+	});
+	expect(lastRun(undefined, undefined)).toStrictEqual({kind: 'none'});
+	// A store that can't be read is never taken for no last run.
+	expect(lastRun(unreadable, 'claude')).toBe(unreadable);
+	expect(lastRun(undefined, unreadable)).toBe(unreadable);
 });

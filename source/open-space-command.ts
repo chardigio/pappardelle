@@ -16,7 +16,7 @@ export interface OpenSpaceCommandOptions {
 	issueKey: string | null;
 	resume?: boolean;
 	profileName?: string;
-	/** Launches the space's agent on this agent profile, for this launch only. */
+	/** Launches the space's agent on this agent profile, which the space keeps. */
 	agentProfileName?: string;
 	cwd: string;
 	env: NodeJS.ProcessEnv;

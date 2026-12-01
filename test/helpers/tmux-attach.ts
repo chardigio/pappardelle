@@ -1,4 +1,8 @@
-import {EXISTING_ONLY, resolveSpaceLaunch} from '../../source/agent-launch.ts';
+import {
+	EXISTING_ONLY,
+	LAST_RUN_UNREADABLE,
+	resolveSpaceLaunch,
+} from '../../source/agent-launch.ts';
 import type {ConfigLoad} from '../../source/config.ts';
 import {agentFrameTitle} from '../../source/config-launch-flags.ts';
 import {readReportedConfig} from '../../source/config-report.ts';
@@ -56,10 +60,13 @@ export async function attachToSpace(
 					...(launch.kind === 'held-back'
 						? {agent: EXISTING_ONLY, companion: EXISTING_ONLY}
 						: {
-								agent: agentStartPolicy(issueKey, {
-									...launch.agent,
-									worktreePath: mainWorktreePath,
-								}),
+								agent:
+									launch.kind === 'last-run-unreadable'
+										? LAST_RUN_UNREADABLE
+										: agentStartPolicy(issueKey, {
+												...launch.agent,
+												worktreePath: mainWorktreePath,
+											}),
 								companion: companionStartPolicy(issueKey, {
 									worktreePath: mainWorktreePath,
 									command: launch.companionCommand,

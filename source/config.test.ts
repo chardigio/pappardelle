@@ -55,6 +55,7 @@ import {
 	DEFERRED_PROFILE_DISPLAY_NAME,
 	getAgentProfile,
 	getSpaceAgentProfile,
+	resumeAgentProfile,
 	mergeConfigLayers,
 	spaceAgentProfileName,
 	listAgentProfiles,
@@ -3942,6 +3943,31 @@ test('a launch recorded for the main space wins over sous_chef.agent_profile', (
 	expect(
 		getSpaceAgentProfile(config, 'main', {agentProfile: {name: 'codex'}}).name,
 	).toBe('codex');
+});
+
+test('a relaunch resumes the last-run agent profile, and says when config names another', () => {
+	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
+	const resume = (key: string, lastRun?: string) => {
+		const result = resumeAgentProfile(config, key, {lastRun});
+		return {...result, profile: result.profile.name};
+	};
+
+	expect(resume('STA-1')).toStrictEqual({kind: 'configured', profile: 'codex'});
+	expect(resume('STA-1', 'neon')).toStrictEqual({
+		kind: 'last-run',
+		profile: 'neon',
+		configured: 'codex',
+	});
+	expect(resume('STA-1', 'opus')).toStrictEqual({
+		kind: 'last-run-undefined',
+		lastRun: 'opus',
+		profile: 'codex',
+	});
+	// Nothing can hand main another agent profile to keep.
+	expect(resume('main', 'codex')).toStrictEqual({
+		kind: 'configured',
+		profile: 'neon',
+	});
 });
 
 test('sous_chef merges field by field across config layers', () => {

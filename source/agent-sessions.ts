@@ -20,9 +20,10 @@ export type AgentSessionsLookup =
 
 /**
  * Each agent profile's latest conversation in a space, by agent profile name.
- * Keyed by agent profile so a one-launch override doesn't take the profile's
- * own conversation away. idow clears a space's sessions when it creates a
- * workspace for a new issue, whose key can't own an earlier conversation.
+ * Keyed by agent profile so switching a space to another agent profile doesn't
+ * take the earlier one's conversation away. idow clears a space's sessions
+ * when it creates a workspace for a new issue, whose key can't own an earlier
+ * conversation.
  */
 export interface AgentSessionsDao {
 	/** The session id an agent profile recorded in a space. */

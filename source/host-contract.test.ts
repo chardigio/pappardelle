@@ -223,7 +223,10 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 			run,
 		},
 	);
-	const existing: StartPolicy = {kind: 'existing-only'};
+	const existing: StartPolicy = {
+		kind: 'existing-only',
+		because: 'invalid-config',
+	};
 	return {
 		session,
 		runtime,

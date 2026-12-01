@@ -58,7 +58,8 @@ export interface PendingSession {
 	profileName?: string | null;
 	/**
 	 * Agent profile picked in the new-session dialog in place of the profile's
-	 * own, forwarded to idow as --agent-profile. It applies to this launch only.
+	 * own, forwarded to idow as --agent-profile. The space keeps it for later
+	 * launches.
 	 */
 	agentProfileName?: string | null;
 	/**

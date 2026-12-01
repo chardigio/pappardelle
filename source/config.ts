@@ -1880,6 +1880,11 @@ export type SousChefLaunch = {name: string; prompt?: string};
 export type AgentLaunch = Partial<SousChefLaunch> & {
 	/** Pass the companion rules to the agents that take them at launch. */
 	rules: boolean;
+	/**
+	 * The space's last-run agent profile when config no longer defines it, so a
+	 * new session says its conversation can't resume.
+	 */
+	undefinedLastRun?: string;
 };
 
 export function workspaceAwareAgents(
@@ -2192,12 +2197,58 @@ export function getSpaceAgentProfile(
 		profile?: string;
 	} | null,
 ): ResolvedAgentProfile {
-	const launched = state?.agentProfile?.name;
-	const name =
-		launched && checkAgentProfile(config, launched).kind === 'known'
-			? launched
-			: spaceAgentProfileName(config, key, state?.issueTitle, state?.profile);
-	return getNamedAgentProfile(config, name, state?.issueTitle, state?.profile);
+	return lastRunOrConfigured(config, key, {
+		lastRun: state?.agentProfile?.name,
+		issueTitle: state?.issueTitle,
+		profile: state?.profile,
+	}).profile;
+}
+
+/** The agent profile a relaunch of a space starts, and why. */
+export type ResumeAgentProfile =
+	| {kind: 'configured'; profile: ResolvedAgentProfile}
+	| {kind: 'last-run'; profile: ResolvedAgentProfile; configured: string}
+	| {
+			kind: 'last-run-undefined';
+			lastRun: string;
+			profile: ResolvedAgentProfile;
+	  };
+
+type ResumeInputs = {
+	lastRun?: string;
+	issueTitle?: string;
+	profile?: string;
+};
+
+/**
+ * The agent profile a relaunch of a space starts: its last-run one, so a
+ * config that switched agents doesn't strand the conversation recorded under
+ * the old one. The main space relaunches on its configured one, since nothing
+ * can hand it another to keep.
+ */
+export function resumeAgentProfile(
+	config: PappardelleConfig,
+	key: string,
+	inputs: ResumeInputs,
+): ResumeAgentProfile {
+	return key === MAIN_WORKTREE_KEY
+		? lastRunOrConfigured(config, key, {...inputs, lastRun: undefined})
+		: lastRunOrConfigured(config, key, inputs);
+}
+
+function lastRunOrConfigured(
+	config: PappardelleConfig,
+	key: string,
+	{lastRun, issueTitle, profile}: ResumeInputs,
+): ResumeAgentProfile {
+	const configured = spaceAgentProfileName(config, key, issueTitle, profile);
+	const resolve = (name: string) =>
+		getNamedAgentProfile(config, name, issueTitle, profile);
+	if (lastRun === undefined)
+		return {kind: 'configured', profile: resolve(configured)};
+	if (checkAgentProfile(config, lastRun).kind === 'unknown')
+		return {kind: 'last-run-undefined', lastRun, profile: resolve(configured)};
+	return {kind: 'last-run', profile: resolve(lastRun), configured};
 }
 
 export function resolveAgentProfileName(

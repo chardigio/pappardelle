@@ -39,7 +39,8 @@ test('idow launches Codex with the companion rules and writes agy its rule file'
 	);
 	expect(fs.existsSync(path.join(worktree, '.agents'))).toBe(false);
 
-	await fixture.run({profile: 'ag'});
+	// The space keeps its last-run agent profile across workspace profiles.
+	await fixture.run({profile: 'ag', agentProfile: 'agy'});
 	expect(launchFlags()).toBe('');
 	expect(
 		fs.readFileSync(
@@ -73,7 +74,7 @@ test('idow passes no companion rules without workspace_aware_agents', async () =
 
 	await fixture.run({profile: 'cx'});
 	expect(launchFlags()).toBe('-m gpt-5.5');
-	await fixture.run({profile: 'ag'});
+	await fixture.run({profile: 'ag', agentProfile: 'agy'});
 	expect(fs.existsSync(path.join(worktree, '.agents'))).toBe(false);
 });
 
@@ -215,7 +216,7 @@ test('the profile is persisted before post_workspace_init runs', async () => {
 	).toBe('dev\n');
 });
 
-test('--agent-profile launches another agent profile for that run only', async () => {
+test('--agent-profile launches another agent profile, and the space keeps it', async () => {
 	const fixture = setup();
 	fs.writeFileSync(
 		path.join(fixture.main, '.pappardelle.local.yml'),
@@ -235,8 +236,8 @@ test('--agent-profile launches another agent profile for that run only', async (
 	expect(idowSkippedAgentOverride(stdout)).toBe(false);
 
 	await fixture.run();
-	expect(launchArg('--agent-command')).toBe('claude');
-	expect(launched()).toStrictEqual({name: 'claude', isClaude: true});
+	expect(launchArg('--agent-command')).toBe('codex');
+	expect(launched()).toStrictEqual({name: 'codex', isClaude: false});
 });
 
 test("the agent profile's env reaches start-agent-session.sh, one --agent-env per variable", async () => {
@@ -259,7 +260,7 @@ test("the agent profile's env reaches start-agent-session.sh, one --agent-env pe
 	await fixture.run({agentProfile: 'opus'});
 	expect(envArgs()).toStrictEqual(['CODE_MODE=1', "SPACED=a b'c"]);
 
-	await fixture.run();
+	await fixture.run({agentProfile: 'claude'});
 	expect(envArgs()).toStrictEqual([]);
 });
 
@@ -343,13 +344,83 @@ test('a reopened space resumes the session its agent recorded', async () => {
 	await fixture.run({open: true});
 	expect(launchArg('--agent-resume-args')).toBe('');
 
-	// An override launch resumes its own agent profile's conversation, and the
-	// profile's agent still finds its own afterwards.
+	// An override launch resumes its own agent profile's conversation and
+	// becomes the space's; another override takes it back.
 	record({codex: 'thread-1', claude: 'thread-2'});
 	await fixture.run({open: true, agentProfile: 'claude'});
 	expect(launchArg('--agent-resume-args')).toBe('--resume thread-2');
 	await fixture.run({open: true});
+	expect(launchArg('--agent-resume-args')).toBe('--resume thread-2');
+	await fixture.run({open: true, agentProfile: 'codex'});
 	expect(launchArg('--agent-resume-args')).toBe('resume thread-1');
+});
+
+test('a reopened space resumes on the agent profile it last ran after the config switches agents', async () => {
+	const fixture = setup();
+	const config = (agentProfile?: string) => {
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({
+				...(agentProfile ? {agent_profile: agentProfile} : {}),
+				agent_profiles: {
+					codex: {command: 'codex', resume_args: 'resume {session_id}'},
+				},
+			}),
+		);
+	};
+	const launchArg = (flag: string) => {
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		return args[args.indexOf(flag) + 1];
+	};
+	const state = idowState(fixture);
+
+	config();
+	await fixture.run();
+	expect(launchArg('--agent-command')).toBe('claude');
+	state.recordSessions('test-abc', {claude: 'conversation-1'});
+
+	config('codex');
+	const stdout = await fixture.run({open: true});
+	expect(launchArg('--agent-command')).toBe('claude');
+	expect(launchArg('--agent-resume-args')).toBe('--resume conversation-1');
+	expect(stdout).toContain(
+		"Agent profile: claude (the space's last run; config has codex)",
+	);
+
+	// The CLI, space_open and the TUI's picker reopen with --profile.
+	await fixture.run({open: true, profile: 'dev'});
+	expect(launchArg('--agent-command')).toBe('claude');
+	expect(launchArg('--agent-resume-args')).toBe('--resume conversation-1');
+
+	// A new issue under the same key follows the config.
+	const created = await fixture.run({input: 'Make workspace startup faster'});
+	expect(launchArg('--agent-command')).toBe('codex');
+	expect(created).not.toContain("the space's last run");
+});
+
+test('a space whose last-run agent profile is gone launches the configured one and says so', async () => {
+	const fixture = setup();
+	const config = (agentProfiles: Record<string, {command: string}>) => {
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({agent_profile: 'codex', agent_profiles: agentProfiles}),
+		);
+	};
+	const launchArg = (flag: string) => {
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		return args[args.indexOf(flag) + 1];
+	};
+
+	config({codex: {command: 'codex'}, opus: {command: 'claude'}});
+	await fixture.run({agentProfile: 'opus'});
+	expect(launchArg('--agent-command')).toBe('claude');
+
+	config({codex: {command: 'codex'}});
+	const stdout = await fixture.run({open: true});
+	expect(launchArg('--agent-command')).toBe('codex');
+	expect(stdout).toContain(
+		'The space last ran agent profile "opus", which is no longer in agent_profiles; launching codex, so its conversation won\'t resume',
+	);
 });
 
 // Taking an unreadable store for a space with no saved profile would launch

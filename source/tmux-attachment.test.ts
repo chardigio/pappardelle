@@ -46,10 +46,12 @@ import {
 	type StartupRecord,
 } from './startup-trace.ts';
 import {
+	recordAgentSessions,
 	testState,
 	testTmuxSpaces,
 	type TestState,
 } from '../test/helpers/state.ts';
+import {stateDbPath} from './state-db.ts';
 
 // A new agent session's launch is recorded in the stores.
 const stateTeardowns: Array<() => unknown> = [];
@@ -1488,11 +1490,11 @@ test('an invalid config titles a cold agent frame agent, whatever name the calle
 	expect(agentFrameTitles(calls)).toStrictEqual(['agent · TEST-INVALID-NAME']);
 });
 
-test('a recreated agent session is titled with the configured agent it was started with, not the stored one', async () => {
+test('a recreated agent session relaunches the agent profile the space last ran, with its conversation', async () => {
 	isolatedHome();
 	writeFileSync(
 		projectConfig(),
-		'version: 1\nprofiles: {}\nagent_profiles:\n  codex:\n    command: codex\n',
+		"version: 1\nprofiles: {}\nagent_profiles:\n  codex:\n    command: codex\n    resume_args: 'resume {session_id}'\n",
 	);
 	teardown(() => {
 		rmSync(projectConfig(), {force: true});
@@ -1500,6 +1502,12 @@ test('a recreated agent session is titled with the configured agent it was start
 	await derived.daos.spaceState.write('TEST-RELAUNCH', {
 		agentProfile: {name: 'codex', isClaude: false},
 	});
+	recordAgentSessions(
+		stateDbPath(derived.stateDir),
+		derived.repo,
+		'TEST-RELAUNCH',
+		{codex: 'thread-9', claude: 'conversation-1'},
+	);
 	const {agent} = sessionNamesFor('TEST-RELAUNCH', getRepoName());
 	const {calls, run} = tmuxMissingSessions(agent);
 	clearCurrentlyViewingSpace();
@@ -1508,7 +1516,37 @@ test('a recreated agent session is titled with the configured agent it was start
 		run,
 	});
 	expect(createsSession(calls, agent)).toBe(true);
-	expect(agentFrameTitles(calls)).toStrictEqual(['claude · TEST-RELAUNCH']);
+	expect(agentFrameTitles(calls)).toStrictEqual(['codex · TEST-RELAUNCH']);
+	expect(calls.flat().some(arg => /codex.*resume thread-9/.test(arg))).toBe(
+		true,
+	);
+});
+
+test("a dead agent stays down when the agent profile its space last ran can't be read", async () => {
+	isolatedHome();
+	writeFileSync(projectConfig(), VALID_CONFIG);
+	const {spaceState} = derived.daos;
+	const {lookup} = spaceState;
+	spaceState.lookup = () => ({
+		kind: 'unreadable',
+		error: new Error('database is locked'),
+	});
+	teardown(() => {
+		rmSync(projectConfig(), {force: true});
+		spaceState.lookup = lookup;
+	});
+	const {agent} = sessionNamesFor('TEST-RELAUNCH', getRepoName());
+	const {calls, run} = tmuxMissingSessions(agent);
+	clearRecentErrors();
+	clearCurrentlyViewingSpace();
+	await attachToSpace('%1', '%2', 'TEST-RELAUNCH', '%0', '/tmp', undefined, {
+		configLoad: {kind: 'missing'},
+		run,
+	});
+	expect(createsSession(calls, agent)).toBe(false);
+	expect(getRecentErrors().map(error => error.message)).toContain(
+		"Agent of TEST-RELAUNCH not started: the agent profile it last ran can't be read",
+	);
 });
 
 test('a fast switch names the agent from the newest config read and the space as stored now', async () => {

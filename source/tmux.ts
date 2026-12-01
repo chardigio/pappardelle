@@ -2328,8 +2328,8 @@ function savedSpaceProfile(issueKey: string): string | undefined {
 
 /**
  * The agent profile running in a space: the one its agent session was last
- * started with, which covers a one-launch picker override, else the one its
- * profile selects. A stored name the config no longer defines falls back too.
+ * started with, else the one its profile selects. A stored name the config no
+ * longer defines falls back too.
  */
 export function runningAgentProfile(
 	config: PappardelleConfig,
@@ -3896,7 +3896,7 @@ export async function ensureAgentSession(
 	}
 
 	if (policy.kind === 'existing-only') {
-		reportHeldBack(issueKey);
+		reportHeldBack(issueKey, policy.because);
 		return {kind: 'held-back'};
 	}
 
@@ -4118,7 +4118,7 @@ export async function ensureCompanionSession(
 	}
 
 	if (policy.kind === 'existing-only') {
-		reportHeldBack(issueKey);
+		reportHeldBack(issueKey, policy.because);
 		return {kind: 'held-back'};
 	}
 
