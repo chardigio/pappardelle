@@ -16,6 +16,7 @@ import {
 	defaultInnerSendRunner,
 	type SendTmuxRunner,
 } from '../../source/tmux-send.ts';
+import {asCommandList} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
 
@@ -84,6 +85,22 @@ function spaceOf(key: string): SpaceRef {
 	return {repo: storedIdentity(key)?.repo ?? 'unknown', key};
 }
 
+/**
+ * The test's fake, answering a tmux command list one command at a time;
+ * `tmuxCalls` gets each call tmux itself would have been run with.
+ */
+function fakeServer(
+	runner: SendTmuxRunner | undefined,
+	tmuxCalls?: string[][],
+): SendTmuxRunner {
+	if (!runner) return defaultInnerSendRunner;
+	const commands = asCommandList(runner);
+	return async (args, input) => {
+		tmuxCalls?.push([...args]);
+		return commands(args, input);
+	};
+}
+
 /** `pappardelle send KEY TEXT` under tmux, through the shared send rule. */
 export async function sendToSpaceAgent(
 	key: string,
@@ -95,10 +112,14 @@ export async function sendToSpaceAgent(
 		force?: boolean;
 		sleep?: (ms: number) => Promise<void>;
 		readSnapshot?: SnapshotReader;
+		tmuxCalls?: string[][];
 	} = {},
 ): Promise<SendResult> {
 	return submitPrompt(
-		runtimeOver(options.runner ?? defaultInnerSendRunner, options.readSnapshot),
+		runtimeOver(
+			fakeServer(options.runner, options.tmuxCalls),
+			options.readSnapshot,
+		),
 		spaceOf(key),
 		text,
 		{
@@ -123,7 +144,7 @@ export async function sendKeysToSpaceAgent(
 	const parsed = parseAgentKeys(names);
 	if (parsed.kind === 'invalid') throw new Error(parsed.hint);
 	const result = await pressAgentKeys(
-		runtimeOver(options.runner ?? defaultInnerSendRunner, options.readSnapshot),
+		runtimeOver(fakeServer(options.runner), options.readSnapshot),
 		spaceOf(key),
 		parsed.keys,
 		{

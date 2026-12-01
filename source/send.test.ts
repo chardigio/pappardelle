@@ -16,6 +16,7 @@ import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {tmuxCommands} from '../test/helpers/tmux-command-list.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testTmuxSpaces, type TestState} from '../test/helpers/state.ts';
@@ -164,14 +165,36 @@ test('sendToSpaceAgent targets the encoded session of a dotted key, leaves copy-
 				],
 			],
 		).flat(),
-		leaveCopyMode,
 		['load-buffer', '-b', buffer, '-'],
+		leaveCopyMode,
 		['paste-buffer', '-p', '-d', '-r', '-b', buffer, '-t', '=agent-r-agc_17:'],
 		leaveCopyMode,
 		['send-keys', '-t', '=agent-r-agc_17:', 'Enter'],
 	]);
 	expect(inputs.filter(input => input !== undefined).length).toBe(1);
 	expect(inputs[calls.findIndex(args => args[0] === 'load-buffer')]).toBe(text);
+});
+
+test('a send that clears the composer leaves copy-mode in the same tmux call as each write, so it makes no more calls than its writes', async () => {
+	const {runner} = makeRunner({sessions: ['agent-r-STA-1']});
+	const tmuxCalls: string[][] = [];
+	expect(
+		await sendToSpaceAgent('STA-1', '/context', {runner, lockDir, tmuxCalls}),
+	).toBe('sent');
+	const reads = new Set(['list-sessions', 'list-panes', 'capture-pane']);
+	const writes = tmuxCalls.filter(args => !reads.has(args[0]!));
+	// The clear, then load-buffer, paste-buffer and Enter.
+	expect(writes).toHaveLength(
+		CLEAR_COMPOSER_ROUNDS / CLEAR_COMPOSER_ROUNDS_PER_CALL + 3,
+	);
+	for (const args of writes.filter(args => args[0] !== 'load-buffer')) {
+		expect(tmuxCommands(args)[0]).toStrictEqual([
+			'copy-mode',
+			'-q',
+			'-t',
+			'=agent-r-STA-1:',
+		]);
+	}
 });
 
 // STA-3087: Claude Code reads one large chunk of keys as a paste. In that paste

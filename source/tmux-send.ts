@@ -53,14 +53,13 @@ function spawnTmuxRunnerAsync(
 export const defaultInnerSendRunner = spawnTmuxRunnerAsync(innerTmuxArgs);
 
 /**
- * Leave any pane mode first, so a viewer scrolled back in copy-mode doesn't
- * take the keys as copy-mode commands while the text still reaches the agent.
+ * `command` run on `target` after leaving any pane mode, so a viewer scrolled
+ * back in copy-mode doesn't take the keys as copy-mode commands while the text
+ * still reaches the agent. Both go in one tmux call: a send writes some fifty
+ * times, and a call of its own for each leave doubled its tmux round trips.
  */
-async function cancelPaneMode(
-	runner: SendTmuxRunner,
-	target: string,
-): Promise<TmuxResult> {
-	return runner(['copy-mode', '-q', '-t', target]);
+function outOfPaneMode(target: string, command: readonly string[]): string[] {
+	return ['copy-mode', '-q', '-t', target, ';', ...command];
 }
 
 const failed = (result: TmuxResult) =>
@@ -93,21 +92,21 @@ export async function pasteIntoPane(
 	target: string,
 	text: string,
 ): Promise<PasteOutcome> {
-	const cancelled = await cancelPaneMode(runner, target);
-	if (failed(cancelled)) return outcomeOf(cancelled);
 	const buffer = `pappardelle-send-${process.pid}`;
 	const loaded = await runner(['load-buffer', '-b', buffer, '-'], text);
 	if (failed(loaded)) return outcomeOf(loaded);
-	const pasted = await runner([
-		'paste-buffer',
-		'-p',
-		'-d',
-		'-r',
-		'-b',
-		buffer,
-		'-t',
-		target,
-	]);
+	const pasted = await runner(
+		outOfPaneMode(target, [
+			'paste-buffer',
+			'-p',
+			'-d',
+			'-r',
+			'-b',
+			buffer,
+			'-t',
+			target,
+		]),
+	);
 	if (failed(pasted)) {
 		await runner(['delete-buffer', '-b', buffer]);
 		return outcomeOf(pasted);
@@ -153,14 +152,14 @@ export async function pressInPane(
 	target: string,
 	keys: readonly AgentKey[],
 ): Promise<{kind: 'sent'} | {kind: 'no-session'} | Failed> {
-	const cancelled = await cancelPaneMode(runner, target);
-	if (failed(cancelled)) return outcomeOf(cancelled);
-	const pressed = await runner([
-		'send-keys',
-		'-t',
-		target,
-		...keys.map(key => tmuxKeyName(key)),
-	]);
+	const pressed = await runner(
+		outOfPaneMode(target, [
+			'send-keys',
+			'-t',
+			target,
+			...keys.map(key => tmuxKeyName(key)),
+		]),
+	);
 	return failed(pressed) ? outcomeOf(pressed) : {kind: 'sent'};
 }
 
