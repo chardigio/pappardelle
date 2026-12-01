@@ -294,17 +294,19 @@ function sendBlocker(
 async function reportsBlocked(
 	{runtime, space}: Agent,
 	screen: AgentScreen,
-): Promise<boolean | Unavailable> {
+): Promise<{kind: 'blocked'} | {kind: 'clear'} | Unavailable> {
 	const lookup = await runtime.agentFacts(space);
 	if (lookup.kind === 'unavailable') return lookup;
-	if (lookup.kind !== 'agent') return false;
+	if (lookup.kind !== 'agent') return {kind: 'clear'};
 	const {reported} = lookup.facts;
 	if (!reported?.authoritative || reported.info.status !== 'blocked')
-		return false;
+		return {kind: 'clear'};
 	// Agy modal prompts hide the `>` composer; an open composer without an inline
 	// approval banner means `blocked` is either the non-modal artifact strip or
 	// has not cleared yet after a deny.
-	return !(screen.agyComposer && !screen.agyComposer.inlineApproval);
+	return screen.agyComposer && !screen.agyComposer.inlineApproval
+		? {kind: 'clear'}
+		: {kind: 'blocked'};
 }
 
 export type PromptOptions = {
@@ -345,7 +347,8 @@ export async function submitPrompt(
 				const blocker = sendBlocker(screen, options.force ?? false);
 				if (blocker === 'prompt') return 'prompt';
 				const blocked = await reportsBlocked(agent, screen);
-				if (blocked !== false) return blocked === true ? 'prompt' : blocked;
+				if (blocked.kind === 'blocked') return 'prompt';
+				if (blocked.kind === 'unavailable') return blocked;
 				if (blocker) return blocker;
 				return submit(agent, text, screen);
 			},
@@ -499,8 +502,8 @@ export async function pressAgentKeys(
 			if (screen.permission || screen.question || screen.agyDialog)
 				return {kind: 'prompt'};
 			const blocked = await reportsBlocked(agent, screen);
-			if (blocked !== false)
-				return blocked === true ? {kind: 'prompt'} : blocked;
+			if (blocked.kind === 'blocked') return {kind: 'prompt'};
+			if (blocked.kind === 'unavailable') return blocked;
 		}
 		const adapted = screen.agyComposer
 			? adaptAgySupervisorKeys(keys, screen.agyComposer)
