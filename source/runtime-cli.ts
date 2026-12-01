@@ -83,7 +83,7 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !values.json)
 			return usage('current-space needs --repo <name> and --json');
-		const current = await runtime(repo).currentSpace();
+		const current = await runtime(repo).currentSpace(repo);
 		if (current.kind === 'unavailable') {
 			console.error(current.reason);
 			return 3;

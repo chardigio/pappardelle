@@ -140,7 +140,8 @@ export type TerminalRuntime = {
 	detachedEnv(): Readonly<Record<string, string>>;
 	agentFacts(space: SpaceRef): Promise<AgentFactsLookup>;
 	agents(repo: string): Promise<AgentListing>;
-	currentSpace(): Promise<CurrentSpace>;
+	/** The space of `repo` this process runs in; a program of another repo is in none. */
+	currentSpace(repo: string): Promise<CurrentSpace>;
 	textEntry: TextEntry;
 	/** Text and Enter, refused with `prompt` where the runtime itself sees the program blocked. */
 	submitText(space: SpaceRef, text: string): Promise<SubmitOutcome>;

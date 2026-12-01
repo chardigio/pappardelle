@@ -246,7 +246,7 @@ test('closing a space from inside its own herdr-core terminal hands teardown to 
 		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
 	});
 	const {deps, events} = fakeDeps({
-		currentSpace: async () => runtime.currentSpace(),
+		currentSpace: async () => runtime.currentSpace('repo'),
 	});
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(0);
 	expect(events.at(-1)).toBe('spawn STA-1 /repo');
@@ -443,7 +443,7 @@ test('close kills the sessions stored for the space, and knows its own session b
 		status: readStatus(),
 	});
 	const inside = fakeDeps({
-		currentSpace: async () => runtime.currentSpace(),
+		currentSpace: async () => runtime.currentSpace('repo'),
 	});
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, inside.deps)).toBe(0);
 	expect(inside.events.includes('spawn STA-1 /repo')).toBe(true);

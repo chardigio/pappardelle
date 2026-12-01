@@ -145,7 +145,7 @@ test("inside a space's agent, companion or still-unrenamed claude session, the c
 			},
 			place: {...OUTSIDE_TMUX, pane: '%7', onInner: true},
 			status: readStatus(),
-		}).currentSpace();
+		}).currentSpace(getRepoName());
 
 	expect(await inSession(agentSession)).toEqual({
 		kind: 'space',

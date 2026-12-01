@@ -158,3 +158,21 @@ test('current-space names the space and role of the terminal it runs in', async 
 		role: 'companion',
 	});
 });
+
+test('current-space is none in a terminal that is gone, and in one of another repo', async () => {
+	const {terminals, socket} = await terminalCore();
+	await startSpace(socket, '--', 'claude');
+	const agent = terminals.find(t => t.labels[KIND_LABEL] === 'agent')!;
+	const ask = async (repo: string, terminal: string) => {
+		const asked = await runtimeCli(
+			['current-space', '--repo', repo, '--json'],
+			socket,
+			{HC_TERMINAL_ID: terminal},
+		);
+		return {exit: asked.status, current: JSON.parse(asked.stdout) as unknown};
+	};
+
+	const none = {exit: 0, current: {kind: 'none'}};
+	expect(await ask('other', agent.address)).toStrictEqual(none);
+	expect(await ask('repo', 't-gone')).toStrictEqual(none);
+});

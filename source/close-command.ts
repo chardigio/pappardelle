@@ -210,7 +210,7 @@ export function defaultCloseCommandDeps(
 			return deleteQaSimulator(key);
 		},
 		liveSpaces: async () => runtime.liveSpaces(repo),
-		currentSpace: async () => runtime.currentSpace(),
+		currentSpace: async () => runtime.currentSpace(repo),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {
 			spawn(

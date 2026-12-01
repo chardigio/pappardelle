@@ -103,10 +103,10 @@ export function runtimeContract(
 		`${name}: inside a space's agent, the current space is that agent`,
 		async () => {
 			const {runtime, space, start, inside} = await make();
-			expect(await runtime.currentSpace()).toEqual({kind: 'none'});
+			expect(await runtime.currentSpace(space.repo)).toEqual({kind: 'none'});
 			await runtime.ensureAgent(space, start);
 			const inAgent = await inside(space);
-			expect(await inAgent.currentSpace()).toEqual({
+			expect(await inAgent.currentSpace(space.repo)).toEqual({
 				kind: 'space',
 				key: space.key,
 				role: 'agent',

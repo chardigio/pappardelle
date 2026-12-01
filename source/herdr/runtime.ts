@@ -27,7 +27,7 @@ import {
 	removeSplits,
 	type SplitLaunch,
 } from './companion-panes.ts';
-import {describeFailure} from './failure.ts';
+import {describeFailure, isAbsent} from './failure.ts';
 import {
 	cleanupOrphanedHerdrTerminals,
 	ensureHerdrAgentSession,
@@ -214,16 +214,22 @@ export function herdrRuntime(deps: {
 			return {kind: 'agents', facts};
 		},
 
-		async currentSpace(): Promise<CurrentSpace> {
+		async currentSpace(repo): Promise<CurrentSpace> {
 			if (!terminalId) return {kind: 'none'};
 			const got = await terminalAt(terminalId, core);
 			if (!got.ok) {
-				return {kind: 'unavailable', reason: describeFailure(got.failure)};
+				// A terminal that is gone holds no space; a gone core says nothing.
+				return isAbsent(got.failure)
+					? {kind: 'none'}
+					: {kind: 'unavailable', reason: describeFailure(got.failure)};
 			}
 
-			const key = got.value.labels[SPACE_LABEL];
-			const role = ROLES.find(each => each === got.value.labels[KIND_LABEL]);
-			return key && role ? {kind: 'space', key, role} : {kind: 'none'};
+			const {labels} = got.value;
+			const key = labels[SPACE_LABEL];
+			const role = ROLES.find(each => each === labels[KIND_LABEL]);
+			return key && role && labels[REPO_LABEL] === repo
+				? {kind: 'space', key, role}
+				: {kind: 'none'};
 		},
 
 		textEntry: {mode: 'submit-only'},

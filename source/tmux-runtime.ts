@@ -542,7 +542,8 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			return {kind: 'agents', facts};
 		},
 
-		async currentSpace(): Promise<CurrentSpace> {
+		// The identities and session names are the runtime's own repo's.
+		async currentSpace(_repo): Promise<CurrentSpace> {
 			if (!place.onInner || !place.pane) return {kind: 'none'};
 			const shown = runners.inner([
 				'display-message',
