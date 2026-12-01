@@ -16,6 +16,7 @@ import type {
 import {
 	MAIN_PANE,
 	SPLIT_LIST_FORMAT,
+	nextSplitOrder,
 	parseCompanionListing,
 	splitOptionArgs,
 	type CompanionSplit,
@@ -118,8 +119,10 @@ export function tmuxCompanionPanes(deps: {
 	run: SendTmuxRunner;
 	/** The inner server, for starting a split. */
 	inner: OuterTmuxRunner;
+	now?: () => number;
 }): CompanionPanes {
 	const {identities, run, inner} = deps;
+	const now = deps.now ?? Date.now;
 	const tmux = async (args: string[]): Promise<Ran> => ran(await run(args));
 
 	/** Names main if no pane carries the name yet. */
@@ -267,11 +270,9 @@ export function tmuxCompanionPanes(deps: {
 					command: spec.command,
 					split: spec.split,
 					size: spec.size,
-					// Two splits made within a millisecond still keep the order they
-					// were made in.
-					order: Math.max(
-						Date.now(),
-						...loaded.splits.map(each => each.order + 1),
+					order: nextSplitOrder(
+						loaded.splits.map(each => each.order),
+						now(),
 					),
 				},
 				{runner: inner},

@@ -2,6 +2,7 @@ import {test, expect} from 'bun:test';
 import {
 	MIN_MAIN_PANE,
 	NO_PANE_OVERHEAD,
+	nextSplitOrder,
 	parseCompanionListing,
 	splitSignature,
 	splitTargets,
@@ -118,4 +119,11 @@ test('the signature follows names, directions and order, not sizes or creation t
 	expect(splitSignature([...splits].reverse())).not.toBe(
 		splitSignature(splits),
 	);
+});
+
+test('a new split comes after every split already there, even within one tick', () => {
+	expect(nextSplitOrder([], 1000)).toBe(1000);
+	expect(nextSplitOrder([400, 700], 1000)).toBe(1000);
+	expect(nextSplitOrder([1000], 1000)).toBe(1001);
+	expect(nextSplitOrder([1000, 1001], 999)).toBe(1002);
 });

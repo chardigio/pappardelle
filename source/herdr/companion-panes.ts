@@ -20,6 +20,7 @@ import type {
 import {
 	isSplitDirection,
 	MAIN_PANE,
+	nextSplitOrder,
 	splitSessionName,
 } from '../companion-splits.ts';
 import {parsePaneWidth} from '../layout-sizing.ts';
@@ -120,8 +121,10 @@ export async function removeSplits(
 export function herdrCompanionPanes(deps: {
 	core: Core;
 	launch: SplitLaunch;
+	now?: () => number;
 }): CompanionPanes {
 	const {core, launch} = deps;
+	const now = deps.now ?? Date.now;
 
 	/** The live companion and its live splits, by name, in one listing. */
 	const listed = async (space: SpaceRef) => {
@@ -200,14 +203,12 @@ export function herdrCompanionPanes(deps: {
 				? {...existing.labels}
 				: {
 						[SPLIT_DIRECTION_LABEL]: spec.split,
-						// Two splits made within a millisecond still keep the order they
-						// were made in.
 						[SPLIT_ORDER_LABEL]: String(
-							Math.max(
-								Date.now(),
-								...[...found.splits.values()].map(
-									split => (Number(split.labels[SPLIT_ORDER_LABEL]) || 0) + 1,
+							nextSplitOrder(
+								[...found.splits.values()].map(
+									split => Number(split.labels[SPLIT_ORDER_LABEL]) || 0,
 								),
+								now(),
 							),
 						),
 					};
