@@ -14,7 +14,7 @@ import {pathToFileURL} from 'node:url';
 import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {isAlive, killProcessesNaming} from '../test/helpers/processes.ts';
+import {isAlive, stopProcessesNaming} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -102,8 +102,8 @@ function fixture(python: boolean, staleNode = false) {
 		}
 
 		// A monitor that outlived its pane would start a daemon once the hub
-		// served here is gone.
-		killProcessesNaming(statusSocket);
+		// served here is gone, and one still stopping writes under the root.
+		await stopProcessesNaming(root);
 	});
 	execFileSync('git', ['init', '--quiet', repo]);
 	const worker = path.join(root, 'launch.mjs');

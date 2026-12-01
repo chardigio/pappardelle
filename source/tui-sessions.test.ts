@@ -629,6 +629,16 @@ test('a standalone restart invokes the executable once and installed releases us
 			exists: () => true,
 		}),
 	).toBe("'/home/me/.local/bin/pappardelle'");
+	const snapshot = '/home/me/.pappardelle/local/dist/pappardelle';
+	expect(
+		tuiLaunchCommand({
+			execPath: snapshot,
+			cliPath: snapshot,
+			args: [],
+			home: '/home/me',
+			exists: () => true,
+		}),
+	).toBe("'/home/me/.local/bin/pappardelle'");
 });
 
 // ============================================================================

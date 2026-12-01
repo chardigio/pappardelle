@@ -95,6 +95,7 @@ import {
 	openPopup,
 	runCommandPopup,
 	type PopupHandlers,
+	closeShownPopups,
 } from './popup/host.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
@@ -229,6 +230,7 @@ import {
 } from './rail-search.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
+import {forgetClosedSpace} from './space-cleanup.ts';
 import {
 	type RailStatusPatch,
 	findSpaceTranscript,
@@ -879,6 +881,7 @@ export default function App({
 		}
 
 		quitOnSignals(() => {
+			closeShownPopups();
 			if (
 				paneId &&
 				startedPid &&
@@ -2233,7 +2236,7 @@ export default function App({
 							void workspaceRefresh.current?.refreshListOnly();
 						},
 						async cleanup(key) {
-							await programStatus.remove(key);
+							await forgetClosedSpace(daos, getRepoName(), key);
 							return deleteQaSimulator(key);
 						},
 						onKillFailure: key =>
