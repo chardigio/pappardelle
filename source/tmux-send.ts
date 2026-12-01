@@ -4,8 +4,6 @@ import {spawn} from 'node:child_process';
 import {keyName, type AgentKey, type NamedKey} from './agent-keys.ts';
 import type {Failed, PasteOutcome} from './backend-port.ts';
 import {
-	defaultInnerTmuxRunner,
-	exactSessionTarget,
 	innerTmuxArgs,
 	TMUX_SERVER_CWD,
 	tmuxFailure,
@@ -65,9 +63,13 @@ function outOfPaneMode(target: string, command: readonly string[]): string[] {
 const failed = (result: TmuxResult) =>
 	result.error !== undefined || result.status !== 0;
 
-// The target names the session exactly, so tmux saying it can't find it, or
-// that no server runs, means the agent is gone.
-function outcomeOf(result: TmuxResult): {kind: 'no-session'} | Failed {
+/**
+ * A failed tmux call on the agent's exact target: tmux saying it can't find
+ * it, or that no server runs, means the agent is gone.
+ */
+export function failureOnTarget(
+	result: TmuxResult,
+): {kind: 'no-session'} | Failed {
 	return /can't find|no server running|error connecting/.test(
 		result.stderr ?? '',
 	)
@@ -94,7 +96,7 @@ export async function pasteIntoPane(
 ): Promise<PasteOutcome> {
 	const buffer = `pappardelle-send-${process.pid}`;
 	const loaded = await runner(['load-buffer', '-b', buffer, '-'], text);
-	if (failed(loaded)) return outcomeOf(loaded);
+	if (failed(loaded)) return failureOnTarget(loaded);
 	const pasted = await runner(
 		outOfPaneMode(target, [
 			'paste-buffer',
@@ -109,7 +111,7 @@ export async function pasteIntoPane(
 	);
 	if (failed(pasted)) {
 		await runner(['delete-buffer', '-b', buffer]);
-		return outcomeOf(pasted);
+		return failureOnTarget(pasted);
 	}
 
 	return {kind: 'pasted'};
@@ -160,32 +162,7 @@ export async function pressInPane(
 			...keys.map(key => tmuxKeyName(key)),
 		]),
 	);
-	return failed(pressed) ? outcomeOf(pressed) : {kind: 'sent'};
-}
-
-/**
- * Resolve a per-issue session name to a `send-keys` target on the inner socket.
- * `=` forces an exact match, so `STA-1` never falls through to `STA-12` by prefix.
- */
-export async function resolveInnerSessionTarget(
-	sessionName: string,
-	runner: SendTmuxRunner = defaultInnerSendRunner,
-): Promise<string | null> {
-	const result = await runner(['list-sessions', '-F', '#{session_name}']);
-	if (result.error || result.status !== 0) return null;
-	const live = result.stdout.trim().split('\n');
-	return live.includes(sessionName) ? exactSessionTarget(sessionName) : null;
-}
-
-/** `resolveInnerSessionTarget` for the CLI verbs, which run tmux synchronously. */
-export function resolveInnerSessionTargetSync(
-	sessionName: string,
-	runner: OuterTmuxRunner = defaultInnerTmuxRunner,
-): string | null {
-	const result = runner(['list-sessions', '-F', '#{session_name}']);
-	if (result.error || result.status !== 0) return null;
-	const live = result.stdout.trim().split('\n');
-	return live.includes(sessionName) ? exactSessionTarget(sessionName) : null;
+	return failed(pressed) ? failureOnTarget(pressed) : {kind: 'sent'};
 }
 
 export function sleepSync(ms: number): void {

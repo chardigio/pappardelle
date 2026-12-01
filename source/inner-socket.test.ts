@@ -265,14 +265,11 @@ test('kill-session for per-issue sessions routes through innerTmuxArgs', () => {
 });
 
 test('pappardelle send resolves and pastes on the inner socket by default', () => {
-	// The tmux runtime and resolveInnerSessionTarget accept a runner for tests;
+	// The tmux runtime accepts a runner for tests;
 	// production must use the inner-socket runner or relays land on the default
 	// socket, where no per-issue session exists.
 	expect(TMUX_SEND_SOURCE).toMatch(
 		/const defaultInnerSendRunner = spawnTmuxRunnerAsync\(innerTmuxArgs\)/,
-	);
-	expect(TMUX_SEND_SOURCE).toMatch(
-		/export async function resolveInnerSessionTarget\([^)]*runner: SendTmuxRunner = defaultInnerSendRunner/,
 	);
 	expect(BACKENDS_SOURCE).toMatch(
 		/export function processBackendDeps[\s\S]*?send: defaultInnerSendRunner/,

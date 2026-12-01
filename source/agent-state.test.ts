@@ -4,6 +4,7 @@ import {idowIdentities} from '../test/helpers/state.ts';
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
+import {innerServerOver} from '../test/helpers/tmux-command-list.ts';
 import {parseAgentScreen} from './agent-screen.ts';
 import {classifyAgent, readAgentState, WAIT_TARGETS} from './agent-state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
@@ -41,7 +42,7 @@ function tmuxOver(tmux: OuterTmuxRunner, snapshot?: ProgramStatusSnapshot) {
 		runtime: tmuxRuntime({
 			identities: idowIdentities('repo', () => ['STA-1']),
 			runners: {
-				inner: tmux,
+				inner: innerServerOver(tmux),
 				outer: () => ({status: 1, stdout: ''}),
 			},
 			place: OUTSIDE_TMUX,

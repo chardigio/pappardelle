@@ -44,7 +44,7 @@ import {
 import {
 	pasteIntoPane,
 	pressInPane,
-	resolveInnerSessionTarget,
+	failureOnTarget,
 	type SendTmuxRunner,
 } from './tmux-send.ts';
 
@@ -206,36 +206,49 @@ export const READ_WINDOW = {columns: 120, rows: 60};
 // Claude redraws within about 35 ms of a resize.
 const REDRAW_MS = 200;
 
-function tmuxOut(runner: OuterTmuxRunner, args: string[]): string | null {
-	const result = runner(args);
-	return result.error || result.status !== 0 ? null : result.stdout;
+const WINDOW_FORMAT = '#{session_attached} #{window_width} #{window_height}';
+
+function captureArgs(target: string, lines: number): string[] {
+	return ['capture-pane', '-p', '-e', '-J', '-S', `-${lines}`, '-t', target];
 }
 
-async function growUnviewedWindow(
+/**
+ * The agent's screen plus `lines` of history. A send reads it every 50 ms, so
+ * the window's size and the screen come in one tmux call; only a window that
+ * must grow first costs more.
+ */
+async function readAgentWindow(
+	send: SendTmuxRunner,
 	target: string,
-	runner: OuterTmuxRunner,
+	lines: number,
 	sleep: (ms: number) => Promise<void>,
-): Promise<void> {
-	const [attached, columns, rows] = (
-		tmuxOut(runner, [
-			'display-message',
-			'-p',
-			'-t',
-			target,
-			'#{session_attached} #{window_width} #{window_height}',
-		]) ?? ''
-	)
-		.trim()
+): Promise<Capture> {
+	const read = await send([
+		'display-message',
+		'-p',
+		'-t',
+		target,
+		WINDOW_FORMAT,
+		';',
+		...captureArgs(target, lines),
+	]);
+	if (read.error || read.status !== 0) return captureFailure(read);
+	const newline = read.stdout.indexOf('\n');
+	const [attached, columns, rows] = read.stdout
+		.slice(0, newline)
 		.split(' ')
 		.map(Number);
+	const screen = read.stdout.slice(newline + 1);
 	if (
 		attached !== 0 ||
 		columns === undefined ||
 		rows === undefined ||
 		(columns >= READ_WINDOW.columns && rows >= READ_WINDOW.rows)
-	)
-		return;
-	const resized = runner([
+	) {
+		return {kind: 'screen', text: screen, styled: true};
+	}
+
+	const resized = await send([
 		'resize-window',
 		'-t',
 		target,
@@ -252,7 +265,22 @@ async function growUnviewedWindow(
 		target,
 		'window-size',
 	]);
-	if (!resized.error && resized.status === 0) await sleep(REDRAW_MS);
+	if (resized.error || resized.status !== 0) {
+		return {kind: 'screen', text: screen, styled: true};
+	}
+
+	await sleep(REDRAW_MS);
+	const grown = await send(captureArgs(target, lines));
+	return grown.error || grown.status !== 0
+		? captureFailure(grown)
+		: {kind: 'screen', text: grown.stdout, styled: true};
+}
+
+function captureFailure(result: Awaited<ReturnType<SendTmuxRunner>>): Capture {
+	const outcome = failureOnTarget(result);
+	return outcome.kind === 'no-session'
+		? outcome
+		: {kind: 'unavailable', reason: outcome.reason};
 }
 
 /**
@@ -293,11 +321,6 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const typingTarget = (space: SpaceRef): string | null => {
 		const session = agentSession(space);
 		return session && exactSessionTarget(session);
-	};
-
-	const agentTarget = async (space: SpaceRef): Promise<string | null> => {
-		const session = agentSession(space);
-		return session && resolveInnerSessionTarget(session, send);
 	};
 
 	const listAgentPanes = async (
@@ -493,24 +516,9 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		async capture(space, lines): Promise<Capture> {
-			const target = await agentTarget(space);
+			const target = typingTarget(space);
 			if (!target) return {kind: 'no-session'};
-			await growUnviewedWindow(target, runners.inner, sleep);
-			const captured = await send([
-				'capture-pane',
-				'-p',
-				'-e',
-				'-J',
-				'-S',
-				`-${lines}`,
-				'-t',
-				target,
-			]);
-			if (captured.error || captured.status !== 0) {
-				return {kind: 'unavailable', reason: tmuxFailure(captured)};
-			}
-
-			return {kind: 'screen', text: captured.stdout, styled: true};
+			return readAgentWindow(send, target, lines, sleep);
 		},
 
 		detachedEnv() {

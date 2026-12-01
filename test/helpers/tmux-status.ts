@@ -7,7 +7,7 @@ import type {
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import type {TmuxPlace, TmuxStatus} from '../../source/tmux-runtime.ts';
-import {asCommandList} from './tmux-command-list.ts';
+import {innerServerOver} from './tmux-command-list.ts';
 import {unreachable} from './unreachable.ts';
 
 /** A process outside every tmux server. */
@@ -76,7 +76,7 @@ export function tmuxBackendOver(
 		identities,
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {
-			inner: asCommandList(runner),
+			inner: innerServerOver(runner),
 			outer: () => unreachable('only the inner server is read'),
 			status: readStatus({runner, read}),
 		},

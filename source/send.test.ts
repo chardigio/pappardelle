@@ -31,7 +31,7 @@ import {
 	CLEAR_COMPOSER_ROUNDS,
 	CLEAR_COMPOSER_ROUNDS_PER_CALL,
 } from './agent-send.ts';
-import {resolveInnerSessionTarget, type SendTmuxRunner} from './tmux-send.ts';
+import type {SendTmuxRunner} from './tmux-send.ts';
 
 // tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];
@@ -118,21 +118,12 @@ function submitsOnEnter(
 	};
 }
 
-test('resolveInnerSessionTarget returns an exact-match session target', async () => {
-	const {runner} = makeRunner({sessions: ['agent-r-main', 'agent-r-STA-1']});
-	expect(await resolveInnerSessionTarget('agent-r-STA-1', runner)).toBe(
-		'=agent-r-STA-1:',
+test('a send to STA-1 never reaches the agent of STA-12', async () => {
+	const {runner, calls} = makeRunner({sessions: ['agent-r-STA-12']});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'no-session',
 	);
-});
-
-test('resolveInnerSessionTarget does not prefix-match a longer session name', async () => {
-	const {runner} = makeRunner({sessions: ['agent-r-STA-12']});
-	expect(await resolveInnerSessionTarget('agent-r-STA-1', runner)).toBe(null);
-});
-
-test('resolveInnerSessionTarget returns null when no inner server is running', async () => {
-	const {runner} = makeRunner({listFails: true});
-	expect(await resolveInnerSessionTarget('agent-r-STA-1', runner)).toBe(null);
+	expect(calls).toStrictEqual([]);
 });
 
 test('sendToSpaceAgent targets the encoded session of a dotted key, leaves copy-mode before each write, empties the composer, pastes the text from stdin as a bracketed paste, then sends Enter as its own call', async () => {
@@ -181,7 +172,7 @@ test('a send that clears the composer leaves copy-mode in the same tmux call as 
 	expect(
 		await sendToSpaceAgent('STA-1', '/context', {runner, lockDir, tmuxCalls}),
 	).toBe('sent');
-	const reads = new Set(['list-sessions', 'list-panes', 'capture-pane']);
+	const reads = new Set(['list-sessions', 'list-panes', 'display-message']);
 	const writes = tmuxCalls.filter(args => !reads.has(args[0]!));
 	// The clear, then load-buffer, paste-buffer and Enter.
 	expect(writes).toHaveLength(
@@ -331,6 +322,37 @@ test('a send clears the box only when it was not read empty', async () => {
 	expect(await clears(agentScreenFixture('codex-sent'))).toBe(false);
 	expect(await clears(agentScreenFixture('codex-draft'))).toBe(true);
 	expect(await clears('$ ')).toBe(true);
+});
+
+// A send reads the screen every 50 ms, so what each read costs in tmux calls
+// is most of what a send costs.
+test('a send reads the agent window in one tmux call each time', async () => {
+	const {runner} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: submitsOnEnter(1),
+	});
+	const tmuxCalls: string[][] = [];
+	expect(
+		await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep, tmuxCalls}),
+	).toBe('sent');
+	const reads = tmuxCalls.filter(args =>
+		tmuxCommands(args).some(command => command[0] === 'capture-pane'),
+	);
+	expect(reads.length).toBeGreaterThan(1);
+	for (const args of reads) {
+		expect(tmuxCommands(args).map(command => command[0])).toStrictEqual([
+			'display-message',
+			'capture-pane',
+		]);
+	}
+
+	const others = tmuxCalls.filter(args => !reads.includes(args));
+	expect(others.map(args => tmuxCommands(args).at(-1)![0])).toStrictEqual([
+		'list-panes',
+		'load-buffer',
+		'paste-buffer',
+		'send-keys',
+	]);
 });
 
 test('a send presses Enter once the agent shows the pasted text, and is sent when the box empties', async () => {

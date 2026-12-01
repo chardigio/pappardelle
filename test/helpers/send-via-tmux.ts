@@ -16,7 +16,7 @@ import {
 	defaultInnerSendRunner,
 	type SendTmuxRunner,
 } from '../../source/tmux-send.ts';
-import {asCommandList} from './tmux-command-list.ts';
+import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
 
@@ -44,8 +44,7 @@ function statusOver(runner: SendTmuxRunner): StatusTmuxRunner {
 
 /**
  * The tmux runtime over a test's inner server `runner`, as the send rule
- * reaches it. Its agent windows count as viewed, so reading one never resizes
- * it, and the server holds no legacy sessions to rename.
+ * reaches it. The server holds no legacy sessions to rename.
  */
 function runtimeOver(
 	runner: SendTmuxRunner,
@@ -60,10 +59,8 @@ function runtimeOver(
 			list: () => unreachable('a send reads one space'),
 		},
 		runners: {
-			inner: args =>
-				args[0] === 'display-message'
-					? {status: 0, stdout: '1 200 80\n'}
-					: {status: 0, stdout: ''},
+			// Asked only for legacy sessions to rename.
+			inner: () => ({status: 0, stdout: ''}),
 			outer: () => unreachable('a send stays on the inner server'),
 			send: runner,
 		},
@@ -95,7 +92,7 @@ function fakeServer(
 	tmuxCalls?: string[][],
 ): SendTmuxRunner {
 	if (!runner) return defaultInnerSendRunner;
-	const commands = asCommandList(runner);
+	const commands = innerServerOver(runner);
 	return async (args, input) => {
 		tmuxCalls?.push([...args]);
 		return commands(args, input);

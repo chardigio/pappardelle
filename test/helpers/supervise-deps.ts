@@ -6,6 +6,7 @@ import type {ProgramStatusDao} from '../../source/program-status-monitor.ts';
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import {idowIdentities} from './state.ts';
+import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX, readStatus} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
 
@@ -50,7 +51,7 @@ export function superviseDeps(
 		runtime: tmuxRuntime({
 			identities,
 			runners: {
-				inner: runner,
+				inner: innerServerOver(runner),
 				outer: () => unreachable('supervise never reaches the default server'),
 			},
 			place: OUTSIDE_TMUX,
