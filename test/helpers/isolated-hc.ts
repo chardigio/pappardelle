@@ -1,9 +1,11 @@
+import net from 'node:net';
 import path from 'node:path';
 import {CoreConnection} from '../../source/herdr/client.ts';
 import {runJsonCli} from '../../source/herdr/cli.ts';
 import {describeFailure, succeeded} from '../../source/herdr/failure.ts';
 import {teardown} from './teardown.ts';
 import {tempDir} from './temp-dir.ts';
+import {until} from './wait.ts';
 
 export type IsolatedCore = {
 	socket: string;
@@ -50,7 +52,25 @@ export async function startIsolatedCore(): Promise<IsolatedCore> {
 			env,
 		});
 		if (!stopped.ok) throw new Error(describeFailure(stopped.failure));
+		// `hc server stop` answers while the core still accepts connections; a
+		// request it takes then is closed unanswered.
+		await until(async () => !(await accepts(socket)), {
+			what: 'the stopped core to stop accepting connections',
+		});
 	};
 
 	return {socket, env, core, restart};
+}
+
+async function accepts(socket: string): Promise<boolean> {
+	return new Promise(resolve => {
+		const connection = net.connect(socket);
+		connection.once('connect', () => {
+			connection.destroy();
+			resolve(true);
+		});
+		connection.once('error', () => {
+			resolve(false);
+		});
+	});
 }
