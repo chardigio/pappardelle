@@ -20,6 +20,7 @@ function fakeTree(
 	const inspector: ProcessInspector = {
 		processes: () => new Map(tree),
 		cwd: pid => cwds.get(pid),
+		session: () => undefined,
 	};
 	return {tree, cwds, inspector};
 }

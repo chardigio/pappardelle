@@ -55,6 +55,7 @@ async function setup(
 					return new Map(tree);
 				},
 				cwd: () => '/repo',
+				session: () => undefined,
 			},
 			timers: {after: () => () => {}},
 			paneState: () => state,

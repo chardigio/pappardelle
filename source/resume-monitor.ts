@@ -167,16 +167,14 @@ function tmuxPaneState(socket: string, paneId: string) {
 	};
 }
 
-function hangUpSession(sessionId: number): void {
-	// macOS's pkill takes a pattern even with -s.
-	const result = spawnSync('pkill', ['-HUP', '-s', String(sessionId), '.'], {
-		encoding: 'utf8',
-	});
-	// 0 is a match and 1 none; anything else is pkill failing.
-	if (result.error || (result.status !== 0 && result.status !== 1))
-		log.warn(
-			`Could not hang up session ${sessionId}: ${result.error?.message ?? result.stderr.trim()}`,
-		);
+/** Hang up every process left in a session, as a closing terminal would. */
+function hangUpSession(inspector: ProcessInspector, sessionId: number): void {
+	for (const pid of inspector.processes().keys()) {
+		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
+		try {
+			process.kill(pid, 'SIGHUP');
+		} catch {}
+	}
 }
 
 const inertWatcher: ResumeWatcher = {
@@ -236,17 +234,19 @@ export function watchResume(
 				);
 			});
 	};
+	const inspector = deps.inspector ?? systemProcesses;
 	const records = new ResumeRecords({
 		panePid: args.panePid,
 		uid: deps.uid ?? process.getuid!(),
-		inspector: deps.inspector ?? systemProcesses,
+		inspector,
 		timers,
 		save,
 		initial: dao.read(args.key, args.pane),
 	});
 	const paneState =
 		deps.paneState ?? tmuxPaneState(args.tmuxSocket, args.tmuxPaneId);
-	const hangUp = deps.hangUp ?? hangUpSession;
+	const hangUp =
+		deps.hangUp ?? ((session: number) => hangUpSession(inspector, session));
 	let lastPromptCheck = Number.NEGATIVE_INFINITY;
 	let stopped = false;
 	return {

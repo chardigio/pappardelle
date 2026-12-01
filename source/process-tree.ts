@@ -1,8 +1,12 @@
 // What the resume monitor reads about processes, the same on Linux and
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
+import {dlopen, FFIType} from 'bun:ffi';
 import {spawnSync} from 'node:child_process';
 import {readlinkSync} from 'node:fs';
+import {createLogger} from './logger.ts';
+
+const log = createLogger('program-resume');
 
 export type ProcessInfo = {
 	pid: number;
@@ -16,6 +20,28 @@ export interface ProcessInspector {
 	processes(): Map<number, ProcessInfo>;
 	/** A process's working directory, or undefined when the OS won't say. */
 	cwd(pid: number): string | undefined;
+	/** The id of a process's session, or undefined once it has exited. */
+	session(pid: number): number | undefined;
+}
+
+// Neither ps nor pkill names a process's session on macOS, so it comes from
+// libc. Loaded on first use, once.
+let getsid: ((pid: number) => number) | null | undefined;
+
+function loadGetsid(): ((pid: number) => number) | null {
+	try {
+		const libc = dlopen(
+			process.platform === 'darwin' ? 'libSystem.B.dylib' : 'libc.so.6',
+			{getsid: {args: [FFIType.i32], returns: FFIType.i32}},
+		);
+		return pid => libc.symbols.getsid(pid);
+	} catch (error) {
+		log.warn(
+			'Could not load getsid',
+			error instanceof Error ? error : undefined,
+		);
+		return null;
+	}
 }
 
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
@@ -66,6 +92,11 @@ export const systemProcesses: ProcessInspector = {
 			}
 		}
 		return lsofCwd(pid);
+	},
+	session(pid) {
+		getsid ??= loadGetsid();
+		const session = getsid?.(pid);
+		return session === undefined || session < 0 ? undefined : session;
 	},
 };
 

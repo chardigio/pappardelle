@@ -49,3 +49,25 @@ test('depth counts the parents up to the pane process and stops outside it', () 
 	expect(depthBelow(tree, 20, 10)).toBeUndefined();
 	expect(depthBelow(tree, 99, 10)).toBeUndefined();
 });
+
+test("a process's session is its own when it leads one, and its parent's otherwise", async () => {
+	const leader = spawn('sleep', ['30'], {detached: true});
+	const child = spawn('sleep', ['30']);
+	teardown(() => {
+		leader.kill();
+		child.kill();
+	});
+	await Promise.all(
+		[leader, child].map(
+			async each =>
+				new Promise(resolve => {
+					each.once('spawn', resolve);
+				}),
+		),
+	);
+	expect(systemProcesses.session(leader.pid!)).toBe(leader.pid);
+	expect(systemProcesses.session(child.pid!)).toBe(
+		systemProcesses.session(process.pid),
+	);
+	expect(systemProcesses.session(2 ** 22 + 7)).toBeUndefined();
+});
