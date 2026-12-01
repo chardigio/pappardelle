@@ -1,0 +1,152 @@
+// Launching a space's resumable panes: the token and restore of each launch,
+// the monitor that keeps the pane's records, and the records' upkeep as
+// panes are rearranged and closed.
+
+import {getRepoName} from './config.ts';
+import type {CompanionSplit} from './companion-splits.ts';
+import {createLogger} from './logger.ts';
+import type {ResumePane} from './program-resume.ts';
+import {
+	finishPaneLaunch,
+	preparePaneLaunch,
+	type PaneLaunch,
+} from './resume-launch.ts';
+import {resumeMonitorCommand} from './resume-monitor.ts';
+import type {SplitArrangement} from './resume-records-sqlite.ts';
+import type {SpaceIdentity} from './space-identity.ts';
+import type {StateDaos} from './state-daos.ts';
+
+const log = createLogger('tmux');
+
+export class ResumePanes {
+	constructor(
+		private readonly daos: Pick<
+			StateDaos,
+			'resumeRecords' | 'stateDir' | 'dbPath'
+		>,
+	) {}
+
+	/**
+	 * The launch of one of a space's resumable panes. A launch that can't be
+	 * prepared still starts the pane, with no token and nothing restored.
+	 */
+	prepare(
+		identity: SpaceIdentity,
+		pane: ResumePane,
+		startDir: string,
+		restore = true,
+	): PaneLaunch | undefined {
+		try {
+			return preparePaneLaunch(
+				{
+					dao: this.daos.resumeRecords,
+					repo: identity.repo,
+					stateDir: this.daos.stateDir,
+				},
+				identity.key,
+				pane,
+				startDir,
+				{restore},
+			);
+		} catch (error) {
+			log.warn(
+				`Could not prepare the resume token of ${identity.key}`,
+				error instanceof Error ? error : undefined,
+			);
+			return undefined;
+		}
+	}
+
+	async finish(
+		identity: SpaceIdentity,
+		launch: PaneLaunch | undefined,
+		created: boolean,
+		arrangement?: SplitArrangement,
+	): Promise<void> {
+		try {
+			await finishPaneLaunch(
+				{dao: this.daos.resumeRecords},
+				identity.key,
+				launch,
+				created,
+				arrangement,
+			);
+		} catch (error) {
+			log.warn(
+				`Could not record the resume launch of ${identity.key}`,
+				error instanceof Error ? error : undefined,
+			);
+		}
+	}
+
+	/** A split's arrangement as it is now, for when its records bring it back. */
+	keepArrangement(
+		spaceKey: string,
+		split: Pick<CompanionSplit, 'name' | 'split' | 'size' | 'order'>,
+	): void {
+		this.daos.resumeRecords
+			.setArrangement(
+				spaceKey,
+				{kind: 'split', name: split.name},
+				{split: split.split, size: split.size, order: split.order},
+			)
+			.catch((error: unknown) => {
+				log.warn(
+					`Could not keep the arrangement of ${split.name} in ${spaceKey}`,
+					error instanceof Error ? error : undefined,
+				);
+			});
+	}
+
+	/** A companion pane closed on purpose takes its records with it. */
+	forget(spaceKey: string, pane: ResumePane): void {
+		this.daos.resumeRecords.remove(spaceKey, pane).catch((error: unknown) => {
+			log.warn(
+				`Could not drop the resume records of ${spaceKey}`,
+				error instanceof Error ? error : undefined,
+			);
+		});
+	}
+
+	/**
+	 * pipe-pane for a companion pane's resume monitor. In the same command
+	 * list as the command that starts the pane, it sees the program's first
+	 * output.
+	 */
+	monitorPipeArgs(
+		issueKey: string,
+		repoName: string | undefined,
+		target: string,
+		launch: PaneLaunch,
+	): string[] {
+		return [
+			'pipe-pane',
+			'-o',
+			'-t',
+			target,
+			resumeMonitorCommand({
+				repo: repoName ?? getRepoName(),
+				key: issueKey,
+				launch,
+				dbPath: this.daos.dbPath,
+			}),
+		];
+	}
+}
+
+/**
+ * Run a record: its directory and argv are the shell's arguments, so no part
+ * of them is ever parsed as shell source. A non-interactive /bin/sh does the
+ * cd and exec, since it reads no rc file that could define functions named
+ * after either. What the pane runs today runs only when the record's program
+ * could not start.
+ */
+export function restoreScript(fallback: string): string {
+	const run = `/bin/sh -c '[ $# -gt 1 ] && cd -- "$1" || exit 127; shift; exec "$@"' sh "$@"`;
+	if (fallback.trim() === '') return run;
+	return [
+		`${run}; __pappardelle_resume=$?`,
+		`if [ "$__pappardelle_resume" -eq 126 ] || [ "$__pappardelle_resume" -eq 127 ]; then printf '\\033[A\\033[2K'; ${fallback}`,
+		'fi',
+	].join('\n');
+}

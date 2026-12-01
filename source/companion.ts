@@ -10,8 +10,7 @@ import {
 import type {PaneWidth} from './layout-sizing.ts';
 import {
 	createCompanionSplit,
-	forgetResumePane,
-	keepResumeArrangement,
+	resumePanes,
 	respawnCompanionPane,
 	defaultInnerTmuxRunner,
 	exactSessionTarget,
@@ -198,7 +197,7 @@ function setSplitSize(
 	size: PaneWidth,
 ): void {
 	tmux(runner, splitOptionArgs(split.session, 'size', size));
-	keepResumeArrangement(spaceKey, {...split, size});
+	resumePanes()?.keepArrangement(spaceKey, {...split, size});
 }
 
 function refuseMainSize(pane: string): void {
@@ -339,7 +338,7 @@ export function closeCompanionPane(
 		'-t',
 		exactSessionTarget(findSplit(space, pane).session),
 	]);
-	forgetResumePane(space.identity.key, {kind: 'split', name: pane});
+	resumePanes()?.forget(space.identity.key, {kind: 'split', name: pane});
 }
 
 export function listCompanion(
