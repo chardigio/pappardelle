@@ -6,6 +6,7 @@ import type {
 	ShowRequest,
 	SpaceRef,
 	TerminalRuntime,
+	Unavailable,
 } from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
 import {sessionNamesFor} from '../space-identity.ts';
@@ -31,7 +32,7 @@ const log = createLogger('herdr-attach');
 
 export type Ensured =
 	| {kind: 'ready'; companion: boolean}
-	| {kind: 'not-ready'; outcome: ShowOutcome};
+	| {kind: 'not-ready'; outcome: Exclude<ShowOutcome, {kind: 'shown'}>};
 
 /**
  * Make sure the space's terminals run. The agent must; the companion is
@@ -127,12 +128,26 @@ export async function showAndDraw(
  * space not shown, so the next show tries again. The columns keep whatever
  * width the person dragged them to.
  */
+/**
+ * What the companion pane was left showing: the companion at `address`,
+ * nothing of this space's (no pane, or no companion started), or unknown
+ * when hc could not be asked for it, in which case the pane was left alone.
+ */
+export type CompanionShown =
+	| {kind: 'shown'; address: string}
+	| {kind: 'none'}
+	| Unavailable;
+
+export type WindowShowOutcome =
+	| {kind: 'shown'; companion: CompanionShown}
+	| Exclude<ShowOutcome, {kind: 'shown'}>;
+
 export async function showInWindow(
 	panes: RailPanes,
 	space: SpaceRef,
 	request: ShowRequest,
 	deps: {runtime: TerminalRuntime; cli: AppCli; core: Core; frameFile: string},
-): Promise<ShowOutcome> {
+): Promise<WindowShowOutcome> {
 	const traceDone = startupTrace.current?.begin('attachment');
 	const sessions = sessionNamesFor(space.key, space.repo);
 	const ensured = await ensureSpace(space, request, deps.runtime);
@@ -146,35 +161,48 @@ export async function showInWindow(
 	// tab of its own. `terminal.show` takes a core address directly, so the
 	// space's terminals need no listing entry to be shown, but it does need
 	// the address: given a name, it answers ok and shows nothing.
-	const shown: Array<[string, string]> = [[sessions.agent, panes.agent]];
-	if (panes.companion && ensured.companion)
-		shown.push([sessions.companion, panes.companion]);
-	for (const [session, pane] of shown) {
-		if (request.signal?.aborted) {
-			traceDone?.('cancelled');
-			return {kind: 'cancelled'};
-		}
-
+	const showIn = async (
+		session: string,
+		pane: string,
+	): Promise<
+		{kind: 'shown'; address: string} | Exclude<ShowOutcome, {kind: 'shown'}>
+	> => {
+		if (request.signal?.aborted) return {kind: 'cancelled'};
 		const lookup = await lookupTerminal(session, deps.core);
-		if (lookup.kind === 'unavailable') {
-			traceDone?.('failed');
-			return lookup;
-		}
-
+		if (lookup.kind === 'unavailable') return lookup;
 		if (lookup.kind !== 'found') {
 			log.warn(`No terminal for ${session}, so ${space.key} is not shown`);
-			traceDone?.('failed');
 			return {kind: 'failed', reason: `no terminal runs ${session}`};
 		}
 
-		const showed = await showAndDraw(lookup.terminal.address, pane, deps);
-		if (!showed.ok) {
-			const reason = describeFailure(showed.failure);
+		const {address} = lookup.terminal;
+		const showed = await showAndDraw(address, pane, deps);
+		if (showed.ok) return {kind: 'shown', address};
+		log.warn(
+			`Could not show ${address} in pane ${pane}: ${describeFailure(showed.failure)}`,
+		);
+		return outcomeOf(showed.failure);
+	};
+
+	const agent = await showIn(sessions.agent, panes.agent);
+	if (agent.kind !== 'shown') {
+		traceDone?.(agent.kind === 'cancelled' ? 'cancelled' : 'failed');
+		return agent;
+	}
+
+	let companion: CompanionShown = {kind: 'none'};
+	if (panes.companion && ensured.companion) {
+		const shown = await showIn(sessions.companion, panes.companion);
+		if (shown.kind === 'unavailable') {
 			log.warn(
-				`Could not show ${lookup.terminal.address} in pane ${pane}: ${reason}`,
+				`Could not ask hc for the companion of ${space.key}, so its pane is left as it was: ${shown.reason}`,
 			);
-			traceDone?.('failed');
-			return outcomeOf(showed.failure);
+			companion = shown;
+		} else if (shown.kind === 'shown') {
+			companion = shown;
+		} else {
+			traceDone?.(shown.kind === 'cancelled' ? 'cancelled' : 'failed');
+			return shown;
 		}
 	}
 
@@ -192,5 +220,5 @@ export async function showInWindow(
 		`Showing ${request.label ?? space.key} (agent in pane ${panes.agent}, companion: ${ensured.companion ? sessions.companion : 'none'})`,
 	);
 	traceDone?.();
-	return {kind: 'shown'};
+	return {kind: 'shown', companion};
 }

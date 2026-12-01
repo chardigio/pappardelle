@@ -392,23 +392,38 @@ function appLayoutSession(
 		async show(space, request) {
 			const shown = await showInWindow(panes, space, request, deps);
 			if (shown.kind !== 'shown') return shown;
-			// The show put the companion's run now in the companion pane.
-			const session = sessionNamesFor(space.key, space.repo).companion;
-			const address = panes.companion
-				? await current(session)
-				: succeeded(null);
-			main =
-				address.ok && address.value ? {session, address: address.value} : null;
-			await dropMessages(main ? ['agent', 'companion'] : ['agent']);
-			if (!main && panes.companion) {
-				const messaged = await showMessageIn(
-					'companion',
-					noCompanionMessage(space.key),
-				);
-				if (messaged.kind !== 'done')
-					log.warn(
-						`Could not say ${space.key} has no companion: ${messaged.reason}`,
+			const {companion} = shown;
+			switch (companion.kind) {
+				case 'shown': {
+					main = {
+						session: sessionNamesFor(space.key, space.repo).companion,
+						address: companion.address,
+					};
+					await dropMessages(['agent', 'companion']);
+					break;
+				}
+
+				case 'none': {
+					main = null;
+					await dropMessages(['agent']);
+					if (!panes.companion) break;
+					const messaged = await showMessageIn(
+						'companion',
+						noCompanionMessage(space.key),
 					);
+					if (messaged.kind !== 'done')
+						log.warn(
+							`Could not say ${space.key} has no companion: ${messaged.reason}`,
+						);
+					break;
+				}
+
+				// The pane is left as it was; splits are placed only beside the
+				// companion `main` names, which this lookup did not change.
+				case 'unavailable': {
+					await dropMessages(['agent']);
+					break;
+				}
 			}
 
 			// A split that fails to show leaves the agent and companion shown;
@@ -420,7 +435,7 @@ function appLayoutSession(
 					`Could not list the companion splits of ${space.key}: ${listing.reason}`,
 				);
 			splitsShown(space, await placeSplits(space, listing));
-			return shown;
+			return {kind: 'shown'};
 		},
 
 		async syncSplits(space, listing) {

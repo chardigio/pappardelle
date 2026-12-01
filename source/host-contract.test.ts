@@ -33,6 +33,7 @@ import {getRepoName} from './config.ts';
 import {showSpace} from './show-space.ts';
 import type {AppCli} from './herdr/app.ts';
 import {HERDR_GLANCE_INTERVAL_MS, herdrLayoutHost} from './herdr/herdr-host.ts';
+import {failed} from './herdr/failure.ts';
 import type {HerdrNode} from './herdr/layout.ts';
 import type {HerdrRpc} from './herdr/rpc.ts';
 import {terminalName, VIEWER_ROLE_LABEL, type Core} from './herdr/terminals.ts';
@@ -470,6 +471,60 @@ test('herdr-app: a space whose companion did not start leaves no companion viewe
 	);
 	expect(shownThere.ok && shownThere.value.labels[VIEWER_ROLE_LABEL]).toBe(
 		'message',
+	);
+});
+
+test('herdr-app: a companion shown in its pane stays there when a later lookup of it fails', async () => {
+	const {core} = await windowCore();
+	const window = fakeWindow();
+	const companionName = terminalName(
+		sessionNamesFor(space.key, space.repo).companion,
+	);
+	const flaky: Core = {
+		async call<T>(method: string, params: Record<string, unknown> = {}) {
+			const answer = await core.call<T>(method, params);
+			const address = answer.ok
+				? (answer.value as {address?: string}).address
+				: undefined;
+			// Once the window shows the companion, asking hc for it fails.
+			if (
+				method === 'terminal.get' &&
+				params['terminal'] === companionName &&
+				address !== undefined &&
+				[...window.showing.values()].includes(address)
+			)
+				return failed<T>({
+					kind: 'transport',
+					transport: 'timeout',
+					source: 'core',
+					call: method,
+					message: 'timed out',
+					hint: null,
+				});
+			return answer;
+		},
+	};
+	const backend = createBackend(
+		'herdr-app',
+		herdrDeps(
+			window.core(flaky),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
+	);
+	const session = await readySession(backend.layout);
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+
+	const companion = window.panes()[2]!;
+	const shownThere = await core.call<{labels: Record<string, string>}>(
+		'terminal.get',
+		{terminal: window.showing.get(companion)},
+	);
+	expect(shownThere.ok && shownThere.value.labels[VIEWER_ROLE_LABEL]).not.toBe(
+		'message',
+	);
+	expect(shownThere.ok && shownThere.value.labels['pappardelle.kind']).toBe(
+		'companion',
 	);
 });
 
