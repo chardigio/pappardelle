@@ -39,7 +39,7 @@ const IMPLEMENTED_KEYS = new Set([
 
 const NUMBER = /^[1-9]\d*$/;
 const MAX_PID = 2 ** 31 - 1;
-const TEXT_LIMIT = 4096;
+const TEXT_LIMIT = {encoded: 4096, decoded: 4096};
 
 /**
  * One outcome per case the spec defines. An ignored report changes nothing.
@@ -71,7 +71,7 @@ function reject(reason: string): never {
 
 function decode(value: string, key: string): string {
 	try {
-		return decodeText(value, TEXT_LIMIT, TEXT_LIMIT);
+		return decodeText(value, TEXT_LIMIT);
 	} catch {
 		return reject(key);
 	}
