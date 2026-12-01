@@ -13,7 +13,7 @@
 //   - hidden status bars and `destroy-unattached`, which are about tmux's own
 //     chrome and session lifecycle.
 
-import {reportHeldBack} from '../agent-launch.ts';
+import {launchArgv, reportHeldBack} from '../agent-launch.ts';
 import type {
 	EnsureOutcome,
 	Failed,
@@ -119,8 +119,8 @@ async function ensureTerminal(
 }
 
 /**
- * Start a space's agent unless one is already live. An empty argv leaves the
- * terminal's own shell, as `--no-agent` does under tmux.
+ * Start a space's agent unless one is already live. An empty command leaves
+ * the terminal's own shell, as `--no-agent` does under tmux.
  *
  * Not with hc's `keep`: it puts a login shell in place of a program lost to a
  * signal or a core restart, which would pass for a live agent and run the next
@@ -133,25 +133,26 @@ export async function ensureHerdrAgentSession(
 	core: Core,
 ): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).agent;
-	return ensureTerminal({space, sessionName}, policy, core, async launch =>
-		runTerminal(
+	return ensureTerminal({space, sessionName}, policy, core, async launch => {
+		const argv = launchArgv(launch);
+		return runTerminal(
 			{
 				sessionName,
 				spaceKey: space.key,
 				kind: 'agent',
 				repoName: space.repo,
-				...(launch.argv.length === 0 ? {} : {argv: launch.argv}),
+				...(argv.length === 0 ? {} : {argv}),
 				cwd: launch.cwd,
 				env: launch.env,
 			},
 			core,
-		),
-	);
+		);
+	});
 }
 
 /**
- * Start a space's companion unless one is already live. An empty argv leaves
- * the terminal's own shell, which is what the tmux path does too.
+ * Start a space's companion unless one is already live. An empty command
+ * leaves the terminal's own shell, which is what the tmux path does too.
  */
 export async function ensureHerdrCompanionSession(
 	space: SpaceRef,
@@ -159,20 +160,21 @@ export async function ensureHerdrCompanionSession(
 	core: Core,
 ): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).companion;
-	return ensureTerminal({space, sessionName}, policy, core, async launch =>
-		runTerminal(
+	return ensureTerminal({space, sessionName}, policy, core, async launch => {
+		const argv = launchArgv(launch);
+		return runTerminal(
 			{
 				sessionName,
 				spaceKey: space.key,
 				kind: 'companion',
 				repoName: space.repo,
-				...(launch.argv.length === 0 ? {} : {argv: launch.argv}),
+				...(argv.length === 0 ? {} : {argv}),
 				cwd: launch.cwd,
 				env: launch.env,
 			},
 			core,
-		),
-	);
+		);
+	});
 }
 
 /** Both of a space's terminals, and the legacy name if one is still around. */

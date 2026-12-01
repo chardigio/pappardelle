@@ -20,9 +20,15 @@ export type Failed = {kind: 'failed'; reason: string};
 
 // ---- Starting programs ----
 
-/** A program to start: what runs, where, and with which env. */
+/**
+ * A program to start: the command the user's shell runs, where, and with
+ * which env. The shell stays when the command exits; an empty command leaves
+ * only the shell. Each runtime makes its argv with `launchArgv`.
+ */
 export type PreparedLaunch = {
-	argv: readonly string[];
+	command: string;
+	/** Mark the prompt when the command exits, so the agent's exit shows. */
+	reportExit: boolean;
 	cwd: string;
 	env: Readonly<Record<string, string>>;
 };
@@ -188,12 +194,33 @@ export type CompanionListing =
 	| {kind: 'panes'; seeded: boolean; panes: readonly CompanionPane[]}
 	| {kind: 'no-companion'}
 	| Unavailable;
+/**
+ * Why a pane is started, where the runtime restores programs. `request`: the
+ * command asked for runs, never what the pane last recorded, and a new split
+ * comes back with it after a restart. `config`: a configured split, which may
+ * restore its record and comes back from the config, so one removed from it
+ * stays gone. `stored`: a split brought back after a restart, which may
+ * restore its record.
+ */
+export type SplitOrigin = 'request' | 'config' | 'stored';
 export type SplitSpec = {
 	command: string;
 	/** Which way a new split comes off main; an existing pane keeps its own. */
 	split: SplitDirection;
 	size?: PaneWidth;
+	origin: SplitOrigin;
 };
+/** A split opened with `companion run`, which a restart brings back. */
+export type StoredSplit = {
+	name: string;
+	command: string;
+	split: SplitDirection;
+	size: PaneWidth | null;
+};
+/** In their order among the splits. `unsupported`: the runtime restores no programs. */
+export type StoredSplits =
+	| {kind: 'splits'; splits: readonly StoredSplit[]}
+	| {kind: 'unsupported'};
 /**
  * `replaced`: the pane's program runs under a new terminal, so whatever showed
  * the old one must show it again.
@@ -240,6 +267,8 @@ export type CompanionPanes = {
 	setSize(space: SpaceRef, pane: string, size: PaneWidth): Promise<PaneChange>;
 	close(space: SpaceRef, pane: string): Promise<PaneChange>;
 	markSeeded(space: SpaceRef): Promise<PaneChange>;
+	/** The splits to start again when the companion is seeded, beside the configured ones. */
+	storedSplits(space: SpaceRef): Promise<StoredSplits>;
 };
 
 // ---- The layout host and its session ----
@@ -252,6 +281,12 @@ export type TuiLaunch = {
 	repo: string;
 	/** False: the rail runs where it was started, with no panes beside it. */
 	laidOut: boolean;
+	/**
+	 * The OSC 7577 report asking the terminal this process runs in to start
+	 * the rail again after the terminal restarts, or null without a token. A
+	 * host writes it when it hands that terminal to the rail and waits there.
+	 */
+	resumeReport: string | null;
 };
 /**
  * `inside`: this process is where the rail belongs. `delegated`: the rail was

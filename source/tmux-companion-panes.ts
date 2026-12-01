@@ -3,7 +3,6 @@
 // split, a session of its own whose arrangement lives in session options (see
 // companion-splits.ts), which the TUI shows in a framed pane beside main.
 
-import {buildShellLaunchArgs} from './agent-launch.ts';
 import type {
 	CompanionListing,
 	CompanionPane,
@@ -25,6 +24,8 @@ import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
 import {
 	createCompanionSplit,
 	exactSessionTarget,
+	respawnCompanionPane,
+	resumePanes,
 	tmuxFailure,
 	type OuterTmuxRunner,
 } from './tmux.ts';
@@ -240,23 +241,30 @@ export function tmuxCompanionPanes(deps: {
 			const split = loaded.splits.find(each => each.name === name);
 			const paneId = name === MAIN_PANE ? loaded.main.paneId : split?.paneId;
 			if (paneId) {
-				// #{session_path} keeps the command in the worktree even after the
-				// user has cd'd elsewhere in the pane.
-				const respawned = await tmux([
-					'respawn-pane',
-					'-k',
-					'-t',
-					paneId,
-					'-c',
-					'#{session_path}',
-					...buildShellLaunchArgs(spec.command),
-				]);
+				const respawned = ran(
+					respawnCompanionPane(
+						loaded.identity,
+						split ? {kind: 'split', name: split.name} : {kind: 'main'},
+						paneId,
+						spec.command,
+						inner,
+						split && {
+							split: split.split,
+							size: spec.size ?? split.size,
+							order: split.order,
+						},
+					),
+				);
 				if (respawned.kind !== 'ok') return respawned;
 				if (split && spec.size !== undefined) {
 					const sized = await tmux(
 						splitOptionArgs(split.session, 'size', spec.size),
 					);
 					if (sized.kind !== 'ok') return sized;
+					resumePanes()?.keepArrangement(space.key, {
+						...split,
+						size: spec.size,
+					});
 				}
 
 				// respawn-pane keeps the pane, so its viewer goes on showing it.
@@ -275,7 +283,11 @@ export function tmuxCompanionPanes(deps: {
 						now(),
 					),
 				},
-				{runner: inner},
+				{
+					runner: inner,
+					restore: spec.origin !== 'request',
+					remember: spec.origin !== 'config',
+				},
 			);
 			return created.ok
 				? {kind: 'created'}
@@ -339,7 +351,12 @@ export function tmuxCompanionPanes(deps: {
 			if (loaded.kind !== 'space') return loaded;
 			const split = loaded.splits.find(each => each.name === name);
 			if (!split) return {kind: 'no-pane'};
-			return change(await tmux(splitOptionArgs(split.session, 'size', size)));
+			const sized = change(
+				await tmux(splitOptionArgs(split.session, 'size', size)),
+			);
+			if (sized.kind === 'done')
+				resumePanes()?.keepArrangement(space.key, {...split, size});
+			return sized;
 		},
 
 		async close(space, name) {
@@ -348,9 +365,13 @@ export function tmuxCompanionPanes(deps: {
 			if (loaded.kind !== 'space') return loaded;
 			const split = loaded.splits.find(each => each.name === name);
 			if (!split) return {kind: 'no-pane'};
-			return change(
+			const closed = change(
 				await tmux(['kill-session', '-t', exactSessionTarget(split.session)]),
 			);
+			// A split closed on purpose stays closed after a restart.
+			if (closed.kind === 'done')
+				resumePanes()?.forget(space.key, {kind: 'split', name});
+			return closed;
 		},
 
 		async markSeeded(space) {
@@ -362,6 +383,13 @@ export function tmuxCompanionPanes(deps: {
 					splitOptionArgs(loaded.identity.tmux.companionSession, 'seeded', 1),
 				),
 			);
+		},
+
+		async storedSplits(space) {
+			return {
+				kind: 'splits',
+				splits: resumePanes()?.storedSplits(space.key) ?? [],
+			};
 		},
 	};
 }

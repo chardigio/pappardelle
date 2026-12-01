@@ -9,6 +9,13 @@ const cli = path.resolve(import.meta.dirname, 'runtime-cli.ts');
 
 type Ran = {status: number; stdout: string; stderr: string};
 
+/** The command a terminal's launch shell runs: its script argument, after `sh` and the shell. */
+function launchedCommand(
+	argv: readonly string[] | undefined,
+): string | undefined {
+	return argv?.[argv.indexOf('sh') + 2];
+}
+
 /** `pappardelle --internal-runtime` under herdr, against the fake core at `socket`. */
 async function runtimeCli(
 	args: string[],
@@ -71,7 +78,7 @@ test('start-space starts a space once, and a later run leaves the live agent alo
 	expect(second.stdout).toBe('agent running, companion running\n');
 
 	const agents = terminals.filter(t => t.labels[KIND_LABEL] === 'agent');
-	expect(agents.map(t => t.argv?.at(-1))).toStrictEqual([
+	expect(agents.map(t => launchedCommand(t.argv))).toStrictEqual([
 		'claude --name STA-1 STA-1',
 	]);
 	expect(
@@ -92,7 +99,9 @@ test('after the agent exits, start-space runs the command it is given, not the f
 	const live = terminals.filter(
 		t => t.labels[KIND_LABEL] === 'agent' && t.state === 'live',
 	);
-	expect(live.map(t => t.argv?.at(-1))).toStrictEqual(['claude --continue']);
+	expect(live.map(t => launchedCommand(t.argv))).toStrictEqual([
+		'claude --continue',
+	]);
 });
 
 test('start-space --no-agent leaves shells in both terminals', async () => {

@@ -13,6 +13,7 @@ import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
@@ -21,7 +22,9 @@ const entry = path.join(import.meta.dirname, 'mcp-cli.ts');
 
 function fixture(options: {config?: boolean; aware?: boolean} = {}) {
 	const root = fs.realpathSync(fs.mkdtempSync(`${tmpdir()}/pm-`));
-	teardown(() => {
+	teardown(async () => {
+		// The panes' monitors may still be writing under the root as they stop.
+		await stopProcessesNaming(root);
 		fs.rmSync(root, {recursive: true, force: true});
 	});
 	const repo = path.join(root, 'project');

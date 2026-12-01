@@ -78,7 +78,12 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 		kind: 'start',
 		prepare: async () => ({
 			kind: 'prepared',
-			launch: {argv: ['codex'], cwd: tempDir('wait-'), env: {}},
+			launch: {
+				command: 'codex',
+				reportExit: false,
+				cwd: tempDir('wait-'),
+				env: {},
+			},
 		}),
 	});
 

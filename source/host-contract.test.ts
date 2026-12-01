@@ -52,7 +52,7 @@ function startingRequest(): ShowRequest {
 		kind: 'start',
 		prepare: async () => ({
 			kind: 'prepared',
-			launch: {argv: ['sleep', '600'], cwd, env: {}},
+			launch: {command: 'sleep 600', reportExit: false, cwd, env: {}},
 		}),
 	};
 	return {
@@ -653,7 +653,12 @@ function enteringHost(
 	});
 }
 
-const LAUNCH = {command: 'pappardelle', cwd: '/', laidOut: true};
+const LAUNCH = {
+	command: 'pappardelle',
+	cwd: '/',
+	laidOut: true,
+	resumeReport: null,
+};
 
 /** The pid of a process that has exited. */
 function deadPid(): number {
@@ -899,8 +904,18 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		const {session, runtime, terminals} = host;
 		await session.show(space, startingRequest());
 		const panes = runtime.companionPanes;
-		await panes.run(space, 'logs', {command: 'tail', split: 'down', size: 10});
-		await panes.run(space, 'tests', {command: 'top', split: 'right', size: 20});
+		await panes.run(space, 'logs', {
+			command: 'tail',
+			split: 'down',
+			size: 10,
+			origin: 'request',
+		});
+		await panes.run(space, 'tests', {
+			command: 'top',
+			split: 'right',
+			size: 20,
+			origin: 'request',
+		});
 
 		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
 		const shown = host.splits();
@@ -925,6 +940,7 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		await runtime.companionPanes.run(space, 'logs', {
 			command: 'tail',
 			split: 'down',
+			origin: 'request',
 		});
 		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
 		expect(host.splits()).toHaveLength(1);
@@ -949,6 +965,7 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 			command: 'tail',
 			split: 'right',
 			size: 500,
+			origin: 'request',
 		});
 
 		expect(await syncedSplits(host)).toEqual({kind: 'applied'});
@@ -962,15 +979,27 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		const {session, runtime, terminals} = host;
 		await session.show(space, startingRequest());
 		const panes = runtime.companionPanes;
-		await panes.run(space, 'logs', {command: 'tail', split: 'down'});
+		await panes.run(space, 'logs', {
+			command: 'tail',
+			split: 'down',
+			origin: 'request',
+		});
 		await syncedSplits(host);
 		const before = liveRun(terminals, MAIN_PANE);
 
 		expect(
-			await panes.run(space, MAIN_PANE, {command: 'top', split: 'down'}),
+			await panes.run(space, MAIN_PANE, {
+				command: 'top',
+				split: 'down',
+				origin: 'request',
+			}),
 		).toEqual({kind: 'restarted', replaced: true});
 		expect(
-			await panes.run(space, 'logs', {command: 'less', split: 'down'}),
+			await panes.run(space, 'logs', {
+				command: 'less',
+				split: 'down',
+				origin: 'request',
+			}),
 		).toEqual({kind: 'restarted', replaced: true});
 		host.viewerExited();
 
@@ -991,6 +1020,7 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		await runtime.companionPanes.run(space, 'logs', {
 			command: 'tail',
 			split: 'down',
+			origin: 'request',
 		});
 		await syncedSplits(host);
 
@@ -1008,6 +1038,7 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		await host.runtime.companionPanes.run(space, 'logs', {
 			command: 'tail',
 			split: 'down',
+			origin: 'request',
 		});
 		await syncedSplits(host);
 		expect(host.splits()).toHaveLength(1);

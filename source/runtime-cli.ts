@@ -2,9 +2,11 @@
 // backend that runs a space's programs, so neither names a tmux session, an
 // hc terminal or the env that leads to one.
 
+// First, so nothing this process starts inherits the terminal's OSC 7577 token.
+// eslint-disable-next-line import-x/no-unassigned-import
+import './resume-token.ts';
 import {parseArgs} from 'node:util';
 import {
-	buildShellLaunchArgs,
 	companionLaunch,
 	mainRepoRootIfKnown,
 	type LaunchContext,
@@ -143,7 +145,8 @@ const verbs: Record<string, Verb> = {
 			prepare: async () => ({
 				kind: 'prepared',
 				launch: {
-					argv: command ? buildShellLaunchArgs(command, true) : [],
+					command: command ?? '',
+					reportExit: true,
 					cwd: worktree,
 					env: {
 						...sessionEnv(key, repo, context.mainRepoRoot(), backend),

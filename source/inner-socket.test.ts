@@ -15,6 +15,7 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testTmuxState, type TestState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {launchArgv} from './agent-launch.ts';
 import {
 	sessionNamesFor,
 	sessionPrefix,
@@ -132,7 +133,8 @@ test('companion session launches the configurable command, never a hardcoded git
 	// STA-1464: the companion pane runs `companionCommand` (resolved from
 	// config, default gitui) — not a hardcoded tool. Guard against a regression
 	// that reintroduces a literal `lazygit`/`gitui` invocation here.
-	expect(COMPANION_LAUNCH).toMatch(/buildShellLaunchArgs\(command\)/);
+	expect(COMPANION_LAUNCH).toMatch(/\{\s*command,/);
+	expect(COMPANION_BUILDER).toMatch(/launchArgv\(launch\b/);
 	expect(
 		TMUX_SOURCE,
 		'the companion command must come from config (DEFAULT_COMPANION_COMMAND lives in config.ts), not a tmux.ts literal',
@@ -140,12 +142,14 @@ test('companion session launches the configurable command, never a hardcoded git
 });
 
 test('companion session launches nothing when the command is empty (plain shell)', () => {
-	// An empty companion_command means "leave a plain shell", so the session
-	// must be created with tmux's default shell rather than a launch wrapper.
+	// An empty companion_command means "leave a plain shell", so with no resume
+	// launch the session is created with tmux's default shell rather than a
+	// launch wrapper.
+	expect(launchArgv({command: '', reportExit: false})).toStrictEqual([]);
 	expect(
-		COMPANION_LAUNCH,
-		'the companion launch must skip the launch args for an empty command',
-	).toMatch(/command\.trim\(\)\s*===\s*''\s*\?\s*\[\]/);
+		launchArgv({command: ' ', reportExit: false}, {tokenFile: '/t'}),
+		'a plain shell still needs the wrapper to hand it its OSC 7577 token',
+	).not.toStrictEqual([]);
 });
 
 test('no bare `tmux new-session -d` survives for per-issue sessions', () => {

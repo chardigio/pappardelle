@@ -3,7 +3,7 @@
 import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {char, ctrl, named} from './agent-keys.ts';
-import type {CompanionPanes} from './backend-port.ts';
+import type {CompanionPanes, SplitSpec, StoredSplits} from './backend-port.ts';
 import {
 	closeCompanionPane,
 	CompanionError,
@@ -257,9 +257,25 @@ test('run on an existing split respawns it in place and keeps the new size', asy
 	});
 	expect(result).toStrictEqual({kind: 'restarted', replaced: false});
 	expect(tmux.calls.some(c => c[0] === 'new-session')).toBe(false);
+	// The old monitor's pipe closes before the respawn, and the new program
+	// gets a monitor of its own: respawn-pane keeps a pipe open.
+	const call = tmux.calls.find(c => c.includes('respawn-pane'))!;
+	expect(call.slice(0, 4)).toStrictEqual(['pipe-pane', '-t', '%4', ';']);
+	const respawn = call.indexOf('respawn-pane');
+	expect(call.slice(respawn, respawn + 6)).toStrictEqual([
+		'respawn-pane',
+		'-k',
+		'-t',
+		'%4',
+		'-c',
+		'#{session_path}',
+	]);
 	expect(
-		tmux.calls.find(c => c[0] === 'respawn-pane')!.slice(0, 6),
-	).toStrictEqual(['respawn-pane', '-k', '-t', '%4', '-c', '#{session_path}']);
+		call.slice(
+			call.lastIndexOf('pipe-pane'),
+			call.lastIndexOf('pipe-pane') + 4,
+		),
+	).toStrictEqual(['pipe-pane', '-o', '-t', '%4']);
 	expect(tmux.splits[0]).toMatchObject({split: 'down', size: '12'});
 });
 
@@ -506,28 +522,36 @@ test('the pane list says when the runtime cannot tell whether a pane is shown', 
 	);
 });
 
-/** A companion with only main, whose runtime answers `list` and `markSeeded` as given. */
+/** A companion with only main, whose runtime answers `list`, `markSeeded` and `storedSplits` as given. */
 function seedingPanes({
 	listed,
 	marked,
+	stored = {kind: 'unsupported'},
 }: {
 	listed: Awaited<ReturnType<CompanionPanes['list']>>;
 	marked?: Awaited<ReturnType<CompanionPanes['markSeeded']>>;
+	stored?: StoredSplits;
 }) {
 	const ran: string[] = [];
+	const specs: SplitSpec[] = [];
 	let markings = 0;
-	const panes: Pick<CompanionPanes, 'list' | 'run' | 'markSeeded'> = {
+	const panes: Pick<
+		CompanionPanes,
+		'list' | 'run' | 'markSeeded' | 'storedSplits'
+	> = {
 		list: async () => listed,
-		async run(_space, pane) {
+		async run(_space, pane, spec) {
 			ran.push(pane);
+			specs.push(spec);
 			return {kind: 'created'};
 		},
 		async markSeeded() {
 			markings++;
 			return marked ?? {kind: 'done'};
 		},
+		storedSplits: async () => stored,
 	};
-	return {panes, ran, markings: () => markings};
+	return {panes, ran, specs, markings: () => markings};
 }
 
 const onlyMain = {
@@ -587,4 +611,28 @@ test('a companion seeded in full is marked, and one already seeded starts nothin
 		await seedCompanionSplits(seeded.panes, SPACE, configured),
 	).toStrictEqual({kind: 'not-due'});
 	expect(seeded.ran).toStrictEqual([]);
+});
+
+test('the splits a restart left start after the configured ones, which keep their place', async () => {
+	const {panes, ran, specs} = seedingPanes({
+		listed: onlyMain,
+		stored: {
+			kind: 'splits',
+			splits: [
+				{name: 'logs', command: 'tail -f log', split: 'right', size: 30},
+				{name: 'vim', command: 'vim', split: 'right', size: 40},
+				{name: 'top', command: 'top', split: 'down', size: null},
+			],
+		},
+	});
+	expect(await seedCompanionSplits(panes, SPACE, configured)).toStrictEqual({
+		kind: 'seeded',
+		started: true,
+	});
+	expect(ran).toStrictEqual(['logs', 'vim', 'top']);
+	expect(specs).toStrictEqual([
+		{command: 'cat', split: 'down', origin: 'config'},
+		{command: 'vim', split: 'right', size: 40, origin: 'stored'},
+		{command: 'top', split: 'down', origin: 'stored'},
+	]);
 });

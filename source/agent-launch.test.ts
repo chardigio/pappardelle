@@ -7,6 +7,7 @@ import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	EXISTING_ONLY,
+	launchArgv,
 	prepareAgentLaunch,
 	prepareCompanionLaunch,
 	resolveSpaceLaunch,
@@ -221,8 +222,8 @@ test("the main space's programs name no space, whatever the server they run in i
 	}
 });
 
-/** The launch a tmux `new-session` for an agent starts. */
-function tmuxLaunch(args: readonly string[]): PreparedLaunch {
+/** What a tmux `new-session` for an agent starts. */
+function tmuxStart(args: readonly string[]) {
 	const env: Record<string, string> = {};
 	for (const [index, arg] of args.entries()) {
 		if (arg !== '-e') continue;
@@ -238,11 +239,12 @@ function tmuxLaunch(args: readonly string[]): PreparedLaunch {
 	};
 }
 
-test('tmux and herdr start the same prepared launch', async () => {
+test('tmux and herdr start the same prepared launch, and only tmux hands it a resume token', async () => {
 	const repo = getRepoName();
 	await testTmuxSpaces(repo, ['K-1']);
 	const launch: PreparedLaunch = {
-		argv: ['/bin/sh', '-c', 'codex', 'sh'],
+		command: 'codex',
+		reportExit: true,
 		cwd: tempDir('wt-'),
 		env: {PAPPARDELLE_SPACE: 'K-1', PAPPARDELLE_BACKEND: 'tmux', A: 'x=y'},
 	};
@@ -265,11 +267,21 @@ test('tmux and herdr start the same prepared launch', async () => {
 		await ensureHerdrAgentSession({repo, key: 'K-1'}, policy, core),
 	).toEqual({kind: 'started'});
 
-	const created = calls.find(args => args.includes('new-session'))!;
-	expect(tmuxLaunch(created)).toStrictEqual(launch);
+	const started = tmuxStart(calls.find(args => args.includes('new-session'))!);
+	const tokenFile = started.argv[6]!;
+	expect(tokenFile).not.toBe('');
+	expect(started).toStrictEqual({
+		argv: launchArgv(launch, {tokenFile}),
+		cwd: launch.cwd,
+		env: launch.env,
+	});
 	expect({
 		argv: runs[0]?.['argv'],
 		cwd: runs[0]?.['cwd'],
 		env: runs[0]?.['env'],
-	}).toStrictEqual(launch);
+	}).toStrictEqual({
+		argv: launchArgv(launch),
+		cwd: launch.cwd,
+		env: launch.env,
+	});
 });

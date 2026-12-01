@@ -138,6 +138,7 @@ function enterSession(
 		}
 	}
 
+	if (launch.resumeReport) process.stdout.write(launch.resumeReport);
 	if (existing !== undefined) {
 		outerDone?.();
 		startupTrace.current?.finish('delegated');

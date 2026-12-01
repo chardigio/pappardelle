@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+// First, so nothing this process starts inherits the terminal's OSC 7577 token.
+import {inheritedResumeToken} from './resume-token.ts';
 import {startStartupTrace, startupTrace} from './startup-trace.ts';
 import {existsSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
@@ -81,7 +83,8 @@ import {isSuperviseVerb} from './supervise-args.ts';
 import {runOpenSpaceCommand} from './open-space-command.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
-import {tuiLaunchCommand} from './tui-sessions.ts';
+import {tuiLaunchArgv, tuiLaunchCommand} from './tui-sessions.ts';
+import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
 import {
@@ -689,6 +692,31 @@ if (cli.input.length > 0) {
 // The rail starts the status monitors of the agents it lists.
 const backend = terminalBackend(daos, {monitors: 'start'});
 
+/**
+ * Asks the terminal Pappardelle runs in (Rex, say) to start it again in this
+ * directory after the terminal restarts. Without the arguments: they may
+ * describe a new space, which would make another one on every restore. The
+ * process that writes it stays until the client it hands the terminal to
+ * exits, and Rex drops the record when it does, so it never sends `clear`.
+ */
+function resumeReport(): string | null {
+	const token = inheritedResumeToken();
+	if (!token || !process.stdout.isTTY) return null;
+	return buildResumeReport(
+		{
+			pid: process.pid,
+			time: Math.floor(Date.now() / 1000),
+			argv: tuiLaunchArgv({
+				execPath: process.execPath,
+				cliPath: cliFilePath(),
+				home: homedir(),
+			}),
+			cwd: process.cwd(),
+		},
+		token,
+	);
+}
+
 // Outside the program that owns the panes, the rail is started or found there
 // and this process only waits on it.
 const entered = await backend.layout.enter({
@@ -701,6 +729,7 @@ const entered = await backend.layout.enter({
 	cwd: process.cwd(),
 	repo: repoName,
 	laidOut: cli.flags.layout,
+	resumeReport: resumeReport(),
 });
 if (entered.kind === 'delegated') process.exit(entered.exitCode);
 if (entered.kind === 'refused') {

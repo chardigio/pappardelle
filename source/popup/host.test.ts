@@ -1,6 +1,6 @@
 import {test, expect} from 'bun:test';
 import {spawnSync} from 'node:child_process';
-import {openPopup, type ShowPopup} from './host.ts';
+import {closeShownPopups, openPopup, type ShowPopup} from './host.ts';
 import type {PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
 
@@ -275,4 +275,29 @@ test('onShown fires once the popup is on screen, not before', async () => {
 	expect(shown).toBe(true);
 	dialog.actions.cancel();
 	expect(await result).toBe('cancelled');
+});
+
+test('a quitting TUI closes the popup on screen, and one already closed is left alone', async () => {
+	const tmux = fakeTmux();
+	let handlerRan = false;
+	const result = openPopup(
+		CONFIRM,
+		{
+			onConfirm() {
+				handlerRan = true;
+			},
+		},
+		deps(tmux.show),
+	);
+	const dialog = await tmux.dialog;
+	// The host takes the popup as shown once show() has returned it.
+	await new Promise(resolve => {
+		setTimeout(resolve, 0);
+	});
+	closeShownPopups();
+	expect(await result).toBe('cancelled');
+	expect(dialog.closes()).toBe(1);
+	expect(handlerRan).toBe(false);
+	closeShownPopups();
+	expect(dialog.closes()).toBe(1);
 });

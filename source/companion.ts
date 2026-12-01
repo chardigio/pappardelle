@@ -10,6 +10,7 @@ import type {
 	Failed,
 	PaneInput,
 	SpaceRef,
+	SplitSpec,
 	Unavailable,
 } from './backend-port.ts';
 import {MAIN_PANE, type SplitDirection} from './companion-splits.ts';
@@ -95,6 +96,7 @@ export async function runInCompanion(
 		command: options.command,
 		split: options.split,
 		...(options.size === undefined ? {} : {size: options.size}),
+		origin: 'request',
 	});
 	return ran.kind === 'created' || ran.kind === 'restarted'
 		? ran
@@ -209,11 +211,12 @@ export type SeedOutcome =
 
 /**
  * Start the configured splits once per companion, so a split the user closes
- * stays closed. They're made in the order listed. One that fails to start is
- * tried again the next time.
+ * stays closed, then the splits the runtime stored for a restart to bring
+ * back. They're made in that order, the configured ones as listed. One that
+ * fails to start is tried again the next time.
  */
 export async function seedCompanionSplits(
-	panes: Pick<CompanionPanes, 'list' | 'run' | 'markSeeded'>,
+	panes: Pick<CompanionPanes, 'list' | 'run' | 'markSeeded' | 'storedSplits'>,
 	space: SpaceRef,
 	configured: () => readonly ResolvedCompanionSplit[] | undefined,
 ): Promise<SeedOutcome> {
@@ -224,19 +227,38 @@ export async function seedCompanionSplits(
 	// Without a config there are no splits to seed, and an invalid one is
 	// seeded once it is fixed.
 	if (!splits) return {kind: 'not-due'};
+	const stored = await panes.storedSplits(space);
+	const toStart: Array<{name: string; spec: SplitSpec}> = [
+		...splits.map(split => ({
+			name: split.name,
+			spec: {
+				command: split.command,
+				split: split.split,
+				...(split.size === undefined ? {} : {size: split.size}),
+				origin: 'config' as const,
+			},
+		})),
+		...(stored.kind === 'splits' ? stored.splits : [])
+			.filter(split => !splits.some(each => each.name === split.name))
+			.map(split => ({
+				name: split.name,
+				spec: {
+					command: split.command,
+					split: split.split,
+					...(split.size === null ? {} : {size: split.size}),
+					origin: 'stored' as const,
+				},
+			})),
+	];
 	const failures: string[] = [];
 	let started = false;
-	for (const split of splits) {
-		if (listing.panes.some(pane => pane.name === split.name)) continue;
-		const ran = await panes.run(space, split.name, {
-			command: split.command,
-			split: split.split,
-			...(split.size === undefined ? {} : {size: split.size}),
-		});
+	for (const {name, spec} of toStart) {
+		if (listing.panes.some(pane => pane.name === name)) continue;
+		const ran = await panes.run(space, name, spec);
 		if (ran.kind === 'created' || ran.kind === 'restarted') {
 			started = true;
 		} else {
-			failures.push(`${split.name}: ${ran.reason}`);
+			failures.push(`${name}: ${ran.reason}`);
 		}
 	}
 

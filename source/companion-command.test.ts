@@ -26,7 +26,12 @@ async function herdrCompanion() {
 		kind: 'start',
 		prepare: async () => ({
 			kind: 'prepared',
-			launch: {argv: ['sleep', '600'], cwd: tempDir('cc-'), env: {}},
+			launch: {
+				command: 'sleep 600',
+				reportExit: false,
+				cwd: tempDir('cc-'),
+				env: {},
+			},
 		}),
 	});
 	const state = testState({repo: SPACE.repo});

@@ -53,6 +53,8 @@ import {
 } from './config-launch-flags.ts';
 import {reportWhileInvalid} from './config-report.ts';
 import {createLogger} from './logger.ts';
+import type {PaneLaunchFiles} from './resume-launch.ts';
+import {restoreScript} from './resume-panes.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -146,23 +148,53 @@ export function storedLaunchOf(
  * in place, so it hands the terminal back when it exits. Without it, bash 3.2
  * (macOS /bin/sh and /bin/bash) starts the login shell outside the terminal's
  * foreground process group, where it spins at 100% CPU and never reads input.
+ *
+ * `files` hand the pane's first process its OSC 7577 token and the record it
+ * restores in place of `command`.
  */
 export function buildShellLaunchArgs(
 	command: string,
 	reportExit = false,
+	files: PaneLaunchFiles = {},
 ): string[] {
 	const shell = process.env['SHELL'] || '/bin/sh';
 	return [
 		'/bin/sh',
 		'-c',
-		reportExit
-			? '"$1" -ic "$2$(printf "\\n:")"; printf "\\033]133;A\\007"; exec "$1" -l'
-			: '"$1" -ic "$2$(printf "\\n:")"; exec "$1" -l',
+		[
+			'shell=$1 script=$2 token=$3 restore=$4; shift 4',
+			// Only the pane's first process gets a token, and never one that the
+			// tmux server or a shell passed on.
+			'if [ -n "$token" ] && OSC7577_TOKEN=$(cat -- "$token" 2>/dev/null); then export OSC7577_TOKEN; else unset OSC7577_TOKEN; fi',
+			'[ -z "$token" ] || rm -f -- "$token"',
+			'set --',
+			'if [ -n "$restore" ]; then while IFS= read -r line; do set -- "$@" "$line"; done < "$restore"; rm -f -- "$restore"; fi',
+			// A plain shell runs no command first, so its rc files run once.
+			reportExit
+				? '"$shell" -ic "$script$(printf "\\n:")" "$shell" "$@"; printf "\\033]133;A\\007"; exec "$shell" -l'
+				: '[ -z "$script" ] || "$shell" -ic "$script$(printf "\\n:")" "$shell" "$@"; exec "$shell" -l',
+		].join('\n'),
 		'sh',
 		shell,
-		command,
+		files.restoreFile ? restoreScript(command) : command,
+		files.tokenFile ?? '',
+		files.restoreFile ?? '',
 	];
 }
+
+/**
+ * The argv a runtime starts `launch` with. A plain shell with nothing to
+ * hand it gets none, so the runtime starts its own default shell.
+ */
+export function launchArgv(
+	launch: Pick<PreparedLaunch, 'command' | 'reportExit'>,
+	files: PaneLaunchFiles = {},
+): string[] {
+	return launch.command.trim() === '' && !files.tokenFile && !files.restoreFile
+		? []
+		: buildShellLaunchArgs(launch.command, launch.reportExit, files);
+}
+
 /**
  * Build the shell command for starting the agent pane's agent with a
  * resume-then-launch fallback. Tries to resume the space's own conversation
@@ -500,16 +532,14 @@ export async function prepareAgentLaunch(
 	return {
 		kind: 'prepared',
 		launch: {
-			argv: buildShellLaunchArgs(
-				buildAgentResumeCommand(
-					space.key,
-					inputs.skipPermissions,
-					profile,
-					inputs.sessionId,
-					launch,
-				),
-				true,
+			command: buildAgentResumeCommand(
+				space.key,
+				inputs.skipPermissions,
+				profile,
+				inputs.sessionId,
+				launch,
 			),
+			reportExit: true,
 			cwd,
 			env: {
 				...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
@@ -527,7 +557,8 @@ export function companionLaunch(
 	context: Pick<LaunchContext, 'backend' | 'mainRepoRoot'>,
 ): PreparedLaunch {
 	return {
-		argv: command.trim() === '' ? [] : buildShellLaunchArgs(command),
+		command,
+		reportExit: false,
 		cwd,
 		env: sessionEnv(
 			space.key,

@@ -246,7 +246,7 @@ test('under herdr-core, an agent whose OSC report is newer than the open confirm
 			kind: 'start',
 			prepare: async () => ({
 				kind: 'prepared',
-				launch: {argv: ['codex'], cwd: '/work', env: {}},
+				launch: {command: 'codex', reportExit: false, cwd: '/work', env: {}},
 			}),
 		}),
 	).toEqual({kind: 'started'});

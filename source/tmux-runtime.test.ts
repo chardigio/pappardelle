@@ -72,7 +72,7 @@ async function tmuxHarness() {
 		kind: 'start',
 		prepare: async () => ({
 			kind: 'prepared',
-			launch: {argv: ['sleep', '600'], cwd: root, env: {}},
+			launch: {command: 'sleep 600', reportExit: false, cwd: root, env: {}},
 		}),
 	};
 	return {

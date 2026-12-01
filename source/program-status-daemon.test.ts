@@ -1,5 +1,6 @@
 import {execFile, execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
@@ -26,6 +27,7 @@ import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import {
 	createProgramStatusDao,
 	daemonPublisher,
+	DaemonProgramStatusDao,
 	LAST_SEND_WAIT_MS,
 } from './program-status-daemon.ts';
 import {
@@ -134,6 +136,7 @@ test('with no daemon running a pane reads as unpublished, a remove revokes its l
 		stateDir,
 		socketPath,
 		statusClient: client,
+		dbPath: path.join(stateDir, 'state.db'),
 	});
 	const leases = programStatusDir('repo', stateDir);
 	mkdirSync(leases, {recursive: true});
@@ -505,3 +508,25 @@ tmuxTest(
 	},
 	120_000,
 );
+
+test("an attach that starts no monitor deletes the monitor's token file", async () => {
+	const {daos} = testState();
+	const dao = daos.programStatus;
+	expect(dao).toBeInstanceOf(DaemonProgramStatusDao);
+	const tokenFile = path.join(
+		tempDir('status-monitor-token-'),
+		'monitor-token',
+	);
+	for (const located of [undefined, {pane, pinned: pane.id}]) {
+		writeFileSync(tokenFile, 'tok');
+		await (dao as DaemonProgramStatusDao).monitor(
+			'STA-1',
+			'session',
+			located,
+			'test-status',
+			async () => '',
+			tokenFile,
+		);
+		expect(existsSync(tokenFile)).toBe(false);
+	}
+});

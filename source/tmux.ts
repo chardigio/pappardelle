@@ -134,8 +134,10 @@ import {
 } from './config.ts';
 import {AGENT_NAME_FALLBACK, agentDisplayName} from './config-launch-flags.ts';
 import {
+	buildShellLaunchArgs,
 	companionLaunch,
 	ensuredRunning,
+	launchArgv,
 	mainRepoRootIfKnown,
 	prepareAgentLaunch,
 	prepareCompanionLaunch,
@@ -227,10 +229,16 @@ import {
 	statusTmuxArgs,
 	type ProgramStatusDao,
 } from './program-status-monitor.ts';
+import type {ResumePane} from './program-resume.ts';
+import {launchFiles, type PaneLaunch} from './resume-launch.ts';
+import type {SplitArrangement} from './resume-records-sqlite.ts';
+import {ResumePanes} from './resume-panes.ts';
+import {forgetClosedSpace} from './space-cleanup.ts';
 
 const log = createLogger('tmux');
 
 let stateDaos: StateDaos | undefined;
+let resumePanesState: ResumePanes | undefined;
 
 /**
  * Give this module the stores its functions read. They are free functions
@@ -239,6 +247,17 @@ let stateDaos: StateDaos | undefined;
  */
 export function initTmuxState(daos: StateDaos): void {
 	stateDaos = daos;
+	resumePanesState = new ResumePanes(daos);
+}
+
+/** Undefined until initTmuxState, which a caller that only tidies up may skip. */
+export function resumePanes(): ResumePanes | undefined {
+	return resumePanesState;
+}
+
+function requireResumePanes(): ResumePanes {
+	if (!resumePanesState) throw new Error('initTmuxState() was not called');
+	return resumePanesState;
 }
 
 function registry(): SpaceRegistryDao {
@@ -264,6 +283,64 @@ function spaceIdentities(): SpaceIdentityDao {
 function programStatus(): ProgramStatusDao {
 	if (!stateDaos) throw new Error('initTmuxState() was not called');
 	return stateDaos.programStatus;
+}
+
+/**
+ * Replace the program of a running companion pane. respawn-pane keeps the
+ * pane's pipe open, so the old monitor's pipe is closed first and a new one
+ * started with the new program's token. A replaced pane restores nothing,
+ * and its records go once it runs the new program.
+ */
+export function respawnCompanionPane(
+	identity: SpaceIdentity,
+	pane: ResumePane,
+	paneId: string,
+	command: string,
+	runner: OuterTmuxRunner,
+	arrangement?: SplitArrangement,
+): ReturnType<OuterTmuxRunner> {
+	const launch = requireResumePanes().prepare(
+		identity,
+		pane,
+		identity.worktreePath,
+		false,
+	);
+	const respawn = [
+		'respawn-pane',
+		'-k',
+		'-t',
+		paneId,
+		// #{session_path} keeps the command in the worktree even after the user
+		// has cd'd elsewhere in the pane.
+		'-c',
+		'#{session_path}',
+		...buildShellLaunchArgs(command, false, launchFiles(launch)),
+	];
+	const result = runner(
+		launch
+			? [
+					'pipe-pane',
+					'-t',
+					paneId,
+					';',
+					...respawn,
+					';',
+					...requireResumePanes().monitorPipeArgs(
+						identity.key,
+						identity.repo,
+						paneId,
+						launch,
+					),
+				]
+			: respawn,
+	);
+	void requireResumePanes().finish(
+		identity,
+		launch,
+		!result.error && result.status === 0,
+		arrangement && {...arrangement, command},
+	);
+	return result;
 }
 
 const reportedUnknown = new Set<string>();
@@ -1648,7 +1725,14 @@ export function cleanupOrphanedInnerSessions(
 		// status it reports is the space's own.
 		for (const key of reapedKeys)
 			if (!failedKeys.has(key) && !owned.keys.has(key))
-				void programStatus().remove(key);
+				forgetClosedSpace(stateDaos!, repoName ?? getRepoName(), key).catch(
+					(error: unknown) => {
+						log.warn(
+							`Could not forget the state of closed space ${key}`,
+							error instanceof Error ? error : undefined,
+						);
+					},
+				);
 		return killed;
 	} catch {
 		return 0;
@@ -2645,6 +2729,7 @@ type ShownSplit = {
 	name: string;
 	session: string;
 	split: SplitDirection;
+	order: number;
 	paneId: string;
 	tty: string;
 	/** Its size along its axis when the TUI last moved the panes. */
@@ -2736,6 +2821,10 @@ async function rememberSplitDrags(
 		split.stored = dragged;
 		if (listed) listed.size = dragged;
 		log.info(`Companion split ${split.session} resized by hand: ${dragged}`);
+		// The splits listed may be another space's, the one being switched to,
+		// so the arrangement kept is the shown split's own.
+		if (shownSplitsSpace)
+			resumePanes()?.keepArrangement(shownSplitsSpace, split);
 		try {
 			await run(innerTmuxArgs(splitOptionArgs(split.session, 'size', dragged)));
 		} catch (err) {
@@ -2939,8 +3028,12 @@ async function switchSplitClients(
 			';',
 			...viewerSessionArgs(split.session, split.name),
 		);
-		shown.session = split.session;
-		shown.stored = split.size;
+		Object.assign(shown, {
+			name: split.name,
+			session: split.session,
+			order: split.order,
+			stored: split.size,
+		});
 	}
 
 	try {
@@ -2990,6 +3083,7 @@ async function showSplits(
 			name: split.name,
 			session: split.session,
 			split: split.split,
+			order: split.order,
 			paneId,
 			tty: '',
 			size: null,
@@ -3689,6 +3783,7 @@ async function attachStartupMonitor(
 	issueKey: string,
 	session: string,
 	run: AsyncTmuxRunner,
+	launch?: PaneLaunch,
 ): Promise<void> {
 	const done = startupTrace.current?.begin('monitor-ready');
 	try {
@@ -3697,6 +3792,7 @@ async function attachStartupMonitor(
 			session,
 			statusSocket(),
 			run,
+			launch?.monitorTokenFile,
 		);
 		done?.(pane && !pane.dead ? 'ok' : 'unavailable');
 	} catch (error) {
@@ -3814,6 +3910,11 @@ export async function ensureAgentSession(
 	const {launch} = prepared;
 	// Native agents report at startup, before an ungated monitor could attach.
 	const gate = `pappardelle-status-${randomUUID()}`;
+	const resume = requireResumePanes().prepare(
+		identity,
+		{kind: 'agent'},
+		launch.cwd,
+	);
 	try {
 		await run(
 			innerTmuxArgs([
@@ -3830,7 +3931,7 @@ export async function ensureAgentSession(
 				'sh',
 				...innerTmuxArgs([]),
 				gate,
-				...launch.argv,
+				...launchArgv(launch, launchFiles(resume)),
 				';',
 				'set-option',
 				'-t',
@@ -3840,9 +3941,14 @@ export async function ensureAgentSession(
 				...hideStatusBarArgs(sessionName),
 				...INNER_SERVER_KEEP_ALIVE_ARGS,
 			]),
-		);
+		).catch(async (error: unknown) => {
+			await requireResumePanes().finish(identity, resume, false);
+			throw error;
+		});
+		// Before the gate opens, so the monitor's first save finds its token.
+		await requireResumePanes().finish(identity, resume, true);
 		try {
-			await attachStartupMonitor(issueKey, sessionName, run);
+			await attachStartupMonitor(issueKey, sessionName, run, resume);
 		} finally {
 			await releaseStartupGate(sessionName, run, gate);
 		}
@@ -3871,7 +3977,9 @@ export async function ensureAgentSession(
  */
 function companionSessionArgs(
 	sessionName: string,
+	identity: SpaceIdentity,
 	launch: PreparedLaunch,
+	resume: PaneLaunch | undefined,
 ): string[] {
 	return [
 		'new-session',
@@ -3881,7 +3989,18 @@ function companionSessionArgs(
 		'-c',
 		tmuxFormatLiteral(launch.cwd),
 		...envFlags(launch.env),
-		...launch.argv,
+		...launchArgv(launch, launchFiles(resume)),
+		...(resume
+			? [
+					';',
+					...requireResumePanes().monitorPipeArgs(
+						identity.key,
+						identity.repo,
+						exactSessionTarget(sessionName),
+						resume,
+					),
+				]
+			: []),
 		...hideStatusBarArgs(sessionName),
 		...INNER_SERVER_KEEP_ALIVE_ARGS,
 	];
@@ -3905,7 +4024,15 @@ export function createCompanionSplit(
 		size?: PaneWidth;
 		order?: number;
 	},
-	options: {runner?: OuterTmuxRunner} = {},
+	options: {
+		runner?: OuterTmuxRunner;
+		restore?: boolean;
+		/**
+		 * Keep the command for a restart. A configured split comes back from
+		 * the config instead, so one removed from it stays gone.
+		 */
+		remember?: boolean;
+	} = {},
 ): CreateSplitResult {
 	const runner = options.runner ?? defaultInnerTmuxRunner;
 	const failure = (args: string[], result: ReturnType<OuterTmuxRunner>) =>
@@ -3922,27 +4049,44 @@ export function createCompanionSplit(
 	if (cwd.error || cwd.status !== 0)
 		return {ok: false, reason: failure(pathArgs, cwd)};
 	const session = splitSessionName(main, split.name);
+	const startDir = cwd.stdout.trim();
+	const pane = {kind: 'split', name: split.name} as const;
+	const resume = requireResumePanes().prepare(
+		identity,
+		pane,
+		startDir,
+		options.restore,
+	);
+	const order = split.order ?? Date.now();
 	const createArgs = [
 		...companionSessionArgs(
 			session,
+			identity,
 			companionLaunch(
 				{repo: identity.repo, key: identity.key},
-				cwd.stdout.trim(),
+				startDir,
 				split.command,
 				launchContext(),
 			),
+			resume,
 		),
 		';',
 		...splitOptionArgs(session, 'split', split.split),
 		';',
-		...splitOptionArgs(session, 'order', split.order ?? Date.now()),
+		...splitOptionArgs(session, 'order', order),
 		...(split.size === undefined
 			? []
 			: [';', ...splitOptionArgs(session, 'size', split.size)]),
 	];
 	const created = runner(createArgs);
-	if (created.error || created.status !== 0)
-		return {ok: false, reason: failure(createArgs, created)};
+	const ok = !created.error && created.status === 0;
+	void requireResumePanes().finish(identity, resume, ok, {
+		split: split.split,
+		size: split.size ?? null,
+		order,
+		command: options.remember === false ? null : split.command,
+	});
+	if (!ok) return {ok: false, reason: failure(createArgs, created)};
 	return {ok: true, session};
 }
 
@@ -3987,10 +4131,21 @@ export async function ensureCompanionSession(
 		return prepared;
 	}
 
+	const resume = requireResumePanes().prepare(
+		identity,
+		{kind: 'main'},
+		prepared.launch.cwd,
+	);
 	try {
 		await run(
-			innerTmuxArgs(companionSessionArgs(sessionName, prepared.launch)),
-		);
+			innerTmuxArgs(
+				companionSessionArgs(sessionName, identity, prepared.launch, resume),
+			),
+		).catch(async (error: unknown) => {
+			await requireResumePanes().finish(identity, resume, false);
+			throw error;
+		});
+		await requireResumePanes().finish(identity, resume, true);
 
 		// `pappardelle companion` addresses panes by name; the first one is main.
 		// It names main itself when this fails, so the failure doesn't matter.

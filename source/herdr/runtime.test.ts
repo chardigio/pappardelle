@@ -51,7 +51,7 @@ function harness(core: CoreEvents) {
 		kind: 'start',
 		prepare: async () => ({
 			kind: 'prepared',
-			launch: {argv: ['sleep', '600'], cwd, env: {}},
+			launch: {command: 'sleep 600', reportExit: false, cwd, env: {}},
 		}),
 	};
 	return {
@@ -211,11 +211,8 @@ test('a report watch subscribes again after the core restarts, and stops when as
 			prepare: async () => ({
 				kind: 'prepared',
 				launch: {
-					argv: [
-						'sh',
-						'-c',
-						String.raw`sleep 1; printf '\033]7501;state=working:app=fixture\007'; sleep 60`,
-					],
+					command: String.raw`sleep 1; printf '\033]7501;state=working:app=fixture\007'; sleep 60`,
+					reportExit: false,
 					cwd: tempDir('hrw-'),
 					env: {},
 				},
@@ -263,7 +260,7 @@ test('an agent that reported itself blocked on a permission is blocked, by its o
 		kind: 'start',
 		prepare: async () => ({
 			kind: 'prepared',
-			launch: {argv: ['codex'], cwd: '/work', env: {}},
+			launch: {command: 'codex', reportExit: false, cwd: '/work', env: {}},
 		}),
 	});
 	Object.assign(terminals[0]!, {
@@ -300,7 +297,11 @@ test('a restarted main keeps its labels, so its splits are not seeded again', as
 	expect(await panes.markSeeded(space)).toEqual({kind: 'done'});
 
 	expect(
-		await panes.run(space, 'main', {command: 'htop', split: 'down'}),
+		await panes.run(space, 'main', {
+			command: 'htop',
+			split: 'down',
+			origin: 'request',
+		}),
 	).toEqual({kind: 'restarted', replaced: true});
 	const listing = await panes.list(space);
 	expect(listing.kind === 'panes' && listing.seeded).toBe(true);

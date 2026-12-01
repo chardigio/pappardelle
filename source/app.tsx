@@ -88,7 +88,12 @@ import {
 	type StateChoice,
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
-import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
+import {
+	closeShownPopups,
+	openPopup,
+	runCommandPopup,
+	type PopupHandlers,
+} from './popup/host.ts';
 import {sousChefKeyNotice} from './sous-chef-notice.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
@@ -216,6 +221,7 @@ import {
 } from './rail-search.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
+import {forgetClosedSpace} from './space-cleanup.ts';
 import {
 	type RailStatusPatch,
 	findSpaceTranscript,
@@ -300,7 +306,6 @@ export default function App({
 		agentSessions,
 		companionWidths,
 		companionRequests,
-		programStatus,
 		tuiMarker,
 	} = daos;
 	const renderer = useRenderer();
@@ -815,7 +820,10 @@ export default function App({
 		};
 
 		quitOnCtrlC(renderer, quit);
-		quitOnSignals(quit);
+		quitOnSignals(() => {
+			closeShownPopups();
+			quit();
+		});
 	}, [renderer, layout, statusReporter]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
@@ -2267,7 +2275,7 @@ export default function App({
 							void workspaceRefresh.current?.refreshListOnly();
 						},
 						async cleanup(key) {
-							await programStatus.remove(key);
+							await forgetClosedSpace(daos, repoName, key);
 							return deleteQaSimulator(key);
 						},
 						onKillFailure: key =>

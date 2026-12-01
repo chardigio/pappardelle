@@ -30,6 +30,7 @@ import {
 	type StatusTmuxRunner,
 	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
+import {resumeWatchArgv} from './resume-monitor.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {firstChange, StatusClient} from './status-client.ts';
 import {backgroundTimers, type StatusTimers} from './status-protocol.ts';
@@ -44,6 +45,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		readonly dir: string,
 		readonly socketPath: string,
 		private readonly client: StatusClient,
+		/** The state database the agent panes' resume records are in. */
+		private readonly dbPath: string,
 	) {}
 
 	async attach(
@@ -51,9 +54,17 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		session: string,
 		socket?: string,
 		run?: StatusTmuxRunner,
+		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {
 		const panes = await listStatusPanes(socket, run);
-		return this.monitor(key, session, panes.get(session), socket, run);
+		return this.monitor(
+			key,
+			session,
+			panes.get(session),
+			socket,
+			run,
+			monitorTokenFile,
+		);
 	}
 
 	async monitor(
@@ -62,8 +73,12 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		located: LocatedStatusPane | undefined,
 		socket = statusSocket(),
 		run: StatusTmuxRunner = runStatusTmux,
+		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {
 		const {repo, dir} = this;
+		// The token is read by the monitor this attach starts. Without one, no
+		// one would delete the file.
+		let started = false;
 		try {
 			if (!located?.pane) return null;
 			const target = `=${session}:`;
@@ -104,6 +119,18 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				// pipe-pane starts the monitor with the tmux server's environment,
 				// which may name another socket than this process uses.
 				this.socketPath,
+				// Attached again without a launch, it still looks after the
+				// pane's records, dropping them as their owners exit.
+				...resumeWatchArgv({
+					repo,
+					key,
+					pane: {kind: 'agent'},
+					panePid: Number(pane.pid),
+					tmuxPaneId: pane.id,
+					tmuxSocket: socket,
+					monitorTokenFile,
+					dbPath: this.dbPath,
+				}),
 			]
 				.map(value => shellQuoteStatus(value))
 				.join(' ');
@@ -147,7 +174,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				),
 				socket,
 			);
-			if (attached?.generation === pane.generation) {
+			started = attached?.generation === pane.generation;
+			if (started) {
 				// A session has one status pane, so earlier generations' leases
 				// belong to panes that no longer exist.
 				await this.remove(key, pane.generation);
@@ -159,6 +187,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		} catch (error) {
 			log.debug(`Cannot monitor ${session}: ${String(error)}`);
 			return null;
+		} finally {
+			if (!started && monitorTokenFile) rmSync(monitorTokenFile, {force: true});
 		}
 	}
 
@@ -214,12 +244,14 @@ export function createProgramStatusDao(options: {
 	stateDir: string;
 	socketPath: string;
 	statusClient: StatusClient;
+	dbPath: string;
 }): ProgramStatusDao {
 	return new DaemonProgramStatusDao(
 		options.repo,
 		programStatusDir(options.repo, options.stateDir),
 		options.socketPath,
 		options.statusClient,
+		options.dbPath,
 	);
 }
 

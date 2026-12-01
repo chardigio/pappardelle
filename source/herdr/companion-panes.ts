@@ -8,7 +8,11 @@
 // same name and labels, so whatever showed the old one must show it again.
 
 import {keyName} from '../agent-keys.ts';
-import {companionLaunch, type LaunchContext} from '../agent-launch.ts';
+import {
+	companionLaunch,
+	launchArgv,
+	type LaunchContext,
+} from '../agent-launch.ts';
 import type {
 	CompanionListing,
 	CompanionPane,
@@ -218,12 +222,14 @@ export function herdrCompanionPanes(deps: {
 			// A finished run would keep its record under the name.
 			const cleared = await killTerminal(sessionName, core);
 			if (cleared.kind !== 'killed') return cleared;
-			const {argv, cwd, env} = companionLaunch(
+			const started = companionLaunch(
 				space,
 				existing?.cwd ?? companion.cwd,
 				spec.command,
 				launch,
 			);
+			const argv = launchArgv(started);
+			const {cwd, env} = started;
 			const ran = await runTerminal(
 				{
 					sessionName,
@@ -311,6 +317,11 @@ export function herdrCompanionPanes(deps: {
 				core,
 			);
 			return labelled.ok ? {kind: 'done'} : paneFailure(labelled.failure);
+		},
+
+		// Program resume is tmux's alone: a split hc lost is not brought back.
+		async storedSplits() {
+			return {kind: 'unsupported'};
 		},
 	};
 }

@@ -25,6 +25,20 @@ export type FakeTerminal = {
 };
 
 /**
+ * The program hc would see in a terminal's foreground: the first word of the
+ * command a launch shell runs (`launchArgv`), else the argv's own program.
+ */
+function foregroundName(argv: readonly string[] | undefined): string {
+	if (!argv) return 'zsh';
+	const shell = argv.indexOf('sh');
+	const command =
+		argv[0] === '/bin/sh' && shell === 3 ? argv[shell + 2]?.trim() : undefined;
+	return path.basename(
+		command ? command.split(/\s+/)[0]! : (argv[shell === 3 ? 4 : 0] ?? 'zsh'),
+	);
+}
+
+/**
  * A core that keeps terminals the way hc does: a live terminal holds its name,
  * a finished one keeps its record but not its name, a name resolves to the
  * newest terminal, `rm` refuses a live one, and a send to a program that
@@ -97,7 +111,7 @@ export async function terminalCore(
 					...(argv ? {argv} : {}),
 					keep: params['keep'] === true,
 					created_ms: Date.now(),
-					foreground: {name: path.basename(argv?.[0] ?? 'zsh'), cwd},
+					foreground: {name: foregroundName(argv), cwd},
 				});
 				emit(terminal, 'created', terminal);
 				return {result: terminal};

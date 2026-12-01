@@ -59,10 +59,18 @@ export function companionPanesContract(
 	define(`${name}: run makes a pane, then restarts it`, async () => {
 		const {panes, space, replaces} = await started();
 		expect(
-			await panes.run(space, 'logs', {command: 'cat', split: 'down'}),
+			await panes.run(space, 'logs', {
+				command: 'cat',
+				split: 'down',
+				origin: 'request',
+			}),
 		).toEqual({kind: 'created'});
 		expect(
-			await panes.run(space, 'logs', {command: 'cat', split: 'down'}),
+			await panes.run(space, 'logs', {
+				command: 'cat',
+				split: 'down',
+				origin: 'request',
+			}),
 		).toEqual({kind: 'restarted', replaced: replaces});
 		expect(names(await panes.list(space))).toEqual(['main', 'logs']);
 	});
@@ -75,8 +83,14 @@ export function companionPanesContract(
 				command: 'cat',
 				split: 'down',
 				size: '30%',
+				origin: 'request',
 			});
-			await panes.run(space, 'app', {command: 'cat', split: 'right', size: 12});
+			await panes.run(space, 'app', {
+				command: 'cat',
+				split: 'right',
+				size: 12,
+				origin: 'request',
+			});
 			const listing = await panes.list(space);
 			expect(
 				listing.kind === 'panes'
@@ -101,7 +115,11 @@ export function companionPanesContract(
 		`${name}: text typed into a pane shows in that pane only`,
 		async () => {
 			const {panes, space, timeoutMs} = await started();
-			await panes.run(space, 'echo', {command: 'cat', split: 'down'});
+			await panes.run(space, 'echo', {
+				command: 'cat',
+				split: 'down',
+				origin: 'request',
+			});
 			expect(
 				await panes.input(space, 'echo', [
 					{kind: 'text', text: 'hello-split', submit: true},
@@ -126,7 +144,11 @@ export function companionPanesContract(
 
 	define(`${name}: a closed split is gone`, async () => {
 		const {panes, space} = await started();
-		await panes.run(space, 'logs', {command: 'cat', split: 'down'});
+		await panes.run(space, 'logs', {
+			command: 'cat',
+			split: 'down',
+			origin: 'request',
+		});
 		expect(await panes.close(space, 'logs')).toEqual({kind: 'done'});
 		expect(names(await panes.list(space))).toEqual(['main']);
 		expect(await panes.close(space, 'logs')).toEqual({kind: 'no-pane'});
@@ -137,7 +159,11 @@ export function companionPanesContract(
 
 	define(`${name}: killing a space leaves no split behind`, async () => {
 		const {runtime, panes, space, start} = await started();
-		await panes.run(space, 'logs', {command: 'cat', split: 'down'});
+		await panes.run(space, 'logs', {
+			command: 'cat',
+			split: 'down',
+			origin: 'request',
+		});
 		expect(await runtime.kill(space)).toEqual({kind: 'killed'});
 		await runtime.ensureCompanion(space, start);
 		expect(names(await panes.list(space))).toEqual(['main']);
