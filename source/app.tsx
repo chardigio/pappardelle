@@ -783,10 +783,14 @@ export default function App({
 				}),
 			)
 			.then(bound => {
-				const notice = sousChefKeyNotice(bound, key);
+				const notice = sousChefKeyNotice(
+					bound,
+					key,
+					sousChefLaunch(configMemo) !== undefined,
+				);
 				if (!notice) return;
-				log.warn(notice);
-				setHeaderWithTimeout(notice, 10_000);
+				log.info(notice.detail);
+				setHeaderWithTimeout(notice.header, 10_000);
 			});
 	}, [layout, configMemo, repoName, setHeaderWithTimeout]);
 
