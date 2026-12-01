@@ -16,6 +16,7 @@ import {
 	type AgentStateReport,
 	type DeferredSchedule,
 } from './agent-state.ts';
+import {keyName, parseAgentKeys} from './agent-keys.ts';
 import type {RailTools, TerminalRuntime} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {
@@ -720,6 +721,33 @@ async function agentLines(
 	return screen?.lines ?? null;
 }
 
+/**
+ * Why the backend cannot take one of `steps`, checked before any runs: a
+ * dialog left half answered is worse than one not touched.
+ */
+function unsupportedStep(
+	steps: readonly AnswerStep[],
+	deps: SuperviseDeps,
+): string | null {
+	for (const step of steps) {
+		if (
+			step.text !== undefined &&
+			deps.runtime.textEntry.mode === 'submit-only'
+		) {
+			return `typing an answer without Enter is not supported under backend: ${deps.backend}`;
+		}
+
+		const parsed = parseAgentKeys(step.keys ?? []);
+		if (parsed.kind === 'invalid') return `${parsed.name} is no key name`;
+		const key = parsed.keys.find(key => !deps.runtime.canPress(key));
+		if (key) {
+			return `${keyName(key)} cannot be typed under backend: ${deps.backend}`;
+		}
+	}
+
+	return null;
+}
+
 /** Runs each step and waits for it on screen; why it stopped, if it did. */
 async function runSteps(
 	key: string,
@@ -1193,6 +1221,12 @@ async function execute(
 					sent: plan.sent,
 					detail: question.question,
 				};
+				const unsupported = unsupportedStep(plan.steps, deps);
+				if (unsupported) {
+					deps.err(`Nothing typed in ${key}: ${unsupported}`);
+					return 1;
+				}
+
 				const stuck = await runSteps(key, plan.steps, deps);
 				if (stuck) {
 					log({...entry, detail: `${question.question}; stuck: ${stuck}`});

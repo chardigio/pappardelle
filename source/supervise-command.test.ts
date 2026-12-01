@@ -171,6 +171,10 @@ function harness(
 		}),
 		caller,
 	});
+	if (submitOnly) {
+		deps.runtime = {...deps.runtime, textEntry: {mode: 'submit-only'}};
+	}
+
 	return {
 		pressed,
 		typed,
@@ -944,8 +948,9 @@ test('a typed answer stops, saying why, under a backend that can only submit tex
 	const h = harness([writeIn], {ignoresKeys: true, submitOnly: true});
 	expect(await h.run('answer', 'STA-1', '--text', 'purple')).toBe(1);
 	expect(h.err[0]!).toMatch(
-		/typing an answer without Enter is not supported under backend: herdr/,
+		/Nothing typed in STA-1: typing an answer without Enter is not supported under backend: herdr/,
 	);
+	expect(h.pressed).toStrictEqual([]);
 	expect(h.typed).toStrictEqual([]);
 });
 
