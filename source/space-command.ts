@@ -7,6 +7,7 @@ import {parseArgs, promisify} from 'node:util';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	AgentFactsLookup,
+	SpacePanes,
 	TerminalBackend,
 	TmuxSessions,
 } from './backend-port.ts';
@@ -148,15 +149,29 @@ function statusOf(info: ProgramStatusInfo | null): SpaceStatus | null {
 	return status as SpaceStatus;
 }
 
-/** One space's agent, or each from one listing of the repo's agents. */
-type FactsOf = (space: SpaceAt) => Promise<AgentFactsLookup>;
+/**
+ * How a record reads what runs: for one space on its own, or for each space
+ * from one listing of the repo's agents and one of the tmux panes.
+ */
+type RunningReads = {
+	facts: (space: SpaceAt) => Promise<AgentFactsLookup>;
+	/** Null under backends that run no tmux sessions. */
+	panes: ((space: SpaceAt) => SpacePanes) | null;
+};
+
+function oneSpaceReads(deps: SpaceCommandDeps, repo: string): RunningReads {
+	const backend = deps.backend(repo);
+	return {
+		facts: async space => backend.runtime.agentFacts(space),
+		panes: backend.tmuxDetails?.panes() ?? null,
+	};
+}
 
 export async function spaceRecord(
 	{key, repo}: SpaceAt,
 	deps: SpaceCommandDeps,
 	groups: ReadonlySet<SpaceGroup>,
-	factsOf: FactsOf = async space =>
-		deps.backend(space.repo).runtime.agentFacts(space),
+	reads: RunningReads = oneSpaceReads(deps, repo),
 ): Promise<SpaceLookup> {
 	const daos = deps.daos(repo);
 	const backend = deps.backend(repo);
@@ -180,12 +195,12 @@ export async function spaceRecord(
 			? await deps.gitBranch(identity.worktreePath)
 			: null;
 	const panes =
-		backend.tmuxDetails && groups.has('panes')
-			? backend.tmuxDetails.panes(space)
+		reads.panes && groups.has('panes')
+			? reads.panes(space)
 			: {agent: null, companion: null};
 	let status: ProgramStatusInfo | null = null;
 	if (groups.has('status')) {
-		const facts = await factsOf(space);
+		const facts = await reads.facts(space);
 		status = mergeProgramStatus(
 			await daos.claudeStatus.read(
 				await daos.claudeStatus.readableKey(repo, key),
@@ -493,15 +508,19 @@ async function runList(
 	}
 
 	const keys = [MAIN_WORKTREE_KEY, ...open.sort(compareSpaceNames)];
-	const listing = deps.backend(repo).runtime.agents(repo);
-	const factsOf: FactsOf = async ({key}) => {
-		const listed = await listing;
-		if (listed.kind === 'unavailable') return listed;
-		const facts = listed.facts.get(key);
-		return facts ? {kind: 'agent', facts} : {kind: 'no-session'};
+	const backend = deps.backend(repo);
+	const listing = backend.runtime.agents(repo);
+	const reads: RunningReads = {
+		async facts({key}) {
+			const listed = await listing;
+			if (listed.kind === 'unavailable') return listed;
+			const facts = listed.facts.get(key);
+			return facts ? {kind: 'agent', facts} : {kind: 'no-session'};
+		},
+		panes: backend.tmuxDetails?.panes() ?? null,
 	};
 	const lookups = await Promise.all(
-		keys.map(async key => spaceRecord({key, repo}, deps, ALL_GROUPS, factsOf)),
+		keys.map(async key => spaceRecord({key, repo}, deps, ALL_GROUPS, reads)),
 	);
 	const records: SpaceRecord[] = [];
 	const unreadable: string[] = [];

@@ -389,8 +389,10 @@ export type TmuxSessions = {
 export type TmuxDetails = {
 	/** Null for a space closed before its names were stored. */
 	sessions(space: SpaceRef): TmuxSessions | null;
-	panes(space: SpaceRef): {agent: string | null; companion: string | null};
+	/** Each space's panes, from one read of every pane on the server. */
+	panes(): (space: SpaceRef) => SpacePanes;
 };
+export type SpacePanes = {agent: string | null; companion: string | null};
 
 export type TerminalBackend = {
 	name: TerminalBackendName;

@@ -59,16 +59,25 @@ function fakeTmux(panes: Pane[] = []) {
 		}
 
 		if (args[0] === 'list-panes') {
-			const session = args[args.indexOf('-t') + 1]!.slice(1, -1);
+			const session = args.includes('-t')
+				? args[args.indexOf('-t') + 1]!.slice(1, -1)
+				: null;
 			const format = args.at(-1)!;
 			return {
 				status: 0,
 				stdout: panes
-					.filter(pane => pane.session === session)
+					.filter(pane => session === null || pane.session === session)
 					.map(pane => {
 						const status = [pane.pinned ?? '', pane.id, '4242', '0', '1', ''];
-						if (format === AGENT_PANE_FORMAT) {
-							return [pane.current ? '11' : '10', ...status].join('\t');
+						const agentLine = [pane.current ? '11' : '10', ...status];
+						if (format === AGENT_PANE_FORMAT) return agentLine.join('\t');
+						if (format.startsWith('#{session_name}\t#{pane_id}')) {
+							return [
+								pane.session,
+								pane.id,
+								pane.name ?? '',
+								...agentLine,
+							].join('\t');
 						}
 
 						return format.startsWith('#{session_name}')
@@ -259,6 +268,42 @@ test('get and list report one history as the stores hold it', async () => {
 	expect(
 		(JSON.parse(list.stdout) as Array<{key: string}>).map(record => record.key),
 	).toStrictEqual(['main', 'STA-10', 'STA-2', 'STA-1']);
+});
+
+test('list reads the panes of every space in the same tmux calls as one space', async () => {
+	const listPanes = async (keys: string[]) => {
+		const state = stateOf();
+		for (const key of ['main', ...keys]) await openSpace(state, key);
+		const tmux = fakeTmux(
+			keys.flatMap((key, index) => [
+				{session: `agent-repo-${key}`, id: `%${10 + index}`, current: true},
+				{session: `companion-repo-${key}`, id: `%${20 + index}`, name: 'main'},
+			]),
+		);
+		const list = await run(
+			['list', '--json'],
+			deps(state, {runner: tmux.runner}),
+		);
+		const panes = Object.fromEntries(
+			(JSON.parse(list.stdout) as Array<{key: string; panes: unknown}>).map(
+				record => [record.key, record.panes],
+			),
+		);
+		return {
+			calls: tmux.verbs.filter(verb => verb === 'list-panes').length,
+			panes,
+		};
+	};
+
+	const one = await listPanes([]);
+	const three = await listPanes(['STA-1', 'STA-2', 'STA-3']);
+	expect(three.calls).toBe(one.calls);
+	expect(three.panes).toStrictEqual({
+		main: {agent: null, companion: null},
+		'STA-1': {agent: '%10', companion: '%20'},
+		'STA-2': {agent: '%11', companion: '%21'},
+		'STA-3': {agent: '%12', companion: '%22'},
+	});
 });
 
 test('session names and targets encode dots and underscores, and name main', async () => {
