@@ -467,6 +467,19 @@ test('a typed key the stores lack is looked up again as Pappardelle resolves it'
 	expect(result).toStrictEqual({code: 0, stdout: 'STA-8', stderr: ''});
 });
 
+test('a typed key is resolved also when the runtime cannot say whether it as typed is starting', async () => {
+	const state = stateOf();
+	await openSpace(state, 'STA-8');
+	const result = await run(
+		['get', '8', '--field', 'key'],
+		deps(state, {
+			resolveKey: raw => `STA-${raw}`,
+			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+		}),
+	);
+	expect(result).toStrictEqual({code: 0, stdout: 'STA-8', stderr: ''});
+});
+
 test('a registry or state store that cannot be read exits 3, never 1', async () => {
 	const unreadableRegistry = stateOf();
 	fs.writeFileSync(

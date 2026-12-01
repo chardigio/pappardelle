@@ -462,10 +462,17 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 	}
 
 	let lookup = await spaceRecord(space, deps, wanted);
-	if (lookup.kind === 'unknown' && space.typed) {
+	// A key as typed (`5`, `sta-5`) is no stored key, and the runtime is asked
+	// whether it is starting before Pappardelle's own resolution is tried.
+	if (
+		(lookup.kind === 'unknown' || lookup.kind === 'unavailable') &&
+		space.typed
+	) {
 		const resolved = deps.resolveKey(space.key);
-		if (resolved !== space.key)
-			lookup = await spaceRecord({...space, key: resolved}, deps, wanted);
+		if (resolved !== space.key) {
+			const again = await spaceRecord({...space, key: resolved}, deps, wanted);
+			if (again.kind !== 'unknown' || lookup.kind === 'unknown') lookup = again;
+		}
 	}
 
 	if (lookup.kind === 'unknown') {
