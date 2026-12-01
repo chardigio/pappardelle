@@ -16,7 +16,7 @@ import type {SplitLaunch} from './resume-records-sqlite.ts';
 import type {SpaceIdentity} from './space-identity.ts';
 import type {StateDaos} from './state-daos.ts';
 
-const log = createLogger('tmux');
+const log = createLogger('resume-panes');
 
 export class ResumePanes {
 	constructor(
