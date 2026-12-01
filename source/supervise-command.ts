@@ -191,14 +191,24 @@ function withDeferredSchedules(
 	return deferredSchedules.length > 0 ? {...report, deferredSchedules} : report;
 }
 
-/** Why a verb stops: the backend's runtime could not be asked about `key`. */
-class RuntimeUnavailable extends Error {
-	constructor(key: string, reason: string) {
-		super(`Could not reach ${key}'s agent: ${reason}`);
-	}
+/** Why a verb stops: the backend's runtime could not be asked about `what`. */
+type NotAsked = {kind: 'unavailable'; what: string; reason: string};
+
+const notAsked = (key: string, {reason}: {reason: string}): NotAsked => ({
+	kind: 'unavailable',
+	what: `${key}'s agent`,
+	reason,
+});
+
+const notAskedMessage = ({what, reason}: NotAsked) =>
+	`Could not reach ${what}: ${reason}`;
+
+function reportNotAsked(read: NotAsked, deps: SuperviseDeps): number {
+	deps.err(notAskedMessage(read));
+	return 1;
 }
 
-async function readStateOrUnavailable(
+async function readState(
 	key: string,
 	deps: SuperviseDeps,
 	{quota = 'on_notice'}: {quota?: 'on_notice' | 'always' | 'never'} = {},
@@ -242,15 +252,23 @@ async function readStateOrUnavailable(
 	return read;
 }
 
-async function readState(
+/** The agent's report, or why the runtime could not be asked. */
+async function readReport(
 	key: string,
 	deps: SuperviseDeps,
 	options: {quota?: 'on_notice' | 'always' | 'never'} = {},
-): Promise<AgentStateReport> {
-	const read = await readStateOrUnavailable(key, deps, options);
-	if (read.kind === 'unavailable')
-		throw new RuntimeUnavailable(key, read.reason);
-	return read.report;
+): Promise<AgentStateReport | NotAsked> {
+	const read = await readState(key, deps, options);
+	return read.kind === 'report' ? read.report : notAsked(key, read);
+}
+
+function isNotAsked<T>(read: T | NotAsked): read is NotAsked {
+	return (
+		typeof read === 'object' &&
+		read !== null &&
+		'kind' in read &&
+		read.kind === 'unavailable'
+	);
 }
 
 /** The agent's screen, or null when it has no session. */
@@ -258,15 +276,14 @@ async function readScreen(
 	key: string,
 	lines: number,
 	deps: SuperviseDeps,
-): Promise<AgentScreen | null> {
+): Promise<AgentScreen | null | NotAsked> {
 	const read = await readAgentScreen(
 		{repo: deps.repo(), key},
 		lines,
 		deps.runtime,
 		deps.now(),
 	);
-	if (read.kind === 'unavailable')
-		throw new RuntimeUnavailable(key, read.reason);
+	if (read.kind === 'unavailable') return notAsked(key, read);
 	return read.kind === 'screen' ? read.screen : null;
 }
 
@@ -292,7 +309,7 @@ async function readQuestionTabs(
 	key: string,
 	report: AgentStateReport,
 	deps: SuperviseDeps,
-): Promise<QuestionTab[]> {
+): Promise<QuestionTab[] | NotAsked> {
 	const first = report.question;
 	if (!first) throw new SuperviseUsageError(`${key} is not showing a question`);
 	const tabs: QuestionTab[] = [asTab(first)];
@@ -302,16 +319,14 @@ async function readQuestionTabs(
 		}
 	};
 
-	const current = async () => {
-		const screen = await readScreen(key, 60, deps);
-		return screen?.question ?? null;
-	};
+	const current = async () => readScreen(key, 60, deps);
 
 	for (let index = 1; index < first.tabs.length; index++) {
 		await press('Right');
 		await deps.sleep(TAB_SETTLE_MS);
-		const tab = await current();
-		if (tab) tabs.push(asTab(tab));
+		const screen = await current();
+		if (isNotAsked(screen)) return screen;
+		if (screen?.question) tabs.push(asTab(screen.question));
 	}
 
 	for (let index = 1; index < first.tabs.length; index++) {
@@ -319,7 +334,8 @@ async function readQuestionTabs(
 	}
 	await deps.sleep(TAB_SETTLE_MS);
 	const back = await current();
-	if (back?.question !== first.question) {
+	if (isNotAsked(back)) return back;
+	if (back?.question?.question !== first.question) {
 		throw new Error(`${key}'s question dialog did not return to its first tab`);
 	}
 
@@ -330,9 +346,10 @@ async function waitFor(
 	command: Extract<SuperviseCommand, {verb: 'wait'}>,
 	key: string,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport & {timedOut: boolean}> {
+): Promise<(AgentStateReport & {timedOut: boolean}) | NotAsked> {
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
-	const first = await readState(key, deps, {quota: 'never'});
+	const first = await readReport(key, deps, {quota: 'never'});
+	if (isNotAsked(first)) return first;
 	const matches = (report: AgentStateReport) =>
 		command.until === 'changed'
 			? report.state !== first.state
@@ -352,7 +369,9 @@ async function waitFor(
 		await deps.waitForStatusChange(
 			Math.min(SCREEN_POLL_MS, deadline - deps.now().getTime()),
 		);
-		report = await readState(key, deps, {quota: 'never'});
+		const next = await readReport(key, deps, {quota: 'never'});
+		if (isNotAsked(next)) return next;
+		report = next;
 		if (matches(report) || isEndedAgentState(report.state))
 			return {...report, timedOut: false};
 	}
@@ -415,7 +434,7 @@ function ownSpace(deps: SuperviseDeps): string | null {
 async function watchSpaces(
 	command: Extract<SuperviseCommand, {verb: 'watch'}>,
 	deps: SuperviseDeps,
-): Promise<WatchResult> {
+): Promise<WatchResult | NotAsked> {
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
 	const named = command.keys.map(raw => deps.resolveKey(raw));
 	const own = ownSpace(deps);
@@ -424,7 +443,7 @@ async function watchSpaces(
 		// A space in the cursor that has since closed still reports, as no_session.
 		const live = await listAgentKeys(deps.runtime, deps.repo());
 		if (live.kind === 'unavailable') {
-			throw new Error(`Could not list the spaces' agents: ${live.reason}`);
+			return {...live, what: "the spaces' agents"};
 		}
 
 		const all = new Set([...live.keys, ...Object.keys(command.since ?? {})]);
@@ -444,20 +463,24 @@ async function watchSpaces(
 					),
 		);
 
-	const read = async () => {
+	const read = async (): Promise<AgentStateReport[] | NotAsked> => {
 		const jobs = deps.store().list();
 		const watched = await keys();
-		return Promise.all(
-			watched.map(async key =>
-				withDeferredSchedules(
-					await readState(key, deps, {quota: 'never'}),
-					jobs,
-				),
-			),
+		if (!Array.isArray(watched)) return watched;
+		const reads = await Promise.all(
+			watched.map(async key => readReport(key, deps, {quota: 'never'})),
 		);
+		const reports: AgentStateReport[] = [];
+		for (const report of reads) {
+			if (isNotAsked(report)) return report;
+			reports.push(withDeferredSchedules(report, jobs));
+		}
+
+		return reports;
 	};
 	const targets = targetStates(command.until);
 	let reports = await read();
+	if (isNotAsked(reports)) return reports;
 	// Without a cursor, every space already in a target state is news; with no
 	// targets either, only what changes from here on is.
 	let baseline =
@@ -488,7 +511,9 @@ async function watchSpaces(
 		// The screen-only states (a usage limit, a draft) change no reported
 		// status.
 		await deps.waitForStatusChange(Math.min(SCREEN_POLL_MS, left));
-		reports = await read();
+		const next = await read();
+		if (isNotAsked(next)) return next;
+		reports = next;
 	}
 }
 
@@ -521,7 +546,7 @@ async function answerTaken(
 	key: string,
 	before: AgentStateReport,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport | null> {
+): Promise<AgentStateReport | null | NotAsked> {
 	const shown = promptShown(before);
 	return settlesOn(key, report => promptShown(report) !== shown, deps);
 }
@@ -536,7 +561,7 @@ async function answerSettled(
 	before: AgentStateReport,
 	option: number | undefined,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport | null> {
+): Promise<AgentStateReport | null | NotAsked> {
 	const taken = await answerTaken(key, before, deps);
 	if (taken) return taken;
 	const {permission} = before;
@@ -546,7 +571,8 @@ async function answerSettled(
 		permission.source === 'agy'
 	)
 		return null;
-	const now = await readState(key, deps);
+	const now = await readReport(key, deps);
+	if (isNotAsked(now)) return now;
 	const selected = now.permission?.options.find(
 		candidate => candidate.selected,
 	);
@@ -718,9 +744,9 @@ async function agentLines(
 	key: string,
 	lines: number,
 	deps: SuperviseDeps,
-): Promise<string[] | null> {
+): Promise<string[] | null | NotAsked> {
 	const screen = await readScreen(key, lines, deps);
-	return screen?.lines ?? null;
+	return isNotAsked(screen) ? screen : (screen?.lines ?? null);
 }
 
 /**
@@ -753,7 +779,7 @@ async function runSteps(
 	key: string,
 	steps: AnswerStep[],
 	deps: SuperviseDeps,
-): Promise<string | null> {
+): Promise<string | null | NotAsked> {
 	for (const step of steps) {
 		const sent =
 			step.text === undefined
@@ -763,9 +789,10 @@ async function runSteps(
 			return `typing an answer without Enter is not supported under backend: ${deps.backend}`;
 		}
 
-		if (sent !== 'sent' || !(await settlesOn(key, step.shows, deps))) {
-			return `${step.expect} didn't show on screen`;
-		}
+		const settled =
+			sent === 'sent' ? await settlesOn(key, step.shows, deps) : null;
+		if (isNotAsked(settled)) return settled;
+		if (!settled) return `${step.expect} didn't show on screen`;
 	}
 
 	return null;
@@ -775,11 +802,11 @@ async function settlesOn(
 	key: string,
 	shows: (report: AgentStateReport) => boolean,
 	deps: SuperviseDeps,
-): Promise<AgentStateReport | null> {
+): Promise<AgentStateReport | null | NotAsked> {
 	for (let waited = 0; waited < ANSWER_SETTLE_MS; waited += ANSWER_POLL_MS) {
 		await deps.sleep(ANSWER_POLL_MS);
-		const report = await readState(key, deps, {quota: 'never'});
-		if (shows(report)) return report;
+		const report = await readReport(key, deps, {quota: 'never'});
+		if (isNotAsked(report) || shows(report)) return report;
 	}
 
 	return null;
@@ -834,7 +861,9 @@ async function denyAgySubagentBanner(
 	before: AgentStateReport,
 	openKeys: AgentKey[],
 	deps: SuperviseDeps,
-): Promise<{ok: true; after: AgentStateReport} | {ok: false; stuck: string}> {
+): Promise<
+	{ok: true; after: AgentStateReport} | {ok: false; stuck: string} | NotAsked
+> {
 	if ((await deps.sendKeys(key, openKeys)) !== 'sent') {
 		return {ok: false, stuck: 'the subagent manage view'};
 	}
@@ -844,6 +873,7 @@ async function denyAgySubagentBanner(
 		report => report.agyDialog === 'subagent_manage',
 		deps,
 	);
+	if (isNotAsked(managed)) return managed;
 	if (!managed) return {ok: false, stuck: 'the subagent manage view'};
 	const approval = parseAgySubagentManageApproval(managed.screen);
 	if (!approval) {
@@ -868,6 +898,7 @@ async function denyAgySubagentBanner(
 			!report.screen.includes('Approval Required'),
 		deps,
 	);
+	if (isNotAsked(after)) return after;
 	if (!after) return {ok: false, stuck: 'the subagent action denied'};
 	if (after.agyDialog === 'subagent_manage') {
 		if ((await deps.sendKeys(key, [named('Escape')])) !== 'sent') {
@@ -879,6 +910,7 @@ async function denyAgySubagentBanner(
 			report => report.agyDialog !== 'subagent_manage',
 			deps,
 		);
+		if (isNotAsked(closed)) return closed;
 		if (!closed) return {ok: false, stuck: 'closing the subagent manage view'};
 		after = closed;
 	}
@@ -906,8 +938,15 @@ async function pressAndSettle(
 	| {ok: false; detail?: string; message: string; sent: string}
 > {
 	const sent = keysShown(keys);
+	const notPressed = (read: NotAsked) => ({
+		ok: false as const,
+		sent,
+		detail: `unavailable: ${read.reason}`,
+		message: notAskedMessage(read),
+	});
 	if (denyingSubagent) {
 		const denied = await denyAgySubagentBanner(key, before, keys, deps);
+		if (isNotAsked(denied)) return notPressed(denied);
 		return denied.ok
 			? denied
 			: {
@@ -923,6 +962,7 @@ async function pressAndSettle(
 	}
 
 	const after = await answerSettled(key, before, option, deps);
+	if (isNotAsked(after)) return notPressed(after);
 	if (!after) {
 		return {
 			ok: false,
@@ -957,7 +997,9 @@ async function holdPrompt(
 	log: (entry: SuperviseEntry) => void,
 ): Promise<number> {
 	const {reason, prompt, entry} = plan;
-	if (promptShown(await readState(key, deps)) !== promptShown(before)) {
+	const now = await readReport(key, deps);
+	if (isNotAsked(now)) return reportNotAsked(now, deps);
+	if (promptShown(now) !== promptShown(before)) {
 		log({...entry, detail: 'the prompt changed before it could be held'});
 		deps.err(
 			`${key}'s prompt changed before it could be held; nothing was pressed`,
@@ -1030,7 +1072,7 @@ async function newJob(
 	key: string,
 	request: ScheduleRequest,
 	deps: SuperviseDeps,
-): Promise<Job> {
+): Promise<Job | NotAsked> {
 	const id = newJobId();
 	const now = deps.now();
 	switch (request.kind) {
@@ -1052,7 +1094,8 @@ async function newJob(
 		}
 
 		case 'after_limit': {
-			const report = await readState(key, deps, {quota: 'always'});
+			const report = await readReport(key, deps, {quota: 'always'});
+			if (isNotAsked(report)) return report;
 			const lifts = limitLiftsAt(report);
 			if (!lifts) {
 				throw new SuperviseUsageError(
@@ -1130,6 +1173,7 @@ async function execute(
 						),
 					)
 				: await agentLines(key, command.lines, deps);
+			if (isNotAsked(lines)) return reportNotAsked(lines, deps);
 			if (!lines) {
 				deps.err(`No agent session for ${key}`);
 				return 1;
@@ -1146,13 +1190,13 @@ async function execute(
 
 		case 'state': {
 			const key = deps.resolveKey(command.key);
-			const report = withDeferredSchedules(
-				await readState(key, deps),
-				deps.store().list(),
-			);
+			const read = await readReport(key, deps);
+			if (isNotAsked(read)) return reportNotAsked(read, deps);
+			const report = withDeferredSchedules(read, deps.store().list());
 			const tabs = command.tabs
 				? await readQuestionTabs(key, report, deps)
 				: undefined;
+			if (isNotAsked(tabs)) return reportNotAsked(tabs, deps);
 			deps.out(
 				command.json
 					? JSON.stringify({...report, ...(tabs ? {tabs} : {})}, null, 2)
@@ -1167,6 +1211,7 @@ async function execute(
 		case 'wait': {
 			const key = deps.resolveKey(command.key);
 			const report = await waitFor(command, key, deps);
+			if (isNotAsked(report)) return reportNotAsked(report, deps);
 			deps.out(
 				command.json
 					? JSON.stringify(report, null, 2)
@@ -1177,6 +1222,7 @@ async function execute(
 
 		case 'watch': {
 			const result = await watchSpaces(command, deps);
+			if (isNotAsked(result)) return reportNotAsked(result, deps);
 			for (const change of result.changes) {
 				log({
 					action: 'watch',
@@ -1206,7 +1252,8 @@ async function execute(
 			}
 
 			const key = deps.resolveKey(command.key);
-			const before = await readState(key, deps);
+			const before = await readReport(key, deps);
+			if (isNotAsked(before)) return reportNotAsked(before, deps);
 			const {question} = before;
 			if (
 				before.state === 'question' &&
@@ -1232,6 +1279,14 @@ async function execute(
 				}
 
 				const stuck = await runSteps(key, plan.steps, deps);
+				if (isNotAsked(stuck)) {
+					log({
+						...entry,
+						detail: `${question.question}; unavailable: ${stuck.reason}`,
+					});
+					return reportNotAsked(stuck, deps);
+				}
+
 				if (stuck) {
 					log({...entry, detail: `${question.question}; stuck: ${stuck}`});
 					deps.err(
@@ -1296,7 +1351,9 @@ async function execute(
 
 				// The check takes seconds, and the key must answer the prompt it
 				// judged, not one that replaced it meanwhile.
-				if (promptShown(await readState(key, deps)) !== promptShown(before)) {
+				const judged = await readReport(key, deps);
+				if (isNotAsked(judged)) return reportNotAsked(judged, deps);
+				if (promptShown(judged) !== promptShown(before)) {
 					log({...entry, detail: 'the prompt changed during the check'});
 					deps.err(
 						`${key}'s prompt changed while its command was being checked; nothing was pressed`,
@@ -1306,14 +1363,16 @@ async function execute(
 
 				allowed = verdict.reason ?? '';
 				entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
-			} else if (
+			} else {
 				// The wait for Claude's prompt record can outlast the prompt it was for.
-				promptShown(await readState(key, deps)) !== promptShown(before)
-			) {
-				deps.err(
-					`${key}'s prompt changed before it was answered; nothing was pressed`,
-				);
-				return 1;
+				const current = await readReport(key, deps);
+				if (isNotAsked(current)) return reportNotAsked(current, deps);
+				if (promptShown(current) !== promptShown(before)) {
+					deps.err(
+						`${key}'s prompt changed before it was answered; nothing was pressed`,
+					);
+					return 1;
+				}
 			}
 
 			const denyingSubagent =
@@ -1364,7 +1423,9 @@ async function execute(
 					'queue needs text, as an argument or on stdin',
 				);
 			// Queued text waits for a send that an unreachable runtime never makes.
-			await readState(key, deps, {quota: 'never'});
+			const read = await readState(key, deps, {quota: 'never'});
+			if (read.kind === 'unavailable')
+				return reportNotAsked(notAsked(key, read), deps);
 			await deps.store().queue(key, text);
 			log({action: 'queue', key, sent: text});
 			deps.out(`Queued for ${key}'s next scheduled send`);
@@ -1374,6 +1435,7 @@ async function execute(
 		case 'schedule': {
 			const key = deps.resolveKey(command.key);
 			const job = await newJob(key, command.request, deps);
+			if (isNotAsked(job)) return reportNotAsked(job, deps);
 			await deps.store().save(job);
 			try {
 				deps.timers().create(job, timerWhen(job));
@@ -1403,7 +1465,7 @@ async function execute(
 				store: deps.store(),
 				now: deps.now(),
 				async readState(key) {
-					const read = await readStateOrUnavailable(key, deps, {
+					const read = await readState(key, deps, {
 						quota: job.kind === 'after_limit' ? 'always' : 'on_notice',
 					});
 					lastState = read.kind === 'report' ? read.report.state : null;

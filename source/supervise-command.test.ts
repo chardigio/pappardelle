@@ -1558,12 +1558,14 @@ test('an unreachable runtime is no answer: every verb that reads the agent says 
 		['watch', 'STA-1', '--timeout', '5'],
 		['screen', 'STA-1'],
 		['queue', 'STA-1', 'later'],
+		['answer', 'STA-1', '--option', '1'],
+		['schedule', 'STA-1', '--after-limit'],
 	]) {
 		expect({argv, exit: await run(...argv)}).toEqual({argv, exit: 1});
 	}
 
 	expect(out).toEqual([]);
-	expect(err).toHaveLength(7);
+	expect(err).toHaveLength(9);
 	for (const line of err) {
 		expect(line).toContain('hc is not installed');
 		expect(line).toContain('curl -fsSL https://releases.herdr.dev');
