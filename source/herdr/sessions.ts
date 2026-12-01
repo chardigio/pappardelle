@@ -13,23 +13,26 @@
 //   - hidden status bars and `destroy-unattached`, which are about tmux's own
 //     chrome and session lifecycle.
 
-import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-	buildShellLaunchArgs,
-	reportHeldBack,
-	type PreparedLaunch,
-	type SpaceRef,
-	type StartPolicy,
-} from '../agent-launch.ts';
+import {buildShellLaunchArgs, reportHeldBack} from '../agent-launch.ts';
+import type {
+	EnsureOutcome,
+	Failed,
+	KillOutcome,
+	MaintenanceOutcome,
+	PreparedLaunch,
+	SpaceRef,
+	StartPolicy,
+	Unavailable,
+} from '../backend-port.ts';
 import {getRepoName} from '../config.ts';
 import {createLogger} from '../logger.ts';
 import {legacyAgentSession, sessionNamesFor} from '../space-identity.ts';
 import {MAIN_WORKTREE_KEY} from '../space-utils.ts';
 import {coreClient} from './client.ts';
-import {describeFailure, type HerdrResult} from './failure.ts';
+import {describeFailure, outcomeOf, type HerdrResult} from './failure.ts';
 import {
 	findTerminalsByLabels,
 	killTerminal,
@@ -37,7 +40,6 @@ import {
 	removeTerminal,
 	REPO_LABEL,
 	runTerminal,
-	SESSION_LABEL,
 	SPACE_LABEL,
 	VIEWER_LABEL,
 	type Core,
@@ -78,7 +80,7 @@ export function consumePendingAgentCommand(
 	}
 }
 
-type Slot = {kind: 'live'} | {kind: 'free'} | {kind: 'blocked'; reason: string};
+type Slot = {kind: 'live'} | {kind: 'free'} | Failed | Unavailable;
 
 /**
  * Whether a session's name is free to run. A finished terminal no longer
@@ -97,13 +99,11 @@ async function claimSlot(sessionName: string, core: Core): Promise<Slot> {
 
 		case 'finished': {
 			const removed = await killTerminal(sessionName, core);
-			return removed.kind === 'killed'
-				? {kind: 'free'}
-				: {kind: 'blocked', reason: removed.reason};
+			return removed.kind === 'killed' ? {kind: 'free'} : removed;
 		}
 
 		case 'unavailable': {
-			return {kind: 'blocked', reason: lookup.reason};
+			return lookup;
 		}
 	}
 }
@@ -117,23 +117,23 @@ async function ensureTerminal(
 	policy: StartPolicy,
 	core: Core,
 	run: (launch: PreparedLaunch) => Promise<HerdrResult<TerminalFacts>>,
-): Promise<boolean> {
+): Promise<EnsureOutcome> {
 	const slot = await claimSlot(sessionName, core);
-	if (slot.kind === 'live') return true;
-	if (slot.kind === 'blocked') {
+	if (slot.kind === 'live') return {kind: 'running'};
+	if (slot.kind !== 'free') {
 		log.warn(`Could not start ${sessionName}: ${slot.reason}`);
-		return false;
+		return slot;
 	}
 
 	if (policy.kind === 'existing-only') {
 		reportHeldBack(space.key);
-		return false;
+		return {kind: 'held-back'};
 	}
 
 	const prepared = await policy.prepare();
 	if (prepared.kind === 'failed') {
 		log.warn(`Could not start ${sessionName}: ${prepared.reason}`);
-		return false;
+		return prepared;
 	}
 
 	const ran = await run(prepared.launch);
@@ -141,11 +141,11 @@ async function ensureTerminal(
 		log.error(
 			`Failed to create terminal ${sessionName}: ${describeFailure(ran.failure)}`,
 		);
-		return false;
+		return outcomeOf(ran.failure);
 	}
 
 	log.info(`Created terminal: ${sessionName}`);
-	return true;
+	return {kind: 'started'};
 }
 
 /**
@@ -156,7 +156,7 @@ export async function ensureHerdrAgentSession(
 	space: SpaceRef,
 	policy: StartPolicy,
 	core: Core = coreClient(),
-): Promise<boolean> {
+): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).agent;
 	return ensureTerminal({space, sessionName}, policy, core, async launch => {
 		const pending = consumePendingAgentCommand(space.repo, space.key);
@@ -184,7 +184,7 @@ export async function ensureHerdrCompanionSession(
 	space: SpaceRef,
 	policy: StartPolicy,
 	core: Core = coreClient(),
-): Promise<boolean> {
+): Promise<EnsureOutcome> {
 	const sessionName = sessionNames(space.key, space.repo).companion;
 	return ensureTerminal({space, sessionName}, policy, core, async launch =>
 		runTerminal(
@@ -203,15 +203,12 @@ export async function ensureHerdrCompanionSession(
 	);
 }
 
-/**
- * Both of a space's terminals, and the legacy name if one is still around.
- * False unless every one is gone, including when the core could not be asked.
- */
+/** Both of a space's terminals, and the legacy name if one is still around. */
 export async function killHerdrSpaceSessions(
 	issueKey: string,
 	repoName?: string,
 	core: Core = coreClient(),
-): Promise<boolean> {
+): Promise<KillOutcome> {
 	const sessions = sessionNames(issueKey, repoName);
 	// Keep the agent, as the tmux path does, until the companion is gone:
 	// reattaching after a companion failure must not restart the agent.
@@ -223,52 +220,11 @@ export async function killHerdrSpaceSessions(
 		const killed = await killTerminal(session, core);
 		if (killed.kind !== 'killed') {
 			log.warn(`Could not kill ${session}: ${killed.reason}`);
-			return false;
+			return killed;
 		}
 	}
 
-	return true;
-}
-
-/**
- * The session names of every live Pappardelle terminal, synchronously. The
- * caller matches them against the spaces' stored session names, which scopes
- * them to a repo.
- *
- * hc lists terminals through the core socket, but the supervision callers that
- * ask for this run tmux synchronously, so the listing goes through the `hc`
- * CLI where a blocking spawn is acceptable.
- */
-export function listHerdrAgentSessionsSync(): string[] {
-	let raw: string;
-	try {
-		raw = execFileSync('hc', ['ls', '--json'], {
-			encoding: 'utf8',
-			timeout: 5000,
-			stdio: ['ignore', 'pipe', 'pipe'],
-		});
-	} catch (error) {
-		log.warn(
-			'Could not list herdr-core terminals',
-			error instanceof Error ? error : undefined,
-		);
-		return [];
-	}
-
-	let parsed: {terminals?: Array<{labels?: Record<string, string>}>};
-	try {
-		parsed = JSON.parse(raw);
-	} catch (error) {
-		log.warn(
-			'Could not read the herdr-core terminal listing',
-			error instanceof Error ? error : undefined,
-		);
-		return [];
-	}
-
-	return (parsed.terminals ?? []).flatMap(
-		terminal => terminal.labels?.[SESSION_LABEL] ?? [],
-	);
+	return {kind: 'killed'};
 }
 
 /**
@@ -280,17 +236,16 @@ export async function cleanupOrphanedHerdrTerminals(
 	repoName: string,
 	registered: ReadonlySet<string>,
 	core: Core = coreClient(),
-): Promise<number> {
+): Promise<MaintenanceOutcome> {
 	const terminals = await findTerminalsByLabels(
 		{[REPO_LABEL]: repoName},
 		{all: true},
 		core,
 	);
 	if (!terminals.ok) {
-		log.warn(
-			`Could not list ${repoName}'s terminals to sweep: ${describeFailure(terminals.failure)}`,
-		);
-		return 0;
+		const reason = `Could not list ${repoName}'s terminals to sweep: ${describeFailure(terminals.failure)}`;
+		log.warn(reason);
+		return {kind: 'unavailable', reason};
 	}
 
 	let swept = 0;
@@ -313,5 +268,5 @@ export async function cleanupOrphanedHerdrTerminals(
 		}
 	}
 
-	return swept;
+	return {kind: 'done', changed: swept};
 }

@@ -1,7 +1,8 @@
 import {legacyAgentSession, type SpaceSessionNames} from './space-identity.ts';
+import type {KillOutcome, LiveSpaces, TerminalRuntime} from './backend-port.ts';
 import {spawn} from 'node:child_process';
 import {selfLaunchArgs} from './runtime.ts';
-import {getMainRepoRoot} from './config.ts';
+import {getMainRepoRoot, getRepoName} from './config.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {confirm} from './confirm.ts';
 import {
@@ -20,8 +21,6 @@ import {
 	deleteQaSimulator,
 	getWorktreePath,
 	spaceSessionNames,
-	killSpaceSessions,
-	liveInnerSessions,
 } from './tmux.ts';
 import {getIssue} from './tracker.ts';
 
@@ -36,11 +35,11 @@ export type CloseCommandDeps = {
 		SpaceRegistryDao,
 		'phase' | 'settle' | 'markClosing' | 'reopen' | 'remove'
 	>;
-	liveSessions: () => ReadonlySet<string> | null;
+	liveSpaces: () => Promise<LiveSpaces>;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
 	worktreePath: (key: string) => string | null;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
-	killSpaceSessions: (key: string) => Promise<boolean>;
+	killSpaceSessions: (key: string) => Promise<KillOutcome>;
 	cleanup: (key: string) => Promise<boolean>;
 	sessionNames: (key: string) => SpaceSessionNames | null;
 	currentInnerSession: () => string | null;
@@ -153,7 +152,7 @@ async function closeRefusal(
 	// A setup whose idow died stays starting until something settles it, and
 	// no TUI may be running to do that.
 	await deps.registry
-		.settle({closing: new Set(), liveSessions: deps.liveSessions})
+		.settle({closing: new Set(), liveSpaces: deps.liveSpaces})
 		.catch(() => undefined);
 	const lookup = deps.registry.phase(key);
 	if (lookup.kind === 'unreadable')
@@ -201,7 +200,11 @@ async function tearDown(key: string, deps: CloseCommandDeps): Promise<boolean> {
 	return false;
 }
 
-export function defaultCloseCommandDeps(daos: StateDaos): CloseCommandDeps {
+export function defaultCloseCommandDeps(
+	daos: StateDaos,
+	runtime: TerminalRuntime,
+): CloseCommandDeps {
+	const repo = getRepoName();
 	return {
 		registry: daos.registry,
 		getIssue,
@@ -210,14 +213,14 @@ export function defaultCloseCommandDeps(daos: StateDaos): CloseCommandDeps {
 			return runCloseHooks(space);
 		},
 		async killSpaceSessions(key) {
-			return killSpaceSessions(key);
+			return runtime.kill({repo, key});
 		},
 		async cleanup(key) {
 			await daos.programStatus.remove(key);
 			return deleteQaSimulator(key);
 		},
 		sessionNames: spaceSessionNames,
-		liveSessions: () => liveInnerSessions(),
+		liveSpaces: async () => runtime.liveSpaces(repo),
 		currentInnerSession: () => currentInnerServerSession(process.env),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {

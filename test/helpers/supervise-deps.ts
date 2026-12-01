@@ -1,4 +1,5 @@
 import type {SuperviseDeps} from '../../source/supervise-command.ts';
+import {tmuxRuntime} from '../../source/tmux-runtime.ts';
 import type {SuperviseEntry} from '../../source/supervise-log.ts';
 import {idowIdentities} from './state.ts';
 import {unreachable} from './unreachable.ts';
@@ -17,15 +18,28 @@ export function superviseDeps(overrides: Partial<SuperviseDeps> = {}): {
 	const logged: SuperviseEntry[] = [];
 	const out: string[] = [];
 	const err: string[] = [];
+	const identities =
+		overrides.identities ?? idowIdentities('repo', () => ['STA-1']);
+	const runner: SuperviseDeps['runner'] =
+		overrides.runner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
-		identities: idowIdentities('repo', () => ['STA-1']),
+		identities,
 		resolveKey: raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
 		readHookState: () => unreachable('readHookState is not stubbed'),
 		readSnapshot: () => unreachable('readSnapshot is not stubbed'),
-		runner: () => unreachable('runner is not stubbed'),
+		// The agent's screen is read through the runtime, over the same tmux.
+		runtime: tmuxRuntime({
+			identities,
+			runners: {
+				inner: runner,
+				outer: () => unreachable('supervise never reaches the default server'),
+			},
+			sleep: async () => undefined,
+		}),
+		runner,
 		serverRunner: () => ({status: 1, stdout: ''}),
 		now: () => new Date(2026, 10, 9, 12, 0),
 		async sleep() {},

@@ -16,9 +16,9 @@ import {
 	failed,
 	reportedFailure,
 	succeeded,
-	type Failed,
 	type HerdrResult,
 } from './failure.ts';
+import type {Failed} from '../backend-port.ts';
 
 const log = createLogger('herdr-launch');
 

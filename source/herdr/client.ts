@@ -3,8 +3,6 @@
 // One message per line, JSON-RPC 2.0, generation 1.
 
 import {connect, type Socket} from 'node:net';
-import {homedir} from 'node:os';
-import {join} from 'node:path';
 import {runJsonCli} from './cli.ts';
 import {
 	failed,
@@ -18,16 +16,6 @@ import {
 // seconds hc waits for quiet before typing and for the program to start.
 export const HC_SEND_TIMEOUT_MS = 90_000;
 export const HC_CALL_TIMEOUT_MS = 15_000;
-
-/** `hc`'s own rule: `$HC_SOCKET`, else the session's socket in its state dir. */
-export function coreSocketFrom(env: NodeJS.ProcessEnv): string {
-	const socket = env['HC_SOCKET'];
-	if (socket) return socket;
-	const session = env['HC_SESSION'] || 'default';
-	const stateHome =
-		env['XDG_STATE_HOME'] || join(env['HOME'] || homedir(), '.local', 'state');
-	return join(stateHome, 'herdr-core', session, `${session}.sock`);
-}
 
 /** Starts the core that serves `socket`. A raw socket client never starts one. */
 export type CoreStarter = () => Promise<HerdrResult<void>>;
@@ -255,14 +243,18 @@ async function dial(path: string): Promise<Dialed> {
 	});
 }
 
-/** The core connection the process shares, opened on first use. */
-let coreConnection: CoreConnection | null = null;
+let sharedConnection: CoreConnection | null = null;
 
+/** The connection `coreClient` hands to code that is not given one. */
+export function shareCoreConnection(connection: CoreConnection): void {
+	sharedConnection = connection;
+}
+
+/** The core this process's backend connects to. */
 export function coreClient(): CoreConnection {
-	if (!coreConnection) {
-		const socket = coreSocketFrom(process.env);
-		coreConnection = new CoreConnection({socket, start: coreStarter(socket)});
+	if (!sharedConnection) {
+		throw new Error('No herdr-core connection: no backend was created');
 	}
 
-	return coreConnection;
+	return sharedConnection;
 }

@@ -7,7 +7,8 @@ import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {expect, afterAll, beforeEach} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
-import {captureAgentScreen, READ_WINDOW} from './agent-state.ts';
+import {captureAgentScreen} from './agent-state.ts';
+import {READ_WINDOW, tmuxRuntime} from './tmux-runtime.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
@@ -34,11 +35,12 @@ const on =
 	};
 
 const runner = on(inner);
-const deps = {
+const runtime = tmuxRuntime({
 	identities: idowIdentities('itest', () => ['KEY-1']),
-	runner,
+	runners: {inner: runner, outer: on(viewer)},
 	sleep: delay,
-};
+});
+const space = {repo: 'itest', key: 'KEY-1'};
 const AGENT = 'agent-itest-KEY-1';
 const sizeOf = () =>
 	runner([
@@ -68,7 +70,7 @@ tmuxTest(
 	'a window no client shows grows before it is read, then follows the next client',
 	async () => {
 		expect(sizeOf()).toBe('80x24');
-		const screen = await captureAgentScreen('KEY-1', 60, deps);
+		const screen = await captureAgentScreen(space, 60, runtime);
 		expect(sizeOf()).toBe(`${READ_WINDOW.columns}x${READ_WINDOW.rows}`);
 		expect(screen ?? '').toMatch(
 			new RegExp(`^${READ_WINDOW.rows} ${READ_WINDOW.columns}$`, 'm'),
@@ -109,6 +111,6 @@ tmuxTest('a window a client shows keeps its size', async () => {
 		frame: sizeOf,
 		timeoutMs: REAL_TMUX_TIMEOUT_MS,
 	});
-	await captureAgentScreen('KEY-1', 60, deps);
+	await captureAgentScreen(space, 60, runtime);
 	expect(sizeOf()).toBe('61x21');
 });

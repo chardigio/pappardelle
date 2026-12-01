@@ -6,7 +6,6 @@ import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {
 	CoreConnection,
-	coreSocketFrom,
 	coreStarter,
 	type CoreConnectionOptions,
 } from './client.ts';
@@ -145,16 +144,4 @@ test('the core reports its own error kinds, and unhandled ones as other', async 
 		call: 'terminal.run',
 		message: 'name_taken: a1 is taken',
 	});
-});
-
-test('the socket follows HC_SOCKET, else the session under the state dir', () => {
-	expect(coreSocketFrom({HC_SOCKET: '/tmp/x.sock', HC_SESSION: 'p'})).toBe(
-		'/tmp/x.sock',
-	);
-	expect(
-		coreSocketFrom({HC_SESSION: 'probe', XDG_STATE_HOME: '/s', HOME: '/h'}),
-	).toBe('/s/herdr-core/probe/probe.sock');
-	expect(coreSocketFrom({HOME: '/h'})).toBe(
-		'/h/.local/state/herdr-core/default/default.sock',
-	);
 });

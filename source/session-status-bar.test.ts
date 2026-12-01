@@ -58,7 +58,7 @@ tmuxTest(
 				'BAR-1',
 				companionStartPolicy('BAR-1', {worktreePath: root, command: ''}),
 			),
-		).toBe(true);
+		).toEqual({kind: 'started'});
 
 		const session = sessionNamesFor('BAR-1', getRepoName()).companion;
 		const status = spawnSync(

@@ -15,6 +15,7 @@ import {
 	type AgentStateReport,
 	type DeferredSchedule,
 } from './agent-state.ts';
+import type {TerminalRuntime} from './backend-port.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import {
 	changesSince,
@@ -106,6 +107,7 @@ export type SuperviseDeps = {
 		key: string,
 		report: AgentStateReport,
 	) => Promise<AgyQuotaResult>;
+	runtime: TerminalRuntime;
 	runner: OuterTmuxRunner;
 	serverRunner: OuterTmuxRunner;
 	now: () => Date;
@@ -190,10 +192,11 @@ async function readState(
 	{quota = 'on_notice'}: {quota?: 'on_notice' | 'always' | 'never'} = {},
 ): Promise<AgentStateReport> {
 	const stateDeps: AgentStateDeps = {
+		repo: deps.repo(),
+		runtime: deps.runtime,
 		identities: deps.identities,
 		runner: deps.runner,
 		now: deps.now,
-		sleep: deps.sleep,
 		hookKey: await deps.hookKey(key),
 		readHook: deps.readHook,
 		readSnapshot: deps.readSnapshot,
@@ -258,11 +261,11 @@ async function readQuestionTabs(
 	};
 
 	const current = async () => {
-		const capture = await captureAgentScreen(key, 60, {
-			identities: deps.identities,
-			runner: deps.runner,
-			sleep: deps.sleep,
-		});
+		const capture = await captureAgentScreen(
+			{repo: deps.repo(), key},
+			60,
+			deps.runtime,
+		);
 		return capture ? parseAgentScreen(capture, deps.now()).question : null;
 	};
 
@@ -378,11 +381,11 @@ async function watchSpaces(
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
 	const named = command.keys.map(raw => deps.resolveKey(raw));
 	const own = ownSpace(deps);
-	const keys = () => {
+	const keys = async () => {
 		if (named.length > 0) return named;
 		// A space in the cursor that has since closed still reports, as no_session.
 		const all = new Set([
-			...listAgentKeys(deps.identities, deps.runner),
+			...(await listAgentKeys(deps.runtime, deps.repo())),
 			...Object.keys(command.since ?? {}),
 		]);
 		if (own) all.delete(own);
@@ -403,8 +406,9 @@ async function watchSpaces(
 
 	const read = async () => {
 		const jobs = deps.store().list();
+		const watched = await keys();
 		return Promise.all(
-			keys().map(async key =>
+			watched.map(async key =>
 				withDeferredSchedules(
 					await readState(key, deps, {quota: 'never'}),
 					jobs,
@@ -1093,11 +1097,11 @@ async function execute(
 						{pane: command.pane, lines: command.lines},
 						{runner: deps.runner},
 					)
-				: await captureAgentScreen(key, command.lines, {
-						identities: deps.identities,
-						runner: deps.runner,
-						sleep: deps.sleep,
-					});
+				: await captureAgentScreen(
+						{repo: deps.repo(), key},
+						command.lines,
+						deps.runtime,
+					);
 			if (text === null) {
 				deps.err(`No agent session for ${key}`);
 				return 1;

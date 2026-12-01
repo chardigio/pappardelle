@@ -25,15 +25,9 @@ import {
 	type StatusPane,
 } from './program-status-monitor.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
-import {
-	exactSessionTarget,
-	usesHerdrCore,
-	type OuterTmuxRunner,
-} from './tmux.ts';
-import {resolveInnerSessionTargetSync} from './tmux-send.ts';
-import {herdrAgentScreen} from './herdr/agent-input.ts';
+import {exactSessionTarget, type OuterTmuxRunner} from './tmux.ts';
+import type {SpaceRef, TerminalRuntime} from './backend-port.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
-import {listHerdrAgentSessionsSync} from './herdr/sessions.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -189,10 +183,11 @@ export function classifyAgent(
 }
 
 export type AgentStateDeps = {
+	repo: string;
+	runtime: TerminalRuntime;
 	identities: Pick<SpaceIdentityDao, 'get'>;
 	runner: OuterTmuxRunner;
 	now: () => Date;
-	sleep: (ms: number) => Promise<void>;
 	/** The hook's status key: the space key, or `{repo}-{branch}` for main. */
 	hookKey: string;
 	readHook: (key: string) => Promise<ClaudeStatusInfo>;
@@ -271,77 +266,13 @@ export async function readAgentStatus(
 	);
 }
 
-/** The keys of every space whose stored agent session is live. */
-export function listAgentKeys(
-	identities: Pick<SpaceIdentityDao, 'list'>,
-	runner: OuterTmuxRunner,
-): string[] {
-	const listed = identities.list();
-	if (listed.kind === 'unreadable') return [];
-	const live = new Set(
-		usesHerdrCore()
-			? listHerdrAgentSessionsSync()
-			: (
-					tmuxOut(runner, ['list-sessions', '-F', '#{session_name}']) ?? ''
-				).split('\n'),
-	);
-	return listed.identities
-		.filter(identity => live.has(identity.tmux.agentSession))
-		.map(identity => identity.key);
-}
-
-// A window nobody is viewing keeps the size of whatever last showed it: a
-// phone's, or for one never shown the agent viewer's size when it was created
-// (tmux's 80x24 if no rail had laid out since the inner server started). The
-// agent draws a dialog only within it, on the alternate screen with no
-// scrollback to read the rest from, so a question with a few described
-// options loses its top. Before a read, a window no client shows grows to at
-// least this, and the next client to show it sizes it to itself again.
-export const READ_WINDOW = {columns: 120, rows: 60};
-// Claude redraws within about 35 ms of a resize.
-const REDRAW_MS = 200;
-
-async function growUnviewedWindow(
-	target: string,
-	deps: Pick<AgentStateDeps, 'runner' | 'sleep'>,
-): Promise<void> {
-	const [attached, columns, rows] = (
-		tmuxOut(deps.runner, [
-			'display-message',
-			'-p',
-			'-t',
-			target,
-			'#{session_attached} #{window_width} #{window_height}',
-		]) ?? ''
-	)
-		.trim()
-		.split(' ')
-		.map(Number);
-	if (
-		attached !== 0 ||
-		columns === undefined ||
-		rows === undefined ||
-		(columns >= READ_WINDOW.columns && rows >= READ_WINDOW.rows)
-	)
-		return;
-	const resized = deps.runner([
-		'resize-window',
-		'-t',
-		target,
-		'-x',
-		String(Math.max(columns, READ_WINDOW.columns)),
-		'-y',
-		String(Math.max(rows, READ_WINDOW.rows)),
-		';',
-		// resize-window pins the window at its size; unset, it follows the
-		// next client that shows it.
-		'set-option',
-		'-wu',
-		'-t',
-		target,
-		'window-size',
-	]);
-	if (!resized.error && resized.status === 0) await deps.sleep(REDRAW_MS);
+/** The keys of every space with a live agent or companion. */
+export async function listAgentKeys(
+	runtime: Pick<TerminalRuntime, 'liveSpaces'>,
+	repo: string,
+): Promise<string[]> {
+	const live = await runtime.liveSpaces(repo);
+	return live.kind === 'live' ? [...live.keys] : [];
 }
 
 function agentSessionOf(
@@ -352,31 +283,14 @@ function agentSessionOf(
 	return lookup.kind === 'identity' ? lookup.identity.tmux.agentSession : null;
 }
 
+/** The agent's screen with `lines` of history, or null when there is none to read. */
 export async function captureAgentScreen(
-	key: string,
+	space: SpaceRef,
 	lines: number,
-	deps: Pick<AgentStateDeps, 'identities' | 'runner' | 'sleep'>,
+	runtime: Pick<TerminalRuntime, 'capture'>,
 ): Promise<string | null> {
-	const session = agentSessionOf(key, deps);
-	if (usesHerdrCore()) {
-		// hc keeps its own scrollback, so there is no window to grow and no
-		// alternate-screen caveat: the read returns what the agent drew.
-		return session && herdrAgentScreen(session, lines);
-	}
-
-	const target = session && resolveInnerSessionTargetSync(session, deps.runner);
-	if (!target) return null;
-	await growUnviewedWindow(target, deps);
-	return tmuxOut(deps.runner, [
-		'capture-pane',
-		'-p',
-		'-e',
-		'-J',
-		'-S',
-		`-${lines}`,
-		'-t',
-		target,
-	]);
+	const captured = await runtime.capture(space, lines);
+	return captured.kind === 'screen' ? captured.text : null;
 }
 
 export async function readAgentState(
@@ -384,7 +298,11 @@ export async function readAgentState(
 	deps: AgentStateDeps,
 ): Promise<AgentStateReport> {
 	const {runner} = deps;
-	const capture = await captureAgentScreen(key, SCREEN_TAIL_LINES, deps);
+	const capture = await captureAgentScreen(
+		{repo: deps.repo, key},
+		SCREEN_TAIL_LINES,
+		deps.runtime,
+	);
 	const screen =
 		capture === null ? null : parseAgentScreen(capture, deps.now());
 	const session = agentSessionOf(key, deps);

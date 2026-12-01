@@ -775,7 +775,7 @@ test('a switch and a session start use the names stored for the space', async ()
 			companionStartPolicy('TEST-HAND', {worktreePath: '/tmp', command: ''}),
 			run,
 		),
-	).toBe(true);
+	).toEqual({kind: 'started'});
 	expect(
 		await ensureAgentSession(
 			'TEST-HAND',
@@ -786,7 +786,7 @@ test('a switch and a session start use the names stored for the space', async ()
 			}),
 			run,
 		),
-	).toBe(true);
+	).toEqual({kind: 'started'});
 	expect(
 		started
 			.filter(args => args.includes('new-session'))
@@ -1023,7 +1023,8 @@ test('companion teardown failure leaves Claude alive and reattachment sends no l
 			throw new Error('companion kill failed');
 		return '';
 	};
-	expect(await killSpaceSessions('TEST-KEEP', {run})).toBe(false);
+	const killed = await killSpaceSessions('TEST-KEEP', {run});
+	expect(killed.kind).not.toBe('killed');
 	expect(
 		fake.calls.some(
 			args =>
@@ -1134,7 +1135,7 @@ test('cold companion creation completes its command before reporting success', a
 			}),
 			run,
 		),
-	).toBe(true);
+	).toEqual({kind: 'started'});
 	expect(calls.map(args => args[2])).toStrictEqual([
 		'has-session',
 		'new-session',
@@ -1180,7 +1181,7 @@ test('a new agent session stores the agent profile it was started with', async (
 			}),
 			run,
 		),
-	).toBe(true);
+	).toEqual({kind: 'started'});
 	expect(derived.daos.spaceState.read('TEST-NEW')?.agentProfile).toStrictEqual({
 		name: 'codex',
 		isClaude: false,
@@ -1214,7 +1215,7 @@ test('a new agent session starts when its agent profile cannot be stored', async
 			}),
 			run,
 		),
-	).toBe(true);
+	).toEqual({kind: 'started'});
 	expect(calls.some(args => args.includes('new-session'))).toBe(true);
 });
 

@@ -20,7 +20,7 @@ test('kill targets exact inner sessions without probing first', async () => {
 			calls.push(args);
 			return '';
 		}),
-	).toBe(true);
+	).toEqual({kind: 'killed'});
 	expect(calls).toStrictEqual([
 		innerTmuxArgs(['kill-session', '-t', '=claude-repo-A:']),
 	]);
@@ -38,29 +38,34 @@ for (const stderr of [
 			await innerKillSession('claude-repo-A', async () => {
 				throw Object.assign(new Error(stderr), {code: 1, stderr});
 			}),
-		).toBe(true);
+		).toEqual({kind: 'killed'});
 	});
 }
 
-for (const error of [
-	Object.assign(new Error('missing tmux'), {code: 'ENOENT'}),
-	Object.assign(new Error('permission denied'), {
-		code: 1,
-		stderr: 'error connecting to /tmp/socket (Permission denied)',
-	}),
-	Object.assign(new Error('timed out'), {
-		code: 1,
-		stderr: "can't find session: A",
-		killed: true,
-		signal: 'SIGTERM',
-	}),
-]) {
+for (const [error, kind] of [
+	[Object.assign(new Error('missing tmux'), {code: 'ENOENT'}), 'unavailable'],
+	[
+		Object.assign(new Error('permission denied'), {
+			code: 1,
+			stderr: 'error connecting to /tmp/socket (Permission denied)',
+		}),
+		'failed',
+	],
+	[
+		Object.assign(new Error('timed out'), {
+			code: 1,
+			stderr: "can't find session: A",
+			killed: true,
+			signal: 'SIGTERM',
+		}),
+		'unavailable',
+	],
+] as const) {
 	test(`real kill failures are reported: ${error.message}`, async () => {
-		expect(
-			await innerKillSession('claude-repo-A', async () => {
-				throw error;
-			}),
-		).toBe(false);
+		const killed = await innerKillSession('claude-repo-A', async () => {
+			throw error;
+		});
+		expect(killed.kind).toBe(kind);
 	});
 }
 
@@ -105,7 +110,7 @@ test('successful session close returns while simulator cleanup is still pending'
 		async markClosing() {},
 		async reopen() {},
 		async killSpaceSessions() {
-			return true;
+			return {kind: 'killed'};
 		},
 		async removeSpace() {
 			await Promise.resolve();
@@ -129,7 +134,7 @@ test('simulator cleanup rejection is nonfatal to session close', async () => {
 		async markClosing() {},
 		async reopen() {},
 		async killSpaceSessions() {
-			return true;
+			return {kind: 'killed'};
 		},
 		removeSpace() {},
 		onKillFailure() {

@@ -6,10 +6,7 @@ import {
 	type AgyComposerState,
 	parseAgentScreen,
 } from './agent-screen.ts';
-import {
-	sendKeysToHerdrAgentSync,
-	sendToHerdrAgent,
-} from './herdr/agent-input.ts';
+import type {AgentSendResult} from './backend-port.ts';
 import {createLogger} from './logger.ts';
 import {
 	AGENT_PANE_FORMAT,
@@ -27,7 +24,6 @@ import {
 	spaceSessionNames,
 	TMUX_SERVER_CWD,
 	tmuxStateBound,
-	usesHerdrCore,
 	type OuterTmuxRunner,
 } from './tmux.ts';
 
@@ -335,16 +331,6 @@ export function resolveInnerSessionTargetSync(
 	return live.includes(sessionName) ? exactSessionTarget(sessionName) : null;
 }
 
-export type SendToSpaceAgentResult =
-	| 'sent'
-	| 'draft'
-	| 'prompt'
-	| 'no-session'
-	| 'busy'
-	/** The text showed in the input box and was still there after two Enters. */
-	| 'unsubmitted'
-	| 'failed';
-
 /**
  * Why the agent's screen stops a send. A permission prompt or question takes
  * the keys as an answer, which must go through `pappardelle answer` and its
@@ -434,12 +420,8 @@ export async function sendToSpaceAgent(
 		sleep?: (ms: number) => Promise<void>;
 		readSnapshot?: SnapshotReader;
 	} = {},
-): Promise<SendToSpaceAgentResult> {
+): Promise<AgentSendResult> {
 	const runner = options.runner ?? defaultInnerSendRunner;
-	if (usesHerdrCore()) {
-		return sendToHerdrAgent(issueKey, text, {force: options.force});
-	}
-
 	const session = spaceSessionNames(issueKey)?.agent;
 	if (!session) return 'no-session';
 	const target = await resolveInnerSessionTarget(session, runner);
@@ -546,12 +528,8 @@ export async function sendKeysToSpaceAgent(
 		pause?: (ms: number) => void;
 		readSnapshot?: SnapshotReader;
 	} = {},
-): Promise<SendToSpaceAgentResult> {
+): Promise<AgentSendResult> {
 	const runner = options.runner ?? defaultInnerTmuxRunner;
-	if (usesHerdrCore()) {
-		return sendKeysToHerdrAgentSync(issueKey, keys);
-	}
-
 	const session = spaceSessionNames(issueKey)?.agent;
 	const target = session && resolveInnerSessionTargetSync(session, runner);
 	if (!target) return 'no-session';

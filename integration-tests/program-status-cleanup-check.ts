@@ -7,6 +7,7 @@ import {
 	runCloseCommand,
 	runCloseTeardown,
 } from '../source/close-command.ts';
+import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {getRepoName} from '../source/config.ts';
 import {
 	programStatusPath,
@@ -101,7 +102,11 @@ try {
 		} else {
 			await daos.registry.add(key);
 			const deps = {
-				...defaultCloseCommandDeps(daos),
+				...defaultCloseCommandDeps(
+					daos,
+					createBackend('tmux', processBackendDeps(daos.spaceIdentities))
+						.runtime,
+				),
 				async getIssue() {
 					return null;
 				},

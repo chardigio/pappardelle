@@ -2,6 +2,8 @@
 // closed type. `kind` holds only what some caller decides on; every other code
 // a program reports is `other`, with the code kept in `message`.
 
+import type {Failed, Unavailable} from '../backend-port.ts';
+
 export type HerdrSource = 'core' | 'herdr' | 'herdr-app';
 
 export const HANDLED_KINDS = [
@@ -101,9 +103,6 @@ export function describeFailure(failure: HerdrFailure): string {
 	const hint = failure.hint ? ` (${failure.hint})` : '';
 	return `${failure.source} ${failure.call} failed (${kind}): ${failure.message}${hint}`;
 }
-
-export type Failed = {kind: 'failed'; reason: string};
-export type Unavailable = {kind: 'unavailable'; reason: string};
 
 /** The program could not be asked at all, as opposed to answering with a refusal. */
 function isUnreachable(failure: HerdrFailure): boolean {

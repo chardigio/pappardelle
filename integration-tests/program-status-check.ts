@@ -61,7 +61,7 @@ try {
 			return harness.tmux(fixtureArgs);
 		},
 	);
-	assert.ok(launched);
+	assert.deepEqual(launched, {kind: 'started'});
 	await untilSeen(
 		() => {
 			try {

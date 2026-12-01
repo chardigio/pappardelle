@@ -20,6 +20,13 @@ import {
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
+import type {
+	EnsureOutcome,
+	Prepared,
+	PreparedLaunch,
+	SpaceRef,
+	StartPolicy,
+} from './backend-port.ts';
 import {agentRulesFlags, installAgentRules} from './companion-rules.ts';
 import {
 	DEFAULT_COMPANION_COMMAND,
@@ -50,23 +57,12 @@ import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 const log = createLogger('agent-launch');
 
-export type SpaceRef = {repo: string; key: string};
-export type Failed = {kind: 'failed'; reason: string};
-
-/** A program to start: what runs, where, and with which env. */
-export type PreparedLaunch = {
-	argv: readonly string[];
-	cwd: string;
-	env: Readonly<Record<string, string>>;
-};
-export type Prepared = {kind: 'prepared'; launch: PreparedLaunch} | Failed;
-
-/** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
-export type StartPolicy =
-	| {kind: 'start'; prepare: () => Promise<Prepared>}
-	| {kind: 'existing-only'};
-
 export const EXISTING_ONLY: StartPolicy = {kind: 'existing-only'};
+
+/** Whether an ensure left the program running, started now or before. */
+export function ensuredRunning(outcome: EnsureOutcome): boolean {
+	return outcome.kind === 'running' || outcome.kind === 'started';
+}
 
 /** What a launch needs to know of the process preparing it. */
 export type LaunchContext = {

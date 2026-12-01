@@ -16,6 +16,7 @@ import {
 	supervisedServerTmuxRunner,
 	type OuterTmuxRunner,
 } from './tmux.ts';
+import {tmuxRuntime} from './tmux-runtime.ts';
 
 /** One live agent session, `agent-repo-STA-1`, showing `screen`. */
 function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
@@ -33,6 +34,23 @@ function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
 	};
 }
 
+/** The space's stores and runtime over one tmux. */
+function tmuxOver(tmux: OuterTmuxRunner) {
+	const identities = idowIdentities('repo', () => ['STA-1']);
+	return {
+		identities,
+		runner: tmux,
+		runtime: tmuxRuntime({
+			identities,
+			runners: {
+				inner: tmux,
+				outer: () => ({status: 1, stdout: ''}),
+			},
+			sleep: async () => undefined,
+		}),
+	};
+}
+
 const state = async (
 	screen: string | null,
 	hook: Partial<ClaudeStatusInfo> = {},
@@ -42,10 +60,9 @@ const state = async (
 	} = {},
 ) =>
 	readAgentState('STA-1', {
-		identities: idowIdentities('repo', () => ['STA-1']),
-		runner: runner(screen, options.paneListing),
+		repo: 'repo',
+		...tmuxOver(runner(screen, options.paneListing)),
 		now: () => new Date(2026, 10, 9, 12, 0),
-		async sleep() {},
 		hookKey: 'STA-1',
 		readHook: async () => ({status: 'unknown', ...hook}),
 		readSnapshot: async () => options.snapshot ?? null,

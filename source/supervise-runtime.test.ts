@@ -1,13 +1,22 @@
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {connection} from '../test/helpers/fake-terminal-core.ts';
 import {publishSnapshot, snapshotOf} from '../test/helpers/program-status.ts';
 import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
+import {createBackend, readBackendEnv} from './backends.ts';
 import {parseStatusPane} from './program-status-monitor.ts';
-import {defaultSuperviseDeps, readAgyQuota} from './supervise-runtime.ts';
+import {
+	defaultSuperviseDeps,
+	readAgyQuota,
+	timerEnv,
+} from './supervise-runtime.ts';
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
 	const state = testState();
-	const deps = defaultSuperviseDeps(raw => raw, state.daos);
+	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
 		const waiting = deps.waitForStatusChange(ms);
@@ -112,5 +121,30 @@ test('readAgyQuota strips PAPPARDELLE_* and TMUX*, expands ~/, forwards env/unse
 	result = {kind: 'error'};
 	expect(await readAgyQuota('~/bin/agy', {baseEnv, now, run})).toStrictEqual({
 		kind: 'error',
+	});
+});
+
+test('a timer started under herdr reaches the same backend and core', () => {
+	const socket = path.join(tempDir('timer-core-'), 'core.sock');
+	const backend = createBackend('herdr', {
+		env: readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
+		identities: {
+			get: () => unreachable('no space is read'),
+			list: () => unreachable('no space is read'),
+		},
+		tmux: {
+			inner: () => unreachable('herdr runs no tmux'),
+			outer: () => unreachable('herdr runs no tmux'),
+		},
+		connectCore: address => connection(address.socket),
+	});
+
+	const env = timerEnv(backend, {PATH: '/bin', HC_SOCKET: '/elsewhere.sock'});
+
+	expect(env).toMatchObject({
+		PATH: '/bin',
+		PAPPARDELLE_BACKEND: 'herdr',
+		HC_SOCKET: socket,
+		HC_SESSION: 'ppt',
 	});
 });

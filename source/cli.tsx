@@ -11,11 +11,6 @@ import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
 import {
-	cleanupOrphanedInnerSessions,
-	liveInnerSessions,
-	sharedSessionListingRunner,
-	cleanupOrphanedOuterSessions,
-	migrateLegacyAgentSessions,
 	killSession,
 	isInTmux,
 	newOuterSessionArgs,
@@ -24,22 +19,20 @@ import {
 	setupPappardellLayout,
 	enableTmuxControlClients,
 	getWorktreePath,
-	spaceSessionNames,
 	getMainWorktreeInfo,
-	INNER_SOCKET,
 	activeBackend,
 	usesDesktopWindow,
 } from './tmux.ts';
-import {
-	sendKeysToSpaceAgent,
-	sendToSpaceAgent,
-	type SendToSpaceAgentResult,
-} from './tmux-send.ts';
 import {invalidBackendMessage} from './backend.ts';
+import type {
+	AgentSendResult,
+	TerminalBackend,
+	TerminalRuntime,
+} from './backend-port.ts';
+import {createBackend, processBackendDeps} from './backends.ts';
 import {isInHerdr} from './herdr/layout.ts';
 import {locateInApp} from './herdr/app-layout.ts';
 import {launchHerdrWorkspace} from './herdr/launch.ts';
-import {cleanupOrphanedHerdrTerminals} from './herdr/sessions.ts';
 import type {PaneLayout} from './types.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
 import {
@@ -89,7 +82,6 @@ import {
 } from './update-check.ts';
 import {linkPr} from './link-pr.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
-import {listOpenSpaces} from './space-registry.ts';
 import {
 	defaultCloseCommandDeps,
 	runCloseCommand,
@@ -225,6 +217,19 @@ if (process.argv[2] === 'companion') {
 	);
 }
 
+const backendChoice = resolveBackend(process.env);
+if (backendChoice.kind !== 'chosen') {
+	console.error(invalidBackendMessage(backendChoice));
+	process.exit(2);
+}
+
+const backendName = backendChoice.name;
+
+/** The backend this process drives, reaching the spaces `daos` stores. */
+function terminalBackend(daos: StateDaos): TerminalBackend {
+	return createBackend(backendName, processBackendDeps(daos.spaceIdentities));
+}
+
 // Dispatched before meow for the same reason as `companion`: their flags
 // (--keys, --message) would otherwise be read as Pappardelle's own.
 if (isSuperviseVerb(process.argv[2])) {
@@ -237,18 +242,12 @@ if (isSuperviseVerb(process.argv[2])) {
 	await exitAfterFlush(
 		await runSuperviseCommand(
 			process.argv.slice(2),
-			defaultSuperviseDeps(resolveCliSpaceKey, daos),
+			defaultSuperviseDeps(resolveCliSpaceKey, backendName, daos),
 		),
 	);
 }
 
 const cli = parseCli();
-
-const backendChoice = resolveBackend(process.env);
-if (backendChoice.kind !== 'chosen') {
-	console.error(invalidBackendMessage(backendChoice));
-	process.exit(2);
-}
 
 if (
 	cli.flags.profile !== undefined &&
@@ -296,7 +295,10 @@ if (cli.input[0] === 'close' && cli.flags.teardownOnly) {
 	if (cli.input.length !== 2) process.exit(1);
 	const {daos} = bootstrapRepo();
 	process.exit(
-		await runCloseTeardown(cli.input[1]!, defaultCloseCommandDeps(daos)),
+		await runCloseTeardown(
+			cli.input[1]!,
+			defaultCloseCommandDeps(daos, terminalBackend(daos).runtime),
+		),
 	);
 }
 
@@ -463,11 +465,12 @@ if (cli.input[0] === 'send') {
 	}
 
 	const issueKey = resolveCliSpaceKey(rawKey);
-	migrateLegacyAgentSessions();
+	const {runtime} = terminalBackend(daos);
+	const space = {repo: repoName, key: issueKey};
 	const result =
 		keys.length > 0
-			? await sendKeysToSpaceAgent(issueKey, keys)
-			: await sendToSpaceAgent(issueKey, text, {force});
+			? await runtime.sendKeys(space, keys, {})
+			: await runtime.sendPrompt(space, text, {force});
 	recordSupervision(
 		getRepoName(),
 		callerFromEnv(process.env),
@@ -499,7 +502,7 @@ if (cli.input[0] === 'close') {
 	process.exit(
 		await runCloseCommand(
 			{key: issueKey, yes: cli.flags.yes ?? false},
-			defaultCloseCommandDeps(daos),
+			defaultCloseCommandDeps(daos, terminalBackend(daos).runtime),
 		),
 	);
 }
@@ -764,38 +767,14 @@ if (!isInTmux() && cli.flags.layout) {
 // Set up tmux layout if in tmux and not disabled
 let paneLayout: PaneLayout | null = null;
 
-async function maintainSessions() {
-	// On startup, kill any leftover claude-{repo}-* / companion-{repo}-* sessions
-	// on the default socket from a pre-STA-860 run. tmux can't migrate sessions
-	// between servers, so we drop them; idow / Pappardelle recreates them on
-	// the inner socket on demand. Runs every startup (fast no-op once drained);
-	// the phrasing used to say "one-time migration" but the call is unconditional.
-	const cleanupDone = startupTrace.current?.begin('outer-cleanup');
-	const killed = cleanupOrphanedOuterSessions();
-	cleanupDone?.();
-	if (killed > 0) {
-		console.error(
-			`\x1b[33mPappardelle: cleared ${killed} stale outer-socket session(s) — they'll be recreated on the inner socket.\x1b[0m`,
-		);
-	}
-
-	// Migrate live legacy `claude-{repo}-*` sessions to their
-	// `agent-{repo}-*` names before the reap below decides what's an orphan —
-	// a rename preserves the running conversation, a reap would kill it.
-	// Each rename is logged at info; stderr would list them as TUI errors.
-	const migrationDone = startupTrace.current?.begin('legacy-migration');
-	const innerTmux = sharedSessionListingRunner();
-	migrateLegacyAgentSessions(undefined, innerTmux);
-	migrationDone?.();
-
-	// STA-1420: also reap inner-socket orphans whose key isn't in the registry
-	// and isn't the main worktree. These accumulate when Pappardelle is
-	// hard-quit between unregistering and the tmux kill (or when a slow
-	// pre_workspace_deinit is Ctrl-C'd mid-flow). Symmetric to the outer reap
-	// above; without it, dead `agent-pappa-STA-*` sessions linger forever now
-	// that STA-1416 removed seedFromTmux.
-	const reapingDone = startupTrace.current?.begin('inner-reaping');
-	// The reap below keeps only the sessions of spaces with an identity.
+/**
+ * Settle what a process that died left behind before the rail shows the
+ * spaces: half-opened or half-closed spaces, and programs no space owns.
+ */
+async function maintainSpaces(runtime: TerminalRuntime) {
+	const log = createLogger('cli');
+	// The reap below keeps only the programs of spaces with an identity.
+	const identitiesDone = startupTrace.current?.begin('outer-cleanup');
 	await daos.spaceIdentities
 		.moveMain(
 			mainIdentity({
@@ -805,26 +784,42 @@ async function maintainSessions() {
 			}),
 		)
 		.catch((error: unknown) => {
-			createLogger('cli').warn(
+			log.warn(
 				"Could not record the main space's identity",
 				error instanceof Error ? error : undefined,
 			);
 		});
 	await daos.spaceIdentities.respellFormatSessions().catch((error: unknown) => {
-		createLogger('cli').warn(
+		log.warn(
 			'Could not respell stored session names',
 			error instanceof Error ? error : undefined,
 		);
 	});
+	identitiesDone?.();
+
+	// A rename preserves a running conversation that the reap would kill, so
+	// it runs first. Each rename is logged at info; stderr would list them as
+	// TUI errors.
+	const migrationDone = startupTrace.current?.begin('legacy-migration');
+	const migrated = await runtime.migrate(repoName);
+	migrationDone?.();
+	if (migrated.kind === 'unavailable') {
+		log.warn(`Could not migrate legacy sessions: ${migrated.reason}`);
+	}
+
+	// STA-1420: programs of spaces that are no longer registered accumulate
+	// when Pappardelle is hard-quit between unregistering and the kill (or
+	// when a slow pre_workspace_deinit is Ctrl-C'd mid-flow).
+	const reapingDone = startupTrace.current?.begin('inner-reaping');
 	// A space left half-opened or half-closed by a process that died is
-	// settled by whether its sessions exist, before deciding what to reap.
+	// settled by whether its programs run, before deciding what to reap.
 	await daos.registry
 		.settle({
 			closing: new Set(),
-			liveSessions: () => liveInnerSessions(innerTmux),
+			liveSpaces: async () => runtime.liveSpaces(repoName),
 		})
 		.catch((error: unknown) => {
-			createLogger('cli').warn(
+			log.warn(
 				'Could not settle unfinished spaces at startup',
 				error instanceof Error ? error : undefined,
 			);
@@ -832,10 +827,10 @@ async function maintainSessions() {
 	const owned = protectedSessionNames(daos.registry, daos.spaceIdentities);
 	if (owned.kind === 'unreadable') {
 		// An unreadable registry is not an empty one: reaping against it
-		// would kill every session of every open space.
+		// would kill every program of every open space.
 		reapingDone?.();
-		createLogger('cli').warn(
-			'Skipped the inner-socket reap: the spaces or their names could not be read',
+		log.warn(
+			'Skipped the reap: the spaces or their names could not be read',
 			owned.error instanceof Error ? owned.error : undefined,
 		);
 		return;
@@ -843,17 +838,19 @@ async function maintainSessions() {
 
 	if (owned.kind === 'missing') {
 		reapingDone?.();
-		createLogger('cli').warn(
-			`Skipped the inner-socket reap: no stored session names for ${owned.keys.join(', ')}`,
+		log.warn(
+			`Skipped the reap: no stored session names for ${owned.keys.join(', ')}`,
 		);
 		return;
 	}
 
-	const innerReaped = cleanupOrphanedInnerSessions(owned, undefined, innerTmux);
+	const reaped = await runtime.reap(repoName, owned.keys);
 	reapingDone?.();
-	if (innerReaped > 0) {
+	if (reaped.kind === 'unavailable') {
+		log.warn(`Skipped the reap: ${reaped.reason}`);
+	} else if (reaped.changed > 0) {
 		console.error(
-			`\x1b[33mPappardelle: reaped ${innerReaped} orphaned inner-socket session(s).\x1b[0m`,
+			`\x1b[33mPappardelle: reaped ${reaped.changed} orphaned session(s).\x1b[0m`,
 		);
 	}
 }
@@ -880,36 +877,12 @@ const initialWorkspaces = startWorkspaceReads();
 // the same split happens through herdr's own pane calls, and the desktop app
 // makes the panes itself.
 let layoutSetup: ReturnType<typeof setupPappardellLayout> | undefined;
+const backend = terminalBackend(daos);
 const inTerminalSession = isInTmux() || isInHerdr() || usesDesktopWindow();
 if (inTerminalSession && cli.flags.layout) {
-	if (activeBackend() === 'tmux') {
-		await maintainSessions();
-		enableTmuxControlClients();
-	} else {
-		maintainHerdrTerminals();
-	}
+	await maintainSpaces(backend.runtime);
+	if (activeBackend() === 'tmux') enableTmuxControlClients();
 	layoutSetup = setupPappardellLayout();
-}
-
-/**
- * The herdr counterpart of `maintainSessions`: drop terminals left behind by
- * spaces this repo no longer has registered.
- */
-function maintainHerdrTerminals() {
-	const reapingDone = startupTrace.current?.begin('inner-reaping');
-	void cleanupOrphanedHerdrTerminals(
-		getRepoName(),
-		new Set(listOpenSpaces(daos.registry)),
-	)
-		.then(reaped => {
-			reapingDone?.();
-			if (reaped > 0) {
-				console.error(
-					`\x1b[33mPappardelle: reaped ${reaped} orphaned herdr terminal(s).\x1b[0m`,
-				);
-			}
-		})
-		.catch(() => reapingDone?.('failed'));
 }
 
 function readDisplayMetadata() {
@@ -988,7 +961,7 @@ function finishStartup() {
 	// workspace attaches would hold that up.
 	setTimeout(() => {
 		void import('./supervise-runtime.ts').then(async ({rearmSchedules}) => {
-			await rearmSchedules(daos.schedules);
+			await rearmSchedules(daos.schedules, backend);
 		});
 	}, REARM_SCHEDULES_DELAY_MS);
 }
@@ -1004,6 +977,7 @@ const statusReporter = new StatusReporter(
 const app = () => (
 	<App
 		daos={daos}
+		backend={backend}
 		paneLayout={paneLayout}
 		{...metadata}
 		updateCheckPromise={updateCheckPromise}
@@ -1038,7 +1012,7 @@ process.exit(0);
 
 /** What `pappardelle send` prints when the send did not go through. */
 function sendRefusal(
-	result: SendToSpaceAgentResult,
+	result: AgentSendResult,
 	issueKey: string,
 	{typedText}: {typedText: boolean},
 ): string | undefined {
@@ -1060,10 +1034,7 @@ function sendRefusal(
 		}
 
 		case 'no-session': {
-			const session = spaceSessionNames(issueKey)?.agent;
-			return session
-				? `No active session for ${issueKey} (${session} on ${INNER_SOCKET})`
-				: `No active session for ${issueKey}: it has no stored session names`;
+			return `No agent is running in ${issueKey}`;
 		}
 
 		case 'busy': {

@@ -29,6 +29,9 @@ import {
 } from './schedule-timers.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
+import type {TerminalBackendName} from './backend.ts';
+import type {AgentSendResult, TerminalBackend} from './backend-port.ts';
+import {createBackend, processBackendDeps} from './backends.ts';
 import {
 	defaultReadStdin,
 	type AgyQuotaResult,
@@ -42,12 +45,7 @@ import {
 	supervisedInnerTmuxRunner,
 	supervisedServerTmuxRunner,
 } from './tmux.ts';
-import {
-	resolveInnerSessionTargetSync,
-	sendKeysToSpaceAgent,
-	type SendToSpaceAgentResult,
-	sendToSpaceAgent,
-} from './tmux-send.ts';
+import {resolveInnerSessionTargetSync} from './tmux-send.ts';
 
 const log = createLogger('supervise');
 const execFileAsync = promisify(execFile);
@@ -188,13 +186,25 @@ const PASSED_TO_TIMERS = [
 	'PAPPARDELLE_STATUS_SOCKET',
 ];
 
-function timerBackend(): TimerBackend {
-	const env = Object.fromEntries(
-		PASSED_TO_TIMERS.flatMap(name => {
-			const value = process.env[name];
-			return value ? [[name, value]] : [];
-		}),
-	);
+/** The env a timer starts `pappardelle` with, to reach what this process reaches. */
+export function timerEnv(
+	backend: TerminalBackend,
+	env: NodeJS.ProcessEnv = process.env,
+): Record<string, string> {
+	return {
+		...Object.fromEntries(
+			PASSED_TO_TIMERS.flatMap(name => {
+				const value = env[name];
+				return value ? [[name, value]] : [];
+			}),
+		),
+		...backend.runtime.detachedEnv(),
+		PAPPARDELLE_BACKEND: backend.name,
+	};
+}
+
+function timerBackend(backend: TerminalBackend): TimerBackend {
+	const env = timerEnv(backend);
 	const context: TimerContext = {
 		repo: getRepoName(),
 		cwd: getMainRepoRoot(),
@@ -283,11 +293,14 @@ function approvalPolicy(key: string): ApprovalPolicy {
 }
 
 /** Run as the TUI starts, so wake-ups lost to a reboot come back. */
-export async function rearmSchedules(schedules: ScheduleDao): Promise<void> {
+export async function rearmSchedules(
+	schedules: ScheduleDao,
+	backend: TerminalBackend,
+): Promise<void> {
 	try {
 		const rearmed = await rearmMissingTimers(
 			schedules,
-			timerBackend(),
+			timerBackend(backend),
 			new Date(),
 		);
 		for (const job of rearmed) {
@@ -307,11 +320,12 @@ export async function rearmSchedules(schedules: ScheduleDao): Promise<void> {
 	}
 }
 
-const keyOutcome = (result: SendToSpaceAgentResult) =>
+const keyOutcome = (result: AgentSendResult) =>
 	result === 'sent' || result === 'no-session' ? result : 'failed';
 
 export function defaultSuperviseDeps(
 	resolveKey: (raw: string) => string,
+	backendName: TerminalBackendName,
 	{
 		claudeStatus,
 		schedules,
@@ -330,6 +344,15 @@ export function defaultSuperviseDeps(
 	>,
 ): SuperviseDeps {
 	const now = () => new Date();
+	const backend = createBackend(
+		backendName,
+		processBackendDeps(spaceIdentities, {
+			inner: supervisedInnerTmuxRunner,
+			outer: supervisedServerTmuxRunner,
+		}),
+	);
+	const {runtime} = backend;
+	const space = (key: string) => ({repo: getRepoName(), key});
 	return {
 		repo: getRepoName,
 		identities: spaceIdentities,
@@ -349,6 +372,7 @@ export function defaultSuperviseDeps(
 					})
 				: {kind: 'not_agy'};
 		},
+		runtime,
 		runner: supervisedInnerTmuxRunner,
 		serverRunner: supervisedServerTmuxRunner,
 		now,
@@ -364,18 +388,16 @@ export function defaultSuperviseDeps(
 			]);
 		},
 		async send(key, text) {
-			return sendToSpaceAgent(key, text);
+			return runtime.sendPrompt(space(key), text, {force: false});
 		},
 		async sendKeys(key, keys) {
-			const result = await sendKeysToSpaceAgent(key, keys, {
-				runner: supervisedInnerTmuxRunner,
+			const result = await runtime.sendKeys(space(key), keys, {
 				answering: true,
 			});
 			return keyOutcome(result);
 		},
 		async typeText(key, text) {
-			const result = await sendKeysToSpaceAgent(key, [text], {
-				runner: supervisedInnerTmuxRunner,
+			const result = await runtime.sendKeys(space(key), [text], {
 				answering: true,
 				literal: true,
 			});
@@ -400,7 +422,7 @@ export function defaultSuperviseDeps(
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId,
-		timers: timerBackend,
+		timers: () => timerBackend(backend),
 		caller: callerFromEnv(process.env),
 		readStdin: defaultReadStdin,
 		out(text) {

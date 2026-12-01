@@ -64,13 +64,13 @@ tmuxTest(
 				'KEEP-1',
 				companionStartPolicy('KEEP-1', {worktreePath: root, command: ''}),
 			),
-		).toBe(true);
+		).toEqual({kind: 'started'});
 		expect(
 			await ensureCompanionSession(
 				'KEEP-2',
 				companionStartPolicy('KEEP-2', {worktreePath: root, command: ''}),
 			),
-		).toBe(true);
+		).toEqual({kind: 'started'});
 
 		const sessions = tmux('list-sessions', '-F', '#{session_name}');
 		expect(sessions.stdout.trim().split('\n').sort()).toStrictEqual([
@@ -92,7 +92,7 @@ tmuxTest(
 				'HASH-1',
 				companionStartPolicy('HASH-1', {worktreePath: worktree, command: ''}),
 			),
-		).toBe(true);
+		).toEqual({kind: 'started'});
 
 		const shown = tmux(
 			'display-message',
@@ -116,7 +116,7 @@ tmuxTest(
 				'EMPTY-1',
 				companionStartPolicy('EMPTY-1', {worktreePath: root, command: ''}),
 			),
-		).toBe(true);
+		).toEqual({kind: 'started'});
 		const pid = tmux('display-message', '-p', '#{pid}').stdout.trim();
 
 		const killed = tmux(
@@ -134,7 +134,7 @@ tmuxTest(
 				'EMPTY-2',
 				companionStartPolicy('EMPTY-2', {worktreePath: root, command: ''}),
 			),
-		).toBe(true);
+		).toEqual({kind: 'started'});
 		expect(tmux('display-message', '-p', '#{pid}').stdout.trim()).toBe(pid);
 	},
 );

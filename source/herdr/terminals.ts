@@ -23,10 +23,9 @@ import {
 	isAbsent,
 	outcomeOf,
 	succeeded,
-	type Failed,
 	type HerdrResult,
-	type Unavailable,
 } from './failure.ts';
+import type {KillOutcome, Unavailable} from '../backend-port.ts';
 
 const log = createLogger('herdr-terminals');
 
@@ -259,8 +258,6 @@ export async function findTerminal(
 
 	return lookup.kind === 'found' ? lookup.terminal : null;
 }
-
-export type KillOutcome = {kind: 'killed'} | Failed | Unavailable;
 
 /**
  * End a terminal and delete its record. hc keeps a finished terminal's record

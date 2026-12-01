@@ -11,10 +11,8 @@ import {
 	prepareCompanionLaunch,
 	resolveSpaceLaunch,
 	type AgentLaunchDeps,
-	type PreparedLaunch,
-	type SpaceRef,
-	type StartPolicy,
 } from './agent-launch.ts';
+import type {PreparedLaunch, SpaceRef, StartPolicy} from './backend-port.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	getRepoName,
@@ -118,7 +116,7 @@ test('a herdr agent is told the main checkout the launcher found', async () => {
 			startAgent(CODEX, tempDir('wt-'), deps),
 			core,
 		),
-	).toBe(true);
+	).toEqual({kind: 'started'});
 
 	expect(ranEnv(runs[0])?.['PAPPARDELLE_MAIN_REPO_ROOT']).toBe('/main');
 });
@@ -158,7 +156,9 @@ test('a herdr agent records the agent profile it starts with', async () => {
 test('a held-back space starts no herdr terminal', async () => {
 	const {runs, core} = await recordingCore();
 
-	expect(await ensureHerdrAgentSession(SPACE, EXISTING_ONLY, core)).toBe(false);
+	expect(await ensureHerdrAgentSession(SPACE, EXISTING_ONLY, core)).toEqual({
+		kind: 'held-back',
+	});
 	expect(runs).toStrictEqual([]);
 });
 
@@ -231,11 +231,13 @@ test('tmux and herdr start the same prepared launch', async () => {
 		if (args.includes('has-session')) throw new Error('no session');
 		return '';
 	};
-	expect(await ensureAgentSession('K-1', policy, run)).toBe(true);
+	expect(await ensureAgentSession('K-1', policy, run)).toEqual({
+		kind: 'started',
+	});
 	const {runs, core} = await recordingCore();
-	expect(await ensureHerdrAgentSession({repo, key: 'K-1'}, policy, core)).toBe(
-		true,
-	);
+	expect(
+		await ensureHerdrAgentSession({repo, key: 'K-1'}, policy, core),
+	).toEqual({kind: 'started'});
 
 	const created = calls.find(args => args.includes('new-session'))!;
 	expect(tmuxLaunch(created)).toStrictEqual(launch);

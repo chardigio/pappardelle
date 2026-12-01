@@ -1,3 +1,4 @@
+import type {KillOutcome} from './backend-port.ts';
 import type {SpaceData} from './types.ts';
 import {createLogger} from './logger.ts';
 
@@ -74,7 +75,7 @@ export async function tearDownSpace(
 	deps: {
 		markClosing: (key: string) => Promise<void>;
 		reopen: (key: string) => Promise<void>;
-		killSpaceSessions: (key: string) => Promise<boolean>;
+		killSpaceSessions: (key: string) => Promise<KillOutcome>;
 		removeSpace: (key: string) => void | Promise<void>;
 		onKillFailure: (key: string) => void;
 		cleanup?: (key: string) => Promise<boolean>;
@@ -87,7 +88,8 @@ export async function tearDownSpace(
 	}
 
 	const killed = await deps.killSpaceSessions(issueKey);
-	if (!killed) {
+	// Unavailable included: sessions nobody could ask about may still run.
+	if (killed.kind !== 'killed') {
 		await deps.reopen(issueKey).catch((error: unknown) => {
 			log.error(
 				`Failed to reopen ${issueKey} after its sessions could not be killed`,

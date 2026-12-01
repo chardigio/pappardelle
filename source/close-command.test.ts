@@ -58,7 +58,7 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 		},
 		async killSpaceSessions(key) {
 			events.push(`kill ${key}`);
-			return true;
+			return {kind: 'killed'};
 		},
 		async cleanup(key) {
 			events.push(`cleanup ${key}`);
@@ -69,7 +69,7 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 			companion: `companion-repo-${key}`,
 		}),
 		currentInnerSession: () => null,
-		liveSessions: () => new Set(),
+		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
 		mainRepoRoot: '/repo',
 		spawnTeardown(key, cwd) {
 			events.push(`spawn ${key} ${cwd}`);
@@ -175,7 +175,7 @@ test('an invalid config closes the space and says the deinit commands were skipp
 test('a failed kill leaves the space registered', async () => {
 	const {deps, events} = fakeDeps({
 		async killSpaceSessions() {
-			return false;
+			return {kind: 'failed', reason: 'tmux refused'};
 		},
 	});
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(1);
@@ -233,7 +233,7 @@ test('teardown-only skips the prompt and hooks and logs failures', async () => {
 	const {deps, events} = fakeDeps({
 		async killSpaceSessions(key) {
 			events.push(`kill ${key}`);
-			return false;
+			return {kind: 'failed', reason: 'tmux refused'};
 		},
 	});
 	expect(await runCloseTeardown('STA-1', deps)).toBe(1);
@@ -330,7 +330,10 @@ test('a space whose setup died is closed when its sessions run, and is gone when
 		const {deps, events} = fakeDeps({
 			registry: state.daos.registry,
 			sessionNames: () => null,
-			liveSessions: () => new Set(running ? [`agent-${state.repo}-STA-1`] : []),
+			liveSpaces: async () => ({
+				kind: 'live',
+				keys: new Set(running ? ['STA-1'] : []),
+			}),
 		});
 		expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(
 			running ? 0 : 1,
@@ -346,7 +349,7 @@ test('a space still being set up by a live idow is not closed', async () => {
 	await state.daos.registry.reserveStart('STA-1', process.ppid);
 	const {deps, events} = fakeDeps({
 		registry: state.daos.registry,
-		liveSessions: () => new Set([`agent-${state.repo}-STA-1`]),
+		liveSpaces: async () => ({kind: 'live', keys: new Set(['STA-1'])}),
 	});
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(1);
 	expect(events.includes('kill STA-1')).toBe(false);

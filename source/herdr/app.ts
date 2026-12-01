@@ -32,7 +32,31 @@ export type AppCli = (
 	args: readonly string[],
 ) => Promise<HerdrResult<CliOutput>>;
 
-export const herdrAppCli: AppCli = async args => runJsonCli('herdr-app', args);
+/**
+ * Runs `herdr-app` against the window whose home is `home`, or the default
+ * window when null. The window gives its panes no `HERDR_*` variables, so
+ * the home is passed on rather than left to whatever env a caller inherited.
+ */
+export function herdrAppCliFor(home: string | null): AppCli {
+	return async args =>
+		runJsonCli('herdr-app', args, {
+			env: home === null ? undefined : {...process.env, HERDR_APP_HOME: home},
+		});
+}
+
+let sharedCli: AppCli | null = null;
+
+/** The runner `herdrAppCli` hands to code that is not given one. */
+export function shareHerdrAppCli(cli: AppCli): void {
+	sharedCli = cli;
+}
+
+/** `herdr-app` as this process's backend runs it. */
+export const herdrAppCli: AppCli = async args => {
+	if (!sharedCli)
+		throw new Error('No herdr-app runner: no backend was created');
+	return sharedCli(args);
+};
 
 /** The object a `herdr-app` command printed, or a failure. */
 async function runHerdrApp(

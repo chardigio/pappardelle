@@ -2,7 +2,8 @@
 
 import {createLogger} from '../logger.ts';
 import {coreClient} from './client.ts';
-import {describeFailure} from './failure.ts';
+import type {Capture} from '../backend-port.ts';
+import {describeFailure, isAbsent} from './failure.ts';
 import {sessionNames} from './sessions.ts';
 import {
 	lookupTerminal,
@@ -70,21 +71,21 @@ export function sendKeysToHerdrAgentSync(
 	}
 }
 
-/** A space's agent screen, for the parsers that read what it is showing. */
-export async function herdrAgentScreen(
+/**
+ * A space's agent screen, for the parsers that read what it is showing. hc
+ * keeps its own scrollback and reads plain text, so there is no window to
+ * grow first and no style to keep.
+ */
+export async function captureHerdrAgent(
 	sessionName: string,
-	lines = 0,
-	core: Core = coreClient(),
-): Promise<string | null> {
+	lines: number,
+	core: Core,
+): Promise<Capture> {
 	const lookup = await lookupTerminal(sessionName, core);
-	if (lookup.kind === 'unavailable') {
-		log.warn(`Could not read ${sessionName}: ${lookup.reason}`);
-		return null;
-	}
-
-	if (lookup.kind !== 'found') return null;
+	if (lookup.kind === 'unavailable') return lookup;
+	if (lookup.kind !== 'found') return {kind: 'no-session'};
 	const screen = await readScreen(lookup.terminal.address, lines, core);
-	if (screen.ok) return screen.value;
-	log.warn(`Could not read ${sessionName}: ${describeFailure(screen.failure)}`);
-	return null;
+	if (screen.ok) return {kind: 'screen', text: screen.value, styled: false};
+	if (isAbsent(screen.failure)) return {kind: 'no-session'};
+	return {kind: 'unavailable', reason: describeFailure(screen.failure)};
 }

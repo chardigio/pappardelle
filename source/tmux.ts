@@ -155,6 +155,7 @@ import {
 import {runInPane} from './herdr/layout.ts';
 import {
 	companionLaunch,
+	ensuredRunning,
 	EXISTING_ONLY,
 	prepareAgentLaunch,
 	prepareCompanionLaunch,
@@ -163,12 +164,16 @@ import {
 	type AgentLaunchInputs,
 	type CompanionLaunchInputs,
 	type LaunchContext,
-	type PreparedLaunch,
 	type SpaceLaunch,
-	type SpaceRef,
-	type StartPolicy,
 	type StoredLaunch,
 } from './agent-launch.ts';
+import type {
+	EnsureOutcome,
+	KillOutcome,
+	PreparedLaunch,
+	SpaceRef,
+	StartPolicy,
+} from './backend-port.ts';
 import {
 	MAIN_PANE,
 	SPLIT_LIST_FORMAT,
@@ -1189,38 +1194,40 @@ export function killSession(sessionName: string): boolean {
 
 /**
  * Kill a tmux session by name on the inner socket. Used for per-issue
- * claude/companion sessions.
+ * claude/companion sessions. A session that is already gone counts as killed.
  */
 export async function innerKillSession(
 	sessionName: string,
 	run: AsyncTmuxRunner = runTmux,
-): Promise<boolean> {
+): Promise<KillOutcome> {
 	try {
 		await run(
 			innerTmuxArgs(['kill-session', '-t', exactSessionTarget(sessionName)]),
 		);
 		log.info(`Killed inner session: ${sessionName}`);
-		return true;
+		return {kind: 'killed'};
 	} catch (err) {
 		const error = err as NodeJS.ErrnoException & {
 			stderr?: string;
 			signal?: string;
 			killed?: boolean;
 		};
+		const answered =
+			typeof error.code === 'number' && !error.signal && !error.killed;
 		// Only tmux's explicit missing-target/server errors mean the session is gone.
 		if (
-			typeof error.code === 'number' &&
-			!error.signal &&
-			!error.killed &&
+			answered &&
 			(SERVER_GONE.test(error.stderr ?? '') ||
 				/^(?:can't find session:|no current target)/m.test(error.stderr ?? ''))
 		)
-			return true;
+			return {kind: 'killed'};
 		log.error(
 			`Failed to kill inner session ${sessionName}`,
 			err instanceof Error ? err : undefined,
 		);
-		return false;
+		const reason = `tmux kill-session ${sessionName}: ${error.stderr?.trim() || error.message}`;
+		// tmux that never ran or never answered could not be asked.
+		return answered ? {kind: 'failed', reason} : {kind: 'unavailable', reason};
 	}
 }
 
@@ -1736,7 +1743,7 @@ export async function killSpaceSessions(
 	options?: {
 		run?: AsyncTmuxRunner;
 	},
-): Promise<boolean> {
+): Promise<KillOutcome> {
 	if (usesHerdrCore()) {
 		const killed = await killHerdrSpaceSessions(issueKey);
 		if (currentlyViewingSpace === issueKey) {
@@ -1754,14 +1761,17 @@ export async function killSpaceSessions(
 			`Could not read the stored identity of ${issueKey}`,
 			lookup.error instanceof Error ? lookup.error : undefined,
 		);
-		return false;
+		return {
+			kind: 'failed',
+			reason: `could not read the stored identity of ${issueKey}`,
+		};
 	}
 
 	if (lookup.kind === 'unknown') {
 		// Any sessions it has are owned by no stored space, so the reaper
 		// removes them at the next start.
 		log.warn(`${issueKey} has no stored session names; no sessions to end`);
-		return true;
+		return {kind: 'killed'};
 	}
 
 	const sessions = sessionNamesOf(lookup.identity);
@@ -1769,13 +1779,19 @@ export async function killSpaceSessions(
 	// after a companion failure must not recreate Claude with --continue.
 	const run = options?.run ?? runTmux;
 	const {splits} = await listCompanion(sessions.companion, run);
-	for (const split of splits)
-		if (!(await innerKillSession(split.session, run))) return false;
-	if (!(await innerKillSession(sessions.companion, options?.run))) return false;
+	for (const session of [
+		...splits.map(split => split.session),
+		sessions.companion,
+	]) {
+		const killed = await innerKillSession(session, run);
+		if (killed.kind !== 'killed') return killed;
+	}
+
 	const killed = await innerKillSession(sessions.agent, options?.run);
 	// Also address the legacy name: a space whose session hasn't been
 	// migrated yet would otherwise survive its own teardown (innerKillSession
-	// returns true for missing sessions, so the agent-name kill "succeeds").
+	// finds nothing to kill for a missing session, so the agent-name kill
+	// "succeeds").
 	const legacyKilled = await innerKillSession(
 		legacyAgentSession(sessions.agent),
 		options?.run,
@@ -1785,7 +1801,7 @@ export async function killSpaceSessions(
 		agentViewerHasClient = false;
 		companionViewerHasClient = false;
 	}
-	return killed && legacyKilled;
+	return killed.kind === 'killed' ? legacyKilled : killed;
 }
 
 /**
@@ -1868,10 +1884,10 @@ export function sharedSessionListingRunner(
 
 /**
  * Rename live legacy `claude-{repo}-{key}` sessions on the inner socket to
- * their `agent-{repo}-{key}` names. cli.tsx runs it when the TUI starts,
- * before the orphan reap, and before `pappardelle send`, which can run before
- * the TUI restarts. start-agent-session.sh does the same for the one space
- * idow opens.
+ * their `agent-{repo}-{key}` names. The tmux runtime runs it when the TUI
+ * starts, before the orphan reap, and before it first reads or types into an
+ * agent, which a CLI verb can do before the TUI restarts.
+ * start-agent-session.sh does the same for the one space idow opens.
  *
  * A legacy session whose `agent-` name is already taken (an old and a new
  * build both launched the space during the upgrade) is killed: pappardelle
@@ -2676,7 +2692,7 @@ async function attachViewers(
 						policies.companion,
 						options.run ?? runTmux,
 					)
-				: Promise.resolve(false),
+				: Promise.resolve(null),
 		]);
 		signal?.throwIfAborted();
 		const [agent, companion] = prepared;
@@ -2686,8 +2702,9 @@ async function attachViewers(
 			throw new Error('Companion preparation failed', {
 				cause: companion.reason,
 			});
-		const hasAgentSession = agent.value;
-		const hasCompanionSession = companion.value;
+		const hasAgentSession = ensuredRunning(agent.value);
+		const hasCompanionSession =
+			companion.value !== null && ensuredRunning(companion.value);
 		// After the launch, which records the profile it started.
 		const agentTitle = agentFrameTitle(
 			spaceAgentName(load, issueKey, issueTitle),
@@ -4101,8 +4118,7 @@ async function resumeAgentSession(
 }
 
 /**
- * Start a space's agent session unless one is already there. True when the
- * session exists or was created.
+ * Start a space's agent session unless one is already there.
  *
  * The session outlives the agent: a login shell takes over the pane when the
  * agent exits (see buildShellLaunchArgs).
@@ -4114,7 +4130,7 @@ export async function ensureAgentSession(
 	issueKey: string,
 	policy: StartPolicy,
 	run: AsyncTmuxRunner = runTmux,
-): Promise<boolean> {
+): Promise<EnsureOutcome> {
 	if (usesHerdrCore())
 		return ensureHerdrAgentSession(spaceRef(issueKey), policy);
 
@@ -4126,26 +4142,28 @@ export async function ensureAgentSession(
 	const identity = storedIdentity(issueKey);
 	if (!identity) {
 		traceDone?.('failed');
-		return false;
+		return {kind: 'failed', reason: `${issueKey} has no stored session names`};
 	}
 
 	const sessionName = identity.tmux.agentSession;
 	const resumed = await resumeAgentSession(issueKey, sessionName, run);
 	if (resumed !== 'absent') {
 		traceDone?.(resumed === 'failed' ? 'failed' : undefined);
-		return resumed === 'resumed';
+		return resumed === 'resumed'
+			? {kind: 'running'}
+			: {kind: 'failed', reason: `could not resume ${sessionName}`};
 	}
 
 	if (policy.kind === 'existing-only') {
 		reportHeldBack(issueKey);
-		return false;
+		return {kind: 'held-back'};
 	}
 
 	const prepared = await policy.prepare();
 	if (prepared.kind === 'failed') {
 		log.warn(`Cannot create agent session for ${issueKey}: ${prepared.reason}`);
 		traceDone?.('failed');
-		return false;
+		return prepared;
 	}
 
 	const {launch} = prepared;
@@ -4188,14 +4206,14 @@ export async function ensureAgentSession(
 			`Created agent session: ${sessionName} (agent profile: ${spaceState().read(issueKey)?.agentProfile?.name})`,
 		);
 		traceDone?.();
-		return true;
+		return {kind: 'started'};
 	} catch (err) {
 		log.error(
 			`Failed to create agent session for ${issueKey}`,
 			err instanceof Error ? err : undefined,
 		);
 		traceDone?.('failed');
-		return false;
+		return {kind: 'failed', reason: String(err)};
 	}
 }
 
@@ -4284,8 +4302,7 @@ export function createCompanionSplit(
 }
 
 /**
- * Start a space's companion session unless one is already there. True when
- * the session exists or was created.
+ * Start a space's companion session unless one is already there.
  *
  * Like the agent's, a login shell takes over the pane when the command exits.
  */
@@ -4293,7 +4310,7 @@ export async function ensureCompanionSession(
 	issueKey: string,
 	policy: StartPolicy,
 	run: AsyncTmuxRunner = runTmux,
-): Promise<boolean> {
+): Promise<EnsureOutcome> {
 	if (usesHerdrCore())
 		return ensureHerdrCompanionSession(spaceRef(issueKey), policy);
 
@@ -4305,18 +4322,18 @@ export async function ensureCompanionSession(
 	const identity = storedIdentity(issueKey);
 	if (!identity) {
 		traceDone?.('failed');
-		return false;
+		return {kind: 'failed', reason: `${issueKey} has no stored session names`};
 	}
 
 	const sessionName = identity.tmux.companionSession;
 	if (await innerSessionExistsAsync(sessionName, run)) {
 		traceDone?.();
-		return true;
+		return {kind: 'running'};
 	}
 
 	if (policy.kind === 'existing-only') {
 		reportHeldBack(issueKey);
-		return false;
+		return {kind: 'held-back'};
 	}
 
 	const prepared = await policy.prepare();
@@ -4325,7 +4342,7 @@ export async function ensureCompanionSession(
 			`Cannot create companion session for ${issueKey}: ${prepared.reason}`,
 		);
 		traceDone?.('failed');
-		return false;
+		return prepared;
 	}
 
 	try {
@@ -4347,13 +4364,13 @@ export async function ensureCompanionSession(
 		).catch(() => undefined);
 		log.info(`Created companion session: ${sessionName}`);
 		traceDone?.();
-		return true;
+		return {kind: 'started'};
 	} catch (err) {
 		log.error(
 			`Failed to create companion session for ${issueKey}`,
 			err instanceof Error ? err : undefined,
 		);
 		traceDone?.('failed');
-		return false;
+		return {kind: 'failed', reason: String(err)};
 	}
 }

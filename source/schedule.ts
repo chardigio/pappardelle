@@ -3,7 +3,7 @@
 // when it sits idle. An OS user timer runs `pappardelle schedule fire ID` for
 // each job.
 
-import type {SendToSpaceAgentResult} from './tmux-send.ts';
+import type {AgentSendResult} from './backend-port.ts';
 import {randomUUID} from 'node:crypto';
 import {isEndedAgentState, type AgentStateReport} from './agent-state.ts';
 
@@ -50,7 +50,7 @@ export type FireResult =
 	| 'no_session'
 	| 'expired';
 
-export type SendOutcome = SendToSpaceAgentResult;
+export type SendOutcome = AgentSendResult;
 
 // Codex can refuse a message sent the second its limit resets.
 export const RESET_MARGIN_MS = 60_000;

@@ -1,11 +1,11 @@
 // Showing a space in the viewers under the herdr and herdr-app backends.
 import {
+	ensuredRunning,
 	resolveSpaceLaunch,
 	type SpaceLaunch,
-	type SpaceRef,
-	type StartPolicy,
 	type StoredLaunch,
 } from '../agent-launch.ts';
+import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {getRepoName} from '../config.ts';
 import {readReportedConfig} from '../config-report.ts';
 import {createLogger} from '../logger.ts';
@@ -95,9 +95,14 @@ export async function attachHerdrSpace(
 
 		const policies = spaceStartPolicies(issueKey, launch, worktreePath);
 		const [agentReady, companionReady] = await Promise.all([
-			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent),
+			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent).then(
+				ensuredRunning,
+			),
 			companionViewerPaneId
-				? ensureHerdrCompanionSession(spaceRef(issueKey), policies.companion)
+				? ensureHerdrCompanionSession(
+						spaceRef(issueKey),
+						policies.companion,
+					).then(ensuredRunning)
 				: Promise.resolve(false),
 		]);
 		signal?.throwIfAborted();
@@ -203,8 +208,12 @@ export async function attachDesktopSpace(
 		// left the rail stranded in a tab by itself.
 		const policies = spaceStartPolicies(issueKey, launch, worktreePath);
 		const [agentReady, companionReady] = await Promise.all([
-			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent),
-			ensureHerdrCompanionSession(spaceRef(issueKey), policies.companion),
+			ensureHerdrAgentSession(spaceRef(issueKey), policies.agent).then(
+				ensuredRunning,
+			),
+			ensureHerdrCompanionSession(spaceRef(issueKey), policies.companion).then(
+				ensuredRunning,
+			),
 		]);
 		signal?.throwIfAborted();
 

@@ -1,17 +1,25 @@
 import {Database} from 'bun:sqlite';
-import {execFile} from 'node:child_process';
+import {execFile, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {rejectionOf, thrownBy} from '../test/helpers/thrown.ts';
 import {everyKeyNamed, registryAs} from '../test/helpers/registry.ts';
-import {testState} from '../test/helpers/state.ts';
+import {
+	recordIdentities,
+	testState,
+	testTmuxState,
+} from '../test/helpers/state.ts';
 import {listOpenSpaces, type SettleDeps} from './space-registry.ts';
 import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
 import {tearDownSpace} from './space-utils.ts';
+import {defaultInnerTmuxRunner, defaultOuterTmuxRunner} from './tmux.ts';
+import {tmuxRuntime} from './tmux-runtime.ts';
 import {openStateDb, stateDbPath} from './state-db.ts';
 import {WorkspaceCloseTasks} from './workspace-close.ts';
 
@@ -54,12 +62,11 @@ const settle = (
 	const deps = {
 		asked: 0,
 		closing: new Set(closing),
-		liveSessions() {
+		async liveSpaces() {
 			deps.asked++;
-			return (
-				live &&
-				new Set(live.map(key => named.get(key).identity.tmux.agentSession))
-			);
+			return live
+				? {kind: 'live' as const, keys: new Set(live)}
+				: {kind: 'unavailable' as const, reason: 'tmux did not answer'};
 		},
 	};
 	return deps;
@@ -187,7 +194,7 @@ test('a close this process is still running is left alone while its sessions are
 	await closing;
 	await f.mine.settle({
 		closing: closes,
-		liveSessions: () => new Set([named.get('A').identity.tmux.agentSession]),
+		liveSpaces: async () => ({kind: 'live', keys: new Set(['A'])}),
 	});
 	expect(f.states()).toStrictEqual({A: 'closing'});
 	sessionsKilled();
@@ -215,9 +222,19 @@ test('settle opens a starting space whose stored session is live and drops one w
 		await registry.reserveStart(key, 99_999_999);
 	}
 
+	const runtime = tmuxRuntime({
+		identities: spaceIdentities,
+		runners: {
+			inner: () => ({
+				status: 0,
+				stdout: 'hand-named-LIVE-1\nagent-repo-GONE-1\n',
+			}),
+			outer: () => unreachable('settle reads only the inner server'),
+		},
+	});
 	await registry.settle({
 		closing: new Set(),
-		liveSessions: () => new Set(['hand-named-LIVE-1', 'agent-repo-GONE-1']),
+		liveSpaces: async () => runtime.liveSpaces('repo'),
 	});
 	expect(registry.phase('LIVE-1')).toStrictEqual({
 		kind: 'phase',
@@ -225,6 +242,52 @@ test('settle opens a starting space whose stored session is live and drops one w
 	});
 	expect(registry.phase('GONE-1')).toStrictEqual({kind: 'unknown'});
 });
+
+// The rename that startup runs first keeps a conversation that started
+// before agent sessions had their current names.
+tmuxTest(
+	'a space whose setup died, with only a legacy-named agent running, stays open across startup',
+	async () => {
+		const socket = path.join(tempDir('legacy-'), 's');
+		setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
+		teardown(() => {
+			spawnSync('tmux', ['-S', socket, 'kill-server']);
+		});
+		const state = testTmuxState();
+		await recordIdentities(state, ['OLD-1']);
+		await state.daos.registry.reserveStart('OLD-1', 99_999_999);
+		spawnSync(
+			'tmux',
+			[
+				'-S',
+				socket,
+				'-f',
+				'/dev/null',
+				'new-session',
+				'-d',
+				'-s',
+				`claude-${state.repo}-OLD-1`,
+				'sleep 600',
+			],
+			{stdio: 'ignore'},
+		);
+		const runtime = tmuxRuntime({
+			identities: state.daos.spaceIdentities,
+			runners: {inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+		});
+
+		await runtime.migrate(state.repo);
+		await state.daos.registry.settle({
+			closing: new Set(),
+			liveSpaces: async () => runtime.liveSpaces(state.repo),
+		});
+
+		expect(state.daos.registry.phase('OLD-1')).toStrictEqual({
+			kind: 'phase',
+			phase: 'open',
+		});
+	},
+);
 
 test('nothing is settled while a space being set up or torn down has no stored names', async () => {
 	const state = testState();
@@ -242,7 +305,10 @@ test('nothing is settled while a space being set up or torn down has no stored n
 	// Above any pid_max, so no process has it.
 	await registry.reserveStart('NAMED-1', 99_999_999);
 	await registry.reserveStart('UNNAMED-1', 99_999_999);
-	await registry.settle({closing: new Set(), liveSessions: () => new Set()});
+	await registry.settle({
+		closing: new Set(),
+		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
+	});
 	expect(registry.phase('NAMED-1')).toStrictEqual({
 		kind: 'phase',
 		phase: 'starting',
@@ -380,7 +446,7 @@ test('a removal that cannot be written leaves the space closing, and the next se
 		async killSpaceSessions() {
 			// From here another process holds the write lock past the deadline.
 			other.run('BEGIN IMMEDIATE');
-			return true;
+			return {kind: 'killed'};
 		},
 		removeSpace: async key => f.mine.remove(key),
 		onKillFailure() {

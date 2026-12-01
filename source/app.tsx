@@ -179,7 +179,6 @@ import {
 	type SendToClaudeResult,
 } from './send-to-claude.ts';
 import {
-	activeBackend,
 	isInTmux,
 	usesHerdrCore,
 	getWorktreePath,
@@ -195,7 +194,6 @@ import {
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
 	killSpaceSessions,
-	liveInnerSessions,
 	deleteQaSimulator,
 	displayMessageInPaneAsync,
 	reconcilePaneLayout,
@@ -212,7 +210,7 @@ import {
 	watchStatusResync,
 	watchTerminalFocus,
 } from './tmux.ts';
-import {sendToSpaceAgent} from './tmux-send.ts';
+import type {TerminalBackend} from './backend-port.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
@@ -304,6 +302,7 @@ export async function quitTui(
 // Props passed from cli.tsx with pane layout info
 interface AppProps {
 	daos: StateDaos;
+	backend: TerminalBackend;
 	/** Reads started before the renderer loaded, for the first list drawn. */
 	initialWorkspaces?: {
 		registry: Promise<string[]>;
@@ -323,6 +322,7 @@ interface AppProps {
 
 export default function App({
 	daos,
+	backend,
 	initialWorkspaces,
 	firstRailPaint,
 	onFirstRailPaint,
@@ -729,7 +729,7 @@ export default function App({
 				await registry
 					.settle({
 						closing: closeTasks.current,
-						liveSessions: () => liveInnerSessions(),
+						liveSpaces: async () => backend.runtime.liveSpaces(repoName),
 					})
 					.catch((error: unknown) => {
 						log.warn(
@@ -1495,7 +1495,11 @@ export default function App({
 			// Not through the viewer pane: its frame process holds a bracketed
 			// paste briefly while plain keys pass, so Enter would arrive first.
 			async send() {
-				const result = await sendToSpaceAgent(targetSpace, text);
+				const result = await backend.runtime.sendPrompt(
+					{repo: repoName, key: targetSpace},
+					text,
+					{force: false},
+				);
 				recordSupervision(
 					repoName,
 					'tui',
@@ -1970,7 +1974,7 @@ export default function App({
 							env: buildSpawnEnv(
 								getRepoRoot(),
 								getMainRepoRoot(),
-								activeBackend(),
+								backend.name,
 							),
 						},
 					);
@@ -2512,7 +2516,7 @@ export default function App({
 			{
 				detached: true,
 				cwd: getRepoRoot(),
-				env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), activeBackend()),
+				env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
 			},
 		);
 
