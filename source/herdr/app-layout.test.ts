@@ -232,18 +232,37 @@ test('an 80-column window stacks the agent under the rail with no companion', as
 	expect(window.focused()).toBe('p1');
 });
 
-// A rail alone cannot tell the margin its pane loses, so a fresh window a
-// little wider than the stacking width looks wide until three panes are
-// measured in it, and is then laid out again stacked.
-test('a fresh window that only measures narrow once split is laid out again stacked', async () => {
+// Three panes side by side in a 96-column window draw 84 columns between
+// them, too few for the plan's side-by-side layout.
+test('a window a little wider than the stacking width stacks, and a relaunch there keeps its panes', async () => {
 	const window = fakeWindow(new Set(), {size: {cols: 96, rows: 40}});
-	const laidOut = await layOut(window, planned());
+	const core = await windowCore();
+	const laidOut = await layOut(window, planned(), core);
 
 	expect(laidOut.plan.stacked).toBe(true);
 	expect(window.panes()).toEqual(['p1', laidOut.panes.agent]);
 	expect(window.splitOf(laidOut.panes.agent)).toBe('down');
 	const {measured, planned: plan} = measuredAgainstPlan(window, laidOut);
 	expectWithinACell(measured, plan);
+
+	const relaunched = await layOut(window, planned(), core);
+	expect(relaunched.plan.stacked).toBe(true);
+	expect(relaunched.panes).toEqual(laidOut.panes);
+});
+
+// Side by side, the window's 100 columns leave the three panes the 88 the
+// plan's 90-column layout gives them.
+test('a window just wide enough side by side stays side by side across relaunches', async () => {
+	const window = fakeWindow(new Set(), {size: {cols: 200, rows: 40}});
+	const core = await windowCore();
+	await layOut(window, planned(), core);
+	window.resize({cols: 100, rows: 40});
+
+	const first = await layOut(window, planned(), core);
+	expect(first.plan.stacked).toBe(false);
+	const second = await layOut(window, planned(), core);
+	expect(second.plan.stacked).toBe(false);
+	expect(second.panes).toEqual(first.panes);
 });
 
 // Measured in the isolated Herdr window: a 26 : 42 : 43 row drew 23, 40 and

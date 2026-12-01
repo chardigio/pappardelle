@@ -53,6 +53,7 @@ import {
 	findTerminalsByLabels,
 	labelTerminal,
 	removeTerminal,
+	terminalAt,
 	VIEWER_LABEL,
 	VIEWER_ROLE_LABEL,
 	VIEWER_SPLIT_LABEL,
@@ -200,47 +201,120 @@ async function arrange(
 	return succeeded({rail: rail.pane, agent, companion});
 }
 
-type Fitted = {plan: PlannedLayout; margin: number; rail: Measured};
+/**
+ * The columns the window's padding and divider take from each pane across,
+ * as measured at zoom 1, for a window whose own margin was never measured.
+ */
+const ASSUMED_MARGIN_COLS = 4.6;
 
 /**
- * The plan for the cells the panes can really have. Each pane draws its share
- * of the tab less a margin for its padding and divider; measured at their
- * shares along `way` (with any `earlier` measures of this window), the panes
- * give the tab's extent and that margin. The cells left to them, with tmux's
- * one border between two, are what the plan is made for.
+ * A margin carried over rather than measured may be off by a column or so;
+ * a stacked window goes side by side only with more to spare than that, so
+ * that a relaunch in the same window keeps its panes.
  */
-async function fitPlan(
+const UNSTACK_SPARE_COLS = 2;
+
+/** On the rail's own terminal: the margin last measured across this window. */
+export const VIEWER_MARGIN_LABEL = 'pappardelle.viewer-margin';
+
+/** Panes measured so far in one setup, along each way. */
+type History = {cols: Measured[]; rows: Measured[]};
+
+type Fitted = {
+	plan: PlannedLayout;
+	/** What each pane loses along the way the plan runs. */
+	margin: number;
+	/** What each pane loses across, when the panes there could tell. */
+	acrossMargin: number | null;
+};
+
+/**
+ * The plan for the cells the panes can really have, worked out the same way
+ * whatever is on screen. The plan is made for a tmux window: three panes
+ * side by side get its columns less two borders, so the columns given are
+ * what three panes across would draw, plus two. Side by side, that is what
+ * they draw; with fewer across (rail alone, or rail over agent), each one
+ * missing would have lost one more margin. Down, the rows are what the panes
+ * there draw plus a border between each two.
+ */
+function planOnScreen(
+	tree: AppNode,
+	measured: ReadonlyMap<string, Measured>,
+	panes: {rail: string; agent: string | null},
+	history: History,
+	knownMargin: number | null,
+	planFor: (tab: Geometry) => PlannedLayout,
+): Fitted {
+	const {rail, agent} = panes;
+	const holding = agent ? splitHolding(tree, agent) : null;
+	const along = (way: 'right' | 'down') =>
+		[...measured.entries()]
+			.filter(([pane]) => pane === rail || holding === way)
+			.map(([, one]) => one);
+	const across = along('right');
+	const down = along('down');
+	// Panes measured earlier in this setup, at other shares, tell the
+	// margin apart from the extent when those on screen share alike.
+	const fit = (now: Measured[], way: 'cols' | 'rows') => {
+		const all = [...history[way], ...now];
+		const shares = new Set(all.map(one => one.share[way]));
+		return shares.size > 1
+			? fitExtent(
+					all.map(one => ({share: one.share[way], cells: one.cells[way]})),
+				).margin
+			: null;
+	};
+
+	const acrossMargin = fit(across, 'cols');
+	const downMargin = fit(down, 'rows');
+	history.cols.push(...across);
+	history.rows.push(...down);
+	const margin = acrossMargin ?? knownMargin ?? ASSUMED_MARGIN_COLS;
+	const drawn = (panes: Measured[], way: 'cols' | 'rows') =>
+		panes.reduce((sum, one) => sum + one.cells[way], 0);
+	const stacked = down.length > 1;
+	const cols =
+		drawn(across, 'cols') -
+		(3 - across.length) * margin +
+		2 -
+		(stacked && acrossMargin === null ? UNSTACK_SPARE_COLS : 0);
+	const rows = drawn(down, 'rows') + down.length - 1;
+	const plan = planFor({cols: Math.round(cols), rows});
+	return {
+		plan,
+		margin: plan.stacked ? (downMargin ?? 0) : margin,
+		acrossMargin,
+	};
+}
+
+/** Each of `panes` measured in `tree`. */
+async function measureAll(
 	tree: AppNode,
 	panes: ReadonlyArray<string | null>,
-	way: 'cols' | 'rows',
-	earlier: readonly Measured[],
-	planFor: (tab: Geometry) => PlannedLayout,
 	core: Core,
-): Promise<HerdrResult<Fitted>> {
-	const measured: Measured[] = [];
+): Promise<HerdrResult<Map<string, Measured>>> {
+	const measured = new Map<string, Measured>();
 	for (const pane of panes) {
 		if (!pane) continue;
 		const one = await measure(tree, pane, core);
 		if (!one.ok) return one;
-		measured.push(one.value);
+		measured.set(pane, one.value);
 	}
 
-	const {extent, margin} = fitExtent(
-		[...earlier, ...measured].map(m => ({
-			share: m.share[way],
-			cells: m.cells[way],
-		})),
-	);
-	const count = measured.length;
-	const rail = measured[0]!;
-	const plan = planFor({
-		...rail.cells,
-		[way]: Math.round(extent - count * margin + count - 1),
-	});
-	return succeeded({plan, margin, rail});
+	return succeeded(measured);
 }
 
-const wayOf = (plan: PlannedLayout) => (plan.stacked ? 'rows' : 'cols');
+/** The margin an earlier rail measured across this window, if any. */
+async function rememberedMargin(
+	railTerminal: string,
+	core: Core,
+): Promise<number | null> {
+	const rail = await terminalAt(railTerminal, core);
+	const value = rail.ok
+		? Number.parseFloat(rail.value.labels[VIEWER_MARGIN_LABEL] ?? '')
+		: Number.NaN;
+	return Number.isFinite(value) ? value : null;
+}
 
 const sameShape = (a: PlannedLayout, b: PlannedLayout) =>
 	a.stacked === b.stacked && a.hasCompanion === b.hasCompanion;
@@ -290,23 +364,33 @@ async function buildDesktopLayout(
 	}
 
 	// The window says nothing of its size in cells, so the panes there are
-	// measured to choose the shape by. A rail on its own cannot tell its margin,
-	// so the panes made for that shape are measured again, and a shape the
-	// second measure contradicts is made once more.
+	// measured to choose the shape by, and measured again once made for it:
+	// a shape the second measure contradicts is made once more.
+	const remembered = await rememberedMargin(railTerminal, deps.core);
+	let knownMargin = remembered;
+	const history: History = {cols: [], rows: []};
 	let tree = await drawnTab(location.tabId, deps);
 	if (!tree.ok) return tree;
-	const way =
-		panes.agent && splitHolding(tree.value, panes.agent) === 'down'
-			? 'rows'
-			: 'cols';
-	const first = await fitPlan(
-		tree.value,
-		[rail.pane, panes.agent, panes.companion],
-		way,
-		[],
-		planFor,
-		deps.core,
-	);
+	const onScreen = async (drawn: AppNode): Promise<HerdrResult<Fitted>> => {
+		const measured = await measureAll(
+			drawn,
+			[rail.pane, panes.agent, panes.companion],
+			deps.core,
+		);
+		if (!measured.ok) return measured;
+		const fitted = planOnScreen(
+			drawn,
+			measured.value,
+			{rail: rail.pane, agent: panes.agent},
+			history,
+			knownMargin,
+			planFor,
+		);
+		knownMargin = fitted.acrossMargin ?? knownMargin;
+		return succeeded(fitted);
+	};
+
+	const first = await onScreen(tree.value);
 	if (!first.ok) return first;
 	let target = first.value.plan;
 	let fitted: Fitted;
@@ -317,14 +401,7 @@ async function buildDesktopLayout(
 		panes = laidOut;
 		tree = await drawnTab(location.tabId, deps);
 		if (!tree.ok) return tree;
-		const again = await fitPlan(
-			tree.value,
-			[rail.pane, panes.agent, panes.companion],
-			wayOf(target),
-			[first.value.rail],
-			planFor,
-			deps.core,
-		);
+		const again = await onScreen(tree.value);
 		if (!again.ok) return again;
 		fitted = again.value;
 		if (sameShape(fitted.plan, target) || attempt === 2) break;
@@ -337,6 +414,15 @@ async function buildDesktopLayout(
 		if (!sized.ok) log.warn(describeFailure(sized.failure));
 	}
 
+	if (knownMargin !== null && knownMargin !== remembered) {
+		const labelled = await labelTerminal(
+			railTerminal,
+			{[VIEWER_MARGIN_LABEL]: knownMargin.toFixed(2)},
+			deps.core,
+		);
+		if (!labelled.ok) log.warn(describeFailure(labelled.failure));
+	}
+
 	// The rail keeps the keyboard, as the tmux layout leaves it, and the frame
 	// applies the focus and the sizes while the window is off screen.
 	const focused = await focusPaneResult(rail.pane, deps.cli);
@@ -347,7 +433,7 @@ async function buildDesktopLayout(
 	}
 
 	log.info(
-		`Herdr window: ${plan.stacked ? 'stacked' : 'side by side'} (margin ${fitted.margin.toFixed(1)} ${wayOf(plan)}), rail ${rail.pane}, agent ${laidOut.agent}, companion ${laidOut.companion ?? '(none)'}, in space ${location.spaceId}, tab ${location.tabId}`,
+		`Herdr window: ${plan.stacked ? 'stacked' : 'side by side'} (margin ${fitted.margin.toFixed(1)} ${plan.stacked ? 'rows' : 'cols'}), rail ${rail.pane}, agent ${laidOut.agent}, companion ${laidOut.companion ?? '(none)'}, in space ${location.spaceId}, tab ${location.tabId}`,
 	);
 	return succeeded({panes: laidOut, plan, tabId: location.tabId});
 }
