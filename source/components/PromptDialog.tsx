@@ -188,6 +188,7 @@ export default function PromptDialog({
 	const ready = useReadyWork(
 		tracker,
 		!isPicking && !isCompleting && !isSkillFocused,
+		isInTmux,
 	);
 	const widthMethod = useWidthMethod();
 	const errorMessage =

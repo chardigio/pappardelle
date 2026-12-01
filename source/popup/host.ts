@@ -48,7 +48,6 @@ export type ShowPopup = (
 export type PopupDeps = {
 	show?: ShowPopup;
 	client?: () => Promise<PopupClient>;
-	env?: NodeJS.ProcessEnv;
 };
 
 const showInTmux: ShowPopup = async (spec, size, actions, client) => {
@@ -115,21 +114,9 @@ export async function runCommandPopup(
 }
 
 /**
- * A herdr pane, or a pane of the Herdr window, can inherit `TMUX` from wherever
- * its server was started, and a popup there would open on that tmux client
- * instead of over the rail.
- */
-export function isPopupAvailable(
-	env: NodeJS.ProcessEnv = process.env,
-): boolean {
-	return (
-		Boolean(env['TMUX']) && !env['HERDR_PANE_ID'] && !env['HC_TERMINAL_ID']
-	);
-}
-
-/**
  * Show a dialog in a tmux popup over the current client and resolve once the
- * user has answered and any action the answer triggered has finished.
+ * user has answered and any action the answer triggered has finished. Callers
+ * open one only where the layout says popups are available.
  *
  * The TUI process renders the dialog into the popup's terminal itself. Once a
  * confirm or clear has started, the popup disappearing does not cut it short:
@@ -142,8 +129,6 @@ export async function openPopup(
 	handlers: PopupHandlers = {},
 	deps: PopupDeps = {},
 ): Promise<PopupOutcome> {
-	if (!isPopupAvailable(deps.env)) return 'unavailable';
-
 	const {popupSize} = await import('./size.ts');
 	const client = await (deps.client ?? findPopupClient)();
 

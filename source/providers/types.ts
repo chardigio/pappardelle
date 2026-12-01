@@ -110,8 +110,8 @@ export interface IssueTrackerProvider {
 	/** Build the web URL for an issue */
 	buildIssueUrl(issueKey: string): string;
 
-	/** Show the issue to the user in place. */
-	openIssue?(issueKey: string): Promise<boolean>;
+	/** Show the issue to the user in place, in a popup over the rail. */
+	openIssue?(issueKey: string): void;
 
 	/** Post a comment on an issue */
 	createComment(issueKey: string, body: string): Promise<boolean>;

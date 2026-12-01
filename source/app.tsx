@@ -1327,7 +1327,9 @@ export default function App({
 			return;
 		}
 
-		void openIssueForKey(space.name).then(result => {
+		void openIssueForKey(space.name, {
+			popupAvailable: backend.layout.popupAvailable(),
+		}).then(result => {
 			setHeaderWithTimeout(result.message, 3000);
 		});
 	};

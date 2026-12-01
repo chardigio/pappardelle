@@ -1,5 +1,4 @@
 import {test, expect} from 'bun:test';
-import {unreachable} from '../../test/helpers/unreachable.ts';
 import {spawnSync} from 'node:child_process';
 import {openPopup, type ShowPopup} from './host.ts';
 import type {PopupActions, PopupSpec} from './spec.ts';
@@ -23,8 +22,7 @@ test('loading the popup host does not initialize the renderer', () => {
 			`
 		import {mock} from 'bun:test';
 		mock.module('@opentui/core', () => { throw new Error('Renderer initialized before popup use'); });
-		const {isPopupAvailable} = await import(${JSON.stringify(hostUrl)});
-		if (isPopupAvailable({})) throw new Error('Unexpected popup availability');
+		await import(${JSON.stringify(hostUrl)});
 	`,
 		],
 		{encoding: 'utf8'},
@@ -78,7 +76,6 @@ function fakeTmux() {
 
 const deps = (show: ShowPopup) => ({
 	show,
-	env: {TMUX: '/tmp/tmux-test,1,0'},
 	client: async () => ({args: [], size: {cols: 100, rows: 40}}),
 });
 
@@ -86,38 +83,6 @@ const tick = async (ms = 20) =>
 	new Promise(resolve => {
 		setTimeout(resolve, ms);
 	});
-
-test('without tmux the popup is unavailable and nothing is shown', async () => {
-	let shown = false;
-	const outcome = await openPopup(
-		CONFIRM,
-		{},
-		{
-			env: {},
-			async show() {
-				shown = true;
-				return undefined;
-			},
-		},
-	);
-
-	expect(outcome).toBe('unavailable');
-	expect(shown).toBe(false);
-});
-
-test('in a herdr pane that inherited TMUX the popup is unavailable', async () => {
-	for (const pane of [{HERDR_PANE_ID: 'w1:p1'}, {HC_TERMINAL_ID: 't9'}]) {
-		const outcome = await openPopup(
-			CONFIRM,
-			{},
-			{
-				env: {TMUX: '/tmp/tmux-1/default,1,0', ...pane},
-				show: async () => unreachable('no popup opens in a herdr pane'),
-			},
-		);
-		expect(outcome).toBe('unavailable');
-	}
-});
 
 test('a popup that cannot be shown is unavailable', async () => {
 	const outcome = await openPopup(

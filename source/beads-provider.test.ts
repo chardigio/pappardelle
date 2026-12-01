@@ -679,11 +679,6 @@ test('createComment gives up immediately when bd is missing', async () => {
 
 // Misc surface
 
-test('openIssue reports failure outside tmux', async () => {
-	const {provider} = providerReturning('[]');
-	expect(await provider.openIssue('bd-a1b2')).toBe(false);
-});
-
 test('openIssue popup is pinned to the main repo root', () => {
 	// A popup launched from a worktree pane would otherwise read that worktree's
 	// checked-out .beads/ copy instead of the database the rail is showing.
