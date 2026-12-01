@@ -1129,6 +1129,7 @@ backend?: 'tmux' | 'herdr' | 'herdr-app';
 - `herdr-app` shows them in the Herdr desktop window. Start Pappardelle from a pane in Herdr: it lays out the tab it starts in, with the rail, the agent pane and the companion pane. Outside the window it says so and exits
 - The agent command, env, resume and companion command are the same under every backend. Each space's programs get `PAPPARDELLE_BACKEND`
 - Programs keep running when the rail quits, as tmux sessions do: hc keeps a terminal alive with no viewer attached
+- Pappardelle doesn't ask hc to replace a program that dies (hc's `keep`): an agent or companion ended by a signal, or by a restart of the core, finishes as if it had exited. The agent resumes its session the next time the space is shown
 - A send into an agent showing an approval or question is refused under every backend. Under herdr-core, hc reports the prompt and Pappardelle gives the same `prompt` result
 - Agent status under herdr-core comes from what the agent reports to hc. The tmux startup gate, which holds an agent until its status monitor attaches, and the hidden status bar on inner sessions have no equivalent
 
