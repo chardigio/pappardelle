@@ -266,6 +266,7 @@ export class StatusHarness {
 				socket: null,
 				pane: null,
 				innerSocket: this.socket,
+				tmpdir: null,
 				onInner: false,
 				onDefault: false,
 			},

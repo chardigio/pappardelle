@@ -199,3 +199,38 @@ test('a timer started under herdr reaches the same backend and core', () => {
 		HC_SESSION: 'ppt',
 	});
 });
+
+test('a timer started under tmux reaches the tmux servers this process reaches', () => {
+	const backend = createBackend('tmux', {
+		env: readBackendEnv({
+			TMUX_TMPDIR: '/run/tmux-dir',
+			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
+		}),
+		identities: {
+			get: () => unreachable('no space is read'),
+			list: () => unreachable('no space is read'),
+		},
+		tmux: {
+			inner: () => unreachable('no tmux runs'),
+			outer: () => unreachable('no tmux runs'),
+			status: readStatus(),
+		},
+		connectCore: () => unreachable('tmux runs no core'),
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		herdr: async () => unreachable('no herdr pane is laid out'),
+		herdrApp: async () => unreachable('no Herdr window is laid out'),
+	});
+
+	expect(
+		timerEnv(backend, {
+			PATH: '/bin',
+			TMUX_TMPDIR: '/elsewhere',
+			PAPPARDELLE_TMUX_SOCKET: 'other',
+		}),
+	).toMatchObject({
+		PATH: '/bin',
+		PAPPARDELLE_BACKEND: 'tmux',
+		TMUX_TMPDIR: '/run/tmux-dir',
+		PAPPARDELLE_TMUX_SOCKET: 'inner-test',
+	});
+});

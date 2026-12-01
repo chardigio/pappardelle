@@ -180,13 +180,11 @@ function agyQuotaTargetForSpace(
 }
 
 // Timer services don't start with the shell's environment; these decide which
-// home, tmux server, monitor leases, state database and status daemon
-// `pappardelle` reaches when one fires.
+// home, monitor leases, state database and status daemon `pappardelle`
+// reaches when one fires, and the backend adds where its terminals are.
 const PASSED_TO_TIMERS = [
 	'HOME',
 	'PATH',
-	'TMUX_TMPDIR',
-	'PAPPARDELLE_TMUX_SOCKET',
 	'PAPPARDELLE_PROGRAM_STATUS_DIR',
 	'PAPPARDELLE_STATE_DB',
 	'PAPPARDELLE_STATUS_SOCKET',

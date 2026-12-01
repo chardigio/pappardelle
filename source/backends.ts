@@ -77,6 +77,7 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 			socket: tmuxSocket || null,
 			pane: value('TMUX_PANE'),
 			innerSocket: statusSocket(env),
+			tmpdir: value('TMUX_TMPDIR'),
 			onInner: isOnInnerServer(env),
 			onDefault: isOnDefaultServer(env),
 		},

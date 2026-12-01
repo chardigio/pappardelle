@@ -67,6 +67,8 @@ export type TmuxPlace = {
 	pane: string | null;
 	/** The inner server, as `PAPPARDELLE_TMUX_SOCKET` names it. */
 	innerSocket: string;
+	/** `TMUX_TMPDIR`: where tmux keeps the sockets of servers named without a path. */
+	tmpdir: string | null;
 	/** This process runs in a pane of the inner server: a space's own. */
 	onInner: boolean;
 	/** This process runs in a pane of the user's default server. */
@@ -525,7 +527,10 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		detachedEnv() {
-			return {};
+			return {
+				PAPPARDELLE_TMUX_SOCKET: place.innerSocket,
+				...(place.tmpdir ? {TMUX_TMPDIR: place.tmpdir} : {}),
+			};
 		},
 
 		agentFacts,
