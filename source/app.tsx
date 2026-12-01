@@ -4,6 +4,7 @@ import {stripVTControlCharacters} from 'node:util';
 import {flushSync, useKeyboard, useRenderer} from '@opentui/react';
 import {quitOnCtrlC, quitOnSignals} from './render-tui.ts';
 import {quitTui} from './tui-quit.ts';
+import {showSpace} from './show-space.ts';
 import type {KeyEvent} from '@opentui/core';
 import {typedText} from './key-press.ts';
 import {terminalColor, dimText} from './tui-style.ts';
@@ -1187,7 +1188,7 @@ export default function App({
 					label: selectedSpace ? railLabel(selectedSpace) : undefined,
 					signal,
 				});
-				const shown = await layout.show(space, request);
+				const shown = await showSpace(layout, space, request);
 				shownSpaceRef.current =
 					shown.kind === 'shown' ? selectedSpaceName : null;
 				// The companion may be new, or made by idow, and start its

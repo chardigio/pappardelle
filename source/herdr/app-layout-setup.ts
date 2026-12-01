@@ -52,6 +52,7 @@ import {planWeights, splitDirection} from './layout-setup.ts';
 import {
 	findTerminalsByLabels,
 	labelTerminal,
+	removeTerminal,
 	VIEWER_LABEL,
 	VIEWER_ROLE_LABEL,
 	VIEWER_SPLIT_LABEL,
@@ -262,6 +263,7 @@ async function buildDesktopLayout(
 	// makes the shown space's again.
 	const leftSplits = await closeSplitViewersOf(railTerminal, deps);
 	if (!leftSplits.ok) return leftSplits;
+	await endMessagesOf(railTerminal, deps.core);
 
 	// A listing that could not be read says nothing about which viewers
 	// exist, and splitting anyway would stack a second pair beside the first.
@@ -371,6 +373,25 @@ async function closeSplitViewersOf(
 		),
 		deps.cli,
 	);
+}
+
+/** End the messages an earlier rail left for its viewers to show. */
+async function endMessagesOf(railTerminal: string, core: Core): Promise<void> {
+	const found = await findTerminalsByLabels(
+		{[VIEWER_LABEL]: railTerminal, [VIEWER_ROLE_LABEL]: 'message'},
+		{all: true},
+		core,
+	);
+	if (!found.ok) {
+		log.warn(describeFailure(found.failure));
+		return;
+	}
+
+	for (const terminal of found.value) {
+		const removed = await removeTerminal(terminal, core);
+		if (removed.kind !== 'killed')
+			log.warn(`Could not end a viewer message: ${removed.reason}`);
+	}
 }
 
 /** The weight of node `id` among its siblings. */

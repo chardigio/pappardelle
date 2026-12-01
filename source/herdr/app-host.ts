@@ -31,6 +31,7 @@ import {
 	type DesktopLayout,
 } from './app-layout-setup.ts';
 import {showAndDraw, showInWindow} from './attach.ts';
+import {viewerCommand} from './layout-setup.ts';
 import {
 	describeFailure,
 	isAbsent,
@@ -43,7 +44,15 @@ import {
 	railDimensions,
 	windowCompanionWidth,
 } from './host-common.ts';
-import {terminalAt, terminalName, type Core} from './terminals.ts';
+import {
+	removeTerminal,
+	terminalAt,
+	terminalName,
+	VIEWER_LABEL,
+	VIEWER_ROLE_LABEL,
+	type Core,
+	type TerminalFacts,
+} from './terminals.ts';
 
 const log = createLogger('herdr-app-host');
 
@@ -120,6 +129,30 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 /** A companion split shown in a pane split off the companion pane. */
 type SplitPane = {name: string; pane: string; address: string};
 
+type ViewerRole = 'agent' | 'companion';
+
+let messageRuns = 0;
+
+/**
+ * A terminal holding `text` on screen, for a viewer pane to show in place of
+ * a space. It carries no `herdr.space`, so the window makes no pane of it.
+ */
+async function runMessage(
+	text: string,
+	railTerminal: string,
+	core: Core,
+): Promise<HerdrResult<TerminalFacts>> {
+	const ran = await core.call<{address: string}>('terminal.run', {
+		name: `pappardelle-message-${process.pid}-${++messageRuns}`,
+		cwd: tmpdir(),
+		argv: viewerCommand({kind: 'message', text}),
+		labels: {[VIEWER_LABEL]: railTerminal, [VIEWER_ROLE_LABEL]: 'message'},
+		env: {},
+		no_notify: true,
+	});
+	return ran.ok ? terminalAt(ran.value.address, core) : ran;
+}
+
 function appLayoutSession(
 	{panes, plan, tabId}: DesktopLayout,
 	deps: AppHostDeps & {frameFile: string},
@@ -131,6 +164,20 @@ function appLayoutSession(
 	let main: {session: string; address: string} | null = null;
 	let splits: SplitPane[] = [];
 	let splitShape: string | null = null;
+	// The message each viewer pane shows in place of a space, if any.
+	const messages = new Map<ViewerRole, TerminalFacts>();
+
+	/** Ends the message terminals of `roles`, whose panes show something else now. */
+	const dropMessages = async (roles: readonly ViewerRole[]) => {
+		for (const role of roles) {
+			const message = messages.get(role);
+			if (!message) continue;
+			messages.delete(role);
+			const removed = await removeTerminal(message, core);
+			if (removed.kind !== 'killed')
+				log.warn(`Could not end a viewer message: ${removed.reason}`);
+		}
+	};
 
 	/** The address `session` runs at now, or null when nothing live runs it. */
 	const current = async (
@@ -309,6 +356,7 @@ function appLayoutSession(
 				: succeeded(null);
 			main =
 				address.ok && address.value ? {session, address: address.value} : null;
+			await dropMessages(main ? ['agent', 'companion'] : ['agent']);
 			const listing = await deps.runtime.companionPanes.list(space);
 			if (listing.kind !== 'unavailable')
 				splitsShown(space, await placeSplits(space, listing));
@@ -337,11 +385,24 @@ function appLayoutSession(
 			return focused.ok ? {kind: 'done'} : outcomeOf(focused.failure);
 		},
 
-		// The window's panes have terminals of their own; showing a message
-		// would replace the space's agent with text. The rail already carries
-		// the empty state, so there is nothing to write here.
-		async showMessage(_role, message) {
-			log.debug(`No message pane in the Herdr window (${message})`);
+		// A pane's own terminal is a shell the person may use, so the text
+		// runs in a terminal of its own that the pane shows instead.
+		async showMessage(role, message) {
+			const pane = panes[role];
+			if (!pane || !deps.env.terminalId) return {kind: 'done'};
+			if (role === 'companion') {
+				main = null;
+				const closed = await closeSplitPanes();
+				if (!closed.ok) return outcomeOf(closed.failure);
+			}
+
+			const ran = await runMessage(message, deps.env.terminalId, core);
+			if (!ran.ok) return outcomeOf(ran.failure);
+			const showed = await showAndDraw(ran.value.address, pane, deps);
+			await dropMessages([role]);
+			messages.set(role, ran.value);
+			if (!showed.ok) return outcomeOf(showed.failure);
+			await giveRailKeys();
 			return {kind: 'done'};
 		},
 
@@ -360,6 +421,7 @@ function appLayoutSession(
 		// The panes are the window's, and the person's other spaces and tabs
 		// live in it: quitting must not close any of them.
 		async close() {
+			await dropMessages(['agent', 'companion']);
 			return {kind: 'done'};
 		},
 	};

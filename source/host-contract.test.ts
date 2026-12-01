@@ -25,6 +25,7 @@ import type {
 import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
 import {MAIN_PANE, splitSessionName} from './companion-splits.ts';
 import {getRepoName} from './config.ts';
+import {showSpace} from './show-space.ts';
 import type {AppCli} from './herdr/app.ts';
 import {herdrLayoutHost} from './herdr/herdr-host.ts';
 import type {HerdrNode} from './herdr/layout.ts';
@@ -54,6 +55,21 @@ function startingRequest(): ShowRequest {
 			agent: start,
 			companion: start,
 			title: () => 'agent · HC-1',
+		}),
+	};
+}
+
+/** A space whose programs cannot start, as with a profile that does not exist. */
+function failingRequest(): ShowRequest {
+	const refused: StartPolicy = {
+		kind: 'start',
+		prepare: async () => ({kind: 'failed', reason: 'no agent profile nosuch'}),
+	};
+	return {
+		start: async () => ({
+			agent: refused,
+			companion: refused,
+			title: () => 'agent · HC-2',
 		}),
 	};
 }
@@ -312,6 +328,66 @@ test('herdr: switching spaces fast and showing a message types into no pane', as
 	expect(tab.map(pane => pane.label)).toEqual(['rail', 'agent', 'companion']);
 	expect(tab[1]!.command).toContain('No spaces');
 	expect(tab[2]!.command?.slice(0, 2)).toEqual(['hc', 'attach']);
+});
+
+// Typing into a viewer left on the space shown before would reach the wrong
+// agent.
+test('herdr: a space that cannot be shown leaves no viewer on the space shown before', async () => {
+	const {herdr, backend} = await herdrBackend();
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+
+	const other: SpaceRef = {repo: space.repo, key: 'HC-2'};
+	const shown = await showSpace(session, other, failingRequest());
+	expect(shown.kind).toBe('failed');
+
+	expect(herdr.typed).toEqual([]);
+	const tab = herdr.railTab();
+	expect(tab.map(pane => pane.label)).toEqual(['rail', 'agent', 'companion']);
+	expect(tab[1]!.command?.join(' ')).toContain('HC-2 could not be shown');
+	expect(tab[1]!.command?.join(' ')).toContain('nosuch');
+	expect(tab[2]!.command?.[0]).not.toBe('hc');
+});
+
+test('herdr-app: a space that cannot be shown leaves no viewer on the space shown before', async () => {
+	const {core} = await windowCore();
+	const window = fakeWindow();
+	const backend = createBackend(
+		'herdr-app',
+		herdrDeps(
+			window.core(core),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
+	);
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	const [, agent, companion] = window.panes();
+	const before = [window.showing.get(agent!), window.showing.get(companion!)];
+
+	const other: SpaceRef = {repo: space.repo, key: 'HC-2'};
+	const shown = await showSpace(session, other, failingRequest());
+	expect(shown.kind).toBe('failed');
+
+	const after = [window.showing.get(agent!), window.showing.get(companion!)];
+	for (const [index, address] of after.entries()) {
+		expect(address).toBeDefined();
+		expect(address).not.toBe(before[index]);
+		const shownThere = await core.call<{labels: Record<string, string>}>(
+			'terminal.get',
+			{terminal: address},
+		);
+		expect(shownThere.ok && shownThere.value.labels[VIEWER_ROLE_LABEL]).toBe(
+			'message',
+		);
+	}
+
+	// A space shown again ends the messages.
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	const messages = await core.call<{terminals: unknown[]}>('terminal.list', {
+		labels: {[VIEWER_ROLE_LABEL]: 'message'},
+	});
+	expect(messages.ok && messages.value.terminals).toEqual([]);
 });
 
 test('herdr: a viewer whose program exited is made again at the next show', async () => {
