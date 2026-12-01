@@ -42,22 +42,10 @@ export type LayoutInputs = {
 	listLines: 1 | 2;
 };
 
-/** What a host reports it laid out. */
-export type LayoutPlan = {
-	direction: 'horizontal' | 'vertical';
-	/** The screen is too narrow for side by side, so the rail sits on top. */
-	stacked: boolean;
-	listWidth: number | null;
-	agentWidth: number | null;
-	companionWidth: number | null;
-	listHeight: number | null;
-	agentHeight: number | null;
-	hasCompanion: boolean;
-};
-
 /** Rail on top, agent below, no companion; sizes in rows. */
-export type StackedPlan = LayoutPlan & {
+export type StackedPlan = {
 	direction: 'vertical';
+	/** The screen is too narrow for side by side, so the rail sits on top. */
 	stacked: true;
 	listWidth: null;
 	agentWidth: null;
@@ -68,7 +56,7 @@ export type StackedPlan = LayoutPlan & {
 };
 
 /** Rail, agent and companion from left to right; sizes in columns. */
-export type SideBySidePlan = LayoutPlan & {
+export type SideBySidePlan = {
 	direction: 'horizontal';
 	stacked: false;
 	listWidth: number;
@@ -77,8 +65,10 @@ export type SideBySidePlan = LayoutPlan & {
 	companionWidth: number | null;
 	listHeight: null;
 	agentHeight: null;
+	hasCompanion: boolean;
 };
 
+/** What a host lays out, and reports it laid out. */
 export type PlannedLayout = StackedPlan | SideBySidePlan;
 
 /** The layout of a screen of `geometry` cells. */

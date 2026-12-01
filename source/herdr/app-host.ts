@@ -11,12 +11,12 @@ import type {
 import type {BackendEnv} from '../backends.ts';
 import {createLogger} from '../logger.ts';
 import type {AppCli} from './app.ts';
+import {planLayout} from '../layout-plan.ts';
 import {focusPaneResult} from './app-layout.ts';
-import {setupDesktopLayout} from './app-layout-setup.ts';
+import {setupDesktopLayout, type DesktopLayout} from './app-layout-setup.ts';
 import {showInWindow} from './attach.ts';
 import {describeFailure, outcomeOf} from './failure.ts';
-import {herdrSessionDefaults, railReconcile} from './host-common.ts';
-import type {RailPanes} from './layout.ts';
+import {herdrSessionDefaults, railDimensions} from './host-common.ts';
 import {terminalAt, type Core} from './terminals.ts';
 
 const log = createLogger('herdr-app-host');
@@ -35,6 +35,7 @@ const NOT_IN_WINDOW = [
 
 export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 	const {env} = deps;
+	const frameFile = path.join(tmpdir(), `pappardelle-frame-${process.pid}.png`);
 	return {
 		// The window owns the panes, and this process must be one of them: a
 		// rail with no window around it has nowhere to put them, so the launch
@@ -57,18 +58,24 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 				: {kind: 'refused', message: NOT_IN_WINDOW};
 		},
 
-		async setup() {
-			const panes = await setupDesktopLayout({
+		async setup(inputs) {
+			const laidOut = await setupDesktopLayout(tab => planLayout(tab, inputs), {
 				cli: deps.cli,
 				core: deps.core,
 				terminalId: env.terminalId,
+				frameFile,
 			});
-			return panes
-				? {kind: 'ready', layout: appLayoutSession(panes, deps)}
-				: {
-						kind: 'standalone',
-						reason: 'Failed to set up the Herdr window layout',
-					};
+			if (laidOut.ok) {
+				return {
+					kind: 'ready',
+					layout: appLayoutSession(laidOut.value, {...deps, frameFile}),
+				};
+			}
+
+			const reason = `Failed to set up the Herdr window layout: ${describeFailure(laidOut.failure)}`;
+			return outcomeOf(laidOut.failure).kind === 'unavailable'
+				? {kind: 'unavailable', reason}
+				: {kind: 'standalone', reason};
 		},
 
 		popupAvailable() {
@@ -82,17 +89,16 @@ export function appLayoutHost(deps: AppHostDeps): LayoutHost {
 	};
 }
 
-export function appLayoutSession(
-	panes: RailPanes,
-	deps: AppHostDeps,
+function appLayoutSession(
+	{panes, plan}: DesktopLayout,
+	deps: AppHostDeps & {frameFile: string},
 ): LayoutSession {
-	const frameFile = path.join(tmpdir(), `pappardelle-frame-${process.pid}.png`);
 	return {
 		...herdrSessionDefaults('herdr-app'),
 		railRef: panes.rail,
 
 		async show(space, request) {
-			return showInWindow(panes, space, request, {...deps, frameFile});
+			return showInWindow(panes, space, request, deps);
 		},
 
 		async focus(role) {
@@ -110,8 +116,16 @@ export function appLayoutSession(
 			return {kind: 'done'};
 		},
 
+		// The columns were sized once, at setup: a border the person dragged
+		// stays where they put it, and the plan reported is the one built.
 		async reconcile() {
-			return railReconcile(panes);
+			return {
+				kind: 'reconciled',
+				dimensions: railDimensions(),
+				plan,
+				companionColumns: null,
+				rebuilt: false,
+			};
 		},
 
 		// The panes are the window's, and the person's other spaces and tabs

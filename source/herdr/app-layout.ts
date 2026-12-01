@@ -19,10 +19,12 @@
 // three panes belong in one tab, like tmux's window.
 //
 // So this module deals in one tab: the one holding the rail. The rail's own
-// pane is split right twice, and each space's agent and companion are core
-// terminals with no pane of their own (unlabelled, so the window does not
-// adopt them into a tab behind the person's back) shown in those two panes.
+// pane is split into the viewers the plan has room for, and each space's agent
+// and companion are core terminals with no pane of their own (unlabelled, so
+// the window does not adopt them into a tab behind the person's back) shown in
+// those panes.
 
+import type {Geometry} from '../layout-plan.ts';
 import {
 	answerField,
 	doCommand,
@@ -36,7 +38,6 @@ import {
 	succeeded,
 	type HerdrResult,
 } from './failure.ts';
-import type {RailPanes} from './layout.ts';
 import {
 	findTerminalsByLabels,
 	VIEWER_LABEL,
@@ -189,6 +190,14 @@ export async function showTerminalResult(
 	);
 }
 
+/** Show a pane's own terminal again, in place of whatever was shown in it. */
+export async function showOwnTerminal(
+	paneId: string,
+	cli: AppCli,
+): Promise<HerdrResult<void>> {
+	return acknowledged(await doCommand('terminal.show', {pane: paneId}, cli));
+}
+
 /** Focus a pane, which is how the desktop backend puts the keyboard in it. */
 export async function focusPaneResult(
 	paneId: string,
@@ -198,9 +207,9 @@ export async function focusPaneResult(
 }
 
 /**
- * Give a pane a share of its row. `layout.resize` takes a `weight`: the
- * panes of a row split its width in proportion to their weights, so the shape
- * holds at any window size.
+ * Give a pane a share of the row or column holding it. `layout.resize` takes a
+ * `weight`: siblings split their container in proportion to their weights, so
+ * the shape holds at any window size.
  */
 export async function sizePaneInApp(
 	paneId: string,
@@ -210,45 +219,6 @@ export async function sizePaneInApp(
 	return acknowledged(
 		await doCommand('layout.resize', {id: paneId, weight}, cli),
 	);
-}
-
-/**
- * The rail's three columns at 1/4 : 1/2 : 1/4, as weights 1 : 2 : 1.
- *
- * `pane.split` halves its source, so splitting twice leaves the widths at
- * {1/2, 1/4, 1/4} with the half at an edge, and swapping moves terminals
- * between those slots without moving the widths. `layout.resize` sets them.
- */
-export function railColumnWidths(
-	panes: RailPanes,
-): Array<{paneId: string; weight: number}> {
-	const widths = [
-		{paneId: panes.rail, weight: 1},
-		{paneId: panes.agent, weight: 2},
-	];
-	if (panes.companion) widths.push({paneId: panes.companion, weight: 1});
-	return widths;
-}
-
-/**
- * Size the rail's three columns at 1/4 : 1/2 : 1/4. Every column is tried; the
- * first failure is reported.
- *
- * Called when the layout is first built and again whenever a space is shown,
- * since showing one does not touch the widths and a person may have dragged
- * the dividers.
- */
-export async function sizeRailColumnsResult(
-	panes: RailPanes,
-	cli: AppCli,
-): Promise<HerdrResult<void>> {
-	let first: HerdrResult<void> = succeeded(undefined);
-	for (const {paneId, weight} of railColumnWidths(panes)) {
-		const sized = await sizePaneInApp(paneId, weight, cli);
-		if (first.ok && !sized.ok) first = sized;
-	}
-
-	return first;
 }
 
 /** Close a pane the rail split off. */
@@ -266,4 +236,185 @@ export async function nameTab(
 	cli: AppCli,
 ): Promise<HerdrResult<void>> {
 	return acknowledged(await doCommand('tab.rename', {id: tabId, name}, cli));
+}
+
+/**
+ * One node of a tab's layout in the window: a pane drawing a terminal, a row
+ * (`right`) or column (`down`) of nodes, or anything else the window can hold.
+ * `weight` is the node's share among its siblings.
+ */
+export type AppNode =
+	| {kind: 'pane'; id: string; terminal: string; weight: number}
+	| {
+			kind: 'split';
+			id: string;
+			direction: 'right' | 'down';
+			weight: number;
+			children: AppNode[];
+	  }
+	| {kind: 'other'; id: string; weight: number};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function parseNode(raw: unknown): AppNode | null {
+	if (!isRecord(raw) || typeof raw['id'] !== 'string') return null;
+	const {id, type, content, size, children} = raw;
+	const weight =
+		isRecord(size) && typeof size['weight'] === 'number' ? size['weight'] : 1;
+	if (type === 'block') {
+		const terminal = isRecord(content) ? content['terminal'] : undefined;
+		return typeof terminal === 'string'
+			? {kind: 'pane', id, terminal, weight}
+			: {kind: 'other', id, weight};
+	}
+
+	if (type !== 'row' && type !== 'column') return {kind: 'other', id, weight};
+	if (!Array.isArray(children)) return null;
+	const parsed: AppNode[] = [];
+	for (const child of children) {
+		const node = parseNode(child);
+		if (!node) return null;
+		parsed.push(node);
+	}
+
+	return {
+		kind: 'split',
+		id,
+		direction: type === 'row' ? 'right' : 'down',
+		weight,
+		children: parsed,
+	};
+}
+
+function unreadable(message: string): HerdrResult<never> {
+	return failed(
+		reportedFailure({source: 'core', call: 'doc.get', code: null, message}),
+	);
+}
+
+/**
+ * The layout of tab `tabId`. Neither `ls` nor `status` says how panes are
+ * arranged; the window keeps every tab's tree, with node ids and weights, in
+ * the core's `herdr-app` document.
+ */
+export async function tabLayout(
+	tabId: string,
+	core: Core,
+): Promise<HerdrResult<AppNode>> {
+	const got = await core.call<{value?: unknown}>('doc.get', {
+		name: 'herdr-app',
+	});
+	if (!got.ok) return got;
+	const {value} = got.value;
+	const spaces = isRecord(value) ? value['spaces'] : undefined;
+	for (const space of Array.isArray(spaces) ? spaces : []) {
+		const tabs = isRecord(space) ? space['tabs'] : undefined;
+		for (const tab of Array.isArray(tabs) ? tabs : []) {
+			if (!isRecord(tab) || tab['id'] !== tabId) continue;
+			const root = parseNode(tab['root']);
+			return root
+				? succeeded(root)
+				: unreadable(`tab ${tabId}'s layout is unreadable`);
+		}
+	}
+
+	return unreadable(`the window's document has no tab ${tabId}`);
+}
+
+/** The nodes from `root` down to node `id`, or null when it is not in the tree. */
+function pathTo(root: AppNode, id: string): AppNode[] | null {
+	if (root.id === id) return [root];
+	if (root.kind !== 'split') return null;
+	for (const child of root.children) {
+		const below = pathTo(child, id);
+		if (below) return [root, ...below];
+	}
+
+	return null;
+}
+
+/** A pane's share of its tab's width and height, or null when it is not in the tree. */
+export function paneShare(root: AppNode, pane: string): Geometry | null {
+	const path = pathTo(root, pane);
+	if (!path) return null;
+	const share = {cols: 1, rows: 1};
+	for (let index = path.length - 1; index > 0; index--) {
+		const parent = path[index - 1]!;
+		if (parent.kind !== 'split') continue;
+		const total = parent.children.reduce((sum, node) => sum + node.weight, 0);
+		const part = path[index]!.weight / total;
+		if (parent.direction === 'right') share.cols *= part;
+		else share.rows *= part;
+	}
+
+	return share;
+}
+
+/** The terminal a pane owns, which it draws when nothing else is shown in it. */
+export function ownTerminal(root: AppNode, pane: string): string | null {
+	const node = pathTo(root, pane)?.at(-1);
+	return node?.kind === 'pane' ? node.terminal : null;
+}
+
+/**
+ * The tab's extent along one way, and the cells each pane loses to its
+ * padding and divider: a pane draws `share × extent − margin` cells. Fitted
+ * to panes measured at different shares; with one share, no margin can be
+ * told apart from the extent, so none is assumed.
+ */
+export function fitExtent(
+	measured: ReadonlyArray<{share: number; cells: number}>,
+): {extent: number; margin: number} {
+	const count = measured.length;
+	const meanShare = measured.reduce((sum, m) => sum + m.share, 0) / count;
+	const meanCells = measured.reduce((sum, m) => sum + m.cells, 0) / count;
+	const spread = measured.reduce(
+		(sum, m) => sum + (m.share - meanShare) ** 2,
+		0,
+	);
+	if (spread === 0) return {extent: meanCells / meanShare, margin: 0};
+	const extent =
+		measured.reduce(
+			(sum, m) => sum + (m.share - meanShare) * (m.cells - meanCells),
+			0,
+		) / spread;
+	return {extent, margin: extent * meanShare - meanCells};
+}
+
+/** Which way the split holding `pane` runs, or null when it sits in none. */
+export function splitHolding(
+	root: AppNode,
+	pane: string,
+): 'right' | 'down' | null {
+	const path = pathTo(root, pane);
+	const parent = path?.at(-2);
+	return parent?.kind === 'split' ? parent.direction : null;
+}
+
+/**
+ * The cells of a terminal the window draws. hc keeps a terminal no pane draws
+ * at its headless size, so only a drawn one says how big its pane is.
+ */
+export async function terminalCells(
+	address: string,
+	core: Core,
+): Promise<HerdrResult<Geometry>> {
+	const got = await core.call<{cols?: unknown; rows?: unknown}>(
+		'terminal.get',
+		{terminal: address},
+	);
+	if (!got.ok) return got;
+	const {cols, rows} = got.value;
+	return typeof cols === 'number' && typeof rows === 'number'
+		? succeeded({cols, rows})
+		: failed(
+				reportedFailure({
+					source: 'core',
+					call: 'terminal.get',
+					code: null,
+					message: `terminal ${address} has no size`,
+				}),
+			);
 }

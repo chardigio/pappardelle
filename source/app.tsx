@@ -192,7 +192,7 @@ import {
 	storedLaunchOf,
 } from './agent-launch.ts';
 import {agentFrameTitle} from './config-launch-flags.ts';
-import {layoutInputs, type LayoutPlan} from './layout-plan.ts';
+import {layoutInputs, type PlannedLayout} from './layout-plan.ts';
 import type {PaneWidth} from './layout-sizing.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
@@ -857,7 +857,7 @@ export default function App({
 	// `companion width` request waits on.
 	const layoutSucceeded = useRef(true);
 	// The plan of the most recent pane layout that went through.
-	const laidOut = useRef<LayoutPlan | null>(null);
+	const laidOut = useRef<PlannedLayout | null>(null);
 	const companionColumns = useRef<number | null>(null);
 	// The selected space's own companion width, or null when it has none.
 	const spaceWidth = useRef<{key: string; width: PaneWidth} | null>(null);

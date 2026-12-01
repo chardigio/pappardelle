@@ -122,7 +122,11 @@ hostContract('herdr-app', async (): Promise<HostHarness> => {
 	const window = fakeWindow();
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(core, async () => unreachable('no herdr'), window.cli),
+		herdrDeps(
+			window.core(core),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
 	);
 	return {
 		session: await readySession(backend.layout),
@@ -205,7 +209,11 @@ test('herdr-app: a space the window refused to show is not shown, and the next s
 	const window = fakeWindow(refuse);
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(core, async () => unreachable('no herdr'), window.cli),
+		herdrDeps(
+			window.core(core),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
 	);
 	const session = await readySession(backend.layout);
 	const request = startingRequest();
@@ -224,9 +232,10 @@ test('herdr-app: a space the window refused to show is not shown, and the next s
 for (const name of ['herdr', 'herdr-app'] as const) {
 	test(`${name}: a rail is laid out, shows, focuses, resizes and quits without tmux`, async () => {
 		const {core} = name === 'herdr' ? await terminalCore() : await windowCore();
+		const window = fakeWindow();
 		const backend = createBackend(
 			name,
-			herdrDeps(core, fakeHerdr().rpc, fakeWindow().cli),
+			herdrDeps(window.core(core), fakeHerdr().rpc, window.cli),
 		);
 		const session = await readySession(backend.layout);
 
@@ -398,18 +407,25 @@ test('herdr-app: only a pane of the Herdr window enters', async () => {
 	}
 });
 
-test('herdr-app: showing spaces leaves the columns alone and gives the rail the keys back', async () => {
+test('herdr-app: showing spaces and reconciling leave the columns alone and give the rail the keys back', async () => {
 	const {core} = await windowCore();
 	const window = fakeWindow();
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(core, async () => unreachable('no herdr'), window.cli),
+		herdrDeps(
+			window.core(core),
+			async () => unreachable('no herdr'),
+			window.cli,
+		),
 	);
 	const session = await readySession(backend.layout);
 	const before = window.commands.length;
 
 	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
 	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	// A drag the person made sticks: the window was sized once, at setup.
+	const reconciled = await session.reconcile(false, INPUTS);
+	expect(reconciled.kind).toBe('reconciled');
 
 	const shows = window.commands.slice(before);
 	expect(shows.filter(command => command[0] === 'layout.resize')).toEqual([]);

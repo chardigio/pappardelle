@@ -1,43 +1,15 @@
 // What the `herdr` and `herdr-app` layout sessions answer alike: neither
 // shows companion splits yet, binds keys or knows a dragged width.
 
-import type {
-	LayoutEvents,
-	LayoutSession,
-	ReconcileOutcome,
-} from '../backend-port.ts';
+import type {LayoutEvents, LayoutSession} from '../backend-port.ts';
 import type {TerminalBackendName} from '../backend.ts';
 import {DEFAULT_GEOMETRY} from '../layout-plan.ts';
-import type {RailPanes} from './layout.ts';
 
 /** The rail's own pane, which the TUI draws into. */
 export function railDimensions(): {rows: number; cols: number} {
 	return {
 		rows: process.stdout.rows ?? DEFAULT_GEOMETRY.rows,
 		cols: process.stdout.columns ?? DEFAULT_GEOMETRY.cols,
-	};
-}
-
-/**
- * The rail's own pane as it is: the host resizes nothing, so the plan says
- * only whether a companion viewer exists.
- */
-export function railReconcile(panes: RailPanes): ReconcileOutcome {
-	return {
-		kind: 'reconciled',
-		dimensions: railDimensions(),
-		plan: {
-			direction: 'horizontal',
-			stacked: false,
-			listWidth: null,
-			agentWidth: null,
-			companionWidth: null,
-			listHeight: null,
-			agentHeight: null,
-			hasCompanion: panes.companion !== null,
-		},
-		companionColumns: null,
-		rebuilt: false,
 	};
 }
 

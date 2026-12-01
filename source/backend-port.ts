@@ -10,7 +10,7 @@ import type {CliRenderer} from '@opentui/core';
 import type {AgentKey} from './agent-keys.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {ResolvedCompanionSplit} from './config.ts';
-import type {LayoutInputs, LayoutPlan} from './layout-plan.ts';
+import type {LayoutInputs, PlannedLayout} from './layout-plan.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 
 export type SpaceRef = {repo: string; key: string};
@@ -212,7 +212,7 @@ export type ReconcileOutcome =
 			kind: 'reconciled';
 			/** The rail's own pane, which the TUI draws into. */
 			dimensions: {rows: number; cols: number};
-			plan: LayoutPlan;
+			plan: PlannedLayout;
 			/** The companion column as laid out, or null when there is none to measure. */
 			companionColumns: number | null;
 			/** The viewers were made anew and show nothing until a space is shown again. */
