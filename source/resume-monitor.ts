@@ -147,6 +147,8 @@ export type ResumeWatchDeps = {
 	uid?: number;
 	/** Whether the tmux server answers, and whether the pane is still in it. */
 	paneState?: () => PaneState;
+	/** Send SIGHUP to every process left in a session. */
+	hangUp?: (sessionId: number) => void;
 };
 
 type PaneState = 'server-gone' | 'pane-gone' | 'present';
@@ -163,6 +165,10 @@ function tmuxPaneState(socket: string, paneId: string) {
 			? 'present'
 			: 'pane-gone';
 	};
+}
+
+function hangUpSession(sessionId: number): void {
+	spawnSync('pkill', ['-HUP', '-s', String(sessionId)]);
 }
 
 const inertWatcher: ResumeWatcher = {
@@ -232,6 +238,7 @@ export function watchResume(
 	});
 	const paneState =
 		deps.paneState ?? tmuxPaneState(args.tmuxSocket, args.tmuxPaneId);
+	const hangUp = deps.hangUp ?? hangUpSession;
 	let lastPromptCheck = Number.NEGATIVE_INFINITY;
 	let stopped = false;
 	return {
@@ -272,6 +279,11 @@ export function watchResume(
 			// is a pane closed on purpose.
 			if (why === 'signal') return;
 			const state = paneState();
+			// The pane's first process led its session. A hangup reaches only the
+			// terminal's foreground job, so an interactive shell running a loop
+			// would go on without a terminal, and come back again beside its
+			// restored copy.
+			if (state !== 'present') hangUp(args.panePid);
 			if (state === 'server-gone') return;
 			log.debug(
 				`Resume records of ${label} dropped: the pane closed (${state})`,

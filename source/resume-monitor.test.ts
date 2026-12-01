@@ -33,6 +33,7 @@ async function setup(
 	]);
 	let clock = NOW * 1000;
 	let checks = 0;
+	const hungUp: number[] = [];
 	const watcher = watchResume(
 		{
 			repo: 'repo',
@@ -57,6 +58,7 @@ async function setup(
 			},
 			timers: {after: () => () => {}},
 			paneState: () => state,
+			hangUp: session => hungUp.push(session),
 		},
 	);
 	const flush = () => Bun.sleep(20);
@@ -64,6 +66,7 @@ async function setup(
 		dao,
 		watcher,
 		flush,
+		hungUp,
 		advance(ms: number) {
 			clock += ms;
 		},
@@ -158,4 +161,17 @@ test('prompt marks check owners at most once a second', async () => {
 	f.advance(1000);
 	f.watcher.event({type: 'prompt'});
 	expect(f.checks - before).toBe(2);
+});
+
+test("a monitor whose pane is gone hangs up what is left of the pane's session", async () => {
+	for (const [state, why, hungUp] of [
+		['server-gone', 'eof', [10]],
+		['pane-gone', 'eof', [10]],
+		['present', 'eof', []],
+		['server-gone', 'signal', []],
+	] as const) {
+		const f = await setup(state);
+		f.watcher.stop(why);
+		expect(f.hungUp).toStrictEqual([...hungUp]);
+	}
 });

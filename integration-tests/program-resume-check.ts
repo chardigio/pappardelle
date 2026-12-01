@@ -49,7 +49,7 @@ import {
 	projectRoot,
 	untilSeen,
 } from './program-status-harness.ts';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -192,6 +192,20 @@ try {
 		'PASS companion panes record their reports, and a split keeps its arrangement',
 	);
 
+	// An interactive shell running a loop, which a hangup of the terminal's
+	// foreground job alone would leave running once its pane is gone.
+	const marker = `loop-${process.pid}`;
+	runInCompanion(key, {
+		pane: 'loop',
+		split: 'down',
+		command: `while true; do sleep 1; done # ${marker}`,
+	});
+	const loops = () =>
+		execFileSync('ps', ['-eo', 'args='], {encoding: 'utf8'})
+			.split('\n')
+			.filter(line => line.includes(marker) && !line.includes('ps -eo')).length;
+	await untilSeen(loops, count => count > 0, 'the loop runs');
+
 	// `restart --hard` ends the server; the records outlive it.
 	const inner = socketTmuxRunner(harness.socket);
 	assert.equal(
@@ -209,7 +223,14 @@ try {
 	for (const pane of [agent, main, logs]) assert.equal(records(pane).length, 1);
 	for (const name of ['agent', 'main', 'logs'])
 		rmSync(path.join(out, `${name}.argv`));
-	console.log('PASS records survive restart --hard');
+	await untilSeen(
+		loops,
+		count => count === 0,
+		'nothing of a pane outlives the server',
+	);
+	console.log(
+		'PASS records survive restart --hard, and nothing of a pane outlives it',
+	);
 
 	assert.ok(
 		await ensureAgentSession(
@@ -472,4 +493,6 @@ try {
 } finally {
 	process.chdir(originalDirectory);
 	await harness.cleanup();
+	// What a regression leaves running.
+	spawnSync('pkill', ['-HUP', '-f', `loop-${process.pid}`]);
 }
