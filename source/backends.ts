@@ -150,6 +150,22 @@ export function railToolsFor(
 	}
 }
 
+/** The core both herdr backends run their programs in, and the runtime over it. */
+function herdrCoreRuntime(
+	name: Exclude<TerminalBackendName, 'tmux'>,
+	deps: BackendDeps,
+) {
+	const core = deps.connectCore(deps.env.core);
+	const runtime = herdrRuntime({
+		core,
+		address: deps.env.core,
+		terminalId: deps.env.terminalId,
+		launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+		events: () => deps.connectCore(deps.env.core),
+	});
+	return {core, runtime};
+}
+
 export function createBackend(
 	name: TerminalBackendName,
 	deps: BackendDeps,
@@ -174,14 +190,7 @@ export function createBackend(
 		}
 
 		case 'herdr': {
-			const core = deps.connectCore(deps.env.core);
-			const runtime = herdrRuntime({
-				core,
-				address: deps.env.core,
-				terminalId: deps.env.terminalId,
-				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
-				events: () => deps.connectCore(deps.env.core),
-			});
+			const {core, runtime} = herdrCoreRuntime(name, deps);
 			return {
 				name,
 				runtime,
@@ -206,14 +215,7 @@ export function createBackend(
 		}
 
 		case 'herdr-app': {
-			const core = deps.connectCore(deps.env.core);
-			const runtime = herdrRuntime({
-				core,
-				address: deps.env.core,
-				terminalId: deps.env.terminalId,
-				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
-				events: () => deps.connectCore(deps.env.core),
-			});
+			const {core, runtime} = herdrCoreRuntime(name, deps);
 			return {
 				name,
 				runtime,
