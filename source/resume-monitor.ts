@@ -51,7 +51,8 @@ export type ResumeWatchArgs = {
 	/** To tell a closed pane from a dead server. */
 	tmuxPaneId: string;
 	tmuxSocket: string;
-	monitorTokenFile: string;
+	/** None for a monitor attached again after its launch. */
+	monitorTokenFile?: string;
 	dbPath: string;
 };
 
@@ -61,7 +62,7 @@ export function resumeWatchArgv(args: ResumeWatchArgs): string[] {
 		String(args.panePid),
 		args.tmuxPaneId,
 		args.tmuxSocket,
-		args.monitorTokenFile,
+		args.monitorTokenFile ?? '',
 		args.dbPath,
 	];
 }
@@ -79,7 +80,7 @@ export function parseResumeWatchArgv(
 		!/^\d+$/.test(panePid ?? '') ||
 		!tmuxPaneId ||
 		!tmuxSocket ||
-		!monitorTokenFile ||
+		monitorTokenFile === undefined ||
 		!dbPath
 	)
 		return undefined;
@@ -90,7 +91,7 @@ export function parseResumeWatchArgv(
 		panePid: Number(panePid),
 		tmuxPaneId,
 		tmuxSocket,
-		monitorTokenFile,
+		monitorTokenFile: monitorTokenFile || undefined,
 		dbPath,
 	};
 }
@@ -182,7 +183,9 @@ export function watchResume(
 	// A monitor attached again after its launch finds no token: it records
 	// nothing new until the next launch, but still keeps the pane's stored
 	// records, dropping them as their owners exit or the pane closes.
-	const token = readOneShot(args.monitorTokenFile);
+	const token = args.monitorTokenFile
+		? readOneShot(args.monitorTokenFile)
+		: undefined;
 	const dao =
 		deps.dao ??
 		new SqliteResumeRecordDao(() => openStateDb(args.dbPath), args.repo);

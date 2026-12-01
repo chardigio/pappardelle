@@ -357,6 +357,71 @@ try {
 		'PASS companion run over an old record, and a split killed from outside',
 	);
 
+	// A monitor attached again, with no token, still drops the record of an
+	// owner that exits.
+	assert.ok(
+		await ensureAgentSession(
+			key,
+			worktree,
+			false,
+			undefined,
+			profile(run('agent', 'fallback')),
+		),
+	);
+	const agentPid = () =>
+		Number(readFileSync(path.join(out, 'agent.pid'), 'utf8'));
+	await untilSeen(
+		() => records(agent),
+		value => value.length === 1 && value[0]!.pid === agentPid(),
+		'the restored agent reports again',
+		20_000,
+	);
+	const watchMonitors = () =>
+		execFileSync('ps', ['-eo', 'pid=,args='], {encoding: 'utf8'})
+			.split('\n')
+			.filter(line => line.includes(' watch ') && line.includes(harness.root))
+			.map(line => Number(line.trim().split(' ')[0]));
+	const [monitor] = watchMonitors();
+	assert.ok(monitor, "the agent pane's monitor runs");
+	process.kill(monitor, 'SIGTERM');
+	// tmux notices the closed pipe once the pane has output to give it.
+	const pipeClosed = async () => {
+		await harness.tmux(['send-keys', '-t', `=${sessions.agent}:`, 'x']);
+		const piped = await harness.tmux([
+			'display-message',
+			'-p',
+			'-t',
+			`=${sessions.agent}:`,
+			'#{pane_pipe}',
+		]);
+		return piped.trim() === '0';
+	};
+	await untilSeen(pipeClosed, closed => closed, 'tmux sees the monitor gone');
+	assert.ok(
+		await ensureAgentSession(
+			key,
+			worktree,
+			false,
+			undefined,
+			profile(run('agent', 'fallback')),
+		),
+	);
+	await untilSeen(
+		() => watchMonitors(),
+		pids => pids.length === 1 && pids[0] !== monitor,
+		'a new monitor is attached to the agent pane',
+	);
+	process.kill(agentPid(), 'SIGKILL');
+	await untilSeen(
+		() => records(agent),
+		value => value.length === 0,
+		'the re-attached monitor drops the record of an owner that exits',
+		20_000,
+	);
+	console.log(
+		'PASS a re-attached monitor still drops records of owners that exit',
+	);
+
 	// Closing the space forgets everything it left.
 	await forgetClosedSpace(daos, repo, key);
 	for (const pane of [agent, main, logs, notes])

@@ -29,23 +29,19 @@ async function attach(args: string[]): Promise<number> {
 		stateDir: DEFAULT_STATE_DIR,
 		socketPath,
 		statusClient: new StatusClient(socketPath),
-	}).attach(
-		key,
-		session,
-		socket,
-		undefined,
-		pane && monitorTokenFile
-			? {pane, monitorTokenFile, dbPath: stateDbPath()}
-			: undefined,
-	);
+	}).attach(key, session, socket, undefined, {
+		pane: pane ?? {kind: 'agent'},
+		monitorTokenFile: monitorTokenFile || undefined,
+		dbPath: stateDbPath(),
+	});
 	return 0;
 }
 
 function watch(args: string[]): number {
 	const [repo, key, pane, dir, traceDir, statusSocket, ...resumeArgs] = args;
 	if (!repo || !key || !pane || !dir || !statusSocket) return 1;
-	// An agent pane's monitor also keeps its resume records when its launch
-	// gave it a token file.
+	// An agent pane's monitor also keeps its resume records, and records new
+	// reports when its launch gave it a token file.
 	const resume = parseResumeWatchArgv(repo, key, resumeArgs);
 	monitorPane(
 		repo,
