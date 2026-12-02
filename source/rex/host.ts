@@ -94,7 +94,7 @@ import {
 } from './layout-tree.ts';
 import {rexPopupHost, type RexLayerEventSubscriber} from './popup.ts';
 import {lookupSpaceBlock, type SpaceBlockEntry} from './sessions.ts';
-import {bindRexSousChefKey} from './sous-chef-key.ts';
+import {bindRexSessionKeys, bindRexSousChefKey} from './sous-chef-key.ts';
 
 const log = createLogger('rex-host');
 const RATIO_EPSILON = 0.015;
@@ -1470,7 +1470,7 @@ function rexLayoutSession(init: {
 			const firstError = await detachAllPanes();
 			if (sousChefKeyBound) {
 				sousChefKeyBound = false;
-				await bindRexSousChefKey(sessionId, null, '', client);
+				await bindRexSessionKeys(sessionId, [], client);
 			}
 
 			return floatingError.kind !== 'done' ? floatingError : firstError;
@@ -2361,6 +2361,13 @@ function rexLayoutSession(init: {
 
 		async bindSousChefKey(key, command) {
 			const outcome = await bindRexSousChefKey(sessionId, key, command, client);
+			if (outcome.kind === 'bound') sousChefKeyBound = true;
+			else if (outcome.kind === 'cleared') sousChefKeyBound = false;
+			return outcome;
+		},
+
+		async bindGlobalKeys(bindings) {
+			const outcome = await bindRexSessionKeys(sessionId, bindings, client);
 			if (outcome.kind === 'bound') sousChefKeyBound = true;
 			else if (outcome.kind === 'cleared') sousChefKeyBound = false;
 			return outcome;

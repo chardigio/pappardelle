@@ -465,9 +465,7 @@ export type LayoutSession = {
 	 * Bind a batch of session-scoped global keys in one operation. When present,
 	 * the TUI calls this instead of `bindSousChefKey` with the full set of keys.
 	 */
-	bindGlobalKeys?(
-		bindings: readonly GlobalKeyBinding[],
-	): Promise<BindOutcome>;
+	bindGlobalKeys?(bindings: readonly GlobalKeyBinding[]): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;
 };
