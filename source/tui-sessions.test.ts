@@ -354,6 +354,7 @@ function ownHarness(
 				};
 			},
 			splitPanes: () => options.splitPanes ?? [],
+			parkingSession: 'pappardelle_parked-1',
 			currentSession: () =>
 				options.current === undefined ? 'pappardelle-app' : options.current,
 			killSession(name: string) {
@@ -369,6 +370,9 @@ function ownHarness(
 
 // Left set, the window's options keep the sous-chef key acting in the shell
 // the user is returned to.
+// Quitting closes the frames parked for later spaces first.
+const PARKING_CLOSED = ['kill-session', '-t', '=pappardelle_parked-1:'];
+
 const SOUS_CHEF_CLEARED = [
 	'set-option',
 	'-w',
@@ -522,6 +526,7 @@ test('q in its own session closes the whole session', async () => {
 
 	expect(h.events).toStrictEqual(['kill pappardelle-app']);
 	expect(h.layoutCalls).toStrictEqual([
+		PARKING_CLOSED,
 		['set-option', '-t', '=pappardelle-app:', 'detach-on-destroy', 'on'],
 	]);
 });
@@ -535,6 +540,7 @@ test("q inside the user's own tmux session closes only the viewer panes", async 
 
 	expect(h.events).toStrictEqual([]);
 	expect(h.layoutCalls).toStrictEqual([
+		PARKING_CLOSED,
 		['kill-pane', '-t', '%4'],
 		['kill-pane', '-t', '%5'],
 		SOUS_CHEF_CLEARED,
@@ -548,6 +554,7 @@ test("q inside the user's own tmux session also closes the companion split panes
 	await quit(h.deps);
 
 	expect(h.layoutCalls).toStrictEqual([
+		PARKING_CLOSED,
 		['kill-pane', '-t', '%4'],
 		['kill-pane', '-t', '%5'],
 		['kill-pane', '-t', '%8'],
@@ -571,6 +578,7 @@ test('q in a vertical layout closes its one viewer pane', async () => {
 	await quit(h.deps, {...layout, companionViewerPaneId: ''});
 
 	expect(h.layoutCalls).toStrictEqual([
+		PARKING_CLOSED,
 		['kill-pane', '-t', '%4'],
 		SOUS_CHEF_CLEARED,
 		...RAIL_CLEARED,

@@ -213,16 +213,3 @@ test('the grid fills what the sized splits leave, its cells as near square as it
 	for (const row of grid)
 		expect(row.widths.reduce((sum, width) => sum + width + 1, -1)).toBe(120);
 });
-
-test('a grid on screen keeps how many cells across it is, unless they no longer fit', () => {
-	const across = (columns?: number) =>
-		companionLayout(unsized(5), {width: 120, height: 50}, columns).grid.map(
-			row => row.widths.length,
-		);
-	expect(across()).not.toStrictEqual(across(2));
-	expect(across(2)).toStrictEqual([2, 2, 2]);
-	const narrow = companionLayout(unsized(5), {width: 8, height: 50}, 6).grid;
-	expect(narrow.flatMap(row => row.widths).every(width => width >= 1)).toBe(
-		true,
-	);
-});

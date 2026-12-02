@@ -274,12 +274,10 @@ const CELL_ASPECT = 2;
  * on its side, as `splitTargets` places it. Main and the splits with no size
  * then share what is left as a grid of even cells, as near square as the
  * area allows; a last row that isn't full stretches its cells across.
- * `columns` keeps the cells across that a grid already has.
  */
 export function companionLayout(
 	splits: ReadonlyArray<{split: SplitDirection; size: PaneWidth | null}>,
 	column: Area,
-	columns?: number,
 ): CompanionLayout {
 	const sides = place(
 		splits,
@@ -290,7 +288,6 @@ export function companionLayout(
 	const grid = gridRows(
 		1 + splits.filter(({size}) => size === null).length,
 		sides.main,
-		columns,
 	);
 	const cells = grid.flatMap((row, rowIndex) =>
 		row.widths.map((width, columnIndex) => ({
@@ -309,10 +306,9 @@ export function companionLayout(
 	return {placements, grid};
 }
 
-function gridRows(count: number, area: Area, kept?: number): GridRow[] {
+function gridRows(count: number, area: Area): GridRow[] {
 	let best: {rows: GridRow[]; skew: number} | undefined;
 	for (let columns = 1; columns <= count; columns++) {
-		if (kept !== undefined && columns !== kept) continue;
 		const rows = Math.ceil(count / columns);
 		const width = (area.width - (columns - 1)) / columns;
 		const height = (area.height - (rows - 1)) / rows;
@@ -329,8 +325,6 @@ function gridRows(count: number, area: Area, kept?: number): GridRow[] {
 		};
 	}
 
-	// A kept shape that no longer fits gives way to the best that does.
-	if (!best && kept !== undefined) return gridRows(count, area);
 	return best?.rows ?? [{height: area.height, widths: [area.width]}];
 }
 

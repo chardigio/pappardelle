@@ -123,8 +123,10 @@ test('every per-issue new-session carries the space session environment', () => 
 	// PAPPARDELLE_SPACE, so a session the TUI makes must carry it just like one
 	// start-agent-session.sh makes. Without it, the fix from
 	// chardigio/pappardelle#22 holds only until the next reboot.
-	const agent =
-		TMUX_SOURCE.match(/innerTmuxArgs\(\[\s*['"]new-session['"][^\]]*\]/g) ?? [];
+	// The placeholders frames wait on, idle, belong to no space.
+	const agent = (
+		TMUX_SOURCE.match(/innerTmuxArgs\(\[\s*['"]new-session['"][^\]]*\]/g) ?? []
+	).filter(args => !args.includes("'tail -f /dev/null'"));
 	expect(agent.length).toBe(1);
 	expect(agent[0]!.includes('...envFlags(launch.env)')).toBe(true);
 	expect(COMPANION_BUILDER.includes('...envFlags(launch.env)')).toBe(true);

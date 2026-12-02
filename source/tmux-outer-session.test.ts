@@ -285,6 +285,7 @@ tmuxTest(
 							tmux('kill-session', '-t', exactSessionTarget(name));
 						},
 						splitPanes: () => [],
+						parkingSession: 'pappardelle_parked-1',
 					},
 				);
 			},

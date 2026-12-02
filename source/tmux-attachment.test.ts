@@ -655,6 +655,7 @@ test('a superseded partial switch can return to the previously viewed space', as
 	expect(fake.calls.map(args => args.includes('switch-client'))).toStrictEqual([
 		true,
 		false,
+		true,
 	]);
 	expect(fake.calls[0]!.includes(';')).toBe(true);
 	expect(getCurrentlyViewingSpace()).toBe('TEST-A');
@@ -674,14 +675,15 @@ test('a label titles the agent frame in place of the key', async () => {
 			label: 'sous-chef',
 		}),
 	).toBe(true);
-	const titles = splitBatch(fake.calls[0]!.slice(2))
+	const titles = fake.calls
+		.flatMap(args => splitBatch(args.slice(2)))
 		.filter(command => command[3] === 'set-titles-string')
 		.map(command => command[4]);
 	expect(titles).toStrictEqual(['claude · sous-chef', 'companion']);
 	expect(fake.calls[1]).toStrictEqual(titleAndFocus('sous-chef'));
 });
 
-test('warm switches move both viewers in one request without setup probes', async () => {
+test('warm switches move the agent viewer, then the companion viewer, without setup probes', async () => {
 	const fake = fakeTmux();
 	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
@@ -694,11 +696,22 @@ test('warm switches move both viewers in one request without setup probes', asyn
 			run: fake.run,
 		}),
 	).toBe(true);
-	expect(fake.calls.length).toBe(2);
+	expect(fake.calls.length).toBe(3);
 	const batch = fake.calls[0]!;
 	expect(batch.slice(0, 2)).toStrictEqual(['-L', 'pappardelle_inner']);
-	const commands = splitBatch(batch.slice(2));
-	expect(isSplitListing(commands.at(-1))).toBe(true);
+	expect(isSplitListing(splitBatch(batch.slice(2)).at(-1))).toBe(true);
+	// The agent's request checks the companion's session, which a switch with
+	// no splits on either side then moves to on its own.
+	expect(
+		splitBatch(batch.slice(2)).some(
+			command =>
+				command[0] === 'has-session' && command[2]!.startsWith('=companion-'),
+		),
+	).toBe(true);
+	expect(fake.calls[2]!.slice(0, 2)).toStrictEqual(['-L', 'pappardelle_inner']);
+	const commands = [batch, fake.calls[2]!].flatMap(args =>
+		splitBatch(args.slice(2)),
+	);
 	const target = (prefix: string) =>
 		commands.find(
 			command =>
@@ -757,7 +770,8 @@ test('a switch and a session start use the names stored for the space', async ()
 		}),
 	).toBe(true);
 	expect(
-		splitBatch(fake.calls[0]!.slice(2))
+		fake.calls
+			.flatMap(args => splitBatch(args.slice(2)))
 			.filter(command => command[0] === 'switch-client')
 			.map(command => command[4]),
 	).toStrictEqual([
@@ -825,8 +839,27 @@ test("a warm switch finds the space's splits in its own request's listing", asyn
 		}),
 	).toBe(true);
 	// The split it found sends it on to measure the window.
-	expect(fake.calls[2]?.slice(0, 3)).toStrictEqual(['list-panes', '-t', '%1']);
+	const measured = fake.calls.findIndex(
+		args => args.slice(0, 3).join(' ') === 'list-panes -t %1',
+	);
+	expect(measured).not.toBe(-1);
 	expect(fake.calls.some(args => args[2] === 'list-sessions')).toBe(false);
+	// With splits, the companion viewer waits on a placeholder while the
+	// column is arranged, and moves to the space once it is.
+	const companionMoves = fake.calls.flatMap((args, index) =>
+		splitBatch(args.slice(2))
+			.filter(
+				command =>
+					command[0] === 'switch-client' && command[2] === '/dev/companion',
+			)
+			.map(command => ({index, target: command[4]!})),
+	);
+	expect(companionMoves.map(move => move.target)).toStrictEqual([
+		'=pappardelle-parked-companion:',
+		expect.stringMatching(/^=companion-.*-TEST-B:$/),
+	]);
+	expect(companionMoves[0]!.index).toBeLessThan(measured);
+	expect(companionMoves[1]!.index).toBeGreaterThan(measured);
 });
 
 test('an invalid warm cache falls back and retries both viewers after a partial batch', async () => {

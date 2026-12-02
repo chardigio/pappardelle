@@ -4,6 +4,7 @@ import {execFile, spawn, spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
+import {setTimeout as delay} from 'node:timers/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -238,6 +239,13 @@ import {
 	type ProgramStatusDao,
 } from './program-status-monitor.ts';
 import type {ResumePane} from './program-resume.ts';
+import {
+	expiredFrames,
+	nextExpiry,
+	shareFrames,
+	type ParkedFrame,
+	type SplitFrame,
+} from './split-frame-pool.ts';
 import {
 	launchFiles,
 	type PaneLaunch,
@@ -2518,24 +2526,16 @@ export async function showInViewers(
 				'-t',
 				exactSessionTarget(sessions.agent),
 			];
-			if (companionViewerPaneId) {
-				commands.push(
-					';',
-					'switch-client',
-					'-c',
-					companionViewerTty!,
-					'-t',
-					exactSessionTarget(sessions.companion),
-				);
-			}
-			// After the switches, so a session not created yet still fails as a
-			// missing session.
-			commands.push(';', ...viewerSessionArgs(sessions.agent, fastAgentTitle));
 			if (companionViewerPaneId)
 				commands.push(
 					';',
-					...viewerSessionArgs(sessions.companion, COMPANION_FRAME_TITLE),
+					'has-session',
+					'-t',
+					exactSessionTarget(sessions.companion),
 				);
+			// After the switch, so a session not created yet still fails as a
+			// missing session.
+			commands.push(';', ...viewerSessionArgs(sessions.agent, fastAgentTitle));
 			commands.push(';', ...SPLIT_LIST_ARGS);
 			// Existing clients can switch directly. tmux validates both targets;
 			// an exited client or missing session falls back to setup below.
@@ -2543,8 +2543,43 @@ export async function showInViewers(
 			await run(
 				agentTitleAndFocusArgs(agentViewerPaneId, fastAgentTitle, listPaneId),
 			);
+			const switchCompanion = async () => {
+				if (!companionViewerPaneId) return;
+				await run(
+					innerTmuxArgs([
+						'switch-client',
+						'-c',
+						companionViewerTty!,
+						'-t',
+						exactSessionTarget(sessions.companion),
+						';',
+						...viewerSessionArgs(sessions.companion, COMPANION_FRAME_TITLE),
+					]),
+				);
+			};
+			// Splits on either side change main's size. Its client waits on a
+			// placeholder meanwhile, so neither space's program is resized twice.
+			const rearranged =
+				companionViewerPaneId &&
+				(shownSplits.length > 0 ||
+					parseCompanionListing(listing, sessions.companion).splits.length > 0);
+			if (!rearranged) await switchCompanion();
+			else {
+				await ensureParking(run);
+				await run(
+					innerTmuxArgs([
+						'switch-client',
+						'-c',
+						companionViewerTty!,
+						'-t',
+						exactSessionTarget(COMPANION_PLACEHOLDER_SESSION),
+					]),
+				);
+			}
+
 			currentlyViewingSpace = issueKey;
 			const shown = await syncSplitsAfterAttach(listing);
+			if (rearranged) await switchCompanion();
 			traceDone?.(shown.kind === 'shown' ? undefined : 'cancelled');
 			return shown;
 		} catch (err) {
@@ -2974,16 +3009,16 @@ export async function syncCompanionSplits(
 
 	let column = companionColumnWidth(measured, layout);
 	await rememberSplitDrags(measured, column, splits, run);
+	const plan = companionLayout(splits, {
+		width: column ?? 0,
+		height: measured.window.height,
+	});
+	// Panes resize but can't move between rows, so a grid on screen keeps its
+	// panes only while it keeps its number of columns.
 	const sameShape =
 		splitSignature(splits) === shownSplitSignature &&
+		plan.grid[0]!.widths.length === shownGridColumns &&
 		shownSplits.every(split => split.tty && measured.panes.has(split.paneId));
-	// Panes resize but can't move between rows, so a grid on screen keeps its
-	// shape. The splits it shows changing lays it out afresh.
-	const plan = companionLayout(
-		splits,
-		{width: column ?? 0, height: measured.window.height},
-		sameShape ? (shownGridColumns ?? undefined) : undefined,
-	);
 	const fit = (panes: WindowGeometry) =>
 		shownSplits.every((split, index) => {
 			const pane = panes.panes.get(split.paneId);
@@ -3000,8 +3035,16 @@ export async function syncCompanionSplits(
 	const reuse =
 		sameShape && fit(measured) && (await switchSplitClients(splits, run));
 	if (!reuse) {
-		const frames = await setAsideFrames(splits.length, measured, run);
-		await showSplits(layout.companionViewerPaneId, splits, plan, run, frames);
+		const {frames, leaving} = await setAsideFrames(
+			splits,
+			issueKey,
+			measured,
+			run,
+		);
+		await showSplits(layout.companionViewerPaneId, splits, plan, run, {
+			frames,
+			leaving,
+		});
 		shownSplitSignature = splitSignature(splits);
 		shownGridColumns = plan.grid[0]!.widths.length;
 	}
@@ -3089,175 +3132,450 @@ async function switchSplitClients(
 	}
 }
 
+// Frames no split is using wait in a detached session of their own, each
+// client on an idle placeholder session, so the next space with splits moves
+// them in instead of starting new ones.
+// Not `pappardelle-`, which every TUI's own session starts with, whatever its
+// repo is called.
+const PARKING_SESSION_PREFIX = 'pappardelle_parked-';
+const PARKING_PLACEHOLDER_SESSION = 'pappardelle-parked';
+// Where the companion viewer waits while the column is arranged around it,
+// still titled as the companion.
+const COMPANION_PLACEHOLDER_SESSION = `${PARKING_PLACEHOLDER_SESSION}-companion`;
+
+/** The outer session this TUI parks its unused frames in. */
+export const parkingSession = `${PARKING_SESSION_PREFIX}${process.pid}`;
+
+/** Most recently parked first. */
+const parkedFrames: ParkedFrame[] = [];
+let parkedExpiry: ReturnType<typeof setTimeout> | undefined;
+
+export function parkedFramePaneIds(): string[] {
+	return parkedFrames.map(frame => frame.paneId);
+}
+
+async function ensureParking(run: AsyncTmuxRunner): Promise<void> {
+	const quiet = async (args: string[]) => runLayoutCommand(args, run);
+	await quiet(['new-session', '-d', '-s', parkingSession, 'tail -f /dev/null']);
+	// A frame waiting here has no title, rather than its last split's.
+	for (const [session, title] of [
+		[PARKING_PLACEHOLDER_SESSION, ''],
+		[COMPANION_PLACEHOLDER_SESSION, COMPANION_FRAME_TITLE],
+	] as const)
+		await quiet(
+			innerTmuxArgs([
+				'new-session',
+				'-d',
+				'-s',
+				session,
+				'tail -f /dev/null',
+				...hideStatusBarArgs(session),
+				';',
+				...viewerSessionArgs(session, title),
+			]),
+		);
+}
+
 /**
- * Takes the split panes out of the companion column, so a new arrangement is
- * built from main alone, keeping up to `wanted` of their frames running in
- * windows of their own. A frame takes about 150ms to start, and a dozen
- * starting at once well over a second, while moving one is a tmux call.
+ * Picks a frame for each of `splits`: the ones on screen first, then the
+ * most recently parked, then new ones. The rest are parked. A frame takes
+ * about 150ms to start, and a dozen starting at once well over a second,
+ * while moving one is a tmux call. Every frame's client is on the
+ * placeholder session, so moving it resizes no program. `leaving` are the
+ * frames still in the column, which `showSplits` takes out.
  */
 async function setAsideFrames(
-	wanted: number,
+	splits: CompanionSplit[],
+	issueKey: string,
 	measured: WindowGeometry,
 	run: AsyncTmuxRunner,
-): Promise<ShownSplit[]> {
-	const frames = shownSplits
-		.filter(split => split.tty && measured.panes.has(split.paneId))
-		.slice(0, wanted);
-	const closing = shownSplits.filter(split => !frames.includes(split));
+): Promise<{frames: SplitFrame[]; leaving: SplitFrame[]}> {
+	// A frame whose split just closed is on its way out.
+	const closed = (split: ShownSplit) =>
+		shownSplitsSpace === issueKey &&
+		!splits.some(each => each.name === split.name);
+	const live = shownSplits.filter(
+		split => split.tty && measured.panes.has(split.paneId) && !closed(split),
+	);
+	const closing = shownSplits.filter(split => !live.includes(split));
 	shownSplits.length = 0;
 	shownSplitSignature = null;
 	shownGridColumns = null;
 	for (const split of closing) await killPane(split.paneId, run);
-	const kept: ShownSplit[] = [];
-	for (const frame of frames) {
-		// A frame whose split just closed is on its way out.
-		// eslint-disable-next-line no-await-in-loop -- Each frame is checked on its own.
-		const result = await runLayoutCommand(
-			['break-pane', '-d', '-s', frame.paneId],
-			run,
-		);
-		if (!result.error && result.status === 0) kept.push(frame);
-	}
+	await ensureParking(run);
+	const {using, toPark, stillParked} = shareFrames(
+		live.map(({paneId, tty}) => ({paneId, tty})),
+		await liveParkedFrames(run),
+		splits.length,
+	);
+	// New frames start while the old arrangement is still on screen.
+	const started = await startFrames(splits.length - using.length, run);
+	const onScreen = new Set(live.map(split => split.paneId));
+	const leaving = [...using, ...toPark].filter(frame =>
+		onScreen.has(frame.paneId),
+	);
+	const placed = await runEach(
+		leaving.map(frame => placeholderClientArgs(frame.tty)),
+		run,
+		innerTmuxArgs,
+	);
+	for (const [index, frame] of leaving.entries())
+		if (!placed[index]) await killPane(frame.paneId, run);
+	const ready = (frame: SplitFrame) =>
+		!onScreen.has(frame.paneId) || placed[leaving.indexOf(frame)]!;
+	const frames = [...using.filter(ready), ...started];
+	if (frames.length < splits.length)
+		frames.push(...(await startFrames(splits.length - frames.length, run)));
+	if (frames.length < splits.length)
+		throw new Error('Companion split frames did not start');
 
-	return kept;
+	const now = Date.now();
+	parkedFrames.push(
+		...toPark.filter(ready).map(frame => ({...frame, parkedAt: now})),
+		...stillParked,
+	);
+	scheduleParkedExpiry(run);
+	return {frames, leaving: leaving.filter(ready)};
 }
 
 /**
- * Shows `split` in a frame set aside from another arrangement: its nested
- * client moves to the split's session while out of sight, then the pane
- * joins the column where a new one would have opened. A frame that can't is
- * closed, and a new one opens instead.
+ * Takes the parked frames still running out of the parked list. A frame that
+ * exited is dropped: the system hands its tty name to the next terminal that
+ * opens, so switching that tty's client would move someone else's.
  */
-async function moveFrame(
-	frame: ShownSplit,
-	split: CompanionSplit,
-	join: string[],
+async function liveParkedFrames(run: AsyncTmuxRunner): Promise<ParkedFrame[]> {
+	const parked = parkedFrames.splice(0);
+	if (parked.length === 0) return parked;
+	const result = await runLayoutCommand(
+		[
+			'list-panes',
+			'-s',
+			'-t',
+			exactSessionTarget(parkingSession),
+			'-F',
+			`#{pane_id} ${CLIENT_TTY_FORMAT}`,
+		],
+		run,
+	);
+	const ttys = new Map(
+		result.stdout.split('\n').map(line => {
+			const [paneId = '', tty = ''] = line.split(' ');
+			return [paneId, tty] as const;
+		}),
+	);
+	return parked.filter(frame => ttys.get(frame.paneId) === frame.tty);
+}
+
+function placeholderClientArgs(tty: string): string[] {
+	return [
+		'switch-client',
+		'-c',
+		tty,
+		'-t',
+		exactSessionTarget(PARKING_PLACEHOLDER_SESSION),
+	];
+}
+
+/** Closes the `leaving` frames that didn't make it `out` of the column. */
+async function dropLostFrames(
+	leaving: SplitFrame[],
+	out: Set<string>,
 	run: AsyncTmuxRunner,
-): Promise<boolean> {
-	try {
-		await run(
-			innerTmuxArgs([
-				'switch-client',
-				'-c',
-				frame.tty,
-				'-t',
-				exactSessionTarget(split.session),
-				';',
-				...viewerSessionArgs(split.session, split.name),
-			]),
-		);
-		await run(['join-pane', '-d', ...join, '-s', frame.paneId]);
-		return true;
-	} catch (err) {
-		if (err instanceof Error && err.name === 'AbortError') throw err;
-		log.debug(
-			`Companion split frame ${frame.paneId} could not move; opening one`,
-		);
+): Promise<void> {
+	for (const frame of leaving) {
+		if (out.has(frame.paneId)) continue;
 		await killPane(frame.paneId, run);
-		return false;
+		const parked = parkedFrames.findIndex(each => each.paneId === frame.paneId);
+		if (parked !== -1) parkedFrames.splice(parked, 1);
 	}
 }
 
+function breakOutArgs({paneId}: SplitFrame): string[] {
+	return [
+		'break-pane',
+		'-d',
+		'-s',
+		paneId,
+		'-t',
+		exactSessionTarget(parkingSession),
+	];
+}
+
+/**
+ * Takes `frames` out of the companion column into the parking session in one
+ * tmux call, which tmux draws as one change. A frame whose split just closed
+ * is on its way out and stops the call there, so the rest go one at a time.
+ */
+async function breakOutFrames(
+	frames: SplitFrame[],
+	run: AsyncTmuxRunner,
+): Promise<SplitFrame[]> {
+	if (frames.length === 0) return [];
+	const batch = await runLayoutCommand(
+		joinCommands(frames.map(breakOutArgs)),
+		run,
+	);
+	if (!batch.error && batch.status === 0) return frames;
+	const parked = await sessionPaneIds(parkingSession, run);
+	const moved: SplitFrame[] = [];
+	for (const frame of frames) {
+		if (parked.has(frame.paneId)) {
+			moved.push(frame);
+			continue;
+		}
+
+		const result = await runLayoutCommand(breakOutArgs(frame), run);
+		if (!result.error && result.status === 0) moved.push(frame);
+	}
+
+	return moved;
+}
+
+async function sessionPaneIds(
+	session: string,
+	run: AsyncTmuxRunner,
+): Promise<Set<string>> {
+	const result = await runLayoutCommand(
+		['list-panes', '-s', '-t', exactSessionTarget(session), '-F', '#{pane_id}'],
+		run,
+	);
+	return new Set(result.stdout.split('\n').filter(Boolean));
+}
+
+function joinCommands(commands: string[][]): string[] {
+	return commands.flatMap((command, index) =>
+		index === 0 ? command : [';', ...command],
+	);
+}
+
+/**
+ * Runs `commands` in one tmux call, or each on its own when that fails, so
+ * one that can't run doesn't hold up the others. Each must be safe to run
+ * twice. Returns whether each one ran.
+ */
+async function runEach(
+	commands: string[][],
+	run: AsyncTmuxRunner,
+	server: (args: string[]) => string[] = args => args,
+): Promise<boolean[]> {
+	if (commands.length === 0) return [];
+	const batch = await runLayoutCommand(server(joinCommands(commands)), run);
+	if (!batch.error && batch.status === 0) return commands.map(() => true);
+	const ran: boolean[] = [];
+	for (const command of commands) {
+		const result = await runLayoutCommand(server(command), run);
+		ran.push(!result.error && result.status === 0);
+	}
+
+	return ran;
+}
+
+function scheduleParkedExpiry(run: AsyncTmuxRunner): void {
+	clearTimeout(parkedExpiry);
+	parkedExpiry = undefined;
+	const due = nextExpiry(parkedFrames);
+	if (due === null) return;
+	parkedExpiry = setTimeout(
+		() => {
+			void expireParkedFrames(run);
+		},
+		Math.max(0, due - Date.now()),
+	);
+	parkedExpiry.unref?.();
+}
+
+async function expireParkedFrames(run: AsyncTmuxRunner): Promise<void> {
+	for (const frame of expiredFrames(parkedFrames, Date.now())) {
+		parkedFrames.splice(parkedFrames.indexOf(frame), 1);
+		await killPane(frame.paneId, run);
+	}
+
+	scheduleParkedExpiry(run);
+}
+
+/**
+ * Removes the parking sessions of TUIs that are gone, which a restart or a
+ * crash leaves behind.
+ */
+export async function removeStaleParking(
+	run: AsyncTmuxRunner = runTmux,
+): Promise<void> {
+	const sessions = await runLayoutCommand(
+		['list-sessions', '-F', '#{session_name}'],
+		run,
+	);
+	for (const name of sessions.stdout.split('\n')) {
+		if (!name.startsWith(PARKING_SESSION_PREFIX)) continue;
+		const pid = Number(name.slice(PARKING_SESSION_PREFIX.length));
+		if (!Number.isInteger(pid) || pid === process.pid || processAlive(pid))
+			continue;
+		await runLayoutCommand(
+			['kill-session', '-t', exactSessionTarget(name)],
+			run,
+		);
+	}
+}
+
+function processAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === 'EPERM';
+	}
+}
+
+/** Where a split's pane joins the column: `cells` after the cut, below or right of `target`. */
+type SplitJoin = {
+	index: number;
+	across: boolean;
+	cells: number;
+	/** The split whose pane it is cut from, or null for the companion pane. */
+	target: number | null;
+};
+
+// The splits with a size come off the companion pane in the order they were
+// made, which rebuilds the arrangement they were asked for. The companion pane
+// is the grid's first cell. Each row comes off the one above it, then each
+// cell off the one left of it, the new pane taking the rest of the grid or of
+// the row.
+function splitJoins(
+	splits: CompanionSplit[],
+	plan: CompanionLayout,
+): SplitJoin[] {
+	const joins: SplitJoin[] = [];
+	const inGrid = new Map<string, number>();
+	for (const [index, placement] of plan.placements.entries()) {
+		if (placement.kind === 'grid')
+			inGrid.set(`${placement.row}:${placement.column}`, index);
+		else
+			joins.push({
+				index,
+				across: splits[index]!.split === 'right',
+				cells: placement.cells,
+				target: null,
+			});
+	}
+
+	const after = (lengths: number[]) =>
+		lengths.reduce((sum, length) => sum + length + 1, -1);
+	const cell = (row: number, column: number) =>
+		row === 0 && column === 0 ? null : inGrid.get(`${row}:${column}`)!;
+	for (let row = 1; row < plan.grid.length; row++)
+		joins.push({
+			index: cell(row, 0)!,
+			across: false,
+			cells: after(plan.grid.slice(row).map(each => each.height)),
+			target: cell(row - 1, 0),
+		});
+	for (const [row, {widths}] of plan.grid.entries())
+		for (let column = 1; column < widths.length; column++)
+			joins.push({
+				index: cell(row, column)!,
+				across: true,
+				cells: after(widths.slice(column)),
+				target: cell(row, column - 1),
+			});
+	return joins;
+}
+
+/**
+ * Shows `splits` laid out by `plan` in `frames`, one each, out of sight with
+ * their clients on the placeholder session. Every pane joins the column in one
+ * tmux call, which tmux draws as one change, and only then does each client
+ * move to its split's session, so each program is resized once, to its pane.
+ */
 async function showSplits(
 	companionViewerPaneId: string,
 	splits: CompanionSplit[],
 	plan: CompanionLayout,
 	run: AsyncTmuxRunner,
-	frames: ShownSplit[] = [],
+	{frames, leaving}: {frames: SplitFrame[]; leaving: SplitFrame[]},
 ): Promise<void> {
-	if (splits.length === 0) return;
-	// Features apply when a client attaches, so before the panes start.
-	await run(
-		innerTmuxArgs([
-			...frameTerminalFeaturesArgs(),
-			';',
-			...FRAME_ESCAPE_TIME_ARGS,
-		]),
-	);
-	const shown: ShownSplit[] = [];
-	// A new pane takes `cells` after the cut, below or right of `target`.
-	const open = async (
-		index: number,
-		across: boolean,
-		cells: number,
-		target: string,
-	): Promise<string> => {
-		const split = splits[index]!;
-		const place = [across ? '-h' : '-v', '-l', String(cells), '-t', target];
-		const entry = {
-			name: split.name,
-			session: split.session,
-			split: split.split,
-			order: split.order,
-			size: null,
-			stored: split.size,
-		};
-		const frame = frames.shift();
-		if (frame && (await moveFrame(frame, split, place, run))) {
-			shown[index] = {...entry, paneId: frame.paneId, tty: frame.tty};
-			return frame.paneId;
-		}
-
-		await run(innerTmuxArgs(viewerSessionArgs(split.session, split.name)));
-		const output = await run([
-			'split-window',
-			'-d',
-			...place,
-			'-P',
-			'-F',
-			'#{pane_id}',
-			frameHostCommand(nestedAttachCommand(split.session), split.name, 'close'),
-		]);
-		const paneId = output.trim();
-		shown[index] = {...entry, paneId, tty: ''};
-		return paneId;
-	};
-
-	// The splits with a size come off the companion pane in the order they
-	// were made, which rebuilds the arrangement they were asked for.
-	const inGrid = new Map<string, number>();
-	for (const [index, placement] of plan.placements.entries()) {
-		if (placement.kind === 'grid') {
-			inGrid.set(`${placement.row}:${placement.column}`, index);
-			continue;
-		}
-
-		await open(
-			index,
-			splits[index]!.split === 'right',
-			placement.cells,
-			companionViewerPaneId,
+	if (splits.length === 0) {
+		const out = new Set(
+			(await breakOutFrames(leaving, run)).map(frame => frame.paneId),
 		);
+		await dropLostFrames(leaving, out, run);
+		return;
+	}
+	const shown: ShownSplit[] = splits.map((split, index) => ({
+		name: split.name,
+		session: split.session,
+		split: split.split,
+		order: split.order,
+		paneId: frames[index]!.paneId,
+		tty: frames[index]!.tty,
+		size: null,
+		stored: split.size,
+	}));
+	const joinArgs = ({index, across, cells, target}: SplitJoin) => [
+		'join-pane',
+		'-d',
+		across ? '-h' : '-v',
+		'-l',
+		String(cells),
+		'-t',
+		target === null ? companionViewerPaneId : shown[target]!.paneId,
+		'-s',
+		shown[index]!.paneId,
+	];
+	const joins = splitJoins(splits, plan);
+	// The frames leave and join in one call, so main never fills the column.
+	const batch = await runLayoutCommand(
+		joinCommands([...leaving.map(breakOutArgs), ...joins.map(joinArgs)]),
+		run,
+	);
+	if (batch.error || batch.status !== 0) {
+		// A frame that exited stops the call where it stood. The ones after it
+		// go one at a time, and a split whose frame can't join gets a new one.
+		const out = new Set(
+			(await breakOutFrames(leaving, run)).map(frame => frame.paneId),
+		);
+		await dropLostFrames(leaving, out, run);
+		const inColumn = await windowPaneIds(companionViewerPaneId, run);
+		for (const join of joins) {
+			const split = shown[join.index]!;
+			if (inColumn.has(split.paneId)) continue;
+			const result = await runLayoutCommand(joinArgs(join), run);
+			if (!result.error && result.status === 0) continue;
+			await killPane(split.paneId, run);
+			const [frame] = await startFrames(1, run);
+			if (!frame) throw new Error(`No frame for companion split ${split.name}`);
+			Object.assign(split, frame);
+			await run(joinArgs(join));
+		}
 	}
 
-	// The companion pane is the grid's first cell. Each row comes off the one
-	// above it, then each cell off the one left of it, the new pane taking
-	// the rest of the grid or of the row.
-	const after = (lengths: number[]) =>
-		lengths.reduce((sum, length) => sum + length + 1, -1);
-	const rowStarts = [companionViewerPaneId];
-	for (let row = 1; row < plan.grid.length; row++)
-		rowStarts.push(
-			await open(
-				inGrid.get(`${row}:0`)!,
-				false,
-				after(plan.grid.slice(row).map(each => each.height)),
-				rowStarts.at(-1)!,
-			),
-		);
-	for (const [row, {widths}] of plan.grid.entries()) {
-		let left = rowStarts[row]!;
-		for (let column = 1; column < widths.length; column++)
-			left = await open(
-				inGrid.get(`${row}:${column}`)!,
-				true,
-				after(widths.slice(column)),
-				left,
-			);
+	await clientsSized(companionViewerPaneId, shown, run);
+	const switched = await runEach(
+		[
+			...splits.map(split => viewerSessionArgs(split.session, split.name)),
+			...shown.map(split => [
+				'switch-client',
+				'-c',
+				split.tty,
+				'-t',
+				exactSessionTarget(split.session),
+			]),
+		],
+		run,
+		innerTmuxArgs,
+	);
+	for (const [index, split] of shown.entries()) {
+		if (switched[splits.length + index]) continue;
+		// Its client is gone: the frame starts again on the split's session.
+		await run([
+			'respawn-pane',
+			'-k',
+			'-t',
+			split.paneId,
+			frameHostCommand(nestedAttachCommand(split.session), split.name, 'close'),
+		]);
+		split.tty = '';
 	}
 
 	shownSplits.push(...shown);
-	// The tty waits overlap, so several splits open as fast as one.
 	await Promise.all(
 		shownSplits
 			.filter(split => !split.tty)
@@ -3265,6 +3583,121 @@ async function showSplits(
 				split.tty = await awaitViewerClientTty(split.paneId, run);
 			}),
 	);
+}
+
+// A frame resizes its nested client a moment after its pane is resized. A
+// client moved to its split before then would resize the split's program
+// to the frame's old size first.
+const CLIENT_RESIZE_WAIT_MS = 500;
+const CLIENT_RESIZE_POLL_MS = 15;
+
+/** Waits until each split's client is its pane's size inside the frame. */
+async function clientsSized(
+	companionViewerPaneId: string,
+	splits: ShownSplit[],
+	run: AsyncTmuxRunner,
+): Promise<void> {
+	const panes = await runLayoutCommand(
+		[
+			'list-panes',
+			'-t',
+			companionViewerPaneId,
+			'-F',
+			'#{pane_id} #{pane_width} #{pane_height}',
+		],
+		run,
+	);
+	const wanted = new Map<string, string>();
+	for (const line of panes.stdout.split('\n')) {
+		const [paneId, cols, rows] = line.split(' ');
+		const split = splits.find(each => each.paneId === paneId);
+		if (split)
+			wanted.set(
+				split.tty,
+				`${Number(cols) - PANE_FRAME_SIZE}x${Number(rows) - PANE_FRAME_SIZE}`,
+			);
+	}
+
+	const deadline = Date.now() + CLIENT_RESIZE_WAIT_MS;
+	while (Date.now() < deadline) {
+		const clients = await runLayoutCommand(
+			innerTmuxArgs([
+				'list-clients',
+				'-F',
+				'#{client_tty} #{client_width}x#{client_height}',
+			]),
+			run,
+		);
+		const sizes = new Map(
+			clients.stdout.split('\n').map(line => {
+				const [tty = '', size = ''] = line.split(' ');
+				return [tty, size] as const;
+			}),
+		);
+		if ([...wanted].every(([tty, size]) => sizes.get(tty) === size)) return;
+		await delay(CLIENT_RESIZE_POLL_MS);
+	}
+
+	log.debug('Companion split clients did not take their sizes in time');
+}
+
+/**
+ * Starts `count` frames in the parking session, each client on the
+ * placeholder session, and waits until each has its client. A frame resized
+ * before its renderer is up keeps its first size, so none is moved earlier.
+ */
+async function startFrames(
+	count: number,
+	run: AsyncTmuxRunner,
+): Promise<SplitFrame[]> {
+	if (count <= 0) return [];
+	// Features apply when a client attaches, so before the frames start.
+	await run(
+		innerTmuxArgs([
+			...frameTerminalFeaturesArgs(),
+			';',
+			...FRAME_ESCAPE_TIME_ARGS,
+		]),
+	);
+	const command = frameHostCommand(
+		nestedAttachCommand(PARKING_PLACEHOLDER_SESSION),
+		'',
+		'close',
+	);
+	const output = await run(
+		joinCommands(
+			Array.from({length: count}, () => [
+				'new-window',
+				'-d',
+				'-t',
+				exactSessionTarget(parkingSession),
+				'-P',
+				'-F',
+				'#{pane_id}',
+				command,
+			]),
+		),
+	);
+	const paneIds = output.split('\n').filter(Boolean);
+	const frames = await Promise.all(
+		paneIds.map(async paneId => ({
+			paneId,
+			tty: await awaitViewerClientTty(paneId, run),
+		})),
+	);
+	for (const frame of frames) if (!frame.tty) await killPane(frame.paneId, run);
+	return frames.filter(frame => frame.tty);
+}
+
+async function windowPaneIds(
+	paneId: string,
+	run: AsyncTmuxRunner,
+): Promise<Set<string>> {
+	const result = await runLayoutCommand(
+		['list-panes', '-t', paneId, '-F', '#{pane_id}'],
+		run,
+	);
+	return new Set(result.stdout.split('\n').filter(Boolean));
 }
 
 async function innerSessionExistsAsync(

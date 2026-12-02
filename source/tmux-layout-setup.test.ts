@@ -240,6 +240,7 @@ tmuxTest(
 			},
 			layoutTmux: defaultOuterTmuxRunner,
 			splitPanes: () => [],
+			parkingSession: 'pappardelle_parked-1',
 		});
 		expect(await passthrough()).toBe('');
 		expect(await railHooks()).toStrictEqual([]);

@@ -19,6 +19,9 @@ import {getRepoName} from './config.ts';
 import {
 	companionSplitPaneIds,
 	createCompanionSplit,
+	parkedFramePaneIds,
+	parkingSession,
+	removeStaleParking,
 	storedIdentity,
 	measureCompanionColumnWidth,
 	rebuildLayout,
@@ -56,8 +59,16 @@ const innerTmux = async (...args: string[]) => out('-S', inner, ...args);
 const display = async (paneId: string, format: string) =>
 	out('display-message', '-p', '-t', paneId, format);
 
+/** The panes of the TUI's own window, without the frames parked elsewhere. */
 async function outerPanes(): Promise<string[]> {
-	const panes = await out('list-panes', '-a', '-F', '#{pane_id}');
+	const panes = await out(
+		'list-panes',
+		'-s',
+		'-t',
+		'=fixture:',
+		'-F',
+		'#{pane_id}',
+	);
 	return panes.split('\n');
 }
 
@@ -241,9 +252,21 @@ tmuxTest(
 		});
 		expect(companionSplitPaneIds()).toStrictEqual([]);
 		expect(await paneCount()).toBe(3);
+		// With no splits to show, the frames wait parked, their clients on the
+		// placeholder, for the next space that has some.
+		expect(parkedFramePaneIds()).toStrictEqual(splitPanes);
+		expect(await clientSessions()).toStrictEqual([]);
 
+		// A parked frame that exited is not reused: its tty may already be
+		// another terminal's.
+		const exited = splitPanes.at(-1)!;
+		await run(['kill-pane', '-t', exited]);
 		expect(await syncCompanionSplits(layout, b, {run})).toBe('applied');
 		const reopened = companionSplitPaneIds();
+		expect(reopened.slice(0, -1)).toStrictEqual(splitPanes.slice(0, -1));
+		expect(reopened).toHaveLength(splitPanes.length);
+		expect(reopened).not.toContain(exited);
+		expect(parkedFramePaneIds()).toStrictEqual([]);
 		const dragged = await paneSize(reopened[0]!);
 		expect(dragged.h).toBe(8);
 
@@ -441,13 +464,12 @@ tmuxTest(
 
 		// A new column width or window height resizes the grid's panes in
 		// place, every cell at its new size.
-		// It keeps its shape: panes can't move between rows.
+		// A grid that comes out with other columns moves its frames into them.
 		const gridAt = async (height: number) => {
 			const width = (await measureCompanionColumnWidth(layout, run))!;
 			return companionLayout(
 				Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
 				{width, height},
-				grid[0]!.widths.length,
 			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height})));
 		};
 		const gridSizes2 = async (panes: string[]) =>
@@ -473,12 +495,15 @@ tmuxTest(
 		// Another space's splits move the frames already running into their
 		// arrangement, each frame showing its new split, and close the rest.
 		const windows = async () =>
-			(await out('list-windows', '-a', '-F', '#{window_id}')).split('\n');
+			(
+				await out('list-windows', '-t', '=fixture:', '-F', '#{window_id}')
+			).split('\n');
 		const windowsBefore = await windows();
 		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
 		const moved = companionSplitPaneIds();
 		expect(moved).toStrictEqual(gridPanes.slice(0, 2));
 		expect(await paneCount()).toBe(5);
+		expect(parkedFramePaneIds()).toStrictEqual(gridPanes.slice(2));
 		expect(await windows()).toStrictEqual(windowsBefore);
 		expect(await clientSessions()).toStrictEqual([
 			session(a, 'logs'),
@@ -494,10 +519,11 @@ tmuxTest(
 		);
 		expect((await paneSize(moved[0]!)).h).toBe(Math.floor((37 * 30) / 100));
 
-		// More splits than frames: the frames move and new ones open beside them.
+		// More splits than shown frames: the parked frames come back too.
 		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
 		const refilled = companionSplitPaneIds();
-		expect(moved.every(id => refilled.includes(id))).toBe(true);
+		expect([...refilled].sort()).toStrictEqual([...gridPanes].sort());
+		expect(parkedFramePaneIds()).toStrictEqual([]);
 		expect(refilled.length).toBe(5);
 		expect(await windows()).toStrictEqual(windowsBefore);
 		expect(await gridSizes2(refilled)).toStrictEqual(
@@ -505,6 +531,35 @@ tmuxTest(
 				Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
 				{width: (await measureCompanionColumnWidth(layout, run))!, height: 37},
 			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height}))),
+		);
+
+		// A split closing frees no other frame: the rest stay, none is parked
+		// and none starts, even before the closed one's frame has exited.
+		await innerTmux('kill-session', '-t', `=${session(c, 'g2')}:`);
+		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		expect(companionSplitPaneIds()).toStrictEqual(
+			refilled.filter((_, index) => index !== 1),
+		);
+		expect(parkedFramePaneIds()).toStrictEqual([]);
+
+		// A TUI that's gone leaves its parked frames; the next one removes them.
+		await run([
+			'new-session',
+			'-d',
+			'-s',
+			'pappardelle_parked-999999',
+			'sleep 600',
+		]);
+		// A repo whose name starts like a parking session keeps its TUI.
+		await run(['new-session', '-d', '-s', 'pappardelle-parked-x', 'sleep 600']);
+		await removeStaleParking(run);
+		const parkingSessions = (
+			await out('list-sessions', '-F', '#{session_name}')
+		)
+			.split('\n')
+			.filter(name => name.includes('parked-'));
+		expect(parkingSessions.sort()).toStrictEqual(
+			['pappardelle-parked-x', parkingSession].sort(),
 		);
 
 		// The companion pane closes when the shell left in it exits, and its
