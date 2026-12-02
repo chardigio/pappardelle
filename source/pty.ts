@@ -43,9 +43,9 @@ int sigprocmask(int, const void *, void *);
 #define TAKE_TTY 0x540EUL
 #define SET_MASK 2
 #endif
-int pty_open(int *master, int *slave, unsigned short *size) {
+int pty_open(int *master, int *slave, char *name, unsigned short *size) {
 	struct winsize w = {size[0], size[1], size[2], size[3]};
-	return openpty(master, slave, 0, 0, &w);
+	return openpty(master, slave, name, 0, &w);
 }
 int pty_get_size(int fd, unsigned short *size) {
 	struct winsize w;
@@ -99,7 +99,7 @@ function loadShim() {
 			source,
 			library: process.platform === 'darwin' ? [] : ['util'],
 			symbols: {
-				pty_open: {args: ['ptr', 'ptr', 'ptr'], returns: 'int'},
+				pty_open: {args: ['ptr', 'ptr', 'ptr', 'ptr'], returns: 'int'},
 				pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
 				pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
 				pty_spawn: {args: ['int', 'int', 'ptr'], returns: 'int'},
@@ -136,14 +136,24 @@ export function windowSize(fd: number): WindowSize | undefined {
 	return {rows, cols, xPixels, yPixels};
 }
 
-export type Pty = {master: number; slave: number};
+/** `name` is the program's side, such as /dev/ttys012. */
+export type Pty = {master: number; slave: number; name: string};
 
 export function openPty(size: WindowSize): Pty {
 	const master = new Int32Array(1);
 	const slave = new Int32Array(1);
-	if (libc().pty_open(ptr(master), ptr(slave), ptr(toWords(size))) !== 0)
+	// openpty writes at most the system's path limit, far under this.
+	const name = new Uint8Array(1024);
+	if (
+		libc().pty_open(ptr(master), ptr(slave), ptr(name), ptr(toWords(size))) !==
+		0
+	)
 		throw new Error('openpty failed');
-	return {master: master[0]!, slave: slave[0]!};
+	return {
+		master: master[0]!,
+		slave: slave[0]!,
+		name: Buffer.from(name.subarray(0, name.indexOf(0))).toString(),
+	};
 }
 
 /** Resizes the pty; its program gets SIGWINCH. */
@@ -210,6 +220,8 @@ async function writeAsync(
 
 export class PtyProcess {
 	readonly pid: number;
+	/** The pty's side the program has, such as /dev/ttys012. */
+	readonly ttyName: string;
 	/** Resolves to the exit status once the program has exited. */
 	readonly exited: Promise<number>;
 	private readonly pty: Pty;
@@ -224,6 +236,7 @@ export class PtyProcess {
 		onData: (bytes: Buffer) => void,
 	) {
 		this.pty = openPty(size);
+		this.ttyName = this.pty.name;
 		this.pid = spawnOnPty(this.pty, argv);
 		const output = createReadStream('', {
 			fd: this.pty.master,

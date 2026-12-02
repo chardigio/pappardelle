@@ -1,0 +1,19 @@
+import {setTimeout as delay} from 'node:timers/promises';
+import {test, expect} from 'bun:test';
+import {paneCommand} from './proxied-program.ts';
+import {PtyProcess} from './pty.ts';
+import {teardown} from '../test/helpers/teardown.ts';
+
+test("a proxied pane runs the program in its pty's foreground, not the proxy", async () => {
+	const program = new PtyProcess(
+		['/bin/sh', '-c', 'sleep 30'],
+		{rows: 24, cols: 80, xPixels: 0, yPixels: 0},
+		() => undefined,
+	);
+	teardown(() => {
+		program.kill('SIGKILL');
+	});
+	await delay(300);
+	expect(paneCommand('pappardelle', program.ttyName)).toBe('sleep');
+	expect(paneCommand('zsh', '')).toBe('zsh');
+});

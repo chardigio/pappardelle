@@ -10,6 +10,7 @@ import process from 'node:process';
 import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
+import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {PtyProcess, windowSize} from './pty.ts';
 
 const STDIN = 0;
@@ -31,6 +32,19 @@ const program = new PtyProcess(
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
 	bytes => process.stdout.write(rewrite(bytes)),
 );
+if (process.env['TMUX_PANE'])
+	Bun.spawn(
+		[
+			'tmux',
+			'set-option',
+			'-p',
+			'-t',
+			process.env['TMUX_PANE'],
+			PROGRAM_TTY_OPTION,
+			program.ttyName,
+		],
+		{stdio: ['ignore', 'ignore', 'ignore']},
+	);
 process.stdin.on('data', (chunk: Buffer) => {
 	program.write(chunk);
 });

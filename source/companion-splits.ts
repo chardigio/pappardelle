@@ -6,6 +6,7 @@
 // that axis, and @pappa_order when it was made, so the TUI replays the splits
 // in the order they were made.
 
+import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {parsePaneWidth, type PaneWidth} from './layout-sizing.ts';
 
 /** The name of the companion's own pane, which the session starts with. */
@@ -55,6 +56,8 @@ export type CompanionSplit = {
 	order: number;
 	paneId: string;
 	command: string;
+	/** The tty its graphics proxy runs the program on, or empty. */
+	programTty: string;
 	width: number;
 	height: number;
 	/** A viewer has it attached, which is the TUI showing it. */
@@ -82,6 +85,7 @@ const LIST_FIELDS = [
 	'#{pane_height}',
 	'#{session_attached}',
 	`#{${SPLIT_OPTION.seeded}}`,
+	`#{${PROGRAM_TTY_OPTION}}`,
 	'#{pane_start_command}',
 ];
 
@@ -113,6 +117,7 @@ export function parseCompanionListing(
 			height,
 			attached,
 			seeded,
+			programTty,
 			...start
 		] = line.split('\t');
 		if (session === companionSession) companion = {seeded: Boolean(seeded)};
@@ -125,6 +130,7 @@ export function parseCompanionListing(
 			order: Number(order) || 0,
 			paneId: paneId ?? '',
 			command: command ?? '',
+			programTty: programTty ?? '',
 			width: Number(width),
 			height: Number(height),
 			shown: Number(attached) > 0,
