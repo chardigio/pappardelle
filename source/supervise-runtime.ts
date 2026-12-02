@@ -61,15 +61,19 @@ const execFileAsync = promisify(execFile);
 export const AGY_QUOTA_TIMEOUT_MS = 10_000;
 
 /**
- * Strip `PAPPARDELLE_*` and `TMUX*` so `agy -p /quota` does not trigger
- * session-recording hooks or interact with the caller's tmux session.
+ * Strip `PAPPARDELLE_*`, `TMUX*`, and `REX_*` so `agy -p /quota` does not
+ * trigger session-recording hooks or interact with the caller's tmux/Rex
+ * session.
  */
 export function sanitizedAgyEnv(
 	env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
 	return Object.fromEntries(
 		Object.entries(env).filter(
-			([name]) => !name.startsWith('PAPPARDELLE_') && !name.startsWith('TMUX'),
+			([name]) =>
+				!name.startsWith('PAPPARDELLE_') &&
+				!name.startsWith('TMUX') &&
+				!name.startsWith('REX_'),
 		),
 	);
 }
