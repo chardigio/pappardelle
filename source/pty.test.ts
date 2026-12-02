@@ -17,7 +17,9 @@ const size = {rows: 40, cols: 120, xPixels: 1680, yPixels: 1280};
 
 async function run(pty: Pty, argv: string[], input?: string) {
 	let output = '';
-	const reader = createReadStream('', {fd: pty.master, autoClose: false});
+	// The reader owns the master: Bun closes it on destroy whatever autoClose
+	// says, and closing it again could close a descriptor opened since.
+	const reader = createReadStream('', {fd: pty.master});
 	reader.on('data', chunk => {
 		output += Buffer.from(chunk).toString();
 	});
@@ -36,7 +38,6 @@ async function run(pty: Pty, argv: string[], input?: string) {
 
 	await delay(100);
 	reader.destroy();
-	closeSync(pty.master);
 	closeSync(pty.slave);
 	return {output, status};
 }

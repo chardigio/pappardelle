@@ -121,7 +121,17 @@ tmuxTest(
 		tmux(outer, 'set', '-g', 'status', 'off');
 
 		const client = openPty(terminal(42, 10));
-		const pid = spawnOnPty(client, ['tmux', '-S', outer, 'attach', '-t', 'y']);
+		// A CI runner has no TERM, or 'dumb', which tmux won't attach to.
+		const pid = spawnOnPty(client, [
+			'env',
+			'TERM=xterm-256color',
+			'tmux',
+			'-S',
+			outer,
+			'attach',
+			'-t',
+			'y',
+		]);
 		try {
 			// The frame's border takes a column and a row on each side.
 			expect(await innerPaneSize(40 * cell.width)).toStrictEqual(

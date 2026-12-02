@@ -6,7 +6,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 
 test("a proxied pane runs the program in its pty's foreground, not the proxy", async () => {
 	const program = new PtyProcess(
-		['/bin/sh', '-c', 'sleep 30'],
+		['/bin/sh', '-c', 'exec sleep 30'],
 		{rows: 24, cols: 80, xPixels: 0, yPixels: 0},
 		() => undefined,
 	);
