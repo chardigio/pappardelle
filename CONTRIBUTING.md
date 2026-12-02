@@ -90,9 +90,9 @@ A `TerminalBackend` has three parts:
 
 - `runtime` (`TerminalRuntime`): starts, lists, reads, types into and kills a space's programs, with `companionPanes` for the companion and its splits. It needs no screen: CLI verbs, `idow`, timers and supervision use only the runtime
 - `layout` (`LayoutHost`): enters the rail's screen; its `setup` returns the `LayoutSession` the TUI shows spaces through. Only the TUI uses it
-- `railTools` (`RailTools`, or null): restarting the rail and listing or watching its panes from outside the TUI. tmux only
+- `railTools` (`RailTools`, or null): restarting the rail and listing or watching its panes from outside the TUI. tmux and rex
 
-The adapters: tmux in `tmux-runtime.ts`, `tmux-companion-panes.ts`, `tmux-host.ts` and `tmux-rail-tools.ts`; herdr-core, shared by both herdr backends, in `herdr/runtime.ts` and `herdr/companion-panes.ts`; the hosts in `herdr/herdr-host.ts` and `herdr/app-host.ts`; Rex in `rex/runtime.ts`, `rex/companion-panes.ts` and `rex/host.ts`. Rules that hold for every backend live above the port: the send rule (`agent-send.ts`), the layout plan (`planLayout` in `layout-plan.ts`) and companion split seeding (`companion.ts`).
+The adapters: tmux in `tmux-runtime.ts`, `tmux-companion-panes.ts`, `tmux-host.ts` and `tmux-rail-tools.ts`; herdr-core, shared by both herdr backends, in `herdr/runtime.ts` and `herdr/companion-panes.ts`; the hosts in `herdr/herdr-host.ts` and `herdr/app-host.ts`; Rex in `rex/runtime.ts`, `rex/companion-panes.ts`, `rex/host.ts` and `rex/rail-tools.ts`. Rules that hold for every backend live above the port: the send rule (`agent-send.ts`), the layout plan (`planLayout` in `layout-plan.ts`) and companion split seeding (`companion.ts`).
 
 To add a backend:
 
