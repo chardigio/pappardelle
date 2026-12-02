@@ -186,6 +186,10 @@ export const NO_PANE_OVERHEAD: PaneOverhead = {width: 0, height: 0};
 
 type Axis = 'width' | 'height';
 
+function axisOf(split: SplitDirection): Axis {
+	return split === 'right' ? 'width' : 'height';
+}
+
 /**
  * Each split's size in cells along its axis, in the order the splits are
  * made. Each split comes off main, so main shrinks as they're made: a size
@@ -200,8 +204,6 @@ export function splitTargets(
 	column: {width: number; height: number},
 	overhead: PaneOverhead,
 ): number[] {
-	const axisOf = (split: SplitDirection): Axis =>
-		split === 'right' ? 'width' : 'height';
 	const gap = (axis: Axis) => 1 + overhead[axis];
 	const sized = place(splits, column, gap, () => 0);
 	const unsized = {width: 0, height: 0};
@@ -230,7 +232,7 @@ function place(
 	const main = {...column};
 	const shares = {width: unsizedShare('width'), height: unsizedShare('height')};
 	const cells = splits.map(({split, size}) => {
-		const axis: Axis = split === 'right' ? 'width' : 'height';
+		const axis = axisOf(split);
 		if (size === null && shares[axis] === 0) return 0;
 		// Every split costs main the gap between them as well as its own cells.
 		const room = main[axis] - gap(axis) - MIN_MAIN_PANE[axis];

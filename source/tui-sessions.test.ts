@@ -368,11 +368,11 @@ function ownHarness(
 	};
 }
 
-// Left set, the window's options keep the sous-chef key acting in the shell
-// the user is returned to.
 // Quitting closes the frames parked for later spaces first.
 const PARKING_CLOSED = ['kill-session', '-t', '=pappardelle_parked-1:'];
 
+// Left set, the window's options keep the sous-chef key acting in the shell
+// the user is returned to.
 const SOUS_CHEF_CLEARED = [
 	'set-option',
 	'-w',

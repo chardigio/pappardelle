@@ -121,6 +121,7 @@ const runTmux: AsyncTmuxRunner = async args => {
 		clearTimeout(timer);
 	}
 };
+import {isPidAlive} from './file-lock.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	checkAgentProfile,
@@ -2670,11 +2671,7 @@ export async function showInViewers(
 			// Listed with the setup only when there is a session, and so a server.
 			if (sessionSetup.length > 0)
 				splitListing = await run(
-					innerTmuxArgs(
-						[...sessionSetup, SPLIT_LIST_ARGS].flatMap((args, index) =>
-							index === 0 ? args : [';', ...args],
-						),
-					),
+					innerTmuxArgs(joinCommands([...sessionSetup, SPLIT_LIST_ARGS])),
 				);
 
 			const attach = async (
@@ -3323,7 +3320,10 @@ async function breakOutFrames(
 		run,
 	);
 	if (!batch.error && batch.status === 0) return frames;
-	const parked = await sessionPaneIds(parkingSession, run);
+	const parked = await paneIdsIn(
+		['-s', '-t', exactSessionTarget(parkingSession)],
+		run,
+	);
 	const moved: SplitFrame[] = [];
 	for (const frame of frames) {
 		if (parked.has(frame.paneId)) {
@@ -3336,17 +3336,6 @@ async function breakOutFrames(
 	}
 
 	return moved;
-}
-
-async function sessionPaneIds(
-	session: string,
-	run: AsyncTmuxRunner,
-): Promise<Set<string>> {
-	const result = await runLayoutCommand(
-		['list-panes', '-s', '-t', exactSessionTarget(session), '-F', '#{pane_id}'],
-		run,
-	);
-	return new Set(result.stdout.split('\n').filter(Boolean));
 }
 
 function joinCommands(commands: string[][]): string[] {
@@ -3363,7 +3352,7 @@ function joinCommands(commands: string[][]): string[] {
 async function runEach(
 	commands: string[][],
 	run: AsyncTmuxRunner,
-	server: (args: string[]) => string[] = args => args,
+	server: (args: string[]) => string[],
 ): Promise<boolean[]> {
 	if (commands.length === 0) return [];
 	const batch = await runLayoutCommand(server(joinCommands(commands)), run);
@@ -3414,21 +3403,12 @@ export async function removeStaleParking(
 	for (const name of sessions.stdout.split('\n')) {
 		if (!name.startsWith(PARKING_SESSION_PREFIX)) continue;
 		const pid = Number(name.slice(PARKING_SESSION_PREFIX.length));
-		if (!Number.isInteger(pid) || pid === process.pid || processAlive(pid))
+		if (!Number.isInteger(pid) || pid === process.pid || isPidAlive(pid))
 			continue;
 		await runLayoutCommand(
 			['kill-session', '-t', exactSessionTarget(name)],
 			run,
 		);
-	}
-}
-
-function processAlive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		return (error as NodeJS.ErrnoException).code === 'EPERM';
 	}
 }
 
@@ -3540,7 +3520,7 @@ async function showSplits(
 			(await breakOutFrames(leaving, run)).map(frame => frame.paneId),
 		);
 		await dropLostFrames(leaving, out, run);
-		const inColumn = await windowPaneIds(companionViewerPaneId, run);
+		const inColumn = await paneIdsIn(['-t', companionViewerPaneId], run);
 		for (const join of joins) {
 			const split = shown[join.index]!;
 			if (inColumn.has(split.paneId)) continue;
@@ -3696,12 +3676,13 @@ async function startFrames(
 	return frames.filter(frame => frame.tty);
 }
 
-async function windowPaneIds(
-	paneId: string,
+/** The panes in `target`: a window's, or with `-s` a whole session's. */
+async function paneIdsIn(
+	target: string[],
 	run: AsyncTmuxRunner,
 ): Promise<Set<string>> {
 	const result = await runLayoutCommand(
-		['list-panes', '-t', paneId, '-F', '#{pane_id}'],
+		['list-panes', ...target, '-F', '#{pane_id}'],
 		run,
 	);
 	return new Set(result.stdout.split('\n').filter(Boolean));

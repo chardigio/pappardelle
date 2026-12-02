@@ -5,6 +5,7 @@
 
 import {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
+import {constants} from 'node:os';
 import process from 'node:process';
 import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
@@ -59,7 +60,7 @@ function finish(status: number): never {
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
 	process.on(signal, () => {
 		program.kill(signal);
-		finish(128 + (signal === 'SIGHUP' ? 1 : 15));
+		finish(128 + constants.signals[signal]);
 	});
 
 finish(await program.exited);
