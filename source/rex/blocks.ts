@@ -405,17 +405,29 @@ export async function resolveRepoSession(
  * `foreground.cwd` and prints `Last login:`), while `launchArgv` already
  * hands control back to the user's login shell when the command exits.
  */
-export function buildRexCommand(launch: PreparedLaunch): string[] {
+export function buildRexCommand(
+	launch: PreparedLaunch,
+	wrapperPrefix?: readonly string[],
+): string[] {
 	const argv = launchArgv(launch);
 	const base =
 		argv.length > 0 ? argv : [process.env['SHELL'] || '/bin/sh', '-l'];
+	const wrapped =
+		wrapperPrefix && wrapperPrefix.length > 0
+			? [...wrapperPrefix, ...base]
+			: base;
 	const envPairs = Object.entries(launch.env).map(
 		([key, value]) => `${key}=${value}`,
 	);
-	return envPairs.length > 0 ? ['/usr/bin/env', ...envPairs, ...base] : base;
+	return envPairs.length > 0
+		? ['/usr/bin/env', ...envPairs, ...wrapped]
+		: wrapped;
 }
 
-export function terminalBlockOptions(launch: PreparedLaunch): {
+export function terminalBlockOptions(
+	launch: PreparedLaunch,
+	wrapperPrefix?: readonly string[],
+): {
 	shell: 'none';
 	login: false;
 	cwd: string;
@@ -425,13 +437,17 @@ export function terminalBlockOptions(launch: PreparedLaunch): {
 		shell: 'none',
 		login: false,
 		cwd: launch.cwd,
-		command: buildRexCommand(launch),
+		command: buildRexCommand(launch, wrapperPrefix),
 	};
 }
 
 export async function createDetachedBlock(
 	sessionId: string,
-	input: {label: string; launch: PreparedLaunch},
+	input: {
+		label: string;
+		launch: PreparedLaunch;
+		wrapperPrefix?: readonly string[];
+	},
 	client: RexClient,
 ): Promise<RexResult<string>> {
 	const created = await client.call<{block_id?: string | null}>(
@@ -439,7 +455,7 @@ export async function createDetachedBlock(
 		{
 			flavor: REX_TERMINAL_FLAVOR,
 			label: input.label,
-			options: terminalBlockOptions(input.launch),
+			options: terminalBlockOptions(input.launch, input.wrapperPrefix),
 		},
 		{sessionId},
 	);
