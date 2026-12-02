@@ -11,8 +11,8 @@ import {
 	createReadStream,
 	mkdtempSync,
 	rmSync,
+	write as fsWrite,
 	writeFileSync,
-	writeSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -175,11 +175,48 @@ export function exitStatus(pid: number): number | undefined {
  * A program running on a pty of its own, read and written like Bun's
  * terminal-backed subprocess but with the pixel size kept in its window size.
  */
+async function writeAll(fd: number, bytes: Uint8Array): Promise<void> {
+	let offset = 0;
+	try {
+		while (offset < bytes.length) {
+			// eslint-disable-next-line no-await-in-loop -- Each write takes what the last one left.
+			const written = await writeAsync(fd, bytes, offset);
+			offset += written;
+		}
+	} catch {
+		// The program has exited and closed the pty.
+	}
+}
+
+async function writeAsync(
+	fd: number,
+	bytes: Uint8Array,
+	offset: number,
+): Promise<number> {
+	return new Promise((resolve, reject) => {
+		fsWrite(
+			fd,
+			bytes,
+			offset,
+			bytes.length - offset,
+			null,
+			(error, written) => {
+				if (error) reject(error);
+				else resolve(written);
+			},
+		);
+	});
+}
+
 export class PtyProcess {
 	readonly pid: number;
 	/** Resolves to the exit status once the program has exited. */
 	readonly exited: Promise<number>;
 	private readonly pty: Pty;
+	// A program that isn't reading its input fills the pty, and a write then
+	// blocks. Off the event loop, its output is still read meanwhile, which
+	// is what a program blocked writing output needs before it reads again.
+	private writing: Promise<void> = Promise.resolve();
 
 	constructor(
 		argv: string[],
@@ -214,9 +251,9 @@ export class PtyProcess {
 	}
 
 	write(data: string | Uint8Array): void {
-		writeSync(
-			this.pty.master,
-			typeof data === 'string' ? Buffer.from(data) : data,
+		const bytes = typeof data === 'string' ? Buffer.from(data) : data;
+		this.writing = this.writing.then(async () =>
+			writeAll(this.pty.master, bytes),
 		);
 	}
 

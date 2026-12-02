@@ -77,6 +77,27 @@ test('a program on the pty dies of a broken pipe, as in any terminal', () => {
 	expect(stdout).not.toContain('Broken pipe');
 });
 
+// A program in raw mode that isn't reading leaves its input to fill up; in
+// cooked mode the pty drops what doesn't fit instead.
+test("input a program isn't reading doesn't stop its output being read", () => {
+	const script = `
+		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		let read = 0;
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; yes'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => { read += bytes.length; });
+		setTimeout(() => {
+			program.write('x'.repeat(200_000));
+			const before = read;
+			setTimeout(() => { process.stdout.write(String(read - before)); program.kill('SIGKILL'); process.exit(0); }, 300);
+		}, 300);
+	`;
+	const {stdout} = spawnSync(process.execPath, ['-e', script], {
+		encoding: 'utf8',
+		timeout: 3000,
+		killSignal: 'SIGKILL',
+	});
+	expect(Number(stdout)).toBeGreaterThan(0);
+});
+
 test("the pty is the program's controlling terminal, so Ctrl-C interrupts it", async () => {
 	const {status} = await run(
 		openPty(size),
