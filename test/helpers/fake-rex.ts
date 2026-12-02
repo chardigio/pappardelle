@@ -1287,7 +1287,10 @@ export function fakeRex(options: FakeRexOptions = {}) {
 		/** Replace the connected clients list and emit a top-level client event. */
 		setClients(
 			next: FakeRexClientInfo[],
-			eventType: 'client_joined' | 'client_left' | 'client_changed' = 'client_changed',
+			eventType:
+				| 'client_joined'
+				| 'client_left'
+				| 'client_changed' = 'client_changed',
 		) {
 			clients.splice(0, clients.length, ...next);
 			emitTopLevelEvent(eventType, {clients: next.length});
