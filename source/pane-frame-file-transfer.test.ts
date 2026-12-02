@@ -1,12 +1,21 @@
 import {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
-import {mkdirSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
+import {
+	closeSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {
 	FILE_RING,
 	FileTransfers,
+	frameFileWriter,
 	removeAbandonedFrameFiles,
 } from './pane-frame-file-transfer.ts';
 
@@ -91,4 +100,23 @@ test('an upload whose file cannot be written goes out inline, as it came', () =>
 	];
 	expect(rewriter.rewrite(chunks[0]!)).toStrictEqual([]);
 	expect(rewriter.rewrite(chunks[1]!)).toStrictEqual(chunks);
+});
+
+test('a file written again leaves a terminal still reading its last upload that one, whole', () => {
+	const writer = frameFileWriter();
+	try {
+		const file = writer.write(0, Buffer.from('first'));
+		const pending = openSync(file, 'r');
+		try {
+			expect(writer.write(0, Buffer.from('second, longer'))).toBe(file);
+			expect(readFileSync(pending, 'utf8')).toBe('first');
+		} finally {
+			closeSync(pending);
+		}
+
+		expect(readFileSync(file, 'utf8')).toBe('second, longer');
+		expect(readdirSync(path.dirname(file))).toStrictEqual(['0']);
+	} finally {
+		writer.dispose();
+	}
 });

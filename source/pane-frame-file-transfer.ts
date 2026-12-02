@@ -5,7 +5,13 @@
 // frame writes each upload to one and sends the terminal its path.
 
 import {Buffer} from 'node:buffer';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {
+	mkdirSync,
+	mkdtempSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -13,10 +19,10 @@ import path from 'node:path';
 const ESC = '\u001B';
 const COMMAND = /^\u001B_G([^;\u001B]*)(?:;([^\u001B]*))?\u001B\\$/;
 
-// The terminal reads a file when it handles the command, and a frame's
-// uploads reach it in order, so a file is written again only after this many
-// newer uploads have gone out.
-export const FILE_RING = 16;
+// The terminal reads a file only when it gets to the command, which can be
+// well behind while the tmux servers above the frame are busy, so a file is
+// written again only after this many newer uploads have gone out.
+export const FILE_RING = 64;
 
 type Control = Map<string, string>;
 
@@ -61,7 +67,10 @@ export function frameFileWriter(): {write: FileWriter; dispose(): void} {
 			// The system's temp cleaning, or another process's sweep, may have
 			// removed the directory under a long-running pane.
 			mkdirSync(dir, {recursive: true});
-			writeFileSync(file, bytes);
+			// A terminal still behind on this file's last upload reads that one
+			// whole, rather than this one half written.
+			writeFileSync(`${file}.next`, bytes);
+			renameSync(`${file}.next`, file);
 			return file;
 		},
 		dispose() {
