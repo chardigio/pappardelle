@@ -3,7 +3,7 @@
 // tmux wraps each command in tmux's passthrough sequence with its ESCs
 // doubled, so those are unwrapped, rewritten and wrapped again.
 
-import {FileTransfers} from './pane-frame-file-transfer.ts';
+import type {FileTransfers} from './pane-frame-file-transfer.ts';
 
 const ESC = '\u001B';
 const PASSTHROUGH = `${ESC}Ptmux;`;

@@ -172,8 +172,8 @@ const fileTransfers = frameFiles
 	? new FileTransfers(frameFiles.write)
 	: undefined;
 process.on('exit', () => frameFiles?.dispose());
-// eslint-disable-next-line no-bitwise
 const imageIds = new ImageIds(
+	// eslint-disable-next-line no-bitwise
 	Math.imul(process.pid, 0x9e_37_79_b1) >>> 8,
 	fileTransfers !== undefined,
 );

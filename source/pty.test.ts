@@ -67,11 +67,14 @@ test('a program on the pty dies of a broken pipe, as in any terminal', () => {
 	const script = `
 		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
 		let output = '';
-		new PtyProcess(['/bin/sh', '-c', 'yes | head -1 >/dev/null; echo done; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => { output += bytes.toString(); });
-		setTimeout(() => { process.stdout.write(output); process.exit(0); }, 500);
+		new PtyProcess(['/bin/sh', '-c', 'yes | head -1 >/dev/null; echo done; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
+			output += bytes.toString();
+			if (output.includes('done')) { process.stdout.write(output); process.exit(0); }
+		});
 	`;
 	const {stdout} = spawnSync(process.execPath, ['-e', script], {
 		encoding: 'utf8',
+		timeout: 10_000,
 	});
 	expect(stdout).toContain('done');
 	expect(stdout).not.toContain('Broken pipe');
@@ -83,16 +86,20 @@ test("input a program isn't reading doesn't stop its output being read", () => {
 	const script = `
 		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
 		let read = 0;
-		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; yes'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => { read += bytes.length; });
-		setTimeout(() => {
+		let written = false;
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; yes'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
+			read += bytes.length;
+			// yes writing means the pty is already raw.
+			if (written) return;
+			written = true;
 			program.write('x'.repeat(200_000));
 			const before = read;
 			setTimeout(() => { process.stdout.write(String(read - before)); program.kill('SIGKILL'); process.exit(0); }, 300);
-		}, 300);
+		});
 	`;
 	const {stdout} = spawnSync(process.execPath, ['-e', script], {
 		encoding: 'utf8',
-		timeout: 3000,
+		timeout: 10_000,
 		killSignal: 'SIGKILL',
 	});
 	expect(Number(stdout)).toBeGreaterThan(0);

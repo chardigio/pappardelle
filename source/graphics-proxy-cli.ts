@@ -66,6 +66,7 @@ function rewrite(bytes: Buffer): Buffer {
 function finish(status: number): never {
 	files?.dispose();
 	stty('sane');
+	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
 }
 

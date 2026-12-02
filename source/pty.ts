@@ -189,7 +189,6 @@ async function writeAll(fd: number, bytes: Uint8Array): Promise<void> {
 	let offset = 0;
 	try {
 		while (offset < bytes.length) {
-			// eslint-disable-next-line no-await-in-loop -- Each write takes what the last one left.
 			const written = await writeAsync(fd, bytes, offset);
 			offset += written;
 		}
@@ -241,7 +240,7 @@ export class PtyProcess {
 		const output = createReadStream('', {
 			fd: this.pty.master,
 			autoClose: false,
-			highWaterMark: 1 << 16,
+			highWaterMark: 65_536,
 		});
 		output.on('data', chunk => {
 			onData(chunk as Buffer);

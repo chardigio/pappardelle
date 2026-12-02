@@ -456,7 +456,9 @@ tmuxTest(
 		expect(grid.length).toBeGreaterThan(1);
 		expect(
 			await Promise.all(
-				[layout.companionViewerPaneId, ...gridPanes].map(paneSize),
+				[layout.companionViewerPaneId, ...gridPanes].map(async id =>
+					paneSize(id),
+				),
 			),
 		).toStrictEqual(
 			grid.flatMap(row => row.widths.map(w => ({w, h: row.height}))),
@@ -473,10 +475,16 @@ tmuxTest(
 			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height})));
 		};
 		const gridSizes2 = async (panes: string[]) =>
-			Promise.all([layout.companionViewerPaneId, ...panes].map(paneSize));
+			Promise.all(
+				[layout.companionViewerPaneId, ...panes].map(async id => paneSize(id)),
+			);
 		const gridSizes = async () =>
-			Promise.all([layout.companionViewerPaneId, ...gridPanes].map(paneSize));
-		const agentWidth = (await paneSize(layout.agentViewerPaneId)).w;
+			Promise.all(
+				[layout.companionViewerPaneId, ...gridPanes].map(async id =>
+					paneSize(id),
+				),
+			);
+		const {w: agentWidth} = await paneSize(layout.agentViewerPaneId);
 		await run([
 			'resize-pane',
 			'-t',
@@ -495,9 +503,9 @@ tmuxTest(
 		// Another space's splits move the frames already running into their
 		// arrangement, each frame showing its new split, and close the rest.
 		const windows = async () =>
-			(
-				await out('list-windows', '-t', '=fixture:', '-F', '#{window_id}')
-			).split('\n');
+			out('list-windows', '-t', '=fixture:', '-F', '#{window_id}').then(
+				listed => listed.split('\n'),
+			);
 		const windowsBefore = await windows();
 		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
 		const moved = companionSplitPaneIds();
@@ -511,13 +519,16 @@ tmuxTest(
 		]);
 		await until(
 			async () =>
-				(await run(['capture-pane', '-p', '-t', moved[0]!])).includes('tests'),
+				run(['capture-pane', '-p', '-t', moved[0]!]).then(screen =>
+					screen.includes('tests'),
+				),
 			{
 				what: "a moved frame to draw its new split's title",
 				timeoutMs: REAL_TMUX_TIMEOUT_MS,
 			},
 		);
-		expect((await paneSize(moved[0]!)).h).toBe(Math.floor((37 * 30) / 100));
+		const {h: movedHeight} = await paneSize(moved[0]!);
+		expect(movedHeight).toBe(Math.floor((37 * 30) / 100));
 
 		// More splits than shown frames: the parked frames come back too.
 		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
@@ -553,9 +564,8 @@ tmuxTest(
 		// A repo whose name starts like a parking session keeps its TUI.
 		await run(['new-session', '-d', '-s', 'pappardelle-parked-x', 'sleep 600']);
 		await removeStaleParking(run);
-		const parkingSessions = (
-			await out('list-sessions', '-F', '#{session_name}')
-		)
+		const sessions = await out('list-sessions', '-F', '#{session_name}');
+		const parkingSessions = sessions
 			.split('\n')
 			.filter(name => name.includes('parked-'));
 		expect(parkingSessions.sort()).toStrictEqual(

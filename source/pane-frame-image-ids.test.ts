@@ -139,7 +139,7 @@ describe('when uploads reach the terminal whole', () => {
 		ids.nextFrame();
 		const shared = uploadId(ids.translate(uploadOf(first), [cellsOf(first)]));
 		ids.translate(`${ESC}_Ga=d,d=I,i=${first}${ESC}\\`, []);
-		expect(ids.deleteAll().map(idOf)).toContain(shared);
+		expect(ids.deleteAll().map(command => idOf(command))).toContain(shared);
 		expect(ids.programId(shared)).toBe(second);
 	});
 

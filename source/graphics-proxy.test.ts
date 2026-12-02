@@ -70,7 +70,7 @@ async function runProxied(session: string, filesFlag: boolean) {
 
 	return {
 		text: text.replaceAll(`${ESC}${ESC}`, ESC),
-		status: async () => {
+		async status() {
 			for (let attempt = 0; attempt < 80 && !existsSync(done); attempt++)
 				await delay(50);
 			return readFileSync(done, 'utf8').trim();
@@ -82,6 +82,7 @@ tmuxTest(
 	'an inline upload reaches tmux as one upload of a file holding its pixels',
 	async () => {
 		const {text, status} = await runProxied('files', true);
+		// eslint-disable-next-line no-control-regex
 		const command = /\u001B_G([^;\u001B]*);([^\u001B]*)\u001B\\/.exec(text);
 		expect(command?.[1]).toBe('a=T,i=9,f=100,t=f,S=4');
 		const file = Buffer.from(command![2]!, 'base64').toString();
@@ -103,6 +104,7 @@ tmuxTest(
 	'respawning the pane ends the program and removes the frame files',
 	async () => {
 		const {text} = await runProxied('respawned', true);
+		// eslint-disable-next-line no-control-regex
 		const command = /\u001B_G[^;\u001B]*;([^\u001B]*)\u001B\\/.exec(text);
 		const frames = path.dirname(Buffer.from(command![1]!, 'base64').toString());
 		const pane = tmux(

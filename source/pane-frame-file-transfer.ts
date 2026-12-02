@@ -17,6 +17,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 
 const ESC = '\u001B';
+// eslint-disable-next-line no-control-regex
 const COMMAND = /^\u001B_G([^;\u001B]*)(?:;([^\u001B]*))?\u001B\\$/;
 
 // The terminal reads a file only when it gets to the command, which can be

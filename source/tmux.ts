@@ -2536,8 +2536,12 @@ export async function showInViewers(
 				);
 			// After the switch, so a session not created yet still fails as a
 			// missing session.
-			commands.push(';', ...viewerSessionArgs(sessions.agent, fastAgentTitle));
-			commands.push(';', ...SPLIT_LIST_ARGS);
+			commands.push(
+				';',
+				...viewerSessionArgs(sessions.agent, fastAgentTitle),
+				';',
+				...SPLIT_LIST_ARGS,
+			);
 			// Existing clients can switch directly. tmux validates both targets;
 			// an exited client or missing session falls back to setup below.
 			const listing = await run(innerTmuxArgs(commands));
@@ -3236,7 +3240,7 @@ async function setAsideFrames(
 		if (!placed[index]) await killPane(frame.paneId, run);
 	const ready = (frame: SplitFrame) =>
 		!onScreen.has(frame.paneId) || placed[leaving.indexOf(frame)]!;
-	const frames = [...using.filter(ready), ...started];
+	const frames = [...using.filter(frame => ready(frame)), ...started];
 	if (frames.length < splits.length)
 		frames.push(...(await startFrames(splits.length - frames.length, run)));
 	if (frames.length < splits.length)
@@ -3244,11 +3248,13 @@ async function setAsideFrames(
 
 	const now = Date.now();
 	parkedFrames.push(
-		...toPark.filter(ready).map(frame => ({...frame, parkedAt: now})),
+		...toPark
+			.filter(frame => ready(frame))
+			.map(frame => ({...frame, parkedAt: now})),
 		...stillParked,
 	);
 	scheduleParkedExpiry(run);
-	return {frames, leaving: leaving.filter(ready)};
+	return {frames, leaving: leaving.filter(frame => ready(frame))};
 }
 
 /**
@@ -3289,12 +3295,16 @@ function placeholderClientArgs(tty: string): string[] {
 	];
 }
 
-/** Closes the `leaving` frames that didn't make it `out` of the column. */
-async function dropLostFrames(
+/**
+ * Takes `leaving` out of the column one call at a time, and closes those that
+ * can't be, which exited on the way.
+ */
+async function takeOut(
 	leaving: SplitFrame[],
-	out: Set<string>,
 	run: AsyncTmuxRunner,
 ): Promise<void> {
+	const moved = await breakOutFrames(leaving, run);
+	const out = new Set(moved.map(frame => frame.paneId));
 	for (const frame of leaving) {
 		if (out.has(frame.paneId)) continue;
 		await killPane(frame.paneId, run);
@@ -3325,7 +3335,7 @@ async function breakOutFrames(
 ): Promise<SplitFrame[]> {
 	if (frames.length === 0) return [];
 	const batch = await runLayoutCommand(
-		joinCommands(frames.map(breakOutArgs)),
+		joinCommands(frames.map(frame => breakOutArgs(frame))),
 		run,
 	);
 	if (!batch.error && batch.status === 0) return frames;
@@ -3489,10 +3499,7 @@ async function showSplits(
 	{frames, leaving}: {frames: SplitFrame[]; leaving: SplitFrame[]},
 ): Promise<void> {
 	if (splits.length === 0) {
-		const out = new Set(
-			(await breakOutFrames(leaving, run)).map(frame => frame.paneId),
-		);
-		await dropLostFrames(leaving, out, run);
+		await takeOut(leaving, run);
 		return;
 	}
 	const shown: ShownSplit[] = splits.map((split, index) => ({
@@ -3519,16 +3526,16 @@ async function showSplits(
 	const joins = splitJoins(splits, plan);
 	// The frames leave and join in one call, so main never fills the column.
 	const batch = await runLayoutCommand(
-		joinCommands([...leaving.map(breakOutArgs), ...joins.map(joinArgs)]),
+		joinCommands([
+			...leaving.map(frame => breakOutArgs(frame)),
+			...joins.map(join => joinArgs(join)),
+		]),
 		run,
 	);
 	if (batch.error || batch.status !== 0) {
 		// A frame that exited stops the call where it stood. The ones after it
 		// go one at a time, and a split whose frame can't join gets a new one.
-		const out = new Set(
-			(await breakOutFrames(leaving, run)).map(frame => frame.paneId),
-		);
-		await dropLostFrames(leaving, out, run);
+		await takeOut(leaving, run);
 		const inColumn = await paneIdsIn(['-t', companionViewerPaneId], run);
 		for (const join of joins) {
 			const split = shown[join.index]!;
