@@ -111,7 +111,7 @@ if [[ "$1" == "--help" || "$1" == "-h" ]]; then
     echo "  --open            Also open apps, links, iTerm, and run commands (skipped by default)"
     echo "  --profile <name>  Force a specific profile from .pappardelle.yml"
     echo "  --agent-profile <name>"
-    echo "                    Launch this agent profile instead of the profile's, for this launch only"
+    echo "                    Launch this agent profile instead of the space's last-run or the profile's; the space keeps it"
     echo "  --issue-key <key> Use this issue key verbatim, skipping input-type detection"
     exit 0
 fi
@@ -182,6 +182,39 @@ fi
 
 LOCAL_CONFIG_PATH=$(resolve_repo_config .pappardelle.local.yml)
 
+# An existing space relaunches on the agent profile it last ran, so a config
+# that switched agents doesn't strand the conversation recorded under the old
+# one (resumeAgentProfile() in source/config.ts). The notice waits for the
+# launch: a tracker project can re-select the profile, and an agent already
+# running isn't relaunched.
+resume_agent_profile() {
+    local json kind name configured last_run
+    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
+        error "Could not look up the agent profile $ISSUE_KEY last ran: $(cat "$STATE_CLI_ERRORS")"
+    jq -e 'has("kind") and has("name")' <<< "$json" >/dev/null 2>&1 ||
+        error "Could not read the agent profile $ISSUE_KEY last ran from: $json"
+    {
+        IFS= read -r -d '' kind
+        IFS= read -r -d '' name
+        IFS= read -r -d '' configured
+        IFS= read -r -d '' last_run
+    } < <(jq -j '[.kind, .name, .configured // "", .lastRun // ""][] + "\u0000"' <<< "$json")
+    RESUMED_AGENT_PROFILE=""
+    RESUME_NOTICE=""
+    RESUME_WARNING=""
+    case "$kind" in
+        last-run)
+            RESUMED_AGENT_PROFILE="$name"
+            if [[ "$name" != "$configured" ]]; then
+                RESUME_NOTICE="Agent profile: $name (the space's last run; config has $configured)"
+            fi
+            ;;
+        last-run-undefined)
+            RESUME_WARNING="The space last ran agent profile \"$last_run\", which is no longer in agent_profiles; launching $name, so its conversation won't resume"
+            ;;
+    esac
+}
+
 # Resolve the agent profile with its rendered launch flags, the companion
 # command, and the per-profile initialization_command for the selected profile.
 # profiles.<name>.<field> beats the top-level <field>; an explicit empty
@@ -193,8 +226,14 @@ LOCAL_CONFIG_PATH=$(resolve_repo_config .pappardelle.local.yml)
 DEPRECATIONS_SHOWN=false
 resolve_agent_launch_config() {
     local profile="$1"
-    local json
-    json=$("$SCRIPT_DIR/resolve-agent-config.sh" --config "$PROJECT_CONFIG_PATH" --local-config "$LOCAL_CONFIG_PATH" --home-config "$HOME_CONFIG_PATH" --merged "$CONFIG_PATH" --profile "$profile" --agent-profile "$FORCED_AGENT_PROFILE") ||
+    local json agent_profile="$FORCED_AGENT_PROFILE"
+    RESUME_NOTICE=""
+    RESUME_WARNING=""
+    if [[ -z "$agent_profile" && "$IS_NEW_ISSUE" != true ]]; then
+        resume_agent_profile "$profile"
+        agent_profile="$RESUMED_AGENT_PROFILE"
+    fi
+    json=$("$SCRIPT_DIR/resolve-agent-config.sh" --config "$PROJECT_CONFIG_PATH" --local-config "$LOCAL_CONFIG_PATH" --home-config "$HOME_CONFIG_PATH" --merged "$CONFIG_PATH" --profile "$profile" --agent-profile "$agent_profile") ||
         error "Could not resolve the agent config for profile $profile"
     # One jq pass, NUL-separated so empty and multi-line values survive.
     local profile_init_cmd_set profile_init_cmd deprecations profile_deprecations agent_rules_flags agent_env
@@ -522,7 +561,8 @@ if [[ "$1" == "--profile" ]]; then
     fi
 fi
 
-# Not persisted: a later launch of the space goes back to the profile's agent.
+# The launch records it as the space's last-run agent profile, so later
+# launches of the space keep it.
 FORCED_AGENT_PROFILE=""
 if [[ "$1" == "--agent-profile" ]]; then
     FORCED_AGENT_PROFILE="$2"
@@ -1005,6 +1045,8 @@ if agent_running; then
         echo "PAPPARDELLE_AGENT_PROFILE_OVERRIDE=skipped"
     fi
 else
+    if [[ -n "$RESUME_NOTICE" ]]; then print_success "$RESUME_NOTICE"; fi
+    if [[ -n "$RESUME_WARNING" ]]; then print_warning "$RESUME_WARNING"; fi
     AGENT_LAUNCH_ARGS=(--repo "$REPO_NAME" --agent-profile "$AGENT_PROFILE")
     if [[ "$AGENT_IS_CLAUDE" == true ]]; then
         AGENT_LAUNCH_ARGS+=(--claude)

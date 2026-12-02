@@ -463,12 +463,13 @@ test('an explicit profile pick on an existing space is persisted and reused', as
 	// Reopening with a different pick: the worktree already exists.
 	await fixture.run({profile: 'other'});
 	expect(persisted()).toBe('other');
-	expect(agentCommand()).toBe('codex');
+	// The space keeps the agent profile it last ran, and its conversation.
+	expect(agentCommand()).toBe('claude');
 
 	// An unforced run (the TUI's `o`) keeps the picked profile instead of
 	// falling back to default_profile.
 	const output = await fixture.run({open: true});
 	expect(persisted()).toBe('other');
-	expect(agentCommand()).toBe('codex');
+	expect(agentCommand()).toBe('claude');
 	expect(output.includes('Profile:   Other'), output).toBe(true);
 });

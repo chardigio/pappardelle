@@ -22,6 +22,7 @@ import {dirname, join} from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
+	HeldBackReason,
 	Prepared,
 	PreparedLaunch,
 	SpaceRef,
@@ -35,10 +36,9 @@ import {
 	getCompanionCommand,
 	getDangerouslySkipPermissions,
 	getMainRepoRoot,
-	getNamedAgentProfile,
+	resumeAgentProfile,
 	SOUS_CHEF_NAME,
 	sousChefLaunch,
-	spaceAgentProfileName,
 	workspaceAwareAgents,
 	type AgentLaunch,
 	type ConfigLoad,
@@ -56,12 +56,23 @@ import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
-import type {SpaceStateDao} from './space-state.ts';
+import {
+	lastRunAgentProfile,
+	type LastRunLookup,
+	type SpaceStateDao,
+} from './space-state.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 const log = createLogger('agent-launch');
 
-export const EXISTING_ONLY: StartPolicy = {kind: 'existing-only'};
+export const EXISTING_ONLY: StartPolicy = {
+	kind: 'existing-only',
+	because: 'invalid-config',
+};
+export const LAST_RUN_UNREADABLE: StartPolicy = {
+	kind: 'existing-only',
+	because: 'last-run-unreadable',
+};
 
 /** Whether an ensure left the program running, started now or before. */
 export function ensuredRunning(outcome: EnsureOutcome): boolean {
@@ -113,12 +124,15 @@ export type SpaceLaunch =
 			agent: Omit<AgentLaunchInputs, 'worktreePath'>;
 			companionCommand: string;
 	  }
+	| {kind: 'last-run-unreadable'; companionCommand: string}
 	| {kind: 'held-back'; errors: readonly string[]};
 
 /** What the stores remember of a space's launches. */
 export type StoredLaunch = {
 	/** The profile the space was created with; the main space has none. */
 	profile: string | undefined;
+	/** The main space's is never read: it relaunches on its configured agent profile. */
+	lastRun: LastRunLookup;
 	sessionId(agentProfile: string): string | undefined;
 };
 
@@ -126,15 +140,17 @@ export type StoredLaunch = {
 export function storedLaunchOf(
 	key: string,
 	stores: {
-		spaceState: Pick<SpaceStateDao, 'read'>;
-		agentSessions: Pick<AgentSessionsDao, 'read'>;
+		spaceState: Pick<SpaceStateDao, 'read' | 'lookup'>;
+		agentSessions: Pick<
+			AgentSessionsDao,
+			'read' | 'sessions' | 'latestProfile'
+		>;
 	},
 ): StoredLaunch {
+	const main = key === MAIN_WORKTREE_KEY;
 	return {
-		profile:
-			key === MAIN_WORKTREE_KEY
-				? undefined
-				: stores.spaceState.read(key)?.profile,
+		profile: main ? undefined : stores.spaceState.read(key)?.profile,
+		lastRun: main ? {kind: 'none'} : lastRunAgentProfile(key, stores),
 		sessionId: profile => stores.agentSessions.read(key, profile),
 	};
 }
@@ -389,19 +405,34 @@ export function pretrustDirectoryForAgy(
 		);
 	}
 }
-/** Says once that a space's programs were not started because the config is invalid. */
-export function reportHeldBack(key: string): void {
-	reportWhileInvalid(`Sessions of ${key} not started: the config is invalid`);
+/** Says why a space's program was not started. */
+export function reportHeldBack(key: string, because: HeldBackReason): void {
+	switch (because) {
+		case 'invalid-config': {
+			reportWhileInvalid(
+				`Sessions of ${key} not started: the config is invalid`,
+			);
+			return;
+		}
+
+		case 'last-run-unreadable': {
+			log.warn(
+				`Agent of ${key} not started: the agent profile it last ran can't be read`,
+			);
+		}
+	}
 }
 
 /**
  * How a space is launched. The profile the space was created with wins over
  * issue-title keyword matching, which remains the fallback for spaces that
- * predate it: recreating a dead session must not launch a different agent or
- * model than the space was created with. Without a config there is no agent
- * profile to lose, so the built-in one is right; an invalid config holds the
- * space back, since its programs would keep running with the wrong commands
- * after it is fixed.
+ * predate it, and the agent relaunches on its last-run agent profile:
+ * recreating a dead session must not launch a different agent or model than
+ * the space ran, or lose the conversation recorded under it. When that
+ * profile can't be read the agent stays down for the same reason. Without a
+ * config there is no agent profile to lose, so the built-in one is right; an
+ * invalid config holds the space back, since its programs would keep running
+ * with the wrong commands after it is fixed.
  */
 export function resolveSpaceLaunch(
 	key: string,
@@ -428,12 +459,20 @@ export function resolveSpaceLaunch(
 
 		case 'valid': {
 			const {config} = load;
-			const profile = getNamedAgentProfile(
+			const companionCommand = getCompanionCommand(
 				config,
-				spaceAgentProfileName(config, key, title, stored.profile),
 				title,
 				stored.profile,
 			);
+			const {lastRun} = stored;
+			if (lastRun.kind === 'unreadable')
+				return {kind: 'last-run-unreadable', companionCommand};
+			const resume = resumeAgentProfile(config, key, {
+				lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
+				issueTitle: title,
+				profile: stored.profile,
+			});
+			const {profile} = resume;
 			return {
 				kind: 'launch',
 				agent: {
@@ -442,12 +481,15 @@ export function resolveSpaceLaunch(
 					sessionId: stored.sessionId(profile.name),
 					launch: {
 						rules: workspaceAwareAgents(config),
+						...(resume.kind === 'last-run-undefined'
+							? {undefinedLastRun: resume.lastRun}
+							: {}),
 						...(key === MAIN_WORKTREE_KEY
 							? sousChefLaunch(config, profile)
 							: {}),
 					},
 				},
-				companionCommand: getCompanionCommand(config, title, stored.profile),
+				companionCommand,
 			};
 		}
 	}
@@ -463,11 +505,14 @@ export function spaceStartPolicies(
 	if (launch.kind === 'held-back')
 		return {agent: EXISTING_ONLY, companion: EXISTING_ONLY};
 	return {
-		agent: {
-			kind: 'start',
-			prepare: async () =>
-				prepareAgentLaunch(space, {...launch.agent, worktreePath}, deps),
-		},
+		agent:
+			launch.kind === 'last-run-unreadable'
+				? LAST_RUN_UNREADABLE
+				: {
+						kind: 'start',
+						prepare: async () =>
+							prepareAgentLaunch(space, {...launch.agent, worktreePath}, deps),
+					},
 		companion: {
 			kind: 'start',
 			prepare: async () =>
@@ -514,6 +559,12 @@ export async function prepareAgentLaunch(
 				}`,
 			);
 		}
+	}
+
+	if (launch?.undefinedLastRun) {
+		log.warn(
+			`${space.key} last ran agent profile "${launch.undefinedLastRun}", which is no longer in agent_profiles; relaunching ${profile.name}, so its conversation won't resume`,
+		);
 	}
 
 	// Without it the agent's hook records no session ids, which costs less

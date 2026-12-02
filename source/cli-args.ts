@@ -88,9 +88,9 @@ const helpText = `
 	Options
 	  --profile <name>    Use a configured profile instead of automatic selection
 	  --agent-profile <name>
-	                      Launch the space's agent on this agent profile, for
-	                      this launch only. Not applied to an agent already
-	                      running
+	                      Launch the space's agent on this agent profile,
+	                      which the space keeps. Not applied to an agent
+	                      already running
 	  --resume            Skip the initialization prompt when opening a space
 	  --no-resume         Enable the initialization prompt for an existing space
 	  --wait              After opening a space, wait up to 60s for its agent to
@@ -107,7 +107,7 @@ const helpText = `
 	  $ pappardelle "fix auth bug"  # Create new session with prompt
 	  $ pappardelle --profile mobile "fix auth bug"  # Select the mobile profile
 	  $ pappardelle --resume STA-313  # Reopen without an initialization prompt
-	  $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex this time
+	  $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
 	  $ pappardelle --resume --wait STA-313  # Reopen, then wait for its agent
 	  $ pappardelle highlight STA-313  # Highlight row in running TUI
 	  $ pappardelle highlight main --focus  # Jump to the sous-chef's agent pane

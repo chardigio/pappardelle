@@ -634,7 +634,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.string()
 				.optional()
 				.describe(
-					"An agent profile name from agent_profiles_list, for this launch only: the space's next launch goes back to its profile's agent. Not applied when the space's agent is already running",
+					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran. Not applied when the space's agent is already running",
 				),
 			wait: z
 				.boolean()

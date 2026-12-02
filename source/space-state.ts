@@ -48,8 +48,8 @@ export interface SpaceState {
 	issueTitle?: string;
 	/**
 	 * The agent profile whose agent was last started in the space's agent
-	 * session, which is the one running there: a picker override launches once
-	 * and is saved nowhere else. The hook that records the agent's session id
+	 * session, which is the one running there and the one a relaunch resumes
+	 * (resumeAgentProfile). The hook that records the agent's session id
 	 * (plugins/pappardelle/hooks/agent_session.py) reads it.
 	 */
 	agentProfile?: LaunchedAgentProfile;
@@ -92,6 +92,34 @@ export interface SpaceStateDao {
 	 * branch) has one link, so an earlier one for the same checkout is replaced.
 	 */
 	addPrLink(key: string, link: SpacePrLink): Promise<void>;
+}
+
+/** The agent profile a space's agent was last launched with, if any. */
+export type LastRunLookup =
+	| {kind: 'last-run'; name: string}
+	| {kind: 'none'}
+	| Unreadable;
+
+/**
+ * The agent profile a space's agent was last launched with. A space launched
+ * before space state stored it has only the sessions its agents recorded.
+ */
+export function lastRunAgentProfile(
+	key: string,
+	daos: {
+		spaceState: Pick<SpaceStateDao, 'lookup'>;
+		agentSessions: Pick<AgentSessionsDao, 'sessions' | 'latestProfile'>;
+	},
+): LastRunLookup {
+	const stored = daos.spaceState.lookup(key);
+	if (stored.kind === 'unreadable') return stored;
+	const launched =
+		stored.kind === 'state' ? stored.state.agentProfile?.name : undefined;
+	if (launched) return {kind: 'last-run', name: launched};
+	const sessions = daos.agentSessions.sessions(key);
+	if (sessions.kind === 'unreadable') return sessions;
+	const latest = daos.agentSessions.latestProfile(key);
+	return latest ? {kind: 'last-run', name: latest} : {kind: 'none'};
 }
 
 /** Claude Code's transcript directory for a worktree. */

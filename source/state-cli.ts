@@ -19,11 +19,13 @@ import {
 	loadConfigFromPaths,
 	readConfig,
 	resolveBackend,
+	resumeAgentProfile,
 	unknownAgentProfileMessage,
 	type ConfigPaths,
 } from './config.ts';
 import {backendNameOrExit} from './backend.ts';
 import {formatConfigErrors} from './config-errors.ts';
+import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
 import {isParseArgsError} from './parse-args-error.ts';
 import {DEFAULT_STATE_DIR, stateDbPath} from './state-db.ts';
@@ -37,9 +39,13 @@ function usage(message: string): number {
 }
 
 /** The config layers idow reads: `--project-root` is the checkout it runs for, `--main-root` the main checkout it falls back to. */
-function idowConfigPaths(args: string[]): {
+function idowConfigPaths<Extra extends string>(
+	args: string[],
+	extra: readonly Extra[] = [],
+): {
 	paths: ConfigPaths | undefined;
 	positionals: string[];
+	values: Partial<Record<Extra, string>>;
 } {
 	const {values, positionals} = parseArgs({
 		args,
@@ -47,12 +53,14 @@ function idowConfigPaths(args: string[]): {
 		options: {
 			'project-root': {type: 'string'},
 			'main-root': {type: 'string'},
+			...Object.fromEntries(extra.map(name => [name, {type: 'string'}])),
 		},
 	});
-	const {'project-root': projectDir, 'main-root': mainRoot} = values;
+	const projectDir = values['project-root'];
+	const mainRoot = values['main-root'];
 	return {
 		paths:
-			projectDir && mainRoot
+			typeof projectDir === 'string' && typeof mainRoot === 'string'
 				? {
 						homeConfigDir: getDefaultHomeConfigDir(),
 						projectDir,
@@ -60,6 +68,7 @@ function idowConfigPaths(args: string[]): {
 					}
 				: undefined,
 		positionals,
+		values: values as Partial<Record<Extra, string>>,
 	};
 }
 
@@ -120,7 +129,10 @@ const verbs: Record<string, Verb> = {
 		if (values.register) await daos.registry.reserveStart(key, owner);
 		if (values.open) await daos.registry.add(key);
 
-		if (values.fresh) await daos.agentSessions.clear(key);
+		if (values.fresh) {
+			await daos.agentSessions.clear(key);
+			await daos.spaceState.write(key, {agentProfile: undefined});
+		}
 		if (values['created-issue']) await daos.issueMeta.markCreated(key);
 		const patch = {
 			...(values.profile === undefined ? {} : {profile: values.profile}),
@@ -234,6 +246,36 @@ const verbs: Record<string, Verb> = {
 		if (check.kind === 'known') return 0;
 		console.error(unknownAgentProfileMessage(name, check.names));
 		return 1;
+	},
+
+	/**
+	 * The agent profile idow relaunches an existing space's agent on, as JSON:
+	 * the ResumeAgentProfile `kind` and its fields, with `name` the agent
+	 * profile to launch. `--profile` is the
+	 * workspace profile idow selected. Takes the same roots as
+	 * `check-agent-profile`.
+	 */
+	'resume-agent-profile'(args) {
+		const {paths, positionals, values} = idowConfigPaths(args, [
+			'repo',
+			'profile',
+		]);
+		const [key] = positionals;
+		const {repo, profile} = values;
+		if (!paths || !repo || !profile || !key || positionals.length !== 1)
+			return usage(
+				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
+			);
+		const config = loadConfigFromPaths(paths);
+		const lastRun = lastRunAgentProfile(key, createStateDaos({repo}));
+		if (lastRun.kind === 'unreadable') throw lastRun.error;
+		const resume = resumeAgentProfile(config, key, {
+			lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
+			profile,
+		});
+		const {profile: launched, ...facts} = resume;
+		console.log(JSON.stringify({...facts, name: launched.name}));
+		return 0;
 	},
 
 	/**

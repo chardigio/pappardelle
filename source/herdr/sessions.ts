@@ -96,7 +96,7 @@ async function ensureTerminal(
 	}
 
 	if (policy.kind === 'existing-only') {
-		reportHeldBack(space.key);
+		reportHeldBack(space.key, policy.because);
 		return {kind: 'held-back'};
 	}
 

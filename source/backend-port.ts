@@ -34,10 +34,13 @@ export type PreparedLaunch = {
 };
 export type Prepared = {kind: 'prepared'; launch: PreparedLaunch} | Failed;
 
+/** Why a space starts nothing new: its config is invalid, or the agent profile its agent last ran can't be read. */
+export type HeldBackReason = 'invalid-config' | 'last-run-unreadable';
+
 /** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
 export type StartPolicy =
 	| {kind: 'start'; prepare: () => Promise<Prepared>}
-	| {kind: 'existing-only'};
+	| {kind: 'existing-only'; because: HeldBackReason};
 
 /** `held-back`: nothing was running and the policy allowed nothing new. */
 export type EnsureOutcome =

@@ -50,7 +50,10 @@ export function runtimeContract(
 		`${name}: a held-back space with nothing running starts nothing`,
 		async () => {
 			const {runtime, space} = await make();
-			const existingOnly: StartPolicy = {kind: 'existing-only'};
+			const existingOnly: StartPolicy = {
+				kind: 'existing-only',
+				because: 'invalid-config',
+			};
 			expect(await runtime.ensureAgent(space, existingOnly)).toEqual({
 				kind: 'held-back',
 			});
