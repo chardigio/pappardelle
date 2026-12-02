@@ -99,7 +99,8 @@ import {bindRexSessionKeys, bindRexSousChefKey} from './sous-chef-key.ts';
 const log = createLogger('rex-host');
 const RATIO_EPSILON = 0.015;
 const DEDICATED_SESSION_PREFIX = 'pappardelle-';
-const FLOATING_SPACE_BOUNDS: RexRect = [0.08, 0.08, 0.84, 0.84];
+const FLOATING_SPACE_BOUNDS: RexRect = [0.2, 0.11, 0.6, 0.78];
+const FLOATING_HIDE_HINT = ' · ⇧⌥S to hide';
 
 function layerBlockIds(layer: RexViewLayer | null | undefined): string[] {
 	if (!layer) return [];
@@ -665,6 +666,26 @@ function rexLayoutSession(init: {
 	let messageSeq = 0;
 	const layerWatchers = new Set<LayerWatcher>();
 	const floatingPreviousFocus = new Map<string, string | null>();
+	const floatingOriginalLabels = new Map<string, string>();
+
+	const setBlockLabel = async (
+		blockId: string,
+		label: string,
+	): Promise<void> => {
+		const res = await client.call<{revision?: number}>(
+			'session.set_block_label',
+			{block_id: blockId, label},
+			{sessionId},
+		);
+		recordRevision(res);
+	};
+
+	const restoreFloatingLabel = async (blockId: string): Promise<void> => {
+		const original = floatingOriginalLabels.get(blockId);
+		if (original === undefined) return;
+		floatingOriginalLabels.delete(blockId);
+		await setBlockLabel(blockId, original);
+	};
 
 	const recordRevision = (result: RexResult<{revision?: number}>) => {
 		if (result.ok && typeof result.value.revision === 'number') {
@@ -816,6 +837,7 @@ function rexLayoutSession(init: {
 		for (const blockId of floatingPreviousFocus.keys()) {
 			const d = await detachBlock(blockId);
 			if (d.ok) {
+				await restoreFloatingLabel(blockId);
 				floatingPreviousFocus.delete(blockId);
 			} else if (firstError.kind === 'done') {
 				firstError = outcomeOf(d.failure);
@@ -1705,6 +1727,7 @@ function rexLayoutSession(init: {
 						return outcomeOf(detachedFloating.failure);
 					}
 
+					await restoreFloatingLabel(agentId);
 					floatingPreviousFocus.delete(agentId);
 					viewRes = await fetchView();
 				}
@@ -2225,6 +2248,7 @@ function rexLayoutSession(init: {
 					if (floatingIds.has(blockId)) {
 						const detached = await detachBlock(blockId);
 						if (!detached.ok) return outcomeOf(detached.failure);
+						await restoreFloatingLabel(blockId);
 						const previousFocus = floatingPreviousFocus.get(blockId) ?? null;
 						let restored = false;
 						if (previousFocus) {
@@ -2256,6 +2280,7 @@ function rexLayoutSession(init: {
 
 						const detachedOther = await detachBlock(otherId);
 						if (!detachedOther.ok) return outcomeOf(detachedOther.failure);
+						await restoreFloatingLabel(otherId);
 						if (previousFocusedBlockId === otherId) {
 							previousFocusedBlockId =
 								floatingPreviousFocus.get(otherId) ?? railBlockId;
@@ -2296,6 +2321,15 @@ function rexLayoutSession(init: {
 						return outcomeOf(focused.failure);
 					}
 
+					const baseLabel = (lookup.block.label ?? '').replace(
+						FLOATING_HIDE_HINT,
+						'',
+					);
+					floatingOriginalLabels.set(blockId, baseLabel);
+					await setBlockLabel(
+						blockId,
+						baseLabel ? `${baseLabel}${FLOATING_HIDE_HINT}` : '⇧⌥S to hide',
+					);
 					floatingPreviousFocus.set(blockId, previousFocusedBlockId);
 					return {kind: 'done'};
 				}),

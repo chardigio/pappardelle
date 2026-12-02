@@ -650,7 +650,10 @@ test('toggleFloatingSpace floats detached main block, restores previous focus on
 	if (!viewFloated.ok) return;
 	const winFloated = findWindowOfBlock(viewFloated.value, railBlockId)!;
 	const floatingLayer = winFloated.layers?.find(l => l.kind === 'floating');
-	expect(floatingLayer?.bounds).toEqual([0.08, 0.08, 0.84, 0.84]);
+	expect(floatingLayer?.bounds).toEqual([0.2, 0.11, 0.6, 0.78]);
+	expect(s.blocks.get(mainAgentBlock.block_id)?.label).toContain(
+		'· ⇧⌥S to hide',
+	);
 	expect(floatingLayer?.blocks?.map(b => b.block_id)).toEqual([
 		mainAgentBlock.block_id,
 	]);
@@ -675,6 +678,9 @@ test('toggleFloatingSpace floats detached main block, restores previous focus on
 	).toBe(closeLayerBefore);
 	expect(s.blocks.has(mainAgentBlock.block_id)).toBe(true);
 	expect(s.blocks.get(mainAgentBlock.block_id)?.placement).toBe('detached');
+	expect(s.blocks.get(mainAgentBlock.block_id)?.label).not.toContain(
+		'⇧⌥S to hide',
+	);
 
 	const viewClosed = await fake.client.call<RexSessionView>(
 		'session.view',
@@ -915,6 +921,9 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 	expect(res.kind).toBe('failed');
 	// Rolled back: main block is detached again and not left tiled in the window.
 	expect(s.blocks.get(mainAgentBlock.block_id)?.placement).toBe('detached');
+	expect(s.blocks.get(mainAgentBlock.block_id)?.label).not.toContain(
+		'⇧⌥S to hide',
+	);
 	const view = await fake.client.call<RexSessionView>(
 		'session.view',
 		undefined,
