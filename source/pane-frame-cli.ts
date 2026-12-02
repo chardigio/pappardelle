@@ -86,7 +86,9 @@ function readActive(): void {
 			'-p',
 			'-t',
 			paneId,
-			'#{pane_active}',
+			// A frame starting out of sight is its window's active pane, and
+			// only joins the user's window later.
+			'#{&&:#{pane_active},#{window_active}}',
 		],
 		{stdout: 'pipe', stderr: 'ignore'},
 	);
