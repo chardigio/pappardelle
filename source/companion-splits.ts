@@ -255,7 +255,9 @@ type Area = {width: number; height: number};
 /** Where a split goes: beside main at its size, or in a cell of the grid. */
 export type SplitPlacement =
 	| {kind: 'side'; cells: number}
-	| {kind: 'grid'; row: number; column: number; width: number; height: number};
+	| {kind: 'grid'; row: number; column: number; width: number; height: number}
+	/** Left out: the column has no room for it. */
+	| {kind: 'hidden'};
 
 /** The grid's rows, top to bottom, each with its cells' widths left to right. */
 export type GridRow = {height: number; widths: number[]};
@@ -287,10 +289,12 @@ export function companionLayout(
 		() => 1,
 		() => 0,
 	);
-	const grid = gridRows(
-		1 + splits.filter(({size}) => size === null).length,
-		sides.main,
-	);
+	// A column too small for every split to get a cell shows those it can,
+	// main first, then the splits in the order they were made.
+	let shown = 1 + splits.filter(({size}) => size === null).length;
+	let grid = gridRows(shown, sides.main);
+	while (!grid && shown > 1) grid = gridRows(--shown, sides.main);
+	grid ??= [{height: sides.main.height, widths: [sides.main.width]}];
 	const cells = grid.flatMap((row, rowIndex) =>
 		row.widths.map((width, columnIndex) => ({
 			row: rowIndex,
@@ -303,12 +307,14 @@ export function companionLayout(
 	let next = 1;
 	const placements = splits.map(({size}, index): SplitPlacement => {
 		if (size !== null) return {kind: 'side', cells: sides.cells[index]!};
-		return {kind: 'grid', ...cells[next++]!};
+		const cell = cells[next++];
+		return cell ? {kind: 'grid', ...cell} : {kind: 'hidden'};
 	});
 	return {placements, grid};
 }
 
-function gridRows(count: number, area: Area): GridRow[] {
+/** The grid of `count` cells, or undefined when they can't each have one. */
+function gridRows(count: number, area: Area): GridRow[] | undefined {
 	let best: {rows: GridRow[]; skew: number} | undefined;
 	for (let columns = 1; columns <= count; columns++) {
 		const rows = Math.ceil(count / columns);
@@ -327,7 +333,7 @@ function gridRows(count: number, area: Area): GridRow[] {
 		};
 	}
 
-	return best?.rows ?? [{height: area.height, widths: [area.width]}];
+	return best?.rows;
 }
 
 /** `length` cut into `parts` with a one-cell gap between each, the first longest. */

@@ -2986,7 +2986,7 @@ export async function syncCompanionSplits(
 	const identity = storedIdentity(issueKey);
 	if (!identity) return 'no-pane';
 	const {companionSession} = identity.tmux;
-	const {splits} = parseCompanionListing(
+	const {splits: listed} = parseCompanionListing(
 		options.listing ?? (await listCompanionSessions(run)),
 		companionSession,
 	);
@@ -2994,7 +2994,7 @@ export async function syncCompanionSplits(
 	// rebuildLayout takes the split panes down with the companion pane.
 	if (!layout.companionViewerPaneId && shownSplits.length === 0)
 		return 'no-pane';
-	if (splits.length === 0 && shownSplits.length === 0) return 'applied';
+	if (listed.length === 0 && shownSplits.length === 0) return 'applied';
 
 	const measure = async () =>
 		parseWindowGeometry(await run(paneGeometryArgs(layout.agentViewerPaneId)));
@@ -3012,11 +3012,18 @@ export async function syncCompanionSplits(
 	}
 
 	let column = companionColumnWidth(measured, layout);
-	await rememberSplitDrags(measured, column, splits, run);
-	const plan = companionLayout(splits, {
-		width: column ?? 0,
-		height: measured.window.height,
-	});
+	await rememberSplitDrags(measured, column, listed, run);
+	const area = {width: column ?? 0, height: measured.window.height};
+	const fitting = companionLayout(listed, area);
+	const splits = listed.filter(
+		(_, index) => fitting.placements[index]!.kind !== 'hidden',
+	);
+	if (splits.length < listed.length)
+		log.info(
+			`Companion of ${issueKey} has room for ${splits.length} of its ${listed.length} splits`,
+		);
+	const plan =
+		splits.length < listed.length ? companionLayout(splits, area) : fitting;
 	// Panes resize but can't move between rows, so a grid on screen keeps its
 	// panes only while it keeps its number of columns.
 	const sameShape =
@@ -3065,6 +3072,7 @@ function fitsPlacement(
 	split: ShownSplit,
 	placement: SplitPlacement,
 ): boolean {
+	if (placement.kind === 'hidden') return false;
 	return placement.kind === 'side'
 		? alongSplit(pane, split.split) === placement.cells
 		: pane.cols === placement.width && pane.rows === placement.height;
@@ -3089,7 +3097,8 @@ async function resizeSplitPanes(
 				split.split === 'right' ? '-x' : '-y',
 				placement.cells,
 			);
-		else cellPanes.set(`${placement.row}:${placement.column}`, split.paneId);
+		else if (placement.kind === 'grid')
+			cellPanes.set(`${placement.row}:${placement.column}`, split.paneId);
 	}
 
 	for (const [row, {height}] of plan.grid.slice(0, -1).entries())
@@ -3435,7 +3444,7 @@ function splitJoins(
 	for (const [index, placement] of plan.placements.entries()) {
 		if (placement.kind === 'grid')
 			inGrid.set(`${placement.row}:${placement.column}`, index);
-		else
+		else if (placement.kind === 'side')
 			joins.push({
 				index,
 				across: splits[index]!.split === 'right',

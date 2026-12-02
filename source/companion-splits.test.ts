@@ -213,3 +213,23 @@ test('the grid fills what the sized splits leave, its cells as near square as it
 	for (const row of grid)
 		expect(row.widths.reduce((sum, width) => sum + width + 1, -1)).toBe(120);
 });
+
+test('a column too small for every split shows those it has room for, the rest left out', () => {
+	const {placements, grid} = companionLayout(unsized(25), {
+		width: 20,
+		height: 3,
+	});
+	const shown = placements.filter(placement => placement.kind === 'grid');
+	expect(shown.length).toBe(grid.flatMap(row => row.widths).length - 1);
+	expect(shown.length).toBeGreaterThan(0);
+	expect(
+		shown.every(placement => placement.width >= 1 && placement.height >= 1),
+	).toBe(true);
+	// The first made are the ones shown.
+	expect(placements.slice(0, shown.length)).toStrictEqual(shown);
+	expect(
+		placements
+			.slice(shown.length)
+			.every(placement => placement.kind === 'hidden'),
+	).toBe(true);
+});
