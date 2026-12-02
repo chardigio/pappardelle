@@ -37,6 +37,9 @@ import {
 	newOuterSessionArgs,
 	panePid,
 	paneSession,
+	parkingSession,
+	prepareCompanionGraphics,
+	removeStaleParking,
 	reconcilePaneLayout,
 	sessionExists,
 	setSpaceCompanionDragHandler,
@@ -192,7 +195,11 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 
 		async setup(inputs): Promise<SetupOutcome> {
 			enableTmuxControlClients();
+			// The viewer frames start with the layout, and their command line
+			// says whether the terminal reads image files.
+			await prepareCompanionGraphics();
 			const layout = await setupPappardellLayout(inputs);
+			void removeStaleParking();
 			if (!layout) {
 				return {
 					kind: 'standalone',
@@ -216,6 +223,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 						killSession,
 						layoutTmux: defaultOuterTmuxRunner,
 						splitPanes: companionSplitPaneIds,
+						parkingSession,
 					},
 					relaunch: {
 						tmux: defaultServerTmuxRunner,

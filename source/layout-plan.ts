@@ -88,6 +88,7 @@ export function planLayout(
 		},
 		inputs.listLines,
 		PINNED_LIST_ROWS,
+		space === null ? 'rail' : 'companion',
 	);
 	if (sized.direction === 'vertical') {
 		return {

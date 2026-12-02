@@ -3,6 +3,7 @@
 // split, a session of its own whose arrangement lives in session options (see
 // companion-splits.ts), which the TUI shows in a framed pane beside main.
 
+import {paneCommand, PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import type {
 	CompanionListing,
 	CompanionPane,
@@ -35,6 +36,8 @@ type TmuxPane = {
 	paneId: string;
 	name: string | null;
 	command: string;
+	/** The tty its graphics proxy runs the program on, or empty. */
+	programTty: string;
 	width: number;
 	height: number;
 	attached: boolean;
@@ -48,6 +51,7 @@ const PANE_FORMAT = [
 	'#{pane_width}',
 	'#{pane_height}',
 	'#{session_attached}',
+	`#{${PROGRAM_TTY_OPTION}}`,
 	'#{pane_start_command}',
 ].join('\t');
 
@@ -56,12 +60,21 @@ function parsePanes(stdout: string): TmuxPane[] {
 		.split('\n')
 		.filter(Boolean)
 		.map(line => {
-			const [paneId, name, command, width, height, attached, ...start] =
-				line.split('\t');
+			const [
+				paneId,
+				name,
+				command,
+				width,
+				height,
+				attached,
+				programTty,
+				...start
+			] = line.split('\t');
 			return {
 				paneId: paneId!,
 				name: name || null,
 				command: command ?? '',
+				programTty: programTty ?? '',
 				width: Number(width),
 				height: Number(height),
 				attached: Number(attached) > 0,
@@ -210,7 +223,7 @@ export function tmuxCompanionPanes(deps: {
 					split: null,
 					size: null,
 					order: 0,
-					command: main.command,
+					command: paneCommand(main.command, main.programTty),
 					startCommand: main.startCommand,
 					cols: main.width,
 					rows: main.height,
@@ -221,7 +234,7 @@ export function tmuxCompanionPanes(deps: {
 					split: split.split,
 					size: split.size,
 					order: split.order,
-					command: split.command,
+					command: paneCommand(split.command, split.programTty),
 					startCommand: split.startCommand,
 					cols: split.width,
 					rows: split.height,

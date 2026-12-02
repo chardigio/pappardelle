@@ -9,7 +9,6 @@ import {wrapForTmux} from './tmux-passthrough.ts';
 const RENDERER_QUERY_ID = 31_337;
 const FIRST_PROBE_ID = 31_340;
 const MAX_PROBED_DEPTH = 3;
-const PROBE_TIMEOUT_MS = 1000;
 // tmux drops a passthrough sequence longer than its input buffer, 1 MiB by
 // default.
 const MAX_PASSTHROUGH = 512 * 1024;
@@ -26,13 +25,12 @@ export function isFrameGraphicsReply(id: number): boolean {
  * Passes the program's graphics commands on, wrapped for the number of tmux
  * servers between the frame and the terminal. Graphics replies come back
  * through tmux, so a query wrapped for each depth is answered only by the one
- * that reached the terminal. Commands wait for that answer; without one, the
- * depth found before is kept.
+ * that reached the terminal. Until one answers, and in a terminal that never
+ * answers, commands go out for the one tmux the TUI always runs in, so a frame
+ * that just started shows its images at once.
  */
 export class GraphicsForwarder {
-	private depth: number | undefined;
-	private pending: string[] = [];
-	private probeTimer: ReturnType<typeof setTimeout> | undefined;
+	private depth: number;
 
 	constructor(
 		/** Returns false when the output is full and the sequence was not taken. */
@@ -40,7 +38,7 @@ export class GraphicsForwarder {
 		private readonly isInTmux: boolean,
 		private readonly maxWrite = MAX_PASSTHROUGH,
 	) {
-		this.depth = isInTmux ? undefined : 0;
+		this.depth = isInTmux ? 1 : 0;
 	}
 
 	/**
@@ -50,11 +48,6 @@ export class GraphicsForwarder {
 	 * when the commands could not be taken yet.
 	 */
 	forward(...commands: string[]): boolean {
-		if (this.depth === undefined) {
-			this.pending.push(...commands);
-			return true;
-		}
-
 		let batch = '';
 		for (const command of commands) {
 			if (batch && batch.length + command.length > this.maxWrite) {
@@ -71,8 +64,6 @@ export class GraphicsForwarder {
 	/** Asks again, as tmux drops what a pane it is not showing passes through. */
 	probe(): void {
 		if (!this.isInTmux) return;
-		const previousDepth = this.depth;
-		this.depth = undefined;
 		let probes = '';
 		for (let depth = 1; depth <= MAX_PROBED_DEPTH; depth++)
 			probes += wrapForTmux(
@@ -80,10 +71,6 @@ export class GraphicsForwarder {
 				depth,
 			);
 		this.write(probes);
-		clearTimeout(this.probeTimer);
-		this.probeTimer = setTimeout(() => {
-			if (this.depth === undefined) this.settle(previousDepth ?? 1);
-		}, PROBE_TIMEOUT_MS);
 	}
 
 	/** Takes the depth from a probe's answer among the terminal's replies. */
@@ -92,20 +79,8 @@ export class GraphicsForwarder {
 		for (const match of input.matchAll(/\u001B_Gi=(\d+)[;,]/g)) {
 			const id = Number(match[1]);
 			if (id > FIRST_PROBE_ID && id <= FIRST_PROBE_ID + MAX_PROBED_DEPTH)
-				this.settle(id - FIRST_PROBE_ID);
+				this.depth = id - FIRST_PROBE_ID;
 		}
-	}
-
-	dispose(): void {
-		clearTimeout(this.probeTimer);
-	}
-
-	private settle(depth: number): void {
-		clearTimeout(this.probeTimer);
-		this.depth = depth;
-		const {pending} = this;
-		this.pending = [];
-		this.forward(...pending);
 	}
 }
 

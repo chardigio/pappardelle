@@ -131,9 +131,19 @@ const cases: Array<{
 		inputs: inputs({
 			spaceCount: 2,
 			paneWidths: {companion: 25},
-			spaceCompanionWidth: 50,
+			spaceCompanionWidth: 30,
 		}),
-		built: {stacked: false, rail: 8, agent: 40, companion: 50},
+		built: {stacked: false, rail: 23, agent: 45, companion: 30},
+	},
+	{
+		name: "a space's own companion width too wide for the window, which keeps the rail",
+		geometry: {cols: 322, rows: 84},
+		inputs: inputs({
+			spaceCount: 4,
+			paneWidths: {rail: 41},
+			spaceCompanionWidth: 299,
+		}),
+		built: {stacked: false, rail: 41, agent: 40, companion: 239},
 	},
 ];
 

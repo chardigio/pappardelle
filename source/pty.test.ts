@@ -1,0 +1,141 @@
+import {Buffer} from 'node:buffer';
+import {spawnSync} from 'node:child_process';
+import {closeSync, createReadStream, writeSync} from 'node:fs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {test, expect} from 'bun:test';
+import {
+	exitStatus,
+	openPty,
+	PtyProcess,
+	resizePty,
+	spawnOnPty,
+	windowSize,
+	type Pty,
+} from './pty.ts';
+
+const size = {rows: 40, cols: 120, xPixels: 1680, yPixels: 1280};
+
+async function run(pty: Pty, argv: string[], input?: string) {
+	let output = '';
+	// The reader owns the master: Bun closes it on destroy whatever autoClose
+	// says, and closing it again could close a descriptor opened since.
+	const reader = createReadStream('', {fd: pty.master});
+	reader.on('data', chunk => {
+		output += Buffer.from(chunk).toString();
+	});
+	reader.on('error', () => undefined);
+	const pid = spawnOnPty(pty, argv);
+	if (input !== undefined) {
+		await delay(300);
+		writeSync(pty.master, input);
+	}
+
+	let status: number | undefined;
+	for (let attempt = 0; attempt < 100 && status === undefined; attempt++) {
+		await delay(50);
+		status = exitStatus(pid);
+	}
+
+	await delay(100);
+	reader.destroy();
+	closeSync(pty.slave);
+	return {output, status};
+}
+
+test('a pty carries the pixel size it was opened with, and a resize', () => {
+	const pty = openPty(size);
+	expect(windowSize(pty.slave)).toStrictEqual(size);
+	const smaller = {rows: 20, cols: 80, xPixels: 1120, yPixels: 640};
+	resizePty(pty, smaller);
+	expect(windowSize(pty.slave)).toStrictEqual(smaller);
+	closeSync(pty.master);
+	closeSync(pty.slave);
+});
+
+test('a program on the pty sees its size and reports its exit status', async () => {
+	const {output, status} = await run(openPty(size), [
+		'/bin/sh',
+		'-c',
+		'stty size; exit 3',
+	]);
+	expect(output).toContain('40 120');
+	expect(status).toBe(3);
+});
+
+// Bun ignores SIGPIPE in a process it runs on its own, but not under the
+// test runner, so the program starts from a bun of its own.
+test('a program on the pty dies of a broken pipe, as in any terminal', () => {
+	const script = `
+		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		let output = '';
+		new PtyProcess(['/bin/sh', '-c', 'yes | head -1 >/dev/null; echo done; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
+			output += bytes.toString();
+			if (output.includes('done')) { process.stdout.write(output); process.exit(0); }
+		});
+	`;
+	const {stdout} = spawnSync(process.execPath, ['-e', script], {
+		encoding: 'utf8',
+		timeout: 10_000,
+	});
+	expect(stdout).toContain('done');
+	expect(stdout).not.toContain('Broken pipe');
+});
+
+// A program in raw mode that isn't reading leaves its input to fill up; in
+// cooked mode the pty drops what doesn't fit instead.
+test("input a program isn't reading doesn't stop its output being read", () => {
+	const script = `
+		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		let read = 0;
+		let written = false;
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; yes'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
+			read += bytes.length;
+			// yes writing means the pty is already raw.
+			if (written) return;
+			written = true;
+			program.write('x'.repeat(200_000));
+			const before = read;
+			setTimeout(() => { process.stdout.write(String(read - before)); program.kill('SIGKILL'); process.exit(0); }, 300);
+		});
+	`;
+	const {stdout} = spawnSync(process.execPath, ['-e', script], {
+		encoding: 'utf8',
+		timeout: 10_000,
+		killSignal: 'SIGKILL',
+	});
+	expect(Number(stdout)).toBeGreaterThan(0);
+});
+
+test("the pty is the program's controlling terminal, so Ctrl-C interrupts it", async () => {
+	const {status} = await run(
+		openPty(size),
+		['/bin/sh', '-c', 'trap "exit 42" INT; sleep 10 & wait'],
+		'\u0003',
+	);
+	expect(status).toBe(42);
+});
+
+test('a hangup reaches every process of the program, an interactive shell in a job of its own included', async () => {
+	const marker = `pty-loop-${process.pid}`;
+	const loops = () =>
+		spawnSync('pgrep', ['-f', marker], {encoding: 'utf8'}).stdout.trim();
+	// The launch shell starts an interactive bash, which puts itself and its
+	// loop in process groups of their own, as a companion pane's launch does.
+	const program = new PtyProcess(
+		[
+			'/bin/sh',
+			'-c',
+			`bash -ic 'while true; do sleep 1; done # ${marker}'; exit 0`,
+		],
+		size,
+		() => undefined,
+	);
+	for (let attempt = 0; attempt < 100 && loops() === ''; attempt++)
+		await delay(50);
+	expect(loops()).not.toBe('');
+	program.kill('SIGHUP');
+	await program.exited;
+	for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
+		await delay(50);
+	expect(loops()).toBe('');
+});

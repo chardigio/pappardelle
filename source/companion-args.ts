@@ -74,7 +74,9 @@ const companionHelp = `
 	Pane names are lowercase letters, digits and dashes. Each pane other than
 	main runs on its own, and the TUI shows it in a pane of its own beside the
 	companion. --size counts that whole pane, frame included, in cells or as a
-	percentage of the companion column.
+	percentage of the companion column. Under tmux, a pane with a size sits
+	beside main on its --split side, and main and the panes with no size share
+	the rest of the column as a grid of even cells.
 
 	Commands
 	  run     Run a command in pane NAME (default main). An existing pane is

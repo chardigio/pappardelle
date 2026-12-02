@@ -405,6 +405,8 @@ export type CloseLayoutDeps = {
 	layoutTmux: OuterTmuxRunner;
 	/** The panes showing the companion's splits, which come and go with the space. */
 	splitPanes: () => string[];
+	/** The detached session holding the split frames no space is using. */
+	parkingSession: string;
 };
 
 export type RestartOwnTuiDeps = Omit<RestartTuiDeps, 'tuiMarker'> &
@@ -453,6 +455,7 @@ export function closeTuiLayout(
 	deps: CloseLayoutDeps,
 ): void {
 	const current = deps.currentSession();
+	deps.layoutTmux(['kill-session', '-t', `=${deps.parkingSession}:`]);
 	if (isOwnTuiSession(repoName, current)) closeOwnSession(current, deps);
 	else closeViewerPanes(layout, deps);
 }

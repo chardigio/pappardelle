@@ -92,28 +92,42 @@ export function resolvePaneWidth(
 	return Math.floor((usableWidth * Number.parseFloat(width)) / 100);
 }
 
+/** The side pane that gives up columns first when the side panes don't fit. */
+export type YieldingPane = 'rail' | 'companion';
+
 /**
  * Fit the two side panes around a claude pane of at least `MIN_CLAUDE_WIDTH`.
  *
- * When they do not fit, the rail gives up columns first, then the companion.
+ * When they do not fit, `yieldsFirst` gives up columns first, then the other.
+ * A space's own companion width yields first: it was set in another window
+ * size, or by another backend, and must not squeeze the rail every space shares.
  * The floors win over the claude minimum when there is no room for all three.
  */
 export function fitSidePanes(
 	railWidth: number,
 	companionWidth: number,
 	usableWidth: number,
+	yieldsFirst: YieldingPane = 'rail',
 ): {railWidth: number; companionWidth: number} {
-	let rail = Math.max(MIN_RAIL_OVERRIDE_WIDTH, Math.floor(railWidth));
-	let companion = Math.max(MIN_COMPANION_WIDTH, Math.floor(companionWidth));
-	let excess = rail + companion + MIN_CLAUDE_WIDTH - usableWidth;
-	if (excess > 0) {
-		const fromRail = Math.min(excess, rail - MIN_RAIL_OVERRIDE_WIDTH);
-		rail -= fromRail;
-		excess -= fromRail;
-		companion -= Math.min(excess, companion - MIN_COMPANION_WIDTH);
+	const sides = {
+		rail: Math.max(MIN_RAIL_OVERRIDE_WIDTH, Math.floor(railWidth)),
+		companion: Math.max(MIN_COMPANION_WIDTH, Math.floor(companionWidth)),
+	};
+	const floors = {
+		rail: MIN_RAIL_OVERRIDE_WIDTH,
+		companion: MIN_COMPANION_WIDTH,
+	};
+	let excess = sides.rail + sides.companion + MIN_CLAUDE_WIDTH - usableWidth;
+	const order: YieldingPane[] =
+		yieldsFirst === 'rail' ? ['rail', 'companion'] : ['companion', 'rail'];
+	for (const side of order) {
+		if (excess <= 0) break;
+		const taken = Math.min(excess, sides[side] - floors[side]);
+		sides[side] -= taken;
+		excess -= taken;
 	}
 
-	return {railWidth: rail, companionWidth: companion};
+	return {railWidth: sides.rail, companionWidth: sides.companion};
 }
 
 // ============================================================================
@@ -198,6 +212,7 @@ export function calculateIdealListHeightForCount(
  *   derived ones. Only meaningful in horizontal layout.
  * @param linesPerItem - Terminal rows each session takes in the list
  * @param pinnedRows - Agent rows above the sessions, one line each
+ * @param yieldsFirst - The side pane that gives up columns first when they do not fit
  * @returns LayoutConfig with direction and pane dimensions
  *
  * Layout modes:
@@ -211,6 +226,7 @@ export function calculateLayoutForSize(
 	widths: PaneWidths = {},
 	linesPerItem: 1 | 2 = 1,
 	pinnedRows = 0,
+	yieldsFirst: YieldingPane = 'rail',
 ): LayoutConfig {
 	// Narrow screen: use vertical layout
 	if (totalWidth < NARROW_SCREEN_THRESHOLD) {
@@ -317,7 +333,12 @@ export function calculateLayoutForSize(
 			else companionTarget = usableWidth - railTarget - claude;
 		}
 
-		const fitted = fitSidePanes(railTarget, companionTarget, usableWidth);
+		const fitted = fitSidePanes(
+			railTarget,
+			companionTarget,
+			usableWidth,
+			yieldsFirst,
+		);
 		listWidth = fitted.railWidth;
 		companionWidth = fitted.companionWidth;
 		agentWidth = usableWidth - listWidth - companionWidth;

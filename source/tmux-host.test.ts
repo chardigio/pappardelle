@@ -52,6 +52,7 @@ async function wideSession() {
 			killSession: () => unreachable('the layout is not closed'),
 			layoutTmux: () => unreachable('the layout is not closed'),
 			splitPanes: () => [],
+			parkingSession: 'pappardelle_parked-1',
 		},
 		relaunch: {
 			tmux: () => unreachable('the rail is not rerun'),

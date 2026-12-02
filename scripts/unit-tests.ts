@@ -132,8 +132,16 @@ const leaks = [
 ];
 // A failed or interrupted run stops tests before their own cleanup runs, so
 // leftovers then say nothing about the tests.
+// Bun keeps the headers of its built-in C compiler here for every later
+// compile, as the graphics proxy's pty shim does in each companion pane.
+const BUN_COMPILER_CACHE = /^bun-cc-\d+$/;
 if (testsExit === 0) {
-	leaks.push(...fs.readdirSync(runTmpdir).map(entry => `left ${entry}`));
+	leaks.push(
+		...fs
+			.readdirSync(runTmpdir)
+			.filter(entry => !BUN_COMPILER_CACHE.test(entry))
+			.map(entry => `left ${entry}`),
+	);
 }
 
 if (testsExit === 0 && leaks.length > 0) {

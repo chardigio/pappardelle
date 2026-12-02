@@ -10,6 +10,7 @@ import {
 	EmbeddedTerminalRenderable,
 	type OptimizedBuffer,
 } from '@opentui/core';
+import {exitAfterFlush} from './exit-after-flush.ts';
 import {paintFrame} from './components/frame-paint.ts';
 import {routeDrops} from './drop-routing.ts';
 import {FrameInputRouter} from './frame-input.ts';
@@ -19,6 +20,10 @@ import {rendererOutput} from './renderer-output.ts';
 import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
+import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
+import {PtyProcess, setWindowSize, windowSize, type WindowSize} from './pty.ts';
+import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
+import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
 	type FrameColors,
 	followTerminalColors,
@@ -47,6 +52,42 @@ const titleFlag = args.indexOf('--title');
 const outerSocket = (process.env['TMUX'] ?? '').split(',')[0] ?? '';
 const paneId = process.env['TMUX_PANE'] ?? '';
 
+// The renderer puts the size it read on starting back on the frame's pty, so
+// a pane resized while the frame started, as the rail's split layout and an
+// attaching client both do, kept its old size there. tmux has the pane's own.
+// Its answer can be stale by the time it's written, if the pane was resized
+// again meanwhile, so it's asked again until the pty agrees.
+async function takePaneSize(): Promise<void> {
+	if (!outerSocket || !paneId) return;
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const query = Bun.spawn(
+			[
+				'tmux',
+				'-S',
+				outerSocket,
+				'display-message',
+				'-p',
+				'-t',
+				paneId,
+				'#{pane_width} #{pane_height}',
+			],
+			{stdout: 'pipe', stderr: 'ignore'},
+		);
+		const answer = await new Response(query.stdout).text();
+		const [cols = 0, rows = 0] = answer.trim().split(' ').map(Number);
+		const own = windowSize(0);
+		if (!own || cols <= 0 || rows <= 0) return;
+		if (own.cols === cols && own.rows === rows) return;
+		setWindowSize(0, {
+			cols,
+			rows,
+			xPixels: own.cols > 0 ? Math.round((cols * own.xPixels) / own.cols) : 0,
+			yPixels: own.rows > 0 ? Math.round((rows * own.yPixels) / own.rows) : 0,
+		});
+		process.kill(process.pid, 'SIGWINCH');
+	}
+}
+
 function outerTmux(tmuxArgs: string[]): string {
 	if (!outerSocket || !paneId) return '';
 	const result = spawnSync('tmux', ['-S', outerSocket, ...tmuxArgs], {
@@ -55,18 +96,44 @@ function outerTmux(tmuxArgs: string[]): string {
 	return result.status === 0 ? result.stdout.trim() : '';
 }
 
-let title =
-	titleFlag !== -1 && (separator === -1 || titleFlag < separator)
-		? (args[titleFlag + 1] ?? '')
-		: outerTmux([
-				'display-message',
-				'-p',
-				'-t',
-				paneId,
-				`#{${PANE_TITLE_OPTION}}`,
-			]);
-let isActive =
-	outerTmux(['display-message', '-p', '-t', paneId, '#{pane_active}']) === '1';
+const flags = separator === -1 ? args : args.slice(0, separator);
+const hasTitle = titleFlag !== -1 && flags.includes('--title');
+// A space's frames all start at once, and each waits its turn on the outer
+// tmux, which a switch keeps busy: a frame that waited for an answer here
+// drew nothing for most of a second. Only a frame told no title asks first.
+let title = hasTitle
+	? (args[titleFlag + 1] ?? '')
+	: outerTmux([
+			'display-message',
+			'-p',
+			'-t',
+			paneId,
+			`#{${PANE_TITLE_OPTION}}`,
+		]);
+// Drawn dim until tmux says otherwise.
+let isActive = false;
+function readActive(): void {
+	if (!outerSocket || !paneId) return;
+	const query = Bun.spawn(
+		[
+			'tmux',
+			'-S',
+			outerSocket,
+			'display-message',
+			'-p',
+			'-t',
+			paneId,
+			// A frame starting out of sight is its window's active pane, and
+			// only joins the user's window later.
+			'#{&&:#{pane_active},#{window_active}}',
+		],
+		{stdout: 'pipe', stderr: 'ignore'},
+	);
+	void new Response(query.stdout).text().then(active => {
+		isActive = active.trim() === '1';
+		renderer.requestRender();
+	});
+}
 
 // Everything a pane's program draws waits for this renderer's next frame, so
 // the cap is twice the default 60.
@@ -75,6 +142,8 @@ const renderer = await createCliRenderer({
 	exitSignals: [],
 	maxFps: 120,
 });
+// eslint-disable-next-line unicorn/prefer-top-level-await -- The frame draws while tmux answers.
+await takePaneSize();
 const frame = new BoxRenderable(renderer, {
 	id: 'frame',
 	width: '100%',
@@ -91,9 +160,10 @@ const frame = new BoxRenderable(renderer, {
 	},
 });
 renderer.root.add(frame);
+readActive();
 
 // Filled once the child starts; the terminal's callbacks need it first.
-const childPty: {current?: Bun.Terminal} = {};
+const childPty: {current?: PtyProcess} = {};
 const childSize = {
 	cols: Math.max(1, renderer.width - PANE_FRAME_SIZE),
 	rows: Math.max(1, renderer.height - PANE_FRAME_SIZE),
@@ -115,7 +185,7 @@ const terminal = new EmbeddedTerminalRenderable(renderer, {
 	onTerminalResize(cols, rows) {
 		childSize.cols = cols;
 		childSize.rows = rows;
-		childPty.current?.resize(cols, rows);
+		childPty.current?.resize(childWindow());
 	},
 });
 const output = rendererOutput(renderer);
@@ -132,18 +202,35 @@ const graphics = new GraphicsForwarder(
 		? Math.min(512 * 1024, Number(output.maxAtomicWriteBytes) - 4096)
 		: undefined,
 );
-// eslint-disable-next-line no-bitwise
-const imageIds = new ImageIds(Math.imul(process.pid, 0x9e_37_79_b1) >>> 8);
+// A terminal on this machine reads an upload's pixels from a file, which
+// spares every tmux above the frame from parsing them.
+const frameFiles = flags.includes(FRAME_GRAPHICS_FILES_FLAG)
+	? frameFileWriter()
+	: undefined;
+const fileTransfers = frameFiles
+	? new FileTransfers(frameFiles.write)
+	: undefined;
+process.on('exit', () => frameFiles?.dispose());
+const imageIds = new ImageIds(
+	// eslint-disable-next-line no-bitwise
+	Math.imul(process.pid, 0x9e_37_79_b1) >>> 8,
+	fileTransfers !== undefined,
+);
+
 const framedOutput = new FramedOutput({
 	writeScreen(bytes) {
 		terminal.write(imageIds.rewriteCells(bytes));
 	},
-	writeGraphics: commands =>
-		graphics.forward(
-			...commands.flatMap(({command, laterScreen}) =>
-				imageIds.translate(command, laterScreen),
-			),
-		),
+	writeGraphics(commands) {
+		imageIds.nextFrame();
+		return graphics.forward(
+			...commands
+				.flatMap(({command, laterScreen}) =>
+					imageIds.translate(command, laterScreen),
+				)
+				.flatMap(command => fileTransfers?.rewrite(command) ?? [command]),
+		);
+	},
 	requestFrame() {
 		renderer.requestRender();
 	},
@@ -154,7 +241,22 @@ const framedOutput = new FramedOutput({
 		};
 	},
 });
+let cellSize: CellSize | undefined;
+// The nested tmux client asks for the pane's size, and while a question is
+// unanswered tmux holds every lone Escape waiting to see whether it starts
+// the reply.
+const childReplies: {write?: (reply: string) => void} = {};
+const pixelSizes = new PixelSizeReplies(
+	reply => childReplies.write?.(reply),
+	(callback, ms) => {
+		const timer = setTimeout(callback, ms);
+		return () => {
+			clearTimeout(timer);
+		};
+	},
+);
 renderer.setFrameCallback(async () => {
+	learnCellSize(terminalCellSize());
 	framedOutput.flushFrame();
 });
 // Keys go to the program as the bytes tmux wrote, without passing through
@@ -250,7 +352,7 @@ await followTerminalColors(
 	({colors, ms, timedOut}, reason) => {
 		const environment =
 			reason === 'start'
-				? ` TERM=${process.env['TERM'] ?? ''} COLORTERM=${process.env['COLORTERM'] ?? ''} ssh=${process.env['SSH_CONNECTION'] ? 'yes' : 'no'}`
+				? ` startedMs=${Math.round(startedAt)} TERM=${process.env['TERM'] ?? ''} COLORTERM=${process.env['COLORTERM'] ?? ''} ssh=${process.env['SSH_CONNECTION'] ? 'yes' : 'no'}`
 				: '';
 		log.info(
 			`palette ${reason} ${paneLabel()} atMs=${Math.round(performance.now() - startedAt)} ms=${ms} timedOut=${timedOut} ${describeColors(colors)}${environment}`,
@@ -262,16 +364,47 @@ await followTerminalColors(
 	PALETTE_TIMEOUT_MS,
 );
 
-// Bun's pty carries no pixel size, so the nested tmux client asks for it, and
-// while that query is unanswered tmux holds every lone Escape for 500ms
-// waiting to see whether it starts the reply.
-function sizeReply(query: SizeQuery): string {
-	const {cols, rows} = childSize;
-	if (query === 'cells') return `\u001B[8;${rows};${cols}t`;
+// Programs in the pane, and the tmux client between them and this frame,
+// read the pixel size from the pty. Without it tmux takes its 16x32 default,
+// and terminal-browser lays a page out wider than the cells the terminal
+// draws it in, so its clicks land beside what they were aimed at.
+function learnCellSize(cell: CellSize | undefined): void {
+	pixelSizes.learn(cell);
+	if (!cell || cell.width <= 0 || cell.height <= 0) return;
+	if (cell.width === cellSize?.width && cell.height === cellSize.height) return;
+	cellSize = cell;
+	childPty.current?.resize(childWindow());
+}
+
+function childWindow(): WindowSize {
+	return {
+		...childSize,
+		xPixels: Math.round(childSize.cols * (cellSize?.width ?? 0)),
+		yPixels: Math.round(childSize.rows * (cellSize?.height ?? 0)),
+	};
+}
+
+// The frame's own pty carries the outer tmux's pixel size from the start; the
+// renderer learns the resolution only once the terminal has answered.
+function terminalCellSize(): CellSize | undefined {
+	const own = windowSize(0);
+	if (own && own.xPixels > 0 && own.yPixels > 0)
+		return {width: own.xPixels / own.cols, height: own.yPixels / own.rows};
 	const {resolution} = renderer;
-	const cellWidth = resolution ? resolution.width / renderer.width : 0;
-	const cellHeight = resolution ? resolution.height / renderer.height : 0;
-	return `\u001B[4;${Math.round(cellHeight * rows)};${Math.round(cellWidth * cols)}t`;
+	if (!resolution) return undefined;
+	return {
+		width: resolution.width / renderer.terminalWidth,
+		height: resolution.height / renderer.terminalHeight,
+	};
+}
+
+function answerSize(query: SizeQuery): void {
+	if (query === 'pixels') {
+		pixelSizes.answer(() => childSize);
+		return;
+	}
+
+	childReplies.write?.(`\u001B[8;${childSize.rows};${childSize.cols}t`);
 }
 
 // The program's keypad mode was passed on to this pane, and a program that is
@@ -295,62 +428,65 @@ function leaveKeypadMode(): void {
 }
 
 const scanner = new OscScanner();
-const childEnv: Record<string, string | undefined> = {
-	...process.env,
-	TERM: 'xterm-256color',
-	COLORTERM: 'truecolor',
-};
-delete childEnv['TMUX'];
-delete childEnv['TMUX_PANE'];
+const childEnv = [
+	'env',
+	'-u',
+	'TMUX',
+	'-u',
+	'TMUX_PANE',
+	'TERM=xterm-256color',
+	'COLORTERM=truecolor',
+];
+
+// tmux takes a client's pixel size only along with a change of rows or
+// columns, so the nested client starts with it.
+learnCellSize(terminalCellSize());
 
 // The rail moves this pane's nested tmux client between sessions by its tty,
 // which only the child can see, so the child publishes it before starting and
 // signals the rail, which is waiting for it. A child without a program yet
 // waits for the rail's signal first, so that its tty still appears only once
 // the program is about to run.
-const child = Bun.spawn(
-	awaitsCommand
-		? [
-				'/bin/sh',
-				'-c',
-				't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4")"',
-				'sh',
-				outerSocket,
-				paneId,
-				CLIENT_TTY_OPTION,
-				FRAME_COMMAND_OPTION,
-				frameReadyChannel(paneId),
-				frameStartedChannel(paneId),
-			]
-		: [
-				'/bin/sh',
-				'-c',
-				'[ -n "$1" ] && tmux -S "$1" set-option -p -t "$2" "$3" "$(tty)" \\; wait-for -S "$4" 2>/dev/null; shift 4; exec "$@"',
-				'sh',
-				outerSocket,
-				paneId,
-				CLIENT_TTY_OPTION,
-				frameStartedChannel(paneId),
-				...command,
-			],
-	{
-		env: childEnv,
-		terminal: {
-			...childSize,
-			data(childTerminal, data) {
-				const events = scanner.feed(data);
-				if (events.title !== undefined && events.title !== title) {
-					title = events.title;
-					renderer.requestRender();
-				}
+const child = new PtyProcess(
+	[
+		...childEnv,
+		...(awaitsCommand
+			? [
+					'/bin/sh',
+					'-c',
+					't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4")"',
+					'sh',
+					outerSocket,
+					paneId,
+					CLIENT_TTY_OPTION,
+					FRAME_COMMAND_OPTION,
+					frameReadyChannel(paneId),
+					frameStartedChannel(paneId),
+				]
+			: [
+					'/bin/sh',
+					'-c',
+					'[ -n "$1" ] && tmux -S "$1" set-option -p -t "$2" "$3" "$(tty)" \\; wait-for -S "$4" 2>/dev/null; shift 4; exec "$@"',
+					'sh',
+					outerSocket,
+					paneId,
+					CLIENT_TTY_OPTION,
+					frameStartedChannel(paneId),
+					...command,
+				]),
+	],
+	childWindow(),
+	data => {
+		const events = scanner.feed(data);
+		if (events.title !== undefined && events.title !== title) {
+			title = events.title;
+			renderer.requestRender();
+		}
 
-				for (const sequence of events.passthrough)
-					process.stdout.write(sequence);
-				for (const query of events.sizeQueries)
-					childTerminal.write(sizeReply(query));
-				framedOutput.receive(events.output);
-			},
-		},
+		for (const sequence of events.passthrough) process.stdout.write(sequence);
+		childReplies.write ??= reply => child.write(reply);
+		for (const query of events.sizeQueries) answerSize(query);
+		framedOutput.receive(events.output);
 	},
 );
 
@@ -366,8 +502,12 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 	});
 }
 
-childPty.current = child.terminal;
-process.exitCode = await child.exited;
+childPty.current = child;
+const status = await child.exited;
 graphics.forward(...imageIds.deleteAll());
 leaveKeypadMode();
 renderer.destroy();
+// The child's pty is still being read, and on Linux that read never ends
+// while this process holds the pty's other side, so the frame, and with it a
+// split's pane, would stay open.
+await exitAfterFlush(status);

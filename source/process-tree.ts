@@ -101,6 +101,24 @@ export const systemProcesses: ProcessInspector = {
 };
 
 /**
+ * Signals every process left in a session, as a closing terminal would. A
+ * hangup from the terminal reaches only its foreground job, so an interactive
+ * shell running a loop would go on without one.
+ */
+export function signalSession(
+	sessionId: number,
+	signal: NodeJS.Signals = 'SIGHUP',
+	inspector: ProcessInspector = systemProcesses,
+): void {
+	for (const pid of inspector.processes().keys()) {
+		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
+		try {
+			process.kill(pid, signal);
+		} catch {}
+	}
+}
+
+/**
  * How many parents up from `pid` the pane's first process is: 0 for the
  * first process itself, undefined when `pid` doesn't descend from it.
  */

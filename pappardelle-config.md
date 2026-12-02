@@ -1473,8 +1473,8 @@ companion_command?: string; // top-level and per-profile
 companion_splits:
   - name: tests
     command: bun test --watch
-    split: down # below the companion; right puts it beside. Default: down
-    size: 30% # cells, or a share of the companion column, along the split
+    split: down # with a size: below the companion; right puts it beside. Default: down
+    size: 30% # cells, or a share of the companion column, along the split. None: a grid cell
 
 profiles:
   backend:
@@ -1500,8 +1500,8 @@ companion_splits?: Array<{
 **How it works:**
 
 - **Started once per space.** The TUI starts the splits the first time it shows a space, and marks the space's companion session so they aren't started again. A split you close stays closed.
-- **Arranged in the order they're listed.** Each split comes off the companion's main pane, the same as `pappardelle companion run --pane NAME --split right|down`.
-- **Sizes follow drags.** Dragging the border of a split keeps its new size for that space. `pappardelle companion resize NAME --size N|N%` sets it too.
+- **Arranged in the order they're listed.** Each split with a size comes off the companion's main pane on its side, the same as `pappardelle companion run --pane NAME --split right|down --size N`. Under tmux, main and the splits with no size share what is left as a grid of even cells, as near square as the space allows, main first.
+- **Sizes follow drags.** Dragging the border of a split with a size keeps its new size for that space. `pappardelle companion resize NAME --size N|N%` sets it too, and takes the split out of the grid. A drag inside the grid lasts until the grid is laid out again.
 - **TUI only.** The terminal launchers (`open-*-agent.sh`) attach the companion's main session only, so splits show only in the TUI. A space opened with `idow` and never shown in the TUI has none yet. `pappardelle companion list`, `read` and `keys` reach splits from anywhere.
 
 Run splits through `companion_splits` rather than a `tmux split-window` inside `companion_command`: a split made inside the companion's session draws tmux's own divider inside the companion's frame.
