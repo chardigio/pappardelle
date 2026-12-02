@@ -2321,6 +2321,10 @@ function rexLayoutSession(init: {
 						? (proc.value.foreground?.cwd ?? proc.value.child?.cwd)
 						: null) ?? process.cwd();
 
+				const envArgs = [
+					'PAPPARDELLE_BACKEND=rex',
+					...(process.env['PATH'] ? [`PATH=${process.env['PATH']}`] : []),
+				];
 				const created = await client.call<{block_id?: string}>(
 					'session.new_block',
 					{
@@ -2328,10 +2332,9 @@ function rexLayoutSession(init: {
 						label: railTitle,
 						options: {
 							shell: 'none',
-							login: true,
+							login: false,
 							cwd,
-							command: ['/bin/sh', '-c', command],
-							env: {PAPPARDELLE_BACKEND: 'rex'},
+							command: ['/usr/bin/env', ...envArgs, '/bin/sh', '-c', command],
 						},
 					},
 					{sessionId},
