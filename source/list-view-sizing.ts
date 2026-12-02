@@ -35,10 +35,11 @@ export function statusLineFits(
 	bannerHeight: number,
 	agentRows: number,
 	linesPerItem: LinesPerItem = 1,
+	frameRows: number = BOX_FRAME_ROWS,
 ): boolean {
 	return (
 		paneRows - bannerHeight >=
-		2 * BOX_FRAME_ROWS + STATUS_ROWS + agentRows + linesPerItem
+		2 * frameRows + STATUS_ROWS + agentRows + linesPerItem
 	);
 }
 
@@ -56,21 +57,24 @@ export function railListRows(
 				bannerHeight: number;
 				statusRows: number;
 				agentRows: number;
+				frameRows?: number;
 		  }
 		| {
 				merged: true;
 				paneRows: number;
 				bannerHeight: number;
 				statusRows?: number;
+				frameRows?: number;
 		  },
 ): number {
+	const frameRows = layout.frameRows ?? BOX_FRAME_ROWS;
 	return layout.merged
 		? layout.paneRows -
-				BOX_FRAME_ROWS -
+				frameRows -
 				layout.bannerHeight -
 				(layout.statusRows ?? STATUS_ROWS)
 		: layout.paneRows -
-				2 * BOX_FRAME_ROWS -
+				2 * frameRows -
 				layout.bannerHeight -
 				layout.statusRows -
 				layout.agentRows;
@@ -92,11 +96,12 @@ export function railWindow(layout: {
 	agentRows: number;
 	linesPerItem: LinesPerItem;
 	/**
-	 * Merged only: whether the status or search row has something to show.
-	 * The stacked rail drops an idle status row, because its frame already
-	 * carries the workspace name and the count (STA-3146).
+	 * Whether the status or search row has something to show.
+	 * The stacked rail and native-border rails drop an idle status row.
 	 */
 	statusShown?: boolean;
+	/** Rows taken by each box's top+bottom border; 0 when the host draws borders natively. */
+	frameRows?: number;
 }): {
 	statusFits: boolean;
 	listRows: number;
@@ -104,6 +109,7 @@ export function railWindow(layout: {
 	visibleCount: number;
 } {
 	const {rows, cursorRow, paneRows, bannerHeight, agentRows} = layout;
+	const frameRows = layout.frameRows ?? BOX_FRAME_ROWS;
 	const heights = rows.map(row => row.height);
 	const windowFor = (statusFits: boolean, listRows: number) => ({
 		statusFits,
@@ -119,6 +125,7 @@ export function railWindow(layout: {
 				bannerHeight,
 				statusRows: statusFits ? STATUS_ROWS : 0,
 				agentRows,
+				frameRows,
 			}),
 		);
 
@@ -131,10 +138,21 @@ export function railWindow(layout: {
 				paneRows,
 				bannerHeight,
 				statusRows: statusShown ? STATUS_ROWS : 0,
+				frameRows,
 			}),
 		);
 	}
-	if (!statusLineFits(paneRows, bannerHeight, agentRows, layout.linesPerItem))
+
+	if (layout.statusShown === false) return splitWindow(false);
+	if (
+		!statusLineFits(
+			paneRows,
+			bannerHeight,
+			agentRows,
+			layout.linesPerItem,
+			frameRows,
+		)
+	)
 		return splitWindow(false);
 	const kept = splitWindow(true);
 	const showsSpace = rows

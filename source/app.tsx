@@ -11,7 +11,7 @@ import {terminalColor, dimText} from './tui-style.ts';
 import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
-import PaneFrame from './components/PaneFrame.tsx';
+import PaneFrame, {RailDivider} from './components/PaneFrame.tsx';
 import {spawn} from 'node:child_process';
 import {spawnQuietCommand} from './quiet-command.ts';
 import {once} from 'node:events';
@@ -92,9 +92,9 @@ import {
 	closeShownPopups,
 	openPopup,
 	runCommandPopup,
+	setActivePopupHost,
 	type PopupHandlers,
 } from './popup/host.ts';
-import {sousChefKeyNotice} from './sous-chef-notice.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
@@ -624,12 +624,16 @@ export default function App({
 	const closeTasks = useRef(new WorkspaceCloseTasks());
 	const workspaceRefresh = useRef<WorkspaceRefresh | null>(null);
 
+	const nativeBorders = Boolean(backend.layout.nativeBorders);
 	const [paneDimensions, setPaneDimensions] = useState({
 		rows: stdout?.rows ?? 40,
 		cols: stdout?.columns ?? 80,
 	});
 	const termDimensions = {
-		cols: Math.max(1, paneDimensions.cols - PANE_FRAME_SIZE),
+		cols: Math.max(
+			1,
+			paneDimensions.cols - (nativeBorders ? 0 : PANE_FRAME_SIZE),
+		),
 	};
 	const [isRailFocused, setIsRailFocused] = useState(true);
 	useEffect(() => {
@@ -790,27 +794,23 @@ export default function App({
 	const shownSpaceRef = useRef<string | null>(null);
 
 	useEffect(() => {
+		setActivePopupHost(layout?.popup ?? null);
+		return () => {
+			setActivePopupHost(null);
+		};
+	}, [layout]);
+
+	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
-		void layout
-			.bindSousChefKey(
-				key,
-				highlightShellCommand(repoName, stateDbPath(), {
-					issueKey: MAIN_WORKTREE_KEY,
-					focus: true,
-				}),
-			)
-			.then(bound => {
-				const notice = sousChefKeyNotice(
-					bound,
-					key,
-					sousChefLaunch(configMemo) !== undefined,
-				);
-				if (!notice) return;
-				log.notice(notice.detail);
-				setHeaderWithTimeout(notice.header, 10_000);
-			});
-	}, [layout, configMemo, repoName, setHeaderWithTimeout]);
+		void layout.bindSousChefKey(
+			key,
+			highlightShellCommand(repoName, stateDbPath(), {
+				issueKey: MAIN_WORKTREE_KEY,
+				focus: true,
+			}),
+		);
+	}, [layout, configMemo, repoName]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
@@ -1819,6 +1819,33 @@ export default function App({
 				setHeaderWithTimeout(
 					'Add a profile to .pappardelle.yml to create spaces',
 					4000,
+				);
+			} else if (backend.layout.promptInPopup) {
+				showDialog(
+					{
+						kind: 'prompt',
+						props: {
+							savedProfileFor,
+							hasPopup: backend.layout.popupAvailable(),
+						},
+					},
+					{
+						closeBeforeConfirm: true,
+						onConfirm(payload) {
+							const submitted = payload?.promptSubmission;
+							if (submitted) {
+								handleNewSession(
+									submitted.prompt,
+									submitted.profileName,
+									submitted.inputIsIssueKey,
+									submitted.agentProfileName,
+								);
+							}
+						},
+					},
+					() => {
+						setShowPromptDialog(true);
+					},
 				);
 			} else {
 				setShowPromptDialog(true);
@@ -2863,6 +2890,20 @@ export default function App({
 		height: railRowHeight(row, linesPerItem),
 		isSpace: isSpaceRow(row),
 	}));
+	const nativeDiagnosticsBadge = nativeBorders
+		? [
+				isStandalone ? 'Standalone' : '',
+				!isMerged && agentRowCount > 1 ? `${agentRowCount} agents` : '',
+				errorCount > 0
+					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
+					: '',
+				noticeCount > 0
+					? `${noticeCount} notice${noticeCount === 1 ? '' : 's'}`
+					: '',
+			]
+				.filter(Boolean)
+				.join(' · ')
+		: '';
 	const listCursor = allCursor - agentRowCount;
 	const {statusFits, listRows, scrollOffset, visibleCount} = railWindow({
 		merged: isMerged,
@@ -2870,9 +2911,13 @@ export default function App({
 		cursorRow: listCursor,
 		paneRows,
 		bannerHeight,
-		agentRows: agentRowCount,
+		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
+		agentRows: agentRowCount + (nativeBorders && !isMerged ? 1 : 0),
 		linesPerItem,
-		statusShown: !stackedLayout || isSearching || headerMessage !== '',
+		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
+		statusShown: nativeBorders
+			? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
+			: !stackedLayout || isSearching || headerMessage !== '',
 	});
 	const visibleRows = split.spaces.slice(
 		scrollOffset,
@@ -2977,13 +3022,20 @@ export default function App({
 	const dialogHeight = listRows;
 
 	if (loading && spaces.length === 0) {
-		return (
+		const loadingContent = (
+			<box flexDirection="column" padding={1}>
+				<text fg={terminalColor()} flexShrink={1}>
+					Loading spaces...
+				</text>
+			</box>
+		);
+		return nativeBorders ? (
+			<box flexDirection="column" width="100%" height="100%">
+				{loadingContent}
+			</box>
+		) : (
 			<PaneFrame isGrowing title="rail" isActive={isRailFocused}>
-				<box flexDirection="column" padding={1}>
-					<text fg={terminalColor()} flexShrink={1}>
-						Loading spaces...
-					</text>
-				</box>
+				{loadingContent}
 			</PaneFrame>
 		);
 	}
@@ -3032,10 +3084,21 @@ export default function App({
 		>
 			{isSearching ? (
 				searchRow
-			) : (
+			) : headerMessage !== '' ? (
 				<TruncatedLine
 					runs={[{text: headerMessage, fg: terminalColor('yellow')}]}
 				/>
+			) : nativeDiagnosticsBadge !== '' ? (
+				<TruncatedLine
+					runs={[
+						{
+							text: `${nativeDiagnosticsBadge} (e)`,
+							fg: terminalColor(errorCount > 0 ? 'red' : 'yellow'),
+						},
+					]}
+				/>
+			) : (
+				<TruncatedLine runs={[{text: '', fg: terminalColor('yellow')}]} />
 			)}
 		</box>
 	);
@@ -3110,6 +3173,29 @@ export default function App({
 			)}
 		</box>
 	);
+
+	if (nativeBorders) {
+		const dividerTrailing = isListShown
+			? isSearching
+				? mergedTrailingLabel()
+				: workspaceCountLabel
+			: undefined;
+
+		return (
+			<box flexDirection="column" width="100%" height="100%">
+				{banner}
+				{statusFits && statusRow}
+				{!isMerged &&
+					split.agents.map((row, index) => renderRow(row, index === allCursor))}
+				<RailDivider
+					title="rail"
+					trailing={dividerTrailing}
+					isActive={isRailFocused}
+				/>
+				{body}
+			</box>
+		);
+	}
 
 	if (isMerged) {
 		return (

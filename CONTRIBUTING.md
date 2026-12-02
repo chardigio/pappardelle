@@ -80,7 +80,7 @@ It fails on a refusal, and fails a suite that passed but left a tmux server runn
 
 ## Terminal backends
 
-A terminal backend runs each space's agent, companion and splits, and shows them next to the rail. Three ship: `tmux`, the default and supported one, and `herdr` and `herdr-app`, which are experimental.
+A terminal backend runs each space's agent, companion and splits, and shows them next to the rail. Four ship: `tmux`, the default and supported one, and `herdr`, `herdr-app` and `rex`, which are experimental.
 
 - `source/backend.ts` holds the names (`BACKEND_NAMES`) and picks one from the config and `PAPPARDELLE_BACKEND`
 - `source/backend-port.ts` holds the types everything above the backends uses. Code above the port never names a session, pane id, terminal address or host env var, and every outcome is a closed union where `unavailable` means the backend could not be asked, never that the thing is absent
@@ -92,7 +92,7 @@ A `TerminalBackend` has three parts:
 - `layout` (`LayoutHost`): enters the rail's screen; its `setup` returns the `LayoutSession` the TUI shows spaces through. Only the TUI uses it
 - `railTools` (`RailTools`, or null): restarting the rail and listing or watching its panes from outside the TUI. tmux only
 
-The adapters: tmux in `tmux-runtime.ts`, `tmux-companion-panes.ts`, `tmux-host.ts` and `tmux-rail-tools.ts`; herdr-core, shared by both herdr backends, in `herdr/runtime.ts` and `herdr/companion-panes.ts`; the hosts in `herdr/herdr-host.ts` and `herdr/app-host.ts`. Rules that hold for every backend live above the port: the send rule (`agent-send.ts`), the layout plan (`planLayout` in `layout-plan.ts`) and companion split seeding (`companion.ts`).
+The adapters: tmux in `tmux-runtime.ts`, `tmux-companion-panes.ts`, `tmux-host.ts` and `tmux-rail-tools.ts`; herdr-core, shared by both herdr backends, in `herdr/runtime.ts` and `herdr/companion-panes.ts`; the hosts in `herdr/herdr-host.ts` and `herdr/app-host.ts`; Rex in `rex/runtime.ts`, `rex/companion-panes.ts` and `rex/host.ts`. Rules that hold for every backend live above the port: the send rule (`agent-send.ts`), the layout plan (`planLayout` in `layout-plan.ts`) and companion split seeding (`companion.ts`).
 
 To add a backend:
 
@@ -100,7 +100,7 @@ To add a backend:
 2. Read its settings in `readBackendEnv` and hand its client to the adapters through `BackendDeps`
 3. Write its `TerminalRuntime`. Declare `textEntry`: `paste` if it can type without Enter, which gets the send flow that watches the text land, else `submit-only`. Map every `AgentKey` it can type and answer `canPress` false for the rest. Say whether `capture` kept styles, since only a styled capture gets the draft check. Start each `PreparedLaunch` with the argv `launchArgv` makes of it. Answer `storedSplits` with `unsupported` unless it implements [program resume](README.md#program-resume), which only tmux does. Answer `unavailable` when its server can't be reached
 4. Write its `LayoutHost`: render the `PlannedLayout` from `planLayout` in its own units (tmux cells, herdr split ratios, Herdr window weights), and place splits from the `CompanionListing` that `syncSplits` is given
-5. Run the contract suites against it with a fake of its server: `runtimeContract` (`test/helpers/runtime-contract.ts`), `companionPanesContract` and `hostContract`. The herdr-core suites also run against an isolated core when the run finds a real `hc` (`PAPPARDELLE_TEST_REAL_HC`). Unit test runs drop every `HC_*` and `HERDR_*` variable and put guards for `hc`, `herdr` and `herdr-app` first on PATH, so no test reaches your own core or window
+5. Run the contract suites against it with a fake of its server: `runtimeContract` (`test/helpers/runtime-contract.ts`), `companionPanesContract` and `hostContract`. The herdr-core and Rex suites also run against an isolated server when the run finds a real `hc` (`PAPPARDELLE_TEST_REAL_HC`) or `rex` (`PAPPARDELLE_TEST_REAL_REX`). Unit test runs drop every `HC_*`, `HERDR_*` and `REX_*` variable and put guards for `hc`, `herdr`, `herdr-app` and `rex` first on PATH, so no test reaches your own core, window or Rex server
 6. Leave the shell alone: `idow`, `start-agent-session.sh` and the session hook know tmux and "anything else", which goes through `pappardelle --internal-runtime`
 
 ## Adding a built-in agent

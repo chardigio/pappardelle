@@ -97,12 +97,7 @@ import {tuiLaunchArgv, tuiLaunchCommand} from './tui-sessions.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
-import {
-	defaultRestartCommandDeps,
-	hardRestart,
-	railNotSupported,
-	restartRail,
-} from './restart-command.ts';
+import {railNotSupported, restartRail} from './restart-command.ts';
 import {
 	protectedSessionNames,
 	mainIdentity,
@@ -350,14 +345,19 @@ if (process.argv[2] === 'plugin') {
 }
 
 if (isRestart && cli.flags.hard) {
-	if (!railToolsFor(backendName)) {
+	const tools = railToolsFor(backendName);
+	if (!tools?.hardRestart) {
 		console.log(railNotSupported('pappardelle restart --hard', backendName));
 		process.exit(1);
 	}
 
-	process.exit(
-		await hardRestart(cli.flags.yes ?? false, defaultRestartCommandDeps()),
-	);
+	const res = await tools.hardRestart(cli.flags.yes ?? false);
+	if (res.kind === 'failed') {
+		console.error(res.reason);
+		process.exit(1);
+	}
+
+	process.exit(0);
 }
 
 // Check for .pappardelle.yml config file

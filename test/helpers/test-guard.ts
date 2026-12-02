@@ -4,12 +4,13 @@
 // ~/.pappardelle and could reach the live tmux server every agent runs in.
 import os from 'node:os';
 import path from 'node:path';
-import {herdrHostEnv, isHostPappardelleEnv} from './env.ts';
+import {herdrHostEnv, isHostPappardelleEnv, rexHostEnv} from './env.ts';
 import {tmuxGuardProblems} from './tmux-guard-check.ts';
 import {
 	HC_GUARDED_BINARIES,
 	TEST_HC_GUARD,
 	TEST_HOME,
+	TEST_REX_GUARD,
 	TEST_TMPDIR,
 	TEST_TMUX_REFUSALS,
 	TEST_TMUX_TMPDIR,
@@ -38,12 +39,18 @@ const problems = [
 	...herdrHostEnv
 		.filter(name => env[name] !== undefined)
 		.map(name => `${name} is set`),
+	...rexHostEnv
+		.filter(name => env[name] !== undefined)
+		.map(name => `${name} is set`),
 	// The hc guard keeps hc, herdr and herdr-app off the user's own core,
 	// session and window, and off cores that would outlive the run.
 	...HC_GUARDED_BINARIES.filter(
 		name =>
 			Bun.which(name) !== path.join(env[TEST_HC_GUARD] ?? '', 'bin', name),
 	).map(name => `${name} on PATH is not the test hc guard`),
+	// The rex guard keeps rex off the user's own Rex server.
+	Bun.which('rex') !== path.join(env[TEST_REX_GUARD] ?? '', 'bin', 'rex') &&
+		'rex on PATH is not the test rex guard',
 ].filter(problem => typeof problem === 'string');
 
 if (problems.length > 0) {

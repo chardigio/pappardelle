@@ -13,6 +13,9 @@ import {
 	TEST_HC_REFUSALS,
 	TEST_HOME,
 	TEST_REAL_HC,
+	TEST_REAL_REX,
+	TEST_REX_GUARD,
+	TEST_REX_REFUSALS,
 	TEST_TMPDIR,
 	TEST_TMUX_REFUSALS,
 	TEST_TMUX_TMPDIR,
@@ -58,17 +61,22 @@ fs.mkdirSync(runTmuxTmpdir, {recursive: true});
 const throwawayHome = makeThrowawayHome();
 
 const hcGuard = setUpHcGuard();
+const rexGuard = setUpRexGuard();
 
 const env: Record<string, string | undefined> = {
 	...testRunEnv(throwawayHome),
 	...guardExports,
 	PATH: [
+		path.join(rexGuard.dir, 'bin'),
 		path.join(hcGuard.dir, 'bin'),
 		guardExports['PATH'] ?? testRunEnv(throwawayHome)['PATH'],
 	].join(path.delimiter),
 	[TEST_HC_GUARD]: hcGuard.dir,
 	[TEST_HC_REFUSALS]: hcGuard.refusals,
 	[TEST_REAL_HC]: hcGuard.realHc,
+	[TEST_REX_GUARD]: rexGuard.dir,
+	[TEST_REX_REFUSALS]: rexGuard.refusals,
+	[TEST_REAL_REX]: rexGuard.realRex,
 	TMPDIR: runTmpdir,
 	TMUX_TMPDIR: runTmuxTmpdir,
 	[TEST_HOME]: throwawayHome,
@@ -161,6 +169,15 @@ if (hcRefusals) {
 	);
 }
 
+const rexRefusals = fs.existsSync(rexGuard.refusals)
+	? fs.readFileSync(rexGuard.refusals, 'utf8').trim()
+	: '';
+if (rexRefusals) {
+	console.error(
+		`The test rex guard refused rex calls outside the run tmpdir. Give each test an isolated server with -S unix://<socket under tempDir()>:\n${rexRefusals}`,
+	);
+}
+
 for (const dir of [runRoot, throwawayHome]) {
 	try {
 		fs.rmSync(dir, {
@@ -179,6 +196,7 @@ for (const dir of [runRoot, throwawayHome]) {
 process.exitCode =
 	finish?.success === false ||
 	hcRefusals !== '' ||
+	rexRefusals !== '' ||
 	(testsExit === 0 && leaks.length > 0)
 		? 1
 		: testsExit;
@@ -218,6 +236,25 @@ function setUpHcGuard(): {dir: string; refusals: string; realHc: string} {
 	}
 
 	return {dir, refusals: path.join(dir, 'refusals.log'), realHc: real['hc']!};
+}
+
+/**
+ * The test rex guard: a wrapper for `rex`, first on PATH, that runs
+ * test/helpers/rex-guard.sh with the real binary found now, or none.
+ */
+function setUpRexGuard(): {dir: string; refusals: string; realRex: string} {
+	const dir = path.join(runRoot, 'rex-guard');
+	fs.mkdirSync(path.join(dir, 'bin'), {recursive: true});
+	const script = path.join(dir, 'rex-guard.sh');
+	fs.copyFileSync(path.join(repoRoot, 'test/helpers/rex-guard.sh'), script);
+	const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+	const realRex = Bun.which('rex') ?? '';
+	fs.writeFileSync(
+		path.join(dir, 'bin', 'rex'),
+		`#!/bin/sh\nexec /bin/sh ${quote(script)} ${quote(realRex)} "$@"\n`,
+		{mode: 0o755},
+	);
+	return {dir, refusals: path.join(dir, 'refusals.log'), realRex};
 }
 
 /**

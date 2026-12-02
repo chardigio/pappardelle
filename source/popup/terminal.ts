@@ -107,14 +107,12 @@ export async function findPopupClient(): Promise<PopupClient> {
 	});
 }
 
-export function buildDisplayPopupArgs({
-	readyPath,
-	size,
-	ownerPid,
-	client = [],
-}: PopupLaunch): string[] {
+export function buildPopupReadyScript(
+	readyPath: string,
+	ownerPid: number,
+): string {
 	const pending = shellQuote(`${readyPath}.tmp`);
-	const script = [
+	return [
 		// The popup's tty starts cooked, so a key typed right behind the one that
 		// opened the popup would be echoed over the first frame and Enter would
 		// arrive as a line feed, which OpenTUI reports as `linefeed`, not Return.
@@ -126,6 +124,15 @@ export function buildDisplayPopupArgs({
 		// nothing would, and the popup would hold the client's keys forever.
 		`while kill -0 ${ownerPid} 2>/dev/null; do sleep 1; done`,
 	].join('; ');
+}
+
+export function buildDisplayPopupArgs({
+	readyPath,
+	size,
+	ownerPid,
+	client = [],
+}: PopupLaunch): string[] {
+	const script = buildPopupReadyScript(readyPath, ownerPid);
 	// tmux runs the command with the user's default-shell, which may be fish or
 	// csh. exec keeps the popup's process group led by the shell the TUI kills.
 	const command = `exec /bin/sh -c ${shellQuote(script)}`;
@@ -142,15 +149,15 @@ export function buildDisplayPopupArgs({
 	];
 }
 
-// A popup that tmux shows but whose shell never reports in would otherwise
+// A popup that shows up but whose shell never reports in would otherwise
 // hold the client's keys with nothing drawn in it.
 const READY_TIMEOUT_MS = 5000;
 
-async function waitForReady(
+export async function waitForPopupReady(
 	dir: string,
 	readyPath: string,
 	popupExited: Promise<void>,
-	client: string[],
+	onTimeout: () => void,
 ): Promise<string | undefined> {
 	const watcher = watch(dir);
 	const timeout = new AbortController();
@@ -170,7 +177,7 @@ async function waitForReady(
 			popupExited.then(() => undefined),
 			delay(READY_TIMEOUT_MS, undefined, {signal: timeout.signal})
 				.then(() => {
-					execFile('tmux', ['display-popup', ...client, '-C']);
+					onTimeout();
 					return undefined;
 				})
 				// Aborted once the race is decided.
@@ -180,6 +187,20 @@ async function waitForReady(
 		timeout.abort();
 		watcher.close();
 	}
+}
+
+export function openPopupTtyStreams(ttyPath: string): {
+	input: tty.ReadStream;
+	output: tty.WriteStream;
+	outputFd: number;
+} {
+	const input = new tty.ReadStream(openSync(ttyPath, 'r+'));
+	const outputFd = openSync(ttyPath, 'r+');
+	const output = new tty.WriteStream(outputFd);
+	// Writes can still be in flight when the popup closes under them.
+	input.on('error', () => {});
+	output.on('error', () => {});
+	return {input, output, outputFd};
 }
 
 function closePopupOnClient(client: string[]) {
@@ -196,7 +217,7 @@ function closePopupOnClient(client: string[]) {
 	}
 }
 
-function killPopupShell(shellPid: number) {
+export function killPopupShell(shellPid: number) {
 	try {
 		// The popup shell leads its own process group, which takes a pending
 		// `sleep` down with it.
@@ -235,7 +256,9 @@ export async function openPopupTerminal(
 	});
 
 	try {
-		const ready = await waitForReady(dir, readyPath, closed, client);
+		const ready = await waitForPopupReady(dir, readyPath, closed, () => {
+			execFile('tmux', ['display-popup', ...client, '-C']);
+		});
 		if (!ready) return undefined;
 		const [pid, ttyPath = ''] = ready.split(' ');
 		const shellPid = Number(pid);
@@ -243,9 +266,7 @@ export async function openPopupTerminal(
 		let output: tty.WriteStream;
 		let outputFd: number;
 		try {
-			input = new tty.ReadStream(openSync(ttyPath, 'r+'));
-			outputFd = openSync(ttyPath, 'r+');
-			output = new tty.WriteStream(outputFd);
+			({input, output, outputFd} = openPopupTtyStreams(ttyPath));
 		} catch (error) {
 			log.warn(
 				'Could not open the popup terminal',
@@ -255,9 +276,6 @@ export async function openPopupTerminal(
 			return undefined;
 		}
 
-		// Writes can still be in flight when the popup closes under them.
-		input.on('error', () => {});
-		output.on('error', () => {});
 		let isClosing = false;
 		return {
 			input,
