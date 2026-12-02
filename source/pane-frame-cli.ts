@@ -10,6 +10,7 @@ import {
 	EmbeddedTerminalRenderable,
 	type OptimizedBuffer,
 } from '@opentui/core';
+import {exitAfterFlush} from './exit-after-flush.ts';
 import {paintFrame} from './components/frame-paint.ts';
 import {routeDrops} from './drop-routing.ts';
 import {FrameInputRouter} from './frame-input.ts';
@@ -502,7 +503,11 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 }
 
 childPty.current = child;
-process.exitCode = await child.exited;
+const status = await child.exited;
 graphics.forward(...imageIds.deleteAll());
 leaveKeypadMode();
 renderer.destroy();
+// The child's pty is still being read, and on Linux that read never ends
+// while this process holds the pty's other side, so the frame, and with it a
+// split's pane, would stay open.
+await exitAfterFlush(status);
