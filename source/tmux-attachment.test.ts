@@ -862,6 +862,40 @@ test("a warm switch finds the space's splits in its own request's listing", asyn
 	expect(companionMoves[1]!.index).toBeGreaterThan(measured);
 });
 
+test('a switch cancelled while its splits are arranged still moves the companion viewer off the placeholder', async () => {
+	const fake = fakeTmux();
+	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+		configLoad: {kind: 'missing'},
+		run: fake.run,
+	});
+	fake.calls.length = 0;
+	const controller = new AbortController();
+	const run: AsyncTmuxRunner = async args => {
+		if (args.slice(0, 3).join(' ') === 'list-panes -t %1') controller.abort();
+		const output = await fake.run(args);
+		if (!isSwitchBatch(args) || !args.includes('has-session')) return output;
+		const companion = args
+			.find(arg => arg.startsWith('=companion-'))!
+			.slice(1, -1);
+		return `${companion}~logs\tdown\t\t1\t%9\tsh\t80\t24\t0\t\t`;
+	};
+
+	await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
+		configLoad: {kind: 'missing'},
+		run,
+		signal: controller.signal,
+	});
+	const companionTargets = fake.calls.flatMap(args =>
+		splitBatch(args.slice(2))
+			.filter(
+				command =>
+					command[0] === 'switch-client' && command[2] === '/dev/companion',
+			)
+			.map(command => command[4]!),
+	);
+	expect(companionTargets.at(-1)).toMatch(/^=companion-.*-TEST-B:$/);
+});
+
 test('an invalid warm cache falls back and retries both viewers after a partial batch', async () => {
 	const fake = fakeTmux();
 	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {

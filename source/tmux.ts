@@ -2543,9 +2543,11 @@ export async function showInViewers(
 			await run(
 				agentTitleAndFocusArgs(agentViewerPaneId, fastAgentTitle, listPaneId),
 			);
+			// Not cut short by a newer selection once the companion has left for
+			// the placeholder: it would stay there, blank, under this space.
 			const switchCompanion = async () => {
 				if (!companionViewerPaneId) return;
-				await run(
+				await (request.run ?? runTmux)(
 					innerTmuxArgs([
 						'switch-client',
 						'-c',
@@ -2578,8 +2580,13 @@ export async function showInViewers(
 			}
 
 			currentlyViewingSpace = issueKey;
-			const shown = await syncSplitsAfterAttach(listing);
-			if (rearranged) await switchCompanion();
+			let shown: ShowOutcome;
+			try {
+				shown = await syncSplitsAfterAttach(listing);
+			} finally {
+				if (rearranged) await switchCompanion();
+			}
+
 			traceDone?.(shown.kind === 'shown' ? undefined : 'cancelled');
 			return shown;
 		} catch (err) {
