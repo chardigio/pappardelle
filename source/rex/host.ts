@@ -85,7 +85,9 @@ import {
 	windowGeometryFrom,
 	windowGeometryFromBlocks,
 	type RexLayoutNode,
+	type RexRect,
 	type RexSessionView,
+	type RexViewBlock,
 	type RexViewLayer,
 	type RexViewWindow,
 	type WantedCompanionSplit,
@@ -97,6 +99,35 @@ import {bindRexSousChefKey} from './sous-chef-key.ts';
 const log = createLogger('rex-host');
 const RATIO_EPSILON = 0.015;
 const DEDICATED_SESSION_PREFIX = 'pappardelle-';
+const FLOATING_SPACE_BOUNDS: RexRect = [0.08, 0.08, 0.84, 0.84];
+
+function layerBlockIds(layer: RexViewLayer | null | undefined): string[] {
+	if (!layer) return [];
+	const ids = new Set<string>();
+	for (const block of rexArray<RexViewBlock>(layer.blocks)) {
+		ids.add(block.block_id);
+	}
+
+	for (const leaf of layoutLeaves(layer.layout)) {
+		ids.add(leaf.blockId);
+	}
+
+	return [...ids];
+}
+
+function floatingLayerBlockIds(window: RexViewWindow): Set<string> {
+	const ids = new Set<string>();
+	for (const layer of rexArray<RexViewLayer>(window.layers)) {
+		if (layer.kind !== 'floating') continue;
+		for (const id of layerBlockIds(layer)) ids.add(id);
+	}
+
+	return ids;
+}
+
+function tiledLayerBlockIds(window: RexViewWindow): Set<string> {
+	return new Set(layerBlockIds(tiledLayer(window)));
+}
 
 function rexWindowTitle(repo: string): string {
 	return `🍝 ${repo}`;
@@ -633,6 +664,7 @@ function rexLayoutSession(init: {
 	const messages = new Map<'agent' | 'companion', string>();
 	let messageSeq = 0;
 	const layerWatchers = new Set<LayerWatcher>();
+	const floatingPreviousFocus = new Map<string, string | null>();
 
 	const recordRevision = (result: RexResult<{revision?: number}>) => {
 		if (result.ok && typeof result.value.revision === 'number') {
@@ -764,13 +796,33 @@ function rexLayoutSession(init: {
 		return succeeded(undefined);
 	};
 
-	const ensureRailFocus = async (): Promise<void> => {
-		const focused = await client.call<{revision?: number}>(
+	const focusBlock = async (blockId: string): Promise<RexResult<void>> => {
+		const res = await client.call<{revision?: number}>(
 			'session.focus_block',
-			{block_id: railBlockId},
+			{block_id: blockId},
 			{sessionId},
 		);
-		recordRevision(focused);
+		recordRevision(res);
+		return res.ok ? succeeded(undefined) : res;
+	};
+
+	const ensureRailFocus = async (): Promise<void> => {
+		await focusBlock(railBlockId);
+	};
+
+	const detachFloatingSpaces = async (): Promise<HostOutcome> => {
+		if (floatingPreviousFocus.size === 0) return {kind: 'done'};
+		let firstError: HostOutcome = {kind: 'done'};
+		for (const blockId of floatingPreviousFocus.keys()) {
+			const d = await detachBlock(blockId);
+			if (d.ok) {
+				floatingPreviousFocus.delete(blockId);
+			} else if (firstError.kind === 'done') {
+				firstError = outcomeOf(d.failure);
+			}
+		}
+
+		return firstError;
 	};
 
 	const createMessageBlock = async (
@@ -1362,6 +1414,7 @@ function rexLayoutSession(init: {
 				agentId,
 				...(companionId ? [companionId] : []),
 				...messages.values(),
+				...floatingPreviousFocus.keys(),
 			]);
 			const metaMap = readBlockMetaMap(place, client);
 			for (const blockId of placed) {
@@ -1413,13 +1466,14 @@ function rexLayoutSession(init: {
 
 	const close = async (): Promise<HostOutcome> =>
 		withMutation(async () => {
+			const floatingError = await detachFloatingSpaces();
 			const firstError = await detachAllPanes();
 			if (sousChefKeyBound) {
 				sousChefKeyBound = false;
 				await bindRexSousChefKey(sessionId, null, '', client);
 			}
 
-			return firstError;
+			return floatingError.kind !== 'done' ? floatingError : firstError;
 		});
 
 	const subscribeLayer: RexLayerEventSubscriber = (
@@ -1638,7 +1692,23 @@ function rexLayoutSession(init: {
 					return {kind: 'cancelled'};
 				}
 
-				const viewRes = await fetchView();
+				let viewRes = await fetchView();
+				if (
+					viewRes.ok &&
+					viewRes.value.window &&
+					floatingLayerBlockIds(viewRes.value.window).has(agentId)
+				) {
+					const detachedFloating = await withMutation(async () =>
+						detachBlock(agentId),
+					);
+					if (!detachedFloating.ok) {
+						return outcomeOf(detachedFloating.failure);
+					}
+
+					floatingPreviousFocus.delete(agentId);
+					viewRes = await fetchView();
+				}
+
 				const placed = new Set(
 					viewRes.ok && viewRes.value.window
 						? blocksInWindow(viewRes.value.window).map(b => b.block_id)
@@ -2125,6 +2195,109 @@ function rexLayoutSession(init: {
 			};
 		},
 
+		async toggleFloatingSpace(space): Promise<HostOutcome> {
+			return enqueueLayoutOp(async () =>
+				withMutation(async () => {
+					const lookup = await lookupSpaceBlock(space, 'agent', place, client);
+					if (lookup.kind === 'unavailable') return lookup;
+					if (lookup.kind !== 'found') {
+						return {
+							kind: 'failed',
+							reason:
+								lookup.kind === 'finished'
+									? `${space.key} agent has exited`
+									: `${space.key} has no live agent`,
+						};
+					}
+
+					const blockId = lookup.block.block_id;
+					const viewRes = await fetchView();
+					if (!viewRes.ok) return outcomeOf(viewRes.failure);
+					const {window} = viewRes.value;
+					if (!window) {
+						return {
+							kind: 'failed',
+							reason: `Rex rail block ${railBlockId} is no longer in a window`,
+						};
+					}
+
+					const floatingIds = floatingLayerBlockIds(window);
+					if (floatingIds.has(blockId)) {
+						const detached = await detachBlock(blockId);
+						if (!detached.ok) return outcomeOf(detached.failure);
+						const previousFocus = floatingPreviousFocus.get(blockId) ?? null;
+						let restored = false;
+						if (previousFocus) {
+							const focused = await focusBlock(previousFocus);
+							restored = focused.ok;
+						}
+
+						if (!restored && previousFocus !== railBlockId) {
+							await focusBlock(railBlockId);
+						}
+
+						floatingPreviousFocus.delete(blockId);
+						return {kind: 'done'};
+					}
+
+					const tiledIds = tiledLayerBlockIds(window);
+					if (tiledIds.has(blockId)) {
+						const focused = await focusBlock(blockId);
+						return focused.ok ? {kind: 'done'} : outcomeOf(focused.failure);
+					}
+
+					let previousFocusedBlockId = window.focused_block_id ?? null;
+					for (const otherId of floatingPreviousFocus.keys()) {
+						if (otherId === blockId) continue;
+						if (!floatingIds.has(otherId)) {
+							floatingPreviousFocus.delete(otherId);
+							continue;
+						}
+
+						const detachedOther = await detachBlock(otherId);
+						if (!detachedOther.ok) return outcomeOf(detachedOther.failure);
+						if (previousFocusedBlockId === otherId) {
+							previousFocusedBlockId =
+								floatingPreviousFocus.get(otherId) ?? railBlockId;
+						}
+
+						floatingPreviousFocus.delete(otherId);
+					}
+
+					const moved = await moveBlock({
+						blockId,
+						anchorBlockId: railBlockId,
+						direction: 'horizontal',
+						ratio: 0.5,
+					});
+					if (!moved.ok) return outcomeOf(moved.failure);
+
+					const floated = await client.call<{
+						revision?: number;
+						layer_id?: string;
+					}>(
+						'session.float_block',
+						{block_id: blockId, bounds: FLOATING_SPACE_BOUNDS},
+						{sessionId},
+					);
+					recordRevision(floated);
+					if (!floated.ok) {
+						await detachBlock(blockId);
+						return outcomeOf(floated.failure);
+					}
+
+					const focused = await focusBlock(blockId);
+					if (!focused.ok) {
+						await detachBlock(blockId);
+						return outcomeOf(focused.failure);
+					}
+
+					floatingPreviousFocus.set(blockId, previousFocusedBlockId);
+					return {kind: 'done'};
+				}),
+			);
+		},
+
 		async close() {
 			latestShowSeq++;
 			return enqueueLayoutOp(close);
@@ -2133,6 +2306,8 @@ function rexLayoutSession(init: {
 		async relaunch(command): Promise<RelaunchOutcome> {
 			latestShowSeq++;
 			return enqueueLayoutOp(async () => {
+				const detachedFloating = await withMutation(detachFloatingSpaces);
+				if (detachedFloating.kind !== 'done') return detachedFloating;
 				const detached = await detachAllPanes();
 				if (detached.kind !== 'done') return detached;
 

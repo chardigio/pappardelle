@@ -599,6 +599,335 @@ test('floatingLayerBounds centers popup and clamps within window', () => {
 	expect(minBounds[3]).toBe(0.12);
 });
 
+// ---- Floating space toggle (sous-chef overlay) ----
+
+test('toggleFloatingSpace floats detached main block, restores previous focus on close, and falls back to rail focus when target vanished', async () => {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	const mainSpace: SpaceRef = {repo: space.repo, key: 'main'};
+	// Missing live agent fails cleanly.
+	const missing = await session.toggleFloatingSpace!(mainSpace);
+	expect(missing.kind).toBe('failed');
+
+	// Start main, then switch to REX-1 so main is live and detached.
+	expect(
+		await session.show(mainSpace, {
+			...startingRequest(),
+			label: 'agent · main',
+		}),
+	).toEqual({
+		kind: 'shown',
+	});
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	expect(await session.focus('agent')).toEqual({kind: 'done'});
+
+	const s = fake.sessions.get(sessionId)!;
+	const mainAgentBlock = [...s.blocks.values()].find(
+		b => b.placement === 'detached' && b.label === 'agent · main',
+	)!;
+	const shownAgentBlock = [...s.blocks.values()].find(
+		b => b.placement === 'placed' && b.label === 'agent · REX-1',
+	)!;
+	expect(mainAgentBlock).toBeDefined();
+	expect(shownAgentBlock).toBeDefined();
+
+	// Toggle open: floats main block and focuses it.
+	expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({kind: 'done'});
+	const viewFloated = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(viewFloated.ok).toBe(true);
+	if (!viewFloated.ok) return;
+	const winFloated = findWindowOfBlock(viewFloated.value, railBlockId)!;
+	const floatingLayer = winFloated.layers?.find(l => l.kind === 'floating');
+	expect(floatingLayer?.bounds).toEqual([0.08, 0.08, 0.84, 0.84]);
+	expect(floatingLayer?.blocks?.map(b => b.block_id)).toEqual([
+		mainAgentBlock.block_id,
+	]);
+	expect(winFloated.focused_block_id).toBe(mainAgentBlock.block_id);
+	// Never passes unsupported `focus` arg to move_block.
+	const floatMoveCall = fake.calls.findLast(
+		c =>
+			c.method === 'session.move_block' &&
+			(c.args as {block_id?: string})?.block_id === mainAgentBlock.block_id,
+	);
+	expect(
+		(floatMoveCall?.args as Record<string, unknown> | undefined)?.['focus'],
+	).toBeUndefined();
+
+	// Toggle close: detaches main (block stays alive, NOT close_layer) and restores focus to REX-1 agent.
+	const closeLayerBefore = fake.calls.filter(
+		c => c.method === 'session.close_layer',
+	).length;
+	expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({kind: 'done'});
+	expect(
+		fake.calls.filter(c => c.method === 'session.close_layer').length,
+	).toBe(closeLayerBefore);
+	expect(s.blocks.has(mainAgentBlock.block_id)).toBe(true);
+	expect(s.blocks.get(mainAgentBlock.block_id)?.placement).toBe('detached');
+
+	const viewClosed = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(viewClosed.ok).toBe(true);
+	if (!viewClosed.ok) return;
+	const winClosed = findWindowOfBlock(viewClosed.value, railBlockId)!;
+	expect(winClosed.layers?.filter(l => l.kind === 'floating')).toHaveLength(0);
+	expect(winClosed.focused_block_id).toBe(shownAgentBlock.block_id);
+
+	// Fallback to rail focus when the previously focused block is gone on close.
+	expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({kind: 'done'});
+	await fake.client.call(
+		'session.detach_block',
+		{block_id: shownAgentBlock.block_id},
+		{sessionId},
+	);
+	expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({kind: 'done'});
+	const viewFallback = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(viewFallback.ok).toBe(true);
+	if (!viewFallback.ok) return;
+	expect(
+		findWindowOfBlock(viewFallback.value, railBlockId)?.focused_block_id,
+	).toBe(railBlockId);
+});
+
+test('toggleFloatingSpace focuses already-tiled space without floating, and show() transitions floated space to tiled', async () => {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	const mainSpace: SpaceRef = {repo: space.repo, key: 'main'};
+	expect(
+		await session.show(mainSpace, {
+			...startingRequest(),
+			label: 'agent · main',
+		}),
+	).toEqual({
+		kind: 'shown',
+	});
+	const s = fake.sessions.get(sessionId)!;
+	const mainAgentBlock = [...s.blocks.values()].find(
+		b => b.placement === 'placed' && b.label === 'agent · main',
+	)!;
+
+	// Already tiled: focuses without calling float_block.
+	const floatsBefore = fake.calls.filter(
+		c => c.method === 'session.float_block',
+	).length;
+	expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({kind: 'done'});
+	expect(
+		fake.calls.filter(c => c.method === 'session.float_block').length,
+	).toBe(floatsBefore);
+	const viewTiled = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(viewTiled.ok).toBe(true);
+	if (!viewTiled.ok) return;
+	const winTiled = findWindowOfBlock(viewTiled.value, railBlockId)!;
+	expect(winTiled.focused_block_id).toBe(mainAgentBlock.block_id);
+	expect(winTiled.layers?.filter(l => l.kind === 'floating')).toHaveLength(0);
+
+	// Switch to REX-1, float main, then show(main) -> transitions cleanly to tiled.
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({kind: 'done'});
+	expect(await session.show(mainSpace, startingRequest())).toEqual({
+		kind: 'shown',
+	});
+	const viewAfterShow = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(viewAfterShow.ok).toBe(true);
+	if (!viewAfterShow.ok) return;
+	const winAfterShow = findWindowOfBlock(viewAfterShow.value, railBlockId)!;
+	expect(winAfterShow.layers?.filter(l => l.kind === 'floating')).toHaveLength(
+		0,
+	);
+	expect(
+		tiledLayer(winAfterShow)?.blocks?.some(
+			b => b.block_id === mainAgentBlock.block_id,
+		),
+	).toBe(true);
+});
+
+test('close() and relaunch() detach floated space blocks without killing them', async () => {
+	// Test close()
+	const fakeClose = fakeRex({windowCols: 200, windowRows: 50});
+	const closeRail = fakeClose.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backendClose = rexBackendOn(fakeClose.client, {
+		REX_SESSION: closeRail.sessionId,
+		REX_BLOCK: closeRail.railBlockId,
+	});
+	const sessionClose = await readySession(backendClose.layout);
+	const mainSpace: SpaceRef = {repo: space.repo, key: 'main'};
+	expect(await sessionClose.show(mainSpace, startingRequest())).toEqual({
+		kind: 'shown',
+	});
+	expect(await sessionClose.show(space, startingRequest())).toEqual({
+		kind: 'shown',
+	});
+	expect(await sessionClose.toggleFloatingSpace!(mainSpace)).toEqual({
+		kind: 'done',
+	});
+	expect(await sessionClose.close()).toEqual({kind: 'done'});
+
+	const viewAfterClose = await fakeClose.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId: closeRail.sessionId},
+	);
+	expect(viewAfterClose.ok).toBe(true);
+	if (!viewAfterClose.ok) return;
+	const winAfterClose = findWindowOfBlock(
+		viewAfterClose.value,
+		closeRail.railBlockId,
+	)!;
+	expect(winAfterClose.layers?.filter(l => l.kind === 'floating')).toHaveLength(
+		0,
+	);
+	const liveAfterClose = await backendClose.runtime.liveSpaces(space.repo);
+	expect(
+		liveAfterClose.kind === 'live' && [...liveAfterClose.keys].sort(),
+	).toEqual(['REX-1', 'main']);
+
+	// Test relaunch()
+	const fakeRelaunch = fakeRex({windowCols: 200, windowRows: 50});
+	const relaunchRail = fakeRelaunch.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backendRelaunch = rexBackendOn(fakeRelaunch.client, {
+		REX_SESSION: relaunchRail.sessionId,
+		REX_BLOCK: relaunchRail.railBlockId,
+	});
+	const sessionRelaunch = await readySession(backendRelaunch.layout);
+	expect(await sessionRelaunch.show(mainSpace, startingRequest())).toEqual({
+		kind: 'shown',
+	});
+	expect(await sessionRelaunch.show(space, startingRequest())).toEqual({
+		kind: 'shown',
+	});
+	expect(await sessionRelaunch.toggleFloatingSpace!(mainSpace)).toEqual({
+		kind: 'done',
+	});
+	expect(await sessionRelaunch.relaunch('pappardelle')).toEqual({
+		kind: 'rerun',
+	});
+
+	const viewAfterRelaunch = await fakeRelaunch.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId: relaunchRail.sessionId},
+	);
+	expect(viewAfterRelaunch.ok).toBe(true);
+	if (!viewAfterRelaunch.ok) return;
+	const winAfterRelaunch = findWindowOfBlock(
+		viewAfterRelaunch.value,
+		relaunchRail.railBlockId,
+	)!;
+	expect(
+		winAfterRelaunch.layers?.filter(l => l.kind === 'floating'),
+	).toHaveLength(0);
+	const liveAfterRelaunch = await backendRelaunch.runtime.liveSpaces(
+		space.repo,
+	);
+	expect(
+		liveAfterRelaunch.kind === 'live' && [...liveAfterRelaunch.keys].sort(),
+	).toEqual(['REX-1', 'main']);
+});
+
+test('toggleFloatingSpace rolls back move_block via detach_block when float_block fails', async () => {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const client: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			options?: {sessionId?: string; timeoutMs?: number},
+		) {
+			if (method === 'session.float_block') {
+				return {
+					ok: false,
+					failure: {
+						kind: 'other',
+						transport: null,
+						call: method,
+						message: 'float rejected',
+						hint: null,
+					},
+				};
+			}
+
+			return fake.client.call<T>(method, args, options);
+		},
+	};
+	const backend = rexBackendOn(client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	const mainSpace: SpaceRef = {repo: space.repo, key: 'main'};
+	expect(
+		await session.show(mainSpace, {
+			...startingRequest(),
+			label: 'agent · main',
+		}),
+	).toEqual({
+		kind: 'shown',
+	});
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	const s = fake.sessions.get(sessionId)!;
+	const mainAgentBlock = [...s.blocks.values()].find(
+		b => b.placement === 'detached' && b.label === 'agent · main',
+	)!;
+
+	const res = await session.toggleFloatingSpace!(mainSpace);
+	expect(res.kind).toBe('failed');
+	// Rolled back: main block is detached again and not left tiled in the window.
+	expect(s.blocks.get(mainAgentBlock.block_id)?.placement).toBe('detached');
+	const view = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(view.ok).toBe(true);
+	if (!view.ok) return;
+	const win = findWindowOfBlock(view.value, railBlockId)!;
+	expect(
+		blocksInWindow(win).some(b => b.block_id === mainAgentBlock.block_id),
+	).toBe(false);
+});
+
 // ---- End-to-end against a real isolated Rex server ----
 
 (process.env[TEST_REAL_REX] ? test : test.skip)(
@@ -746,6 +1075,111 @@ test('floatingLayerBounds centers popup and clamps within window', () => {
 			'E2E-1',
 			'E2E-2',
 		]);
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: toggleFloatingSpace open and close round-trip keeps space alive',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+
+		const createdSess = await iso.client.call<{session_id: string}>(
+			'session.create',
+			{label: dedicatedSessionLabel('float-e2e')},
+		);
+		expect(createdSess.ok).toBe(true);
+		if (!createdSess.ok) return;
+		const sessionId = createdSess.value.session_id;
+
+		const createdWin = await iso.client.call<{
+			window_id: string;
+			block_ids: string[];
+		}>(
+			'session.new_window',
+			{
+				window_label: 'shell',
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: 'rail',
+						options: {
+							shell: 'none',
+							login: false,
+							cwd: iso.dir,
+							size: {columns: 180, rows: 50},
+							command: ['/bin/sh', '-c', 'sleep 60'],
+						},
+					},
+				},
+			},
+			{sessionId},
+		);
+		expect(createdWin.ok).toBe(true);
+		if (!createdWin.ok) return;
+		const railBlockId = createdWin.value.block_ids[0]!;
+
+		const backend = rexBackendOn(iso.client, {
+			REX_SERVER: iso.server,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		const session = await readySession(backend.layout);
+
+		const mainSpace: SpaceRef = {repo: 'float-e2e', key: 'main'};
+		const workSpace: SpaceRef = {repo: 'float-e2e', key: 'WORK-1'};
+		expect(await session.show(mainSpace, startingRequest())).toEqual({
+			kind: 'shown',
+		});
+		expect(await session.show(workSpace, startingRequest())).toEqual({
+			kind: 'shown',
+		});
+
+		// Toggle open: floats detached `main` agent block in a floating layer and focuses it.
+		expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({
+			kind: 'done',
+		});
+		const viewOpen = await iso.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		expect(viewOpen.ok).toBe(true);
+		if (!viewOpen.ok) return;
+		const winOpen = findWindowOfBlock(viewOpen.value, railBlockId)!;
+		const floatingLayersOpen = (winOpen.layers ?? []).filter(
+			l => l.kind === 'floating',
+		);
+		expect(floatingLayersOpen).toHaveLength(1);
+		const floatedBlockId = floatingLayersOpen[0]?.blocks?.[0]?.block_id;
+		expect(floatedBlockId).toBeDefined();
+		expect(winOpen.focused_block_id).toBe(floatedBlockId);
+
+		// Toggle close: detaches without killing the block and restores rail focus.
+		expect(await session.toggleFloatingSpace!(mainSpace)).toEqual({
+			kind: 'done',
+		});
+		const viewClosed = await iso.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		expect(viewClosed.ok).toBe(true);
+		if (!viewClosed.ok) return;
+		const winClosed = findWindowOfBlock(viewClosed.value, railBlockId)!;
+		expect(
+			(winClosed.layers ?? []).filter(l => l.kind === 'floating'),
+		).toHaveLength(0);
+		expect(winClosed.focused_block_id).toBe(railBlockId);
+
+		// Both spaces remain live.
+		const live = await backend.runtime.liveSpaces('float-e2e');
+		expect(live.kind === 'live' && [...live.keys].sort()).toEqual([
+			'WORK-1',
+			'main',
+		]);
+		expect(await session.close()).toEqual({kind: 'done'});
 	},
 	30_000,
 );
