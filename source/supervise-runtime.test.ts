@@ -15,6 +15,7 @@ import {runSuperviseCommand} from './supervise-command.ts';
 import {
 	defaultSuperviseDeps,
 	readAgyQuota,
+	sanitizedAgyEnv,
 	timerEnv,
 } from './supervise-runtime.ts';
 
@@ -107,7 +108,28 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 	expect(out.join('\n')).toContain('STA-1: permission');
 });
 
-test('readAgyQuota strips PAPPARDELLE_* and TMUX*, expands ~/, forwards env/unset/model, and handles errors', async () => {
+test('sanitizedAgyEnv strips PAPPARDELLE_*, TMUX*, and REX_* while preserving unrelated env', () => {
+	expect(
+		sanitizedAgyEnv({
+			HOME: '/home/qa',
+			PATH: '/usr/bin:/bin',
+			PAPPARDELLE_SPACE: 'STA-1',
+			PAPPARDELLE_REPO: 'repo',
+			TMUX: '/tmp/tmux-1000/default,1,0',
+			TMUX_PANE: '%1',
+			REX_SERVER: 'unix:///tmp/rex.sock',
+			REX_SESSION: 'ses_123',
+			REX_BLOCK: 'blk_456',
+			CUSTOM_VAR: 'keep',
+		}),
+	).toStrictEqual({
+		HOME: '/home/qa',
+		PATH: '/usr/bin:/bin',
+		CUSTOM_VAR: 'keep',
+	});
+});
+
+test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards env/unset/model, and handles errors', async () => {
 	const now = () => new Date('2026-11-24T08:00:00Z');
 	const baseEnv: NodeJS.ProcessEnv = {
 		HOME: '/home/qa',
@@ -117,6 +139,9 @@ test('readAgyQuota strips PAPPARDELLE_* and TMUX*, expands ~/, forwards env/unse
 		TMUX: '/tmp/tmux-1000/default,1,0',
 		TMUX_PANE: '%1',
 		TMUX_TMPDIR: '/tmp',
+		REX_SERVER: 'unix:///tmp/rex.sock',
+		REX_SESSION: 'ses_1',
+		REX_BLOCK: 'blk_1',
 		DROP_ME: '1',
 	};
 	const calls: Array<{
