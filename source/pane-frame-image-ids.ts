@@ -117,8 +117,13 @@ export class ImageIds {
 			isUpload &&
 			showsImage(laterScreen, programId & LOW_BITS)
 		) {
-			const id = this.wholeUploadId(programId, keys, laterScreen);
-			return [formatCommand(withId(keys, id), payload)];
+			const {id, retired} = this.wholeUploadId(programId, keys, laterScreen);
+			return [
+				...(retired === undefined
+					? []
+					: [`\u001B_Ga=d,d=I,i=${retired},q=2\u001B\\`]),
+				formatCommand(withId(keys, id), payload),
+			];
 		}
 
 		if (isUpload && showsImage(laterScreen, programId & LOW_BITS)) {
@@ -242,14 +247,17 @@ export class ImageIds {
 	}
 
 	/**
-	 * The one ID an image keeps. An image the size of the one uploaded in the
-	 * image frame before, whose cells take that image's place, shares its ID.
+	 * The one ID an image keeps. A program back on an image that the one it
+	 * uploaded in the image frame before, the same size, took the place of
+	 * takes turns between the two at one placement, and both keep the newer
+	 * one's ID; `retired` is the ID the image had until then. An image seen
+	 * the first time keeps one of its own: it may be drawn beside the last.
 	 */
 	private wholeUploadId(
 		programId: number,
 		keys: Keys,
 		laterScreen: Uint8Array[],
-	): number {
+	): {id: number; retired?: number} {
 		const size = keys
 			.filter(([key]) => key === 'c' || key === 'r')
 			.map(([key, value]) => `${key}=${value}`)
@@ -257,21 +265,32 @@ export class ImageIds {
 		const last = this.lastUpload;
 		this.lastUpload = {programId, size, frame: this.frame};
 		const own = this.idsOf.get(programId)?.at(-1);
-		if (own !== undefined) return own;
-		const replaced =
+		if (own === undefined) {
+			const id = ((programId & HIGH_BYTE) | this.allocateLowBits()) >>> 0;
+			this.programIdOf.set(id, programId);
+			this.keep(programId, id);
+			return {id};
+		}
+
+		const takesTurns =
 			last &&
 			last.programId !== programId &&
 			last.frame !== this.frame &&
 			last.size === size &&
-			!showsImage(laterScreen, last.programId & LOW_BITS)
-				? this.idsOf.get(last.programId)?.at(-1)
-				: undefined;
-		const id =
-			replaced ?? ((programId & HIGH_BYTE) | this.allocateLowBits()) >>> 0;
-		if (replaced === undefined) this.programIdOf.set(id, programId);
+			!showsImage(laterScreen, last.programId & LOW_BITS);
+		const shared = takesTurns
+			? this.idsOf.get(last.programId)?.at(-1)
+			: undefined;
+		if (shared === undefined || shared === own) return {id: own};
+		this.keep(programId, shared);
+		if (this.isInUse(own)) return {id: shared};
+		this.programIdOf.delete(own);
+		return {id: shared, retired: own};
+	}
+
+	private keep(programId: number, id: number): void {
 		this.idsOf.set(programId, [id]);
 		this.colors.set(programId & LOW_BITS, id & LOW_BITS);
-		return id;
 	}
 
 	private isInUse(id: number): boolean {
@@ -285,10 +304,18 @@ export class ImageIds {
 		return this.nextLowBits;
 	}
 
+	// An ID another program image shares now names that one in replies, and
+	// stays for deleteAll.
 	private forget(programId: number): void {
-		for (const id of this.idsOf.get(programId) ?? [])
-			this.programIdOf.delete(id);
+		const ids = this.idsOf.get(programId) ?? [];
 		this.idsOf.delete(programId);
 		this.colors.delete(programId & LOW_BITS);
+		for (const id of ids) {
+			const sharer = [...this.idsOf].find(([, theirs]) =>
+				theirs.includes(id),
+			)?.[0];
+			if (sharer === undefined) this.programIdOf.delete(id);
+			else this.programIdOf.set(id, sharer);
+		}
 	}
 }

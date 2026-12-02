@@ -92,20 +92,55 @@ describe('when uploads reach the terminal whole', () => {
 		`${ESC}_Ga=T,i=${id},f=100,U=1,${size};AAAA${ESC}\\`;
 	const cellsOf = (id: number) => cells(0, (id >> 8) & 0xff, id & 0xff);
 
-	test('two IDs that take turns at one placement share one ID, so its cells keep their color', () => {
+	// The last command each translate returns is the upload.
+	const uploadId = (commands: string[]) => idOf(commands.at(-1)!);
+
+	test('two IDs that take turns at one placement come to share one ID, so its cells keep their color', () => {
 		const ids = new ImageIds(0x10, true);
-		const shown = idOf(ids.translate(uploadOf(first), [cellsOf(first)])[0]!);
+		const own = uploadId(ids.translate(uploadOf(first), [cellsOf(first)]));
 		ids.nextFrame();
-		expect(idOf(ids.translate(uploadOf(second), [cellsOf(second)])[0]!)).toBe(
-			shown,
+		ids.translate(uploadOf(second), [cellsOf(second)]);
+		ids.nextFrame();
+		const back = ids.translate(uploadOf(first), [cellsOf(first)]);
+		const shared = uploadId(back);
+		// The ID it gives up is deleted, not left in the terminal.
+		expect(back.slice(0, -1)).toStrictEqual([
+			`${ESC}_Ga=d,d=I,i=${own},q=2${ESC}\\`,
+		]);
+		ids.nextFrame();
+		expect(uploadId(ids.translate(uploadOf(second), [cellsOf(second)]))).toBe(
+			shared,
 		);
 		ids.nextFrame();
-		expect(idOf(ids.translate(uploadOf(first), [cellsOf(first)])[0]!)).toBe(
-			shown,
+		expect(uploadId(ids.translate(uploadOf(first), [cellsOf(first)]))).toBe(
+			shared,
 		);
 		expect(text(ids.rewriteCells(cellsOf(second)))).toBe(
 			text(ids.rewriteCells(cellsOf(first))),
 		);
+	});
+
+	// timg showing two files: the second is drawn below the first, and only
+	// its own cells come after its upload.
+	test('a second image drawn after the first, the same size, keeps an ID of its own', () => {
+		const ids = new ImageIds(0x10, true);
+		const shown = uploadId(ids.translate(uploadOf(first), [cellsOf(first)]));
+		ids.nextFrame();
+		expect(
+			uploadId(ids.translate(uploadOf(second), [cellsOf(second)])),
+		).not.toBe(shown);
+	});
+
+	test('an ID shared by two images still goes when the program that kept it exits', () => {
+		const ids = new ImageIds(0x10, true);
+		ids.translate(uploadOf(first), [cellsOf(first)]);
+		ids.nextFrame();
+		ids.translate(uploadOf(second), [cellsOf(second)]);
+		ids.nextFrame();
+		const shared = uploadId(ids.translate(uploadOf(first), [cellsOf(first)]));
+		ids.translate(`${ESC}_Ga=d,d=I,i=${first}${ESC}\\`, []);
+		expect(ids.deleteAll().map(idOf)).toContain(shared);
+		expect(ids.programId(shared)).toBe(second);
 	});
 
 	test('images shown together, or of another size, keep IDs of their own', () => {
@@ -128,6 +163,8 @@ describe('when uploads reach the terminal whole', () => {
 		ids.translate(uploadOf(first), [cellsOf(first)]);
 		ids.nextFrame();
 		ids.translate(uploadOf(second), [cellsOf(second)]);
+		ids.nextFrame();
+		ids.translate(uploadOf(first), [cellsOf(first)]);
 		expect(
 			ids.translate(`${ESC}_Ga=d,d=I,i=${first}${ESC}\\`, []),
 		).toStrictEqual([]);
