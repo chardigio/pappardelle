@@ -144,6 +144,10 @@ async function restartOneRepoRail(
 			? (procRes.value.foreground?.cwd ?? procRes.value.child?.cwd)
 			: null) ?? process.cwd();
 
+	const envArgs = [
+		'PAPPARDELLE_BACKEND=rex',
+		...(process.env['PATH'] ? [`PATH=${process.env['PATH']}`] : []),
+	];
 	const created = await client.call<{block_id?: string}>(
 		'session.new_block',
 		{
@@ -151,10 +155,15 @@ async function restartOneRepoRail(
 			label: rexWindowTitle(repo),
 			options: {
 				shell: 'none',
-				login: true,
+				login: false,
 				cwd,
-				command: ['/bin/sh', '-c', deps.launchCommand],
-				env: {PAPPARDELLE_BACKEND: 'rex'},
+				command: [
+					'/usr/bin/env',
+					...envArgs,
+					'/bin/sh',
+					'-c',
+					deps.launchCommand,
+				],
 			},
 		},
 		{sessionId},
