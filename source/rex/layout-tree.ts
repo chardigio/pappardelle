@@ -485,7 +485,7 @@ export function companionSplitOperations(
 	mainBlockId: string,
 	wanted: readonly WantedCompanionSplit[],
 	columnArea: {width: number; height: number},
-	keptGridColumns?: number,
+	_keptGridColumns?: number,
 ): {
 	plan: CompanionLayout;
 	moves: RexSplitMove[];
@@ -494,7 +494,6 @@ export function companionSplitOperations(
 	const plan = companionLayout(
 		wanted.map(item => ({split: item.split, size: item.size})),
 		columnArea,
-		keptGridColumns,
 	);
 	const moves: RexSplitMove[] = [];
 	const resizes: RexSplitResize[] = [];
@@ -523,7 +522,7 @@ export function companionSplitOperations(
 				ratio,
 			});
 			remaining[axis] = Math.max(1, avail - splitCells - 1);
-		} else {
+		} else if (placement.kind === 'grid') {
 			cellBlocks.set(`${placement.row}:${placement.column}`, item.blockId);
 		}
 	}

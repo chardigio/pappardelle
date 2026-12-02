@@ -153,7 +153,7 @@ async function ensureRoleBlock(
 	if (lookup.kind === 'found') return {kind: 'running'};
 
 	if (policy.kind === 'existing-only') {
-		reportHeldBack(space.key);
+		reportHeldBack(space.key, policy.because);
 		return {kind: 'held-back'};
 	}
 
