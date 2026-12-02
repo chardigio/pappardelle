@@ -25,7 +25,7 @@ test('passes normal text, ANSI colors, Kitty graphics, and other OSC sequences t
 		'world';
 
 	const out = Buffer.concat([
-		filter.filter(Buffer.from(sample, 'utf8')),
+		filter.transform(Buffer.from(sample, 'utf8')),
 		filter.flush(),
 	]).toString('utf8');
 
@@ -39,7 +39,7 @@ test('passes OSC 7501 capability queries through so agents still discover suppor
 	const queries = 'a\u001B]7501;?\u0007b\u001B]7501;?\u001B\\c';
 
 	const out = Buffer.concat([
-		filter.filter(Buffer.from(queries, 'utf8')),
+		filter.transform(Buffer.from(queries, 'utf8')),
 		filter.flush(),
 	]).toString('utf8');
 
@@ -58,7 +58,7 @@ test('strips ST- and BEL-terminated OSC 7501 reports and delivers raw sequences 
 		'after';
 
 	const out = Buffer.concat([
-		filter.filter(Buffer.from(input, 'utf8')),
+		filter.transform(Buffer.from(input, 'utf8')),
 		filter.flush(),
 	]).toString('utf8');
 
@@ -75,7 +75,7 @@ test('handles arbitrary chunk boundaries across ESC, prefix, payload, and ST', (
 	const full = 'ok\u001B]7501;state=working:app=agy\u001B\\done';
 	const chunks: Buffer[] = [];
 	for (const ch of full) {
-		chunks.push(filter.filter(Buffer.from(ch, 'utf8')));
+		chunks.push(filter.transform(Buffer.from(ch, 'utf8')));
 	}
 
 	chunks.push(filter.flush());
@@ -90,7 +90,7 @@ test('flushes malformed oversized OSC 7501 sequences instead of stalling output'
 	const huge = `\u001B]7501;${'x'.repeat(4200)}tail`;
 
 	const out = Buffer.concat([
-		filter.filter(Buffer.from(huge, 'utf8')),
+		filter.transform(Buffer.from(huge, 'utf8')),
 		filter.flush(),
 	]).toString('utf8');
 

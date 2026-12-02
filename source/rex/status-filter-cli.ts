@@ -3,7 +3,7 @@
 // don't fire native Rex notifications and bypass `status_notifications`) while
 // forwarding the parsed status snapshots to Pappardelle's status daemon.
 
-import {Buffer} from 'node:buffer';
+import type {Buffer} from 'node:buffer';
 import {spawnSync} from 'node:child_process';
 import {constants} from 'node:os';
 import process from 'node:process';
@@ -27,6 +27,7 @@ if (!repo || !key || command.length === 0) {
 	console.error(
 		'Usage: pappardelle --internal-status-filter <repo> <key> -- <command...>',
 	);
+	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(2);
 }
 
@@ -110,7 +111,7 @@ const program = new PtyProcess(
 			// Status parsing never blocks terminal output.
 		}
 
-		const filtered = filter.filter(bytes);
+		const filtered = filter.transform(bytes);
 		if (filtered.length > 0) {
 			process.stdout.write(filtered);
 		}
@@ -137,10 +138,13 @@ async function finish(status: number): Promise<never> {
 		.then(() => {});
 	await Promise.race([
 		Promise.all([lastSend, drop]),
-		new Promise<void>(resolve => setTimeout(resolve, LAST_SEND_WAIT_MS)),
+		new Promise<void>(resolve => {
+			setTimeout(resolve, LAST_SEND_WAIT_MS);
+		}),
 	]);
 	client.close();
 	stty('sane');
+	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
 }
 
