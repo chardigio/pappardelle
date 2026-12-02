@@ -7,6 +7,7 @@
 // streaming (`rex events`).
 
 import {named} from '../agent-keys.ts';
+import type {ProgramStatusDao} from '../program-status-monitor.ts';
 import type {
 	AgentFacts,
 	AgentFactsLookup,
@@ -42,6 +43,7 @@ import {rexCompanionPanes, type RexSplitLaunch} from './companion-panes.ts';
 import {describeFailure, isAbsent, outcomeOf} from './failure.ts';
 import {rexKeyStep} from './keys.ts';
 import {watchRexReports} from './report-watch.ts';
+import {rexStatusPane} from './status-filter-stream.ts';
 import {
 	cleanupOrphanedRexBlocks,
 	ensureRexAgentSession,
@@ -58,11 +60,13 @@ export function agentFactsOf(
 	block: RexBlockSummary,
 	proc: RexProcessResult,
 	records: readonly RexProgramStatusRecord[],
+	daemonReported?: AgentFacts['reported'],
 ): AgentFacts {
 	const exited = proc.last_exit !== null;
 	const picked = pickProgramStatus(records);
-	return {
-		reported: picked
+	const reported: AgentFacts['reported'] =
+		daemonReported ??
+		(picked
 			? {
 					info: picked.info,
 					authoritative: true,
@@ -70,7 +74,9 @@ export function agentFactsOf(
 					generation: block.block_id,
 					updatedAt: picked.updatedAt,
 				}
-			: null,
+			: null);
+	return {
+		reported,
 		cwd: proc.foreground?.cwd ?? proc.child?.cwd ?? null,
 		currentCommand: proc.foreground?.name ?? proc.child?.name ?? null,
 		exited,
@@ -78,12 +84,37 @@ export function agentFactsOf(
 	};
 }
 
+export type RexProgramStatusSource = Pick<ProgramStatusDao, 'read' | 'watch'> &
+	Partial<Pick<ProgramStatusDao, 'remove'>>;
+
 export function rexRuntime(deps: {
 	client: RexClient;
 	place: RexPlace;
 	launch: RexSplitLaunch;
+	programStatus?: RexProgramStatusSource;
+	statusFilter?: boolean;
 }): TerminalRuntime {
-	const {client, place} = deps;
+	const {client, place, programStatus, statusFilter} = deps;
+
+	const readDaemonReport = async (
+		key: string,
+		blockId: string,
+		proc: RexProcessResult,
+	): Promise<AgentFacts['reported']> => {
+		if (!programStatus || !proc.child?.pid) return null;
+		const snapshot = await programStatus.read(
+			key,
+			rexStatusPane(blockId, String(proc.child.pid)),
+		);
+		if (!snapshot) return null;
+		return {
+			info: snapshot.info,
+			authoritative: snapshot.authoritative,
+			exited: snapshot.exited,
+			generation: snapshot.pane.generation,
+			updatedAt: snapshot.updatedAt,
+		};
+	};
 
 	const liveAgent = async (space: SpaceRef) => {
 		const lookup = await lookupSpaceBlock(space, 'agent', place, client);
@@ -102,7 +133,7 @@ export function rexRuntime(deps: {
 
 	return {
 		async ensureAgent(space, start) {
-			return ensureRexAgentSession(space, start, place, client);
+			return ensureRexAgentSession(space, start, place, client, {statusFilter});
 		},
 
 		async ensureCompanion(space, start) {
@@ -110,7 +141,12 @@ export function rexRuntime(deps: {
 		},
 
 		async kill(space) {
-			return killRexSpaceSessions(space, place, client);
+			const result = await killRexSpaceSessions(space, place, client);
+			if (programStatus?.remove) {
+				await programStatus.remove(space.key);
+			}
+
+			return result;
 		},
 
 		async liveSpaces(repo): Promise<LiveSpaces> {
@@ -186,11 +222,14 @@ export function rexRuntime(deps: {
 			switch (lookup.kind) {
 				case 'found':
 				case 'finished': {
-					const status = await readBlockProgramStatus(
-						lookup.sessionId,
-						lookup.block.block_id,
-						client,
-					);
+					const [status, daemonReport] = await Promise.all([
+						readBlockProgramStatus(
+							lookup.sessionId,
+							lookup.block.block_id,
+							client,
+						),
+						readDaemonReport(space.key, lookup.block.block_id, lookup.process),
+					]);
 					if (!status.ok) {
 						if (isAbsent(status.failure)) return {kind: 'no-session'};
 						return {
@@ -201,7 +240,12 @@ export function rexRuntime(deps: {
 
 					return {
 						kind: 'agent',
-						facts: agentFactsOf(lookup.block, lookup.process, status.value),
+						facts: agentFactsOf(
+							lookup.block,
+							lookup.process,
+							status.value,
+							daemonReport,
+						),
 					};
 				}
 
@@ -236,11 +280,18 @@ export function rexRuntime(deps: {
 						readBlockProcess(sessionId, entry.block.block_id, client),
 						readBlockProgramStatus(sessionId, entry.block.block_id, client),
 					]);
-					return {entry, proc, status};
+					const daemonReport = proc.ok
+						? await readDaemonReport(
+								entry.parsed.key,
+								entry.block.block_id,
+								proc.value,
+							)
+						: null;
+					return {entry, proc, status, daemonReport};
 				}),
 			);
 
-			for (const {entry, proc, status} of results) {
+			for (const {entry, proc, status, daemonReport} of results) {
 				if (!proc.ok) {
 					if (isAbsent(proc.failure)) continue;
 					return {kind: 'unavailable', reason: describeFailure(proc.failure)};
@@ -254,7 +305,7 @@ export function rexRuntime(deps: {
 				if (proc.value.last_exit !== null) continue;
 				facts.set(
 					entry.parsed.key,
-					agentFactsOf(entry.block, proc.value, status.value),
+					agentFactsOf(entry.block, proc.value, status.value, daemonReport),
 				);
 			}
 
@@ -262,7 +313,12 @@ export function rexRuntime(deps: {
 		},
 
 		watchReports(repo, listener) {
-			return watchRexReports(repo, place, client, listener);
+			const stopRex = watchRexReports(repo, place, client, listener);
+			const stopDaemon = programStatus?.watch(listener);
+			return () => {
+				stopRex();
+				stopDaemon?.();
+			};
 		},
 
 		async currentSpace(repo): Promise<CurrentSpace> {
@@ -348,6 +404,12 @@ export function rexRuntime(deps: {
 		async submitText(space, text): Promise<SubmitOutcome> {
 			const agent = await liveAgent(space);
 			if (agent.kind !== 'found') return agent;
+			const daemonReport = await readDaemonReport(
+				space.key,
+				agent.block.block_id,
+				agent.process,
+			);
+			if (daemonReport?.info.status === 'blocked') return {kind: 'prompt'};
 			const status = await readBlockProgramStatus(
 				agent.sessionId,
 				agent.block.block_id,

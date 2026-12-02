@@ -1,0 +1,154 @@
+// Runs a Rex agent block's command on a PTY of its own, stripping OSC 7501
+// status reports from stdout before Rex sees them (so non-main agent blocks
+// don't fire native Rex notifications and bypass `status_notifications`) while
+// forwarding the parsed status snapshots to Pappardelle's status daemon.
+
+import {Buffer} from 'node:buffer';
+import {spawnSync} from 'node:child_process';
+import {constants} from 'node:os';
+import process from 'node:process';
+import {ProgramStatusStore, TerminalStatusParser} from '../program-status.ts';
+import type {ProgramStatusSnapshot} from '../program-status-monitor.ts';
+import {PtyProcess, windowSize} from '../pty.ts';
+import {statusSocketPath} from '../state-db.ts';
+import {StatusClient} from '../status-client.ts';
+import {Osc7501Filter, rexStatusPane} from './status-filter-stream.ts';
+
+const STDIN = 0;
+const LAST_SEND_WAIT_MS = 500;
+
+const argv = process.argv.slice(2);
+const repo = argv[0] ?? '';
+const key = argv[1] ?? '';
+const sep = argv.indexOf('--');
+const command = sep === -1 ? argv.slice(2) : argv.slice(sep + 1);
+
+if (!repo || !key || command.length === 0) {
+	console.error(
+		'Usage: pappardelle --internal-status-filter <repo> <key> -- <command...>',
+	);
+	process.exit(2);
+}
+
+const blockId = process.env['REX_BLOCK'] ?? `rex-pid-${process.pid}`;
+const pane = rexStatusPane(blockId, String(process.pid));
+const store = new ProgramStatusStore();
+const client = new StatusClient(statusSocketPath(), {start: true});
+let latestSnapshot: ProgramStatusSnapshot | undefined;
+let lastSend: Promise<void> = Promise.resolve();
+
+function buildSnapshot(exited: boolean): ProgramStatusSnapshot {
+	return {
+		version: 1,
+		repo,
+		key,
+		pane,
+		authoritative: store.authoritative,
+		exited,
+		updatedAt: Date.now(),
+		records: store.records(),
+		info: store.status(),
+	};
+}
+
+function publish(exited = false): void {
+	latestSnapshot = buildSnapshot(exited);
+	lastSend = client
+		.send({type: 'snapshot', snapshot: latestSnapshot})
+		.then(() => {});
+}
+
+client.onConnect(() => {
+	if (latestSnapshot) {
+		lastSend = client
+			.send({type: 'snapshot', snapshot: latestSnapshot})
+			.then(() => {});
+	}
+});
+
+const parser = new TerminalStatusParser(event => {
+	switch (event.type) {
+		case 'report': {
+			store.apply(event.report);
+			publish(false);
+			break;
+		}
+
+		case 'prompt': {
+			store.processExit();
+			publish(false);
+			break;
+		}
+
+		case 'reset': {
+			store.reset();
+			publish(false);
+			break;
+		}
+
+		case 'query':
+		case 'resume': {
+			break;
+		}
+	}
+});
+
+const filter = new Osc7501Filter();
+
+// The agent's own PTY handles echo and line editing.
+const stty = (...modes: string[]) =>
+	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
+stty('raw', '-echo');
+
+const program = new PtyProcess(
+	command,
+	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
+	bytes => {
+		try {
+			parser.feed(bytes);
+		} catch {
+			// Status parsing never blocks terminal output.
+		}
+
+		const filtered = filter.filter(bytes);
+		if (filtered.length > 0) {
+			process.stdout.write(filtered);
+		}
+	},
+);
+
+process.stdin.on('data', (chunk: Buffer) => {
+	program.write(chunk);
+});
+
+process.on('SIGWINCH', () => {
+	const size = windowSize(STDIN);
+	if (size) program.resize(size);
+});
+
+let finishing = false;
+async function finish(status: number): Promise<never> {
+	if (finishing) return new Promise(() => {});
+	finishing = true;
+	const trailing = filter.flush();
+	if (trailing.length > 0) process.stdout.write(trailing);
+	const drop = client
+		.send({type: 'drop', repo, key, generation: pane.generation})
+		.then(() => {});
+	await Promise.race([
+		Promise.all([lastSend, drop]),
+		new Promise<void>(resolve => setTimeout(resolve, LAST_SEND_WAIT_MS)),
+	]);
+	client.close();
+	stty('sane');
+	process.exit(status);
+}
+
+for (const signal of ['SIGHUP', 'SIGTERM'] as const) {
+	process.on(signal, () => {
+		program.kill(signal);
+		void finish(128 + constants.signals[signal]);
+	});
+}
+
+await finish(await program.exited);

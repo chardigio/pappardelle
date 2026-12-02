@@ -25,7 +25,7 @@ import type {RexPlace} from './rex/blocks.ts';
 import {rexCliClient, type RexClient} from './rex/client.ts';
 import {rexLayoutHost} from './rex/host.ts';
 import {rexRailTools} from './rex/rail-tools.ts';
-import {rexRuntime} from './rex/runtime.ts';
+import {rexRuntime, type RexProgramStatusSource} from './rex/runtime.ts';
 import {
 	defaultRestartCommandDeps,
 	hardRestart,
@@ -141,6 +141,8 @@ export type BackendDeps = {
 	herdrApp: AppCli;
 	/** Client talking to the Rex server (`rex api call`, `send-key`, `events`). */
 	rex?: RexClient;
+	/** Daemon-backed program status store for Rex's OSC 7501 pass-through filter. */
+	programStatus?: RexProgramStatusSource;
 };
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
@@ -299,6 +301,8 @@ export function createBackend(
 				client,
 				place: deps.env.rex,
 				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+				programStatus: deps.programStatus,
+				statusFilter: Boolean(deps.programStatus),
 			});
 			return {
 				name,
@@ -340,6 +344,7 @@ export function processBackendDeps(
 		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
 		rex: rexCliClient({server: env.rex.server, env: env.inherited}),
+		programStatus: daos.programStatus,
 		tmux: {
 			...(options.supervised
 				? {

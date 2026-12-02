@@ -14,6 +14,7 @@ import type {
 	Unavailable,
 } from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
+import {internalEntryCommand} from '../runtime.ts';
 import {MAIN_WORKTREE_KEY} from '../space-utils.ts';
 import {
 	deleteBlockMeta,
@@ -143,6 +144,7 @@ async function ensureRoleBlock(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
+	statusFilter = false,
 ): Promise<EnsureOutcome> {
 	const lookup = await lookupSpaceBlock(space, role, place, client);
 	if (lookup.kind === 'unavailable') {
@@ -193,9 +195,21 @@ async function ensureRoleBlock(
 
 	const label = role === 'agent' ? `agent · ${space.key}` : 'companion';
 	const {launch} = prepared;
+	const wrapperPrefix =
+		role === 'agent' && statusFilter
+			? [
+					...internalEntryCommand(
+						'--internal-status-filter',
+						'rex/status-filter-cli',
+					),
+					space.repo,
+					space.key,
+					'--',
+				]
+			: undefined;
 	const created = await createDetachedBlock(
 		resolved.value.sessionId,
-		{label, launch},
+		{label, launch, wrapperPrefix},
 		client,
 	);
 	if (!created.ok) {
@@ -222,8 +236,16 @@ export async function ensureRexAgentSession(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
+	options?: {statusFilter?: boolean},
 ): Promise<EnsureOutcome> {
-	return ensureRoleBlock(space, 'agent', policy, place, client);
+	return ensureRoleBlock(
+		space,
+		'agent',
+		policy,
+		place,
+		client,
+		options?.statusFilter ?? false,
+	);
 }
 
 export async function ensureRexCompanionSession(
