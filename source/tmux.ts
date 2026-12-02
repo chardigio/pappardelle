@@ -4659,12 +4659,15 @@ export async function prepareCompanionGraphics(
 		const terminal = await outerTerminal(run);
 		terminalReadsFiles =
 			drawsKittyGraphics(terminal) && !isRemoteTerminal(process.env);
+		// After a reboot no space has started the inner server yet, and the
+		// sessions they start must find the environment already there.
 		await run(
-			innerTmuxArgs(
-				graphicsEnvironmentArgs(terminal, process.env).flatMap((args, index) =>
-					index === 0 ? args : [';', ...args],
-				),
-			),
+			innerTmuxArgs([
+				'start-server',
+				...INNER_SERVER_KEEP_ALIVE_ARGS,
+				';',
+				...joinCommands(graphicsEnvironmentArgs(terminal, process.env)),
+			]),
 		);
 	} catch (error) {
 		log.warn(`Cannot prepare companion graphics: ${String(error)}`);
