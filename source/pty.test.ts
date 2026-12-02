@@ -61,6 +61,22 @@ test('a program on the pty sees its size and reports its exit status', async () 
 	expect(status).toBe(3);
 });
 
+// Bun ignores SIGPIPE in a process it runs on its own, but not under the
+// test runner, so the program starts from a bun of its own.
+test('a program on the pty dies of a broken pipe, as in any terminal', () => {
+	const script = `
+		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		let output = '';
+		new PtyProcess(['/bin/sh', '-c', 'yes | head -1 >/dev/null; echo done; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => { output += bytes.toString(); });
+		setTimeout(() => { process.stdout.write(output); process.exit(0); }, 500);
+	`;
+	const {stdout} = spawnSync(process.execPath, ['-e', script], {
+		encoding: 'utf8',
+	});
+	expect(stdout).toContain('done');
+	expect(stdout).not.toContain('Broken pipe');
+});
+
 test("the pty is the program's controlling terminal, so Ctrl-C interrupts it", async () => {
 	const {status} = await run(
 		openPty(size),
