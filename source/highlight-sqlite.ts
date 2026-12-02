@@ -13,6 +13,7 @@ type TargetRow = {key: string; focus: number; requested_at: number};
 
 export class SqliteHighlightDao implements HighlightDao {
 	private readonly reads = new GuardedReads(log, 'highlight requests');
+	private lastObservedAt: number | null = null;
 
 	constructor(
 		private readonly openDb: () => StateDb,
@@ -31,6 +32,13 @@ export class SqliteHighlightDao implements HighlightDao {
 		// Undefined until a read works. A request that read finds is not
 		// reported, as one already there when the watch begins is not.
 		let last = this.reads.or(undefined, () => this.row());
+		if (last) {
+			this.lastObservedAt = Math.max(
+				this.lastObservedAt ?? 0,
+				last.requested_at,
+			);
+		}
+
 		const check = () => {
 			const target = this.reads.or(undefined, () => this.row());
 			if (target === undefined) return;
@@ -39,6 +47,13 @@ export class SqliteHighlightDao implements HighlightDao {
 				target !== null &&
 				target.requested_at !== last?.requested_at;
 			last = target;
+			if (target !== null) {
+				this.lastObservedAt = Math.max(
+					this.lastObservedAt ?? 0,
+					target.requested_at,
+				);
+			}
+
 			if (isNew) listener({issueKey: target.key, focus: target.focus === 1});
 		};
 
@@ -46,8 +61,9 @@ export class SqliteHighlightDao implements HighlightDao {
 	}
 
 	async clear(): Promise<void> {
+		const upTo = this.lastObservedAt;
 		await this.openDb().write(() => {
-			this.delete();
+			this.delete(upTo);
 		});
 	}
 
@@ -80,9 +96,18 @@ export class SqliteHighlightDao implements HighlightDao {
 			.run(this.repo, issueKey, focus ? 1 : 0, requestedAt);
 	}
 
-	private delete(): void {
+	private delete(upTo: number | null): void {
+		if (upTo === null) {
+			this.openDb()
+				.db.query('DELETE FROM highlight_targets WHERE repo = ?')
+				.run(this.repo);
+			return;
+		}
+
 		this.openDb()
-			.db.query('DELETE FROM highlight_targets WHERE repo = ?')
-			.run(this.repo);
+			.db.query(
+				'DELETE FROM highlight_targets WHERE repo = ? AND requested_at <= ?',
+			)
+			.run(this.repo, upTo);
 	}
 }
