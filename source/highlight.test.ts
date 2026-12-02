@@ -11,6 +11,7 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until, watcherReady} from '../test/helpers/wait.ts';
 import {
 	HIGHLIGHT_ACTION_FLOAT_MAIN,
+	HIGHLIGHT_ACTION_FOCUS_RAIL,
 	HIGHLIGHT_ACTION_NEXT_FIRE,
 	HIGHLIGHT_ACTION_NEXT_SPACE,
 	HIGHLIGHT_ACTION_PREV_SPACE,
@@ -248,6 +249,9 @@ test('parseHighlightAction parses built-in shortcut actions', () => {
 	expect(
 		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_PREV_SPACE, focus: true}),
 	).toStrictEqual({kind: 'prev-space'});
+	expect(
+		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL, focus: true}),
+	).toStrictEqual({kind: 'focus-rail'});
 });
 
 test('parseHighlightAction falls back to space action for issue keys', () => {

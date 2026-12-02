@@ -88,10 +88,19 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 		}
 
 		case 'help': {
-			const {customKeybindings, commitSha, installedVersion, isDevBuild} =
-				spec.props;
-			const rows = buildHelpRows(customKeybindings);
-			const shortcutRows = [...rows.fixed, ...rows.overridable];
+			const {
+				customKeybindings,
+				globalShortcuts,
+				commitSha,
+				installedVersion,
+				isDevBuild,
+			} = spec.props;
+			const rows = buildHelpRows(customKeybindings, globalShortcuts);
+			const shortcutRows = [
+				...rows.fixed,
+				...rows.overridable,
+				...rows.globalShortcuts,
+			];
 			const customRows = rows.extraCustom;
 			const rowWidth = Math.max(
 				...[...shortcutRows, ...customRows].map(

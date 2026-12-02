@@ -31,9 +31,67 @@ function describe(kb: KeybindingConfig): string {
 	return kb.name + (kb.send_to_claude || kb.send_skill ? ' → agent' : '');
 }
 
-export function buildHelpRows(customKeybindings: KeybindingConfig[] = []): {
+/** Format a tmux-style global shortcut (e.g. `M-s`, `M-S`, `C-g`) for display in the help guide. */
+export function formatGlobalShortcutKey(tmuxKey: string): string {
+	const parts = tmuxKey.split('-');
+	const key = parts.pop() ?? tmuxKey;
+	const mods = new Set(parts);
+	let prefix = '';
+	if (mods.has('C')) prefix += '⌃';
+	if (mods.has('S') || /^[A-Z]$/.test(key)) prefix += '⇧';
+	if (mods.has('M')) prefix += '⌥';
+	return `${prefix}${/^[A-Z]$/.test(key) ? key.toLowerCase() : key}`;
+}
+
+/** Build the Global Shortcuts rows for the help overlay based on active layout capabilities. */
+export function buildGlobalHelpRows(
+	sousChefKey: string | null,
+	hasSessionShortcuts: boolean,
+): HelpRow[] {
+	const rows: HelpRow[] = [];
+	if (sousChefKey) {
+		rows.push({
+			key: formatGlobalShortcutKey(sousChefKey),
+			description: 'Jump to the sous-chef (main agent)',
+			isCustom: false,
+		});
+	}
+
+	if (hasSessionShortcuts) {
+		rows.push(
+			{
+				key: '⇧⌥s',
+				description: 'Toggle floating sous-chef overlay',
+				isCustom: false,
+			},
+			{
+				key: '⌥f',
+				description: 'Jump to next space needing attention',
+				isCustom: false,
+			},
+			{
+				key: '⌥r',
+				description: 'Focus rail',
+				isCustom: false,
+			},
+			{
+				key: '⌥j / ⌥k',
+				description: 'Cycle next / previous space',
+				isCustom: false,
+			},
+		);
+	}
+
+	return rows;
+}
+
+export function buildHelpRows(
+	customKeybindings: KeybindingConfig[] = [],
+	globalShortcuts: HelpRow[] = [],
+): {
 	fixed: HelpRow[];
 	overridable: HelpRow[];
+	globalShortcuts: HelpRow[];
 	extraCustom: HelpRow[];
 	maxKeyLength: number;
 } {
@@ -57,12 +115,21 @@ export function buildHelpRows(customKeybindings: KeybindingConfig[] = []): {
 		.map(kb => ({key: kb.key, description: describe(kb), isCustom: true}));
 
 	const maxKeyLength = Math.max(
-		...[...fixedShortcuts, ...overridable, ...extraCustom].map(
-			row => row.key.length,
-		),
+		...[
+			...fixedShortcuts,
+			...overridable,
+			...globalShortcuts,
+			...extraCustom,
+		].map(row => row.key.length),
 	);
 
-	return {fixed: fixedShortcuts, overridable, extraCustom, maxKeyLength};
+	return {
+		fixed: fixedShortcuts,
+		overridable,
+		globalShortcuts,
+		extraCustom,
+		maxKeyLength,
+	};
 }
 
 /** Part of a heading; a segment without a color takes the heading's own. */
@@ -101,12 +168,22 @@ export function helpFooter(isScrolling: boolean): string {
 export function buildHelpLines(rows: {
 	fixed: HelpRow[];
 	overridable: HelpRow[];
+	globalShortcuts?: HelpRow[];
 	extraCustom: HelpRow[];
 }): HelpLine[] {
 	const lines: HelpLine[] = [...rows.fixed, ...rows.overridable].map(row => ({
 		kind: 'row',
 		row,
 	}));
+	if (rows.globalShortcuts && rows.globalShortcuts.length > 0) {
+		lines.push(
+			{kind: 'blank'},
+			{kind: 'heading', segments: [{text: 'Global Shortcuts'}]},
+			{kind: 'blank'},
+			...rows.globalShortcuts.map(row => ({kind: 'row' as const, row})),
+		);
+	}
+
 	if (rows.extraCustom.length > 0) {
 		lines.push(
 			{kind: 'blank'},

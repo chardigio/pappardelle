@@ -88,6 +88,7 @@ import {
 	type StateChoice,
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
+import {buildGlobalHelpRows} from './components/help-rows.ts';
 import {
 	closeShownPopups,
 	openPopup,
@@ -232,6 +233,7 @@ import {useRailStatusPolling} from './use-rail-status-polling.ts';
 import {resolveSpaceEmoji, resolveSpaceProfileName} from './space-emoji.ts';
 import {
 	HIGHLIGHT_ACTION_FLOAT_MAIN,
+	HIGHLIGHT_ACTION_FOCUS_RAIL,
 	HIGHLIGHT_ACTION_NEXT_FIRE,
 	HIGHLIGHT_ACTION_NEXT_SPACE,
 	HIGHLIGHT_ACTION_PREV_SPACE,
@@ -779,6 +781,16 @@ export default function App({
 					return;
 				}
 
+				case 'focus-rail': {
+					if (dialogOpenRef.current) return;
+					void layout?.focus('rail').then(outcome => {
+						if (outcome.kind === 'failed') {
+							log.warn(`Could not focus rail: ${outcome.reason}`);
+						}
+					});
+					return;
+				}
+
 				case 'next-fire':
 				case 'next-space':
 				case 'prev-space': {
@@ -887,6 +899,14 @@ export default function App({
 					key: 'M-f',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
+						focus: true,
+					}),
+				},
+				{
+					id: 'focus_rail',
+					key: 'M-r',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
 						focus: true,
 					}),
 				},
@@ -2017,6 +2037,10 @@ export default function App({
 							kind: 'help',
 							props: {
 								customKeybindings: keybindings,
+								globalShortcuts: buildGlobalHelpRows(
+									getSousChefKey(configMemo),
+									Boolean(layout?.bindGlobalKeys),
+								),
 								commitSha,
 								installedVersion,
 								isDevBuild,
@@ -3261,6 +3285,10 @@ export default function App({
 				<HelpOverlay
 					onClose={() => setShowHelp(false)}
 					customKeybindings={keybindings}
+					globalShortcuts={buildGlobalHelpRows(
+						getSousChefKey(configMemo),
+						Boolean(layout?.bindGlobalKeys),
+					)}
 					commitSha={commitSha}
 					installedVersion={installedVersion}
 					isDevBuild={isDevBuild}

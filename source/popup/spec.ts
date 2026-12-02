@@ -2,6 +2,7 @@ import type {AgentProfileRequest} from '../agent-profile-picker.ts';
 import type {KeybindingConfig, PappardelleConfig} from '../config.ts';
 import type {StateChoice} from '../close-state-choice.ts';
 import type {LogEntry} from '../logger.ts';
+import type {HelpRow} from '../components/help-rows.ts';
 import type {TrackerIssue} from '../providers/types.ts';
 
 export type ConfirmPopupProps = {
@@ -19,6 +20,7 @@ export type CloseSpacePopupProps = {
 
 export type HelpPopupProps = {
 	customKeybindings: KeybindingConfig[];
+	globalShortcuts?: HelpRow[];
 	commitSha: string;
 	installedVersion?: string | null;
 	isDevBuild?: boolean;
