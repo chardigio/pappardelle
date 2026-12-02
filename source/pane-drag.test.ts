@@ -55,6 +55,18 @@ test('fit takes from the companion once the rail is at its floor', () => {
 	expect(fit(8, 300, 198)).toStrictEqual({railWidth: 8, companionWidth: 150});
 });
 
+test('fit takes from the companion first when it yields first', () => {
+	// 198 - 41 - 40 = 117 left for the companion; the rail keeps its 41.
+	expect(fitSidePanes(41, 300, 198, 'companion')).toStrictEqual({
+		railWidth: 41,
+		companionWidth: 117,
+	});
+	expect(fitSidePanes(200, 300, 198, 'companion')).toStrictEqual({
+		railWidth: 138,
+		companionWidth: MIN_COMPANION_WIDTH,
+	});
+});
+
 test('fit lets the floors win when nothing fits', () => {
 	expect(fit(30, 40, 50)).toStrictEqual({
 		railWidth: MIN_RAIL_OVERRIDE_WIDTH,
