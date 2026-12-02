@@ -16,7 +16,12 @@ import {
 	REX_TERMINAL_FLAVOR,
 	type RexPlace,
 } from './blocks.ts';
-import {rexArray, type RexClient} from './client.ts';
+import {
+	rexArray,
+	type RexClient,
+	type RexEvent,
+	type RexEventStream,
+} from './client.ts';
 import {describeFailure} from './failure.ts';
 import {
 	blocksInWindow,
@@ -28,6 +33,44 @@ import {
 const DEDICATED_PREFIX = 'pappardelle-';
 const READY_TIMEOUT_MS = 10_000;
 const READY_POLL_MS = 100;
+
+const TOP_LEVEL_REFRESH_EVENTS = new Set([
+	'session_created',
+	'session_destroyed',
+	'client_joined',
+	'client_left',
+	'client_changed',
+]);
+
+const SESSION_REFRESH_EVENTS = new Set([
+	'session_view_changed',
+	'client_connected',
+	'client_disconnected',
+]);
+
+type RexSessionClient = {
+	client_id?: string;
+	connection_state?: string;
+};
+
+type RexSessionClientsResponse = {
+	clients?: RexSessionClient[];
+};
+
+function shouldRefreshOnEvent(event: RexEvent): boolean {
+	if (TOP_LEVEL_REFRESH_EVENTS.has(event.type)) {
+		return true;
+	}
+
+	if (event.type !== 'session_event') {
+		return false;
+	}
+
+	const inner = event.payload['event'] as {type?: unknown} | undefined;
+	return (
+		typeof inner?.type === 'string' && SESSION_REFRESH_EVENTS.has(inner.type)
+	);
+}
 
 export type RexRailToolsDeps = {
 	client: RexClient;
@@ -370,16 +413,41 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 		},
 
 		async focusLog(seconds, out): Promise<HostOutcome> {
-			const end = deps.now().getTime() + seconds * 1000;
-			let previous = '';
+			const durationMs = Math.max(0, seconds * 1000);
+			const state: {
+				failure: Failed | null;
+				inFlight: Promise<void> | null;
+				finished: boolean;
+			} = {
+				failure: null,
+				inFlight: null,
+				finished: false,
+			};
+			let previous: string | null = null;
+			let stream: RexEventStream | undefined;
+			let currentStreamId = 0;
+			let reconnects = 0;
+			let closing = false;
+			let dirty = false;
+			let resolveEarly: ((outcome: Failed) => void) | undefined;
 
-			while (deps.now().getTime() < end) {
+			const earlyOutcome = new Promise<Failed>(resolve => {
+				resolveEarly = resolve;
+			});
+
+			const fail = (reason: string) => {
+				if (state.finished) return;
+				state.finished = true;
+				const failure: Failed = {kind: 'failed', reason};
+				state.failure = failure;
+				resolveEarly?.(failure);
+			};
+
+			const takeSnapshot = async (): Promise<void> => {
 				const sessionsRes = await listSessions(client);
 				if (!sessionsRes.ok) {
-					return {
-						kind: 'failed',
-						reason: describeFailure(sessionsRes.failure),
-					};
+					fail(describeFailure(sessionsRes.failure));
+					return;
 				}
 
 				const pappaSessions = sessionsRes.value.filter(s =>
@@ -389,36 +457,135 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				const clientParts: string[] = [];
 
 				for (const session of pappaSessions) {
-					const viewRes = await client.call<RexSessionView>(
-						'session.view',
-						undefined,
-						{sessionId: session.session_id},
-					);
+					const [viewRes, clientsRes] = await Promise.all([
+						client.call<RexSessionView>('session.view', undefined, {
+							sessionId: session.session_id,
+						}),
+						client.call<RexSessionClientsResponse>(
+							'session.list_clients',
+							undefined,
+							{sessionId: session.session_id},
+						),
+					]);
 					if (!viewRes.ok) continue;
+
 					for (const win of rexArray<RexViewWindow>(viewRes.value.windows)) {
 						if (win.focused_block_id) {
 							activeParts.push(`${session.label}:${win.focused_block_id}`);
 						}
 					}
 
-					const clients = rexArray<unknown>(
-						(viewRes.value as {clients?: unknown[]}).clients,
-					);
-					if (clients.length > 0) {
-						clientParts.push(`${session.label}:${clients.length}`);
+					const clientCount = clientsRes.ok
+						? rexArray<RexSessionClient>(clientsRes.value.clients).filter(
+								c => c.connection_state !== 'lost',
+							).length
+						: rexArray<unknown>(
+								(viewRes.value as {clients?: unknown[]}).clients,
+							).length;
+					if (clientCount > 0) {
+						clientParts.push(`${session.label}:${clientCount}`);
 					}
 				}
 
+				if (state.finished) return;
 				const line = `${activeParts.join(' ')} | ${clientParts.join(' ')}`;
 				if (line !== previous) {
 					out(`${deps.now().toISOString().slice(11, 23)} ${line}`);
 					previous = line;
 				}
+			};
 
-				await deps.sleep(100);
+			const scheduleRefresh = () => {
+				if (closing || state.finished) return;
+				if (state.inFlight) {
+					dirty = true;
+					return;
+				}
+
+				state.inFlight = (async () => {
+					try {
+						for (;;) {
+							dirty = false;
+							await takeSnapshot();
+							if (!dirty || state.finished) break;
+						}
+					} finally {
+						state.inFlight = null;
+					}
+				})();
+			};
+
+			const openStream = () => {
+				const streamId = ++currentStreamId;
+				const opened = client.streamEvents(
+					{},
+					{
+						onEvent(event) {
+							if (closing || state.finished || streamId !== currentStreamId) {
+								return;
+							}
+
+							if (shouldRefreshOnEvent(event)) {
+								scheduleRefresh();
+							}
+						},
+						onEnd(reason) {
+							if (closing || state.finished || streamId !== currentStreamId) {
+								return;
+							}
+
+							stream = undefined;
+							if (reconnects < 1) {
+								reconnects++;
+								openStream();
+								scheduleRefresh();
+								return;
+							}
+
+							fail(`Rex event stream ended: ${reason}`);
+						},
+					},
+				);
+				if (streamId === currentStreamId) {
+					stream = opened;
+				} else {
+					opened.close();
+				}
+			};
+
+			try {
+				openStream();
+				scheduleRefresh();
+				if (state.inFlight) {
+					await state.inFlight;
+				}
+
+				if (state.failure) {
+					return state.failure;
+				}
+
+				const outcome = await Promise.race<HostOutcome>([
+					earlyOutcome,
+					deps.sleep(durationMs).then((): HostOutcome => ({kind: 'done'})),
+				]);
+				if (outcome.kind === 'failed') {
+					return outcome;
+				}
+
+				closing = true;
+				stream?.close();
+				stream = undefined;
+				if (state.inFlight) {
+					await state.inFlight;
+				}
+
+				return state.failure ?? {kind: 'done'};
+			} finally {
+				closing = true;
+				state.finished = true;
+				stream?.close();
+				stream = undefined;
 			}
-
-			return {kind: 'done'};
 		},
 	};
 }
