@@ -200,6 +200,20 @@ const framedOutput = new FramedOutput({
 		};
 	},
 });
+let cellSize: CellSize | undefined;
+// The nested tmux client asks for the pane's size, and while a question is
+// unanswered tmux holds every lone Escape waiting to see whether it starts
+// the reply.
+const childReplies: {write?: (reply: string) => void} = {};
+const pixelSizes = new PixelSizeReplies(
+	reply => childReplies.write?.(reply),
+	(callback, ms) => {
+		const timer = setTimeout(callback, ms);
+		return () => {
+			clearTimeout(timer);
+		};
+	},
+);
 renderer.setFrameCallback(async () => {
 	learnCellSize(terminalCellSize());
 	framedOutput.flushFrame();
@@ -313,7 +327,6 @@ await followTerminalColors(
 // read the pixel size from the pty. Without it tmux takes its 16x32 default,
 // and terminal-browser lays a page out wider than the cells the terminal
 // draws it in, so its clicks land beside what they were aimed at.
-let cellSize: CellSize | undefined;
 function learnCellSize(cell: CellSize | undefined): void {
 	pixelSizes.learn(cell);
 	if (!cell || cell.width <= 0 || cell.height <= 0) return;
@@ -344,19 +357,6 @@ function terminalCellSize(): CellSize | undefined {
 	};
 }
 
-// The nested tmux client asks for the pane's size, and while a question is
-// unanswered tmux holds every lone Escape waiting to see whether it starts
-// the reply.
-const childReplies: {write?: (reply: string) => void} = {};
-const pixelSizes = new PixelSizeReplies(
-	reply => childReplies.write?.(reply),
-	(callback, ms) => {
-		const timer = setTimeout(callback, ms);
-		return () => {
-			clearTimeout(timer);
-		};
-	},
-);
 function answerSize(query: SizeQuery): void {
 	if (query === 'pixels') {
 		pixelSizes.answer(() => childSize);
