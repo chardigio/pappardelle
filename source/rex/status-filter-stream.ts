@@ -50,7 +50,7 @@ export class Osc7501Filter {
 	 * Filter one stdout chunk from the child PTY. Returns the bytes that should
 	 * be written to Rex's terminal.
 	 */
-	filter(chunk: Buffer): Buffer {
+	transform(chunk: Buffer): Buffer {
 		const out: number[] = [];
 		for (const byte of chunk) {
 			this.consume(byte, out);
