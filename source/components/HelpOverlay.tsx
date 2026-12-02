@@ -10,6 +10,7 @@ import {
 	buildHelpRows,
 	helpFooter,
 	HELP_CHROME_ROWS,
+	type HelpRow,
 } from './help-rows.ts';
 import {handleTextViewerKey} from './text-viewer-keys.ts';
 import TruncatedLine from './TruncatedLine.tsx';
@@ -17,6 +18,7 @@ import TruncatedLine from './TruncatedLine.tsx';
 interface Props {
 	onClose: () => void;
 	customKeybindings?: KeybindingConfig[];
+	globalShortcuts?: HelpRow[];
 	commitSha: string;
 	installedVersion?: string | null;
 	// When true, the version line is rendered with a `-dev` marker (dev/worktree
@@ -31,6 +33,7 @@ interface Props {
 export default function HelpOverlay({
 	onClose,
 	customKeybindings,
+	globalShortcuts,
 	commitSha,
 	installedVersion,
 	isDevBuild,
@@ -38,7 +41,7 @@ export default function HelpOverlay({
 	availableHeight,
 }: Props) {
 	const [top, setTop] = useState(0);
-	const rows = buildHelpRows(customKeybindings);
+	const rows = buildHelpRows(customKeybindings, globalShortcuts);
 	const lines = buildHelpLines(rows);
 	const viewHeight =
 		availableHeight === undefined

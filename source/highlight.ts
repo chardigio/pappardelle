@@ -13,12 +13,14 @@ export const HIGHLIGHT_ACTION_FLOAT_MAIN = '@float:main';
 export const HIGHLIGHT_ACTION_NEXT_FIRE = '@next-fire';
 export const HIGHLIGHT_ACTION_NEXT_SPACE = '@next-space';
 export const HIGHLIGHT_ACTION_PREV_SPACE = '@prev-space';
+export const HIGHLIGHT_ACTION_FOCUS_RAIL = '@focus-rail';
 
 export type HighlightAction =
 	| {kind: 'float-main'}
 	| {kind: 'next-fire'}
 	| {kind: 'next-space'}
 	| {kind: 'prev-space'}
+	| {kind: 'focus-rail'}
 	| {kind: 'space'; issueKey: string; focus: boolean};
 
 export function parseHighlightAction(
@@ -39,6 +41,10 @@ export function parseHighlightAction(
 
 		case HIGHLIGHT_ACTION_PREV_SPACE: {
 			return {kind: 'prev-space'};
+		}
+
+		case HIGHLIGHT_ACTION_FOCUS_RAIL: {
+			return {kind: 'focus-rail'};
 		}
 
 		default: {
