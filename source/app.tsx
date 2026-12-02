@@ -230,7 +230,17 @@ import {
 } from './space-state.ts';
 import {useRailStatusPolling} from './use-rail-status-polling.ts';
 import {resolveSpaceEmoji, resolveSpaceProfileName} from './space-emoji.ts';
-import {findSpaceIndexByIssueKey, highlightShellCommand} from './highlight.ts';
+import {
+	HIGHLIGHT_ACTION_FLOAT_MAIN,
+	HIGHLIGHT_ACTION_NEXT_FIRE,
+	HIGHLIGHT_ACTION_NEXT_SPACE,
+	HIGHLIGHT_ACTION_PREV_SPACE,
+	findAdjacentSpaceKey,
+	findNextFireSpaceKey,
+	findSpaceIndexByIssueKey,
+	highlightShellCommand,
+	parseHighlightAction,
+} from './highlight.ts';
 import {stateDbPath} from './state-db.ts';
 import {skillRoots, skillSnapshot} from './skill-completion.ts';
 import {startupTrace} from './startup-trace.ts';
@@ -743,23 +753,65 @@ export default function App({
 	// Watch for cross-terminal highlight requests (pappardelle highlight STA-XXX)
 	const focusSpaceAgentRef = useRef((_issueKey: string) => {});
 	useEffect(() => {
-		const unwatch = highlight.watch(({issueKey, focus}) => {
+		const unwatch = highlight.watch(request => {
 			highlight.clear().catch((error: unknown) => {
 				log.warn(
 					'Could not clear the highlight request',
 					error instanceof Error ? error : undefined,
 				);
 			});
-			if (focus) focusSpaceAgentRef.current(issueKey);
-			// Not a key, so nothing else commits it before the rail's next key.
-			else
-				flushSync(() => {
-					selectSpace(issueKey);
-				});
+			const action = parseHighlightAction(request);
+			switch (action.kind) {
+				case 'float-main': {
+					if (dialogOpenRef.current) return;
+					void layout?.toggleFloatingSpace?.({
+						repo: repoName,
+						key: MAIN_WORKTREE_KEY,
+					});
+					return;
+				}
+
+				case 'next-fire':
+				case 'next-space':
+				case 'prev-space': {
+					if (dialogOpenRef.current) return;
+					const rail = railNow();
+					const {rows, cursor} =
+						rail ??
+						(() => {
+							const {spaces: currentSpaces, selectedIndex: currentIdx} =
+								currentSelection();
+							const flat = flatRailRows(currentSpaces);
+							return {
+								rows: flat,
+								cursor: resolveCursorRow(flat, currentSpaces[currentIdx]),
+							};
+						})();
+					const targetKey =
+						action.kind === 'next-fire'
+							? findNextFireSpaceKey(rows, cursor)
+							: findAdjacentSpaceKey(
+									rows,
+									cursor,
+									action.kind === 'next-space' ? 1 : -1,
+								);
+					if (targetKey) focusSpaceAgentRef.current(targetKey);
+					return;
+				}
+
+				case 'space': {
+					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
+					// Not a key, so nothing else commits it before the rail's next key.
+					else
+						flushSync(() => {
+							selectSpace(action.issueKey);
+						});
+				}
+			}
 		});
 
 		return unwatch;
-	}, [highlight, selectSpace]);
+	}, [highlight, selectSpace, layout, repoName, railNow, currentSelection]);
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
@@ -803,9 +855,56 @@ export default function App({
 	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
+		const dbPath = stateDbPath();
+		if (layout.bindGlobalKeys) {
+			void layout.bindGlobalKeys([
+				{
+					id: 'sous_chef',
+					key,
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: MAIN_WORKTREE_KEY,
+						focus: true,
+					}),
+				},
+				{
+					id: 'float_sous_chef',
+					key: 'M-S',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
+						focus: true,
+					}),
+				},
+				{
+					id: 'next_fire',
+					key: 'M-f',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
+						focus: true,
+					}),
+				},
+				{
+					id: 'next_space',
+					key: 'M-j',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
+						focus: true,
+					}),
+				},
+				{
+					id: 'prev_space',
+					key: 'M-k',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
+						focus: true,
+					}),
+				},
+			]);
+			return;
+		}
+
 		void layout.bindSousChefKey(
 			key,
-			highlightShellCommand(repoName, stateDbPath(), {
+			highlightShellCommand(repoName, dbPath, {
 				issueKey: MAIN_WORKTREE_KEY,
 				focus: true,
 			}),

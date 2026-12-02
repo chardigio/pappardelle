@@ -10,10 +10,18 @@ import {spaceData} from '../test/helpers/space-fixtures.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until, watcherReady} from '../test/helpers/wait.ts';
 import {
+	HIGHLIGHT_ACTION_FLOAT_MAIN,
+	HIGHLIGHT_ACTION_NEXT_FIRE,
+	HIGHLIGHT_ACTION_NEXT_SPACE,
+	HIGHLIGHT_ACTION_PREV_SPACE,
+	findAdjacentSpaceKey,
+	findNextFireSpaceKey,
 	findSpaceIndexByIssueKey,
 	highlightShellCommand,
+	parseHighlightAction,
 	type HighlightRequest,
 } from './highlight.ts';
+import type {RailGroup, RailRow} from './rail-groups.ts';
 import {openStateDb, stateDbPath} from './state-db.ts';
 
 const exec = promisify(execFile);
@@ -221,4 +229,162 @@ test('findSpaceIndexByIssueKey matches first occurrence', () => {
 		spaceData('STA-100'),
 	];
 	expect(findSpaceIndexByIssueKey(spaces, 'STA-100')).toBe(0);
+});
+
+// ============================================================================
+// parseHighlightAction
+// ============================================================================
+
+test('parseHighlightAction parses built-in shortcut actions', () => {
+	expect(
+		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN, focus: true}),
+	).toStrictEqual({kind: 'float-main'});
+	expect(
+		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_NEXT_FIRE, focus: true}),
+	).toStrictEqual({kind: 'next-fire'});
+	expect(
+		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_NEXT_SPACE, focus: true}),
+	).toStrictEqual({kind: 'next-space'});
+	expect(
+		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_PREV_SPACE, focus: true}),
+	).toStrictEqual({kind: 'prev-space'});
+});
+
+test('parseHighlightAction falls back to space action for issue keys', () => {
+	expect(
+		parseHighlightAction({issueKey: 'STA-123', focus: true}),
+	).toStrictEqual({kind: 'space', issueKey: 'STA-123', focus: true});
+	expect(parseHighlightAction({issueKey: 'main', focus: false})).toStrictEqual({
+		kind: 'space',
+		issueKey: 'main',
+		focus: false,
+	});
+});
+
+// ============================================================================
+// findNextFireSpaceKey & findAdjacentSpaceKey
+// ============================================================================
+
+const testGroup: RailGroup = {
+	id: 'in-progress',
+	name: 'In Progress',
+	color: '#4b9fea',
+	statuses: [],
+	categories: ['in_progress'],
+};
+
+const headerRow = (count: number): RailRow => ({
+	kind: 'header',
+	group: testGroup,
+	count,
+});
+
+const blockedSpace = (name: string, kind?: 'question') =>
+	spaceData(name, {
+		programStatus: {
+			status: 'blocked',
+			...(kind ? {kind} : {}),
+		},
+	});
+
+test('findNextFireSpaceKey walks grouped rows and wraps around', () => {
+	const rows: RailRow[] = [
+		{kind: 'space', space: spaceData('main', {isMainWorktree: true})},
+		headerRow(3),
+		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
+		{kind: 'space', space: blockedSpace('STA-1')},
+		{kind: 'space', space: spaceData('STA-2')},
+		headerRow(1),
+		{kind: 'space', space: blockedSpace('STA-3', 'question')},
+	];
+
+	// From main (0) -> STA-1
+	expect(findNextFireSpaceKey(rows, 0)).toBe('STA-1');
+	// From STA-1 (3) -> STA-3
+	expect(findNextFireSpaceKey(rows, 3)).toBe('STA-3');
+	// From STA-3 (6) -> wraps around to STA-1
+	expect(findNextFireSpaceKey(rows, 6)).toBe('STA-1');
+});
+
+test('findNextFireSpaceKey returns current space when it is the only fire space', () => {
+	const rows: RailRow[] = [
+		headerRow(2),
+		{kind: 'space', space: blockedSpace('STA-1')},
+		{kind: 'space', space: spaceData('STA-2')},
+	];
+	expect(findNextFireSpaceKey(rows, 1)).toBe('STA-1');
+});
+
+test('findNextFireSpaceKey returns null when no spaces need attention', () => {
+	const rows: RailRow[] = [
+		headerRow(2),
+		{kind: 'space', space: spaceData('STA-1')},
+		{kind: 'space', space: spaceData('STA-2')},
+	];
+	expect(findNextFireSpaceKey(rows, 1)).toBeNull();
+	expect(findNextFireSpaceKey([], 0)).toBeNull();
+});
+
+test('findAdjacentSpaceKey skips headers and pending rows and wraps in both directions', () => {
+	const rows: RailRow[] = [
+		{kind: 'space', space: spaceData('main', {isMainWorktree: true})},
+		headerRow(2),
+		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
+		{kind: 'space', space: spaceData('STA-1')},
+		headerRow(1),
+		{kind: 'space', space: spaceData('STA-2')},
+	];
+
+	// Forward (+1)
+	expect(findAdjacentSpaceKey(rows, 0, 1)).toBe('STA-1');
+	expect(findAdjacentSpaceKey(rows, 3, 1)).toBe('STA-2');
+	expect(findAdjacentSpaceKey(rows, 5, 1)).toBe('main');
+
+	// Backward (-1)
+	expect(findAdjacentSpaceKey(rows, 5, -1)).toBe('STA-1');
+	expect(findAdjacentSpaceKey(rows, 3, -1)).toBe('main');
+	expect(findAdjacentSpaceKey(rows, 0, -1)).toBe('STA-2');
+});
+
+test('findAdjacentSpaceKey returns null when there are no selectable space rows', () => {
+	const rows: RailRow[] = [
+		headerRow(1),
+		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
+	];
+	expect(findAdjacentSpaceKey(rows, 0, 1)).toBeNull();
+	expect(findAdjacentSpaceKey(rows, 0, -1)).toBeNull();
+	expect(findAdjacentSpaceKey([], 0, 1)).toBeNull();
+});
+
+// ============================================================================
+// Guarded clear()
+// ============================================================================
+
+test('a delayed clear does not delete a newer request written after the last observed one', async () => {
+	const clock = {now: 1000};
+	const s = testState({clock: () => new Date(clock.now)});
+	const seen: HighlightRequest[] = [];
+	const unwatch = s.daos.highlight.watch(request => seen.push(request));
+	teardown(unwatch);
+	await watcherReady();
+
+	await s.daos.highlight.request({
+		issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
+		focus: true,
+	});
+	await until(() => seen.length === 1, {what: 'first highlight request'});
+
+	// Stop watching so lastObservedAt stays at 1000 while a newer request arrives.
+	unwatch();
+	clock.now = 2000;
+	await s.daos.highlight.request({
+		issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
+		focus: true,
+	});
+
+	// A delayed clear for the t=1000 request must not wipe out the t=2000 request.
+	await s.daos.highlight.clear();
+	expect(rows(s)).toStrictEqual([
+		{key: HIGHLIGHT_ACTION_PREV_SPACE, requested_at: 2000},
+	]);
 });

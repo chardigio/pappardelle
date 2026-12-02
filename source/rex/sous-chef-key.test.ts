@@ -8,7 +8,9 @@ import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {until, watcherReady} from '../../test/helpers/wait.ts';
 import {highlightShellCommand, type HighlightRequest} from '../highlight.ts';
 import {stateDbPath} from '../state-db.ts';
+import {rexArray} from './client.ts';
 import {
+	bindRexSessionKeys,
 	bindRexSousChefKey,
 	renderHelperLua,
 	tmuxKeyToRexBind,
@@ -18,9 +20,12 @@ import {
 describe('tmuxKeyToRexBind', () => {
 	test('maps tmux modifier and named key specs to canonical Rex bindings', () => {
 		expect(tmuxKeyToRexBind('M-s')).toBe('alt+s');
+		expect(tmuxKeyToRexBind('M-S')).toBe('alt+shift+s');
+		expect(tmuxKeyToRexBind('M-f')).toBe('alt+f');
+		expect(tmuxKeyToRexBind('M-j')).toBe('alt+j');
+		expect(tmuxKeyToRexBind('M-k')).toBe('alt+k');
 		expect(tmuxKeyToRexBind('C-g')).toBe('ctrl+g');
 		expect(tmuxKeyToRexBind('C-M-s')).toBe('ctrl+alt+s');
-		expect(tmuxKeyToRexBind('M-S')).toBe('alt+shift+s');
 		expect(tmuxKeyToRexBind('M-S-s')).toBe('alt+shift+s');
 		expect(tmuxKeyToRexBind('S-F1')).toBe('shift+f1');
 		expect(tmuxKeyToRexBind('F12')).toBe('f12');
@@ -77,13 +82,66 @@ describe('updateInitLuaContent', () => {
 describe('renderHelperLua', () => {
 	test('groups multiple sessions sharing a key under one rex.bind handler', () => {
 		const lua = renderHelperLua({
-			'session:a': {key: 'alt+s', command: 'echo a'},
-			'session:b': {key: 'alt+s', command: 'echo b'},
+			'session:a': {sous_chef: {key: 'alt+s', command: 'echo a'}},
+			'session:b': {sous_chef: {key: 'alt+s', command: 'echo b'}},
 		});
 		expect(lua).toContain('["alt+s"] = {');
 		expect(lua).toContain('["session:a"] = "echo a",');
 		expect(lua).toContain('["session:b"] = "echo b",');
 		expect(lua).toContain('if not cmd then return false end');
+	});
+
+	test('renders multiple bindings for a single session', () => {
+		const lua = renderHelperLua({
+			'session:a': {
+				sous_chef: {key: 'alt+s', command: 'echo main'},
+				float_sous_chef: {key: 'alt+shift+s', command: 'echo float'},
+				next_fire: {key: 'alt+f', command: 'echo fire'},
+				next_space: {key: 'alt+j', command: 'echo next'},
+				prev_space: {key: 'alt+k', command: 'echo prev'},
+			},
+		});
+		expect(lua).toContain(
+			'["alt+s"] = {\n    ["session:a"] = "echo main",\n  },',
+		);
+		expect(lua).toContain(
+			'["alt+shift+s"] = {\n    ["session:a"] = "echo float",\n  },',
+		);
+		expect(lua).toContain(
+			'["alt+f"] = {\n    ["session:a"] = "echo fire",\n  },',
+		);
+		expect(lua).toContain(
+			'["alt+j"] = {\n    ["session:a"] = "echo next",\n  },',
+		);
+		expect(lua).toContain(
+			'["alt+k"] = {\n    ["session:a"] = "echo prev",\n  },',
+		);
+	});
+
+	test('gives sous_chef precedence over colliding built-in shortcuts regardless of order', () => {
+		const lua = renderHelperLua({
+			'session:a': {
+				next_space: {key: 'alt+j', command: 'echo next'},
+				sous_chef: {key: 'alt+j', command: 'echo main'},
+			},
+		});
+		expect(lua).toContain(
+			'["alt+j"] = {\n    ["session:a"] = "echo main",\n  },',
+		);
+		expect(lua).not.toContain('echo next');
+	});
+
+	test('keeps the earlier entry on collision between non-sous_chef bindings', () => {
+		const lua = renderHelperLua({
+			'session:a': {
+				first: {key: 'alt+f', command: 'echo first'},
+				second: {key: 'alt+f', command: 'echo second'},
+			},
+		});
+		expect(lua).toContain(
+			'["alt+f"] = {\n    ["session:a"] = "echo first",\n  },',
+		);
+		expect(lua).not.toContain('echo second');
 	});
 });
 
@@ -259,6 +317,97 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			);
 			expect(r2).toStrictEqual({ok: true, value: {handled: true}});
 			expect(fs.existsSync(marker2)).toBe(true);
+		});
+
+		test('binds all 5 session shortcuts in one batch, respects sous_chef collision precedence, and clears cleanly', async () => {
+			const rex = await startIsolatedRex();
+
+			const s1 = await rex.client.call<{session_id: string}>('session.create', {
+				name: 'pappardelle-batch',
+			});
+			expect(s1.ok).toBe(true);
+			if (!s1.ok) return;
+			const sessionId = s1.value.session_id;
+
+			const userLine = 'local keep_me = 1\n';
+			fs.writeFileSync(rex.configPath, userLine, 'utf8');
+
+			const bound = await bindRexSessionKeys(
+				sessionId,
+				[
+					{id: 'sous_chef', key: 'M-s', command: 'echo main'},
+					{id: 'float_sous_chef', key: 'M-S', command: 'echo float'},
+					{id: 'next_fire', key: 'M-f', command: 'echo fire'},
+					{id: 'next_space', key: 'M-j', command: 'echo next'},
+					{id: 'prev_space', key: 'M-k', command: 'echo prev'},
+				],
+				rex.client,
+			);
+			expect(bound).toStrictEqual({kind: 'bound'});
+
+			const readForwardedKeys = async (): Promise<Set<string>> => {
+				const km = await rex.client.call<{
+					bindings?: Array<{keys?: string[]; action?: string}>;
+				}>('client.keymap', {});
+				expect(km.ok).toBe(true);
+				if (!km.ok) return new Set();
+				return new Set(
+					rexArray<{keys?: string[]; action?: string}>(km.value.bindings)
+						.filter(
+							b => b.action === 'client.key.forward' && b.keys?.length === 1,
+						)
+						.map(b => b.keys![0]!),
+				);
+			};
+
+			const keysAfterBind = await readForwardedKeys();
+			for (const expectedKey of [
+				'alt+s',
+				'alt+shift+s',
+				'alt+f',
+				'alt+j',
+				'alt+k',
+			]) {
+				expect(keysAfterBind.has(expectedKey)).toBe(true);
+			}
+
+			// When sous_chef collides with M-j, sous_chef wins.
+			const markerMain = path.join(rex.dir, 'hit-main');
+			const markerNext = path.join(rex.dir, 'hit-next');
+			const rebound = await bindRexSessionKeys(
+				sessionId,
+				[
+					{id: 'next_space', key: 'M-j', command: `touch "${markerNext}"`},
+					{id: 'sous_chef', key: 'M-j', command: `touch "${markerMain}"`},
+				],
+				rex.client,
+			);
+			expect(rebound).toStrictEqual({kind: 'bound'});
+
+			const hitJ = await rex.client.call<{handled: boolean}>(
+				'client.key',
+				{session_id: sessionId, key: optionKey('j')},
+				{sessionId},
+			);
+			expect(hitJ).toStrictEqual({ok: true, value: {handled: true}});
+			expect(fs.existsSync(markerMain)).toBe(true);
+			expect(fs.existsSync(markerNext)).toBe(false);
+
+			// Passing [] clears all bindings for the session and restores init.lua.
+			const cleared = await bindRexSessionKeys(sessionId, [], rex.client);
+			expect(cleared).toStrictEqual({kind: 'cleared'});
+			expect(fs.readFileSync(rex.configPath, 'utf8')).toBe(userLine);
+
+			const keysAfterClear = await readForwardedKeys();
+			for (const removedKey of [
+				'alt+s',
+				'alt+shift+s',
+				'alt+f',
+				'alt+j',
+				'alt+k',
+			]) {
+				expect(keysAfterClear.has(removedKey)).toBe(false);
+			}
 		});
 	},
 );

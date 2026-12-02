@@ -21,7 +21,7 @@ import {
 } from 'node:fs';
 import {dirname, join} from 'node:path';
 import {parseAgentKeys} from '../agent-keys.ts';
-import type {BindOutcome} from '../backend-port.ts';
+import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
 import {rexArray, type RexClient} from './client.ts';
 import {withFileLock} from './file-lock.ts';
@@ -39,6 +39,8 @@ export type RexSousChefEntry = {
 	key: string;
 	command: string;
 };
+
+export type RexSessionBindings = Record<string, RexSousChefEntry>;
 
 type KeymapBinding = {
 	keys?: string[];
@@ -150,15 +152,27 @@ function luaString(value: string): string {
 
 /** Generate the self-contained Lua helper that registers per-session handlers. */
 export function renderHelperLua(
-	entries: Readonly<Record<string, RexSousChefEntry>>,
+	entries: Readonly<Record<string, Readonly<RexSessionBindings>>>,
 ): string {
 	const byKey = new Map<string, Array<[string, string]>>();
 	for (const sessionId of Object.keys(entries).sort()) {
-		const entry = entries[sessionId];
-		if (!entry) continue;
-		const list = byKey.get(entry.key) ?? [];
-		list.push([sessionId, entry.command]);
-		byKey.set(entry.key, list);
+		const sessionBindings = entries[sessionId];
+		if (!sessionBindings) continue;
+		const ids = Object.keys(sessionBindings);
+		const orderedIds = ids.includes('sous_chef')
+			? ['sous_chef', ...ids.filter(id => id !== 'sous_chef')]
+			: ids;
+		const claimedKeys = new Set<string>();
+		for (const id of orderedIds) {
+			const entry = sessionBindings[id];
+			if (!entry) continue;
+			const key = canonicalRexKey(entry.key);
+			if (claimedKeys.has(key)) continue;
+			claimedKeys.add(key);
+			const list = byKey.get(key) ?? [];
+			list.push([sessionId, entry.command]);
+			byKey.set(key, list);
+		}
 	}
 
 	if (byKey.size === 0) {
@@ -277,7 +291,7 @@ function readOptionalFile(path: string): string | null {
 	}
 }
 
-function readState(statePath: string): Record<string, RexSousChefEntry> {
+function readState(statePath: string): Record<string, RexSessionBindings> {
 	const raw = readOptionalFile(statePath);
 	if (!raw) return {};
 	try {
@@ -286,20 +300,37 @@ function readState(statePath: string): Record<string, RexSousChefEntry> {
 			return {};
 		}
 
-		const out: Record<string, RexSousChefEntry> = {};
-		for (const [sessionId, value] of Object.entries(
+		const out: Record<string, RexSessionBindings> = {};
+		for (const [sessionId, sessionValue] of Object.entries(
 			parsed as Record<string, unknown>,
 		)) {
 			if (
-				value &&
-				typeof value === 'object' &&
-				typeof (value as {key?: unknown}).key === 'string' &&
-				typeof (value as {command?: unknown}).command === 'string'
+				!sessionValue ||
+				typeof sessionValue !== 'object' ||
+				Array.isArray(sessionValue)
 			) {
-				out[sessionId] = {
-					key: (value as {key: string}).key,
-					command: (value as {command: string}).command,
-				};
+				continue;
+			}
+
+			const bindings: RexSessionBindings = {};
+			for (const [id, entryValue] of Object.entries(
+				sessionValue as Record<string, unknown>,
+			)) {
+				if (
+					entryValue &&
+					typeof entryValue === 'object' &&
+					typeof (entryValue as {key?: unknown}).key === 'string' &&
+					typeof (entryValue as {command?: unknown}).command === 'string'
+				) {
+					bindings[id] = {
+						key: (entryValue as {key: string}).key,
+						command: (entryValue as {command: string}).command,
+					};
+				}
+			}
+
+			if (Object.keys(bindings).length > 0) {
+				out[sessionId] = bindings;
 			}
 		}
 
@@ -362,20 +393,44 @@ function keymapHasBinding(keymap: KeymapResponse, rexKey: string): boolean {
 }
 
 /**
- * Bind or clear the sous-chef jump key for one Rex session.
+ * Bind or clear a batch of session-scoped global keys for one Rex session.
  *
  * Reads the Rex server's active `init.lua` path from `client.keymap`, updates
- * the sibling helper module and fenced loader block, and triggers
- * `server.config_reload` so connected Rex clients pick up the change live.
+ * the sibling helper module and fenced loader block atomically under a file
+ * lock, and triggers a single `server.config_reload` so connected Rex clients
+ * pick up the changes live. Passing an empty `bindings` list (or all null keys)
+ * removes all bindings for `sessionId`.
  */
-export async function bindRexSousChefKey(
+export async function bindRexSessionKeys(
 	sessionId: string,
-	key: string | null,
-	command: string,
+	bindings: readonly GlobalKeyBinding[],
 	client: RexClient,
 ): Promise<BindOutcome> {
-	const unsupportedKey = key !== null && tmuxKeyToRexBind(key) === null;
-	const rexKey = key === null || unsupportedKey ? null : tmuxKeyToRexBind(key);
+	const orderedBindings = [
+		...bindings.filter(b => b.id === 'sous_chef'),
+		...bindings.filter(b => b.id !== 'sous_chef'),
+	];
+	const resolved: RexSessionBindings = {};
+	const claimedKeys = new Set<string>();
+	let hadUnsupportedKey = false;
+
+	for (const binding of orderedBindings) {
+		if (binding.key === null) continue;
+		const translated = tmuxKeyToRexBind(binding.key);
+		if (translated === null) {
+			hadUnsupportedKey = true;
+			log.warn(`Unsupported Rex key binding for ${binding.id}: ${binding.key}`);
+			continue;
+		}
+
+		const rexKey = canonicalRexKey(translated);
+		if (claimedKeys.has(rexKey)) continue;
+		claimedKeys.add(rexKey);
+		resolved[binding.id] = {key: rexKey, command: binding.command};
+	}
+
+	const resolvedKeys = [...claimedKeys];
+	const clearing = resolvedKeys.length === 0;
 
 	const keymapRes = await client.call<KeymapResponse>('client.keymap', {});
 	if (!keymapRes.ok) {
@@ -412,16 +467,16 @@ export async function bindRexSousChefKey(
 			}
 		}
 
-		if (rexKey === null) {
+		if (clearing) {
 			const hadEntry = entries.delete(sessionId);
 			const existingInit = readOptionalFile(configPath);
 			const hasManagedBlock =
 				existingInit !== null && FENCED_BLOCK_RE.test(existingInit);
 			if (!hadEntry && !hasManagedBlock) {
-				return unsupportedKey ? {kind: 'unsupported'} : {kind: 'cleared'};
+				return hadUnsupportedKey ? {kind: 'unsupported'} : {kind: 'cleared'};
 			}
 		} else {
-			entries.set(sessionId, {key: rexKey, command});
+			entries.set(sessionId, resolved);
 		}
 
 		const entriesObj = Object.fromEntries(entries);
@@ -437,10 +492,10 @@ export async function bindRexSousChefKey(
 
 		const helperChanged = existingHelper !== nextHelper;
 		const initChanged = nextInit !== existingInit;
-		const needsReload =
-			helperChanged ||
-			initChanged ||
-			(rexKey !== null && !keymapHasBinding(keymapRes.value, rexKey));
+		const missingFromKeymap = resolvedKeys.some(
+			rexKey => !keymapHasBinding(keymapRes.value, rexKey),
+		);
+		const needsReload = helperChanged || initChanged || missingFromKeymap;
 
 		try {
 			if (activeCount > 0 || readOptionalFile(statePath) !== null) {
@@ -492,7 +547,26 @@ export async function bindRexSousChefKey(
 			}
 		}
 
-		if (unsupportedKey) return {kind: 'unsupported'};
-		return rexKey === null ? {kind: 'cleared'} : {kind: 'bound'};
+		if (clearing) {
+			return hadUnsupportedKey ? {kind: 'unsupported'} : {kind: 'cleared'};
+		}
+
+		return {kind: 'bound'};
 	});
+}
+
+/**
+ * Bind or clear the sous-chef jump key for one Rex session.
+ */
+export async function bindRexSousChefKey(
+	sessionId: string,
+	key: string | null,
+	command: string,
+	client: RexClient,
+): Promise<BindOutcome> {
+	return bindRexSessionKeys(
+		sessionId,
+		key === null ? [] : [{id: 'sous_chef', key, command}],
+		client,
+	);
 }
