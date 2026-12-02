@@ -418,7 +418,7 @@ export type LayoutHost = {
 	companionWidth: CompanionWidthSupport;
 };
 
-/** The rail's laid-out screen, which the TUI shows spaces through. */
+/** One session-scoped global shortcut registered by the TUI on backends that support batch binding. */
 export type GlobalKeyBinding = {
 	/** Stable identifier for this binding (e.g. `sous_chef`, `float_sous_chef`, `next_fire`). */
 	id: string;
@@ -428,6 +428,7 @@ export type GlobalKeyBinding = {
 	command: string;
 };
 
+/** The rail's laid-out screen, which the TUI shows spaces through. */
 export type LayoutSession = {
 	/** Opaque id of the rail's own pane, stored in the TUI marker for rail tools and relaunch. */
 	railRef: string;

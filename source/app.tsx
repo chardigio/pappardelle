@@ -764,10 +764,18 @@ export default function App({
 			switch (action.kind) {
 				case 'float-main': {
 					if (dialogOpenRef.current) return;
-					void layout?.toggleFloatingSpace?.({
-						repo: repoName,
-						key: MAIN_WORKTREE_KEY,
-					});
+					void layout
+						?.toggleFloatingSpace?.({
+							repo: repoName,
+							key: MAIN_WORKTREE_KEY,
+						})
+						.then(outcome => {
+							if (outcome.kind === 'failed') {
+								log.warn(
+									`Could not toggle floating sous-chef: ${outcome.reason}`,
+								);
+							}
+						});
 					return;
 				}
 

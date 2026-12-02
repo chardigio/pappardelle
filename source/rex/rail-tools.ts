@@ -553,6 +553,8 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				}
 			};
 
+			const deadlineMs = deps.now().getTime() + durationMs;
+
 			try {
 				openStream();
 				scheduleRefresh();
@@ -564,19 +566,13 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 					return state.failure;
 				}
 
+				const remainingMs = Math.max(0, deadlineMs - deps.now().getTime());
 				const outcome = await Promise.race<HostOutcome>([
 					earlyOutcome,
-					deps.sleep(durationMs).then((): HostOutcome => ({kind: 'done'})),
+					deps.sleep(remainingMs).then((): HostOutcome => ({kind: 'done'})),
 				]);
 				if (outcome.kind === 'failed') {
 					return outcome;
-				}
-
-				closing = true;
-				stream?.close();
-				stream = undefined;
-				if (state.inFlight) {
-					await state.inFlight;
 				}
 
 				return state.failure ?? {kind: 'done'};

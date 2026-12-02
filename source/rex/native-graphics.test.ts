@@ -236,13 +236,15 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			expect(splitSize.value.columns).toBeGreaterThan(0);
 			expect(splitSize.value.rows).toBeGreaterThan(0);
 
-			const [ptyRows, ptyCols] = fs
+			const [ptyRows, ptyCols, ptyXPixel, ptyYPixel] = fs
 				.readFileSync(sizeFile, 'utf8')
 				.trim()
 				.split(/\s+/)
 				.map(Number);
 			expect(ptyRows).toBe(compSize.value.rows);
 			expect(ptyCols).toBe(compSize.value.columns);
+			expect(Number.isInteger(ptyXPixel) && (ptyXPixel ?? -1) >= 0).toBe(true);
+			expect(Number.isInteger(ptyYPixel) && (ptyYPixel ?? -1) >= 0).toBe(true);
 
 			// 3. Companion env has no tmux-only graphics proxy overrides.
 			const envText = fs.readFileSync(envFile, 'utf8');
