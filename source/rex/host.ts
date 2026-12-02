@@ -1,0 +1,2196 @@
+// The `rex` layout host and session.
+//
+// Keeps every repo in its own dedicated Rex session labeled `pappardelle-<repo>`.
+// Shows spaces by swapping detached space blocks in place beside the rail
+// (`session.move_block` + `session.detach_block`) so the rail never resizes or
+// loses focus on space switches. Dialogs open in native Rex floating layers
+// (`session.new_layer`), and the rail skips its own box borders because Rex
+// draws borders natively.
+//
+// Supports adjustable `companion width` (`session.resize_pane`), window resize
+// reconciliation (including stacked <-> side-by-side rebuilds), user border
+// drag detection, and the full companion grid + side-split layout.
+
+import {setTimeout as delay} from 'node:timers/promises';
+import {ensuredRunning} from '../agent-launch.ts';
+import type {
+	CompanionListing,
+	HostOutcome,
+	LayoutHost,
+	LayoutSession,
+	ReconcileOutcome,
+	RelaunchOutcome,
+	ShowOutcome,
+	ShowRequest,
+	SpaceRef,
+	SyncOutcome,
+	TerminalRuntime,
+	TuiLaunch,
+} from '../backend-port.ts';
+import {BACKEND_ENV_VAR} from '../backend.ts';
+import {DEFAULT_SPLIT} from '../companion-splits.ts';
+import {
+	DEFAULT_GEOMETRY,
+	planLayout,
+	type Geometry,
+	type PlannedLayout,
+} from '../layout-plan.ts';
+import {createLogger} from '../logger.ts';
+import {startupTrace} from '../startup-trace.ts';
+import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
+import {
+	deleteBlockMeta,
+	readBlockMetaMap,
+	resolveBlockMeta,
+	setBlockMeta,
+} from './block-meta.ts';
+import {
+	blockOwnsRepo,
+	closeBlock,
+	listBlocks,
+	readBlockProcess,
+	readBlockSize,
+	resolveRepoSession,
+	REX_TERMINAL_FLAVOR,
+	terminalBlockOptions,
+	type RexPlace,
+} from './blocks.ts';
+import {
+	isRealRexClient,
+	rexArray,
+	type RexClient,
+	type RexEvent,
+	type RexEventStream,
+} from './client.ts';
+import {
+	describeFailure,
+	isAbsent,
+	outcomeOf,
+	succeeded,
+	type RexResult,
+} from './failure.ts';
+import {
+	blocksInWindow,
+	boundingCells,
+	clampRatio,
+	companionSplitOperations,
+	findSeparatingSplit,
+	findSeparatingSplitAnyOrder,
+	findWindowOfBlock,
+	isUnownedPlaceholderSize,
+	layoutLeaves,
+	measureDraggedCompanionCols,
+	planRatios,
+	tiledLayer,
+	windowGeometryFrom,
+	windowGeometryFromBlocks,
+	type RexLayoutNode,
+	type RexSessionView,
+	type RexViewLayer,
+	type RexViewWindow,
+	type WantedCompanionSplit,
+} from './layout-tree.ts';
+import {rexPopupHost, type RexLayerEventSubscriber} from './popup.ts';
+import {lookupSpaceBlock, type SpaceBlockEntry} from './sessions.ts';
+import {bindRexSousChefKey} from './sous-chef-key.ts';
+
+const log = createLogger('rex-host');
+const RATIO_EPSILON = 0.015;
+const DEDICATED_SESSION_PREFIX = 'pappardelle-';
+
+function rexWindowTitle(repo: string): string {
+	return `🍝 ${repo}`;
+}
+
+function repoFromSessionLabel(label: string | undefined): string {
+	if (!label) return 'pappardelle';
+	return label.startsWith(DEDICATED_SESSION_PREFIX)
+		? label.slice(DEDICATED_SESSION_PREFIX.length) || 'pappardelle'
+		: label;
+}
+
+function noCompanionMessage(key: string): string {
+	return `${key} has no companion running\n\ne in the rail shows why`;
+}
+
+function railDimensions(): {rows: number; cols: number} {
+	return {
+		rows: process.stdout.rows ?? DEFAULT_GEOMETRY.rows,
+		cols: process.stdout.columns ?? DEFAULT_GEOMETRY.cols,
+	};
+}
+
+export type RexHostDeps = {
+	place: RexPlace;
+	runtime: TerminalRuntime;
+	client: RexClient;
+	tuiMarker: Pick<TuiMarkerDao, 'read'>;
+	/** Called when entering a dedicated session without Remote Control focus. */
+	print?: (line: string) => void;
+};
+
+type EnsuredSpace =
+	| {kind: 'ready'; companion: boolean}
+	| {kind: 'not-ready'; outcome: Exclude<ShowOutcome, {kind: 'shown'}>};
+
+async function ensureRexSpace(
+	space: SpaceRef,
+	request: ShowRequest,
+	runtime: TerminalRuntime,
+): Promise<EnsuredSpace> {
+	const {signal} = request;
+	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
+	const start = await request.start();
+	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
+	const [agent, companion] = await Promise.all([
+		runtime.ensureAgent(space, start.agent),
+		start.companion
+			? runtime.ensureCompanion(space, start.companion)
+			: Promise.resolve(null),
+	]);
+	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
+	if (agent.kind === 'failed' || agent.kind === 'unavailable') {
+		return {kind: 'not-ready', outcome: agent};
+	}
+
+	if (!ensuredRunning(agent)) {
+		return {
+			kind: 'not-ready',
+			outcome: {kind: 'failed', reason: `${space.key} has no agent running`},
+		};
+	}
+
+	return {
+		kind: 'ready',
+		companion: companion !== null && ensuredRunning(companion),
+	};
+}
+
+/** Try to focus `sessionId` in the single connected Rex app client, if Remote Control allows it. */
+async function trySelectSessionInApp(
+	sessionId: string,
+	client: RexClient,
+): Promise<boolean> {
+	const listed = await client.call<{
+		clients?: Array<{
+			client_id: string;
+			info?: {kind?: string};
+		}>;
+	}>('client.list');
+	if (!listed.ok) return false;
+	const apps = rexArray<{client_id: string; info?: {kind?: string}}>(
+		listed.value.clients,
+	).filter(c => c.info?.kind === 'app');
+	if (apps.length !== 1) return false;
+	const performed = await client.call('client.perform', {
+		client_id: apps[0]!.client_id,
+		action: 'session.select',
+		args: {session_id: sessionId},
+	});
+	return performed.ok;
+}
+
+async function enterDedicatedSession(
+	launch: TuiLaunch,
+	deps: RexHostDeps,
+): Promise<
+	| {kind: 'inside'}
+	| {kind: 'delegated'; exitCode: number}
+	| {kind: 'refused'; message: string}
+> {
+	const {place, client, tuiMarker} = deps;
+	const resolved = await resolveRepoSession(launch.repo, place, client, {
+		create: true,
+	});
+	if (!resolved.ok) {
+		return {
+			kind: 'refused',
+			message: `Error: could not reach Rex to open ${launch.repo}: ${describeFailure(resolved.failure)}`,
+		};
+	}
+
+	if (resolved.value.kind !== 'session') {
+		return {
+			kind: 'refused',
+			message: `Error: could not create a Rex session for ${launch.repo}.`,
+		};
+	}
+
+	const {sessionId, label} = resolved.value;
+	if (place.sessionId === sessionId && place.blockId) {
+		return {kind: 'inside'};
+	}
+
+	// Check whether a live rail already runs in this dedicated session.
+	let hasLiveRail = false;
+	if (!isTuiDead(tuiMarker)) {
+		const marker = tuiMarker.read();
+		if (marker?.paneId) {
+			const view = await client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{
+					sessionId,
+				},
+			);
+			if (view.ok && findWindowOfBlock(view.value, marker.paneId)) {
+				hasLiveRail = true;
+			}
+		}
+	}
+
+	if (!hasLiveRail) {
+		const env = {
+			...deps.runtime.detachedEnv(),
+			[BACKEND_ENV_VAR]: 'rex',
+		};
+		const windowTitle = rexWindowTitle(launch.repo);
+		const created = await client.call(
+			'session.new_window',
+			{
+				window_label: windowTitle,
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: windowTitle,
+						options: terminalBlockOptions({
+							command: launch.command,
+							reportExit: false,
+							cwd: launch.cwd,
+							env,
+						}),
+					},
+				},
+			},
+			{sessionId},
+		);
+		if (!created.ok) {
+			return {
+				kind: 'refused',
+				message: `Error: could not start Pappardelle in Rex session ${label}: ${describeFailure(created.failure)}`,
+			};
+		}
+	}
+
+	const selected = await trySelectSessionInApp(sessionId, client);
+	if (!selected) {
+		const print = deps.print ?? (line => process.stdout.write(`${line}\n`));
+		print(
+			`Pappardelle is running in Rex session "${label}" — switch to it in Rex.`,
+		);
+	}
+
+	return {kind: 'delegated', exitCode: 0};
+}
+
+export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
+	const {place, client} = deps;
+
+	return {
+		async enter(launch) {
+			if (!launch.laidOut) return {kind: 'inside'};
+			return enterDedicatedSession(launch, deps);
+		},
+
+		async setup(inputs) {
+			const done = startupTrace.current?.begin('layout-setup');
+			if (!place.sessionId || !place.blockId) {
+				done?.('failed');
+				return {
+					kind: 'standalone',
+					reason: 'Not in a Rex block (REX_SESSION / REX_BLOCK not set)',
+				};
+			}
+
+			const {sessionId, blockId: railBlockId} = place;
+
+			const view = await client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{
+					sessionId,
+				},
+			);
+			if (!view.ok) {
+				const reason = `Failed to inspect Rex session: ${describeFailure(view.failure)}`;
+				done?.('failed');
+				return outcomeOf(view.failure).kind === 'unavailable'
+					? {kind: 'unavailable', reason}
+					: {kind: 'standalone', reason};
+			}
+
+			const window = findWindowOfBlock(view.value, railBlockId);
+			if (!window) {
+				done?.('failed');
+				return {
+					kind: 'standalone',
+					reason: `Rex block ${railBlockId} is not in a window`,
+				};
+			}
+
+			// Clean up any Pappardelle blocks left in the rail's window from an
+			// earlier run: detach space blocks (keeping their programs alive) and
+			// close stale message blocks.
+			const metaMap = readBlockMetaMap(place, client);
+			for (const block of blocksInWindow(window)) {
+				if (block.block_id === railBlockId) continue;
+				const parsed = resolveBlockMeta(
+					{block_id: block.block_id, label: block.label ?? ''},
+					metaMap,
+				);
+				if (!parsed) continue;
+				if (parsed.kind === 'message') {
+					await closeBlock(sessionId, block.block_id, client);
+					deleteBlockMeta(place, client, block.block_id);
+				} else {
+					const detached = await client.call(
+						'session.detach_block',
+						{block_id: block.block_id},
+						{sessionId},
+					);
+					if (!detached.ok && !isAbsent(detached.failure)) {
+						log.warn(
+							`Could not detach stale Rex block ${block.block_id}: ${describeFailure(detached.failure)}`,
+						);
+					}
+				}
+			}
+
+			const windowTitle = rexWindowTitle(
+				repoFromSessionLabel(view.value.label),
+			);
+			const [renamedWindow, renamedRail] = await Promise.all([
+				client.call(
+					'session.set_window_label',
+					{window_id: window.window_id, label: windowTitle},
+					{sessionId},
+				),
+				client.call(
+					'session.set_block_label',
+					{block_id: railBlockId, label: windowTitle},
+					{sessionId},
+				),
+			]);
+			if (!renamedWindow.ok) {
+				log.warn(
+					`Could not label Rex window: ${describeFailure(renamedWindow.failure)}`,
+				);
+			}
+
+			if (!renamedRail.ok) {
+				log.warn(
+					`Could not label Rex rail block: ${describeFailure(renamedRail.failure)}`,
+				);
+			}
+
+			const [freshView, initialRailSize] = await Promise.all([
+				client.call<RexSessionView>('session.view', undefined, {sessionId}),
+				readBlockSize(sessionId, railBlockId, client),
+			]);
+			// A freshly created dedicated session starts at Rex's 80x24 default
+			// with `owner: null` until the Rex GUI selects and sizes it. Wait
+			// briefly for the real window size so we don't start stacked at 80x24.
+			let railSize = initialRailSize;
+			if (
+				isRealRexClient(client) &&
+				railSize.ok &&
+				railSize.value.owner === null
+			) {
+				const deadline = Date.now() + 600;
+				while (Date.now() < deadline) {
+					await delay(25);
+					const polled = await readBlockSize(sessionId, railBlockId, client);
+					if (!polled.ok) break;
+					railSize = polled;
+					if (polled.value.owner !== null) break;
+				}
+			}
+
+			const activeWindow = freshView.ok
+				? findWindowOfBlock(freshView.value, railBlockId)
+				: window;
+			const geometry = windowGeometryFrom(
+				activeWindow ? tiledLayer(activeWindow)?.layout : null,
+				railBlockId,
+				railSize.ok ? railSize.value : null,
+			);
+			const initialPlan = planLayout(geometry, inputs);
+			const initialRevision = freshView.ok
+				? freshView.value.revision
+				: view.value.revision;
+
+			const session = rexLayoutSession({
+				sessionId,
+				windowId: window.window_id,
+				railBlockId,
+				railTitle: windowTitle,
+				initialPlan,
+				initialGeometry: geometry,
+				initialRevision,
+				place: {...place, sessionId},
+				runtime: deps.runtime,
+				client,
+			});
+
+			done?.();
+			log.info(
+				`Rex window ${window.window_id}: ${initialPlan.stacked ? 'stacked' : 'side by side'}, rail ${railBlockId}`,
+			);
+			return {kind: 'ready', layout: session};
+		},
+
+		popupAvailable() {
+			return true;
+		},
+
+		promptInPopup: true,
+		nativeBorders: true,
+
+		// No tmux sits between the rail and Rex.
+		statusReportDepth() {
+			return 0;
+		},
+
+		companionWidth: {kind: 'adjustable'},
+	};
+}
+
+type PlacedSplit = {name: string; blockId: string};
+
+type LayerWatcher = {
+	layerId: string;
+	blockId: string | null;
+	onClose: () => void;
+	onViewChanged?: () => void;
+};
+
+/** List all Pappardelle-owned blocks for `repo` in the known `sessionId`. */
+async function listSessionRepoBlocks(
+	sessionId: string,
+	repo: string,
+	place: RexPlace,
+	client: RexClient,
+): Promise<RexResult<SpaceBlockEntry[]>> {
+	const blocks = await listBlocks(sessionId, client);
+	if (!blocks.ok) return blocks;
+	const metaMap = readBlockMetaMap(place, client);
+	const entries: SpaceBlockEntry[] = [];
+	for (const block of blocks.value) {
+		const parsed = resolveBlockMeta(block, metaMap);
+		if (blockOwnsRepo(parsed, repo)) entries.push({block, parsed});
+	}
+
+	return succeeded(entries);
+}
+
+type MeasuredBlockSize = {
+	columns: number;
+	rows: number;
+	owner?: string | null;
+};
+
+function railCellsMatchPlan(
+	railSize: MeasuredBlockSize | null | undefined,
+	plan: PlannedLayout,
+): boolean {
+	if (!railSize || isUnownedPlaceholderSize(railSize)) return false;
+	return plan.stacked
+		? railSize.rows === plan.listHeight
+		: Math.abs(railSize.columns - plan.listWidth) <= 1;
+}
+
+/**
+ * Whether `railSize` reflects the split's current ratio (within Rex pane
+ * chrome tolerance) rather than a stale pre-split PTY size from before the
+ * Rex GUI finished resizing the rail pane.
+ */
+function railSizeMatchesSplit(
+	railSize: MeasuredBlockSize | null | undefined,
+	currentRailRatio: number,
+	geometry: Geometry,
+	plan: PlannedLayout,
+): boolean {
+	if (!railSize || isUnownedPlaceholderSize(railSize)) return false;
+	if (plan.stacked) {
+		const expected = currentRailRatio * geometry.rows;
+		return (
+			Math.abs(railSize.rows - expected) <=
+			Math.max(6, Math.round(geometry.rows * 0.15))
+		);
+	}
+
+	const expected = currentRailRatio * geometry.cols;
+	return (
+		Math.abs(railSize.columns - expected) <=
+		Math.max(10, Math.round(geometry.cols * 0.1))
+	);
+}
+
+function ratiosMatchLayout(args: {
+	layout: RexLayoutNode | null | undefined;
+	railBlockId: string;
+	railSize?: MeasuredBlockSize | null;
+	geometry: Geometry;
+	agentSlot: string | null;
+	companionSlot: string | null;
+	plan: PlannedLayout;
+}): boolean {
+	const {
+		layout,
+		railBlockId,
+		railSize,
+		geometry,
+		agentSlot,
+		companionSlot,
+		plan,
+	} = args;
+	if (!agentSlot || !layout) return true;
+	const ratios = planRatios(plan);
+	if (!railCellsMatchPlan(railSize, plan)) {
+		const railSplit = findSeparatingSplitAnyOrder(
+			layout,
+			ratios.direction,
+			railBlockId,
+			agentSlot,
+		);
+		if (railSplit) {
+			const currentRailRatio = railSplit.reversed
+				? 1 - railSplit.split.ratio
+				: railSplit.split.ratio;
+			if (railSizeMatchesSplit(railSize, currentRailRatio, geometry, plan)) {
+				return false;
+			}
+
+			const expectedRail = railSplit.reversed
+				? 1 - ratios.railRatio
+				: ratios.railRatio;
+			if (Math.abs(railSplit.split.ratio - expectedRail) > RATIO_EPSILON) {
+				return false;
+			}
+		}
+	}
+
+	if (
+		!plan.stacked &&
+		plan.hasCompanion &&
+		companionSlot &&
+		ratios.agentCompanionRatio !== null
+	) {
+		const compSplit = findSeparatingSplitAnyOrder(
+			layout,
+			'horizontal',
+			agentSlot,
+			companionSlot,
+		);
+		if (compSplit) {
+			const expectedComp = compSplit.reversed
+				? 1 - ratios.agentCompanionRatio
+				: ratios.agentCompanionRatio;
+			if (Math.abs(compSplit.split.ratio - expectedComp) > RATIO_EPSILON) {
+				return false;
+			}
+		}
+	}
+
+	return true;
+}
+
+function rexLayoutSession(init: {
+	sessionId: string;
+	windowId: string;
+	railBlockId: string;
+	railTitle: string;
+	initialPlan: PlannedLayout;
+	initialGeometry: Geometry;
+	initialRevision: number;
+	place: RexPlace;
+	runtime: TerminalRuntime;
+	client: RexClient;
+}): LayoutSession {
+	const {sessionId, windowId, railBlockId, railTitle, place, runtime, client} =
+		init;
+
+	let plan = init.initialPlan;
+	let geometry = init.initialGeometry;
+	let lastRevision = init.initialRevision;
+	// Suppresses external view-change inspections while Pappardelle itself is
+	// mid-mutation so our own swap/detach/resize never triggers a relayout loop.
+	let mutationDepth = 0;
+	let sousChefKeyBound = false;
+	let latestShowSeq = 0;
+
+	let shownSpace: SpaceRef | null = null;
+	let shownAgent: string | null = null;
+	let shownCompanion: string | null = null;
+	let shownSplits: PlacedSplit[] = [];
+	let shownSplitShape: string | null = null;
+	let shownGridColumns: number | undefined;
+	let lastWantedSplits: WantedCompanionSplit[] = [];
+	let lastAgentCompanionRatio: number | null = null;
+	let lastAppliedLayoutKey: string | null = null;
+	let lastRailResizeAttemptKey: string | null = null;
+
+	const messages = new Map<'agent' | 'companion', string>();
+	let messageSeq = 0;
+	const layerWatchers = new Set<LayerWatcher>();
+
+	const recordRevision = (result: RexResult<{revision?: number}>) => {
+		if (result.ok && typeof result.value.revision === 'number') {
+			lastRevision = Math.max(lastRevision, result.value.revision);
+		}
+	};
+
+	// Serializes top-level window layout operations (show placement, reconcile,
+	// syncSplits, closeSplits, showMessage, close) so rapid space switches and
+	// resize reconciles can never interleave `move_block` / `detach_block` calls.
+	let layoutOpChain: Promise<void> = Promise.resolve();
+	const enqueueLayoutOp = async <T>(fn: () => Promise<T>): Promise<T> => {
+		const prev = layoutOpChain;
+		let release!: () => void;
+		layoutOpChain = new Promise<void>(resolve => {
+			release = resolve;
+		});
+		await prev;
+		try {
+			return await fn();
+		} finally {
+			release();
+		}
+	};
+
+	const withMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
+		mutationDepth++;
+		try {
+			return await fn();
+		} finally {
+			mutationDepth--;
+		}
+	};
+
+	const fetchView = async (): Promise<
+		RexResult<{view: RexSessionView; window: RexViewWindow | null}>
+	> => {
+		const view = await client.call<RexSessionView>('session.view', undefined, {
+			sessionId,
+		});
+		if (!view.ok) return view;
+		return succeeded({
+			view: view.value,
+			window: findWindowOfBlock(view.value, railBlockId),
+		});
+	};
+
+	const detachBlock = async (blockId: string): Promise<RexResult<void>> => {
+		const res = await client.call<{revision?: number}>(
+			'session.detach_block',
+			{block_id: blockId},
+			{sessionId},
+		);
+		recordRevision(res);
+		if (res.ok || isAbsent(res.failure)) return succeeded(undefined);
+		return res;
+	};
+
+	const moveBlock = async (args: {
+		blockId: string;
+		anchorBlockId: string;
+		direction: 'horizontal' | 'vertical';
+		ratio: number;
+	}): Promise<RexResult<void>> => {
+		const res = await client.call<{revision?: number}>(
+			'session.move_block',
+			{
+				block_id: args.blockId,
+				anchor_block_id: args.anchorBlockId,
+				direction: args.direction,
+				side: 'after',
+				ratio: args.ratio,
+			},
+			{sessionId},
+		);
+		recordRevision(res);
+		return res.ok ? succeeded(undefined) : res;
+	};
+
+	const resizeBorder = async (args: {
+		beforeBlockId: string;
+		afterBlockId: string;
+		direction: 'horizontal' | 'vertical';
+		ratio: number;
+	}): Promise<RexResult<void>> => {
+		const res = await client.call<{revision?: number}>(
+			'session.resize_pane',
+			{
+				direction: args.direction,
+				before_block_id: args.beforeBlockId,
+				after_block_id: args.afterBlockId,
+				ratio: args.ratio,
+			},
+			{sessionId},
+		);
+		recordRevision(res);
+		return res.ok ? succeeded(undefined) : res;
+	};
+
+	const dropMessages = async (
+		roles: ReadonlyArray<'agent' | 'companion'>,
+	): Promise<void> => {
+		for (const role of roles) {
+			const id = messages.get(role);
+			if (!id) continue;
+			messages.delete(role);
+			// Detach before closing so Rex never flashes an exiting process pane
+			// inside the visible window.
+			await detachBlock(id);
+			const closed = await closeBlock(sessionId, id, client);
+			deleteBlockMeta(place, client, id);
+			if (closed.kind !== 'killed') {
+				log.warn(`Could not close Rex message block ${id}: ${closed.reason}`);
+			}
+		}
+	};
+
+	const detachSplits = async (): Promise<RexResult<void>> => {
+		const toDetach = [...shownSplits];
+		shownSplits = [];
+		shownSplitShape = null;
+		shownGridColumns = undefined;
+		lastWantedSplits = [];
+		for (const split of toDetach) {
+			const detached = await detachBlock(split.blockId);
+			if (!detached.ok) return detached;
+		}
+
+		return succeeded(undefined);
+	};
+
+	const ensureRailFocus = async (): Promise<void> => {
+		const focused = await client.call<{revision?: number}>(
+			'session.focus_block',
+			{block_id: railBlockId},
+			{sessionId},
+		);
+		recordRevision(focused);
+	};
+
+	const createMessageBlock = async (
+		role: 'agent' | 'companion',
+		text: string,
+	): Promise<RexResult<string>> => {
+		const seq = ++messageSeq;
+		const created = await client.call<{block_id?: string | null}>(
+			'session.new_block',
+			{
+				flavor: REX_TERMINAL_FLAVOR,
+				label: role,
+				options: {
+					shell: 'none',
+					login: false,
+					cwd: '/tmp',
+					command: [
+						'/bin/sh',
+						'-c',
+						'printf "%s\\n" "$1"; exec sleep 2147483647',
+						'sh',
+						text,
+					],
+				},
+			},
+			{sessionId},
+		);
+		if (!created.ok) return created;
+		if (!created.value.block_id) {
+			return {
+				ok: false,
+				failure: {
+					kind: 'other',
+					transport: null,
+					call: 'session.new_block',
+					message: 'message block returned no block_id',
+					hint: null,
+				},
+			};
+		}
+
+		setBlockMeta(place, client, created.value.block_id, {
+			kind: 'message',
+			railBlockId,
+			role,
+			seq,
+		});
+		return succeeded(created.value.block_id);
+	};
+
+	/** Query sizes for all leaves in `layout` to measure total window geometry accurately. */
+	const measureWindowGeometry = async (
+		layout: RexLayoutNode | null | undefined,
+	): Promise<{
+		geometry: Geometry;
+		railSize: MeasuredBlockSize | null;
+	}> => {
+		const leafIds = new Set(layoutLeaves(layout).map(leaf => leaf.blockId));
+		leafIds.add(railBlockId);
+		const ids = [...leafIds];
+		const results = await Promise.all(
+			ids.map(async id => ({
+				id,
+				res: await readBlockSize(sessionId, id, client),
+			})),
+		);
+		const sizes = new Map<string, MeasuredBlockSize>();
+		for (const {id, res} of results) {
+			if (res.ok && res.value.columns > 0 && res.value.rows > 0) {
+				sizes.set(id, {
+					columns: res.value.columns,
+					rows: res.value.rows,
+					owner: res.value.owner,
+				});
+			}
+		}
+
+		const measured = windowGeometryFromBlocks(
+			layout,
+			sizes,
+			railBlockId,
+			geometry,
+		);
+		return {geometry: measured, railSize: sizes.get(railBlockId) ?? null};
+	};
+
+	/**
+	 * Apply top-level rail/agent and agent/companion border ratios for `plan`.
+	 * Leaves the rail border untouched when its actual cell size already matches
+	 * `plan.listWidth` / `plan.listHeight`, and uses delta compensation only when
+	 * `knownRailSize` reflects the current split ratio (ignoring stale pre-split
+	 * PTY sizes that would otherwise slam the ratio to `MIN_RATIO`).
+	 */
+	const applyTopRatios = async (
+		knownLayout?: RexLayoutNode | null,
+		knownRailSize?: MeasuredBlockSize | null,
+	): Promise<RexResult<void>> => {
+		const ratios = planRatios(plan);
+		const agentSlot = shownAgent ?? messages.get('agent') ?? null;
+		const companionSlot = shownCompanion ?? messages.get('companion') ?? null;
+		if (!agentSlot) {
+			lastAgentCompanionRatio = null;
+			return succeeded(undefined);
+		}
+
+		let activeLayout = knownLayout;
+		if (activeLayout === undefined) {
+			const viewRes = await fetchView();
+			activeLayout =
+				viewRes.ok && viewRes.value.window
+					? tiledLayer(viewRes.value.window)?.layout
+					: null;
+		}
+
+		if (!railCellsMatchPlan(knownRailSize, plan)) {
+			const railSplit = findSeparatingSplitAnyOrder(
+				activeLayout,
+				ratios.direction,
+				railBlockId,
+				agentSlot,
+			);
+			if (railSplit) {
+				const currentRailRatio = railSplit.reversed
+					? 1 - railSplit.split.ratio
+					: railSplit.split.ratio;
+				let targetRailRatio = ratios.railRatio;
+				if (
+					knownRailSize &&
+					railSizeMatchesSplit(knownRailSize, currentRailRatio, geometry, plan)
+				) {
+					const delta = plan.stacked
+						? (plan.listHeight - knownRailSize.rows) /
+							Math.max(1, geometry.rows)
+						: (plan.listWidth - knownRailSize.columns) /
+							Math.max(1, geometry.cols);
+					targetRailRatio = clampRatio(currentRailRatio + delta);
+				}
+
+				const resizedRail = await resizeBorder({
+					beforeBlockId: railSplit.reversed ? agentSlot : railBlockId,
+					afterBlockId: railSplit.reversed ? railBlockId : agentSlot,
+					direction: ratios.direction,
+					ratio: railSplit.reversed ? 1 - targetRailRatio : targetRailRatio,
+				});
+				if (!resizedRail.ok && !isAbsent(resizedRail.failure)) {
+					return resizedRail;
+				}
+			}
+		}
+
+		if (
+			!plan.stacked &&
+			plan.hasCompanion &&
+			companionSlot &&
+			ratios.agentCompanionRatio !== null
+		) {
+			const compSplit = findSeparatingSplitAnyOrder(
+				activeLayout,
+				'horizontal',
+				agentSlot,
+				companionSlot,
+			);
+			if (compSplit) {
+				const targetRatio = compSplit.reversed
+					? 1 - ratios.agentCompanionRatio
+					: ratios.agentCompanionRatio;
+				const resizedComp = await resizeBorder({
+					beforeBlockId: compSplit.reversed ? companionSlot : agentSlot,
+					afterBlockId: compSplit.reversed ? agentSlot : companionSlot,
+					direction: 'horizontal',
+					ratio: targetRatio,
+				});
+				if (!resizedComp.ok && !isAbsent(resizedComp.failure)) {
+					return resizedComp;
+				}
+
+				lastAgentCompanionRatio = ratios.agentCompanionRatio;
+			} else {
+				lastAgentCompanionRatio = null;
+			}
+		} else {
+			lastAgentCompanionRatio = null;
+		}
+
+		return succeeded(undefined);
+	};
+
+	/** Measure the companion column's cell area from `session.view`, falling back to `plan`. */
+	const measureCompanionArea = async (): Promise<{
+		width: number;
+		height: number;
+	}> => {
+		const viewRes = await fetchView();
+		if (viewRes.ok && viewRes.value.window) {
+			const layout = tiledLayer(viewRes.value.window)?.layout;
+			const measured = await measureWindowGeometry(layout);
+			geometry = measured.geometry;
+			const groupIds = [
+				...(shownCompanion ? [shownCompanion] : []),
+				...shownSplits.map(split => split.blockId),
+			];
+			const area = boundingCells(layout, groupIds, geometry);
+			if (area) return area;
+		}
+
+		return {
+			width:
+				!plan.stacked && plan.companionWidth !== null
+					? plan.companionWidth
+					: Math.max(10, Math.floor(geometry.cols / 3)),
+			height: geometry.rows,
+		};
+	};
+
+	/** Place or resize `space`'s companion splits beside `shownCompanion`. */
+	const placeSplits = async (
+		space: SpaceRef,
+		listing: CompanionListing,
+		knownEntries?: SpaceBlockEntry[],
+	): Promise<RexResult<'applied' | 'no-pane'>> =>
+		withMutation(async () => {
+			if (
+				listing.kind !== 'panes' ||
+				!plan.hasCompanion ||
+				!shownCompanion ||
+				shownSpace?.key !== space.key ||
+				shownSpace.repo !== space.repo
+			) {
+				const detached = await detachSplits();
+				return detached.ok ? succeeded('no-pane') : detached;
+			}
+
+			let entries = knownEntries;
+			if (!entries) {
+				const repoBlocks = await listSessionRepoBlocks(
+					sessionId,
+					space.repo,
+					place,
+					client,
+				);
+				if (!repoBlocks.ok) return repoBlocks;
+				entries = repoBlocks.value;
+			}
+
+			const blocksBySplitName = new Map<string, string>();
+			for (const entry of entries) {
+				if (entry.parsed.kind === 'split' && entry.parsed.key === space.key) {
+					blocksBySplitName.set(entry.parsed.name, entry.block.block_id);
+				}
+			}
+
+			const wanted: WantedCompanionSplit[] = [];
+			for (const pane of listing.panes) {
+				if (pane.split === null) continue;
+				const blockId = blocksBySplitName.get(pane.name);
+				if (!blockId) continue;
+				wanted.push({
+					name: pane.name,
+					blockId,
+					split: pane.split ?? DEFAULT_SPLIT,
+					size: pane.size,
+				});
+			}
+
+			const shape = JSON.stringify(
+				wanted.map(item => [item.name, item.split, item.size, item.blockId]),
+			);
+			if (wanted.length === 0 && shownSplits.length === 0) {
+				shownSplitShape = shape;
+				return succeeded('applied');
+			}
+
+			const viewRes = await fetchView();
+			const windowBlockIds = new Set(
+				viewRes.ok && viewRes.value.window
+					? blocksInWindow(viewRes.value.window).map(b => b.block_id)
+					: [],
+			);
+			const samePlaced =
+				shape === shownSplitShape &&
+				shownSplits.every(split => windowBlockIds.has(split.blockId));
+
+			if (samePlaced) {
+				if (wanted.length === 0) return succeeded('applied');
+				const area = await measureCompanionArea();
+				const ops = companionSplitOperations(
+					shownCompanion,
+					wanted,
+					area,
+					shownGridColumns,
+				);
+				for (const resize of ops.resizes) {
+					const resized = await resizeBorder(resize);
+					if (!resized.ok && !isAbsent(resized.failure)) return resized;
+				}
+
+				return succeeded('applied');
+			}
+
+			const detached = await detachSplits();
+			if (!detached.ok) return detached;
+			if (wanted.length === 0) {
+				shownSplitShape = shape;
+				return succeeded('applied');
+			}
+
+			const area = await measureCompanionArea();
+			const ops = companionSplitOperations(shownCompanion, wanted, area);
+			for (const move of ops.moves) {
+				const moved = await moveBlock(move);
+				if (!moved.ok) return moved;
+			}
+
+			shownSplits = wanted.map(item => ({
+				name: item.name,
+				blockId: item.blockId,
+			}));
+			shownSplitShape = shape;
+			shownGridColumns = ops.plan.grid[0]?.widths.length;
+			lastWantedSplits = wanted;
+
+			// Companion splits divide leaves inside the companion subtree only, so
+			// top-level rail/agent/companion ratios stay untouched.
+			return succeeded('applied');
+		});
+
+	const showMessageIn = async (
+		role: 'agent' | 'companion',
+		message: string,
+	): Promise<HostOutcome> =>
+		withMutation(async () => {
+			if (role === 'companion' && !plan.hasCompanion) return {kind: 'done'};
+			const ratios = planRatios(plan);
+
+			if (role === 'companion') {
+				const detached = await detachSplits();
+				if (!detached.ok) return outcomeOf(detached.failure);
+				const prevCompanion = shownCompanion;
+				const prevMsg = messages.get('companion') ?? null;
+				const created = await createMessageBlock('companion', message);
+				if (!created.ok) return outcomeOf(created.failure);
+
+				if (prevCompanion) {
+					const moved = await moveBlock({
+						blockId: created.value,
+						anchorBlockId: prevCompanion,
+						direction: 'horizontal',
+						ratio: 0.5,
+					});
+					if (!moved.ok) {
+						await closeBlock(sessionId, created.value, client);
+						return outcomeOf(moved.failure);
+					}
+
+					const d = await detachBlock(prevCompanion);
+					if (!d.ok) return outcomeOf(d.failure);
+					shownCompanion = null;
+					if (prevMsg) await dropMessages(['companion']);
+					messages.set('companion', created.value);
+					return {kind: 'done'};
+				}
+
+				await dropMessages(['companion']);
+				const anchor = shownAgent ?? messages.get('agent') ?? railBlockId;
+				const moved = await moveBlock({
+					blockId: created.value,
+					anchorBlockId: anchor,
+					direction: 'horizontal',
+					ratio: ratios.agentCompanionRatio ?? 0.5,
+				});
+				if (!moved.ok) {
+					await closeBlock(sessionId, created.value, client);
+					return outcomeOf(moved.failure);
+				}
+
+				messages.set('companion', created.value);
+				await applyTopRatios();
+				return {kind: 'done'};
+			}
+
+			// role === 'agent'
+			const prevAgent = shownAgent;
+			const created = await createMessageBlock('agent', message);
+			if (!created.ok) return outcomeOf(created.failure);
+
+			if (prevAgent) {
+				const moved = await moveBlock({
+					blockId: created.value,
+					anchorBlockId: prevAgent,
+					direction: 'horizontal',
+					ratio: 0.5,
+				});
+				if (!moved.ok) {
+					await closeBlock(sessionId, created.value, client);
+					return outcomeOf(moved.failure);
+				}
+
+				const d = await detachBlock(prevAgent);
+				if (!d.ok) return outcomeOf(d.failure);
+				shownAgent = null;
+				shownSpace = null;
+				await dropMessages(['agent']);
+				messages.set('agent', created.value);
+				return {kind: 'done'};
+			}
+
+			await dropMessages(['agent']);
+			const moved = await moveBlock({
+				blockId: created.value,
+				anchorBlockId: railBlockId,
+				direction: ratios.direction,
+				ratio: ratios.railRatio,
+			});
+			if (!moved.ok) {
+				await closeBlock(sessionId, created.value, client);
+				return outcomeOf(moved.failure);
+			}
+
+			messages.set('agent', created.value);
+			await applyTopRatios();
+			return {kind: 'done'};
+		});
+
+	/**
+	 * Place `agentId` and optional `companionId` beside `railBlockId`.
+	 *
+	 * When an existing space's blocks are already placed in the window, swaps
+	 * each slot in place (`move_block` beside the old block, then `detach_block`
+	 * the old block) so the rail pane never collapses to 100% width or triggers
+	 * SIGWINCH/relayout storms, and top-level ratios stay intact automatically.
+	 */
+	const placePrimaryPanes = async (
+		agentId: string,
+		companionId: string | null,
+		space: SpaceRef,
+		placedIds?: Set<string>,
+	): Promise<RexResult<void>> =>
+		withMutation(async () => {
+			if (shownSplits.length > 0) {
+				const detachedSplits = await detachSplits();
+				if (!detachedSplits.ok) return detachedSplits;
+			}
+
+			let placed = placedIds;
+			if (!placed) {
+				const viewRes = await fetchView();
+				if (!viewRes.ok) return viewRes;
+				placed = new Set(
+					viewRes.value.window
+						? blocksInWindow(viewRes.value.window).map(b => b.block_id)
+						: [],
+				);
+			}
+
+			const ratios = planRatios(plan);
+			let needsTopRatios = false;
+			let focusAfter = false;
+
+			// 1. Place or swap the agent slot.
+			const prevAgent =
+				shownAgent && shownAgent !== agentId && placed.has(shownAgent)
+					? shownAgent
+					: null;
+			const prevAgentMsg = messages.get('agent') ?? null;
+			const agentAnchor =
+				prevAgent ??
+				(prevAgentMsg && placed.has(prevAgentMsg) ? prevAgentMsg : null);
+
+			if (!placed.has(agentId)) {
+				if (agentAnchor) {
+					// In-place swap: rail keeps its exact width and ratio.
+					const movedAgent = await moveBlock({
+						blockId: agentId,
+						anchorBlockId: agentAnchor,
+						direction: 'horizontal',
+						ratio: 0.5,
+					});
+					if (!movedAgent.ok) return movedAgent;
+					if (prevAgent) {
+						const d = await detachBlock(prevAgent);
+						if (!d.ok) return d;
+					}
+
+					if (prevAgentMsg) await dropMessages(['agent']);
+				} else {
+					await dropMessages(['agent']);
+					const movedAgent = await moveBlock({
+						blockId: agentId,
+						anchorBlockId: railBlockId,
+						direction: ratios.direction,
+						ratio: ratios.railRatio,
+					});
+					if (!movedAgent.ok) return movedAgent;
+					needsTopRatios = true;
+					focusAfter = true;
+				}
+			} else if (prevAgent) {
+				const d = await detachBlock(prevAgent);
+				if (!d.ok) return d;
+				if (prevAgentMsg) await dropMessages(['agent']);
+			}
+
+			shownAgent = agentId;
+			shownSpace = space;
+
+			// 2. Place or swap the companion slot.
+			const prevCompanion =
+				shownCompanion &&
+				shownCompanion !== companionId &&
+				placed.has(shownCompanion)
+					? shownCompanion
+					: null;
+			const prevCompMsg = messages.get('companion') ?? null;
+			const compAnchor =
+				prevCompanion ??
+				(prevCompMsg && placed.has(prevCompMsg) ? prevCompMsg : null);
+
+			if (plan.hasCompanion) {
+				if (companionId) {
+					if (!placed.has(companionId)) {
+						if (compAnchor) {
+							const movedComp = await moveBlock({
+								blockId: companionId,
+								anchorBlockId: compAnchor,
+								direction: 'horizontal',
+								ratio: 0.5,
+							});
+							if (!movedComp.ok) return movedComp;
+							if (prevCompanion) {
+								const d = await detachBlock(prevCompanion);
+								if (!d.ok) return d;
+							}
+
+							if (prevCompMsg) await dropMessages(['companion']);
+						} else {
+							await dropMessages(['companion']);
+							const movedComp = await moveBlock({
+								blockId: companionId,
+								anchorBlockId: agentId,
+								direction: 'horizontal',
+								ratio: ratios.agentCompanionRatio ?? 0.5,
+							});
+							if (!movedComp.ok) return movedComp;
+							needsTopRatios = true;
+						}
+					} else if (prevCompanion) {
+						const d = await detachBlock(prevCompanion);
+						if (!d.ok) return d;
+						if (prevCompMsg) await dropMessages(['companion']);
+					}
+
+					shownCompanion = companionId;
+					if (
+						lastAgentCompanionRatio === null &&
+						ratios.agentCompanionRatio !== null
+					) {
+						lastAgentCompanionRatio = ratios.agentCompanionRatio;
+					}
+				} else {
+					const messaged = await showMessageIn(
+						'companion',
+						noCompanionMessage(space.key),
+					);
+					if (messaged.kind !== 'done') {
+						log.warn(
+							`Could not show missing-companion message for ${space.key}: ${messaged.reason}`,
+						);
+					}
+				}
+			} else {
+				if (prevCompanion) {
+					const d = await detachBlock(prevCompanion);
+					if (!d.ok) return d;
+				}
+
+				if (prevCompMsg) await dropMessages(['companion']);
+				shownCompanion = null;
+			}
+
+			if (needsTopRatios) {
+				const top = await applyTopRatios();
+				if (!top.ok) return top;
+			}
+
+			// Sweep any stray Pappardelle space blocks left in the window so a
+			// weird extra-pane layout can never linger after a swap or race.
+			const keepIds = new Set<string>([
+				railBlockId,
+				agentId,
+				...(companionId ? [companionId] : []),
+				...messages.values(),
+			]);
+			const metaMap = readBlockMetaMap(place, client);
+			for (const blockId of placed) {
+				if (keepIds.has(blockId)) continue;
+				if (blockId === prevAgent || blockId === prevCompanion) continue;
+				const parsed = resolveBlockMeta(
+					{block_id: blockId, label: ''},
+					metaMap,
+				);
+				if (parsed && blockOwnsRepo(parsed, space.repo)) {
+					await detachBlock(blockId);
+				}
+			}
+
+			if (focusAfter) {
+				await ensureRailFocus();
+			}
+
+			return succeeded(undefined);
+		});
+
+	const detachAllPanes = async (): Promise<HostOutcome> =>
+		withMutation(async () => {
+			let firstError: HostOutcome = {kind: 'done'};
+			const detachedSplits = await detachSplits();
+			if (!detachedSplits.ok) firstError = outcomeOf(detachedSplits.failure);
+
+			if (shownCompanion) {
+				const d = await detachBlock(shownCompanion);
+				if (!d.ok && firstError.kind === 'done')
+					firstError = outcomeOf(d.failure);
+				shownCompanion = null;
+			}
+
+			if (shownAgent) {
+				const d = await detachBlock(shownAgent);
+				if (!d.ok && firstError.kind === 'done')
+					firstError = outcomeOf(d.failure);
+				shownAgent = null;
+			}
+
+			shownSpace = null;
+			lastAgentCompanionRatio = null;
+			lastAppliedLayoutKey = null;
+			lastRailResizeAttemptKey = null;
+			await dropMessages(['agent', 'companion']);
+			return firstError;
+		});
+
+	const close = async (): Promise<HostOutcome> =>
+		withMutation(async () => {
+			const firstError = await detachAllPanes();
+			if (sousChefKeyBound) {
+				sousChefKeyBound = false;
+				await bindRexSousChefKey(sessionId, null, '', client);
+			}
+
+			return firstError;
+		});
+
+	const subscribeLayer: RexLayerEventSubscriber = (
+		layerId,
+		blockId,
+		handlers,
+	) => {
+		const watcher: LayerWatcher = {
+			layerId,
+			blockId,
+			onClose: handlers.onClose,
+			onViewChanged: handlers.onViewChanged,
+		};
+		layerWatchers.add(watcher);
+		return () => {
+			layerWatchers.delete(watcher);
+		};
+	};
+
+	const notifyLayerWatchers = (
+		eventType: string,
+		payload: Record<string, unknown> | undefined,
+		window?: RexViewWindow | null,
+	) => {
+		if (layerWatchers.size === 0) return;
+		const snapshot = [...layerWatchers];
+		if (eventType === 'layer_closed') {
+			const closedLayerId = payload?.['layer_id'];
+			for (const watcher of snapshot) {
+				if (watcher.layerId === closedLayerId) watcher.onClose();
+			}
+
+			return;
+		}
+
+		if (eventType === 'block_closed') {
+			const closedBlockId = payload?.['block_id'];
+			for (const watcher of snapshot) {
+				if (watcher.blockId && watcher.blockId === closedBlockId) {
+					watcher.onClose();
+				}
+			}
+
+			return;
+		}
+
+		if (window) {
+			const liveLayerIds = new Set(
+				rexArray<RexViewLayer>(window.layers).map(layer => layer.layer_id),
+			);
+			for (const watcher of snapshot) {
+				if (!liveLayerIds.has(watcher.layerId)) watcher.onClose();
+				else watcher.onViewChanged?.();
+			}
+		} else if (eventType === 'session_view_changed') {
+			for (const watcher of snapshot) watcher.onViewChanged?.();
+		}
+	};
+
+	const getWindowSize = async (): Promise<{cols: number; rows: number}> => {
+		const viewRes = await fetchView();
+		if (viewRes.ok && viewRes.value.window) {
+			const layout = tiledLayer(viewRes.value.window)?.layout;
+			const measured = await measureWindowGeometry(layout);
+			geometry = measured.geometry;
+		}
+
+		return {cols: geometry.cols, rows: geometry.rows};
+	};
+
+	const popup = rexPopupHost({
+		sessionId,
+		windowId,
+		client,
+		getWindowSize,
+		onMutationStart() {
+			mutationDepth++;
+		},
+		onMutationEnd(revision) {
+			if (typeof revision === 'number') {
+				lastRevision = Math.max(lastRevision, revision);
+			}
+
+			mutationDepth = Math.max(0, mutationDepth - 1);
+		},
+		subscribeLayer,
+	});
+
+	return {
+		railRef: railBlockId,
+		popup,
+		companionWidth: {kind: 'adjustable'},
+
+		async show(space, request): Promise<ShowOutcome> {
+			const traceDone = startupTrace.current?.begin('attachment');
+			const myShowSeq = ++latestShowSeq;
+			const isSuperseded = () =>
+				Boolean(request.signal?.aborted) || myShowSeq !== latestShowSeq;
+			if (isSuperseded()) {
+				traceDone?.('cancelled');
+				return {kind: 'cancelled'};
+			}
+
+			// Fast path: check existing blocks in this session with a single RPC
+			// before reading config or invoking `request.start()`.
+			const initialBlocks = await listSessionRepoBlocks(
+				sessionId,
+				space.repo,
+				place,
+				client,
+			);
+			if (!initialBlocks.ok) {
+				traceDone?.('failed');
+				return outcomeOf(initialBlocks.failure);
+			}
+
+			if (isSuperseded()) {
+				traceDone?.('cancelled');
+				return {kind: 'cancelled'};
+			}
+
+			let entries = initialBlocks.value;
+			const findRole = (list: SpaceBlockEntry[], role: 'agent' | 'companion') =>
+				list.find(
+					entry => entry.parsed.kind === role && entry.parsed.key === space.key,
+				);
+
+			let agentEntry = findRole(entries, 'agent');
+			let companionEntry = findRole(entries, 'companion');
+
+			let agentAlive = false;
+			let companionAlive = false;
+			if (agentEntry || (plan.hasCompanion && companionEntry)) {
+				const [agentProc, compProc] = await Promise.all([
+					agentEntry
+						? readBlockProcess(sessionId, agentEntry.block.block_id, client)
+						: Promise.resolve(null),
+					plan.hasCompanion && companionEntry
+						? readBlockProcess(sessionId, companionEntry.block.block_id, client)
+						: Promise.resolve(null),
+				]);
+				agentAlive =
+					agentProc !== null &&
+					agentProc.ok &&
+					agentProc.value.last_exit === null;
+				companionAlive =
+					compProc !== null && compProc.ok && compProc.value.last_exit === null;
+			}
+
+			if (isSuperseded()) {
+				traceDone?.('cancelled');
+				return {kind: 'cancelled'};
+			}
+
+			let hasCompanion = companionAlive;
+			if (!agentAlive || (plan.hasCompanion && !companionAlive)) {
+				const ensured = await ensureRexSpace(space, request, runtime);
+				if (ensured.kind === 'not-ready') {
+					traceDone?.(
+						ensured.outcome.kind === 'cancelled' ? 'cancelled' : 'failed',
+					);
+					return ensured.outcome;
+				}
+
+				hasCompanion = ensured.companion;
+				const refreshed = await listSessionRepoBlocks(
+					sessionId,
+					space.repo,
+					place,
+					client,
+				);
+				if (!refreshed.ok) {
+					traceDone?.('failed');
+					return outcomeOf(refreshed.failure);
+				}
+
+				entries = refreshed.value;
+				agentEntry = findRole(entries, 'agent');
+				companionEntry = findRole(entries, 'companion');
+			}
+
+			if (!agentEntry) {
+				traceDone?.('failed');
+				return {kind: 'failed', reason: `${space.key} has no agent running`};
+			}
+
+			if (isSuperseded()) {
+				traceDone?.('cancelled');
+				return {kind: 'cancelled'};
+			}
+
+			const agentId = agentEntry.block.block_id;
+			const companionId =
+				plan.hasCompanion && hasCompanion && companionEntry
+					? companionEntry.block.block_id
+					: null;
+
+			if (request.label && agentEntry.block.label !== request.label) {
+				await withMutation(async () => {
+					const relabeled = await client.call<{revision?: number}>(
+						'session.set_block_label',
+						{block_id: agentId, label: request.label!},
+						{sessionId},
+					);
+					recordRevision(relabeled);
+					if (!relabeled.ok) {
+						log.warn(
+							`Could not title Rex agent pane ${agentId}: ${describeFailure(relabeled.failure)}`,
+						);
+					}
+				});
+			}
+
+			const outcome = await enqueueLayoutOp<ShowOutcome>(async () => {
+				if (isSuperseded()) {
+					return {kind: 'cancelled'};
+				}
+
+				const viewRes = await fetchView();
+				const placed = new Set(
+					viewRes.ok && viewRes.value.window
+						? blocksInWindow(viewRes.value.window).map(b => b.block_id)
+						: [],
+				);
+				const alreadyShown =
+					shownSpace?.repo === space.repo &&
+					shownSpace.key === space.key &&
+					shownAgent === agentId &&
+					placed.has(agentId) &&
+					(!plan.hasCompanion ||
+						(companionId !== null
+							? shownCompanion === companionId && placed.has(companionId)
+							: shownCompanion === null && messages.has('companion')));
+
+				if (!alreadyShown) {
+					const placedRes = await placePrimaryPanes(
+						agentId,
+						companionId,
+						space,
+						placed,
+					);
+					if (!placedRes.ok) {
+						return outcomeOf(placedRes.failure);
+					}
+				}
+
+				if (isSuperseded()) {
+					return {kind: 'cancelled'};
+				}
+
+				const hasSpaceSplits = entries.some(
+					entry =>
+						entry.parsed.kind === 'split' && entry.parsed.key === space.key,
+				);
+				if (hasSpaceSplits || shownSplits.length > 0) {
+					const listing = await runtime.companionPanes.list(space);
+					if (isSuperseded()) {
+						return {kind: 'cancelled'};
+					}
+
+					if (listing.kind === 'unavailable') {
+						log.warn(
+							`Could not list companion splits of ${space.key}: ${listing.reason}`,
+						);
+					} else {
+						const synced = await placeSplits(space, listing, entries);
+						if (!synced.ok) {
+							log.warn(
+								`Could not place companion splits of ${space.key}: ${describeFailure(synced.failure)}`,
+							);
+						}
+					}
+				}
+
+				return {kind: 'shown'};
+			});
+
+			if (outcome.kind !== 'shown') {
+				traceDone?.(outcome.kind === 'cancelled' ? 'cancelled' : 'failed');
+				return outcome;
+			}
+
+			log.info(`Showing ${request.label ?? space.key} in Rex`);
+			traceDone?.();
+			return {kind: 'shown'};
+		},
+
+		forget(space) {
+			if (shownSpace?.repo === space.repo && shownSpace.key === space.key) {
+				shownSpace = null;
+				shownAgent = null;
+				shownCompanion = null;
+				shownSplits = [];
+				shownSplitShape = null;
+				shownGridColumns = undefined;
+				lastWantedSplits = [];
+				lastAgentCompanionRatio = null;
+				lastAppliedLayoutKey = null;
+				lastRailResizeAttemptKey = null;
+			}
+		},
+
+		async syncSplits(space, listing): Promise<SyncOutcome> {
+			if (listing.kind === 'unavailable') return listing;
+			if (!plan.hasCompanion) return {kind: 'no-pane'};
+
+			return enqueueLayoutOp(async () => {
+				// If `main` was restarted (new block ID), swap the new main block into
+				// the companion slot before placing splits beside it.
+				if (
+					listing.kind === 'panes' &&
+					shownSpace?.repo === space.repo &&
+					shownSpace.key === space.key &&
+					shownAgent
+				) {
+					const compLookup = await lookupSpaceBlock(
+						space,
+						'companion',
+						place,
+						client,
+					);
+					if (
+						compLookup.kind === 'found' &&
+						compLookup.block.block_id !== shownCompanion
+					) {
+						const placedRes = await placePrimaryPanes(
+							shownAgent,
+							compLookup.block.block_id,
+							space,
+						);
+						if (!placedRes.ok) return outcomeOf(placedRes.failure);
+					}
+				}
+
+				const synced = await placeSplits(space, listing);
+				if (synced.ok) return {kind: synced.value};
+				log.warn(
+					`Failed to sync companion splits of ${space.key}: ${describeFailure(synced.failure)}`,
+				);
+				return outcomeOf(synced.failure);
+			});
+		},
+
+		async closeSplits(): Promise<HostOutcome> {
+			return enqueueLayoutOp(async () => {
+				const detached = await withMutation(detachSplits);
+				return detached.ok ? {kind: 'done'} : outcomeOf(detached.failure);
+			});
+		},
+
+		async focus(role): Promise<HostOutcome> {
+			const target =
+				role === 'rail'
+					? railBlockId
+					: role === 'agent'
+						? (shownAgent ?? messages.get('agent') ?? null)
+						: (shownCompanion ?? messages.get('companion') ?? null);
+			if (!target) return {kind: 'done'};
+			return withMutation(async () => {
+				const res = await client.call<{revision?: number}>(
+					'session.focus_block',
+					{block_id: target},
+					{sessionId},
+				);
+				recordRevision(res);
+				return res.ok ? {kind: 'done'} : outcomeOf(res.failure);
+			});
+		},
+
+		async showMessage(role, message) {
+			return enqueueLayoutOp(async () => showMessageIn(role, message));
+		},
+
+		async reconcile(zoomed, inputs): Promise<ReconcileOutcome> {
+			return enqueueLayoutOp(async () => {
+				const viewRes = await fetchView();
+				if (!viewRes.ok) return outcomeOf(viewRes.failure);
+				const {window} = viewRes.value;
+				if (!window) {
+					return {
+						kind: 'failed',
+						reason: `Rex rail block ${railBlockId} is no longer in a window`,
+					};
+				}
+
+				const layout = tiledLayer(window)?.layout;
+				const measuredWindow = await measureWindowGeometry(layout);
+				geometry = measuredWindow.geometry;
+				const {railSize} = measuredWindow;
+				const next = planLayout(geometry, inputs);
+				const isZoomed = zoomed || Boolean(window.zoomed_block_id);
+				const placedIds = new Set(blocksInWindow(window).map(b => b.block_id));
+
+				let rebuilt = false;
+				let mutated = false;
+				const orientationChanged = plan.stacked !== next.stacked;
+				const companionToggled = plan.hasCompanion !== next.hasCompanion;
+				const agentVanished = shownAgent !== null && !placedIds.has(shownAgent);
+				const companionVanished =
+					plan.hasCompanion &&
+					shownCompanion !== null &&
+					!placedIds.has(shownCompanion);
+
+				plan = next;
+
+				if (!isZoomed) {
+					if (agentVanished) shownAgent = null;
+					if (companionVanished) {
+						shownCompanion = null;
+						await withMutation(detachSplits);
+						mutated = true;
+					}
+
+					if (orientationChanged || companionToggled || agentVanished) {
+						rebuilt = true;
+						mutated = true;
+						const keepAgent = shownAgent;
+						let keepCompanion = next.hasCompanion ? shownCompanion : null;
+						const keepSpace = shownSpace;
+						const detachAll = await detachAllPanes();
+						if (detachAll.kind !== 'done') return detachAll;
+						if (keepAgent && keepSpace) {
+							if (next.hasCompanion && !keepCompanion) {
+								const compLookup = await lookupSpaceBlock(
+									keepSpace,
+									'companion',
+									place,
+									client,
+								);
+								if (compLookup.kind === 'found') {
+									keepCompanion = compLookup.block.block_id;
+								}
+							}
+
+							const placedRes = await placePrimaryPanes(
+								keepAgent,
+								keepCompanion,
+								keepSpace,
+							);
+							if (!placedRes.ok) return outcomeOf(placedRes.failure);
+						}
+					} else {
+						const agentSlot = shownAgent ?? messages.get('agent') ?? null;
+						const compSlot =
+							shownCompanion ?? messages.get('companion') ?? null;
+						const compReversed =
+							agentSlot && compSlot
+								? (findSeparatingSplitAnyOrder(
+										layout,
+										'horizontal',
+										agentSlot,
+										compSlot,
+									)?.reversed ?? false)
+								: false;
+						const layoutKey = JSON.stringify({
+							cols: geometry.cols,
+							rows: geometry.rows,
+							stacked: next.stacked,
+							hasCompanion: next.hasCompanion,
+							listWidth: next.listWidth,
+							companionWidth: next.companionWidth,
+							agentSlot,
+							compSlot,
+							compReversed,
+						});
+						const alreadyApplied = layoutKey === lastAppliedLayoutKey;
+						const railAttemptKey = railSize
+							? `${layoutKey}:${railSize.columns}x${railSize.rows}`
+							: layoutKey;
+						const needsRailFix =
+							agentSlot !== null &&
+							railSize !== null &&
+							!isUnownedPlaceholderSize(railSize) &&
+							!railCellsMatchPlan(railSize, next) &&
+							railAttemptKey !== lastRailResizeAttemptKey;
+						if (
+							(!alreadyApplied || needsRailFix) &&
+							!ratiosMatchLayout({
+								layout,
+								railBlockId,
+								railSize,
+								geometry,
+								agentSlot,
+								companionSlot: compSlot,
+								plan: next,
+							})
+						) {
+							const resized = await withMutation(async () =>
+								applyTopRatios(layout, railSize),
+							);
+							if (!resized.ok) return outcomeOf(resized.failure);
+							lastRailResizeAttemptKey = railAttemptKey;
+							mutated = true;
+						}
+
+						if (
+							!alreadyApplied &&
+							next.hasCompanion &&
+							shownCompanion &&
+							lastWantedSplits.length > 0
+						) {
+							const area = await measureCompanionArea();
+							const ops = companionSplitOperations(
+								shownCompanion,
+								lastWantedSplits,
+								area,
+								shownGridColumns,
+							);
+							const neededResizes = ops.resizes.filter(resize => {
+								const split = findSeparatingSplit(
+									layout,
+									resize.direction,
+									resize.beforeBlockId,
+									resize.afterBlockId,
+								);
+								return (
+									!split || Math.abs(split.ratio - resize.ratio) > RATIO_EPSILON
+								);
+							});
+							if (neededResizes.length > 0) {
+								mutated = true;
+								const splitRes = await withMutation(async () => {
+									for (const resize of neededResizes) {
+										const res = await resizeBorder(resize);
+										if (!res.ok && !isAbsent(res.failure)) return res;
+									}
+
+									return succeeded(undefined);
+								});
+								if (!splitRes.ok) return outcomeOf(splitRes.failure);
+							}
+						}
+
+						lastAppliedLayoutKey = layoutKey;
+					}
+				}
+
+				let companionColumns: number | null = null;
+				if (next.hasCompanion) {
+					const compSlot = shownCompanion ?? messages.get('companion') ?? null;
+					if (compSlot) {
+						let activeLayout = layout;
+						if (mutated) {
+							const fresh = await fetchView();
+							if (fresh.ok && fresh.value.window) {
+								activeLayout = tiledLayer(fresh.value.window)?.layout;
+							}
+						}
+
+						const groupIds = [
+							compSlot,
+							...shownSplits.map(split => split.blockId),
+						];
+						companionColumns =
+							boundingCells(activeLayout, groupIds, geometry)?.width ??
+							next.companionWidth;
+					} else {
+						companionColumns = next.companionWidth;
+					}
+				}
+
+				const dimensions =
+					!mutated && railSize && railSize.columns > 0 && railSize.rows > 0
+						? {cols: railSize.columns, rows: railSize.rows}
+						: railDimensions();
+
+				return {
+					kind: 'reconciled',
+					dimensions,
+					plan: next,
+					companionColumns,
+					rebuilt,
+				};
+			});
+		},
+
+		watch(events) {
+			let stopped = false;
+			let stream: RexEventStream | undefined;
+			let lastFocused: boolean | null = null;
+
+			const reportFocus = (win: RexViewWindow | null | undefined) => {
+				if (stopped || !win) return;
+				const focused = win.focused_block_id === railBlockId;
+				if (focused !== lastFocused) {
+					lastFocused = focused;
+					events.focus(focused);
+				}
+			};
+
+			// `app.tsx` already listens to `stdout.resize` for relayout; here we
+			// only trigger a status resync, matching `herdr`.
+			const onResize = () => {
+				if (stopped) return;
+				events.resync();
+			};
+
+			process.stdout.on('resize', onResize);
+
+			void fetchView().then(res => {
+				if (res.ok) reportFocus(res.value.window);
+			});
+
+			const inspectExternalViewChange = async () => {
+				if (stopped || mutationDepth > 0) return;
+				const viewRes = await fetchView();
+				if (
+					stopped ||
+					mutationDepth > 0 ||
+					!viewRes.ok ||
+					!viewRes.value.window
+				)
+					return;
+				const {view, window} = viewRes.value;
+				reportFocus(window);
+				notifyLayerWatchers('session_view_changed', undefined, window);
+				if (view.revision <= lastRevision) return;
+				lastRevision = view.revision;
+
+				const layout = tiledLayer(window)?.layout;
+				const placedIds = new Set(blocksInWindow(window).map(b => b.block_id));
+
+				// Detect user drag on the agent/companion border.
+				if (
+					events.drag &&
+					shownSpace &&
+					shownAgent &&
+					shownCompanion &&
+					placedIds.has(shownAgent) &&
+					placedIds.has(shownCompanion)
+				) {
+					const measured = await measureWindowGeometry(layout);
+					if (stopped || mutationDepth > 0) return;
+					const groupIds = [
+						shownCompanion,
+						...shownSplits.map(split => split.blockId),
+					];
+					const dragged = measureDraggedCompanionCols(
+						layout,
+						shownAgent,
+						shownCompanion,
+						groupIds,
+						measured.geometry,
+						lastAgentCompanionRatio,
+					);
+					if (dragged !== null) {
+						lastAppliedLayoutKey = null;
+						events.drag(shownSpace.key, dragged);
+					}
+				}
+
+				if (
+					(shownAgent && !placedIds.has(shownAgent)) ||
+					(shownCompanion && !placedIds.has(shownCompanion))
+				) {
+					events.relayout?.();
+				}
+			};
+
+			const onEvent = (event: RexEvent) => {
+				if (stopped || event.type !== 'session_event') return;
+				const inner = event.payload['event'] as
+					| {type?: string; payload?: Record<string, unknown>}
+					| undefined;
+				if (!inner?.type) return;
+				if (inner.type === 'client_connected') {
+					events.resync();
+					void fetchView().then(res => {
+						if (res.ok) reportFocus(res.value.window);
+					});
+					return;
+				}
+
+				if (inner.type === 'block_closed' || inner.type === 'layer_closed') {
+					notifyLayerWatchers(inner.type, inner.payload);
+				}
+
+				if (inner.type === 'session_view_changed') {
+					notifyLayerWatchers(inner.type, inner.payload);
+					if (mutationDepth > 0) return;
+					const rev = inner.payload?.['revision'];
+					if (typeof rev === 'number' && rev > lastRevision) {
+						void inspectExternalViewChange();
+					}
+				}
+			};
+
+			stream = client.streamEvents(
+				{sessionId},
+				{
+					onEvent,
+					onEnd() {
+						stream = undefined;
+					},
+				},
+			);
+
+			return () => {
+				stopped = true;
+				process.stdout.off('resize', onResize);
+				stream?.close();
+				stream = undefined;
+			};
+		},
+
+		async close() {
+			latestShowSeq++;
+			return enqueueLayoutOp(close);
+		},
+
+		async relaunch(command): Promise<RelaunchOutcome> {
+			latestShowSeq++;
+			return enqueueLayoutOp(async () => {
+				const detached = await detachAllPanes();
+				if (detached.kind !== 'done') return detached;
+
+				const proc = await readBlockProcess(sessionId, railBlockId, client);
+				const cwd =
+					(proc.ok
+						? (proc.value.foreground?.cwd ?? proc.value.child?.cwd)
+						: null) ?? process.cwd();
+
+				const created = await client.call<{block_id?: string}>(
+					'session.new_block',
+					{
+						flavor: REX_TERMINAL_FLAVOR,
+						label: railTitle,
+						options: {
+							shell: 'none',
+							login: true,
+							cwd,
+							command: ['/bin/sh', '-c', command],
+							env: {PAPPARDELLE_BACKEND: 'rex'},
+						},
+					},
+					{sessionId},
+				);
+				if (!created.ok || !created.value.block_id) {
+					const closed = await close();
+					return closed.kind === 'done' ? {kind: 'closed'} : closed;
+				}
+
+				const newBlockId = created.value.block_id;
+				const moved = await client.call<{revision?: number}>(
+					'session.move_block',
+					{
+						block_id: newBlockId,
+						window_id: windowId,
+						direction: 'horizontal',
+						anchor_block_id: railBlockId,
+						focus: true,
+					},
+					{sessionId},
+				);
+				if (!moved.ok) {
+					await closeBlock(sessionId, newBlockId, client);
+					const closed = await close();
+					return closed.kind === 'done' ? {kind: 'closed'} : closed;
+				}
+
+				return {kind: 'rerun'};
+			});
+		},
+
+		async bindSousChefKey(key, command) {
+			const outcome = await bindRexSousChefKey(sessionId, key, command, client);
+			if (outcome.kind === 'bound') sousChefKeyBound = true;
+			else if (outcome.kind === 'cleared') sousChefKeyBound = false;
+			return outcome;
+		},
+
+		routeDrops() {},
+	};
+}

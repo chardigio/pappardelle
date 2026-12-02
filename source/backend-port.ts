@@ -12,6 +12,7 @@ import type {TerminalBackendName} from './backend.ts';
 import type {SplitDirection} from './companion-splits.ts';
 import type {LayoutInputs, PlannedLayout} from './layout-plan.ts';
 import type {PaneWidth} from './layout-sizing.ts';
+import type {PopupTerminal} from './popup/terminal.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 
 export type SpaceRef = {repo: string; key: string};
@@ -379,12 +380,35 @@ export type CompanionWidthSupport =
 	| {kind: 'adjustable'}
 	| {kind: 'unsupported'; reason: string};
 
+/** Floating terminal provider for dialogs and interactive commands over the rail. */
+export type PopupHost = {
+	/** Window size in cells used to size a popup. */
+	clientSize(): Promise<{cols: number; rows: number}>;
+	/** Open a floating terminal for a dialog and hand back its PTY, `{cancelled: true}` if dismissed before ready, or undefined on failure. */
+	openTerminal(
+		size: {
+			width: number;
+			height: number;
+		},
+		title?: string,
+	): Promise<PopupTerminal | {cancelled: true} | undefined>;
+	/** Run an interactive shell command in a floating terminal; resolves with its exit code. */
+	runCommand(
+		command: string,
+		options: {cwd: string; title: string},
+	): Promise<number | undefined>;
+};
+
 /** Enters and sets up the rail's screen. Only the TUI uses it. */
 export type LayoutHost = {
 	enter(launch: TuiLaunch): Promise<EnterOutcome>;
 	setup(inputs: LayoutInputs): Promise<SetupOutcome>;
 	/** Whether a dialog can open over the rail in a popup of its own. */
 	popupAvailable(): boolean;
+	/** Whether the new-space prompt should open in a popup (requires nested popups). */
+	promptInPopup?: boolean;
+	/** Whether the host draws native borders around panes, so the rail skips its own frame chrome. */
+	nativeBorders?: boolean;
 	/**
 	 * How many terminal layers between the rail and the user's terminal its
 	 * status reports cross, each needing a passthrough wrap. Zero when the rail
@@ -398,6 +422,8 @@ export type LayoutHost = {
 export type LayoutSession = {
 	/** Opaque id of the rail's own pane, stored in the TUI marker for rail tools and relaunch. */
 	railRef: string;
+	/** Floating popup host when the backend drives popups itself rather than tmux. */
+	popup?: PopupHost;
 	show(space: SpaceRef, request: ShowRequest): Promise<ShowOutcome>;
 	/** After a kill above the port, so the next show re-attaches. */
 	forget(space: SpaceRef): void;
@@ -432,6 +458,8 @@ export type LayoutSession = {
 export type RailTools = {
 	/** Reruns this repo's rail in its pane on this build. */
 	restart(): Promise<{kind: 'restarted'} | Failed>;
+	/** Ends all agent/companion sessions and restarts every running rail. */
+	hardRestart?(yes: boolean): Promise<{kind: 'restarted'} | Failed>;
 	/** The rails' panes, one tab-separated row each under a header. */
 	panes(): Promise<{kind: 'rows'; text: string} | Failed>;
 	/** Writes a line each time the focused rail pane or the attached clients change. */

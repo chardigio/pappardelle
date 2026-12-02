@@ -1,7 +1,7 @@
 import {test, expect} from 'bun:test';
 import {BACKEND_NAMES, parseBackendName, selectBackend} from './backend.ts';
 
-test('parseBackendName accepts exactly the three backend names', () => {
+test('parseBackendName accepts exactly the four backend names', () => {
 	for (const name of BACKEND_NAMES) {
 		expect(parseBackendName(name)).toBe(name);
 	}

@@ -8,6 +8,7 @@ import {mainRepoRootIfKnown} from './agent-launch.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
 import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
+import {confirm} from './confirm.ts';
 import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
@@ -20,9 +21,19 @@ import {
 import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
 import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
-import {defaultRestartCommandDeps, restartRepo} from './restart-command.ts';
+import type {RexPlace} from './rex/blocks.ts';
+import {rexCliClient, type RexClient} from './rex/client.ts';
+import {rexLayoutHost} from './rex/host.ts';
+import {rexRailTools} from './rex/rail-tools.ts';
+import {rexRuntime} from './rex/runtime.ts';
+import {
+	defaultRestartCommandDeps,
+	hardRestart,
+	restartRepo,
+} from './restart-command.ts';
+import {cliFilePath} from './runtime.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
-import type {StateDaos} from './state-daos.ts';
+import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import {
 	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
@@ -44,6 +55,7 @@ import {
 	type TmuxStatus,
 } from './tmux-runtime.ts';
 import type {TuiMarkerDao} from './tui-marker.ts';
+import {tuiLaunchCommand} from './tui-sessions.ts';
 
 export type BackendEnv = {
 	home: string;
@@ -57,6 +69,8 @@ export type BackendEnv = {
 	herdr: HerdrPlace;
 	/** `HERDR_APP_HOME`: which Herdr window `herdr-app` drives. */
 	herdrApp: {home: string | null};
+	/** `REX_SERVER`, `REX_SESSION`, and `REX_BLOCK`. */
+	rex: RexPlace;
 	/** The env the programs this process starts begin from. */
 	inherited: NodeJS.ProcessEnv;
 };
@@ -103,6 +117,11 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 			workspaceId: value('HERDR_WORKSPACE_ID'),
 		},
 		herdrApp: {home: value('HERDR_APP_HOME')},
+		rex: {
+			server: value('REX_SERVER'),
+			sessionId: value('REX_SESSION'),
+			blockId: value('REX_BLOCK'),
+		},
 		inherited: env,
 	};
 }
@@ -120,12 +139,15 @@ export type BackendDeps = {
 	herdr: HerdrRpc;
 	/** `herdr-app`, already pointed at the window `env.herdrApp` names. */
 	herdrApp: AppCli;
+	/** Client talking to the Rex server (`rex api call`, `send-key`, `events`). */
+	rex?: RexClient;
 };
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
 export function railToolsFor(
 	name: TerminalBackendName,
 	server: OuterTmuxRunner = defaultServerTmuxRunner,
+	rexOptions?: {client?: RexClient; place?: RexPlace},
 ): RailTools | null {
 	switch (name) {
 		case 'tmux': {
@@ -133,6 +155,43 @@ export function railToolsFor(
 				server,
 				restart: async () =>
 					restartRepo(getRepoName(), defaultRestartCommandDeps()),
+				hardRestart: async yes => hardRestart(yes, defaultRestartCommandDeps()),
+				now: () => new Date(),
+				async sleep(ms) {
+					await new Promise(resolve => {
+						setTimeout(resolve, ms);
+					});
+				},
+			});
+		}
+
+		case 'rex': {
+			const place: RexPlace = rexOptions?.place ?? {
+				server: process.env['REX_SERVER'] || null,
+				sessionId: process.env['REX_SESSION'] || null,
+				blockId: process.env['REX_BLOCK'] || null,
+			};
+			const client =
+				rexOptions?.client ??
+				rexCliClient({server: place.server, env: process.env});
+			const daosFor = stateDaosByRepo();
+			const cliPath = cliFilePath();
+			return rexRailTools({
+				client,
+				place,
+				repo: () => getRepoName(),
+				tuiMarker: repo => daosFor(repo).tuiMarker,
+				launchCommand: tuiLaunchCommand({
+					execPath: process.execPath,
+					cliPath,
+					args: [],
+					home: homedir(),
+				}),
+				isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+				confirm,
+				print(line) {
+					console.log(line);
+				},
 				now: () => new Date(),
 				async sleep(ms) {
 					await new Promise(resolve => {
@@ -150,10 +209,7 @@ export function railToolsFor(
 }
 
 /** The core both herdr backends run their programs in, and the runtime over it. */
-function herdrCoreRuntime(
-	name: Exclude<TerminalBackendName, 'tmux'>,
-	deps: BackendDeps,
-) {
+function herdrCoreRuntime(name: 'herdr' | 'herdr-app', deps: BackendDeps) {
 	const core = deps.connectCore(deps.env.core);
 	const runtime = herdrRuntime({
 		core,
@@ -231,6 +287,35 @@ export function createBackend(
 				tmuxDetails: null,
 			};
 		}
+
+		case 'rex': {
+			const client =
+				deps.rex ??
+				rexCliClient({
+					server: deps.env.rex.server,
+					env: deps.env.inherited,
+				});
+			const runtime = rexRuntime({
+				client,
+				place: deps.env.rex,
+				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+			});
+			return {
+				name,
+				runtime,
+				layout: rexLayoutHost({
+					place: deps.env.rex,
+					runtime,
+					client,
+					tuiMarker: deps.tuiMarker,
+				}),
+				railTools: railToolsFor(name, undefined, {
+					client,
+					place: deps.env.rex,
+				}),
+				tmuxDetails: null,
+			};
+		}
 	}
 }
 
@@ -254,6 +339,7 @@ export function processBackendDeps(
 		tuiMarker: daos.tuiMarker,
 		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
+		rex: rexCliClient({server: env.rex.server, env: env.inherited}),
 		tmux: {
 			...(options.supervised
 				? {

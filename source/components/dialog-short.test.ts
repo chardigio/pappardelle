@@ -75,12 +75,12 @@ test('an error list taller than its popup keeps the header and its keys', async 
 test('the error list carries a notice in full, without counting it as an error', async () => {
 	const log = createLogger('app');
 	clearRecentErrors();
-	log.notice('sous_chef.key (M-s) works only with backend: tmux.');
+	log.notice('example notice message for error list');
 	const errors = getRecentErrors();
 	expect(errors.filter(entry => isErrorEntry(entry))).toEqual([]);
 	const lines = await frame({kind: 'errors', props: {errors}}, 70, 12);
 	const text = lines.join('\n');
 	expect(text, `Rendered dialog:\n${text}`).toContain('Errors (0) · 1 notice');
-	expect(text).toContain('sous_chef.key (M-s) works only with backend: tmux.');
+	expect(text).toContain('example notice message for error list');
 	clearRecentErrors();
 });

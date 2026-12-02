@@ -34,8 +34,22 @@ export const herdrHostEnv = [
 	'HERDR_APP_HOME',
 ] as const;
 
+/**
+ * What leads a process to a Rex server, session, block or client. Rex sets
+ * REX_SESSION and REX_BLOCK in every terminal block, so a test run started
+ * from Rex would otherwise reach the user's own Rex server.
+ */
+export const rexHostEnv = [
+	'REX_SERVER',
+	'REX_SESSION',
+	'REX_BLOCK',
+	'REX_CLIENT',
+	'REX_CONFIG',
+] as const;
+
 const droppedForTestRuns = new Set<string>([
 	...herdrHostEnv,
+	...rexHostEnv,
 	// TMUX makes a tmux client talk to the server the run was started from.
 	'TMUX',
 	'TMUX_PANE',

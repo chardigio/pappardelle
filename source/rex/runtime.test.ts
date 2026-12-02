@@ -1,0 +1,388 @@
+// The runtime and companion panes contracts against a fake Rex server and
+// against a real isolated `rex server run` when the run found a real `rex`.
+
+import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {expect, test} from 'bun:test';
+import {companionPanesContract} from '../../test/helpers/companion-panes-contract.ts';
+import {fakeRex} from '../../test/helpers/fake-rex.ts';
+import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
+import {runtimeContract} from '../../test/helpers/runtime-contract.ts';
+import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
+import {tempDir} from '../../test/helpers/temp-dir.ts';
+import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
+import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {unreachable} from '../../test/helpers/unreachable.ts';
+import {until} from '../../test/helpers/wait.ts';
+import {named} from '../agent-keys.ts';
+import type {SpaceRef, StartPolicy} from '../backend-port.ts';
+import {createBackend, readBackendEnv} from '../backends.ts';
+import type {ProgramStatusInfo} from '../program-status.ts';
+import {WorkspaceStatuses} from '../workspace-status.ts';
+import {
+	agentBlockLabel,
+	blockOwnsRepo,
+	companionBlockLabel,
+	parseBlockLabel,
+	splitBlockLabel,
+} from './blocks.ts';
+import {rexCliClient, type RexClient} from './client.ts';
+import {REX_INSTALL_HINT} from './failure.ts';
+import {watchRexReports} from './report-watch.ts';
+import {listRepoBlocks} from './sessions.ts';
+
+function rexRuntimeOn(
+	client: RexClient,
+	envOverrides: Record<string, string> = {},
+) {
+	return createBackend('rex', {
+		env: readBackendEnv(envOverrides),
+		identities: {
+			get: () => unreachable('rex names blocks by label'),
+			list: () => unreachable('rex names blocks by label'),
+		},
+		tmux: {
+			inner: () => unreachable('rex runs no tmux'),
+			outer: () => unreachable('rex runs no tmux'),
+			status: readStatus(),
+		},
+		connectCore: () => unreachable('rex runs no herdr-core'),
+		tuiMarker: {read: () => unreachable('no rail is entered')},
+		herdr: async () => unreachable('no herdr'),
+		herdrApp: async () => unreachable('no Herdr window'),
+		rex: client,
+	}).runtime;
+}
+
+function downRexRuntime() {
+	const missingSocket = path.join(tempDir('rexdown-'), 'missing.sock');
+	const server = `unix://${missingSocket}`;
+	return rexRuntimeOn(rexCliClient({server, env: process.env}), {
+		REX_SERVER: server,
+	});
+}
+
+function harness(client: RexClient, envOverrides: Record<string, string> = {}) {
+	const cwd = tempDir('rexrt-');
+	const start: StartPolicy = {
+		kind: 'start',
+		prepare: async () => ({
+			kind: 'prepared',
+			launch: {command: 'sleep 600', reportExit: false, cwd, env: {}},
+		}),
+	};
+	const place = readBackendEnv(envOverrides).rex;
+	return {
+		runtime: rexRuntimeOn(client, envOverrides),
+		down: downRexRuntime(),
+		space: {repo: 'r', key: 'K-1'},
+		start,
+		cwd,
+		async inside(space: SpaceRef) {
+			const listed = await listRepoBlocks(space.repo, place, client);
+			if (!listed.ok || listed.value.kind !== 'blocks') {
+				throw new Error('no rex repo blocks');
+			}
+
+			const agent = listed.value.entries.find(
+				e => e.parsed.kind === 'agent' && e.parsed.key === space.key,
+			);
+			if (!agent) throw new Error('no agent block');
+			return rexRuntimeOn(client, {
+				...envOverrides,
+				REX_SESSION: listed.value.sessionId,
+				REX_BLOCK: agent.block.block_id,
+			});
+		},
+	};
+}
+
+function splitShell() {
+	setTestEnv('SHELL', '/bin/sh');
+}
+
+// ---- Label round-trips ----
+
+test('block labels round-trip repo, key, seeded, split direction, order and size', () => {
+	const agent = parseBlockLabel(agentBlockLabel('my:repo', 'STE-95'));
+	expect(agent).toEqual({kind: 'agent', repo: 'my:repo', key: 'STE-95'});
+	expect(blockOwnsRepo(agent, 'my:repo')).toBe(true);
+
+	const comp = parseBlockLabel(companionBlockLabel('r', 'K-1', true));
+	expect(comp).toEqual({
+		kind: 'companion',
+		repo: 'r',
+		key: 'K-1',
+		seeded: true,
+	});
+
+	const split = parseBlockLabel(
+		splitBlockLabel({
+			repo: 'r',
+			key: 'K-1',
+			name: 'logs',
+			split: 'right',
+			order: 123456,
+			size: '30%',
+		}),
+	);
+	expect(split).toEqual({
+		kind: 'split',
+		repo: 'r',
+		key: 'K-1',
+		name: 'logs',
+		split: 'right',
+		order: 123456,
+		size: '30%',
+	});
+});
+
+// ---- Contract suites (fake + real isolated Rex server) ----
+
+runtimeContract('rex (fake)', async () => {
+	const fake = fakeRex();
+	return harness(fake.client);
+});
+
+runtimeContract(
+	'rex (isolated)',
+	async () => {
+		splitShell();
+		const iso = await startIsolatedRex();
+		return harness(iso.client, {REX_SERVER: iso.server});
+	},
+	process.env[TEST_REAL_REX] ? test : test.skip,
+);
+
+companionPanesContract('rex (fake)', async () => {
+	splitShell();
+	const fake = fakeRex();
+	return {...harness(fake.client), replaces: true, timeoutMs: 2000};
+});
+
+companionPanesContract(
+	'rex (isolated)',
+	async () => {
+		splitShell();
+		const iso = await startIsolatedRex();
+		return {
+			...harness(iso.client, {REX_SERVER: iso.server}),
+			replaces: true,
+			timeoutMs: 15_000,
+		};
+	},
+	process.env[TEST_REAL_REX] ? test : test.skip,
+);
+
+// ---- Rex-specific runtime capabilities ----
+
+test('rex supports paste mode, typing without Enter, and styled capture', async () => {
+	const fake = fakeRex();
+	const {runtime, space, start} = harness(fake.client);
+	expect(runtime.textEntry.mode).toBe('paste');
+
+	await runtime.ensureAgent(space, start);
+	if (runtime.textEntry.mode === 'paste') {
+		expect(await runtime.textEntry.paste(space, 'draft text')).toEqual({
+			kind: 'pasted',
+		});
+	}
+
+	const cap = await runtime.capture(space, 20);
+	expect(cap).toEqual({kind: 'screen', text: 'draft text', styled: true});
+
+	await runtime.ensureCompanion(space, start);
+	expect(
+		await runtime.companionPanes.input(space, 'main', [
+			{kind: 'text', text: 'partial', submit: false},
+		]),
+	).toEqual({kind: 'sent'});
+	const read = await runtime.companionPanes.read(space, 'main', 20);
+	expect(read).toEqual({kind: 'screen', text: 'partial'});
+});
+
+test('rex reports OSC 7501 status and refuses submitText when blocked', async () => {
+	const fake = fakeRex();
+	const {runtime, space, start} = harness(fake.client);
+	await runtime.ensureAgent(space, start);
+
+	const [session] = [...fake.sessions.values()];
+	const [block] = [...session!.blocks.values()];
+	fake.reportStatus(session!.session_id, block!.block_id, [
+		{
+			state: 'blocked',
+			kind: 'permission',
+			app: 'claude',
+			msg: 'Allow bash?',
+			updated_at: '2026-12-01T22:00:00Z',
+		},
+	]);
+
+	const facts = await runtime.agentFacts(space);
+	expect(facts.kind === 'agent' && facts.facts.reported?.info).toMatchObject({
+		status: 'blocked',
+		kind: 'permission',
+		app: 'claude',
+		message: 'Allow bash?',
+	});
+	expect(await runtime.submitText(space, 'hello')).toEqual({kind: 'prompt'});
+});
+
+test('watchReports delivers live OSC 7501 updates and reconnects after drop', async () => {
+	const fake = fakeRex();
+	const {runtime, space, start} = harness(fake.client);
+	await runtime.ensureAgent(space, start);
+
+	const statuses = new WorkspaceStatuses(space.repo, runtime, {
+		read: async () => ({status: 'unknown'}),
+		watch: () => () => {},
+	});
+	expect(await statuses.read(space.key)).toEqual({status: 'unknown'});
+	const updates: Array<ReadonlyMap<string, ProgramStatusInfo>> = [];
+	const stop = statuses.watch(
+		update => updates.push(update),
+		() => true,
+	);
+	teardown(stop);
+
+	const [session] = [...fake.sessions.values()];
+	const [block] = [...session!.blocks.values()];
+	await delay(20);
+	fake.reportStatus(session!.session_id, block!.block_id, [
+		{state: 'working', app: 'codex', updated_at: '2026-12-01T22:00:00Z'},
+	]);
+	await until(() => updates.length > 0);
+	expect(updates.at(-1)?.get(space.key)).toMatchObject({
+		status: 'working',
+		app: 'codex',
+	});
+
+	// Reconnect test
+	const heard: string[] = [];
+	const stopWatch = watchRexReports(
+		space.repo,
+		readBackendEnv({}).rex,
+		fake.client,
+		key => heard.push(key),
+		10,
+	);
+	await delay(20);
+	fake.dropStreams();
+	await until(() => heard.includes(space.key));
+	stopWatch();
+});
+
+test('reap sweeps orphaned space blocks while keeping registered spaces and main', async () => {
+	const fake = fakeRex();
+	const {runtime, start} = harness(fake.client);
+	const repo = 'r';
+	await runtime.ensureAgent({repo, key: 'main'}, start);
+	await runtime.ensureAgent({repo, key: 'KEEP-1'}, start);
+	await runtime.ensureAgent({repo, key: 'ORPHAN-1'}, start);
+	await runtime.ensureCompanion({repo, key: 'ORPHAN-1'}, start);
+
+	const reaped = await runtime.reap(repo, new Set(['KEEP-1']));
+	expect(reaped).toEqual({kind: 'done', changed: 2});
+
+	const live = await runtime.liveSpaces(repo);
+	expect(live.kind === 'live' && [...live.keys].sort()).toEqual([
+		'KEEP-1',
+		'main',
+	]);
+});
+
+test('restarted main companion preserves seeded flag', async () => {
+	const fake = fakeRex();
+	const {runtime, space, start} = harness(fake.client);
+	await runtime.ensureCompanion(space, start);
+	expect(await runtime.companionPanes.markSeeded(space)).toEqual({
+		kind: 'done',
+	});
+	expect(
+		await runtime.companionPanes.run(space, 'main', {
+			command: 'htop',
+			split: 'down',
+			origin: 'request',
+		}),
+	).toEqual({kind: 'restarted', replaced: true});
+	const listed = await runtime.companionPanes.list(space);
+	expect(listed.kind === 'panes' && listed.seeded).toBe(true);
+});
+
+test('missing rex binary reports unavailable with install hint', async () => {
+	const missingPath = tempDir('norex-');
+	const client = rexCliClient({
+		server: null,
+		env: {...process.env, PATH: missingPath},
+	});
+	const runtime = rexRuntimeOn(client);
+	const res = await runtime.ensureAgent(
+		{repo: 'r', key: 'K-1'},
+		{
+			kind: 'start',
+			prepare: async () => unreachable('should fail before prepare'),
+		},
+	);
+	expect(res.kind).toBe('unavailable');
+	expect(res.kind === 'unavailable' && res.reason).toContain(REX_INSTALL_HINT);
+});
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server streams live OSC 7501 reports and preserves VT styling in capture',
+	async () => {
+		splitShell();
+		const iso = await startIsolatedRex();
+		const {runtime, space} = harness(iso.client, {REX_SERVER: iso.server});
+		const cwd = tempDir('rexosc-');
+		const heard: string[] = [];
+		const stop = watchRexReports(
+			space.repo,
+			readBackendEnv({REX_SERVER: iso.server}).rex,
+			iso.client,
+			key => heard.push(key),
+			50,
+		);
+		teardown(stop);
+
+		await runtime.ensureAgent(space, {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {
+					command: String.raw`sleep 0.3; printf '\033]7501;state=working:app=fixture\033\\'; printf '\033[31mSTYLED_OK\033[0m\n'; sleep 60`,
+					reportExit: false,
+					cwd,
+					env: {},
+				},
+			}),
+		});
+
+		await until(
+			async () => {
+				const facts = await runtime.agentFacts(space);
+				return (
+					facts.kind === 'agent' &&
+					facts.facts.reported?.info.status === 'working' &&
+					facts.facts.reported?.info.app === 'fixture'
+				);
+			},
+			{timeoutMs: 10_000},
+		);
+
+		const cap = await runtime.capture(space, 20);
+		expect(cap.kind).toBe('screen');
+		if (cap.kind === 'screen') {
+			expect(cap.styled).toBe(true);
+			expect(cap.text).toContain('STYLED_OK');
+			expect(cap.text).toContain('\u001B[');
+		}
+
+		// Also verify Enter key press succeeds on the live server.
+		expect(await runtime.press(space, [named('Enter')])).toEqual({
+			kind: 'sent',
+		});
+
+		await until(() => heard.includes(space.key), {timeoutMs: 10_000});
+	},
+	30_000,
+);

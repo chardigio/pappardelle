@@ -27,6 +27,9 @@ team_prefix: ENG
 #              needs hc and herdr
 #   herdr-app  (experimental) herdr-core (hc) terminals shown in the Herdr window;
 #              needs hc, and Pappardelle started from a pane in that window
+#   rex        (experimental) dedicated `pappardelle-<repo>` Rex session with
+#              Rex terminal blocks and floating-pane dialogs; needs rex
+#              (https://www.superlogical.com/rex/docs)
 # PAPPARDELLE_BACKEND=<name> overrides this for a single run. Any other value is
 # an error. What works only under tmux: pappardelle-config.md, "Terminal backend".
 # backend: herdr

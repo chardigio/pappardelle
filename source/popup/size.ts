@@ -130,6 +130,16 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 			);
 		}
 
+		case 'prompt': {
+			return clamp(
+				{
+					width: Math.min(96, Math.floor(client.cols * 0.8)),
+					height: Math.min(20, Math.floor(client.rows * 0.82)),
+				},
+				client,
+			);
+		}
+
 		case 'errors':
 		case 'issue': {
 			return clamp(fraction(client), client);

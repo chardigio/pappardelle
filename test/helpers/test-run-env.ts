@@ -16,3 +16,10 @@ export const TEST_HC_REFUSALS = 'PAPPARDELLE_TEST_HC_REFUSALS';
  */
 export const TEST_REAL_HC = 'PAPPARDELLE_TEST_REAL_HC';
 export const HC_GUARDED_BINARIES = ['hc', 'herdr', 'herdr-app'] as const;
+export const TEST_REX_GUARD = 'PAPPARDELLE_TEST_REX_GUARD';
+export const TEST_REX_REFUSALS = 'PAPPARDELLE_TEST_REX_REFUSALS';
+/**
+ * The real `rex` the rex guard runs, or empty without one. Suites that need a
+ * real Rex server gate on this, not on `Bun.which('rex')`, which finds the guard.
+ */
+export const TEST_REAL_REX = 'PAPPARDELLE_TEST_REAL_REX';
