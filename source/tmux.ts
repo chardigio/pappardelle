@@ -2991,7 +2991,7 @@ export async function syncCompanionSplits(
 		});
 	// tmux takes a resized pane's cells from whichever neighbour it picks, not
 	// always from main. When the panes don't come out at their sizes, they
-	// are made again at those sizes.
+	// are arranged again at those sizes.
 	if (sameShape && !fit(measured)) {
 		await resizeSplitPanes(layout.companionViewerPaneId, plan, run);
 		measured = await measure();
@@ -3000,8 +3000,8 @@ export async function syncCompanionSplits(
 	const reuse =
 		sameShape && fit(measured) && (await switchSplitClients(splits, run));
 	if (!reuse) {
-		await closeCompanionSplitPanes(run);
-		await showSplits(layout.companionViewerPaneId, splits, plan, run);
+		const frames = await setAsideFrames(splits.length, measured, run);
+		await showSplits(layout.companionViewerPaneId, splits, plan, run, frames);
 		shownSplitSignature = splitSignature(splits);
 		shownGridColumns = plan.grid[0]!.widths.length;
 	}
@@ -3089,11 +3089,81 @@ async function switchSplitClients(
 	}
 }
 
+/**
+ * Takes the split panes out of the companion column, so a new arrangement is
+ * built from main alone, keeping up to `wanted` of their frames running in
+ * windows of their own. A frame takes about 150ms to start, and a dozen
+ * starting at once well over a second, while moving one is a tmux call.
+ */
+async function setAsideFrames(
+	wanted: number,
+	measured: WindowGeometry,
+	run: AsyncTmuxRunner,
+): Promise<ShownSplit[]> {
+	const frames = shownSplits
+		.filter(split => split.tty && measured.panes.has(split.paneId))
+		.slice(0, wanted);
+	const closing = shownSplits.filter(split => !frames.includes(split));
+	shownSplits.length = 0;
+	shownSplitSignature = null;
+	shownGridColumns = null;
+	for (const split of closing) await killPane(split.paneId, run);
+	const kept: ShownSplit[] = [];
+	for (const frame of frames) {
+		// A frame whose split just closed is on its way out.
+		// eslint-disable-next-line no-await-in-loop -- Each frame is checked on its own.
+		const result = await runLayoutCommand(
+			['break-pane', '-d', '-s', frame.paneId],
+			run,
+		);
+		if (!result.error && result.status === 0) kept.push(frame);
+	}
+
+	return kept;
+}
+
+/**
+ * Shows `split` in a frame set aside from another arrangement: its nested
+ * client moves to the split's session while out of sight, then the pane
+ * joins the column where a new one would have opened. A frame that can't is
+ * closed, and a new one opens instead.
+ */
+async function moveFrame(
+	frame: ShownSplit,
+	split: CompanionSplit,
+	join: string[],
+	run: AsyncTmuxRunner,
+): Promise<boolean> {
+	try {
+		await run(
+			innerTmuxArgs([
+				'switch-client',
+				'-c',
+				frame.tty,
+				'-t',
+				exactSessionTarget(split.session),
+				';',
+				...viewerSessionArgs(split.session, split.name),
+			]),
+		);
+		await run(['join-pane', '-d', ...join, '-s', frame.paneId]);
+		return true;
+	} catch (err) {
+		if (err instanceof Error && err.name === 'AbortError') throw err;
+		log.debug(
+			`Companion split frame ${frame.paneId} could not move; opening one`,
+		);
+		await killPane(frame.paneId, run);
+		return false;
+	}
+}
+
 async function showSplits(
 	companionViewerPaneId: string,
 	splits: CompanionSplit[],
 	plan: CompanionLayout,
 	run: AsyncTmuxRunner,
+	frames: ShownSplit[] = [],
 ): Promise<void> {
 	if (splits.length === 0) return;
 	// Features apply when a client attaches, so before the panes start.
@@ -3113,31 +3183,33 @@ async function showSplits(
 		target: string,
 	): Promise<string> => {
 		const split = splits[index]!;
+		const place = [across ? '-h' : '-v', '-l', String(cells), '-t', target];
+		const entry = {
+			name: split.name,
+			session: split.session,
+			split: split.split,
+			order: split.order,
+			size: null,
+			stored: split.size,
+		};
+		const frame = frames.shift();
+		if (frame && (await moveFrame(frame, split, place, run))) {
+			shown[index] = {...entry, paneId: frame.paneId, tty: frame.tty};
+			return frame.paneId;
+		}
+
 		await run(innerTmuxArgs(viewerSessionArgs(split.session, split.name)));
 		const output = await run([
 			'split-window',
 			'-d',
-			across ? '-h' : '-v',
-			'-l',
-			String(cells),
-			'-t',
-			target,
+			...place,
 			'-P',
 			'-F',
 			'#{pane_id}',
 			frameHostCommand(nestedAttachCommand(split.session), split.name, 'close'),
 		]);
 		const paneId = output.trim();
-		shown[index] = {
-			name: split.name,
-			session: split.session,
-			split: split.split,
-			order: split.order,
-			paneId,
-			tty: '',
-			size: null,
-			stored: split.size,
-		};
+		shown[index] = {...entry, paneId, tty: ''};
 		return paneId;
 	};
 
@@ -3187,9 +3259,11 @@ async function showSplits(
 	shownSplits.push(...shown);
 	// The tty waits overlap, so several splits open as fast as one.
 	await Promise.all(
-		shownSplits.map(async split => {
-			split.tty = await awaitViewerClientTty(split.paneId, run);
-		}),
+		shownSplits
+			.filter(split => !split.tty)
+			.map(async split => {
+				split.tty = await awaitViewerClientTty(split.paneId, run);
+			}),
 	);
 }
 

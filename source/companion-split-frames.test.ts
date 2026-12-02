@@ -327,7 +327,7 @@ tmuxTest(
 		await reconcilePaneLayout(layout, false, run);
 		const settled = companionSplitPaneIds();
 
-		// A split client that left forces new split panes only.
+		// A split client that left gets a new frame; the others are moved.
 		const logsTty = await display(settled[1]!, '#{@pappardelle_client_tty}');
 		const logsClientPid = Number(
 			await innerTmux(
@@ -357,7 +357,8 @@ tmuxTest(
 		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
 		const rebuilt = companionSplitPaneIds();
 		expect(rebuilt.length).toBe(2);
-		expect(rebuilt.some(id => settled.includes(id))).toBe(false);
+		expect(rebuilt[0]).toBe(settled[0]);
+		expect(settled.includes(rebuilt[1]!)).toBe(false);
 		const panes = await outerPanes();
 		expect(panes.includes(layout.agentViewerPaneId)).toBe(true);
 		expect(panes.includes(layout.companionViewerPaneId)).toBe(true);
@@ -449,6 +450,8 @@ tmuxTest(
 				grid[0]!.widths.length,
 			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height})));
 		};
+		const gridSizes2 = async (panes: string[]) =>
+			Promise.all([layout.companionViewerPaneId, ...panes].map(paneSize));
 		const gridSizes = async () =>
 			Promise.all([layout.companionViewerPaneId, ...gridPanes].map(paneSize));
 		const agentWidth = (await paneSize(layout.agentViewerPaneId)).w;
@@ -466,6 +469,43 @@ tmuxTest(
 		await reconcilePaneLayout(layout, false, run);
 		expect(companionSplitPaneIds()).toStrictEqual(gridPanes);
 		expect(await gridSizes()).toStrictEqual(await gridAt(37));
+
+		// Another space's splits move the frames already running into their
+		// arrangement, each frame showing its new split, and close the rest.
+		const windows = async () =>
+			(await out('list-windows', '-a', '-F', '#{window_id}')).split('\n');
+		const windowsBefore = await windows();
+		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
+		const moved = companionSplitPaneIds();
+		expect(moved).toStrictEqual(gridPanes.slice(0, 2));
+		expect(await paneCount()).toBe(5);
+		expect(await windows()).toStrictEqual(windowsBefore);
+		expect(await clientSessions()).toStrictEqual([
+			session(a, 'logs'),
+			session(a, 'tests'),
+		]);
+		await until(
+			async () =>
+				(await run(['capture-pane', '-p', '-t', moved[0]!])).includes('tests'),
+			{
+				what: "a moved frame to draw its new split's title",
+				timeoutMs: REAL_TMUX_TIMEOUT_MS,
+			},
+		);
+		expect((await paneSize(moved[0]!)).h).toBe(Math.floor((37 * 30) / 100));
+
+		// More splits than frames: the frames move and new ones open beside them.
+		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		const refilled = companionSplitPaneIds();
+		expect(moved.every(id => refilled.includes(id))).toBe(true);
+		expect(refilled.length).toBe(5);
+		expect(await windows()).toStrictEqual(windowsBefore);
+		expect(await gridSizes2(refilled)).toStrictEqual(
+			companionLayout(
+				Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
+				{width: (await measureCompanionColumnWidth(layout, run))!, height: 37},
+			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height}))),
+		);
 
 		// The companion pane closes when the shell left in it exits, and its
 		// splits close with it.
