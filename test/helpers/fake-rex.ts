@@ -242,6 +242,19 @@ export function fakeRex(options: FakeRexOptions = {}) {
 		onEnd: (reason: string) => void;
 	}> = [];
 
+	const emitTopLevelEvent = (
+		type: string,
+		payload: Record<string, unknown>,
+	) => {
+		const event: RexEvent = {type, payload};
+		const snapshot = [...subscribers];
+		for (const sub of snapshot) {
+			if (!sub.sessionId) {
+				sub.onEvent(event);
+			}
+		}
+	};
+
 	const emitSessionEvent = (
 		sessionId: string,
 		type: string,
@@ -383,9 +396,31 @@ export function fakeRex(options: FakeRexOptions = {}) {
 	const detachFromWindows = (session: FakeSession, blockId: string) => {
 		for (let i = session.windows.length - 1; i >= 0; i--) {
 			const win = session.windows[i]!;
+			const floatingIdx = win.floatingLayers.findIndex(
+				l => l.blockId === blockId,
+			);
+			if (floatingIdx !== -1) {
+				win.floatingLayers.splice(floatingIdx, 1);
+				if (win.focused_block_id === blockId) {
+					win.focused_block_id =
+						win.floatingLayers.at(-1)?.blockId ??
+						collectLeafIds(win.layout)[0] ??
+						null;
+				}
+
+				if (!win.layout && win.floatingLayers.length === 0) {
+					session.windows.splice(i, 1);
+					if (session.active_window_id === win.window_id) {
+						session.active_window_id = session.windows[0]?.window_id ?? null;
+					}
+				}
+
+				continue;
+			}
+
 			if (!containsLeaf(win.layout, blockId)) continue;
 			win.layout = removeLeaf(win.layout, blockId);
-			if (!win.layout) {
+			if (!win.layout && win.floatingLayers.length === 0) {
 				session.windows.splice(i, 1);
 				if (session.active_window_id === win.window_id) {
 					session.active_window_id = session.windows[0]?.window_id ?? null;
@@ -695,8 +730,10 @@ export function fakeRex(options: FakeRexOptions = {}) {
 					const s = needSession();
 					if (!s.ok) return s;
 					const blockId = String(args?.['block_id'] ?? '');
-					const win = s.value.windows.find(w =>
-						containsLeaf(w.layout, blockId),
+					const win = s.value.windows.find(
+						w =>
+							containsLeaf(w.layout, blockId) ||
+							w.floatingLayers.some(l => l.blockId === blockId),
 					);
 					if (!win) {
 						return failed(
@@ -711,7 +748,73 @@ export function fakeRex(options: FakeRexOptions = {}) {
 					win.focused_block_id = blockId;
 					s.value.active_window_id = win.window_id;
 					s.value.revision++;
+					emitSessionEvent(s.value.session_id, 'session_view_changed', {
+						revision: s.value.revision,
+					});
 					return succeeded({revision: s.value.revision} as T);
+				}
+
+				case 'session.float_block': {
+					const s = needSession();
+					if (!s.ok) return s;
+					const blockId = String(args?.['block_id'] ?? '');
+					const win = s.value.windows.find(w =>
+						containsLeaf(w.layout, blockId),
+					);
+					if (!win) {
+						const alreadyFloating = s.value.windows.some(w =>
+							w.floatingLayers.some(l => l.blockId === blockId),
+						);
+						return failed(
+							reportedFailure({
+								call: method,
+								code: alreadyFloating ? 'bad_request' : 'not_found',
+								message: alreadyFloating
+									? `block ${blockId} is already floating`
+									: `block ${blockId} not in window layout`,
+							}),
+						);
+					}
+
+					const rawBounds = args?.['bounds'];
+					const bounds: RexRect =
+						Array.isArray(rawBounds) && rawBounds.length === 4
+							? [
+									Number(rawBounds[0]),
+									Number(rawBounds[1]),
+									Number(rawBounds[2]),
+									Number(rawBounds[3]),
+								]
+							: [0.1, 0.1, 0.8, 0.8];
+					win.layout = removeLeaf(win.layout, blockId);
+					win.zoomed_block_id = null;
+					const layerId = nextId('layer');
+					win.floatingLayers.push({
+						layer_id: layerId,
+						bounds,
+						blockId,
+						previousFocused: win.focused_block_id,
+					});
+					s.value.revision++;
+					syncWindowBlockSizes(s.value, win);
+					emitSessionEvent(s.value.session_id, 'session_view_changed', {
+						revision: s.value.revision,
+					});
+					return succeeded({
+						layer_id: layerId,
+						revision: s.value.revision,
+					} as T);
+				}
+
+				case 'session.list_clients': {
+					const s = needSession();
+					if (!s.ok) return s;
+					return succeeded({
+						clients: clients.map(c => ({
+							client_id: c.client_id,
+							connection_state: 'connected',
+						})),
+					} as T);
 				}
 
 				case 'session.set_block_label': {
@@ -1181,6 +1284,16 @@ export function fakeRex(options: FakeRexOptions = {}) {
 				revision: s.revision,
 			});
 		},
+		/** Replace the connected clients list and emit a top-level client event. */
+		setClients(
+			next: FakeRexClientInfo[],
+			eventType: 'client_joined' | 'client_left' | 'client_changed' = 'client_changed',
+		) {
+			clients.splice(0, clients.length, ...next);
+			emitTopLevelEvent(eventType, {clients: next.length});
+		},
+		/** Emit a top-level Rex event to server-wide subscribers. */
+		emitTopLevelEvent,
 		/** Drop all active event streams to test reconnect behavior. */
 		dropStreams() {
 			const snapshot = [...subscribers];

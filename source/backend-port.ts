@@ -419,11 +419,22 @@ export type LayoutHost = {
 };
 
 /** The rail's laid-out screen, which the TUI shows spaces through. */
+export type GlobalKeyBinding = {
+	/** Stable identifier for this binding (e.g. `sous_chef`, `float_sous_chef`, `next_fire`). */
+	id: string;
+	/** Tmux-style key spec (e.g. `M-s`, `M-S`, `M-f`, `M-j`, `M-k`), or null to clear. */
+	key: string | null;
+	/** Shell command to run when the key fires inside this repo's session. */
+	command: string;
+};
+
 export type LayoutSession = {
 	/** Opaque id of the rail's own pane, stored in the TUI marker for rail tools and relaunch. */
 	railRef: string;
 	/** Floating popup host when the backend drives popups itself rather than tmux. */
 	popup?: PopupHost;
+	/** Toggle a space's live agent block in a floating overlay without switching spaces. */
+	toggleFloatingSpace?(space: SpaceRef): Promise<HostOutcome>;
 	show(space: SpaceRef, request: ShowRequest): Promise<ShowOutcome>;
 	/** After a kill above the port, so the next show re-attaches. */
 	forget(space: SpaceRef): void;
@@ -450,6 +461,13 @@ export type LayoutSession = {
 	 */
 	relaunch(command: string): Promise<RelaunchOutcome>;
 	bindSousChefKey(key: string | null, command: string): Promise<BindOutcome>;
+	/**
+	 * Bind a batch of session-scoped global keys in one operation. When present,
+	 * the TUI calls this instead of `bindSousChefKey` with the full set of keys.
+	 */
+	bindGlobalKeys?(
+		bindings: readonly GlobalKeyBinding[],
+	): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;
 };
