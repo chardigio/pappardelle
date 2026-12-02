@@ -316,7 +316,7 @@ test('rexRailTools.focusLog tracks client connect and disconnect and ignores los
 	expect(lines[2]).toBe(`22:13:20.000 pappardelle-demo:${railBlockId} | `);
 
 	// Session-level client_connected also triggers a refresh.
-	fake.setClients([{client_id: 'c3', kind: 'cli'}], 'client_joined');
+	fake.setClients([{client_id: 'c3', kind: 'cli'}], 'client_changed');
 	await flushMicrotasks();
 	expect(lines).toHaveLength(4);
 	expect(lines[3]).toContain(`pappardelle-demo:1`);
@@ -476,16 +476,11 @@ test('rexRailTools.focusLog reconnects once after stream drop and keeps logging'
 	await flushMicrotasks();
 	expect(lines).toHaveLength(1);
 
-	// Drop the stream once: focusLog reconnects and takes a fresh snapshot.
+	// Change focus in the session directly while dropping the stream so the
+	// reconnect resnapshot (not a later event) is what observes the new focus.
+	const sess = fake.sessions.get(sessionId);
+	if (sess?.windows[0]) sess.windows[0].focused_block_id = otherId;
 	fake.dropStreams();
-	await flushMicrotasks();
-
-	// Subsequent events arrive on the reconnected stream.
-	await fake.client.call(
-		'session.focus_block',
-		{block_id: otherId},
-		{sessionId},
-	);
 	await flushMicrotasks();
 	expect(lines).toHaveLength(2);
 	expect(lines[0]).toContain(`pappardelle-demo:${railBlockId}`);

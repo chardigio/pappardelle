@@ -429,8 +429,7 @@ export async function bindRexSessionKeys(
 		resolved[binding.id] = {key: rexKey, command: binding.command};
 	}
 
-	const resolvedKeys = [...claimedKeys];
-	const clearing = resolvedKeys.length === 0;
+	const clearing = claimedKeys.size === 0;
 
 	const keymapRes = await client.call<KeymapResponse>('client.keymap', {});
 	if (!keymapRes.ok) {
@@ -492,7 +491,7 @@ export async function bindRexSessionKeys(
 
 		const helperChanged = existingHelper !== nextHelper;
 		const initChanged = nextInit !== existingInit;
-		const missingFromKeymap = resolvedKeys.some(
+		const missingFromKeymap = [...claimedKeys].some(
 			rexKey => !keymapHasBinding(keymapRes.value, rexKey),
 		);
 		const needsReload = helperChanged || initChanged || missingFromKeymap;

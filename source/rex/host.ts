@@ -647,7 +647,7 @@ function rexLayoutSession(init: {
 	// Suppresses external view-change inspections while Pappardelle itself is
 	// mid-mutation so our own swap/detach/resize never triggers a relayout loop.
 	let mutationDepth = 0;
-	let sousChefKeyBound = false;
+	let sessionKeysTouched = false;
 	let latestShowSeq = 0;
 
 	let shownSpace: SpaceRef | null = null;
@@ -1468,8 +1468,8 @@ function rexLayoutSession(init: {
 		withMutation(async () => {
 			const floatingError = await detachFloatingSpaces();
 			const firstError = await detachAllPanes();
-			if (sousChefKeyBound) {
-				sousChefKeyBound = false;
+			if (sessionKeysTouched) {
+				sessionKeysTouched = false;
 				await bindRexSessionKeys(sessionId, [], client);
 			}
 
@@ -2288,7 +2288,11 @@ function rexLayoutSession(init: {
 
 					const focused = await focusBlock(blockId);
 					if (!focused.ok) {
-						await detachBlock(blockId);
+						const rolledBack = await detachBlock(blockId);
+						if (!rolledBack.ok) {
+							floatingPreviousFocus.set(blockId, previousFocusedBlockId);
+						}
+
 						return outcomeOf(focused.failure);
 					}
 
@@ -2360,16 +2364,16 @@ function rexLayoutSession(init: {
 		},
 
 		async bindSousChefKey(key, command) {
+			if (key !== null) sessionKeysTouched = true;
 			const outcome = await bindRexSousChefKey(sessionId, key, command, client);
-			if (outcome.kind === 'bound') sousChefKeyBound = true;
-			else if (outcome.kind === 'cleared') sousChefKeyBound = false;
+			if (outcome.kind === 'cleared') sessionKeysTouched = false;
 			return outcome;
 		},
 
 		async bindGlobalKeys(bindings) {
+			if (bindings.some(b => b.key !== null)) sessionKeysTouched = true;
 			const outcome = await bindRexSessionKeys(sessionId, bindings, client);
-			if (outcome.kind === 'bound') sousChefKeyBound = true;
-			else if (outcome.kind === 'cleared') sousChefKeyBound = false;
+			if (outcome.kind === 'cleared') sessionKeysTouched = false;
 			return outcome;
 		},
 
