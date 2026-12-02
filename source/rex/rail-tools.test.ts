@@ -3,12 +3,28 @@ import {fakeRex} from '../../test/helpers/fake-rex.ts';
 import type {TuiMarker} from '../tui-marker.ts';
 import {setBlockMeta} from './block-meta.ts';
 import {dedicatedSessionLabel, listBlocks} from './blocks.ts';
+import type {RexClient} from './client.ts';
+import {failed, reportedFailure, succeeded} from './failure.ts';
 import {
 	blocksInWindow,
 	findWindowOfBlock,
 	type RexSessionView,
 } from './layout-tree.ts';
 import {rexRailTools} from './rail-tools.ts';
+
+function deferred() {
+	let resolveDeferred!: () => void;
+	const promise = new Promise<void>(resolve => {
+		resolveDeferred = resolve;
+	});
+	return {promise, resolve: resolveDeferred};
+}
+
+async function flushMicrotasks(turns = 10) {
+	for (let i = 0; i < turns; i++) {
+		await Promise.resolve();
+	}
+}
 
 test('rexRailTools.restart respawns the rail block in place and waits for the new marker', async () => {
 	const fake = fakeRex({windowCols: 180, windowRows: 50});
@@ -164,7 +180,28 @@ test('rexRailTools.panes lists placed panes across pappardelle-* sessions', asyn
 	expect(lines[1]).toContain(`pappardelle-demo\t${railBlockId}`);
 });
 
-test('rexRailTools.focusLog records focused block transitions', async () => {
+function makeFocusLogTools(
+	client: RexClient,
+	options: {
+		now?: () => Date;
+		sleep?: (ms: number) => Promise<void>;
+	} = {},
+) {
+	return rexRailTools({
+		client,
+		place: {server: null, sessionId: null, blockId: null},
+		repo: () => 'demo',
+		tuiMarker: () => ({read: () => null}),
+		launchCommand: 'pappardelle',
+		isTTY: true,
+		confirm: async () => true,
+		print() {},
+		now: options.now ?? (() => new Date(1_700_000_000_000)),
+		sleep: options.sleep ?? (async () => {}),
+	});
+}
+
+async function setupTwoBlockSession() {
 	const fake = fakeRex({windowCols: 180, windowRows: 50});
 	const {sessionId, windowId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel('demo'),
@@ -174,8 +211,7 @@ test('rexRailTools.focusLog records focused block transitions', async () => {
 		{label: 'agent · DEMO-1'},
 		{sessionId},
 	);
-	expect(extraRes.ok).toBe(true);
-	if (!extraRes.ok) return;
+	if (!extraRes.ok) throw new Error('failed to create extra block');
 	const otherId = extraRes.value.block_id;
 	await fake.client.call(
 		'session.move_block',
@@ -187,37 +223,345 @@ test('rexRailTools.focusLog records focused block transitions', async () => {
 		},
 		{sessionId},
 	);
+	return {fake, sessionId, windowId, railBlockId, otherId};
+}
 
-	let nowMs = 1_700_000_000_000;
-	let step = 0;
+test('rexRailTools.focusLog emits baseline immediately and pushes focus transitions without polling', async () => {
+	const {fake, sessionId, railBlockId, otherId} = await setupTwoBlockSession();
+	const timer = deferred();
+	const sleepDurations: number[] = [];
 	const lines: string[] = [];
-	const tools = rexRailTools({
-		client: fake.client,
-		place: {server: null, sessionId: null, blockId: null},
-		repo: () => 'demo',
-		tuiMarker: () => ({read: () => null}),
-		launchCommand: 'pappardelle',
-		isTTY: true,
-		confirm: async () => true,
-		print() {},
-		now: () => new Date(nowMs),
-		async sleep(ms) {
-			nowMs += ms;
-			step++;
-			if (step === 1) {
-				await fake.client.call(
-					'session.focus_block',
-					{block_id: otherId},
-					{sessionId},
-				);
-			}
+
+	const tools = makeFocusLogTools(fake.client, {
+		sleep(ms) {
+			sleepDurations.push(ms);
+			return timer.promise;
 		},
 	});
 
-	expect(await tools.focusLog(0.25, line => lines.push(line))).toEqual({
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+
+	// Baseline emitted immediately before the duration timer resolves.
+	expect(lines).toHaveLength(1);
+	expect(lines[0]).toBe(`22:13:20.000 pappardelle-demo:${railBlockId} | `);
+	expect(sleepDurations).toEqual([5000]);
+
+	// Push-driven focus change triggers a new line without any polling loop.
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: otherId},
+		{sessionId},
+	);
+	await flushMicrotasks();
+	expect(lines).toHaveLength(2);
+	expect(lines[1]).toBe(`22:13:20.000 pappardelle-demo:${otherId} | `);
+	expect(sleepDurations).toEqual([5000]);
+
+	timer.resolve();
+	expect(await run).toEqual({kind: 'done'});
+});
+
+test('rexRailTools.focusLog tracks client connect and disconnect and ignores lost clients', async () => {
+	const {fake, sessionId, railBlockId} = await setupTwoBlockSession();
+	const timer = deferred();
+	const lines: string[] = [];
+
+	let returnLostClient = false;
+	const wrappedClient: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			callOptions?: {sessionId?: string; timeoutMs?: number},
+		) {
+			if (method === 'session.list_clients' && returnLostClient) {
+				return succeeded({
+					clients: [
+						{client_id: 'c1', connection_state: 'connected'},
+						{client_id: 'c2', connection_state: 'lost'},
+					],
+				} as T);
+			}
+
+			return fake.client.call<T>(method, args, callOptions);
+		},
+	};
+
+	const tools = makeFocusLogTools(wrappedClient, {
+		sleep: () => timer.promise,
+	});
+
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+	expect(lines).toEqual([`22:13:20.000 pappardelle-demo:${railBlockId} | `]);
+
+	fake.setClients([{client_id: 'c1', kind: 'app'}], 'client_joined');
+	await flushMicrotasks();
+	expect(lines).toHaveLength(2);
+	expect(lines[1]).toBe(
+		`22:13:20.000 pappardelle-demo:${railBlockId} | pappardelle-demo:1`,
+	);
+
+	// Lost clients do not increment the connected count.
+	returnLostClient = true;
+	fake.emitTopLevelEvent('client_changed', {});
+	await flushMicrotasks();
+	expect(lines).toHaveLength(2);
+
+	returnLostClient = false;
+	fake.setClients([], 'client_left');
+	await flushMicrotasks();
+	expect(lines).toHaveLength(3);
+	expect(lines[2]).toBe(`22:13:20.000 pappardelle-demo:${railBlockId} | `);
+
+	// Session-level client_connected also triggers a refresh.
+	fake.setClients([{client_id: 'c3', kind: 'cli'}], 'client_joined');
+	await flushMicrotasks();
+	expect(lines).toHaveLength(4);
+	expect(lines[3]).toContain(`pappardelle-demo:1`);
+	expect(sessionId).toBeTruthy();
+
+	timer.resolve();
+	expect(await run).toEqual({kind: 'done'});
+});
+
+test('rexRailTools.focusLog falls back cleanly when session.list_clients fails', async () => {
+	const {fake, railBlockId} = await setupTwoBlockSession();
+	const lines: string[] = [];
+
+	const wrappedClient: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			callOptions?: {sessionId?: string; timeoutMs?: number},
+		) {
+			if (method === 'session.list_clients') {
+				return failed(
+					reportedFailure({
+						call: method,
+						code: 'method_not_found',
+						message: 'unsupported',
+					}),
+				);
+			}
+
+			return fake.client.call<T>(method, args, callOptions);
+		},
+	};
+
+	const tools = makeFocusLogTools(wrappedClient);
+	expect(await tools.focusLog(0.1, line => lines.push(line))).toEqual({
 		kind: 'done',
 	});
-	expect(lines.length).toBeGreaterThanOrEqual(2);
+	expect(lines).toEqual([`22:13:20.000 pappardelle-demo:${railBlockId} | `]);
+});
+
+test('rexRailTools.focusLog deduplicates unchanged state and ignores block_event noise', async () => {
+	const {fake, sessionId, railBlockId, otherId} = await setupTwoBlockSession();
+	const timer = deferred();
+	const lines: string[] = [];
+
+	const tools = makeFocusLogTools(fake.client, {
+		sleep: () => timer.promise,
+	});
+
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+	expect(lines).toHaveLength(1);
+
+	// Layout resize emits session_view_changed without changing focus or clients.
+	fake.dragBorder(sessionId, 'horizontal', railBlockId, otherId, 0.3);
+	await flushMicrotasks();
+	expect(lines).toHaveLength(1);
+
+	// Focusing the already-focused block produces no duplicate line.
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: railBlockId},
+		{sessionId},
+	);
+	await flushMicrotasks();
+	expect(lines).toHaveLength(1);
+
+	// Unrelated block_event traffic does not even trigger a snapshot RPC.
+	const callsBeforeNoise = fake.calls.length;
+	fake.reportStatus(sessionId, railBlockId, [
+		{id: '', state: 'running', updated_at: '2026-01-01T00:00:00Z'},
+	]);
+	await flushMicrotasks();
+	expect(fake.calls.length).toBe(callsBeforeNoise);
+	expect(lines).toHaveLength(1);
+
+	timer.resolve();
+	expect(await run).toEqual({kind: 'done'});
+});
+
+test('rexRailTools.focusLog coalesces concurrent event bursts without dropping final state', async () => {
+	const {fake, sessionId, railBlockId, otherId} = await setupTwoBlockSession();
+	const timer = deferred();
+	const lines: string[] = [];
+
+	let gateFirstRefresh: ReturnType<typeof deferred> | null = null;
+	let listCalls = 0;
+	const wrappedClient: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			callOptions?: {sessionId?: string; timeoutMs?: number},
+		) {
+			if (method === 'session.list') {
+				listCalls++;
+				// Pause the first event-triggered refresh (call #2) so burst events arrive mid-flight.
+				if (listCalls === 2 && gateFirstRefresh) {
+					await gateFirstRefresh.promise;
+				}
+			}
+
+			return fake.client.call<T>(method, args, callOptions);
+		},
+	};
+
+	const tools = makeFocusLogTools(wrappedClient, {
+		sleep: () => timer.promise,
+	});
+
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+	expect(lines).toHaveLength(1);
+
+	gateFirstRefresh = deferred();
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: otherId},
+		{sessionId},
+	);
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: railBlockId},
+		{sessionId},
+	);
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: otherId},
+		{sessionId},
+	);
+
+	// While refresh #1 is paused, no overlapping session.list was started.
+	expect(listCalls).toBe(2);
+
+	gateFirstRefresh.resolve();
+	await flushMicrotasks(20);
+
+	// Only one follow-up dirty pass ran, and the final state was emitted.
+	expect(listCalls).toBe(3);
+	expect(lines.at(-1)).toBe(`22:13:20.000 pappardelle-demo:${otherId} | `);
+
+	timer.resolve();
+	expect(await run).toEqual({kind: 'done'});
+});
+
+test('rexRailTools.focusLog reconnects once after stream drop and keeps logging', async () => {
+	const {fake, sessionId, railBlockId, otherId} = await setupTwoBlockSession();
+	const timer = deferred();
+	const lines: string[] = [];
+
+	const tools = makeFocusLogTools(fake.client, {
+		sleep: () => timer.promise,
+	});
+
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+	expect(lines).toHaveLength(1);
+
+	// Drop the stream once: focusLog reconnects and takes a fresh snapshot.
+	fake.dropStreams();
+	await flushMicrotasks();
+
+	// Subsequent events arrive on the reconnected stream.
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: otherId},
+		{sessionId},
+	);
+	await flushMicrotasks();
+	expect(lines).toHaveLength(2);
 	expect(lines[0]).toContain(`pappardelle-demo:${railBlockId}`);
 	expect(lines[1]).toContain(`pappardelle-demo:${otherId}`);
+
+	timer.resolve();
+	expect(await run).toEqual({kind: 'done'});
+});
+
+test('rexRailTools.focusLog fails on a second stream drop before the deadline', async () => {
+	const {fake} = await setupTwoBlockSession();
+	const timer = deferred();
+	const lines: string[] = [];
+
+	const tools = makeFocusLogTools(fake.client, {
+		sleep: () => timer.promise,
+	});
+
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+
+	// First drop reconnects.
+	fake.dropStreams();
+	await flushMicrotasks();
+
+	// Second drop fails immediately without waiting for the duration timer.
+	fake.dropStreams();
+	const outcome = await run;
+	expect(outcome.kind).toBe('failed');
+	if (outcome.kind === 'failed') {
+		expect(outcome.reason).toContain('dropped');
+	}
+});
+
+test('rexRailTools.focusLog closes its event stream cleanly when duration elapses', async () => {
+	const {fake, sessionId, otherId} = await setupTwoBlockSession();
+	const timer = deferred();
+	const lines: string[] = [];
+	let openStreams = 0;
+	let closeCalls = 0;
+
+	const wrappedClient: RexClient = {
+		...fake.client,
+		streamEvents(options, handlers) {
+			openStreams++;
+			const inner = fake.client.streamEvents(options, handlers);
+			return {
+				close() {
+					closeCalls++;
+					inner.close();
+				},
+			};
+		},
+	};
+
+	const tools = makeFocusLogTools(wrappedClient, {
+		sleep: () => timer.promise,
+	});
+
+	const run = tools.focusLog(5, line => lines.push(line));
+	await flushMicrotasks();
+	expect(openStreams).toBe(1);
+	expect(closeCalls).toBe(0);
+
+	timer.resolve();
+	expect(await run).toEqual({kind: 'done'});
+	expect(closeCalls).toBe(1);
+
+	// Events after completion do not emit lines or call Rex.
+	const callsAfterDone = fake.calls.length;
+	await fake.client.call(
+		'session.focus_block',
+		{block_id: otherId},
+		{sessionId},
+	);
+	await flushMicrotasks();
+	expect(lines).toHaveLength(1);
+	expect(fake.calls.length).toBe(callsAfterDone + 1);
 });
