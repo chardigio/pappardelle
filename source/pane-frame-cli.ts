@@ -20,7 +20,7 @@ import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
-import {PtyProcess, windowSize, type WindowSize} from './pty.ts';
+import {PtyProcess, setWindowSize, windowSize, type WindowSize} from './pty.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
@@ -50,6 +50,42 @@ const awaitsCommand = args.includes('--await');
 const titleFlag = args.indexOf('--title');
 const outerSocket = (process.env['TMUX'] ?? '').split(',')[0] ?? '';
 const paneId = process.env['TMUX_PANE'] ?? '';
+
+// The renderer puts the size it read on starting back on the frame's pty, so
+// a pane resized while the frame started, as the rail's split layout and an
+// attaching client both do, kept its old size there. tmux has the pane's own.
+// Its answer can be stale by the time it's written, if the pane was resized
+// again meanwhile, so it's asked again until the pty agrees.
+async function takePaneSize(): Promise<void> {
+	if (!outerSocket || !paneId) return;
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const query = Bun.spawn(
+			[
+				'tmux',
+				'-S',
+				outerSocket,
+				'display-message',
+				'-p',
+				'-t',
+				paneId,
+				'#{pane_width} #{pane_height}',
+			],
+			{stdout: 'pipe', stderr: 'ignore'},
+		);
+		const answer = await new Response(query.stdout).text();
+		const [cols = 0, rows = 0] = answer.trim().split(' ').map(Number);
+		const own = windowSize(0);
+		if (!own || cols <= 0 || rows <= 0) return;
+		if (own.cols === cols && own.rows === rows) return;
+		setWindowSize(0, {
+			cols,
+			rows,
+			xPixels: own.cols > 0 ? Math.round((cols * own.xPixels) / own.cols) : 0,
+			yPixels: own.rows > 0 ? Math.round((rows * own.yPixels) / own.rows) : 0,
+		});
+		process.kill(process.pid, 'SIGWINCH');
+	}
+}
 
 function outerTmux(tmuxArgs: string[]): string {
 	if (!outerSocket || !paneId) return '';
@@ -105,6 +141,8 @@ const renderer = await createCliRenderer({
 	exitSignals: [],
 	maxFps: 120,
 });
+// eslint-disable-next-line unicorn/prefer-top-level-await -- The frame draws while tmux answers.
+await takePaneSize();
 const frame = new BoxRenderable(renderer, {
 	id: 'frame',
 	width: '100%',

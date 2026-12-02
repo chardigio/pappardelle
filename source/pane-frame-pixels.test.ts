@@ -62,7 +62,7 @@ function ttySize(tty: string): WindowSize | undefined {
 
 async function innerPaneSize(xPixels: number): Promise<WindowSize | undefined> {
 	let size: WindowSize | undefined;
-	for (let attempt = 0; attempt < 80 && size?.xPixels !== xPixels; attempt++) {
+	for (let attempt = 0; attempt < 400 && size?.xPixels !== xPixels; attempt++) {
 		await delay(50);
 		size = ttySize(
 			tmux(inner, 'display-message', '-p', '-t', '=x:', '#{pane_tty}'),
@@ -137,4 +137,7 @@ tmuxTest(
 			closeSync(client.slave);
 		}
 	},
+	// The frame compiles its pty shim as it starts, which takes seconds on a
+	// slow CI runner.
+	30_000,
 );

@@ -158,7 +158,12 @@ export function openPty(size: WindowSize): Pty {
 
 /** Resizes the pty; its program gets SIGWINCH. */
 export function resizePty(pty: Pty, size: WindowSize): void {
-	libc().pty_set_size(pty.master, ptr(toWords(size)));
+	setWindowSize(pty.master, size);
+}
+
+/** Sets the size of the terminal `fd` is; its foreground gets SIGWINCH. */
+export function setWindowSize(fd: number, size: WindowSize): void {
+	libc().pty_set_size(fd, ptr(toWords(size)));
 }
 
 /**

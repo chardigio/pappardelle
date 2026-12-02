@@ -35,6 +35,9 @@ afterAll(() => {
 });
 
 const ESC = '\u001B';
+// Each proxy compiles its pty shim as it starts, which takes seconds on a
+// slow CI runner.
+const PROXY_TEST_TIMEOUT_MS = 30_000;
 const pixels = Buffer.from('abcd').toString('base64');
 // An upload in two chunks, wrapped for tmux the way timg wraps it.
 const program = String.raw`printf '\033Ptmux;\033\033_Ga=T,i=9,f=100,m=1;${pixels.slice(0, 4)}\033\033\\\033\\'
@@ -62,7 +65,7 @@ async function runProxied(session: string, filesFlag: boolean) {
 	);
 	tmux('pipe-pane', '-O', '-t', `=${session}:`, `cat > ${output}`);
 	let text = '';
-	for (let attempt = 0; attempt < 80; attempt++) {
+	for (let attempt = 0; attempt < 400; attempt++) {
 		await delay(50);
 		text = existsSync(output) ? readFileSync(output, 'latin1') : '';
 		if (text.includes(`${ESC}\\`)) break;
@@ -71,7 +74,7 @@ async function runProxied(session: string, filesFlag: boolean) {
 	return {
 		text: text.replaceAll(`${ESC}${ESC}`, ESC),
 		async status() {
-			for (let attempt = 0; attempt < 80 && !existsSync(done); attempt++)
+			for (let attempt = 0; attempt < 400 && !existsSync(done); attempt++)
 				await delay(50);
 			return readFileSync(done, 'utf8').trim();
 		},
@@ -89,6 +92,7 @@ tmuxTest(
 		expect(readFileSync(file, 'utf8')).toBe('abcd');
 		expect(await status()).toBe('7');
 	},
+	PROXY_TEST_TIMEOUT_MS,
 );
 
 tmuxTest(
@@ -98,6 +102,7 @@ tmuxTest(
 		expect(text).toContain(`${ESC}_Ga=T,i=9,f=100,m=1;${pixels.slice(0, 4)}`);
 		expect(text).not.toContain('t=f');
 	},
+	PROXY_TEST_TIMEOUT_MS,
 );
 
 tmuxTest(
@@ -125,4 +130,5 @@ tmuxTest(
 			spawnSync('pgrep', ['-f', `/bin/sh ${dir}/respawned.sh`]).status,
 		).not.toBe(0);
 	},
+	PROXY_TEST_TIMEOUT_MS,
 );
