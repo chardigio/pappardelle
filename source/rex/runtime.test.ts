@@ -15,6 +15,7 @@ import {readStatus} from '../../test/helpers/tmux-status.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {named} from '../agent-keys.ts';
+import {parseAgentScreen} from '../agent-screen.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
@@ -23,6 +24,7 @@ import {
 	agentBlockLabel,
 	blockOwnsRepo,
 	companionBlockLabel,
+	expandVtCursorForward,
 	parseBlockLabel,
 	splitBlockLabel,
 } from './blocks.ts';
@@ -325,6 +327,64 @@ test('missing rex binary reports unavailable with install hint', async () => {
 	);
 	expect(res.kind).toBe('unavailable');
 	expect(res.kind === 'unavailable' && res.reason).toContain(REX_INSTALL_HINT);
+});
+
+test('rex expands CSI n C cursor-forward gaps in vt capture so multi-tab questions parse', async () => {
+	expect(
+		expandVtCursorForward(
+			'←\u001B[1C☐\u001B[1CBase\u001B[1Cbranch\u001B[2C☐\u001B[1CTurn\u001B[1Cend\u001B[C☐\u001B[0CWhere',
+		),
+	).toBe('← ☐ Base branch  ☐ Turn end ☐ Where');
+
+	const fake = fakeRex();
+	const {runtime, space} = harness(fake.client);
+	await runtime.ensureAgent(space, {
+		kind: 'start',
+		prepare: async () => ({
+			kind: 'prepared',
+			launch: {command: 'claude', reportExit: false, cwd: '/w', env: {}},
+		}),
+	});
+	const session = [...fake.sessions.values()][0];
+	const block = session ? [...session.blocks.values()][0] : undefined;
+	expect(block).toBeDefined();
+	if (!block) return;
+	// Simulate Rex's `vt` formatter encoding spaces as CSI n C cursor-forward.
+	block.screen = [
+		'\u001B[2m←\u001B[0m\u001B[1C\u001B[1m☐\u001B[1CBase\u001B[1Cbranch\u001B[0m\u001B[2C☐\u001B[1CTurn\u001B[1Cend\u001B[2C☐\u001B[1CWhere\u001B[2C☐\u001B[1CPace\u001B[2C✔\u001B[1CSubmit\u001B[1C→',
+		'',
+		'Which\u001B[1Cbase\u001B[1Cbranch?',
+		'',
+		'❯\u001B[1C1.\u001B[1Cmain',
+		'\u001B[4CBranch\u001B[1Coff\u001B[1Corigin/main',
+		'\u001B[2C2.\u001B[1CSTE-86',
+		'\u001B[4CStack\u001B[1Con\u001B[1CSTE-86',
+		'\u001B[2C3.\u001B[1COff\u001B[1Cmain',
+		'\u001B[4CFresh\u001B[1Cbranch',
+		'',
+		'Enter\u001B[1Cto\u001B[1Cselect\u001B[1C·\u001B[1C↑/↓\u001B[1Cto\u001B[1Cnavigate\u001B[1C·\u001B[1CEsc\u001B[1Cto\u001B[1Ccancel',
+	].join('\n');
+
+	const cap = await runtime.capture(space, 30);
+	expect(cap.kind).toBe('screen');
+	if (cap.kind !== 'screen') return;
+	expect(cap.text).not.toContain('\u001B[1C');
+	expect(cap.text).not.toContain('\u001B[2C');
+
+	const parsed = parseAgentScreen(cap.text, new Date(), {styled: cap.styled});
+	expect(parsed.question).not.toBeNull();
+	expect(parsed.question?.tabs).toEqual([
+		'Base branch',
+		'Turn end',
+		'Where',
+		'Pace',
+	]);
+	expect(parsed.question?.question).toBe('Which base branch?');
+	expect(parsed.question?.options.map(o => o.label)).toEqual([
+		'main',
+		'STE-86',
+		'Off main',
+	]);
 });
 
 (process.env[TEST_REAL_REX] ? test : test.skip)(
