@@ -858,7 +858,11 @@ async function promptHook(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	deps: SuperviseDeps,
 ): Promise<ClaudeSessionState | null> {
-	if (report.permission?.source === 'agy' || report.app === 'antigravity') {
+	if (
+		report.permission?.source === 'agy' ||
+		report.permission?.kind === 'plan_approval' ||
+		report.app === 'antigravity'
+	) {
 		return null;
 	}
 

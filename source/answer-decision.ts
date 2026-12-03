@@ -390,8 +390,8 @@ export function decideAnswer(
 			return {
 				kind: 'error',
 				exit: POLICY_REFUSED_EXIT,
-				message: `The cursor on ${key}'s plan approval is on "${selected.label}"; move it off the feedback row or press Escape`,
-				entry: {...entry, verdict: 'refused: cursor on plan feedback row'},
+				message: `The cursor on ${key}'s plan approval is on "${selected.label}"; move it off that row or press Escape`,
+				entry: {...entry, verdict: 'refused: cursor on non-approval plan row'},
 			};
 		}
 

@@ -1249,7 +1249,7 @@ test('Claude ExitPlanMode dialog parses as plan_approval with clean options and 
 			{
 				number: 2,
 				label: 'Yes, manually approve edits',
-				kind: 'approve_always',
+				kind: 'approve_once',
 				selected: false,
 			},
 			{
@@ -1301,9 +1301,31 @@ test('narrow ExitPlanMode dialog reassembles wrapped question, option and footer
 			'approve_always',
 		],
 		[2, 'Yes, auto-accept edits', 'approve_always'],
-		[3, 'Yes, manually approve edits', 'approve_always'],
+		[3, 'Yes, manually approve edits', 'approve_once'],
 		[4, 'Tell Claude what to change', 'other'],
 	]);
+
+	// Footer wrapped right after `·` and across 3 lines still reconstructs planPath.
+	for (const footer of [
+		['   ctrl+g to edit in Nvim ·', '     ~/.claude/plans/after-dot.md'],
+		['   ctrl+g to edit in Nvim', '     · ~/.claude/plans/before-dot.md'],
+		[
+			'   ctrl+g to edit in Nvim ·',
+			'     ~/.claude/plans/',
+			'     three-line-wrap.md',
+		],
+	]) {
+		const wrapped = [
+			'  ──────────────────────────────────────────',
+			'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+			'   ❯ 1. Yes, manually approve edits',
+			...footer,
+			'───────────────────────────────── qa-space ─',
+		].join('\n');
+		const result = parseAgentScreen(wrapped, NOW, {styled: true});
+		expect(result.permission?.kind).toBe('plan_approval');
+		expect(result.permission?.planPath).toMatch(/^~\/\.claude\/plans\/.+\.md$/);
+	}
 });
 
 test('plan-approval text in scrollback or a Bash prompt never spoofs plan_approval', () => {
@@ -1356,6 +1378,17 @@ test('plan-approval text in scrollback or a Bash prompt never spoofs plan_approv
 		'   ❯ 1. Yes, manually approve edits',
 	].join('\n');
 	expect(parseAgentScreen(truncated, NOW, {styled: true}).permission).toBe(
+		null,
+	);
+
+	// `Esc to cancel` footer (tool prompts, not ExitPlanMode) is rejected.
+	const escFooter = [
+		'  ──────────────────────────────────────────',
+		'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+		'   ❯ 1. Yes, manually approve edits',
+		' Esc to cancel · Tab to amend',
+	].join('\n');
+	expect(parseAgentScreen(escFooter, NOW, {styled: true}).permission).toBe(
 		null,
 	);
 });

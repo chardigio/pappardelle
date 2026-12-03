@@ -9,6 +9,7 @@ import {
 	runSuperviseCommand,
 	type SuperviseDeps,
 } from './supervise-command.ts';
+import {formatChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
@@ -1650,7 +1651,7 @@ test('plan-approval prompt relays Yes options without classifier, hook wait, or 
 	expect(feedback.pressed).toEqual([]);
 	expect(feedback.err[0]).toContain("isn't a plan approval option");
 
-	// Cursor already on option 3 (feedback row) refuses numeric approval.
+	// Cursor already on option 3 (non-approval row) refuses numeric approval.
 	const onFeedback = planScreen
 		.replace('   ❯ 1.', '     1.')
 		.replace('     3.', '   ❯ 3.');
@@ -1659,12 +1660,28 @@ test('plan-approval prompt relays Yes options without classifier, hook wait, or 
 		POLICY_REFUSED_EXIT,
 	);
 	expect(cursorGuard.pressed).toEqual([]);
-	expect(cursorGuard.err[0]).toContain('feedback row');
+	expect(cursorGuard.err[0]).toContain('move it off that row');
 
 	// Escape dismisses the dialog cleanly.
 	const esc = harness([planScreen]);
 	expect(await esc.run('answer', 'STA-1', '--keys', 'Escape')).toBe(0);
 	expect(esc.pressed).toEqual([['Escape']]);
+
+	// formatState and formatChange show planPath without a blank command line.
+	const stateH = harness([planScreen]);
+	expect(await stateH.run('state', 'STA-1', '--json')).toBe(0);
+	const report = JSON.parse(stateH.out[0]!) as AgentStateReport;
+	expect(formatState(report)).toContain(
+		'Plan approval\n~/.claude/plans/logical-growing-sutton.md\n  1. Yes, and switch to BYPASS PERMISSIONS',
+	);
+	expect(
+		formatChange({
+			key: 'STA-1',
+			from: 'working',
+			to: 'permission',
+			permission: report.permission,
+		}),
+	).toContain('  Plan approval: ~/.claude/plans/logical-growing-sutton.md\n');
 });
 
 test('plan-approval highlight-only digit follows up with Enter, but stops if options changed', async () => {

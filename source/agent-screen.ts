@@ -188,10 +188,10 @@ const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) .+\?\s*$/;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
 const PLAN_APPROVAL_QUESTION =
 	/^Claude has written up a plan and is ready to execute\.\s+Would you like to proceed\?$/;
-const PLAN_APPROVAL_OPTION =
-	/^Yes,\s+(?:and\b|clear context\b|auto-accept\b|manually approve\b|proceed\b)/i;
+const PLAN_APPROVAL_OPTION = /^Yes,\s+(?:and\b|clear context\b|auto-accept\b)/i;
+const PLAN_APPROVAL_ONCE = /^Yes,\s+(?:proceed|manually approve edits)$/i;
 const PLAN_APPROVAL_HINT = /^\s*shift\+tab\b/i;
-const PLAN_APPROVAL_FOOTER = /^\s*ctrl\+g to edit\b(?:[^·]*·\s*(.+?))?\s*$/i;
+const PLAN_APPROVAL_FOOTER = /^\s*ctrl\+g to edit\b/i;
 const OPTION = /^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$/;
 // Claude's working line: `* Caramelizing… (5s · thinking)`, and for its
 // first seconds just `· Warping…`. The line after a turn, `✻ Cogitated for
@@ -345,10 +345,8 @@ function readOptions(
 			// A permission option's label wraps onto the lines under it. A
 			// question's options have descriptions there instead.
 			if (last && line.trim() && !RULE.test(line)) {
-				if (joinWrapped) {
-					last.label = `${last.label} ${line.trim()}`;
-					last.kind = optionKind(last.label);
-				} else
+				if (joinWrapped) last.label = `${last.label} ${line.trim()}`;
+				else
 					last.description = [last.description, line.trim()]
 						.filter(Boolean)
 						.join(' ');
@@ -835,7 +833,7 @@ function parseAgySubagentBanner(
 }
 
 function planOptionKind(label: string): OptionKind {
-	if (label === 'Yes, proceed') return 'approve_once';
+	if (PLAN_APPROVAL_ONCE.test(label)) return 'approve_once';
 	if (PLAN_APPROVAL_OPTION.test(label)) return 'approve_always';
 	if (/^No\b/.test(label)) return 'deny';
 	return 'other';
@@ -849,14 +847,13 @@ function planOptionKind(label: string): OptionKind {
 function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 	const leadAt = lastIndex(lines, line => PLAN_APPROVAL_LEAD.test(line));
 	if (leadAt === -1) return null;
-	// Require a horizontal rule immediately above the lead (skipping blanks).
+	// A real ExitPlanMode dialog sits directly under its top divider rule.
 	const aboveLead = lastIndex(
 		lines.slice(0, leadAt),
 		line => line.trim() !== '',
 	);
 	if (aboveLead === -1 || !RULE.test(lines[aboveLead]!)) return null;
 
-	// Reassemble the question across wrapped lines until `?`.
 	let questionEnd = -1;
 	const questionParts: string[] = [];
 	for (
@@ -892,8 +889,8 @@ function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 	const firstOptionAt = questionEnd + 1 + firstOptionRel;
 	if (!/^\s*(?:❯\s*)?1\.\s/.test(lines[firstOptionAt]!)) return null;
 
-	// Find where the option list ends. Require a real footer or bottom rule so
-	// a menu truncated off the bottom of the screen is never treated as complete.
+	// Require a footer or bottom rule so a menu truncated off the bottom of the
+	// screen is never treated as complete.
 	let stopAt = lines.length;
 	for (let index = firstOptionAt; index < lines.length; index++) {
 		const line = lines[index]!;
@@ -909,58 +906,53 @@ function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 
 	if (stopAt === lines.length) return null;
 
-	// Strict bottom allowlist: only the edit footer (with at most one wrapped
-	// continuation line), Esc to cancel, at most one bottom rule (e.g.
-	// `──── RXAI-652 ─`), and blank lines may follow.
-	let planPath = '';
-	let sawFooter = false;
-	let footerWrapped = false;
+	// Fail closed: only the edit footer (up to 2 wrapped continuation lines),
+	// at most one bottom session rule, and blank lines may follow the options.
+	const footerLines: string[] = [];
+	let footerClosed = false;
 	let ruleCount = 0;
 	for (const line of lines.slice(stopAt)) {
 		if (!line.trim()) {
-			if (sawFooter) footerWrapped = true;
+			if (footerLines.length > 0) footerClosed = true;
 			continue;
 		}
 
-		const footerMatch = PLAN_APPROVAL_FOOTER.exec(line);
-		if (footerMatch && !sawFooter) {
-			sawFooter = true;
-			if (footerMatch[1]) planPath = footerMatch[1].trim();
-			continue;
-		}
-
-		if (/^\s*Esc to cancel/.test(line)) {
-			if (sawFooter) footerWrapped = true;
+		if (PLAN_APPROVAL_FOOTER.test(line) && footerLines.length === 0) {
+			footerLines.push(line.trim());
 			continue;
 		}
 
 		if (INPUT_RULE.test(line) && ruleCount === 0) {
 			ruleCount++;
-			if (sawFooter) footerWrapped = true;
+			if (footerLines.length > 0) footerClosed = true;
 			continue;
 		}
 
 		if (
-			sawFooter &&
-			!footerWrapped &&
+			footerLines.length > 0 &&
+			footerLines.length < 3 &&
+			!footerClosed &&
 			ruleCount === 0 &&
 			/^\s+\S/.test(line) &&
 			!OPTION.test(line) &&
 			!PROMPT_QUESTION.test(line)
 		) {
-			footerWrapped = true;
-			const trimmed = line.trim();
-			if (planPath) planPath += trimmed;
-			else if (trimmed.includes('·'))
-				planPath = trimmed.slice(trimmed.indexOf('·') + 1).trim();
+			footerLines.push(line.trim());
 			continue;
 		}
 
 		return null;
 	}
 
-	// Strip `shift+tab ...` hint lines (and any wrapped continuation) before
-	// delegating to readOptions so hints aren't glued onto option labels.
+	let planPath = '';
+	const sepIndex = footerLines.findIndex(line => line.includes('·'));
+	if (sepIndex !== -1) {
+		const firstPart = footerLines[sepIndex]!.slice(
+			footerLines[sepIndex]!.indexOf('·') + 1,
+		).trim();
+		planPath = [firstPart, ...footerLines.slice(sepIndex + 1)].join('');
+	}
+
 	const optionLines: string[] = [];
 	let inHint = false;
 	for (const line of lines.slice(firstOptionAt, stopAt)) {
