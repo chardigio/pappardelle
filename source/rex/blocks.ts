@@ -597,6 +597,44 @@ const TAIL_BLOB_BYTES = 262_144;
 const DEFAULT_ROWS = 24;
 
 /**
+ * Expand CSI CUF (`ESC[nC` / `ESC[C`) cursor-forward sequences into spaces so
+ * `stripVTControlCharacters` preserves blank-cell gaps emitted by Rex's `vt`
+ * formatter (matching `tmux capture-pane -e`, which writes literal spaces).
+ */
+export function expandVtCursorForward(vt: string): string {
+	let out = '';
+	let index = 0;
+	while (index < vt.length) {
+		const start = vt.indexOf('\u001B[', index);
+		if (start === -1) {
+			out += vt.slice(index);
+			break;
+		}
+
+		let cursor = start + 2;
+		while (cursor < vt.length) {
+			const code = vt.codePointAt(cursor) ?? 0;
+			if (code < 0x30 || code > 0x39) break;
+			cursor++;
+		}
+
+		if (cursor < vt.length && vt[cursor] === 'C') {
+			out += vt.slice(index, start);
+			const digits = vt.slice(start + 2, cursor);
+			const parsed = digits === '' ? 1 : Number(digits);
+			const count = Math.min(parsed === 0 ? 1 : parsed, 1024);
+			out += ' '.repeat(count);
+			index = cursor + 1;
+		} else {
+			out += vt.slice(index, start + 2);
+			index = start + 2;
+		}
+	}
+
+	return out;
+}
+
+/**
  * Read a terminal block's visible screen plus `lines` of scrollback above it.
  * Uses `max_bytes` + `blob_read` from the tail so huge scrollbacks never fail
  * with `too_large`.
@@ -658,7 +696,8 @@ export async function readBlockScreen(
 		raw = chunks.join('');
 	}
 
-	const normalized = raw.replaceAll('\r\n', '\n');
+	const expanded = options.format === 'vt' ? expandVtCursorForward(raw) : raw;
+	const normalized = expanded.replaceAll('\r\n', '\n');
 	const rows =
 		sized.ok && sized.value.rows > 0 ? sized.value.rows : DEFAULT_ROWS;
 	const keep = Math.max(1, rows + Math.max(0, options.lines));
