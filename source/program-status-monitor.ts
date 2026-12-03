@@ -176,6 +176,11 @@ export interface ProgramStatusSnapshot {
 	pane: StatusPane;
 	authoritative: boolean;
 	exited: boolean;
+	/**
+	 * The launch wrapper's prompt mark (OSC 133;A) came after the last status
+	 * report: the agent ended and its pane is back at the shell.
+	 */
+	atShell: boolean;
 	updatedAt: number;
 	records: ProgramReport[];
 	info: ProgramStatusInfo;
@@ -203,6 +208,7 @@ export function checkedProgramSnapshot(
 			!Array.isArray(value.records) ||
 			value.records.length > 256 ||
 			typeof value.exited !== 'boolean' ||
+			typeof value.atShell !== 'boolean' ||
 			!Number.isFinite(value.updatedAt)
 		)
 			return null;
@@ -431,6 +437,7 @@ export function monitorPane(
 	const store = new ProgramStatusStore();
 	let changed = false;
 	let exited = false;
+	let atShell = false;
 	let stopped = false;
 	let traceBytes = 0;
 	const publish = () => {
@@ -441,6 +448,7 @@ export function monitorPane(
 			pane,
 			authoritative: store.authoritative,
 			exited,
+			atShell,
 			updatedAt: Date.now(),
 			records: store.records(),
 			info: store.status(),
@@ -469,6 +477,7 @@ export function monitorPane(
 		}
 		trace(event);
 		if (event.type === 'query') return;
+		atShell = event.type === 'prompt';
 		if (event.type === 'report') store.apply(event.report);
 		else if (event.type === 'prompt') {
 			store.processExit();

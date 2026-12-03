@@ -70,6 +70,7 @@ export function agentFactsOf(
 					info: picked.info,
 					authoritative: true,
 					exited,
+					atShell: false,
 					generation: block.block_id,
 					updatedAt: picked.updatedAt,
 				}
@@ -111,6 +112,7 @@ export function rexRuntime(deps: {
 			info: snapshot.info,
 			authoritative: snapshot.authoritative,
 			exited: snapshot.exited,
+			atShell: snapshot.atShell,
 			generation: snapshot.pane.generation,
 			updatedAt: snapshot.updatedAt,
 		};

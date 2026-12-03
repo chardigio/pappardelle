@@ -251,8 +251,12 @@ test('space_highlight passes focus on only when asked', () => {
 	expect(cli('space_highlight', {key: 'STA-1'}).flags.focus).toBeFalsy();
 });
 
-test('space_send sends its text on stdin and prepends [from sender] except on command prefixes', () => {
-	const {args, stdin} = call('space_send', {key: 'STA-1', text: "don't -x"});
+test('space_send types exactly what it is given, slash commands included', () => {
+	const {args, stdin} = call(
+		'space_send',
+		{key: 'STA-1', text: "don't -x"},
+		{sender: 'STA-2'},
+	);
 	expect(parseSendArgs(args)).toStrictEqual({
 		key: 'STA-1',
 		text: '',
@@ -260,22 +264,15 @@ test('space_send sends its text on stdin and prepends [from sender] except on co
 		force: false,
 	});
 	expect(stdin).toBe("don't -x");
-
 	expect(
-		call('space_send', {key: 'STA-2', text: 'hello'}, {sender: 'STA-1'}).stdin,
-	).toBe('[from STA-1] hello');
-	for (const raw of [
-		'/clear',
-		'/do-with-plan STA-1',
-		' /compact',
-		'$skill',
-		'!ls',
-		'#note',
-	]) {
-		expect(
-			call('space_send', {key: 'STA-2', text: raw}, {sender: 'STA-1'}).stdin,
-		).toBe(raw);
-	}
+		call('space_send', {key: 'STA-2', text: '/clear'}, {sender: 'STA-1'}).stdin,
+	).toBe('/clear');
+});
+
+test('space_message refuses to send without knowing the sending space', () => {
+	expect(() => call('space_message', {key: 'STA-2', text: 'hi'})).toThrow(
+		/which space is sending/,
+	);
 });
 
 test('space_press_keys sends repeated --keys', () => {

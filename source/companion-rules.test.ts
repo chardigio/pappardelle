@@ -153,12 +153,9 @@ test('wrapper commands still detect agy and write space identity and role-approp
 		'utf8',
 	);
 	expect(workerRule).toMatch(/space STA-42 \(repo pappardelle\)/);
-	expect(workerRule).toMatch(/space_send/);
-	expect(workerRule).toMatch(/spaces_list/);
-	expect(workerRule).toMatch(
-		/sous-chef in the main checkout \(space key `main`\)/,
-	);
-	expect(workerRule).not.toMatch(/use SendMessage|reach it with SendMessage/i);
+	expect(workerRule).toMatch(/use `space_message` with its space key/);
+	expect(workerRule).toMatch(/reach it with `space_message` to `main`/);
+	expect(workerRule).not.toMatch(/SendMessage|space_send/);
 
 	const {tree: mainTree} = worktree();
 	await installAgentRules('/usr/local/bin/agy', mainTree, {
@@ -175,8 +172,9 @@ test('wrapper commands still detect agy and write space identity and role-approp
 	);
 	expect(mainRule).toMatch(/space_watch/);
 	expect(mainRule).toMatch(/space_answer/);
-	expect(mainRule).toMatch(/space_send/);
-	expect(mainRule).not.toMatch(/use SendMessage|reach it with SendMessage/i);
+	expect(mainRule).toMatch(/use `space_message` with its space key/);
+	expect(mainRule).not.toMatch(/reach it with `space_message` to `main`/);
+	expect(mainRule).not.toMatch(/SendMessage|space_send/);
 
 	const script = path.join(
 		import.meta.dirname,

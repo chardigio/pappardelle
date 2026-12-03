@@ -83,6 +83,12 @@ import {
 	type SpaceChange,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {
+	deliverSpaceMessage,
+	formatSpaceMessage,
+	type NativeChannel,
+	type SpaceMessageOutcome,
+} from './space-message.ts';
 
 export {
 	formatState,
@@ -117,6 +123,11 @@ export type SuperviseDeps = {
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForStatusChange: (ms: number) => Promise<void>;
 	send: (key: string, text: string) => Promise<SendOutcome>;
+	/** The receiving space's own channel for a message from `sender`, if any. */
+	messageChannel: (
+		key: string,
+		sender: string,
+	) => Promise<NativeChannel | null>;
 	sendKeys: (
 		key: string,
 		keys: readonly AgentKey[],
@@ -1432,6 +1443,50 @@ async function execute(
 			return 0;
 		}
 
+		case 'message': {
+			const key = deps.resolveKey(command.key);
+			const text = command.text ?? deps.readStdin();
+			if (!text)
+				throw new SuperviseUsageError(
+					'message needs text, as an argument or on stdin',
+				);
+			const read = await readState(key, deps, {quota: 'never'});
+			if (read.kind === 'unavailable')
+				return reportNotAsked(notAsked(key, read), deps);
+			const body = formatSpaceMessage(command.from, text);
+			let fallback = '';
+			const outcome = await deliverSpaceMessage(read.report, body, {
+				channel: await deps.messageChannel(key, command.from),
+				send: async typed => deps.send(key, typed),
+				onUnavailable(channel, reason) {
+					fallback = ` (${channel} unavailable: ${reason})`;
+				},
+			});
+			// A Codex caller's environment names no space, so the log takes the
+			// sender the message is tagged with.
+			log(
+				{
+					action: 'message',
+					key,
+					sent: body,
+					detail: messageDetail(outcome) + fallback,
+				},
+				command.from,
+			);
+			const problem = messageProblem(outcome, key);
+			if (problem) {
+				deps.err(problem);
+				return 1;
+			}
+
+			deps.out(
+				outcome.kind === 'delivered'
+					? `Delivered to ${key} through ${outcome.channel}`
+					: `Typed into ${key}'s input box and sent`,
+			);
+			return 0;
+		}
+
 		case 'schedule': {
 			const key = deps.resolveKey(command.key);
 			const job = await newJob(key, command.request, deps);
@@ -1663,4 +1718,75 @@ export async function runSuperviseCommand(
 export function defaultReadStdin(): string | undefined {
 	if (process.stdin.isTTY) return undefined;
 	return readFileSync(0, 'utf8').replace(/\n$/, '');
+}
+
+function messageDetail(outcome: SpaceMessageOutcome): string {
+	switch (outcome.kind) {
+		case 'delivered': {
+			return outcome.channel;
+		}
+
+		case 'sent': {
+			return 'sent';
+		}
+
+		case 'channel-failed': {
+			return `${outcome.channel} failed: ${outcome.detail}`;
+		}
+
+		case 'refused': {
+			return outcome.reason;
+		}
+	}
+}
+
+/** What `pappardelle message` prints when the message did not go through. */
+function messageProblem(
+	outcome: SpaceMessageOutcome,
+	key: string,
+): string | undefined {
+	const retry = 'Carry on, and retry once after space_wait with until idle';
+	switch (outcome.kind) {
+		case 'delivered':
+		case 'sent': {
+			return undefined;
+		}
+
+		case 'channel-failed': {
+			return `Not confirmed: ${outcome.channel} failed for ${key} (${outcome.detail}). It may still arrive, so check \`pappardelle screen ${key}\` before sending again`;
+		}
+
+		case 'refused': {
+			switch (outcome.reason) {
+				case 'no-session': {
+					return `No agent is running in ${key}`;
+				}
+
+				case 'exited': {
+					return `${key}'s agent has exited; nothing was sent`;
+				}
+
+				case 'draft': {
+					return `Not sent: ${key}'s input box has text a person is writing. ${retry}`;
+				}
+
+				case 'prompt': {
+					return `Not sent: ${key} is showing a permission prompt, a question or a dialog. ${retry}`;
+				}
+
+				case 'busy': {
+					return `Not sent: another send to ${key} is still running. ${retry}`;
+				}
+
+				case 'unsubmitted': {
+					return `Not submitted: the message is in ${key}'s input box but two Enters did not send it. Check \`pappardelle screen ${key}\` before sending again`;
+				}
+
+				case 'failed':
+				case 'unavailable': {
+					return `Failed to message ${key}. Check \`pappardelle screen ${key}\` before sending again`;
+				}
+			}
+		}
+	}
 }

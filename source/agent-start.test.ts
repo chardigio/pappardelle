@@ -143,6 +143,7 @@ function reportedAgent(
 				info: {status: 'idle', app: 'antigravity'},
 				authoritative: true,
 				exited: false,
+				atShell: false,
 				generation: 'g1',
 				updatedAt: Date.now(),
 				...overrides,

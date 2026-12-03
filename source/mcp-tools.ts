@@ -82,8 +82,10 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
 /**
  * Approved without a prompt on every agent: the companion tools because an
  * agent changes its companion constantly to show its work, the supervision
- * tools because watching other spaces means calling them in a loop, and
- * agent_profiles_list because it only reads the config. companion_run,
+ * tools because watching other spaces means calling them in a loop,
+ * space_message because agents coordinate through it and every message
+ * arrives tagged with its sender, and agent_profiles_list because it only
+ * reads the config. companion_run,
  * companion_type and companion_press_keys can run any shell line in a pane,
  * so this gives an agent Bash's power without a Bash prompt; the companion
  * workflow was judged worth that. space_answer stays safe unprompted because
@@ -103,6 +105,7 @@ export const AUTO_APPROVED_TOOLS = [
 	'companion_width',
 	'space_get',
 	'space_send',
+	'space_message',
 	'space_screen',
 	'space_state',
 	'space_question_tabs',
@@ -336,7 +339,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_send',
 		description:
-			"Type a prompt into a space's agent TUI as if the user did: clears the input line, types the text literally, presses Enter. Slash commands are prompts. In Claude Code, use SendMessage for another Claude space; otherwise use space_send (prepends [from <caller>] to non-command prompts). Fails with No active session when the agent's session isn't running: reopen with space_open (resume and wait) first. Fails with Not submitted when the text reached the input box but didn't send: it is still there, so look at space_screen before sending again, since a resend would see it as a draft",
+			"Type a prompt into a space's agent TUI as if the user did: clears the input line, types the text literally, presses Enter. Slash commands are prompts. For a message from you to another agent, use space_message (or SendMessage between Claude spaces). Fails with No active session when the agent's session isn't running: reopen with space_open (resume and wait) first. Fails with Not submitted when the text reached the input box but didn't send: it is still there, so look at space_screen before sending again, since a resend would see it as a draft",
 		inputSchema: {
 			key,
 			text: z.string().min(1),
@@ -347,16 +350,26 @@ export const MCP_TOOLS: readonly McpTool[] = [
 					"Send even though the agent's input box has text in it, which sending clears. Without it, a draft fails the send so a person's typing isn't thrown away",
 				),
 		},
-		toCli({key, text, force}, context) {
+		toCli: ({key, text, force}) => ({
+			args: ['send', key, ...(force ? ['--force'] : [])],
+			stdin: text,
+		}),
+	}),
+	defineTool({
+		name: 'space_message',
+		description:
+			"Message another space's agent, or the sous-chef in main. It arrives as [from <your space>] <text> with a hint to reply the same way, through the receiving agent's own channel where it has one (codex queue, OpenCode's API, agy's inbox) and typed into its input box otherwise. Answer a [from <key>] message with space_message to that key, only when there is something to say. A refusal (a draft, a prompt or dialog up, no agent running) delivers nothing: carry on, and retry once after space_wait with until idle",
+		inputSchema: {
+			key,
+			text: z.string().min(1),
+		},
+		toCli({key, text}, context) {
 			const sender = context?.sender;
-			// Slash commands (/clear, /compact), Codex skills ($skill), shell
-			// escapes (!) and Claude notes (#) are dispatched directly, never tagged.
-			const body =
-				sender && !/^\s*[/$!#]/.test(text) ? `[from ${sender}] ${text}` : text;
-			return {
-				args: ['send', key, ...(force ? ['--force'] : [])],
-				stdin: body,
-			};
+			if (!sender)
+				throw new Error(
+					'space_message needs to know which space is sending, and this session is in none',
+				);
+			return {args: ['message', key, '--from', sender], stdin: text};
 		},
 	}),
 	defineTool({
@@ -443,7 +456,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_watch',
 		description:
-			"Wait for any of several spaces to change state, for a supervising loop: call it, handle what it returns with space_answer or space_send, then call it again with the cursor it returned. Returns result changed with each space's old and new state and, for one waiting on a person, its prompt, question or dialog (plus any deferredSchedules); or result timed_out. Without since, spaces already in an until state return at once; with it, only what changed after that cursor, so nothing that happened while you were handling another space is missed",
+			"Wait for any of several spaces to change state, for a supervising loop: call it, handle what it returns with space_answer or space_message, then call it again with the cursor it returned. Returns result changed with each space's old and new state and, for one waiting on a person, its prompt, question or dialog (plus any deferredSchedules); or result timed_out. Without since, spaces already in an until state return at once; with it, only what changed after that cursor, so nothing that happened while you were handling another space is missed",
 		readOnly: true,
 		inputSchema: {
 			keys: z

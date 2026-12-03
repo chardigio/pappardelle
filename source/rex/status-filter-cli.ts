@@ -36,6 +36,7 @@ const pane = rexStatusPane(blockId, String(process.pid));
 const store = new ProgramStatusStore();
 const client = new StatusClient(statusSocketPath(), {start: true});
 let latestSnapshot: ProgramStatusSnapshot | undefined;
+let atShell = false;
 let lastSend: Promise<void> = Promise.resolve();
 
 function buildSnapshot(exited: boolean): ProgramStatusSnapshot {
@@ -46,6 +47,7 @@ function buildSnapshot(exited: boolean): ProgramStatusSnapshot {
 		pane,
 		authoritative: store.authoritative,
 		exited,
+		atShell,
 		updatedAt: Date.now(),
 		records: store.records(),
 		info: store.status(),
@@ -70,12 +72,14 @@ client.onConnect(() => {
 const parser = new TerminalStatusParser(event => {
 	switch (event.type) {
 		case 'report': {
+			atShell = false;
 			store.apply(event.report);
 			publish(false);
 			break;
 		}
 
 		case 'prompt': {
+			atShell = true;
 			store.processExit();
 			publish(false);
 			break;

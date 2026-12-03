@@ -5,7 +5,7 @@ import {test, expect} from 'bun:test';
 import {testState} from '../test/helpers/state.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {
-	callerIsAgy,
+	callerHarness,
 	createMcpServer,
 	workspaceInstructions,
 	type CliResult,
@@ -21,7 +21,6 @@ async function connect(
 		space?: string;
 		sender?: string;
 		sousChef?: boolean;
-		agy?: boolean;
 		runCli?: RunCli;
 	} = {},
 ) {
@@ -32,7 +31,6 @@ async function connect(
 		space: 'space' in options ? options.space : 'STA-1',
 		...(options.sender !== undefined ? {sender: options.sender} : {}),
 		...(options.sousChef !== undefined ? {sousChef: options.sousChef} : {}),
-		...(options.agy !== undefined ? {agy: options.agy} : {}),
 		repoName: 'repo',
 		runCli:
 			options.runCli ??
@@ -60,57 +58,79 @@ test('a tool call runs its CLI call and returns the output', async () => {
 		name: 'space_send',
 		arguments: {key: 'STA-2', text: "it's"},
 	});
-	expect(calls).toStrictEqual([
-		{args: ['send', 'STA-2'], stdin: "[from STA-1] it's"},
-	]);
+	expect(calls).toStrictEqual([{args: ['send', 'STA-2'], stdin: "it's"}]);
 	expect(text(result)).toBe('out');
 	expect(result.isError).toBeFalsy();
 });
 
-test('space_send prepends [from main] only when sender is main, and leaves unknown callers bare even with sousChef configured', async () => {
+test('space_message sends as the calling space, main included, and a session in no space cannot send', async () => {
+	const worker = await connect();
+	await worker.client.callTool({
+		name: 'space_message',
+		arguments: {key: 'main', text: 'done'},
+	});
+	expect(worker.calls).toStrictEqual([
+		{args: ['message', 'main', '--from', 'STA-1'], stdin: 'done'},
+	]);
+
 	const main = await connect({
 		space: undefined,
 		sender: 'main',
 		sousChef: true,
 	});
 	await main.client.callTool({
-		name: 'space_send',
+		name: 'space_message',
 		arguments: {key: 'STA-2', text: 'status?'},
 	});
 	expect(main.calls).toStrictEqual([
-		{args: ['send', 'STA-2'], stdin: '[from main] status?'},
+		{args: ['message', 'STA-2', '--from', 'main'], stdin: 'status?'},
 	]);
 
-	const strayWithSousChef = await connect({space: undefined, sousChef: true});
-	await strayWithSousChef.client.callTool({
-		name: 'space_send',
+	const stray = await connect({space: undefined, sousChef: true});
+	const result = await stray.client.callTool({
+		name: 'space_message',
 		arguments: {key: 'STA-2', text: 'status?'},
 	});
-	expect(strayWithSousChef.calls).toStrictEqual([
-		{args: ['send', 'STA-2'], stdin: 'status?'},
-	]);
-
-	const external = await connect({space: undefined, sousChef: false});
-	await external.client.callTool({
-		name: 'space_send',
-		arguments: {key: 'STA-2', text: 'status?'},
-	});
-	expect(external.calls).toStrictEqual([
-		{args: ['send', 'STA-2'], stdin: 'status?'},
-	]);
+	expect(result.isError).toBe(true);
+	expect(stray.calls).toStrictEqual([]);
 });
 
-test('agy workspace instructions teach space_send instead of SendMessage', () => {
-	const worker = workspaceInstructions('STA-1', 'repo', {
+test('a Claude caller is told SendMessage for Claude spaces and space_message for the rest; others never hear of SendMessage', () => {
+	const claude = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
-		agy: true,
+		sousChefTakesSendMessage: true,
+		caller: 'claude',
 	});
-	expect(worker).toMatch(/space_send/);
-	expect(worker).toMatch(/never use SendMessage/);
-	expect(worker).not.toMatch(/SendMessage to `sous-chef`/);
+	expect(claude).toMatch(
+		/SendMessage with the space key as `to` when ListAgents lists it/,
+	);
+	expect(claude).toMatch(/`space_message` with the key otherwise/);
+	expect(claude).toMatch(/SendMessage to `sous-chef`/);
+
+	for (const sousChefTakesSendMessage of [true, false]) {
+		const other = workspaceInstructions('STA-1', 'repo', {
+			sousChef: true,
+			sousChefTakesSendMessage,
+			caller: 'other',
+		});
+		expect(other).toMatch(/use `space_message` with its space key/);
+		expect(other).toMatch(/reach it with `space_message` to `main`/);
+		expect(other).not.toMatch(/SendMessage/);
+	}
+
+	const noSousChef = workspaceInstructions('STA-1', 'repo', {caller: 'other'});
+	expect(noSousChef).not.toMatch(/`main`/);
+
+	const coordinator = workspaceInstructions(undefined, 'repo', {
+		sousChef: true,
+		caller: 'other',
+	});
+	expect(coordinator).not.toMatch(/SendMessage/);
+	expect(coordinator).toMatch(/space_message/);
+	expect(coordinator).not.toMatch(/reach it with/);
 });
 
-test('callerIsAgy checks the resolved profile instead of AGY_CLI_OSC7501', async () => {
+test('callerHarness reads the profile the calling space runs, and a session in no space is Claude', async () => {
 	const state = testState();
 	await state.daos.spaceState.write('STA-1', {
 		agentProfile: {name: 'claude', isClaude: true},
@@ -118,49 +138,25 @@ test('callerIsAgy checks the resolved profile instead of AGY_CLI_OSC7501', async
 	await state.daos.spaceState.write('STA-2', {
 		agentProfile: {name: 'agy', isClaude: false},
 	});
+	await state.daos.spaceState.write('STA-3', {
+		agentProfile: {name: 'codex', isClaude: false},
+	});
 	const config = {
 		version: 1,
 		agent_profile: 'claude',
 		agent_profiles: {
 			claude: {command: 'claude'},
 			agy: {command: 'env FOO=1 agy'},
+			codex: {command: 'codex'},
 		},
 	} as unknown as PappardelleConfig;
+	const harness = (caller: Parameters<typeof callerHarness>[0]['caller']) =>
+		callerHarness({caller, config, spaceState: state.daos.spaceState});
 
-	expect(
-		callerIsAgy({
-			caller: {kind: 'env', key: 'STA-1'},
-			config,
-			spaceState: state.daos.spaceState,
-		}),
-	).toBe(false);
-	expect(
-		callerIsAgy({
-			caller: {kind: 'env', key: 'STA-2'},
-			config,
-			spaceState: state.daos.spaceState,
-		}),
-	).toBe(true);
-	expect(
-		callerIsAgy({
-			caller: {kind: 'none'},
-			config,
-			spaceState: state.daos.spaceState,
-		}),
-	).toBe(false);
-
-	// Even if AGY_CLI_OSC7501=on is set in env (as on every agent session), a
-	// Claude caller gets agy=false so SendMessage instructions stay intact.
-	const claudeInstructions = workspaceInstructions('STA-1', 'repo', {
-		sousChef: true,
-		sousChefTakesSendMessage: true,
-		agy: callerIsAgy({
-			caller: {kind: 'env', key: 'STA-1'},
-			config,
-			spaceState: state.daos.spaceState,
-		}),
-	});
-	expect(claudeInstructions).toMatch(/SendMessage to `sous-chef`/);
+	expect(harness({kind: 'env', key: 'STA-1'})).toBe('claude');
+	expect(harness({kind: 'env', key: 'STA-2'})).toBe('other');
+	expect(harness({kind: 'env', key: 'STA-3'})).toBe('other');
+	expect(harness({kind: 'none'})).toBe('claude');
 });
 
 test('a command with no output still answers', async () => {
@@ -262,12 +258,15 @@ test('instructions fit before Claude Code truncates them', () => {
 	expect(
 		workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo').length < 3000,
 	).toBe(true);
-	expect(
-		workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo', {
-			sousChef: true,
-			sousChefTakesSendMessage: true,
-		}).length < 3000,
-	).toBe(true);
+	for (const caller of ['claude', 'other'] as const) {
+		expect(
+			workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo', {
+				sousChef: true,
+				sousChefTakesSendMessage: true,
+				caller,
+			}).length < 3000,
+		).toBe(true);
+	}
 	expect(
 		workspaceInstructions(undefined, 'repo', {
 			sousChef: true,
@@ -298,9 +297,9 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 	expect(workspaceInstructions('STA-1', 'repo')).not.toMatch(/sous-chef/);
 });
 
-test('a space is told to reach a non-Claude sous-chef with space_send', () => {
+test('a space is told to reach a non-Claude sous-chef with space_message', () => {
 	const inSpace = workspaceInstructions('STA-1', 'repo', {sousChef: true});
-	expect(inSpace).toMatch(/reach it with `space_send` to `main`/);
+	expect(inSpace).toMatch(/reach it with `space_message` to `main`/);
 	expect(inSpace).not.toMatch(/SendMessage to `sous-chef`/);
 });
 

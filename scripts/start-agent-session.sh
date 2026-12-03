@@ -389,8 +389,16 @@ fi
 # Only the agent session gets these, mirroring agentSessionEnv() in
 # source/spawn-env.ts: Pi and agy report their status to the pane monitor only
 # when asked.
-AGENT_SESSION_ENV=(
-    "${AGENT_PROFILE_ENV[@]}"
+AGENT_SESSION_ENV=("${AGENT_PROFILE_ENV[@]}")
+# A profile that sets HOME would move the hooks' default database away from
+# the one pappardelle reads.
+for entry in "${AGENT_PROFILE_ENV[@]}"; do
+    if [[ "$entry" == HOME=* ]]; then
+        AGENT_SESSION_ENV+=(-e "PAPPARDELLE_STATE_DB=${PAPPARDELLE_STATE_DB:-$HOME/.pappardelle/state.db}")
+        break
+    fi
+done
+AGENT_SESSION_ENV+=(
     -e "PI_PROGRAM_STATUS=1"
     -e "AGY_CLI_OSC7501=on"
 )

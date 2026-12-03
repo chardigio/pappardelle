@@ -1,0 +1,1 @@
+To message the agent in another space, use `space_message` with its space key (`spaces_list` lists them), not a messaging tool of your own: it arrives tagged with your space and goes through that agent's own channel where it has one. Answer a `[from <key>]` message with `space_message` to that key, and never only to acknowledge it.

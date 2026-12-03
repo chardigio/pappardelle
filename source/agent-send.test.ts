@@ -108,6 +108,51 @@ test("when the agent's status cannot be asked, a send or a key press types nothi
 	expect(agent.sent).toStrictEqual([]);
 });
 
+test('an agent that exited to the shell takes neither a send nor keys, whatever its last frame shows', async () => {
+	// agy's /quit leaves its input box above the shell prompt.
+	const agent = await herdrAgent({
+		screen: `${plain('agy-idle')}\n[user@host STA-1]$ `,
+	});
+	const backAtShell = (currentCommand: string) => ({
+		...agent.runtime,
+		agentFacts: async () =>
+			({
+				kind: 'agent',
+				facts: {
+					reported: {
+						info: {status: 'unknown'},
+						authoritative: true,
+						exited: false,
+						atShell: true,
+						generation: 'g1',
+						updatedAt: 0,
+					},
+					cwd: null,
+					currentCommand,
+					exited: false,
+					startedAtMs: null,
+				},
+			}) as const,
+	});
+	const exited = backAtShell('bash');
+	expect(
+		await submitPrompt(exited, space, 'hi\ntouch /tmp/x', {
+			lock: lock(),
+			force: true,
+		}),
+	).toBe('no-session');
+	expect(await pressAgentKeys(exited, space, keys('Enter'))).toStrictEqual({
+		kind: 'no-session',
+	});
+	expect(agent.sent).toStrictEqual([]);
+	expect(agent.pressed).toStrictEqual([]);
+
+	// Started again from that shell, it takes sends again.
+	expect(
+		await submitPrompt(backAtShell('agy'), space, 'hi', {lock: lock()}),
+	).toBe('sent');
+});
+
 test('an answer presses its keys into the prompt', async () => {
 	const agent = await herdrAgent({screen: plain('claude-permission-bash')});
 	expect(

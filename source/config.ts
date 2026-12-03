@@ -1895,7 +1895,7 @@ export function workspaceAwareAgents(
 
 /**
  * How the main checkout's agent launches in sous-chef mode: under the
- * coordinator's name, which other agents address with SendMessage, and with
+ * coordinator's name, which Claude agents address with SendMessage, and with
  * the skill as its first prompt for CLIs that accept it, so every launch opens
  * on the board.
  */

@@ -1,7 +1,8 @@
 // The rules that keep the companion showing an agent's work, in one file for
 // every route to the model: the MCP server's instructions, the launch flags
 // below, and agy's rule file. resolve-agent-config.sh renders the same flags
-// for sessions idow starts.
+// for sessions idow starts. The messaging rule for agents other than Claude
+// Code is kept the same way, for the MCP server and agy's rule file.
 
 import {execFile} from 'node:child_process';
 import fs from 'node:fs';
@@ -17,6 +18,12 @@ const RULES_PLACEHOLDER = '{rules}';
 export function companionRules(): string {
 	return fs
 		.readFileSync(path.join(SCRIPTS_DIR, 'companion-rules.txt'), 'utf8')
+		.trim();
+}
+
+export function messagingRules(): string {
+	return fs
+		.readFileSync(path.join(SCRIPTS_DIR, 'messaging-rules.txt'), 'utf8')
 		.trim();
 }
 

@@ -56,6 +56,7 @@ import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
+import {stateDbPath} from './state-db.ts';
 import {
 	lastRunAgentProfile,
 	type LastRunLookup,
@@ -594,7 +595,7 @@ export async function prepareAgentLaunch(
 			cwd,
 			env: {
 				...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
-				...agentSessionEnv(profile.env),
+				...agentSessionEnv(profile.env, stateDbPath()),
 			},
 		},
 	};

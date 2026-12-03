@@ -28,6 +28,8 @@ export type AgentSessionsLookup =
 export interface AgentSessionsDao {
 	/** The session id an agent profile recorded in a space. */
 	read(key: string, agentProfile: string): string | undefined;
+	/** The whole record, with the agent process that recorded it. */
+	record(key: string, agentProfile: string): AgentSession | undefined;
 	sessions(key: string): AgentSessionsLookup;
 	/**
 	 * The agent profile whose agent started last in a space. An agent launched
@@ -44,6 +46,21 @@ export interface AgentSessionsDao {
 	renameProfile(key: string, from: string, to: string): Promise<void>;
 	/** Forget every session recorded in a space. */
 	clear(key: string): Promise<void>;
+}
+
+/**
+ * Whether the agent that recorded a session still runs, the hook's
+ * `owner_alive`: a pid of its own is not enough, since pids are reused.
+ */
+export function isOwnerAlive(
+	session: AgentSession,
+	processes: ReadonlyMap<number, {started: string}>,
+): boolean {
+	return (
+		session.pid !== null &&
+		session.started !== null &&
+		processes.get(session.pid)?.started === session.started
+	);
 }
 
 /**

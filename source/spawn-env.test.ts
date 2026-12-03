@@ -66,6 +66,18 @@ test('sessionEnv names no space for main, even over one the server inherited', (
 	expect(env.PAPPARDELLE_SPACE.trim()).toBeFalsy();
 });
 
+test('agentSessionEnv points a profile that sets HOME at the database pappardelle reads', () => {
+	expect(
+		agentSessionEnv(
+			{HOME: '/tmp/profile-home'},
+			'/home/me/.pappardelle/state.db',
+		)['PAPPARDELLE_STATE_DB'],
+	).toBe('/home/me/.pappardelle/state.db');
+	expect(
+		agentSessionEnv({CODE_MODE: '1'}, '/home/me/.pappardelle/state.db'),
+	).not.toHaveProperty('PAPPARDELLE_STATE_DB');
+});
+
 test("agentSessionEnv lets pappardelle's own variables win over the profile's", () => {
 	expect(
 		agentSessionEnv({CODE_MODE: '1', PI_PROGRAM_STATUS: '0'}),
