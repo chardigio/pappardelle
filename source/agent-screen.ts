@@ -840,6 +840,27 @@ function planOptionKind(label: string): OptionKind {
 }
 
 /**
+ * Stable identity for a permission prompt across pre-press checks, settlement
+ * and watch cursors. Excludes `selected` so highlight-only digit presses do
+ * not look like a new prompt.
+ */
+export function permissionIdentity(
+	permission: PermissionPrompt | null | undefined,
+): unknown[] | null {
+	if (!permission) return null;
+	return [
+		permission.kind ?? null,
+		permission.tool,
+		permission.subagent,
+		permission.description,
+		permission.planPath ?? null,
+		permission.question,
+		permission.command,
+		permission.options.map(option => [option.number, option.label]),
+	];
+}
+
+/**
  * Claude Code's ExitPlanMode dialog: anchored at the bottom of the screen so
  * quoted plan text in scrollback or a Bash command box can never shadow a live
  * tool permission prompt or question dialog.
@@ -906,34 +927,37 @@ function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 
 	if (stopAt === lines.length) return null;
 
-	// Fail closed: only the edit footer (up to 2 wrapped continuation lines),
-	// at most one bottom session rule, and blank lines may follow the options.
+	// Fail closed: only the edit footer (which may wrap across lines in narrow
+	// panes), at most one bottom session rule, and blank lines may follow.
 	const footerLines: string[] = [];
-	let footerClosed = false;
-	let ruleCount = 0;
+	let inFooter = false;
+	let sawRule = false;
 	for (const line of lines.slice(stopAt)) {
 		if (!line.trim()) {
-			if (footerLines.length > 0) footerClosed = true;
-			continue;
-		}
-
-		if (PLAN_APPROVAL_FOOTER.test(line) && footerLines.length === 0) {
-			footerLines.push(line.trim());
-			continue;
-		}
-
-		if (INPUT_RULE.test(line) && ruleCount === 0) {
-			ruleCount++;
-			if (footerLines.length > 0) footerClosed = true;
+			inFooter = false;
 			continue;
 		}
 
 		if (
-			footerLines.length > 0 &&
-			footerLines.length < 3 &&
-			!footerClosed &&
-			ruleCount === 0 &&
+			PLAN_APPROVAL_FOOTER.test(line) &&
+			footerLines.length === 0 &&
+			!sawRule
+		) {
+			inFooter = true;
+			footerLines.push(line.trim());
+			continue;
+		}
+
+		if (INPUT_RULE.test(line) && !sawRule) {
+			sawRule = true;
+			inFooter = false;
+			continue;
+		}
+
+		if (
+			inFooter &&
 			/^\s+\S/.test(line) &&
+			!isOptionStop(line) &&
 			!OPTION.test(line) &&
 			!PROMPT_QUESTION.test(line)
 		) {

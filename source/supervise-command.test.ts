@@ -1660,7 +1660,15 @@ test('plan-approval prompt relays Yes options without classifier, hook wait, or 
 		POLICY_REFUSED_EXIT,
 	);
 	expect(cursorGuard.pressed).toEqual([]);
-	expect(cursorGuard.err[0]).toContain('move it off that row');
+	expect(cursorGuard.err[0]).toContain('chef can move it in the pane');
+
+	// Cursor moves onto option 3 between initial read and pre-press check -> refuses with 0 keys.
+	const cursorMoved = harness([planScreen, onFeedback]);
+	expect(await cursorMoved.run('answer', 'STA-1', '--option', '1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(cursorMoved.pressed).toEqual([]);
+	expect(cursorMoved.err[0]).toContain('moved onto');
 
 	// Escape dismisses the dialog cleanly.
 	const esc = harness([planScreen]);
@@ -1690,11 +1698,17 @@ test('plan-approval highlight-only digit follows up with Enter, but stops if opt
 		.replace('   ❯ 1.', '     1.')
 		.replace('     2.', '   ❯ 2.');
 
-	// Digit moves highlight to 2 on the same menu -> sends Enter.
-	const h = harness([planScreen, planScreen, highlighted2], {
-		ignoresKeys: true,
-	});
-	await h.run('answer', 'STA-1', '--option', '2');
+	// Digit moves highlight to 2 on the same menu -> sends Enter and succeeds once idle.
+	const h = harness(
+		[
+			planScreen,
+			planScreen,
+			...Array.from({length: 13}, () => highlighted2),
+			fixture('claude-idle'),
+		],
+		{ignoresKeys: true},
+	);
+	expect(await h.run('answer', 'STA-1', '--option', '2')).toBe(0);
 	expect(h.pressed).toEqual([['2'], ['Enter']]);
 
 	// If option 2's label changed before the press, refuse and press nothing.
@@ -1705,6 +1719,19 @@ test('plan-approval highlight-only digit follows up with Enter, but stops if opt
 	const drifted = harness([planScreen, mutated]);
 	expect(await drifted.run('answer', 'STA-1', '--option', '2')).toBe(1);
 	expect(drifted.pressed).toEqual([]);
+
+	// If option 2's label mutates after the digit press, do not send fallback Enter.
+	const postDigitDrift = harness(
+		[
+			planScreen,
+			planScreen,
+			...Array.from({length: 13}, () => planScreen),
+			mutated,
+		],
+		{ignoresKeys: true},
+	);
+	expect(await postDigitDrift.run('answer', 'STA-1', '--option', '2')).toBe(1);
+	expect(postDigitDrift.pressed).toEqual([['2']]);
 });
 
 test('plan-approval text echoed above a Bash prompt still goes through Bash policy', async () => {

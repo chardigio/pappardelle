@@ -29,6 +29,7 @@ import {
 } from './space-watch.ts';
 import {
 	parseAgySubagentManageApproval,
+	permissionIdentity,
 	type AgentScreen,
 	type AgyQuotaParseResult,
 	type QuestionDialog,
@@ -554,14 +555,7 @@ const ANSWER_POLL_MS = 250;
 function promptShown(report: AgentStateReport): string {
 	return JSON.stringify([
 		report.state,
-		report.permission?.kind,
-		report.permission?.tool,
-		report.permission?.subagent,
-		report.permission?.description,
-		report.permission?.planPath,
-		report.permission?.question,
-		report.permission?.command,
-		report.permission?.options.map(option => [option.number, option.label]),
+		permissionIdentity(report.permission),
 		report.question?.question,
 		report.question?.options.map(option => [option.selected, option.checked]),
 		report.question?.textOption,
@@ -607,17 +601,11 @@ async function answerSettled(
 	);
 	// The same diff to another file reads the same command; only the very
 	// prompt that was judged may be approved.
-	const call = (prompt: typeof permission | null | undefined) =>
-		JSON.stringify([
-			prompt?.kind,
-			prompt?.tool,
-			prompt?.description,
-			prompt?.planPath,
-			prompt?.question,
-			prompt?.command,
-			prompt?.options.map(candidate => [candidate.number, candidate.label]),
-		]);
-	if (call(now.permission) !== call(permission) || selected?.number !== option)
+	if (
+		JSON.stringify(permissionIdentity(now.permission)) !==
+			JSON.stringify(permissionIdentity(permission)) ||
+		selected?.number !== option
+	)
 		return null;
 	if ((await deps.sendKeys(key, [named('Enter')])) !== 'sent') return null;
 	return answerTaken(key, before, deps);
@@ -1472,6 +1460,24 @@ async function answerSpace(
 				`${key}'s prompt changed before it was answered; nothing was pressed`,
 			);
 			return 1;
+		}
+
+		// promptShown excludes `selected`, so recheck the cursor on plan
+		// approvals in case it moved onto the feedback row before pressing.
+		if (
+			current.permission?.kind === 'plan_approval' &&
+			!command.force &&
+			command.options[0] !== undefined
+		) {
+			const selected = current.permission.options.find(
+				candidate => candidate.selected,
+			);
+			if (selected?.kind === 'other') {
+				deps.err(
+					`The cursor on ${key}'s plan approval moved onto "${selected.label}"; nothing was pressed`,
+				);
+				return POLICY_REFUSED_EXIT;
+			}
 		}
 	}
 

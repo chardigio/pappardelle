@@ -164,7 +164,7 @@ Then go back to watching with the cursor; it returns everything that changed whi
 
 ## Answering Permission Prompts
 
-Relay plan-approval prompts (`permission.kind === 'plan_approval'`, Claude's ExitPlanMode dialog) to the chef like a question — never auto-approve them, because option 1 can switch the space to bypass permissions. Include the plan path (`permission.planPath`) and the options. Answer with `space_answer` and the chef's chosen Yes option only on their word; if the chef wants changes to the plan, dismiss the dialog with `space_answer` (`keys: ["Escape"]`) and send their feedback with `space_send`.
+Relay plan-approval prompts (`permission.kind === 'plan_approval'`, Claude's ExitPlanMode dialog) to the chef like a question — never auto-approve them, because the BYPASS PERMISSIONS option can switch the space to bypass permissions. Include the plan path (`permission.planPath`) and the options. Answer with `space_answer` and the chef's chosen Yes option only on their word; if the chef wants changes to the plan, dismiss the dialog with `space_answer` (`keys: ["Escape"]`) and send their feedback with `space_send`.
 
 For every other permission prompt, from the start of every session, approve it with `space_answer`, option 1 (the plain Yes), without asking the chef. `space_answer` approves what stays inside the space and holds the rest: it declines the prompt, tells the agent to carry on, and keeps the hold for the chef.
 

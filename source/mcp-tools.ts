@@ -89,8 +89,8 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
  * workflow was judged worth that. space_answer stays safe unprompted because
  * it approves only what stays inside the space (approve-policy.ts, then
  * approve-classifier.ts), holds the rest for the chef, and has no override —
- * except for question answers and plan-approval prompts (permission.kind ===
- * 'plan_approval'), which the sous-chef relays only on the chef's word.
+ * except for plan-approval prompts (permission.kind === 'plan_approval'),
+ * which the sous-chef relays only on the chef's word.
  * space_hold_resolve is left out: approving a hold is the chef's decision, so
  * outside bypass mode its prompt is where the chef makes it.
  */
