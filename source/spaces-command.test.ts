@@ -608,6 +608,7 @@ async function setupOscSpaces(
 				currentCommand: null,
 				exited: spec.dead ?? false,
 				startedAtMs: null,
+				pid: null,
 			},
 		]),
 	);

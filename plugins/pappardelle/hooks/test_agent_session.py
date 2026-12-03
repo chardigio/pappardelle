@@ -706,6 +706,66 @@ def test_an_agent_outside_tmux_other_than_the_codex_daemon_is_not_recorded(
     assert entries() == {}
 
 
+# Rex runs the agent under Pappardelle's status filter, between the block and
+# the launch shells.
+REX_AGENT_BLOCK = {
+    61: (60, "sh -c codex --yolo; echo exited"),
+    62: (61, "node /home/me/.local/bin/codex --yolo"),
+    63: (62, "/home/me/.local/lib/codex/vendor/codex --yolo"),
+}
+
+
+@pytest.mark.parametrize(
+    "status_filter",
+    [
+        "/home/me/.pappardelle/local/dist/pappardelle --internal-status-filter repo STA-1 -- sh -c codex --yolo",
+        # Pappardelle run from source.
+        "/home/me/.bun/bin/bun --no-env-file /home/me/pappardelle/source/rex/status-filter-cli.ts repo STA-1 -- sh -c",
+    ],
+)
+def test_the_codex_daemon_records_the_agent_under_rexs_status_filter(status_filter: str):
+    launch()
+    assert record(
+        payload(cwd="/home/me/.worktrees/repo/STA-1"),
+        False,
+        {},
+        lambda: {**CODEX_DAEMON, **REX_AGENT_BLOCK, 60: (1, status_filter)},
+        lambda _cwd: AgentPane(Space("repo", "STA-1"), 60),
+    )
+    assert entries()["codex"]["pid"] == 62
+
+
+def fake_pappardelle(tmp_path: Path, answers: str) -> str:
+    """A PATH whose `pappardelle` runs `answers` (shell) with its argv."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    binary = bin_dir / "pappardelle"
+    binary.write_text(f"#!/bin/sh\n{answers}\n")
+    binary.chmod(0o755)
+    return f"{bin_dir}:{os.environ['PATH']}"
+
+
+def test_off_tmux_the_agent_terminal_comes_from_the_runtime_of_the_space_holding_the_cwd(
+    tmp_path: Path, state_db: Path
+):
+    worktree = tmp_path / "STA-1"
+    (worktree / "sub").mkdir(parents=True)
+    record_space(state_db, "repo", "STA-1", str(worktree))
+    path = fake_pappardelle(
+        tmp_path,
+        f'[ "$*" = "--internal-runtime agent-pid --repo repo STA-1" ] && [ "$PWD" = "{worktree}" ] && echo 4242',
+    )
+    pane = agent_session.runtime_agent_pane(str(worktree / "sub"), {"PATH": path})
+    assert pane == AgentPane(Space("repo", "STA-1"), 4242)
+    assert agent_session.runtime_agent_pane(str(tmp_path), {"PATH": path}) is None
+
+
+def test_no_agent_terminal_when_the_runtime_names_none(tmp_path: Path, state_db: Path):
+    record_space(state_db, "repo", "STA-1", str(tmp_path))
+    path = fake_pappardelle(tmp_path, "exit 1")
+    assert agent_session.runtime_agent_pane(str(tmp_path), {"PATH": path}) is None
+
+
 def test_a_hook_outside_tmux_and_any_space_is_not_recorded():
     launch()
     assert not record(payload(cwd="/tmp/elsewhere"), False, env_for(), lambda: CODEX_DAEMON, lambda _cwd: None)

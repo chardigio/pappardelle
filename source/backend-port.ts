@@ -116,6 +116,8 @@ export type AgentFacts = {
 	/** Nothing runs in the agent's terminal any more. */
 	exited: boolean;
 	startedAtMs: number | null;
+	/** The first process the agent's terminal runs; null where it can't be told. */
+	pid: number | null;
 };
 export type AgentFactsLookup =
 	| {kind: 'agent'; facts: AgentFacts}
