@@ -329,10 +329,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 			let selfBlock: {sessionId: string; blockId: string} | null = null;
 			for (const target of targets) {
 				for (const blockId of target.spaceBlockIds) {
-					if (
-						place.sessionId === target.sessionId &&
-						place.blockId === blockId
-					) {
+					if (place.blockId === blockId) {
 						selfBlock = {sessionId: target.sessionId, blockId};
 						continue;
 					}

@@ -49,6 +49,7 @@ import {
 	closeBlock,
 	listBlocks,
 	readBlockProcess,
+	placeSessionId,
 	readBlockSize,
 	resolveRepoSession,
 	REX_TERMINAL_FLAVOR,
@@ -249,7 +250,8 @@ async function enterDedicatedSession(
 	}
 
 	const {sessionId, label} = resolved.value;
-	if (place.sessionId === sessionId && place.blockId) {
+	const own = await placeSessionId(place, client);
+	if (own.ok && own.value === sessionId) {
 		return {kind: 'inside'};
 	}
 
@@ -326,15 +328,19 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 
 		async setup(inputs) {
 			const done = startupTrace.current?.begin('layout-setup');
-			if (!place.sessionId || !place.blockId) {
+			const own = await placeSessionId(place, client);
+			if (!own.ok || !own.value || !place.blockId) {
 				done?.('failed');
 				return {
 					kind: 'standalone',
-					reason: 'Not in a Rex block (REX_SESSION / REX_BLOCK not set)',
+					reason: own.ok
+						? 'Not in a Rex block (REX_BLOCK not set)'
+						: `Could not find this Rex block's session: ${describeFailure(own.failure)}`,
 				};
 			}
 
-			const {sessionId, blockId: railBlockId} = place;
+			const sessionId = own.value;
+			const railBlockId = place.blockId;
 
 			const view = await client.call<RexSessionView>(
 				'session.view',

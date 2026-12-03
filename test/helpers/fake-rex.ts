@@ -485,6 +485,30 @@ export function fakeRex(options: FakeRexOptions = {}) {
 					} as T);
 				}
 
+				case 'target.resolve': {
+					const queries = Array.isArray(args?.['queries'])
+						? (args['queries'] as string[])
+						: [];
+					return succeeded({
+						results: queries.map(query => {
+							const holder = [...sessions.values()].find(s =>
+								s.blocks.has(query),
+							);
+							return holder
+								? {
+										query,
+										status: 'resolved',
+										target: {
+											kind: 'session',
+											session_id: holder.session_id,
+											label: holder.label,
+										},
+									}
+								: {query, status: 'not_found'};
+						}),
+					} as T);
+				}
+
 				case 'session.create': {
 					const label =
 						typeof args?.['label'] === 'string' ? args['label'] : undefined;
