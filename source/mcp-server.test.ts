@@ -173,6 +173,19 @@ test('a command with no output still answers', async () => {
 	).toBe('Done');
 });
 
+test('a read-only tool with no output answers (no output) rather than Done', async () => {
+	const {client, result} = await connect();
+	for (const stdout of ['', '   \n\t\n']) {
+		result.stdout = stdout;
+		const response = await client.callTool({
+			name: 'space_get',
+			arguments: {space: 'STA-1', field: 'prNumber'},
+		});
+		expect(response.isError).toBeFalsy();
+		expect(text(response)).toBe('(no output)');
+	}
+});
+
 test('a failed command is a tool error carrying its output and exit code', async () => {
 	const {client, result} = await connect();
 	result.code = 3;
