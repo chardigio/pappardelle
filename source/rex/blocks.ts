@@ -23,10 +23,20 @@ import {
 	type ProgramState,
 	type ProgramStatusInfo,
 } from '../program-status.ts';
+import {createLogger} from '../logger.ts';
 import {isRealRexClient, rexArray, type RexClient} from './client.ts';
-import {isAbsent, outcomeOf, succeeded, type RexResult} from './failure.ts';
+import {
+	describeFailure,
+	isAbsent,
+	outcomeOf,
+	succeeded,
+	type RexResult,
+} from './failure.ts';
 import {withFileLock} from './file-lock.ts';
 import {batchRexKeys} from './keys.ts';
+import {recallRepoSession, rememberRepoSession} from './repo-sessions.ts';
+
+const log = createLogger('rex-blocks');
 
 export const REX_TERMINAL_FLAVOR = 'com.superlogical.terminal.shell';
 
@@ -346,7 +356,9 @@ export function invalidateRepoSession(repo: string, client: RexClient): void {
 
 /**
  * Find (or optionally create) the dedicated `pappardelle-<repo>` Rex session
- * holding `repo`'s rail and space blocks.
+ * holding `repo`'s rail and space blocks: the one remembered for the repo
+ * whatever its label, else the one with that label. A session whose label was
+ * changed gets it back.
  */
 export async function resolveRepoSession(
 	repo: string,
@@ -365,44 +377,51 @@ export async function resolveRepoSession(
 		});
 	}
 
+	const remembered = recallRepoSession(repo, place, client);
+	const find = (sessions: RexSessionSummary[]) =>
+		sessions.find(s => s.session_id === remembered) ??
+		sessions.find(s => s.label === dedicatedLabel);
+	const adopt = async (
+		sessionId: string,
+		label: string,
+	): Promise<RexResult<ResolvedSession>> => {
+		if (label !== dedicatedLabel) {
+			const relabeled = await client.call(
+				'session.set_label',
+				{label: dedicatedLabel},
+				{sessionId},
+			);
+			if (!relabeled.ok)
+				log.warn(
+					`Could not label Rex session ${sessionId} ${dedicatedLabel}: ${describeFailure(relabeled.failure)}`,
+				);
+		}
+
+		if (sessionId !== remembered)
+			await rememberRepoSession(repo, place, client, sessionId);
+		cache.set(repo, sessionId);
+		return succeeded({kind: 'session', sessionId, label: dedicatedLabel});
+	};
+
 	const sessions = await listSessions(client);
 	if (!sessions.ok) return sessions;
 
-	const dedicated = sessions.value.find(s => s.label === dedicatedLabel);
-	if (dedicated) {
-		cache.set(repo, dedicated.session_id);
-		return succeeded({
-			kind: 'session',
-			sessionId: dedicated.session_id,
-			label: dedicated.label,
-		});
-	}
+	const found = find(sessions.value);
+	if (found) return adopt(found.session_id, found.label);
 
 	if (!options.create) return succeeded({kind: 'none'});
 
 	const createSession = async (): Promise<RexResult<ResolvedSession>> => {
 		const recheck = await listSessions(client);
 		if (!recheck.ok) return recheck;
-		const existing = recheck.value.find(s => s.label === dedicatedLabel);
-		if (existing) {
-			cache.set(repo, existing.session_id);
-			return succeeded({
-				kind: 'session',
-				sessionId: existing.session_id,
-				label: existing.label,
-			});
-		}
+		const existing = find(recheck.value);
+		if (existing) return adopt(existing.session_id, existing.label);
 
 		const created = await client.call<{session_id: string}>('session.create', {
 			label: dedicatedLabel,
 		});
 		if (!created.ok) return created;
-		cache.set(repo, created.value.session_id);
-		return succeeded({
-			kind: 'session',
-			sessionId: created.value.session_id,
-			label: dedicatedLabel,
-		});
+		return adopt(created.value.session_id, dedicatedLabel);
 	};
 
 	if (!isRealRexClient(client)) {
