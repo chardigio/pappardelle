@@ -299,6 +299,30 @@ export async function listBlocks(
 	return succeeded(rexArray<RexBlockSummary>(res.value.blocks));
 }
 
+/**
+ * The Rex session this process runs in. Rex sets `REX_BLOCK` in every
+ * terminal but `REX_SESSION` only in some releases, so when the session isn't
+ * given it is the one that holds `place.blockId`.
+ */
+export async function placeSessionId(
+	place: RexPlace,
+	client: RexClient,
+): Promise<RexResult<string | null>> {
+	if (place.sessionId) return succeeded(place.sessionId);
+	if (!place.blockId) return succeeded(null);
+	const res = await client.call<{
+		results?: Array<{status?: string; target?: {session_id?: string} | null}>;
+	}>('target.resolve', {kinds: ['session'], queries: [place.blockId]});
+	if (!res.ok) return res;
+	const [result] = rexArray<{
+		status?: string;
+		target?: {session_id?: string} | null;
+	}>(res.value.results);
+	return succeeded(
+		result?.status === 'resolved' ? (result.target?.session_id ?? null) : null,
+	);
+}
+
 export type ResolvedSession =
 	| {kind: 'session'; sessionId: string; label: string}
 	| {kind: 'none'};

@@ -139,6 +139,20 @@ const LAUNCH = {
 	resumeReport: null,
 };
 
+test('rex host lays out in the session holding REX_BLOCK when REX_SESSION is unset', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = rexBackendOn(fake.client, {REX_BLOCK: railBlockId});
+	await readySession(backend.layout);
+	expect(
+		fake.calls.some(
+			c => c.method === 'session.view' && c.sessionId === sessionId,
+		),
+	).toBe(true);
+});
+
 test('rex host advertises floating popups, prompt-in-popup, and native borders', () => {
 	const fake = fakeRex();
 	const backend = rexBackendOn(fake.client, {});
@@ -178,6 +192,13 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 		REX_BLOCK: railBlockId,
 	});
 	expect(await insideDedicated.layout.enter(LAUNCH)).toEqual({kind: 'inside'});
+
+	// Rex releases that set only REX_BLOCK still count as inside, rather than
+	// opening another window that launches another TUI.
+	const windowsBefore = dedicated!.windows.length;
+	const insideByBlock = rexBackendOn(fake.client, {REX_BLOCK: railBlockId});
+	expect(await insideByBlock.layout.enter(LAUNCH)).toEqual({kind: 'inside'});
+	expect(dedicated!.windows).toHaveLength(windowsBefore);
 
 	// With Remote Control disabled, prints a fallback message and still delegates.
 	const lockedFake = fakeRex({

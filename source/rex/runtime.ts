@@ -25,10 +25,9 @@ import {readBlockMetaMap, resolveBlockMeta} from './block-meta.ts';
 import {
 	blockCreatedAtMs,
 	blockOwnsRepo,
-	listBlocks,
-	listSessions,
 	pasteIntoBlock,
 	pickProgramStatus,
+	placeSessionId,
 	pressKeysInBlock,
 	readBlockProcess,
 	readBlockProgramStatus,
@@ -325,43 +324,15 @@ export function rexRuntime(deps: {
 		async currentSpace(repo): Promise<CurrentSpace> {
 			if (!place.blockId) return {kind: 'none'};
 
-			// Prefer REX_SESSION when set, otherwise find which session holds blockId.
-			const {sessionId} = place;
-			if (!sessionId) {
-				const sessions = await listSessions(client);
-				if (!sessions.ok) {
-					return {
-						kind: 'unavailable',
-						reason: describeFailure(sessions.failure),
-					};
-				}
-
-				for (const session of sessions.value) {
-					const blocks = await listBlocks(session.session_id, client);
-					if (!blocks.ok) {
-						if (isAbsent(blocks.failure)) continue;
-						return {
-							kind: 'unavailable',
-							reason: describeFailure(blocks.failure),
-						};
-					}
-
-					const found = blocks.value.find(b => b.block_id === place.blockId);
-					if (found) {
-						const parsed = resolveBlockMeta(
-							found,
-							readBlockMetaMap(place, client),
-						);
-						if (blockOwnsRepo(parsed, repo)) {
-							return {kind: 'space', key: parsed.key, role: parsed.kind};
-						}
-
-						return {kind: 'none'};
-					}
-				}
-
-				return {kind: 'none'};
+			const own = await placeSessionId(place, client);
+			if (!own.ok) {
+				return isAbsent(own.failure)
+					? {kind: 'none'}
+					: {kind: 'unavailable', reason: describeFailure(own.failure)};
 			}
+
+			const sessionId = own.value;
+			if (!sessionId) return {kind: 'none'};
 
 			const described = await client.call<{block?: RexBlockSummary}>(
 				'session.describe_block',
