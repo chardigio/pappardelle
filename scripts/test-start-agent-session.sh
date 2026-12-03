@@ -149,6 +149,9 @@ start_session --issue-key "$HOME_KEY" --repo-name "$TEST_REPO" --worktree "$WORK
 assert_eq "a profile that sets HOME is pointed at pappardelle's database" \
     "PAPPARDELLE_STATE_DB=${PAPPARDELLE_STATE_DB:-$HOME/.pappardelle/state.db}" \
     "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "agent-${TEST_REPO}-${HOME_KEY}" PAPPARDELLE_STATE_DB 2>/dev/null)"
+assert_eq "a profile that sets HOME keeps the user's home for pappardelle" \
+    "PAPPARDELLE_USER_HOME=$HOME" \
+    "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "agent-${TEST_REPO}-${HOME_KEY}" PAPPARDELLE_USER_HOME 2>/dev/null)"
 
 # Verify session working directory (resolve symlinks for macOS /var → /private/var)
 SESSION_PATH=$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" display-message -t "$CLAUDE_SESSION" -p '#{pane_current_path}' 2>/dev/null)

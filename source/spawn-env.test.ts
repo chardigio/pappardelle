@@ -66,24 +66,27 @@ test('sessionEnv names no space for main, even over one the server inherited', (
 	expect(env.PAPPARDELLE_SPACE.trim()).toBeFalsy();
 });
 
-test('agentSessionEnv points a profile that sets HOME at the database pappardelle reads', () => {
+const pappardelle = {
+	stateDb: '/home/me/.pappardelle/state.db',
+	userHome: '/home/me',
+};
+
+test("agentSessionEnv points a profile that sets HOME at pappardelle's database and the user's home", () => {
 	expect(
-		agentSessionEnv(
-			{HOME: '/tmp/profile-home'},
-			'/home/me/.pappardelle/state.db',
-		)['PAPPARDELLE_STATE_DB'],
-	).toBe('/home/me/.pappardelle/state.db');
-	expect(
-		agentSessionEnv({CODE_MODE: '1'}, '/home/me/.pappardelle/state.db'),
-	).not.toHaveProperty('PAPPARDELLE_STATE_DB');
+		agentSessionEnv({HOME: '/tmp/profile-home'}, pappardelle),
+	).toMatchObject({
+		HOME: '/tmp/profile-home',
+		PAPPARDELLE_STATE_DB: '/home/me/.pappardelle/state.db',
+		PAPPARDELLE_USER_HOME: '/home/me',
+	});
+	const kept = agentSessionEnv({CODE_MODE: '1'}, pappardelle);
+	expect(kept).not.toHaveProperty('PAPPARDELLE_STATE_DB');
+	expect(kept).not.toHaveProperty('PAPPARDELLE_USER_HOME');
 });
 
 test("agentSessionEnv lets pappardelle's own variables win over the profile's", () => {
 	expect(
-		agentSessionEnv(
-			{CODE_MODE: '1', PI_PROGRAM_STATUS: '0'},
-			'/home/me/.pappardelle/state.db',
-		),
+		agentSessionEnv({CODE_MODE: '1', PI_PROGRAM_STATUS: '0'}, pappardelle),
 	).toStrictEqual({
 		CODE_MODE: '1',
 		PI_PROGRAM_STATUS: '1',

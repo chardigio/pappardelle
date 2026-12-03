@@ -1,3 +1,4 @@
+import {homedir} from 'node:os';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -111,7 +112,9 @@ try {
 		harness.root,
 		'-e',
 		`HISTFILE=${path.join(harness.root, 'shell-history')}`,
-		...envFlags(agentSessionEnv({}, stateDbPath())),
+		...envFlags(
+			agentSessionEnv({}, {stateDb: stateDbPath(), userHome: homedir()}),
+		),
 		'/bin/bash',
 		'-l',
 	]);

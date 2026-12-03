@@ -7,4 +7,8 @@ if [[ ! -x "$EXECUTABLE" ]]; then
     echo "  curl -fsSL https://raw.githubusercontent.com/chardigio/pappardelle/main/install.sh | bash" >&2
     exit 1
 fi
+# An agent whose profile sets HOME runs pappardelle with the user's own.
+if [[ -n "${PAPPARDELLE_USER_HOME:-}" ]]; then
+    export HOME="$PAPPARDELLE_USER_HOME"
+fi
 exec "$EXECUTABLE" "$@"

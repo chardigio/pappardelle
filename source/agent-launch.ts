@@ -595,7 +595,10 @@ export async function prepareAgentLaunch(
 			cwd,
 			env: {
 				...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
-				...agentSessionEnv(profile.env, stateDbPath()),
+				...agentSessionEnv(profile.env, {
+					stateDb: stateDbPath(),
+					userHome: homedir(),
+				}),
 			},
 		},
 	};

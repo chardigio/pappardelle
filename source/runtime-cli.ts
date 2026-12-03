@@ -5,6 +5,7 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 // eslint-disable-next-line import-x/no-unassigned-import
 import './resume-token.ts';
+import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
 import {
 	companionLaunch,
@@ -187,7 +188,10 @@ const verbs: Record<string, Verb> = {
 					cwd: worktree,
 					env: {
 						...sessionEnv(key, repo, context.mainRepoRoot(), backend),
-						...agentSessionEnv(profileEnv, stateDbPath()),
+						...agentSessionEnv(profileEnv, {
+							stateDb: stateDbPath(),
+							userHome: homedir(),
+						}),
 					},
 				},
 			}),

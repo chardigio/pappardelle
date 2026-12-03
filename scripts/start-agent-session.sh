@@ -391,10 +391,13 @@ fi
 # when asked.
 AGENT_SESSION_ENV=("${AGENT_PROFILE_ENV[@]}")
 # A profile that sets HOME would move the hooks' default database away from
-# the one pappardelle reads.
+# the one pappardelle reads, and the home pappardelle itself runs with.
 for entry in "${AGENT_PROFILE_ENV[@]}"; do
     if [[ "$entry" == HOME=* ]]; then
-        AGENT_SESSION_ENV+=(-e "PAPPARDELLE_STATE_DB=${PAPPARDELLE_STATE_DB:-$HOME/.pappardelle/state.db}")
+        AGENT_SESSION_ENV+=(
+            -e "PAPPARDELLE_STATE_DB=${PAPPARDELLE_STATE_DB:-$HOME/.pappardelle/state.db}"
+            -e "PAPPARDELLE_USER_HOME=$HOME"
+        )
         break
     fi
 done
