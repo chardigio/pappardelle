@@ -32,7 +32,11 @@ export type SpaceMessageOutcome =
 	| {kind: 'delivered'; channel: ChannelName}
 	| {kind: 'sent'; fallback: ChannelFallback | null}
 	| {kind: 'channel-failed'; channel: ChannelName; detail: string}
-	| {kind: 'refused'; reason: MessageRefusal};
+	| {
+			kind: 'refused';
+			reason: MessageRefusal;
+			fallback: ChannelFallback | null;
+	  };
 
 export type SpaceMessageDeps = {
 	channel: NativeChannel | null;
@@ -60,6 +64,7 @@ export async function deliverSpaceMessage(
 		return {
 			kind: 'refused',
 			reason: report.state === 'exited' ? 'exited' : 'no-session',
+			fallback: null,
 		};
 	}
 
@@ -90,5 +95,5 @@ export async function deliverSpaceMessage(
 	const sent = await deps.send(body);
 	return sent === 'sent'
 		? {kind: 'sent', fallback}
-		: {kind: 'refused', reason: sent};
+		: {kind: 'refused', reason: sent, fallback};
 }

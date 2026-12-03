@@ -509,7 +509,7 @@ test('an exited agent or a missing session refuses, with nothing run, written or
 				session: {...OWNED, sessionId: 'conv-1'},
 				run,
 			});
-			expect(outcome).toStrictEqual({kind: 'refused', reason});
+			expect(outcome).toStrictEqual({kind: 'refused', reason, fallback: null});
 			expect(typed).toStrictEqual([]);
 		}
 

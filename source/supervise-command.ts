@@ -1737,7 +1737,9 @@ function messageDetail(outcome: SpaceMessageOutcome): string {
 		}
 
 		case 'refused': {
-			return outcome.reason;
+			return outcome.fallback
+				? `${outcome.reason} (${outcome.fallback.channel} unavailable: ${outcome.fallback.reason})`
+				: outcome.reason;
 		}
 	}
 }

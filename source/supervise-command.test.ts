@@ -1729,3 +1729,21 @@ test("a message typed because the space's own channel could not take it logs why
 		detail: 'sent (codex-queue unavailable: this codex has no queue)',
 	});
 });
+
+test('a message the typing could not submit either keeps why its channel could not take it', async () => {
+	const h = harness([fixture('claude-idle')], {
+		messageChannel: async () => ({
+			name: 'opencode-api',
+			deliver: async () => ({
+				kind: 'unavailable',
+				reason: 'no session is open',
+			}),
+		}),
+	});
+	h.sendGets('unsubmitted');
+	expect(await h.run('message', 'STA-1', '--from', 'STA-2', 'hi')).toBe(1);
+	expect(h.logged[0]).toMatchObject({
+		action: 'message',
+		detail: 'unsubmitted (opencode-api unavailable: no session is open)',
+	});
+});
