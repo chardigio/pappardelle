@@ -88,7 +88,9 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
  * so this gives an agent Bash's power without a Bash prompt; the companion
  * workflow was judged worth that. space_answer stays safe unprompted because
  * it approves only what stays inside the space (approve-policy.ts, then
- * approve-classifier.ts), holds the rest for the chef, and has no override.
+ * approve-classifier.ts), holds the rest for the chef, and has no override —
+ * except for question answers and plan-approval prompts (permission.kind ===
+ * 'plan_approval'), which the sous-chef relays only on the chef's word.
  * space_hold_resolve is left out: approving a hold is the chef's decision, so
  * outside bypass mode its prompt is where the chef makes it.
  */
@@ -486,7 +488,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_answer',
 		description:
-			"Answer a permission prompt or question in a space's agent: an option number, several options on a multi-select question (ticked, then confirmed with Submit or Next), typed text into a question's free-text row, or keys. Each step is checked on screen, and an answer the agent didn't take fails rather than reporting success. A multi-question dialog takes one call per question in sequence, waiting for each result to succeed before making the next call (never in parallel to the same space; concurrent calls to one space are refused, and a failure can leave the dialog on the same tab so re-read space_state before advancing), then option 1 on its review step to submit. Approving once goes through when the call stays inside the space: its worktree, the temp directories, isolated tmux sockets and local git. File edits, writes and reads are judged by their path; commands and other tools also pass a model check that holds anything sending secrets off the machine or reaching outside the space. Hard stops (deploys, cloud CLIs, publishes, sudo, deletes outside the space, pushes to main, agent config) and a no from the check are held: the prompt is declined, the agent is told to carry on, and the hold waits in space_holds for the user. Say each hold in one line. Choosing \"Yes, and don't ask again\" is an error; choose the plain Yes",
+			"Answer a permission prompt or question in a space's agent: an option number, several options on a multi-select question (ticked, then confirmed with Submit or Next), typed text into a question's free-text row, or keys. Each step is checked on screen, and an answer the agent didn't take fails rather than reporting success. A multi-question dialog takes one call per question in sequence, waiting for each result to succeed before making the next call (never in parallel to the same space; concurrent calls to one space are refused, and a failure can leave the dialog on the same tab so re-read space_state before advancing), then option 1 on its review step to submit. Approving once goes through when the call stays inside the space: its worktree, the temp directories, isolated tmux sockets and local git. File edits, writes and reads are judged by their path; commands and other tools also pass a model check that holds anything sending secrets off the machine or reaching outside the space. Hard stops (deploys, cloud CLIs, publishes, sudo, deletes outside the space, pushes to main, agent config) and a no from the check are held: the prompt is declined, the agent is told to carry on, and the hold waits in space_holds for the user. Say each hold in one line. Choosing \"Yes, and don't ask again\" on a tool prompt is an error; choose the plain Yes. On a plan-approval prompt (permission.kind === 'plan_approval'), any Yes option is relayed directly without the tool classifier — ask the chef before answering, and use Escape plus space_send to request changes",
 		inputSchema: {
 			key,
 			option: z

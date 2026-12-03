@@ -554,11 +554,14 @@ const ANSWER_POLL_MS = 250;
 function promptShown(report: AgentStateReport): string {
 	return JSON.stringify([
 		report.state,
+		report.permission?.kind,
 		report.permission?.tool,
 		report.permission?.subagent,
 		report.permission?.description,
+		report.permission?.planPath,
 		report.permission?.question,
 		report.permission?.command,
+		report.permission?.options.map(option => [option.number, option.label]),
 		report.question?.question,
 		report.question?.options.map(option => [option.selected, option.checked]),
 		report.question?.textOption,
@@ -606,10 +609,13 @@ async function answerSettled(
 	// prompt that was judged may be approved.
 	const call = (prompt: typeof permission | null | undefined) =>
 		JSON.stringify([
+			prompt?.kind,
 			prompt?.tool,
 			prompt?.description,
+			prompt?.planPath,
 			prompt?.question,
 			prompt?.command,
+			prompt?.options.map(candidate => [candidate.number, candidate.label]),
 		]);
 	if (call(now.permission) !== call(permission) || selected?.number !== option)
 		return null;

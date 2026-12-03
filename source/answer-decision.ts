@@ -384,6 +384,34 @@ export function decideAnswer(
 		};
 	}
 
+	if (permission.kind === 'plan_approval') {
+		const selected = permission.options.find(candidate => candidate.selected);
+		if (selected?.kind === 'other') {
+			return {
+				kind: 'error',
+				exit: POLICY_REFUSED_EXIT,
+				message: `The cursor on ${key}'s plan approval is on "${selected.label}"; move it off the feedback row or press Escape`,
+				entry: {...entry, verdict: 'refused: cursor on plan feedback row'},
+			};
+		}
+
+		if (option.kind === 'approve_once' || option.kind === 'approve_always') {
+			return {
+				kind: 'press',
+				pressed: keys,
+				allowed: 'plan approval',
+				entry: {...entry, verdict: 'allowed: plan approval'},
+			};
+		}
+
+		return {
+			kind: 'error',
+			exit: POLICY_REFUSED_EXIT,
+			message: `"${option.label}" isn't a plan approval option; answer with a Yes option, or press Escape and send feedback with space_send`,
+			entry: {...entry, verdict: 'refused: non-approval plan option'},
+		};
+	}
+
 	// An option worded neither Yes nor No may approve anything; its label is
 	// all there is to go on.
 	if (option.kind === 'other') {

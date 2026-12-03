@@ -77,7 +77,16 @@ function deferredOf(seen: string | undefined): string {
 function seenAs(report: AgentStateReport): string {
 	const prompt = [
 		report.permission
-			? [report.permission.tool, report.permission.command]
+			? [
+					report.permission.kind ?? null,
+					report.permission.tool,
+					report.permission.planPath ?? null,
+					report.permission.command,
+					...report.permission.options.map(option => [
+						option.number,
+						option.label,
+					]),
+				]
 			: null,
 		report.question
 			? [
