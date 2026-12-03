@@ -621,6 +621,12 @@ test('resolveSpaceKey lowercases a beads key so it matches the space name', () =
 	).toBe('sausage-race-agc.17');
 });
 
+test('resolveSpaceKey reads @KEY, the way messages name a space, as the key', () => {
+	expect(resolveSpaceKey('@sta-696', 'STA', 'linear', [])).toBe('STA-696');
+	expect(resolveSpaceKey('@696', 'STA', 'linear', [])).toBe('STA-696');
+	expect(resolveSpaceKey('@main', 'STA', 'linear', [])).toBe('main');
+});
+
 test('resolveSpaceKey keeps a key outside the tracker grammar as typed', () => {
 	expect(resolveSpaceKey(' pappardelle-tqq ', 'STA', 'linear', [])).toBe(
 		'pappardelle-tqq',

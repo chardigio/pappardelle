@@ -45,7 +45,7 @@ export type SpaceMessageDeps = {
  * slash command, skill, shell escape or note.
  */
 export function formatSpaceMessage(sender: string, text: string): string {
-	return `[from ${sender}] ${text} (to reply: space_message to ${sender})`;
+	return `[from @${sender}] ${text} (to reply: space_message to @${sender})`;
 }
 
 export async function deliverSpaceMessage(

@@ -109,6 +109,7 @@ export function normalizeIssueIdentifier(
 
 /**
  * Resolve what a user typed into the key a space is registered under.
+ * `@STA-12` names the space `STA-12`, as messages and prompts write it.
  * Input `normalizeIssueIdentifier` rejects is kept as typed, so a key outside
  * the configured grammar still reaches a session that exists under that name.
  */
@@ -118,8 +119,9 @@ export function resolveSpaceKey(
 	provider: TrackerProviderName,
 	beadsPrefixes: string[],
 ): string {
+	const typed = input.trim().replace(/^@/, '');
 	return (
-		normalizeIssueIdentifier(input, teamPrefix, provider, beadsPrefixes) ??
-		input.trim()
+		normalizeIssueIdentifier(typed, teamPrefix, provider, beadsPrefixes) ??
+		typed
 	);
 }

@@ -365,7 +365,7 @@ tmuxTest(
 		});
 		expect(sent.isError, text(sent)).toBeFalsy();
 		const body =
-			'[from KEY-2] rebased, go ahead (to reply: space_message to KEY-2)';
+			'[from @KEY-2] rebased, go ahead (to reply: space_message to @KEY-2)';
 		const agent = await untilValue(
 			() => tmux('capture-pane', '-p', '-J', '-t', '=agent-project-KEY-1:'),
 			screen => screen.includes('rebased, go ahead'),

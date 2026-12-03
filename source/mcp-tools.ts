@@ -63,7 +63,7 @@ const splitSize = z
 const key = z
 	.string()
 	.describe(
-		'Space key, such as STA-696. main is the main checkout. A bare number takes the team prefix',
+		'Space key, such as STA-696 or @STA-696. main is the main checkout. A bare number takes the team prefix',
 	);
 const keyNames = z
 	.array(z.string())
@@ -358,7 +358,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_message',
 		description:
-			"Message another space's agent, or the sous-chef in main. It arrives as [from <your space>] <text> with a hint to reply the same way, through the receiving agent's own channel where it has one (codex queue, OpenCode's API, agy's inbox) and typed into its input box otherwise. Answer a [from <key>] message with space_message to that key, only when there is something to say. A refusal (a draft, a prompt or dialog up, no agent running) delivers nothing: carry on, and retry once after space_wait with until idle",
+			"Message another space's agent, or the sous-chef in main. It arrives as [from @<your space>] <text> with a hint to reply the same way, through the receiving agent's own channel where it has one (codex queue, OpenCode's API, agy's inbox) and typed into its input box otherwise. Answer a [from @<key>] message with space_message to that key, only when there is something to say. A refusal (a draft, a prompt or dialog up, no agent running) delivers nothing: carry on, and retry once after space_wait with until idle",
 		inputSchema: {
 			key,
 			text: z.string().min(1),

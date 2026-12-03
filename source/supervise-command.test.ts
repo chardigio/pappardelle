@@ -1648,7 +1648,7 @@ test('message tags the text with its sender, logs the sender as the caller, and 
 	expect(
 		await h.run('message', 'STA-1', '--from', 'STA-2', 'tests', 'pass'),
 	).toBe(0);
-	const body = '[from STA-2] tests pass (to reply: space_message to STA-2)';
+	const body = '[from @STA-2] tests pass (to reply: space_message to @STA-2)';
 	expect(h.sent).toStrictEqual([{text: body}]);
 	expect(h.out).toStrictEqual(["Typed into STA-1's input box and sent"]);
 	expect(h.logged).toStrictEqual([

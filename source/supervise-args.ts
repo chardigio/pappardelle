@@ -145,7 +145,7 @@ export const superviseHelp = `
 	              agent is told to carry on, and the hold waits for the chef.
 	              Choosing "don't ask again" exits 3. --force skips the checks
 	  queue       Hold a message for the next scheduled send to that space
-	  message     Message that space's agent as SENDER, tagged [from SENDER]
+	  message     Message that space's agent as SENDER, tagged [from @SENDER]
 	              with a hint to reply the same way. It goes through the
 	              agent's own channel where it has one (codex queue, OpenCode's
 	              API, agy's inbox), else it is typed into the input box

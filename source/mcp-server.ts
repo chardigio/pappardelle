@@ -38,7 +38,7 @@ export type RunCli = (call: CliCall, signal: AbortSignal) => Promise<CliResult>;
 // Claude Code's SendMessage reaches only Claude sessions, and space_message
 // reaches every space; agents on other harnesses get messaging-rules.txt.
 const CLAUDE_MESSAGING =
-	"To message the agent in another space, use SendMessage with the space key as `to` when ListAgents lists it (a Claude space), and `space_message` with the key otherwise; either way the agent sees who sent it. Answer a `[from <key>]` message with `space_message` to that key, and never only to acknowledge it. `space_send` types into an agent's TUI as if the user did.";
+	"`@KEY` names a space's agent (`@main`: the main checkout). To message the agent in another space, use SendMessage with the space key as `to` when ListAgents lists it (a Claude space), and `space_message` with the key otherwise. Answer a `[from @<key>]` message with `space_message` to that key, and never only to acknowledge it. `space_send` types into an agent's TUI as if the user did.";
 
 const SEND_MESSAGE_SOUS_CHEF = `The main checkout's agent coordinates the spaces; reach it with SendMessage to \`${SOUS_CHEF_NAME}\`.`;
 
