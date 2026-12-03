@@ -13,7 +13,6 @@ import {createBackend, readBackendEnv} from './backends.ts';
 import {parseStatusPane} from './program-status-monitor.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import {
-	answerLockLeaseMs,
 	defaultSuperviseDeps,
 	readAgyQuota,
 	timerEnv,
@@ -266,7 +265,4 @@ test('defaultSuperviseDeps refuses concurrent answers on one space and allows di
 	release();
 	expect(await first).toBe('ok');
 	expect(await deps.withAnswerLock('STA-1', async () => 'after')).toBe('after');
-	expect(answerLockLeaseMs(deps.runtime.sendLeaseMs)).toBeGreaterThan(
-		deps.runtime.sendLeaseMs,
-	);
 });

@@ -411,7 +411,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_question_tabs',
 		description:
-			'Read every question of a multi-question AskUserQuestion dialog in a space. It presses Right through the tabs and Left back to the first, so the dialog ends where it started',
+			'Read every question of a multi-question AskUserQuestion dialog in a space. It presses Right through the tabs and Left back to the first, so the dialog ends where it started. Refuses if an answer or another tab read is already running on the same space',
 		inputSchema: {key},
 		toCli: ({key}) => ({args: ['state', key, '--tabs', '--json']}),
 	}),

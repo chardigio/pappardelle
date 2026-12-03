@@ -313,7 +313,7 @@ export async function rearmSchedules(
 // Hook wait (10s) + classifier (up to 60s with retry) + screen settles (~15s).
 const ANSWER_LOCK_HEADROOM_MS = 90_000;
 
-export const answerLockLeaseMs = (sendLeaseMs: number): number =>
+const answerLockLeaseMs = (sendLeaseMs: number): number =>
 	sendLeaseMs + SEND_LOCK_TIMEOUT_MS + ANSWER_LOCK_HEADROOM_MS;
 
 export async function withAnswerLock<T>(
@@ -322,8 +322,6 @@ export async function withAnswerLock<T>(
 	options: {
 		leaseMs: number;
 		dir?: string;
-		isAlive?: (pid: number) => boolean;
-		now?: () => number;
 	},
 ): Promise<T | 'busy'> {
 	try {

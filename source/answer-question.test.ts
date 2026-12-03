@@ -328,7 +328,6 @@ test('a concurrent answer on the same space is refused without pressing keys, wh
 	const first = harness(dialog, {
 		lockDir,
 		async sleep() {
-			// Pause right after the first multi-select tick keys are sent.
 			if (++sleeps === 1) {
 				paused();
 				await canResume;
@@ -351,7 +350,6 @@ test('a concurrent answer on the same space is refused without pressing keys, wh
 	).toBe(1);
 	expect(second.err[1]!).toMatch(/already running; nothing was pressed/);
 
-	// Plain `state` without `--tabs` is read-only and does not take the lock.
 	expect(await runSuperviseCommand(['state', 'STA-1'], second.deps)).toBe(0);
 
 	resume();
