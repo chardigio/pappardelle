@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {resolveSpaceKey} from './issue-utils.ts';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {keyName} from './agent-keys.ts';
@@ -74,9 +75,11 @@ function harness(
 		submitOnly = false,
 		messageChannel,
 		messageSender,
+		resolveKey,
 	}: {
 		messageChannel?: SuperviseDeps['messageChannel'];
 		messageSender?: SuperviseDeps['messageSender'];
+		resolveKey?: SuperviseDeps['resolveKey'];
 		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
 		submitOnly?: boolean;
 		ignoresKeys?: boolean;
@@ -135,6 +138,7 @@ function harness(
 		...(readAgyQuota ? {readAgyQuota} : {}),
 		...(messageChannel ? {messageChannel} : {}),
 		...(messageSender ? {messageSender} : {}),
+		...(resolveKey ? {resolveKey} : {}),
 		runner,
 		now: () => new Date(clock),
 		async sleep(ms) {
@@ -1675,6 +1679,16 @@ test('a message is signed with the name the sender goes by, and its own channel 
 		},
 	]);
 	expect(senders).toStrictEqual(['sous-chef']);
+});
+
+test('a sender named @KEY is signed once, as the key', async () => {
+	const h = harness([fixture('claude-idle')], {
+		resolveKey: raw => resolveSpaceKey(raw, 'STA', 'linear', []),
+	});
+	expect(await h.run('message', 'STA-1', '--from', '@STA-2', 'hi')).toBe(0);
+	expect(h.sent).toStrictEqual([
+		{text: '[from @STA-2] hi (to reply: space_message to @STA-2)'},
+	]);
 });
 
 test('a message refused over a draft says to retry later, never to force it', async () => {

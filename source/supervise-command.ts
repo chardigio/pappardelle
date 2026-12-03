@@ -1455,7 +1455,8 @@ async function execute(
 			const read = await readState(key, deps, {quota: 'never'});
 			if (read.kind === 'unavailable')
 				return reportNotAsked(notAsked(key, read), deps);
-			const sender = deps.messageSender(command.from);
+			const from = deps.resolveKey(command.from);
+			const sender = deps.messageSender(from);
 			const body = formatSpaceMessage(sender, text);
 			const outcome = await deliverSpaceMessage(read.report, body, {
 				channel: await deps.messageChannel(key, sender),
@@ -1470,7 +1471,7 @@ async function execute(
 					sent: body,
 					detail: messageDetail(outcome),
 				},
-				command.from,
+				from,
 			);
 			const problem = messageProblem(outcome, key);
 			if (problem) {
