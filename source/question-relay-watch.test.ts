@@ -211,6 +211,7 @@ test('a dialog that closes slowly after Escape still gets the note', async () =>
 		closesAfter: 40,
 	});
 	await watch.run();
+	expect(watch.pressed).toStrictEqual(['Escape']);
 	expect(watch.sent).toStrictEqual([
 		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
 	]);

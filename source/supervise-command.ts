@@ -1198,7 +1198,6 @@ async function claimRelay(
 				: null;
 	if (ended) {
 		const told: RelayState = {kind: 'resolved', outcome: ended, told: true};
-		// The watcher moved it meanwhile: judge it again as it is now.
 		if (!(await store.transition(relay, told)))
 			return claimRelay(key, before, deps);
 		const answer = ended === 'closed' ? await deps.relayAnswer(relay) : null;

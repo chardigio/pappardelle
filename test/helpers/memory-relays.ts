@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util';
 import type {
 	QuestionRelay,
 	QuestionRelayDao,
@@ -19,7 +20,7 @@ export function memoryRelays(
 			const row = rows.get(relay.key);
 			if (
 				row?.group !== relay.group ||
-				JSON.stringify(row.state) !== JSON.stringify(relay.state)
+				!isDeepStrictEqual(row.state, relay.state)
 			)
 				return false;
 			rows.set(relay.key, {...row, state: to});

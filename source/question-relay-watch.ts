@@ -133,7 +133,7 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 		}
 
 		const ended = current.filter(relay => isResolved(relay));
-		if (match === 'match' && ended.length === current.length) {
+		if (!escaped && match === 'match' && ended.length === current.length) {
 			const pressed = await dismiss(ended, deps);
 			if (pressed) {
 				escaped = pressed.endings;
