@@ -444,14 +444,14 @@ test('companion splits place side splits and grid panes, reconcile resizes and d
 	expect(drags[0]!.cols).toBeGreaterThan(0);
 	stop();
 
-	// Narrow window past stacking threshold -> reconcile rebuilds stacked without companion.
+	// A window narrower than tmux's stacking threshold stays side by side in
+	// Rex, dropping the companion that no longer fits.
 	fake.resizeWindow(70, 40);
-	const stacked = await session.reconcile(false, INPUTS);
-	expect(stacked.kind).toBe('reconciled');
-	if (stacked.kind === 'reconciled') {
-		expect(stacked.plan.stacked).toBe(true);
-		expect(stacked.rebuilt).toBe(true);
-		expect(stacked.companionColumns).toBeNull();
+	const narrow = await session.reconcile(false, INPUTS);
+	expect(narrow.kind).toBe('reconciled');
+	if (narrow.kind === 'reconciled') {
+		expect(narrow.plan.stacked).toBe(false);
+		expect(narrow.companionColumns).toBeNull();
 	}
 });
 
