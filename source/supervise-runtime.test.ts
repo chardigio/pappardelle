@@ -15,9 +15,9 @@ import {runSuperviseCommand} from './supervise-command.ts';
 import {
 	defaultSuperviseDeps,
 	readAgyQuota,
-	sanitizedAgyEnv,
 	timerEnv,
 } from './supervise-runtime.ts';
+import {sanitizedSideEnv} from './side-command.ts';
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
 	const state = testState();
@@ -108,9 +108,9 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 	expect(out.join('\n')).toContain('STA-1: permission');
 });
 
-test('sanitizedAgyEnv strips PAPPARDELLE_*, TMUX*, and REX_* while preserving unrelated env', () => {
+test('sanitizedSideEnv strips PAPPARDELLE_*, TMUX*, and REX_* while preserving unrelated env', () => {
 	expect(
-		sanitizedAgyEnv({
+		sanitizedSideEnv({
 			HOME: '/home/qa',
 			PATH: '/usr/bin:/bin',
 			PAPPARDELLE_SPACE: 'STA-1',

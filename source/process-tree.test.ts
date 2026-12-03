@@ -2,7 +2,12 @@ import {spawn} from 'node:child_process';
 import {test, expect} from 'bun:test';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {depthBelow, parsePsListing, systemProcesses} from './process-tree.ts';
+import {
+	depthBelow,
+	parsePsListing,
+	systemProcesses,
+	parseChildForeground,
+} from './process-tree.ts';
 
 test('a child process is found with its parent, user, start time and directory', async () => {
 	const dir = tempDir('process-tree-');
@@ -70,4 +75,20 @@ test("a process's session is its own when it leads one, and its parent's otherwi
 		systemProcesses.session(process.pid),
 	);
 	expect(systemProcesses.session(2 ** 22 + 7)).toBeUndefined();
+});
+
+test('the foreground of the program under a filter is read from its own terminal', () => {
+	const listing = [
+		'  100     1   100 pappardelle',
+		'  200   100   300 sh',
+		'  300   200   300 /usr/local/bin/codex',
+		'  400     1   400 zsh',
+	].join('\n');
+	expect(parseChildForeground(listing, 100)).toBe('codex');
+	const backAtShell = [
+		'  100     1   100 pappardelle',
+		'  200   100   200 zsh',
+	];
+	expect(parseChildForeground(backAtShell.join('\n'), 100)).toBe('zsh');
+	expect(parseChildForeground(listing, 999)).toBe(undefined);
 });

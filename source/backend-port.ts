@@ -103,6 +103,8 @@ export type ReportedStatus = {
 	authoritative: boolean;
 	/** The program that reported has ended. */
 	exited: boolean;
+	/** The agent ended and handed its terminal back to the shell. */
+	atShell: boolean;
 	/** Which run of the agent reported; a new run starts a new one. */
 	generation: string;
 	updatedAt: number;

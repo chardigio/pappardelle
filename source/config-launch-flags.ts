@@ -190,7 +190,7 @@ export function supportsSousChefPrompt(
 	return (
 		agentProfile.isClaude ||
 		Boolean(agentProfile.promptArgs) ||
-		commandName(agentProfile.command) === 'codex'
+		isCodexCommand(agentProfile.command)
 	);
 }
 
@@ -267,6 +267,15 @@ export function unwrapCommand(command: string): UnwrappedCommand | null {
 
 export function isAgyCommand(command: string): boolean {
 	return commandName(command) === 'agy';
+}
+
+export function isCodexCommand(command: string): boolean {
+	return commandName(command) === 'codex';
+}
+
+export function isOpencodeCommand(command: string): boolean {
+	const name = commandName(command);
+	return name === 'opencode' || name === 'opencode2';
 }
 
 export function commandName(command: string): string | undefined {

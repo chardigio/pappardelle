@@ -74,6 +74,8 @@ export function superviseDeps(
 		async sleep() {},
 		async waitForStatusChange() {},
 		send: async () => 'sent',
+		messageSender: key => key,
+		messageChannel: async () => null,
 		sendKeys: async () => 'sent',
 		typeText: async () => 'sent',
 		classify: () => unreachable('classify is not stubbed'),

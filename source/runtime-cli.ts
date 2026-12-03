@@ -5,6 +5,7 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 // eslint-disable-next-line import-x/no-unassigned-import
 import './resume-token.ts';
+import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
 import {
 	companionLaunch,
@@ -22,6 +23,7 @@ import {createBackend, processBackendDeps} from './backends.ts';
 import {DEFAULT_COMPANION_COMMAND, resolveBackend} from './config.ts';
 import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
+import {stateDbPath} from './state-db.ts';
 import {createStateDaos} from './state-daos.ts';
 
 type Runtimes = {
@@ -186,7 +188,10 @@ const verbs: Record<string, Verb> = {
 					cwd: worktree,
 					env: {
 						...sessionEnv(key, repo, context.mainRepoRoot(), backend),
-						...agentSessionEnv(profileEnv),
+						...agentSessionEnv(profileEnv, {
+							stateDb: stateDbPath(),
+							userHome: homedir(),
+						}),
 					},
 				},
 			}),

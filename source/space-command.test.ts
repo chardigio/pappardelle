@@ -768,6 +768,7 @@ function workingSnapshots(snapshotPanes: string[]): ProgramStatusDao['read'] {
 			pane,
 			authoritative: true,
 			exited: false,
+			atShell: false,
 			updatedAt: 0,
 			records: [],
 			info: {status: 'working', app: 'claude-code'},

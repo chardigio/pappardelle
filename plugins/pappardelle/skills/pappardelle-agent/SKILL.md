@@ -24,7 +24,7 @@ Get a space's worktree path, branch, profile, tmux socket, session names and tar
 
 Never drive tmux, `hc` or Herdr directly. The sessions are on another socket or core, and Pappardelle handles naming, exact-match targets, and quoting.
 
-In Claude Code, talk to another Claude space with `SendMessage` and `ListAgents`: sessions are named by space key (`SendMessage({to: "STA-696", message: "..."})`, or `sous-chef` for `main` when `sous_chef.enabled` is true and the sous-chef runs Claude Code), and the recipient sees who sent it and can reply. When either side isn't Claude Code (agy, Codex, OpenCode, Pi, etc.), use `spaces_list` and `space_send` instead (never `SendMessage`, which only exists in Claude Code); `space_send` types into that agent's TUI and prepends `[from <caller>]` on non-command prompts.
+A space is named `@KEY` (`@STA-696`, `@main`, or `@sous-chef` for main), and every tool and command that takes a space key takes that form too. Message another space's agent with `space_message`: it arrives as `[from @<your space>] <text>` with a hint to reply the same way, through the receiving agent's own channel where it has one (`codex queue`, OpenCode's API, agy's inbox) and typed into its input box otherwise. Answer a `[from @<key>]` message with `space_message` to that key, only when there is something to say. In Claude Code, talk to another Claude space with `SendMessage` and `ListAgents` instead: sessions are named by space key (`SendMessage({to: "STA-696", message: "..."})`, or `sous-chef` for `main` when `sous_chef.enabled` is true and the sous-chef runs Claude Code). `space_send` types into an agent's TUI as the user would, for slash commands and the user's own words.
 
 ## Without the MCP tools
 
@@ -37,6 +37,7 @@ If you don't have the tools, either the repo's config doesn't set `workspace_awa
 | `space_get`                  | `pappardelle space get [KEY] [--json] [--field NAME]`, `space list` for `all`                   |
 | `space_read`                 | `pappardelle read KEY [--turns N] [--json]`                                                     |
 | `space_highlight`            | `pappardelle highlight KEY [--focus]`                                                           |
+| `space_message`              | `pappardelle message KEY --from SENDER`, with the text on stdin                                 |
 | `space_send`                 | `pappardelle send KEY`, with the text on stdin                                                  |
 | `space_press_keys`           | `pappardelle send KEY --keys Escape`                                                            |
 | `space_open`                 | `pappardelle [--resume\|--no-resume] [--wait] [--profile NAME] [--agent-profile NAME] -- INPUT` |
@@ -63,7 +64,7 @@ To keep an agent in another space moving, wait on it instead of checking it over
 2. At `permission`, `space_answer` approves once what stays inside the space (file paths and commands/tools that pass hard stops and the model check) and holds anything else in `space_holds` (declining the prompt and telling the agent to carry on) for the user to decide with `space_hold_resolve` — don't retry a held call another way
 3. At `question`, `space_question_tabs` reads every question of a multi-question dialog. Answer it with the user's choice: `option` for one, `options` for every tick on a multi-select question, or `text` for a typed answer in its free-text row. A multi-question dialog takes one `space_answer` per question, then `option: 1` on its review step. An answer the dialog didn't take fails with the step it got stuck on
 4. At `usage_limit`, `space_schedule` with `after_limit` sends `continue` once it resets. `keep_going` checks every interval, continues after limits, and nudges an agent that sits idle twice in a row. Scheduled wake-ups dismiss Codex's model-switch offer and agy's `Models & Quota` panel before sending; if a one-shot wake-up defers (for example over a draft or dialog), `space_schedules`, `space_state` and `space_watch` surface the reason and retry count
-5. `space_send` refuses while a prompt is up, and over a draft unless `force`. Not submitted means the text is in the input box but didn't send: check `space_screen` before sending again
+5. `space_send` refuses while a prompt is up, and over a draft unless `force`. Not submitted means the text is in the input box but didn't send: check `space_screen` before sending again. `space_message` refuses the same way only when it has to type; on a refusal, carry on and retry once after `space_wait` with `until: idle`
 
 To supervise several spaces, loop on `space_watch` instead. With `until: [blocked]` it returns every space waiting on a person, each with its prompt, question or dialog. Handle them, then call it again with the `cursor` it returned: a space that changed while you were busy comes back at once, and one still on a prompt you already saw doesn't. `result: timed_out` means nothing changed; call it again with the same cursor. Two identical prompts in a row look unchanged, so after answering a space, check it with `space_state` if `space_watch` stays quiet.
 

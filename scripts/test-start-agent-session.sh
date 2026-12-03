@@ -140,6 +140,18 @@ assert_eq "pappardelle's own agent var wins over a profile var of the same name"
     "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "$CLAUDE_SESSION" PI_PROGRAM_STATUS 2>/dev/null)"
 assert_eq "companion session env has no profile var" "" \
     "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "$COMPANION_SESSION" SPACED 2>/dev/null || true)"
+assert_eq "a profile that keeps HOME gets no database variable" "" \
+    "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "$CLAUDE_SESSION" PAPPARDELLE_STATE_DB 2>/dev/null || true)"
+
+HOME_KEY="${ISSUE_KEY}-home"
+start_session --issue-key "$HOME_KEY" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH" --no-agent \
+    --agent-env "HOME=$TMPDIR_ROOT/profile-home" 2>/dev/null
+assert_eq "a profile that sets HOME is pointed at pappardelle's database" \
+    "PAPPARDELLE_STATE_DB=${PAPPARDELLE_STATE_DB:-$HOME/.pappardelle/state.db}" \
+    "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "agent-${TEST_REPO}-${HOME_KEY}" PAPPARDELLE_STATE_DB 2>/dev/null)"
+assert_eq "a profile that sets HOME keeps the user's home for pappardelle" \
+    "PAPPARDELLE_USER_HOME=$HOME" \
+    "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-environment -t "agent-${TEST_REPO}-${HOME_KEY}" PAPPARDELLE_USER_HOME 2>/dev/null)"
 
 # Verify session working directory (resolve symlinks for macOS /var → /private/var)
 SESSION_PATH=$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" display-message -t "$CLAUDE_SESSION" -p '#{pane_current_path}' 2>/dev/null)

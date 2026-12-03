@@ -457,6 +457,63 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 	};
 }
 
+const CODEX_MCP_APPROVAL =
+	/^\s*Allow the (.+?) MCP server to run tool "(.+)"\?\s*$/;
+const CODEX_MCP_FOOTER = /^\s*enter to submit \| esc to cancel\s*$/;
+// `› 1. Allow                   Run the tool and continue`
+const CODEX_MCP_OPTION = /^\s*(›\s*)?(\d+)\.\s+(.+?)(?:\s{2,}(.+?))?\s*$/;
+const CODEX_MCP_OPTION_KINDS: Record<string, OptionKind> = {
+	Allow: 'approve_once',
+	'Allow for this session': 'approve_always',
+	'Always allow': 'approve_always',
+	Cancel: 'deny',
+};
+
+/**
+ * Codex's approval for a call to an MCP tool: the server and tool, the call's
+ * arguments, and options the arrows and Enter choose, except Cancel, which
+ * Escape takes.
+ */
+function parseCodexMcpApproval(lines: string[]): PermissionPrompt | null {
+	const footerAt = lastIndex(lines, line => CODEX_MCP_FOOTER.test(line));
+	if (footerAt === -1 || lines.slice(footerAt + 1).some(line => line.trim()))
+		return null;
+	const questionAt = lastIndex(lines.slice(0, footerAt), line =>
+		CODEX_MCP_APPROVAL.test(line),
+	);
+	if (questionAt === -1) return null;
+	const [, server, tool] = CODEX_MCP_APPROVAL.exec(lines[questionAt]!)!;
+	const body = lines.slice(questionAt + 1, footerAt);
+	const firstOption = body.findIndex(line => /^\s*(?:›\s*)?1\.\s/.test(line));
+	if (firstOption === -1) return null;
+	const options = body
+		.slice(firstOption)
+		.map(line => CODEX_MCP_OPTION.exec(line))
+		.filter(match => match !== null)
+		.map(
+			([, selected, number, label, description]): PromptOption => ({
+				number: Number(number),
+				label: label!,
+				kind: CODEX_MCP_OPTION_KINDS[label!] ?? 'other',
+				selected: Boolean(selected),
+				...(description ? {description} : {}),
+				...(label === 'Cancel' ? {shortcut: 'esc'} : {}),
+			}),
+		);
+	return {
+		tool: 'MCP',
+		subagent: null,
+		description: `${server}/${tool}`,
+		command: trimBlankLines(body.slice(0, firstOption))
+			.map(line => line.trim())
+			.join('\n'),
+		question: lines[questionAt]!.trim(),
+		options,
+		choose: 'shortcut',
+		cutOff: false,
+	};
+}
+
 function trimBlankLines(lines: readonly string[]): string[] {
 	let start = 0;
 	let end = lines.length;
@@ -825,7 +882,7 @@ function parsePermission(
 	lines: string[],
 	raw: string[],
 ): PermissionPrompt | null {
-	const codex = parseCodexApproval(lines);
+	const codex = parseCodexApproval(lines) ?? parseCodexMcpApproval(lines);
 	if (codex) return codex;
 	const agy = parseAgyPermission(lines);
 	if (agy) return agy;
@@ -1344,7 +1401,7 @@ function parseAgyQuotaPanelLimit(
 	};
 }
 
-type ComposerGlyph = '›' | '❯' | '!' | '>';
+type ComposerGlyph = '›' | '❯' | '!' | '>' | '┃';
 
 function looksLikeAgyScreen(
 	raw: readonly string[],
@@ -1433,9 +1490,25 @@ function parseUsageLimit(
 	return toUsageLimit(resetText, now);
 }
 
+// OpenCode 2 draws its input as a box with a `┃` gutter: a padding line,
+// the input, a padding line, the agent and model, then a `╹▀▀▀` edge. A
+// permission prompt or question takes the box's place.
+const OPENCODE_EDGE = /^\s*╹▀/;
+const OPENCODE_FOOTER = /^\s*┃\s+\S.* · \S/;
+const OPENCODE_GUTTER = /^\s*┃/;
+
+/** The first line of OpenCode's input, inside its box. */
+function opencodeInput(lines: string[]): number {
+	const edge = lastIndex(lines, line => OPENCODE_EDGE.test(line));
+	if (edge < 2 || !OPENCODE_FOOTER.test(lines[edge - 1]!)) return -1;
+	let top = edge - 1;
+	while (top > 0 && OPENCODE_GUTTER.test(lines[top - 1]!)) top--;
+	return top + 1 < edge - 2 ? top + 1 : -1;
+}
+
 /**
  * The input line: Codex's `›`, Claude's `❯` (`!` in shell mode) between two
- * rules, or agy's `>` between two rules.
+ * rules, agy's `>` between two rules, or OpenCode's boxed input.
  */
 function composerLine(
 	lines: string[],
@@ -1468,8 +1541,10 @@ function composerLine(
 			)
 			? -1
 			: codex;
-	const best = Math.max(effectiveCodex, claude, agy);
+	const opencode = opencodeInput(lines);
+	const best = Math.max(effectiveCodex, claude, agy, opencode);
 	if (best === -1) return null;
+	if (opencode === best) return {at: opencode, glyph: '┃'};
 	if (effectiveCodex === best) return {at: effectiveCodex, glyph: '›'};
 	if (claude === best)
 		return {at: claude, glyph: lines[claude]!.startsWith('!') ? '!' : '❯'};
@@ -1490,6 +1565,10 @@ const MAX_TRUECOLOR_GREY = 215;
 function isPlaceholderStyle(text: string, glyph: ComposerGlyph): boolean {
 	if (text.startsWith(`${ESC}[2m`)) return true;
 	if (glyph !== '>') return false;
+	return isGreyForeground(text);
+}
+
+function isGreyForeground(text: string): boolean {
 	if (AGY_GREY_SGR.test(text)) return true;
 	const rgb = TRUECOLOR_SGR.exec(text);
 	if (!rgb) return false;
@@ -1509,13 +1588,15 @@ function parseComposer(
 	input: {at: number; glyph: ComposerGlyph},
 ): string {
 	const {at, glyph} = input;
+	if (glyph === '┃') return parseOpencodeComposer(raw, lines, at);
 	// Claude and Codex draw their placeholder dim (SGR 2); agy draws it grey
 	// (SGR 90 in 16-color themes, or 256-color/truecolor grey such as 38;5;246).
 	const line = raw[at]!;
 	const afterPrompt = line
 		.slice(line.indexOf(glyph) + 1)
 		.replace(RESET_SGR_PREFIX, '')
-		.replace(/^[ \u00A0]/, '');
+		.replace(/^[ \u00A0]/, '')
+		.replace(RESET_SGR_PREFIX, '');
 	if (isPlaceholderStyle(afterPrompt, glyph)) return '';
 	const draft = [lines[at]!.slice(lines[at]!.indexOf(glyph) + 1)];
 	if (glyph !== '›') {
@@ -1531,6 +1612,31 @@ function parseComposer(
 		.filter(Boolean)
 		.join('\n');
 	return glyph === '!' && text ? `!${text}` : text;
+}
+
+const LEADING_STYLE_OR_SPACE = new RegExp(`^(?:${ESC}\\[[\\d;]*m|[ \u00A0])*`);
+const SGR = new RegExp(`${ESC}\\[[\\d;]*m`, 'g');
+
+/** OpenCode's input: the box's lines between its padding, its placeholder grey. */
+function parseOpencodeComposer(
+	raw: string[],
+	lines: string[],
+	at: number,
+): string {
+	const line = raw[at]!;
+	const lead = LEADING_STYLE_OR_SPACE.exec(
+		line.slice(line.indexOf('┃') + 1),
+	)![0];
+	const lastStyle = lead.match(SGR)?.findLast(style => !style.includes('48;'));
+	if (lastStyle && isGreyForeground(lastStyle)) return '';
+	const footer =
+		lines.findIndex((next, index) => index > at && OPENCODE_EDGE.test(next)) -
+		1;
+	return lines
+		.slice(at, footer - 1)
+		.map(next => next.slice(next.indexOf('┃') + 1).trim())
+		.filter(Boolean)
+		.join('\n');
 }
 
 function parseCodexDialog(raw: string[], lines: string[]): CodexDialog | null {

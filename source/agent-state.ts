@@ -94,6 +94,8 @@ export type AgentPaneState = {
 	currentCommand?: string | null;
 	/** False when a Claude hook record predates the tmux session's creation. */
 	hookFresh?: boolean;
+	/** The agent's launch wrapper marked its exit, and nothing reported since. */
+	atShell?: boolean;
 };
 
 const SHELL_COMMANDS = new Set([
@@ -126,6 +128,17 @@ export function isShellCommand(command: string | null | undefined): boolean {
 	return userShell !== '' && base === userShell;
 }
 
+/**
+ * The agent's launch wrapper marked its exit and nothing has reported since,
+ * with a shell, not a restarted agent, in the foreground.
+ */
+export function isBackAtShell(
+	atShell: boolean | undefined,
+	currentCommand: string | null | undefined,
+): boolean {
+	return Boolean(atShell) && isShellCommand(currentCommand);
+}
+
 export function classifyAgent(
 	status: ProgramStatusInfo | null,
 	screen: AgentScreen | null,
@@ -133,6 +146,10 @@ export function classifyAgent(
 ): AgentState {
 	if (!screen) return 'no_session';
 	if (pane?.dead) return 'exited';
+	// An agent such as agy leaves its last frame, composer and all, above the
+	// shell prompt, so the screen alone would read as idle and a send would be
+	// typed into the shell.
+	if (isBackAtShell(pane?.atShell, pane?.currentCommand)) return 'exited';
 	if (screen.permission) return 'permission';
 	if (screen.question) return 'question';
 	// An exhausted Models & Quota panel is a usage limit (while still exposing
@@ -248,6 +265,7 @@ export async function readAgentState(
 		dead: facts?.exited,
 		currentCommand: facts?.currentCommand,
 		hookFresh,
+		atShell: facts?.reported?.atShell,
 	});
 	const live = state !== 'exited';
 	const report: AgentStateReport = {

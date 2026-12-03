@@ -15,6 +15,7 @@ export const SUPERVISE_VERBS = [
 	'watch',
 	'answer',
 	'queue',
+	'message',
 	'schedule',
 	'schedules',
 	'unschedule',
@@ -78,6 +79,7 @@ export type SuperviseCommand =
 			force: boolean;
 	  }
 	| {verb: 'queue'; key: string; text?: string}
+	| {verb: 'message'; key: string; from: string; text?: string}
 	| {verb: 'schedule'; key: string; request: ScheduleRequest}
 	| {verb: 'fire'; id: string}
 	| {verb: 'schedules'; key?: string}
@@ -98,6 +100,7 @@ export const superviseHelp = `
 	  $ pappardelle watch [KEY...] [--until STATE...] [--since CURSOR] [--timeout SECONDS] [--json]
 	  $ pappardelle answer KEY (--option N... | --text TEXT | --keys KEY...) [--force]
 	  $ pappardelle queue KEY [text]
+	  $ pappardelle message KEY --from SENDER [text]
 	  $ pappardelle schedule KEY --at TIME --message TEXT
 	  $ pappardelle schedule KEY --after-limit [--message TEXT]
 	  $ pappardelle schedule KEY --keep-going --every DURATION --nudge TEXT [--until TIME]
@@ -142,6 +145,10 @@ export const superviseHelp = `
 	              agent is told to carry on, and the hold waits for the chef.
 	              Choosing "don't ask again" exits 3. --force skips the checks
 	  queue       Hold a message for the next scheduled send to that space
+	  message     Message that space's agent as SENDER, tagged [from @SENDER]
+	              with a hint to reply the same way. It goes through the
+	              agent's own channel where it has one (codex queue, OpenCode's
+	              API, agy's inbox), else it is typed into the input box
 	  schedule    Wake the agent with an OS timer: a message at a time, continue
 	              once a usage limit resets, or a nudge whenever it sits
 	              idle two checks in a row (dismisses Codex's model-switch offer
@@ -416,6 +423,24 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 			if (!key)
 				throw new SuperviseUsageError('Usage: pappardelle queue KEY [text]');
 			return {verb, key, ...(text.length > 0 ? {text: text.join(' ')} : {})};
+		}
+
+		case 'message': {
+			const {values, positionals} = parse(rest, {from: {type: 'string'}});
+			const [key, ...text] = positionals;
+			const from = values.from as string | undefined;
+			if (!key || !from) {
+				throw new SuperviseUsageError(
+					'Usage: pappardelle message KEY --from SENDER [text]',
+				);
+			}
+
+			return {
+				verb,
+				key,
+				from,
+				...(text.length > 0 ? {text: text.join(' ')} : {}),
+			};
 		}
 
 		case 'schedule': {

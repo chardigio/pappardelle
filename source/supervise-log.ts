@@ -9,6 +9,7 @@ import {DEFAULT_REPO_STATE_ROOT} from './tui-marker.ts';
 
 export type SuperviseAction =
 	| 'send'
+	| 'message'
 	| 'watch'
 	| 'answer'
 	| 'queue'

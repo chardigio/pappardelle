@@ -17,8 +17,12 @@ import {
 	getRepoName,
 	getSpaceAgentProfile,
 	readConfig,
+	SOUS_CHEF_NAME,
 } from './config.ts';
-import {unwrapCommand} from './config-launch-flags.ts';
+import {isAgyCommand} from './config-launch-flags.ts';
+import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
+import {channelFor} from './space-message-channels.ts';
+import {systemProcesses} from './process-tree.ts';
 import {selfLaunchArgs} from './runtime.ts';
 import {rearmMissingTimers, type ScheduleDao} from './schedule.ts';
 import {
@@ -54,24 +58,6 @@ const execFileAsync = promisify(execFile);
 
 export const AGY_QUOTA_TIMEOUT_MS = 10_000;
 
-/**
- * Strip `PAPPARDELLE_*`, `TMUX*`, and `REX_*` so `agy -p /quota` does not
- * trigger session-recording hooks or interact with the caller's tmux/Rex
- * session.
- */
-export function sanitizedAgyEnv(
-	env: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-	return Object.fromEntries(
-		Object.entries(env).filter(
-			([name]) =>
-				!name.startsWith('PAPPARDELLE_') &&
-				!name.startsWith('TMUX') &&
-				!name.startsWith('REX_'),
-		),
-	);
-}
-
 export type QuotaCommandResult = {kind: 'ok'; output: string} | {kind: 'error'};
 
 export type QuotaCommandRunner = (
@@ -98,12 +84,6 @@ async function defaultQuotaRunner(
 	}
 }
 
-function expandLeadingTilde(command: string, env: NodeJS.ProcessEnv): string {
-	if (!command.startsWith('~/')) return command;
-	const home = env['HOME'] || homedir();
-	return path.join(home, command.slice(2));
-}
-
 export async function readAgyQuota(
 	command: string,
 	options: {
@@ -125,13 +105,10 @@ export async function readAgyQuota(
 		run = defaultQuotaRunner,
 		timeoutMs = AGY_QUOTA_TIMEOUT_MS,
 	} = options;
-	const dropped = new Set(unset);
-	const spawnEnv = Object.fromEntries(
-		Object.entries(sanitizedAgyEnv({...baseEnv, ...env})).filter(
-			([name]) => !dropped.has(name),
-		),
+	const {executable, env: spawnEnv} = sideCommandSpawn(
+		{command, env, unset},
+		baseEnv,
 	);
-	const executable = expandLeadingTilde(command, spawnEnv);
 	const result = await run(executable, ['-p', '/quota'], {
 		env: spawnEnv,
 		timeoutMs,
@@ -147,7 +124,7 @@ function agyQuotaTargetForSpace(
 ): {
 	command: string;
 	env: Record<string, string>;
-	unset: string[];
+	unset: readonly string[];
 	model: string | undefined;
 } | null {
 	if (report.app && report.app !== 'antigravity') return null;
@@ -158,14 +135,9 @@ function agyQuotaTargetForSpace(
 			key,
 			spaceState.read(key),
 		);
-		const unwrapped = unwrapCommand(profile.command);
-		if (unwrapped && path.posix.basename(unwrapped.word) === 'agy') {
-			return {
-				command: unwrapped.word,
-				env: {...profile.env, ...unwrapped.env},
-				unset: unwrapped.unset,
-				model: profile.model || inferAgyModel(report.screen),
-			};
+		const target = profileSideCommand(profile);
+		if (target && isAgyCommand(profile.command)) {
+			return {...target, model: profile.model || inferAgyModel(report.screen)};
 		}
 	}
 
@@ -312,6 +284,7 @@ export function defaultSuperviseDeps(
 	resolveKey: (raw: string) => string,
 	backendName: TerminalBackendName,
 	{
+		agentSessions,
 		claudeStatus,
 		schedules,
 		holds,
@@ -321,6 +294,7 @@ export function defaultSuperviseDeps(
 		tuiMarker,
 	}: Pick<
 		StateDaos,
+		| 'agentSessions'
 		| 'claudeStatus'
 		| 'schedules'
 		| 'holds'
@@ -387,6 +361,30 @@ export function defaultSuperviseDeps(
 			}
 
 			return resultName(result);
+		},
+		messageSender(key) {
+			const load = readConfig();
+			return key === MAIN_WORKTREE_KEY &&
+				load.kind === 'valid' &&
+				load.config.sous_chef?.enabled === true
+				? SOUS_CHEF_NAME
+				: key;
+		},
+		async messageChannel(key, sender) {
+			const load = readConfig();
+			if (load.kind !== 'valid') return null;
+			const profile = getSpaceAgentProfile(
+				load.config,
+				key,
+				spaceState.read(key),
+			);
+			return channelFor({
+				profile,
+				session: agentSessions.sessionRecord(key, profile.name),
+				processes: () => systemProcesses.processes(),
+				cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
+				sender,
+			});
 		},
 		async sendKeys(key, keys) {
 			const result = await pressAgentKeys(runtime, space(key), keys, {

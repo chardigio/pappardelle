@@ -176,6 +176,7 @@ function factsOf(
 						info: snapshot.info,
 						authoritative: snapshot.authoritative,
 						exited: snapshot.exited,
+						atShell: snapshot.atShell,
 						generation: pane.generation,
 						updatedAt: snapshot.updatedAt,
 					}

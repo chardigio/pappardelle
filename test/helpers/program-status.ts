@@ -28,6 +28,7 @@ export function snapshotOf(
 		...target,
 		authoritative: true,
 		exited: false,
+		atShell: false,
 		updatedAt: Date.now(),
 		records: store.records(),
 		info: store.status(),

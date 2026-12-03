@@ -1,0 +1,39 @@
+[2m╭───────────────────────────────────────────────────────────────╮
+│ [0;1m[38;2;99;168;248m✨ Update available![0m [1m0.172.0 -> 0.173.0[0;2m                       │
+│ [0mSee [4m[38;2;99;168;248m]8;;https://github.com/openai/codex\https://github.com/openai/codex[0m]8;;\ for installation options.[2m │
+│                                                               │
+│ [0mSee full release notes:[2m                                       │
+│ [0;4m[38;2;99;168;248m]8;;https://github.com/openai/codex/releases/latest\https://github.com/openai/codex/releases/latest[0;2m]8;;\               │
+╰───────────────────────────────────────────────────────────────╯
+[0m 
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.172.0)
+[0m     [2m/tmp/qa-cdx-approval/work
+[0m                                                             
+[38;2;238;238;238m[48;2;68;68;68m [39m                                                                     
+[1;2m[38;2;238;238;238m› [0m[38;2;238;238;238m[48;2;68;68;68mCall the echo_text tool from the qaecho MCP server with text "hello pappardelle". Do nothing else.
+ [39m                                                                        
+[49m                                                                          
+[1m[38;2;128;128;128m•[0m [1mCalling[0m [38;2;99;168;248mqaecho.echo_text[39m                                                
+[2m    + Show details                                                                                                      
+[0m                                                                            
+                                                                            
+                                                                             
+                                                                            
+                                                                            
+                                                                           
+                                                                         
+                                                                      
+                                                                     
+                                                                   
+ 
+  [2mField 1/1
+[0m  Allow the qaecho MCP server to run tool "echo_text"?
+ 
+  text: hello pappardelle
+                                 
+  [1;7m› 1. Allow                   [0;7mRun the tool and continue[1m                                                              
+[0m    2. Allow for this session  [2mRun the tool and remember this choice for this session
+[0m    3. Always allow            [2mRun the tool and remember this choice for future tool calls[0m          
+    4. Cancel                  [2mCancel this tool call
+[0m  [1menter[0m to submit[2m | [0;1mesc[0m to cancel

@@ -23,6 +23,7 @@ import type {
 	TerminalRuntime,
 	Unavailable,
 } from './backend-port.ts';
+import {isBackAtShell} from './agent-state.ts';
 import {createLogger} from './logger.ts';
 import {
 	SendLockTimeout,
@@ -38,6 +39,8 @@ export type AgentSendResult =
 	| 'draft'
 	| 'prompt'
 	| 'no-session'
+	/** The agent ended and its pane is back at the shell, whatever its last frame shows. */
+	| 'exited'
 	| 'busy'
 	/** The text showed in the input box and was still there after two Enters. */
 	| 'unsubmitted'
@@ -58,6 +61,7 @@ export type KeyPressResult =
 	| {kind: 'sent'}
 	| {kind: 'prompt'}
 	| {kind: 'no-session'}
+	| {kind: 'exited'}
 	| {kind: 'unsupported'; key: AgentKey}
 	| {kind: 'failed'}
 	| Unavailable;
@@ -290,15 +294,21 @@ function sendBlocker(
  * itself `blocked` (permission, question, auth), refuse sends and non-Escape
  * keys so an unparsed prompt is never answered by accident. Agy's non-modal
  * `Approve plan` artifact banner stays open to sends.
+ *
+ * An agent that has exited to the shell may have left its last frame, input
+ * box and all, on screen; what would be typed there goes to the shell.
  */
 async function reportsBlocked(
 	{runtime, space}: Agent,
 	screen: AgentScreen,
-): Promise<{kind: 'blocked'} | {kind: 'clear'} | Unavailable> {
+): Promise<
+	{kind: 'blocked'} | {kind: 'exited'} | {kind: 'clear'} | Unavailable
+> {
 	const lookup = await runtime.agentFacts(space);
 	if (lookup.kind === 'unavailable') return lookup;
 	if (lookup.kind !== 'agent') return {kind: 'clear'};
-	const {reported} = lookup.facts;
+	const {reported, currentCommand} = lookup.facts;
+	if (isBackAtShell(reported?.atShell, currentCommand)) return {kind: 'exited'};
 	if (!reported?.authoritative || reported.info.status !== 'blocked')
 		return {kind: 'clear'};
 	// Agy modal prompts hide the `>` composer; an open composer without an inline
@@ -347,6 +357,7 @@ export async function submitPrompt(
 				const blocker = sendBlocker(screen, options.force ?? false);
 				if (blocker === 'prompt') return 'prompt';
 				const blocked = await reportsBlocked(agent, screen);
+				if (blocked.kind === 'exited') return 'exited';
 				if (blocked.kind === 'blocked') return 'prompt';
 				if (blocked.kind === 'unavailable') return blocked;
 				if (blocker) return blocker;
@@ -502,6 +513,7 @@ export async function pressAgentKeys(
 			if (screen.permission || screen.question || screen.agyDialog)
 				return {kind: 'prompt'};
 			const blocked = await reportsBlocked(agent, screen);
+			if (blocked.kind === 'exited') return {kind: 'exited'};
 			if (blocked.kind === 'blocked') return {kind: 'prompt'};
 			if (blocked.kind === 'unavailable') return blocked;
 		}

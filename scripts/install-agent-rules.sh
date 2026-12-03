@@ -65,8 +65,9 @@ if [[ -n "$repo" ]]; then
     repo_note=" (repo $repo)"
 fi
 skill_note="The pappardelle-agent skill covers updating and restarting Pappardelle."
+send_rule="$(cat "$rules_dir/messaging-rules.txt")"
 # shellcheck disable=SC2016 # markdown backticks, not command substitution
-send_rule='list spaces with `spaces_list` and send a prompt with `space_send` — never use `SendMessage`.'
+sous_chef_rule='When sous-chef mode is on, the sous-chef (`@sous-chef`, the main checkout) coordinates the spaces: update it with `space_message` to `sous-chef` when you are blocked, finish, open a PR or change plan.'
 
 mkdir -p "$worktree/.agents/rules"
 # shellcheck disable=SC2016 # markdown backticks, not command substitution
@@ -75,15 +76,16 @@ mkdir -p "$worktree/.agents/rules"
     printf -- '---\ntrigger: always_on\n---\n\n'
     if [[ "$role" == "sous-chef" ]]; then
         printf 'You are in Pappardelle space %s%s, running in sous-chef mode as the coordinator for the repo'\''s spaces. Use the pappardelle MCP tools rather than tmux. Since the main checkout has no PAPPARDELLE_SPACE env var, pass `space: "main"` (or the target space key) to companion tools. %s\n\n' "${space:-main}" "$repo_note" "$skill_note"
-        printf 'Sous-chef routine: keep the other spaces moving with `spaces_list` for the board, `space_watch` with `until: ["blocked", "idle"]` in a loop to catch spaces waiting on a person or stopped, `space_state` and `space_question_tabs` to read what a space asks, `space_answer` to answer, `space_holds` and `space_hold_resolve` (only on the user'\''s word), and `space_open` to open or reopen spaces. Message other spaces using `spaces_list` and `space_send` with the target space key — never use `SendMessage`. If `SOUS-CHEF.md` exists in the repo root, read it before anything else and follow it where it differs from this routine. Never do task-level work yourself: investigate and plan with the user, then file an issue and open a space for it with `space_open`.\n\n'
+        printf 'Sous-chef routine: keep the other spaces moving with `spaces_list` for the board, `space_watch` with `until: ["blocked", "idle"]` in a loop to catch spaces waiting on a person or stopped, `space_state` and `space_question_tabs` to read what a space asks, `space_answer` to answer, `space_holds` and `space_hold_resolve` (only on the user'\''s word), and `space_open` to open or reopen spaces. If `SOUS-CHEF.md` exists in the repo root, read it before anything else and follow it where it differs from this routine. Never do task-level work yourself: investigate and plan with the user, then file an issue and open a space for it with `space_open`.\n\n'
+        printf '%s\n\n' "$send_rule"
     elif [[ "$space" == "main" ]]; then
         printf 'You are in Pappardelle space main%s, the main checkout. Use the pappardelle MCP tools rather than tmux, and pass `space: "main"` to companion tools since the main checkout has no PAPPARDELLE_SPACE env var. %s\n\n' "$repo_note" "$skill_note"
-        printf 'To reach another space, %s\n\n' "$send_rule"
+        printf '%s\n\n' "$send_rule"
     elif [[ -n "$space" ]]; then
         printf 'You are in Pappardelle space %s%s. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use the pappardelle MCP tools rather than tmux; they target your own space unless you pass `space`. %s\n\n' "$space" "$repo_note" "$skill_note"
-        printf 'To reach another space or the sous-chef in the main checkout (space key `main`), %s\n\n' "$send_rule"
+        printf '%s %s\n\n' "$send_rule" "$sous_chef_rule"
     else
-        printf 'You are in a Pappardelle-managed repo%s. Use the pappardelle MCP tools rather than tmux. To reach another space or the sous-chef in the main checkout (space key `main`), %s\n\n' "$repo_note" "$send_rule"
+        printf 'You are in a Pappardelle-managed repo%s. Use the pappardelle MCP tools rather than tmux. %s %s\n\n' "$repo_note" "$send_rule" "$sous_chef_rule"
     fi
     cat "$rules_dir/companion-rules.txt"
 } > "$worktree/$rule"

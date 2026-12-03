@@ -41,6 +41,7 @@ import type {RexClient} from './client.ts';
 import {rexCompanionPanes, type RexSplitLaunch} from './companion-panes.ts';
 import {describeFailure, isAbsent, outcomeOf} from './failure.ts';
 import {rexKeyStep} from './keys.ts';
+import {childForeground} from '../process-tree.ts';
 import {watchRexReports} from './report-watch.ts';
 import {rexStatusPane} from './status-filter-stream.ts';
 import {
@@ -51,6 +52,20 @@ import {
 	listRepoBlocks,
 	lookupSpaceBlock,
 } from './sessions.ts';
+
+/**
+ * Rex's styled capture writes a run of blank cells as a cursor move
+ * (`CSI n C`) or an erase (`CSI n X`), which tmux writes as spaces. The
+ * screen parsers find a composer's glyph and text by column, so the blanks go
+ * back in.
+ */
+const BLANK_CELLS = new RegExp(String.raw`${'\u001B'}\[(\d*)[CX]`, 'g');
+
+export function withBlankCells(screen: string): string {
+	return screen.replaceAll(BLANK_CELLS, (_match, count: string) =>
+		' '.repeat(Number(count || '1')),
+	);
+}
 
 /** Upper bound on how long a Rex send may hold the send lock before takeover. */
 export const REX_SEND_LEASE_MS = 30_000;
@@ -70,6 +85,7 @@ export function agentFactsOf(
 					info: picked.info,
 					authoritative: true,
 					exited,
+					atShell: false,
 					generation: block.block_id,
 					updatedAt: picked.updatedAt,
 				}
@@ -96,6 +112,15 @@ export function rexRuntime(deps: {
 }): TerminalRuntime {
 	const {client, place, programStatus, statusFilter} = deps;
 
+	// The status filter holds the block's terminal, so the agent or its launch
+	// shell is in front on the filter's own terminal instead.
+	const withProgramForeground = (proc: RexProcessResult): RexProcessResult => {
+		const filter = proc.foreground;
+		if (!statusFilter || !filter) return proc;
+		const name = childForeground(filter.pid);
+		return name ? {...proc, foreground: {...filter, name}} : proc;
+	};
+
 	const readDaemonReport = async (
 		key: string,
 		blockId: string,
@@ -111,6 +136,7 @@ export function rexRuntime(deps: {
 			info: snapshot.info,
 			authoritative: snapshot.authoritative,
 			exited: snapshot.exited,
+			atShell: snapshot.atShell,
 			generation: snapshot.pane.generation,
 			updatedAt: snapshot.updatedAt,
 		};
@@ -204,7 +230,11 @@ export function rexRuntime(deps: {
 				client,
 			);
 			if (screen.ok) {
-				return {kind: 'screen', text: screen.value, styled: true};
+				return {
+					kind: 'screen',
+					text: withBlankCells(screen.value),
+					styled: true,
+				};
 			}
 
 			if (isAbsent(screen.failure)) return {kind: 'no-session'};
@@ -242,7 +272,7 @@ export function rexRuntime(deps: {
 						kind: 'agent',
 						facts: agentFactsOf(
 							lookup.block,
-							lookup.process,
+							withProgramForeground(lookup.process),
 							status.value,
 							daemonReport,
 						),
@@ -305,7 +335,12 @@ export function rexRuntime(deps: {
 				if (proc.value.last_exit !== null) continue;
 				facts.set(
 					entry.parsed.key,
-					agentFactsOf(entry.block, proc.value, status.value, daemonReport),
+					agentFactsOf(
+						entry.block,
+						withProgramForeground(proc.value),
+						status.value,
+						daemonReport,
+					),
 				);
 			}
 

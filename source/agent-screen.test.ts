@@ -309,6 +309,15 @@ test("a permission option's wrapped label is read whole", () => {
 	expect(permission?.options[2]?.label).toBe('No');
 });
 
+test('a dim placeholder after a style reset, as Rex writes it, is not a draft', () => {
+	const {composer} = parseAgentScreen(
+		'\u001B[1m›\u001B[0m \u001B[0m\u001B[2mAsk Codex to do anything\u001B[0m',
+		new Date(),
+		{styled: true},
+	);
+	expect(composer).toBe('');
+});
+
 test('a same-day reset with a one-digit hour is read', () => {
 	const now = new Date(2026, 10, 9, 8, 0);
 	const {usageLimit} = parseAgentScreen(
@@ -509,6 +518,34 @@ test('a Codex command prompt gives its command, and option 1 approves it once wi
 		// Its highlighted option starts with the same mark as the input line.
 		expect(composer, `${name}`).toBe(null);
 	}
+});
+
+test("a Codex MCP tool approval is a prompt, not the transcript's last message left as a draft", () => {
+	const {permission, composer} = screen('codex-mcp-approval');
+	expect(composer).toBe(null);
+	expect(permission).toMatchObject({
+		tool: 'MCP',
+		description: 'qaecho/echo_text',
+		command: 'text: hello pappardelle',
+		question: 'Allow the qaecho MCP server to run tool "echo_text"?',
+		choose: 'shortcut',
+		cutOff: false,
+	});
+	// Only Cancel has a key of its own; Enter takes the highlighted option.
+	expect(
+		permission?.options.map(option => [
+			option.number,
+			option.label,
+			option.kind,
+			option.selected,
+			option.shortcut,
+		]),
+	).toStrictEqual([
+		[1, 'Allow', 'approve_once', true, undefined],
+		[2, 'Allow for this session', 'approve_always', false, undefined],
+		[3, 'Always allow', 'approve_always', false, undefined],
+		[4, 'Cancel', 'deny', false, 'esc'],
+	]);
 });
 
 test('a Codex patch prompt lists every file it would change', () => {
@@ -1223,4 +1260,42 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 		);
 		expect(stale.usageLimit).toBe(null);
 	}
+});
+
+// Captured from OpenCode 2.4.2 (opencode2): its input box, empty on the home
+// screen (placeholder) and in a conversation, with a draft, while working, and
+// replaced by a permission prompt.
+test('OpenCode reads its boxed input: the grey placeholder and an empty box are empty, typed text is a draft', () => {
+	expect(screen('opencode-placeholder').composer).toBe('');
+	expect(screen('opencode-idle').composer).toBe('');
+	expect(screen('opencode-working').composer).toBe('');
+	expect(screen('opencode-draft').composer).toBe('half typed draft');
+	expect(draftIn(screen('opencode-draft'))).toBe('half typed draft');
+	expect(draftIn(screen('opencode-placeholder'))).toBe(null);
+});
+
+test("OpenCode's agent and model line and the user's past prompts are never read as its input", () => {
+	const multiline = parseAgentScreen(
+		[
+			'  ┃',
+			'  ┃  an earlier prompt',
+			'  ┃',
+			'     Build · Big Pickle · 2.0s',
+			'  ┃',
+			'  ┃  first line of a draft',
+			'  ┃  second line of a draft',
+			'  ┃',
+			'  ┃  Build · Big Pickle OpenCode',
+			'  ╹▀▀▀▀▀▀▀▀▀▀',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(multiline.composer).toBe(
+		'first line of a draft\nsecond line of a draft',
+	);
+});
+
+test('an OpenCode permission prompt hides the input box, so nothing reads as a draft', () => {
+	expect(screen('opencode-permission').composer).toBe(null);
 });

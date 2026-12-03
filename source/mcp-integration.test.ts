@@ -332,6 +332,72 @@ tmuxTest(
 );
 
 tmuxTest(
+	'space_message reaches a real pane tagged with its sender, and is logged as from that sender',
+	async () => {
+		const f = fixture();
+		const tmux = (...args: string[]) => {
+			const r = spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
+				encoding: 'utf8',
+				env: f.env,
+				timeout: 5000,
+			});
+			if (r.status !== 0) throw new Error(`tmux ${args[0]}: ${r.stderr}`);
+			return r.stdout.trim();
+		};
+
+		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'agent-project-KEY-1', '-x', '200', 'cat'); // prettier-ignore
+		const socket = tmux('display-message', '-p', '#{socket_path}');
+		teardown(() => {
+			if (socket.startsWith(f.tmuxDir))
+				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
+		});
+		if (!socket.startsWith(f.tmuxDir)) {
+			expect.unreachable(`tmux is not isolated: ${socket}`);
+			return;
+		}
+
+		prepareSpace(f, 'KEY-1');
+		prepareSpace(f, 'KEY-2');
+		const client = await connect(f, {PAPPARDELLE_SPACE: 'KEY-2'});
+		const sent = await client.callTool({
+			name: 'space_message',
+			arguments: {key: 'KEY-1', text: 'rebased, go ahead'},
+		});
+		expect(sent.isError, text(sent)).toBeFalsy();
+		const body =
+			'[from @KEY-2] rebased, go ahead (reply to @KEY-2 with space_message)';
+		const agent = await untilValue(
+			() => tmux('capture-pane', '-p', '-J', '-t', '=agent-project-KEY-1:'),
+			screen => screen.includes('rebased, go ahead'),
+			{what: 'the message in the agent pane', intervalMs: 50},
+		);
+		expect(agent.includes(body), agent).toBe(true);
+
+		const log = fs
+			.readFileSync(
+				path.join(
+					f.home,
+					'.pappardelle',
+					'repos',
+					'project',
+					'supervise.jsonl',
+				),
+				'utf8',
+			)
+			.trim()
+			.split('\n')
+			.map(line => JSON.parse(line) as Record<string, unknown>);
+		expect(log.at(-1)).toMatchObject({
+			caller: 'KEY-2',
+			action: 'message',
+			key: 'KEY-1',
+			sent: body,
+			detail: 'sent',
+		});
+	},
+);
+
+tmuxTest(
 	'space_state reads a real prompt, space_answer approves cleanup and holds a push, space_wait sees it finish',
 	async () => {
 		const f = fixture();

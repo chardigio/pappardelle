@@ -19,6 +19,8 @@ import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
+import {parseAgentScreen} from '../agent-screen.ts';
+import {withBlankCells} from './runtime.ts';
 import {
 	agentBlockLabel,
 	blockOwnsRepo,
@@ -386,3 +388,15 @@ test('missing rex binary reports unavailable with install hint', async () => {
 	},
 	30_000,
 );
+
+test("a Rex capture's blank cells read as spaces, so a draft and a dialog option parse as they would under tmux", () => {
+	const draft = parseAgentScreen(
+		withBlankCells('\u001B[1m›\u001B[0m\u001B[1Cmy draft text\u001B[4X'),
+		new Date(),
+		{styled: true},
+	);
+	expect(draft.composer).toBe('my draft text');
+	expect(withBlankCells('4.\u001B[1CCancel\u001B[3Xend')).toBe(
+		'4. Cancel   end',
+	);
+});
