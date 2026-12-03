@@ -764,7 +764,7 @@ An agent in a space is told to keep the companion showing its work, from `script
 | Pi                    | `--append-system-prompt` at launch                                                             |
 | Antigravity           | `.agents/rules/pappardelle.md`, written into the worktree at launch and git-excluded           |
 
-How to message other spaces comes with them. Agents name a space `@KEY` (`@main` for the main checkout), messages arrive tagged `[from @KEY]`, and every tool and command that takes a space key also takes `@KEY`. Claude Code is told to use SendMessage for a Claude space and `space_message` for any other. Every other agent gets `scripts/messaging-rules.txt`, which says to use `space_message` for all of them, through the MCP server's instructions and, for Antigravity, the same rule file.
+How to message other spaces comes with them. Agents name a space `@KEY` (`@main` for the main checkout, also `@sous-chef`), are told to expect messages from other spaces and to keep the sous-chef up to date when they are blocked, finish, open a PR or change plan, messages arrive tagged `[from @KEY]`, and every tool and command that takes a space key also takes `@KEY`. Claude Code is told to use SendMessage for a Claude space and `space_message` for any other. Every other agent gets `scripts/messaging-rules.txt`, which says to use `space_message` for all of them, through the MCP server's instructions and, for Antigravity, the same rule file.
 
 They ship in the `pappardelle` plugin with the [hooks](#agent-hooks). `install.sh` (and so `U` and `pappardelle update`) runs `pappardelle plugin install`, which installs the plugin from the install it made (`~/.pappardelle/local` for a local clone) into each agent it finds:
 

@@ -101,11 +101,20 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 		sousChefTakesSendMessage: true,
 		caller: 'claude',
 	});
-	expect(claude).toMatch(
-		/SendMessage with the space key as `to` when ListAgents lists it/,
-	);
+	expect(claude).toMatch(/SendMessage with the key as `to` for a Claude space/);
 	expect(claude).toMatch(/`space_message` with the key otherwise/);
 	expect(claude).toMatch(/SendMessage to `sous-chef`/);
+	for (const caller of ['claude', 'other'] as const) {
+		const told = workspaceInstructions('STA-1', 'repo', {
+			sousChef: true,
+			sousChefTakesSendMessage: caller === 'claude',
+			caller,
+		});
+		expect(told).toMatch(/Other agents message you as `\[from @<key>\]`/);
+		expect(told).toMatch(
+			/when you are blocked, finish, open a PR or change plan/,
+		);
+	}
 
 	for (const sousChefTakesSendMessage of [true, false]) {
 		const other = workspaceInstructions('STA-1', 'repo', {
@@ -113,8 +122,8 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 			sousChefTakesSendMessage,
 			caller: 'other',
 		});
-		expect(other).toMatch(/use `space_message` with its space key/);
-		expect(other).toMatch(/reach it with `space_message` to `main`/);
+		expect(other).toMatch(/Message them too with `space_message` and the key/);
+		expect(other).toMatch(/update it with `space_message` to `sous-chef`/);
 		expect(other).not.toMatch(/SendMessage/);
 	}
 
@@ -299,7 +308,7 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 
 test('a space is told to reach a non-Claude sous-chef with space_message', () => {
 	const inSpace = workspaceInstructions('STA-1', 'repo', {sousChef: true});
-	expect(inSpace).toMatch(/reach it with `space_message` to `main`/);
+	expect(inSpace).toMatch(/update it with `space_message` to `sous-chef`/);
 	expect(inSpace).not.toMatch(/SendMessage to `sous-chef`/);
 });
 

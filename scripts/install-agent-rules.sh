@@ -67,7 +67,7 @@ fi
 skill_note="The pappardelle-agent skill covers updating and restarting Pappardelle."
 send_rule="$(cat "$rules_dir/messaging-rules.txt")"
 # shellcheck disable=SC2016 # markdown backticks, not command substitution
-sous_chef_rule='The main checkout'\''s agent (space key `main`) coordinates the spaces when sous-chef mode is on; reach it with `space_message` to `main`.'
+sous_chef_rule='When sous-chef mode is on, the sous-chef (`@sous-chef`, the main checkout) coordinates the spaces: update it with `space_message` to `sous-chef` when you are blocked, finish, open a PR or change plan.'
 
 mkdir -p "$worktree/.agents/rules"
 # shellcheck disable=SC2016 # markdown backticks, not command substitution

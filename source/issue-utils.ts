@@ -1,6 +1,8 @@
 // Pure utility functions for issue identification
 // These have no side effects and can be easily tested
 import type {TrackerProviderName} from './providers/types.ts';
+import {SOUS_CHEF_NAME} from './config.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 /**
  * Check if a string looks like a Linear issue key (e.g., STA-123, ENG-456)
@@ -109,7 +111,8 @@ export function normalizeIssueIdentifier(
 
 /**
  * Resolve what a user typed into the key a space is registered under.
- * `@STA-12` names the space `STA-12`, as messages and prompts write it.
+ * `@STA-12` names the space `STA-12`, as messages and prompts write it, and
+ * `@sous-chef` the main checkout, whose agent is the sous-chef.
  * Input `normalizeIssueIdentifier` rejects is kept as typed, so a key outside
  * the configured grammar still reaches a session that exists under that name.
  */
@@ -120,6 +123,7 @@ export function resolveSpaceKey(
 	beadsPrefixes: string[],
 ): string {
 	const typed = input.trim().replace(/^@/, '');
+	if (typed === SOUS_CHEF_NAME) return MAIN_WORKTREE_KEY;
 	return (
 		normalizeIssueIdentifier(typed, teamPrefix, provider, beadsPrefixes) ??
 		typed
