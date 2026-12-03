@@ -73,8 +73,10 @@ function harness(
 		hookStatus = {status: 'unknown'},
 		submitOnly = false,
 		messageChannel,
+		messageSender,
 	}: {
 		messageChannel?: SuperviseDeps['messageChannel'];
+		messageSender?: SuperviseDeps['messageSender'];
 		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
 		submitOnly?: boolean;
 		ignoresKeys?: boolean;
@@ -132,6 +134,7 @@ function harness(
 			hook ? {kind: 'state', state: hook} : {kind: 'none'},
 		...(readAgyQuota ? {readAgyQuota} : {}),
 		...(messageChannel ? {messageChannel} : {}),
+		...(messageSender ? {messageSender} : {}),
 		runner,
 		now: () => new Date(clock),
 		async sleep(ms) {
@@ -1654,6 +1657,24 @@ test('message tags the text with its sender, logs the sender as the caller, and 
 	expect(h.logged).toStrictEqual([
 		{action: 'message', key: 'STA-1', sent: body, detail: 'sent'},
 	]);
+});
+
+test('a message is signed with the name the sender goes by, and its own channel hears the same name', async () => {
+	const senders: string[] = [];
+	const h = harness([fixture('claude-idle')], {
+		messageSender: key => (key === 'main' ? 'sous-chef' : key),
+		async messageChannel(_key, sender) {
+			senders.push(sender);
+			return null;
+		},
+	});
+	expect(await h.run('message', 'STA-1', '--from', 'main', 'rebase')).toBe(0);
+	expect(h.sent).toStrictEqual([
+		{
+			text: '[from @sous-chef] rebase (to reply: space_message to @sous-chef)',
+		},
+	]);
+	expect(senders).toStrictEqual(['sous-chef']);
 });
 
 test('a message refused over a draft says to retry later, never to force it', async () => {

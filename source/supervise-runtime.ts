@@ -17,6 +17,7 @@ import {
 	getRepoName,
 	getSpaceAgentProfile,
 	readConfig,
+	SOUS_CHEF_NAME,
 } from './config.ts';
 import {isAgyCommand} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
@@ -360,6 +361,14 @@ export function defaultSuperviseDeps(
 			}
 
 			return resultName(result);
+		},
+		messageSender(key) {
+			const load = readConfig();
+			return key === MAIN_WORKTREE_KEY &&
+				load.kind === 'valid' &&
+				load.config.sous_chef?.enabled === true
+				? SOUS_CHEF_NAME
+				: key;
 		},
 		async messageChannel(key, sender) {
 			const load = readConfig();

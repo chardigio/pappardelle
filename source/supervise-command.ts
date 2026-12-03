@@ -123,6 +123,8 @@ export type SuperviseDeps = {
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForStatusChange: (ms: number) => Promise<void>;
 	send: (key: string, text: string) => Promise<SendOutcome>;
+	/** What a message from `key` is signed as: main is the sous-chef in sous-chef mode. */
+	messageSender: (key: string) => string;
 	/** The receiving space's own channel for a message from `sender`, if any. */
 	messageChannel: (
 		key: string,
@@ -1453,9 +1455,10 @@ async function execute(
 			const read = await readState(key, deps, {quota: 'never'});
 			if (read.kind === 'unavailable')
 				return reportNotAsked(notAsked(key, read), deps);
-			const body = formatSpaceMessage(command.from, text);
+			const sender = deps.messageSender(command.from);
+			const body = formatSpaceMessage(sender, text);
 			const outcome = await deliverSpaceMessage(read.report, body, {
-				channel: await deps.messageChannel(key, command.from),
+				channel: await deps.messageChannel(key, sender),
 				send: async typed => deps.send(key, typed),
 			});
 			// A Codex caller's environment names no space, so the log takes the
