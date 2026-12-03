@@ -95,6 +95,7 @@ export function agentFactsOf(terminal: TerminalFacts): AgentFacts {
 		currentCommand: terminal.foreground?.name ?? null,
 		exited,
 		startedAtMs: terminal.createdMs,
+		pid: terminal.pid,
 	};
 }
 

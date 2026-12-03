@@ -184,6 +184,7 @@ function factsOf(
 		currentCommand: agent.command,
 		exited: agent.dead,
 		startedAtMs: agent.startedAtMs,
+		pid: pane ? Number(pane.pid) : null,
 	};
 }
 

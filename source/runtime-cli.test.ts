@@ -1,8 +1,10 @@
-import {execFile} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {expect, test} from 'bun:test';
+import {describe, expect, test} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
+import {startIsolatedRex} from '../test/helpers/isolated-rex.ts';
+import {TEST_REAL_REX} from '../test/helpers/test-run-env.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {KIND_LABEL} from './herdr/terminals.ts';
 import {createStateDaos} from './state-daos.ts';
@@ -285,3 +287,69 @@ test('with no REX_SERVER and no rail that recorded one, a verb refuses rather th
 	expect(asked.stderr).toContain('REX_SERVER is unset');
 	expect(rex.servers()).toStrictEqual([]);
 });
+
+/** The command lines of `pid` and every process below it. */
+function processTree(pid: number): string[] {
+	const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,args='], {
+		encoding: 'utf8',
+	})
+		.split('\n')
+		.map(line => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line))
+		.filter(match => match !== null)
+		.map(([, child, parent, args]) => ({
+			pid: Number(child),
+			ppid: Number(parent),
+			args: args!,
+		}));
+	const tree: string[] = [];
+	const pids = [pid];
+	while (pids.length > 0) {
+		const next = pids.shift()!;
+		for (const row of rows) {
+			if (row.pid === next) tree.push(row.args);
+			if (row.ppid === next) pids.push(row.pid);
+		}
+	}
+
+	return tree;
+}
+
+describe.if(Boolean(process.env[TEST_REAL_REX]))(
+	'on an isolated Rex server',
+	() => {
+		// Codex runs its hooks in a shared daemon outside the agent's terminal,
+		// so the session hook finds the agent through this pid.
+		test('agent-pid names the first process of the agent block, which runs the agent', async () => {
+			const rex = await startIsolatedRex();
+			const env = {
+				PAPPARDELLE_BACKEND: 'rex',
+				REX_SERVER: rex.server,
+				PAPPARDELLE_TEST_TMPDIR: process.env['PAPPARDELLE_TEST_TMPDIR'] ?? '',
+			};
+			const started = await runtimeCli(
+				[
+					'start-space',
+					'--repo',
+					'repo',
+					'--key',
+					'STA-1',
+					'--worktree',
+					tempDir('rtc-wt-'),
+					'--',
+					'sleep 3127',
+				],
+				'',
+				env,
+			);
+			expect(started.status, started.stderr).toBe(0);
+
+			const asked = await runtimeCli(
+				['agent-pid', '--repo', 'repo', 'STA-1'],
+				'',
+				env,
+			);
+			expect(asked.status, asked.stderr).toBe(0);
+			expect(processTree(Number(asked.stdout))).toContain('sleep 3127');
+		}, 30_000);
+	},
+);

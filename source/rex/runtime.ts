@@ -81,6 +81,7 @@ export function agentFactsOf(
 		currentCommand: proc.foreground?.name ?? proc.child?.name ?? null,
 		exited,
 		startedAtMs: blockCreatedAtMs(block.block_id),
+		pid: proc.child?.pid ?? null,
 	};
 }
 
