@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
@@ -30,6 +31,7 @@ async function runtimeCli(
 			{
 				cwd: home,
 				encoding: 'utf8',
+				timeout: 10_000,
 				env: {
 					PATH: process.env['PATH'],
 					HOME: home,
@@ -40,7 +42,11 @@ async function runtimeCli(
 			},
 			(error, stdout, stderr) => {
 				resolve({
-					status: typeof error?.code === 'number' ? error.code : 0,
+					status: error
+						? typeof error.code === 'number'
+							? error.code
+							: -1
+						: 0,
 					stdout,
 					stderr,
 				});
@@ -185,3 +191,40 @@ test('current-space is none in a terminal that is gone, and in one of another re
 	expect(await ask('other', agent.address)).toStrictEqual(none);
 	expect(await ask('repo', 't-gone')).toStrictEqual(none);
 });
+
+/**
+ * A `rex` whose `do` worker answers every request with an empty result and,
+ * like the real one, runs until its stdin closes.
+ */
+function stubRex(): string {
+	const bin = tempDir('rtc-rex-');
+	fs.writeFileSync(
+		path.join(bin, 'rex'),
+		[
+			'#!/bin/sh',
+			'while [ "$1" != do ]; do shift; done',
+			'while IFS= read -r len; do',
+			'  id=$(head -c "$len" | sed \'s/.*"id":\\([0-9]*\\).*/\\1/\')',
+			'  printf \'{"id":%s,"ok":true,"result":{}}\\n\' "$id"',
+			'done',
+		].join('\n'),
+		{mode: 0o755},
+	);
+	return bin;
+}
+
+// Hooks ask with a timeout of a few seconds, so an answer that comes out
+// while the process stays up for Rex's warm worker reaches them as no answer.
+test('a verb on Rex exits once it has answered, without waiting on the rex worker', async () => {
+	const bin = stubRex();
+	const asked = await runtimeCli(
+		['agent-live', '--repo', 'repo', 'STA-1'],
+		path.join(bin, 'unused.sock'),
+		{
+			PAPPARDELLE_BACKEND: 'rex',
+			REX_SERVER: `unix://${path.join(bin, 'rex.sock')}`,
+			PATH: `${bin}:${process.env['PATH']}`,
+		},
+	);
+	expect(asked.status, asked.stderr).toBe(1);
+}, 15_000);
