@@ -131,6 +131,7 @@ test('an agent that exited to the shell takes neither a send nor keys, whatever 
 					currentCommand,
 					exited: false,
 					startedAtMs: null,
+					pid: null,
 				},
 			}) as const,
 	});
