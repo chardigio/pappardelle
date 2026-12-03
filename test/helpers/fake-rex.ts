@@ -861,6 +861,13 @@ export function fakeRex(options: FakeRexOptions = {}) {
 					return succeeded({revision: s.value.revision} as T);
 				}
 
+				case 'session.set_label': {
+					const s = needSession();
+					if (!s.ok) return s;
+					s.value.label = String(args?.['label'] ?? '');
+					return succeeded({} as T);
+				}
+
 				case 'session.set_window_label': {
 					const s = needSession();
 					if (!s.ok) return s;
