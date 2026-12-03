@@ -46,7 +46,6 @@ export function sanitizedSideEnv(
 	);
 }
 
-/** The executable and environment to spawn a side command with. */
 export function sideCommandSpawn(
 	target: Pick<SideCommandTarget, 'command'> &
 		Partial<Pick<SideCommandTarget, 'env' | 'unset'>>,

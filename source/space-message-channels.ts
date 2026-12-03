@@ -27,10 +27,7 @@ import {
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
-import {createLogger} from './logger.ts';
 import type {ChannelResult, NativeChannel} from './space-message.ts';
-
-const log = createLogger('space-message');
 
 export const CHANNEL_TIMEOUT_MS = 15_000;
 
@@ -103,7 +100,9 @@ function codexInterrupted(report: AgentStateReport): boolean {
 // The recorded thread is gone, so nothing was queued.
 const CODEX_NO_THREAD = 'no rollout found';
 
-// A codex from before `queue` reads it as a prompt and rejects the flags.
+// A codex from before `queue` reads it as a prompt and rejects the flags with
+// its argument parser's usage-error exit.
+const CLAP_USAGE_ERROR_EXIT = 2;
 const CODEX_WITHOUT_QUEUE =
 	/unexpected argument '--thread'|unrecognized subcommand 'queue'/;
 
@@ -138,7 +137,10 @@ export function codexQueueChannel(
 
 				case 'exited': {
 					if (result.code === 0) return {kind: 'delivered'};
-					if (result.code === 2 && CODEX_WITHOUT_QUEUE.test(result.stderr)) {
+					if (
+						result.code === CLAP_USAGE_ERROR_EXIT &&
+						CODEX_WITHOUT_QUEUE.test(result.stderr)
+					) {
 						return {kind: 'unavailable', reason: 'this codex has no queue'};
 					}
 
@@ -343,11 +345,10 @@ export function agyInboxChannel(options: {
 				await rename(staged, path.join(messages, `${id}.json`));
 				await writeFile(path.join(messages, 'undelivered', id), '');
 			} catch (error) {
-				log.error(
-					`Could not drop a message in agy conversation ${conversationId}`,
-					error instanceof Error ? error : undefined,
-				);
-				return {kind: 'failed', detail: (error as Error).message};
+				return {
+					kind: 'failed',
+					detail: `could not drop a message in agy conversation ${conversationId}: ${(error as Error).message}`,
+				};
 			}
 
 			return {kind: 'delivered'};
@@ -375,9 +376,10 @@ export function channelFor(target: {
 	if (!side) return null;
 	const {executable, env} = sideCommandSpawn(side, target.baseEnv);
 	const command = {executable, env, cwd: target.cwd};
-	const owned = () =>
-		target.session !== undefined &&
-		isOwnerAlive(target.session, target.processes());
+	const ownedSession = () =>
+		target.session && isOwnerAlive(target.session, target.processes())
+			? target.session
+			: undefined;
 	if (isOpencodeCommand(target.profile.command)) {
 		return OPENCODE_OWN_SERVER.test(
 			`${target.profile.command} ${target.profile.args}`,
@@ -386,16 +388,22 @@ export function channelFor(target: {
 			: opencodeApiChannel(command, target.sender, target.run);
 	}
 
-	if (isCodexCommand(target.profile.command) && owned()) {
-		return codexQueueChannel(command, target.session!.sessionId, target.run);
+	if (isCodexCommand(target.profile.command)) {
+		const session = ownedSession();
+		return session
+			? codexQueueChannel(command, session.sessionId, target.run)
+			: null;
 	}
 
-	if (isAgyCommand(target.profile.command) && owned()) {
-		return agyInboxChannel({
-			brainDir: agyBrainDir(env['HOME'] || homedir()),
-			conversationId: target.session!.sessionId,
-			sender: target.sender,
-		});
+	if (isAgyCommand(target.profile.command)) {
+		const session = ownedSession();
+		return session
+			? agyInboxChannel({
+					brainDir: agyBrainDir(env['HOME'] || homedir()),
+					conversationId: session.sessionId,
+					sender: target.sender,
+				})
+			: null;
 	}
 
 	return null;

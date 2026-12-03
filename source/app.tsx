@@ -3409,6 +3409,10 @@ function sendResultMessage(
 			return `✗ Not sent: ${targetSpace} has no agent session`;
 		}
 
+		case 'exited': {
+			return `✗ Not sent: ${targetSpace}'s agent has exited`;
+		}
+
 		case 'prompt': {
 			return `✗ Not sent: ${targetSpace} is waiting on a prompt; answer it there`;
 		}

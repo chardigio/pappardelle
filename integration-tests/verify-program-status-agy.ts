@@ -5,6 +5,7 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {agentSessionEnv} from '../source/spawn-env.ts';
+import {stateDbPath} from '../source/state-db.ts';
 import {envFlags} from '../source/tmux.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
@@ -61,7 +62,7 @@ try {
 		harness.root,
 		'-e',
 		`HISTFILE=${path.join(harness.root, 'shell-history')}`,
-		...envFlags(agentSessionEnv()),
+		...envFlags(agentSessionEnv({}, stateDbPath())),
 		'/bin/bash',
 		'--noprofile',
 		'--rcfile',

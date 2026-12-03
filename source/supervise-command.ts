@@ -1454,13 +1454,9 @@ async function execute(
 			if (read.kind === 'unavailable')
 				return reportNotAsked(notAsked(key, read), deps);
 			const body = formatSpaceMessage(command.from, text);
-			let fallback = '';
 			const outcome = await deliverSpaceMessage(read.report, body, {
 				channel: await deps.messageChannel(key, command.from),
 				send: async typed => deps.send(key, typed),
-				onUnavailable(channel, reason) {
-					fallback = ` (${channel} unavailable: ${reason})`;
-				},
 			});
 			// A Codex caller's environment names no space, so the log takes the
 			// sender the message is tagged with.
@@ -1469,7 +1465,7 @@ async function execute(
 					action: 'message',
 					key,
 					sent: body,
-					detail: messageDetail(outcome) + fallback,
+					detail: messageDetail(outcome),
 				},
 				command.from,
 			);
@@ -1727,7 +1723,9 @@ function messageDetail(outcome: SpaceMessageOutcome): string {
 		}
 
 		case 'sent': {
-			return 'sent';
+			return outcome.fallback
+				? `sent (${outcome.fallback.channel} unavailable: ${outcome.fallback.reason})`
+				: 'sent';
 		}
 
 		case 'channel-failed': {

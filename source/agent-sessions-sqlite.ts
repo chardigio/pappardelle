@@ -35,7 +35,7 @@ export class SqliteAgentSessionsDao implements AgentSessionsDao {
 			?.session_id;
 	}
 
-	record(key: string, agentProfile: string): AgentSession | undefined {
+	sessionRecord(key: string, agentProfile: string): AgentSession | undefined {
 		const row = this.guardedRows(key).find(
 			row => row.agent_profile === agentProfile,
 		);

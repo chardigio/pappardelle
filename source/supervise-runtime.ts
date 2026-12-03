@@ -371,7 +371,7 @@ export function defaultSuperviseDeps(
 			);
 			return channelFor({
 				profile,
-				session: agentSessions.record(key, profile.name),
+				session: agentSessions.sessionRecord(key, profile.name),
 				processes: () => systemProcesses.processes(),
 				cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
 				sender,

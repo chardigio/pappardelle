@@ -80,7 +80,7 @@ function recorded(session?: {sessionId: string; pid: number; started: string}) {
 		});
 	}
 
-	return state.daos.agentSessions.record('STA-1', 'agent');
+	return state.daos.agentSessions.sessionRecord('STA-1', 'agent');
 }
 
 async function message(options: {
@@ -178,7 +178,7 @@ test('a Codex record from an agent process that is gone, or none at all, is type
 	]) {
 		const {run, calls} = runner();
 		const {outcome, typed} = await message({command: 'codex', session, run});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toStrictEqual({kind: 'sent', fallback: null});
 		expect(typed).toStrictEqual([BODY]);
 		expect(calls).toStrictEqual([]);
 	}
@@ -200,7 +200,10 @@ test('a codex that cannot run queue is typed into, since nothing was queued', as
 			session: OWNED,
 			run,
 		});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toMatchObject({
+			kind: 'sent',
+			fallback: {channel: 'codex-queue'},
+		});
 		expect(typed).toStrictEqual([BODY]);
 	}
 });
@@ -251,7 +254,7 @@ test('a Codex space idle after an interrupted turn is typed into, since Codex ho
 			state,
 			screen: interrupted,
 		});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toMatchObject({kind: 'sent'});
 		expect(typed).toStrictEqual([BODY]);
 		expect(calls).toStrictEqual([]);
 	}
@@ -282,7 +285,7 @@ test('a codex queue to a thread Codex no longer has is typed instead, since noth
 		session: OWNED,
 		run,
 	});
-	expect(outcome).toStrictEqual({kind: 'sent'});
+	expect(outcome).toMatchObject({kind: 'sent'});
 	expect(typed).toStrictEqual([BODY]);
 });
 
@@ -327,7 +330,7 @@ test('OpenCode with no service running, or no session in the space, is typed int
 	] satisfies ChannelRunResult[][]) {
 		const {run, calls} = runner(...answers);
 		const {outcome, typed} = await message({command: 'opencode2', run, cwd});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toMatchObject({kind: 'sent'});
 		expect(typed).toStrictEqual([BODY]);
 		expect(calls.map(call => call.args[0])).toStrictEqual(
 			answers.length === 1 ? ['service'] : ['service', 'api'],
@@ -347,7 +350,7 @@ test('an OpenCode TUI on its own server, or on its home screen after /new, is ty
 			run,
 			...options,
 		});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toMatchObject({kind: 'sent'});
 		expect(typed).toStrictEqual([BODY]);
 		expect(calls).toStrictEqual([]);
 	}
@@ -370,7 +373,7 @@ test('an OpenCode prompt the service turns down is typed instead; one that fails
 		run: rejected.run,
 		cwd,
 	});
-	expect(sentInstead.outcome).toStrictEqual({kind: 'sent'});
+	expect(sentInstead.outcome).toMatchObject({kind: 'sent'});
 	expect(sentInstead.typed).toStrictEqual([BODY]);
 
 	const broken = runner(SERVICE, ok(listing), {
@@ -456,7 +459,7 @@ test('an idle agy space is typed into, since a message in its inbox would not wa
 		state: 'idle',
 		session: {...OWNED, sessionId: 'conv-1'},
 	});
-	expect(outcome).toStrictEqual({kind: 'sent'});
+	expect(outcome).toMatchObject({kind: 'sent'});
 	expect(typed).toStrictEqual([BODY]);
 	expect(
 		existsSync(
@@ -476,7 +479,7 @@ test("an agy record from an agent that is gone, or a conversation agy doesn't ha
 			env: {HOME: home},
 			session,
 		});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toMatchObject({kind: 'sent'});
 		expect(typed).toStrictEqual([BODY]);
 	}
 });
@@ -485,7 +488,7 @@ test('Claude and Pi spaces are typed into', async () => {
 	for (const command of ['claude', 'pi']) {
 		const {run, calls} = runner();
 		const {outcome, typed} = await message({command, session: OWNED, run});
-		expect(outcome).toStrictEqual({kind: 'sent'});
+		expect(outcome).toMatchObject({kind: 'sent'});
 		expect(typed).toStrictEqual([BODY]);
 		expect(calls).toStrictEqual([]);
 	}

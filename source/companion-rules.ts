@@ -15,16 +15,16 @@ const execFileAsync = promisify(execFile);
 const SCRIPTS_DIR = scriptsDir;
 const RULES_PLACEHOLDER = '{rules}';
 
+function readRules(file: string): string {
+	return fs.readFileSync(path.join(SCRIPTS_DIR, file), 'utf8').trim();
+}
+
 export function companionRules(): string {
-	return fs
-		.readFileSync(path.join(SCRIPTS_DIR, 'companion-rules.txt'), 'utf8')
-		.trim();
+	return readRules('companion-rules.txt');
 }
 
 export function messagingRules(): string {
-	return fs
-		.readFileSync(path.join(SCRIPTS_DIR, 'messaging-rules.txt'), 'utf8')
-		.trim();
+	return readRules('messaging-rules.txt');
 }
 
 /**

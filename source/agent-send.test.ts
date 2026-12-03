@@ -140,9 +140,9 @@ test('an agent that exited to the shell takes neither a send nor keys, whatever 
 			lock: lock(),
 			force: true,
 		}),
-	).toBe('no-session');
+	).toBe('exited');
 	expect(await pressAgentKeys(exited, space, keys('Enter'))).toStrictEqual({
-		kind: 'no-session',
+		kind: 'exited',
 	});
 	expect(agent.sent).toStrictEqual([]);
 	expect(agent.pressed).toStrictEqual([]);

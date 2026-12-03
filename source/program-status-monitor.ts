@@ -477,7 +477,8 @@ export function monitorPane(
 		}
 		trace(event);
 		if (event.type === 'query') return;
-		atShell = event.type === 'prompt';
+		if (event.type === 'prompt') atShell = true;
+		else if (event.type === 'report') atShell = false;
 		if (event.type === 'report') store.apply(event.report);
 		else if (event.type === 'prompt') {
 			store.processExit();

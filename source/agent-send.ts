@@ -39,6 +39,8 @@ export type AgentSendResult =
 	| 'draft'
 	| 'prompt'
 	| 'no-session'
+	/** The agent ended and its pane is back at the shell, whatever its last frame shows. */
+	| 'exited'
 	| 'busy'
 	/** The text showed in the input box and was still there after two Enters. */
 	| 'unsubmitted'
@@ -59,6 +61,7 @@ export type KeyPressResult =
 	| {kind: 'sent'}
 	| {kind: 'prompt'}
 	| {kind: 'no-session'}
+	| {kind: 'exited'}
 	| {kind: 'unsupported'; key: AgentKey}
 	| {kind: 'failed'}
 	| Unavailable;
@@ -352,9 +355,9 @@ export async function submitPrompt(
 				if (seen.kind === 'unavailable') return seen;
 				const {screen} = seen;
 				const blocker = sendBlocker(screen, options.force ?? false);
-				const blocked = await reportsBlocked(agent, screen);
-				if (blocked.kind === 'exited') return 'no-session';
 				if (blocker === 'prompt') return 'prompt';
+				const blocked = await reportsBlocked(agent, screen);
+				if (blocked.kind === 'exited') return 'exited';
 				if (blocked.kind === 'blocked') return 'prompt';
 				if (blocked.kind === 'unavailable') return blocked;
 				if (blocker) return blocker;
@@ -507,10 +510,10 @@ export async function pressAgentKeys(
 
 		const answers = keys.some(key => !isNamed(key, 'Escape'));
 		if (answers) {
-			const blocked = await reportsBlocked(agent, screen);
-			if (blocked.kind === 'exited') return {kind: 'no-session'};
 			if (screen.permission || screen.question || screen.agyDialog)
 				return {kind: 'prompt'};
+			const blocked = await reportsBlocked(agent, screen);
+			if (blocked.kind === 'exited') return {kind: 'exited'};
 			if (blocked.kind === 'blocked') return {kind: 'prompt'};
 			if (blocked.kind === 'unavailable') return blocked;
 		}

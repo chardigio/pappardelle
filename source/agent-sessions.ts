@@ -28,8 +28,8 @@ export type AgentSessionsLookup =
 export interface AgentSessionsDao {
 	/** The session id an agent profile recorded in a space. */
 	read(key: string, agentProfile: string): string | undefined;
-	/** The whole record, with the agent process that recorded it. */
-	record(key: string, agentProfile: string): AgentSession | undefined;
+	/** Who recorded it as well: the agent process, so a stale record is told apart. */
+	sessionRecord(key: string, agentProfile: string): AgentSession | undefined;
 	sessions(key: string): AgentSessionsLookup;
 	/**
 	 * The agent profile whose agent started last in a space. An agent launched

@@ -3,7 +3,10 @@
 // typed over the receiver's work. Typing into its input box is the fallback.
 
 import {isEndedAgentState, type AgentStateReport} from './agent-state.ts';
+import {createLogger} from './logger.ts';
 import type {SendOutcome} from './schedule.ts';
+
+const log = createLogger('space-message');
 
 /** A receiving harness's own way to take a message without typing. */
 export type ChannelName = 'codex-queue' | 'opencode-api' | 'agy-inbox';
@@ -20,11 +23,14 @@ export type NativeChannel = {
 	deliver(body: string, report: AgentStateReport): Promise<ChannelResult>;
 };
 
-export type MessageRefusal = Exclude<SendOutcome, 'sent'> | 'exited';
+export type MessageRefusal = Exclude<SendOutcome, 'sent'>;
+
+/** A channel that could not take the message, so it was typed instead. */
+export type ChannelFallback = {channel: ChannelName; reason: string};
 
 export type SpaceMessageOutcome =
 	| {kind: 'delivered'; channel: ChannelName}
-	| {kind: 'sent'}
+	| {kind: 'sent'; fallback: ChannelFallback | null}
 	| {kind: 'channel-failed'; channel: ChannelName; detail: string}
 	| {kind: 'refused'; reason: MessageRefusal};
 
@@ -32,8 +38,6 @@ export type SpaceMessageDeps = {
 	channel: NativeChannel | null;
 	/** Type the body into the receiver's input box and submit it. */
 	send: (body: string) => Promise<SendOutcome>;
-	/** Told why a channel couldn't take the message before it is typed. */
-	onUnavailable?: (channel: ChannelName, reason: string) => void;
 };
 
 /**
@@ -57,6 +61,7 @@ export async function deliverSpaceMessage(
 		};
 	}
 
+	let fallback: ChannelFallback | null = null;
 	if (deps.channel) {
 		const result = await deps.channel.deliver(body, report);
 		switch (result.kind) {
@@ -65,6 +70,7 @@ export async function deliverSpaceMessage(
 			}
 
 			case 'failed': {
+				log.error(`${deps.channel.name} failed: ${result.detail}`);
 				return {
 					kind: 'channel-failed',
 					channel: deps.channel.name,
@@ -73,12 +79,14 @@ export async function deliverSpaceMessage(
 			}
 
 			case 'unavailable': {
-				deps.onUnavailable?.(deps.channel.name, result.reason);
+				fallback = {channel: deps.channel.name, reason: result.reason};
 				break;
 			}
 		}
 	}
 
 	const sent = await deps.send(body);
-	return sent === 'sent' ? {kind: 'sent'} : {kind: 'refused', reason: sent};
+	return sent === 'sent'
+		? {kind: 'sent', fallback}
+		: {kind: 'refused', reason: sent};
 }

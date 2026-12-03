@@ -80,7 +80,10 @@ test('agentSessionEnv points a profile that sets HOME at the database pappardell
 
 test("agentSessionEnv lets pappardelle's own variables win over the profile's", () => {
 	expect(
-		agentSessionEnv({CODE_MODE: '1', PI_PROGRAM_STATUS: '0'}),
+		agentSessionEnv(
+			{CODE_MODE: '1', PI_PROGRAM_STATUS: '0'},
+			'/home/me/.pappardelle/state.db',
+		),
 	).toStrictEqual({
 		CODE_MODE: '1',
 		PI_PROGRAM_STATUS: '1',

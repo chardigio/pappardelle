@@ -77,12 +77,14 @@ export function sessionEnv(
  * is pointed at `stateDb`.
  */
 export function agentSessionEnv(
-	profileEnv: Record<string, string> = {},
-	stateDb?: string,
+	profileEnv: Record<string, string> | undefined,
+	stateDb: string,
 ): Record<string, string> {
 	return {
 		...profileEnv,
-		...('HOME' in profileEnv && stateDb ? {PAPPARDELLE_STATE_DB: stateDb} : {}),
+		...(profileEnv?.['HOME'] === undefined
+			? {}
+			: {PAPPARDELLE_STATE_DB: stateDb}),
 		PI_PROGRAM_STATUS: '1',
 		AGY_CLI_OSC7501: 'on',
 	};
