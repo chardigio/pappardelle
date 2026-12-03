@@ -95,6 +95,9 @@ export function resolvePaneWidth(
 /** The side pane that gives up columns first when the side panes don't fit. */
 export type YieldingPane = 'rail' | 'companion';
 
+/** Whether a narrow screen stacks the rail above the agent, or stays side by side. */
+export type Stacking = 'when-narrow' | 'never';
+
 /**
  * Fit the two side panes around a claude pane of at least `MIN_CLAUDE_WIDTH`.
  *
@@ -227,9 +230,10 @@ export function calculateLayoutForSize(
 	linesPerItem: 1 | 2 = 1,
 	pinnedRows = 0,
 	yieldsFirst: YieldingPane = 'rail',
+	stacking: Stacking = 'when-narrow',
 ): LayoutConfig {
 	// Narrow screen: use vertical layout
-	if (totalWidth < NARROW_SCREEN_THRESHOLD) {
+	if (stacking === 'when-narrow' && totalWidth < NARROW_SCREEN_THRESHOLD) {
 		// Account for tmux border (1 row), claude gets whatever's left
 		const usableHeight = totalHeight - 1;
 

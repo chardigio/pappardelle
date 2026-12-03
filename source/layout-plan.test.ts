@@ -179,3 +179,12 @@ test('a stacked rail grows a row per open space, after the pinned main row', () 
 	// Two lines per space, one for the main row, and the frame's two.
 	expect(listHeight(2, 2)).toBe(7);
 });
+
+test('a host that never stacks keeps a narrow screen side by side', () => {
+	const phone = {cols: 40, rows: 60};
+	expect(planLayout(phone, inputs()).stacked).toBe(true);
+	const plan = planLayout(phone, inputs(), 'never');
+	expect(plan.stacked).toBe(false);
+	expect(plan.listWidth).toBeGreaterThan(0);
+	expect(plan.agentWidth).toBeGreaterThan(0);
+});
