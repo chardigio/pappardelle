@@ -4,6 +4,7 @@ import type {
 	QuestionRelay,
 	QuestionRelayDao,
 	RelayOutcome,
+	RelayState,
 } from './question-relays.ts';
 import {createLogger} from './logger.ts';
 import {GuardedReads, type StateDb} from './state-db.ts';
@@ -45,6 +46,22 @@ function toRelay(row: RelayRow): QuestionRelay {
 	};
 }
 
+type StateColumns = [
+	state: RelayRow['state'],
+	since: string | null,
+	outcome: RelayOutcome | null,
+	told: number | null,
+];
+
+function stateColumns(state: RelayState): StateColumns {
+	return [
+		state.kind,
+		state.kind === 'answering' ? state.since : null,
+		state.kind === 'resolved' ? state.outcome : null,
+		state.kind === 'resolved' ? Number(state.told) : null,
+	];
+}
+
 export class SqliteQuestionRelayDao implements QuestionRelayDao {
 	private readonly reads = new GuardedReads(log, 'question relays');
 
@@ -56,6 +73,35 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 	async save(relays: readonly QuestionRelay[]): Promise<void> {
 		await this.openDb().write(() => {
 			for (const relay of relays) this.put(relay);
+		});
+	}
+
+	async transition(relay: QuestionRelay, to: RelayState): Promise<boolean> {
+		return this.openDb().write(
+			() =>
+				this.openDb()
+					.db.query(
+						`UPDATE question_relays SET state = ?, since = ?, outcome = ?, told = ?
+						WHERE repo = ? AND key = ? AND group_id = ?
+						AND state = ? AND since IS ? AND outcome IS ? AND told IS ?`,
+					)
+					.run(
+						...stateColumns(to),
+						this.repo,
+						relay.key,
+						relay.group,
+						...stateColumns(relay.state),
+					).changes === 1,
+		);
+	}
+
+	async markDialogEnded(group: string, at: string): Promise<void> {
+		await this.openDb().write(() => {
+			this.openDb()
+				.db.query(
+					'UPDATE question_relays SET dialog_ended_at = ? WHERE repo = ? AND group_id = ? AND dialog_ended_at IS NULL',
+				)
+				.run(at, this.repo, group);
 		});
 	}
 
@@ -104,7 +150,6 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 	}
 
 	private put(relay: QuestionRelay): void {
-		const {state} = relay;
 		this.openDb()
 			.db.query(
 				`INSERT OR REPLACE INTO question_relays (repo, ${COLUMNS})
@@ -117,10 +162,7 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 				relay.header,
 				relay.fingerprint,
 				relay.question,
-				state.kind,
-				state.kind === 'answering' ? state.since : null,
-				state.kind === 'resolved' ? state.outcome : null,
-				state.kind === 'resolved' ? Number(state.told) : null,
+				...stateColumns(relay.state),
 				relay.createdAt,
 				relay.dialogEndedAt,
 			);

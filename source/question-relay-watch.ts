@@ -5,15 +5,18 @@
 
 import type {AgentStateReport} from './agent-state.ts';
 import {
+	isResolved,
 	isWatched,
 	RELAY_LIFETIME_MS,
 	relayDialog,
 	relayEnding,
 	relayNote,
+	relayOutcome,
 	relayStatus,
 	type DialogMatch,
 	type QuestionRelay,
 	type QuestionRelayDao,
+	type ResolvedRelay,
 } from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
 
@@ -39,13 +42,13 @@ export type RelayWatchDeps = {
 };
 
 const POLL_MS = 2000;
-// A redraw can drop a prompt from one read; an answer keeps it gone. A
-// status event wakes the watcher early, so the reads are spaced a poll apart.
+// A redraw can drop a prompt from one read; an answer keeps it gone.
 const ENDED_READS = 2;
 const CLOSED_READS = 2;
 // The sous-chef may show the chef context before asking.
 const DIALOG_APPEAR_MS = 10 * 60_000;
 const DISMISS_SETTLE_MS = 3000;
+const DISMISS_POLL_MS = 250;
 
 type Dismissed = {endings: string[]; lastSent?: SendOutcome};
 
@@ -54,7 +57,9 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 	const started = deps.now().getTime();
 	const endedReads = new Map<string, EndedReads>();
 	let dialogSeen = false;
-	let closedReads = 0;
+	let closedReads: SpacedReads | undefined;
+	// Endings once Escape went to main, before its dialog was seen to close.
+	let escaped: string[] | null = null;
 	let dismissed: Dismissed | null = null;
 	const elapsed = () => deps.now().getTime() - started;
 
@@ -83,7 +88,7 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 			}
 
 			if (sent === 'unsubmitted' || sent === 'no-session') {
-				await stampDialogEnded(relays, deps);
+				await stampDialogEnded(deps);
 				return;
 			}
 
@@ -100,44 +105,64 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 		}
 
 		if (main.state === 'exited' || main.state === 'no_session') {
-			await stampDialogEnded(current, deps);
+			await stampDialogEnded(deps);
 			return;
 		}
 
 		const match: DialogMatch = relayDialog(current, main);
 		if (match !== 'none') {
 			dialogSeen = true;
-			closedReads = 0;
-		} else if (dialogSeen && ++closedReads >= CLOSED_READS) {
-			// The chef answered or dismissed it; what ended in the spaces reaches
-			// the sous-chef through space_answer.
-			await stampDialogEnded(current, deps);
-			return;
-		} else if (!dialogSeen && elapsed() >= DIALOG_APPEAR_MS) {
+			closedReads = undefined;
+		} else if (dialogSeen) {
+			closedReads = spacedRead(closedReads, deps.now().getTime());
+			if (closedReads.count >= CLOSED_READS) {
+				if (escaped) {
+					dismissed = {endings: escaped};
+					continue;
+				}
+
+				// The chef answered or dismissed it; what ended in the spaces
+				// reaches the sous-chef through space_answer.
+				await stampDialogEnded(deps);
+				return;
+			}
+		} else if (elapsed() >= DIALOG_APPEAR_MS) {
 			// The sous-chef never asked: nothing stands for these relays.
 			await deps.relays.deleteGroups([deps.group]);
 			return;
 		}
 
-		const allEnded = current.every(relay => relay.state.kind === 'resolved');
-		if (match === 'match' && allEnded) {
-			dismissed = await dismiss(current, deps);
-			if (dismissed) continue;
+		const ended = current.filter(relay => isResolved(relay));
+		if (match === 'match' && ended.length === current.length) {
+			const pressed = await dismiss(ended, deps);
+			if (pressed) {
+				escaped = pressed.endings;
+				if (pressed.closed) {
+					dismissed = {endings: pressed.endings};
+					continue;
+				}
+			}
 		}
 
 		await deps.waitForChange(POLL_MS);
 	}
 }
 
-type EndedReads = {status: 'gone' | 'exited'; count: number; last: number};
+type SpacedReads = {count: number; last: number};
 
-/** Moves each watched relay whose prompt has ended in its space to resolved. */
+/** A status event wakes the watcher early, so reads count a poll apart. */
+function spacedRead(seen: SpacedReads | undefined, now: number): SpacedReads {
+	if (!seen) return {count: 1, last: now};
+	return now - seen.last >= POLL_MS ? {count: seen.count + 1, last: now} : seen;
+}
+
+type EndedReads = SpacedReads & {status: 'gone' | 'exited'};
+
 async function resolveEnded(
 	relays: readonly QuestionRelay[],
 	endedReads: Map<string, EndedReads>,
 	deps: RelayWatchDeps,
 ): Promise<void> {
-	const ended: QuestionRelay[] = [];
 	const now = deps.now().getTime();
 	for (const relay of relays) {
 		if (!isWatched(relay, deps.now())) continue;
@@ -146,62 +171,47 @@ async function resolveEnded(
 		if (status === 'shows') endedReads.delete(relay.key);
 		if (status !== 'gone' && status !== 'exited') continue;
 		const seen = endedReads.get(relay.key);
-		const reads =
-			seen?.status !== status
-				? {status, count: 1, last: now}
-				: now - seen.last >= POLL_MS
-					? {status, count: seen.count + 1, last: now}
-					: seen;
+		const reads = {
+			status,
+			...spacedRead(seen?.status === status ? seen : undefined, now),
+		};
 		endedReads.set(relay.key, reads);
 		if (reads.count >= ENDED_READS) {
-			ended.push({
-				...relay,
-				state: {
-					kind: 'resolved',
-					outcome: status === 'exited' ? 'exited' : 'closed',
-					told: false,
-				},
+			await deps.relays.transition(relay, {
+				kind: 'resolved',
+				outcome: relayOutcome(status),
+				told: false,
 			});
 		}
 	}
-
-	// Saved only while the row is still this group's: a newer relay of the
-	// same space replaced it otherwise.
-	const still = ended.filter(
-		relay => deps.relays.get(relay.key)?.group === deps.group,
-	);
-	if (still.length > 0) await deps.relays.save(still);
 }
 
 async function dismiss(
-	relays: readonly QuestionRelay[],
+	relays: readonly ResolvedRelay[],
 	deps: RelayWatchDeps,
-): Promise<Dismissed | null> {
+): Promise<{endings: string[]; closed: boolean} | null> {
 	// Checked again just before the key, which would otherwise land in
 	// whatever main shows by then.
 	const main = await deps.readMain();
 	if (!main || relayDialog(relays, main) !== 'match') return null;
 	const pressed = await deps.pressEscapeOnMain();
-	const endings = await Promise.all(
-		relays.map(async relay =>
-			relay.state.kind === 'resolved'
-				? relayEnding(
-						relay,
-						relay.state.outcome,
-						relay.state.outcome === 'closed'
-							? await deps.answerOf(relay)
-							: null,
-					)
-				: '',
-		),
-	);
 	const closed = pressed === 'sent' && (await dialogCloses(relays, deps));
 	deps.log({
 		action: 'answer',
 		sent: 'Escape',
 		detail: `dismissed the relayed question: ${closed ? 'closed' : `still up (${pressed})`}`,
 	});
-	return closed ? {endings} : null;
+	if (pressed !== 'sent') return null;
+	const endings = await Promise.all(
+		relays.map(async relay =>
+			relayEnding(
+				relay,
+				relay.state.outcome,
+				relay.state.outcome === 'closed' ? await deps.answerOf(relay) : null,
+			),
+		),
+	);
+	return {endings, closed};
 }
 
 async function dialogCloses(
@@ -210,7 +220,7 @@ async function dialogCloses(
 ): Promise<boolean> {
 	const deadline = deps.now().getTime() + DISMISS_SETTLE_MS;
 	while (deps.now().getTime() < deadline) {
-		await deps.waitForChange(250);
+		await deps.waitForChange(DISMISS_POLL_MS);
 		const main = await deps.readMain();
 		// Judged by the screen: an interrupted turn may leave the hook's
 		// question status behind.
@@ -221,13 +231,6 @@ async function dialogCloses(
 	return false;
 }
 
-async function stampDialogEnded(
-	relays: readonly QuestionRelay[],
-	deps: RelayWatchDeps,
-): Promise<void> {
-	const at = deps.now().toISOString();
-	const still = relays.filter(
-		relay => deps.relays.get(relay.key)?.group === deps.group,
-	);
-	await deps.relays.save(still.map(relay => ({...relay, dialogEndedAt: at})));
+async function stampDialogEnded(deps: RelayWatchDeps): Promise<void> {
+	await deps.relays.markDialogEnded(deps.group, deps.now().toISOString());
 }

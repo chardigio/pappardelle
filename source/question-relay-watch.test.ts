@@ -53,6 +53,10 @@ function harness(options: {
 	main: Array<AgentStateReport | null>;
 	sends?: SendOutcome[];
 	answer?: string | null;
+	/** Reads of main that still show the dialog after Escape. */
+	closesAfter?: number;
+	/** How long each wait lasts, as when status events wake the watcher. */
+	wakeMs?: number;
 }) {
 	const relays = memoryRelays(options.keys.map(key => relayOf(key)));
 	let tick = 0;
@@ -61,7 +65,7 @@ function harness(options: {
 	const sent: string[] = [];
 	const logged: Array<{action: string}> = [];
 	const sends = [...(options.sends ?? ['sent'])];
-	let escaped = false;
+	let escapedReads: number | null = null;
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	return {
 		relays,
@@ -74,11 +78,14 @@ function harness(options: {
 				relays,
 				read: async key => at(options.spaces[key]!),
 				async readMain() {
-					return escaped ? idle('main') : at(options.main);
+					if (escapedReads === null) return at(options.main);
+					return escapedReads++ < (options.closesAfter ?? 0)
+						? at(options.main)
+						: idle('main');
 				},
 				async pressEscapeOnMain() {
 					pressed.push('Escape');
-					escaped = true;
+					escapedReads ??= 0;
 					return 'sent';
 				},
 				async sendToMain(text) {
@@ -92,7 +99,7 @@ function harness(options: {
 				now: () => new Date(clock),
 				async waitForChange(ms) {
 					tick++;
-					clock += ms;
+					clock += Math.min(ms, options.wakeMs ?? ms);
 				},
 			}),
 	};
@@ -190,6 +197,35 @@ test('the chef typing an answer in the sous-chef dialog is left alone until done
 		keys,
 		spaces: {'STA-696': [idle('STA-696')]},
 		main: [typing, typing, typing, mirror(keys)],
+	});
+	await watch.run();
+	expect(watch.pressed).toStrictEqual(['Escape']);
+});
+
+test('a dialog that closes slowly after Escape still gets the note', async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {'STA-696': [idle('STA-696')]},
+		main: [mirror(keys)],
+		closesAfter: 40,
+	});
+	await watch.run();
+	expect(watch.sent).toStrictEqual([
+		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+	]);
+	expect(watch.relays.list()).toStrictEqual([]);
+});
+
+test('a dialog missing from reads that come close together is not taken as closed', async () => {
+	const keys = ['STA-696'];
+	const shows = reportOf('STA-696', toppings('STA-696'));
+	const watch = harness({
+		keys,
+		spaces: {'STA-696': [shows, shows, shows, idle('STA-696')]},
+		// One redraw spans two early wakes.
+		main: [mirror(keys), idle('main'), idle('main'), mirror(keys)],
+		wakeMs: 500,
 	});
 	await watch.run();
 	expect(watch.pressed).toStrictEqual(['Escape']);

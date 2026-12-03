@@ -9,11 +9,14 @@ import type {AgentStateReport} from './agent-state.ts';
 import type {QuestionDialog} from './agent-screen.ts';
 
 /**
- * How a relayed prompt ended in its space. `answered` and `closed` differ
- * only in whether the space's transcript shows the answer, which is read
- * when the sous-chef is told.
+ * How a relayed prompt ended in its space: `closed` by the chef there (the
+ * transcript tells what was chosen, if anything), or with its agent `exited`.
  */
 export type RelayOutcome = 'closed' | 'exited';
+
+export function relayOutcome(status: 'gone' | 'exited'): RelayOutcome {
+	return status === 'exited' ? 'exited' : 'closed';
+}
 
 export type RelayState =
 	| {kind: 'open'}
@@ -42,9 +45,22 @@ export type QuestionRelay = RelayedPrompt & {
 	dialogEndedAt: string | null;
 };
 
+export type ResolvedRelay = QuestionRelay & {
+	state: Extract<RelayState, {kind: 'resolved'}>;
+};
+
+export const isResolved = (relay: QuestionRelay): relay is ResolvedRelay =>
+	relay.state.kind === 'resolved';
+
+// The watcher and `space_answer` both move a relay, each from what it read
+// a moment ago, so a move lands only while the row is still as read.
 export interface QuestionRelayDao {
 	/** Saves each relay, replacing the one of the same space. */
 	save(relays: readonly QuestionRelay[]): Promise<void>;
+	/** Moves the relay to `to`; false when its row is no longer as read. */
+	transition(relay: QuestionRelay, to: RelayState): Promise<boolean>;
+	/** Stamps the group's relays whose dialog end isn't stamped yet. */
+	markDialogEnded(group: string, at: string): Promise<void>;
 	get(key: string): QuestionRelay | null;
 	group(group: string): QuestionRelay[];
 	list(): QuestionRelay[];

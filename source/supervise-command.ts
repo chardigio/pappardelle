@@ -55,9 +55,11 @@ import {
 	relayEnding,
 	relayExpired,
 	relayHeader,
+	relayOutcome,
 	relayStatus,
 	type QuestionRelay,
 	type QuestionRelayDao,
+	type RelayState,
 } from './question-relays.ts';
 import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
 import {readCompanionPane} from './companion.ts';
@@ -1188,32 +1190,34 @@ async function claimRelay(
 	if (state.kind === 'answered') return null;
 	if (state.kind === 'resolved' && state.told) return null;
 	const status = relayStatus(relay, before);
-	if (state.kind === 'resolved' || status === 'gone' || status === 'exited') {
-		const outcome =
-			state.kind === 'resolved'
-				? state.outcome
-				: status === 'exited'
-					? 'exited'
-					: 'closed';
-		await store.save([
-			{...relay, state: {kind: 'resolved', outcome, told: true}},
-		]);
-		const answer = outcome === 'closed' ? await deps.relayAnswer(relay) : null;
+	const ended =
+		state.kind === 'resolved'
+			? state.outcome
+			: status === 'gone' || status === 'exited'
+				? relayOutcome(status)
+				: null;
+	if (ended) {
+		const told: RelayState = {kind: 'resolved', outcome: ended, told: true};
+		// The watcher moved it meanwhile: judge it again as it is now.
+		if (!(await store.transition(relay, told)))
+			return claimRelay(key, before, deps);
+		const answer = ended === 'closed' ? await deps.relayAnswer(relay) : null;
 		const another = relayedPrompt(before)
 			? `. ${key} now shows another prompt: read it with space_state and relay it anew`
 			: '';
 		deps.err(
-			`The prompt you relayed from ${relayEnding(relay, outcome, answer)}; nothing was pressed. Drop that relay${another}`,
+			`The prompt you relayed from ${relayEnding(relay, ended, answer)}; nothing was pressed. Drop that relay${another}`,
 		);
 		return 'refused';
 	}
 
-	const claimed: QuestionRelay = {
-		...relay,
-		state: {kind: 'answering', since: deps.now().toISOString()},
+	const answering: RelayState = {
+		kind: 'answering',
+		since: deps.now().toISOString(),
 	};
-	await store.save([claimed]);
-	return claimed;
+	if (!(await store.transition(relay, answering)))
+		return claimRelay(key, before, deps);
+	return {...relay, state: answering};
 }
 
 /**
@@ -1224,22 +1228,18 @@ async function releaseRelay(
 	relay: QuestionRelay,
 	deps: SuperviseDeps,
 ): Promise<void> {
-	const store = deps.relays();
-	if (store.get(relay.key)?.group !== relay.group) return;
 	const after = await readReport(relay.key, deps, {quota: 'never'});
 	const status = isNotAsked(after) ? 'unknown' : relayStatus(relay, after);
-	await store.save([
-		{
-			...relay,
-			state:
-				status === 'shows' || status === 'unknown'
-					? {kind: 'open'}
-					: {kind: 'answered'},
-		},
-	]);
+	await deps
+		.relays()
+		.transition(
+			relay,
+			status === 'shows' || status === 'unknown'
+				? {kind: 'open'}
+				: {kind: 'answered'},
+		);
 }
 
-/** Records what each space shows as relayed in one sous-chef dialog. */
 async function relayQuestions(
 	raw: readonly string[],
 	deps: SuperviseDeps,
@@ -1330,7 +1330,6 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 	};
 }
 
-/** Answers what `before` shows in a space. */
 async function answerSpace(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,

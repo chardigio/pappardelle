@@ -208,3 +208,38 @@ storeTest(
 		});
 	},
 );
+
+storeTest('a relay moves only from the state it was read in', async state => {
+	const store = state.daos.questionRelays;
+	const open = relayOf('STA-1', questionScreen(toppings));
+	await store.save([open]);
+	const answering = {
+		kind: 'answering',
+		since: '2026-12-02T12:01:00.000Z',
+	} as const;
+	expect(await store.transition(open, answering)).toBe(true);
+	// The watcher, still holding the open row, is too late.
+	expect(
+		await store.transition(open, {
+			kind: 'resolved',
+			outcome: 'closed',
+			told: false,
+		}),
+	).toBe(false);
+	await store.markDialogEnded('r1', '2026-12-02T12:02:00.000Z');
+	await store.markDialogEnded('r1', '2026-12-02T12:09:00.000Z');
+	expect(
+		await store.transition({...open, state: answering}, {kind: 'answered'}),
+	).toBe(true);
+	expect(store.get('STA-1')).toStrictEqual({
+		...open,
+		state: {kind: 'answered'},
+		dialogEndedAt: '2026-12-02T12:02:00.000Z',
+	});
+	expect(
+		await store.transition(
+			{...open, group: 'r2', state: {kind: 'answered'}},
+			{kind: 'open'},
+		),
+	).toBe(false);
+});

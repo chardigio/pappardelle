@@ -15,6 +15,22 @@ export function memoryRelays(
 		async save(relays) {
 			for (const relay of relays) rows.set(relay.key, relay);
 		},
+		async transition(relay, to) {
+			const row = rows.get(relay.key);
+			if (
+				row?.group !== relay.group ||
+				JSON.stringify(row.state) !== JSON.stringify(relay.state)
+			)
+				return false;
+			rows.set(relay.key, {...row, state: to});
+			return true;
+		},
+		async markDialogEnded(group, at) {
+			for (const [key, relay] of rows) {
+				if (relay.group === group && relay.dialogEndedAt === null)
+					rows.set(key, {...relay, dialogEndedAt: at});
+			}
+		},
 		get: key => rows.get(key) ?? null,
 		group: group => [...rows.values()].filter(relay => relay.group === group),
 		list: () => [...rows.values()],
