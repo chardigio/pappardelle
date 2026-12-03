@@ -694,7 +694,14 @@ test('herdr: a workspace whose TUI died gets the TUI again in its rail pane, and
 	const revived = enteringHost(
 		dead.herdr,
 		dead.backend.runtime,
-		{pid: deadPid(), cliPath: '/', sha: 'x', paneId: 'h0', startedAt: 0},
+		{
+			pid: deadPid(),
+			cliPath: '/',
+			sha: 'x',
+			paneId: 'h0',
+			startedAt: 0,
+			backendEnv: null,
+		},
 		{},
 	);
 	expect(await revived.enter({...LAUNCH, repo: 'repo'})).toEqual({
@@ -708,7 +715,14 @@ test('herdr: a workspace whose TUI died gets the TUI again in its rail pane, and
 	const running = enteringHost(
 		live.herdr,
 		live.backend.runtime,
-		{pid: process.pid, cliPath: '/', sha: 'x', paneId: 'h0', startedAt: 0},
+		{
+			pid: process.pid,
+			cliPath: '/',
+			sha: 'x',
+			paneId: 'h0',
+			startedAt: 0,
+			backendEnv: null,
+		},
 		{},
 	);
 	expect(await running.enter({...LAUNCH, repo: 'repo'})).toEqual({

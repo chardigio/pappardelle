@@ -5,6 +5,7 @@ import {expect, test} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {KIND_LABEL} from './herdr/terminals.ts';
+import {createStateDaos} from './state-daos.ts';
 
 const cli = path.resolve(import.meta.dirname, 'runtime-cli.ts');
 
@@ -194,14 +195,17 @@ test('current-space is none in a terminal that is gone, and in one of another re
 
 /**
  * A `rex` whose `do` worker answers every request with an empty result and,
- * like the real one, runs until its stdin closes.
+ * like the real one, runs until its stdin closes. It logs the server each
+ * run was pointed at, `default` for none.
  */
-function stubRex(): string {
+function stubRex(): {bin: string; servers: () => string[]} {
 	const bin = tempDir('rtc-rex-');
+	const log = path.join(bin, 'servers');
 	fs.writeFileSync(
 		path.join(bin, 'rex'),
 		[
 			'#!/bin/sh',
+			`if [ "$1" = -S ]; then echo "$2"; else echo default; fi >>'${log}'`,
 			'while [ "$1" != do ]; do shift; done',
 			'while IFS= read -r len; do',
 			'  id=$(head -c "$len" | sed \'s/.*"id":\\([0-9]*\\).*/\\1/\')',
@@ -210,21 +214,74 @@ function stubRex(): string {
 		].join('\n'),
 		{mode: 0o755},
 	);
-	return bin;
+	return {
+		bin,
+		servers: () =>
+			fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [],
+	};
+}
+
+/** `agent-live` on Rex through the stub, with `env` over a throwaway HOME. */
+async function rexAgentLive(
+	bin: string,
+	env: Record<string, string> = {},
+): Promise<Ran> {
+	return runtimeCli(['agent-live', '--repo', 'repo', 'STA-1'], '', {
+		PAPPARDELLE_BACKEND: 'rex',
+		PATH: `${bin}:${process.env['PATH']}`,
+		...env,
+	});
+}
+
+/** A throwaway HOME whose state holds a marker of a rail with `backendEnv`. */
+async function homeWithRail(
+	backendEnv: Record<string, string>,
+): Promise<string> {
+	const home = tempDir('rtc-home-');
+	await createStateDaos({
+		repo: 'repo',
+		stateDir: path.join(home, '.pappardelle'),
+	}).tuiMarker.write({
+		pid: process.pid,
+		cliPath: '/',
+		sha: 'x',
+		paneId: 'block:rail',
+		startedAt: 0,
+		backendEnv,
+	});
+	return home;
 }
 
 // Hooks ask with a timeout of a few seconds, so an answer that comes out
 // while the process stays up for Rex's warm worker reaches them as no answer.
 test('a verb on Rex exits once it has answered, without waiting on the rex worker', async () => {
-	const bin = stubRex();
-	const asked = await runtimeCli(
-		['agent-live', '--repo', 'repo', 'STA-1'],
-		path.join(bin, 'unused.sock'),
-		{
-			PAPPARDELLE_BACKEND: 'rex',
-			REX_SERVER: `unix://${path.join(bin, 'rex.sock')}`,
-			PATH: `${bin}:${process.env['PATH']}`,
-		},
-	);
+	const rex = stubRex();
+	const asked = await rexAgentLive(rex.bin, {
+		REX_SERVER: `unix://${path.join(rex.bin, 'rex.sock')}`,
+	});
 	expect(asked.status, asked.stderr).toBe(1);
 }, 15_000);
+
+// Codex starts its MCP servers with almost no env, so `pappardelle mcp` has
+// no REX_SERVER even when the spaces live on another server.
+test('with no REX_SERVER a verb asks the Rex server the rail recorded, the default one included', async () => {
+	const rex = stubRex();
+	const server = `unix://${path.join(rex.bin, 'rail.sock')}`;
+	const elsewhere = await rexAgentLive(rex.bin, {
+		HOME: await homeWithRail({REX_SERVER: server}),
+	});
+	expect(elsewhere.status, elsewhere.stderr).toBe(1);
+	const onDefault = await rexAgentLive(rex.bin, {
+		HOME: await homeWithRail({}),
+	});
+	expect(onDefault.status, onDefault.stderr).toBe(1);
+	expect(rex.servers()).toStrictEqual([server, 'default']);
+});
+
+test('with no REX_SERVER and no rail that recorded one, a verb refuses rather than ask the default server', async () => {
+	const rex = stubRex();
+	const asked = await rexAgentLive(rex.bin);
+	expect(asked.status).toBe(3);
+	expect(asked.stderr).toContain('REX_SERVER is unset');
+	expect(rex.servers()).toStrictEqual([]);
+});

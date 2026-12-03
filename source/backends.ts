@@ -22,7 +22,11 @@ import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
 import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
 import type {RexPlace} from './rex/blocks.ts';
-import {rexCliClient, type RexClient} from './rex/client.ts';
+import {
+	rexCliClient,
+	unknownServerRexClient,
+	type RexClient,
+} from './rex/client.ts';
 import {rexLayoutHost} from './rex/host.ts';
 import {rexRailTools} from './rex/rail-tools.ts';
 import {rexRuntime, type RexProgramStatusSource} from './rex/runtime.ts';
@@ -54,7 +58,7 @@ import {
 	type TmuxRunners,
 	type TmuxStatus,
 } from './tmux-runtime.ts';
-import type {TuiMarkerDao} from './tui-marker.ts';
+import type {TuiMarker, TuiMarkerDao} from './tui-marker.ts';
 import {tuiLaunchCommand} from './tui-sessions.ts';
 
 export type BackendEnv = {
@@ -324,26 +328,55 @@ export function createBackend(
 }
 
 /**
+ * The Rex server a process that isn't the rail finds the repo's spaces on:
+ * its own `REX_SERVER`, else the one the rail recorded in its marker, where
+ * none means the default server. Codex starts MCP servers with almost no env,
+ * and a rex call without a server goes to the default one, wherever the
+ * spaces are.
+ */
+function spacesRexServer(
+	own: string | null,
+	rail: TuiMarker | null,
+): {kind: 'known'; server: string | null} | {kind: 'unknown'} {
+	if (own) return {kind: 'known', server: own};
+	if (!rail?.backendEnv) return {kind: 'unknown'};
+	return {kind: 'known', server: rail.backendEnv['REX_SERVER'] ?? null};
+}
+
+/**
  * This process's real tmux servers, core, herdr and window, from its env.
- * The rail passes `monitors: 'start'`; see `TmuxStatus`. Supervision passes
- * `supervised`: it reads and types into other spaces but never ends a
+ * The rail passes `rail`: it starts the program status monitors (see
+ * `TmuxStatus`), and its own env says which Rex server it runs on. Supervision
+ * passes `supervised`: it reads and types into other spaces but never ends a
  * server, so its runners refuse to.
  */
 export function processBackendDeps(
 	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker' | 'programStatus'>,
 	options: {
 		supervised?: boolean;
-		monitors?: TmuxStatus['monitors'];
+		rail?: boolean;
 	} = {},
 ): BackendDeps {
-	const env = readBackendEnv(process.env);
+	const own = readBackendEnv(process.env);
+	const rexServer = options.rail
+		? {kind: 'known' as const, server: own.rex.server}
+		: spacesRexServer(own.rex.server, daos.tuiMarker.read());
+	const env: BackendEnv =
+		rexServer.kind === 'known'
+			? {...own, rex: {...own.rex, server: rexServer.server}}
+			: own;
 	return {
 		env,
 		identities: daos.spaceIdentities,
 		tuiMarker: daos.tuiMarker,
 		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
-		rex: rexCliClient({server: env.rex.server, env: env.inherited}),
+		rex:
+			rexServer.kind === 'known'
+				? rexCliClient({server: env.rex.server, env: env.inherited})
+				: unknownServerRexClient(
+						'REX_SERVER is unset and no Pappardelle TUI of this repo has recorded the Rex server its spaces run on',
+					),
 		programStatus: daos.programStatus,
 		tmux: {
 			...(options.supervised
@@ -360,7 +393,7 @@ export function processBackendDeps(
 			send: defaultInnerSendRunner,
 			status: {
 				snapshots: daos.programStatus,
-				monitors: options.monitors ?? 'read',
+				monitors: options.rail ? 'start' : 'read',
 				run: runStatusTmux,
 			},
 		},

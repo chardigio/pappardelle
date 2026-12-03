@@ -276,6 +276,37 @@ function unrefWorker(child: WorkerChild): void {
 	(child.stderr as unknown as Unrefable).unref?.();
 }
 
+/**
+ * For a process that can't tell which Rex server its spaces live on: every
+ * call fails as unreachable with `reason`, where a client with no server
+ * would ask the user's default one.
+ */
+export function unknownServerRexClient(reason: string): RexClient {
+	const failure = (call: string) =>
+		failed<never>(
+			transportFailure(
+				call,
+				'connect',
+				reason,
+				'set REX_SERVER, or start pappardelle so it records its server',
+			),
+		);
+	return {
+		async call(method) {
+			return failure(method);
+		},
+		async sendKeys() {
+			return failure('send-key');
+		},
+		streamEvents(_options, handlers) {
+			queueMicrotask(() => {
+				handlers.onEnd(reason);
+			});
+			return {close() {}};
+		},
+	};
+}
+
 export function rexCliClient(options: RexCliOptions): RexClient {
 	const baseArgs = serverArgs(options.server);
 	const env = cliEnv(options.env, options.server);

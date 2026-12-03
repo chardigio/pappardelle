@@ -271,6 +271,9 @@ const MIGRATIONS: string[] = [
 		CHECK ((state = 'resolved') = (outcome IS NOT NULL)),
 		CHECK ((state = 'resolved') = (told IS NOT NULL))
 	) STRICT`,
+	// The env a `pappardelle` started apart from the TUI needs to reach its
+	// spaces, kept as JSON.
+	`ALTER TABLE tui_markers ADD COLUMN backend_env TEXT`,
 ];
 
 let defaultPathForTests: string | undefined;

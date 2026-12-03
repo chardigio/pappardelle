@@ -38,6 +38,7 @@ test('rexRailTools.restart respawns the rail block in place and waits for the ne
 		sha: 'old',
 		paneId: railBlockId,
 		startedAt: 1_700_000_000_000,
+		backendEnv: null,
 	};
 	let ticks = 0;
 	const tools = rexRailTools({
@@ -61,6 +62,7 @@ test('rexRailTools.restart respawns the rail block in place and waits for the ne
 					sha: 'new',
 					paneId: newRail ?? 'unknown',
 					startedAt: 1_700_000_005_000,
+					backendEnv: null,
 				};
 			}
 		},
@@ -100,6 +102,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 		sha: 'old',
 		paneId: railBlockId,
 		startedAt: 1_700_000_000_000,
+		backendEnv: null,
 	};
 	let ticks = 0;
 	const tools = rexRailTools({
@@ -123,6 +126,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 					sha: 'new',
 					paneId: newRail,
 					startedAt: 1_700_000_009_000,
+					backendEnv: null,
 				};
 			}
 		},

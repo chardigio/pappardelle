@@ -729,7 +729,7 @@ function parseTuiMarker(content: string): TuiMarker {
 		typeof startedAt !== 'number'
 	)
 		throw new Error('Not a TUI marker');
-	return {pid, cliPath, sha, paneId, startedAt};
+	return {pid, cliPath, sha, paneId, startedAt, backendEnv: null};
 }
 
 function parseCachedCheck(content: string): CacheEntry {

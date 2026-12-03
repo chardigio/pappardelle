@@ -617,6 +617,7 @@ export default function App({
 				sha: commitSha,
 				paneId: layout.railRef,
 				startedAt: Date.now(),
+				backendEnv: backend.runtime.detachedEnv(),
 			})
 			.catch((error: unknown) => {
 				log.warn(
@@ -624,7 +625,7 @@ export default function App({
 					error instanceof Error ? error : undefined,
 				);
 			});
-	}, [layout, repoName, commitSha, backgroundReady, tuiMarker]);
+	}, [layout, repoName, commitSha, backgroundReady, tuiMarker, backend]);
 
 	// Track if panes have been initialized
 	const panesInitialized = useRef(false);

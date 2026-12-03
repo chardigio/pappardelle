@@ -19,6 +19,13 @@ export type TuiMarker = {
 	sha: string;
 	paneId: string;
 	startedAt: number;
+	/**
+	 * What its runtime's `detachedEnv` gave, which a `pappardelle` started
+	 * with an env of its own (Codex's MCP servers get almost none) falls back
+	 * on to reach the TUI's spaces. Null for a marker written before it was
+	 * kept.
+	 */
+	backendEnv: Readonly<Record<string, string>> | null;
 };
 
 /** The marker of one repo's TUI. */
