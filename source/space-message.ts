@@ -42,10 +42,12 @@ export type SpaceMessageDeps = {
 
 /**
  * The text a receiver gets. It starts with `[`, so no agent reads it as a
- * slash command, skill, shell escape or note.
+ * slash command, skill, shell escape or note, and ends on a word rather than
+ * an `@KEY`, since typed text ending on an @-mention leaves the receiver's
+ * mention picker open to take the Enter that submits it.
  */
 export function formatSpaceMessage(sender: string, text: string): string {
-	return `[from @${sender}] ${text} (to reply: space_message to @${sender})`;
+	return `[from @${sender}] ${text} (reply to @${sender} with space_message)`;
 }
 
 export async function deliverSpaceMessage(

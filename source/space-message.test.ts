@@ -122,12 +122,12 @@ async function message(options: {
 	return {outcome, typed};
 }
 
-const BODY = '[from @main] please rebase (to reply: space_message to @main)';
+const BODY = '[from @main] please rebase (reply to @main with space_message)';
 const OWNED = {sessionId: 'thread-1', pid: AGENT_PID, started: STARTED};
 
 test('a message is tagged with its sender and the way to reply, so it never reads as a command', () => {
 	expect(formatSpaceMessage('STA-2', '/clear')).toBe(
-		'[from @STA-2] /clear (to reply: space_message to @STA-2)',
+		'[from @STA-2] /clear (reply to @STA-2 with space_message)',
 	);
 });
 

@@ -1655,7 +1655,7 @@ test('message tags the text with its sender, logs the sender as the caller, and 
 	expect(
 		await h.run('message', 'STA-1', '--from', 'STA-2', 'tests', 'pass'),
 	).toBe(0);
-	const body = '[from @STA-2] tests pass (to reply: space_message to @STA-2)';
+	const body = '[from @STA-2] tests pass (reply to @STA-2 with space_message)';
 	expect(h.sent).toStrictEqual([{text: body}]);
 	expect(h.out).toStrictEqual(["Typed into STA-1's input box and sent"]);
 	expect(h.logged).toStrictEqual([
@@ -1675,7 +1675,7 @@ test('a message is signed with the name the sender goes by, and its own channel 
 	expect(await h.run('message', 'STA-1', '--from', 'main', 'rebase')).toBe(0);
 	expect(h.sent).toStrictEqual([
 		{
-			text: '[from @sous-chef] rebase (to reply: space_message to @sous-chef)',
+			text: '[from @sous-chef] rebase (reply to @sous-chef with space_message)',
 		},
 	]);
 	expect(senders).toStrictEqual(['sous-chef']);
@@ -1687,7 +1687,7 @@ test('a sender named @KEY is signed once, as the key', async () => {
 	});
 	expect(await h.run('message', 'STA-1', '--from', '@STA-2', 'hi')).toBe(0);
 	expect(h.sent).toStrictEqual([
-		{text: '[from @STA-2] hi (to reply: space_message to @STA-2)'},
+		{text: '[from @STA-2] hi (reply to @STA-2 with space_message)'},
 	]);
 });
 
