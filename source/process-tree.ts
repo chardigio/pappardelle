@@ -4,6 +4,7 @@
 import {dlopen, FFIType} from 'bun:ffi';
 import {spawnSync} from 'node:child_process';
 import {readlinkSync} from 'node:fs';
+import path from 'node:path';
 import {createLogger} from './logger.ts';
 
 const log = createLogger('program-resume');
@@ -135,4 +136,41 @@ export function depthBelow(
 		current = processes.get(current.ppid);
 	}
 	return undefined;
+}
+
+/**
+ * The name of the foreground process on the terminal of `parent`'s child,
+ * from `ps -A -o pid=,ppid=,tpgid=,comm=`. A program that runs its child on
+ * a terminal of its own (Rex's status filter) is always its own terminal's
+ * foreground, so whether the agent or its launch shell is in front has to be
+ * read from the inner terminal.
+ */
+export function parseChildForeground(
+	listing: string,
+	parent: number,
+): string | undefined {
+	const rows = listing
+		.split('\n')
+		.map(line => /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(.+?)\s*$/.exec(line))
+		.filter(match => match !== null)
+		.map(([, pid, ppid, tpgid, comm]) => ({
+			pid: Number(pid),
+			ppid: Number(ppid),
+			tpgid: Number(tpgid),
+			comm: comm!,
+		}));
+	const child = rows.find(row => row.ppid === parent);
+	if (!child || child.tpgid <= 0) return undefined;
+	const front = rows.find(row => row.pid === child.tpgid);
+	return front ? path.basename(front.comm) : undefined;
+}
+
+export function childForeground(parent: number): string | undefined {
+	const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,tpgid=,comm='], {
+		encoding: 'utf8',
+		env: {...process.env, LC_ALL: 'C'},
+	});
+	return result.status === 0
+		? parseChildForeground(result.stdout, parent)
+		: undefined;
 }

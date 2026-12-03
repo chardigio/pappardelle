@@ -41,6 +41,7 @@ import type {RexClient} from './client.ts';
 import {rexCompanionPanes, type RexSplitLaunch} from './companion-panes.ts';
 import {describeFailure, isAbsent, outcomeOf} from './failure.ts';
 import {rexKeyStep} from './keys.ts';
+import {childForeground} from '../process-tree.ts';
 import {watchRexReports} from './report-watch.ts';
 import {rexStatusPane} from './status-filter-stream.ts';
 import {
@@ -110,6 +111,15 @@ export function rexRuntime(deps: {
 	statusFilter?: boolean;
 }): TerminalRuntime {
 	const {client, place, programStatus, statusFilter} = deps;
+
+	// The status filter holds the block's terminal, so the agent or its launch
+	// shell is in front on the filter's own terminal instead.
+	const withProgramForeground = (proc: RexProcessResult): RexProcessResult => {
+		const filter = proc.foreground;
+		if (!statusFilter || !filter) return proc;
+		const name = childForeground(filter.pid);
+		return name ? {...proc, foreground: {...filter, name}} : proc;
+	};
 
 	const readDaemonReport = async (
 		key: string,
@@ -262,7 +272,7 @@ export function rexRuntime(deps: {
 						kind: 'agent',
 						facts: agentFactsOf(
 							lookup.block,
-							lookup.process,
+							withProgramForeground(lookup.process),
 							status.value,
 							daemonReport,
 						),
@@ -325,7 +335,12 @@ export function rexRuntime(deps: {
 				if (proc.value.last_exit !== null) continue;
 				facts.set(
 					entry.parsed.key,
-					agentFactsOf(entry.block, proc.value, status.value, daemonReport),
+					agentFactsOf(
+						entry.block,
+						withProgramForeground(proc.value),
+						status.value,
+						daemonReport,
+					),
 				);
 			}
 
