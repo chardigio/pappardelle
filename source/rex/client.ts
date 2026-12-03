@@ -261,14 +261,19 @@ type PendingRpc = {
 	timer: ReturnType<typeof setTimeout>;
 };
 
-type Refable = {ref?: () => void; unref?: () => void};
+type Unrefable = {unref?: () => void};
 
-function setChildRef(child: WorkerChild, active: boolean): void {
-	const method = active ? 'ref' : 'unref';
-	child[method]();
-	(child.stdin as unknown as Refable)[method]?.();
-	(child.stdout as unknown as Refable)[method]?.();
-	(child.stderr as unknown as Refable)[method]?.();
+/**
+ * Let the process exit while the worker is up, so short-lived CLI commands
+ * end as soon as they have answered and the TUI keeps its warm worker. A
+ * pending request's timeout timer holds the process until its answer comes.
+ * Once only: Bun never lets go of a pipe that was ref'd again after an unref.
+ */
+function unrefWorker(child: WorkerChild): void {
+	child.unref();
+	(child.stdin as unknown as Unrefable).unref?.();
+	(child.stdout as unknown as Unrefable).unref?.();
+	(child.stderr as unknown as Unrefable).unref?.();
 }
 
 export function rexCliClient(options: RexCliOptions): RexClient {
@@ -319,16 +324,9 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 
 	const updateIdleState = () => {
 		if (!worker) return;
-		if (pending.size > 0) {
-			clearIdleTimer();
-			setChildRef(worker, true);
-			return;
-		}
-
-		// Release event-loop refs so short-lived CLI commands exit immediately
-		// while long-lived TUI sessions keep the warm worker alive.
-		setChildRef(worker, false);
 		clearIdleTimer();
+		if (pending.size > 0) return;
+
 		workerIdleTimer = setTimeout(shutdownWorker, WORKER_IDLE_MS);
 		workerIdleTimer.unref();
 	};
@@ -343,6 +341,7 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 			stdio: ['pipe', 'pipe', 'pipe'],
 		});
 		worker = child;
+		unrefWorker(child);
 
 		child.stdout.setEncoding('utf8');
 		child.stdout.on('data', (chunk: string) => {
