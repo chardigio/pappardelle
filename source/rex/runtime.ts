@@ -52,6 +52,20 @@ import {
 	lookupSpaceBlock,
 } from './sessions.ts';
 
+/**
+ * Rex's styled capture writes a run of blank cells as a cursor move
+ * (`CSI n C`) or an erase (`CSI n X`), which tmux writes as spaces. The
+ * screen parsers find a composer's glyph and text by column, so the blanks go
+ * back in.
+ */
+const BLANK_CELLS = new RegExp(String.raw`${'\u001B'}\[(\d*)[CX]`, 'g');
+
+export function withBlankCells(screen: string): string {
+	return screen.replaceAll(BLANK_CELLS, (_match, count: string) =>
+		' '.repeat(Number(count || '1')),
+	);
+}
+
 /** Upper bound on how long a Rex send may hold the send lock before takeover. */
 export const REX_SEND_LEASE_MS = 30_000;
 
@@ -206,7 +220,11 @@ export function rexRuntime(deps: {
 				client,
 			);
 			if (screen.ok) {
-				return {kind: 'screen', text: screen.value, styled: true};
+				return {
+					kind: 'screen',
+					text: withBlankCells(screen.value),
+					styled: true,
+				};
 			}
 
 			if (isAbsent(screen.failure)) return {kind: 'no-session'};

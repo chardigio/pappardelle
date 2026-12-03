@@ -1595,7 +1595,8 @@ function parseComposer(
 	const afterPrompt = line
 		.slice(line.indexOf(glyph) + 1)
 		.replace(RESET_SGR_PREFIX, '')
-		.replace(/^[ \u00A0]/, '');
+		.replace(/^[ \u00A0]/, '')
+		.replace(RESET_SGR_PREFIX, '');
 	if (isPlaceholderStyle(afterPrompt, glyph)) return '';
 	const draft = [lines[at]!.slice(lines[at]!.indexOf(glyph) + 1)];
 	if (glyph !== '›') {

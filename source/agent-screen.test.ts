@@ -309,6 +309,15 @@ test("a permission option's wrapped label is read whole", () => {
 	expect(permission?.options[2]?.label).toBe('No');
 });
 
+test('a dim placeholder after a style reset, as Rex writes it, is not a draft', () => {
+	const {composer} = parseAgentScreen(
+		'\u001B[1m›\u001B[0m \u001B[0m\u001B[2mAsk Codex to do anything\u001B[0m',
+		new Date(),
+		{styled: true},
+	);
+	expect(composer).toBe('');
+});
+
 test('a same-day reset with a one-digit hour is read', () => {
 	const now = new Date(2026, 10, 9, 8, 0);
 	const {usageLimit} = parseAgentScreen(
