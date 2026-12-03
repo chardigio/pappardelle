@@ -1,7 +1,10 @@
+import {idowIdentities} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {test, expect} from 'bun:test';
 import {keyName} from './agent-keys.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
+import {withAnswerLock} from './supervise-runtime.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 
 const OPTIONS = ['Cheese', 'Olives', 'Peppers', 'Onions'];
@@ -98,18 +101,37 @@ class Dialog {
 	}
 }
 
-function harness(dialog: Dialog) {
+function harness(
+	dialog: Dialog,
+	options: {
+		key?: string;
+		lockDir?: string;
+		sleep?: (ms: number) => Promise<void>;
+	} = {},
+) {
+	const spaceKey = options.key ?? 'STA-1';
 	const sent: string[] = [];
 	const runner: OuterTmuxRunner = args => {
 		if (args[0] === 'list-sessions')
-			return {status: 0, stdout: 'agent-repo-STA-1\n'};
+			return {status: 0, stdout: `agent-repo-${spaceKey}\n`};
 		if (args[0] === 'capture-pane') return {status: 0, stdout: dialog.render()};
 		return {status: 1, stdout: ''};
 	};
 
 	const {deps, logged, out, err} = superviseDeps({
+		identities: idowIdentities('repo', () => [spaceKey]),
 		runner,
 		readHookState: async () => ({kind: 'none'}),
+		store: () => ({
+			load: () => null,
+			list: () => [],
+			save: async () => undefined,
+			delete: async () => undefined,
+			queue: async () => undefined,
+			queued: () => null,
+			clearQueued: async () => undefined,
+			takeQueued: async () => null,
+		}),
 		policy: () => ({
 			worktree: null,
 			roots: [],
@@ -124,6 +146,16 @@ function harness(dialog: Dialog) {
 			load: () => null,
 			list: () => [],
 		}),
+		...(options.sleep ? {sleep: options.sleep} : {}),
+		...(options.lockDir
+			? {
+					withAnswerLock: async (key, task) =>
+						withAnswerLock({repo: 'repo', key}, task, {
+							dir: options.lockDir,
+							leaseMs: 60_000,
+						}),
+				}
+			: {}),
 		async sendKeys(_key, keys) {
 			const names = keys.map(key => keyName(key));
 			sent.push(...names);
@@ -137,12 +169,13 @@ function harness(dialog: Dialog) {
 		},
 	});
 	return {
+		deps,
 		logged,
 		out,
 		err,
 		sent,
 		run: async (...argv: string[]) =>
-			runSuperviseCommand(['answer', 'STA-1', ...argv], deps),
+			runSuperviseCommand(['answer', spaceKey, ...argv], deps),
 	};
 }
 
@@ -277,4 +310,108 @@ test('clearing the free-text row with keys counts as taken', async () => {
 	const h = harness(dialog);
 	expect(await h.run('--keys', 'C-u')).toBe(0);
 	expect(dialog.text).toBe('');
+});
+
+test('a concurrent answer on the same space is refused without pressing keys, while plain state still reads', async () => {
+	const lockDir = tempDir('answer-lock-');
+	const dialog = new Dialog(true);
+	let paused!: () => void;
+	let resume!: () => void;
+	const hitPause = new Promise<void>(resolve => {
+		paused = resolve;
+	});
+	const canResume = new Promise<void>(resolve => {
+		resume = resolve;
+	});
+	let sleeps = 0;
+
+	const first = harness(dialog, {
+		lockDir,
+		async sleep() {
+			// Pause right after the first multi-select tick keys are sent.
+			if (++sleeps === 1) {
+				paused();
+				await canResume;
+			}
+		},
+	});
+	const second = harness(dialog, {lockDir});
+
+	const firstRun = first.run('--option', '1', '--option', '3');
+	await hitPause;
+
+	expect(await second.run('--option', '2')).toBe(1);
+	expect(second.err[0]!).toMatch(
+		/Another answer or tab read for STA-1 is already running; nothing was pressed/,
+	);
+	expect(second.sent).toStrictEqual([]);
+
+	expect(
+		await runSuperviseCommand(['state', 'STA-1', '--tabs'], second.deps),
+	).toBe(1);
+	expect(second.err[1]!).toMatch(/already running; nothing was pressed/);
+
+	// Plain `state` without `--tabs` is read-only and does not take the lock.
+	expect(await runSuperviseCommand(['state', 'STA-1'], second.deps)).toBe(0);
+
+	resume();
+	expect(await firstRun).toBe(0);
+	expect(first.sent).toStrictEqual([
+		'1',
+		'3',
+		'Down',
+		'Down',
+		'Down',
+		'Down',
+		'Down',
+		'Enter',
+	]);
+	expect(dialog.answered).toBe(true);
+});
+
+test('a failed answer releases the lock so the next sequential answer succeeds', async () => {
+	const lockDir = tempDir('answer-lock-');
+	const dialog = new Dialog(true);
+	dialog.deaf.add('3');
+	const h = harness(dialog, {lockDir});
+
+	expect(await h.run('--option', '1', '--option', '3')).toBe(1);
+	dialog.deaf.delete('3');
+	expect(await h.run('--option', '1', '--option', '3')).toBe(0);
+	expect(dialog.answered).toBe(true);
+});
+
+test('concurrent answers to different spaces do not block each other', async () => {
+	const lockDir = tempDir('answer-lock-');
+	const firstDialog = new Dialog(true);
+	const secondDialog = new Dialog(false);
+	let paused!: () => void;
+	let resume!: () => void;
+	const hitPause = new Promise<void>(resolve => {
+		paused = resolve;
+	});
+	const canResume = new Promise<void>(resolve => {
+		resume = resolve;
+	});
+	let sleeps = 0;
+
+	const first = harness(firstDialog, {
+		key: 'STA-1',
+		lockDir,
+		async sleep() {
+			if (++sleeps === 1) {
+				paused();
+				await canResume;
+			}
+		},
+	});
+	const second = harness(secondDialog, {key: 'STA-2', lockDir});
+
+	const firstRun = first.run('--option', '1');
+	await hitPause;
+	expect(await second.run('--option', '2')).toBe(0);
+	expect(secondDialog.answered).toBe(true);
+	resume();
+	expect(await firstRun).toBe(0);
+	expect(firstDialog.answered).toBe(true);
 });

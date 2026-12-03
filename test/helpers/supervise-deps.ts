@@ -90,6 +90,7 @@ export function superviseDeps(
 		spawnRelayWatch: () => unreachable('spawnRelayWatch is not stubbed'),
 		relayAnswer: async () => null,
 		timers: () => unreachable('timers is not stubbed'),
+		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',
 		readStdin: () => undefined,
 		out: text => out.push(text),
