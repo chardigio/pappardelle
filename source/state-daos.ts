@@ -15,6 +15,8 @@ import {
 } from './companion-width-sqlite.ts';
 import {getMainRepoRoot} from './config.ts';
 import type {HoldDao} from './holds.ts';
+import type {QuestionRelayDao} from './question-relays.ts';
+import {SqliteQuestionRelayDao} from './question-relays-sqlite.ts';
 import {SqliteHoldDao} from './holds-sqlite.ts';
 import type {HighlightDao} from './highlight.ts';
 import {SqliteHighlightDao} from './highlight-sqlite.ts';
@@ -65,6 +67,7 @@ export type StateDaos = {
 	companionRequests: CompanionRequestDao;
 	schedules: ScheduleDao;
 	holds: HoldDao;
+	questionRelays: QuestionRelayDao;
 	prLinkStamp: PrLinkStampDao;
 	programStatus: ProgramStatusDao;
 	resumeRecords: ResumeRecordDao;
@@ -146,6 +149,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		companionRequests: new SqliteCompanionRequestDao(openDb, dbPath, repo),
 		schedules: new SqliteScheduleDao(openDb, repo),
 		holds: new SqliteHoldDao(openDb, repo),
+		questionRelays: new SqliteQuestionRelayDao(openDb, repo),
 		prLinkStamp: new SqlitePrLinkStampDao(openDb, clock),
 		resumeRecords: new SqliteResumeRecordDao(openDb, repo),
 		stateDir,

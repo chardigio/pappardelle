@@ -12,6 +12,7 @@ export type SuperviseAction =
 	| 'watch'
 	| 'answer'
 	| 'queue'
+	| 'relay'
 	| 'schedule'
 	| 'unschedule'
 	| 'fire';

@@ -50,6 +50,16 @@ import type {ApprovalPolicy} from './approve-policy.ts';
 import type {ClassifierVerdict} from './approve-classifier.ts';
 import type {ClaudeSessionState, StoredClaudeStatus} from './claude-status.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
+import {
+	relayedPrompt,
+	relayEnding,
+	relayExpired,
+	relayHeader,
+	relayStatus,
+	type QuestionRelay,
+	type QuestionRelayDao,
+} from './question-relays.ts';
+import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
 import {readCompanionPane} from './companion.ts';
 import {
 	fireJob,
@@ -136,6 +146,12 @@ export type SuperviseDeps = {
 	store: () => ScheduleDao;
 	holds: () => HoldDao;
 	newHoldId: () => string;
+	relays: () => QuestionRelayDao;
+	newRelayGroup: () => string;
+	/** Starts the detached process that follows a relay group. */
+	spawnRelayWatch: (group: string) => void;
+	/** What the chef chose in a relayed space, when its transcript shows it. */
+	relayAnswer: (relay: QuestionRelay) => Promise<string | null>;
 	timers: () => TimerBackend;
 	caller: string;
 	readStdin: () => string | undefined;
@@ -1155,6 +1171,333 @@ function notSupported(verb: string, deps: SuperviseDeps): number {
 	return 1;
 }
 
+/**
+ * The relay of the prompt a space shows, marked while the sous-chef's answer
+ * presses; `refused` when that prompt already ended in the space, which
+ * says so instead of answering whatever the space shows now.
+ */
+async function claimRelay(
+	key: string,
+	before: AgentStateReport,
+	deps: SuperviseDeps,
+): Promise<QuestionRelay | 'refused' | null> {
+	const store = deps.relays();
+	const relay = store.get(key);
+	if (!relay || relayExpired(relay, deps.now())) return null;
+	const {state} = relay;
+	if (state.kind === 'answered') return null;
+	if (state.kind === 'resolved' && state.told) return null;
+	const status = relayStatus(relay, before);
+	if (state.kind === 'resolved' || status === 'gone' || status === 'exited') {
+		const outcome =
+			state.kind === 'resolved'
+				? state.outcome
+				: status === 'exited'
+					? 'exited'
+					: 'closed';
+		await store.save([
+			{...relay, state: {kind: 'resolved', outcome, told: true}},
+		]);
+		const answer = outcome === 'closed' ? await deps.relayAnswer(relay) : null;
+		const another = relayedPrompt(before)
+			? `. ${key} now shows another prompt: read it with space_state and relay it anew`
+			: '';
+		deps.err(
+			`The prompt you relayed from ${relayEnding(relay, outcome, answer)}; nothing was pressed. Drop that relay${another}`,
+		);
+		return 'refused';
+	}
+
+	const claimed: QuestionRelay = {
+		...relay,
+		state: {kind: 'answering', since: deps.now().toISOString()},
+	};
+	await store.save([claimed]);
+	return claimed;
+}
+
+/**
+ * Back to open while the space still shows the relayed prompt (the next
+ * question of a dialog of several, a failed press), else answered.
+ */
+async function releaseRelay(
+	relay: QuestionRelay,
+	deps: SuperviseDeps,
+): Promise<void> {
+	const store = deps.relays();
+	if (store.get(relay.key)?.group !== relay.group) return;
+	const after = await readReport(relay.key, deps, {quota: 'never'});
+	const status = isNotAsked(after) ? 'unknown' : relayStatus(relay, after);
+	await store.save([
+		{
+			...relay,
+			state:
+				status === 'shows' || status === 'unknown'
+					? {kind: 'open'}
+					: {kind: 'answered'},
+		},
+	]);
+}
+
+/** Records what each space shows as relayed in one sous-chef dialog. */
+async function relayQuestions(
+	raw: readonly string[],
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => void,
+): Promise<number> {
+	const keys = [...new Set(raw.map(key => deps.resolveKey(key)))];
+	const group = deps.newRelayGroup();
+	const createdAt = deps.now().toISOString();
+	const relays: QuestionRelay[] = [];
+	for (const key of keys) {
+		const report = await readReport(key, deps, {quota: 'never'});
+		if (isNotAsked(report)) return reportNotAsked(report, deps);
+		const prompt = relayedPrompt(report);
+		if (!prompt) {
+			throw new SuperviseUsageError(
+				`${key} is ${report.state}, with no question or whole permission prompt to relay`,
+			);
+		}
+
+		relays.push({
+			...prompt,
+			key,
+			group,
+			header: relayHeader(key),
+			state: {kind: 'open'},
+			createdAt,
+			dialogEndedAt: null,
+		});
+	}
+
+	const headers = relays.map(relay => relay.header);
+	if (new Set(headers).size !== headers.length) {
+		throw new SuperviseUsageError(
+			`${keys.join(', ')} share a header; relay them in separate questions`,
+		);
+	}
+
+	const store = deps.relays();
+	const expired = store
+		.list()
+		.filter(relay => relayExpired(relay, deps.now()))
+		.map(relay => relay.group);
+	await store.deleteGroups([...new Set(expired)]);
+	await store.save(relays);
+	deps.spawnRelayWatch(group);
+	for (const relay of relays) {
+		log({
+			action: 'relay',
+			key: relay.key,
+			detail: `${group}: ${relay.question}`,
+		});
+	}
+
+	deps.out(
+		[
+			...relays.map(relay => `Relayed ${relay.key}, header ${relay.header}`),
+			"Use each header as its question's header. If the chef ends them all in their spaces, Pappardelle dismisses your question and tells you",
+		].join('\n'),
+	);
+	return 0;
+}
+
+function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
+	const read = async (key: string) => {
+		const report = await readReport(key, deps, {quota: 'never'});
+		return isNotAsked(report) ? null : report;
+	};
+
+	return {
+		group,
+		relays: deps.relays(),
+		read,
+		readMain: async () => read(MAIN_WORKTREE_KEY),
+		pressEscapeOnMain: async () =>
+			deps.sendKeys(MAIN_WORKTREE_KEY, [named('Escape')]),
+		sendToMain: async text => deps.send(MAIN_WORKTREE_KEY, text),
+		answerOf: async relay => deps.relayAnswer(relay),
+		log(entry) {
+			(deps.log ?? recordSupervision)(
+				deps.repo(),
+				`relay:${group}`,
+				{...entry, key: MAIN_WORKTREE_KEY},
+				deps.now(),
+			);
+		},
+		now: deps.now,
+		waitForChange: deps.waitForStatusChange,
+	};
+}
+
+/** Answers what `before` shows in a space. */
+async function answerSpace(
+	command: Extract<SuperviseCommand, {verb: 'answer'}>,
+	key: string,
+	before: AgentStateReport,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => void,
+): Promise<number> {
+	const {question} = before;
+	if (
+		before.state === 'question' &&
+		question &&
+		(command.text !== undefined || command.options.length > 0)
+	) {
+		const plan = planQuestionAnswer(command, question);
+		if (typeof plan === 'string') {
+			deps.err(`${key}: ${plan}`);
+			return 1;
+		}
+
+		const entry: SuperviseEntry = {
+			action: 'answer',
+			key,
+			sent: plan.sent,
+			detail: question.question,
+		};
+		const unsupported = unsupportedStep(plan.steps, deps);
+		if (unsupported) {
+			deps.err(`Nothing typed in ${key}: ${unsupported}`);
+			return 1;
+		}
+
+		const stuck = await runSteps(key, plan.steps, deps);
+		if (isNotAsked(stuck)) {
+			log({
+				...entry,
+				detail: `${question.question}; unavailable: ${stuck.reason}`,
+			});
+			return reportNotAsked(stuck, deps);
+		}
+
+		if (stuck) {
+			log({...entry, detail: `${question.question}; stuck: ${stuck}`});
+			deps.err(
+				`Answering ${key} stopped: ${stuck}. Check it with \`pappardelle screen ${key}\``,
+			);
+			return 1;
+		}
+
+		log(entry);
+		deps.out(`Answered ${key}: ${plan.sent}`);
+		return 0;
+	}
+
+	if (command.text !== undefined) {
+		deps.err(`--text answers a question; ${key} is ${before.state}`);
+		return 1;
+	}
+
+	if (command.options.length > 1) {
+		deps.err(
+			`More than one --option answers a multi-select question; ${key} is ${before.state === 'question' ? 'showing a single-select question' : before.state}`,
+		);
+		return 1;
+	}
+
+	const holds = deps.holds();
+	const decision = decideAnswer(command, key, before, {
+		policy: deps.policy(key),
+		hook: await promptHook(key, before, command, deps),
+		holds: holds.list(),
+	});
+	if (decision.kind === 'error') {
+		if (decision.entry) log(decision.entry);
+		deps.err(decision.message);
+		return decision.exit;
+	}
+
+	if (decision.kind === 'hold')
+		return holdPrompt(key, before, decision, deps, log);
+
+	const {entry, pressed} = decision;
+	let allowed = decision.kind === 'press' ? decision.allowed : undefined;
+	if (decision.kind === 'check') {
+		const verdict = await deps.classify(key, decision.request);
+		if (verdict.kind === 'unavailable') {
+			log({...entry, verdict: `unavailable: ${verdict.reason}`});
+			deps.err(
+				`${verdict.reason}; nothing was pressed in ${key}. Try again shortly`,
+			);
+			return 1;
+		}
+
+		if (verdict.kind === 'hold') {
+			return holdPrompt(
+				key,
+				before,
+				holdPlan(decision.prompt, entry, verdict.reason),
+				deps,
+				log,
+			);
+		}
+
+		// The check takes seconds, and the key must answer the prompt it
+		// judged, not one that replaced it meanwhile.
+		const judged = await readReport(key, deps);
+		if (isNotAsked(judged)) return reportNotAsked(judged, deps);
+		if (promptShown(judged) !== promptShown(before)) {
+			log({...entry, detail: 'the prompt changed during the check'});
+			deps.err(
+				`${key}'s prompt changed while its command was being checked; nothing was pressed`,
+			);
+			return 1;
+		}
+
+		allowed = verdict.reason ?? '';
+		entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
+	} else {
+		// The wait for Claude's prompt record can outlast the prompt it was for.
+		const current = await readReport(key, deps);
+		if (isNotAsked(current)) return reportNotAsked(current, deps);
+		if (promptShown(current) !== promptShown(before)) {
+			deps.err(
+				`${key}'s prompt changed before it was answered; nothing was pressed`,
+			);
+			return 1;
+		}
+	}
+
+	const denyingSubagent =
+		before.permission?.subagentBanner !== undefined &&
+		command.options[0] !== undefined &&
+		before.permission.options.find(
+			option => option.number === command.options[0],
+		)?.kind === 'deny';
+	const shown = entry.sent ?? keysShown(pressed);
+	const outcome = await pressAndSettle(
+		key,
+		before,
+		{
+			keys: pressed,
+			option: before.state === 'permission' ? command.options[0] : undefined,
+			denyingSubagent,
+		},
+		deps,
+	);
+	if (!outcome.ok) {
+		if (outcome.detail) log({...entry, detail: outcome.detail});
+		deps.err(outcome.message);
+		return 1;
+	}
+
+	log(entry);
+	const used = decision.kind === 'press' ? decision.hold : undefined;
+	if (used) {
+		// Only once the press is taken, so a failed one keeps the approval.
+		await holds.save(resolveHold(used, 'used', deps.now()));
+		log({action: 'hold_use', key, hold: used.id, command: used.command});
+	}
+
+	deps.out(
+		allowed === undefined
+			? `Pressed ${shown} in ${key}`
+			: `Pressed ${shown} in ${key} (${entry.verdict})`,
+	);
+	return 0;
+}
+
 async function execute(
 	command: Exclude<SuperviseCommand, {verb: 'help'}>,
 	deps: SuperviseDeps,
@@ -1254,164 +1597,27 @@ async function execute(
 			const key = deps.resolveKey(command.key);
 			const before = await readReport(key, deps);
 			if (isNotAsked(before)) return reportNotAsked(before, deps);
-			const {question} = before;
-			if (
-				before.state === 'question' &&
-				question &&
-				(command.text !== undefined || command.options.length > 0)
-			) {
-				const plan = planQuestionAnswer(command, question);
-				if (typeof plan === 'string') {
-					deps.err(`${key}: ${plan}`);
-					return 1;
-				}
+			const relay = await claimRelay(key, before, deps);
+			if (relay === 'refused') return 1;
+			try {
+				return await answerSpace(command, key, before, deps, log);
+			} finally {
+				if (relay) await releaseRelay(relay, deps);
+			}
+		}
 
-				const entry: SuperviseEntry = {
-					action: 'answer',
-					key,
-					sent: plan.sent,
-					detail: question.question,
-				};
-				const unsupported = unsupportedStep(plan.steps, deps);
-				if (unsupported) {
-					deps.err(`Nothing typed in ${key}: ${unsupported}`);
-					return 1;
-				}
-
-				const stuck = await runSteps(key, plan.steps, deps);
-				if (isNotAsked(stuck)) {
-					log({
-						...entry,
-						detail: `${question.question}; unavailable: ${stuck.reason}`,
-					});
-					return reportNotAsked(stuck, deps);
-				}
-
-				if (stuck) {
-					log({...entry, detail: `${question.question}; stuck: ${stuck}`});
-					deps.err(
-						`Answering ${key} stopped: ${stuck}. Check it with \`pappardelle screen ${key}\``,
-					);
-					return 1;
-				}
-
-				log(entry);
-				deps.out(`Answered ${key}: ${plan.sent}`);
-				return 0;
+		case 'relay': {
+			const refused = refusedCaller(deps);
+			if (refused) {
+				deps.err(refused);
+				return POLICY_REFUSED_EXIT;
 			}
 
-			if (command.text !== undefined) {
-				deps.err(`--text answers a question; ${key} is ${before.state}`);
-				return 1;
-			}
+			return relayQuestions(command.keys, deps, log);
+		}
 
-			if (command.options.length > 1) {
-				deps.err(
-					`More than one --option answers a multi-select question; ${key} is ${before.state === 'question' ? 'showing a single-select question' : before.state}`,
-				);
-				return 1;
-			}
-
-			const holds = deps.holds();
-			const decision = decideAnswer(command, key, before, {
-				policy: deps.policy(key),
-				hook: await promptHook(key, before, command, deps),
-				holds: holds.list(),
-			});
-			if (decision.kind === 'error') {
-				if (decision.entry) log(decision.entry);
-				deps.err(decision.message);
-				return decision.exit;
-			}
-
-			if (decision.kind === 'hold')
-				return holdPrompt(key, before, decision, deps, log);
-
-			const {entry, pressed} = decision;
-			let allowed = decision.kind === 'press' ? decision.allowed : undefined;
-			if (decision.kind === 'check') {
-				const verdict = await deps.classify(key, decision.request);
-				if (verdict.kind === 'unavailable') {
-					log({...entry, verdict: `unavailable: ${verdict.reason}`});
-					deps.err(
-						`${verdict.reason}; nothing was pressed in ${key}. Try again shortly`,
-					);
-					return 1;
-				}
-
-				if (verdict.kind === 'hold') {
-					return holdPrompt(
-						key,
-						before,
-						holdPlan(decision.prompt, entry, verdict.reason),
-						deps,
-						log,
-					);
-				}
-
-				// The check takes seconds, and the key must answer the prompt it
-				// judged, not one that replaced it meanwhile.
-				const judged = await readReport(key, deps);
-				if (isNotAsked(judged)) return reportNotAsked(judged, deps);
-				if (promptShown(judged) !== promptShown(before)) {
-					log({...entry, detail: 'the prompt changed during the check'});
-					deps.err(
-						`${key}'s prompt changed while its command was being checked; nothing was pressed`,
-					);
-					return 1;
-				}
-
-				allowed = verdict.reason ?? '';
-				entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
-			} else {
-				// The wait for Claude's prompt record can outlast the prompt it was for.
-				const current = await readReport(key, deps);
-				if (isNotAsked(current)) return reportNotAsked(current, deps);
-				if (promptShown(current) !== promptShown(before)) {
-					deps.err(
-						`${key}'s prompt changed before it was answered; nothing was pressed`,
-					);
-					return 1;
-				}
-			}
-
-			const denyingSubagent =
-				before.permission?.subagentBanner !== undefined &&
-				command.options[0] !== undefined &&
-				before.permission.options.find(
-					option => option.number === command.options[0],
-				)?.kind === 'deny';
-			const shown = entry.sent ?? keysShown(pressed);
-			const outcome = await pressAndSettle(
-				key,
-				before,
-				{
-					keys: pressed,
-					option:
-						before.state === 'permission' ? command.options[0] : undefined,
-					denyingSubagent,
-				},
-				deps,
-			);
-			if (!outcome.ok) {
-				if (outcome.detail) log({...entry, detail: outcome.detail});
-				deps.err(outcome.message);
-				return 1;
-			}
-
-			log(entry);
-			const used = decision.kind === 'press' ? decision.hold : undefined;
-			if (used) {
-				// Only once the press is taken, so a failed one keeps the approval.
-				await holds.save(resolveHold(used, 'used', deps.now()));
-				log({action: 'hold_use', key, hold: used.id, command: used.command});
-			}
-
-			deps.out(
-				allowed === undefined
-					? `Pressed ${shown} in ${key}`
-					: `Pressed ${shown} in ${key} (${entry.verdict})`,
-			);
+		case 'relay-watch': {
+			await watchRelayGroup(relayWatchDeps(command.group, deps));
 			return 0;
 		}
 

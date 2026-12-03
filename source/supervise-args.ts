@@ -19,6 +19,7 @@ export const SUPERVISE_VERBS = [
 	'schedules',
 	'unschedule',
 	'holds',
+	'relay',
 	'tui',
 ] as const;
 
@@ -78,6 +79,8 @@ export type SuperviseCommand =
 			force: boolean;
 	  }
 	| {verb: 'queue'; key: string; text?: string}
+	| {verb: 'relay'; keys: string[]}
+	| {verb: 'relay-watch'; group: string}
 	| {verb: 'schedule'; key: string; request: ScheduleRequest}
 	| {verb: 'fire'; id: string}
 	| {verb: 'schedules'; key?: string}
@@ -98,6 +101,7 @@ export const superviseHelp = `
 	  $ pappardelle watch [KEY...] [--until STATE...] [--since CURSOR] [--timeout SECONDS] [--json]
 	  $ pappardelle answer KEY (--option N... | --text TEXT | --keys KEY...) [--force]
 	  $ pappardelle queue KEY [text]
+	  $ pappardelle relay KEY...
 	  $ pappardelle schedule KEY --at TIME --message TEXT
 	  $ pappardelle schedule KEY --after-limit [--message TEXT]
 	  $ pappardelle schedule KEY --keep-going --every DURATION --nudge TEXT [--until TIME]
@@ -142,6 +146,10 @@ export const superviseHelp = `
 	              agent is told to carry on, and the hold waits for the chef.
 	              Choosing "don't ask again" exits 3. --force skips the checks
 	  queue       Hold a message for the next scheduled send to that space
+	  relay       Record the prompts these spaces show as relayed in one question
+	              of yours, and print the header each gets. If the chef ends
+	              them all in their spaces, your question is dismissed and you
+	              are told; answer refuses a relayed prompt that ended there
 	  schedule    Wake the agent with an OS timer: a message at a time, continue
 	              once a usage limit resets, or a nudge whenever it sits
 	              idle two checks in a row (dismisses Codex's model-switch offer
@@ -409,6 +417,19 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				keys: parsedKeys.keys,
 				force: Boolean(values.force),
 			};
+		}
+
+		case 'relay': {
+			const {values, positionals} = parse(rest, {watch: {type: 'string'}});
+			if (values.watch !== undefined) {
+				return {verb: 'relay-watch', group: values.watch as string};
+			}
+
+			if (positionals.length === 0) {
+				throw new SuperviseUsageError('relay needs at least one KEY');
+			}
+
+			return {verb, keys: positionals};
 		}
 
 		case 'queue': {
