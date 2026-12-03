@@ -23,6 +23,7 @@ const marker = {
 	sha: 'abc1234',
 	paneId: '%3',
 	startedAt: 1_700_000_000_000,
+	backendEnv: {REX_SERVER: 'unix:///tmp/rex.sock'},
 };
 
 storeTest(
@@ -39,6 +40,7 @@ storeTest(
 			pid: 4343,
 			sha: 'def5678',
 			startedAt: 1_700_000_005_000,
+			backendEnv: null,
 		};
 		await tuiMarker.write(restarted);
 		expect(tuiMarker.read()).toStrictEqual(restarted);

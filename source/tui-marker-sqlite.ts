@@ -12,6 +12,7 @@ type MarkerRow = {
 	sha: string;
 	pane_id: string;
 	started_at: number;
+	backend_env: string | null;
 };
 
 export class SqliteTuiMarkerDao implements TuiMarkerDao {
@@ -28,7 +29,7 @@ export class SqliteTuiMarkerDao implements TuiMarkerDao {
 				.db.query<
 					MarkerRow,
 					[string]
-				>('SELECT pid, cli_path, sha, pane_id, started_at FROM tui_markers WHERE repo = ?')
+				>('SELECT pid, cli_path, sha, pane_id, started_at, backend_env FROM tui_markers WHERE repo = ?')
 				.get(this.repo);
 			return (
 				row && {
@@ -37,6 +38,10 @@ export class SqliteTuiMarkerDao implements TuiMarkerDao {
 					sha: row.sha,
 					paneId: row.pane_id,
 					startedAt: row.started_at,
+					backendEnv:
+						row.backend_env === null
+							? null
+							: (JSON.parse(row.backend_env) as Record<string, string>),
 				}
 			);
 		});
@@ -53,8 +58,8 @@ export class SqliteTuiMarkerDao implements TuiMarkerDao {
 		this.openDb()
 			.db.query(
 				`INSERT OR REPLACE INTO tui_markers
-					(repo, pid, cli_path, sha, pane_id, started_at)
-				VALUES (?, ?, ?, ?, ?, ?)`,
+					(repo, pid, cli_path, sha, pane_id, started_at, backend_env)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				this.repo,
@@ -63,6 +68,7 @@ export class SqliteTuiMarkerDao implements TuiMarkerDao {
 				marker.sha,
 				marker.paneId,
 				marker.startedAt,
+				marker.backendEnv === null ? null : JSON.stringify(marker.backendEnv),
 			);
 	}
 

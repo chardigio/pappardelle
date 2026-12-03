@@ -252,6 +252,9 @@ const MIGRATIONS: string[] = [
 	// The command a `companion run` split was opened with, which brings it back
 	// after a restart when it left no record.
 	`ALTER TABLE resume_panes ADD COLUMN command TEXT`,
+	// The env a `pappardelle` started apart from the TUI needs to reach its
+	// spaces, kept as JSON.
+	`ALTER TABLE tui_markers ADD COLUMN backend_env TEXT`,
 ];
 
 let defaultPathForTests: string | undefined;

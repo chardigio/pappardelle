@@ -690,7 +690,7 @@ if (cli.input.length > 0) {
 }
 
 // The rail starts the status monitors of the agents it lists.
-const backend = terminalBackend(daos, {monitors: 'start'});
+const backend = terminalBackend(daos, {rail: true});
 
 /**
  * Asks the terminal Pappardelle runs in (Rex, say) to start it again in this
