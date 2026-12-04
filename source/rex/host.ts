@@ -102,6 +102,7 @@ import {
 	lookupSpaceBlock,
 	type SpaceBlockEntry,
 } from './sessions.ts';
+import {REX_RESUBSCRIBE_MS} from './report-watch.ts';
 import {bindRexSessionKeys, bindRexSousChefKey} from './sous-chef-key.ts';
 
 const log = createLogger('rex-host');
@@ -173,6 +174,8 @@ export type RexHostDeps = {
 	print?: (line: string) => void;
 	/** Writes to the terminal this process runs in. */
 	write?: (sequence: string) => void;
+	/** How long the rail waits to follow its session again after the event stream ends. */
+	resubscribeMs?: number;
 };
 
 type EnsuredSpace =
@@ -520,6 +523,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				place: {...place, sessionId},
 				runtime: deps.runtime,
 				client,
+				resubscribeMs: deps.resubscribeMs ?? REX_RESUBSCRIBE_MS,
 			});
 
 			done?.();
@@ -698,6 +702,7 @@ function rexLayoutSession(init: {
 	place: RexPlace;
 	runtime: TerminalRuntime;
 	client: RexClient;
+	resubscribeMs: number;
 }): LayoutSession {
 	const {sessionId, windowId, railBlockId, railTitle, place, runtime, client} =
 		init;
@@ -2163,15 +2168,6 @@ function rexLayoutSession(init: {
 				}
 			};
 
-			// `app.tsx` already listens to `stdout.resize` for relayout; here we
-			// only trigger a status resync, matching `herdr`.
-			const onResize = () => {
-				if (stopped) return;
-				events.resync();
-			};
-
-			process.stdout.on('resize', onResize);
-
 			void fetchView().then(res => {
 				if (res.ok) reportFocus(res.value.window);
 			});
@@ -2263,19 +2259,43 @@ function rexLayoutSession(init: {
 				}
 			};
 
-			stream = client.streamEvents(
-				{sessionId},
-				{
-					onEvent,
-					onEnd() {
-						stream = undefined;
+			let retryTimer: ReturnType<typeof setTimeout> | undefined;
+			let hasWarned = false;
+			const follow = () => {
+				stream = client.streamEvents(
+					{sessionId},
+					{
+						onEvent(event) {
+							hasWarned = false;
+							onEvent(event);
+						},
+						onEnd(reason) {
+							stream = undefined;
+							if (stopped) return;
+							if (!hasWarned) {
+								hasWarned = true;
+								log.warn(
+									`The Rex event stream for the rail ended (${reason}); following the session again`,
+								);
+							}
+
+							retryTimer = setTimeout(() => {
+								retryTimer = undefined;
+								if (stopped) return;
+								follow();
+								void inspectExternalViewChange();
+							}, init.resubscribeMs);
+							retryTimer.unref();
+						},
 					},
-				},
-			);
+				);
+			};
+
+			follow();
 
 			return () => {
 				stopped = true;
-				process.stdout.off('resize', onResize);
+				clearTimeout(retryTimer);
 				stream?.close();
 				stream = undefined;
 			};

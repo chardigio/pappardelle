@@ -507,7 +507,7 @@ test('companion splits place side splits and grid panes, reconcile resizes and d
 	}
 });
 
-test('a Rex client connecting to the session asks for no status resync, while a resize still does', async () => {
+test('the Rex host never asks for a status resync, when a client connects or the rail resizes', async () => {
 	const fake = fakeRex();
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
@@ -539,10 +539,46 @@ test('a Rex client connecting to the session asks for no status resync, while a 
 		client_id: 'client:cli',
 	});
 	await until(() => focused.at(-1) === false);
-	expect(resyncs).toBe(0);
-
 	process.stdout.emit('resize');
-	expect(resyncs).toBe(1);
+	expect(resyncs).toBe(0);
+});
+
+test('the Rex host follows the session again after its event stream ends, catching up on what it missed', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const env = readBackendEnv({REX_SESSION: sessionId, REX_BLOCK: railBlockId});
+	const host = rexLayoutHost({
+		place: env.rex,
+		runtime: rexBackendOn(fake.client, {}).runtime,
+		client: fake.client,
+		tuiMarker: {read: () => null},
+		resubscribeMs: 10,
+	});
+	const session = await readySession(host);
+	const focused: boolean[] = [];
+	teardown(
+		session.watch({
+			focus(isFocused) {
+				focused.push(isFocused);
+			},
+			resync() {},
+		}),
+	);
+	await until(() => focused.length > 0);
+
+	fake.dropStreams();
+	const win = fake.sessions.get(sessionId)!.windows[0]!;
+	win.focused_block_id = 'block:other';
+	await until(() => focused.at(-1) === false);
+
+	win.focused_block_id = railBlockId;
+	fake.emitSessionEvent(sessionId, 'client_connected', {
+		client_id: 'client:app',
+	});
+	await until(() => focused.at(-1) === true);
+	expect(focused).toEqual([true, false, true]);
 });
 
 test('reconcile ignores stale pre-split rail width and converges immediately once GUI resizes', async () => {
