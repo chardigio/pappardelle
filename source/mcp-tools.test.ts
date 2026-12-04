@@ -334,6 +334,13 @@ test('space_close confirms for the agent, which has no terminal', () => {
 	});
 });
 
+test('space_open confirms for the agent, which has no terminal', () => {
+	expect(cli('space_open', {input: 'fix the login bug'})).toMatchObject({
+		positional: ['fix the login bug'],
+		flags: {yes: true},
+	});
+});
+
 test('tui_restart is the soft restart', () => {
 	const {positional, flags} = cli('tui_restart', {});
 	expect(positional).toStrictEqual(['restart']);

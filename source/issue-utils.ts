@@ -48,6 +48,15 @@ export function isIssueNumber(input: string): boolean {
 const LINEAR_URL_ISSUE_KEY =
 	/^https:\/\/linear\.app\/.+\/issue\/([A-Z][A-Z0-9]*)-\d+/i;
 
+// Matches scripts/idow's Linear URL branch case-sensitively so the CLI never
+// skips new-issue confirmation for a URL that idow would treat as a description.
+const IDOW_LINEAR_URL_ISSUE_KEY =
+	/^https:\/\/linear\.app\/.*\/issue\/([A-Z][A-Z0-9]*-\d+)/;
+
+export function isLinearIssueUrl(input: string): boolean {
+	return IDOW_LINEAR_URL_ISSUE_KEY.test(input);
+}
+
 /**
  * Extract the team prefix an issue identifier belongs to (e.g. 'STA' for
  * 'STA-123'), uppercased. Accepts a bare key or a Linear issue URL.

@@ -2,6 +2,7 @@ import {spawn, type ChildProcess} from 'node:child_process';
 import {once} from 'node:events';
 import {Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
+import {confirm} from './confirm.ts';
 import {
 	buildNewSessionArgs,
 	extractIssueKeyFromIdowOutput,
@@ -35,6 +36,43 @@ async function writeOutput(
 			else resolve();
 		});
 	});
+}
+
+export type ConfirmNewIssueDeps = {
+	isTTY: boolean;
+	confirm: (question: string) => Promise<boolean>;
+	printError: (message: string) => void;
+};
+
+export type ConfirmNewIssueOutcome = 'proceed' | 'cancelled' | 'rejected';
+
+export async function confirmNewIssue(
+	prompt: string,
+	yes: boolean,
+	deps: ConfirmNewIssueDeps,
+): Promise<ConfirmNewIssueOutcome> {
+	if (yes) return 'proceed';
+	if (!deps.isTTY) {
+		deps.printError(
+			`"${prompt}" is not a known command or issue key, so opening it would file a new issue.\nPass --yes to file a new issue non-interactively, or run pappardelle --help for commands.`,
+		);
+		return 'rejected';
+	}
+
+	const ok = await deps.confirm(
+		`Create a new issue "${prompt}" and open a space? [y/N] `,
+	);
+	return ok ? 'proceed' : 'cancelled';
+}
+
+export function defaultConfirmNewIssueDeps(): ConfirmNewIssueDeps {
+	return {
+		isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+		confirm,
+		printError(message) {
+			console.error(message);
+		},
+	};
 }
 
 export async function runOpenSpaceCommand(
@@ -74,7 +112,7 @@ export async function runOpenSpaceCommand(
 				...buildNewSessionArgs(options.prompt, {
 					profileName: options.profileName,
 					agentProfileName: options.agentProfileName,
-					inputIsIssueKey: false,
+					inputIsIssueKey: options.issueKey !== null,
 				}),
 			],
 			{

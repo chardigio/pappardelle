@@ -63,6 +63,7 @@ captureStderr();
 import {bootstrapRepo} from './repo-bootstrap.ts';
 import {createIssueTracker} from './providers/index.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
+import {isLinearIssueUrl} from './issue-utils.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
 import {buildSpawnEnv} from './spawn-env.ts';
 import {
@@ -77,10 +78,19 @@ import {
 	runCloseCommand,
 	runCloseTeardown,
 } from './close-command.ts';
-import {parseCli, parseSendArgs, subcommandGate} from './cli-args.ts';
+import {
+	parseCli,
+	parseSendArgs,
+	subcommandGate,
+	unexpectedSubcommandArgs,
+} from './cli-args.ts';
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {isSuperviseVerb} from './supervise-args.ts';
-import {runOpenSpaceCommand} from './open-space-command.ts';
+import {
+	confirmNewIssue,
+	defaultConfirmNewIssueDeps,
+	runOpenSpaceCommand,
+} from './open-space-command.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {tuiLaunchArgv, tuiLaunchCommand} from './tui-sessions.ts';
@@ -249,6 +259,23 @@ if (isSuperviseVerb(process.argv[2])) {
 }
 
 const cli = parseCli();
+
+// meow only auto-prints help when --help is the sole argument, so
+// `pappardelle list --help`, `pappardelle --help list`, and `pappardelle STE-20 -h`
+// reach here. Handle them before config checks or TUI/idow dispatch.
+const rawFlags = cli.flags as Record<string, unknown>;
+if ((rawFlags['help'] || rawFlags['h']) && cli.input[0] !== 'send') {
+	cli.showHelp(0);
+}
+
+// Neither restart nor update takes positional arguments; reject extra words
+// here (after meow parses flags in any order) so `--yes restart extra` cannot
+// fall through to the new-issue prompt branch.
+const unexpectedArgs = unexpectedSubcommandArgs(cli.input);
+if (unexpectedArgs !== null) {
+	console.error(unexpectedArgs);
+	process.exit(2);
+}
 
 if (
 	cli.flags.profile !== undefined &&
@@ -637,6 +664,16 @@ if (cli.input.length > 0) {
 		config ? getBeadsPrefixes(config, readBeadsIssuePrefix()) : [],
 	);
 	const finalPrompt = normalizedIssueKey ?? prompt;
+
+	if (normalizedIssueKey === null && !isLinearIssueUrl(prompt)) {
+		const outcome = await confirmNewIssue(
+			prompt,
+			cli.flags.yes === true,
+			defaultConfirmNewIssueDeps(),
+		);
+		if (outcome === 'rejected') process.exit(1);
+		if (outcome === 'cancelled') process.exit(0);
+	}
 
 	console.log(`Starting new session with: "${finalPrompt}"`);
 

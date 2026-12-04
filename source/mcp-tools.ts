@@ -651,6 +651,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				...flags({profile, 'agent-profile': agent_profile}),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),
 				...(wait ? ['--wait'] : []),
+				'--yes',
 				'--',
 				input,
 			],

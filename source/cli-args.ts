@@ -3,7 +3,7 @@ import {packageJsonUrl} from './runtime.ts';
 
 const helpText = `
 	Usage
-	  $ pappardelle [--profile <name>] [prompt]
+	  $ pappardelle [--profile <name>] [--yes] [prompt]
 	  $ pappardelle --resume <prompt or issue-key>
 	  $ pappardelle highlight <issue-key> [--focus]
 	  $ pappardelle send <issue-key> [text]
@@ -25,7 +25,8 @@ const helpText = `
 	  companion panes for the selected space.
 
 	  If a prompt is provided, creates a new session directly without
-	  entering the interactive TUI.
+	  entering the interactive TUI. Prompts that are not an issue key or
+	  Linear URL ask before filing a new issue (pass --yes non-interactively).
 	  Existing workspaces resume automatically when opened by issue key.
 
 	Commands
@@ -99,12 +100,14 @@ const helpText = `
 	  --workspace         Outer workspace root when linking a nested repository
 	  --restart-tuis      After update, restart running TUIs without asking
 	  --no-restart-tuis   After update, leave running TUIs alone and print a hint
-	  --yes               Skip the confirmation for close or restart --hard
+	  --yes               Skip the confirmation for close, restart --hard, or
+	                      filing a new issue from a description
 
 	Examples
 	  $ pappardelle              # Run with tmux layout
 	  $ pappardelle --no-layout  # Run standalone (list only)
-	  $ pappardelle "fix auth bug"  # Create new session with prompt
+	  $ pappardelle "fix auth bug"  # Confirm, then file a new issue and open a space
+	  $ pappardelle --yes "fix auth bug"  # File a new issue without asking
 	  $ pappardelle --profile mobile "fix auth bug"  # Select the mobile profile
 	  $ pappardelle --resume STA-313  # Reopen without an initialization prompt
 	  $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
@@ -355,6 +358,17 @@ export function parseSendArgs(argv: readonly string[]): {
 		keys,
 		force: force || trailing,
 	};
+}
+
+export function unexpectedSubcommandArgs(
+	input: readonly string[],
+): string | null {
+	const name = input[0];
+	if ((name !== 'restart' && name !== 'update') || input.length <= 1) {
+		return null;
+	}
+
+	return `Unknown command pappardelle ${input.join(' ')}\nUsage: ${subcommands[name].usage}`;
 }
 
 export type SubcommandGate =
