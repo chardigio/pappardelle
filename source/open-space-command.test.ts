@@ -8,6 +8,8 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {isLinearIssueUrl} from './issue-utils.ts';
+import {confirmNewIssue} from './open-space-command.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {gatherSpaces} from './spaces-command.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
@@ -219,7 +221,7 @@ test('CLI saves a normalized issue from a non-TTY sous-chef invocation', async (
 	expect(result.code).toBe(0);
 	expect(f.readRegistry()).toStrictEqual(['STE-20']);
 	expect(f.readRecord()).toStrictEqual({
-		args: ['STE-20'],
+		args: ['--issue-key', 'STE-20'],
 		cwd: f.repo,
 		projectRoot: f.repo,
 		mainRepoRoot: f.repo,
@@ -310,7 +312,7 @@ test("space_open over MCP keeps idow's output off the protocol channel", async (
 	expect(result.isError).toBeFalsy();
 	const [output] = result.content as Array<{text: string}>;
 	expect(output!.text.endsWith('Workspace STE-20 is ready!')).toBe(true);
-	expect(f.readRecord().args).toStrictEqual(['STE-20']);
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'STE-20']);
 	expect(f.readRegistry()).toStrictEqual(['STE-20']);
 	const {tools} = await client.listTools();
 	expect(tools.length > 0).toBe(true);
@@ -325,7 +327,11 @@ test('CLI resumes with the flag first and preserves existing spaces without dupl
 	]) {
 		const result = await f.run(argv);
 		expect(result.code).toBe(0);
-		expect(f.readRecord().args).toStrictEqual(['--resume', 'STE-20']);
+		expect(f.readRecord().args).toStrictEqual([
+			'--resume',
+			'--issue-key',
+			'STE-20',
+		]);
 		expect(f.readRegistry()).toStrictEqual(['STE-1', 'STE-20']);
 	}
 });
@@ -334,8 +340,8 @@ test('CLI forwards an explicit profile before a workspace description', async ()
 	const f = fixture();
 	const input = 'fix auth bug';
 	for (const args of [
-		['--profile', 'test', input],
-		[input, '--profile', 'test'],
+		['--profile', 'test', '--yes', input],
+		[input, '--profile', 'test', '--yes'],
 	]) {
 		const result = await f.run(args, {
 			IDOW_TEST_OUTPUT: 'Workspace STE-99 is ready!\n',
@@ -359,6 +365,7 @@ test('CLI orders resume before the forced profile for an existing worktree', asy
 			'--resume',
 			'--profile',
 			'test',
+			'--issue-key',
 			'STE-20',
 		]);
 		expect(f.readRegistry()).toStrictEqual(['STE-20']);
@@ -386,6 +393,7 @@ test('CLI forwards an agent profile to idow after the profile, where idow reads 
 		'test',
 		'--agent-profile',
 		'codex',
+		'--issue-key',
 		'STE-20',
 	]);
 	expect(f.readRegistry()).toStrictEqual(['STE-20']);
@@ -447,7 +455,12 @@ test('CLI uses the forced profile team prefix when normalizing a bare issue numb
 	);
 	const result = await f.run(['--profile', 'test', '20']);
 	expect(result.code).toBe(0);
-	expect(f.readRecord().args).toStrictEqual(['--profile', 'test', 'APP-20']);
+	expect(f.readRecord().args).toStrictEqual([
+		'--profile',
+		'test',
+		'--issue-key',
+		'APP-20',
+	]);
 	expect(f.readRegistry()).toStrictEqual(['APP-20']);
 });
 
@@ -472,7 +485,11 @@ test('CLI automatically resumes an existing worktree even when it is not registe
 	for (const input of ['20', 'ste-20']) {
 		const result = await f.run([input]);
 		expect(result.code).toBe(0);
-		expect(f.readRecord().args).toStrictEqual(['--resume', 'STE-20']);
+		expect(f.readRecord().args).toStrictEqual([
+			'--resume',
+			'--issue-key',
+			'STE-20',
+		]);
 		expect(f.readRegistry()).toStrictEqual(['STE-20']);
 	}
 });
@@ -482,7 +499,7 @@ test('CLI --no-resume overrides automatic resume for an existing worktree', asyn
 	f.worktreeOnly('STE-20');
 	const result = await f.run(['STE-20', '--no-resume']);
 	expect(result.code).toBe(0);
-	expect(f.readRecord().args).toStrictEqual(['STE-20']);
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'STE-20']);
 	expect(f.readRegistry()).toStrictEqual(['STE-20']);
 });
 
@@ -491,17 +508,20 @@ test('CLI initializes a saved space again if its worktree is gone', async () => 
 	await f.seed();
 	const result = await f.run(['STE-1']);
 	expect(result.code).toBe(0);
-	expect(f.readRecord().args).toStrictEqual(['STE-1']);
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'STE-1']);
 	expect(f.readRegistry()).toStrictEqual(['STE-1']);
 });
 
 test('CLI saves the generated key from split, colored output for description and URL inputs', async () => {
 	const f = fixture();
-	for (const input of [
-		'fix auth bug',
-		'https://linear.app/team/issue/STE-99/fix-auth',
-	]) {
-		const result = await f.run(['--resume', input], {
+	for (const [args, input] of [
+		[['--resume', '--yes', 'fix auth bug'], 'fix auth bug'],
+		[
+			['--resume', 'https://linear.app/team/issue/STE-99/fix-auth'],
+			'https://linear.app/team/issue/STE-99/fix-auth',
+		],
+	] as const) {
+		const result = await f.run([...args], {
 			IDOW_TEST_OUTPUT: '\u001b[32mWorkspace STE-99 is ready!\u001b[0m\n',
 		});
 		expect(result.code).toBe(0);
@@ -515,13 +535,13 @@ test('CLI preserves lowercase beads keys and child issue suffixes', async () => 
 	const result = await f.run(['STE-a1b2.1']);
 	expect(result.code).toBe(0);
 	expect(f.readRegistry()).toStrictEqual(['ste-a1b2.1']);
-	expect(f.readRecord().args).toStrictEqual(['ste-a1b2.1']);
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'ste-a1b2.1']);
 });
 
 test('CLI registers the final summary key when the description quotes another ready message', async () => {
 	const f = fixture();
 	const input = 'fix the misleading Workspace STE-1 is ready! message';
-	const result = await f.run([input], {
+	const result = await f.run(['--yes', input], {
 		IDOW_TEST_OUTPUT:
 			`[2026-10-12 15:00:00] [startup] Input: ${input}\n` +
 			'\u001b[0;32mWorkspace STE-99 is ready!\u001b[0m\n',
@@ -692,7 +712,7 @@ test('CLI treats idow signal termination as failure without registering', async 
 
 test('CLI explains successful setup with an unresolved space key and fails', async () => {
 	const f = fixture();
-	const result = await f.run(['fix auth bug'], {
+	const result = await f.run(['--yes', 'fix auth bug'], {
 		IDOW_TEST_OUTPUT: 'Setup complete\n',
 	});
 	expect(result.code).toBe(1);
@@ -825,4 +845,137 @@ test('CLI commands still run when an unrelated config section is invalid', async
 	);
 	const result = await f.run(['highlight', 'STE-7']);
 	expect(result.code, result.stderr).toBe(0);
+});
+
+test('confirmNewIssue proceeds with --yes, rejects off a terminal, and prompts on a terminal', async () => {
+	const errors: string[] = [];
+	const questions: string[] = [];
+
+	expect(
+		await confirmNewIssue('fix auth bug', true, {
+			isTTY: false,
+			async confirm(question) {
+				questions.push(question);
+				return false;
+			},
+			printError(message) {
+				errors.push(message);
+			},
+		}),
+	).toBe('proceed');
+	expect(questions).toStrictEqual([]);
+	expect(errors).toStrictEqual([]);
+
+	expect(
+		await confirmNewIssue('config validate', false, {
+			isTTY: false,
+			async confirm(question) {
+				questions.push(question);
+				return true;
+			},
+			printError(message) {
+				errors.push(message);
+			},
+		}),
+	).toBe('rejected');
+	expect(questions).toStrictEqual([]);
+	expect(errors).toHaveLength(1);
+	expect(errors[0]).toMatch(
+		/"config validate" is not a known command or issue key/,
+	);
+	expect(errors[0]).toMatch(/--yes/);
+
+	expect(
+		await confirmNewIssue('fix auth bug', false, {
+			isTTY: true,
+			async confirm(question) {
+				questions.push(question);
+				return true;
+			},
+			printError(message) {
+				errors.push(message);
+			},
+		}),
+	).toBe('proceed');
+	expect(questions[0]).toBe(
+		'Create a new issue "fix auth bug" and open a space? [y/N] ',
+	);
+
+	expect(
+		await confirmNewIssue('config validate', false, {
+			isTTY: true,
+			async confirm() {
+				return false;
+			},
+			printError() {},
+		}),
+	).toBe('cancelled');
+});
+
+test('isLinearIssueUrl matches uppercase Linear issue URLs the way idow does', () => {
+	expect(
+		isLinearIssueUrl('https://linear.app/team/issue/STE-99/fix-auth'),
+	).toBe(true);
+	expect(isLinearIssueUrl('https://linear.app/team/issue/STA1-42')).toBe(true);
+	expect(
+		isLinearIssueUrl(' https://linear.app/team/issue/STE-99/fix-auth'),
+	).toBe(false);
+	expect(
+		isLinearIssueUrl('https://linear.app/team/issue/ste-99/fix-auth'),
+	).toBe(false);
+	expect(isLinearIssueUrl('https://example.atlassian.net/browse/STE-99')).toBe(
+		false,
+	);
+	expect(isLinearIssueUrl('config validate')).toBe(false);
+});
+
+test('CLI refuses unknown subcommands and unconfirmed descriptions off a terminal without running idow', async () => {
+	const f = fixture();
+	for (const args of [
+		['config', 'validate'],
+		['list'],
+		['--YES=false', '--', 'fix auth bug'],
+		['https://linear.app/team/issue/ste-99/fix-auth'],
+		[' https://linear.app/team/issue/STE-99/fix-auth'],
+	]) {
+		const result = await f.run(args);
+		expect(result.code).toBe(1);
+		expect(result.stderr).toMatch(/not a known command or issue key/);
+		expect(result.stderr).toMatch(/--yes/);
+		expect(fs.existsSync(f.record)).toBe(false);
+		expect(f.readRegistry()).toStrictEqual([]);
+	}
+});
+
+test('CLI prints help instead of running idow for unknown subcommands with --help or -h', async () => {
+	const f = fixture();
+	for (const args of [
+		['list', '--help'],
+		['--help', 'list'],
+		['config', 'validate', '--help'],
+		['STE-20', '-h'],
+	]) {
+		const result = await f.run(args);
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).toMatch(/Usage/);
+		expect(fs.existsSync(f.record)).toBe(false);
+		expect(f.readRegistry()).toStrictEqual([]);
+	}
+});
+
+test('CLI rejects restart and update with extra positional args even when --yes is passed', async () => {
+	const f = fixture();
+	for (const args of [
+		['restart', 'extra', '--yes'],
+		['--yes', 'restart', 'extra'],
+		['--yes', 'update', 'extra'],
+	]) {
+		const result = await f.run(args);
+		expect(result.code).toBe(2);
+		expect(result.stderr).toMatch(
+			/Unknown command pappardelle (restart|update) extra/,
+		);
+		expect(fs.existsSync(f.record)).toBe(false);
+		expect(f.readRegistry()).toStrictEqual([]);
+	}
 });

@@ -1,5 +1,10 @@
 import {test, expect} from 'bun:test';
-import {parseCli, parseSendArgs, subcommandGate} from './cli-args.ts';
+import {
+	parseCli,
+	parseSendArgs,
+	subcommandGate,
+	unexpectedSubcommandArgs,
+} from './cli-args.ts';
 
 test('--restart-tuis is unset unless passed, so update can ask on a TTY', () => {
 	expect(parseCli(['update']).flags.restartTuis).toBe(undefined);
@@ -77,6 +82,18 @@ test('update rejects asking to both restart and leave TUIs', () => {
 		'--no-restart-tuis',
 	]);
 	expect(gate.action).toBe('reject');
+});
+
+test('unexpectedSubcommandArgs rejects extra positional words on restart and update', () => {
+	expect(unexpectedSubcommandArgs(['restart', 'extra'])).toBe(
+		'Unknown command pappardelle restart extra\nUsage: pappardelle restart [--hard [--yes]]',
+	);
+	expect(unexpectedSubcommandArgs(['update', 'extra'])).toBe(
+		'Unknown command pappardelle update extra\nUsage: pappardelle update [--restart-tuis | --no-restart-tuis]',
+	);
+	expect(unexpectedSubcommandArgs(['restart'])).toBe(null);
+	expect(unexpectedSubcommandArgs(['update'])).toBe(null);
+	expect(unexpectedSubcommandArgs(['close', 'STA-1'])).toBe(null);
 });
 
 test('plugin commands other than install are rejected, not run as a prompt', () => {

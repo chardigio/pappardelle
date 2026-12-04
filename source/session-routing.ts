@@ -14,11 +14,6 @@ export type SessionRoute = {
 /**
  * Given a normalized issue key (or null), determine the route type
  * and pending row metadata.
- *
- * Key behavior: when the input is an issue key, the caller passes
- * just the issue key to idow — never --resume or other flags.
- * The idow script handles both new and existing issues correctly
- * with a bare issue key.
  */
 export function routeSession(normalizedIssueKey: string | null): SessionRoute {
 	if (normalizedIssueKey) {

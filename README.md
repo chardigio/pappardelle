@@ -218,11 +218,14 @@ Run these from the repository or one of its worktrees:
 ```bash
 pappardelle STE-20
 pappardelle "fix auth bug"
+pappardelle --yes "fix auth bug"
 pappardelle --profile mobile "fix auth bug"
 pappardelle --resume STE-20
 ```
 
-Successful command-line setup saves the space in the TUI's list. Opening an
+Successful command-line setup saves the space in the TUI's list. Inputs that are
+not an issue key or Linear URL ask for confirmation on a terminal before filing
+a new issue, and require `--yes` when not run from a terminal. Opening an
 existing workspace by issue key resumes it automatically without sending the
 configured initialization prompt again. Use `--resume` to skip the prompt for
 any input, or `--no-resume` to enable it when the agent session starts. These
