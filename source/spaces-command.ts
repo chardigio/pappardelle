@@ -8,7 +8,7 @@ import {
 	partnerTranscript,
 	type PartnerEntry,
 } from './partner-agents.ts';
-import {readTurns} from './read-command.ts';
+import {readRecentTurns} from './read-command.ts';
 import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -293,7 +293,7 @@ async function gatherPartners(
 				deps.claudeProjectsDir,
 			);
 			try {
-				const turn = log ? readTurns(log).at(-1) : undefined;
+				const turn = log ? readRecentTurns(log, 1).turns.at(-1) : undefined;
 				const reply = turn?.replies.at(-1);
 				if (turn)
 					entry.lastTurn = {
