@@ -13,7 +13,7 @@ import {
 	type HostHarness,
 } from '../../test/helpers/host-contract.ts';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
-import {setTestEnv} from '../../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
@@ -453,6 +453,43 @@ test('companion splits place side splits and grid panes, reconcile resizes and d
 		expect(narrow.plan.stacked).toBe(false);
 		expect(narrow.companionColumns).toBeNull();
 	}
+});
+
+test('a Rex client connecting to the session asks for no status resync, while a resize still does', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	const focused: boolean[] = [];
+	let resyncs = 0;
+	teardown(
+		session.watch({
+			focus(isFocused) {
+				focused.push(isFocused);
+			},
+			resync() {
+				resyncs++;
+			},
+		}),
+	);
+	await until(() => focused.length > 0);
+
+	// What every `rex capture` or pappardelle CLI call against the session
+	// raises. The host still reads the view for focus, so wait for that.
+	fake.sessions.get(sessionId)!.windows[0]!.focused_block_id = 'block:other';
+	fake.emitSessionEvent(sessionId, 'client_connected', {
+		client_id: 'client:cli',
+	});
+	await until(() => focused.at(-1) === false);
+	expect(resyncs).toBe(0);
+
+	process.stdout.emit('resize');
+	expect(resyncs).toBe(1);
 });
 
 test('reconcile ignores stale pre-split rail width and converges immediately once GUI resizes', async () => {

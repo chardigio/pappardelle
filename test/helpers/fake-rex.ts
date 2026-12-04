@@ -1328,6 +1328,8 @@ export function fakeRex(options: FakeRexOptions = {}) {
 		},
 		/** Emit a top-level Rex event to server-wide subscribers. */
 		emitTopLevelEvent,
+		/** Emit an event on one session, as the server wraps it in `session_event`. */
+		emitSessionEvent,
 		/** Drop all active event streams to test reconnect behavior. */
 		dropStreams() {
 			const snapshot = [...subscribers];

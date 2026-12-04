@@ -2189,8 +2189,11 @@ function rexLayoutSession(init: {
 					| {type?: string; payload?: Record<string, unknown>}
 					| undefined;
 				if (!inner?.type) return;
+				// No status resync here: the Rex server keeps every block's OSC 7501
+				// records, so an arriving client reads them there. Every CLI call on
+				// the session connects too, and a resync would clear and re-add the
+				// records, ringing the terminal again for a done it already rang.
 				if (inner.type === 'client_connected') {
-					events.resync();
 					void fetchView().then(res => {
 						if (res.ok) reportFocus(res.value.window);
 					});
