@@ -479,3 +479,14 @@ test('a space with no stored names closes with no sessions to end', async () => 
 	expect(calls).toStrictEqual([]);
 	expect(events.includes('unregister STA-1')).toBe(true);
 });
+
+test('a partner agent is never closed, whatever the registry holds', async () => {
+	const {deps, events} = fakeDeps({
+		registry: fakeRegistry(['STA-1', 'trotbot']),
+		isPartnerAgent: key => key === 'trotbot',
+	});
+	expect(await runCloseCommand({key: 'trotbot', yes: true}, deps)).toBe(1);
+	expect(events).toStrictEqual([
+		'print trotbot is a partner agent, and partner agents are never closed. Remove it from agents: in the config to remove its row',
+	]);
+});

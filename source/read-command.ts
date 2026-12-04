@@ -136,6 +136,12 @@ export async function runReadCommand(options: {
 	config?: PappardelleConfig | null;
 	home?: string;
 	claudeProjectsDir?: string;
+	/**
+	 * A partner agent's own transcript, or null when it has none. A partner is
+	 * read from the session its hook recorded, never from its folder's newest
+	 * transcript, which may be the sous-chef's.
+	 */
+	partnerTranscript?: string | null;
 	turns: number | undefined;
 	json: boolean;
 	out: (text: string) => void;
@@ -147,15 +153,20 @@ export async function runReadCommand(options: {
 		return 1;
 	}
 
-	const transcript = await findSpaceTranscript({
-		issueKey: options.issueKey,
-		worktreePath: options.worktree,
-		state: options.spaceState?.read(options.issueKey) ?? null,
-		agentSessions: options.agentSessions,
-		config: options.config,
-		home: options.home,
-		claudeProjectsDir: options.claudeProjectsDir,
-	});
+	const transcript =
+		options.partnerTranscript === undefined
+			? await findSpaceTranscript({
+					issueKey: options.issueKey,
+					worktreePath: options.worktree,
+					state: options.spaceState?.read(options.issueKey) ?? null,
+					agentSessions: options.agentSessions,
+					config: options.config,
+					home: options.home,
+					claudeProjectsDir: options.claudeProjectsDir,
+				})
+			: options.partnerTranscript === null
+				? null
+				: {file: options.partnerTranscript, format: 'claude' as const};
 	if (!transcript) {
 		options.err(`No conversation log for ${options.issueKey}`);
 		return 1;

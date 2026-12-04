@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {
@@ -18,6 +19,7 @@ import {
 import {agentRulesFlags} from './companion-rules.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
+import {claudeProjectDir} from './space-state.ts';
 
 /**
  * A session that runs outside Pappardelle, on its own tmux server. The
@@ -424,3 +426,55 @@ export async function recordPartnerIdentities(
 		);
 	}
 }
+
+/**
+ * The transcript of the session a partner's hook last recorded. A partner
+ * shares the main checkout with the sous-chef (or runs wherever its own
+ * process does), so the newest transcript of a folder, which is how a space's
+ * is found, could be another agent's.
+ */
+export function partnerTranscript(
+	session: {sessionId: string; cwd?: string} | null | undefined,
+	projectsDir?: string,
+): string | null {
+	// The id names a file, so it may not climb out of the folder.
+	if (
+		!session?.sessionId ||
+		!session.cwd ||
+		!/^[\w-]+$/.test(session.sessionId)
+	)
+		return null;
+	const file = path.join(
+		claudeProjectDir(session.cwd, projectsDir),
+		`${session.sessionId}.jsonl`,
+	);
+	return fs.existsSync(file) ? file : null;
+}
+
+/**
+ * A partner agent on the board that `pappardelle spaces` (spaces_list) shows
+ * beside the spaces, so a coordinator sees every agent in the kitchen in one
+ * call and can tell partners from spaces: a partner has no issue, worktree or
+ * PR, and is never opened or closed.
+ */
+export type PartnerEntry = {
+	name: string;
+	/** launched: Pappardelle runs it. attached: it runs on its own tmux server. */
+	kind: 'launched' | 'attached';
+	emoji?: string;
+	description?: string;
+	/** The agent profile a launched partner runs. */
+	agentProfile?: string;
+	/** From the hook's record, as for a space; no_status when there is none. */
+	status: string;
+	currentTool?: string | null;
+	lastUpdate?: number | null;
+	minutesAgo?: number;
+	sessionId?: string | null;
+	/** Whether its agent runs: for an attached partner, its own tmux session. */
+	running: boolean;
+	/** An attached partner's own tmux server and session. */
+	tmux?: {socket: string; session: string};
+	/** Its latest prompt and the last reply to it, from its own transcript. */
+	lastTurn?: {prompt: string; ts?: string; reply?: string};
+};

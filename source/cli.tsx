@@ -68,6 +68,7 @@ import {buildSpawnEnv} from './spawn-env.ts';
 import {
 	findPartnerAgent,
 	keptSessionKeys,
+	partnerTranscript,
 	recordPartnerIdentities,
 } from './partner-agents.ts';
 import {statusSocket} from './program-status-monitor.ts';
@@ -591,13 +592,26 @@ if (cli.input[0] === 'read') {
 
 	const issueKey = resolveCliSpaceKey(rawKey);
 	const {runReadCommand} = await import('./read-command.ts');
+	const readConfigNow = readOptionalConfig();
+	const partnerHook = findPartnerAgent(readConfigNow, issueKey)
+		? await daos.claudeStatus.readState(
+				await daos.claudeStatus.readableKey(repoName, issueKey),
+			)
+		: undefined;
 	await exitAfterFlush(
 		await runReadCommand({
 			issueKey,
 			worktree: getWorktreePath(issueKey),
 			spaceState: daos.spaceState,
 			agentSessions: daos.agentSessions,
-			config: readOptionalConfig(),
+			config: readConfigNow,
+			...(partnerHook
+				? {
+						partnerTranscript: partnerTranscript(
+							partnerHook.kind === 'state' ? partnerHook.state : null,
+						),
+					}
+				: {}),
 			home: homedir(),
 			turns: cli.flags.turns,
 			json: cli.flags.json ?? false,
@@ -633,6 +647,77 @@ if (cli.input.length > 0) {
 			console.error(unknownAgentProfileMessage(agentProfile, check.names));
 			process.exit(1);
 		}
+	}
+
+	// A partner's name is no issue: idow would file it as a new issue's
+	// description.
+	const partner =
+		cli.input.length === 1 ? findPartnerAgent(config, prompt) : undefined;
+	if (partner && load.kind === 'valid') {
+		const {runOpenPartnerCommand} = await import('./open-partner-command.ts');
+		const {
+			ensuredRunning,
+			mainRepoRootIfKnown,
+			resolveSpaceLaunch,
+			spaceStartPolicies,
+			storedLaunchOf,
+		} = await import('./agent-launch.ts');
+		const {runtime} = terminalBackend(daos);
+		const space = {repo: repoName, key: partner.name};
+		await exitAfterFlush(
+			await runOpenPartnerCommand(
+				partner,
+				{resume: cli.flags.resume, wait: cli.flags.wait ?? false},
+				{
+					async running() {
+						const lookup = await runtime.agentFacts(space);
+						return lookup.kind === 'agent' && !lookup.facts.exited;
+					},
+					async start(fresh) {
+						const mainRoot = getMainRepoRoot();
+						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
+							repo: repoName,
+							mainRoot,
+							socket: statusSocket(process.env),
+						});
+						const stored = storedLaunchOf(partner.name, daos);
+						const policies = spaceStartPolicies(
+							space,
+							resolveSpaceLaunch(
+								partner.name,
+								undefined,
+								load,
+								fresh ? {...stored, sessionId: () => undefined} : stored,
+								repoName,
+							),
+							mainRoot,
+							{
+								backend: backendName,
+								mainRepoRoot: mainRepoRootIfKnown,
+								worktreePath: getWorktreePath,
+								states: daos.spaceState,
+							},
+						);
+						return ensuredRunning(
+							await runtime.ensureAgent(space, policies.agent),
+						);
+					},
+					async waitForAgent(since) {
+						return waitForAgentStart({
+							claudeStatus: daos.claudeStatus,
+							statusKey: hookStatusKey(repoName, partner.name),
+							worktree: getMainRepoRoot(),
+							since,
+							timeoutMs: 60_000,
+							agentFacts: async () => runtime.agentFacts(space),
+						});
+					},
+					now: () => Date.now(),
+					print: line => console.log(line),
+					printError: line => console.error(line),
+				},
+			),
+		);
 	}
 
 	let teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
