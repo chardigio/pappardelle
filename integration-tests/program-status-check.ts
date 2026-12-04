@@ -55,8 +55,8 @@ try {
 		async args => {
 			const fixtureArgs = args.slice(2);
 			if (fixtureArgs.includes('new-session')) {
-				// The command, then the launch's token and restore files.
-				fixtureArgs[fixtureArgs.indexOf(';') - 3] =
+				// The command, then the launch's token, restore, and keep-token args.
+				fixtureArgs[fixtureArgs.indexOf(';') - 4] =
 					`printf '%s' launched > ${shellQuoteStatus(launchMarker)}`;
 			}
 			return harness.tmux(fixtureArgs);
