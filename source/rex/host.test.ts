@@ -479,9 +479,10 @@ test('a Rex client connecting to the session asks for no status resync, while a 
 	);
 	await until(() => focused.length > 0);
 
-	// What every `rex capture` or pappardelle CLI call against the session
-	// raises. The host still reads the view for focus, so wait for that.
+	// The host reads the view again when a client connects, so the focus
+	// change shows that it has handled the event.
 	fake.sessions.get(sessionId)!.windows[0]!.focused_block_id = 'block:other';
+	// Every `rex capture` and pappardelle CLI call against the session raises this.
 	fake.emitSessionEvent(sessionId, 'client_connected', {
 		client_id: 'client:cli',
 	});
