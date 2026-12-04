@@ -216,6 +216,25 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 	expect(printed.join('\n')).toContain('pappardelle-rexrepo');
 });
 
+test('a relaunch after a Rex restart closes the shell Rex restored in the old rail, instead of leaving a second rail window', async () => {
+	const fake = fakeRex();
+	const backend = rexBackendOn(fake.client, {});
+	await backend.layout.enter(LAUNCH);
+	const dedicated = [...fake.sessions.values()].find(
+		s => s.label === 'pappardelle-rexrepo',
+	)!;
+	const [oldRail] = dedicated.blocks.keys();
+
+	fake.restartServer();
+	expect(await backend.layout.enter(LAUNCH)).toEqual({
+		kind: 'delegated',
+		exitCode: 0,
+	});
+	expect(dedicated.windows).toHaveLength(1);
+	expect(dedicated.blocks.has(oldRail!)).toBe(false);
+	expect(dedicated.blocks.size).toBe(1);
+});
+
 // ---- Fast in-place space switching, message blocks, and clean close ----
 
 test('in-place space swap preserves rail width, skips request.start() for warm spaces, and keeps rail focused', async () => {

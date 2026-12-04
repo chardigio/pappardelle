@@ -17,7 +17,10 @@ import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {seedCompanionSplits} from '../companion.ts';
 import type {ResumePane} from '../program-resume.ts';
 import {ResumePanes} from '../resume-panes.ts';
+import {resolveRepoSession} from './blocks.ts';
 import {rexCliClient} from './client.ts';
+import {rexLayoutHost} from './host.ts';
+import type {RexSessionView} from './layout-tree.ts';
 import {rexRuntime} from './runtime.ts';
 
 const realTest = process.env[TEST_REAL_REX] ? test : test.skip;
@@ -212,6 +215,54 @@ realTest(
 			Array.from({length: 4}, async () => client.call('server.version')),
 		);
 		expect(after.every(call => call.ok)).toBe(true);
+	},
+	60_000,
+);
+
+realTest(
+	'a relaunch after a Rex restart opens one rail window, not one beside the old rail',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const rex = await startIsolatedRex({restore: true});
+		const place = {server: rex.server, sessionId: null, blockId: null};
+		const host = rexLayoutHost({
+			place,
+			runtime: rexRuntime({
+				client: rex.client,
+				place,
+				launch: {backend: 'rex', mainRepoRoot: () => '/'},
+			}),
+			client: rex.client,
+			tuiMarker: {read: () => null},
+			print() {},
+		});
+		const launch = {
+			command: 'sleep 600',
+			cwd: tempDir('rex-rail-'),
+			repo: 'r',
+			laidOut: true,
+			resumeReport: null,
+		};
+		const windows = async () => {
+			const session = await resolveRepoSession('r', place, rex.client, {
+				create: false,
+			});
+			if (!session.ok || session.value.kind !== 'session')
+				throw new Error('no session for r');
+			const view = await rex.client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{sessionId: session.value.sessionId},
+			);
+			if (!view.ok) throw new Error('could not view the session');
+			return view.value.windows?.length;
+		};
+
+		await host.enter(launch);
+		expect(await windows()).toBe(1);
+		await rex.restart();
+		await host.enter(launch);
+		expect(await windows()).toBe(1);
 	},
 	60_000,
 );

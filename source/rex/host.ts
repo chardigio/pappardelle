@@ -95,7 +95,9 @@ import {
 	type WantedCompanionSplit,
 } from './layout-tree.ts';
 import {rexPopupHost, type RexLayerEventSubscriber} from './popup.ts';
+import {serverStartedAtMs} from './resume.ts';
 import {
+	closeRestoredShell,
 	closeRestoredShells,
 	lookupSpaceBlock,
 	type SpaceBlockEntry,
@@ -232,6 +234,30 @@ async function trySelectSessionInApp(
 	return performed.ok;
 }
 
+/**
+ * A Rex server that restarts brings the rail's block back running a shell,
+ * which would stay beside the rail this launch opens.
+ */
+async function closeRestoredRails(
+	sessionId: string,
+	railLabel: string,
+	client: RexClient,
+): Promise<void> {
+	const [started, blocks] = await Promise.all([
+		serverStartedAtMs(client),
+		listBlocks(sessionId, client),
+	]);
+	if (!started.ok || !blocks.ok) return;
+	for (const block of blocks.value)
+		if (block.label === railLabel)
+			await closeRestoredShell(
+				sessionId,
+				block.block_id,
+				started.value,
+				client,
+			);
+}
+
 async function enterDedicatedSession(
 	launch: TuiLaunch,
 	deps: RexHostDeps,
@@ -283,6 +309,7 @@ async function enterDedicatedSession(
 	}
 
 	if (!hasLiveRail) {
+		await closeRestoredRails(sessionId, rexWindowTitle(launch.repo), client);
 		const env = {
 			...deps.runtime.detachedEnv(),
 			[BACKEND_ENV_VAR]: 'rex',

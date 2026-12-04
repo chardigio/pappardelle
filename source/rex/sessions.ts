@@ -121,32 +121,36 @@ export async function closeRestoredShells(
 	const kept: SpaceBlockEntry[] = [];
 	for (const entry of entries) {
 		const blockId = entry.block.block_id;
-		if (!restoredByServer(blockId, started.value)) {
+		if (
+			!(await closeRestoredShell(sessionId, blockId, started.value, client))
+		) {
 			kept.push(entry);
 			continue;
 		}
 
-		const proc = await readBlockProcess(sessionId, blockId, client);
-		if (!proc.ok || !isRestoredShell(proc.value)) {
-			kept.push(entry);
-			continue;
-		}
-
-		const closed = await closeBlock(sessionId, blockId, client);
-		if (closed.kind === 'killed') {
-			deleteBlockMeta(place, client, blockId);
-			log.info(
-				`Closed the shell Rex restored in ${entry.parsed.key}'s ${entry.parsed.kind} block ${blockId}`,
-			);
-		} else {
-			log.warn(
-				`Could not close restored Rex block ${blockId}: ${closed.reason}`,
-			);
-			kept.push(entry);
-		}
+		deleteBlockMeta(place, client, blockId);
+		log.info(
+			`Closed the shell Rex restored in ${entry.parsed.key}'s ${entry.parsed.kind} block ${blockId}`,
+		);
 	}
 
 	return kept;
+}
+
+/** Close `blockId` if the server restored it running only the user's shell. */
+export async function closeRestoredShell(
+	sessionId: string,
+	blockId: string,
+	serverStartedAt: number,
+	client: RexClient,
+): Promise<boolean> {
+	if (!restoredByServer(blockId, serverStartedAt)) return false;
+	const proc = await readBlockProcess(sessionId, blockId, client);
+	if (!proc.ok || !isRestoredShell(proc.value)) return false;
+	const closed = await closeBlock(sessionId, blockId, client);
+	if (closed.kind === 'killed') return true;
+	log.warn(`Could not close restored Rex block ${blockId}: ${closed.reason}`);
+	return false;
 }
 
 export type BlockStateLookup =
