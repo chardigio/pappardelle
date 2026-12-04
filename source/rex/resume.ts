@@ -8,11 +8,16 @@
 import path from 'node:path';
 import type {ResumePane, ResumeRecord} from '../program-resume.ts';
 import type {ResumePanes} from '../resume-panes.ts';
+import type {PreparedLaunch, SpaceRef} from '../backend-port.ts';
+import {resumePaneId} from '../program-resume.ts';
+import type {SplitLaunch} from '../resume-records-sqlite.ts';
 import {
 	blockCreatedAtMs,
+	createDetachedBlock,
 	rexLockDir,
 	type ParsedBlockLabel,
 	type RexPlace,
+	type RexProcessResult,
 } from './blocks.ts';
 import {isRealRexClient, rexArray, type RexClient} from './client.ts';
 import {succeeded, type RexResult} from './failure.ts';
@@ -45,6 +50,14 @@ export function restoredByServer(
 ): boolean {
 	const created = blockCreatedAtMs(blockId);
 	return created !== null && created < serverStartedAt;
+}
+
+/**
+ * A block the server restored that only runs the user's shell, or no longer
+ * runs anything: its pane is started again from Pappardelle's copy.
+ */
+export function isRestoredShell(proc: RexProcessResult): boolean {
+	return proc.last_exit !== null || proc.foreground?.pid === proc.child?.pid;
 }
 
 export function resumePaneOf(
@@ -139,12 +152,63 @@ export async function withPaneLock<T>(
 ): Promise<T> {
 	if (!isRealRexClient(client)) return run();
 	const safe = (value: string) => value.replaceAll(/[^\w.-]/g, '_');
-	const id = pane.kind === 'split' ? `split-${pane.name}` : pane.kind;
 	return withFileLock(
 		path.join(
 			rexLockDir(place),
-			`rex-pane-${safe(repo)}-${safe(key)}-${safe(id)}`,
+			`rex-pane-${safe(repo)}-${safe(key)}-${safe(resumePaneId(pane))}`,
 		),
 		run,
 	);
+}
+
+/**
+ * Start a resumable pane's block with the token Rex gives it, restoring the
+ * pane's record when `restore`, and keep what its program reported before
+ * the launch was committed, which found no launch to land on.
+ */
+export async function createResumableBlock(
+	client: RexClient,
+	resume: ResumePanes | undefined,
+	target: {space: SpaceRef; pane: ResumePane; sessionId: string},
+	block: {
+		label: string;
+		launch: PreparedLaunch;
+		wrapperPrefix?: readonly string[];
+		restore: boolean;
+		split?: SplitLaunch;
+	},
+): Promise<RexResult<string>> {
+	const {space, pane, sessionId} = target;
+	const restore = resume?.prepareRestore(
+		space,
+		pane,
+		block.launch.cwd,
+		block.restore,
+	);
+	const created = await createDetachedBlock(
+		sessionId,
+		{
+			label: block.label,
+			launch: block.launch,
+			wrapperPrefix: block.wrapperPrefix,
+			files: {restoreFile: restore?.restoreFile, terminalToken: true},
+		},
+		client,
+	);
+	await resume?.finishRestore(
+		space,
+		restore,
+		created.ok ? created.value : undefined,
+		block.split,
+	);
+	if (created.ok && resume)
+		await syncBlockRecords(
+			resume,
+			space.key,
+			pane,
+			sessionId,
+			created.value,
+			client,
+		);
+	return created;
 }

@@ -26,7 +26,6 @@ import type {ResumePanes} from '../resume-panes.ts';
 import {deleteBlockMeta, setBlockMeta} from './block-meta.ts';
 import {
 	closeBlock,
-	createDetachedBlock,
 	pasteIntoBlock,
 	pressKeysInBlock,
 	readBlockProcess,
@@ -42,7 +41,7 @@ import {
 	type RexFailure,
 } from './failure.ts';
 import {batchRexKeys} from './keys.ts';
-import {syncBlockRecords, withPaneLock} from './resume.ts';
+import {createResumableBlock, withPaneLock} from './resume.ts';
 import {listRepoBlocks, type SpaceBlockEntry} from './sessions.ts';
 
 export type RexSplitLaunch = Pick<LaunchContext, 'backend' | 'mainRepoRoot'>;
@@ -248,46 +247,28 @@ export function rexCompanionPanes(deps: {
 		}
 
 		const started = companionLaunch(space, cwd, spec.command, launch);
-		// A replaced program, or one asked for now, restores nothing.
-		const restore = resume?.prepareRestore(
-			space,
-			pane,
-			cwd,
-			!existingLive && spec.origin !== 'request',
-		);
-		const created = await createDetachedBlock(
-			sessionId,
+		const created = await createResumableBlock(
+			client,
+			resume,
+			{space, pane, sessionId},
 			{
 				label,
 				launch: started,
-				files: {restoreFile: restore?.restoreFile, terminalToken: true},
+				// A replaced program, or one asked for now, restores nothing.
+				restore: !existingLive && spec.origin !== 'request',
+				split:
+					nextMeta.kind === 'split'
+						? {
+								split: nextMeta.split,
+								size: nextMeta.size,
+								order: nextMeta.order,
+								command: spec.origin === 'config' ? null : spec.command,
+							}
+						: undefined,
 			},
-			client,
-		);
-		await resume?.finishRestore(
-			space,
-			restore,
-			created.ok ? created.value : undefined,
-			nextMeta.kind === 'split'
-				? {
-						split: nextMeta.split,
-						size: nextMeta.size,
-						order: nextMeta.order,
-						command: spec.origin === 'config' ? null : spec.command,
-					}
-				: undefined,
 		);
 		if (!created.ok) return outcomeOf(created.failure);
 		setBlockMeta(place, client, created.value, nextMeta);
-		if (resume)
-			await syncBlockRecords(
-				resume,
-				space.key,
-				pane,
-				sessionId,
-				created.value,
-				client,
-			);
 		return existingLive
 			? {kind: 'restarted', replaced: true}
 			: {kind: 'created'};

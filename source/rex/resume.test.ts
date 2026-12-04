@@ -2,7 +2,7 @@
 // fake Rex server: Rex keeps the record, Pappardelle keeps it as the pane's
 // resume record and restores it when it starts the pane again.
 
-import {existsSync, readFileSync} from 'node:fs';
+import {readFileSync} from 'node:fs';
 import {expect, test} from 'bun:test';
 import {
 	fakeRex,
@@ -43,8 +43,13 @@ function setup(
 		}),
 	};
 	let stopMirror = runtime.watchReports(space.repo, () => {});
-	const restart = (restoredPrograms: string[] = []) => {
+	// `beforeConnect`: what happens while no rail runs.
+	const restart = (
+		restoredPrograms: string[] = [],
+		beforeConnect?: () => void,
+	) => {
 		rex.restartServer(restoredPrograms);
+		beforeConnect?.();
 		stopMirror();
 		stopMirror = runtime.watchReports(space.repo, () => {});
 	};
@@ -294,5 +299,83 @@ test('a record whose directory is gone restores nothing', async () => {
 	t.restart();
 	await t.runtime.ensureAgent(space, t.start);
 	expect(t.restoreOf('agent · K-1')).toBeNull();
-	expect(existsSync('/nonexistent/dir')).toBe(false);
+});
+
+test('a report Rex holds for a block it restored running its program is kept when the rail connects', async () => {
+	const t = setup();
+	await t.runtime.ensureAgent(space, t.start);
+	const block = t.blockOf('agent · K-1');
+	t.restart([block.block_id], () => {
+		block.resumeRecords = [t.record(['agent-cli', '--resume', 'new'])];
+	});
+	await until(() => t.kept(agent).length === 1, {what: 'the new record'});
+	expect(t.kept(agent)).toEqual([['agent-cli', '--resume', 'new']]);
+});
+
+test('what Rex says about a restored shell does not replace the copy its pane restores', async () => {
+	const t = setup();
+	await t.runtime.ensureAgent(space, t.start);
+	t.report('agent · K-1', [t.record(['agent-cli', '--resume', 'abc'])]);
+	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
+	t.restart();
+	await Bun.sleep(20);
+	t.report('agent · K-1', []);
+	await Bun.sleep(50);
+	expect(t.kept(agent)).toHaveLength(1);
+	await t.runtime.ensureAgent(space, t.start);
+	expect(t.restoreOf('agent · K-1')).toEqual([
+		t.cwd,
+		'agent-cli',
+		'--resume',
+		'abc',
+	]);
+});
+
+test('a restored shell the user already exited still restores its pane', async () => {
+	const t = setup();
+	await t.runtime.ensureAgent(space, t.start);
+	t.report('agent · K-1', [t.record(['agent-cli', '--resume', 'abc'])]);
+	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
+	t.restart();
+	const block = t.blockOf('agent · K-1');
+	block.exited = true;
+	await t.runtime.ensureAgent(space, t.start);
+	expect(t.restoreOf('agent · K-1')).toEqual([
+		t.cwd,
+		'agent-cli',
+		'--resume',
+		'abc',
+	]);
+});
+
+test('a restored shell that will not close is not started a second time', async () => {
+	const t = setup((client, rex) => ({
+		...client,
+		call: (async (method, args, options) => {
+			const blocks = [...rex.sessions.values()].flatMap(session => [
+				...session.blocks.values(),
+			]);
+			const target = blocks.find(
+				block => block.block_id === args?.['block_id'],
+			);
+			if (method === 'block.close' && target?.restoredShell)
+				return {
+					ok: false,
+					failure: {
+						kind: 'other',
+						transport: null,
+						call: method,
+						message: 'refused',
+						hint: null,
+					},
+				};
+			return client.call(method, args, options);
+		}) as RexClient['call'],
+	}));
+	await t.runtime.ensureAgent(space, t.start);
+	t.restart();
+	await t.runtime.ensureAgent(space, t.start);
+	expect(
+		t.blocks().filter(block => block.label === 'agent · K-1'),
+	).toHaveLength(1);
 });

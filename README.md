@@ -210,6 +210,7 @@ As the terminal of a space's agent pane, its companion main pane and every compa
 Rex gives each block's program its token and keeps what it reports. While a rail runs, Pappardelle keeps a copy of the record Rex would resume for each pane, since Rex drops a block's records once it has restored the block. After the Rex server restarts, it brings every block back running your shell, and Pappardelle starts each pane again, restoring its copy as above. The table and the rules above hold, with two differences:
 
 - Pappardelle copies the records when a rail opens and while it runs: a record reported while no Pappardelle TUI runs for the repo is lost if the Rex server restarts before one opens
+- Rex takes no report from an agent run behind Pappardelle's status filter, which every Rex agent pane is, so the agent pane comes back through its resume-or-fresh launch, never a record
 - A block Rex restored with its program running, because a `resume.trust` rule in its config matched, is kept as it is, and Pappardelle's copy of what that block reported before the restart is dropped
 
 As a program, Pappardelle started outside tmux in a terminal that gives it a token, such as Rex, reports itself, so that terminal reopens it in the same directory after it restarts. It reports no arguments: they may describe a new space. It strips an inherited token from everything it starts. Rex resumes only commands its config trusts: add a `resume.trust` rule for the path Pappardelle reports, `~/.local/bin/pappardelle` for an installed one.

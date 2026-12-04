@@ -160,22 +160,6 @@ export class ResumePanes {
 		}
 	}
 
-	/**
-	 * A block the terminal brought back with its program running: the
-	 * records from before are used up.
-	 */
-	async dropRecordsBefore(
-		spaceKey: string,
-		pane: ResumePane,
-		blockId: string,
-		seconds: number,
-	): Promise<void> {
-		const {records} = this.daos.resumeRecords.read(spaceKey, pane);
-		const kept = records.filter(record => record.time >= seconds);
-		if (kept.length < records.length)
-			await this.keepRecords(spaceKey, pane, blockId, kept);
-	}
-
 	/** The pane's block ended on its own while it was the current launch. */
 	async dropLaunch(
 		spaceKey: string,

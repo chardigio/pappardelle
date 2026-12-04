@@ -296,12 +296,17 @@ async function enterDedicatedSession(
 					block: {
 						flavor: REX_TERMINAL_FLAVOR,
 						label: windowTitle,
-						options: terminalBlockOptions({
-							command: launch.command,
-							reportExit: false,
-							cwd: launch.cwd,
-							env,
-						}),
+						// The rail reports itself to Rex with the token Rex gives it.
+						options: terminalBlockOptions(
+							{
+								command: launch.command,
+								reportExit: false,
+								cwd: launch.cwd,
+								env,
+							},
+							undefined,
+							{terminalToken: true},
+						),
 					},
 				},
 			},

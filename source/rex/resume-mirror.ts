@@ -13,6 +13,7 @@ import {
 import type {RexClient} from './client.ts';
 import {followRepoSession, REX_RESUBSCRIBE_MS} from './report-watch.ts';
 import {
+	isRestoredShell,
 	restoredByServer,
 	resumePaneOf,
 	serverStartedAtMs,
@@ -73,6 +74,7 @@ export function mirrorRexResumeRecords(
 				]);
 				if (!started.ok || !listed.ok) return false;
 				serverStartedAt = started.value;
+				adopted.clear();
 				for (const block of listed.value) {
 					const meta = spaceBlock(block.block_id);
 					if (!meta) continue;
@@ -88,19 +90,11 @@ export function mirrorRexResumeRecords(
 						block.block_id,
 						client,
 					);
-					if (
-						!proc.ok ||
-						proc.value.last_exit !== null ||
-						proc.value.foreground?.pid === proc.value.child?.pid
-					)
-						continue;
+					if (!proc.ok || isRestoredShell(proc.value)) continue;
+					// Rex emptied its records when it restored the block, so what it
+					// holds now replaces the copy from before the restart.
 					adopted.add(block.block_id);
-					await resume.dropRecordsBefore(
-						meta.key,
-						resumePaneOf(meta),
-						block.block_id,
-						Math.floor(serverStartedAt / 1000),
-					);
+					sync(sessionId, block.block_id);
 				}
 
 				return true;
@@ -110,6 +104,9 @@ export function mirrorRexResumeRecords(
 				const blockId =
 					typeof payload['block_id'] === 'string' ? payload['block_id'] : null;
 				if (!blockId) return;
+				// A restored shell's copy is what its pane restores, whatever Rex
+				// now says about the block.
+				if (restoredShell(blockId)) return;
 				if (
 					type === 'block_event' &&
 					payload['creator_name'] === 'com.superlogical.terminal' &&
@@ -120,16 +117,13 @@ export function mirrorRexResumeRecords(
 				}
 
 				// A block whose shell exited takes its records with it. One that
-				// Pappardelle closed has no metadata left by now, and a restored
-				// shell is closed to start its pane again from them.
-				if (type === 'block_closed' && !restoredShell(blockId)) {
+				// Pappardelle closed has no metadata left by now.
+				if (type === 'block_closed') {
 					const meta = spaceBlock(blockId);
 					if (meta)
 						void resume.dropLaunch(meta.key, resumePaneOf(meta), blockId);
 				}
 			},
-
-			destroyed() {},
 		},
 		retryMs,
 	);

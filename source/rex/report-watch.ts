@@ -28,7 +28,7 @@ export type RexSessionFollower = {
 	 */
 	connected(sessionId: string): Promise<boolean>;
 	event(sessionId: string, event: RexSessionEvent): void;
-	destroyed(): void;
+	destroyed?(): void;
 };
 
 /**
@@ -67,7 +67,7 @@ export function followRepoSession(
 			event.type === 'session_destroyed' &&
 			event.payload['session_id'] === activeSessionId
 		) {
-			follower.destroyed();
+			follower.destroyed?.();
 		}
 	};
 

@@ -28,7 +28,6 @@ import {
 import {
 	blockOwnsRepo,
 	closeBlock,
-	createDetachedBlock,
 	invalidateRepoSession,
 	listBlocks,
 	readBlockProcess,
@@ -49,7 +48,8 @@ import {
 import {
 	restoredByServer,
 	serverStartedAtMs,
-	syncBlockRecords,
+	createResumableBlock,
+	isRestoredShell,
 	withPaneLock,
 } from './resume.ts';
 
@@ -128,11 +128,7 @@ export async function closeRestoredShells(
 		}
 
 		const proc = await readBlockProcess(sessionId, blockId, client);
-		const shellOnly =
-			proc.ok &&
-			proc.value.last_exit === null &&
-			proc.value.foreground?.pid === proc.value.child?.pid;
-		if (!shellOnly) {
+		if (!proc.ok || !isRestoredShell(proc.value)) {
 			kept.push(entry);
 			continue;
 		}
@@ -147,6 +143,7 @@ export async function closeRestoredShells(
 			log.warn(
 				`Could not close restored Rex block ${blockId}: ${closed.reason}`,
 			);
+			kept.push(entry);
 		}
 	}
 
@@ -288,22 +285,11 @@ async function startRoleBlock(
 					'--',
 				]
 			: undefined;
-	const restore = resume?.prepareRestore(space, pane, launch.cwd);
-	const {sessionId} = resolved.value;
-	const created = await createDetachedBlock(
-		sessionId,
-		{
-			label,
-			launch,
-			wrapperPrefix,
-			files: {restoreFile: restore?.restoreFile, terminalToken: true},
-		},
+	const created = await createResumableBlock(
 		client,
-	);
-	await resume?.finishRestore(
-		space,
-		restore,
-		created.ok ? created.value : undefined,
+		resume,
+		{space, pane, sessionId: resolved.value.sessionId},
+		{label, launch, wrapperPrefix, restore: true},
 	);
 	if (!created.ok) {
 		log.error(
@@ -320,16 +306,6 @@ async function startRoleBlock(
 			? {kind: 'agent', repo: space.repo, key: space.key}
 			: {kind: 'companion', repo: space.repo, key: space.key, seeded: false},
 	);
-	// A report from before the launch was committed found no launch to land on.
-	if (resume)
-		await syncBlockRecords(
-			resume,
-			space.key,
-			pane,
-			sessionId,
-			created.value,
-			client,
-		);
 	log.info(`Created Rex ${role} block ${created.value} for ${space.key}`);
 	return {kind: 'started'};
 }

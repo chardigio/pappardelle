@@ -17,6 +17,7 @@ import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {seedCompanionSplits} from '../companion.ts';
 import type {ResumePane} from '../program-resume.ts';
 import {ResumePanes} from '../resume-panes.ts';
+import {rexCliClient} from './client.ts';
 import {rexRuntime} from './runtime.ts';
 
 const realTest = process.env[TEST_REAL_REX] ? test : test.skip;
@@ -65,6 +66,9 @@ realTest(
 			client: rex.client,
 			place: {server: rex.server, sessionId: null, blockId: null},
 			launch: {backend: 'rex', mainRepoRoot: () => root},
+			// As in the app: the agent runs behind the status filter.
+			programStatus: daos.programStatus,
+			statusFilter: true,
 			resume: {panes: new ResumePanes(daos), mirror: true},
 		});
 		let stopMirror = runtime.watchReports(space.repo, () => {});
@@ -101,8 +105,10 @@ realTest(
 
 		const kept = (pane: ResumePane) =>
 			daos.resumeRecords.read(space.key, pane).records.map(each => each.argv);
+		// Rex takes no report from the agent behind the status filter, which
+		// runs it on a terminal of its own: the agent pane comes back through
+		// its start policy, the profile's resume-or-fresh launch.
 		const panes: Array<[string, ResumePane]> = [
-			['agent', {kind: 'agent'}],
 			['main', {kind: 'main'}],
 			['logs', {kind: 'split', name: 'logs'}],
 			['stubborn', {kind: 'split', name: 'stubborn'}],
@@ -133,8 +139,10 @@ realTest(
 				what: `the record of ${name}`,
 			});
 		const firstTokens = panes.map(([name]) => runs(name)[0]!.token);
-		expect(new Set(firstTokens).size).toBe(panes.length);
-		expect(firstTokens).not.toContain('none');
+		const agentToken = runs('agent')[0]!.token;
+		expect(new Set([...firstTokens, agentToken]).size).toBe(panes.length + 1);
+		expect([...firstTokens, agentToken]).not.toContain('none');
+		expect(kept({kind: 'agent'})).toEqual([]);
 
 		await rex.restart();
 		// Rex killed every owner as it stopped; none of their records went.
@@ -153,7 +161,7 @@ realTest(
 			started: true,
 		});
 
-		for (const [name] of panes)
+		for (const name of ['agent', ...panes.map(([name]) => name)])
 			await until(() => runs(name).length === 2, {
 				...WAIT,
 				what: `${name} to run again`,
@@ -169,16 +177,41 @@ realTest(
 			expect(kept(pane), name).toEqual([]);
 		}
 
+		expect(runs('agent')[1]).toMatchObject({mode: 'first', cwd: root});
+		expect(runs('agent')[1]!.token).not.toBe(agentToken);
+
 		// The restored programs didn't report: a second restart restores nothing.
 		await rex.restart();
 		stopMirror();
 		stopMirror = runtime.watchReports(space.repo, () => {});
-		await runtime.ensureAgent(space, policy('agent'));
-		await until(() => runs('agent').length === 3, {
+		await runtime.ensureCompanion(space, policy('main'));
+		await until(() => runs('main').length === 3, {
 			...WAIT,
-			what: 'the agent to start again',
+			what: 'companion main to start again',
 		});
-		expect(runs('agent')[2]!.mode).toBe('first');
+		expect(runs('main')[2]!.mode).toBe('first');
 	},
 	120_000,
+);
+
+realTest(
+	'a client with calls in flight when the Rex server restarts reaches the new server',
+	async () => {
+		const rex = await startIsolatedRex({restore: true});
+		const client = rexCliClient({server: rex.server, env: rex.env});
+		const warm = await client.call('server.version');
+		expect(warm.ok).toBe(true);
+		await rex.restart();
+		const started = Date.now();
+		const calls = await Promise.all(
+			Array.from({length: 4}, async () => client.call('server.version')),
+		);
+		expect(calls.some(call => !call.ok)).toBe(true);
+		expect(Date.now() - started).toBeLessThan(5000);
+		const after = await Promise.all(
+			Array.from({length: 4}, async () => client.call('server.version')),
+		);
+		expect(after.every(call => call.ok)).toBe(true);
+	},
+	60_000,
 );

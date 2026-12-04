@@ -412,8 +412,14 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 					// The worker keeps the connection it made at start, so after the
 					// server restarts only a new worker reaches it.
 					if (failure.kind === 'transport') {
+						for (const other of pending.values()) {
+							clearTimeout(other.timer);
+							other.resolve(failed({...failure, call: other.method}));
+						}
+
+						pending.clear();
 						shutdownWorker();
-						continue;
+						return;
 					}
 				}
 
@@ -477,7 +483,7 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 						),
 					);
 					// Drop a wedged worker so the next request gets a clean connection.
-					shutdownWorker();
+					if (worker === child) shutdownWorker();
 				}, timeoutMs);
 
 				pending.set(id, {
