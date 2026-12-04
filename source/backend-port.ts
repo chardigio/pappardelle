@@ -367,7 +367,7 @@ export type BindOutcome =
 export type LayoutEvents = {
 	/** Whether some terminal showing the rail has focus. */
 	focus(focused: boolean): void;
-	/** A client arrived at the rail and may have missed its status reports. */
+	/** The terminal may have missed or lost the rail's status reports: a client arrived at the rail, or the Rex server may have restarted. */
 	resync(): void;
 	/** Only tmux emits it: the user dragged the companion border while `key` had its own width. */
 	drag?(key: string, columns: number): void;

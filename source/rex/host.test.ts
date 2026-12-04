@@ -558,12 +558,15 @@ test('the Rex host follows the session again after its event stream ends, catchi
 	});
 	const session = await readySession(host);
 	const focused: boolean[] = [];
+	let resyncs = 0;
 	teardown(
 		session.watch({
 			focus(isFocused) {
 				focused.push(isFocused);
 			},
-			resync() {},
+			resync() {
+				resyncs++;
+			},
 		}),
 	);
 	await until(() => focused.length > 0);
@@ -571,7 +574,11 @@ test('the Rex host follows the session again after its event stream ends, catchi
 	fake.dropStreams();
 	const win = fake.sessions.get(sessionId)!.windows[0]!;
 	win.focused_block_id = 'block:other';
+	await until(() => resyncs > 0);
+	// The new stream's first event, which the host reads the view again on.
+	fake.emitSessionEvent(sessionId, 'block_created', {block_id: 'block:x'});
 	await until(() => focused.at(-1) === false);
+	expect(resyncs).toBe(1);
 
 	win.focused_block_id = railBlockId;
 	fake.emitSessionEvent(sessionId, 'client_connected', {

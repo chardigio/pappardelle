@@ -2261,12 +2261,21 @@ function rexLayoutSession(init: {
 
 			let retryTimer: ReturnType<typeof setTimeout> | undefined;
 			let hasWarned = false;
-			const follow = () => {
+			const follow = (resumed: boolean) => {
+				// A resumed stream reads the view again on its first event, the
+				// server's notice of this subscriber's connect, so a change made while
+				// the stream was starting isn't missed.
+				let awaitingFirstEvent = resumed;
 				stream = client.streamEvents(
 					{sessionId},
 					{
 						onEvent(event) {
 							hasWarned = false;
+							if (awaitingFirstEvent) {
+								awaitingFirstEvent = false;
+								void inspectExternalViewChange();
+							}
+
 							onEvent(event);
 						},
 						onEnd(reason) {
@@ -2282,8 +2291,12 @@ function rexLayoutSession(init: {
 							retryTimer = setTimeout(() => {
 								retryTimer = undefined;
 								if (stopped) return;
-								follow();
-								void inspectExternalViewChange();
+								// The stream may have ended with the Rex server. A restarted one
+								// may hold none of the rail's records and may number view
+								// revisions from the start.
+								lastRevision = -1;
+								events.resync();
+								follow(true);
 							}, init.resubscribeMs);
 							retryTimer.unref();
 						},
@@ -2291,7 +2304,7 @@ function rexLayoutSession(init: {
 				);
 			};
 
-			follow();
+			follow(false);
 
 			return () => {
 				stopped = true;

@@ -3050,8 +3050,8 @@ export default function App({
 		() =>
 			layout?.watch({
 				focus: setTerminalFocused,
-				// Rex announces every report it gets, so records are sent again
-				// only to a client that missed them, never on a timer.
+				// The terminal announces every report it gets, so records are sent
+				// again only when it may have missed or lost them, never on a timer.
 				resync() {
 					statusReporter.resync(statusReportsRef.current);
 				},
