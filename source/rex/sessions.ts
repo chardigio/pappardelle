@@ -5,6 +5,8 @@
 // running whether placed in the rail's window or detached.
 
 import {reportHeldBack} from '../agent-launch.ts';
+import type {ResumePane} from '../program-resume.ts';
+import type {ResumePanes} from '../resume-panes.ts';
 import type {
 	EnsureOutcome,
 	KillOutcome,
@@ -44,6 +46,12 @@ import {
 	succeeded,
 	type RexResult,
 } from './failure.ts';
+import {
+	restoredByServer,
+	serverStartedAtMs,
+	syncBlockRecords,
+	withPaneLock,
+} from './resume.ts';
 
 const log = createLogger('rex-sessions');
 
@@ -89,7 +97,60 @@ export async function listRepoBlocks(
 		if (blockOwnsRepo(parsed, repo)) entries.push({block, parsed});
 	}
 
-	return succeeded({kind: 'blocks', sessionId, entries});
+	return succeeded({
+		kind: 'blocks',
+		sessionId,
+		entries: await closeRestoredShells(entries, sessionId, place, client),
+	});
+}
+
+/**
+ * A Rex server that restarts brings each block back running a shell where
+ * Pappardelle's program ran. Such a block is closed, so its space starts the
+ * pane again, as after a tmux restart, and restores the pane's record. One
+ * where something runs, a program Rex's trust rules brought back or one the
+ * user started, is kept.
+ */
+export async function closeRestoredShells(
+	entries: SpaceBlockEntry[],
+	sessionId: string,
+	place: RexPlace,
+	client: RexClient,
+): Promise<SpaceBlockEntry[]> {
+	const started = await serverStartedAtMs(client);
+	if (!started.ok) return entries;
+	const kept: SpaceBlockEntry[] = [];
+	for (const entry of entries) {
+		const blockId = entry.block.block_id;
+		if (!restoredByServer(blockId, started.value)) {
+			kept.push(entry);
+			continue;
+		}
+
+		const proc = await readBlockProcess(sessionId, blockId, client);
+		const shellOnly =
+			proc.ok &&
+			proc.value.last_exit === null &&
+			proc.value.foreground?.pid === proc.value.child?.pid;
+		if (!shellOnly) {
+			kept.push(entry);
+			continue;
+		}
+
+		const closed = await closeBlock(sessionId, blockId, client);
+		if (closed.kind === 'killed') {
+			deleteBlockMeta(place, client, blockId);
+			log.info(
+				`Closed the shell Rex restored in ${entry.parsed.key}'s ${entry.parsed.kind} block ${blockId}`,
+			);
+		} else {
+			log.warn(
+				`Could not close restored Rex block ${blockId}: ${closed.reason}`,
+			);
+		}
+	}
+
+	return kept;
 }
 
 export type BlockStateLookup =
@@ -144,7 +205,25 @@ async function ensureRoleBlock(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
-	statusFilter = false,
+	options: {statusFilter?: boolean; resume?: ResumePanes},
+): Promise<EnsureOutcome> {
+	const pane: ResumePane = role === 'agent' ? {kind: 'agent'} : {kind: 'main'};
+	return withPaneLock(place, client, space.repo, space.key, pane, async () =>
+		startRoleBlock(space, role, pane, policy, place, client, options),
+	);
+}
+
+async function startRoleBlock(
+	space: SpaceRef,
+	role: 'agent' | 'companion',
+	pane: ResumePane,
+	policy: StartPolicy,
+	place: RexPlace,
+	client: RexClient,
+	{
+		statusFilter = false,
+		resume,
+	}: {statusFilter?: boolean; resume?: ResumePanes},
 ): Promise<EnsureOutcome> {
 	const lookup = await lookupSpaceBlock(space, role, place, client);
 	if (lookup.kind === 'unavailable') {
@@ -159,7 +238,8 @@ async function ensureRoleBlock(
 		return {kind: 'held-back'};
 	}
 
-	// Remove a finished block so the new launch holds the sole block for this role.
+	// Remove a finished block so the new launch holds the sole block for this
+	// role. Its shell exited, which discards the pane's records.
 	if (lookup.kind === 'finished') {
 		const closed = await closeBlock(
 			lookup.sessionId,
@@ -168,6 +248,7 @@ async function ensureRoleBlock(
 		);
 		if (closed.kind !== 'killed') return closed;
 		deleteBlockMeta(place, client, lookup.block.block_id);
+		await resume?.dropLaunch(space.key, pane, lookup.block.block_id);
 	}
 
 	const prepared = await policy.prepare();
@@ -207,10 +288,22 @@ async function ensureRoleBlock(
 					'--',
 				]
 			: undefined;
+	const restore = resume?.prepareRestore(space, pane, launch.cwd);
+	const {sessionId} = resolved.value;
 	const created = await createDetachedBlock(
-		resolved.value.sessionId,
-		{label, launch, wrapperPrefix},
+		sessionId,
+		{
+			label,
+			launch,
+			wrapperPrefix,
+			files: {restoreFile: restore?.restoreFile, terminalToken: true},
+		},
 		client,
+	);
+	await resume?.finishRestore(
+		space,
+		restore,
+		created.ok ? created.value : undefined,
 	);
 	if (!created.ok) {
 		log.error(
@@ -227,6 +320,16 @@ async function ensureRoleBlock(
 			? {kind: 'agent', repo: space.repo, key: space.key}
 			: {kind: 'companion', repo: space.repo, key: space.key, seeded: false},
 	);
+	// A report from before the launch was committed found no launch to land on.
+	if (resume)
+		await syncBlockRecords(
+			resume,
+			space.key,
+			pane,
+			sessionId,
+			created.value,
+			client,
+		);
 	log.info(`Created Rex ${role} block ${created.value} for ${space.key}`);
 	return {kind: 'started'};
 }
@@ -236,16 +339,9 @@ export async function ensureRexAgentSession(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
-	options?: {statusFilter?: boolean},
+	options: {statusFilter?: boolean; resume?: ResumePanes} = {},
 ): Promise<EnsureOutcome> {
-	return ensureRoleBlock(
-		space,
-		'agent',
-		policy,
-		place,
-		client,
-		options?.statusFilter ?? false,
-	);
+	return ensureRoleBlock(space, 'agent', policy, place, client, options);
 }
 
 export async function ensureRexCompanionSession(
@@ -253,8 +349,9 @@ export async function ensureRexCompanionSession(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
+	options: {resume?: ResumePanes} = {},
 ): Promise<EnsureOutcome> {
-	return ensureRoleBlock(space, 'companion', policy, place, client);
+	return ensureRoleBlock(space, 'companion', policy, place, client, options);
 }
 
 /** Close a space's blocks in order: splits first, then companion, then agent. */

@@ -39,8 +39,16 @@ export type PaneLaunch = {
 	restoreFile?: string;
 };
 
-/** The one-shot files a pane's first process reads and deletes. */
-export type PaneLaunchFiles = {tokenFile?: string; restoreFile?: string};
+/**
+ * The one-shot files a pane's first process reads and deletes.
+ * `terminalToken`: the terminal that started the pane gave its first
+ * process a token of its own, which it keeps.
+ */
+export type PaneLaunchFiles = {
+	tokenFile?: string;
+	restoreFile?: string;
+	terminalToken?: true;
+};
 
 export function launchFiles(launch: PaneLaunch | undefined): PaneLaunchFiles {
 	return launch
@@ -90,6 +98,69 @@ export function readOneShot(file: string): string | undefined {
 }
 
 /**
+ * A pane launch where the terminal, Rex, gives the token and checks the
+ * reports: Pappardelle only restores the pane's record. It is committed
+ * with the id of the block that runs it.
+ */
+export type RestoreLaunch = {pane: ResumePane; restoreFile?: string};
+
+type LaunchPlace = {uid: number; dir: string; id: string};
+
+function launchPlace(
+	deps: LaunchDeps,
+	key: string,
+	pane: ResumePane,
+): LaunchPlace | undefined {
+	const uid = deps.uid ?? process.getuid?.();
+	if (uid === undefined || uid === 0) return undefined;
+	const stateDir = deps.stateDir ?? DEFAULT_STATE_DIR;
+	const dir = resumeDir(stateDir, deps.repo, key);
+	privateDir(dir, stateDir);
+	const id = `${resumePaneId(pane).replace(':', '-')}.${randomBytes(6).toString('hex')}`;
+	return {uid, dir, id};
+}
+
+/** The restore file of the pane's record, or none when it has none to restore. */
+function writeRestoreFile(
+	deps: LaunchDeps,
+	key: string,
+	pane: ResumePane,
+	startDir: string,
+	place: LaunchPlace,
+): string | undefined {
+	const exists = deps.exists ?? existsSync;
+	const record = chooseResumeRecord(
+		deps.dao.read(key, pane).records,
+		place.uid,
+	);
+	if (!record) return undefined;
+	let cwd = startDir;
+	if (record.cwd && exists(record.cwd)) cwd = record.cwd;
+	else if (record.cwdSource === 'report') {
+		log.info(
+			`Not restoring ${key} ${resumePaneId(pane)}: its directory is gone`,
+		);
+		return undefined;
+	}
+	// The restore file holds one element a line.
+	if ([cwd, ...record.argv].some(line => hasControlCharacter(line))) {
+		log.warn(
+			`Not restoring ${key} ${resumePaneId(pane)}: a control character in its directory or argv`,
+		);
+		return undefined;
+	}
+	const restoreFile = path.join(place.dir, `${place.id}.restore`);
+	writePrivate(
+		restoreFile,
+		[cwd, ...record.argv].map(line => `${line}\n`).join(''),
+	);
+	log.info(
+		`Restoring ${key} ${resumePaneId(pane)}: ${path.basename(record.argv[0]!)}`,
+	);
+	return restoreFile;
+}
+
+/**
  * The launch of `pane`: a fresh token in two one-shot files, and the
  * record it restores, if any. Nothing when Pappardelle runs as root, which
  * neither records nor restores.
@@ -101,50 +172,36 @@ export function preparePaneLaunch(
 	startDir: string,
 	options: {restore?: boolean} = {},
 ): PaneLaunch | undefined {
-	const uid = deps.uid ?? process.getuid?.();
-	if (uid === undefined || uid === 0) return undefined;
-	const stateDir = deps.stateDir ?? DEFAULT_STATE_DIR;
-	const exists = deps.exists ?? existsSync;
-	const dir = resumeDir(stateDir, deps.repo, key);
-	privateDir(dir, stateDir);
-	const id = `${resumePaneId(pane).replace(':', '-')}.${randomBytes(6).toString('hex')}`;
+	const place = launchPlace(deps, key, pane);
+	if (!place) return undefined;
 	const token = randomBytes(32).toString('base64url');
 	const launch: PaneLaunch = {
 		pane,
 		token,
-		tokenFile: path.join(dir, `${id}.token`),
-		monitorTokenFile: path.join(dir, `${id}.monitor-token`),
+		tokenFile: path.join(place.dir, `${place.id}.token`),
+		monitorTokenFile: path.join(place.dir, `${place.id}.monitor-token`),
 	};
 	writePrivate(launch.tokenFile, token);
 	writePrivate(launch.monitorTokenFile, token);
-
 	if (options.restore === false) return launch;
-	const record = chooseResumeRecord(deps.dao.read(key, pane).records, uid);
-	if (!record) return launch;
-	let cwd = startDir;
-	if (record.cwd && exists(record.cwd)) cwd = record.cwd;
-	else if (record.cwdSource === 'report') {
-		log.info(
-			`Not restoring ${key} ${resumePaneId(pane)}: its directory is gone`,
-		);
-		return launch;
-	}
-	// The restore file holds one element a line.
-	if ([cwd, ...record.argv].some(line => hasControlCharacter(line))) {
-		log.warn(
-			`Not restoring ${key} ${resumePaneId(pane)}: a control character in its directory or argv`,
-		);
-		return launch;
-	}
-	launch.restoreFile = path.join(dir, `${id}.restore`);
-	writePrivate(
-		launch.restoreFile,
-		[cwd, ...record.argv].map(line => `${line}\n`).join(''),
-	);
-	log.info(
-		`Restoring ${key} ${resumePaneId(pane)}: ${path.basename(record.argv[0]!)}`,
-	);
+	const restoreFile = writeRestoreFile(deps, key, pane, startDir, place);
+	if (restoreFile) launch.restoreFile = restoreFile;
 	return launch;
+}
+
+/** `preparePaneLaunch` for a terminal that gives the token itself. */
+export function prepareRestoreLaunch(
+	deps: LaunchDeps,
+	key: string,
+	pane: ResumePane,
+	startDir: string,
+	options: {restore?: boolean} = {},
+): RestoreLaunch | undefined {
+	const place = launchPlace(deps, key, pane);
+	if (!place) return undefined;
+	if (options.restore === false) return {pane};
+	const restoreFile = writeRestoreFile(deps, key, pane, startDir, place);
+	return restoreFile ? {pane, restoreFile} : {pane};
 }
 
 /**
@@ -175,6 +232,25 @@ export async function finishPaneLaunch(
 		launch.restoreFile,
 	])
 		if (file) rmSync(file, {force: true});
+}
+
+/**
+ * `finishPaneLaunch` for a restore launch: when `blockId` started, its
+ * hash is the pane's current launch.
+ */
+export async function finishRestoreLaunch(
+	deps: Pick<LaunchDeps, 'dao'>,
+	key: string,
+	launch: RestoreLaunch | undefined,
+	blockId: string | undefined,
+	split?: SplitLaunch,
+): Promise<void> {
+	if (!launch) return;
+	if (blockId) {
+		await deps.dao.commitLaunch(key, launch.pane, tokenHash(blockId), split);
+		return;
+	}
+	if (launch.restoreFile) rmSync(launch.restoreFile, {force: true});
 }
 
 /** A closed space's leftover one-shot files. */

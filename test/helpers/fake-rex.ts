@@ -44,6 +44,19 @@ export type FakeRexBlock = {
 	cols: number;
 	rows: number;
 	records: RexProgramStatusRecord[];
+	/** OSC 7577 records, as `program_resume_records` lists them. */
+	resumeRecords: FakeRexResumeRecord[];
+	/** Rex restored it after a restart: only the user's shell runs in it. */
+	restoredShell: boolean;
+};
+
+export type FakeRexResumeRecord = {
+	owner: {pid: number; name: string};
+	program: string;
+	cwd?: string;
+	reported_at: string;
+	chosen?: boolean;
+	command: string[];
 };
 
 type FakeNode =
@@ -229,8 +242,18 @@ export function fakeRex(options: FakeRexOptions = {}) {
 	const clients: FakeRexClientInfo[] = options.clients ?? [];
 
 	let seq = 0;
-	const nextId = (prefix: string) =>
-		`${prefix}:01a234d0-${String(++seq).padStart(4, '0')}-7000-8000-000000000000`;
+	// UUIDv7 ids whose time says what came first, after the server started.
+	let lastMs = Date.now();
+	let serverStartedAtMs = lastMs;
+	const tick = () => {
+		lastMs = Math.max(Date.now(), lastMs + 1);
+		return lastMs;
+	};
+
+	const nextId = (prefix: string) => {
+		const time = tick().toString(16).padStart(12, '0');
+		return `${prefix}:${time.slice(0, 8)}-${time.slice(8)}-7000-8000-${String(++seq).padStart(12, '0')}`;
+	};
 
 	const sessions = new Map<string, FakeSession>();
 	const calls: Array<{method: string; sessionId?: string; args?: unknown}> = [];
@@ -375,6 +398,8 @@ export function fakeRex(options: FakeRexOptions = {}) {
 			cols: 80,
 			rows: 24,
 			records: [],
+			resumeRecords: [],
+			restoredShell: false,
 		};
 		session.blocks.set(block.block_id, block);
 		return block;
@@ -476,6 +501,30 @@ export function fakeRex(options: FakeRexOptions = {}) {
 			};
 
 			switch (method) {
+				case 'server.status': {
+					return succeeded({
+						started_at: new Date(serverStartedAtMs).toISOString(),
+					} as T);
+				}
+
+				case 'com.superlogical.terminal.program_resume_records': {
+					const s = needSession();
+					if (!s.ok) return s;
+					const blockId = String(args?.['block_id'] ?? '');
+					const blk = s.value.blocks.get(blockId);
+					if (!blk) {
+						return failed(
+							reportedFailure({
+								call: method,
+								code: 'not_found',
+								message: `block ${blockId} not found`,
+							}),
+						);
+					}
+
+					return succeeded({records: blk.resumeRecords} as T);
+				}
+
 				case 'session.list': {
 					return succeeded({
 						sessions: [...sessions.values()].map(s => ({
@@ -1096,22 +1145,33 @@ export function fakeRex(options: FakeRexOptions = {}) {
 
 					const proc: RexProcessResult = blk.exited
 						? {last_exit: {exit_code: blk.exitCode ?? 0}}
-						: {
-								last_exit: null,
-								child: {
-									pid: 1000,
-									user_id: 502,
-									name: 'sh',
-									argv0: blk.command[0] ?? 'sh',
-									cwd: blk.cwd,
-								},
-								foreground: {
-									pid: 1001,
-									user_id: 502,
-									name: 'cat',
-									cwd: blk.cwd,
-								},
-							};
+						: blk.restoredShell
+							? {
+									last_exit: null,
+									child: {pid: 1000, user_id: 502, name: 'zsh', cwd: blk.cwd},
+									foreground: {
+										pid: 1000,
+										user_id: 502,
+										name: 'zsh',
+										cwd: blk.cwd,
+									},
+								}
+							: {
+									last_exit: null,
+									child: {
+										pid: 1000,
+										user_id: 502,
+										name: 'sh',
+										argv0: blk.command[0] ?? 'sh',
+										cwd: blk.cwd,
+									},
+									foreground: {
+										pid: 1001,
+										user_id: 502,
+										name: 'cat',
+										cwd: blk.cwd,
+									},
+								};
 					return succeeded(proc as T);
 				}
 
@@ -1279,6 +1339,47 @@ export function fakeRex(options: FakeRexOptions = {}) {
 				name: 'program_status_changed',
 				payload: {id: '', reason: 'report'},
 			});
+		},
+		/** Report OSC 7577 records on a block and emit `program_resume_changed`. */
+		reportResume(
+			sessionId: string,
+			blockId: string,
+			records: FakeRexResumeRecord[],
+		) {
+			const blk = sessions.get(sessionId)?.blocks.get(blockId);
+			if (!blk) throw new Error(`block ${blockId} not found`);
+			blk.resumeRecords = records;
+			emitSessionEvent(sessionId, 'block_event', {
+				block_id: blockId,
+				creator_name: 'com.superlogical.terminal',
+				name: 'program_resume_changed',
+				payload: {records, reason: 'report'},
+			});
+		},
+		/**
+		 * Stop and start the server as Rex does: every session, block and label
+		 * comes back, each block running the user's shell with no records.
+		 * `restoredPrograms` names blocks a trust rule brought back running.
+		 */
+		restartServer(restoredPrograms: readonly string[] = []) {
+			const streams = [...subscribers];
+			subscribers.splice(0);
+			for (const sub of streams) sub.onEnd('server stopped');
+			serverStartedAtMs = tick();
+			for (const s of sessions.values())
+				for (const blk of s.blocks.values()) {
+					blk.resumeRecords = [];
+					blk.restoredShell = !restoredPrograms.includes(blk.block_id);
+				}
+		},
+		/** A block's program ended, and Rex closed the block. */
+		exitBlock(sessionId: string, blockId: string) {
+			const s = sessions.get(sessionId);
+			if (!s?.blocks.has(blockId))
+				throw new Error(`block ${blockId} not found`);
+			detachFromWindows(s, blockId);
+			s.blocks.delete(blockId);
+			emitSessionEvent(sessionId, 'block_closed', {block_id: blockId});
 		},
 		/** Simulate a user resizing the window. */
 		resizeWindow(cols: number, rows: number) {

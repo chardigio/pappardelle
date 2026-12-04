@@ -185,11 +185,11 @@ tmux kill-server
 
 tmux is the default and the supported backend. The herdr (`herdr`, `herdr-app`) and [Rex](https://www.superlogical.com/rex/docs) (`rex`) integrations are experimental: they have known gaps, and their behaviour may change between releases.
 
-`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. `backend: rex` keeps each repo in a dedicated `pappardelle-<repo>` Rex session, swapping detached Rex terminal blocks (`com.superlogical.terminal.shell`) in place beside a borderless rail and opening dialogs in Rex floating layers. Some things work only under tmux: the sous-chef key, [program resume](#program-resume), `restart`, and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
+`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. `backend: rex` keeps each repo in a dedicated `pappardelle-<repo>` Rex session, swapping detached Rex terminal blocks (`com.superlogical.terminal.shell`) in place beside a borderless rail and opening dialogs in Rex floating layers. Some things work only under tmux: the sous-chef key, `restart`, and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
 
 ## Program resume
 
-Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions.
+Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions. Under `backend: rex`, Rex is the terminal: see [Under Rex](#under-rex).
 
 As the terminal of a space's agent pane, its companion main pane and every companion split, it gives each pane's first process a fresh `OSC7577_TOKEN` and keeps what the program in the pane reports. When the pane is made again after the tmux server dies, a reboot or `pappardelle restart --hard`, the pane runs the reported command instead of what it runs by default:
 
@@ -204,6 +204,13 @@ As the terminal of a space's agent pane, its companion main pane and every compa
 - Closing a space, closing a split, replacing a pane's program with `companion run` and exiting a pane's shell discard that pane's records. A split that is closed, whose shell exits or whose session is killed while tmux runs stays closed after a restart. A program that exits on its own loses its record within a few seconds: two after the pane next checks, which it does at its next prompt or at most five seconds later
 - Each argument of a record reaches the program as one argument, never as shell source, after the user's shell has run its startup files. A record whose reported directory is gone is not restored
 - Records are rows in the [state database](pappardelle-config.md#state-database), which only the user can read. Running as root, Pappardelle gives no token and restores nothing
+
+### Under Rex
+
+Rex gives each block's program its token and keeps what it reports. While a rail runs, Pappardelle keeps a copy of the record Rex would resume for each pane, since Rex drops a block's records once it has restored the block. After the Rex server restarts, it brings every block back running your shell, and Pappardelle starts each pane again, restoring its copy as above. The table and the rules above hold, with two differences:
+
+- Pappardelle copies the records when a rail opens and while it runs: a record reported while no Pappardelle TUI runs for the repo is lost if the Rex server restarts before one opens
+- A block Rex restored with its program running, because a `resume.trust` rule in its config matched, is kept as it is, and Pappardelle's copy of what that block reported before the restart is dropped
 
 As a program, Pappardelle started outside tmux in a terminal that gives it a token, such as Rex, reports itself, so that terminal reopens it in the same directory after it restarts. It reports no arguments: they may describe a new space. It strips an inherited token from everything it starts. Rex resumes only commands its config trusts: add a `resume.trust` rule for the path Pappardelle reports, `~/.local/bin/pappardelle` for an installed one.
 

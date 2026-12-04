@@ -14,6 +14,7 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import type {AgentKey} from '../agent-keys.ts';
 import {launchArgv} from '../agent-launch.ts';
+import type {PaneLaunchFiles} from '../resume-launch.ts';
 import type {KillOutcome, PreparedLaunch} from '../backend-port.ts';
 import {isSplitDirection, type SplitDirection} from '../companion-splits.ts';
 import {parsePaneWidth, type PaneWidth} from '../layout-sizing.ts';
@@ -354,6 +355,13 @@ export function invalidateRepoSession(repo: string, client: RexClient): void {
 	repoSessionCache.get(client)?.delete(repo);
 }
 
+/** Where the cross-process locks of a Rex server's Pappardelle blocks live. */
+export function rexLockDir(place: RexPlace): string {
+	return place.server?.startsWith('unix://')
+		? path.dirname(place.server.slice('unix://'.length))
+		: path.join(homedir(), '.pappardelle');
+}
+
 /**
  * Find (or optionally create) the dedicated `pappardelle-<repo>` Rex session
  * holding `repo`'s rail and space blocks: the one remembered for the repo
@@ -428,9 +436,7 @@ export async function resolveRepoSession(
 		return createSession();
 	}
 
-	const lockBase = place.server?.startsWith('unix://')
-		? path.dirname(place.server.slice('unix://'.length))
-		: path.join(homedir(), '.pappardelle');
+	const lockBase = rexLockDir(place);
 	const safeRepo = repo.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
 	return withFileLock(
 		path.join(lockBase, `rex-session-${safeRepo}`),
@@ -451,8 +457,9 @@ export async function resolveRepoSession(
 export function buildRexCommand(
 	launch: PreparedLaunch,
 	wrapperPrefix?: readonly string[],
+	files: PaneLaunchFiles = {},
 ): string[] {
-	const argv = launchArgv(launch);
+	const argv = launchArgv(launch, files);
 	const base =
 		argv.length > 0 ? argv : [process.env['SHELL'] || '/bin/sh', '-l'];
 	const wrapped =
@@ -470,6 +477,7 @@ export function buildRexCommand(
 export function terminalBlockOptions(
 	launch: PreparedLaunch,
 	wrapperPrefix?: readonly string[],
+	files: PaneLaunchFiles = {},
 ): {
 	shell: 'none';
 	login: false;
@@ -480,7 +488,7 @@ export function terminalBlockOptions(
 		shell: 'none',
 		login: false,
 		cwd: launch.cwd,
-		command: buildRexCommand(launch, wrapperPrefix),
+		command: buildRexCommand(launch, wrapperPrefix, files),
 	};
 }
 
@@ -490,6 +498,7 @@ export async function createDetachedBlock(
 		label: string;
 		launch: PreparedLaunch;
 		wrapperPrefix?: readonly string[];
+		files?: PaneLaunchFiles;
 	},
 	client: RexClient,
 ): Promise<RexResult<string>> {
@@ -498,7 +507,11 @@ export async function createDetachedBlock(
 		{
 			flavor: REX_TERMINAL_FLAVOR,
 			label: input.label,
-			options: terminalBlockOptions(input.launch, input.wrapperPrefix),
+			options: terminalBlockOptions(
+				input.launch,
+				input.wrapperPrefix,
+				input.files,
+			),
 		},
 		{sessionId},
 	);

@@ -16,9 +16,13 @@ import type {
 	CompanionPane,
 	CompanionPanes,
 	PaneInputOutcome,
+	RunPaneOutcome,
 	SpaceRef,
+	SplitSpec,
 } from '../backend-port.ts';
 import {MAIN_PANE, nextSplitOrder} from '../companion-splits.ts';
+import type {ResumePane} from '../program-resume.ts';
+import type {ResumePanes} from '../resume-panes.ts';
 import {deleteBlockMeta, setBlockMeta} from './block-meta.ts';
 import {
 	closeBlock,
@@ -38,6 +42,7 @@ import {
 	type RexFailure,
 } from './failure.ts';
 import {batchRexKeys} from './keys.ts';
+import {syncBlockRecords, withPaneLock} from './resume.ts';
 import {listRepoBlocks, type SpaceBlockEntry} from './sessions.ts';
 
 export type RexSplitLaunch = Pick<LaunchContext, 'backend' | 'mainRepoRoot'>;
@@ -50,9 +55,10 @@ export function rexCompanionPanes(deps: {
 	client: RexClient;
 	place: RexPlace;
 	launch: RexSplitLaunch;
+	resume?: ResumePanes;
 	now?: () => number;
 }): CompanionPanes {
-	const {client, place, launch} = deps;
+	const {client, place, launch, resume} = deps;
 	const now = deps.now ?? Date.now;
 
 	const findSpaceCompanion = async (space: SpaceRef) => {
@@ -154,6 +160,139 @@ export function rexCompanionPanes(deps: {
 		} as const;
 	};
 
+	const runPane = async (
+		space: SpaceRef,
+		name: string,
+		pane: ResumePane,
+		spec: SplitSpec,
+	): Promise<RunPaneOutcome> => {
+		const found = await findSpaceCompanion(space);
+		if (found.kind === 'unavailable') return found;
+		if (found.kind === 'no-companion') {
+			return {kind: 'failed', reason: `${space.key} has no companion`};
+		}
+
+		const {sessionId, companion, companionProcess, splits} = found;
+		const existing =
+			name === MAIN_PANE
+				? companion
+				: splits.find(entry => entry.parsed.name === name);
+
+		let existingCwd: string | undefined;
+		let existingLive = false;
+		if (existing) {
+			if (name === MAIN_PANE) {
+				existingLive = true;
+				existingCwd =
+					companionProcess.foreground?.cwd ?? companionProcess.child?.cwd;
+			} else {
+				const proc = await readBlockProcess(
+					sessionId,
+					existing.block.block_id,
+					client,
+				);
+				if (proc.ok && proc.value.last_exit === null) {
+					existingLive = true;
+					existingCwd = proc.value.foreground?.cwd ?? proc.value.child?.cwd;
+				}
+			}
+		}
+
+		const cwd =
+			existingCwd ??
+			companionProcess.foreground?.cwd ??
+			companionProcess.child?.cwd ??
+			process.cwd();
+
+		const label = name === MAIN_PANE ? 'companion' : name;
+		const nextMeta =
+			name === MAIN_PANE
+				? ({
+						kind: 'companion',
+						repo: space.repo,
+						key: space.key,
+						seeded: companion.parsed.seeded,
+					} as const)
+				: ({
+						kind: 'split',
+						repo: space.repo,
+						key: space.key,
+						name,
+						split:
+							existing?.parsed.kind === 'split'
+								? existing.parsed.split
+								: spec.split,
+						order:
+							existing?.parsed.kind === 'split'
+								? existing.parsed.order
+								: nextSplitOrder(
+										splits.map(s => s.parsed.order),
+										now(),
+									),
+						size:
+							spec.size !== undefined
+								? spec.size
+								: existing?.parsed.kind === 'split'
+									? existing.parsed.size
+									: null,
+					} as const);
+
+		if (existing) {
+			const closed = await closeBlock(
+				sessionId,
+				existing.block.block_id,
+				client,
+			);
+			if (closed.kind !== 'killed') return closed;
+			deleteBlockMeta(place, client, existing.block.block_id);
+		}
+
+		const started = companionLaunch(space, cwd, spec.command, launch);
+		// A replaced program, or one asked for now, restores nothing.
+		const restore = resume?.prepareRestore(
+			space,
+			pane,
+			cwd,
+			!existingLive && spec.origin !== 'request',
+		);
+		const created = await createDetachedBlock(
+			sessionId,
+			{
+				label,
+				launch: started,
+				files: {restoreFile: restore?.restoreFile, terminalToken: true},
+			},
+			client,
+		);
+		await resume?.finishRestore(
+			space,
+			restore,
+			created.ok ? created.value : undefined,
+			nextMeta.kind === 'split'
+				? {
+						split: nextMeta.split,
+						size: nextMeta.size,
+						order: nextMeta.order,
+						command: spec.origin === 'config' ? null : spec.command,
+					}
+				: undefined,
+		);
+		if (!created.ok) return outcomeOf(created.failure);
+		setBlockMeta(place, client, created.value, nextMeta);
+		if (resume)
+			await syncBlockRecords(
+				resume,
+				space.key,
+				pane,
+				sessionId,
+				created.value,
+				client,
+			);
+		return existingLive
+			? {kind: 'restarted', replaced: true}
+			: {kind: 'created'};
+	};
+
 	return {
 		async list(space): Promise<CompanionListing> {
 			const found = await findSpaceCompanion(space);
@@ -220,98 +359,16 @@ export function rexCompanionPanes(deps: {
 		},
 
 		async run(space, name, spec) {
-			const found = await findSpaceCompanion(space);
-			if (found.kind === 'unavailable') return found;
-			if (found.kind === 'no-companion') {
-				return {kind: 'failed', reason: `${space.key} has no companion`};
-			}
-
-			const {sessionId, companion, companionProcess, splits} = found;
-			const existing =
-				name === MAIN_PANE
-					? companion
-					: splits.find(entry => entry.parsed.name === name);
-
-			let existingCwd: string | undefined;
-			let existingLive = false;
-			if (existing) {
-				if (name === MAIN_PANE) {
-					existingLive = true;
-					existingCwd =
-						companionProcess.foreground?.cwd ?? companionProcess.child?.cwd;
-				} else {
-					const proc = await readBlockProcess(
-						sessionId,
-						existing.block.block_id,
-						client,
-					);
-					if (proc.ok && proc.value.last_exit === null) {
-						existingLive = true;
-						existingCwd = proc.value.foreground?.cwd ?? proc.value.child?.cwd;
-					}
-				}
-			}
-
-			const cwd =
-				existingCwd ??
-				companionProcess.foreground?.cwd ??
-				companionProcess.child?.cwd ??
-				process.cwd();
-
-			const label = name === MAIN_PANE ? 'companion' : name;
-			const nextMeta =
-				name === MAIN_PANE
-					? ({
-							kind: 'companion',
-							repo: space.repo,
-							key: space.key,
-							seeded: companion.parsed.seeded,
-						} as const)
-					: ({
-							kind: 'split',
-							repo: space.repo,
-							key: space.key,
-							name,
-							split:
-								existing?.parsed.kind === 'split'
-									? existing.parsed.split
-									: spec.split,
-							order:
-								existing?.parsed.kind === 'split'
-									? existing.parsed.order
-									: nextSplitOrder(
-											splits.map(s => s.parsed.order),
-											now(),
-										),
-							size:
-								spec.size !== undefined
-									? spec.size
-									: existing?.parsed.kind === 'split'
-										? existing.parsed.size
-										: null,
-						} as const);
-
-			if (existing) {
-				const closed = await closeBlock(
-					sessionId,
-					existing.block.block_id,
-					client,
-				);
-				if (closed.kind !== 'killed') return closed;
-				deleteBlockMeta(place, client, existing.block.block_id);
-			}
-
-			const started = companionLaunch(space, cwd, spec.command, launch);
-			const created = await createDetachedBlock(
-				sessionId,
-				{label, launch: started},
+			const pane: ResumePane =
+				name === MAIN_PANE ? {kind: 'main'} : {kind: 'split', name};
+			return withPaneLock(
+				place,
 				client,
+				space.repo,
+				space.key,
+				pane,
+				async () => runPane(space, name, pane, spec),
 			);
-			if (!created.ok) return outcomeOf(created.failure);
-			setBlockMeta(place, client, created.value, nextMeta);
-			return existingLive
-				? {kind: 'restarted', replaced: true}
-				: {kind: 'created'};
 		},
 
 		async input(space, name, inputs): Promise<PaneInputOutcome> {
@@ -400,6 +457,7 @@ export function rexCompanionPanes(deps: {
 				...pane.parsed,
 				size,
 			});
+			resume?.keepArrangement(space.key, {...pane.parsed, size});
 			return {kind: 'done'};
 		},
 
@@ -414,6 +472,8 @@ export function rexCompanionPanes(deps: {
 			);
 			if (killed.kind === 'killed') {
 				deleteBlockMeta(place, client, pane.block.block_id);
+				// A split closed on purpose stays closed after a restart.
+				resume?.forget(space.key, {kind: 'split', name});
 				return {kind: 'done'};
 			}
 
@@ -436,9 +496,8 @@ export function rexCompanionPanes(deps: {
 			return {kind: 'done'};
 		},
 
-		// Program resume (OSC 7577) is tmux-only.
-		async storedSplits() {
-			return {kind: 'unsupported'};
+		async storedSplits(space) {
+			return {kind: 'splits', splits: resume?.storedSplits(space.key) ?? []};
 		},
 	};
 }

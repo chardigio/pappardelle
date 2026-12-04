@@ -5,14 +5,21 @@
 import {getRepoName} from './config.ts';
 import type {CompanionSplit} from './companion-splits.ts';
 import {createLogger} from './logger.ts';
-import type {ResumePane} from './program-resume.ts';
+import type {ResumePane, ResumeRecord} from './program-resume.ts';
 import {
 	finishPaneLaunch,
+	finishRestoreLaunch,
 	preparePaneLaunch,
+	prepareRestoreLaunch,
 	type PaneLaunch,
+	type RestoreLaunch,
 } from './resume-launch.ts';
 import {resumeMonitorCommand} from './resume-monitor.ts';
-import type {SplitLaunch, StoredSplit} from './resume-records-sqlite.ts';
+import {
+	tokenHash,
+	type SplitLaunch,
+	type StoredSplit,
+} from './resume-records-sqlite.ts';
 import type {SpaceIdentity} from './space-identity.ts';
 import type {StateDaos} from './state-daos.ts';
 
@@ -74,6 +81,116 @@ export class ResumePanes {
 		} catch (error) {
 			log.warn(
 				`Could not record the resume launch of ${identity.key}`,
+				error instanceof Error ? error : undefined,
+			);
+		}
+	}
+
+	/** `prepare` for a terminal that gives the token itself: Rex. */
+	prepareRestore(
+		identity: Pick<SpaceIdentity, 'repo' | 'key'>,
+		pane: ResumePane,
+		startDir: string,
+		restore = true,
+	): RestoreLaunch | undefined {
+		try {
+			return prepareRestoreLaunch(
+				{
+					dao: this.daos.resumeRecords,
+					repo: identity.repo,
+					stateDir: this.daos.stateDir,
+				},
+				identity.key,
+				pane,
+				startDir,
+				{restore},
+			);
+		} catch (error) {
+			log.warn(
+				`Could not prepare the restore of ${identity.key}`,
+				error instanceof Error ? error : undefined,
+			);
+			return undefined;
+		}
+	}
+
+	/** `blockId`: the block the launch started, or none when it didn't. */
+	async finishRestore(
+		identity: Pick<SpaceIdentity, 'key'>,
+		launch: RestoreLaunch | undefined,
+		blockId: string | undefined,
+		split?: SplitLaunch,
+	): Promise<void> {
+		try {
+			await finishRestoreLaunch(
+				{dao: this.daos.resumeRecords},
+				identity.key,
+				launch,
+				blockId,
+				split,
+			);
+		} catch (error) {
+			log.warn(
+				`Could not record the resume launch of ${identity.key}`,
+				error instanceof Error ? error : undefined,
+			);
+		}
+	}
+
+	/**
+	 * The records the terminal keeps for the pane `blockId` runs, while
+	 * that block is the pane's current launch.
+	 */
+	async keepRecords(
+		spaceKey: string,
+		pane: ResumePane,
+		blockId: string,
+		records: ResumeRecord[],
+	): Promise<void> {
+		try {
+			await this.daos.resumeRecords.save(spaceKey, pane, tokenHash(blockId), {
+				records,
+				times: {},
+			});
+		} catch (error) {
+			log.warn(
+				`Could not keep the resume records of ${spaceKey}`,
+				error instanceof Error ? error : undefined,
+			);
+		}
+	}
+
+	/**
+	 * A block the terminal brought back with its program running: the
+	 * records from before are used up.
+	 */
+	async dropRecordsBefore(
+		spaceKey: string,
+		pane: ResumePane,
+		blockId: string,
+		seconds: number,
+	): Promise<void> {
+		const {records} = this.daos.resumeRecords.read(spaceKey, pane);
+		const kept = records.filter(record => record.time >= seconds);
+		if (kept.length < records.length)
+			await this.keepRecords(spaceKey, pane, blockId, kept);
+	}
+
+	/** The pane's block ended on its own while it was the current launch. */
+	async dropLaunch(
+		spaceKey: string,
+		pane: ResumePane,
+		blockId: string,
+	): Promise<void> {
+		try {
+			await this.daos.resumeRecords.removeLaunch(
+				spaceKey,
+				pane,
+				tokenHash(blockId),
+			);
+		} catch (error) {
+			log.warn(
+				`Could not drop the resume records of ${spaceKey}`,
 				error instanceof Error ? error : undefined,
 			);
 		}

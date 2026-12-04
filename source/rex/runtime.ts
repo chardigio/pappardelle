@@ -8,6 +8,7 @@
 
 import {named} from '../agent-keys.ts';
 import type {ProgramStatusDao} from '../program-status-monitor.ts';
+import type {ResumePanes} from '../resume-panes.ts';
 import type {
 	AgentFacts,
 	AgentFactsLookup,
@@ -42,6 +43,7 @@ import {rexCompanionPanes, type RexSplitLaunch} from './companion-panes.ts';
 import {describeFailure, isAbsent, outcomeOf} from './failure.ts';
 import {rexKeyStep} from './keys.ts';
 import {watchRexReports} from './report-watch.ts';
+import {mirrorRexResumeRecords} from './resume-mirror.ts';
 import {rexStatusPane} from './status-filter-stream.ts';
 import {
 	cleanupOrphanedRexBlocks,
@@ -87,14 +89,19 @@ export function agentFactsOf(
 export type RexProgramStatusSource = Pick<ProgramStatusDao, 'read' | 'watch'> &
 	Partial<Pick<ProgramStatusDao, 'remove'>>;
 
+/** `mirror`: this process keeps the blocks' resume records (the rail). */
+export type RexResume = {panes: ResumePanes; mirror: boolean};
+
 export function rexRuntime(deps: {
 	client: RexClient;
 	place: RexPlace;
 	launch: RexSplitLaunch;
 	programStatus?: RexProgramStatusSource;
 	statusFilter?: boolean;
+	resume?: RexResume;
 }): TerminalRuntime {
 	const {client, place, programStatus, statusFilter} = deps;
+	const resume = deps.resume?.panes;
 
 	const readDaemonReport = async (
 		key: string,
@@ -133,11 +140,14 @@ export function rexRuntime(deps: {
 
 	return {
 		async ensureAgent(space, start) {
-			return ensureRexAgentSession(space, start, place, client, {statusFilter});
+			return ensureRexAgentSession(space, start, place, client, {
+				statusFilter,
+				resume,
+			});
 		},
 
 		async ensureCompanion(space, start) {
-			return ensureRexCompanionSession(space, start, place, client);
+			return ensureRexCompanionSession(space, start, place, client, {resume});
 		},
 
 		async kill(space) {
@@ -315,9 +325,14 @@ export function rexRuntime(deps: {
 		watchReports(repo, listener) {
 			const stopRex = watchRexReports(repo, place, client, listener);
 			const stopDaemon = programStatus?.watch(listener);
+			const stopMirror =
+				resume && deps.resume?.mirror
+					? mirrorRexResumeRecords(repo, place, client, resume)
+					: undefined;
 			return () => {
 				stopRex();
 				stopDaemon?.();
+				stopMirror?.();
 			};
 		},
 
@@ -447,6 +462,7 @@ export function rexRuntime(deps: {
 			client,
 			place,
 			launch: deps.launch,
+			resume,
 		}),
 	};
 }

@@ -95,7 +95,11 @@ import {
 	type WantedCompanionSplit,
 } from './layout-tree.ts';
 import {rexPopupHost, type RexLayerEventSubscriber} from './popup.ts';
-import {lookupSpaceBlock, type SpaceBlockEntry} from './sessions.ts';
+import {
+	closeRestoredShells,
+	lookupSpaceBlock,
+	type SpaceBlockEntry,
+} from './sessions.ts';
 import {bindRexSessionKeys, bindRexSousChefKey} from './sous-chef-key.ts';
 
 const log = createLogger('rex-host');
@@ -523,7 +527,9 @@ async function listSessionRepoBlocks(
 		if (blockOwnsRepo(parsed, repo)) entries.push({block, parsed});
 	}
 
-	return succeeded(entries);
+	return succeeded(
+		await closeRestoredShells(entries, sessionId, place, client),
+	);
 }
 
 type MeasuredBlockSize = {

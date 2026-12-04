@@ -29,7 +29,12 @@ import {
 } from './rex/client.ts';
 import {rexLayoutHost} from './rex/host.ts';
 import {rexRailTools} from './rex/rail-tools.ts';
-import {rexRuntime, type RexProgramStatusSource} from './rex/runtime.ts';
+import {
+	rexRuntime,
+	type RexProgramStatusSource,
+	type RexResume,
+} from './rex/runtime.ts';
+import {ResumePanes} from './resume-panes.ts';
 import {
 	defaultRestartCommandDeps,
 	hardRestart,
@@ -147,6 +152,8 @@ export type BackendDeps = {
 	rex?: RexClient;
 	/** Daemon-backed program status store for Rex's OSC 7501 pass-through filter. */
 	programStatus?: RexProgramStatusSource;
+	/** The resume records of Rex blocks, which Rex is the terminal of. */
+	resume?: RexResume;
 };
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
@@ -307,6 +314,7 @@ export function createBackend(
 				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
 				programStatus: deps.programStatus,
 				statusFilter: Boolean(deps.programStatus),
+				resume: deps.resume,
 			});
 			return {
 				name,
@@ -351,7 +359,15 @@ function spacesRexServer(
  * server, so its runners refuse to.
  */
 export function processBackendDeps(
-	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker' | 'programStatus'>,
+	daos: Pick<
+		StateDaos,
+		| 'spaceIdentities'
+		| 'tuiMarker'
+		| 'programStatus'
+		| 'resumeRecords'
+		| 'stateDir'
+		| 'dbPath'
+	>,
 	options: {
 		supervised?: boolean;
 		rail?: boolean;
@@ -378,6 +394,7 @@ export function processBackendDeps(
 						'REX_SERVER is unset and no Pappardelle TUI of this repo has recorded the Rex server its spaces run on',
 					),
 		programStatus: daos.programStatus,
+		resume: {panes: new ResumePanes(daos), mirror: Boolean(options.rail)},
 		tmux: {
 			...(options.supervised
 				? {

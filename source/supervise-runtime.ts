@@ -354,6 +354,9 @@ export function defaultSuperviseDeps(
 		spaceIdentities,
 		spaceState,
 		tuiMarker,
+		resumeRecords,
+		stateDir,
+		dbPath,
 	}: Pick<
 		StateDaos,
 		| 'claudeStatus'
@@ -365,13 +368,23 @@ export function defaultSuperviseDeps(
 		| 'spaceIdentities'
 		| 'spaceState'
 		| 'tuiMarker'
+		| 'resumeRecords'
+		| 'stateDir'
+		| 'dbPath'
 	>,
 ): SuperviseDeps {
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
 		processBackendDeps(
-			{spaceIdentities, tuiMarker, programStatus},
+			{
+				spaceIdentities,
+				tuiMarker,
+				programStatus,
+				resumeRecords,
+				stateDir,
+				dbPath,
+			},
 			{supervised: true},
 		),
 	);
