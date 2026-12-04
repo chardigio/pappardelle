@@ -214,7 +214,12 @@ import {
 	MAIN_WORKTREE_KEY,
 	tearDownSpace,
 } from './space-utils.ts';
-import {partnerAgentRows} from './partner-agents.ts';
+import {
+	findPartnerAgent,
+	partnerAgentRows,
+	recordPartnerIdentities,
+} from './partner-agents.ts';
+import {statusSocket} from './program-status-monitor.ts';
 import {
 	filterSpaces,
 	highlightedIndex,
@@ -708,7 +713,7 @@ export default function App({
 			readDirty: isWorktreeDirty,
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
 			readPartnerAgents: () =>
-				partnerAgentRows(configMemo, repoName, getMainRepoRoot()),
+				partnerAgentRows(configMemo, mainRepoRootIfKnown() ?? null),
 			getCachedIssue: getIssueCached,
 			fetchIssues: getIssues,
 			async readEmoji(issueKey, cachedIssue) {
@@ -1259,10 +1264,30 @@ export default function App({
 					const load = readReportedConfig();
 					latestConfigLoad.current = load;
 					started = load;
+					// A partner added to the config since the TUI started has no
+					// stored identity yet.
+					if (
+						load.kind === 'valid' &&
+						findPartnerAgent(load.config, target.key) &&
+						target.worktreePath
+					) {
+						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
+							repo: repoName,
+							mainRoot: target.worktreePath,
+							socket: statusSocket(process.env),
+						}).catch(() => undefined);
+					}
+
 					return {
 						...spaceStartPolicies(
 							{repo: repoName, key: target.key},
-							resolveSpaceLaunch(target.key, target.issueTitle, load, stored()),
+							resolveSpaceLaunch(
+								target.key,
+								target.issueTitle,
+								load,
+								stored(),
+								repoName,
+							),
 							target.worktreePath,
 							{
 								backend: backend.name,
@@ -1290,7 +1315,7 @@ export default function App({
 				},
 			};
 		},
-		[spaceState, agentSessions, configLoad, repoName, backend.name],
+		[spaceState, agentSessions, configLoad, repoName, backend.name, daos],
 	);
 
 	useEffect(() => {

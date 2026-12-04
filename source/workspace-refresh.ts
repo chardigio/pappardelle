@@ -36,7 +36,6 @@ type MainWorktree = {path: string; branch: string};
 
 export type PartnerAgentRow = {
 	name: string;
-	statusKey: string;
 	worktreePath: string | null;
 	emoji?: string;
 };
@@ -339,7 +338,13 @@ export class WorkspaceRefresh {
 	 */
 	private async refreshPartners(): Promise<void> {
 		if (this.stopped) return;
-		const agents = this.deps.readPartnerAgents?.() ?? [];
+		const agents = await Promise.all(
+			(this.deps.readPartnerAgents?.() ?? []).map(async agent => ({
+				...agent,
+				statusKey: await this.deps.statusKey(agent.name),
+			})),
+		);
+		if (this.stopped) return;
 		this.publish(previous => {
 			const byName = new Map(
 				previous

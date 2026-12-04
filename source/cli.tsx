@@ -65,7 +65,12 @@ import {createIssueTracker} from './providers/index.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
 import {buildSpawnEnv} from './spawn-env.ts';
-import {findPartnerAgent, keptSessionKeys} from './partner-agents.ts';
+import {
+	findPartnerAgent,
+	keptSessionKeys,
+	recordPartnerIdentities,
+} from './partner-agents.ts';
+import {statusSocket} from './program-status-monitor.ts';
 import {
 	readCommitSha,
 	resolveDisplayVersion,
@@ -768,6 +773,20 @@ async function maintainSpaces(runtime: TerminalRuntime) {
 				error instanceof Error ? error : undefined,
 			);
 		});
+	// Partner agents have no idow run to record theirs.
+	const partnerLoad = readConfig();
+	if (partnerLoad.kind === 'valid') {
+		await recordPartnerIdentities(daos.spaceIdentities, partnerLoad.config, {
+			repo: repoName,
+			mainRoot: getMainRepoRoot(),
+			socket: statusSocket(process.env),
+		}).catch((error: unknown) => {
+			log.warn(
+				"Could not record the partner agents' identities",
+				error instanceof Error ? error : undefined,
+			);
+		});
+	}
 	await daos.spaceIdentities.respellFormatSessions().catch((error: unknown) => {
 		log.warn(
 			'Could not respell stored session names',

@@ -1,20 +1,23 @@
+import {homedir} from 'node:os';
+import path from 'node:path';
 import {
-	bindResumeArgs,
-	builtinAgentDefaults,
-	getMainRepoRoot,
+	getCompanionCommand,
+	getDangerouslySkipPermissions,
 	getNamedAgentProfile,
-	getRepoName,
-	renderAgentLaunchFlags,
 	resolveAgentProfileName,
-	quoteLaunchValue,
 	workspaceAwareAgents,
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
-import {readableHookStatusKey} from './claude-status.ts';
+import {
+	bindResumeArgs,
+	quoteLaunchValue,
+	renderAgentLaunchFlags,
+	renderAgentPrompt,
+} from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
 import {shellQuote} from './shell-quote.ts';
-import {readAgentSession} from './space-state.ts';
+import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
 
 /**
  * A session that runs outside Pappardelle, on its own tmux server. The
@@ -27,6 +30,19 @@ export interface PartnerAgentAttach {
 	/** `-L` socket name, or a socket path (starts with `/`) for `-S`. */
 	socket: string;
 	session: string;
+	/**
+	 * The tmux binary that runs that server, when it is not the `tmux` on
+	 * PATH. A client and a server from different tmux builds can fail to talk,
+	 * so the attach and the space tools use the server's own binary. A leading
+	 * `~/` is the home folder. A missing file falls back to `tmux`.
+	 */
+	tmux?: string;
+	/**
+	 * Let the attached viewer set the size of the session's window. Off by
+	 * default: the session keeps its size, so its other clients and the
+	 * program in it are not redrawn each time the row is shown.
+	 */
+	resize?: boolean;
 }
 
 /**
@@ -37,6 +53,12 @@ export interface PartnerAgentAttach {
 export interface PartnerAgentConfig {
 	/** Shown left of the status icon. Falls back to the top-level `default_emoji`. */
 	emoji?: string;
+	/**
+	 * What the partner is for, in a line. The sous-chef reads it on the board
+	 * to know what to route to the partner, and the partner reads it as its
+	 * role.
+	 */
+	description?: string;
 	/** Agent profile to launch. Falls back to the top-level `agent_profile`. */
 	agent_profile?: string;
 	/** Prompt for the first launch only; a resume does not run it again. */
@@ -52,6 +74,8 @@ export type PartnerAgent = PartnerAgentConfig & {name: string};
  * never `main`, which is the sous-chef's row and session key.
  */
 const NAME_PATTERN = /^[a-z][a-z\d_-]*$/;
+
+export const MAX_DESCRIPTION_LENGTH = 120;
 
 export function isPartnerAgentName(name: string): boolean {
 	return NAME_PATTERN.test(name) && name !== 'main';
@@ -75,19 +99,18 @@ export function findPartnerAgent(
 }
 
 /**
- * The key a partner's status is read under. A partner's space key is its
- * name, so the hook files its status like any space's: `<repo>-<name>` with
- * `PAPPARDELLE_REPO` set, else the bare name. Pappardelle sets both for a
- * launched partner. An attached process must export `PAPPARDELLE_SPACE=<name>`
- * itself (and `PAPPARDELLE_REPO`, to keep two repos' partners apart), since
- * Pappardelle doesn't start it.
+ * The attach partners, by key, with the tmux server and session each runs
+ * in. The supervision verbs read and type into these sessions there, since
+ * they aren't on the inner server.
  */
-export function partnerAgentStatusKey(
-	repoName: string,
-	name: string,
-	statusDir?: string,
-): string {
-	return readableHookStatusKey(repoName, name, statusDir);
+export function attachedPartnerSessions(
+	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
+): Map<string, PartnerAgentAttach> {
+	return new Map(
+		listPartnerAgents(config).flatMap(agent =>
+			agent.attach ? [[agent.name, agent.attach] as const] : [],
+		),
+	);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -118,12 +141,26 @@ export function validatePartnerAgents(
 
 		for (const field of [
 			'emoji',
+			'description',
 			'agent_profile',
 			'initialization_command',
 		] as const) {
 			if (raw[field] !== undefined && typeof raw[field] !== 'string')
 				errors.push(`${prefix}.${field}: must be a string`);
 		}
+
+		// It goes into the partner's MCP instructions, which Claude Code cuts
+		// off past about 3 KB.
+		const {description} = raw;
+		if (typeof description === 'string' && /[\r\n]/.test(description.trim()))
+			errors.push(`${prefix}.description: must be a single line`);
+		else if (
+			typeof description === 'string' &&
+			description.trim().length > MAX_DESCRIPTION_LENGTH
+		)
+			errors.push(
+				`${prefix}.description: must be at most ${MAX_DESCRIPTION_LENGTH} characters`,
+			);
 
 		const profile = raw['agent_profile'];
 		if (
@@ -151,6 +188,11 @@ export function validatePartnerAgents(
 				errors.push(`${prefix}.attach.${field}: required non-empty string`);
 		}
 
+		if (attach['tmux'] !== undefined && !isNonEmptyString(attach['tmux']))
+			errors.push(`${prefix}.attach.tmux: must be a non-empty string`);
+		if (attach['resize'] !== undefined && typeof attach['resize'] !== 'boolean')
+			errors.push(`${prefix}.attach.resize: must be a boolean`);
+
 		// Pappardelle launches nothing for an attach agent, so these would
 		// silently do nothing.
 		for (const field of ['agent_profile', 'initialization_command'] as const) {
@@ -162,16 +204,26 @@ export function validatePartnerAgents(
 	return errors;
 }
 
-function tmuxServerArgs(socket: string): string {
-	return socket.startsWith('/')
-		? `-S ${quoteLaunchValue(socket)}`
-		: `-L ${quoteLaunchValue(socket)}`;
+/** The tmux binary an attach partner's server runs, with `~/` expanded. */
+export function attachTmuxBinary(
+	attach: PartnerAgentAttach,
+	home = homedir(),
+): string | undefined {
+	const binary = attach.tmux?.trim();
+	if (!binary) return undefined;
+	return binary.startsWith('~/') ? path.join(home, binary.slice(2)) : binary;
+}
+
+/** The `-L name` or `-S path` words that name an attach partner's server. */
+export function attachServerArgs(attach: PartnerAgentAttach): string[] {
+	return [attach.socket.startsWith('/') ? '-S' : '-L', attach.socket];
 }
 
 /**
- * A nested tmux client on the agent's own server. `env -u TMUX` because the
- * pane already sits in the inner server, and tmux refuses to nest otherwise.
- * `=` makes the session target exact, so `bot` never matches `bot2`. The loop
+ * A tmux client on the agent's own server, as the program of the partner's
+ * agent pane or block. `env -u TMUX` because under the tmux backend the pane
+ * already sits in a tmux server, and tmux refuses to nest otherwise. `=`
+ * makes the session target exact, so `bot` never matches `bot2`. The loop
  * attaches again whenever the client ends: when the session is down (a bot
  * that restarts, or launchd that has not started it yet) the pane says so and
  * retries, so the row shows the bot as soon as it is back. Ctrl-C while it
@@ -180,11 +232,16 @@ function tmuxServerArgs(socket: string): string {
 export function buildAttachCommand(
 	name: string,
 	attach: PartnerAgentAttach,
+	home = homedir(),
 ): string {
-	const server = tmuxServerArgs(attach.socket);
-	const flag = attach.socket.startsWith('/') ? '-S' : '-L';
-	const message = `${name} is not running (tmux ${flag} ${attach.socket} has no session ${attach.session}). Retrying every 5s; Ctrl-C stops.`;
-	return `while :; do env -u TMUX tmux ${server} attach-session -t ${shellQuote(`=${attach.session}`)} 2>/dev/null || { printf '\\033[2J\\033[H%s\\n' ${shellQuote(message)}; sleep 5; }; done`;
+	const [flag, socket] = attachServerArgs(attach);
+	const binary = attachTmuxBinary(attach, home);
+	const pick = binary
+		? `t=${shellQuote(binary)}; [ -x "$t" ] || t=tmux; `
+		: 't=tmux; ';
+	const size = attach.resize ? '' : ' -f ignore-size';
+	const message = `${name} is not running (tmux ${flag} ${socket} has no session ${attach.session}). Retrying every 5s; Ctrl-C stops.`;
+	return `${pick}while :; do env -u TMUX "$t" ${flag} ${quoteLaunchValue(socket!)} attach-session${size} -t ${shellQuote(`=${attach.session}`)} 2>/dev/null || { printf '\\033[2J\\033[H%s\\n' ${shellQuote(message)}; sleep 5; }; done`;
 }
 
 /**
@@ -200,10 +257,10 @@ export function buildPartnerLaunchCommand(
 		skipPermissions: boolean;
 		sessionId?: string;
 		initializationCommand?: string;
-		/** The agent's `prompt_args` template, with `{prompt}` in it. */
-		promptArgs?: string;
 		/** Pass the companion rules at launch, as workspace_aware_agents does. */
 		rules?: boolean;
+		/** Claude's auto memory folder for this partner; see partnerMemoryDir. */
+		memoryDir?: string;
 	},
 ): string {
 	const parts = [agentProfile.command];
@@ -213,18 +270,19 @@ export function buildPartnerLaunchCommand(
 	let base =
 		parts.join(' ') +
 		renderAgentLaunchFlags(agentProfile) +
-		(options.rules ? agentRulesFlags(agentProfile.command) : '');
+		(options.rules ? agentRulesFlags(agentProfile.rulesArgs) : '');
 	if (agentProfile.isClaude) base += ` --name ${quoteLaunchValue(name)}`;
+	if (agentProfile.isClaude && options.memoryDir)
+		base += ` --settings ${shellQuote(JSON.stringify({autoMemoryDirectory: options.memoryDir}))}`;
 
 	const init = options.initializationCommand?.trim();
 	let launch = base;
 	if (init) {
 		const prefix = agentProfile.skillPrefix;
-		const prompt = shellQuote(init.startsWith(prefix) ? init : prefix + init);
-		const words = options.promptArgs?.includes('{prompt}')
-			? options.promptArgs.replace('{prompt}', () => prompt)
-			: prompt;
-		launch = `${base} ${words}`;
+		launch = `${base}${renderAgentPrompt(
+			init.startsWith(prefix) ? init : prefix + init,
+			agentProfile.promptArgs,
+		)}`;
 	}
 
 	const resumeArgs = options.sessionId
@@ -248,61 +306,80 @@ export function keptSessionKeys(
 	return keys;
 }
 
-/** How the TUI starts a partner agent's sessions. */
-export interface PartnerSessionLaunch {
-	/** The agent pane's launch line: the agent, or a nested attach. */
-	command: string;
-	worktreePath: string;
-	agentProfile: ResolvedAgentProfile;
-}
-
-export interface PartnerSessionDeps {
-	mainRepoRoot: string;
-	readSessionId: (name: string, agentProfile: string) => string | undefined;
-}
-
-/** Null when `name` is not a configured partner agent. */
-export function resolvePartnerSessionLaunch(
-	config: PappardelleConfig,
+/**
+ * Where a partner keeps its Claude auto memory. Claude Code gives every
+ * session in a repo one shared memory folder, so without this a partner
+ * would load what the sous-chef and every space's agent saved, and they
+ * would load what it saved: for a chat bot, things people told it. The
+ * folder is outside the repo, so nothing in it reaches a commit.
+ */
+export function partnerMemoryDir(
+	repoName: string,
 	name: string,
-	skipPermissions: boolean,
-	deps: PartnerSessionDeps = defaultPartnerSessionDeps(),
-): PartnerSessionLaunch | undefined {
+	home = homedir(),
+): string {
+	return path.join(
+		home,
+		'.pappardelle',
+		'repos',
+		repoName,
+		'agents',
+		name,
+		'memory',
+	);
+}
+
+/** How a partner agent's pane or block is started. */
+export type PartnerLaunch = {
+	/** The whole launch line: the agent, or the attach loop. */
+	command: string;
+	/** True for an attach partner: nothing of the agent's own is started. */
+	attached: boolean;
+	profile: ResolvedAgentProfile;
+	skipPermissions: boolean;
+	rules: boolean;
+	companionCommand: string;
+};
+
+/** Undefined when `name` is not a configured partner agent. */
+export function resolvePartnerLaunch(
+	config: PappardelleConfig,
+	repoName: string,
+	name: string,
+	sessionId: (agentProfile: string) => string | undefined,
+	home = homedir(),
+): PartnerLaunch | undefined {
 	const agent = findPartnerAgent(config, name);
 	if (!agent) return undefined;
 	// An empty string falls back, as `agent_profile: ''` does on a profile.
-	const agentProfileName =
-		agent.agent_profile || resolveAgentProfileName(config);
-	const agentProfile = getNamedAgentProfile(config, agentProfileName);
+	const profile = getNamedAgentProfile(
+		config,
+		agent.agent_profile || resolveAgentProfileName(config),
+	);
+	const skipPermissions = getDangerouslySkipPermissions(config);
+	const rules = workspaceAwareAgents(config);
 	const base = {
-		worktreePath: deps.mainRepoRoot,
-		agentProfile,
+		profile,
+		skipPermissions,
+		rules,
+		companionCommand: getCompanionCommand(config),
 	};
 	if (agent.attach)
-		return {...base, command: buildAttachCommand(name, agent.attach)};
-	const definition = config.agent_profiles?.[agentProfileName];
-	const promptArgs =
-		definition?.prompt_args ??
-		builtinAgentDefaults(definition ?? {command: agentProfile.command})
-			.prompt_args;
+		return {
+			...base,
+			attached: true,
+			command: buildAttachCommand(name, agent.attach, home),
+		};
 	return {
 		...base,
-		command: buildPartnerLaunchCommand(name, agentProfile, {
+		attached: false,
+		command: buildPartnerLaunchCommand(name, profile, {
 			skipPermissions,
-			sessionId: deps.readSessionId(name, agentProfile.name),
+			sessionId: sessionId(profile.name),
 			initializationCommand: agent.initialization_command,
-			promptArgs,
-			rules: workspaceAwareAgents(config),
+			rules,
+			memoryDir: partnerMemoryDir(repoName, name, home),
 		}),
-	};
-}
-
-function defaultPartnerSessionDeps(): PartnerSessionDeps {
-	const repoName = getRepoName();
-	return {
-		mainRepoRoot: getMainRepoRoot(),
-		readSessionId: (name, agentProfile) =>
-			readAgentSession(repoName, name, agentProfile),
 	};
 }
 
@@ -312,21 +389,38 @@ function defaultPartnerSessionDeps(): PartnerSessionDeps {
  */
 export function partnerAgentRows(
 	config: Pick<PappardelleConfig, 'agents' | 'default_emoji'> | null,
-	repoName: string,
 	mainRepoRoot: string | null,
-): Array<{
-	name: string;
-	statusKey: string;
-	worktreePath: string | null;
-	emoji?: string;
-}> {
+): Array<{name: string; worktreePath: string | null; emoji?: string}> {
 	return listPartnerAgents(config).map(agent => {
 		const emoji = agent.emoji ?? config?.default_emoji;
 		return {
 			name: agent.name,
-			statusKey: partnerAgentStatusKey(repoName, agent.name),
 			worktreePath: mainRepoRoot,
 			...(emoji === undefined ? {} : {emoji}),
 		};
 	});
+}
+
+/**
+ * Give each configured partner the identity a space gets when idow creates
+ * it. A partner has no idow run: without this a runtime that looks a space
+ * up by its stored names (tmux) can start nothing for it. A partner that has
+ * an identity keeps it, since its session may run under those names.
+ */
+export async function recordPartnerIdentities(
+	identities: Pick<SpaceIdentityDao, 'record'>,
+	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
+	space: {repo: string; mainRoot: string; socket: string},
+): Promise<void> {
+	for (const agent of listPartnerAgents(config)) {
+		// One at a time: the store takes one writer.
+		await identities.record(
+			newSpaceIdentity({
+				repo: space.repo,
+				key: agent.name,
+				worktreePath: space.mainRoot,
+				socket: space.socket,
+			}),
+		);
+	}
 }

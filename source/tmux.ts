@@ -2610,7 +2610,6 @@ export async function showInViewers(
 		}
 	}
 	let splitListing: string | undefined;
-	let partnerLaunch: PartnerSessionLaunch | undefined;
 	try {
 		const policies = await request.start();
 		// Complete session creation and command launch together so a superseded
