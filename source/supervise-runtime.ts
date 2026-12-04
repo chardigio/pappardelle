@@ -38,8 +38,13 @@ import {
 	submitPrompt,
 	typeAnswerText,
 } from './agent-send.ts';
-import type {TerminalBackend} from './backend-port.ts';
+import type {SpaceRef, TerminalBackend} from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
+import {
+	SEND_LOCK_TIMEOUT_MS,
+	SendLockTimeout,
+	withSendLock,
+} from './send-lock.ts';
 import {
 	defaultReadStdin,
 	type AgyQuotaResult,
@@ -305,6 +310,33 @@ export async function rearmSchedules(
 	}
 }
 
+// Hook wait (10s) + classifier (up to 60s with retry) + screen settles (~15s).
+const ANSWER_LOCK_HEADROOM_MS = 90_000;
+
+const answerLockLeaseMs = (sendLeaseMs: number): number =>
+	sendLeaseMs + SEND_LOCK_TIMEOUT_MS + ANSWER_LOCK_HEADROOM_MS;
+
+export async function withAnswerLock<T>(
+	space: SpaceRef,
+	task: () => Promise<T>,
+	options: {
+		leaseMs: number;
+		dir?: string;
+	},
+): Promise<T | 'busy'> {
+	try {
+		return await withSendLock(space, task, {
+			...options,
+			// Separate from send-locks so holdPrompt's send doesn't self-deadlock.
+			dir: options.dir ?? path.join(homedir(), '.pappardelle', 'answer-locks'),
+			timeoutMs: 0,
+		});
+	} catch (error) {
+		if (error instanceof SendLockTimeout) return 'busy';
+		throw error;
+	}
+}
+
 export function defaultSuperviseDeps(
 	resolveKey: (raw: string) => string,
 	backendName: TerminalBackendName,
@@ -456,6 +488,10 @@ export function defaultSuperviseDeps(
 			}
 		},
 		timers: () => timerBackend(backend),
+		withAnswerLock: async (key, task) =>
+			withAnswerLock(space(key), task, {
+				leaseMs: answerLockLeaseMs(runtime.sendLeaseMs),
+			}),
 		caller: callerFromEnv(process.env),
 		readStdin: defaultReadStdin,
 		out(text) {

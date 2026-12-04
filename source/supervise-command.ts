@@ -155,6 +155,14 @@ export type SuperviseDeps = {
 	/** What the chef chose in a relayed space, when its transcript shows it. */
 	relayAnswer: (relay: QuestionRelay) => Promise<string | null>;
 	timers: () => TimerBackend;
+	/**
+	 * Per-space lock around `answer` and `state --tabs`, so concurrent calls to
+	 * one space don't interleave keys. Returns `'busy'` when another call holds it.
+	 */
+	withAnswerLock: <T>(
+		key: string,
+		task: () => Promise<T>,
+	) => Promise<T | 'busy'>;
 	caller: string;
 	readStdin: () => string | undefined;
 	out: (text: string) => void;
@@ -1496,6 +1504,22 @@ async function answerSpace(
 	return 0;
 }
 
+async function runLocked(
+	key: string,
+	deps: SuperviseDeps,
+	task: () => Promise<number>,
+): Promise<number> {
+	const result = await deps.withAnswerLock(key, task);
+	if (result === 'busy') {
+		deps.err(
+			`Another answer or tab read for ${key} is already running; nothing was pressed. Wait for it to finish before trying again`,
+		);
+		return 1;
+	}
+
+	return result;
+}
+
 async function execute(
 	command: Exclude<SuperviseCommand, {verb: 'help'}>,
 	deps: SuperviseDeps,
@@ -1531,22 +1555,27 @@ async function execute(
 
 		case 'state': {
 			const key = deps.resolveKey(command.key);
-			const read = await readReport(key, deps);
-			if (isNotAsked(read)) return reportNotAsked(read, deps);
-			const report = withDeferredSchedules(read, deps.store().list());
-			const tabs = command.tabs
-				? await readQuestionTabs(key, report, deps)
-				: undefined;
-			if (isNotAsked(tabs)) return reportNotAsked(tabs, deps);
-			deps.out(
-				command.json
-					? JSON.stringify({...report, ...(tabs ? {tabs} : {})}, null, 2)
-					: [
-							formatState(report),
-							...(tabs ?? []).slice(1).map(tab => formatQuestion(tab)),
-						].join('\n'),
-			);
-			return 0;
+			const run = async (): Promise<number> => {
+				const read = await readReport(key, deps);
+				if (isNotAsked(read)) return reportNotAsked(read, deps);
+				const report = withDeferredSchedules(read, deps.store().list());
+				const tabs = command.tabs
+					? await readQuestionTabs(key, report, deps)
+					: undefined;
+				if (isNotAsked(tabs)) return reportNotAsked(tabs, deps);
+				deps.out(
+					command.json
+						? JSON.stringify({...report, ...(tabs ? {tabs} : {})}, null, 2)
+						: [
+								formatState(report),
+								...(tabs ?? []).slice(1).map(tab => formatQuestion(tab)),
+							].join('\n'),
+				);
+				return 0;
+			};
+
+			if (!command.tabs) return run();
+			return runLocked(key, deps, run);
 		}
 
 		case 'wait': {
@@ -1593,15 +1622,17 @@ async function execute(
 			}
 
 			const key = deps.resolveKey(command.key);
-			const before = await readReport(key, deps);
-			if (isNotAsked(before)) return reportNotAsked(before, deps);
-			const relay = await claimRelay(key, before, deps);
-			if (relay === 'refused') return 1;
-			try {
-				return await answerSpace(command, key, before, deps, log);
-			} finally {
-				if (relay) await releaseRelay(relay, deps);
-			}
+			return runLocked(key, deps, async () => {
+				const before = await readReport(key, deps);
+				if (isNotAsked(before)) return reportNotAsked(before, deps);
+				const relay = await claimRelay(key, before, deps);
+				if (relay === 'refused') return 1;
+				try {
+					return await answerSpace(command, key, before, deps, log);
+				} finally {
+					if (relay) await releaseRelay(relay, deps);
+				}
+			});
 		}
 
 		case 'relay': {

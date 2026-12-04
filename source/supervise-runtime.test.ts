@@ -239,3 +239,30 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 		PAPPARDELLE_TMUX_SOCKET: 'inner-test',
 	});
 });
+
+test('defaultSuperviseDeps refuses concurrent answers on one space and allows different spaces', async () => {
+	const state = testState();
+	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+	let entered!: () => void;
+	let release!: () => void;
+	const inside = new Promise<void>(resolve => {
+		entered = resolve;
+	});
+	const done = new Promise<void>(resolve => {
+		release = resolve;
+	});
+
+	const first = deps.withAnswerLock('STA-1', async () => {
+		entered();
+		await done;
+		return 'ok';
+	});
+	await inside;
+
+	expect(await deps.withAnswerLock('STA-1', async () => 'second')).toBe('busy');
+	expect(await deps.withAnswerLock('STA-2', async () => 'other')).toBe('other');
+
+	release();
+	expect(await first).toBe('ok');
+	expect(await deps.withAnswerLock('STA-1', async () => 'after')).toBe('after');
+});

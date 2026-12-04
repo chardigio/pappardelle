@@ -411,7 +411,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_question_tabs',
 		description:
-			'Read every question of a multi-question AskUserQuestion dialog in a space. It presses Right through the tabs and Left back to the first, so the dialog ends where it started',
+			'Read every question of a multi-question AskUserQuestion dialog in a space. It presses Right through the tabs and Left back to the first, so the dialog ends where it started. Refuses if an answer or another tab read is already running on the same space',
 		inputSchema: {key},
 		toCli: ({key}) => ({args: ['state', key, '--tabs', '--json']}),
 	}),
@@ -486,7 +486,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_answer',
 		description:
-			"Answer a permission prompt or question in a space's agent: an option number, several options on a multi-select question (ticked, then confirmed with Submit or Next), typed text into a question's free-text row, or keys. Each step is checked on screen, and an answer the agent didn't take fails rather than reporting success. A multi-question dialog takes one call per question, then option 1 on its review step to submit. Approving once goes through when the call stays inside the space: its worktree, the temp directories, isolated tmux sockets and local git. File edits, writes and reads are judged by their path; commands and other tools also pass a model check that holds anything sending secrets off the machine or reaching outside the space. Hard stops (deploys, cloud CLIs, publishes, sudo, deletes outside the space, pushes to main, agent config) and a no from the check are held: the prompt is declined, the agent is told to carry on, and the hold waits in space_holds for the user. Say each hold in one line. Choosing \"Yes, and don't ask again\" is an error; choose the plain Yes",
+			"Answer a permission prompt or question in a space's agent: an option number, several options on a multi-select question (ticked, then confirmed with Submit or Next), typed text into a question's free-text row, or keys. Each step is checked on screen, and an answer the agent didn't take fails rather than reporting success. A multi-question dialog takes one call per question in sequence, waiting for each result to succeed before making the next call (never in parallel to the same space; concurrent calls to one space are refused, and a failure can leave the dialog on the same tab so re-read space_state before advancing), then option 1 on its review step to submit. Approving once goes through when the call stays inside the space: its worktree, the temp directories, isolated tmux sockets and local git. File edits, writes and reads are judged by their path; commands and other tools also pass a model check that holds anything sending secrets off the machine or reaching outside the space. Hard stops (deploys, cloud CLIs, publishes, sudo, deletes outside the space, pushes to main, agent config) and a no from the check are held: the prompt is declined, the agent is told to carry on, and the hold waits in space_holds for the user. Say each hold in one line. Choosing \"Yes, and don't ask again\" is an error; choose the plain Yes",
 		inputSchema: {
 			key,
 			option: z
