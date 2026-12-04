@@ -46,6 +46,10 @@ export type PermissionPrompt = {
 	subagentBanner?: {vimInsert: boolean};
 	/** The files a Codex patch would change, as absolute paths. */
 	files?: string[];
+	/** Set for Claude's ExitPlanMode plan-approval dialog. */
+	kind?: 'plan_approval';
+	/** Plan file path shown in ExitPlanMode's `ctrl+g to edit` footer. */
+	planPath?: string;
 	/**
 	 * The prompt is taller than the agent's screen and its top is cut off (or
 	 * agy hid lines inside the command block): the full call cannot be read.
@@ -181,6 +185,13 @@ const RULE = /^\s*[─━]{8,}\s*$/;
 const INPUT_RULE = /^\s*[─━]{8,}/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
 const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) .+\?\s*$/;
+const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
+const PLAN_APPROVAL_QUESTION =
+	/^Claude has written up a plan and is ready to execute\.\s+Would you like to proceed\?$/;
+const PLAN_APPROVAL_OPTION = /^Yes,\s+(?:and\b|clear context\b|auto-accept\b)/i;
+const PLAN_APPROVAL_ONCE = /^Yes,\s+(?:proceed|manually approve edits)$/i;
+const PLAN_APPROVAL_HINT = /^\s*shift\+tab\b/i;
+const PLAN_APPROVAL_FOOTER = /^\s*ctrl\+g to edit\b/i;
 const OPTION = /^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$/;
 // Claude's working line: `* Caramelizing… (5s · thinking)`, and for its
 // first seconds just `· Warping…`. The line after a turn, `✻ Cogitated for
@@ -821,6 +832,202 @@ function parseAgySubagentBanner(
 	};
 }
 
+function planOptionKind(label: string): OptionKind {
+	if (PLAN_APPROVAL_ONCE.test(label)) return 'approve_once';
+	if (PLAN_APPROVAL_OPTION.test(label)) return 'approve_always';
+	if (/^No\b/.test(label)) return 'deny';
+	return 'other';
+}
+
+/**
+ * Stable identity for a permission prompt across pre-press checks, settlement
+ * and watch cursors. Excludes `selected` so highlight-only digit presses do
+ * not look like a new prompt.
+ */
+export function permissionIdentity(
+	permission: PermissionPrompt | null | undefined,
+): unknown[] | null {
+	if (!permission) return null;
+	return [
+		permission.kind ?? null,
+		permission.tool,
+		permission.subagent,
+		permission.description,
+		permission.planPath ?? null,
+		permission.question,
+		permission.command,
+		permission.options.map(option => [option.number, option.label]),
+	];
+}
+
+/**
+ * Claude Code's ExitPlanMode dialog: anchored at the bottom of the screen so
+ * quoted plan text in scrollback or a Bash command box can never shadow a live
+ * tool permission prompt or question dialog.
+ */
+function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
+	const leadAt = lastIndex(lines, line => PLAN_APPROVAL_LEAD.test(line));
+	if (leadAt === -1) return null;
+	// A real ExitPlanMode dialog sits directly under its top divider rule.
+	const aboveLead = lastIndex(
+		lines.slice(0, leadAt),
+		line => line.trim() !== '',
+	);
+	if (aboveLead === -1 || !RULE.test(lines[aboveLead]!)) return null;
+
+	let questionEnd = -1;
+	const questionParts: string[] = [];
+	for (
+		let index = leadAt;
+		index < Math.min(lines.length, leadAt + 4);
+		index++
+	) {
+		const trimmed = lines[index]!.trim();
+		if (
+			!trimmed ||
+			RULE.test(lines[index]!) ||
+			INPUT_RULE.test(lines[index]!) ||
+			OPTION.test(lines[index]!)
+		) {
+			break;
+		}
+
+		questionParts.push(trimmed);
+		if (trimmed.endsWith('?')) {
+			questionEnd = index;
+			break;
+		}
+	}
+
+	if (questionEnd === -1) return null;
+	const question = questionParts.join(' ');
+	if (!PLAN_APPROVAL_QUESTION.test(question)) return null;
+
+	const firstOptionRel = lines
+		.slice(questionEnd + 1)
+		.findIndex(line => line.trim() !== '');
+	if (firstOptionRel === -1) return null;
+	const firstOptionAt = questionEnd + 1 + firstOptionRel;
+	if (!/^\s*(?:❯\s*)?1\.\s/.test(lines[firstOptionAt]!)) return null;
+
+	// Require a footer or bottom rule so a menu truncated off the bottom of the
+	// screen is never treated as complete.
+	let stopAt = lines.length;
+	for (let index = firstOptionAt; index < lines.length; index++) {
+		const line = lines[index]!;
+		if (
+			isOptionStop(line) ||
+			PLAN_APPROVAL_FOOTER.test(line) ||
+			INPUT_RULE.test(line)
+		) {
+			stopAt = index;
+			break;
+		}
+	}
+
+	if (stopAt === lines.length) return null;
+
+	// Fail closed: only the edit footer (which may wrap across lines in narrow
+	// panes), at most one bottom session rule, and blank lines may follow.
+	const footerLines: string[] = [];
+	let inFooter = false;
+	let sawRule = false;
+	for (const line of lines.slice(stopAt)) {
+		if (!line.trim()) {
+			inFooter = false;
+			continue;
+		}
+
+		if (
+			PLAN_APPROVAL_FOOTER.test(line) &&
+			footerLines.length === 0 &&
+			!sawRule
+		) {
+			inFooter = true;
+			footerLines.push(line.trim());
+			continue;
+		}
+
+		if (INPUT_RULE.test(line) && !sawRule) {
+			sawRule = true;
+			inFooter = false;
+			continue;
+		}
+
+		if (
+			inFooter &&
+			/^\s+\S/.test(line) &&
+			!isOptionStop(line) &&
+			!OPTION.test(line) &&
+			!PROMPT_QUESTION.test(line)
+		) {
+			footerLines.push(line.trim());
+			continue;
+		}
+
+		return null;
+	}
+
+	let planPath = '';
+	const sepIndex = footerLines.findIndex(line => line.includes('·'));
+	if (sepIndex !== -1) {
+		const firstPart = footerLines[sepIndex]!.slice(
+			footerLines[sepIndex]!.indexOf('·') + 1,
+		).trim();
+		planPath = [firstPart, ...footerLines.slice(sepIndex + 1)].join('');
+	}
+
+	const optionLines: string[] = [];
+	let inHint = false;
+	for (const line of lines.slice(firstOptionAt, stopAt)) {
+		if (OPTION.test(line)) {
+			inHint = false;
+			optionLines.push(line);
+			continue;
+		}
+
+		if (PLAN_APPROVAL_HINT.test(line)) {
+			inHint = true;
+			continue;
+		}
+
+		if (inHint) {
+			if (!line.trim()) inHint = false;
+			continue;
+		}
+
+		optionLines.push(line);
+	}
+
+	const options = readOptions(optionLines, 0, {joinWrapped: true}).map(
+		option => ({
+			...option,
+			kind: planOptionKind(option.label),
+		}),
+	);
+	if (
+		options.length === 0 ||
+		options.length > 9 ||
+		!options.every((option, index) => option.number === index + 1) ||
+		options.filter(option => option.selected).length !== 1
+	) {
+		return null;
+	}
+
+	return {
+		kind: 'plan_approval',
+		tool: 'Plan approval',
+		subagent: null,
+		description: '',
+		command: '',
+		...(planPath ? {planPath} : {}),
+		question,
+		options,
+		choose: 'digit',
+		cutOff: false,
+	};
+}
+
 function parsePermission(
 	lines: string[],
 	raw: string[],
@@ -831,6 +1038,8 @@ function parsePermission(
 	if (agy) return agy;
 	const agySubagent = parseAgySubagentBanner(lines, raw);
 	if (agySubagent) return agySubagent;
+	const planApproval = parseClaudePlanApproval(lines);
+	if (planApproval) return planApproval;
 	const questionAt = lastIndex(lines, line => PROMPT_QUESTION.test(line));
 	if (questionAt === -1) return null;
 	const options = readOptions(lines, questionAt + 1, {joinWrapped: true});

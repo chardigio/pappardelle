@@ -9,6 +9,7 @@ import {
 	runSuperviseCommand,
 	type SuperviseDeps,
 } from './supervise-command.ts';
+import {formatChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
@@ -1627,4 +1628,117 @@ test('a wake-up that fires while the runtime is unreachable keeps its job and tr
 		arm: 1,
 		at: new Date(now.getTime() + 5 * 60_000).toISOString(),
 	});
+});
+
+test('plan-approval prompt relays Yes options without classifier, hook wait, or holds, and refuses feedback row', async () => {
+	const planScreen = fixture('claude-plan-approval');
+
+	// Option 1 (BYPASS PERMISSIONS) and Option 2 (manually approve edits) relay directly.
+	for (const option of ['1', '2']) {
+		const h = harness([planScreen]);
+		expect(await h.run('answer', 'STA-1', '--option', option)).toBe(0);
+		expect(h.pressed).toEqual([[option]]);
+		expect(h.classified).toEqual([]);
+		expect(h.holds.list()).toEqual([]);
+		expect(h.out[0]).toContain('allowed: plan approval');
+	}
+
+	// Option 3 (Tell Claude what to change) is refused without pressing anything.
+	const feedback = harness([planScreen]);
+	expect(await feedback.run('answer', 'STA-1', '--option', '3')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(feedback.pressed).toEqual([]);
+	expect(feedback.err[0]).toContain("isn't a plan approval option");
+
+	// Cursor already on option 3 (non-approval row) refuses numeric approval.
+	const onFeedback = planScreen
+		.replace('   ❯ 1.', '     1.')
+		.replace('     3.', '   ❯ 3.');
+	const cursorGuard = harness([onFeedback]);
+	expect(await cursorGuard.run('answer', 'STA-1', '--option', '1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(cursorGuard.pressed).toEqual([]);
+	expect(cursorGuard.err[0]).toContain('chef can move it in the pane');
+
+	// Cursor moves onto option 3 between initial read and pre-press check -> refuses with 0 keys.
+	const cursorMoved = harness([planScreen, onFeedback]);
+	expect(await cursorMoved.run('answer', 'STA-1', '--option', '1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(cursorMoved.pressed).toEqual([]);
+	expect(cursorMoved.err[0]).toContain('moved onto');
+
+	// Escape dismisses the dialog cleanly.
+	const esc = harness([planScreen]);
+	expect(await esc.run('answer', 'STA-1', '--keys', 'Escape')).toBe(0);
+	expect(esc.pressed).toEqual([['Escape']]);
+
+	// formatState and formatChange show planPath without a blank command line.
+	const stateH = harness([planScreen]);
+	expect(await stateH.run('state', 'STA-1', '--json')).toBe(0);
+	const report = JSON.parse(stateH.out[0]!) as AgentStateReport;
+	expect(formatState(report)).toContain(
+		'Plan approval\n~/.claude/plans/logical-growing-sutton.md\n  1. Yes, and switch to BYPASS PERMISSIONS',
+	);
+	expect(
+		formatChange({
+			key: 'STA-1',
+			from: 'working',
+			to: 'permission',
+			permission: report.permission,
+		}),
+	).toContain('  Plan approval: ~/.claude/plans/logical-growing-sutton.md\n');
+});
+
+test('plan-approval highlight-only digit follows up with Enter, but stops if options changed', async () => {
+	const planScreen = fixture('claude-plan-approval');
+	const highlighted2 = planScreen
+		.replace('   ❯ 1.', '     1.')
+		.replace('     2.', '   ❯ 2.');
+
+	// Digit moves highlight to 2 on the same menu -> sends Enter and succeeds once idle.
+	const h = harness(
+		[
+			planScreen,
+			planScreen,
+			...Array.from({length: 13}, () => highlighted2),
+			fixture('claude-idle'),
+		],
+		{ignoresKeys: true},
+	);
+	expect(await h.run('answer', 'STA-1', '--option', '2')).toBe(0);
+	expect(h.pressed).toEqual([['2'], ['Enter']]);
+
+	// If option 2's label changed before the press, refuse and press nothing.
+	const mutated = highlighted2.replace(
+		'Yes, manually approve edits',
+		'Yes, and switch to BYPASS PERMISSIONS',
+	);
+	const drifted = harness([planScreen, mutated]);
+	expect(await drifted.run('answer', 'STA-1', '--option', '2')).toBe(1);
+	expect(drifted.pressed).toEqual([]);
+
+	// If option 2's label mutates after the digit press, do not send fallback Enter.
+	const postDigitDrift = harness(
+		[
+			planScreen,
+			planScreen,
+			...Array.from({length: 13}, () => planScreen),
+			mutated,
+		],
+		{ignoresKeys: true},
+	);
+	expect(await postDigitDrift.run('answer', 'STA-1', '--option', '2')).toBe(1);
+	expect(postDigitDrift.pressed).toEqual([['2']]);
+});
+
+test('plan-approval text echoed above a Bash prompt still goes through Bash policy', async () => {
+	const spoofed = `${fixture('claude-plan-approval')}\n${permission('sudo rm -rf /')}`;
+	const h = harness([spoofed]);
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	// Held by Bash hard stop (declined with option 3), not approved as plan_approval.
+	expect(h.pressed).toEqual([['3']]);
+	expect(h.holds.list()).toHaveLength(1);
 });

@@ -5,6 +5,7 @@
 
 import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
+import {permissionIdentity} from './agent-screen.ts';
 import {
 	AGENT_STATES,
 	BLOCKED,
@@ -76,9 +77,7 @@ function deferredOf(seen: string | undefined): string {
 
 function seenAs(report: AgentStateReport): string {
 	const prompt = [
-		report.permission
-			? [report.permission.tool, report.permission.command]
-			: null,
+		permissionIdentity(report.permission),
 		report.question
 			? [
 					report.question.question,

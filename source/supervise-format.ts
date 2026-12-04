@@ -98,9 +98,10 @@ export function formatState(report: AgentStateReport): string {
 		`${report.key}: ${report.state}${report.app ? ` (${report.app})` : ''}`,
 	];
 	if (report.permission) {
+		const detail = report.permission.planPath ?? report.permission.command;
 		lines.push(
 			permissionTitle(report.permission),
-			report.permission.command,
+			...(detail ? [detail] : []),
 			formatOptions(report.permission.options),
 		);
 	}
@@ -131,8 +132,9 @@ export function formatState(report: AgentStateReport): string {
 export function formatChange(change: SpaceChange): string {
 	const lines = [`${change.key}: ${change.from ?? 'new'} -> ${change.to}`];
 	if (change.permission) {
+		const detail = change.permission.planPath ?? change.permission.command;
 		lines.push(
-			`  ${permissionTitle(change.permission)}: ${change.permission.command}`,
+			`  ${permissionTitle(change.permission)}${detail ? `: ${detail}` : ''}`,
 			formatOptions(change.permission.options),
 		);
 	}

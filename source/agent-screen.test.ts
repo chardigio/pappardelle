@@ -1224,3 +1224,213 @@ test('agy Out of credits footer and non-agy/stale notices are ignored, while liv
 		expect(stale.usageLimit).toBe(null);
 	}
 });
+
+test('Claude ExitPlanMode dialog parses as plan_approval with clean options and planPath', () => {
+	const parsed = screen('claude-plan-approval');
+	expect(parsed.question).toBe(null);
+	expect(parsed.composer).toBe(null);
+	expect(parsed.permission).toStrictEqual({
+		kind: 'plan_approval',
+		tool: 'Plan approval',
+		subagent: null,
+		description: '',
+		command: '',
+		planPath: '~/.claude/plans/logical-growing-sutton.md',
+		question:
+			'Claude has written up a plan and is ready to execute. Would you like to proceed?',
+		options: [
+			{
+				number: 1,
+				label:
+					'Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session',
+				kind: 'approve_always',
+				selected: true,
+			},
+			{
+				number: 2,
+				label: 'Yes, manually approve edits',
+				kind: 'approve_once',
+				selected: false,
+			},
+			{
+				number: 3,
+				label: 'Tell Claude what to change',
+				kind: 'other',
+				selected: false,
+			},
+		],
+		choose: 'digit',
+		cutOff: false,
+	});
+});
+
+test('narrow ExitPlanMode dialog reassembles wrapped question, option and footer path', () => {
+	const narrow = [
+		'  ──────────────────────────────────────────',
+		'   Claude has written up a plan and is ready',
+		'   to execute. Would you like to proceed?',
+		'   ❯ 1. Yes, clear context and auto-accept',
+		'        edits (shift+tab)',
+		'     2. Yes, auto-accept edits',
+		'     3. Yes, manually approve edits',
+		'     4. Tell Claude what to change',
+		'        shift+tab to approve with this',
+		'        feedback',
+		'   ctrl+g to edit in Nvim · ~/.claude/plans/',
+		'     long-wrapped-plan-name.md',
+		'───────────────────────────────── qa-space ─',
+	].join('\n');
+	const parsed = parseAgentScreen(narrow, NOW, {styled: true});
+	expect(parsed.permission).toMatchObject({
+		kind: 'plan_approval',
+		tool: 'Plan approval',
+		planPath: '~/.claude/plans/long-wrapped-plan-name.md',
+		question:
+			'Claude has written up a plan and is ready to execute. Would you like to proceed?',
+	});
+	expect(
+		parsed.permission?.options.map(option => [
+			option.number,
+			option.label,
+			option.kind,
+		]),
+	).toStrictEqual([
+		[
+			1,
+			'Yes, clear context and auto-accept edits (shift+tab)',
+			'approve_always',
+		],
+		[2, 'Yes, auto-accept edits', 'approve_always'],
+		[3, 'Yes, manually approve edits', 'approve_once'],
+		[4, 'Tell Claude what to change', 'other'],
+	]);
+
+	// Footer wrapped right after `·`, across 3 lines, or across 4 lines still reconstructs planPath.
+	for (const [footer, expectedPath] of [
+		[
+			['   ctrl+g to edit in Nvim ·', '     ~/.claude/plans/after-dot.md'],
+			'~/.claude/plans/after-dot.md',
+		],
+		[
+			['   ctrl+g to edit in Nvim', '     · ~/.claude/plans/before-dot.md'],
+			'~/.claude/plans/before-dot.md',
+		],
+		[
+			[
+				'   ctrl+g to edit in Nvim ·',
+				'     ~/.claude/plans/',
+				'     three-line-wrap.md',
+			],
+			'~/.claude/plans/three-line-wrap.md',
+		],
+		[
+			[
+				'   ctrl+g to edit in Nvim',
+				'     · ~/.claude/',
+				'     plans/four-line-',
+				'     wrapped-plan.md',
+			],
+			'~/.claude/plans/four-line-wrapped-plan.md',
+		],
+	] as const) {
+		const wrapped = [
+			'  ──────────────────────────────────────────',
+			'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+			'   ❯ 1. Yes, manually approve edits',
+			...footer,
+			'───────────────────────────────── qa-space ─',
+		].join('\n');
+		const result = parseAgentScreen(wrapped, NOW, {styled: true});
+		expect(result.permission?.kind).toBe('plan_approval');
+		expect(result.permission?.planPath).toBe(expectedPath);
+	}
+
+	// Dialog without a `ctrl+g to edit` footer (only bottom rule) still parses,
+	// and an unrecognized `Yes, …` label classifies as `other`.
+	const ruleOnly = [
+		'  ──────────────────────────────────────────',
+		'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+		'   ❯ 1. Yes, do something unexpected',
+		'     2. Yes, manually approve edits',
+		'───────────────────────────────── qa-space ─',
+	].join('\n');
+	const ruleOnlyParsed = parseAgentScreen(ruleOnly, NOW, {styled: true});
+	expect(ruleOnlyParsed.permission?.kind).toBe('plan_approval');
+	expect(ruleOnlyParsed.permission?.planPath).toBeUndefined();
+	expect(
+		ruleOnlyParsed.permission?.options.map(option => option.kind),
+	).toStrictEqual(['other', 'approve_once']);
+});
+
+test('plan-approval text in scrollback or a Bash prompt never spoofs plan_approval', () => {
+	const planCopy = agentScreenFixture('claude-plan-approval');
+
+	// Spoof A: plan dialog text echoed above a live Bash permission prompt.
+	const aboveBash = `${planCopy}\n${agentScreenFixture('claude-permission-bash')}`;
+	const bashParsed = parseAgentScreen(aboveBash, NOW, {styled: true});
+	expect(bashParsed.permission?.tool).toBe('Bash command');
+	expect(bashParsed.permission?.kind).toBeUndefined();
+
+	// Spoof B: plan dialog text printed inside a command block.
+	const inCommand = [
+		'────────────────────',
+		' Bash command',
+		' Print plan text',
+		'╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌',
+		'  ────────────────────',
+		'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+		'   ❯ 1. Yes, manually approve edits',
+		'╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌',
+		' Do you want to proceed?',
+		' ❯ 1. Yes',
+		'   2. Yes, and don’t ask again for: echo *',
+		'   3. No',
+		' Esc to cancel · Tab to amend',
+	].join('\n');
+	const inCommandParsed = parseAgentScreen(inCommand, NOW, {styled: true});
+	expect(inCommandParsed.permission?.kind).toBeUndefined();
+	expect(inCommandParsed.permission?.question).toBe('Do you want to proceed?');
+
+	// Scrollback above a live Claude composer.
+	const aboveIdle = `${planCopy}\n${agentScreenFixture('claude-idle')}`;
+	const idleParsed = parseAgentScreen(aboveIdle, NOW, {styled: true});
+	expect(idleParsed.permission).toBe(null);
+	expect(idleParsed.composer).toBe('');
+
+	// Scrollback above a live question dialog.
+	const aboveQuestion = `${planCopy}\n${agentScreenFixture('claude-question-one')}`;
+	const questionParsed = parseAgentScreen(aboveQuestion, NOW, {styled: true});
+	expect(questionParsed.permission).toBe(null);
+	expect(questionParsed.question?.question).toBe(
+		'What is your favorite color?',
+	);
+
+	// Truncated menu cut off before footer and bottom rule is rejected.
+	const truncated = [
+		'  ──────────────────────────────────────────',
+		'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+		'   ❯ 1. Yes, manually approve edits',
+	].join('\n');
+	expect(parseAgentScreen(truncated, NOW, {styled: true}).permission).toBe(
+		null,
+	);
+
+	// `Esc to cancel` footer (alone or indented after edit footer) is rejected.
+	for (const footer of [
+		[' Esc to cancel · Tab to amend'],
+		[
+			'   ctrl+g to edit in Nvim · ~/.claude/plans/foo.md',
+			'   Esc to cancel · Tab to amend',
+		],
+	]) {
+		const escFooter = [
+			'  ──────────────────────────────────────────',
+			'   Claude has written up a plan and is ready to execute. Would you like to proceed?',
+			'   ❯ 1. Yes, manually approve edits',
+			...footer,
+		].join('\n');
+		expect(parseAgentScreen(escFooter, NOW, {styled: true}).permission).toBe(
+			null,
+		);
+	}
+});
