@@ -1,8 +1,8 @@
 // The real dependencies of the supervision verbs: this machine's tmux, clock,
 // timers and environment. Read once here, so the verbs stay testable.
 
-import {execFile, spawnSync} from 'node:child_process';
-import {realpathSync} from 'node:fs';
+import {execFile, spawn, spawnSync} from 'node:child_process';
+import {readFileSync, realpathSync} from 'node:fs';
 import {homedir, tmpdir, userInfo} from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
@@ -11,6 +11,7 @@ import type {AgentStateReport} from './agent-state.ts';
 import {classifyWithConfig} from './approve-classifier.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import {newHoldId} from './holds.ts';
+import {answerInTranscript, newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
 	getMainRepoRoot,
@@ -27,7 +28,7 @@ import {
 	type TimerBackend,
 	type TimerContext,
 } from './schedule-timers.ts';
-import type {SpaceStateDao} from './space-state.ts';
+import {findSpaceTranscript, type SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
 import {keyName} from './agent-keys.ts';
@@ -311,6 +312,8 @@ export function defaultSuperviseDeps(
 		claudeStatus,
 		schedules,
 		holds,
+		questionRelays,
+		agentSessions,
 		programStatus,
 		spaceIdentities,
 		spaceState,
@@ -320,6 +323,8 @@ export function defaultSuperviseDeps(
 		| 'claudeStatus'
 		| 'schedules'
 		| 'holds'
+		| 'questionRelays'
+		| 'agentSessions'
 		| 'programStatus'
 		| 'spaceIdentities'
 		| 'spaceState'
@@ -420,6 +425,36 @@ export function defaultSuperviseDeps(
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId,
+		relays: () => questionRelays,
+		newRelayGroup: newRelayGroupId,
+		spawnRelayWatch(group) {
+			spawn(
+				process.execPath,
+				[...selfLaunchArgs(), 'relay', '--watch', group],
+				{
+					detached: true,
+					stdio: 'ignore',
+					env: {...process.env, ...runtime.detachedEnv()},
+				},
+			).unref();
+		},
+		async relayAnswer(relay) {
+			const load = readConfig();
+			const transcript = await findSpaceTranscript({
+				issueKey: relay.key,
+				worktreePath: worktreeOf(relay.key),
+				state: spaceState.read(relay.key),
+				agentSessions,
+				config: load.kind === 'valid' ? load.config : null,
+			});
+			if (transcript?.format !== 'claude') return null;
+			try {
+				return answerInTranscript(readFileSync(transcript.file, 'utf8'), relay);
+			} catch (error) {
+				log.warn(`Could not read ${relay.key}'s transcript`, error as Error);
+				return null;
+			}
+		},
 		timers: () => timerBackend(backend),
 		caller: callerFromEnv(process.env),
 		readStdin: defaultReadStdin,

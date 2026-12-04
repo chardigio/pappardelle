@@ -5,6 +5,7 @@ import type {SuperviseEntry} from '../../source/supervise-log.ts';
 import type {ProgramStatusDao} from '../../source/program-status-monitor.ts';
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
+import {memoryRelays} from './memory-relays.ts';
 import {idowIdentities} from './state.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX, readStatus} from './tmux-status.ts';
@@ -81,6 +82,13 @@ export function superviseDeps(
 		store: () => unreachable('store is not stubbed'),
 		holds: () => unreachable('holds is not stubbed'),
 		newHoldId: () => unreachable('newHoldId is not stubbed'),
+		relays: (() => {
+			const relays = memoryRelays();
+			return () => relays;
+		})(),
+		newRelayGroup: () => 'r1',
+		spawnRelayWatch: () => unreachable('spawnRelayWatch is not stubbed'),
+		relayAnswer: async () => null,
 		timers: () => unreachable('timers is not stubbed'),
 		caller: 'main',
 		readStdin: () => undefined,

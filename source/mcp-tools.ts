@@ -109,6 +109,7 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_wait',
 	'space_watch',
 	'space_answer',
+	'space_relay',
 	'space_holds',
 	'space_queue',
 	'space_schedule',
@@ -527,6 +528,18 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				...(keys ?? []).flatMap(name => ['--keys', name]),
 			],
 		}),
+	}),
+	defineTool({
+		name: 'space_relay',
+		description:
+			"Before you ask the user about other spaces' questions or permission prompts in your own question dialog, record which spaces you are relaying: call it with every space key the dialog will hold, right before asking. Each space gets a header; use it as that question's header. If the user ends every one of them in its own space instead, Pappardelle dismisses your dialog and tells you what happened in each. Answering a relayed space whose prompt already ended there fails and says what happened, so drop that relay rather than answer again",
+		inputSchema: {
+			keys: z
+				.array(z.string())
+				.min(1)
+				.describe('Every space your question dialog holds a question for'),
+		},
+		toCli: ({keys}) => ({args: ['relay', ...keys]}),
 	}),
 	defineTool({
 		name: 'space_holds',

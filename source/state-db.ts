@@ -252,6 +252,25 @@ const MIGRATIONS: string[] = [
 	// The command a `companion run` split was opened with, which brings it back
 	// after a restart when it left no record.
 	`ALTER TABLE resume_panes ADD COLUMN command TEXT`,
+	// The question relays the sous-chef has open: one per space.
+	`CREATE TABLE question_relays (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		group_id TEXT NOT NULL,
+		header TEXT NOT NULL,
+		fingerprint TEXT NOT NULL,
+		question TEXT NOT NULL,
+		state TEXT NOT NULL CHECK (state IN ('open', 'answering', 'answered', 'resolved')),
+		since TEXT,
+		outcome TEXT CHECK (outcome IN ('closed', 'exited')),
+		told INTEGER CHECK (told IN (0, 1)),
+		created_at TEXT NOT NULL,
+		dialog_ended_at TEXT,
+		PRIMARY KEY (repo, key),
+		CHECK ((state = 'answering') = (since IS NOT NULL)),
+		CHECK ((state = 'resolved') = (outcome IS NOT NULL)),
+		CHECK ((state = 'resolved') = (told IS NOT NULL))
+	) STRICT`,
 ];
 
 let defaultPathForTests: string | undefined;

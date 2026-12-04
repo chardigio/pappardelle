@@ -1,0 +1,40 @@
+❯ Use the AskUserQuestion tool to
+  ask one question, header "Plan",
+  question text "Which rollout
+  plan should we use for the
+  database migration this
+  weekend?", with options labelled
+  exactly "Blue green deploy with
+  a full traffic switch at
+  midnight" (description "Two
+  stacks, switch DNS at midnight
+  and keep the old one warm for an
+  hour") and "Rolling restart
+  across all three regions"
+  (description "One region at a
+  time, waiting for health checks
+  between each").
+
+  Working · 5s…
+───────────────────────────────────
+ ☐ Plan
+
+Which rollout plan should we use
+for the database migration this
+weekend?
+
+❯ 1. Blue green deploy with a full
+     traffic switch at midnight
+     Two stacks, switch DNS at
+     midnight and keep the old one
+     warm for an hour
+  2. Rolling restart across all
+     three regions
+     One region at a time, waiting
+     for health checks between each
+  3. Type something.
+───────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate ·
+Esc to cancel

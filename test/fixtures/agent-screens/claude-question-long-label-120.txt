@@ -1,0 +1,40 @@
+
+❯ e the AskUserQuestion tool to ask me one question: favorite fruit (apple, pear), header Fruit
+
+● Declined to answer Claude's questions:
+  ⎿  · What is your favorite fruit? (Apple / Pear)
+
+❯ Use the AskUserQuestion tool once with two questions. Question 1: header "696", question text "696, pizza: which
+  topping do you want?", options Pepperoni, Mushroom. Question 2: header "699", question text "699, pasta: which shape
+  do you want?", options Penne, Fusilli.
+
+  Thought for 5s
+
+● Answered Claude's questions:
+  ⎿  · 696, pizza: which topping do you want? → Pepperoni
+     · 699, pasta: which shape do you want? → Fusilli
+
+● Pizza topping: Pepperoni. Pasta shape: Fusilli.
+
+✻ Cogitated for 6s · done 10:55 PM
+
+❯ Use the AskUserQuestion tool to ask one question, header "Plan", question text "Which rollout plan should we use for
+  the database migration this weekend?", with options labelled exactly "Blue green deploy with a full traffic switch at
+  midnight" (description "Two stacks, switch DNS at midnight and keep the old one warm for an hour") and "Rolling
+  restart across all three regions" (description "One region at a time, waiting for health checks between each").
+
+● Working · 7s…
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Plan
+
+Which rollout plan should we use for the database migration this weekend?
+
+❯ 1. Blue green deploy with a full traffic switch at midnight
+     Two stacks, switch DNS at midnight and keep the old one warm for an hour
+  2. Rolling restart across all three regions
+     One region at a time, waiting for health checks between each
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
