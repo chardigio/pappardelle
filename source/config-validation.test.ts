@@ -2887,3 +2887,44 @@ test('validateConfig rejects invalid approval_classifier configs', () => {
 		),
 	).toBe(true);
 });
+
+// ============================================================================
+// agents (partner agents)
+// ============================================================================
+
+const withAgents = (agents: unknown, extra: Record<string, unknown> = {}) => ({
+	version: 1,
+	profiles: {test: {display_name: 'Test'}},
+	agents,
+	...extra,
+});
+
+test('validateConfig accepts partner agents, both launched and attached', () => {
+	expect(() =>
+		validateConfig(
+			withAgents(
+				{
+					trotbot: {
+						emoji: '🐴',
+						attach: {socket: 'trotbot', session: 'trotbot'},
+					},
+					reviewer: {agent_profile: 'codex', initialization_command: 'review'},
+				},
+				{agent_profiles: {codex: {command: 'codex'}}},
+			),
+		),
+	).not.toThrow();
+});
+
+test('validateConfig rejects a partner agent named main or with an unknown agent profile', () => {
+	const error = thrownBy(
+		() => validateConfig(withAgents({main: {}, x: {agent_profile: 'nope'}})),
+		ConfigValidationError,
+	);
+	expect(error?.message.includes('agents.main:')).toBe(true);
+	expect(
+		error?.message.includes(
+			'agents.x.agent_profile: agent profile "nope" not found in agent_profiles',
+		),
+	).toBe(true);
+});

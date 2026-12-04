@@ -370,3 +370,86 @@ test('tmux and herdr start the same prepared launch, and only tmux hands it a re
 		env: launch.env,
 	});
 });
+
+const WITH_PARTNERS = {
+	kind: 'valid',
+	config: testConfig({
+		agents: {
+			bot: {attach: {socket: 'bot', session: 'bot'}},
+			reviewer: {initialization_command: 'review-queue'},
+		},
+	}),
+} as const;
+const NOTHING_STORED: StoredLaunch = {
+	profile: undefined,
+	lastRun: {kind: 'none'},
+	sessionId: () => undefined,
+};
+
+test("an attach partner's pane runs only the attach loop: no agent of its own, no trust, no recorded profile", async () => {
+	const launch = resolveSpaceLaunch(
+		'bot',
+		undefined,
+		WITH_PARTNERS,
+		NOTHING_STORED,
+		'r',
+	);
+	if (launch.kind !== 'launch') throw new Error(launch.kind);
+	const {deps, recorded} = launchDeps({mainRepoRoot: () => '/repo'});
+	const prepared = await prepareAgentLaunch(
+		{repo: 'r', key: 'bot'},
+		{...launch.agent, worktreePath: '/repo'},
+		deps,
+	);
+	if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
+	expect(prepared.launch.command).toContain(
+		"attach-session -f ignore-size -t '=bot'",
+	);
+	expect(prepared.launch.command).not.toContain('claude');
+	// An exit is the tmux client's, not an agent's.
+	expect(prepared.launch.reportExit).toBe(false);
+	expect(prepared.launch.cwd).toBe('/repo');
+	expect(prepared.launch.env['PAPPARDELLE_SPACE']).toBe('bot');
+	expect(prepared.launch.env['PAPPARDELLE_REPO']).toBe('r');
+	expect(recorded.size).toBe(0);
+});
+
+test('a launched partner starts fresh under its own name, as its own space, on any backend', async () => {
+	const launch = resolveSpaceLaunch(
+		'reviewer',
+		undefined,
+		WITH_PARTNERS,
+		NOTHING_STORED,
+		'r',
+	);
+	if (launch.kind !== 'launch') throw new Error(launch.kind);
+	const {deps, recorded} = launchDeps({backend: 'rex'});
+	const prepared = await prepareAgentLaunch(
+		{repo: 'r', key: 'reviewer'},
+		{...launch.agent, worktreePath: tempDir('wt-')},
+		deps,
+	);
+	if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
+	expect(prepared.launch.command).toContain('--name reviewer');
+	// --continue in the main checkout would resume the sous-chef's conversation.
+	expect(prepared.launch.command).not.toContain('--continue');
+	expect(prepared.launch.command).toContain('review-queue');
+	expect(prepared.launch.reportExit).toBe(true);
+	expect(prepared.launch.env['PAPPARDELLE_SPACE']).toBe('reviewer');
+	expect(recorded.get('reviewer')).toStrictEqual({
+		name: 'claude',
+		isClaude: true,
+	});
+});
+
+test('a launched partner resumes the session recorded under its own key', () => {
+	const launch = resolveSpaceLaunch(
+		'reviewer',
+		undefined,
+		WITH_PARTNERS,
+		{...NOTHING_STORED, sessionId: () => 'abc-123'},
+		'r',
+	);
+	if (launch.kind !== 'launch') throw new Error(launch.kind);
+	expect(launch.agent.partner?.command).toContain('--resume abc-123');
+});

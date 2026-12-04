@@ -2,6 +2,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import type {ClaudeSessionState} from './claude-status.ts';
@@ -846,4 +847,116 @@ test('exited OSC snapshots and dead panes report ended, and Claude ended/compact
 	expect(byName.get('PANE-DEAD')?.status).toBe('ended');
 	expect(byName.get('CLAUDE-ENDED')?.status).toBe('ended');
 	expect(byName.get('CLAUDE-COMPACT')?.status).toBe('compacting');
+});
+
+test('the board lists partner agents beside the spaces: their kind, hook status, whether they run, and their own last turn', async () => {
+	const home = tempHome();
+	const now = Date.now();
+	await openSpaces(home, ['STA-100']);
+	const botCwd = path.join(home, 'bots');
+	await writeStatus(home, statusKey('trotbot'), {
+		status: 'waiting_for_input',
+		lastUpdate: now - 60_000,
+		sessionId: 'bot-session',
+		cwd: botCwd,
+	});
+	const projects = path.join(home, '.claude', 'projects');
+	writeJson(
+		path.join(
+			projects,
+			botCwd.replaceAll('/', '-').replaceAll('.', '-'),
+			'bot-session.jsonl',
+		),
+		[
+			{type: 'user', message: {content: 'who races tonight?'}},
+			{
+				type: 'assistant',
+				message: {content: [{type: 'text', text: 'Three horses.'}]},
+			},
+		]
+			.map(line => JSON.stringify(line))
+			.join('\n'),
+	);
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		runtime: {
+			agents: async () => ({
+				kind: 'agents' as const,
+				facts: new Map<string, AgentFacts>([
+					[
+						'trotbot',
+						{
+							reported: null,
+							cwd: botCwd,
+							currentCommand: 'claude',
+							exited: false,
+							startedAtMs: null,
+							pid: 1,
+						},
+					],
+				]),
+			}),
+		},
+		config: testConfig({
+			agents: {
+				trotbot: {
+					emoji: '🐴',
+					description: 'Racing chat bot',
+					attach: {socket: 'trotbot', session: 'trotbot'},
+				},
+				reviewer: {},
+			},
+		}),
+		home,
+		claudeProjectsDir: projects,
+		now,
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	if ('error' in report) throw new Error(report.error);
+	// A partner is not a space: it has no issue, worktree or PR.
+	expect(report.spaces.map(space => space.name)).toEqual(['STA-100']);
+	expect(report.totalSpaces).toBe(1);
+	expect(report.partners).toEqual([
+		{
+			name: 'trotbot',
+			kind: 'attached',
+			emoji: '🐴',
+			description: 'Racing chat bot',
+			status: 'waiting_for_input',
+			currentTool: null,
+			lastUpdate: now - 60_000,
+			sessionId: 'bot-session',
+			running: true,
+			tmux: {socket: 'trotbot', session: 'trotbot'},
+			minutesAgo: 1,
+			lastTurn: {prompt: 'who races tonight?', reply: 'Three horses.'},
+		},
+		{
+			name: 'reviewer',
+			kind: 'launched',
+			agentProfile: 'claude',
+			status: 'no_status',
+			running: false,
+		},
+	]);
+	expect(formatSpaces(report)).toContain(
+		'trotbot  partner (attached)  waiting_for_input',
+	);
+	expect(formatSpaces(report)).toContain(
+		'reviewer  partner (launched)  not running',
+	);
+});
+
+test('a config with no agents leaves partners off the board', async () => {
+	const home = tempHome();
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		home,
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	expect('partners' in report).toBe(false);
 });

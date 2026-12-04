@@ -13,6 +13,7 @@ const helpText = `
 	  $ pappardelle space get [issue-key] [--json] [--field <name>]...
 	  $ pappardelle space list [--json]
 	  $ pappardelle agent-profile list [--json]
+	  $ pappardelle agent-profile flags <partner>
 	  $ pappardelle read <issue-key> [--turns N] [--json]
 	  $ pappardelle companion <command...>
 	  $ pappardelle update [--restart-tuis | --no-restart-tuis]
@@ -159,15 +160,21 @@ export const SPACE_HELP = `
 `;
 
 export const AGENT_PROFILE_USAGE =
-	'Usage: pappardelle agent-profile list [--json]';
+	'Usage: pappardelle agent-profile list [--json]\n       pappardelle agent-profile flags <partner>';
 
 export const AGENT_PROFILE_HELP = `
 	Usage
 	  $ pappardelle agent-profile list [--json]
+	  $ pappardelle agent-profile flags <partner>
 
-	Lists the agent profiles a space can be opened on, one name per line: the
+	list: the agent profiles a space can be opened on, one name per line: the
 	built-in claude and every entry under agent_profiles: in the merged config.
 	Pass one to pappardelle --agent-profile <name> to open a space on it.
+
+	flags: the launch flags of a partner agent's agent_profile, on one line:
+	its args, then its model, effort and mode, quoted for a shell. An empty
+	line when the partner names no agent_profile. Pappardelle never starts an
+	attach partner, so the program that starts it reads its flags here.
 
 	Options
 	  --json  Print [{name, sources}], sources being the config files that
@@ -176,6 +183,7 @@ export const AGENT_PROFILE_HELP = `
 
 	Exit codes
 	  0  Printed
+	  1  flags: no such partner agent
 	  2  Usage
 	  3  The config could not be read
 `;

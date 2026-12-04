@@ -1112,6 +1112,63 @@ auto_remove_when_done?: boolean;
 - No safety guards: a Done ticket is removed even if its branch has uncommitted changes or an open PR. Pair with `pre_workspace_deinit` if you want a guard.
 - Piggybacks on the 10s `loadSpaces` refresh, so newly-Done tickets disappear within a poll cycle.
 
+## Partner agents
+
+The top-level `agents:` map adds partner agents: permanent agents under the main agent (the sous-chef) in the top section of the rail. A partner has no issue, worktree or PR. It is for an agent that coordinates or answers rather than codes, such as a review queue or a chat bot.
+
+```yaml
+agents:
+  reviewer:
+    emoji: '🔍'
+    description: Reviews every open PR # one line: its role
+    agent_profile: codex # default: the top-level agent_profile
+    initialization_command: review-queue # first launch only
+  trotbot:
+    emoji: '🐴'
+    description: iMessage bot for the racing group
+    agent_profile: opus # the program that starts trotbot reads its flags
+    attach: {socket: trotbot, session: trotbot}
+```
+
+```typescript
+agents?: Record<string, {
+	emoji?: string;
+	description?: string; // one line, at most 120 characters
+	agent_profile?: string;
+	initialization_command?: string;
+	attach?: {
+		socket: string; // a -L name, or a path for -S
+		session: string;
+		tmux?: string; // the tmux binary that runs that server; default: tmux on PATH
+		resize?: boolean; // default false: a person's own client keeps the size
+	};
+}>;
+```
+
+In the rail:
+
+- The key is the partner's name. It must be lowercase letters, digits, `-` or `_`, start with a letter, and not be `main`, so it can never collide with an issue key
+- Rows show in config order. Absent `agents:` keeps the rail identical to before
+- A **launched** partner (no `attach`) starts when you first select its row, in the main repo root. Its first launch is fresh, never claude's `--continue`, because `--continue` in the main repo root would resume the sous-chef's conversation. Later launches resume its own recorded session
+- An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `initialization_command` is rejected on an attach partner, since nothing is launched
+- `agent_profile` on an attach partner only records the model and effort for the program that starts it, and nothing falls back to the top-level `agent_profile`. That program reads the flags with `pappardelle agent-profile flags <name>`, which prints the profile's `args`, model, effort and mode on one line (`--model opus --effort high`), or an empty line when the partner names no profile. In a shell: `eval "flags=($(pappardelle agent-profile flags trotbot))"`, then `claude "${flags[@]}"`
+- `attach.tmux` names the tmux binary that runs the partner's server, with `~` for the home folder. A client from a different tmux build can fail to talk to a server, so name the binary when the partner uses its own copy. When the file is missing, Pappardelle uses the `tmux` on PATH
+- The viewer attaches with tmux's `ignore-size`, so it never takes the window size from a client that a person attached, such as a terminal window on the partner. When the viewer is the only client, the session takes the size of the pane, as it does for any tmux client. Two viewers follow the one used last. `attach.resize: true` makes the viewer an ordinary client, which resizes the session when you use it
+- Under each backend (`tmux`, `herdr`, `herdr-app`, `rex`) the partner's row runs like a space's agent: a launched partner is the backend's own session or block, and an attach partner's is a viewer that attaches to the partner's tmux session
+- A partner's space key is its name. Pappardelle sets `PAPPARDELLE_SPACE=<name>` and `PAPPARDELLE_REPO` for a launched partner, so the status hook files its status under `<repo>-<name>`. An attached process must export both itself, or its dot stays `?` (and, in the main repo root, lands on the main row)
+- `x` refuses to close a partner, and `o` and `i` do nothing. Remove it from `agents:` to remove the row; the startup reaper then ends its sessions
+- `emoji` falls back to the top-level `default_emoji`
+
+Memory: Claude Code gives every session in a repo one auto memory folder, so a partner would share it with the sous-chef and every space's agent. A launched partner that runs Claude gets its own instead, in `~/.pappardelle/repos/<repo>/agents/<name>/memory`, outside the repo. An attach partner sets its own when it starts: `claude --settings '{"autoMemoryDirectory": "<folder>"}'`.
+
+With `workspace_aware_agents: true`, partners work with the MCP tools:
+
+- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs and its last exchange
+- Every space tool takes a partner's name as its key, such as `space_read`, `space_state`, `space_watch`, `space_answer` and `space_send`. For an attach partner they act on its session on its own tmux server under every backend, and never end it. A watch of every space includes the attach partners that run
+- `space_read` finds a partner's conversation by the session id in its status file, since the partners and the sous-chef share the main checkout's transcript folder
+- `space_open` with a partner's name starts a launched partner that isn't running, and files no issue. It never starts an attach partner. `space_close` refuses a partner
+- A partner's MCP instructions give it its name and role, and tell it to open a space with `space_open` for task-level work. In sous-chef mode, the sous-chef shows the partners on its board and relays to them, but never nudges or closes them
+
 ## Terminal backend
 
 The top-level `backend` chooses what runs each space's agent, companion and splits, and where the rail shows them: `tmux` (the default), `herdr`, `herdr-app` or `rex`. `PAPPARDELLE_BACKEND` overrides it for one run, so `PAPPARDELLE_BACKEND=rex pappardelle` tries a backend without editing a config.

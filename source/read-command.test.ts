@@ -8,6 +8,7 @@ import type {PappardelleConfig} from './config.ts';
 import {
 	formatTurns,
 	parseTurns,
+	readRecentTurns,
 	runReadCommand,
 	turnsJson,
 } from './read-command.ts';
@@ -291,4 +292,57 @@ test('runReadCommand does not fall back to stale Claude logs for Codex or custom
 			err: ['No conversation log for STA-10'],
 		});
 	}
+});
+
+test('a long transcript is read back from its end, and says it is partial', () => {
+	const dir = tempDir('papp-read-');
+	const file = path.join(dir, 'long.jsonl');
+	const filler = 'x'.repeat(2000);
+	const lines: unknown[] = [];
+	for (let i = 0; i < 1500; i++) {
+		lines.push(user(`prompt ${i}`), assistant([{type: 'text', text: filler}]));
+	}
+
+	fs.writeFileSync(file, jsonl(...lines));
+	expect(fs.statSync(file).size).toBeGreaterThan(3 * 1024 * 1024);
+	const {turns, complete} = readRecentTurns(file, 2);
+	expect(complete).toBe(false);
+	expect(turns.at(-1)!.prompt).toBe('prompt 1499');
+	expect(turns.at(-2)!.prompt).toBe('prompt 1498');
+	expect(formatTurns('trotbot', turns, 2, complete).split('\n')[0]).toBe(
+		'trotbot: last 2 turns',
+	);
+	expect('totalTurns' in turnsJson('trotbot', turns, 2, complete)).toBe(false);
+});
+
+test('a short transcript is read whole', () => {
+	const dir = tempDir('papp-read-');
+	const file = path.join(dir, 'short.jsonl');
+	fs.writeFileSync(file, jsonl(user('one'), assistant('a'), user('two')));
+	const {turns, complete} = readRecentTurns(file, 5);
+	expect(complete).toBe(true);
+	expect(turns.map(turn => turn.prompt)).toEqual(['one', 'two']);
+});
+
+test("a partner is read from its own transcript, never from its folder's newest one", async () => {
+	const dir = tempDir('papp-read-');
+	const own = path.join(dir, 'own.jsonl');
+	fs.writeFileSync(own, jsonl(user('for the bot'), assistant('bot reply')));
+	const out: string[] = [];
+	const read = (partnerTranscript: string | null) =>
+		runReadCommand({
+			issueKey: 'trotbot',
+			worktree: dir,
+			claudeProjectsDir: dir,
+			partnerTranscript,
+			turns: 1,
+			json: false,
+			out: text => out.push(text),
+			err: text => out.push(`err ${text}`),
+		});
+	expect(await read(own)).toBe(0);
+	expect(out[0]).toContain('user: for the bot');
+	// A partner with no recorded session reads nothing.
+	expect(await read(null)).toBe(1);
+	expect(out[1]).toBe('err No conversation log for trotbot');
 });

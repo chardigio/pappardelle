@@ -48,6 +48,7 @@ import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
 } from './status-notifications.ts';
+import {type PartnerAgentConfig} from './partner-agents.ts';
 
 // ============================================================================
 // Types
@@ -415,6 +416,13 @@ export interface PappardelleConfig {
 	agent_profiles?: Record<string, AgentProfileConfig>;
 	/** Default agent profile for all profiles — a name from `agent_profiles:` (or `claude`). */
 	agent_profile?: string;
+	/**
+	 * Partner agents: permanent rows under the main agent in the top section
+	 * of the rail, keyed by name. They have no issue and no worktree; each runs
+	 * in the main repo root, or shows an external tmux session (`attach`).
+	 * Absent ⇒ only the main row, identical to master. See partner-agents.ts.
+	 */
+	agents?: Record<string, PartnerAgentConfig>;
 	/**
 	 * Initial prompt sent to the agent on first launch (positional argument,
 	 * agent-agnostic). Replaces the deprecated `claude.initialization_command`,
