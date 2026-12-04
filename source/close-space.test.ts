@@ -127,9 +127,9 @@ test('a row the registry no longer lists is not attached', () => {
 test('registered, main, and pending rows attach, as does an unreadable registry', () => {
 	expect(shouldAttach({name: 'STA-1'}, ['STA-1'])).toBe(true);
 	// Partner agents are never in the registry.
-	expect(
-		shouldAttach({name: 'trotbot', isPartnerAgent: true}, ['STA-1']),
-	).toBe(true);
+	expect(shouldAttach({name: 'trotbot', isPartnerAgent: true}, ['STA-1'])).toBe(
+		true,
+	);
 	expect(shouldAttach({name: 'main', isMainWorktree: true}, [])).toBe(true);
 	expect(shouldAttach({name: 'STA-3', isPending: true}, [])).toBe(true);
 	expect(shouldAttach({name: 'STA-1'}, null)).toBe(true);
