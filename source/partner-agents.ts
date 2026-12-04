@@ -62,7 +62,12 @@ export interface PartnerAgentConfig {
 	 * role.
 	 */
 	description?: string;
-	/** Agent profile to launch. Falls back to the top-level `agent_profile`. */
+	/**
+	 * Agent profile to launch. Falls back to the top-level `agent_profile`.
+	 * Pappardelle never launches an attach partner: there it only records the
+	 * model and effort for the program that does, which reads them with
+	 * `pappardelle agent-profile flags <name>`, and nothing falls back.
+	 */
 	agent_profile?: string;
 	/** Prompt for the first launch only; a resume does not run it again. */
 	initialization_command?: string;
@@ -196,12 +201,13 @@ export function validatePartnerAgents(
 		if (attach['resize'] !== undefined && typeof attach['resize'] !== 'boolean')
 			errors.push(`${prefix}.attach.resize: must be a boolean`);
 
-		// Pappardelle launches nothing for an attach agent, so these would
-		// silently do nothing.
-		for (const field of ['agent_profile', 'initialization_command'] as const) {
-			if (raw[field] !== undefined)
-				errors.push(`${prefix}: ${field} does not apply to an attach agent`);
-		}
+		// Pappardelle launches nothing for an attach agent, so a first prompt
+		// would silently do nothing. An agent_profile stays: the program that
+		// starts the agent reads its flags (`agent-profile flags`).
+		if (raw['initialization_command'] !== undefined)
+			errors.push(
+				`${prefix}: initialization_command does not apply to an attach agent`,
+			);
 	}
 
 	return errors;

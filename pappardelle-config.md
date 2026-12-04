@@ -1126,6 +1126,7 @@ agents:
   trotbot:
     emoji: '🐴'
     description: iMessage bot for the racing group
+    agent_profile: opus # the program that starts trotbot reads its flags
     attach: {socket: trotbot, session: trotbot}
 ```
 
@@ -1149,7 +1150,8 @@ In the rail:
 - The key is the partner's name. It must be lowercase letters, digits, `-` or `_`, start with a letter, and not be `main`, so it can never collide with an issue key
 - Rows show in config order. Absent `agents:` keeps the rail identical to before
 - A **launched** partner (no `attach`) starts when you first select its row, in the main repo root. Its first launch is fresh, never claude's `--continue`, because `--continue` in the main repo root would resume the sous-chef's conversation. Later launches resume its own recorded session
-- An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `agent_profile` and `initialization_command` are rejected on an attach partner, since nothing is launched
+- An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `initialization_command` is rejected on an attach partner, since nothing is launched
+- `agent_profile` on an attach partner only records the model and effort for the program that starts it, and nothing falls back to the top-level `agent_profile`. That program reads the flags with `pappardelle agent-profile flags <name>`, which prints the profile's `args`, model, effort and mode on one line (`--model opus --effort high`), or an empty line when the partner names no profile. In a shell: `eval "flags=($(pappardelle agent-profile flags trotbot))"`, then `claude "${flags[@]}"`
 - `attach.tmux` names the tmux binary that runs the partner's server, with `~` for the home folder. A client from a different tmux build can fail to talk to a server, so name the binary when the partner uses its own copy. When the file is missing, Pappardelle uses the `tmux` on PATH
 - The viewer attaches with tmux's `ignore-size`, so it never takes the window size from a client that a person attached, such as a terminal window on the partner. When the viewer is the only client, the session takes the size of the pane, as it does for any tmux client. Two viewers follow the one used last. `attach.resize: true` makes the viewer an ordinary client, which resizes the session when you use it
 - Under each backend (`tmux`, `herdr`, `herdr-app`, `rex`) the partner's row runs like a space's agent: a launched partner is the backend's own session or block, and an attach partner's is a viewer that attaches to the partner's tmux session

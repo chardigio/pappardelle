@@ -106,11 +106,8 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 	expect(
 		errors.includes('agents.a.attach.session: required non-empty string'),
 	).toBe(true);
-	expect(
-		errors.includes(
-			'agents.b: agent_profile does not apply to an attach agent',
-		),
-	).toBe(true);
+	// The program that starts an attach agent reads its profile's flags.
+	expect(errors.some(error => error.startsWith('agents.b'))).toBe(false);
 	expect(errors.includes('agents.c.attach: must be an object')).toBe(true);
 	expect(
 		errors.includes(
