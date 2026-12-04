@@ -404,14 +404,17 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 				if (parsed.ok) {
 					entry.resolve(succeeded(parsed.result ?? {}));
 				} else {
-					entry.resolve(
-						failed(
-							classifyRexErrorMessage(
-								entry.method,
-								parsed.error ?? 'rex rpc failed',
-							),
-						),
+					const failure = classifyRexErrorMessage(
+						entry.method,
+						parsed.error ?? 'rex rpc failed',
 					);
+					entry.resolve(failed(failure));
+					// The worker keeps the connection it made at start, so after the
+					// server restarts only a new worker reaches it.
+					if (failure.kind === 'transport') {
+						shutdownWorker();
+						continue;
+					}
 				}
 
 				updateIdleState();
