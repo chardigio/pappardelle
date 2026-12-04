@@ -73,8 +73,9 @@ export function mirrorRexResumeRecords(
 					listBlocks(sessionId, client),
 				]);
 				if (!started.ok || !listed.ok) return false;
+				// A block adopted before a restart is a new block's id after it.
+				if (started.value !== serverStartedAt) adopted.clear();
 				serverStartedAt = started.value;
-				adopted.clear();
 				for (const block of listed.value) {
 					const meta = spaceBlock(block.block_id);
 					if (!meta) continue;

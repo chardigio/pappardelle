@@ -53,6 +53,12 @@ function setup(
 		stopMirror();
 		stopMirror = runtime.watchReports(space.repo, () => {});
 	};
+	// The mirror finds the repo's session only once it exists.
+	const resubscribe = async () => {
+		stopMirror();
+		stopMirror = runtime.watchReports(space.repo, () => {});
+		await Bun.sleep(50);
+	};
 	teardown(() => {
 		stopMirror();
 	});
@@ -91,6 +97,7 @@ function setup(
 		start,
 		cwd,
 		restart,
+		resubscribe,
 		blocks,
 		blockOf,
 		restoreOf,
@@ -378,4 +385,37 @@ test('a restored shell that will not close is not started a second time', async 
 	expect(
 		t.blocks().filter(block => block.label === 'agent · K-1'),
 	).toHaveLength(1);
+});
+
+test('a report that lands while the launch reads its records is kept', async () => {
+	let reported = false;
+	const t = setup((client, rex) => ({
+		...client,
+		call: (async (method, args, options) => {
+			const result = await client.call(method, args, options);
+			if (
+				method === 'com.superlogical.terminal.program_resume_records' &&
+				!reported
+			) {
+				reported = true;
+				rex.reportResume(options?.sessionId ?? '', String(args?.['block_id']), [
+					{
+						owner: {pid: 7, name: 'late'},
+						program: 'late',
+						reported_at: new Date().toISOString(),
+						chosen: true,
+						command: ['late'],
+					},
+				]);
+			}
+
+			return result;
+		}) as RexClient['call'],
+	}));
+	await t.runtime.ensureCompanion(space, t.start);
+	await t.resubscribe();
+	reported = false;
+	await t.runtime.ensureAgent(space, t.start);
+	await until(() => t.kept(agent).length === 1, {what: 'the late record'});
+	expect(t.kept(agent)).toEqual([['late']]);
 });

@@ -23,7 +23,6 @@ import {
 	pruneRepoBlockMeta,
 	readBlockMetaMap,
 	resolveBlockMeta,
-	setBlockMeta,
 } from './block-meta.ts';
 import {
 	blockOwnsRepo,
@@ -288,8 +287,22 @@ async function startRoleBlock(
 	const created = await createResumableBlock(
 		client,
 		resume,
-		{space, pane, sessionId: resolved.value.sessionId},
-		{label, launch, wrapperPrefix, restore: true},
+		{space, pane, sessionId: resolved.value.sessionId, place},
+		{
+			label,
+			meta:
+				role === 'agent'
+					? {kind: 'agent', repo: space.repo, key: space.key}
+					: {
+							kind: 'companion',
+							repo: space.repo,
+							key: space.key,
+							seeded: false,
+						},
+			launch,
+			wrapperPrefix,
+			restore: true,
+		},
 	);
 	if (!created.ok) {
 		log.error(
@@ -298,14 +311,6 @@ async function startRoleBlock(
 		return outcomeOf(created.failure);
 	}
 
-	setBlockMeta(
-		place,
-		client,
-		created.value,
-		role === 'agent'
-			? {kind: 'agent', repo: space.repo, key: space.key}
-			: {kind: 'companion', repo: space.repo, key: space.key, seeded: false},
-	);
 	log.info(`Created Rex ${role} block ${created.value} for ${space.key}`);
 	return {kind: 'started'};
 }

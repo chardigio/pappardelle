@@ -22,6 +22,7 @@ import {
 import {isRealRexClient, rexArray, type RexClient} from './client.ts';
 import {succeeded, type RexResult} from './failure.ts';
 import {withFileLock} from './file-lock.ts';
+import {setBlockMeta, type RexBlockMeta} from './block-meta.ts';
 
 /** When the Rex server started: a block made before it was restored by it. */
 export async function serverStartedAtMs(
@@ -164,14 +165,21 @@ export async function withPaneLock<T>(
 /**
  * Start a resumable pane's block with the token Rex gives it, restoring the
  * pane's record when `restore`, and keep what its program reported before
- * the launch was committed, which found no launch to land on.
+ * the launch was committed, which found no launch to land on. The block's
+ * metadata comes first, so the mirror takes every report after that read.
  */
 export async function createResumableBlock(
 	client: RexClient,
 	resume: ResumePanes | undefined,
-	target: {space: SpaceRef; pane: ResumePane; sessionId: string},
+	target: {
+		space: SpaceRef;
+		pane: ResumePane;
+		sessionId: string;
+		place: RexPlace;
+	},
 	block: {
 		label: string;
+		meta: RexBlockMeta;
 		launch: PreparedLaunch;
 		wrapperPrefix?: readonly string[];
 		restore: boolean;
@@ -201,7 +209,9 @@ export async function createResumableBlock(
 		created.ok ? created.value : undefined,
 		block.split,
 	);
-	if (created.ok && resume)
+	if (!created.ok) return created;
+	setBlockMeta(target.place, client, created.value, block.meta);
+	if (resume)
 		await syncBlockRecords(
 			resume,
 			space.key,

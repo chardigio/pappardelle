@@ -250,9 +250,10 @@ export function rexCompanionPanes(deps: {
 		const created = await createResumableBlock(
 			client,
 			resume,
-			{space, pane, sessionId},
+			{space, pane, sessionId, place},
 			{
 				label,
+				meta: nextMeta,
 				launch: started,
 				// A replaced program, or one asked for now, restores nothing.
 				restore: !existingLive && spec.origin !== 'request',
@@ -268,7 +269,6 @@ export function rexCompanionPanes(deps: {
 			},
 		);
 		if (!created.ok) return outcomeOf(created.failure);
-		setBlockMeta(place, client, created.value, nextMeta);
 		return existingLive
 			? {kind: 'restarted', replaced: true}
 			: {kind: 'created'};
