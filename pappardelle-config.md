@@ -1139,7 +1139,7 @@ agents?: Record<string, {
 		socket: string; // a -L name, or a path for -S
 		session: string;
 		tmux?: string; // the tmux binary that runs that server; default: tmux on PATH
-		resize?: boolean; // default false: the viewer never resizes the session
+		resize?: boolean; // default false: a person's own client keeps the size
 	};
 }>;
 ```
@@ -1151,7 +1151,7 @@ In the rail:
 - A **launched** partner (no `attach`) starts when you first select its row, in the main repo root. Its first launch is fresh, never claude's `--continue`, because `--continue` in the main repo root would resume the sous-chef's conversation. Later launches resume its own recorded session
 - An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `agent_profile` and `initialization_command` are rejected on an attach partner, since nothing is launched
 - `attach.tmux` names the tmux binary that runs the partner's server, with `~` for the home folder. A client from a different tmux build can fail to talk to a server, so name the binary when the partner uses its own copy. When the file is missing, Pappardelle uses the `tmux` on PATH
-- The viewer attaches with `ignore-size`, so the partner's window keeps the size its own clients gave it, and the pane shows what fits. `attach.resize: true` lets the viewer resize the session instead
+- The viewer attaches with tmux's `ignore-size`, so it never takes the window size from a client that a person attached, such as a terminal window on the partner. When the viewer is the only client, the session takes the size of the pane, as it does for any tmux client. Two viewers follow the one used last. `attach.resize: true` makes the viewer an ordinary client, which resizes the session when you use it
 - Under each backend (`tmux`, `herdr`, `herdr-app`, `rex`) the partner's row runs like a space's agent: a launched partner is the backend's own session or block, and an attach partner's is a viewer that attaches to the partner's tmux session
 - A partner's space key is its name. Pappardelle sets `PAPPARDELLE_SPACE=<name>` and `PAPPARDELLE_REPO` for a launched partner, so the status hook files its status under `<repo>-<name>`. An attached process must export both itself, or its dot stays `?` (and, in the main repo root, lands on the main row)
 - `x` refuses to close a partner, and `o` and `i` do nothing. Remove it from `agents:` to remove the row; the startup reaper then ends its sessions

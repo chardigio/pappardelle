@@ -40,9 +40,10 @@ export interface PartnerAgentAttach {
 	 */
 	tmux?: string;
 	/**
-	 * Let the attached viewer set the size of the session's window. Off by
-	 * default: the session keeps its size, so its other clients and the
-	 * program in it are not redrawn each time the row is shown.
+	 * Make the viewer an ordinary tmux client, which sets the size of the
+	 * session's window when it is used. Off by default: the viewer attaches
+	 * with ignore-size, so a client that a person attached keeps the size. tmux
+	 * still sizes the window to the viewer when it is the only client.
 	 */
 	resize?: boolean;
 }
