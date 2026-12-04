@@ -277,6 +277,13 @@ tmuxTest(
 			/space KEY-1 \(repo project\)/,
 		);
 
+		const blank = await client.callTool({
+			name: 'companion_read',
+			arguments: {},
+		});
+		expect(blank.isError, text(blank)).toBeFalsy();
+		expect(text(blank)).toBe('(no output)');
+
 		const ran = await client.callTool({
 			name: 'companion_run',
 			arguments: {

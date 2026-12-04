@@ -164,7 +164,11 @@ export function createMcpServer(options: {
 					texts.map(text => ({type: 'text' as const, text}));
 				if (code === 0) {
 					return {
-						content: blocks(output.length > 0 ? output : ['Done']),
+						content: blocks(
+							output.length > 0
+								? output
+								: [tool.readOnly ? '(no output)' : 'Done'],
+						),
 					};
 				}
 
