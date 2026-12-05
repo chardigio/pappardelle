@@ -8,6 +8,9 @@
 // fenced `pcall(dofile, ...)` block in `init.lua` carrying that file's short
 // hash. Keys only fire inside Pappardelle's own sessions; in every other Rex
 // session the handler returns `false` so the key reaches the focused block.
+//
+// The same file trusts the rail's own resume command, so a Rex server that
+// restarts brings the rail back running Pappardelle instead of a shell.
 
 import {createHash} from 'node:crypto';
 import {
@@ -23,6 +26,7 @@ import {dirname, join} from 'node:path';
 import {parseAgentKeys} from '../agent-keys.ts';
 import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
+import {railResumeArgv} from '../tui-sessions.ts';
 import {rexArray, type RexClient} from './client.ts';
 import {withFileLock} from './file-lock.ts';
 import {rexKeyStep} from './keys.ts';
@@ -153,7 +157,11 @@ function luaString(value: string): string {
 /** Generate the self-contained Lua helper that registers per-session handlers. */
 export function renderHelperLua(
 	entries: Readonly<Record<string, Readonly<RexSessionBindings>>>,
+	railArgv: readonly string[],
 ): string {
+	const trust = `rex.set("resume.trust.pappardelle", {command = {${railArgv
+		.map(arg => luaString(arg))
+		.join(', ')}}})`;
 	const byKey = new Map<string, Array<[string, string]>>();
 	for (const sessionId of Object.keys(entries).sort()) {
 		const sessionBindings = entries[sessionId];
@@ -176,11 +184,13 @@ export function renderHelperLua(
 	}
 
 	if (byKey.size === 0) {
-		return '-- Managed by Pappardelle. No active sous-chef key bindings.\n';
+		return `-- Managed by Pappardelle. No active sous-chef key bindings.\n${trust}\n`;
 	}
 
 	const lines: string[] = [
 		'-- Managed by Pappardelle. Updated automatically while Pappardelle runs.',
+		trust,
+		'',
 		'local bindings = {',
 	];
 	for (const key of [...byKey.keys()].sort()) {
@@ -405,6 +415,7 @@ export async function bindRexSessionKeys(
 	sessionId: string,
 	bindings: readonly GlobalKeyBinding[],
 	client: RexClient,
+	railArgv: readonly string[] = railResumeArgv(),
 ): Promise<BindOutcome> {
 	const orderedBindings = [
 		...bindings.filter(b => b.id === 'sous_chef'),
@@ -480,7 +491,7 @@ export async function bindRexSessionKeys(
 
 		const entriesObj = Object.fromEntries(entries);
 		const activeCount = entries.size;
-		const nextHelper = renderHelperLua(entriesObj);
+		const nextHelper = renderHelperLua(entriesObj, railArgv);
 		const existingHelper = readOptionalFile(helperPath);
 		const existingInit = readOptionalFile(configPath);
 		const nextInit = updateInitLuaContent(

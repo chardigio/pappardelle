@@ -93,7 +93,7 @@ import {
 } from './open-space-command.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
-import {tuiLaunchArgv, tuiLaunchCommand} from './tui-sessions.ts';
+import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
@@ -743,11 +743,7 @@ function resumeReport(): string | null {
 		{
 			pid: process.pid,
 			time: Math.floor(Date.now() / 1000),
-			argv: tuiLaunchArgv({
-				execPath: process.execPath,
-				cliPath: cliFilePath(),
-				home: homedir(),
-			}),
+			argv: railResumeArgv(),
 			cwd: process.cwd(),
 		},
 		token,

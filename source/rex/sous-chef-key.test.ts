@@ -79,12 +79,17 @@ describe('updateInitLuaContent', () => {
 	});
 });
 
+const RAIL = ['/home/u/.local/bin/pappardelle'];
+
 describe('renderHelperLua', () => {
 	test('groups multiple sessions sharing a key under one rex.bind handler', () => {
-		const lua = renderHelperLua({
-			'session:a': {sous_chef: {key: 'alt+s', command: 'echo a'}},
-			'session:b': {sous_chef: {key: 'alt+s', command: 'echo b'}},
-		});
+		const lua = renderHelperLua(
+			{
+				'session:a': {sous_chef: {key: 'alt+s', command: 'echo a'}},
+				'session:b': {sous_chef: {key: 'alt+s', command: 'echo b'}},
+			},
+			RAIL,
+		);
 		expect(lua).toContain('["alt+s"] = {');
 		expect(lua).toContain('["session:a"] = "echo a",');
 		expect(lua).toContain('["session:b"] = "echo b",');
@@ -92,15 +97,18 @@ describe('renderHelperLua', () => {
 	});
 
 	test('renders multiple bindings for a single session', () => {
-		const lua = renderHelperLua({
-			'session:a': {
-				sous_chef: {key: 'alt+s', command: 'echo main'},
-				float_sous_chef: {key: 'alt+shift+s', command: 'echo float'},
-				next_fire: {key: 'alt+f', command: 'echo fire'},
-				next_space: {key: 'alt+j', command: 'echo next'},
-				prev_space: {key: 'alt+k', command: 'echo prev'},
+		const lua = renderHelperLua(
+			{
+				'session:a': {
+					sous_chef: {key: 'alt+s', command: 'echo main'},
+					float_sous_chef: {key: 'alt+shift+s', command: 'echo float'},
+					next_fire: {key: 'alt+f', command: 'echo fire'},
+					next_space: {key: 'alt+j', command: 'echo next'},
+					prev_space: {key: 'alt+k', command: 'echo prev'},
+				},
 			},
-		});
+			RAIL,
+		);
 		expect(lua).toContain(
 			'["alt+s"] = {\n    ["session:a"] = "echo main",\n  },',
 		);
@@ -119,12 +127,15 @@ describe('renderHelperLua', () => {
 	});
 
 	test('gives sous_chef precedence over colliding built-in shortcuts regardless of order', () => {
-		const lua = renderHelperLua({
-			'session:a': {
-				next_space: {key: 'alt+j', command: 'echo next'},
-				sous_chef: {key: 'alt+j', command: 'echo main'},
+		const lua = renderHelperLua(
+			{
+				'session:a': {
+					next_space: {key: 'alt+j', command: 'echo next'},
+					sous_chef: {key: 'alt+j', command: 'echo main'},
+				},
 			},
-		});
+			RAIL,
+		);
 		expect(lua).toContain(
 			'["alt+j"] = {\n    ["session:a"] = "echo main",\n  },',
 		);
@@ -132,12 +143,15 @@ describe('renderHelperLua', () => {
 	});
 
 	test('keeps the earlier entry on collision between non-sous_chef bindings', () => {
-		const lua = renderHelperLua({
-			'session:a': {
-				first: {key: 'alt+f', command: 'echo first'},
-				second: {key: 'alt+f', command: 'echo second'},
+		const lua = renderHelperLua(
+			{
+				'session:a': {
+					first: {key: 'alt+f', command: 'echo first'},
+					second: {key: 'alt+f', command: 'echo second'},
+				},
 			},
-		});
+			RAIL,
+		);
 		expect(lua).toContain(
 			'["alt+f"] = {\n    ["session:a"] = "echo first",\n  },',
 		);
@@ -408,6 +422,89 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			]) {
 				expect(keysAfterClear.has(removedKey)).toBe(false);
 			}
+		});
+		test("trusts the rail's resume command, so Rex brings the rail back running it", async () => {
+			const rex = await startIsolatedRex({restore: true});
+			const created = await rex.client.call<{session_id: string}>(
+				'session.create',
+				{name: 'pappardelle-trust'},
+			);
+			expect(created.ok).toBe(true);
+			if (!created.ok) return;
+			const sessionId = created.value.session_id;
+			// Rex trusts a record only when its owner is the program itself, so
+			// the stand-in rail is sleep, reported for by a helper.
+			const sleep = Bun.which('sleep')!;
+			const rail = [sleep, '600'];
+			expect(
+				await bindRexSessionKeys(
+					sessionId,
+					[{id: 'sous_chef', key: 'M-s', command: 'true'}],
+					rex.client,
+					rail,
+				),
+			).toStrictEqual({kind: 'bound'});
+
+			const script = path.join(rex.dir, 'report-rail');
+			fs.writeFileSync(
+				script,
+				[
+					'#!/bin/bash',
+					'enc() { printf %s "$1" | base64 | tr -d \'\\n\'; }',
+					'body="pid=$$:time=$(date +%s):argv=$(enc "$1"),$(enc 600)"',
+					"if command -v sha256sum >/dev/null; then sum=sha256sum; else sum='shasum -a 256'; fi",
+					'mac=$(printf %s "$body:$OSC7577_TOKEN" | $sum | cut -d\' \' -f1)',
+					// Sent once this process has become the program it reports.
+					'(sleep 0.5; printf \'\\033]7577;%s:mac=%s\\033\\\\\' "$body" "$mac") &',
+					'exec "$1" 600',
+				].join('\n'),
+				{mode: 0o755},
+			);
+			teardown(() => {
+				Bun.spawnSync(['pkill', '-f', script]);
+			});
+			const block = await rex.client.call<{block_id: string}>(
+				'session.new_block',
+				{
+					flavor: 'com.superlogical.terminal.shell',
+					label: 'rail',
+					options: {
+						shell: 'none',
+						login: false,
+						cwd: rex.dir,
+						command: [script, sleep],
+					},
+				},
+				{sessionId},
+			);
+			expect(block.ok).toBe(true);
+			if (!block.ok) return;
+			const records = async () => {
+				const listed = await rex.client.call<{
+					records?: Array<{
+						trusted?: boolean;
+						rule?: string;
+						command?: string[];
+					}>;
+				}>(
+					'com.superlogical.terminal.program_resume_records',
+					{block_id: block.value.block_id, args: {}},
+					{sessionId},
+				);
+				return listed.ok ? rexArray(listed.value.records) : [];
+			};
+			await until(
+				async () => {
+					const listed = await records();
+					return listed.length === 1;
+				},
+				{
+					what: "the rail's record",
+				},
+			);
+			expect(await records()).toMatchObject([
+				{trusted: true, rule: 'pappardelle', command: rail},
+			]);
 		});
 	},
 );

@@ -1,5 +1,6 @@
-import {bunIsolationArgs} from './runtime.ts';
+import {bunIsolationArgs, cliFilePath} from './runtime.ts';
 import {existsSync} from 'node:fs';
+import {homedir} from 'node:os';
 import {sameFile} from './same-file.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -381,6 +382,15 @@ export function tuiLaunchArgv(options: {
 	return options.execPath === options.cliPath
 		? [options.execPath]
 		: [options.execPath, ...bunIsolationArgs, options.cliPath];
+}
+
+/** What the rail reports to the terminal it runs in, to be started again. */
+export function railResumeArgv(): string[] {
+	return tuiLaunchArgv({
+		execPath: process.execPath,
+		cliPath: cliFilePath(),
+		home: homedir(),
+	});
 }
 
 // What a restart runs after an install: the shim the installer just rewrote,
