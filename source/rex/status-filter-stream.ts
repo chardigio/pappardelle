@@ -6,6 +6,10 @@
 // setting as the single source of truth), while passing OSC 7501 capability
 // queries (`\x1b]7501;?`) and every other byte/escape sequence through
 // untouched.
+//
+// The agent runs on the filter's own terminal, whose OSC 7577 reports Rex
+// would never take, so each one is swapped in place for what the filter
+// reports to Rex in its stead.
 
 import {Buffer} from 'node:buffer';
 import {createHash} from 'node:crypto';
@@ -17,10 +21,11 @@ const RBRACKET = 0x5d; // ']'
 const BACKSLASH = 0x5c; // '\\'
 const CAN = 0x18;
 const SUB = 0x1a;
-const MAX_OSC_BYTES = 4096;
-const PREFIX = '7501;';
+const MAX_OSC_BYTES = 65_536;
+const PREFIXES = ['7501;', '7577;'] as const;
+type Prefix = (typeof PREFIXES)[number];
 
-type Mode = 'text' | 'esc' | 'osc_prefix' | 'osc_7501' | 'osc_7501_esc';
+type Mode = 'text' | 'esc' | 'osc_prefix' | 'osc_body' | 'osc_body_esc';
 
 /** Deterministic 32-hex generation id for a Rex block's status snapshots. */
 export function rexBlockGeneration(blockId: string): string {
@@ -43,8 +48,13 @@ export function rexStatusPane(blockId: string, pid: string): StatusPane {
 export class Osc7501Filter {
 	private mode: Mode = 'text';
 	private pending: number[] = [];
+	private prefix: Prefix = '7501;';
 
-	constructor(private readonly onReport?: (rawSequence: Buffer) => void) {}
+	constructor(
+		private readonly onReport?: (rawSequence: Buffer) => void,
+		/** What to write in place of an OSC 7577 report, given its body. */
+		private readonly onResume?: (body: string) => string,
+	) {}
 
 	/**
 	 * Filter one stdout chunk from the child PTY. Returns the bytes that should
@@ -74,21 +84,36 @@ export class Osc7501Filter {
 		this.mode = 'text';
 	}
 
-	private finish7501(out: number[]): void {
+	private finishOsc(out: number[]): void {
 		const raw = Buffer.from(this.pending);
 		this.pending = [];
 		this.mode = 'text';
-		// Keep OSC 7501 capability queries (`\x1b]7501;?\x07` or `\x1b]7501;?\x1b\\`)
-		// so agents probing terminal support still get Rex's reply and emit reports.
-		const bodyStart = 2 + PREFIX.length; // ESC ] 7 5 0 1 ;
+		// Keep capability queries (`\x1b]7501;?\x07` or `\x1b]7501;?\x1b\\`) so
+		// agents probing terminal support still get Rex's reply and emit reports.
+		const bodyStart = 2 + this.prefix.length; // ESC ] 7 5 0 1 ;
 		const terminatorLen = raw.at(-1) === BEL ? 1 : 2;
-		const bodyLen = raw.length - bodyStart - terminatorLen;
-		if (bodyLen === 1 && raw[bodyStart] === 0x3f) {
+		const body = raw.subarray(bodyStart, raw.length - terminatorLen);
+		const passOn = () => {
 			for (const b of raw) out.push(b);
+		};
+
+		if (body.length === 1 && body[0] === 0x3f) {
+			passOn();
 			return;
 		}
 
-		this.onReport?.(raw);
+		if (this.prefix === '7501;') {
+			this.onReport?.(raw);
+			return;
+		}
+
+		if (!this.onResume) {
+			passOn();
+			return;
+		}
+
+		for (const b of Buffer.from(this.onResume(body.toString('utf8'))))
+			out.push(b);
 	}
 
 	private consume(byte: number, out: number[]): void {
@@ -122,10 +147,13 @@ export class Osc7501Filter {
 
 			case 'osc_prefix': {
 				const idx = this.pending.length - 2; // Bytes seen after ESC ]
-				if (byte === PREFIX.codePointAt(idx)) {
+				const seen = String.fromCodePoint(...this.pending.slice(2), byte);
+				const prefix = PREFIXES.find(each => each.startsWith(seen));
+				if (prefix) {
 					this.pending.push(byte);
-					if (idx + 1 === PREFIX.length) {
-						this.mode = 'osc_7501';
+					if (idx + 1 === prefix.length) {
+						this.prefix = prefix;
+						this.mode = 'osc_body';
 					}
 
 					return;
@@ -142,7 +170,7 @@ export class Osc7501Filter {
 				return;
 			}
 
-			case 'osc_7501': {
+			case 'osc_body': {
 				if (byte === CAN || byte === SUB) {
 					this.pending.push(byte);
 					this.flushPending(out);
@@ -151,13 +179,13 @@ export class Osc7501Filter {
 
 				if (byte === BEL) {
 					this.pending.push(BEL);
-					this.finish7501(out);
+					this.finishOsc(out);
 					return;
 				}
 
 				if (byte === ESC) {
 					this.pending.push(ESC);
-					this.mode = 'osc_7501_esc';
+					this.mode = 'osc_body_esc';
 					return;
 				}
 
@@ -169,10 +197,10 @@ export class Osc7501Filter {
 				return;
 			}
 
-			case 'osc_7501_esc': {
+			case 'osc_body_esc': {
 				if (byte === BACKSLASH) {
 					this.pending.push(BACKSLASH);
-					this.finish7501(out);
+					this.finishOsc(out);
 					return;
 				}
 

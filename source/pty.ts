@@ -28,6 +28,7 @@ int setsid(void);
 int dup2(int, int);
 int close(int);
 int execvp(const char *, char *const[]);
+extern char **environ;
 void _exit(int);
 int waitpid(int, int *, int);
 void *signal(int, void *);
@@ -58,7 +59,7 @@ int pty_set_size(int fd, unsigned short *size) {
 	return ioctl(fd, SET_SIZE, &w);
 }
 /* Between fork and exec the child makes only async-signal-safe calls. */
-int pty_spawn(int master, int slave, char *const argv[]) {
+int pty_spawn(int master, int slave, char *const argv[], char **envp) {
 	int pid = fork();
 	if (pid != 0) return pid;
 	/* Bun ignores SIGPIPE, and an exec keeps what is ignored or blocked, so
@@ -71,6 +72,7 @@ int pty_spawn(int master, int slave, char *const argv[]) {
 	dup2(slave, 0); dup2(slave, 1); dup2(slave, 2);
 	if (slave > 2) close(slave);
 	close(master);
+	if (envp) environ = envp;
 	execvp(argv[0], argv);
 	_exit(127);
 	return -1;
@@ -102,7 +104,7 @@ function loadShim() {
 				pty_open: {args: ['ptr', 'ptr', 'ptr', 'ptr'], returns: 'int'},
 				pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
 				pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
-				pty_spawn: {args: ['int', 'int', 'ptr'], returns: 'int'},
+				pty_spawn: {args: ['int', 'int', 'ptr', 'ptr'], returns: 'int'},
 				pty_reap: {args: ['int'], returns: 'int'},
 			},
 		}).symbols;
@@ -170,14 +172,38 @@ export function setWindowSize(fd: number, size: WindowSize): void {
  * Runs a program in a session of its own whose controlling terminal is the
  * pty, so job control and Ctrl-C work in it as in any terminal. Returns its pid.
  */
-export function spawnOnPty(pty: Pty, argv: string[]): number {
-	const strings = argv.map(arg => Buffer.from(`${arg}\0`));
-	const pointers = new BigUint64Array(argv.length + 1);
-	for (const [index, string] of strings.entries())
-		pointers[index] = BigInt(ptr(string));
-	const pid = libc().pty_spawn(pty.master, pty.slave, ptr(pointers));
+export function spawnOnPty(
+	pty: Pty,
+	argv: string[],
+	env?: Record<string, string | undefined>,
+): number {
+	const args = cStrings(argv);
+	// Bun keeps its process environment to itself, so a variable deleted from
+	// process.env still reaches a child that inherits the C one.
+	const envp =
+		env &&
+		cStrings(
+			Object.entries(env).flatMap(([key, value]) =>
+				value === undefined ? [] : [`${key}=${value}`],
+			),
+		);
+	const pid = libc().pty_spawn(
+		pty.master,
+		pty.slave,
+		ptr(args.pointers),
+		envp ? ptr(envp.pointers) : null,
+	);
 	if (pid < 0) throw new Error('fork failed');
 	return pid;
+}
+
+/** A NULL-ended array of C strings, with the buffers it points into. */
+function cStrings(values: string[]) {
+	const strings = values.map(value => Buffer.from(`${value}\0`));
+	const pointers = new BigUint64Array(values.length + 1);
+	for (const [index, string] of strings.entries())
+		pointers[index] = BigInt(ptr(string));
+	return {strings, pointers};
 }
 
 /** The program's exit status once it has exited. */
@@ -238,10 +264,11 @@ export class PtyProcess {
 		argv: string[],
 		size: WindowSize,
 		onData: (bytes: Buffer) => void,
+		env?: Record<string, string | undefined>,
 	) {
 		this.pty = openPty(size);
 		this.ttyName = this.pty.name;
-		this.pid = spawnOnPty(this.pty, argv);
+		this.pid = spawnOnPty(this.pty, argv, env);
 		const output = createReadStream('', {
 			fd: this.pty.master,
 			autoClose: false,

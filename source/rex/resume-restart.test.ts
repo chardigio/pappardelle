@@ -108,10 +108,8 @@ realTest(
 
 		const kept = (pane: ResumePane) =>
 			daos.resumeRecords.read(space.key, pane).records.map(each => each.argv);
-		// Rex takes no report from the agent behind the status filter, which
-		// runs it on a terminal of its own: the agent pane comes back through
-		// its start policy, the profile's resume-or-fresh launch.
 		const panes: Array<[string, ResumePane]> = [
+			['agent', {kind: 'agent'}],
 			['main', {kind: 'main'}],
 			['logs', {kind: 'split', name: 'logs'}],
 			['stubborn', {kind: 'split', name: 'stubborn'}],
@@ -142,10 +140,8 @@ realTest(
 				what: `the record of ${name}`,
 			});
 		const firstTokens = panes.map(([name]) => runs(name)[0]!.token);
-		const agentToken = runs('agent')[0]!.token;
-		expect(new Set([...firstTokens, agentToken]).size).toBe(panes.length + 1);
-		expect([...firstTokens, agentToken]).not.toContain('none');
-		expect(kept({kind: 'agent'})).toEqual([]);
+		expect(new Set(firstTokens).size).toBe(panes.length);
+		expect(firstTokens).not.toContain('none');
 
 		await rex.restart();
 		// Rex killed every owner as it stopped; none of their records went.
@@ -164,7 +160,7 @@ realTest(
 			started: true,
 		});
 
-		for (const name of ['agent', ...panes.map(([name]) => name)])
+		for (const [name] of panes)
 			await until(() => runs(name).length === 2, {
 				...WAIT,
 				what: `${name} to run again`,
@@ -179,9 +175,6 @@ realTest(
 			expect(again!.token, name).not.toBe(firstTokens[index]);
 			expect(kept(pane), name).toEqual([]);
 		}
-
-		expect(runs('agent')[1]).toMatchObject({mode: 'first', cwd: root});
-		expect(runs('agent')[1]!.token).not.toBe(agentToken);
 
 		// The restored programs didn't report: a second restart restores nothing.
 		await rex.restart();

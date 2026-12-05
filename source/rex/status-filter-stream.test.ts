@@ -33,6 +33,23 @@ test('passes normal text, ANSI colors, Kitty graphics, and other OSC sequences t
 	expect(reports).toEqual([]);
 });
 
+test('swaps each OSC 7577 report for what the filter reports in its stead, and passes its query on', () => {
+	const bodies: string[] = [];
+	const filter = new Osc7501Filter(undefined, body => {
+		bodies.push(body);
+		return '<to rex>';
+	});
+	const input =
+		'a\u001B]7577;pid=1:mac=00\u001B\\b\u001B]7577;?\u0007c\u001B]7577;pid=2\u0007';
+	const out = Buffer.concat([
+		...[...input].map(char => filter.transform(Buffer.from(char))),
+		filter.flush(),
+	]).toString('utf8');
+
+	expect(out).toBe('a<to rex>b\u001B]7577;?\u0007c<to rex>');
+	expect(bodies).toEqual(['pid=1:mac=00', 'pid=2']);
+});
+
 test('passes OSC 7501 capability queries through so agents still discover support', () => {
 	const reports: string[] = [];
 	const filter = new Osc7501Filter(raw => reports.push(raw.toString('utf8')));
