@@ -171,6 +171,8 @@ export type RexHostDeps = {
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
 	/** Called when entering a dedicated session without Remote Control focus. */
 	print?: (line: string) => void;
+	/** Writes to the terminal this process runs in. */
+	write?: (sequence: string) => void;
 };
 
 type EnsuredSpace =
@@ -363,8 +365,17 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 
 	return {
 		async enter(launch) {
-			if (!launch.laidOut) return {kind: 'inside'};
-			return enterDedicatedSession(launch, deps);
+			const entered = launch.laidOut
+				? await enterDedicatedSession(launch, deps)
+				: ({kind: 'inside'} as const);
+			// This process is the rail, so Rex starts it again after a restart.
+			if (entered.kind === 'inside' && launch.resumeReport) {
+				const write =
+					deps.write ?? (sequence => process.stdout.write(sequence));
+				write(launch.resumeReport);
+			}
+
+			return entered;
 		},
 
 		async setup(inputs) {

@@ -235,6 +235,39 @@ test('a relaunch after a Rex restart closes the shell Rex restored in the old ra
 	expect(dedicated.blocks.size).toBe(1);
 });
 
+test('the rail reports itself to Rex, and a launcher that hands over to it does not', async () => {
+	const fake = fakeRex();
+	const written: string[] = [];
+	const hostOn = (env: Record<string, string>) =>
+		rexLayoutHost({
+			place: readBackendEnv(env).rex,
+			runtime: rexBackendOn(fake.client, env).runtime,
+			client: fake.client,
+			tuiMarker: {read: () => null},
+			print() {},
+			write: sequence => written.push(sequence),
+		});
+	const launch = {...LAUNCH, resumeReport: '<report>'};
+
+	expect(await hostOn({}).enter(launch)).toEqual({
+		kind: 'delegated',
+		exitCode: 0,
+	});
+	expect(written).toEqual([]);
+
+	const dedicated = [...fake.sessions.values()].find(
+		s => s.label === 'pappardelle-rexrepo',
+	)!;
+	const [railBlockId] = dedicated.blocks.keys();
+	expect(
+		await hostOn({
+			REX_SESSION: dedicated.session_id,
+			REX_BLOCK: railBlockId!,
+		}).enter(launch),
+	).toEqual({kind: 'inside'});
+	expect(written).toEqual(['<report>']);
+});
+
 // ---- Fast in-place space switching, message blocks, and clean close ----
 
 test('in-place space swap preserves rail width, skips request.start() for warm spaces, and keeps rail focused', async () => {
