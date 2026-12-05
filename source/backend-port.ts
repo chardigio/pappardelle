@@ -12,6 +12,7 @@ import type {TerminalBackendName} from './backend.ts';
 import type {SplitDirection} from './companion-splits.ts';
 import type {LayoutInputs, PlannedLayout} from './layout-plan.ts';
 import type {PaneWidth} from './layout-sizing.ts';
+import type {PopupTerminal} from './popup/terminal.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 
 export type SpaceRef = {repo: string; key: string};
@@ -115,6 +116,8 @@ export type AgentFacts = {
 	/** Nothing runs in the agent's terminal any more. */
 	exited: boolean;
 	startedAtMs: number | null;
+	/** The first process the agent's terminal runs; null where it can't be told. */
+	pid: number | null;
 };
 export type AgentFactsLookup =
 	| {kind: 'agent'; facts: AgentFacts}
@@ -144,6 +147,8 @@ export type TerminalRuntime = {
 	migrate(repo: string): Promise<MaintenanceOutcome>;
 	/** After `settle`: `keep` holds every key whose programs must survive. */
 	reap(repo: string, keep: ReadonlySet<string>): Promise<MaintenanceOutcome>;
+	/** Spaces of `repo` a restart of the runtime took down, to start again; each is given once. */
+	takeRestoredSpaces?(repo: string): readonly string[];
 	capture(space: SpaceRef, lines: number): Promise<Capture>;
 	/** Env a detached `pappardelle` (timers) needs to reach this runtime. */
 	detachedEnv(): Readonly<Record<string, string>>;
@@ -379,12 +384,35 @@ export type CompanionWidthSupport =
 	| {kind: 'adjustable'}
 	| {kind: 'unsupported'; reason: string};
 
+/** Floating terminal provider for dialogs and interactive commands over the rail. */
+export type PopupHost = {
+	/** Window size in cells used to size a popup. */
+	clientSize(): Promise<{cols: number; rows: number}>;
+	/** Open a floating terminal for a dialog and hand back its PTY, `{cancelled: true}` if dismissed before ready, or undefined on failure. */
+	openTerminal(
+		size: {
+			width: number;
+			height: number;
+		},
+		title?: string,
+	): Promise<PopupTerminal | {cancelled: true} | undefined>;
+	/** Run an interactive shell command in a floating terminal; resolves with its exit code. */
+	runCommand(
+		command: string,
+		options: {cwd: string; title: string},
+	): Promise<number | undefined>;
+};
+
 /** Enters and sets up the rail's screen. Only the TUI uses it. */
 export type LayoutHost = {
 	enter(launch: TuiLaunch): Promise<EnterOutcome>;
 	setup(inputs: LayoutInputs): Promise<SetupOutcome>;
 	/** Whether a dialog can open over the rail in a popup of its own. */
 	popupAvailable(): boolean;
+	/** Whether the new-space prompt should open in a popup (requires nested popups). */
+	promptInPopup?: boolean;
+	/** Whether the host draws native borders around panes, so the rail skips its own frame chrome. */
+	nativeBorders?: boolean;
 	/**
 	 * How many terminal layers between the rail and the user's terminal its
 	 * status reports cross, each needing a passthrough wrap. Zero when the rail
@@ -394,10 +422,24 @@ export type LayoutHost = {
 	companionWidth: CompanionWidthSupport;
 };
 
+/** One session-scoped global shortcut registered by the TUI on backends that support batch binding. */
+export type GlobalKeyBinding = {
+	/** Stable identifier for this binding (e.g. `sous_chef`, `float_sous_chef`, `next_fire`). */
+	id: string;
+	/** Tmux-style key spec (e.g. `M-s`, `M-S`, `M-f`, `M-j`, `M-k`), or null to clear. */
+	key: string | null;
+	/** Shell command to run when the key fires inside this repo's session. */
+	command: string;
+};
+
 /** The rail's laid-out screen, which the TUI shows spaces through. */
 export type LayoutSession = {
 	/** Opaque id of the rail's own pane, stored in the TUI marker for rail tools and relaunch. */
 	railRef: string;
+	/** Floating popup host when the backend drives popups itself rather than tmux. */
+	popup?: PopupHost;
+	/** Toggle a space's live agent block in a floating overlay without switching spaces. */
+	toggleFloatingSpace?(space: SpaceRef): Promise<HostOutcome>;
 	show(space: SpaceRef, request: ShowRequest): Promise<ShowOutcome>;
 	/** After a kill above the port, so the next show re-attaches. */
 	forget(space: SpaceRef): void;
@@ -424,6 +466,11 @@ export type LayoutSession = {
 	 */
 	relaunch(command: string): Promise<RelaunchOutcome>;
 	bindSousChefKey(key: string | null, command: string): Promise<BindOutcome>;
+	/**
+	 * Bind a batch of session-scoped global keys in one operation. When present,
+	 * the TUI calls this instead of `bindSousChefKey` with the full set of keys.
+	 */
+	bindGlobalKeys?(bindings: readonly GlobalKeyBinding[]): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;
 };
@@ -432,6 +479,8 @@ export type LayoutSession = {
 export type RailTools = {
 	/** Reruns this repo's rail in its pane on this build. */
 	restart(): Promise<{kind: 'restarted'} | Failed>;
+	/** Ends all agent/companion sessions and restarts every running rail. */
+	hardRestart?(yes: boolean): Promise<{kind: 'restarted'} | Failed>;
 	/** The rails' panes, one tab-separated row each under a header. */
 	panes(): Promise<{kind: 'rows'; text: string} | Failed>;
 	/** Writes a line each time the focused rail pane or the attached clients change. */

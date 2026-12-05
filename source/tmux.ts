@@ -19,7 +19,7 @@ export type AsyncTmuxRunner = (args: string[]) => Promise<string>;
 export const TMUX_SERVER_CWD = homedir();
 
 const tmuxTimeoutMs = (args: string[]) =>
-	args.includes('new-session') ? 10_000 : 5000;
+	args.includes('new-session') || args.includes('wait-for') ? 10_000 : 5000;
 
 const runTmuxProcess: AsyncTmuxRunner = async args => {
 	const {stdout} = await execFileAsync('tmux', args, {
@@ -1063,7 +1063,8 @@ export async function installSousChefKey(
 	}
 }
 
-const CLIENT_TTY_WAIT_MS = 3000;
+// Cold-starting two Bun pane-frame hosts in parallel can exceed 3s under load.
+const CLIENT_TTY_WAIT_MS = 10_000;
 
 const CLIENT_TTY_FORMAT = `#{${CLIENT_TTY_OPTION}}`;
 

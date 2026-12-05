@@ -151,6 +151,7 @@ function reportedAgent(
 			currentCommand: 'agy',
 			exited: false,
 			startedAtMs: null,
+			pid: null,
 			...agent,
 		},
 	};

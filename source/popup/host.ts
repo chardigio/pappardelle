@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import type {PopupHost} from '../backend-port.ts';
 import {createLogger, type LogEntry} from '../logger.ts';
 import type {ConfirmPayload, PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
@@ -10,6 +11,13 @@ import {
 } from './terminal.ts';
 
 const log = createLogger('popup');
+
+let activePopupHost: PopupHost | null = null;
+
+/** Register the active layout session's popup host (null falls back to tmux). */
+export function setActivePopupHost(host: PopupHost | null): void {
+	activePopupHost = host;
+}
 
 export type PopupOutcome = 'confirmed' | 'cancelled' | 'unavailable';
 
@@ -62,12 +70,22 @@ export type PopupDeps = {
 	client?: () => Promise<PopupClient>;
 };
 
-const showInTmux: ShowPopup = async (spec, size, actions, client) => {
+async function showInTerminal(
+	open: () => Promise<PopupTerminal | {cancelled: true} | undefined>,
+	spec: PopupSpec,
+	actions: PopupActions,
+): Promise<ShownPopup | undefined> {
 	let terminal: PopupTerminal | undefined;
 	try {
 		const {presentPopup} = await import('./present.tsx');
-		terminal = await openPopupTerminal(size, client);
-		if (!terminal) return undefined;
+		const opened = await open();
+		if (!opened) return undefined;
+		if ('cancelled' in opened) {
+			actions.cancel();
+			return {closed: Promise.resolve(), close() {}};
+		}
+
+		terminal = opened;
 		return {
 			closed: terminal.closed,
 			close: presentPopup(spec, actions, terminal),
@@ -80,19 +98,24 @@ const showInTmux: ShowPopup = async (spec, size, actions, client) => {
 		);
 		return undefined;
 	}
-};
+}
+
+const showInTmux: ShowPopup = async (spec, size, actions, client) =>
+	showInTerminal(async () => openPopupTerminal(size, client), spec, actions);
 
 /**
- * Run a shell command in a tmux popup over the TUI, sized for an interactive
+ * Run a shell command in a popup over the TUI, sized for an interactive
  * program such as claude. A failing command keeps the popup open so its error
- * can be read. The popup's shell starts from the tmux server's environment,
- * so PATH is passed along for a command installed where only the TUI's
- * environment finds it. Resolves with the command's exit code.
+ * can be read. Resolves with the command's exit code.
  */
 export async function runCommandPopup(
 	command: string,
 	{cwd, title}: {cwd: string; title: string},
 ): Promise<number | undefined> {
+	if (activePopupHost) {
+		return activePopupHost.runCommand(command, {cwd, title});
+	}
+
 	const client = await findPopupClient();
 	return new Promise(resolve => {
 		const popup = spawn(
@@ -125,8 +148,37 @@ export async function runCommandPopup(
 	});
 }
 
+function popupTitle(spec: PopupSpec): string {
+	switch (spec.kind) {
+		case 'prompt': {
+			return 'New space';
+		}
+
+		case 'close-space': {
+			return 'Close space';
+		}
+
+		case 'help': {
+			return 'Help';
+		}
+
+		case 'errors': {
+			return 'Errors';
+		}
+
+		case 'agent-profile': {
+			return 'Agent profile';
+		}
+
+		case 'confirm':
+		case 'issue': {
+			return spec.props.title;
+		}
+	}
+}
+
 /**
- * Show a dialog in a tmux popup over the current client and resolve once the
+ * Show a dialog in a popup over the current client and resolve once the
  * user has answered and any action the answer triggered has finished. Callers
  * open one only where the layout says popups are available.
  *
@@ -142,7 +194,18 @@ export async function openPopup(
 	deps: PopupDeps = {},
 ): Promise<PopupOutcome> {
 	const {popupSize} = await import('./size.ts');
-	const client = await (deps.client ?? findPopupClient)();
+	const host = !deps.show && !deps.client ? activePopupHost : null;
+	const client: PopupClient = host
+		? {args: [], size: await host.clientSize()}
+		: await (deps.client ?? findPopupClient)();
+	const show: ShowPopup = host
+		? async (popupSpec, size, popupActions) =>
+				showInTerminal(
+					async () => host.openTerminal(size, popupTitle(popupSpec)),
+					popupSpec,
+					popupActions,
+				)
+		: (deps.show ?? showInTmux);
 
 	return new Promise<PopupOutcome>(resolve => {
 		let settled = false;
@@ -209,26 +272,23 @@ export async function openPopup(
 			subscribeErrors: handlers.subscribeErrors,
 		};
 
-		void (deps.show ?? showInTmux)(
-			spec,
-			popupSize(spec, client.size),
-			actions,
-			client.args,
-		).then(shown => {
-			if (!shown) {
-				finish('unavailable');
-				return;
-			}
+		void show(spec, popupSize(spec, client.size), actions, client.args).then(
+			shown => {
+				if (!shown) {
+					finish('unavailable');
+					return;
+				}
 
-			popup = shown;
-			shownPopups.add(shown);
-			handlers.onShown?.();
-			if (closeRequested) shown.close();
-			void shown.closed.then(() => {
-				shownPopups.delete(shown);
-				markPopupClosed();
-				if (!running) finish('cancelled');
-			});
-		});
+				popup = shown;
+				shownPopups.add(shown);
+				handlers.onShown?.();
+				if (closeRequested) shown.close();
+				void shown.closed.then(() => {
+					shownPopups.delete(shown);
+					markPopupClosed();
+					if (!running) finish('cancelled');
+				});
+			},
+		);
 	});
 }

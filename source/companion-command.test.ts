@@ -41,6 +41,7 @@ async function herdrCompanion() {
 		sha: '',
 		paneId: '',
 		startedAt: 0,
+		backendEnv: null,
 	});
 	const requests: string[] = [];
 	const {companionRequests} = state.daos;

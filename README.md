@@ -168,7 +168,7 @@ curl -fsSL https://raw.githubusercontent.com/chardigio/pappardelle/main/examples
 
 ### Jumping to the sous-chef
 
-Press `Option+s` (`M-s`) from any pane in the Pappardelle window (the rail, an agent pane or a companion pane) to select the `main` space and focus its agent, where the [sous-chef](#skills) runs. The terminal must send Option as Meta (an "Option as Meta" or "Option as Alt" setting). Pappardelle installs this as a tmux key binding, so in your other tmux windows `M-s` still reaches the program running there. Change or turn off the key with [`sous_chef.key`](pappardelle-config.md#sous-chef-key). Only the tmux backend binds it. When the rail has focus, plain `s` does the same. From a script, `pappardelle highlight main --focus` does.
+Press `Option+s` (`M-s`) from any pane in the Pappardelle window (the rail, an agent pane or a companion pane) to select the `main` space and focus its agent, where the [sous-chef](#skills) runs. Under tmux, the terminal must send Option as Meta (an "Option as Meta" or "Option as Alt" setting); Pappardelle installs a session-scoped binding under `tmux` and `rex` so other windows and sessions keep the key. Change or turn off the key with [`sous_chef.key`](pappardelle-config.md#sous-chef-key). When the rail has focus, plain `s` does the same. From a script, `pappardelle highlight main --focus` does.
 
 ### Exiting Pappardelle
 
@@ -183,13 +183,13 @@ tmux kill-server
 
 ### Other terminal backends
 
-tmux is the default and the supported backend. The herdr integration (`herdr` and `herdr-app`) is experimental: it has known gaps, and its behaviour may change between releases.
+tmux is the default and the supported backend. The herdr (`herdr`, `herdr-app`) and [Rex](https://www.superlogical.com/rex/docs) (`rex`) integrations are experimental: they have known gaps, and their behaviour may change between releases.
 
-`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. Some things work only under tmux: typing without Enter, the draft check before a send, `companion width`, the sous-chef key, [program resume](#program-resume), `restart` and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
+`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. `backend: rex` keeps each repo in a dedicated `pappardelle-<repo>` Rex session, swapping detached Rex terminal blocks (`com.superlogical.terminal.shell`) in place beside a borderless rail and opening dialogs in Rex floating layers. Some things work only under tmux: the sous-chef key, `restart`, and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
 
 ## Program resume
 
-Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions.
+Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions. Under `backend: rex`, Rex is the terminal: see [Under Rex](#under-rex).
 
 As the terminal of a space's agent pane, its companion main pane and every companion split, it gives each pane's first process a fresh `OSC7577_TOKEN` and keeps what the program in the pane reports. When the pane is made again after the tmux server dies, a reboot or `pappardelle restart --hard`, the pane runs the reported command instead of what it runs by default:
 
@@ -205,7 +205,15 @@ As the terminal of a space's agent pane, its companion main pane and every compa
 - Each argument of a record reaches the program as one argument, never as shell source, after the user's shell has run its startup files. A record whose reported directory is gone is not restored
 - Records are rows in the [state database](pappardelle-config.md#state-database), which only the user can read. Running as root, Pappardelle gives no token and restores nothing
 
-As a program, Pappardelle started outside tmux in a terminal that gives it a token, such as Rex, reports itself, so that terminal reopens it in the same directory after it restarts. It reports no arguments: they may describe a new space. It strips an inherited token from everything it starts. Rex resumes only commands its config trusts: add a `resume.trust` rule for the path Pappardelle reports, `~/.local/bin/pappardelle` for an installed one.
+### Under Rex
+
+Rex gives each block's program its token and keeps what it reports. While a rail runs, Pappardelle keeps a copy of the record Rex would resume for each pane, since Rex drops a block's records once it has restored the block. After the Rex server restarts, it brings every block back running your shell, and Pappardelle starts each pane again, restoring its copy as above. Running `pappardelle` again closes the shell Rex restored in the old rail's block before it opens a new rail, and starts every space whose blocks it closed, not only the one it shows. The table and the rules above hold, with three differences:
+
+- Pappardelle copies the records when a rail opens and while it runs: a record reported while no Pappardelle TUI runs for the repo is lost if the Rex server restarts before one opens
+- Every Rex agent pane runs its agent on a terminal of Pappardelle's status filter, and Rex takes no report from a program on another terminal. The filter gives the agent a token of its own and reports the record it would resume to Rex as its own. Rex sees the filter, not the agent, so no `resume.trust` rule matches an agent pane, and it always comes back from Pappardelle's copy
+- A block Rex restored with its program running, because a `resume.trust` rule in its config matched, is kept as it is, and Pappardelle's copy of what that block reported before the restart is dropped
+
+As a program, Pappardelle started outside tmux in a terminal that gives it a token, such as Rex, reports itself, so that terminal reopens it in the same directory after it restarts. It reports no arguments: they may describe a new space. It strips an inherited token from everything it starts. Rex resumes only commands its config trusts, so under `backend: rex` Pappardelle adds a `resume.trust.pappardelle` rule for the command it reports (`~/.local/bin/pappardelle` for an installed one) to the Lua file it keeps loaded from Rex's `init.lua`, beside its key bindings. After the Rex server restarts, it brings the rail back running Pappardelle, which then starts every space again.
 
 ---
 
@@ -521,21 +529,22 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 ### Prerequisites
 
-| Tool                                                                   | Required   | Install                                                                                                           |
-| ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                                         |
-| git                                                                    | Yes        | `brew install git`                                                                                                |
-| tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
-| jq                                                                     | Yes        | `brew install jq`                                                                                                 |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes        | `curl -fsSL https://claude.ai/install.sh \| bash`                                                                 |
-| [linctl](https://github.com/raegislabs/linctl)                         | Optional   | `brew tap raegislabs/linctl && brew install linctl` (for Linear)                                                  |
-| [gh](https://cli.github.com/)                                          | Optional   | `brew install gh` (for GitHub)                                                                                    |
-| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional   | `brew install glab` (for GitLab)                                                                                  |
-| [acli](https://developer.atlassian.com/)                               | Optional   | `brew tap atlassian/homebrew-acli && brew install acli` (for Jira)                                                |
-| [bd](https://github.com/gastownhall/beads)                             | Optional   | See the beads install docs (for Beads)                                                                            |
-| [hc](https://herdr.dev) (herdr-core)                                   | Optional   | `curl -fsSL https://releases.herdr.dev/core/install.sh \| sh` (for `backend: herdr` or `herdr-app`, experimental) |
-| [herdr](https://herdr.dev)                                             | Optional   | `brew install herdr` (for `backend: herdr`, experimental)                                                         |
-| [Herdr](https://herdr.dev)                                             | Optional   | `brew install --cask herdr-app` (for `backend: herdr-app`, experimental)                                          |
+| Tool                                                                   | Required   | Install                                                                                                                         |
+| ---------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                                                       |
+| git                                                                    | Yes        | `brew install git`                                                                                                              |
+| tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                                            |
+| jq                                                                     | Yes        | `brew install jq`                                                                                                               |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes        | `curl -fsSL https://claude.ai/install.sh \| bash`                                                                               |
+| [linctl](https://github.com/raegislabs/linctl)                         | Optional   | `brew tap raegislabs/linctl && brew install linctl` (for Linear)                                                                |
+| [gh](https://cli.github.com/)                                          | Optional   | `brew install gh` (for GitHub)                                                                                                  |
+| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional   | `brew install glab` (for GitLab)                                                                                                |
+| [acli](https://developer.atlassian.com/)                               | Optional   | `brew tap atlassian/homebrew-acli && brew install acli` (for Jira)                                                              |
+| [bd](https://github.com/gastownhall/beads)                             | Optional   | See the beads install docs (for Beads)                                                                                          |
+| [hc](https://herdr.dev) (herdr-core)                                   | Optional   | `curl -fsSL https://releases.herdr.dev/core/install.sh \| sh` (for `backend: herdr` or `herdr-app`, experimental)               |
+| [herdr](https://herdr.dev)                                             | Optional   | `brew install herdr` (for `backend: herdr`, experimental)                                                                       |
+| [Herdr](https://herdr.dev)                                             | Optional   | `brew install --cask herdr-app` (for `backend: herdr-app`, experimental)                                                        |
+| [Rex](https://www.superlogical.com/rex/docs)                           | Optional   | [superlogical.com/rex/docs/installation](https://www.superlogical.com/rex/docs/installation) (for `backend: rex`, experimental) |
 
 ### Manual installation
 

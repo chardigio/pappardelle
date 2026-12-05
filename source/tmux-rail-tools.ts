@@ -10,6 +10,8 @@ export type TmuxRailToolsDeps = {
 	server: OuterTmuxRunner;
 	/** `pappardelle restart` for this repo, as its exit status. */
 	restart: () => Promise<number>;
+	/** `pappardelle restart --hard`, as its exit status. */
+	hardRestart?: (yes: boolean) => Promise<number>;
 	now: () => Date;
 	sleep: (ms: number) => Promise<void>;
 };
@@ -36,6 +38,17 @@ export function tmuxRailTools(deps: TmuxRailToolsDeps): RailTools {
 			return status === 0
 				? {kind: 'restarted'}
 				: {kind: 'failed', reason: `restart exited ${status}`};
+		},
+
+		async hardRestart(yes) {
+			if (!deps.hardRestart) {
+				return {kind: 'failed', reason: 'hardRestart not configured'};
+			}
+
+			const status = await deps.hardRestart(yes);
+			return status === 0
+				? {kind: 'restarted'}
+				: {kind: 'failed', reason: `restart --hard exited ${status}`};
 		},
 
 		async panes() {

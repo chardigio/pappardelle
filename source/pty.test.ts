@@ -139,3 +139,23 @@ test('a hangup reaches every process of the program, an interactive shell in a j
 		await delay(50);
 	expect(loops()).toBe('');
 });
+
+// Bun keeps a variable deleted from process.env in the environment a
+// program inherits, so the program starts from a bun of its own that has one.
+test('a program on the pty gets the environment it is given, without what was deleted', () => {
+	const script = `
+		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		delete process.env.PTY_TEST_SECRET;
+		let output = '';
+		new PtyProcess(['/bin/sh', '-c', 'echo "[\${PTY_TEST_SECRET-gone}] [$PTY_TEST_GIVEN]"; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
+			output += bytes.toString();
+			if (output.includes(']\\n') || output.includes(']\\r')) { process.stdout.write(output); process.exit(0); }
+		}, {...process.env, PTY_TEST_GIVEN: 'given'});
+	`;
+	const {stdout} = spawnSync(process.execPath, ['-e', script], {
+		encoding: 'utf8',
+		timeout: 10_000,
+		env: {...process.env, PTY_TEST_SECRET: 'leaked'},
+	});
+	expect(stdout).toContain('[gone] [given]');
+});

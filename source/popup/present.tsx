@@ -1,4 +1,6 @@
 import type {CliRenderer} from '@opentui/core';
+import {useRenderer} from '@opentui/react';
+import {useEffect, useState} from 'react';
 import {renderTui} from '../render-tui.ts';
 import PopupRoot from '../components/PopupRoot.tsx';
 import type {PopupActions, PopupSpec} from './spec.ts';
@@ -13,6 +15,50 @@ const popupEnvKeys = [
 	'TERM_PROGRAM_VERSION',
 	'TMUX',
 ];
+
+/**
+ * Keeps `PopupRoot` and its OpenTUI renderer sized to the popup PTY even when
+ * the host (such as a Rex floating layer) updates `TIOCGWINSZ` after launch.
+ */
+function SizedPopupRoot({
+	spec,
+	actions,
+	output,
+}: {
+	spec: PopupSpec;
+	actions: PopupActions;
+	output: PopupTerminal['output'];
+}) {
+	const renderer = useRenderer();
+	const [dims, setDims] = useState({
+		width: output.columns || 80,
+		height: output.rows || 24,
+	});
+	useEffect(() => {
+		const sync = () => {
+			const width = output.columns || 80;
+			const height = output.rows || 24;
+			renderer.resize(width, height);
+			setDims(prev =>
+				prev.width === width && prev.height === height ? prev : {width, height},
+			);
+		};
+
+		output.on('resize', sync);
+		sync();
+		return () => {
+			output.off('resize', sync);
+		};
+	}, [output, renderer]);
+	return (
+		<PopupRoot
+			spec={spec}
+			actions={actions}
+			width={dims.width}
+			height={dims.height}
+		/>
+	);
+}
 
 /** Render into the popup PTY, with an independent OpenTUI renderer. */
 export function presentPopup(
@@ -46,12 +92,7 @@ export function presentPopup(
 	});
 	void terminal.closed.then(close);
 	void renderTui(
-		<PopupRoot
-			spec={spec}
-			actions={actions}
-			width={terminal.output.columns}
-			height={terminal.output.rows}
-		/>,
+		<SizedPopupRoot spec={spec} actions={actions} output={terminal.output} />,
 		{
 			stdin: terminal.input,
 			stdout: terminal.output,

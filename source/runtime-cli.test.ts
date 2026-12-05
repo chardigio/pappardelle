@@ -1,9 +1,13 @@
-import {execFile} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
-import {expect, test} from 'bun:test';
+import {describe, expect, test} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
+import {startIsolatedRex} from '../test/helpers/isolated-rex.ts';
+import {TEST_REAL_REX} from '../test/helpers/test-run-env.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {KIND_LABEL} from './herdr/terminals.ts';
+import {createStateDaos} from './state-daos.ts';
 
 const cli = path.resolve(import.meta.dirname, 'runtime-cli.ts');
 
@@ -30,6 +34,7 @@ async function runtimeCli(
 			{
 				cwd: home,
 				encoding: 'utf8',
+				timeout: 10_000,
 				env: {
 					PATH: process.env['PATH'],
 					HOME: home,
@@ -40,7 +45,11 @@ async function runtimeCli(
 			},
 			(error, stdout, stderr) => {
 				resolve({
-					status: typeof error?.code === 'number' ? error.code : 0,
+					status: error
+						? typeof error.code === 'number'
+							? error.code
+							: -1
+						: 0,
 					stdout,
 					stderr,
 				});
@@ -185,3 +194,162 @@ test('current-space is none in a terminal that is gone, and in one of another re
 	expect(await ask('other', agent.address)).toStrictEqual(none);
 	expect(await ask('repo', 't-gone')).toStrictEqual(none);
 });
+
+/**
+ * A `rex` whose `do` worker answers every request with an empty result and,
+ * like the real one, runs until its stdin closes. It logs the server each
+ * run was pointed at, `default` for none.
+ */
+function stubRex(): {bin: string; servers: () => string[]} {
+	const bin = tempDir('rtc-rex-');
+	const log = path.join(bin, 'servers');
+	fs.writeFileSync(
+		path.join(bin, 'rex'),
+		[
+			'#!/bin/sh',
+			`if [ "$1" = -S ]; then echo "$2"; else echo default; fi >>'${log}'`,
+			'while [ "$1" != do ]; do shift; done',
+			'while IFS= read -r len; do',
+			'  id=$(head -c "$len" | sed \'s/.*"id":\\([0-9]*\\).*/\\1/\')',
+			'  printf \'{"id":%s,"ok":true,"result":{}}\\n\' "$id"',
+			'done',
+		].join('\n'),
+		{mode: 0o755},
+	);
+	return {
+		bin,
+		servers: () =>
+			fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [],
+	};
+}
+
+/** `agent-live` on Rex through the stub, with `env` over a throwaway HOME. */
+async function rexAgentLive(
+	bin: string,
+	env: Record<string, string> = {},
+): Promise<Ran> {
+	return runtimeCli(['agent-live', '--repo', 'repo', 'STA-1'], '', {
+		PAPPARDELLE_BACKEND: 'rex',
+		PATH: `${bin}:${process.env['PATH']}`,
+		...env,
+	});
+}
+
+/** A throwaway HOME whose state holds a marker of a rail with `backendEnv`. */
+async function homeWithRail(
+	backendEnv: Record<string, string>,
+): Promise<string> {
+	const home = tempDir('rtc-home-');
+	await createStateDaos({
+		repo: 'repo',
+		stateDir: path.join(home, '.pappardelle'),
+	}).tuiMarker.write({
+		pid: process.pid,
+		cliPath: '/',
+		sha: 'x',
+		paneId: 'block:rail',
+		startedAt: 0,
+		backendEnv,
+	});
+	return home;
+}
+
+// Hooks ask with a timeout of a few seconds, so an answer that comes out
+// while the process stays up for Rex's warm worker reaches them as no answer.
+test('a verb on Rex exits once it has answered, without waiting on the rex worker', async () => {
+	const rex = stubRex();
+	const asked = await rexAgentLive(rex.bin, {
+		REX_SERVER: `unix://${path.join(rex.bin, 'rex.sock')}`,
+	});
+	expect(asked.status, asked.stderr).toBe(1);
+}, 15_000);
+
+// Codex starts its MCP servers with almost no env, so `pappardelle mcp` has
+// no REX_SERVER even when the spaces live on another server.
+test('with no REX_SERVER a verb asks the Rex server the rail recorded, the default one included', async () => {
+	const rex = stubRex();
+	const server = `unix://${path.join(rex.bin, 'rail.sock')}`;
+	const elsewhere = await rexAgentLive(rex.bin, {
+		HOME: await homeWithRail({REX_SERVER: server}),
+	});
+	expect(elsewhere.status, elsewhere.stderr).toBe(1);
+	const onDefault = await rexAgentLive(rex.bin, {
+		HOME: await homeWithRail({}),
+	});
+	expect(onDefault.status, onDefault.stderr).toBe(1);
+	expect(rex.servers()).toStrictEqual([server, 'default']);
+});
+
+test('with no REX_SERVER and no rail that recorded one, a verb refuses rather than ask the default server', async () => {
+	const rex = stubRex();
+	const asked = await rexAgentLive(rex.bin);
+	expect(asked.status).toBe(3);
+	expect(asked.stderr).toContain('REX_SERVER is unset');
+	expect(rex.servers()).toStrictEqual([]);
+});
+
+/** The command lines of `pid` and every process below it. */
+function processTree(pid: number): string[] {
+	const rows = execFileSync('ps', ['-axo', 'pid=,ppid=,args='], {
+		encoding: 'utf8',
+	})
+		.split('\n')
+		.map(line => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line))
+		.filter(match => match !== null)
+		.map(([, child, parent, args]) => ({
+			pid: Number(child),
+			ppid: Number(parent),
+			args: args!,
+		}));
+	const tree: string[] = [];
+	const pids = [pid];
+	while (pids.length > 0) {
+		const next = pids.shift()!;
+		for (const row of rows) {
+			if (row.pid === next) tree.push(row.args);
+			if (row.ppid === next) pids.push(row.pid);
+		}
+	}
+
+	return tree;
+}
+
+describe.if(Boolean(process.env[TEST_REAL_REX]))(
+	'on an isolated Rex server',
+	() => {
+		// Codex runs its hooks in a shared daemon outside the agent's terminal,
+		// so the session hook finds the agent through this pid.
+		test('agent-pid names the first process of the agent block, which runs the agent', async () => {
+			const rex = await startIsolatedRex();
+			const env = {
+				PAPPARDELLE_BACKEND: 'rex',
+				REX_SERVER: rex.server,
+				PAPPARDELLE_TEST_TMPDIR: process.env['PAPPARDELLE_TEST_TMPDIR'] ?? '',
+			};
+			const started = await runtimeCli(
+				[
+					'start-space',
+					'--repo',
+					'repo',
+					'--key',
+					'STA-1',
+					'--worktree',
+					tempDir('rtc-wt-'),
+					'--',
+					'sleep 3127',
+				],
+				'',
+				env,
+			);
+			expect(started.status, started.stderr).toBe(0);
+
+			const asked = await runtimeCli(
+				['agent-pid', '--repo', 'repo', 'STA-1'],
+				'',
+				env,
+			);
+			expect(asked.status, asked.stderr).toBe(0);
+			expect(processTree(Number(asked.stdout))).toContain('sleep 3127');
+		}, 30_000);
+	},
+);

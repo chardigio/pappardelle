@@ -11,6 +11,7 @@ import {
 	MIN_COMPANION_WIDTH,
 	type PaneWidth,
 	type PaneWidths,
+	type Stacking,
 } from './layout-sizing.ts';
 import {createLogger} from './logger.ts';
 
@@ -75,6 +76,7 @@ export type PlannedLayout = StackedPlan | SideBySidePlan;
 export function planLayout(
 	geometry: Geometry,
 	inputs: LayoutInputs,
+	stacking: Stacking = 'when-narrow',
 ): PlannedLayout {
 	const space = inputs.spaceCompanionWidth;
 	const sized = calculateLayoutForSize(
@@ -89,6 +91,7 @@ export function planLayout(
 		inputs.listLines,
 		PINNED_LIST_ROWS,
 		space === null ? 'rail' : 'companion',
+		stacking,
 	);
 	if (sized.direction === 'vertical') {
 		return {

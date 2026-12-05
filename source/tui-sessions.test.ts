@@ -198,6 +198,7 @@ test('a marker left by the previous TUI does not count as ready', async () => {
 		sha: FAKE_SHA,
 		paneId: '%0',
 		startedAt: Date.now() - 1000,
+		backendEnv: null,
 	});
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
@@ -212,6 +213,7 @@ test("a marker written from another pane does not count as this TUI's", async ()
 			sha: FAKE_SHA,
 			paneId: '%7',
 			startedAt: Date.now(),
+			backendEnv: null,
 		});
 	}, 30);
 
@@ -229,6 +231,7 @@ test('a TUI whose panes were rearranged is restarted in the pane its marker name
 		sha: FAKE_SHA,
 		paneId: '%5',
 		startedAt: Date.now() - 1000,
+		backendEnv: null,
 	});
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);
@@ -245,6 +248,7 @@ test('a marker naming a pane that left the window falls back to the first pane',
 		sha: FAKE_SHA,
 		paneId: '%44',
 		startedAt: Date.now() - 1000,
+		backendEnv: null,
 	});
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(true);

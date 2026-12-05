@@ -166,7 +166,7 @@ export function storedLaunchOf(
  * foreground process group, where it spins at 100% CPU and never reads input.
  *
  * `files` hand the pane's first process its OSC 7577 token and the record it
- * restores in place of `command`.
+ * restores in place of `command`, or keep the token its terminal gave it.
  */
 export function buildShellLaunchArgs(
 	command: string,
@@ -178,10 +178,10 @@ export function buildShellLaunchArgs(
 		'/bin/sh',
 		'-c',
 		[
-			'shell=$1 script=$2 token=$3 restore=$4; shift 4',
+			'shell=$1 script=$2 token=$3 restore=$4 keep=$5; shift 5',
 			// Only the pane's first process gets a token, and never one that the
-			// tmux server or a shell passed on.
-			'if [ -n "$token" ] && OSC7577_TOKEN=$(cat -- "$token" 2>/dev/null); then export OSC7577_TOKEN; else unset OSC7577_TOKEN; fi',
+			// tmux server or a shell passed on. Rex gives it one of its own.
+			'if [ -n "$token" ] && OSC7577_TOKEN=$(cat -- "$token" 2>/dev/null); then export OSC7577_TOKEN; elif [ -z "$keep" ]; then unset OSC7577_TOKEN; fi',
 			'[ -z "$token" ] || rm -f -- "$token"',
 			'set --',
 			'if [ -n "$restore" ]; then while IFS= read -r line; do set -- "$@" "$line"; done < "$restore"; rm -f -- "$restore"; fi',
@@ -195,6 +195,7 @@ export function buildShellLaunchArgs(
 		files.restoreFile ? restoreScript(command) : command,
 		files.tokenFile ?? '',
 		files.restoreFile ?? '',
+		files.terminalToken ? '1' : '',
 	];
 }
 

@@ -54,7 +54,10 @@ conversation sends its hooks through the same daemon, and the payload names no
 client, so one run by hand in the companion pane looks just like the pane's
 own. The id is recorded under the pid of the agent running in the agent
 session's first pane instead, and is never replaced while that agent lives:
-its first conversation keeps it until the agent exits.
+its first conversation keeps it until the agent exits. Off tmux the binary's
+runtime names the first process of the space's agent terminal
+(`--internal-runtime agent-pid`), and the agent is found below it the same
+way, past Rex's status filter where one holds the terminal.
 
 agy fires PreInvocation with each conversation id under the same agy pid, so a
 `/clear` updates the recorded id while that process lives (though if an agy
@@ -207,12 +210,19 @@ def below_host(chain: Chain) -> Chain:
     return chain[:end]
 
 
+def _is_status_filter(args: str) -> bool:
+    """Pappardelle's OSC 7501 filter, which Rex runs a space's agent under
+    (source/rex/status-filter-cli.ts)."""
+    words = args.split()
+    return "--internal-status-filter" in words or any(word.endswith("/status-filter-cli.ts") for word in words)
+
+
 def pane_agent_pid(pane_pid: int, table: ProcessTable) -> Optional[int]:
     """The agent under a pane's launch shells: the first non-shell process."""
     pids = [pane_pid]
     while pids:
         pid = pids.pop(0)
-        if pid in table and _name(table[pid][1]) not in SHELLS:
+        if pid in table and _name(table[pid][1]) not in SHELLS and not _is_status_filter(table[pid][1]):
             return pid
         pids.extend(child for child, (ppid, _args) in table.items() if ppid == pid)
     return None
@@ -263,6 +273,38 @@ def tmux_agent_pane(cwd: str) -> Optional[AgentPane]:
     if result.returncode != 0 or not panes or not panes[0].isdigit():
         return None
     return AgentPane(Space(row.repo, row.key), int(panes[0]))
+
+
+def runtime_agent_pane(cwd: str, environ: Optional[Mapping[str, str]] = None) -> Optional[AgentPane]:
+    """The space whose agent session holds cwd, and the first process of its
+    agent's terminal, as the binary's runtime reports it."""
+    env = os.environ if environ is None else environ
+    row = state_db.space_at_path(cwd)
+    if row is None:
+        return None
+    binary = shutil.which("pappardelle", path=env.get("PATH"))
+    if not binary:
+        return None
+    try:
+        # From the worktree, so the binary picks the backend that repo's config names.
+        result = subprocess.run(
+            [binary, "--internal-runtime", "agent-pid", "--repo", row.repo, row.key],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            cwd=row.worktree_path,
+            env=dict(env),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    pid = result.stdout.strip()
+    return AgentPane(Space(row.repo, row.key), int(pid)) if result.returncode == 0 and pid.isdigit() else None
+
+
+def agent_pane(cwd: str) -> Optional[AgentPane]:
+    """The space whose agent session holds cwd, and where its agent's terminal
+    starts, on whichever backend runs it."""
+    return tmux_agent_pane(cwd) or runtime_agent_pane(cwd)
 
 
 def tmux_pane_session(environ: Mapping[str, str]) -> Optional[PaneSession]:
@@ -318,7 +360,7 @@ def record_agent_session(
     environ: Optional[Mapping[str, str]] = None,
     hook_pid: Optional[int] = None,
     process_table: Callable[[], ProcessTable] = read_process_table,
-    agent_pane_for_cwd: Callable[[str], Optional[AgentPane]] = tmux_agent_pane,
+    agent_pane_for_cwd: Callable[[str], Optional[AgentPane]] = agent_pane,
     pane_session: Callable[[Mapping[str, str]], Optional[PaneSession]] = tmux_pane_session,
     started: Optional[Callable[[int], Optional[str]]] = None,
     current_space: Callable[[Mapping[str, str], str], Optional[RuntimeSpace]] = runtime_space,

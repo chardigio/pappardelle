@@ -88,10 +88,19 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 		}
 
 		case 'help': {
-			const {customKeybindings, commitSha, installedVersion, isDevBuild} =
-				spec.props;
-			const rows = buildHelpRows(customKeybindings);
-			const shortcutRows = [...rows.fixed, ...rows.overridable];
+			const {
+				customKeybindings,
+				globalShortcuts,
+				commitSha,
+				installedVersion,
+				isDevBuild,
+			} = spec.props;
+			const rows = buildHelpRows(customKeybindings, globalShortcuts);
+			const shortcutRows = [
+				...rows.fixed,
+				...rows.overridable,
+				...rows.globalShortcuts,
+			];
 			const customRows = rows.extraCustom;
 			const rowWidth = Math.max(
 				...[...shortcutRows, ...customRows].map(
@@ -125,6 +134,16 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 				{
 					width: agentPickerWidth(client.cols),
 					height: agentPickerHeight(spec.props.options.length),
+				},
+				client,
+			);
+		}
+
+		case 'prompt': {
+			return clamp(
+				{
+					width: Math.min(96, Math.floor(client.cols * 0.8)),
+					height: Math.min(20, Math.floor(client.rows * 0.82)),
 				},
 				client,
 			);
