@@ -1396,6 +1396,82 @@ export default function App({
 		backend.runtime.companionPanes,
 	]);
 
+	// A restart of the runtime took every space's programs down. The selected
+	// space starts again as it is shown; the others start here, unseen.
+	useEffect(() => {
+		if (!layout || loading) return;
+		const restored = backend.runtime.takeRestoredSpaces?.(repoName) ?? [];
+		if (restored.length === 0) return;
+		let registered: string[] | null;
+		try {
+			registered = registry.openSpaces();
+		} catch {
+			registered = null;
+		}
+
+		const due = spaces.filter(
+			space =>
+				restored.includes(space.name) &&
+				space.name !== selectedSpaceName &&
+				!closingSpacesRef.current.has(space.name) &&
+				shouldAttach(
+					{
+						name: space.name,
+						isMainWorktree: space.isMainWorktree,
+						isPending: space.isPending,
+					},
+					registered,
+				),
+		);
+		void (async () => {
+			for (const space of due) {
+				const ref = {repo: repoName, key: space.name};
+				const {request, configuredSplits} = showRequest({
+					key: space.name,
+					issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
+					worktreePath: space.isMainWorktree
+						? (space.worktreePath ?? undefined)
+						: undefined,
+					label: railLabel(space),
+					signal: new AbortController().signal,
+				});
+				log.info(`Starting ${space.name} again after its programs restarted`);
+				const start = await request.start();
+				const agent = await backend.runtime.ensureAgent(ref, start.agent);
+				const companion = start.companion
+					? await backend.runtime.ensureCompanion(ref, start.companion)
+					: null;
+				for (const outcome of [agent, companion])
+					if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
+						log.warn(`Could not start ${space.name} again: ${outcome.reason}`);
+				const seeded = await seedCompanionSplits(
+					backend.runtime.companionPanes,
+					ref,
+					configuredSplits,
+				);
+				if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
+					log.warn(
+						`Companion splits of ${space.name} not all started; tried again when shown: ${seeded.reason}`,
+					);
+			}
+		})().catch((error: unknown) => {
+			log.error(
+				'Failed to start spaces again after a restart',
+				error instanceof Error ? error : undefined,
+			);
+		});
+	}, [
+		backend.runtime,
+		layout,
+		loading,
+		spaces,
+		selectedSpaceName,
+		registry,
+		repoName,
+		showRequest,
+		railLabel,
+	]);
+
 	// Initialize panes with empty state message on first load
 	useEffect(() => {
 		if (!layout) return;

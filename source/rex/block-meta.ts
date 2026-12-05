@@ -211,6 +211,78 @@ export function readBlockMetaMap(
 	return new Map(Object.entries(readDiskMap(filePath).map));
 }
 
+// The spaces a Rex restart took down, by repo: the process that closes their
+// restored shells may only be launching the rail, which starts them again.
+const restoredMemory = new WeakMap<RexClient, Map<string, Set<string>>>();
+
+function restoredFilePath(place: RexPlace, client: RexClient): string | null {
+	const metaPath = metaFilePath(place, client);
+	return metaPath && metaPath.replace(/\.json$/, '-restored.json');
+}
+
+function readRestored(filePath: string): Record<string, string[]> {
+	try {
+		const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
+		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+			? (parsed as Record<string, string[]>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
+export function markRestoredSpace(
+	place: RexPlace,
+	client: RexClient,
+	repo: string,
+	key: string,
+): void {
+	const filePath = restoredFilePath(place, client);
+	if (!filePath) {
+		let byRepo = restoredMemory.get(client);
+		if (!byRepo) {
+			byRepo = new Map();
+			restoredMemory.set(client, byRepo);
+		}
+
+		byRepo.set(repo, new Set([...(byRepo.get(repo) ?? []), key]));
+		return;
+	}
+
+	withFileLockSync(filePath, () => {
+		const all = readRestored(filePath);
+		all[repo] = [...new Set([...(all[repo] ?? []), key])];
+		mkdirSync(path.dirname(filePath), {recursive: true});
+		writeFileSync(filePath, JSON.stringify(all), 'utf8');
+	});
+}
+
+/** The spaces of `repo` a Rex restart took down, forgotten as they're read. */
+export function takeRestoredSpaces(
+	place: RexPlace,
+	client: RexClient,
+	repo: string,
+): string[] {
+	const filePath = restoredFilePath(place, client);
+	if (!filePath) {
+		const keys = restoredMemory.get(client)?.get(repo) ?? [];
+		restoredMemory.get(client)?.delete(repo);
+		return [...keys];
+	}
+
+	return withFileLockSync(filePath, () => {
+		if (!existsSync(filePath)) return [];
+		const all = readRestored(filePath);
+		const keys = all[repo] ?? [];
+		if (keys.length === 0) return [];
+		const rest = Object.fromEntries(
+			Object.entries(all).filter(([each]) => each !== repo),
+		);
+		writeFileSync(filePath, JSON.stringify(rest), 'utf8');
+		return keys;
+	});
+}
+
 /**
  * Resolve a Rex block's Pappardelle metadata: prefer the metadata store by
  * `block_id`, falling back to legacy `pappa:` labels so blocks created by

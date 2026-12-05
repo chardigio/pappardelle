@@ -14,6 +14,7 @@ import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {until} from '../../test/helpers/wait.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import type {ResumePane} from '../program-resume.ts';
+import {seedCompanionSplits} from '../companion.ts';
 import {ResumePanes} from '../resume-panes.ts';
 import type {RexClient} from './client.ts';
 import {rexRuntime} from './runtime.ts';
@@ -418,4 +419,54 @@ test('a report that lands while the launch reads its records is kept', async () 
 	await t.runtime.ensureAgent(space, t.start);
 	await until(() => t.kept(agent).length === 1, {what: 'the late record'});
 	expect(t.kept(agent)).toEqual([['late']]);
+});
+
+test('the spaces a Rex restart took down are given once to start again, whichever process closed their shells', async () => {
+	const t = setup();
+	const other: SpaceRef = {repo: 'r', key: 'K-2'};
+	await t.runtime.ensureAgent(space, t.start);
+	await t.runtime.ensureAgent(other, t.start);
+	t.restart();
+	// Another process lists the blocks, as a launcher handing over to a rail does.
+	const launcher = rexRuntime({
+		client: t.rex.client,
+		place,
+		launch: {backend: 'rex', mainRepoRoot: () => t.cwd},
+	});
+	await launcher.liveSpaces(space.repo);
+	expect(t.blocks().filter(block => block.label.startsWith('agent'))).toEqual(
+		[],
+	);
+	expect(
+		[...(t.runtime.takeRestoredSpaces?.(space.repo) ?? [])].sort(),
+	).toEqual(['K-1', 'K-2']);
+	expect(t.runtime.takeRestoredSpaces?.(space.repo)).toEqual([]);
+});
+
+test('a stored split Rex brought back as a shell starts again beside a companion Rex kept running', async () => {
+	const t = setup();
+	const companion = t.runtime.companionPanes;
+	await t.runtime.ensureCompanion(space, t.start);
+	expect(await seedCompanionSplits(companion, space, () => [])).toEqual({
+		kind: 'seeded',
+		started: false,
+	});
+	expect(
+		await companion.run(space, 'logs', {
+			command: 'tail -f log',
+			split: 'down',
+			origin: 'request',
+		}),
+	).toEqual({kind: 'created'});
+	const kept = t.blockOf('companion').block_id;
+	t.restart([kept]);
+	await t.runtime.liveSpaces(space.repo);
+	expect(t.blocks().map(block => block.label)).toEqual(['companion']);
+
+	expect(await seedCompanionSplits(companion, space, () => [])).toEqual({
+		kind: 'seeded',
+		started: true,
+	});
+	expect(t.blockOf('companion').block_id).toBe(kept);
+	expect(t.blockOf('logs').command.join(' ')).toContain('tail -f log');
 });

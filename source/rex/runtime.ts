@@ -22,7 +22,11 @@ import type {
 	SubmitOutcome,
 	TerminalRuntime,
 } from '../backend-port.ts';
-import {readBlockMetaMap, resolveBlockMeta} from './block-meta.ts';
+import {
+	readBlockMetaMap,
+	resolveBlockMeta,
+	takeRestoredSpaces,
+} from './block-meta.ts';
 import {
 	blockCreatedAtMs,
 	blockOwnsRepo,
@@ -202,6 +206,10 @@ export function rexRuntime(deps: {
 
 		async reap(repo, keep) {
 			return cleanupOrphanedRexBlocks(repo, keep, place, client);
+		},
+
+		takeRestoredSpaces(repo) {
+			return takeRestoredSpaces(place, client, repo);
 		},
 
 		async capture(space, lines): Promise<Capture> {

@@ -22,7 +22,9 @@ import {
 	deleteBlockMeta,
 	pruneRepoBlockMeta,
 	readBlockMetaMap,
+	markRestoredSpace,
 	resolveBlockMeta,
+	setBlockMeta,
 } from './block-meta.ts';
 import {
 	blockOwnsRepo,
@@ -119,6 +121,7 @@ export async function closeRestoredShells(
 	const started = await serverStartedAtMs(client);
 	if (!started.ok) return entries;
 	const kept: SpaceBlockEntry[] = [];
+	const closedSplits = new Set<string>();
 	for (const entry of entries) {
 		const blockId = entry.block.block_id;
 		if (
@@ -129,10 +132,20 @@ export async function closeRestoredShells(
 		}
 
 		deleteBlockMeta(place, client, blockId);
+		markRestoredSpace(place, client, entry.parsed.repo, entry.parsed.key);
+		if (entry.parsed.kind === 'split') closedSplits.add(entry.parsed.key);
 		log.info(
 			`Closed the shell Rex restored in ${entry.parsed.key}'s ${entry.parsed.kind} block ${blockId}`,
 		);
 	}
+
+	// Splits start with their companion, so one kept running seeds again.
+	for (const entry of kept)
+		if (entry.parsed.kind === 'companion' && closedSplits.has(entry.parsed.key))
+			setBlockMeta(place, client, entry.block.block_id, {
+				...entry.parsed,
+				seeded: false,
+			});
 
 	return kept;
 }
