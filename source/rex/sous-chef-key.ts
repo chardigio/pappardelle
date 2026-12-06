@@ -230,45 +230,14 @@ const FENCED_BLOCK_RE =
 	/-- pappardelle-sous-chef-keys:start[^\n]*\n[\s\S]*?-- pappardelle-sous-chef-keys:end/;
 
 /**
- * Insert, update, or remove Pappardelle's fenced loader block in `init.lua`
- * while preserving every other byte untouched.
+ * Insert or update Pappardelle's fenced loader block in `init.lua` while
+ * preserving every other byte untouched.
  */
 export function updateInitLuaContent(
 	existing: string | null,
 	helperPath: string,
-	helperHash: string | null,
-): string | null {
-	if (helperHash === null) {
-		if (existing === null) return null;
-		const match = FENCED_BLOCK_RE.exec(existing);
-		if (!match) return existing;
-		const before = existing.slice(0, match.index);
-		const after = existing.slice(match.index + match[0].length);
-		// Strip only the separator newlines Pappardelle itself inserted around the
-		// block, without altering blank lines elsewhere in the user's config.
-		if (before === '' && (after === '' || after === '\n')) {
-			return '';
-		}
-
-		if (after === '' && before.endsWith('\n\n')) {
-			return before.slice(0, -2);
-		}
-
-		if (after === '\n' && before.endsWith('\n\n')) {
-			return before.slice(0, -1);
-		}
-
-		if (before === '' && after.startsWith('\n\n')) {
-			return after.slice(2);
-		}
-
-		if (before.endsWith('\n\n') && after.startsWith('\n')) {
-			return before.slice(0, -1) + after.slice(1);
-		}
-
-		return before + (after.startsWith('\n') ? after.slice(1) : after);
-	}
-
+	helperHash: string,
+): string {
 	const block = [
 		`${BLOCK_START_PREFIX} ${helperHash}`,
 		`pcall(dofile, ${luaString(helperPath)})`,
@@ -494,10 +463,13 @@ export async function bindRexSessionKeys(
 		const nextHelper = renderHelperLua(entriesObj, railArgv);
 		const existingHelper = readOptionalFile(helperPath);
 		const existingInit = readOptionalFile(configPath);
+		// The loader stays once the last session's keys are cleared: a TUI that
+		// quits as the machine shuts down must not take the rail's trust rule
+		// with it, or Rex brings the rail back as a shell.
 		const nextInit = updateInitLuaContent(
 			existingInit,
 			helperPath,
-			activeCount > 0 ? shortHash(nextHelper) : null,
+			shortHash(nextHelper),
 		);
 
 		const helperChanged = existingHelper !== nextHelper;
@@ -516,7 +488,7 @@ export async function bindRexSessionKeys(
 				writeAtomic(helperPath, nextHelper);
 			}
 
-			if (initChanged && nextInit !== null) {
+			if (initChanged) {
 				writeAtomic(configPath, nextInit);
 			}
 		} catch (error) {

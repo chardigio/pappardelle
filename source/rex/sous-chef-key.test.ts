@@ -47,7 +47,7 @@ describe('tmuxKeyToRexBind', () => {
 describe('updateInitLuaContent', () => {
 	const helper = '/tmp/rex/pappardelle-sous-chef-keys.lua';
 
-	test('creates, updates in place, and cleanly removes the fenced loader block', () => {
+	test('creates and updates the fenced loader block in place', () => {
 		const created = updateInitLuaContent(null, helper, 'aaaa1111bbbb');
 		expect(created).toBe(
 			`-- pappardelle-sous-chef-keys:start aaaa1111bbbb\npcall(dofile, "${helper}")\n-- pappardelle-sous-chef-keys:end\n`,
@@ -57,12 +57,9 @@ describe('updateInitLuaContent', () => {
 		expect(updated).toBe(
 			`-- pappardelle-sous-chef-keys:start cccc2222dddd\npcall(dofile, "${helper}")\n-- pappardelle-sous-chef-keys:end\n`,
 		);
-
-		const removed = updateInitLuaContent(updated, helper, null);
-		expect(removed).toBe('');
 	});
 
-	test('preserves existing user config untouched across bind, update, and remove', () => {
+	test('preserves existing user config untouched across bind and update', () => {
 		const userConfig = 'rex.bind("ctrl+t", "tab.new")\n';
 		const withBlock = updateInitLuaContent(userConfig, helper, '111122223333');
 		expect(withBlock).toContain(userConfig);
@@ -72,10 +69,7 @@ describe('updateInitLuaContent', () => {
 
 		const updated = updateInitLuaContent(withBlock, helper, '444455556666');
 		expect(updated).toContain(userConfig);
-		expect(updated?.match(/pappardelle-sous-chef-keys:start/g)).toHaveLength(1);
-
-		const restored = updateInitLuaContent(updated, helper, null);
-		expect(restored).toBe(userConfig);
+		expect(updated.match(/pappardelle-sous-chef-keys:start/g)).toHaveLength(1);
 	});
 });
 
@@ -264,10 +258,12 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 				what: 'highlight request from rebound Option+j in Rex',
 			});
 
-			// Clearing unbinds the key and restores init.lua to the user's original lines.
+			// Clearing unbinds the key and keeps the user's lines and the loader.
 			const cleared = await bindRexSousChefKey(pappaId, null, '', rex.client);
 			expect(cleared).toStrictEqual({kind: 'cleared'});
-			expect(fs.readFileSync(rex.configPath, 'utf8')).toBe(userLine);
+			const initAfterClear = fs.readFileSync(rex.configPath, 'utf8');
+			expect(initAfterClear.startsWith(userLine)).toBe(true);
+			expect(initAfterClear).toContain('pappardelle-sous-chef-keys:start');
 
 			const afterClear = await rex.client.call<{handled: boolean}>(
 				'client.key',
@@ -407,10 +403,12 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			expect(fs.existsSync(markerMain)).toBe(true);
 			expect(fs.existsSync(markerNext)).toBe(false);
 
-			// Passing [] clears all bindings for the session and restores init.lua.
+			// Passing [] clears all bindings for the session and keeps the loader.
 			const cleared = await bindRexSessionKeys(sessionId, [], rex.client);
 			expect(cleared).toStrictEqual({kind: 'cleared'});
-			expect(fs.readFileSync(rex.configPath, 'utf8')).toBe(userLine);
+			expect(fs.readFileSync(rex.configPath, 'utf8').startsWith(userLine)).toBe(
+				true,
+			);
 
 			const keysAfterClear = await readForwardedKeys();
 			for (const removedKey of [
@@ -423,7 +421,7 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 				expect(keysAfterClear.has(removedKey)).toBe(false);
 			}
 		});
-		test("trusts the rail's resume command, so Rex brings the rail back running it", async () => {
+		test("trusts the rail's resume command, even once its keys are cleared, so Rex brings the rail back running it", async () => {
 			const rex = await startIsolatedRex({restore: true});
 			const created = await rex.client.call<{session_id: string}>(
 				'session.create',
@@ -444,6 +442,10 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 					rail,
 				),
 			).toStrictEqual({kind: 'bound'});
+			// A TUI quitting as the machine shuts down clears its keys first.
+			expect(
+				await bindRexSessionKeys(sessionId, [], rex.client, rail),
+			).toStrictEqual({kind: 'cleared'});
 
 			const script = path.join(rex.dir, 'report-rail');
 			fs.writeFileSync(
