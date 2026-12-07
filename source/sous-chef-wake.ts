@@ -114,14 +114,20 @@ function advance(
 	return next;
 }
 
-function acknowledge(baseline: WatchCursor, acks: readonly WatchAck[]): void {
+function acknowledge(
+	baseline: WatchCursor,
+	acks: readonly WatchAck[],
+): WatchCursor {
+	const next = new Map(Object.entries(baseline));
 	for (const {keys, cursor} of acks) {
 		for (const key of keys) {
 			const seen = cursor[key];
-			if (seen === undefined) delete baseline[key];
-			else baseline[key] = seen;
+			if (seen === undefined) next.delete(key);
+			else next.set(key, seen);
 		}
 	}
+
+	return Object.fromEntries(next);
 }
 
 export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
@@ -142,7 +148,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 	while (deps.running()) {
 		// Taken before the read, so the read is never older than what they say.
 		const acks = deps.takeAcks();
-		if (baseline !== null) acknowledge(baseline, acks);
+		if (baseline !== null) baseline = acknowledge(baseline, acks);
 		const reports = await deps.readSpaces(Object.keys(baseline ?? {}));
 		if (reports === null) {
 			await deps.waitForChange(POLL_MS);
@@ -167,7 +173,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 			const late = deps.takeAcks();
 			if (late.length > 0) {
 				// What the sous-chef just read may be this news; read again first.
-				acknowledge(baseline, late);
+				baseline = acknowledge(baseline, late);
 				continue;
 			}
 
