@@ -459,7 +459,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_watch',
 		description:
-			"Wait for any of several spaces to change state, for a supervising loop: call it, handle what it returns with space_answer or space_message, then call it again with the cursor it returned. Returns result changed with each space's old and new state and, for one waiting on a person, its prompt, question or dialog (plus any deferredSchedules); or result timed_out. Without since, spaces already in an until state return at once; with it, only what changed after that cursor, so nothing that happened while you were handling another space is missed",
+			"Wait for any of several spaces to change state, for a supervising loop: call it, handle what it returns with space_answer or space_message, then call it again with the cursor it returned. Returns result changed with each space's old and new state and, for one waiting on a person, its prompt, question or dialog (plus any deferredSchedules; a long command is cut to its first lines, space_state shows it whole); or result timed_out. Without since, spaces already in an until state return at once; with it, only what changed after that cursor, so nothing that happened while you were handling another space is missed",
 		readOnly: true,
 		inputSchema: {
 			keys: z

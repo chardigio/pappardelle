@@ -207,10 +207,10 @@ Nudge a space once per idle stretch. If it goes idle again without progress on t
 A question or status update in chat ends your turn. When the server instructions say Pappardelle wakes you (a Claude sous-chef), end the turn with nothing running in the background: a background shell keeps you reported as working, so the chef's tab looks busy and Pappardelle holds its wake-ups until it ends. Pappardelle watches the spaces for you and, once you're idle, types a note into your input when spaces block, go idle or close:
 
 ```
-[from pappardelle] STA-696 question, STA-699 idle. Call space_watch with since "<cursor>" and timeout_seconds 1 for the details
+[from pappardelle] STA-696 question, STA-699 idle, STA-701 closed. Call space_watch with keys ["STA-696"], since "<cursor>" and timeout_seconds 1 for the details
 ```
 
-Call `space_watch` with that cursor and a `timeout_seconds` of 1, handle what it returns as in Watching the Line, and report it in a line. A burst of changes comes as one note, and a change you already read with `space_watch` during your turn doesn't wake you again.
+The note names each space that changed and its state. When it asks, call `space_watch` with those keys, that cursor and a `timeout_seconds` of 1 for the prompt or question of each space waiting on a person, and handle them as in Watching the Line. That cursor covers only those spaces, so don't pass it to a watch of every space. A space that went idle needs no watch: check it as in Keeping the Line Moving. Report it all in a line. A burst of changes comes as one note, and a change you already read with `space_watch` during your turn doesn't wake you again.
 
 Otherwise, start a watch in the background before ending any turn that doesn't use AskUserQuestion, so a space that blocks, goes idle or closes wakes you while the chef reads. In Claude Code that's a Bash call with `run_in_background`, which wakes this session when the command exits. Use the cursor from your last `space_watch`:
 

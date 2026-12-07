@@ -100,10 +100,8 @@ test('a space that blocks while the sous-chef is idle wakes it once, with the cu
 	expect(wake.sent[0]!.text).toStartWith(
 		`${FROM_PAPPARDELLE} STE-59 question.`,
 	);
-	expect(cursorIn(wake.sent[0]!.text)).toEqual({
-		'STE-59': 'working',
-		'STE-60': 'working',
-	});
+	expect(wake.sent[0]!.text).toContain('with keys ["STE-59"]');
+	expect(cursorIn(wake.sent[0]!.text)).toEqual({'STE-59': 'working'});
 	expect(wake.logged).toEqual([{sent: wake.sent[0]!.text, detail: 'sent'}]);
 });
 
@@ -141,7 +139,7 @@ test('news waits while the sous-chef is mid-turn and goes out once it is idle', 
 	});
 	await wake.run();
 	expect(wake.sent).toHaveLength(1);
-	expect(wake.sent[0]!.text).toStartWith(`${FROM_PAPPARDELLE} STE-59 idle.`);
+	expect(wake.sent[0]!.text).toBe(`${FROM_PAPPARDELLE} STE-59 idle`);
 });
 
 test('a change the sous-chef read with its own space_watch does not wake it', async () => {
@@ -219,10 +217,7 @@ test('a space that leaves and comes back while another change waits is still cau
 	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
 		`${FROM_PAPPARDELLE} STE-59 question, STE-60 idle`,
 	]);
-	expect(cursorIn(wake.sent[0]!.text)).toEqual({
-		'STE-59': 'working',
-		'STE-60': 'working',
-	});
+	expect(cursorIn(wake.sent[0]!.text)).toEqual({'STE-59': 'working'});
 });
 
 test('a space that stops being news before delivery is left out', async () => {
@@ -254,12 +249,7 @@ test('a note left unsubmitted in the sous-chef is sent again over itself', async
 			main('idle'),
 			main('idle'),
 			main('idle'),
-			note(
-				wakeNote(
-					[{key: 'STE-59', state: 'idle'}],
-					encodeCursor({'STE-59': 'working'}),
-				),
-			),
+			note(wakeNote([{key: 'STE-59', state: 'idle'}], {'STE-59': 'working'})),
 		],
 		sends: ['unsubmitted', 'sent'],
 		polls: 8,
@@ -325,18 +315,46 @@ test('an unreadable runtime is retried', async () => {
 	expect(sent).toHaveLength(1);
 });
 
-test('the note names each space and its state, closed for one that is gone', () => {
+test('the note asks for the details of only the spaces waiting on a person or a deferred wake-up', () => {
+	const note = wakeNote(
+		[
+			{key: 'STE-59', state: 'permission'},
+			{key: 'STE-60', state: 'idle'},
+			{key: 'STE-61', state: 'no_session'},
+			{
+				key: 'STE-62',
+				state: 'draft',
+				deferredSchedules: [
+					{
+						id: 'job-1',
+						at: '2026-12-04T13:00:00Z',
+						reason: 'draft',
+						count: 1,
+						message: 'continue',
+					},
+				],
+			},
+			{key: 'STE-63', state: 'question'},
+		],
+		{'STE-59': 'working', 'STE-60': 'working', 'STE-62': 'working'},
+	);
+	expect(note).toStartWith(
+		'[from pappardelle] STE-59 permission, STE-60 idle, STE-61 closed, STE-62 draft, STE-63 question. Call space_watch with keys ["STE-59","STE-62","STE-63"], since "',
+	);
+	expect(note).toEndWith('" and timeout_seconds 1 for the details');
+	expect(cursorIn(note)).toEqual({'STE-59': 'working', 'STE-62': 'working'});
+});
+
+test('a note of spaces that only went idle or closed asks for nothing', () => {
 	expect(
 		wakeNote(
 			[
-				{key: 'STE-59', state: 'permission'},
+				{key: 'STE-60', state: 'idle'},
 				{key: 'STE-61', state: 'no_session'},
 			],
-			'abc',
+			{'STE-60': 'working', 'STE-61': 'working'},
 		),
-	).toBe(
-		'[from pappardelle] STE-59 permission, STE-61 closed. Call space_watch with since "abc" and timeout_seconds 1 for the details',
-	);
+	).toBe('[from pappardelle] STE-60 idle, STE-61 closed');
 });
 
 test('a watch result reads as the spaces it reported and its cursor', () => {

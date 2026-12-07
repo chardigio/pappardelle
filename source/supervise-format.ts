@@ -2,6 +2,7 @@
 
 import type {
 	AgyDialogKind,
+	OptionKind,
 	PermissionPrompt,
 	PromptOption,
 	QuestionDialog,
@@ -19,16 +20,36 @@ export type QuestionTab = Pick<
 	'question' | 'options' | 'multiSelect' | 'textOption'
 >;
 
+/** An option as a watcher relays or picks it; `kind` only when it approves or denies. */
+export type WatchedOption = Pick<
+	PromptOption,
+	'number' | 'label' | 'description' | 'checked'
+> & {kind?: Exclude<OptionKind, 'other'>};
+
+/**
+ * What `watch` reports of a prompt: what to relay or answer it by, not how
+ * the screen draws it. `command` is cut to its first lines; `state` has it all.
+ */
+export type WatchedPermission = Omit<
+	PermissionPrompt,
+	'options' | 'choose' | 'subagentBanner'
+> & {options: WatchedOption[]};
+
+export type WatchedQuestion = Pick<
+	QuestionDialog,
+	'tabs' | 'question' | 'multiSelect'
+> & {options: WatchedOption[]};
+
 export type SpaceChange = {
 	key: string;
 	/** null for a space the cursor didn't have. */
 	from: AgentState | null;
 	to: AgentState;
+	permission?: WatchedPermission;
+	question?: WatchedQuestion;
 } & Partial<
 	Pick<
 		AgentStateReport,
-		| 'permission'
-		| 'question'
 		| 'codexDialog'
 		| 'agyDialog'
 		| 'usageLimit'
@@ -37,7 +58,12 @@ export type SpaceChange = {
 	>
 >;
 
-function formatOptions(options: PromptOption[]): string {
+type ListedOption = Pick<
+	PromptOption,
+	'number' | 'label' | 'description' | 'checked'
+>;
+
+function formatOptions(options: ListedOption[]): string {
 	return options
 		.map(
 			option =>
@@ -46,7 +72,12 @@ function formatOptions(options: PromptOption[]): string {
 		.join('\n');
 }
 
-function permissionTitle(permission: PermissionPrompt): string {
+function permissionTitle(
+	permission: Pick<
+		PermissionPrompt,
+		'tool' | 'subagent' | 'description' | 'cutOff' | 'source'
+	>,
+): string {
 	const {tool, subagent, description} = permission;
 	if (permission.cutOff) {
 		return permission.source === 'agy'

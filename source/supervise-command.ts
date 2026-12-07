@@ -32,6 +32,8 @@ import {
 	permissionIdentity,
 	type AgentScreen,
 	type AgyQuotaParseResult,
+	type PermissionPrompt,
+	type PromptOption,
 	type QuestionDialog,
 } from './agent-screen.ts';
 import {
@@ -100,6 +102,8 @@ import {
 	holdMessage,
 	type QuestionTab,
 	type SpaceChange,
+	type WatchedOption,
+	type WatchedPermission,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
@@ -436,11 +440,57 @@ export type WatchResult =
 	| {result: 'changed'; changes: SpaceChange[]; cursor: string}
 	| {result: 'timed_out'; changes: []; cursor: string};
 
+/** A watcher reads many prompts; `state` shows one whole. */
+const WATCHED_COMMAND_LINES = 12;
+
+function watchedOptions(options: readonly PromptOption[]): WatchedOption[] {
+	return options.map(({number, label, kind, description, checked}) => ({
+		number,
+		label,
+		...(kind === 'other' ? {} : {kind}),
+		...(description ? {description} : {}),
+		...(checked === undefined ? {} : {checked}),
+	}));
+}
+
+function watchedCommand(command: string): string {
+	const lines = command.split('\n');
+	if (lines.length <= WATCHED_COMMAND_LINES) return command;
+	return [
+		...lines.slice(0, WATCHED_COMMAND_LINES),
+		`… ${lines.length - WATCHED_COMMAND_LINES} more lines; space_state shows them all`,
+	].join('\n');
+}
+
+function watchedPermission({
+	options,
+	command,
+	choose: _choose,
+	subagentBanner: _banner,
+	...rest
+}: PermissionPrompt): WatchedPermission {
+	return {
+		...rest,
+		command: watchedCommand(command),
+		options: watchedOptions(options),
+	};
+}
+
 function describeChange(report: AgentStateReport, from: AgentState | null) {
 	const change: SpaceChange = {key: report.key, from, to: report.state};
+	if (report.permission)
+		change.permission = watchedPermission(report.permission);
+	if (report.question) {
+		const {tabs, question, multiSelect, options} = report.question;
+		change.question = {
+			tabs,
+			question,
+			multiSelect,
+			options: watchedOptions(options),
+		};
+	}
+
 	for (const field of [
-		'permission',
-		'question',
 		'codexDialog',
 		'agyDialog',
 		'usageLimit',

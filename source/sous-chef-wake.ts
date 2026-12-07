@@ -4,7 +4,11 @@
 // own `space_watch` results acknowledge what it has seen, so a change it
 // already read during its turn doesn't wake it again.
 
-import type {AgentState, AgentStateReport} from './agent-state.ts';
+import {
+	BLOCKED,
+	type AgentState,
+	type AgentStateReport,
+} from './agent-state.ts';
 import {
 	changesSince,
 	decodeCursor,
@@ -46,12 +50,36 @@ export function parseWatchAck(line: string): WatchAck | null {
 
 const said = (state: AgentState) => (state === 'no_session' ? 'closed' : state);
 
+/**
+ * The note for `changes`, measured against `baseline`. Only a space waiting on
+ * a person, or with a deferred wake-up, needs its details read; the note gives
+ * a cursor for just those, so the sous-chef's context gets nothing else.
+ */
 export function wakeNote(
-	changes: ReadonlyArray<{key: string; state: AgentState}>,
-	cursor: string,
+	changes: ReadonlyArray<
+		Pick<AgentStateReport, 'key' | 'state' | 'deferredSchedules'>
+	>,
+	baseline: WatchCursor,
 ): string {
-	const list = changes.map(({key, state}) => `${key} ${said(state)}`);
-	return `${FROM_PAPPARDELLE} ${list.join(', ')}. Call space_watch with since "${cursor}" and timeout_seconds 1 for the details`;
+	const list = changes
+		.map(({key, state}) => `${key} ${said(state)}`)
+		.join(', ');
+	const detailed = changes
+		.filter(
+			change =>
+				BLOCKED.includes(change.state) ||
+				Boolean(change.deferredSchedules?.length),
+		)
+		.map(({key}) => key);
+	if (detailed.length === 0) return `${FROM_PAPPARDELLE} ${list}`;
+	const cursor = encodeCursor(
+		Object.fromEntries(
+			detailed.flatMap(key =>
+				baseline[key] === undefined ? [] : [[key, baseline[key]]],
+			),
+		),
+	);
+	return `${FROM_PAPPARDELLE} ${list}. Call space_watch with keys ${JSON.stringify(detailed)}, since "${cursor}" and timeout_seconds 1 for the details`;
 }
 
 export type SousChefWakeDeps = {
@@ -179,7 +207,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 
 			const delivery = main && deliverable(main, unsent);
 			if (delivery) {
-				const note = wakeNote(news, encodeCursor(baseline));
+				const note = wakeNote(news, baseline);
 				const sent = await deps.sendToMain(note, delivery);
 				// A draft can hold a note for hours; one line per note and outcome.
 				if (sent !== lastOutcome) {
