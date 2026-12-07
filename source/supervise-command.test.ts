@@ -1728,7 +1728,7 @@ test('watch reports a prompt by what answers or relays it, and cuts a long comma
 	const command = permission!.command.split('\n');
 	expect(command).toHaveLength(13);
 	expect(command.at(-1)).toMatch(
-		/^… \d+ more lines; space_state shows them all$/,
+		/^… \d+ more lines; the space's state shows them all$/,
 	);
 	expect(permission!.options.map(option => Object.keys(option).sort())).toEqual(
 		permission!.options.map(option =>
@@ -1752,6 +1752,15 @@ test('watch reports a prompt by what answers or relays it, and cuts a long comma
 		'tabs',
 	]);
 	expect(question!.options[0]!.description).toBeTruthy();
+
+	const typed = harness([fixture('claude-q-text-typed')]);
+	expect(
+		await typed.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	expect(
+		(JSON.parse(typed.out[0]!) as {changes: SpaceChange[]}).changes[0]!
+			.question!.typed,
+	).toBe('hello there');
 });
 
 test('plan-approval highlight-only digit follows up with Enter, but stops if options changed', async () => {

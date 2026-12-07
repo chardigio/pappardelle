@@ -38,7 +38,11 @@ export type WatchedPermission = Omit<
 export type WatchedQuestion = Pick<
 	QuestionDialog,
 	'tabs' | 'question' | 'multiSelect'
-> & {options: WatchedOption[]};
+> & {
+	options: WatchedOption[];
+	/** An answer already typed in the free-text row, often by the chef in the space. */
+	typed?: string;
+};
 
 export type SpaceChange = {
 	key: string;
@@ -175,6 +179,7 @@ export function formatChange(change: SpaceChange): string {
 			`  ${change.question.question}`,
 			formatOptions(change.question.options),
 		);
+		if (change.question.typed) lines.push(`  Typed: ${change.question.typed}`);
 	}
 
 	if (change.codexDialog)

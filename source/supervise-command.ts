@@ -455,10 +455,11 @@ function watchedOptions(options: readonly PromptOption[]): WatchedOption[] {
 
 function watchedCommand(command: string): string {
 	const lines = command.split('\n');
-	if (lines.length <= WATCHED_COMMAND_LINES) return command;
+	// Hiding one line would take a line to say so.
+	if (lines.length <= WATCHED_COMMAND_LINES + 1) return command;
 	return [
 		...lines.slice(0, WATCHED_COMMAND_LINES),
-		`… ${lines.length - WATCHED_COMMAND_LINES} more lines; space_state shows them all`,
+		`… ${lines.length - WATCHED_COMMAND_LINES} more lines; the space's state shows them all`,
 	].join('\n');
 }
 
@@ -481,12 +482,13 @@ function describeChange(report: AgentStateReport, from: AgentState | null) {
 	if (report.permission)
 		change.permission = watchedPermission(report.permission);
 	if (report.question) {
-		const {tabs, question, multiSelect, options} = report.question;
+		const {tabs, question, multiSelect, options, textOption} = report.question;
 		change.question = {
 			tabs,
 			question,
 			multiSelect,
 			options: watchedOptions(options),
+			...(textOption?.text ? {typed: textOption.text} : {}),
 		};
 	}
 
