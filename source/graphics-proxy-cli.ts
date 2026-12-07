@@ -77,22 +77,17 @@ function finish(status: number): never {
 // hangs up only this process until it passes that on. A server that ends
 // can close the pane's terminal before its hangup arrives, and an
 // interactive shell waiting on a foreground job misses the hangup its own
-// terminal sends.
-const hangUp = (signal: 'SIGHUP' | 'SIGTERM', why: string) => {
+// terminal sends. On Linux a closed terminal also fails this process's writes.
+function hangUp(signal: 'SIGHUP' | 'SIGTERM', why: string): never {
 	log.debug(`${why}: passing ${signal} on to session ${program.pid}`);
 	program.kill(signal);
 	finish(128 + constants.signals[signal]);
-};
+}
 
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
-	process.on(signal, () => {
-		hangUp(signal, signal);
-	});
-process.stdin.on('end', () => {
-	hangUp('SIGHUP', 'terminal input ended');
-});
-process.stdin.on('error', () => {
-	hangUp('SIGHUP', 'terminal input failed');
-});
+	process.on(signal, () => hangUp(signal, signal));
+process.stdin.on('end', () => hangUp('SIGHUP', 'terminal input ended'));
+process.stdin.on('error', () => hangUp('SIGHUP', 'terminal input failed'));
+process.stdout.on('error', () => hangUp('SIGHUP', 'terminal output failed'));
 
 finish(await program.exited);

@@ -132,3 +132,34 @@ tmuxTest(
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );
+
+test(
+	'a terminal that closes without a hangup still hangs up the program',
+	async () => {
+		const marker = `proxy-loop-${process.pid}`;
+		const loops = () =>
+			spawnSync('pgrep', ['-f', marker], {encoding: 'utf8'}).stdout.trim();
+		const proxy = Bun.spawn(
+			[
+				...internalEntryCommand(
+					'--internal-graphics-proxy',
+					'graphics-proxy-cli',
+				),
+				'--',
+				'/bin/bash',
+				'-ic',
+				`while true; do sleep 1; done # ${marker}`,
+			],
+			{stdin: 'pipe', stdout: 'ignore', stderr: 'ignore'},
+		);
+		for (let attempt = 0; attempt < 400 && loops() === ''; attempt++)
+			await delay(50);
+		expect(loops()).not.toBe('');
+		await proxy.stdin.end();
+		await proxy.exited;
+		for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
+			await delay(50);
+		expect(loops()).toBe('');
+	},
+	PROXY_TEST_TIMEOUT_MS,
+);

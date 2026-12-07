@@ -45,6 +45,7 @@ function loadGetsid(): ((pid: number) => number) | null {
 	}
 }
 
+const PS_ATTEMPTS = 3;
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
 
 export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
@@ -78,11 +79,19 @@ function lsofCwd(pid: number): string | undefined {
 
 export const systemProcesses: ProcessInspector = {
 	processes() {
-		const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,uid=,lstart='], {
-			encoding: 'utf8',
-			env: {...process.env, LC_ALL: 'C'},
-		});
-		return result.status === 0 ? parsePsListing(result.stdout) : new Map();
+		// On Linux CI a listing taken while a pane's terminal was torn down
+		// came back empty now and then, which left a hung-up program running.
+		for (let attempt = 1; ; attempt++) {
+			const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,uid=,lstart='], {
+				encoding: 'utf8',
+				env: {...process.env, LC_ALL: 'C'},
+			});
+			if (result.status === 0) return parsePsListing(result.stdout);
+			log.warn(
+				`ps failed (attempt ${attempt}): status ${result.status}, signal ${result.signal}, ${String(result.error ?? result.stderr.trim())}`,
+			);
+			if (attempt === PS_ATTEMPTS) return new Map();
+		}
 	},
 	cwd(pid) {
 		if (process.platform === 'linux') {
