@@ -89,5 +89,14 @@ for (const signal of ['SIGHUP', 'SIGTERM'] as const)
 process.stdin.on('end', () => hangUp('SIGHUP', 'terminal input ended'));
 process.stdin.on('error', () => hangUp('SIGHUP', 'terminal input failed'));
 process.stdout.on('error', () => hangUp('SIGHUP', 'terminal output failed'));
+// Nothing else hangs the program up if this process dies.
+for (const event of ['uncaughtException', 'unhandledRejection'] as const)
+	process.on(event, (error: unknown) => {
+		log.error(
+			'Graphics proxy failed',
+			error instanceof Error ? error : undefined,
+		);
+		hangUp('SIGHUP', event);
+	});
 
 finish(await program.exited);
