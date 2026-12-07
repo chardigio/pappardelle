@@ -14,9 +14,8 @@ import {
 	targetStates,
 	type WatchCursor,
 } from './space-watch.ts';
+import {FROM_PAPPARDELLE, unwrapped} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
-
-export const WAKE_PREFIX = '[from pappardelle]';
 
 const TARGETS = targetStates(['blocked', 'idle'])!;
 
@@ -47,13 +46,12 @@ export function parseWatchAck(line: string): WatchAck | null {
 
 const said = (state: AgentState) => (state === 'no_session' ? 'closed' : state);
 
-/** The note that wakes the sous-chef. */
 export function wakeNote(
 	changes: ReadonlyArray<{key: string; state: AgentState}>,
 	cursor: string,
 ): string {
 	const list = changes.map(({key, state}) => `${key} ${said(state)}`);
-	return `${WAKE_PREFIX} ${list.join(', ')}. Call space_watch with since "${cursor}" and timeout_seconds 1 for the details`;
+	return `${FROM_PAPPARDELLE} ${list.join(', ')}. Call space_watch with since "${cursor}" and timeout_seconds 1 for the details`;
 }
 
 export type SousChefWakeDeps = {
@@ -67,15 +65,16 @@ export type SousChefWakeDeps = {
 	sendToMain: (text: string, options: {force: boolean}) => Promise<SendOutcome>;
 	/** The sous-chef's `space_watch` results since the last call. */
 	takeAcks: () => WatchAck[];
-	log: (entry: {sent: string; detail: string}) => void;
+	log: (entry: {sent: string; detail: SendOutcome}) => void;
 	now: () => Date;
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForChange: (ms: number) => Promise<void>;
 	running: () => boolean;
+	/** Where a restarted loop takes up from: the baseline its last run reported. */
+	since?: WatchCursor;
+	/** The baseline as it changes, for a restarted loop to take up from. */
+	reportBaseline: (cursor: string) => void;
 };
-
-/** No whitespace: the input box wraps a long note at the pane's width. */
-const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
 
 /**
  * Whether main can take a note: idle, or holding exactly the note it last
@@ -125,15 +124,25 @@ function acknowledge(baseline: WatchCursor, acks: readonly WatchAck[]): void {
 	}
 }
 
-/** Wakes the sous-chef until `running` turns false. */
 export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
-	let baseline: WatchCursor | null = null;
+	let baseline: WatchCursor | null = deps.since ?? null;
+	let reported: string | null = null;
 	let pendingSince: number | null = null;
 	let lastOutcome: SendOutcome | undefined;
 	/** The last note typed into main that it didn't take. */
 	let unsent: string | null = null;
+	const settle = async (next: WatchCursor) => {
+		baseline = next;
+		const cursor = encodeCursor(next);
+		if (cursor !== reported) deps.reportBaseline(cursor);
+		reported = cursor;
+		await deps.waitForChange(POLL_MS);
+	};
 
 	while (deps.running()) {
+		// Taken before the read, so the read is never older than what they say.
+		const acks = deps.takeAcks();
+		if (baseline !== null) acknowledge(baseline, acks);
 		const reports = await deps.readSpaces(Object.keys(baseline ?? {}));
 		if (reports === null) {
 			await deps.waitForChange(POLL_MS);
@@ -141,18 +150,12 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		}
 
 		const seen = snapshot(reports);
-		if (baseline === null) {
-			// What a new sous-chef finds is its On Invocation routine's to read.
-			baseline = advance({}, seen, new Set());
-			deps.takeAcks();
-		}
-
-		acknowledge(baseline, deps.takeAcks());
+		// What a new sous-chef finds is its On Invocation routine's to read.
+		baseline ??= advance({}, seen, new Set());
 		const news = changesSince(baseline, reports, TARGETS);
 		if (news.length === 0) {
 			pendingSince = null;
-			baseline = advance(baseline, seen, new Set());
-			await deps.waitForChange(POLL_MS);
+			await settle(advance(baseline, seen, new Set()));
 			continue;
 		}
 
@@ -163,10 +166,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 			const main = await deps.readMain();
 			const delivery = main && deliverable(main, unsent);
 			if (delivery) {
-				const note = wakeNote(
-					news.map(({key, state}) => ({key, state})),
-					encodeCursor(baseline),
-				);
+				const note = wakeNote(news, encodeCursor(baseline));
 				const sent = await deps.sendToMain(note, delivery);
 				// A draft can hold a note for hours; one line per note and outcome.
 				if (sent !== lastOutcome) {
@@ -185,7 +185,6 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 			}
 		}
 
-		baseline = advance(baseline, seen, newsKeys);
-		await deps.waitForChange(POLL_MS);
+		await settle(advance(baseline, seen, newsKeys));
 	}
 }

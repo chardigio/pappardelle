@@ -1385,8 +1385,12 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 /**
  * The sous-chef's MCP server runs this as its child and writes each of the
  * sous-chef's `space_watch` results to its stdin; it ends with the server.
+ * Each baseline it prints is where a restart takes up from.
  */
-function sousChefWakeDeps(deps: SuperviseDeps): SousChefWakeDeps {
+function sousChefWakeDeps(
+	since: WatchCursor | undefined,
+	deps: SuperviseDeps,
+): SousChefWakeDeps {
 	let acks: WatchAck[] = [];
 	let open = true;
 	deps.followStdin(
@@ -1431,6 +1435,8 @@ function sousChefWakeDeps(deps: SuperviseDeps): SousChefWakeDeps {
 		now: deps.now,
 		waitForChange: deps.waitForStatusChange,
 		running: () => open,
+		...(since ? {since} : {}),
+		reportBaseline: cursor => deps.out(cursor),
 	};
 }
 
@@ -1766,7 +1772,7 @@ async function execute(
 		}
 
 		case 'sous-chef-wake': {
-			await wakeSousChef(sousChefWakeDeps(deps));
+			await wakeSousChef(sousChefWakeDeps(command.since, deps));
 			return 0;
 		}
 
