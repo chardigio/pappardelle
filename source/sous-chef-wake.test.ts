@@ -130,7 +130,7 @@ test('changes within the coalesce window go out as one note', async () => {
 	});
 	await wake.run();
 	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
-		`${FROM_PAPPARDELLE} STE-59 idle, STE-60 permission`,
+		`${FROM_PAPPARDELLE} STE-60 permission, STE-59 idle`,
 	]);
 });
 
@@ -330,7 +330,7 @@ test('an unreadable runtime is retried', async () => {
 	expect(sent).toHaveLength(1);
 });
 
-test('the note asks for the details of only the spaces waiting on a person or a deferred wake-up', () => {
+test('the note leads with, and asks for the details of, only the spaces waiting on a person or a deferred wake-up', () => {
 	const note = wakeNote(
 		[
 			{key: 'STE-59', state: 'permission'},
@@ -354,7 +354,7 @@ test('the note asks for the details of only the spaces waiting on a person or a 
 		{'STE-59': 'working', 'STE-60': 'working', 'STE-62': 'working'},
 	);
 	expect(note).toStartWith(
-		'[from pappardelle] STE-59 permission, STE-60 idle, STE-61 closed, STE-62 draft, STE-63 question. Call space_watch with keys ["STE-59","STE-62","STE-63"], since "',
+		'[from pappardelle] STE-59 permission, STE-62 draft, STE-63 question, STE-60 idle, STE-61 closed. Call space_watch with keys ["STE-59","STE-62","STE-63"], since "',
 	);
 	expect(note).toEndWith('" and timeout_seconds 1 for the details');
 	expect(cursorIn(note)).toEqual({'STE-59': 'working', 'STE-62': 'working'});

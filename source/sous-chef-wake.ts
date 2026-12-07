@@ -61,15 +61,18 @@ export function wakeNote(
 	>,
 	baseline: WatchCursor,
 ): string {
-	const list = changes
+	const needsDetails = (change: (typeof changes)[number]) =>
+		BLOCKED.includes(change.state) || Boolean(change.deferredSchedules?.length);
+	// What waits on a person leads, so the note opens with what to act on.
+	const ordered = [
+		...changes.filter(change => needsDetails(change)),
+		...changes.filter(change => !needsDetails(change)),
+	];
+	const list = ordered
 		.map(({key, state}) => `${key} ${said(state)}`)
 		.join(', ');
-	const detailed = changes
-		.filter(
-			change =>
-				BLOCKED.includes(change.state) ||
-				Boolean(change.deferredSchedules?.length),
-		)
+	const detailed = ordered
+		.filter(change => needsDetails(change))
 		.map(({key}) => key);
 	if (detailed.length === 0) return `${FROM_PAPPARDELLE} ${list}`;
 	const cursor = encodeCursor(
