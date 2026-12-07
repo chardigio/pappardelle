@@ -378,3 +378,12 @@ test('a restarted loop delivers the news its last run held', async () => {
 		`${FROM_PAPPARDELLE} STE-59 question`,
 	]);
 });
+
+test('an ack that arrives while the delivering poll reads holds the note back', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		acks: {3: [{keys: ['STE-59'], cursor: {'STE-59': 'idle'}}]},
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});

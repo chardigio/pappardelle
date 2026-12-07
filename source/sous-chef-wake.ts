@@ -164,6 +164,13 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		const newsKeys = new Set(news.map(report => report.key));
 		if (now - pendingSince >= COALESCE_MS) {
 			const main = await deps.readMain();
+			const late = deps.takeAcks();
+			if (late.length > 0) {
+				// What the sous-chef just read may be this news; read again first.
+				acknowledge(baseline, late);
+				continue;
+			}
+
 			const delivery = main && deliverable(main, unsent);
 			if (delivery) {
 				const note = wakeNote(news, encodeCursor(baseline));
