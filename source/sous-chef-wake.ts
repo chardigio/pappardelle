@@ -74,10 +74,24 @@ export type SousChefWakeDeps = {
 	running: () => boolean;
 };
 
-/** Whether main can take a note: idle, or holding one of ours unsent. */
-function deliverable(main: AgentStateReport): {force: boolean} | null {
+/** No whitespace: the input box wraps a long note at the pane's width. */
+const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
+
+/**
+ * Whether main can take a note: idle, or holding exactly the note it last
+ * failed to submit. Anything a person added makes it their draft.
+ */
+function deliverable(
+	main: AgentStateReport,
+	unsent: string | null,
+): {force: boolean} | null {
 	if (main.state === 'idle') return {force: false};
-	if (main.state === 'draft' && main.composer?.startsWith(WAKE_PREFIX))
+	if (
+		main.state === 'draft' &&
+		unsent !== null &&
+		main.composer !== null &&
+		unwrapped(main.composer) === unwrapped(unsent)
+	)
 		return {force: true};
 	return null;
 }
@@ -116,6 +130,8 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 	let baseline: WatchCursor | null = null;
 	let pendingSince: number | null = null;
 	let lastOutcome: SendOutcome | undefined;
+	/** The last note typed into main that it didn't take. */
+	let unsent: string | null = null;
 
 	while (deps.running()) {
 		const reports = await deps.readSpaces(Object.keys(baseline ?? {}));
@@ -145,7 +161,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		const newsKeys = new Set(news.map(report => report.key));
 		if (now - pendingSince >= COALESCE_MS) {
 			const main = await deps.readMain();
-			const delivery = main && deliverable(main);
+			const delivery = main && deliverable(main, unsent);
 			if (delivery) {
 				const note = wakeNote(
 					news.map(({key, state}) => ({key, state})),
@@ -162,6 +178,9 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 					newsKeys.clear();
 					pendingSince = null;
 					lastOutcome = undefined;
+					unsent = null;
+				} else {
+					unsent = note;
 				}
 			}
 		}

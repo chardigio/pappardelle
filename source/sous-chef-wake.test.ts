@@ -239,7 +239,12 @@ test('a note left unsubmitted in the sous-chef is sent again over itself', async
 			main('idle'),
 			main('idle'),
 			main('idle'),
-			note(`${WAKE_PREFIX} STE-59 idle. Call`),
+			note(
+				wakeNote(
+					[{key: 'STE-59', state: 'idle'}],
+					encodeCursor({'STE-59': 'working'}),
+				),
+			),
 		],
 		sends: ['unsubmitted', 'sent'],
 		polls: 8,
@@ -250,6 +255,23 @@ test('a note left unsubmitted in the sous-chef is sent again over itself', async
 		'unsubmitted',
 		'sent',
 	]);
+});
+
+test('a stuck note the chef added to is left as their draft', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [
+			main('idle'),
+			main('idle'),
+			main('idle'),
+			main('idle'),
+			main('draft', `${WAKE_PREFIX} STE-59 idle. PERSON-ADDED`),
+		],
+		sends: ['unsubmitted', 'sent'],
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.force)).toEqual([false]);
 });
 
 test("the chef's own draft in the sous-chef holds the note", async () => {
