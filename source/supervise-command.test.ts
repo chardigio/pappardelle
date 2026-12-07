@@ -1763,6 +1763,17 @@ test('watch reports a prompt by what answers or relays it, and cuts a long comma
 	).toBe('hello there');
 });
 
+test('watch names the files of a Codex patch once, in its command', async () => {
+	const h = harness([fixture('codex-permission-patch')]);
+	expect(
+		await h.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	const {permission} = (JSON.parse(h.out[0]!) as {changes: SpaceChange[]})
+		.changes[0]!;
+	expect(permission!.command).toContain('/');
+	expect(permission).not.toHaveProperty('files');
+});
+
 test('plan-approval highlight-only digit follows up with Enter, but stops if options changed', async () => {
 	const planScreen = fixture('claude-plan-approval');
 	const highlighted2 = planScreen

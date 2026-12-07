@@ -468,6 +468,7 @@ function watchedCommand(command: string): string {
 function watchedPermission({
 	options,
 	command,
+	files,
 	choose: _choose,
 	subagentBanner: _banner,
 	...rest
@@ -476,6 +477,8 @@ function watchedPermission({
 		...rest,
 		command: watchedCommand(command),
 		options: watchedOptions(options),
+		// A Codex patch prompt's command is its files, one per line.
+		...(files && files.join('\n') !== command ? {files} : {}),
 	};
 }
 
