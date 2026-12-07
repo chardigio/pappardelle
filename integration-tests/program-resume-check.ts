@@ -259,7 +259,7 @@ try {
 				'sh',
 				[
 					'-c',
-					'ps -A -o pid=,ppid=,pgid=,stat=,args= | grep -F "$1" | grep -v grep; grep -h -E "program-resume|hang up" "$HOME"/.pappardelle/logs/*.log | tail -20',
+					'ps -A -o pid=,ppid=,pgid=,stat=,args= | grep -F "$1" | grep -v grep; grep -h -E "program-resume|graphics-proxy" "$HOME"/.pappardelle/logs/*.log | tail -20',
 					'sh',
 					marker,
 				],

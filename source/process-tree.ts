@@ -111,12 +111,18 @@ export function signalSession(
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
 ): void {
-	for (const pid of inspector.processes().keys()) {
+	const processes = inspector.processes();
+	const signalled: number[] = [];
+	for (const pid of processes.keys()) {
 		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
 		try {
 			process.kill(pid, signal);
+			signalled.push(pid);
 		} catch {}
 	}
+	log.debug(
+		`Sent ${signal} to session ${sessionId}: ${signalled.join(', ') || 'none'} of ${processes.size} processes listed`,
+	);
 }
 
 /**

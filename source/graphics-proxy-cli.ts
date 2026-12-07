@@ -12,6 +12,9 @@ import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {PtyProcess, windowSize} from './pty.ts';
+import {createLogger} from './logger.ts';
+
+const log = createLogger('graphics-proxy');
 
 const STDIN = 0;
 const command = process.argv.slice(2);
@@ -75,20 +78,21 @@ function finish(status: number): never {
 // can close the pane's terminal before its hangup arrives, and an
 // interactive shell waiting on a foreground job misses the hangup its own
 // terminal sends.
-const hangUp = (signal: 'SIGHUP' | 'SIGTERM') => {
+const hangUp = (signal: 'SIGHUP' | 'SIGTERM', why: string) => {
+	log.debug(`${why}: passing ${signal} on to session ${program.pid}`);
 	program.kill(signal);
 	finish(128 + constants.signals[signal]);
 };
 
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
 	process.on(signal, () => {
-		hangUp(signal);
+		hangUp(signal, signal);
 	});
 process.stdin.on('end', () => {
-	hangUp('SIGHUP');
+	hangUp('SIGHUP', 'terminal input ended');
 });
 process.stdin.on('error', () => {
-	hangUp('SIGHUP');
+	hangUp('SIGHUP', 'terminal input failed');
 });
 
 finish(await program.exited);
