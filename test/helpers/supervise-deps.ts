@@ -95,6 +95,7 @@ export function superviseDeps(
 		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',
 		readStdin: () => undefined,
+		followStdin: () => unreachable('followStdin is not stubbed'),
 		out: text => out.push(text),
 		err: text => err.push(text),
 		log(_repo, _caller, entry) {

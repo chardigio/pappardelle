@@ -3,7 +3,7 @@
 // Tools run the CLI as a subprocess instead of calling its handlers: those exit
 // the process and write to stdout, which here is the MCP protocol channel.
 
-import {spawn} from 'node:child_process';
+import {spawn, type ChildProcess} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -31,6 +31,7 @@ import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {callerFromEnv} from './supervise-log.ts';
 
 export type CliResult = {code: number | null; stdout: string; stderr: string};
 export type RunCli = (call: CliCall, signal: AbortSignal) => Promise<CliResult>;
@@ -47,8 +48,12 @@ const SPACE_MESSAGE_SOUS_CHEF = `The sous-chef (\`@${SOUS_CHEF_NAME}\`, the main
 /** Which harness the calling agent runs, which decides how it messages. */
 export type CallerHarness = 'claude' | 'other';
 
-const SOUS_CHEF =
-	"Sous-chef mode is on: this session coordinates the repo's spaces. Keep the other agents moving: `spaces_list` for the board, `space_watch` with `until: [blocked, idle]` in a loop to catch every space waiting on a person or stopped, `space_state` and `space_question_tabs` to read what it asks, and `space_answer` to answer. Bring each question and each plan-approval prompt (`permission.kind === 'plan_approval'`) to the user, calling `space_relay` with the spaces right before you ask, and answer it with `space_answer` only on their word. Approve every other permission prompt with `space_answer` without asking: it holds what leaves the space for the user, so call out each hold, list them with `space_holds` when the user asks, and approve one with `space_hold_resolve` only on their word. Nudge an idle agent that stopped with work it can carry on alone, such as waiting on CI or a background task after a restart. When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you. Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. The /sous-chef skill has the full kitchen routine.";
+const sousChefRoutine = (wakes: boolean) =>
+	"Sous-chef mode is on: this session coordinates the repo's spaces. Keep the other agents moving: `spaces_list` for the board, `space_watch` with `until: [blocked, idle]` in a loop to catch every space waiting on a person or stopped, `space_state` and `space_question_tabs` to read what it asks, and `space_answer` to answer. Bring each question and each plan-approval prompt (`permission.kind === 'plan_approval'`) to the user, calling `space_relay` with the spaces right before you ask, and answer it with `space_answer` only on their word. Approve every other permission prompt with `space_answer` without asking: it holds what leaves the space for the user, so call out each hold, list them with `space_holds` when the user asks, and approve one with `space_hold_resolve` only on their word. Nudge an idle agent that stopped with work it can carry on alone, such as waiting on CI or a background task after a restart." +
+	(wakes
+		? ' Between turns run nothing in the background: Pappardelle wakes you with a `[from pappardelle]` note when a space blocks, goes idle or closes.'
+		: ' When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you.') +
+	' Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. The /sous-chef skill has the full kitchen routine.';
 
 export function workspaceInstructions(
 	space: string | undefined,
@@ -57,6 +62,8 @@ export function workspaceInstructions(
 		sousChef?: boolean;
 		/** The sous-chef runs Claude Code, which SendMessage reaches. */
 		sousChefTakesSendMessage?: boolean;
+		/** Pappardelle types a note into this session when a space needs it. */
+		wakesSousChef?: boolean;
 		/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
 		sousChefFile?: string;
 		caller?: CallerHarness;
@@ -67,7 +74,9 @@ export function workspaceInstructions(
 	if (!space) {
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
-			...(options.sousChef ? [SOUS_CHEF] : []),
+			...(options.sousChef
+				? [sousChefRoutine(options.wakesSousChef ?? false)]
+				: []),
 			...(options.sousChef && options.sousChefFile
 				? [
 						`The user's own instructions for the sous-chef are in ${options.sousChefFile}. Read it before anything else, and follow it where it differs from this routine.`,
@@ -100,9 +109,12 @@ export function createMcpServer(options: {
 	repoName?: string;
 	sousChef?: boolean;
 	sousChefTakesSendMessage?: boolean;
+	wakesSousChef?: boolean;
 	sousChefFile?: string;
 	caller?: CallerHarness;
 	runCli: RunCli;
+	/** Each `space_watch` result this session got, as the CLI printed it. */
+	onWatchResult?: (stdout: string) => void;
 }): McpServer {
 	const {
 		awareness,
@@ -110,9 +122,11 @@ export function createMcpServer(options: {
 		repoName,
 		sousChef,
 		sousChefTakesSendMessage,
+		wakesSousChef,
 		sousChefFile,
 		caller,
 		runCli,
+		onWatchResult,
 	} = options;
 	const sender = options.sender ?? space;
 	let instructions: string | undefined;
@@ -121,6 +135,7 @@ export function createMcpServer(options: {
 			instructions = workspaceInstructions(space, repoName, {
 				sousChef,
 				sousChefTakesSendMessage,
+				wakesSousChef,
 				sousChefFile,
 				caller,
 			});
@@ -157,6 +172,7 @@ export function createMcpServer(options: {
 			async (input: Record<string, unknown>, extra) => {
 				const call = tool.toCli(input, {sender});
 				const {code, stdout, stderr} = await runCli(call, extra.signal);
+				if (tool.name === 'space_watch' && code === 0) onWatchResult?.(stdout);
 				// Separate blocks, so a warning on stderr can't corrupt JSON on stdout.
 				const output = [stdout, stderr]
 					.map(text => text.trim())
@@ -189,26 +205,21 @@ export function createMcpServer(options: {
  * The compiled executable runs its CLI itself; a source run names its entry
  * file, which sits beside this module.
  */
+const cliArgv = (args: readonly string[]) =>
+	isStandalone
+		? [...args]
+		: [...bunIsolationArgs, path.join(import.meta.dirname, 'cli.tsx'), ...args];
+
 const spawnCli =
 	(space: string | undefined): RunCli =>
 	async ({args, stdin, cwd}, signal) =>
 		new Promise(resolve => {
-			const child = spawn(
-				process.execPath,
-				isStandalone
-					? args
-					: [
-							...bunIsolationArgs,
-							path.join(import.meta.dirname, 'cli.tsx'),
-							...args,
-						],
-				{
-					signal,
-					stdio: 'pipe',
-					cwd,
-					env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
-				},
-			);
+			const child = spawn(process.execPath, cliArgv(args), {
+				signal,
+				stdio: 'pipe',
+				cwd,
+				env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
+			});
 			let stdout = '';
 			let stderr = '';
 			child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
@@ -227,6 +238,59 @@ const spawnCli =
 			child.stdin.on('error', () => {});
 			child.stdin.end(stdin);
 		});
+
+const WAKE_RESPAWN_MS = 5000;
+const WAKE_RESPAWN_MAX_MS = 60_000;
+
+/**
+ * Runs `watch --sous-chef` for as long as this server, starting it again
+ * when it ends: the sous-chef was told Pappardelle wakes it, so nothing else
+ * would notice. Its stdin carries the sous-chef's `space_watch` results, and
+ * closes with this process.
+ */
+function startSousChefWake(): {
+	seen: (stdout: string) => void;
+	stop: () => void;
+} {
+	let child: ChildProcess | null = null;
+	let stopped = false;
+	let backoff = WAKE_RESPAWN_MS;
+	const start = () => {
+		const started = Date.now();
+		const next = spawn(process.execPath, cliArgv(['watch', '--sous-chef']), {
+			stdio: ['pipe', 'ignore', 'ignore'],
+		});
+		child = next;
+		next.stdin.on('error', () => {});
+		next.on('error', error => {
+			log.warn('Sous-chef wake-ups could not start', error);
+		});
+		next.on('close', code => {
+			child = null;
+			if (stopped) return;
+			backoff =
+				Date.now() - started > WAKE_RESPAWN_MAX_MS
+					? WAKE_RESPAWN_MS
+					: Math.min(backoff * 2, WAKE_RESPAWN_MAX_MS);
+			log.warn(`Sous-chef wake-ups exited (${code}); starting them again`);
+			setTimeout(() => {
+				if (!stopped) start();
+			}, backoff).unref();
+		});
+	};
+
+	start();
+	return {
+		seen(stdout) {
+			const line = stdout.trim();
+			if (line && child?.stdin?.writable) child.stdin.write(`${line}\n`);
+		},
+		stop() {
+			stopped = true;
+			child?.kill();
+		},
+	};
+}
 
 function findSousChefFile(): string | undefined {
 	try {
@@ -312,23 +376,36 @@ export async function runMcpServer(): Promise<void> {
 	const closed = new Promise(resolve => {
 		process.stdin.once('close', resolve);
 	});
+	const sousChefTakesSendMessage =
+		sousChef &&
+		config !== null &&
+		getSpaceAgentProfile(
+			config,
+			MAIN_WORKTREE_KEY,
+			daos?.spaceState.read(MAIN_WORKTREE_KEY),
+		).isClaude;
+	// Only the Claude in Pappardelle's main pane, the sous-chef itself; a
+	// session started by hand in the main checkout lacks its environment.
+	const wake =
+		sousChefTakesSendMessage &&
+		caller.kind !== 'none' &&
+		caller.key === MAIN_WORKTREE_KEY &&
+		callerFromEnv(process.env) === MAIN_WORKTREE_KEY
+			? startSousChefWake()
+			: null;
 	await createMcpServer({
 		awareness,
 		space,
 		sender,
 		repoName,
 		sousChef,
-		sousChefTakesSendMessage:
-			sousChef &&
-			config !== null &&
-			getSpaceAgentProfile(
-				config,
-				MAIN_WORKTREE_KEY,
-				daos?.spaceState.read(MAIN_WORKTREE_KEY),
-			).isClaude,
+		sousChefTakesSendMessage,
+		wakesSousChef: wake !== null,
 		sousChefFile: sousChef && !space ? findSousChefFile() : undefined,
 		caller: harness,
 		runCli: spawnCli(space),
+		onWatchResult: wake?.seen,
 	}).connect(new StdioServerTransport());
 	await closed;
+	wake?.stop();
 }

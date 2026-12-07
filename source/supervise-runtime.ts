@@ -58,6 +58,7 @@ import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
 import {getWorktreePath} from './tmux.ts';
+import {createInterface} from 'node:readline';
 
 const log = createLogger('supervise');
 const execFileAsync = promisify(execFile);
@@ -402,8 +403,8 @@ export function defaultSuperviseDeps(
 				};
 			}, ms);
 		},
-		async send(key, text) {
-			const result = await submitPrompt(runtime, space(key), text);
+		async send(key, text, options) {
+			const result = await submitPrompt(runtime, space(key), text, options);
 			if (typeof result !== 'string') {
 				log.warn(`Not sent to ${key}: ${result.reason}`);
 			}
@@ -507,6 +508,11 @@ export function defaultSuperviseDeps(
 			}),
 		caller: callerFromEnv(process.env),
 		readStdin: defaultReadStdin,
+		followStdin(onLine, closed) {
+			createInterface({input: process.stdin})
+				.on('line', onLine)
+				.on('close', closed);
+		},
 		out(text) {
 			console.log(text);
 		},

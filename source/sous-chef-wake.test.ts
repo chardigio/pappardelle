@@ -1,0 +1,315 @@
+import {expect, test} from 'bun:test';
+import type {AgentState, AgentStateReport} from './agent-state.ts';
+import {reportOf} from '../test/helpers/relay-screens.ts';
+import {decodeCursor, encodeCursor} from './space-watch.ts';
+import {
+	parseWatchAck,
+	wakeNote,
+	wakeSousChef,
+	WAKE_PREFIX,
+	type WatchAck,
+} from './sous-chef-wake.ts';
+import type {SendOutcome} from './schedule.ts';
+
+const space = (key: string, state: AgentState): AgentStateReport =>
+	reportOf(key, '', state);
+
+const main = (
+	state: AgentState,
+	composer: string | null = null,
+): AgentStateReport => ({...reportOf('main', '', state), composer});
+
+type Tick = Record<string, AgentState>;
+
+/**
+ * A wake loop over scripted polls, 2 s apart: `ticks` gives each space's
+ * state at each poll and `mains` main's, the last one repeating. A space
+ * missing from a tick is gone.
+ */
+function harness(options: {
+	ticks: Tick[];
+	mains?: AgentStateReport[];
+	sends?: SendOutcome[];
+	acks?: Record<number, WatchAck[]>;
+	polls?: number;
+}) {
+	let tick = 0;
+	let clock = Date.parse('2026-12-04T12:00:00.000Z');
+	const sent: Array<{text: string; force: boolean}> = [];
+	const logged: Array<{sent: string; detail: string}> = [];
+	const sends = [...(options.sends ?? ['sent'])];
+	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
+	const polls = options.polls ?? options.ticks.length + 3;
+	return {
+		sent,
+		logged,
+		run: async () =>
+			wakeSousChef({
+				async readSpaces(also) {
+					const shown = at(options.ticks);
+					const gone = also.filter(key => !(key in shown));
+					return [
+						...Object.entries(shown).map(([key, state]) => space(key, state)),
+						...gone.map(key => space(key, 'no_session')),
+					];
+				},
+				readMain: async () => at(options.mains ?? [main('idle')]),
+				async sendToMain(text, {force}) {
+					sent.push({text, force});
+					return sends.length > 1 ? sends.shift()! : sends[0]!;
+				},
+				takeAcks: () => options.acks?.[tick] ?? [],
+				log(entry) {
+					logged.push(entry);
+				},
+				now: () => new Date(clock),
+				async waitForChange(ms) {
+					tick++;
+					clock += ms;
+				},
+				running: () => tick < polls,
+			}),
+	};
+}
+
+const cursorIn = (note: string) =>
+	decodeCursor(/since "([^"]+)"/.exec(note)![1]!);
+
+test('a space that blocks while the sous-chef is idle wakes it once, with the cursor from before the change', async () => {
+	const wake = harness({
+		ticks: [
+			{'STE-59': 'working', 'STE-60': 'working'},
+			{'STE-59': 'question', 'STE-60': 'working'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toHaveLength(1);
+	expect(wake.sent[0]!.text).toStartWith(`${WAKE_PREFIX} STE-59 question.`);
+	expect(cursorIn(wake.sent[0]!.text)).toEqual({
+		'STE-59': 'working',
+		'STE-60': 'working',
+	});
+	expect(wake.logged).toEqual([{sent: wake.sent[0]!.text, detail: 'sent'}]);
+});
+
+test('changes within the coalesce window go out as one note', async () => {
+	const wake = harness({
+		ticks: [
+			{'STE-59': 'working', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'permission'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${WAKE_PREFIX} STE-59 idle, STE-60 permission`,
+	]);
+});
+
+test('what the spaces show when the loop starts is not news', async () => {
+	const wake = harness({ticks: [{'STE-59': 'question', 'STE-60': 'idle'}]});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('news waits while the sous-chef is mid-turn and goes out once it is idle', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [
+			main('working'),
+			main('working'),
+			main('working'),
+			main('working'),
+			main('idle'),
+		],
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent).toHaveLength(1);
+	expect(wake.sent[0]!.text).toStartWith(`${WAKE_PREFIX} STE-59 idle.`);
+});
+
+test('a change the sous-chef read with its own space_watch does not wake it', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [main('working'), main('working'), main('working'), main('idle')],
+		acks: {2: [{keys: ['STE-59'], cursor: {'STE-59': 'idle'}}]},
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('an ack only covers the spaces its watch reported', async () => {
+	const wake = harness({
+		ticks: [
+			{'STE-59': 'working', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'idle'},
+		],
+		mains: [main('working'), main('working'), main('working'), main('idle')],
+		acks: {
+			2: [{keys: ['STE-59'], cursor: {'STE-59': 'idle', 'STE-60': 'idle'}}],
+		},
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${WAKE_PREFIX} STE-60 idle`,
+	]);
+});
+
+test('news once delivered is not sent again', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'question'}],
+		polls: 12,
+	});
+	await wake.run();
+	expect(wake.sent).toHaveLength(1);
+});
+
+test('a space that goes idle, works and goes idle again wakes the sous-chef each time', async () => {
+	const wake = harness({
+		ticks: [
+			{'STE-59': 'working'},
+			{'STE-59': 'idle'},
+			{'STE-59': 'idle'},
+			{'STE-59': 'idle'},
+			{'STE-59': 'working'},
+			{'STE-59': 'idle'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toHaveLength(2);
+});
+
+test('a space that leaves and comes back while another change waits is still caught', async () => {
+	const wake = harness({
+		ticks: [
+			{'STE-59': 'working', 'STE-60': 'idle'},
+			{'STE-59': 'question', 'STE-60': 'idle'},
+			{'STE-59': 'question', 'STE-60': 'working'},
+			{'STE-59': 'question', 'STE-60': 'idle'},
+		],
+		mains: [
+			main('working'),
+			main('working'),
+			main('working'),
+			main('working'),
+			main('idle'),
+		],
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${WAKE_PREFIX} STE-59 question, STE-60 idle`,
+	]);
+	expect(cursorIn(wake.sent[0]!.text)).toEqual({
+		'STE-59': 'working',
+		'STE-60': 'working',
+	});
+});
+
+test('a space that stops being news before delivery is left out', async () => {
+	const wake = harness({
+		ticks: [
+			{'STE-59': 'working'},
+			{'STE-59': 'permission'},
+			{'STE-59': 'working'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('a closed space is reported once, as closed', async () => {
+	const wake = harness({ticks: [{'STE-59': 'working'}, {}], polls: 10});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${WAKE_PREFIX} STE-59 closed`,
+	]);
+});
+
+test('a note left unsubmitted in the sous-chef is sent again over itself', async () => {
+	const note = (text: string) => main('draft', text);
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [
+			main('idle'),
+			main('idle'),
+			main('idle'),
+			main('idle'),
+			note(`${WAKE_PREFIX} STE-59 idle. Call`),
+		],
+		sends: ['unsubmitted', 'sent'],
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.force)).toEqual([false, true]);
+	expect(wake.logged.map(entry => entry.detail)).toEqual([
+		'unsubmitted',
+		'sent',
+	]);
+});
+
+test("the chef's own draft in the sous-chef holds the note", async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [main('draft', 'look at 696')],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('an unreadable runtime is retried', async () => {
+	let reads = 0;
+	const sent: string[] = [];
+	let tick = 0;
+	await wakeSousChef({
+		async readSpaces() {
+			reads++;
+			if (reads === 2) return null;
+			return [space('STE-59', reads === 1 ? 'working' : 'idle')];
+		},
+		readMain: async () => main('idle'),
+		async sendToMain(text) {
+			sent.push(text);
+			return 'sent';
+		},
+		takeAcks: () => [],
+		log() {},
+		now: () => new Date(Date.parse('2026-12-04T12:00:00Z') + tick * 2000),
+		async waitForChange() {
+			tick++;
+		},
+		running: () => tick < 6,
+	});
+	expect(sent).toHaveLength(1);
+});
+
+test('the note names each space and its state, closed for one that is gone', () => {
+	expect(
+		wakeNote(
+			[
+				{key: 'STE-59', state: 'permission'},
+				{key: 'STE-61', state: 'no_session'},
+			],
+			'abc',
+		),
+	).toBe(
+		'[from pappardelle] STE-59 permission, STE-61 closed. Call space_watch with since "abc" and timeout_seconds 1 for the details',
+	);
+});
+
+test('a watch result reads as the spaces it reported and its cursor', () => {
+	const cursor = {'STE-59': 'idle', 'STE-60': 'working'};
+	expect(
+		parseWatchAck(
+			JSON.stringify({
+				result: 'changed',
+				changes: [{key: 'STE-59', from: 'working', to: 'idle'}],
+				cursor: encodeCursor(cursor),
+			}),
+		),
+	).toEqual({keys: ['STE-59'], cursor});
+	expect(parseWatchAck('Done')).toBeNull();
+});

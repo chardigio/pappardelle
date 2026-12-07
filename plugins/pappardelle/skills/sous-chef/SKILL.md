@@ -204,7 +204,15 @@ Nudge a space once per idle stretch. If it goes idle again without progress on t
 
 ## Between Turns
 
-A question or status update in chat ends your turn, and nothing watches the spaces until the chef replies. Before ending any turn that doesn't use AskUserQuestion, start a watch in the background, so a space that blocks, goes idle or closes wakes you while the chef reads. In Claude Code that's a Bash call with `run_in_background`, which wakes this session when the command exits. Use the cursor from your last `space_watch`:
+A question or status update in chat ends your turn. When the server instructions say Pappardelle wakes you (a Claude sous-chef), end the turn with nothing running in the background: a background shell keeps you reported as working, so the chef's tab looks busy and Pappardelle holds its wake-ups until it ends. Pappardelle watches the spaces for you and, once you're idle, types a note into your input when spaces block, go idle or close:
+
+```
+[from pappardelle] STA-696 question, STA-699 idle. Call space_watch with since "<cursor>" and timeout_seconds 1 for the details
+```
+
+Call `space_watch` with that cursor and a `timeout_seconds` of 1, handle what it returns as in Watching the Line, and report it in a line. A burst of changes comes as one note, and a change you already read with `space_watch` during your turn doesn't wake you again.
+
+Otherwise, start a watch in the background before ending any turn that doesn't use AskUserQuestion, so a space that blocks, goes idle or closes wakes you while the chef reads. In Claude Code that's a Bash call with `run_in_background`, which wakes this session when the command exits. Use the cursor from your last `space_watch`:
 
 ```bash
 cursor='<cursor>'
@@ -221,7 +229,7 @@ Keep one running at a time: stop the old one before starting another. When it wa
 
 The chef may answer a space's prompt or question in the space itself instead of through you. Expect it and follow along:
 
-- While a prompt or question you relayed in chat is open, run a second background watch on just those spaces, with no `until`, so any change wakes you. Use the same loop with `--until blocked --until idle` replaced by `-- KEY...` at the end of the `pappardelle watch` line. Restart it with the spaces still open each time your turn ends, and stop it when none are left
+- While a prompt or question you relayed in chat is open and Pappardelle doesn't wake you, run a second background watch on just those spaces, with no `until`, so any change wakes you. Use the same loop with `--until blocked --until idle` replaced by `-- KEY...` at the end of the `pappardelle watch` line. Restart it with the spaces still open each time your turn ends, and stop it when none are left. When Pappardelle wakes you, start no second watch: a space answered in the space shows up when it next blocks or goes idle, and the `space_state` check below catches the rest
 - When a relayed space starts working, or shows a different prompt, the chef answered it there. Drop that relay and say so in a line: "696, USB protocol, answered in the space." Don't ask about it again
 - While your AskUserQuestion is up nothing wakes you, so Pappardelle follows the spaces you passed to `space_relay`. If the chef ends every one of them in its space, it dismisses your dialog and sends you "[from pappardelle] STA-696 answered in the space: ...". Drop those relays, say so in a line, and don't answer them again. When only some were, `space_answer` on one of those fails with "The prompt you relayed from STA-696 answered in the space: ...; nothing was pressed": drop it the same way, skip the rest of that space's answers, and answer the other spaces
 - Before every `space_answer` on the chef's word, call `space_state` and check the same prompt or question is still up. If it's gone, the chef answered it in the space: say so and send nothing. If a new one is up, relay that instead of answering it with the old answer
