@@ -433,10 +433,10 @@ export async function runMcpServer(): Promise<void> {
 			MAIN_WORKTREE_KEY,
 			daos?.spaceState.read(MAIN_WORKTREE_KEY),
 		).isClaude;
-	// Only the Claude in Pappardelle's main pane, the sous-chef itself; a
+	// Only the agent in Pappardelle's main pane, the sous-chef itself; a
 	// session started by hand in the main checkout lacks its environment.
 	const wakeLock =
-		sousChefTakesSendMessage &&
+		sousChef &&
 		repoName !== undefined &&
 		caller.kind !== 'none' &&
 		caller.key === MAIN_WORKTREE_KEY &&
