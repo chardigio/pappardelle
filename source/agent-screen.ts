@@ -1796,35 +1796,61 @@ function leadingSgrState(text: string): {dim: boolean; greyFg: boolean} {
 			rawParams === '' ? [0] : rawParams.split(';').map(p => Number(p || '0'));
 		for (let i = 0; i < params.length; i++) {
 			const code = params[i]!;
-			if (code === 0) {
-				dim = false;
-				greyFg = false;
-			} else if (code === 2) {
-				dim = true;
-			} else if (code === 22) {
-				dim = false;
-			} else if (code === 90) {
-				greyFg = true;
-			} else if (
-				code === 39 ||
-				(code >= 30 && code <= 37) ||
-				(code >= 91 && code <= 97)
-			) {
-				greyFg = false;
-			} else if (code === 38) {
-				if (params[i + 1] === 5 && i + 2 < params.length) {
-					const color = params[i + 2]!;
-					greyFg = color === 8 || (color >= 238 && color <= 251);
-					i += 2;
-				} else if (params[i + 1] === 2 && i + 4 < params.length) {
-					greyFg = isGreyRgb(params[i + 2]!, params[i + 3]!, params[i + 4]!);
-					i += 4;
+			switch (code) {
+				case 0: {
+					dim = false;
+					greyFg = false;
+					break;
 				}
-			} else if (code === 48) {
-				if (params[i + 1] === 5 && i + 2 < params.length) {
-					i += 2;
-				} else if (params[i + 1] === 2 && i + 4 < params.length) {
-					i += 4;
+
+				case 2: {
+					dim = true;
+					break;
+				}
+
+				case 22: {
+					dim = false;
+					break;
+				}
+
+				case 90: {
+					greyFg = true;
+					break;
+				}
+
+				case 38: {
+					if (params[i + 1] === 5 && i + 2 < params.length) {
+						const color = params[i + 2]!;
+						greyFg = color === 8 || (color >= 238 && color <= 251);
+						i += 2;
+					} else if (params[i + 1] === 2 && i + 4 < params.length) {
+						greyFg = isGreyRgb(params[i + 2]!, params[i + 3]!, params[i + 4]!);
+						i += 4;
+					}
+
+					break;
+				}
+
+				case 48: {
+					if (params[i + 1] === 5 && i + 2 < params.length) {
+						i += 2;
+					} else if (params[i + 1] === 2 && i + 4 < params.length) {
+						i += 4;
+					}
+
+					break;
+				}
+
+				default: {
+					if (
+						code === 39 ||
+						(code >= 30 && code <= 37) ||
+						(code >= 91 && code <= 97)
+					) {
+						greyFg = false;
+					}
+
+					break;
 				}
 			}
 		}
