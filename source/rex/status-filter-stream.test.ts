@@ -4,6 +4,7 @@ import {expect, test} from 'bun:test';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
+import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {createProgramStatusDao} from '../program-status-daemon.ts';
 import {StatusClient} from '../status-client.ts';
@@ -124,11 +125,7 @@ test('rexStatusPane produces a deterministic 32-hex generation from blockId', ()
 	expect(a.generation).not.toBe(c.generation);
 });
 
-const RUN_REAL_REX =
-	process.env['PAPPARDELLE_TEST_REAL_REX'] === '1' ||
-	process.env['TEST_REAL_REX'] === '1';
-
-test.skipIf(!RUN_REAL_REX)(
+(process.env[TEST_REAL_REX] ? test : test.skip)(
 	'isolated Rex agent block with statusFilter strips OSC 7501 from Rex while publishing to status daemon',
 	async () => {
 		const iso = await startIsolatedRex();

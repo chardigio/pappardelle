@@ -25,7 +25,6 @@ import {
 	agentBlockLabel,
 	blockOwnsRepo,
 	companionBlockLabel,
-	expandVtCursorForward,
 	parseBlockLabel,
 	splitBlockLabel,
 } from './blocks.ts';
@@ -332,7 +331,7 @@ test('missing rex binary reports unavailable with install hint', async () => {
 
 test('rex expands CSI n C cursor-forward gaps in vt capture so multi-tab questions parse', async () => {
 	expect(
-		expandVtCursorForward(
+		withBlankCells(
 			'←\u001B[1C☐\u001B[1CBase\u001B[1Cbranch\u001B[2C☐\u001B[1CTurn\u001B[1Cend\u001B[C☐\u001B[0CWhere',
 		),
 	).toBe('← ☐ Base branch  ☐ Turn end ☐ Where');
@@ -458,4 +457,18 @@ test("a Rex capture's blank cells read as spaces, so a draft and a dialog option
 	expect(withBlankCells('4.\u001B[1CCancel\u001B[3Xend')).toBe(
 		'4. Cancel   end',
 	);
+	const agyDraft = parseAgentScreen(
+		withBlankCells(
+			[
+				'────────────────────',
+				'>\u001B[1Cfix\u001B[1Cthe\u001B[1Ctests',
+				'────────────────────',
+				'-- INSERT --',
+			].join('\n'),
+		),
+		new Date(),
+		{styled: true},
+	);
+	expect(agyDraft.agyComposer?.vimInsert).toBe(true);
+	expect(agyDraft.composer).toBe('fix the tests');
 });

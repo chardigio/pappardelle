@@ -610,11 +610,11 @@ const TAIL_BLOB_BYTES = 262_144;
 const DEFAULT_ROWS = 24;
 
 /**
- * Expand CSI CUF (`ESC[nC` / `ESC[C`) cursor-forward sequences into spaces so
- * `stripVTControlCharacters` preserves blank-cell gaps emitted by Rex's `vt`
- * formatter (matching `tmux capture-pane -e`, which writes literal spaces).
+ * Expand CSI CUF (`ESC[nC` / `ESC[C`) and ECH (`ESC[nX` / `ESC[X`) blank-cell
+ * sequences into spaces so `stripVTControlCharacters` preserves column gaps
+ * emitted by Rex's `vt` formatter (matching `tmux capture-pane -e`).
  */
-export function expandVtCursorForward(vt: string): string {
+export function withBlankCells(vt: string): string {
 	let out = '';
 	let index = 0;
 	while (index < vt.length) {
@@ -631,7 +631,7 @@ export function expandVtCursorForward(vt: string): string {
 			cursor++;
 		}
 
-		if (cursor < vt.length && vt[cursor] === 'C') {
+		if (cursor < vt.length && (vt[cursor] === 'C' || vt[cursor] === 'X')) {
 			out += vt.slice(index, start);
 			const digits = vt.slice(start + 2, cursor);
 			const parsed = digits === '' ? 1 : Number(digits);
@@ -709,7 +709,7 @@ export async function readBlockScreen(
 		raw = chunks.join('');
 	}
 
-	const expanded = options.format === 'vt' ? expandVtCursorForward(raw) : raw;
+	const expanded = options.format === 'vt' ? withBlankCells(raw) : raw;
 	const normalized = expanded.replaceAll('\r\n', '\n');
 	const rows =
 		sized.ok && sized.value.rows > 0 ? sized.value.rows : DEFAULT_ROWS;
