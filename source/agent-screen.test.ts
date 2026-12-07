@@ -1509,3 +1509,50 @@ test("OpenCode's agent and model line and the user's past prompts are never read
 test('an OpenCode permission prompt hides the input box, so nothing reads as a draft', () => {
 	expect(screen('opencode-permission').composer).toBe(null);
 });
+
+test('combined SGR dim and grey placeholder sequences from Rex vt format are not read as drafts', () => {
+	const claudeDimInverse = parseAgentScreen(
+		[
+			'────────────────────',
+			'❯\u00A0\u001B[2;7mT\u001B[27mry "edit types.ts"\u001B[0m',
+			'────────────────────',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(claudeDimInverse.composer).toBe('');
+
+	const claudeResetDim = parseAgentScreen(
+		[
+			'────────────────────',
+			'❯ \u001B[0;2;37mTry "edit types.ts"\u001B[0m',
+			'────────────────────',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(claudeResetDim.composer).toBe('');
+
+	// 256-color green (38;5;2) carries parameter 2 as a color index, not dim.
+	const greenDraft = parseAgentScreen(
+		[
+			'────────────────────',
+			'❯ \u001B[38;5;2mreal draft\u001B[0m',
+			'────────────────────',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(greenDraft.composer).toBe('real draft');
+
+	const agyCombinedGrey = parseAgentScreen(
+		[
+			'────────────────────',
+			'> \u001B[7;38;5;246mType a message...\u001B[0m',
+			'────────────────────',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(agyCombinedGrey.composer).toBe('');
+});

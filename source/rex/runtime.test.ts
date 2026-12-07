@@ -472,3 +472,41 @@ test("a Rex capture's blank cells read as spaces, so a draft and a dialog option
 	expect(agyDraft.agyComposer?.vimInsert).toBe(true);
 	expect(agyDraft.composer).toBe('fix the tests');
 });
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex vt capture of a dim+inverse Claude placeholder reads as an empty composer',
+	async () => {
+		const iso = await startIsolatedRex();
+		const {runtime, space} = harness(iso.client, {REX_SERVER: iso.server});
+		const cwd = tempDir('rexdim-');
+		await runtime.ensureAgent(space, {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {
+					command: String.raw`printf '\n────────────────────\n❯ \033[2m\033[7mT\033[27mry "edit types.ts"\033[0m\n────────────────────\n'; sleep 60`,
+					reportExit: false,
+					cwd,
+					env: {},
+				},
+			}),
+		});
+
+		await until(
+			async () => {
+				const cap = await runtime.capture(space, 10);
+				return cap.kind === 'screen' && cap.text.includes('edit types.ts');
+			},
+			{timeoutMs: 10_000},
+		);
+
+		const cap = await runtime.capture(space, 10);
+		expect(cap.kind).toBe('screen');
+		if (cap.kind !== 'screen') return;
+		const parsed = parseAgentScreen(cap.text, new Date(), {
+			styled: cap.styled,
+		});
+		expect(parsed.composer).toBe('');
+	},
+	30_000,
+);

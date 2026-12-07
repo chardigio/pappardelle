@@ -1761,34 +1761,87 @@ function composerLine(
 }
 
 const RESET_SGR_PREFIX = new RegExp(`^(?:${ESC}\\[(?:0|39)m)+`);
-const AGY_GREY_SGR = new RegExp(
-	`^${ESC}\\[(?:90|38;5;(?:8|23[89]|24\\d|25[01]))m`,
-);
-const TRUECOLOR_SGR = new RegExp(`^${ESC}\\[38;2;(\\d+);(\\d+);(\\d+)m`);
+const LEADING_SGR = new RegExp(`^${ESC}\\[([\\d;]*)m`);
 // Tinted dark terminal themes render muted grey placeholders with slight warm
 // or cool RGB channel bias, while < 40 and > 215 are near-black or active text.
 const MAX_GREY_CHANNEL_SPREAD = 24;
 const MIN_TRUECOLOR_GREY = 40;
 const MAX_TRUECOLOR_GREY = 215;
 
-function isPlaceholderStyle(text: string, glyph: ComposerGlyph): boolean {
-	if (text.startsWith(`${ESC}[2m`)) return true;
-	if (glyph !== '>') return false;
-	return isGreyForeground(text);
-}
-
-function isGreyForeground(text: string): boolean {
-	if (AGY_GREY_SGR.test(text)) return true;
-	const rgb = TRUECOLOR_SGR.exec(text);
-	if (!rgb) return false;
-	const channels = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
-	const min = Math.min(...channels);
-	const max = Math.max(...channels);
+function isGreyRgb(r: number, g: number, b: number): boolean {
+	const min = Math.min(r, g, b);
+	const max = Math.max(r, g, b);
 	return (
 		min >= MIN_TRUECOLOR_GREY &&
 		max <= MAX_TRUECOLOR_GREY &&
 		max - min <= MAX_GREY_CHANNEL_SPREAD
 	);
+}
+
+/**
+ * Parse all leading SGR sequences on a cell, handling combined parameters
+ * (`ESC[0;2m`, `ESC[2;7m`, `ESC[7;38;5;246m`) emitted by Rex's `vt` formatter
+ * as well as separate SGR sequences emitted by `tmux capture-pane -e`.
+ */
+function leadingSgrState(text: string): {dim: boolean; greyFg: boolean} {
+	let dim = false;
+	let greyFg = false;
+	let rest = text;
+	while (rest.length > 0) {
+		const match = LEADING_SGR.exec(rest);
+		if (!match) break;
+		rest = rest.slice(match[0].length);
+		const rawParams = match[1] ?? '';
+		const params =
+			rawParams === '' ? [0] : rawParams.split(';').map(p => Number(p || '0'));
+		for (let i = 0; i < params.length; i++) {
+			const code = params[i]!;
+			if (code === 0) {
+				dim = false;
+				greyFg = false;
+			} else if (code === 2) {
+				dim = true;
+			} else if (code === 22) {
+				dim = false;
+			} else if (code === 90) {
+				greyFg = true;
+			} else if (
+				code === 39 ||
+				(code >= 30 && code <= 37) ||
+				(code >= 91 && code <= 97)
+			) {
+				greyFg = false;
+			} else if (code === 38) {
+				if (params[i + 1] === 5 && i + 2 < params.length) {
+					const color = params[i + 2]!;
+					greyFg = color === 8 || (color >= 238 && color <= 251);
+					i += 2;
+				} else if (params[i + 1] === 2 && i + 4 < params.length) {
+					greyFg = isGreyRgb(params[i + 2]!, params[i + 3]!, params[i + 4]!);
+					i += 4;
+				}
+			} else if (code === 48) {
+				if (params[i + 1] === 5 && i + 2 < params.length) {
+					i += 2;
+				} else if (params[i + 1] === 2 && i + 4 < params.length) {
+					i += 4;
+				}
+			}
+		}
+	}
+
+	return {dim, greyFg};
+}
+
+function isPlaceholderStyle(text: string, glyph: ComposerGlyph): boolean {
+	const {dim, greyFg} = leadingSgrState(text);
+	if (dim) return true;
+	if (glyph !== '>') return false;
+	return greyFg;
+}
+
+function isGreyForeground(text: string): boolean {
+	return leadingSgrState(text).greyFg;
 }
 
 function parseComposer(
