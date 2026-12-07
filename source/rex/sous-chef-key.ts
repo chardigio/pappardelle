@@ -46,6 +46,18 @@ export type RexSousChefEntry = {
 
 export type RexSessionBindings = Record<string, RexSousChefEntry>;
 
+export type RexSessionMeta = {
+	repo: string;
+	cwd: string;
+	dbPath: string;
+	railBlockId?: string;
+};
+
+type StoredSessionState = {
+	bindings: RexSessionBindings;
+	meta?: RexSessionMeta;
+};
+
 type KeymapBinding = {
 	keys?: string[];
 	action?: string;
@@ -154,15 +166,17 @@ function luaString(value: string): string {
 	return `${out}"`;
 }
 
-/** Generate the self-contained Lua helper that registers per-session handlers. */
+/** Generate the self-contained Lua helper that registers per-session handlers and Cmd+K actions. */
 export function renderHelperLua(
 	entries: Readonly<Record<string, Readonly<RexSessionBindings>>>,
 	railArgv: readonly string[],
+	sessionMeta: Readonly<Record<string, Readonly<RexSessionMeta>>> = {},
 ): string {
 	const trust = `rex.set("resume.trust.pappardelle", {command = {${railArgv
 		.map(arg => luaString(arg))
 		.join(', ')}}})`;
 	const byKey = new Map<string, Array<[string, string]>>();
+	const byAction = new Map<string, Array<[string, string]>>();
 	for (const sessionId of Object.keys(entries).sort()) {
 		const sessionBindings = entries[sessionId];
 		if (!sessionBindings) continue;
@@ -180,16 +194,47 @@ export function renderHelperLua(
 			const list = byKey.get(key) ?? [];
 			list.push([sessionId, entry.command]);
 			byKey.set(key, list);
+
+			const actionList = byAction.get(id) ?? [];
+			actionList.push([sessionId, entry.command]);
+			byAction.set(id, actionList);
 		}
 	}
 
-	if (byKey.size === 0) {
+	const metaSessionIds = Object.keys(sessionMeta).sort();
+	if (byKey.size === 0 && metaSessionIds.length === 0) {
 		return `-- Managed by Pappardelle. No active sous-chef key bindings.\n${trust}\n`;
 	}
 
 	const lines: string[] = [
 		'-- Managed by Pappardelle. Updated automatically while Pappardelle runs.',
 		trust,
+		'',
+		`local cli_argv = {${railArgv.map(arg => luaString(arg)).join(', ')}}`,
+		'',
+		'local function run_shell(cmd)',
+		'  -- Rex terminates unwaited child processes when the handler returns.',
+		'  pcall(function()',
+		'    local proc = rex.exec.start({"/bin/sh", "-c", cmd})',
+		'    if proc then proc:wait() end',
+		'  end)',
+		'end',
+		'',
+		'local function exec_cli(extra_args, cwd, db_path)',
+		'  local argv = {}',
+		'  for _, a in ipairs(cli_argv) do table.insert(argv, a) end',
+		'  for _, a in ipairs(extra_args) do table.insert(argv, a) end',
+		'  local opts = {}',
+		'  if cwd and cwd ~= "" then opts.cwd = cwd end',
+		'  if db_path and db_path ~= "" then opts.env = {PAPPARDELLE_STATE_DB = db_path} end',
+		'  local ok, res = pcall(function()',
+		'    local proc = rex.exec.start(argv, opts)',
+		'    if not proc then return nil end',
+		'    return proc:wait()',
+		'  end)',
+		'  if ok then return res end',
+		'  return nil',
+		'end',
 		'',
 		'local bindings = {',
 	];
@@ -209,13 +254,171 @@ export function renderHelperLua(
 		'  rex.bind(spec, function(ctx)',
 		'    local cmd = by_session[ctx.session_id]',
 		'    if not cmd then return false end',
-		'    -- Rex terminates unwaited child processes when the handler returns.',
-		'    pcall(function()',
-		'      local proc = rex.exec.start({"/bin/sh", "-c", cmd})',
-		'      if proc then proc:wait() end',
-		'    end)',
+		'    run_shell(cmd)',
 		'    return true',
 		'  end)',
+		'end',
+		'',
+		'local action_commands = {',
+	);
+	for (const id of [...byAction.keys()].sort()) {
+		lines.push(`  [${luaString(id)}] = {`);
+		for (const [sessionId, command] of byAction.get(id)!) {
+			lines.push(`    [${luaString(sessionId)}] = ${luaString(command)},`);
+		}
+
+		lines.push('  },');
+	}
+
+	lines.push('}', '', 'local session_meta = {');
+	for (const sessionId of metaSessionIds) {
+		const meta = sessionMeta[sessionId];
+		if (!meta) continue;
+		const fields = [
+			`repo = ${luaString(meta.repo)}`,
+			`cwd = ${luaString(meta.cwd)}`,
+			`db_path = ${luaString(meta.dbPath)}`,
+			...(meta.railBlockId
+				? [`rail_block_id = ${luaString(meta.railBlockId)}`]
+				: []),
+		];
+		lines.push(`  [${luaString(sessionId)}] = {${fields.join(', ')}},`);
+	}
+
+	lines.push(
+		'}',
+		'',
+		'local function pick_session(table_by_session, ctx)',
+		'  if ctx and ctx.session_id and table_by_session[ctx.session_id] then',
+		'    return ctx.session_id, table_by_session[ctx.session_id]',
+		'  end',
+		'  local only_id, only_val = nil, nil',
+		'  for sid, val in pairs(table_by_session) do',
+		'    if only_id ~= nil then return nil, nil end',
+		'    only_id, only_val = sid, val',
+		'  end',
+		'  return only_id, only_val',
+		'end',
+		'',
+		'local function register_command_action(name, title, keywords, binding_id)',
+		'  local by_session = action_commands[binding_id]',
+		'  if not by_session then return end',
+		'  rex.action({',
+		'    name = name,',
+		'    title = title,',
+		'    category = "Pappardelle",',
+		'    keywords = keywords,',
+		'    run = function(ctx)',
+		'      local _, cmd = pick_session(by_session, ctx)',
+		'      if cmd then run_shell(cmd) end',
+		'    end,',
+		'  })',
+		'end',
+		'',
+		'register_command_action("pappardelle_toggle_sous_chef", "Toggle Sous-Chef Overlay", "pappardelle sous chef float overlay popup", "float_sous_chef")',
+		'register_command_action("pappardelle_jump_sous_chef", "Jump to Sous-Chef (main)", "pappardelle sous chef main home", "sous_chef")',
+		'register_command_action("pappardelle_next_fire", "Jump to Next Space Needing Attention", "pappardelle fire blocked attention alert", "next_fire")',
+		'register_command_action("pappardelle_focus_rail", "Focus Rail", "pappardelle rail sidebar list", "focus_rail")',
+		'register_command_action("pappardelle_next_space", "Next Space", "pappardelle next space cycle", "next_space")',
+		'register_command_action("pappardelle_prev_space", "Previous Space", "pappardelle previous space cycle", "prev_space")',
+		'',
+		'local function focus_tiled_pane(ctx, role)',
+		'  local sid, meta = pick_session(session_meta, ctx)',
+		'  if not sid or not meta then return end',
+		'  local view = rex.call("session.view", {session_id = sid})',
+		'  if type(view) ~= "table" or type(view.windows) ~= "table" then return end',
+		'  for _, win in ipairs(view.windows) do',
+		'    if win.window_id == view.active_window_id then',
+		'      for _, layer in ipairs(win.layers or {}) do',
+		'        if layer.kind == "tiled" then',
+		'          for _, blk in ipairs(layer.blocks or {}) do',
+		'            local is_rail = (meta.rail_block_id and blk.block_id == meta.rail_block_id) or (type(blk.label) == "string" and blk.label:sub(1, 4) == "\\240\\159\\141\\157")',
+		'            local is_companion = blk.label == "companion"',
+		'            if (role == "companion" and is_companion) or (role == "agent" and not is_rail and not is_companion) then',
+		'              pcall(rex.call, "session.focus_block", {session_id = sid, block_id = blk.block_id})',
+		'              return',
+		'            end',
+		'          end',
+		'        end',
+		'      end',
+		'    end',
+		'  end',
+		'end',
+		'',
+		'if next(session_meta) ~= nil then',
+		'  rex.action({',
+		'    name = "pappardelle_switch_space",',
+		'    title = "Switch Space",',
+		'    category = "Pappardelle",',
+		'    keywords = "pappardelle space switch jump worktree",',
+		'    run = function(ctx)',
+		'      local _, meta = pick_session(session_meta, ctx)',
+		'      if not meta then return end',
+		'      local res = exec_cli({"spaces", "--json"}, meta.cwd, meta.db_path)',
+		'      local items = {{id = "main", title = "main", subtitle = "sous-chef"}}',
+		'      if res and res.ok and type(res.stdout) == "string" and res.stdout ~= "" then',
+		'        local ok, data = pcall(rex.json.decode, res.stdout)',
+		'        if ok and type(data) == "table" and type(data.spaces) == "table" then',
+		'          for _, s in ipairs(data.spaces) do',
+		'            if type(s) == "table" and type(s.name) == "string" and s.name ~= "" and s.name ~= "main" then',
+		'              local sub = (type(s.title) == "string" and s.title ~= "") and s.title or (type(s.status) == "string" and s.status or "")',
+		'              local det = type(s.status) == "string" and s.status or ""',
+		'              table.insert(items, {id = s.name, title = s.name, subtitle = sub, detail = det})',
+		'            end',
+		'          end',
+		'        end',
+		'      end',
+		'      local ok_pick, picked = pcall(rex.ui.pick, {title = "Switch Pappardelle Space", placeholder = "Filter spaces...", items = items})',
+		'      if not ok_pick or not picked then return end',
+		'      local target = type(picked) == "table" and picked.id or picked',
+		'      if type(target) ~= "string" or target == "" then return end',
+		'      exec_cli({"--internal-state", "highlight", "--repo", meta.repo, target, "--focus"}, meta.cwd, meta.db_path)',
+		'    end,',
+		'  })',
+		'',
+		'  rex.action({',
+		'    name = "pappardelle_open_space",',
+		'    title = "Open Space",',
+		'    category = "Pappardelle",',
+		'    keywords = "pappardelle open new create issue branch worktree",',
+		'    run = function(ctx)',
+		'      local _, meta = pick_session(session_meta, ctx)',
+		'      if not meta then return end',
+		'      local ok_in, value = pcall(rex.ui.input, {title = "Open Pappardelle Space", placeholder = "Issue key or branch name (e.g. STE-123)"})',
+		'      if not ok_in or type(value) ~= "string" then return end',
+		'      local trimmed = value:match("^%s*(.-)%s*$")',
+		'      if not trimmed or trimmed == "" then return end',
+		'      exec_cli({"--yes", trimmed}, meta.cwd, meta.db_path)',
+		'    end,',
+		'  })',
+		'',
+		'  rex.action({',
+		'    name = "pappardelle_focus_agent",',
+		'    title = "Focus Agent Pane",',
+		'    category = "Pappardelle",',
+		'    keywords = "pappardelle agent claude codex agy pane",',
+		'    run = function(ctx) focus_tiled_pane(ctx, "agent") end,',
+		'  })',
+		'',
+		'  rex.action({',
+		'    name = "pappardelle_focus_companion",',
+		'    title = "Focus Companion Pane",',
+		'    category = "Pappardelle",',
+		'    keywords = "pappardelle companion terminal shell pane",',
+		'    run = function(ctx) focus_tiled_pane(ctx, "companion") end,',
+		'  })',
+		'',
+		'  rex.action({',
+		'    name = "pappardelle_restart_rail",',
+		'    title = "Restart Rail",',
+		'    category = "Pappardelle",',
+		'    keywords = "pappardelle restart reload tui",',
+		'    run = function(ctx)',
+		'      local _, meta = pick_session(session_meta, ctx)',
+		'      if not meta then return end',
+		'      exec_cli({"restart"}, meta.cwd, meta.db_path)',
+		'    end,',
+		'  })',
 		'end',
 		'',
 	);
@@ -270,7 +473,50 @@ function readOptionalFile(path: string): string | null {
 	}
 }
 
-function readState(statePath: string): Record<string, RexSessionBindings> {
+function parseMeta(raw: unknown): RexSessionMeta | undefined {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+	const rec = raw as Record<string, unknown>;
+	if (
+		typeof rec['repo'] !== 'string' ||
+		typeof rec['cwd'] !== 'string' ||
+		typeof rec['dbPath'] !== 'string'
+	) {
+		return undefined;
+	}
+
+	return {
+		repo: rec['repo'],
+		cwd: rec['cwd'],
+		dbPath: rec['dbPath'],
+		...(typeof rec['railBlockId'] === 'string'
+			? {railBlockId: rec['railBlockId']}
+			: {}),
+	};
+}
+
+function parseBindingsRecord(raw: unknown): RexSessionBindings {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+	const bindings: RexSessionBindings = {};
+	for (const [id, entryValue] of Object.entries(
+		raw as Record<string, unknown>,
+	)) {
+		if (
+			entryValue &&
+			typeof entryValue === 'object' &&
+			typeof (entryValue as {key?: unknown}).key === 'string' &&
+			typeof (entryValue as {command?: unknown}).command === 'string'
+		) {
+			bindings[id] = {
+				key: (entryValue as {key: string}).key,
+				command: (entryValue as {command: string}).command,
+			};
+		}
+	}
+
+	return bindings;
+}
+
+function readState(statePath: string): Record<string, StoredSessionState> {
 	const raw = readOptionalFile(statePath);
 	if (!raw) return {};
 	try {
@@ -279,7 +525,7 @@ function readState(statePath: string): Record<string, RexSessionBindings> {
 			return {};
 		}
 
-		const out: Record<string, RexSessionBindings> = {};
+		const out: Record<string, StoredSessionState> = {};
 		for (const [sessionId, sessionValue] of Object.entries(
 			parsed as Record<string, unknown>,
 		)) {
@@ -291,25 +537,12 @@ function readState(statePath: string): Record<string, RexSessionBindings> {
 				continue;
 			}
 
-			const bindings: RexSessionBindings = {};
-			for (const [id, entryValue] of Object.entries(
-				sessionValue as Record<string, unknown>,
-			)) {
-				if (
-					entryValue &&
-					typeof entryValue === 'object' &&
-					typeof (entryValue as {key?: unknown}).key === 'string' &&
-					typeof (entryValue as {command?: unknown}).command === 'string'
-				) {
-					bindings[id] = {
-						key: (entryValue as {key: string}).key,
-						command: (entryValue as {command: string}).command,
-					};
-				}
-			}
-
-			if (Object.keys(bindings).length > 0) {
-				out[sessionId] = bindings;
+			const rec = sessionValue as Record<string, unknown>;
+			const isWrapped = 'bindings' in rec;
+			const bindings = parseBindingsRecord(isWrapped ? rec['bindings'] : rec);
+			const meta = isWrapped ? parseMeta(rec['meta']) : undefined;
+			if (Object.keys(bindings).length > 0 || meta) {
+				out[sessionId] = meta ? {bindings, meta} : {bindings};
 			}
 		}
 
@@ -385,6 +618,7 @@ export async function bindRexSessionKeys(
 	bindings: readonly GlobalKeyBinding[],
 	client: RexClient,
 	railArgv: readonly string[] = railResumeArgv(),
+	meta?: RexSessionMeta,
 ): Promise<BindOutcome> {
 	const orderedBindings = [
 		...bindings.filter(b => b.id === 'sous_chef'),
@@ -455,12 +689,31 @@ export async function bindRexSessionKeys(
 				return hadUnsupportedKey ? {kind: 'unsupported'} : {kind: 'cleared'};
 			}
 		} else {
-			entries.set(sessionId, resolved);
+			entries.set(
+				sessionId,
+				meta ? {bindings: resolved, meta} : {bindings: resolved},
+			);
 		}
 
 		const entriesObj = Object.fromEntries(entries);
+		const bindingsBySession: Record<string, RexSessionBindings> = {};
+		const metaBySession: Record<string, RexSessionMeta> = {};
+		for (const [sid, state] of entries) {
+			if (Object.keys(state.bindings).length > 0) {
+				bindingsBySession[sid] = state.bindings;
+			}
+
+			if (state.meta) {
+				metaBySession[sid] = state.meta;
+			}
+		}
+
 		const activeCount = entries.size;
-		const nextHelper = renderHelperLua(entriesObj, railArgv);
+		const nextHelper = renderHelperLua(
+			bindingsBySession,
+			railArgv,
+			metaBySession,
+		);
 		const existingHelper = readOptionalFile(helperPath);
 		const existingInit = readOptionalFile(configPath);
 		// The loader stays once the last session's keys are cleared: a TUI that
@@ -545,10 +798,13 @@ export async function bindRexSousChefKey(
 	key: string | null,
 	command: string,
 	client: RexClient,
+	meta?: RexSessionMeta,
 ): Promise<BindOutcome> {
 	return bindRexSessionKeys(
 		sessionId,
 		key === null ? [] : [{id: 'sous_chef', key, command}],
 		client,
+		undefined,
+		meta,
 	);
 }

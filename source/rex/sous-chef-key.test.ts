@@ -508,5 +508,44 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 				{trusted: true, rule: 'pappardelle', command: rail},
 			]);
 		});
+
+		test('registers Pappardelle Cmd+K palette actions and executes them via client.action', async () => {
+			const rex = await startIsolatedRex();
+			const s1 = await rex.client.call<{session_id: string}>('session.create', {
+				name: 'pappardelle-palette',
+			});
+			expect(s1.ok).toBe(true);
+			if (!s1.ok) return;
+			const sessionId = s1.value.session_id;
+
+			const marker = path.join(rex.dir, 'palette-hit');
+			const bound = await bindRexSessionKeys(
+				sessionId,
+				[
+					{id: 'sous_chef', key: 'M-s', command: `touch "${marker}"`},
+					{id: 'float_sous_chef', key: 'M-S', command: 'true'},
+					{id: 'next_fire', key: 'M-f', command: 'true'},
+					{id: 'focus_rail', key: 'M-r', command: 'true'},
+					{id: 'next_space', key: 'M-j', command: 'true'},
+					{id: 'prev_space', key: 'M-k', command: 'true'},
+				],
+				rex.client,
+				RAIL,
+				{
+					repo: 'palette',
+					cwd: rex.dir,
+					dbPath: path.join(rex.dir, 'state.db'),
+				},
+			);
+			expect(bound).toStrictEqual({kind: 'bound'});
+
+			const actionRes = await rex.client.call(
+				'client.action',
+				{action: 'pappardelle_jump_sous_chef', session_id: sessionId},
+				{sessionId},
+			);
+			expect(actionRes.ok).toBe(true);
+			expect(fs.existsSync(marker)).toBe(true);
+		});
 	},
 );

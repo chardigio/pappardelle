@@ -38,6 +38,7 @@ import {
 import type {Stacking} from '../layout-sizing.ts';
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
+import {stateDbPath} from '../state-db.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	deleteBlockMeta,
@@ -2498,14 +2499,36 @@ function rexLayoutSession(init: {
 
 		async bindSousChefKey(key, command) {
 			if (key !== null) sessionKeysTouched = true;
-			const outcome = await bindRexSousChefKey(sessionId, key, command, client);
+			const outcome = await bindRexSousChefKey(
+				sessionId,
+				key,
+				command,
+				client,
+				{
+					repo: railTitle,
+					cwd: process.cwd(),
+					dbPath: stateDbPath(),
+					railBlockId,
+				},
+			);
 			if (outcome.kind === 'cleared') sessionKeysTouched = false;
 			return outcome;
 		},
 
 		async bindGlobalKeys(bindings) {
 			if (bindings.some(b => b.key !== null)) sessionKeysTouched = true;
-			const outcome = await bindRexSessionKeys(sessionId, bindings, client);
+			const outcome = await bindRexSessionKeys(
+				sessionId,
+				bindings,
+				client,
+				undefined,
+				{
+					repo: railTitle,
+					cwd: process.cwd(),
+					dbPath: stateDbPath(),
+					railBlockId,
+				},
+			);
 			if (outcome.kind === 'cleared') sessionKeysTouched = false;
 			return outcome;
 		},
