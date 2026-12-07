@@ -256,7 +256,18 @@ async function pasteAndSubmit(
 	// Unseen, the text may not be in the box at all, and Enter could land on
 	// whatever took its place.
 	if (!shown) return 'failed';
+	let current: AgentScreen | null = shown;
 	for (let attempt = 0; attempt < ENTER_ATTEMPTS; attempt++) {
+		// In agy's vim insert mode Enter adds a line; it submits from normal mode.
+		if (current?.agyComposer?.vimInsert) {
+			if (!(await pressed(agent, [named('Escape')]))) return 'failed';
+			await waitForScreen(
+				agent,
+				ENTER_TAKEN_POLLS,
+				screen => !screen.agyComposer?.vimInsert,
+			);
+		}
+
 		if (!(await enter())) return 'failed';
 		const taken = await waitForScreen(
 			agent,
@@ -264,6 +275,7 @@ async function pasteAndSubmit(
 			({composer}) => composer !== shown.composer,
 		);
 		if (taken) return 'sent';
+		current = await readScreen(agent);
 	}
 
 	return 'unsubmitted';
