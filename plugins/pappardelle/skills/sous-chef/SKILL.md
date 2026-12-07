@@ -204,7 +204,7 @@ Nudge a space once per idle stretch. If it goes idle again without progress on t
 
 ## Between Turns
 
-A question or status update in chat ends your turn. When the server instructions say Pappardelle wakes you (a Claude sous-chef), end the turn with nothing running in the background: a background shell keeps you reported as working, so the chef's tab looks busy and Pappardelle holds its wake-ups until it ends. Pappardelle watches the spaces for you and, once you're idle, types a note into your input when spaces block, go idle or close:
+A question or status update in chat ends your turn. When the server instructions say Pappardelle wakes you (a Claude sous-chef), end the turn with nothing running in the background: a background shell keeps you reported as working, so the chef's tab looks busy and Pappardelle holds its wake-ups until it ends. Pappardelle watches the spaces for you and, once you're idle, sends you a note when spaces block, go idle or close. It arrives as a message from another session (your own inbox; it doesn't need a reply), or typed into your input when the inbox can't take it:
 
 ```
 [from pappardelle] STA-696 question, STA-699 idle, STA-701 closed. Call space_watch with keys ["STA-696"], since "<cursor>" and timeout_seconds 1 for the details

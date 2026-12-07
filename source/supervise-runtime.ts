@@ -1,6 +1,7 @@
 // The real dependencies of the supervision verbs: this machine's tmux, clock,
 // timers and environment. Read once here, so the verbs stay testable.
 
+import {postToSession, sessionInboxFromEnv} from './session-inbox.ts';
 import {execFile, spawn, spawnSync} from 'node:child_process';
 import {readFileSync, realpathSync} from 'node:fs';
 import {homedir, tmpdir, userInfo} from 'node:os';
@@ -367,6 +368,7 @@ export function defaultSuperviseDeps(
 		const lookup = await runtime.agentFacts(space(key));
 		return lookup.kind === 'agent' ? lookup.facts.cwd : null;
 	};
+	const inbox = sessionInboxFromEnv(process.env);
 	return {
 		repo: getRepoName,
 		resolveKey,
@@ -508,6 +510,7 @@ export function defaultSuperviseDeps(
 			}),
 		caller: callerFromEnv(process.env),
 		readStdin: defaultReadStdin,
+		postToSession: inbox ? async text => postToSession(inbox, text) : null,
 		followStdin(onLine, closed) {
 			createInterface({input: process.stdin})
 				.on('line', onLine)

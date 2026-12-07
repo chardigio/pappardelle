@@ -33,11 +33,15 @@ function harness(options: {
 	acks?: Record<number, WatchAck[]>;
 	polls?: number;
 	since?: WatchCursor;
+	/** Each post's outcome, the last repeating; no inbox when absent. */
+	posts?: boolean[];
 }) {
 	let tick = 0;
 	let clock = Date.parse('2026-12-04T12:00:00.000Z');
 	const sent: Array<{text: string; force: boolean}> = [];
-	const logged: Array<{sent: string; detail: string}> = [];
+	const logged: Array<{sent: string; detail: string; via: string}> = [];
+	const posted: string[] = [];
+	const posts = [...(options.posts ?? [])];
 	const sends = [...(options.sends ?? ['sent'])];
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	const polls = options.polls ?? options.ticks.length + 3;
@@ -45,6 +49,7 @@ function harness(options: {
 	let arrived: WatchAck[] = [];
 	return {
 		sent,
+		posted,
 		logged,
 		baselines,
 		run: async () =>
@@ -59,6 +64,14 @@ function harness(options: {
 					];
 				},
 				readMain: async () => at(options.mains ?? [main('idle')]),
+				...(options.posts
+					? {
+							async postToMain(text: string) {
+								posted.push(text);
+								return posts.length > 1 ? posts.shift()! : posts[0]!;
+							},
+						}
+					: {}),
 				async sendToMain(text, {force}) {
 					sent.push({text, force});
 					return sends.length > 1 ? sends.shift()! : sends[0]!;
@@ -102,7 +115,9 @@ test('a space that blocks while the sous-chef is idle wakes it once, with the cu
 	);
 	expect(wake.sent[0]!.text).toContain('with keys ["STE-59"]');
 	expect(cursorIn(wake.sent[0]!.text)).toEqual({'STE-59': 'working'});
-	expect(wake.logged).toEqual([{sent: wake.sent[0]!.text, detail: 'sent'}]);
+	expect(wake.logged).toEqual([
+		{sent: wake.sent[0]!.text, detail: 'sent', via: 'input'},
+	]);
 });
 
 test('changes within the coalesce window go out as one note', async () => {
@@ -404,4 +419,50 @@ test('an ack that arrives while the delivering poll reads holds the note back', 
 	});
 	await wake.run();
 	expect(wake.sent).toEqual([]);
+});
+
+test("in a Claude Code session the note goes to the sous-chef's inbox, not its input box", async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'question'}],
+		posts: [true],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+	expect(wake.posted).toHaveLength(1);
+	expect(wake.posted[0]).toStartWith(`${FROM_PAPPARDELLE} STE-59 question.`);
+	expect(wake.logged).toEqual([
+		{sent: wake.posted[0]!, detail: 'sent', via: 'inbox'},
+	]);
+});
+
+test("the inbox delivers past the chef's draft, which it leaves alone", async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [main('draft', 'look at 696')],
+		posts: [true],
+	});
+	await wake.run();
+	expect(wake.posted).toHaveLength(1);
+	expect(wake.sent).toEqual([]);
+});
+
+test('news still waits for the sous-chef to finish its turn when there is an inbox', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [main('working')],
+		posts: [true],
+	});
+	await wake.run();
+	expect(wake.posted).toEqual([]);
+});
+
+test('an inbox that takes nothing falls back to typing the note', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		posts: [false],
+	});
+	await wake.run();
+	expect(wake.posted).toHaveLength(1);
+	expect(wake.sent.map(send => send.text)).toEqual(wake.posted);
+	expect(wake.logged.map(entry => entry.via)).toEqual(['input']);
 });

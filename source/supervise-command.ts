@@ -196,6 +196,8 @@ export type SuperviseDeps = {
 	readStdin: () => string | undefined;
 	/** Each line on stdin as it comes; `closed` once it ends. */
 	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
+	/** Posts to the inbox of the Claude Code session this runs under, when there is one. */
+	postToSession: ((text: string) => Promise<boolean>) | null;
 	out: (text: string) => void;
 	err: (text: string) => void;
 	log?: typeof recordSupervision;
@@ -1471,6 +1473,7 @@ function sousChefWakeDeps(
 		readMain: async () => read(MAIN_WORKTREE_KEY),
 		sendToMain: async (text, options) =>
 			deps.send(MAIN_WORKTREE_KEY, text, options),
+		...(deps.postToSession ? {postToMain: deps.postToSession} : {}),
 		takeAcks() {
 			const taken = acks;
 			acks = [];

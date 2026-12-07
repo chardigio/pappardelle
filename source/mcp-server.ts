@@ -71,7 +71,7 @@ export function workspaceInstructions(
 		sousChef?: boolean;
 		/** The sous-chef runs Claude Code, which SendMessage reaches. */
 		sousChefTakesSendMessage?: boolean;
-		/** Pappardelle types a note into this session when a space needs it. */
+		/** Pappardelle sends this session a note when a space needs it. */
 		wakesSousChef?: boolean;
 		/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
 		sousChefFile?: string;

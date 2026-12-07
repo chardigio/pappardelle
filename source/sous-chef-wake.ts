@@ -91,9 +91,18 @@ export type SousChefWakeDeps = {
 	readMain: () => Promise<AgentStateReport | null>;
 	/** `force` replaces a note of ours left in main's input box. */
 	sendToMain: (text: string, options: {force: boolean}) => Promise<SendOutcome>;
+	/**
+	 * Posts to the sous-chef's Claude Code inbox, which leaves its input box
+	 * alone; false when it couldn't. Absent outside a Claude Code session.
+	 */
+	postToMain?: (text: string) => Promise<boolean>;
 	/** The sous-chef's `space_watch` results since the last call. */
 	takeAcks: () => WatchAck[];
-	log: (entry: {sent: string; detail: SendOutcome}) => void;
+	log: (entry: {
+		sent: string;
+		detail: SendOutcome;
+		via: 'inbox' | 'input';
+	}) => void;
 	now: () => Date;
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForChange: (ms: number) => Promise<void>;
@@ -205,13 +214,18 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 				continue;
 			}
 
+			const note = wakeNote(news, baseline);
 			const delivery = main && deliverable(main, unsent);
-			if (delivery) {
-				const note = wakeNote(news, baseline);
-				const sent = await deps.sendToMain(note, delivery);
+			// A draft is the person's: the inbox leaves it where it is.
+			const posted =
+				deps.postToMain !== undefined &&
+				(main?.state === 'idle' || main?.state === 'draft') &&
+				(await deps.postToMain(note));
+			if (posted || delivery) {
+				const sent = posted ? 'sent' : await deps.sendToMain(note, delivery!);
 				// A draft can hold a note for hours; one line per note and outcome.
 				if (sent !== lastOutcome) {
-					deps.log({sent: note, detail: sent});
+					deps.log({sent: note, detail: sent, via: posted ? 'inbox' : 'input'});
 					lastOutcome = sent;
 				}
 
