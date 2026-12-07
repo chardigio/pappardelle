@@ -57,11 +57,13 @@ const SPACE_MESSAGE_SOUS_CHEF = `The sous-chef (\`@${SOUS_CHEF_NAME}\`, the main
 /** Which harness the calling agent runs, which decides how it messages. */
 export type CallerHarness = 'claude' | 'other';
 
-const sousChefRoutine = (wakes: boolean) =>
+const sousChefRoutine = (wakes: boolean, claude: boolean) =>
 	"Sous-chef mode is on: this session coordinates the repo's spaces. Keep the other agents moving: `spaces_list` for the board, `space_watch` with `until: [blocked, idle]` in a loop to catch every space waiting on a person or stopped, `space_state` and `space_question_tabs` to read what it asks, and `space_answer` to answer. Bring each question and each plan-approval prompt (`permission.kind === 'plan_approval'`) to the user, calling `space_relay` with the spaces right before you ask, and answer it with `space_answer` only on their word. Approve every other permission prompt with `space_answer` without asking: it holds what leaves the space for the user, so call out each hold, list them with `space_holds` when the user asks, and approve one with `space_hold_resolve` only on their word. Nudge an idle agent that stopped with work it can carry on alone, such as waiting on CI or a background task after a restart." +
 	(wakes
 		? ` Between turns run nothing in the background: Pappardelle wakes you with a \`${FROM_PAPPARDELLE}\` note when a space blocks, goes idle or closes.`
-		: ' When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you.') +
+		: claude
+			? ' When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you.'
+			: ' Nothing wakes you between turns: start each turn by calling `space_watch` with the cursor from your last one and a `timeout_seconds` of 1.') +
 	' Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. The /sous-chef skill has the full kitchen routine.';
 
 export function workspaceInstructions(
@@ -84,7 +86,7 @@ export function workspaceInstructions(
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
 			...(options.sousChef
-				? [sousChefRoutine(options.wakesSousChef ?? false)]
+				? [sousChefRoutine(options.wakesSousChef ?? false, claude)]
 				: []),
 			...(options.sousChef && options.sousChefFile
 				? [

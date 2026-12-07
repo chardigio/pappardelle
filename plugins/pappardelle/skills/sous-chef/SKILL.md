@@ -225,6 +225,8 @@ printf '%s\n' "$out"
 
 Keep one running at a time: stop the old one before starting another. When it wakes you, handle what changed as in Watching the Line, report it in a line, and start the next one with the new cursor before ending the turn again. When the chef's reply comes first, stop the watch, handle the reply, and start a fresh one when your turn ends.
 
+Outside Claude Code (Codex, agy) there's no background shell, so nothing wakes you without Pappardelle's notes. Start each turn by calling `space_watch` with the cursor from your last one and a `timeout_seconds` of 1, and handle what it returns before the chef's message.
+
 ## The Chef Answers Wherever They Like
 
 The chef may answer a space's prompt or question in the space itself instead of through you. Expect it and follow along:

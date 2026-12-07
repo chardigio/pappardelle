@@ -172,6 +172,15 @@ test('callerHarness reads the profile the calling space runs, and a session in n
 	expect(harness({kind: 'none'})).toBe('claude');
 });
 
+test('a sous-chef outside Claude Code without wake-ups is told to check at the start of each turn, not to keep a background watch', () => {
+	const main = workspaceInstructions(undefined, 'repo', {
+		sousChef: true,
+		caller: 'other',
+	});
+	expect(main).toContain('start each turn by calling `space_watch`');
+	expect(main).not.toContain('running in the background');
+});
+
 test('a command with no output still answers', async () => {
 	const {client, result} = await connect();
 	result.stdout = '';
