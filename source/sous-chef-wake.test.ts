@@ -35,6 +35,8 @@ function harness(options: {
 	since?: WatchCursor;
 	/** Each post's outcome, the last repeating; no inbox when absent. */
 	posts?: boolean[];
+	/** Whether a post the inbox took starts a turn in main. Default true. */
+	postsStartTurns?: boolean;
 }) {
 	let tick = 0;
 	let clock = Date.parse('2026-12-04T12:00:00.000Z');
@@ -42,6 +44,7 @@ function harness(options: {
 	const logged: Array<{sent: string; detail: string; via: string}> = [];
 	const posted: string[] = [];
 	const posts = [...(options.posts ?? [])];
+	let turnStarted = false;
 	const sends = [...(options.sends ?? ['sent'])];
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	const polls = options.polls ?? options.ticks.length + 3;
@@ -63,12 +66,21 @@ function harness(options: {
 						...gone.map(key => space(key, 'no_session')),
 					];
 				},
-				readMain: async () => at(options.mains ?? [main('idle')]),
+				async readMain() {
+					if (turnStarted) {
+						turnStarted = false;
+						return main('working');
+					}
+
+					return at(options.mains ?? [main('idle')]);
+				},
 				...(options.posts
 					? {
 							async postToMain(text: string) {
 								posted.push(text);
-								return posts.length > 1 ? posts.shift()! : posts[0]!;
+								const taken = posts.length > 1 ? posts.shift()! : posts[0]!;
+								turnStarted = taken && (options.postsStartTurns ?? true);
+								return taken;
 							},
 						}
 					: {}),
@@ -465,4 +477,19 @@ test('an inbox that takes nothing falls back to typing the note', async () => {
 	expect(wake.posted).toHaveLength(1);
 	expect(wake.sent.map(send => send.text)).toEqual(wake.posted);
 	expect(wake.logged.map(entry => entry.via)).toEqual(['input']);
+});
+
+test('a post that starts no turn is logged unconfirmed and the note is typed instead', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		posts: [true],
+		postsStartTurns: false,
+	});
+	await wake.run();
+	expect(wake.posted).toHaveLength(1);
+	expect(wake.sent.map(send => send.text)).toEqual(wake.posted);
+	expect(wake.logged.map(({detail, via}) => `${via} ${detail}`)).toEqual([
+		'inbox unconfirmed',
+		'input sent',
+	]);
 });

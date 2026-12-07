@@ -103,7 +103,8 @@ export type SousChefWakeDeps = {
 	takeAcks: () => WatchAck[];
 	log: (entry: {
 		sent: string;
-		detail: SendOutcome;
+		/** `unconfirmed`: posted to the inbox, but no turn started. */
+		detail: SendOutcome | 'unconfirmed';
 		via: 'inbox' | 'input';
 	}) => void;
 	now: () => Date;
@@ -170,6 +171,25 @@ function acknowledge(
 	return Object.fromEntries(next);
 }
 
+/** How long a note posted to the inbox has to start a turn before it's typed instead. */
+const TURN_STARTS_MS = 10_000;
+const TURN_POLL_MS = 500;
+
+/**
+ * Whether the sous-chef started a turn: the inbox gives no reply, and a post
+ * it took but dropped would otherwise be lost.
+ */
+async function startsTurn(deps: SousChefWakeDeps): Promise<boolean> {
+	const until = deps.now().getTime() + TURN_STARTS_MS;
+	do {
+		await deps.waitForChange(TURN_POLL_MS);
+		const main = await deps.readMain();
+		if (main && main.state !== 'idle' && main.state !== 'draft') return true;
+	} while (deps.now().getTime() < until);
+
+	return false;
+}
+
 export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 	let baseline: WatchCursor | null = deps.since ?? null;
 	let reported: string | null = null;
@@ -220,10 +240,17 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 			const note = wakeNote(news, baseline);
 			const delivery = main && deliverable(main, unsent);
 			// A draft is the person's: the inbox leaves it where it is.
-			const posted =
+			let posted = false;
+			if (
 				deps.postToMain !== undefined &&
 				(main?.state === 'idle' || main?.state === 'draft') &&
-				(await deps.postToMain(note));
+				(await deps.postToMain(note))
+			) {
+				posted = await startsTurn(deps);
+				if (!posted)
+					deps.log({sent: note, detail: 'unconfirmed', via: 'inbox'});
+			}
+
 			if (posted || delivery) {
 				const sent = posted ? 'sent' : await deps.sendToMain(note, delivery!);
 				// A draft can hold a note for hours; one line per note and outcome.
