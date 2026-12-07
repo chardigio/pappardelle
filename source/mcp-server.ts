@@ -35,6 +35,7 @@ import {createStateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
+import {decodeCursor} from './space-watch.ts';
 import {
 	DEFAULT_REPO_STATE_ROOT,
 	sousChefWakeLockPath,
@@ -259,7 +260,12 @@ export function claimSousChefWake(
 	isAlive?: (pid: number) => boolean,
 ): {release: () => void} | null {
 	const lock = tryPidLock(sousChefWakeLockPath(repoStateRoot, repo), isAlive);
-	return lock.held ? lock : null;
+	if (lock.held) return lock;
+	if (lock.error)
+		log.warn(
+			`Sous-chef wake-ups are off: ${lock.error}; the sous-chef keeps a background watch`,
+		);
+	return null;
 }
 
 const WAKE_RESPAWN_MS = 5000;
@@ -298,7 +304,8 @@ function startSousChefWake(lock: {release: () => void}): {
 		for (const line of waiting) next.stdin.write(line);
 		waiting = [];
 		createInterface({input: next.stdout}).on('line', line => {
-			baseline = line.trim() || baseline;
+			// A line cut short by the child's death would fail every restart.
+			if (decodeCursor(line.trim())) baseline = line.trim();
 		});
 		next.on('error', error => {
 			log.warn('Sous-chef wake-ups could not start', error);
