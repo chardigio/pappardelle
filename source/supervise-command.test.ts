@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {resolveSpaceKey} from './issue-utils.ts';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {keyName} from './agent-keys.ts';
@@ -73,7 +74,13 @@ function harness(
 		paneListings,
 		hookStatus = {status: 'unknown'},
 		submitOnly = false,
+		messageChannel,
+		messageSender,
+		resolveKey,
 	}: {
+		messageChannel?: SuperviseDeps['messageChannel'];
+		messageSender?: SuperviseDeps['messageSender'];
+		resolveKey?: SuperviseDeps['resolveKey'];
 		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
 		submitOnly?: boolean;
 		ignoresKeys?: boolean;
@@ -130,6 +137,9 @@ function harness(
 		readHookState: async () =>
 			hook ? {kind: 'state', state: hook} : {kind: 'none'},
 		...(readAgyQuota ? {readAgyQuota} : {}),
+		...(messageChannel ? {messageChannel} : {}),
+		...(messageSender ? {messageSender} : {}),
+		...(resolveKey ? {resolveKey} : {}),
 		runner,
 		now: () => new Date(clock),
 		async sleep(ms) {
@@ -655,6 +665,17 @@ test('a held Codex prompt is declined with its own key, Escape', async () => {
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['Escape']]);
 	expect(h.holds.load('h1')?.command).toBe('doctl account get');
+});
+
+test('a Codex MCP tool approval is cancelled with Escape, and an Allow it shows no key for is never guessed', async () => {
+	const cancel = harness([fixture('codex-mcp-approval')]);
+	expect(await cancel.run('answer', 'STA-1', '--option', '4')).toBe(0);
+	expect(cancel.pressed).toStrictEqual([['Escape']]);
+
+	const allow = harness([fixture('codex-mcp-approval')]);
+	expect(await allow.run('answer', 'STA-1', '--option', '1')).not.toBe(0);
+	expect(allow.pressed).toStrictEqual([]);
+	expect(allow.err.at(-1)).toMatch(/shows no key that picks it/);
 });
 
 test('a Codex patch is approved when every file is inside the space, and held otherwise', async () => {
@@ -1741,4 +1762,102 @@ test('plan-approval text echoed above a Bash prompt still goes through Bash poli
 	// Held by Bash hard stop (declined with option 3), not approved as plan_approval.
 	expect(h.pressed).toEqual([['3']]);
 	expect(h.holds.list()).toHaveLength(1);
+});
+
+test('message tags the text with its sender, logs the sender as the caller, and says how it went', async () => {
+	const h = harness([fixture('claude-idle')]);
+	expect(
+		await h.run('message', 'STA-1', '--from', 'STA-2', 'tests', 'pass'),
+	).toBe(0);
+	const body = '[from @STA-2] tests pass (reply to @STA-2 with space_message)';
+	expect(h.sent).toStrictEqual([{text: body}]);
+	expect(h.out).toStrictEqual(["Typed into STA-1's input box and sent"]);
+	expect(h.logged).toStrictEqual([
+		{action: 'message', key: 'STA-1', sent: body, detail: 'sent'},
+	]);
+});
+
+test('a message is signed with the name the sender goes by, and its own channel hears the same name', async () => {
+	const senders: string[] = [];
+	const h = harness([fixture('claude-idle')], {
+		messageSender: key => (key === 'main' ? 'sous-chef' : key),
+		async messageChannel(_key, sender) {
+			senders.push(sender);
+			return null;
+		},
+	});
+	expect(await h.run('message', 'STA-1', '--from', 'main', 'rebase')).toBe(0);
+	expect(h.sent).toStrictEqual([
+		{
+			text: '[from @sous-chef] rebase (reply to @sous-chef with space_message)',
+		},
+	]);
+	expect(senders).toStrictEqual(['sous-chef']);
+});
+
+test('a sender named @KEY is signed once, as the key', async () => {
+	const h = harness([fixture('claude-idle')], {
+		resolveKey: raw => resolveSpaceKey(raw, 'STA', 'linear', []),
+	});
+	expect(await h.run('message', 'STA-1', '--from', '@STA-2', 'hi')).toBe(0);
+	expect(h.sent).toStrictEqual([
+		{text: '[from @STA-2] hi (reply to @STA-2 with space_message)'},
+	]);
+});
+
+test('a message refused over a draft says to retry later, never to force it', async () => {
+	const h = harness([fixture('claude-idle')]);
+	h.sendGets('draft');
+	expect(await h.run('message', 'STA-1', '--from', 'STA-2', 'hi')).toBe(1);
+	expect(h.err[0]!).toMatch(/retry once after space_wait with until idle/);
+	expect(h.err[0]!).not.toMatch(/--force/);
+});
+
+test('a message to a space with no agent session sends nothing', async () => {
+	const h = harness([]);
+	h.noSession();
+	expect(await h.run('message', 'STA-1', '--from', 'STA-2', 'hi')).toBe(1);
+	expect(h.err).toStrictEqual(['No agent is running in STA-1']);
+	expect(h.sent).toStrictEqual([]);
+});
+
+test('message needs --from, so the receiver always knows who to answer', () => {
+	expect(() => parseSuperviseArgs(['message', 'STA-1', 'hi'])).toThrow(
+		SuperviseUsageError,
+	);
+});
+
+test("a message typed because the space's own channel could not take it logs why", async () => {
+	const h = harness([fixture('claude-idle')], {
+		messageChannel: async () => ({
+			name: 'codex-queue',
+			deliver: async () => ({
+				kind: 'unavailable',
+				reason: 'this codex has no queue',
+			}),
+		}),
+	});
+	expect(await h.run('message', 'STA-1', '--from', 'STA-2', 'hi')).toBe(0);
+	expect(h.logged[0]).toMatchObject({
+		action: 'message',
+		detail: 'sent (codex-queue unavailable: this codex has no queue)',
+	});
+});
+
+test('a message the typing could not submit either keeps why its channel could not take it', async () => {
+	const h = harness([fixture('claude-idle')], {
+		messageChannel: async () => ({
+			name: 'opencode-api',
+			deliver: async () => ({
+				kind: 'unavailable',
+				reason: 'no session is open',
+			}),
+		}),
+	});
+	h.sendGets('unsubmitted');
+	expect(await h.run('message', 'STA-1', '--from', 'STA-2', 'hi')).toBe(1);
+	expect(h.logged[0]).toMatchObject({
+		action: 'message',
+		detail: 'unsubmitted (opencode-api unavailable: no session is open)',
+	});
 });

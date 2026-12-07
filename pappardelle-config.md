@@ -1186,7 +1186,7 @@ workspace_aware_agents?: boolean;
 - **On:**
   - the pappardelle MCP server serves its tools (`companion_*`, `space_*`, `spaces_list`, `link_pr` and the rest) in this repo
   - the server's instructions tell each agent which space it's in, to keep the companion showing its work, and how to message other spaces
-  - Codex and Pi get the companion rules at launch, and agy gets a git-excluded rule file (`.agents/rules/pappardelle.md`) in its worktree with its space identity, messaging rules (`space_send`), companion rules and, for `main` with `sous_chef.enabled: true`, the sous-chef routine
+  - Codex and Pi get the companion rules at launch, and agy gets a git-excluded rule file (`.agents/rules/pappardelle.md`) in its worktree with its space identity, messaging rules (`space_message`), companion rules and, for `main` with `sous_chef.enabled: true`, the sous-chef routine
 - **Off:** the server serves nothing in this repo, as if it weren't a Pappardelle repo, and agents launch without the rules. The `pappardelle` CLI verbs work either way
 - The MCP server reads the flag when an agent starts, and the rules go in at launch, so a running agent keeps what it started with
 
@@ -1219,7 +1219,7 @@ sous_chef?: {
 - The main checkout's agent launches with `<skill_prefix>sous-chef` as its first prompt when it is Claude, Codex (`$sous-chef`), agy (`-i '/sous-chef'`), or a profile that sets `prompt_args`, so it opens on the board. A resumed conversation gets the prompt too. Claude agents also get `--name sous-chef`
 - The rail and the agent pane's frame show the main space as `sous-chef`. The CLI and MCP tools still take the key `main`
 - The pappardelle MCP server tells a session in the repo but outside any space to keep the other spaces moving: watch them with `space_watch`, bring each prompt and question to you, and answer on your word
-- It tells Claude agents inside a space to reach the coordinator with SendMessage to `sous-chef` when the sous-chef runs Claude, and with `space_send` to `main` when it runs another agent. agy spaces are always told to use `space_send`
+- It tells Claude agents inside a space to reach the coordinator with SendMessage to `sous-chef` when the sous-chef runs Claude, and with `space_message` to `main` when it runs another agent. Agents other than Claude Code are always told to use `space_message`
 - The launch applies when the TUI next starts the main checkout's agent session. To apply it now, end that session (`/exit`, then `exit` in the shell left behind) and select the main row again
 - Put your own instructions for the sous-chef in `SOUS-CHEF.md` at the main checkout's root, such as which spaces to prioritize, what it may approve without asking, or how to report. `/sous-chef` reads it first and follows it over its own routine, and the MCP instructions point the sous-chef at it so it still applies after the conversation is compacted. Commit it to share it, or leave it untracked to keep it to yourself
 - A main checkout running Pi or another unregistered CLI without `prompt_args` gets the MCP instructions and the rail label, without a rename or bare `/sous-chef` prompt

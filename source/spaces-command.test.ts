@@ -601,6 +601,7 @@ async function setupOscSpaces(
 					info: spec.info,
 					authoritative: spec.authoritative ?? true,
 					exited: spec.exited ?? false,
+					atShell: false,
 					generation: `g-${spec.key}`,
 					updatedAt: spec.updatedAt,
 				},

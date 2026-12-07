@@ -71,12 +71,26 @@ export function sessionEnv(
  * to the pane monitor only when asked, since tmux cannot answer the terminal
  * probe they would otherwise send; the monitor captures the reports without
  * changing the terminal transport.
+ *
+ * A profile that sets HOME would move the hooks' default database, at
+ * HOME/.pappardelle/state.db, away from the one pappardelle reads, so the agent
+ * is pointed at `stateDb`. It would also move every other file pappardelle
+ * keeps under the home (config, send locks, supervise logs) and the home the
+ * agent's own `pappardelle` calls hand another space's agent CLI, so the shim
+ * gives pappardelle `userHome` back as HOME.
  */
 export function agentSessionEnv(
-	profileEnv: Record<string, string> = {},
+	profileEnv: Record<string, string> | undefined,
+	pappardelle: {stateDb: string; userHome: string},
 ): Record<string, string> {
 	return {
 		...profileEnv,
+		...(profileEnv?.['HOME'] === undefined
+			? {}
+			: {
+					PAPPARDELLE_STATE_DB: pappardelle.stateDb,
+					PAPPARDELLE_USER_HOME: pappardelle.userHome,
+				}),
 		PI_PROGRAM_STATUS: '1',
 		AGY_CLI_OSC7501: 'on',
 	};

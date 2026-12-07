@@ -87,6 +87,7 @@ export function agentFactsOf(terminal: TerminalFacts): AgentFacts {
 					info: statusInfo(terminal.status),
 					authoritative: true,
 					exited,
+					atShell: false,
 					generation: `${terminal.address}:${terminal.createdMs ?? ''}`,
 					updatedAt: terminal.statusMs ?? terminal.createdMs ?? 0,
 				}

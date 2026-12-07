@@ -1041,6 +1041,10 @@ function sendRefusal(
 			return `No agent is running in ${issueKey}`;
 		}
 
+		case 'exited': {
+			return `Not sent: ${issueKey}'s agent has exited and its terminal is back at the shell`;
+		}
+
 		case 'busy': {
 			return `Not sent: another send to ${issueKey} is still running after ${SEND_LOCK_TIMEOUT_MS / 1000}s`;
 		}
@@ -1066,8 +1070,9 @@ function keyRefusal(
 			return sendRefusal('prompt', issueKey);
 		}
 
-		case 'no-session': {
-			return sendRefusal('no-session', issueKey);
+		case 'no-session':
+		case 'exited': {
+			return sendRefusal(result.kind, issueKey);
 		}
 
 		case 'unsupported': {

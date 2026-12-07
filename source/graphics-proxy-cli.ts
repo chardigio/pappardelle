@@ -71,11 +71,24 @@ function finish(status: number): never {
 }
 
 // The program leads a session of its own, so a pane closed or respawned
-// hangs up only this process until it passes that on.
+// hangs up only this process until it passes that on. A server that ends
+// can close the pane's terminal before its hangup arrives, and an
+// interactive shell waiting on a foreground job misses the hangup its own
+// terminal sends.
+const hangUp = (signal: 'SIGHUP' | 'SIGTERM') => {
+	program.kill(signal);
+	finish(128 + constants.signals[signal]);
+};
+
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
 	process.on(signal, () => {
-		program.kill(signal);
-		finish(128 + constants.signals[signal]);
+		hangUp(signal);
 	});
+process.stdin.on('end', () => {
+	hangUp('SIGHUP');
+});
+process.stdin.on('error', () => {
+	hangUp('SIGHUP');
+});
 
 finish(await program.exited);

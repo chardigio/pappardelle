@@ -225,6 +225,11 @@ async function fireOneShot(
 		return 'no_session';
 	}
 
+	if (outcome === 'exited') {
+		await finish(job, deps);
+		return 'exited';
+	}
+
 	// The text is in the agent's box; sent again, it would go twice once a
 	// person submits it.
 	if (outcome === 'unsubmitted') {

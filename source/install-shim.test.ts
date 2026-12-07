@@ -81,6 +81,29 @@ test('the installed shim runs an executable whose path has an ampersand', () => 
 	expect(result.stdout).toBe('ARG:--version\n');
 });
 
+test("the installed shim gives pappardelle the user's home when an agent profile moved HOME", () => {
+	const {shim, executable} = install({executable: true});
+	fs.writeFileSync(executable, '#!/bin/bash\necho "HOME:$HOME"\n', {
+		mode: 0o755,
+	});
+
+	const moved = spawnSync('/bin/bash', [shim], {
+		env: {
+			PATH: '',
+			HOME: '/tmp/profile-home',
+			PAPPARDELLE_USER_HOME: '/home/me',
+		},
+		encoding: 'utf8',
+	});
+	const kept = spawnSync('/bin/bash', [shim], {
+		env: {PATH: '', HOME: '/home/me'},
+		encoding: 'utf8',
+	});
+
+	expect(moved.stdout).toBe('HOME:/home/me\n');
+	expect(kept.stdout).toBe('HOME:/home/me\n');
+});
+
 test('the installed shim names a missing executable and how to reinstall', () => {
 	const {shim, executable} = install({executable: false});
 
