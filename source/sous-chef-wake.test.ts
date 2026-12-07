@@ -180,6 +180,7 @@ test('a space that goes idle, works and goes idle again wakes the sous-chef each
 	});
 	await wake.run();
 	expect(wake.sent).toHaveLength(2);
+	expect(wake.logged.map(entry => entry.detail)).toEqual(['sent', 'sent']);
 });
 
 test('a space that leaves and comes back while another change waits is still caught', async () => {

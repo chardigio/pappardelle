@@ -152,7 +152,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 					encodeCursor(baseline),
 				);
 				const sent = await deps.sendToMain(note, delivery);
-				// A draft can hold a note for hours; one line per outcome.
+				// A draft can hold a note for hours; one line per note and outcome.
 				if (sent !== lastOutcome) {
 					deps.log({sent: note, detail: sent});
 					lastOutcome = sent;
@@ -161,6 +161,7 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 				if (sent === 'sent') {
 					newsKeys.clear();
 					pendingSince = null;
+					lastOutcome = undefined;
 				}
 			}
 		}

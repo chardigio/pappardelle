@@ -265,17 +265,18 @@ function startSousChefWake(): {
 		next.on('error', error => {
 			log.warn('Sous-chef wake-ups could not start', error);
 		});
-		next.on('close', code => {
+		next.on('close', (code, signal) => {
 			child = null;
 			if (stopped) return;
-			backoff =
-				Date.now() - started > WAKE_RESPAWN_MAX_MS
-					? WAKE_RESPAWN_MS
-					: Math.min(backoff * 2, WAKE_RESPAWN_MAX_MS);
-			log.warn(`Sous-chef wake-ups exited (${code}); starting them again`);
+			const wait =
+				Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
+			backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
+			log.warn(
+				`Sous-chef wake-ups exited (${signal ?? code}); starting them again in ${wait / 1000}s`,
+			);
 			setTimeout(() => {
 				if (!stopped) start();
-			}, backoff).unref();
+			}, wait).unref();
 		});
 	};
 
