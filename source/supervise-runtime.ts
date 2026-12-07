@@ -322,7 +322,6 @@ export function defaultSuperviseDeps(
 		schedules,
 		holds,
 		questionRelays,
-		agentSessions,
 		programStatus,
 		spaceIdentities,
 		spaceState,
@@ -337,7 +336,6 @@ export function defaultSuperviseDeps(
 		| 'schedules'
 		| 'holds'
 		| 'questionRelays'
-		| 'agentSessions'
 		| 'programStatus'
 		| 'spaceIdentities'
 		| 'spaceState'

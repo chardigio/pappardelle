@@ -20,7 +20,6 @@ import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
-import {parseAgentScreen} from '../agent-screen.ts';
 import {withBlankCells} from './runtime.ts';
 import {
 	agentBlockLabel,
