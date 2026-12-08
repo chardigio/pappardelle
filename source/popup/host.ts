@@ -1,6 +1,6 @@
 import type {PopupHost} from '../backend-port.ts';
 import {createLogger, type LogEntry} from '../logger.ts';
-import {ProcessError, runProcess} from '../subprocess.ts';
+import {neverStarted, ProcessError, runProcess} from '../subprocess.ts';
 import type {ConfirmPayload, PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
 import {
@@ -135,7 +135,7 @@ export async function runCommandPopup(
 		command,
 	];
 	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
-	if (popup.kind === 'not-found' || popup.kind === 'spawn-failed') {
+	if (neverStarted(popup)) {
 		log.warn(
 			`Popup for ${title} failed to open`,
 			new ProcessError('tmux', args, popup),

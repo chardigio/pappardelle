@@ -178,6 +178,7 @@ import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
 import {
 	commandFailedMessage,
 	exitCode,
+	neverStarted,
 	ProcessError,
 	runProcess,
 	startDetached,
@@ -1630,7 +1631,7 @@ export default function App({
 		};
 
 		void launch.then(result => {
-			if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+			if (neverStarted(result)) {
 				reportFailure(
 					commandFailedMessage('bash', args, result).slice(
 						0,
@@ -1726,7 +1727,7 @@ export default function App({
 			output: 'discard',
 		});
 		setRunningCommand(null);
-		if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+		if (neverStarted(result)) {
 			const error = new ProcessError(command, args, result);
 			log.error(`${failedToStart}: ${error.message}`, error);
 			setHeaderWithTimeout(`✗ ${name}: ${error.message.slice(0, 40)}`, 5000);
@@ -2796,7 +2797,7 @@ export default function App({
 			cwd: getRepoRoot(),
 			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
 		}).then(result => {
-			if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+			if (neverStarted(result)) {
 				const error = new ProcessError(idow, idowArgs, result);
 				log.error(`Failed to open workspace: ${error.message}`, error);
 				setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);

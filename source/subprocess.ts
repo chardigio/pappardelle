@@ -244,6 +244,10 @@ export function succeeded(
 	return outcome.kind === 'exited' && outcome.code === 0;
 }
 
+export function neverStarted(outcome: ProcessOutcome): outcome is SpawnFailure {
+	return outcome.kind === 'not-found' || outcome.kind === 'spawn-failed';
+}
+
 /** The code a command exited with; null when it didn't run to an exit. */
 export function exitCode(outcome: ProcessOutcome): number | null {
 	return outcome.kind === 'exited' ? outcome.code : null;
