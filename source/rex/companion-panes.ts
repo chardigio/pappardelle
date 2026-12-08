@@ -243,7 +243,7 @@ export function rexCompanionPanes(deps: {
 				client,
 			);
 			if (closed.kind !== 'killed') return closed;
-			deleteBlockMeta(place, client, existing.block.block_id);
+			await deleteBlockMeta(place, client, existing.block.block_id);
 		}
 
 		const started = companionLaunch(space, cwd, spec.command, launch);
@@ -434,7 +434,7 @@ export function rexCompanionPanes(deps: {
 			const pane = await findPane(space, name);
 			if (pane.kind !== 'pane') return pane;
 			if (pane.parsed.kind !== 'split') return {kind: 'no-pane'};
-			setBlockMeta(place, client, pane.block.block_id, {
+			await setBlockMeta(place, client, pane.block.block_id, {
 				...pane.parsed,
 				size,
 			});
@@ -452,7 +452,7 @@ export function rexCompanionPanes(deps: {
 				client,
 			);
 			if (killed.kind === 'killed') {
-				deleteBlockMeta(place, client, pane.block.block_id);
+				await deleteBlockMeta(place, client, pane.block.block_id);
 				// A split closed on purpose stays closed after a restart.
 				resume?.forget(space.key, {kind: 'split', name});
 				return {kind: 'done'};
@@ -468,7 +468,7 @@ export function rexCompanionPanes(deps: {
 				return {kind: 'done'};
 			}
 
-			setBlockMeta(place, client, pane.block.block_id, {
+			await setBlockMeta(place, client, pane.block.block_id, {
 				kind: 'companion',
 				repo: space.repo,
 				key: space.key,

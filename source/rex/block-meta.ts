@@ -10,14 +10,7 @@
 //     so separate clients talking to the same isolated server share state.
 //   - Real Rex server: `~/.pappardelle/rex-blocks.json` (atomic rename writes).
 
-import {
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	statSync,
-	writeFileSync,
-} from 'node:fs';
+import {mkdir, readFile, rename, stat, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {createLogger} from '../logger.ts';
@@ -29,7 +22,7 @@ import {
 	type RexPlace,
 } from './blocks.ts';
 import {isRealRexClient, type RexClient} from './client.ts';
-import {withFileLockSync} from './file-lock.ts';
+import {withFileLock} from './file-lock.ts';
 
 const log = createLogger('rex-block-meta');
 
@@ -62,10 +55,13 @@ type DiskReadResult = {
 	corrupt: boolean;
 };
 
-function readDiskMap(filePath: string): DiskReadResult {
+function isMissing(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+}
+
+async function readDiskMap(filePath: string): Promise<DiskReadResult> {
 	try {
-		if (!existsSync(filePath)) return {map: {}, corrupt: false};
-		const raw = readFileSync(filePath, 'utf8');
+		const raw = await readFile(filePath, 'utf8');
 		const parsed = JSON.parse(raw) as unknown;
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 			log.warn(`Rex block metadata file is malformed: ${filePath}`);
@@ -74,6 +70,7 @@ function readDiskMap(filePath: string): DiskReadResult {
 
 		return {map: parsed as Record<string, RexBlockMeta>, corrupt: false};
 	} catch (error) {
+		if (isMissing(error)) return {map: {}, corrupt: false};
 		log.warn(
 			`Could not parse Rex block metadata file ${filePath}`,
 			error instanceof Error ? error : undefined,
@@ -82,69 +79,68 @@ function readDiskMap(filePath: string): DiskReadResult {
 	}
 }
 
-function backupCorruptFile(filePath: string): void {
+async function backupCorruptFile(filePath: string): Promise<void> {
 	try {
-		if (!existsSync(filePath)) return;
 		const backup = `${filePath}.corrupt.${Date.now()}`;
-		renameSync(filePath, backup);
+		await rename(filePath, backup);
 		log.warn(`Backed up corrupt Rex block metadata file to ${backup}`);
 	} catch {
 		// Best-effort backup.
 	}
 }
 
-function writeDiskMap(
+async function writeDiskMap(
 	filePath: string,
 	map: Record<string, RexBlockMeta>,
-): void {
+): Promise<void> {
 	try {
-		mkdirSync(path.dirname(filePath), {recursive: true});
+		await mkdir(path.dirname(filePath), {recursive: true});
 		const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-		writeFileSync(tmp, JSON.stringify(map), 'utf8');
-		renameSync(tmp, filePath);
+		await writeFile(tmp, JSON.stringify(map), 'utf8');
+		await rename(tmp, filePath);
 	} catch {
 		// Best-effort persistence; block labels still exist on the Rex server.
 	}
 }
 
-export function setBlockMeta(
+export async function setBlockMeta(
 	place: RexPlace,
 	client: RexClient,
 	blockId: string,
 	meta: RexBlockMeta,
-): void {
+): Promise<void> {
 	const filePath = metaFilePath(place, client);
 	if (!filePath) {
 		memoryMapFor(client).set(blockId, meta);
 		return;
 	}
 
-	withFileLockSync(filePath, () => {
-		const {map, corrupt} = readDiskMap(filePath);
-		if (corrupt) backupCorruptFile(filePath);
+	await withFileLock(filePath, async () => {
+		const {map, corrupt} = await readDiskMap(filePath);
+		if (corrupt) await backupCorruptFile(filePath);
 		map[blockId] = meta;
-		writeDiskMap(filePath, map);
+		await writeDiskMap(filePath, map);
 	});
 }
 
-export function deleteBlockMeta(
+export async function deleteBlockMeta(
 	place: RexPlace,
 	client: RexClient,
 	blockId: string,
-): void {
+): Promise<void> {
 	const filePath = metaFilePath(place, client);
 	if (!filePath) {
 		memoryMapFor(client).delete(blockId);
 		return;
 	}
 
-	withFileLockSync(filePath, () => {
-		const {map, corrupt} = readDiskMap(filePath);
+	await withFileLock(filePath, async () => {
+		const {map, corrupt} = await readDiskMap(filePath);
 		if (corrupt || !(blockId in map)) return;
 		const next = Object.fromEntries(
 			Object.entries(map).filter(([id]) => id !== blockId),
 		);
-		writeDiskMap(filePath, next);
+		await writeDiskMap(filePath, next);
 	});
 }
 
@@ -156,13 +152,13 @@ export function deleteBlockMeta(
  * another process wrote to the sidecar file near or after that timestamp,
  * pruning is skipped so newly spawned blocks are never deleted by a stale list.
  */
-export function pruneRepoBlockMeta(
+export async function pruneRepoBlockMeta(
 	place: RexPlace,
 	client: RexClient,
 	repo: string,
 	liveBlockIds: ReadonlySet<string>,
 	snapshotStartedAtMs: number,
-): void {
+): Promise<void> {
 	const filePath = metaFilePath(place, client);
 	if (!filePath) {
 		const map = memoryMapFor(client);
@@ -175,17 +171,17 @@ export function pruneRepoBlockMeta(
 		return;
 	}
 
-	withFileLockSync(filePath, () => {
+	await withFileLock(filePath, async () => {
 		try {
-			if (!existsSync(filePath)) return;
-			if (statSync(filePath).mtimeMs >= snapshotStartedAtMs - 1_000) {
+			const {mtimeMs} = await stat(filePath);
+			if (mtimeMs >= snapshotStartedAtMs - 1_000) {
 				return;
 			}
 		} catch {
 			return;
 		}
 
-		const {map, corrupt} = readDiskMap(filePath);
+		const {map, corrupt} = await readDiskMap(filePath);
 		if (corrupt) return;
 		let changed = false;
 		const next: Record<string, RexBlockMeta> = {};
@@ -198,17 +194,18 @@ export function pruneRepoBlockMeta(
 			next[id] = meta;
 		}
 
-		if (changed) writeDiskMap(filePath, next);
+		if (changed) await writeDiskMap(filePath, next);
 	});
 }
 
-export function readBlockMetaMap(
+export async function readBlockMetaMap(
 	place: RexPlace,
 	client: RexClient,
-): ReadonlyMap<string, RexBlockMeta> {
+): Promise<ReadonlyMap<string, RexBlockMeta>> {
 	const filePath = metaFilePath(place, client);
 	if (!filePath) return memoryMapFor(client);
-	return new Map(Object.entries(readDiskMap(filePath).map));
+	const {map} = await readDiskMap(filePath);
+	return new Map(Object.entries(map));
 }
 
 // The spaces a Rex restart took down, by repo: the process that closes their
@@ -220,9 +217,11 @@ function restoredFilePath(place: RexPlace, client: RexClient): string | null {
 	return metaPath && metaPath.replace(/\.json$/, '-restored.json');
 }
 
-function readRestored(filePath: string): Record<string, string[]> {
+async function readRestored(
+	filePath: string,
+): Promise<Record<string, string[]>> {
 	try {
-		const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
+		const parsed = JSON.parse(await readFile(filePath, 'utf8')) as unknown;
 		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
 			? (parsed as Record<string, string[]>)
 			: {};
@@ -231,12 +230,12 @@ function readRestored(filePath: string): Record<string, string[]> {
 	}
 }
 
-export function markRestoredSpace(
+export async function markRestoredSpace(
 	place: RexPlace,
 	client: RexClient,
 	repo: string,
 	key: string,
-): void {
+): Promise<void> {
 	const filePath = restoredFilePath(place, client);
 	if (!filePath) {
 		let byRepo = restoredMemory.get(client);
@@ -249,20 +248,20 @@ export function markRestoredSpace(
 		return;
 	}
 
-	withFileLockSync(filePath, () => {
-		const all = readRestored(filePath);
+	await withFileLock(filePath, async () => {
+		const all = await readRestored(filePath);
 		all[repo] = [...new Set([...(all[repo] ?? []), key])];
-		mkdirSync(path.dirname(filePath), {recursive: true});
-		writeFileSync(filePath, JSON.stringify(all), 'utf8');
+		await mkdir(path.dirname(filePath), {recursive: true});
+		await writeFile(filePath, JSON.stringify(all), 'utf8');
 	});
 }
 
 /** The spaces of `repo` a Rex restart took down, forgotten as they're read. */
-export function takeRestoredSpaces(
+export async function takeRestoredSpaces(
 	place: RexPlace,
 	client: RexClient,
 	repo: string,
-): string[] {
+): Promise<string[]> {
 	const filePath = restoredFilePath(place, client);
 	if (!filePath) {
 		const keys = restoredMemory.get(client)?.get(repo) ?? [];
@@ -270,15 +269,14 @@ export function takeRestoredSpaces(
 		return [...keys];
 	}
 
-	return withFileLockSync(filePath, () => {
-		if (!existsSync(filePath)) return [];
-		const all = readRestored(filePath);
+	return withFileLock(filePath, async () => {
+		const all = await readRestored(filePath);
 		const keys = all[repo] ?? [];
 		if (keys.length === 0) return [];
 		const rest = Object.fromEntries(
 			Object.entries(all).filter(([each]) => each !== repo),
 		);
-		writeFileSync(filePath, JSON.stringify(rest), 'utf8');
+		await writeFile(filePath, JSON.stringify(rest), 'utf8');
 		return keys;
 	});
 }

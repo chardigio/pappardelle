@@ -240,7 +240,7 @@ export function rexRuntime(deps: {
 			return cleanupOrphanedRexBlocks(repo, keep, place, client);
 		},
 
-		takeRestoredSpaces(repo) {
+		async takeRestoredSpaces(repo) {
 			return takeRestoredSpaces(place, client, repo);
 		},
 
@@ -420,7 +420,10 @@ export function rexRuntime(deps: {
 
 			const {block} = described.value;
 			if (!block) return {kind: 'none'};
-			const parsed = resolveBlockMeta(block, readBlockMetaMap(place, client));
+			const parsed = resolveBlockMeta(
+				block,
+				await readBlockMetaMap(place, client),
+			);
 			return blockOwnsRepo(parsed, repo)
 				? {kind: 'space', key: parsed.key, role: parsed.kind}
 				: {kind: 'none'};

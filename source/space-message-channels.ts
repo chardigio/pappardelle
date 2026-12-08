@@ -11,9 +11,8 @@
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
 
-import {existsSync, realpathSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
-import {mkdir, rename, writeFile} from 'node:fs/promises';
+import {mkdir, realpath, rename, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
@@ -24,6 +23,7 @@ import {
 	isOpencodeCommand,
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
+import {pathExists} from './path-exists.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import type {ChannelResult, NativeChannel} from './space-message.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
@@ -175,10 +175,10 @@ type OpencodeSession = {
  * The space's session among every session the service holds: the one in the
  * agent's directory that was viewed last, which is the one its TUI shows.
  */
-export function opencodeSessionFor(
+export async function opencodeSessionFor(
 	listing: string,
 	directory: string,
-): string | undefined {
+): Promise<string | undefined> {
 	let sessions: OpencodeSession[];
 	try {
 		const parsed = JSON.parse(listing) as {data?: unknown};
@@ -189,12 +189,16 @@ export function opencodeSessionFor(
 		return undefined;
 	}
 
-	const here = canonical(directory);
+	const [here, ...dirs] = await Promise.all([
+		canonical(directory),
+		...sessions.map(async session => {
+			const dir = session.location?.directory;
+			return typeof dir === 'string' ? canonical(dir) : undefined;
+		}),
+	]);
 	let best: {id: string; at: number} | undefined;
-	for (const session of sessions) {
-		const dir = session.location?.directory;
-		if (typeof session.id !== 'string' || typeof dir !== 'string') continue;
-		if (canonical(dir) !== here) continue;
+	for (const [index, session] of sessions.entries()) {
+		if (typeof session.id !== 'string' || dirs[index] !== here) continue;
 		const at = Number(session.time?.viewed ?? session.time?.updated ?? 0);
 		if (!best || at > best.at) best = {id: session.id, at};
 	}
@@ -243,7 +247,7 @@ export function opencodeApiChannel(
 				};
 			}
 
-			const session = opencodeSessionFor(listing.stdout, command.cwd);
+			const session = await opencodeSessionFor(listing.stdout, command.cwd);
 			if (!session) {
 				return {
 					kind: 'unavailable',
@@ -317,7 +321,7 @@ export function agyInboxChannel(options: {
 			}
 
 			const conversation = path.join(brainDir, conversationId);
-			if (!existsSync(conversation)) {
+			if (!(await pathExists(conversation))) {
 				return {
 					kind: 'unavailable',
 					reason: `no agy conversation ${conversationId}`,
@@ -413,9 +417,9 @@ export function channelFor(target: {
 	return null;
 }
 
-function canonical(directory: string): string {
+async function canonical(directory: string): Promise<string> {
 	try {
-		return realpathSync(directory);
+		return await realpath(directory);
 	} catch {
 		return path.resolve(directory);
 	}

@@ -160,7 +160,7 @@ export type TerminalRuntime = {
 	/** After `settle`: `keep` holds every key whose programs must survive. */
 	reap(repo: string, keep: ReadonlySet<string>): Promise<MaintenanceOutcome>;
 	/** Spaces of `repo` a restart of the runtime took down, to start again; each is given once. */
-	takeRestoredSpaces?(repo: string): readonly string[];
+	takeRestoredSpaces?(repo: string): Promise<readonly string[]>;
 	capture(space: SpaceRef, lines: number): Promise<Capture>;
 	/** Env a detached `pappardelle` (timers) needs to reach this runtime. */
 	detachedEnv(): Readonly<Record<string, string>>;
