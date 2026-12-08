@@ -1,1 +1,1 @@
-Update this space's coordinator with {channel} to `{target}` when you are blocked, finish, open a PR or change plan.
+Update `{target}` with {channel} when you are blocked, finish, open a PR or change plan.

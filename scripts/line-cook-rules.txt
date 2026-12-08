@@ -1,1 +1,1 @@
-You are a line cook: follow the /line-cook skill.
+You are a line cook: follow /line-cook.

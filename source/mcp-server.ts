@@ -84,11 +84,12 @@ const sousChefRoutine = (wakes: boolean, claude: boolean) =>
 
 // One short sentence either way, for every harness: a space's instructions sit
 // just under the length Claude Code truncates at, and the /line-cook skill has
-// the rest of the routine.
+// the rest of the routine, running nothing in the background when Pappardelle
+// wakes it.
 const lineCookTurns = (wakes: boolean) =>
 	wakes
-		? 'Pappardelle wakes you for a child: run nothing in the background.'
-		: 'Nothing wakes you: start each turn by calling `space_watch`.';
+		? 'Pappardelle wakes you for a child.'
+		: 'Start each turn with `space_watch`.';
 
 // The full report-to sentence does not fit under that length once a line
 // cook's own sentences are in.

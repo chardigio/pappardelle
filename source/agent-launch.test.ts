@@ -302,7 +302,7 @@ test('a launch says what its space is: the sous-chef, a line cook, a child of it
 	expect(launchOf('K-1', {lineCook: true}, sousChefMode)).toStrictEqual({
 		rules: false,
 		role: 'line-cook',
-		prompt: '/line-cook',
+		prompt: '/line-cook K-1',
 	});
 	expect(launchOf('K-2', {parent: 'K-1'}, sousChefMode)).toStrictEqual({
 		rules: false,
@@ -322,7 +322,7 @@ test("a line cook's prompt takes its agent's skill prefix, and an agent that tak
 			{lineCook: true},
 			{agent_profile: 'a', agent_profiles: {a: {command}}},
 		)?.prompt;
-	expect(on('codex')).toBe('$line-cook');
+	expect(on('codex')).toBe('$line-cook K-1');
 	expect(on('pi')).toBe(undefined);
 });
 
@@ -345,7 +345,7 @@ test('a line cook that never ran launches on line_cook.agent_profile, and one th
 
 	expect(agentOf({lineCook: true})).toMatchObject({
 		profile: 'codex',
-		prompt: '$line-cook',
+		prompt: '$line-cook K-1',
 	});
 	expect(agentOf({}).profile).toBe('claude');
 	expect(
@@ -354,8 +354,9 @@ test('a line cook that never ran launches on line_cook.agent_profile, and one th
 });
 
 // Claude's --name is what SendMessage addresses, so a line cook keeps its key
-// for its children to report to.
-test('a line cook launches on its skill under its own key, a resumed launch too', async () => {
+// for its children to report to. Its prompt names its issue as idow's launch
+// does (start-agent-session.sh).
+test('a line cook launches on its skill and its key, under its own key, a resumed launch too', async () => {
 	setTestEnv(
 		'PAPPARDELLE_CLAUDE_CONFIG_PATH',
 		path.join(tempDir('claude-'), 'claude.json'),
@@ -372,7 +373,7 @@ test('a line cook launches on its skill under its own key, a resumed launch too'
 	const prepared = agent.kind === 'start' ? await agent.prepare() : undefined;
 
 	expect(prepared?.kind === 'prepared' && prepared.launch.command).toBe(
-		"claude --name K-1 --resume sess-1 '/line-cook' || { printf '\\033[A\\033[2K'; false; } || claude --name K-1 '/line-cook'",
+		"claude --name K-1 --resume sess-1 '/line-cook K-1' || { printf '\\033[A\\033[2K'; false; } || claude --name K-1 '/line-cook K-1'",
 	);
 });
 
@@ -424,13 +425,13 @@ async function agyRules(launch: AgentLaunchInputs['launch']): Promise<string> {
 
 test("a child's agy rules send its reports to its parent, never the sous-chef", async () => {
 	const rules = await agyRules({rules: true, role: 'child', parent: 'K-0'});
-	expect(rules).toContain('coordinator with `space_message` to `K-0`');
+	expect(rules).toContain('Update `K-0` with `space_message` when');
 	expect(rules).not.toContain('sous-chef');
 });
 
 test("a line cook's agy rules point it at its skill, and to the sous-chef only when sous-chef mode is on", async () => {
 	expect(await agyRules({rules: true, role: 'line-cook'})).toContain(
-		"You are a line cook: follow the /line-cook skill. When sous-chef mode is on: Update this space's coordinator with `space_message` to `sous-chef` when you are blocked, finish, open a PR or change plan.",
+		'You are a line cook: follow /line-cook. When sous-chef mode is on: Update `sous-chef` with `space_message` when you are blocked, finish, open a PR or change plan.',
 	);
 });
 
