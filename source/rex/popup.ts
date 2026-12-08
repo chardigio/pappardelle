@@ -6,7 +6,6 @@
 // Rex supports stacked floating layers and restores focus to the layer beneath
 // (or back to the rail) when a layer closes.
 
-import {execFile} from 'node:child_process';
 import {
 	closeSync,
 	existsSync,
@@ -27,6 +26,7 @@ import {
 	type PopupTerminal,
 } from '../popup/terminal.ts';
 import {shellQuote} from '../shell-quote.ts';
+import {runProcess, succeeded} from '../subprocess.ts';
 import {
 	readBlockProcess,
 	readBlockSize,
@@ -74,28 +74,14 @@ async function readLivePtySize(
 	ttyPath: string,
 ): Promise<{cols: number; rows: number} | null> {
 	const flag = process.platform === 'darwin' ? '-f' : '-F';
-	return new Promise(resolve => {
-		execFile(
-			'stty',
-			[flag, ttyPath, 'size'],
-			{timeout: 500},
-			(error, stdout) => {
-				if (error) {
-					resolve(null);
-					return;
-				}
-
-				const parts = stdout.trim().split(/\s+/);
-				const rows = Number(parts[0]);
-				const cols = Number(parts[1]);
-				if (rows > 0 && cols > 0) {
-					resolve({cols, rows});
-				} else {
-					resolve(null);
-				}
-			},
-		);
+	const ran = await runProcess('stty', [flag, ttyPath, 'size'], {
+		timeoutMs: 500,
 	});
+	if (!succeeded(ran)) return null;
+	const parts = ran.stdout.trim().split(/\s+/);
+	const rows = Number(parts[0]);
+	const cols = Number(parts[1]);
+	return rows > 0 && cols > 0 ? {cols, rows} : null;
 }
 
 /**

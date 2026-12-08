@@ -2,11 +2,15 @@
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
 import {dlopen, FFIType} from 'bun:ffi';
-import {spawnSync} from 'node:child_process';
 import {readlinkSync} from 'node:fs';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
-import {processFailure, runProcessSync, succeeded} from './subprocess.ts';
+import {
+	processFailure,
+	runProcess,
+	runProcessSync,
+	succeeded,
+} from './subprocess.ts';
 
 const log = createLogger('program-resume');
 
@@ -216,11 +220,12 @@ export function parseChildForeground(
 	return front ? path.basename(front.comm) : undefined;
 }
 
-export function childForeground(parent: number): string | undefined {
-	const result = runProcessSync('ps', ['-A', '-o', 'pid=,ppid=,tpgid=,comm='], {
-		env: {...process.env, LC_ALL: 'C'},
-	});
-	return succeeded(result)
-		? parseChildForeground(result.stdout, parent)
-		: undefined;
+/** The listing parseChildForeground reads, or undefined when ps failed. */
+export async function foregroundListing(): Promise<string | undefined> {
+	const result = await runProcess(
+		'ps',
+		['-A', '-o', 'pid=,ppid=,tpgid=,comm='],
+		{env: {...process.env, LC_ALL: 'C'}},
+	);
+	return succeeded(result) ? result.stdout : undefined;
 }

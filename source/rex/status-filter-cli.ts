@@ -4,7 +4,6 @@
 // forwarding the parsed status snapshots to Pappardelle's status daemon.
 
 import {randomBytes} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
 import {constants} from 'node:os';
 import process from 'node:process';
 import {ProgramStatusStore, TerminalStatusParser} from '../program-status.ts';
@@ -13,7 +12,7 @@ import {
 	type ProgramStatusSnapshot,
 } from '../program-status-monitor.ts';
 import {systemProcesses} from '../process-tree.ts';
-import {PtyProcess, windowSize} from '../pty.ts';
+import {PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
 import {inheritedResumeToken} from '../resume-token.ts';
 import {statusSocketPath} from '../state-db.ts';
 import {StatusClient} from '../status-client.ts';
@@ -108,10 +107,7 @@ const parser = new TerminalStatusParser(event => {
 let relay: ResumeRelay | undefined;
 const filter = new Osc7501Filter(undefined, body => relay?.report(body) ?? '');
 
-// The agent's own PTY handles echo and line editing.
-const stty = (...modes: string[]) =>
-	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
-stty('raw', '-echo');
+setTerminalModes('raw', '-echo');
 
 const rexToken = inheritedResumeToken();
 const agentToken = rexToken && randomBytes(24).toString('base64url');
@@ -174,7 +170,7 @@ async function finish(status: number): Promise<never> {
 		}),
 	]);
 	client.close();
-	stty('sane');
+	setTerminalModes('sane');
 	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
 }

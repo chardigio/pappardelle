@@ -595,8 +595,6 @@ const BLOCKING_CALLS: Record<string, number> = {
 	// git rev-parse for the repo root, run once and cached before any verb or
 	// the renderer starts.
 	'config.ts': 1,
-	// The proxy's tty must be raw before its program starts and sane before it exits.
-	'graphics-proxy-cli.ts': 1,
 	// Hands the terminal to the herdr client and waits for it.
 	'herdr/launch.ts': 1,
 	// `pappardelle mcp install`: a verb that prints and exits.
@@ -605,6 +603,9 @@ const BLOCKING_CALLS: Record<string, number> = {
 	'plugin-install.ts': 2,
 	// The pane monitor's process, which draws nothing.
 	'process-tree.ts': 2,
+	// A proxy's tty must be raw before its program starts and sane before it exits.
+	'pty.ts': 1,
+	// Also the pane monitor's process, which draws nothing.
 	'resume-monitor.ts': 1,
 	// The approval policy of the supervise verbs.
 	'supervise-runtime.ts': 1,
