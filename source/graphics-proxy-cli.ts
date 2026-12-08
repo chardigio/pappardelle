@@ -42,17 +42,31 @@ let program: PtyProcess | undefined;
 // terminal sends. On Linux a closed terminal also fails this process's writes.
 // The handlers go in before the program starts: a hangup that arrived before
 // them would end this process and leave the program running.
-function hangUp(signal: 'SIGHUP' | 'SIGTERM', why: string): never {
+let hangingUp = false;
+async function hangUp(
+	signal: 'SIGHUP' | 'SIGTERM',
+	why: string,
+): Promise<void> {
+	if (hangingUp) return;
+	hangingUp = true;
 	log.debug(`${why}: passing ${signal} on to session ${program?.pid}`);
-	program?.kill(signal);
+	await program?.kill(signal);
 	finish(128 + constants.signals[signal]);
 }
 
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
-	process.on(signal, () => hangUp(signal, signal));
-process.stdin.on('end', () => hangUp('SIGHUP', 'terminal input ended'));
-process.stdin.on('error', () => hangUp('SIGHUP', 'terminal input failed'));
-process.stdout.on('error', () => hangUp('SIGHUP', 'terminal output failed'));
+	process.on(signal, () => {
+		void hangUp(signal, signal);
+	});
+process.stdin.on('end', () => {
+	void hangUp('SIGHUP', 'terminal input ended');
+});
+process.stdin.on('error', () => {
+	void hangUp('SIGHUP', 'terminal input failed');
+});
+process.stdout.on('error', () => {
+	void hangUp('SIGHUP', 'terminal output failed');
+});
 // Nothing else hangs the program up if this process dies.
 for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 	process.on(event, (error: unknown) => {
@@ -60,7 +74,7 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 			'Graphics proxy failed',
 			error instanceof Error ? error : undefined,
 		);
-		hangUp('SIGHUP', event);
+		void hangUp('SIGHUP', event);
 	});
 
 // The program's own pty does its echo and line editing.
@@ -104,4 +118,6 @@ function rewrite(bytes: Buffer): Buffer {
 	}
 }
 
-finish(await program.exited);
+const status = await program.exited;
+// A hangup in progress finishes once what the program started is gone too.
+if (!hangingUp) finish(status);

@@ -119,7 +119,7 @@ export function signalSession(
 	sessionId: number,
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
-): void {
+): number {
 	const processes = inspector.processes();
 	const signalled: number[] = [];
 	for (const pid of processes.keys()) {
@@ -132,6 +132,28 @@ export function signalSession(
 	log.debug(
 		`Sent ${signal} to session ${sessionId}: ${signalled.join(', ') || 'none'} of ${processes.size} processes listed`,
 	);
+	return signalled.length;
+}
+
+const SESSION_END_MS = 2000;
+const SESSION_POLL_MS = 100;
+
+/**
+ * Signals a session again until nothing is left in it, for up to 2 s: an
+ * interactive shell hung up in a loop can fork the loop's next job, in a
+ * group of its own, after the first listing, and nothing else reaches it.
+ */
+export async function endSession(
+	sessionId: number,
+	signal: NodeJS.Signals,
+	inspector: ProcessInspector = systemProcesses,
+): Promise<void> {
+	const deadline = Date.now() + SESSION_END_MS;
+	while (
+		signalSession(sessionId, signal, inspector) > 0 &&
+		Date.now() < deadline
+	)
+		await Bun.sleep(SESSION_POLL_MS);
 }
 
 /**

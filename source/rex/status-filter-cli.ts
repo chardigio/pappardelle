@@ -184,7 +184,7 @@ async function finish(status: number): Promise<never> {
 
 for (const signal of ['SIGHUP', 'SIGTERM'] as const) {
 	process.on(signal, () => {
-		program.kill(signal);
+		void program.kill(signal);
 		void finish(128 + constants.signals[signal]);
 	});
 }
