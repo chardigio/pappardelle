@@ -3,7 +3,7 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import {readJsonFile} from './json-file.ts';
 import {createLogger} from './logger.ts';
-import {exitCode, runProcess, runProcessSync} from './subprocess.ts';
+import {exitCode, runProcess, runProcessSync, succeeded} from './subprocess.ts';
 
 const log = createLogger('update-check');
 
@@ -91,9 +91,7 @@ async function gitOutput(
 	cwd?: string,
 ): Promise<string | undefined> {
 	const result = await runProcess('git', args, {cwd});
-	return result.kind === 'exited' && result.code === 0
-		? result.stdout.trim()
-		: undefined;
+	return succeeded(result) ? result.stdout.trim() : undefined;
 }
 
 // Combined lookup used by the orchestrator: prefer the git tag (source of

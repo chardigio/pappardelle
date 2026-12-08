@@ -16,7 +16,7 @@ import {FrameInputRouter} from './frame-input.ts';
 import {createLogger} from './logger.ts';
 import {interceptInput} from './lone-escape.ts';
 import {rendererOutput} from './renderer-output.ts';
-import {runProcess} from './subprocess.ts';
+import {runProcess, succeeded} from './subprocess.ts';
 import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
@@ -80,11 +80,17 @@ async function outerTmux(format: string): Promise<string> {
 	if (!outerSocket || !paneId) return '';
 	const result = await runProcess(
 		'tmux',
-		tmuxArgv(['-S', outerSocket, 'display-message', '-p', '-t', paneId, format]),
+		tmuxArgv([
+			'-S',
+			outerSocket,
+			'display-message',
+			'-p',
+			'-t',
+			paneId,
+			format,
+		]),
 	);
-	return result.kind === 'exited' && result.code === 0
-		? result.stdout.trim()
-		: '';
+	return succeeded(result) ? result.stdout.trim() : '';
 }
 
 const flags = separator === -1 ? args : args.slice(0, separator);

@@ -1249,7 +1249,7 @@ export type TmuxResult = {
 	stderr?: string;
 };
 
-/** Same shape as `OuterTmuxRunner`, without blocking the TUI's input and rendering. */
+/** Same shape as `OuterTmuxRunner`; the TUI's own answers without blocking its input and rendering. */
 export type SendTmuxRunner = (
 	args: readonly string[],
 	input?: string,
