@@ -1,7 +1,6 @@
 import {test, expect} from 'bun:test';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
-import stringWidth from 'string-width';
 import {ReadyWorkList, type ReadyWork} from './ReadyWork.tsx';
 
 async function renderReady(
@@ -55,7 +54,7 @@ test('eight ready suggestions fit eight rows inside narrow frames', async () => 
 				const lines = frame.split('\n');
 				expect(lines.length, `Rendered frame: ${frame}`).toBe(10);
 				for (const line of lines) {
-					expect(stringWidth(line), `Rendered frame: ${frame}`).toBe(width);
+					expect(Bun.stringWidth(line), `Rendered frame: ${frame}`).toBe(width);
 				}
 				expect(lines[1]!.includes('❯ '), `Rendered frame: ${frame}`).toBe(true);
 			}

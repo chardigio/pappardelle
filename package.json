@@ -36,13 +36,9 @@
 	"devDependencies": {
 		"@sindresorhus/tsconfig": "^3.0.1",
 		"@types/react": "^19.2.0",
-		"@types/semver": "^7.5.0",
 		"@xterm/headless": "^6.0.0",
 		"prettier": "^3.0.0",
-		"semver": "^7.5.0",
-		"string-width": "^8.3.0",
 		"typescript": "^5.0.3",
-		"widest-line": "^6.0.0",
 		"xo": "^1.0.0",
 		"@types/bun": "^1.4.0"
 	},
