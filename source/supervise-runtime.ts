@@ -451,7 +451,7 @@ export async function defaultSuperviseDeps(
 
 			return resultName(result);
 		},
-		messageSender(key) {
+		async messageSender(key) {
 			const load = await readConfig();
 			return key === MAIN_WORKTREE_KEY &&
 				load.kind === 'valid' &&

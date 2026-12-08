@@ -83,7 +83,7 @@ export type RexRailToolsDeps = {
 	repo: () => string;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
-	launchCommand: string;
+	launchCommand: () => Promise<string>;
 	isTTY: boolean;
 	confirm: (question: string) => Promise<boolean>;
 	print: (line: string) => void;
@@ -168,7 +168,7 @@ async function restartOneRepoRail(
 					...envArgs,
 					'/bin/sh',
 					'-c',
-					deps.launchCommand,
+					await deps.launchCommand(),
 				],
 			},
 		},

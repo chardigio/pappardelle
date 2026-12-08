@@ -217,11 +217,10 @@ export function parseChildForeground(
 }
 
 export function childForeground(parent: number): string | undefined {
-	const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,tpgid=,comm='], {
-		encoding: 'utf8',
+	const result = runProcessSync('ps', ['-A', '-o', 'pid=,ppid=,tpgid=,comm='], {
 		env: {...process.env, LC_ALL: 'C'},
 	});
-	return result.status === 0
+	return succeeded(result)
 		? parseChildForeground(result.stdout, parent)
 		: undefined;
 }

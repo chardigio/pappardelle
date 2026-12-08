@@ -96,7 +96,8 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !key || positionals.length !== 1)
 			return usage('agent-pid needs --repo <name> and one space key');
-		const lookup = await runtime(repo).agentFacts({repo, key});
+		const spaceRuntime = await runtime(repo);
+		const lookup = await spaceRuntime.agentFacts({repo, key});
 		switch (lookup.kind) {
 			case 'agent': {
 				const {exited, pid} = lookup.facts;
