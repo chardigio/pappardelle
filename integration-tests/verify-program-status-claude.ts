@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {
 	StatusHarness,
@@ -70,7 +69,7 @@ async function keys(...values: string[]) {
 async function prompt(text: string) {
 	await keys('C-u');
 	await harness.tmux(['send-keys', '-t', `=${session}:`, '-l', text]);
-	await delay(250);
+	await Bun.sleep(250);
 	await keys('Enter');
 }
 
@@ -153,7 +152,7 @@ async function leave() {
 		'●',
 		30000,
 	);
-	await delay(500);
+	await Bun.sleep(500);
 }
 
 try {

@@ -12,7 +12,6 @@ import {
 } from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import type {ProgramStatusSnapshot} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -129,7 +128,7 @@ async function prompt(text: string) {
 	);
 	tmux(inner, 'send-keys', '-t', `=${agent}:`, 'C-u');
 	tmux(inner, 'send-keys', '-t', `=${agent}:`, '-l', text);
-	await delay(250);
+	await Bun.sleep(250);
 	tmux(inner, 'send-keys', '-t', `=${agent}:`, 'Enter');
 }
 

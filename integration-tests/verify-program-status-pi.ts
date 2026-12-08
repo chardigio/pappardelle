@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {agentSessionEnv} from '../source/spawn-env.ts';
 import {stateDbPath} from '../source/state-db.ts';
@@ -40,7 +39,7 @@ async function keys(...values: string[]) {
 async function prompt(text: string) {
 	await keys('C-u');
 	await harness.tmux(['send-keys', '-t', `=${session}:`, '-l', text]);
-	await delay(250);
+	await Bun.sleep(250);
 	await keys('Enter');
 }
 
@@ -165,7 +164,7 @@ try {
 	);
 	await turn('Pi status verified');
 	await harness.writeHook(key, 'error');
-	await delay(250);
+	await Bun.sleep(250);
 	await harness.expect(
 		'done',
 		'native completion overrides conflicting Claude hook',
@@ -198,7 +197,7 @@ try {
 		'?',
 		30000,
 	);
-	await delay(500);
+	await Bun.sleep(500);
 	await launch('resume');
 	await turn('Resumed Pi session verified');
 	await prompt('/quit');

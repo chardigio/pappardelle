@@ -10,7 +10,6 @@ import {
 } from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
@@ -39,7 +38,7 @@ async function keys(...values: string[]) {
 async function prompt(text: string) {
 	await keys('C-u');
 	await harness.tmux(['send-keys', '-t', `=${session}:`, '-l', text]);
-	await delay(250);
+	await Bun.sleep(250);
 	await keys('Enter');
 }
 
@@ -139,7 +138,7 @@ try {
 		'simple turn',
 	);
 	await harness.writeHook(key, 'error');
-	await delay(250);
+	await Bun.sleep(250);
 	await expectCompletion(
 		'native Codex status overrides conflicting Claude hook',
 	);
@@ -181,7 +180,7 @@ try {
 		'?',
 		30000,
 	);
-	await delay(500);
+	await Bun.sleep(500);
 	await launch(true);
 	await turn(
 		'Reply with exactly: resumed native session. Do not use tools.',
