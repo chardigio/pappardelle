@@ -108,8 +108,10 @@ export class TmuxControlClient {
 
 		this.child = started.process;
 		void this.child.exited.then(this.lost);
-		void this.follow(this.child.stdout);
+		// Bun keeps the process alive for a read that began while the child
+		// was held, even once it is let go.
 		this.hold(false);
+		void this.follow(this.child.stdout);
 	}
 
 	private readonly lost = () => {
