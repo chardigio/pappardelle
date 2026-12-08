@@ -57,30 +57,29 @@ export function herdrRpc(
 			);
 		}, timeoutMs);
 
-		const dialed = await connectLineSocket(socket, opened => {
+		void connectLineSocket(socket, opened => {
 			connection = opened;
-			// A server too busy to accept can outlast the timeout.
 			if (answered) opened.close();
 			else opened.write(`${JSON.stringify({id: 'ppd', method, params})}\n`);
 			return {
 				line(line) {
 					finish(parseAnswer(method, line));
 				},
-				closed() {
+				closed(error) {
 					finish(
 						failed(
 							transportFailure(
 								'herdr',
 								method,
 								'closed',
-								`${socket} hung up without an answer`,
+								`${socket} hung up without an answer${error ? `: ${error.message}` : ''}`,
 							),
 						),
 					);
 				},
 			};
-		});
-		if (dialed.kind !== 'connected') {
+		}).then(dialed => {
+			if (dialed.kind === 'connected') return;
 			finish(
 				failed(
 					dialed.kind === 'nobody-listening'
@@ -93,7 +92,7 @@ export function herdrRpc(
 						: transportFailure('herdr', method, 'connect', dialed.message),
 				),
 			);
-		}
+		});
 
 		return answer.promise;
 	};
