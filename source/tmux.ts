@@ -3,7 +3,6 @@
 import {randomUUID} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
-import {setTimeout as delay} from 'node:timers/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -3645,7 +3644,7 @@ async function clientsSized(
 			}),
 		);
 		if ([...wanted].every(([tty, size]) => sizes.get(tty) === size)) return;
-		await delay(CLIENT_RESIZE_POLL_MS);
+		await Bun.sleep(CLIENT_RESIZE_POLL_MS);
 	}
 
 	log.debug('Companion split clients did not take their sizes in time');

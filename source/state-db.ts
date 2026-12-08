@@ -4,7 +4,6 @@ import {Database} from 'bun:sqlite';
 import fs from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {createLogger} from './logger.ts';
 import {ringStateBell} from './state-db-watch.ts';
 import {readStateEnv} from './state-env.ts';
@@ -358,7 +357,7 @@ export async function retryBusy<T>(
 			return await attempt();
 		} catch (error) {
 			if (!isBusyError(error) || performance.now() >= deadline) throw error;
-			await delay(BUSY_RETRY_MS);
+			await Bun.sleep(BUSY_RETRY_MS);
 		}
 	}
 }

@@ -3,7 +3,6 @@
 // running TUI applied the change.
 
 import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
 import type {PaneWidth} from './layout-sizing.ts';
 
 /** The width of each space's companion column that has one of its own. */
@@ -100,7 +99,7 @@ async function requestOfTui(
 			while (Date.now() < deadline) {
 				const ack = requests.answerTo(id);
 				if (ack) return ack;
-				await delay(pollMs);
+				await Bun.sleep(pollMs);
 			}
 		}
 
