@@ -154,8 +154,9 @@ export function optionKeys(
 		: parsed.keys;
 }
 
-// Answering prompts is the chef's: a call to these from a space would let
-// one agent approve another's, or its own.
+// Answering a space's prompts is its supervisor's, and resolving a hold the
+// chef's: a call to these that an agent approved would let it approve
+// another's prompt, or its own.
 const ANSWERS_PROMPTS =
 	/(?:\b|__)(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
@@ -483,7 +484,9 @@ export async function decideAnswer(
 					].join('\n'),
 				)
 			)
-				return hold('it answers prompts for agents, which only the chef does');
+				return hold(
+					"it answers prompts for agents, which only the chef or a space's supervisor does",
+				);
 			break;
 		}
 	}

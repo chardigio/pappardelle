@@ -118,12 +118,31 @@ test('scrolling views take 80% of the client', () => {
 
 test('a close-space popup leaves room for the state row', () => {
 	const size = popupSize(
-		{kind: 'close-space', props: {spaceName: 'bd-a1b2', currentIssue: null}},
+		{
+			kind: 'close-space',
+			props: {spaceName: 'bd-a1b2', currentIssue: null, childSpaces: []},
+		},
 		client,
 	);
 
 	// The confirm above, plus the state row and its margin.
 	expect(size).toStrictEqual({width: 72, height: 13});
+});
+
+test('a close-space popup grows a row for each child and one margin for them all', () => {
+	const size = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'bd-a1b2',
+				currentIssue: null,
+				childSpaces: ['bd-c3d4', 'bd-e5f6'],
+			},
+		},
+		client,
+	);
+
+	expect(size).toStrictEqual({width: 72, height: 16});
 });
 
 const agentProfiles = (count: number) => ({

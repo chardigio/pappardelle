@@ -2,7 +2,9 @@ import type {ProgramStatusInfo} from './program-status.ts';
 import {isDeepStrictEqual} from './deep-equal.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {applyStatusUpdates, type StatusReader} from './workspace-status.ts';
+import type {StationsLookup} from './space-parents-sqlite.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {parentOf} from './station.ts';
 import {pLimit} from './providers/concurrency.ts';
 import type {SpaceData, TrackerIssue} from './types.ts';
 
@@ -43,6 +45,7 @@ export type PartnerAgentRow = {
 export interface WorkspaceRefreshDeps {
 	detailReady?: Promise<void>;
 	readRegistry: () => Promise<string[]>;
+	readStations: () => StationsLookup;
 	/** A reader whose reads share one tmux listing. */
 	statusReader: () => StatusReader;
 	readWorktreePath: (key: string) => Promise<string | null>;
@@ -181,6 +184,13 @@ export class WorkspaceRefresh {
 		const partnerNames = new Set(
 			(this.deps.readPartnerAgents?.() ?? []).map(agent => agent.name),
 		);
+		const read = this.deps.readStations();
+		if (read.kind === 'unreadable') {
+			this.report(read.error);
+			return;
+		}
+
+		const {stations} = read;
 		this.names = [...new Set(names)]
 			.filter(name => name !== MAIN_WORKTREE_KEY && !partnerNames.has(name))
 			.sort(compareSpaceNames);
@@ -201,15 +211,17 @@ export class WorkspaceRefresh {
 			);
 			for (const name of orderedNames) {
 				const existing = byName.get(name);
+				const parent = parentOf(stations, name) ?? undefined;
 				next.push(
 					existing && !existing.isPending
-						? existing
+						? patchSpace(existing, {parent})
 						: {
 								name,
 								statusKey: statusKeys.get(name),
 								worktreePath: null,
 								programStatus: {status: 'unknown'},
 								linearIssue: this.deps.getCachedIssue(name) ?? undefined,
+								parent,
 							},
 				);
 			}

@@ -6,6 +6,7 @@ import {
 	BeadsProvider,
 	MAX_RETRIES,
 	beadsIssuePrefix,
+	beadsLineage,
 	buildIssuePopupArgv,
 	beadsStateName,
 	beadsStateType,
@@ -938,4 +939,89 @@ test('a bead that keeps failing to load warns once, not on every refresh', async
 		e.message.startsWith('Failed to fetch beads issue qa-gone'),
 	);
 	expect(warnings.length).toBe(1);
+});
+
+// Issue lineage: an issue's kind and tracker parent
+
+const EPIC = {...OPEN_ISSUE, id: 'pappardelle-jijn', issue_type: 'epic'};
+const EPIC_CHILD = {
+	...OPEN_ISSUE,
+	id: 'pappardelle-jijn.2',
+	issue_type: 'task',
+	parent: 'pappardelle-jijn',
+};
+
+test('beadsLineage reads an epic with no parent', () => {
+	expect(beadsLineage(EPIC)).toStrictEqual({kind: 'epic', parent: null});
+});
+
+test("beadsLineage reads an epic's child as an issue under it", () => {
+	expect(beadsLineage(EPIC_CHILD)).toStrictEqual({
+		kind: 'issue',
+		parent: 'pappardelle-jijn',
+	});
+});
+
+test('beadsLineage has no answer for a row without an issue type', () => {
+	expect(beadsLineage({id: 'pappardelle-jijn.2'})).toBe(null);
+});
+
+test('getIssueLineage asks bd show for the one issue', async () => {
+	const {provider, calls} = providerReturning(JSON.stringify([EPIC_CHILD]));
+	expect(await provider.getIssueLineage('pappardelle-jijn.2')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: 'pappardelle-jijn'},
+	});
+	expect(calls).toStrictEqual([['show', '--id=pappardelle-jijn.2', '--json']]);
+});
+
+test('getIssueLineage asks bd every time, since an issue can become an epic', async () => {
+	const {provider} = providerReturning(
+		JSON.stringify([{...EPIC, issue_type: 'feature'}]),
+		JSON.stringify([EPIC]),
+	);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: null},
+	});
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage retries a bd show that failed', async () => {
+	const {provider} = providerReturning(
+		exited(1, 'database is locked'),
+		JSON.stringify([EPIC]),
+	);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage is unavailable when bd show keeps failing', async () => {
+	const {provider, calls} = providerReturning(exited(1, 'no issue found'));
+	expect(await provider.getIssueLineage('qa-gone')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(calls.length).toBe(MAX_RETRIES);
+});
+
+test('getIssueLineage is unavailable without bd, after one attempt', async () => {
+	const {provider, calls} = providerReturning(NOT_FOUND);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(calls.length).toBe(1);
+});
+
+test('getIssueLineage is unavailable when the row carries no issue type', async () => {
+	const {provider} = providerReturning(
+		JSON.stringify([{id: 'pappardelle-jijn.2', title: 'Trackers'}]),
+	);
+	expect(await provider.getIssueLineage('pappardelle-jijn.2')).toStrictEqual({
+		kind: 'unavailable',
+	});
 });

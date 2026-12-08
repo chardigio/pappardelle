@@ -22,6 +22,8 @@ import {resolveAgentProfileName, type PappardelleConfig} from './config.ts';
 import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
+import type {SpaceParentDao} from './space-parents.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {
 	findSpaceTranscript,
@@ -31,6 +33,7 @@ import {
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
 import {readJsonFile} from './json-file.ts';
+import {parentOf} from './station.ts';
 import {getIssues} from './tracker.ts';
 import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
@@ -64,6 +67,8 @@ export type SpaceEntry = {
 	logModified?: number;
 	logMinutesAgo?: number;
 	tmuxSession: string | null;
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
 	title: string | null;
 	prUrl: string | null;
 	git: GitSummary | null;
@@ -86,7 +91,8 @@ export type SpacesReport =
 
 export interface SpacesDeps {
 	repoName: string;
-	registry: Pick<SpaceRegistryDao, 'openSpaces'>;
+	registry: Pick<SpaceRegistryDao, 'openSpaces' | 'protectedSpaces' | 'phase'>;
+	spaceParents: Pick<SpaceParentDao, 'list'>;
 	spaceIdentities: Pick<SpaceIdentityDao, 'get'>;
 	claudeStatus: Pick<ClaudeStatusDao, 'readableKey' | 'readState'>;
 	runtime: Pick<TerminalRuntime, 'agents'>;
@@ -100,7 +106,11 @@ export interface SpacesDeps {
 	claudeProjectsDir?: string;
 	now?: number;
 	fetchTitles: (keys: string[]) => Promise<Map<string, string | null>>;
-	gitSummary: (worktreePath: string) => Promise<GitSummary | null>;
+	/** `base` is the branch to compare against, in place of the default branch. */
+	gitSummary: (
+		worktreePath: string,
+		base?: string,
+	) => Promise<GitSummary | null>;
 	titleTimeoutMs?: number;
 }
 
@@ -306,17 +316,22 @@ async function gatherPartners(
 export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	const {repoName, home} = deps;
 	const now = deps.now ?? Date.now();
+	// An agent reads this as the list of spaces. A registry that could not
+	// be read must not tell it there are none.
+	const unreadable = (error: unknown): SpacesReport => ({
+		error: `Could not read the open spaces: ${error instanceof Error ? error.message : String(error)}`,
+		spaces: [],
+	});
 	let keys: string[];
 	try {
 		keys = deps.registry.openSpaces();
 	} catch (error) {
-		// An agent reads this as the list of spaces. A registry that could not
-		// be read must not tell it there are none.
-		return {
-			error: `Could not read the open spaces: ${error instanceof Error ? error.message : String(error)}`,
-			spaces: [],
-		};
+		return unreadable(error);
 	}
+
+	const read = readStations(deps);
+	if (read.kind === 'unreadable') return unreadable(read.error);
+	const {stations} = read;
 
 	const identities = new Map<string, SpaceIdentity>();
 	for (const key of keys) {
@@ -408,10 +423,14 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 			entry.tmuxSession =
 				deps.tmuxDetails?.sessions({repo: repoName, key: name})?.agentSession ??
 				null;
+			entry.parent = parentOf(stations, name);
 			entry.prUrl = prUrl;
+			// A child's branch started from its parent's, so against the default
+			// branch the parent's commits would count as the child's.
+			const base = stations.parents.get(name)?.baseBranch;
 			entry.git =
 				worktree && (await pathExists(worktree))
-					? await deps.gitSummary(worktree).catch(() => null)
+					? await deps.gitSummary(worktree, base).catch(() => null)
 					: null;
 			const titleMap = await titles;
 			entry.title = titleMap.get(name) ?? null;
@@ -468,23 +487,24 @@ export function parseShortstat(
 /**
  * Commits ahead of the base branch, and the diff from where the branch left
  * it to the working tree, so uncommitted work counts and upstream changes
- * since then don't.
+ * since then don't. The base is the repo's default branch unless one is given.
  */
 export async function worktreeGitSummary(
 	cwd: string,
+	base?: string,
 ): Promise<GitSummary | null> {
-	const base = await resolveBase(cwd);
-	if (!base) return null;
+	const against = base ?? (await resolveBase(cwd));
+	if (!against) return null;
 	const [ahead, mergeBase] = await Promise.all([
-		git(cwd, ['rev-list', '--count', `${base}..HEAD`]),
-		git(cwd, ['merge-base', base, 'HEAD']),
+		git(cwd, ['rev-list', '--count', `${against}..HEAD`]),
+		git(cwd, ['merge-base', against, 'HEAD']),
 	]);
 	const [stat, untracked] = await Promise.all([
 		git(cwd, ['diff', '--shortstat', mergeBase]),
 		git(cwd, ['ls-files', '--others', '--exclude-standard']),
 	]);
 	return {
-		base,
+		base: against,
 		ahead: Number(ahead),
 		...parseShortstat(stat),
 		untracked: untracked ? untracked.split('\n').length : 0,

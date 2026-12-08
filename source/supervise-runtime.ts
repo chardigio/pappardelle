@@ -48,6 +48,7 @@ import {
 	type TimerBackend,
 	type TimerContext,
 } from './schedule-timers.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import {findSpaceTranscript, type SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
@@ -67,6 +68,11 @@ import {
 } from './send-lock.ts';
 import type {AgyQuotaResult, SuperviseDeps} from './supervise-command.ts';
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
+import {
+	DEFAULT_REPO_STATE_ROOT,
+	pidLockHeld,
+	wakeLockPath,
+} from './tui-marker.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
 import {getWorktreePath} from './tmux.ts';
@@ -330,6 +336,8 @@ export async function defaultSuperviseDeps(
 		programStatus,
 		spaceIdentities,
 		spaceState,
+		registry,
+		spaceParents,
 		tuiMarker,
 		resumeRecords,
 		stateDir,
@@ -344,6 +352,8 @@ export async function defaultSuperviseDeps(
 		| 'programStatus'
 		| 'spaceIdentities'
 		| 'spaceState'
+		| 'registry'
+		| 'spaceParents'
 		| 'tuiMarker'
 		| 'resumeRecords'
 		| 'stateDir'
@@ -541,6 +551,9 @@ export async function defaultSuperviseDeps(
 				leaseMs: answerLockLeaseMs(runtime.sendLeaseMs),
 			}),
 		caller: callerFromEnv(process.env),
+		stations: () => readStations({registry, spaceParents}),
+		wakeLockHeld: async key =>
+			pidLockHeld(wakeLockPath(DEFAULT_REPO_STATE_ROOT, getRepoName(), key)),
 		readStdin: readPipedStdin,
 		postToSession: inbox ? async text => postToSession(inbox, text) : null,
 		followStdin(onLine, closed) {

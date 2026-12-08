@@ -16,6 +16,8 @@ import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
+	IssueLineage,
+	IssueLineageLookup,
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerState,
@@ -174,6 +176,19 @@ export function mapBeadsIssue(raw: Record<string, unknown>): TrackerIssue {
 	};
 }
 
+const EPIC_ISSUE_TYPE = 'epic';
+
+export function beadsLineage(
+	raw: Record<string, unknown>,
+): IssueLineage | null {
+	const issueType = stringField(raw, 'issue_type');
+	if (!issueType) return null;
+	return {
+		kind: issueType === EPIC_ISSUE_TYPE ? 'epic' : 'issue',
+		parent: stringField(raw, 'parent') || null,
+	};
+}
+
 export function buildIssuePopupArgv(
 	mainRoot: string,
 	issueKey: string,
@@ -196,6 +211,11 @@ export type BeadsProviderOptions = {
 	resolveCwd?: () => string;
 	now?: () => number;
 };
+
+type ShownIssue =
+	| {kind: 'row'; row: Record<string, unknown>}
+	| {kind: 'no-row'}
+	| {kind: 'bd-missing'};
 
 export class BeadsProvider implements IssueTrackerProvider {
 	get name(): TrackerProviderName {
@@ -286,6 +306,32 @@ export class BeadsProvider implements IssueTrackerProvider {
 		);
 	}
 
+	/** What `bd show` gave for one issue. Throws once the retries are spent. */
+	private async showIssue(issueKey: string): Promise<ShownIssue> {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				// `--id=` rather than a positional: an ID whose prefix starts with
+				// a dash reaches bd's flag parser as a flag ("unknown shorthand
+				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
+				// instead; see closeIssue.
+				const output = await this.runBd(
+					['show', `--id=${issueKey}`, '--json'],
+					20_000,
+				);
+				if (output === undefined) return {kind: 'bd-missing'};
+				const rows = unwrapBeadsJson(output);
+				const row = rows.find(r => r['id'] === issueKey) ?? rows[0];
+				return row ? {kind: 'row', row} : {kind: 'no-row'};
+			} catch (err) {
+				if (attempt === MAX_RETRIES) throw err;
+				log.debug(
+					`bd show ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
+				);
+				await this.sleepFn(RETRY_DELAY_MS);
+			}
+		}
+	}
+
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
 		if (this.bdStillMissing()) return this.getIssueCached(issueKey);
 
@@ -301,53 +347,47 @@ export class BeadsProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				// `--id=` rather than a positional: an ID whose prefix starts with
-				// a dash reaches bd's flag parser as a flag ("unknown shorthand
-				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
-				// instead; see closeIssue.
-				const output = await this.runBd(
-					['show', `--id=${issueKey}`, '--json'],
-					20_000,
-				);
-				if (output === undefined) return this.getIssueCached(issueKey);
-
-				const rows = unwrapBeadsJson(output);
-				const row =
-					rows.find(r => r['id'] === issueKey) ?? rows[0] ?? undefined;
-				if (!row) {
-					this.issueCache.set(issueKey, {issue: null, timestamp: this.now()});
-					return null;
-				}
-
-				const issue = mapBeadsIssue(row);
+		try {
+			const shown = await this.showIssue(issueKey);
+			if (shown.kind === 'bd-missing') return this.getIssueCached(issueKey);
+			if (shown.kind === 'row') {
+				const issue = mapBeadsIssue(shown.row);
 				this.failingIssues.delete(issueKey);
 				this.cache(issue, issueKey);
 				log.debug(`Fetched beads issue ${issueKey}: ${issue.title}`);
 				return issue;
-			} catch (err) {
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Fetch beads issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
+			}
+		} catch (err) {
+			const message = `Failed to fetch beads issue ${issueKey} after ${MAX_RETRIES} attempts`;
+			const error = sanitizeSubprocessError(err);
+			if (this.failingIssues.has(issueKey)) {
+				log.info(`${message}: ${error.message}`);
+			} else {
+				this.failingIssues.add(issueKey);
+				log.warn(message, error);
 			}
 		}
 
-		const message = `Failed to fetch beads issue ${issueKey} after ${MAX_RETRIES} attempts`;
-		const error = sanitizeSubprocessError(lastError);
-		if (this.failingIssues.has(issueKey)) {
-			log.info(`${message}: ${error.message}`);
-		} else {
-			this.failingIssues.add(issueKey);
-			log.warn(message, error);
-		}
 		this.issueCache.set(issueKey, {issue: null, timestamp: this.now()});
 		return null;
+	}
+
+	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
+		if (this.bdStillMissing()) return {kind: 'unavailable'};
+		try {
+			const shown = await this.showIssue(issueKey);
+			if (shown.kind === 'bd-missing') return {kind: 'unavailable'};
+			const lineage = shown.kind === 'row' ? beadsLineage(shown.row) : null;
+			if (lineage) return {kind: 'lineage', lineage};
+			log.warn(`bd show gave no issue type for ${issueKey}`);
+		} catch (err) {
+			log.warn(
+				`Failed to read the lineage of beads issue ${issueKey}`,
+				sanitizeSubprocessError(err),
+			);
+		}
+
+		return {kind: 'unavailable'};
 	}
 
 	async getIssues(

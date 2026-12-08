@@ -86,6 +86,20 @@ export interface RailStatus {
 	hasConflict?: boolean;
 }
 
+export type IssueKind = 'epic' | 'issue';
+
+/** An issue's kind and tracker parent, as its provider reports them. */
+export type IssueLineage = {kind: IssueKind; parent: string | null};
+
+/**
+ * `unavailable`: the tracker could not be asked, or answered with something
+ * unusable. It says nothing about the issue, so it is never read as "not an
+ * epic" or "no parent".
+ */
+export type IssueLineageLookup =
+	| {kind: 'lineage'; lineage: IssueLineage}
+	| {kind: 'unavailable'};
+
 /**
  * Issue tracker provider interface (Linear, Jira, etc.)
  */
@@ -100,6 +114,13 @@ export interface IssueTrackerProvider {
 
 	/** Get a cached issue (no fetch) */
 	getIssueCached(issueKey: string): TrackerIssue | null;
+
+	/**
+	 * Asked of the tracker every time and kept apart from `TrackerIssue`: the
+	 * batch queries don't fetch these fields, so a cached issue from one of
+	 * them would answer without them.
+	 */
+	getIssueLineage(issueKey: string): Promise<IssueLineageLookup>;
 
 	/** Look up a workflow state color by state name */
 	getWorkflowStateColor(stateName: string): string | null;

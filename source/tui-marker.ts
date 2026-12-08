@@ -8,12 +8,13 @@ import {
 	ownStart,
 	withFileLock,
 } from './file-lock.ts';
+import {pathSegment} from './program-status-monitor.ts';
 
 // A running TUI records itself once it has rendered, so `pappardelle restart`
 // can tell which build came up in the pane it respawned.
 // ~/.pappardelle/repos/<repo>/restart.lock keeps two restarts of one repo's
-// TUI from overlapping, and sous-chef-wake.lock two sessions in the main
-// pane's environment from both waking the sous-chef.
+// TUI from overlapping, and wake/<supervisor>.lock two sessions in one
+// supervisor's environment from both waking it.
 
 export const DEFAULT_REPO_STATE_ROOT = path.join(
 	homedir(),
@@ -56,11 +57,17 @@ export function restartLockPath(repoStateRoot: string, repo: string): string {
 	return path.join(repoStateRoot, repo, 'restart.lock');
 }
 
-export function sousChefWakeLockPath(
+export function wakeLockPath(
 	repoStateRoot: string,
 	repo: string,
+	supervisor: string,
 ): string {
-	return path.join(repoStateRoot, repo, 'sous-chef-wake.lock');
+	return path.join(
+		repoStateRoot,
+		repo,
+		'wake',
+		`${pathSegment(supervisor)}.lock`,
+	);
 }
 
 // `holder` is null when the lock exists but its pid can't be read. `error` is
@@ -83,6 +90,19 @@ async function readLockHolder(file: string): Promise<LockHolder | null> {
 	const [pid = '', started = ''] = text.split('\n');
 	const holder = Number.parseInt(pid, 10);
 	return Number.isInteger(holder) ? {pid: holder, started} : null;
+}
+
+/** Whether a running process holds the lock at `file`. */
+export async function pidLockHeld(
+	file: string,
+	runs: HolderRuns = holderRuns,
+): Promise<boolean> {
+	try {
+		const holder = await readLockHolder(file);
+		return holder !== null && (await runs(holder));
+	} catch {
+		return false;
+	}
 }
 
 export async function tryRestartLock(

@@ -17,14 +17,45 @@ export type StateChoice =
 // and is sized one row taller for it.
 export const STATE_ROW_ONE_LINE_COLS = 40;
 
-export function closeSpaceContent(spaceName: string) {
+/** `childSpaces` are the keys of the child spaces that close with it. */
+export function closeSpaceContent(
+	spaceName: string,
+	childSpaces: readonly string[],
+) {
+	const count = childSpaces.length;
+	const closing =
+		count === 0
+			? `space ${spaceName}`
+			: `space ${spaceName} and its ${count} child ${count === 1 ? 'space' : 'spaces'}`;
 	return {
 		title: 'Close Space',
-		message: `Close space ${spaceName}?`,
-		detail: 'The worktree and git branch will remain on disk.',
-		processingMessage: `Closing space ${spaceName}…`,
+		message: `Close ${closing}?`,
+		detail:
+			count === 0
+				? 'The worktree and git branch will remain on disk.'
+				: 'The worktrees and git branches will remain on disk.',
+		processingMessage: `Closing ${closing}…`,
 		isDestructive: true,
 	};
+}
+
+/** How a Close Space dialog lists the child spaces that close with the space. */
+export type ChildRows =
+	| {kind: 'all'}
+	// The first `shown`, then one row counting the other `more`.
+	| {kind: 'some'; shown: number; more: number}
+	| {kind: 'none'};
+
+/**
+ * The child rows that fit in `available` rows. The question gives their
+ * number either way, so the list gives way before the issue state, the note
+ * and the keys do.
+ */
+export function closeChildRows(available: number, children: number): ChildRows {
+	if (children <= available) return {kind: 'all'};
+	if (available < 1) return {kind: 'none'};
+	const shown = available - 1;
+	return {kind: 'some', shown, more: children - shown};
 }
 
 const DONE_KEY = 'done';

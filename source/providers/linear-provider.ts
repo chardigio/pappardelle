@@ -4,6 +4,8 @@ import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
+	IssueLineage,
+	IssueLineageLookup,
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerProviderName,
@@ -45,6 +47,25 @@ function parseLinearIssue(raw: Record<string, unknown>): TrackerIssue {
 
 	return issue;
 }
+
+/**
+ * Linear has no epic type: an issue with sub-issues is the epic. JSON with no
+ * `children` list can't say either way, so it has no answer.
+ */
+export function linearLineage(
+	raw: Record<string, unknown>,
+): IssueLineage | null {
+	const children = (raw['children'] as {nodes?: unknown} | null | undefined)
+		?.nodes;
+	if (!Array.isArray(children)) return null;
+	const parent = (raw['parent'] as {identifier?: unknown} | null | undefined)
+		?.identifier;
+	return {
+		kind: children.length > 0 ? 'epic' : 'issue',
+		parent: typeof parent === 'string' ? parent : null,
+	};
+}
+
 export const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
 
@@ -119,6 +140,34 @@ export class LinearProvider implements IssueTrackerProvider {
 		return stdoutOf('linctl', args, outcome);
 	}
 
+	/**
+	 * One issue as `linctl issue get` prints it, or undefined when linctl
+	 * isn't installed. Throws once the retries are spent.
+	 */
+	private async readIssue(
+		issueKey: string,
+		missingWarning: string,
+	): Promise<Record<string, unknown> | undefined> {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				const output = await this.runLinctl(
+					['issue', 'get', issueKey, '--json'],
+					10_000,
+					missingWarning,
+				);
+				return output === undefined
+					? undefined
+					: (JSON.parse(output) as Record<string, unknown>);
+			} catch (err) {
+				if (attempt === MAX_RETRIES) throw err;
+				log.debug(
+					`linctl issue get ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
+				);
+				await this.sleepFn(RETRY_DELAY_MS);
+			}
+		}
+	}
+
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
 		if (this.linctlMissing) {
 			return this.issueCache.get(issueKey)?.issue ?? null;
@@ -136,42 +185,47 @@ export class LinearProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				const output = await this.runLinctl(
-					['issue', 'get', issueKey, '--json'],
-					10_000,
-					'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
-				);
-				if (output === undefined) {
-					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
-					return null;
-				}
-
-				const raw = JSON.parse(output) as Record<string, unknown>;
+		try {
+			const raw = await this.readIssue(
+				issueKey,
+				'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
+			);
+			if (raw) {
 				const issue = parseLinearIssue(raw);
 				this.issueCache.set(issueKey, {issue, timestamp: Date.now()});
 				this.stateColors.update(issue.state.name, issue.state.color);
 				log.debug(`Fetched issue ${issueKey}: ${issue.title}`);
 				return issue;
-			} catch (err) {
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Fetch issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
 			}
+		} catch (err) {
+			log.warn(
+				`Failed to fetch issue ${issueKey} after ${MAX_RETRIES} attempts`,
+				sanitizeSubprocessError(err),
+			);
 		}
 
-		log.warn(
-			`Failed to fetch issue ${issueKey} after ${MAX_RETRIES} attempts`,
-			sanitizeSubprocessError(lastError),
-		);
 		this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
 		return null;
+	}
+
+	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
+		try {
+			const raw = await this.readIssue(
+				issueKey,
+				'linctl binary not found on PATH — Linear lineage reading disabled. Install linctl or check your PATH.',
+			);
+			if (!raw) return {kind: 'unavailable'};
+			const lineage = linearLineage(raw);
+			if (lineage) return {kind: 'lineage', lineage};
+			log.warn(`linctl listed no children for ${issueKey}`);
+		} catch (err) {
+			log.warn(
+				`Failed to read the lineage of issue ${issueKey}`,
+				sanitizeSubprocessError(err),
+			);
+		}
+
+		return {kind: 'unavailable'};
 	}
 
 	async getIssues(

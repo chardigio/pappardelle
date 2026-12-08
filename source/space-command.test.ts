@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {readStatus, tmuxBackendOver} from '../test/helpers/tmux-status.ts';
@@ -18,6 +19,7 @@ import {
 	recordAgentSessions,
 } from '../test/helpers/state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
+import type {ConfigLoad} from './config.ts';
 import {createBackend, readBackendEnv} from './backends.ts';
 import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {
@@ -154,6 +156,7 @@ function deps(
 		gitBranch: async directory =>
 			directory === MAIN_ROOT ? 'master' : path.basename(directory),
 		resolveKey: async raw => raw,
+		config: async () => ({kind: 'missing'}),
 		out: text => out.push(text),
 		err: text => err.push(text),
 		...rest,
@@ -353,6 +356,130 @@ test('a socket path is passed with -S', async () => {
 		'tmux.socket': '/tmp/inner.sock',
 	});
 });
+
+storeTest(
+	'a child names its parent while the parent is open, and nothing once it closes',
+	async state => {
+		await openSpace(state, 'STA-1');
+		await openSpace(state, 'STA-2');
+		await state.daos.spaceParents.record({
+			key: 'STA-2',
+			parent: 'STA-1',
+			baseBranch: 'STA-1',
+		});
+		const parent = async (key: string) => {
+			const result = await run(['get', key, '--field', 'parent'], deps(state));
+			return result.stdout;
+		};
+
+		expect(await parent('STA-2')).toBe('STA-1');
+		expect(await parent('STA-1')).toBe('');
+		await state.daos.registry.remove('STA-1');
+		expect(await parent('STA-2')).toBe('');
+	},
+);
+
+const NO_CONFIG: ConfigLoad = {kind: 'missing'};
+
+/** `key`'s role and launch prompt, as `space get` prints them under `load`. */
+async function launchFields(
+	state: TestState,
+	key: string,
+	load = NO_CONFIG,
+): Promise<unknown> {
+	const result = await run(
+		['get', key, '--field', 'role', '--field', 'launchPrompt'],
+		deps(state, {config: async () => load}),
+	);
+	return JSON.parse(result.stdout);
+}
+
+const valid = (config: Parameters<typeof testConfig>[0]): ConfigLoad => ({
+	kind: 'valid',
+	config: testConfig(config),
+});
+
+storeTest(
+	'a space says what it is and the prompt that launches it: only the sous-chef and a line cook open on a skill',
+	async state => {
+		for (const key of ['main', 'STA-1', 'STA-2', 'STA-3'])
+			await openSpace(state, key);
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		await state.daos.spaceParents.record({
+			key: 'STA-2',
+			parent: 'STA-1',
+			baseBranch: 'STA-1',
+		});
+		const sousChefMode = valid({sous_chef: {enabled: true}});
+
+		expect(await launchFields(state, 'main', sousChefMode)).toStrictEqual({
+			role: 'sous-chef',
+			launchPrompt: '/sous-chef',
+		});
+		expect(await launchFields(state, 'main')).toStrictEqual({
+			role: 'worker',
+			launchPrompt: null,
+		});
+		expect(await launchFields(state, 'STA-1', sousChefMode)).toStrictEqual({
+			role: 'line-cook',
+			launchPrompt: '/line-cook',
+		});
+		expect(await launchFields(state, 'STA-2', sousChefMode)).toStrictEqual({
+			role: 'child',
+			launchPrompt: null,
+		});
+		expect(await launchFields(state, 'STA-3', sousChefMode)).toStrictEqual({
+			role: 'worker',
+			launchPrompt: null,
+		});
+	},
+);
+
+storeTest(
+	"a line cook's launch prompt is written the way its agent takes a skill, and an agent that takes no first prompt has none",
+	async state => {
+		await openSpace(state, 'STA-1');
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		const on = (command: string) =>
+			launchFields(
+				state,
+				'STA-1',
+				valid({agent_profile: 'a', agent_profiles: {a: {command}}}),
+			);
+
+		expect(await on('codex')).toStrictEqual({
+			role: 'line-cook',
+			launchPrompt: '$line-cook',
+		});
+		expect(await on('pi')).toStrictEqual({
+			role: 'line-cook',
+			launchPrompt: null,
+		});
+	},
+);
+
+storeTest(
+	'an invalid config holds a launch prompt back, and a space whose role no config decides never reads it',
+	async state => {
+		await openSpace(state, 'STA-1');
+		await openSpace(state, 'STA-2');
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		expect(
+			await launchFields(state, 'STA-1', {kind: 'invalid', errors: ['bad']}),
+		).toStrictEqual({role: 'line-cook', launchPrompt: null});
+
+		expect(
+			await run(
+				['get', 'STA-2', '--field', 'role'],
+				deps(state, {
+					config() {
+						throw new Error('read the config');
+					},
+				}),
+			),
+		).toStrictEqual({code: 0, stdout: 'worker', stderr: ''});
+	},
+);
 
 storeTest(
 	'an unregistered key with a live agent session is starting',
@@ -882,6 +1009,8 @@ function cli() {
 		'builtin-agents.json',
 		'companion-rules.txt',
 		'messaging-rules.txt',
+		'report-to-rules.txt',
+		'line-cook-rules.txt',
 	])
 		fs.copyFileSync(
 			path.join(projectRoot, 'scripts', imported),

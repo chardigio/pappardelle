@@ -13,11 +13,23 @@ import type {
 } from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
 import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
-import {getMainRepoRoot, getRepoName} from './config.ts';
+import {
+	DEFAULT_RESOLVED_AGENT_PROFILE,
+	getMainRepoRoot,
+	getRepoName,
+	getSpaceAgentProfile,
+	readConfig,
+	roleLaunch,
+	sousChefLaunch,
+	type ConfigLoad,
+} from './config.ts';
+import {inlineConfigErrors} from './config-errors.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {PipelineStatus} from './providers/types.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import type {SpacePhase} from './space-registry.ts';
+import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceState} from './space-state.ts';
 import {
 	callerSpace,
@@ -25,6 +37,7 @@ import {
 	type CheckoutLookup,
 } from './space-target.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {parentOf} from './station.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
 import {readProcess} from './subprocess.ts';
@@ -52,6 +65,11 @@ export type SpaceRecord = {
 	key: string;
 	/** `closed` when the space is not open but its state is still stored. */
 	phase: SpacePhase | 'closed';
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
+	role: SpaceRole;
+	/** The first prompt its role launches its agent on, at every launch. */
+	launchPrompt: string | null;
 	title: string | null;
 	/** Null, as `tmux` is, for a space closed before identities were stored. */
 	worktreePath: string | null;
@@ -99,6 +117,7 @@ export type SpaceLookup =
 export type SpaceDaos = Pick<
 	StateDaos,
 	| 'registry'
+	| 'spaceParents'
 	| 'spaceIdentities'
 	| 'spaceState'
 	| 'agentSessions'
@@ -119,6 +138,8 @@ export type SpaceCommandDeps = {
 	gitBranch: (directory: string) => Promise<string | null>;
 	/** A typed issue key as Pappardelle normalizes it. */
 	resolveKey: (raw: string) => Promise<string>;
+	/** The config, read only for a space whose role or prompt depends on it. */
+	config: () => Promise<ConfigLoad>;
 	out: (text: string) => void;
 	err: (text: string) => void;
 };
@@ -163,6 +184,34 @@ function statusOf(info: ProgramStatusInfo | null): SpaceStatus | null {
 }
 
 /**
+ * What a space is to the others, and the prompt that role launches its agent
+ * on. Only main's role and a line cook's prompt depend on the config; an
+ * invalid one holds the prompt back, as it does the launch.
+ */
+async function roleOf(
+	key: string,
+	state: SpaceState | null,
+	parent: string | null,
+	readConfig: () => Promise<ConfigLoad>,
+): Promise<Pick<SpaceRecord, 'role' | 'launchPrompt'>> {
+	const marks = {lineCook: state?.lineCook === true, parent};
+	const load =
+		key === MAIN_WORKTREE_KEY || marks.lineCook
+			? await readConfig()
+			: undefined;
+	const config = load?.kind === 'valid' ? load.config : null;
+	const role = spaceRole(key, sousChefLaunch(config) !== undefined, marks);
+	if (!load || load.kind === 'invalid') return {role, launchPrompt: null};
+	const profile = config
+		? getSpaceAgentProfile(config, key, state)
+		: DEFAULT_RESOLVED_AGENT_PROFILE;
+	return {
+		role,
+		launchPrompt: roleLaunch(role, config, profile).prompt ?? null,
+	};
+}
+
+/**
  * How a record reads what runs: for one space on its own, or for each space
  * from one listing of the repo's agents and one of the tmux panes.
  */
@@ -202,6 +251,8 @@ export async function spaceRecord(
 		identityLookup.kind === 'identity' ? identityLookup.identity : null;
 	const phase = await storedPhase(space, daos, backend, state);
 	if (phase.kind !== 'phase') return phase;
+	const stations = readStations(daos);
+	if (stations.kind === 'unreadable') return stations;
 	const agentSessions = groups.has('agentSessions')
 		? daos.agentSessions.sessions(key)
 		: {kind: 'sessions' as const, sessions: {}};
@@ -228,12 +279,15 @@ export async function spaceRecord(
 		);
 	}
 
+	const parent = parentOf(stations.stations, key);
 	return {
 		kind: 'space',
 		record: {
 			repo,
 			key,
 			phase: phase.phase,
+			parent,
+			...(await roleOf(key, state, parent, deps.config)),
 			title: state?.issueTitle ?? null,
 			worktreePath: identity?.worktreePath ?? null,
 			branch,
@@ -269,6 +323,9 @@ const SCHEMA: SchemaNode = {
 	repo: STORED,
 	key: STORED,
 	phase: STORED,
+	parent: STORED,
+	role: STORED,
+	launchPrompt: STORED,
 	title: STORED,
 	worktreePath: STORED,
 	branch: 'branch',
@@ -628,7 +685,19 @@ export function defaultSpaceCommandDeps(options: {
 	const {repo, resolveKey, backendName} = options;
 	const daos = stateDaosByRepo();
 	const backends = new Map<string, Promise<SpaceBackend>>();
+	let load: Promise<ConfigLoad> | undefined;
 	return {
+		async config() {
+			load ??= (async () => {
+				const read = await readConfig();
+				if (read.kind === 'invalid')
+					console.error(
+						`.pappardelle.yml is invalid: ${inlineConfigErrors(read.errors)}`,
+					);
+				return read;
+			})();
+			return load;
+		},
 		checkout: () =>
 			readCheckout({
 				repoName: repo === undefined ? getRepoName : () => repo,

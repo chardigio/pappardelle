@@ -86,7 +86,8 @@ const verbs: Record<string, Verb> = {
 	 * `--created-issue` says this run created the space's issue,
 	 * `--profile <name>` is the profile the space was created or reopened with,
 	 * `--title=<title>` is the issue's title as idow read it from the tracker,
-	 * and `--fresh` says the space's key has no earlier conversation to resume.
+	 * `--fresh` says the space's key has no earlier conversation to resume,
+	 * and `--line-cook` marks the space a line cook.
 	 */
 	async 'prepare-space'(args) {
 		const {values, positionals} = parseArgs({
@@ -103,6 +104,7 @@ const verbs: Record<string, Verb> = {
 				profile: {type: 'string'},
 				title: {type: 'string'},
 				fresh: {type: 'boolean'},
+				'line-cook': {type: 'boolean'},
 			},
 		});
 		const [key] = positionals;
@@ -141,6 +143,7 @@ const verbs: Record<string, Verb> = {
 		const patch = {
 			...(values.profile === undefined ? {} : {profile: values.profile}),
 			...(values.title === undefined ? {} : {issueTitle: values.title}),
+			...(values['line-cook'] ? {lineCook: true} : {}),
 		};
 		if (Object.keys(patch).length > 0) await daos.spaceState.write(key, patch);
 
