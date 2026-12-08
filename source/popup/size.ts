@@ -7,10 +7,10 @@ import {
 } from '../components/help-rows.ts';
 import {formatVersionLine} from '../help-version-line.ts';
 import {
-	closeChildRows,
+	closeLayout,
 	closeSpaceContent,
 	STATE_ROW_ONE_LINE_COLS,
-	type ChildRows,
+	type CloseLayout,
 } from '../close-state-choice.ts';
 import {agentPickerHeight, agentPickerWidth} from '../agent-profile-picker.ts';
 import {
@@ -85,21 +85,21 @@ export function dialogRowWidth(area: PopupSize): number {
 }
 
 /**
- * How a Close Space dialog drawn in `area` lists its `children` child spaces.
- * Counted as the popup is sized, for the state row either way, and with the
- * dialog's blank rows given up: its spacing goes before a child row does.
+ * How a Close Space dialog drawn in `area` lists its `children` child spaces
+ * and spaces its sections. Counted as the popup is sized, for the state row
+ * either way.
  */
-export function closeSpaceChildRows(
+export function closeSpaceLayout(
 	content: ConfirmPopupProps,
 	children: number,
 	area: PopupSize,
-): ChildRows {
+): CloseLayout {
 	const inner = dialogRowWidth(area);
 	const controls =
 		VERTICAL_CHROME +
 		confirmTextRows(content, inner, CLOSE_SPACE_HINT) +
 		closeStateRows(inner);
-	return closeChildRows(area.height - controls, children);
+	return closeLayout(area.height - controls, children);
 }
 
 export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {

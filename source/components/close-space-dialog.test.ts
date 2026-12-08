@@ -190,8 +190,8 @@ test('child spaces that do not fit the rail collapse into a count under the ones
 		'kid-1 Step 1',
 		'kid-2 Step 2',
 		'kid-3 Step 3',
-		'kid-4 Step 4',
-		'+5 more',
+		'+6 more',
+		'',
 	]);
-	expect(frame).not.toContain('kid-5');
+	expect(frame).not.toContain('kid-4');
 });

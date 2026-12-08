@@ -193,7 +193,7 @@ import {
 	succeeded,
 } from './subprocess.ts';
 import {decideOpen, idowOpenFlags, runGit} from './open-space-command.ts';
-import {describeOpenRefusal} from './supervise-format.ts';
+import {describeOpenRefusal, describeOrdinaryOpen} from './supervise-format.ts';
 import {LatestTask} from './latest-task.ts';
 import {
 	sendToSelectedAgent,
@@ -2383,7 +2383,9 @@ export default function App({
 			void scheduleWorkspaceStart(
 				startupQueue,
 				async () => {
-					// Asks the tracker, so it waits until the pending row is up.
+					// Asks the tracker, so it waits until the pending row is up. The
+					// config is read now, as idow and the agent's launch read it.
+					const load = await readConfig();
 					const decision = await decideOpen(
 						{
 							opener: {kind: 'user'},
@@ -2391,7 +2393,9 @@ export default function App({
 								? {issueKey: pending.name, parent: null}
 								: {issueKey: null, parent: null}),
 							lineCook: false,
-							sousChefEnabled: configMemo?.sous_chef?.enabled === true,
+							sousChefEnabled:
+								load.kind === 'valid' &&
+								load.config.sous_chef?.enabled === true,
 						},
 						{daos, tracker: createIssueTracker(), git: runGit},
 					);
@@ -2437,6 +2441,12 @@ export default function App({
 						);
 					}
 
+					const notice =
+						decision.kind === 'ordinary'
+							? describeOrdinaryOpen(decision.why, pending.name)
+							: null;
+					if (notice) setHeaderWithTimeout(notice, 5000);
+
 					await (spaceKey && options?.select
 						? selectWhenListed(spaceKey, loadSpaces)
 						: loadSpaces());
@@ -2463,14 +2473,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[
-			startupQueue,
-			loadSpaces,
-			setHeaderWithTimeout,
-			selectWhenListed,
-			daos,
-			configMemo,
-		],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, selectWhenListed, daos],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues

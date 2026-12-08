@@ -16,7 +16,7 @@ import {
 	type StateChoice,
 } from '../close-state-choice.ts';
 import {
-	closeSpaceChildRows,
+	closeSpaceLayout,
 	dialogRowWidth,
 	type PopupSize,
 } from '../popup/size.ts';
@@ -148,7 +148,8 @@ export default function CloseSpaceDialog({
 	});
 
 	const content = closeSpaceContent(spaceName, childSpaces);
-	const rows = closeSpaceChildRows(content, childSpaces.length, area);
+	const layout = closeSpaceLayout(content, childSpaces.length, area);
+	const rows = layout.children;
 	const widthMethod = useWidthMethod();
 	const skinToneWide = useTmuxSkinToneWide();
 	const listed =
@@ -191,6 +192,7 @@ export default function CloseSpaceDialog({
 			<ConfirmDialog
 				{...content}
 				isFullHeight={isFullHeight}
+				hasGaps={layout.gaps}
 				onConfirm={async () => onConfirm()}
 				onCancel={onCancel}
 			>
@@ -203,6 +205,7 @@ export default function CloseSpaceDialog({
 		<ConfirmDialog
 			{...content}
 			isFullHeight={isFullHeight}
+			hasGaps={layout.gaps}
 			hint={
 				<text {...dimText()}>
 					<span fg={terminalColor('cyan')}>←/→</span> change state ·{' '}
@@ -236,7 +239,7 @@ export default function CloseSpaceDialog({
 					‹ {choiceLabel(selected)} ›
 				</text>
 			</box>
-			<Gap />
+			{layout.gaps && <Gap />}
 		</ConfirmDialog>
 	);
 }

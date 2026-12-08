@@ -1009,6 +1009,16 @@ test('getIssueLineage is unavailable when bd show keeps failing', async () => {
 	expect(calls.length).toBe(MAX_RETRIES);
 });
 
+test('getIssueLineage reports an issue bd has none of, after one attempt', async () => {
+	const {provider, calls} = providerReturning(
+		exited(1, 'Error: no issues found matching the provided IDs\n'),
+	);
+	expect(await provider.getIssueLineage('qa-c99')).toStrictEqual({
+		kind: 'not-found',
+	});
+	expect(calls.length).toBe(1);
+});
+
 test('getIssueLineage is unavailable without bd, after one attempt', async () => {
 	const {provider, calls} = providerReturning(NOT_FOUND);
 	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
