@@ -5,7 +5,6 @@
 
 import {mkdirSync, rmSync, statSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as sleep} from 'node:timers/promises';
 
 const LOCK_TIMEOUT_MS = 2_000;
 const STALE_LOCK_MS = 10_000;
@@ -84,7 +83,7 @@ export async function withFileLock<T>(
 			break;
 		}
 
-		await sleep(delayMs);
+		await Bun.sleep(delayMs);
 		delayMs = Math.min(40, delayMs * 2);
 	}
 

@@ -165,9 +165,7 @@ async function finish(status: number): Promise<never> {
 		.then(() => {});
 	await Promise.race([
 		Promise.all([lastSend, drop]),
-		new Promise<void>(resolve => {
-			setTimeout(resolve, LAST_SEND_WAIT_MS);
-		}),
+		Bun.sleep(LAST_SEND_WAIT_MS),
 	]);
 	client.close();
 	setTerminalModes('sane');

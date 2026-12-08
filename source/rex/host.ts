@@ -11,7 +11,6 @@
 // reconciliation (including stacked <-> side-by-side rebuilds), user border
 // drag detection, and the full companion grid + side-split layout.
 
-import {setTimeout as delay} from 'node:timers/promises';
 import {ensuredRunning} from '../agent-launch.ts';
 import type {
 	CompanionListing,
@@ -493,7 +492,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			) {
 				const deadline = Date.now() + 600;
 				while (Date.now() < deadline) {
-					await delay(25);
+					await Bun.sleep(25);
 					const polled = await readBlockSize(sessionId, railBlockId, client);
 					if (!polled.ok) break;
 					railSize = polled;
