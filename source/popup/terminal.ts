@@ -14,6 +14,7 @@ import tty from 'node:tty';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
 import {
+	neverStarted,
 	ProcessError,
 	processFailure,
 	runProcess,
@@ -247,7 +248,7 @@ export async function openPopupTerminal(
 	});
 	const closed = runProcess('tmux', tmuxArgv(args), {output: 'ignore'}).then(
 		popup => {
-			if (popup.kind === 'not-found' || popup.kind === 'spawn-failed')
+			if (neverStarted(popup))
 				log.warn('display-popup failed', new ProcessError('tmux', args, popup));
 			isPopupOpen = false;
 		},

@@ -20,6 +20,7 @@ import {createLogger} from './logger.ts';
 import {
 	commandFailedMessage,
 	exitCode,
+	neverStarted,
 	runProcessSync,
 	type ProcessOutcome,
 } from './subprocess.ts';
@@ -102,7 +103,7 @@ export type TmuxSessionDeps = {
 };
 
 function exitCodeOf(result: ProcessOutcome): number {
-	if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+	if (neverStarted(result)) {
 		console.error(
 			`Could not run tmux: ${commandFailedMessage('tmux', [], result)}`,
 		);
