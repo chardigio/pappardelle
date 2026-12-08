@@ -160,9 +160,10 @@ if (testsExit === 0 && leaks.length > 0) {
 }
 
 // Like the tmux guard's, a refusal fails even a run that already failed.
-const hcRefusals = fs.existsSync(hcGuard.refusals)
-	? fs.readFileSync(hcGuard.refusals, 'utf8').trim()
+const hcRefusalText = (await Bun.file(hcGuard.refusals).exists())
+	? await Bun.file(hcGuard.refusals).text()
 	: '';
+const hcRefusals = hcRefusalText.trim();
 if (hcRefusals) {
 	console.error(
 		`The test hc guard refused hc, herdr or herdr-app calls outside the run tmpdir. Give each test an isolated core with HC_SOCKET under its tempDir():\n${hcRefusals}`,

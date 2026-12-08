@@ -4,13 +4,7 @@
 // base branch's copy: git show <base>:source/logger.ts > /some/dir/logger.ts
 // Usage: bun scripts/benchmarks/logger-cost.ts <path/to/logger.ts>
 import {spawnSync} from 'node:child_process';
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-} from 'node:fs';
+import {mkdirSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
@@ -43,8 +37,12 @@ async function measure(loggerPath: string) {
 	await Bun.sleep(500);
 
 	const logDir = path.join(homedir(), '.pappardelle', 'logs');
-	const written = readdirSync(logDir)
-		.map(file => readFileSync(path.join(logDir, file), 'utf8'))
+	const logs = await Promise.all(
+		readdirSync(logDir).map(async file =>
+			Bun.file(path.join(logDir, file)).text(),
+		),
+	);
+	const written = logs
 		.join('')
 		.split('\n')
 		.filter(line => line.includes('[bench]')).length;
