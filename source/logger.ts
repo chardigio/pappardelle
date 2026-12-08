@@ -187,8 +187,8 @@ export function createLogSink({
 			lines++;
 		}
 
-		const text =
-			(stream.tornTail ? '\n' : '') + stream.queue.slice(0, lines).join('');
+		const prefix = stream.tornTail ? '\n' : '';
+		const text = prefix + stream.queue.slice(0, lines).join('');
 		stream.inFlight = lines;
 		const sizeBefore = fstatSync(stream.fd).size;
 		try {
@@ -197,14 +197,21 @@ export function createLogSink({
 		} catch {
 			stream.inFlight = 0;
 			// A FileSink does not say how much of a failed write reached the file.
-			// If the file is no longer than before, nothing did, and the lines stay
-			// queued. Otherwise writing them again could write a line twice, so
-			// they count as dropped, and the file may end in half a line.
-			if (fstatSync(stream.fd).size !== sizeBefore) {
-				remove(stream, 0, lines);
-				dropped += lines;
-				stream.tornTail = true;
+			// No more of it did than the file grew by, so the lines that start
+			// beyond that stay queued. Writing the ones before it again could
+			// write a line twice, so they count as dropped, and the file may end
+			// in half a line.
+			const grown = fstatSync(stream.fd).size - sizeBefore;
+			let unknown = 0;
+			let start = prefix.length;
+			while (unknown < lines && start < grown) {
+				start += Buffer.byteLength(stream.queue[unknown]!);
+				unknown++;
 			}
+
+			remove(stream, 0, unknown);
+			dropped += unknown;
+			if (grown > 0) stream.tornTail = true;
 
 			markIdle(stream);
 			retryLater();

@@ -840,10 +840,12 @@ function limitLine(index: number): string {
 	return `2026-10-05T12:00:00.000Z [INFO ] [test] line ${index} ${'x'.repeat(50)}`;
 }
 
-// Runs a sink in a child whose files cannot grow past 8 KiB, which is how a
-// write to a real file is made to fail. Linux writes up to the limit and fails
-// the rest, so a write can land in part. `makeRoom()` empties the file, as
-// freed disk space would let it grow again, and keeps what it held as `atLimit`.
+// Runs a sink in a child whose files cannot grow past a few KiB, which is how
+// a write to a real file is made to fail. `fill(room)` pads the file up to
+// `room` bytes short of the limit, whatever the limit comes to in this shell.
+// Linux writes up to the limit and fails the rest, so a write can land in
+// part. `makeRoom()` empties the file, as freed disk space would let it grow
+// again, and keeps what it held as `atLimit`.
 function runAtFileSizeLimit(script: string): {atLimit: string; after: string} {
 	const dir = makeLogDir();
 	const child = spawnSync(
@@ -852,7 +854,7 @@ function runAtFileSizeLimit(script: string): {atLimit: string; after: string} {
 			'-c',
 			'ulimit -f 16 && trap "" XFSZ && exec "$@"',
 			'sh',
-			...childArgv(`const {closeSync, openSync, readFileSync, truncateSync, writeSync} = await import('node:fs');
+			...childArgv(`const {closeSync, openSync, readFileSync, statSync, truncateSync, writeSync} = await import('node:fs');
 const file = ${JSON.stringify(path.join(dir, 'pappardelle-2026-10-05.log'))};
 const retries = [];
 const sink = createLogSink({
@@ -864,7 +866,7 @@ const entry = (message, level = 'info') => ({timestamp: '2026-10-05T12:00:00.000
 const write = (from, to) => {
 	for (let i = from; i < to; i++) sink.write(entry('line ' + i + ' ' + 'x'.repeat(50)));
 };
-const fill = () => {
+const fill = (room = 0) => {
 	const fd = openSync(file, 'a');
 	for (const padding of ['\\n'.repeat(512), '\\n']) {
 		for (;;) {
@@ -872,6 +874,7 @@ const fill = () => {
 		}
 	}
 	closeSync(fd);
+	truncateSync(file, statSync(file).size - room);
 };
 let atLimit;
 const makeRoom = async () => {
@@ -880,6 +883,8 @@ const makeRoom = async () => {
 	truncateSync(file, 0);
 };
 const retry = () => retries.shift()();
+// Room for two lines and half of a third.
+const ROOM = ${Math.floor(2.5 * (limitLine(0).length + 1))};
 ${script}
 await sink.settle();
 console.log(JSON.stringify({atLimit, after: readFileSync(file, 'utf8')}));`),
@@ -918,46 +923,68 @@ function expectNoLineTwiceOrJoined(
 		expect(missing.some(i => limitLine(i).startsWith(fragment))).toBe(true);
 	}
 
-	// A kernel that refuses the whole write instead never cuts a line.
-	if (process.platform === 'linux') expect(fragments.length).toBe(1);
 	return missing.length;
 }
 
+// Linux cuts a write at the limit; a kernel that refuses the whole write
+// instead never cuts a line.
+const CUT_LINES = process.platform === 'linux' ? 1 : 0;
+
 test('a queued write that fails partway writes no line twice and counts the lines it may have lost', () => {
-	const {atLimit, after} = runAtFileSizeLimit(`write(0, 120);
+	const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
+write(0, 30);
 await makeRoom();
 retry();
-write(120, 130);`);
+write(30, 40);`);
 	const pieces = sortPieces(atLimit + after);
-	const missing = expectNoLineTwiceOrJoined(pieces, 130);
+	const missing = expectNoLineTwiceOrJoined(pieces, 40);
 
-	// Every line of the write that failed counts, whether or not it landed.
+	// The lines after the cut are written once there is room. The count takes
+	// in the lines before it too: nothing says they landed.
+	expect(pieces.fragments.length).toBe(CUT_LINES);
+	expect(missing).toBe(CUT_LINES);
 	expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
 	expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
 });
 
+test('a queued write cut between two lines loses none', () => {
+	const {atLimit, after} =
+		runAtFileSizeLimit(`fill(${2 * (limitLine(0).length + 1)});
+write(0, 30);
+await makeRoom();
+retry();`);
+	const pieces = sortPieces(atLimit + after);
+
+	expect(expectNoLineTwiceOrJoined(pieces, 30)).toBe(0);
+	expect(pieces.fragments).toStrictEqual([]);
+});
+
 test('lines lost by the last queued write are reported once there is room, with nothing more logged', () => {
-	const {atLimit, after} = runAtFileSizeLimit(`write(0, 90);
+	const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
+write(0, 3);
 await sink.settle();
 retry();
 await makeRoom();
 retry();`);
 	const pieces = sortPieces(atLimit + after);
-	const missing = expectNoLineTwiceOrJoined(pieces, 90);
+	const missing = expectNoLineTwiceOrJoined(pieces, 3);
 
+	expect(pieces.fragments.length).toBe(CUT_LINES);
 	expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
 	expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
 });
 
 test('a flush that fails partway keeps the lines that did not land and counts the one cut short', () => {
-	const {atLimit, after} = runAtFileSizeLimit(`write(0, 120);
+	const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
+write(0, 30);
 sink.flushSync();
 await makeRoom();
 sink.flushSync();
-write(120, 130);`);
+write(30, 40);`);
 	const pieces = sortPieces(atLimit + after);
-	const missing = expectNoLineTwiceOrJoined(pieces, 130);
+	const missing = expectNoLineTwiceOrJoined(pieces, 40);
 
+	expect(pieces.fragments.length).toBe(CUT_LINES);
 	expect(pieces.dropped).toBe(missing);
 });
 
