@@ -425,13 +425,15 @@ async function agyRules(launch: AgentLaunchInputs['launch']): Promise<string> {
 
 test("a child's agy rules send its reports to its parent, never the sous-chef", async () => {
 	const rules = await agyRules({rules: true, role: 'child', parent: 'K-0'});
-	expect(rules).toContain('Update `K-0` with `space_message` when');
+	expect(rules).toContain(
+		'Update `K-0` when blocked, done, opening a PR or changing plan.',
+	);
 	expect(rules).not.toContain('sous-chef');
 });
 
 test("a line cook's agy rules point it at its skill, and to the sous-chef only when sous-chef mode is on", async () => {
 	expect(await agyRules({rules: true, role: 'line-cook'})).toContain(
-		'You are a line cook: follow /line-cook. When sous-chef mode is on: Update `sous-chef` with `space_message` when you are blocked, finish, open a PR or change plan.',
+		'You are a line cook: follow /line-cook. When sous-chef mode is on: Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
 	);
 });
 
