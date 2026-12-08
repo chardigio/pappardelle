@@ -10,7 +10,7 @@ import {readCommitSha, resolveDisplayVersion} from './update-check.ts';
 test('what the rail reads from git, ps and bd keeps its timers running while they are slow', async () => {
 	const bin = tempDir('pappardelle-slow-commands-');
 	for (const command of ['git', 'ps', 'bd'])
-		fs.writeFileSync(path.join(bin, command), '#!/bin/sh\nsleep 0.2\n', {
+		fs.writeFileSync(path.join(bin, command), '#!/bin/sh\nsleep 0.3\n', {
 			mode: 0o755,
 		});
 	setTestEnv('PATH', `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`);
@@ -29,7 +29,7 @@ test('what the rail reads from git, ps and bd keeps its timers running while the
 		return ticks;
 	};
 
-	// Each waits 200 ms on its command; a blocking call would leave no ticks.
+	// Each waits 300 ms on its command; a blocking call would leave no ticks.
 	for (const read of [
 		async () => readCommitSha(repo),
 		async () => resolveDisplayVersion(repo, repo),
