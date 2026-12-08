@@ -34,7 +34,7 @@ export async function quitTui(
 		if (statusReporter.clear())
 			await Promise.race([
 				rendererOutput(renderer)?.idle(),
-				delay(QUIT_REPORT_DRAIN_MS),
+				Bun.sleep(QUIT_REPORT_DRAIN_MS),
 			]);
 		if (!renderer.isDestroyed) renderer.destroy();
 		if (!layout) return;

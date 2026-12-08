@@ -1,7 +1,6 @@
 // The tmux runtime: a space's agent and companion as sessions on the inner
 // tmux server, answering through the port's outcomes.
 
-import {setTimeout as delay} from 'node:timers/promises';
 import {named} from './agent-keys.ts';
 import type {
 	AgentFacts,
@@ -315,7 +314,7 @@ export function liveSpaceKeys(
 
 export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const {identities, runners, place, status} = deps;
-	const sleep = deps.sleep ?? delay;
+	const sleep = deps.sleep ?? Bun.sleep;
 	const send: SendTmuxRunner = runners.send ?? runners.inner;
 	// The rail's last look at each space's status pane, by space key.
 	const seen = new Map<string, SeenPane>();

@@ -14,7 +14,6 @@ import {
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
-import {setTimeout as sleep} from 'node:timers/promises';
 
 const BURSTS = 20;
 const LINES_PER_BURST = 250;
@@ -37,11 +36,11 @@ async function measure(loggerPath: string) {
 		}
 
 		burstMs.push(performance.now() - start);
-		await sleep(FRAME_MS);
+		await Bun.sleep(FRAME_MS);
 	}
 
 	delay.disable();
-	await sleep(500);
+	await Bun.sleep(500);
 
 	const logDir = path.join(homedir(), '.pappardelle', 'logs');
 	const written = readdirSync(logDir)

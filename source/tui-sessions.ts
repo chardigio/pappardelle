@@ -3,7 +3,6 @@ import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {sameFile} from './same-file.ts';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {
 	clearRailPassthroughArgs,
 	clearSousChefKeyArgs,
@@ -247,7 +246,7 @@ async function waitForTuiMarker(
 		}
 
 		if (Date.now() >= deadline) return {status: 'timeout'};
-		await delay(timing.pollMs);
+		await Bun.sleep(timing.pollMs);
 	}
 }
 
@@ -268,7 +267,7 @@ export async function restartAndVerifyTui(
 			return false;
 		}
 
-		await delay(timing.pollMs);
+		await Bun.sleep(timing.pollMs);
 		lock = tryRestartLock(deps.repoStateRoot, tui.repo);
 	}
 

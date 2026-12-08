@@ -1,7 +1,6 @@
 import {mkdir, open, stat, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import type {SpaceRef} from './backend-port.ts';
 import {pathSegment} from './program-status-monitor.ts';
 import {processIsAlive} from './tui-marker.ts';
@@ -72,7 +71,7 @@ export async function withSendLock<T>(
 			);
 		}
 
-		await delay(25);
+		await Bun.sleep(25);
 	}
 
 	try {
