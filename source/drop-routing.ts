@@ -96,9 +96,7 @@ export function routeDrops(
 		event.preventDefault();
 		const {bytes, metadata} = event;
 		void (async () => {
-			await new Promise(resolve => {
-				setTimeout(resolve, POINTER_SETTLE_MS);
-			});
+			await Bun.sleep(POINTER_SETTLE_MS);
 			const target = await pointerPane();
 			if (target && target !== paneId) {
 				await tmux([

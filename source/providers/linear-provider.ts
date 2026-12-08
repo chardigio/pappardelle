@@ -48,12 +48,6 @@ function parseLinearIssue(raw: Record<string, unknown>): TrackerIssue {
 export const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
 
-async function defaultSleep(ms: number): Promise<void> {
-	return new Promise(resolve => {
-		setTimeout(resolve, ms);
-	});
-}
-
 export type CliExecutor = (
 	command: string,
 	args: string[],
@@ -101,7 +95,7 @@ export class LinearProvider implements IssueTrackerProvider {
 		graphql?: LinearGraphQLClient,
 	) {
 		this.execCli = execCli ?? readProcess;
-		this.sleepFn = sleepFn ?? defaultSleep;
+		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.graphql = graphql;
 	}

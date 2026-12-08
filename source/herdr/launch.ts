@@ -228,10 +228,7 @@ export function herdrServerStarter({
 	rpc,
 	env,
 	now = Date.now,
-	sleep = async ms =>
-		new Promise(resolve => {
-			setTimeout(resolve, ms);
-		}),
+	sleep = Bun.sleep,
 }: {
 	session: string | null;
 	rpc: HerdrRpc;
