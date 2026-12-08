@@ -184,6 +184,13 @@ export type BlockStateLookup =
 
 type FoundBlock = Extract<BlockStateLookup, {kind: 'found'}>;
 
+type RoleBlockOptions = {
+	statusFilter?: boolean;
+	resume?: ResumePanes;
+	/** Whether the agent of a running block has ended and left its shell. */
+	backAtShell?: (found: FoundBlock) => Promise<boolean>;
+};
+
 /** Look up a space's agent or companion block and check whether its process is still running. */
 export async function lookupSpaceBlock(
 	space: SpaceRef,
@@ -220,11 +227,7 @@ async function ensureRoleBlock(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
-	options: {
-		statusFilter?: boolean;
-		resume?: ResumePanes;
-		backAtShell?: (found: FoundBlock) => Promise<boolean>;
-	},
+	options: RoleBlockOptions,
 ): Promise<EnsureOutcome> {
 	const pane: ResumePane = role === 'agent' ? {kind: 'agent'} : {kind: 'main'};
 	return withPaneLock(place, client, space.repo, space.key, pane, async () =>
@@ -239,15 +242,7 @@ async function startRoleBlock(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
-	{
-		statusFilter = false,
-		resume,
-		backAtShell,
-	}: {
-		statusFilter?: boolean;
-		resume?: ResumePanes;
-		backAtShell?: (found: FoundBlock) => Promise<boolean>;
-	},
+	{statusFilter = false, resume, backAtShell}: RoleBlockOptions,
 ): Promise<EnsureOutcome> {
 	const lookup = await lookupSpaceBlock(space, role, place, client);
 	if (lookup.kind === 'unavailable') {
@@ -255,15 +250,12 @@ async function startRoleBlock(
 		return lookup;
 	}
 
-	if (
+	const relaunches =
 		lookup.kind === 'found' &&
-		!(
-			policy.kind === 'start' &&
-			policy.relaunch &&
-			(await backAtShell?.(lookup))
-		)
-	)
-		return {kind: 'running'};
+		policy.kind === 'start' &&
+		policy.relaunch &&
+		(await backAtShell?.(lookup));
+	if (lookup.kind === 'found' && !relaunches) return {kind: 'running'};
 
 	if (policy.kind === 'existing-only') {
 		reportHeldBack(space.key, policy.because);
@@ -356,12 +348,7 @@ export async function ensureRexAgentSession(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
-	options: {
-		statusFilter?: boolean;
-		resume?: ResumePanes;
-		/** Whether the agent of a running block has ended and left its shell. */
-		backAtShell?: (found: FoundBlock) => Promise<boolean>;
-	} = {},
+	options: RoleBlockOptions = {},
 ): Promise<EnsureOutcome> {
 	return ensureRoleBlock(space, 'agent', policy, place, client, options);
 }

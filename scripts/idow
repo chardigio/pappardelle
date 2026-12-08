@@ -1033,7 +1033,8 @@ agent_live() {
         *) error "Could not ask backend $BACKEND whether the agent of $ISSUE_KEY runs: $(cat "$STATE_CLI_ERRORS")" ;;
     esac
 }
-# agent_running: on tmux, whether the agent session exists.
+# agent_running: whether the agent's terminal is up. On tmux an agent back at
+# its shell still counts; the relaunch check above has already handled it.
 agent_running() {
     if [[ "$BACKEND" == tmux ]]; then
         tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null
