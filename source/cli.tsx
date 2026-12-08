@@ -967,8 +967,13 @@ if (layoutSetup) {
 	}
 }
 
-// The rail's first frame already shows what the config sets.
-const startupConfig = await readConfig();
+// The rail's first frame already shows what the config sets, and an offer to
+// rewrite it comes before anything the user can open.
+const {planConfigMigrations} = await import('./config-migration.ts');
+const [startupConfig, startupMigrationPlan] = await Promise.all([
+	readConfig(),
+	planConfigMigrations(),
+]);
 
 // OpenTUI owns terminal modes and restores them during renderer teardown.
 setStderrTerminalPassthrough(false);
@@ -1023,6 +1028,7 @@ const app = () => (
 		updateCheckPromise={updateCheckPromise}
 		initialWorkspaces={initialWorkspaces}
 		startupConfig={startupConfig}
+		startupMigrationPlan={startupMigrationPlan}
 		firstRailPaint={firstRailPaint}
 		onFirstRailPaint={finishStartup}
 		statusReporter={statusReporter}

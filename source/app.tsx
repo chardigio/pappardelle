@@ -164,8 +164,8 @@ import {
 	buildConfigMigrationConfirmContent,
 	confirmConfigMigrations,
 	dismissResolvedDeprecationWarnings,
-	planConfigMigrations,
 	type ConfigMigration,
+	type ConfigMigrationPlan,
 	runConfigFix,
 } from './config-migration.ts';
 import {deinitSkipped, runCloseHooks, shouldAttach} from './close-space.ts';
@@ -291,6 +291,8 @@ interface AppProps {
 	};
 	/** The config as it was when the TUI started. */
 	startupConfig: ConfigLoad;
+	/** Whether that config is on a format the TUI offers to rewrite. */
+	startupMigrationPlan: ConfigMigrationPlan;
 	firstRailPaint?: Promise<void>;
 	onFirstRailPaint?: () => void;
 	/** The rail's laid-out screen, or null when the rail runs standalone. */
@@ -312,6 +314,7 @@ export default function App({
 	backend,
 	initialWorkspaces,
 	startupConfig,
+	startupMigrationPlan: plan,
 	firstRailPaint,
 	onFirstRailPaint,
 	layout,
@@ -1987,26 +1990,24 @@ export default function App({
 	// Offered once per launch; declining leaves the config and its warnings as
 	// they are until the next start.
 	useEffect(() => {
-		void planConfigMigrations().then(plan => {
-			if (plan.kind === 'unsupported') offerConfigFix(plan.reason);
-			if (plan.kind !== 'ready') return;
-			const {migrations} = plan;
-			showDialog(
-				{
-					kind: 'confirm',
-					props: buildConfigMigrationConfirmContent(migrations),
+		if (plan.kind === 'unsupported') offerConfigFix(plan.reason);
+		if (plan.kind !== 'ready') return;
+		const {migrations} = plan;
+		showDialog(
+			{
+				kind: 'confirm',
+				props: buildConfigMigrationConfirmContent(migrations),
+			},
+			{
+				closeBeforeConfirm: true,
+				async onConfirm() {
+					await handleConfigMigration(migrations);
 				},
-				{
-					closeBeforeConfirm: true,
-					async onConfirm() {
-						await handleConfigMigration(migrations);
-					},
-				},
-				() => {
-					setConfigMigrations(migrations);
-				},
-			);
-		});
+			},
+			() => {
+				setConfigMigrations(migrations);
+			},
+		);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 

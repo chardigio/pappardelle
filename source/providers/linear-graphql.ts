@@ -11,9 +11,9 @@
 // fails for any reason, this returns null and LinearProvider falls back to
 // the per-issue CLI path so nothing regresses.
 
-import {readFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {readJsonFile} from '../json-file.ts';
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import type {LinearGraphQLClient} from './linear-provider.ts';
@@ -67,17 +67,13 @@ export async function resolveApiKey(
 	const envKey = env['LINCTL_API_KEY']?.trim();
 	if (envKey) return envKey;
 
-	try {
-		const raw = await readFile(authPath, 'utf8');
-		const parsed = JSON.parse(raw) as {api_key?: unknown};
-		if (typeof parsed.api_key === 'string' && parsed.api_key.length > 0) {
-			return parsed.api_key;
-		}
-
-		return null;
-	} catch {
-		return null;
-	}
+	const parsed = (await readJsonFile(authPath)) as
+		| {api_key?: unknown}
+		| null
+		| undefined;
+	return typeof parsed?.api_key === 'string' && parsed.api_key.length > 0
+		? parsed.api_key
+		: null;
 }
 
 type IssueResponseShape = {

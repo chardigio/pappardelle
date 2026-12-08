@@ -18,6 +18,7 @@ import {
 } from '../source/providers/index.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -55,6 +56,7 @@ async function mount(width = 80, height = 40) {
 	view = await render(
 		React.createElement(App, {
 			startupConfig: await readConfig(),
+			startupMigrationPlan: await planConfigMigrations(),
 			daos: daos!,
 			backend: createBackend('tmux', await processBackendDeps(daos!)),
 			layout: null,
