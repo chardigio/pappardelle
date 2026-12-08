@@ -75,18 +75,22 @@ send_rule="$(cat "$rules_dir/messaging-rules.txt")"
 # shellcheck disable=SC2016 # markdown backticks, not command substitution
 channel='`space_message`'
 
-# report_to <target>: the shared sentence about reporting to <target>.
+# report_to <target> [channel]: the shared sentence about reporting to
+# <target>, over <channel> when one is named.
 report_to() {
-    local text
+    local text via=""
     text="$(cat "$rules_dir/report-to-rules.txt")"
     text="${text//\{target\}/$1}"
-    printf '%s' "${text//\{channel\}/$channel}"
+    if [[ -n "${2:-}" ]]; then
+        via=" with $2"
+    fi
+    printf '%s' "${text//\{channel\}/$via}"
 }
 
 # This script isn't told whether sous-chef mode is on, so the sentence about
 # the sous-chef says when it applies. A child reports to its parent in either
 # mode.
-sous_chef_rule="When sous-chef mode is on: $(report_to sous-chef)"
+sous_chef_rule="When sous-chef mode is on: $(report_to sous-chef "$channel")"
 case "$role" in
     child) report_rule="$(report_to "$parent")" ;;
     line-cook) report_rule="$(cat "$rules_dir/line-cook-rules.txt") $sous_chef_rule" ;;

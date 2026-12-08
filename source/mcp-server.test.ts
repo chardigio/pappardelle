@@ -121,9 +121,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 			caller,
 		});
 		expect(told).toMatch(/Other agents message you as `\[from @<key>\]`/);
-		expect(told).toMatch(
-			/when you are blocked, finish, open a PR or change plan/,
-		);
+		expect(told).toMatch(/when blocked, done, opening a PR or changing plan/);
 	}
 
 	for (const mainTakesSendMessage of [true, false]) {
@@ -328,32 +326,33 @@ test('instructions fit before Claude Code truncates them', () => {
 	).toBe(true);
 });
 
-test('a worker, a line cook and a child with 52-character keys in a 20-character repo fit too', () => {
-	const key = 'A-SPACE-KEY-OF-52-CHARACTERS-00000000000000000000000';
-	const parent = 'A-PARENT-KEY-OF-32-CHARACTERS-00';
+// A key carries its repo's name, and so does main's session name, which a
+// space is given once whether sous-chef mode is on or off.
+test('a worker, a line cook and a child in a 20-character repo fit too', () => {
 	const repo = 'a-repo-named-in-20-c';
-	expect([key.length, parent.length, repo.length]).toEqual([52, 32, 20]);
+	const key = `${repo}-x9y8z7.12`;
+	const parent = `${repo}-a1b2c3.34`;
+	expect([repo.length, key.length, parent.length]).toEqual([20, 30, 30]);
 	const fits = (options: InstructionOptions) =>
-		workspaceInstructions(key, repo, {sousChef: true, ...options}).length <
-		3000;
+		workspaceInstructions(key, repo, options).length < 3000;
 	for (const caller of ['claude', 'other'] as const) {
-		for (const takesSendMessage of [true, false]) {
-			const told = {
-				caller,
-				mainTakesSendMessage: takesSendMessage,
-				parentTakesSendMessage: takesSendMessage,
-			};
-			expect(fits(told)).toBe(true);
-			expect(fits({...told, role: 'child', parent})).toBe(true);
-			for (const wakes of [true, false])
-				expect(fits({...told, role: 'line-cook', wakes})).toBe(true);
+		for (const mainTakesSendMessage of [true, false]) {
+			for (const sousChef of [true, false]) {
+				const told = {caller, mainTakesSendMessage, sousChef};
+				expect(fits(told)).toBe(true);
+				expect(fits({...told, role: 'child', parent})).toBe(true);
+				for (const wakes of [true, false])
+					expect(fits({...told, role: 'line-cook', wakes})).toBe(true);
+			}
 		}
 	}
 });
 
-test('a child is told to report to its parent, over the channel its parent takes, and never to the sous-chef', () => {
+// The messaging rules say which channel reaches the parent, and the child's
+// sentence names a key that may be long.
+test('a child is told to report to its parent, by no channel of its own, and never to the sous-chef', () => {
 	const child = (options: {
-		parentTakesSendMessage: boolean;
+		mainTakesSendMessage: boolean;
 		caller: 'claude' | 'other';
 	}) =>
 		workspaceInstructions('STA-2', 'repo', {
@@ -363,24 +362,11 @@ test('a child is told to report to its parent, over the channel its parent takes
 			...options,
 		});
 
-	const claudeToClaude = child({
-		parentTakesSendMessage: true,
-		caller: 'claude',
-	});
-	expect(claudeToClaude).toContain(
-		'Update `STA-1` with SendMessage when you are blocked, finish, open a PR or change plan.',
-	);
-	expect(claudeToClaude).not.toContain('sous-chef');
-
-	// SendMessage reaches a parent only from Claude Code, and only when the
-	// parent runs it too.
-	for (const options of [
-		{parentTakesSendMessage: false, caller: 'claude'},
-		{parentTakesSendMessage: true, caller: 'other'},
-	] as const) {
-		const told = child(options);
-		expect(told).toContain('Update `STA-1` with `space_message` when');
-		expect(told).not.toContain('with SendMessage');
+	for (const caller of ['claude', 'other'] as const) {
+		const told = child({mainTakesSendMessage: true, caller});
+		expect(told).toContain(
+			'Update `STA-1` when blocked, done, opening a PR or changing plan.',
+		);
 		expect(told).not.toContain('sous-chef');
 	}
 });

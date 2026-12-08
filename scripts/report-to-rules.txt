@@ -1,1 +1,1 @@
-Update `{target}` with {channel} when you are blocked, finish, open a PR or change plan.
+Update `{target}`{channel} when blocked, done, opening a PR or changing plan.

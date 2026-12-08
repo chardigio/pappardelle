@@ -31,13 +31,15 @@ export function messagingRules(): string {
 
 /**
  * Whom a space keeps up to date, and when: `target`, the name its messages
- * go to, over `channel`.
+ * go to, over `channel`, or over whichever the messaging rules give for it.
  */
-export function reportToRules(target: string, channel: string): string {
+export function reportToRules(target: string, channel: string | null): string {
 	return reportToRulesText
 		.trim()
 		.replaceAll(TARGET_PLACEHOLDER, () => target)
-		.replaceAll(CHANNEL_PLACEHOLDER, () => channel);
+		.replaceAll(CHANNEL_PLACEHOLDER, () =>
+			channel === null ? '' : ` with ${channel}`,
+		);
 }
 
 export function lineCookRules(): string {
