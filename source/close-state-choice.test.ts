@@ -5,6 +5,7 @@ import {
 	buildStateChoices,
 	choiceKey,
 	choiceLabel,
+	closeChildRow,
 	closeChildRows,
 	closeSpaceContent,
 	cycleChoice,
@@ -151,17 +152,44 @@ test('closing a space with no children asks about it alone', () => {
 });
 
 test('closing a parent says how many child spaces close with it', () => {
-	expect(closeSpaceContent('STA-1', ['STA-2'])).toMatchObject({
+	const child = (key: string) => ({key, title: 'Export the invoices'});
+	expect(closeSpaceContent('STA-1', [child('STA-2')])).toMatchObject({
 		message: 'Close space STA-1 and its 1 child space?',
 		detail: 'The worktrees and git branches will remain on disk.',
 		processingMessage: 'Closing space STA-1 and its 1 child space…',
 	});
-	expect(closeSpaceContent('STA-1', ['STA-2', 'STA-3', 'STA-4'])).toMatchObject(
-		{
-			message: 'Close space STA-1 and its 3 child spaces?',
-			processingMessage: 'Closing space STA-1 and its 3 child spaces…',
-		},
+	expect(
+		closeSpaceContent(
+			'STA-1',
+			['STA-2', 'STA-3', 'STA-4'].map(key => child(key)),
+		),
+	).toMatchObject({
+		message: 'Close space STA-1 and its 3 child spaces?',
+		processingMessage: 'Closing space STA-1 and its 3 child spaces…',
+	});
+});
+
+test("a child space's row is its key and title, the title cut to the row as the rail cuts one", () => {
+	expect(
+		closeChildRow({key: 'STA-2', title: 'Export the invoices'}, 40, 'unicode'),
+	).toBe('STA-2 Export the invoices');
+	expect(
+		closeChildRow({key: 'STA-2', title: 'Export the invoices'}, 16, 'unicode'),
+	).toBe('STA-2 Export th…');
+	// ✨ is two cells wide, so one fewer fits than its length says.
+	expect(
+		closeChildRow({key: 'STA-2', title: '✨✨✨✨✨✨'}, 16, 'unicode'),
+	).toBe('STA-2 ✨✨✨✨…');
+});
+
+test('a child space with no title, or no room for one, has its key alone', () => {
+	expect(closeChildRow({key: 'STA-2', title: null}, 40, 'unicode')).toBe(
+		'STA-2',
 	);
+	expect(closeChildRow({key: 'STA-2', title: ''}, 40, 'unicode')).toBe('STA-2');
+	expect(
+		closeChildRow({key: 'STA-2', title: 'Export the invoices'}, 6, 'unicode'),
+	).toBe('STA-2');
 });
 
 test('every child space has a row when the rows are there', () => {

@@ -4,7 +4,7 @@ import type {
 	KeybindingConfig,
 	PappardelleConfig,
 } from '../config.ts';
-import type {StateChoice} from '../close-state-choice.ts';
+import type {ChildSpace, StateChoice} from '../close-state-choice.ts';
 import type {LogEntry} from '../logger.ts';
 import type {HelpRow} from '../components/help-rows.ts';
 import type {TrackerIssue} from '../providers/types.ts';
@@ -20,8 +20,8 @@ export type ConfirmPopupProps = {
 export type CloseSpacePopupProps = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
-	/** The keys of its open child spaces, which close with it. */
-	childSpaces: string[];
+	/** Its open child spaces, which close with it. */
+	childSpaces: ChildSpace[];
 };
 
 export type HelpPopupProps = {
