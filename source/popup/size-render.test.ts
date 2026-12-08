@@ -115,6 +115,48 @@ for (const {cols, childSpaces} of closePopups) {
 	});
 }
 
+test('a Close Space popup for a parent with one child on a 100x14 window has no blank row over', async () => {
+	const childSpaces = [{key: 'qa-s1', title: 'Child one'}];
+	const spec = {
+		kind: 'close-space',
+		props: {spaceName: 'qa-solo', currentIssue: null, childSpaces},
+	} as const;
+	const size = popupSize(spec, {cols: 100, rows: 14});
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			...spec.props,
+			area: size,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		{width: size.width, height: size.height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+	expect(rows.slice(1, -1)).toStrictEqual([
+		'',
+		'CloseSpace',
+		'Closespaceqa-soloandits1childspace?',
+		'qa-s1Childone',
+		'',
+		'Issuestate:‹Closed›',
+		'Theworktreesandbrancheswillremainondisk.',
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+		'',
+	]);
+});
+
 test('a Close Space popup a short client cuts down keeps its controls and counts the child spaces it has no row for', async () => {
 	const childSpaces = Array.from({length: 9}, (_, i) => ({
 		key: `bd-${i + 2}`,
