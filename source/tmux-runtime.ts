@@ -26,7 +26,11 @@ import {
 	type StatusPane,
 	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
-import {legacyAgentSession, type SpaceIdentityDao} from './space-identity.ts';
+import {
+	legacyAgentSession,
+	type SpaceIdentity,
+	type SpaceIdentityDao,
+} from './space-identity.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	cleanupOrphanedInnerSessions,
@@ -296,6 +300,22 @@ function captureFailure(result: Awaited<ReturnType<SendTmuxRunner>>): Capture {
  */
 export const TMUX_SEND_LEASE_MS = 30_000;
 
+/** The spaces with an agent or companion session among the `live` session names. */
+export function liveSpaceKeys(
+	identities: readonly SpaceIdentity[],
+	live: ReadonlySet<string>,
+): Set<string> {
+	return new Set(
+		identities
+			.filter(
+				identity =>
+					live.has(identity.tmux.agentSession) ||
+					live.has(identity.tmux.companionSession),
+			)
+			.map(identity => identity.key),
+	);
+}
+
 export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const {identities, runners, place, status} = deps;
 	const sleep = deps.sleep ?? delay;
@@ -461,18 +481,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 				return unreadableNames(listed.error);
 			}
 
-			return {
-				kind: 'live',
-				keys: new Set(
-					listed.identities
-						.filter(
-							identity =>
-								live.has(identity.tmux.agentSession) ||
-								live.has(identity.tmux.companionSession),
-						)
-						.map(identity => identity.key),
-				),
-			};
+			return {kind: 'live', keys: liveSpaceKeys(listed.identities, live)};
 		},
 
 		async migrate(repo): Promise<MaintenanceOutcome> {

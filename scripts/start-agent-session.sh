@@ -2,7 +2,7 @@
 
 # start-agent-session.sh - Ensure agent and companion tmux sessions exist for an issue
 #
-# Usage: start-agent-session.sh --issue-key <KEY> --repo-name <NAME> --worktree <PATH> [--backend <NAME>] [--agent-session <NAME> --companion-session <NAME> --legacy-agent-session <NAME>] [--init-cmd <CMD>] [--no-prompt] [--companion-command <CMD>] [--no-agent] [--skip-permissions] [--agent-command <CMD>] [--agent-args <ARGS>] [--agent-resume-args <ARGS>] [--agent-prompt-args <TEMPLATE>] [--agent-is-claude <true|false>] [--agent-launch-flags <FLAGS>] [--agent-env <NAME=VALUE>]...
+# Usage: start-agent-session.sh --issue-key <KEY> --repo-name <NAME> --worktree <PATH> [--backend <NAME>] [--agent-session <NAME> --companion-session <NAME> --legacy-agent-session <NAME>] [--init-cmd <CMD>] [--no-prompt] [--companion-command <CMD>] [--no-agent] [--relaunch-agent <ID>] [--skip-permissions] [--agent-command <CMD>] [--agent-args <ARGS>] [--agent-resume-args <ARGS>] [--agent-prompt-args <TEMPLATE>] [--agent-is-claude <true|false>] [--agent-launch-flags <FLAGS>] [--agent-env <NAME=VALUE>]...
 #
 # Creates detached tmux sessions with the names `pappardelle space get` reports
 # for the space:
@@ -23,6 +23,9 @@
 # --agent-env: NAME=VALUE set in the agent session's environment, from the agent
 #              profile's env. Repeat for each variable.
 # --no-agent: create sessions but don't launch the agent/companion command (for testing)
+# --relaunch-agent <session id>: the agent session (tmux's #{session_id}) idow
+#              found with its agent back at its shell. It is ended and made
+#              again, unless it is no longer that session.
 # --no-prompt: launch the agent without a prompt (idow's resume mode), so a
 #              fresh launch after a failed or skipped resume starts idle.
 #              Without it the prompt is "<init-cmd> <KEY>", or the key alone.
@@ -71,6 +74,7 @@ COMPANION_SESSION=""
 LEGACY_AGENT_SESSION=""
 INIT_CMD=""
 NO_AGENT=false
+RELAUNCH_AGENT_SESSION_ID=""
 SKIP_PERMISSIONS=false
 AGENT_COMMAND=""
 AGENT_ARGS=""
@@ -128,6 +132,10 @@ while [[ $# -gt 0 ]]; do
         --no-agent)
             NO_AGENT=true
             shift
+            ;;
+        --relaunch-agent)
+            RELAUNCH_AGENT_SESSION_ID="$2"
+            shift 2
             ;;
         --skip-permissions)
             SKIP_PERMISSIONS=true
@@ -517,6 +525,12 @@ if tmux "${TMUX_SOCKET_ARGS[@]}" has-session -t "=$LEGACY_AGENT_SESSION:" 2>/dev
     else
         tmux "${TMUX_SOCKET_ARGS[@]}" rename-session -t "=$LEGACY_AGENT_SESSION:" "$AGENT_SESSION" 2>/dev/null || true
     fi
+fi
+
+if [[ -n "$RELAUNCH_AGENT_SESSION_ID" && "$NO_AGENT" != true ]]; then
+    printf -v end_agent 'kill-session -t %q' "=$AGENT_SESSION:"
+    tmux "${TMUX_SOCKET_ARGS[@]}" if-shell -F -t "=$AGENT_SESSION:" \
+        "#{==:#{session_id},${RELAUNCH_AGENT_SESSION_ID}}" "$end_agent" '' 2>/dev/null || true
 fi
 
 if ! tmux "${TMUX_SOCKET_ARGS[@]}" has-session -t "=$AGENT_SESSION:" 2>/dev/null; then

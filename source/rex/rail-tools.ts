@@ -5,7 +5,12 @@
 import type {Failed, HostOutcome, RailTools} from '../backend-port.ts';
 import {plural} from '../tui-sessions.ts';
 import type {TuiMarkerDao} from '../tui-marker.ts';
-import {deleteBlockMeta} from './block-meta.ts';
+import type {RestoredSpacesDao} from '../restored-spaces.ts';
+import {
+	deleteBlockMeta,
+	readBlockMetaMap,
+	resolveBlockMeta,
+} from './block-meta.ts';
 import {
 	closeBlock,
 	dedicatedSessionLabel,
@@ -77,6 +82,7 @@ export type RexRailToolsDeps = {
 	place: RexPlace;
 	repo: () => string;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
+	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
 	launchCommand: string;
 	isTTY: boolean;
 	confirm: (question: string) => Promise<boolean>;
@@ -265,7 +271,11 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				repo: string;
 				railBlockId: string | null;
 				spaceBlockIds: string[];
+				/** The spaces whose blocks close, for the repo's next TUI to start. */
+				spaceKeys: string[];
 			};
+
+			const metaMap = readBlockMetaMap(place, client);
 
 			const targets: SessionTarget[] = [];
 			for (const session of pappaSessions) {
@@ -285,17 +295,23 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						)
 					: null;
 				const railBlockId = railFound?.railBlockId ?? null;
-				const spaceBlockIds = blocksRes.ok
-					? blocksRes.value
-							.map(b => b.block_id)
-							.filter(id => id !== railBlockId)
+				const spaceBlocks = blocksRes.ok
+					? blocksRes.value.filter(b => b.block_id !== railBlockId)
 					: [];
+				const spaceKeys = new Set<string>();
+				for (const block of spaceBlocks) {
+					const meta = resolveBlockMeta(block, metaMap);
+					if (meta && meta.kind !== 'message' && meta.repo === repo)
+						spaceKeys.add(meta.key);
+				}
+
 				targets.push({
 					sessionId: session.session_id,
 					label: session.label,
 					repo,
 					railBlockId,
-					spaceBlockIds,
+					spaceBlockIds: spaceBlocks.map(b => b.block_id),
+					spaceKeys: [...spaceKeys],
 				});
 			}
 
@@ -325,6 +341,9 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				);
 				if (!ok) return {kind: 'restarted'};
 			}
+
+			for (const target of targets)
+				await deps.restoredSpaces(target.repo).mark(target.spaceKeys);
 
 			let selfBlock: {sessionId: string; blockId: string} | null = null;
 			for (const target of targets) {

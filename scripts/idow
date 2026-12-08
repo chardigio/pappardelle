@@ -1020,14 +1020,11 @@ if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
 fi
 AGENT_SESSION_ARGS+=("${AGENT_FLAG_ARGS[@]}")
 AGENT_SESSION_ARGS+=(--backend "$BACKEND")
-# agent_running: whether the space's agent runs. Off tmux the binary asks the
-# backend; one it cannot reach stops idow, since a guess either way would
-# record the wrong launch or start a second agent.
-agent_running() {
-    if [[ "$BACKEND" == tmux ]]; then
-        tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null
-        return
-    fi
+# agent_live: whether the space's agent runs, as the backend tells it. An
+# agent back at its shell does not, though its terminal lives on. A backend
+# idow cannot reach stops it, since a guess either way would record the wrong
+# launch or start a second agent.
+agent_live() {
     local status=0
     pappardelle_runtime agent-live --repo "$REPO_NAME" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" || status=$?
     case "$status" in
@@ -1036,9 +1033,29 @@ agent_running() {
         *) error "Could not ask backend $BACKEND whether the agent of $ISSUE_KEY runs: $(cat "$STATE_CLI_ERRORS")" ;;
     esac
 }
+# agent_running: on tmux, whether the agent session exists, so an agent back
+# at its shell counts (the relaunch check below handles it); elsewhere, whether
+# the agent itself runs.
+agent_running() {
+    if [[ "$BACKEND" == tmux ]]; then
+        tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" has-session -t "$AGENT_SESSION_TARGET" 2>/dev/null
+        return
+    fi
+    agent_live
+}
+# A tmux session whose agent is back at its shell is ended and made again by
+# start-agent-session.sh. Its id is read first, so a session another launch
+# makes meanwhile is not the one ended.
+RELAUNCH_SESSION_ID=""
+if [[ "$BACKEND" == tmux ]] &&
+    SESSION_ID=$(tmux "$TMUX_SOCKET_FLAG" "$PAPPARDELLE_TMUX_SOCKET" display-message -p -t "$AGENT_SESSION_TARGET" '#{session_id}' 2>/dev/null) &&
+    [[ -n "$SESSION_ID" ]] && ! agent_live; then
+    RELAUNCH_SESSION_ID="$SESSION_ID"
+    AGENT_SESSION_ARGS+=(--relaunch-agent "$RELAUNCH_SESSION_ID")
+fi
 # start-agent-session.sh leaves a running agent alone, so the space keeps the
 # agent profile its agent was started with.
-if agent_running; then
+if [[ -z "$RELAUNCH_SESSION_ID" ]] && agent_running; then
     if [[ -n "$FORCED_AGENT_PROFILE" ]]; then
         print_warning "Agent session already running, so the agent profile override was not applied"
         # Read by idowSkippedAgentOverride() in source/session-routing.ts.

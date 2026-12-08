@@ -28,6 +28,8 @@ import {createProgramStatusDao} from './program-status-daemon.ts';
 import {statusSocket, type ProgramStatusDao} from './program-status-monitor.ts';
 import type {StateColorDao} from './providers/state-color-cache.ts';
 import {SqliteStateColorDao} from './providers/state-color-cache-sqlite.ts';
+import type {RestoredSpacesDao} from './restored-spaces.ts';
+import {SqliteRestoredSpacesDao} from './restored-spaces-sqlite.ts';
 import type {ScheduleDao} from './schedule.ts';
 import {
 	type ResumeRecordDao,
@@ -71,6 +73,7 @@ export type StateDaos = {
 	prLinkStamp: PrLinkStampDao;
 	programStatus: ProgramStatusDao;
 	resumeRecords: ResumeRecordDao;
+	restoredSpaces: RestoredSpacesDao;
 	/** Where the state files and the database live, for a process this one starts. */
 	stateDir: string;
 	dbPath: string;
@@ -152,6 +155,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		questionRelays: new SqliteQuestionRelayDao(openDb, repo),
 		prLinkStamp: new SqlitePrLinkStampDao(openDb, clock),
 		resumeRecords: new SqliteResumeRecordDao(openDb, repo),
+		restoredSpaces: new SqliteRestoredSpacesDao(openDb, repo),
 		stateDir,
 		dbPath,
 		tuiMarker: new SqliteTuiMarkerDao(openDb, repo),

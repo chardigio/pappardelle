@@ -27,15 +27,18 @@ import {
 	tuiLaunchCommand,
 	tuiListPane,
 } from './tui-sessions.ts';
+import type {RestoredSpacesDao} from './restored-spaces.ts';
+import type {SpaceIdentityDao} from './space-identity.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import {liveSpaceKeys} from './tmux-runtime.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
 import {confirm} from './confirm.ts';
 
 // `pappardelle restart` reruns this repo's TUI in its pane, on the build that
 // ran the command, and waits for it to report ready.
 // `pappardelle restart --hard` also ends every agent/companion session (the
-// inner tmux server); each agent resumes its own conversation the next time
-// its space is selected.
+// inner tmux server). It records the spaces it took down, so each repo's next
+// TUI starts them again, and each agent resumes its own conversation.
 
 export type RestartCommandDeps = {
 	tmux: OuterTmuxRunner;
@@ -44,6 +47,8 @@ export type RestartCommandDeps = {
 	/** Every repo with Pappardelle state, whose TUIs may be running. */
 	knownRepos: () => string[];
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
+	identities: (repo: string) => Pick<SpaceIdentityDao, 'list'>;
+	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
 	launchCommand: string;
 	cliPath: string;
 	timing?: Partial<RestartTiming>;
@@ -105,7 +110,8 @@ export async function hardRestart(
 	deps: RestartCommandDeps,
 ): Promise<number> {
 	const running = listRunningTuis(deps.tmux, deps.knownRepos());
-	const innerCount = listSessionNames(deps.innerTmux).length;
+	const innerSessions = listSessionNames(deps.innerTmux);
+	const innerCount = innerSessions.length;
 
 	if (!yes) {
 		if (!deps.isTTY) {
@@ -130,6 +136,8 @@ export async function hardRestart(
 		);
 		if (!ok) return 0;
 	}
+
+	await markTakenDown(new Set(innerSessions), deps);
 
 	// The inner server dies before any TUI restarts. A TUI respawned first could
 	// attach its viewers to the old sessions, and its cached selection would
@@ -166,6 +174,29 @@ export async function hardRestart(
 	return failed.length > 0 ? 1 : 0;
 }
 
+/** The spaces of every repo whose sessions the kill ends, for its next TUI. */
+async function markTakenDown(
+	live: ReadonlySet<string>,
+	deps: Pick<
+		RestartCommandDeps,
+		'knownRepos' | 'identities' | 'restoredSpaces' | 'print'
+	>,
+): Promise<void> {
+	for (const repo of deps.knownRepos()) {
+		const listed = deps.identities(repo).list();
+		if (listed.kind === 'unreadable') {
+			deps.print(
+				`Couldn't read ${repo}'s spaces; its next TUI starts only the space it shows: ${String(listed.error)}`,
+			);
+			continue;
+		}
+
+		await deps
+			.restoredSpaces(repo)
+			.mark([...liveSpaceKeys(listed.identities, live)]);
+	}
+}
+
 export function defaultRestartCommandDeps(): RestartCommandDeps {
 	const cliPath = cliFilePath();
 	// A hard restart reaches every repo's TUI, from any directory.
@@ -176,6 +207,8 @@ export function defaultRestartCommandDeps(): RestartCommandDeps {
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
 		knownRepos: () => listKnownRepos(),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
+		identities: repo => daosFor(repo).spaceIdentities,
+		restoredSpaces: repo => daosFor(repo).restoredSpaces,
 		launchCommand: tuiLaunchCommand({
 			execPath: process.execPath,
 			cliPath,

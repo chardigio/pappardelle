@@ -11,6 +11,7 @@ import {runtimeContract} from '../../test/helpers/runtime-contract.ts';
 import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
+import {snapshotOf} from '../../test/helpers/program-status.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
@@ -20,7 +21,7 @@ import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import {createBackend, readBackendEnv} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
-import {withBlankCells} from './runtime.ts';
+import {withBlankCells, type RexProgramStatusSource} from './runtime.ts';
 import {
 	agentBlockLabel,
 	blockOwnsRepo,
@@ -36,6 +37,7 @@ import {listRepoBlocks} from './sessions.ts';
 function rexRuntimeOn(
 	client: RexClient,
 	envOverrides: Record<string, string> = {},
+	programStatus?: RexProgramStatusSource,
 ) {
 	return createBackend('rex', {
 		env: readBackendEnv(envOverrides),
@@ -53,6 +55,7 @@ function rexRuntimeOn(
 		herdr: async () => unreachable('no herdr'),
 		herdrApp: async () => unreachable('no Herdr window'),
 		rex: client,
+		programStatus,
 	}).runtime;
 }
 
@@ -272,6 +275,56 @@ test('watchReports delivers live OSC 7501 updates and reconnects after drop', as
 	fake.dropStreams();
 	await until(() => heard.includes(space.key));
 	stopWatch();
+});
+
+test('an explicit start replaces an agent block back at its shell, and only that', async () => {
+	const fake = fakeRex();
+	const h = harness(fake.client);
+	// The launch wrapper's exit mark reached the daemon.
+	const runtime = rexRuntimeOn(
+		fake.client,
+		{},
+		{
+			read: async (key, pane) =>
+				snapshotOf({repo: h.space.repo, key, pane}, [], {atShell: true}),
+			watch: () => () => {},
+		},
+	);
+	expect(await runtime.ensureAgent(h.space, h.start)).toEqual({
+		kind: 'started',
+	});
+	const agentBlocks = async () => {
+		const listed = await listRepoBlocks(
+			h.space.repo,
+			readBackendEnv({}).rex,
+			fake.client,
+		);
+		if (!listed.ok || listed.value.kind !== 'blocks') return [];
+		const session = fake.sessions.get(listed.value.sessionId);
+		return listed.value.entries
+			.filter(
+				entry =>
+					entry.parsed.kind === 'agent' && entry.parsed.key === h.space.key,
+			)
+			.map(entry => session!.blocks.get(entry.block.block_id)!);
+	};
+	const [exited] = await agentBlocks();
+	if (!exited) throw new Error('no agent block');
+	exited.foreground = 'zsh';
+
+	// Showing the space keeps the shell the agent left.
+	expect(await runtime.ensureAgent(h.space, h.start)).toEqual({
+		kind: 'running',
+	});
+	const kept = await agentBlocks();
+	expect(kept.map(block => block.block_id)).toEqual([exited.block_id]);
+
+	expect(
+		await runtime.ensureAgent(h.space, {...h.start, relaunch: true}),
+	).toEqual({kind: 'started'});
+	const after = await agentBlocks();
+	expect(after).toHaveLength(1);
+	expect(after[0]!.block_id).not.toBe(exited.block_id);
 });
 
 test('reap sweeps orphaned space blocks while keeping registered spaces and main', async () => {

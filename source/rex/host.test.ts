@@ -38,7 +38,7 @@ import {floatingLayerBounds} from './popup.ts';
 
 const space: SpaceRef = {repo: 'rexrepo', key: 'REX-1'};
 
-function startingRequest(): ShowRequest {
+function startingRequest(label = 'agent · REX-1'): ShowRequest {
 	const cwd = tempDir('rexhost-');
 	const start: StartPolicy = {
 		kind: 'start',
@@ -48,11 +48,11 @@ function startingRequest(): ShowRequest {
 		}),
 	};
 	return {
-		label: 'agent · REX-1',
+		label,
 		start: async () => ({
 			agent: start,
 			companion: start,
-			title: () => 'agent · REX-1',
+			title: () => label,
 		}),
 	};
 }
@@ -360,6 +360,40 @@ test('in-place space swap preserves rail width, skips request.start() for warm s
 		'REX-1',
 		'REX-2',
 	]);
+});
+
+test('a space started as it is shown is titled from the config its start read', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+
+	// The label comes from the config the last start read; this start read a
+	// newer one that switched the agent profile.
+	const started = startingRequest();
+	const request: ShowRequest = {
+		label: 'codex · REX-1',
+		async start() {
+			return {...(await started.start()), title: () => 'claude · REX-1'};
+		},
+	};
+	expect(await session.show(space, request)).toEqual({kind: 'shown'});
+
+	const listed = await fake.client.call<{blocks: Array<{label?: string}>}>(
+		'session.list_blocks',
+		undefined,
+		{sessionId},
+	);
+	expect(listed.ok).toBe(true);
+	if (!listed.ok) return;
+	const labels = listed.value.blocks.map(block => block.label);
+	expect(labels).toContain('claude · REX-1');
+	expect(labels).not.toContain('codex · REX-1');
 });
 
 test('failing space and missing companion show message blocks and clean them up on next show', async () => {
@@ -679,27 +713,26 @@ test('overlapping show and reconcile calls serialize cleanly with no stray panes
 	const s3 = {repo: space.repo, key: 'REX-3'};
 
 	// Warm all three spaces first.
-	expect(
-		await session.show(s1, {...startingRequest(), label: 'agent · REX-1'}),
-	).toEqual({kind: 'shown'});
-	expect(
-		await session.show(s2, {...startingRequest(), label: 'agent · REX-2'}),
-	).toEqual({kind: 'shown'});
-	expect(
-		await session.show(s3, {...startingRequest(), label: 'agent · REX-3'}),
-	).toEqual({kind: 'shown'});
+	expect(await session.show(s1, startingRequest('agent · REX-1'))).toEqual({
+		kind: 'shown',
+	});
+	expect(await session.show(s2, startingRequest('agent · REX-2'))).toEqual({
+		kind: 'shown',
+	});
+	expect(await session.show(s3, startingRequest('agent · REX-3'))).toEqual({
+		kind: 'shown',
+	});
 
 	// Fire overlapping switches + reconcile simultaneously; cancel the middle one.
 	const abortMiddle = new AbortController();
-	const p1 = session.show(s1, {...startingRequest(), label: 'agent · REX-1'});
+	const p1 = session.show(s1, startingRequest('agent · REX-1'));
 	const p2 = session.show(s2, {
-		...startingRequest(),
-		label: 'agent · REX-2',
+		...startingRequest('agent · REX-2'),
 		signal: abortMiddle.signal,
 	});
 	abortMiddle.abort();
 	const pRec = session.reconcile(false, INPUTS);
-	const p3 = session.show(s3, {...startingRequest(), label: 'agent · REX-3'});
+	const p3 = session.show(s3, startingRequest('agent · REX-3'));
 
 	const [r1, r2, rRec, r3] = await Promise.all([p1, p2, pRec, p3]);
 	expect(r1).toEqual({kind: 'cancelled'});
@@ -773,10 +806,7 @@ test('toggleFloatingSpace floats detached main block, restores previous focus on
 
 	// Start main, then switch to REX-1 so main is live and detached.
 	expect(
-		await session.show(mainSpace, {
-			...startingRequest(),
-			label: 'agent · main',
-		}),
+		await session.show(mainSpace, startingRequest('agent · main')),
 	).toEqual({
 		kind: 'shown',
 	});
@@ -880,10 +910,7 @@ test('toggleFloatingSpace focuses already-tiled space without floating, and show
 
 	const mainSpace: SpaceRef = {repo: space.repo, key: 'main'};
 	expect(
-		await session.show(mainSpace, {
-			...startingRequest(),
-			label: 'agent · main',
-		}),
+		await session.show(mainSpace, startingRequest('agent · main')),
 	).toEqual({
 		kind: 'shown',
 	});
@@ -1058,10 +1085,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 
 	const mainSpace: SpaceRef = {repo: space.repo, key: 'main'};
 	expect(
-		await session.show(mainSpace, {
-			...startingRequest(),
-			label: 'agent · main',
-		}),
+		await session.show(mainSpace, startingRequest('agent · main')),
 	).toEqual({
 		kind: 'shown',
 	});

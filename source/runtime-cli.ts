@@ -12,6 +12,7 @@ import {
 	mainRepoRootIfKnown,
 	type LaunchContext,
 } from './agent-launch.ts';
+import {agentRuns} from './agent-state.ts';
 import {backendNameOrExit, type TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
@@ -64,7 +65,7 @@ const verbs: Record<string, Verb> = {
 		const lookup = await runtime(repo).agentFacts({repo, key});
 		switch (lookup.kind) {
 			case 'agent': {
-				return lookup.facts.exited ? 1 : 0;
+				return agentRuns(lookup.facts) ? 0 : 1;
 			}
 
 			case 'no-session': {
@@ -134,9 +135,10 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * Start a space's agent and companion unless they run: what
-	 * start-agent-session.sh does with tmux. The command after `--` is the
-	 * agent's launch, already built by the script; `--no-agent` leaves shells.
+	 * Start a space's agent and companion unless they run, and an agent back
+	 * at its shell again: what start-agent-session.sh does with tmux. The
+	 * command after `--` is the agent's launch, already built by the script;
+	 * `--no-agent` leaves shells.
 	 * `--env K=V` is the agent profile's env, given once per variable.
 	 */
 	async 'start-space'(args, {backend, runtime}) {
@@ -180,6 +182,7 @@ const verbs: Record<string, Verb> = {
 		};
 		const agent: StartPolicy = {
 			kind: 'start',
+			relaunch: true,
 			prepare: async () => ({
 				kind: 'prepared',
 				launch: {

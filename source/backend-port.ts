@@ -40,7 +40,17 @@ export type HeldBackReason = 'invalid-config' | 'last-run-unreadable';
 
 /** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
 export type StartPolicy =
-	| {kind: 'start'; prepare: () => Promise<Prepared>}
+	| {
+			kind: 'start';
+			prepare: () => Promise<Prepared>;
+			/**
+			 * An agent back at its shell is ended and started again. Only an
+			 * explicit start asks this; showing a space leaves the shell be.
+			 * Rex honours it. On tmux start-agent-session.sh does it itself
+			 * (`--relaunch-agent`), and herdr-core has no exit mark to go by.
+			 */
+			relaunch?: true;
+	  }
 	| {kind: 'existing-only'; because: HeldBackReason};
 
 /** `held-back`: nothing was running and the policy allowed nothing new. */

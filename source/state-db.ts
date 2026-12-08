@@ -282,6 +282,13 @@ const MIGRATIONS: string[] = [
 		session_id TEXT NOT NULL,
 		PRIMARY KEY (server, repo)
 	) STRICT`,
+	// The spaces `pappardelle restart --hard` took down, for the repo's next
+	// TUI to start again.
+	`CREATE TABLE restored_spaces (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		PRIMARY KEY (repo, key)
+	) STRICT`,
 ];
 
 let defaultPathForTests: string | undefined;
