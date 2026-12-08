@@ -493,7 +493,7 @@ test('a stored split Rex brought back as a shell starts again beside a companion
 	const t = setup();
 	const companion = t.runtime.companionPanes;
 	await t.runtime.ensureCompanion(space, t.start);
-	expect(await seedCompanionSplits(companion, space, () => [])).toEqual({
+	expect(await seedCompanionSplits(companion, space, async () => [])).toEqual({
 		kind: 'seeded',
 		started: false,
 	});
@@ -509,7 +509,7 @@ test('a stored split Rex brought back as a shell starts again beside a companion
 	await t.runtime.liveSpaces(space.repo);
 	expect(t.blocks().map(block => block.label)).toEqual(['companion']);
 
-	expect(await seedCompanionSplits(companion, space, () => [])).toEqual({
+	expect(await seedCompanionSplits(companion, space, async () => [])).toEqual({
 		kind: 'seeded',
 		started: true,
 	});

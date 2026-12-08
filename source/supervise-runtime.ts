@@ -408,8 +408,8 @@ export async function defaultSuperviseDeps(
 
 			return resultName(result);
 		},
-		messageSender(key) {
-			const load = readConfig();
+		async messageSender(key) {
+			const load = await readConfig();
 			return key === MAIN_WORKTREE_KEY &&
 				load.kind === 'valid' &&
 				load.config.sous_chef?.enabled === true
@@ -417,7 +417,7 @@ export async function defaultSuperviseDeps(
 				: key;
 		},
 		async messageChannel(key, sender) {
-			const load = readConfig();
+			const load = await readConfig();
 			if (load.kind !== 'valid') return null;
 			const profile = getSpaceAgentProfile(
 				load.config,
@@ -428,7 +428,8 @@ export async function defaultSuperviseDeps(
 				profile,
 				session: agentSessions.sessionRecord(key, profile.name),
 				processes: () => systemProcesses.processes(),
-				cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
+				cwd:
+					(await agentCwd(key)) ?? (await worktreeOf(key)) ?? getMainRepoRoot(),
 				sender,
 			});
 		},

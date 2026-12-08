@@ -151,7 +151,7 @@ export type SuperviseDeps = {
 		options?: {force: boolean},
 	) => Promise<SendOutcome>;
 	/** What a message from `key` is signed as: main is the sous-chef in sous-chef mode. */
-	messageSender: (key: string) => string;
+	messageSender: (key: string) => Promise<string>;
 	/** The receiving space's own channel for a message from `sender`, if any. */
 	messageChannel: (
 		key: string,
@@ -1857,7 +1857,7 @@ async function execute(
 		}
 
 		case 'message': {
-			const key = deps.resolveKey(command.key);
+			const key = await deps.resolveKey(command.key);
 			const text = command.text ?? deps.readStdin();
 			if (!text)
 				throw new SuperviseUsageError(
@@ -1866,8 +1866,8 @@ async function execute(
 			const read = await readState(key, deps, {quota: 'never'});
 			if (read.kind === 'unavailable')
 				return reportNotAsked(notAsked(key, read), deps);
-			const from = deps.resolveKey(command.from);
-			const sender = deps.messageSender(from);
+			const from = await deps.resolveKey(command.from);
+			const sender = await deps.messageSender(from);
 			const body = formatSpaceMessage(sender, text);
 			const outcome = await deliverSpaceMessage(read.report, body, {
 				channel: await deps.messageChannel(key, sender),
@@ -1875,7 +1875,7 @@ async function execute(
 			});
 			// A Codex caller's environment names no space, so the log takes the
 			// sender the message is tagged with.
-			log(
+			await log(
 				{
 					action: 'message',
 					key,

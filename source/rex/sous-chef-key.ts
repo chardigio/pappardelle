@@ -617,7 +617,7 @@ export async function bindRexSessionKeys(
 	sessionId: string,
 	bindings: readonly GlobalKeyBinding[],
 	client: RexClient,
-	railArgv: readonly string[] = railResumeArgv(),
+	railArgv?: readonly string[],
 	meta?: RexSessionMeta,
 ): Promise<BindOutcome> {
 	const orderedBindings = [
@@ -711,7 +711,7 @@ export async function bindRexSessionKeys(
 		const activeCount = entries.size;
 		const nextHelper = renderHelperLua(
 			bindingsBySession,
-			railArgv,
+			railArgv ?? (await railResumeArgv()),
 			metaBySession,
 		);
 		const existingHelper = readOptionalFile(helperPath);

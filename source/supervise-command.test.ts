@@ -1845,7 +1845,7 @@ test('message tags the text with its sender, logs the sender as the caller, and 
 test('a message is signed with the name the sender goes by, and its own channel hears the same name', async () => {
 	const senders: string[] = [];
 	const h = harness([fixture('claude-idle')], {
-		messageSender: key => (key === 'main' ? 'sous-chef' : key),
+		messageSender: async key => (key === 'main' ? 'sous-chef' : key),
 		async messageChannel(_key, sender) {
 			senders.push(sender);
 			return null;
@@ -1862,7 +1862,7 @@ test('a message is signed with the name the sender goes by, and its own channel 
 
 test('a sender named @KEY is signed once, as the key', async () => {
 	const h = harness([fixture('claude-idle')], {
-		resolveKey: raw => resolveSpaceKey(raw, 'STA', 'linear', []),
+		resolveKey: async raw => resolveSpaceKey(raw, 'STA', 'linear', []),
 	});
 	expect(await h.run('message', 'STA-1', '--from', '@STA-2', 'hi')).toBe(0);
 	expect(h.sent).toStrictEqual([

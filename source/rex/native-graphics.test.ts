@@ -58,7 +58,7 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			setTestEnv('SHELL', '/bin/sh');
 			const iso = await startIsolatedRex();
 			const cwd = tempDir('rex-gfx-');
-			const place = readBackendEnv({REX_SERVER: iso.server}).rex;
+			const {rex: place} = await readBackendEnv({REX_SERVER: iso.server});
 			const launch = {
 				backend: 'rex' as const,
 				mainRepoRoot: () => cwd,
