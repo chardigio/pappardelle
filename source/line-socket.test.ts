@@ -20,7 +20,8 @@ function testSocketPath(): string {
 	return path.join(tempDir('papp-ls-'), 'l.sock');
 }
 
-/** The listening side's end of each connection, with what it has heard. */
+const noEvents = (): LineEvents => ({line() {}, closed() {}});
+
 type End = {socket: LineSocket; heard: string[]};
 
 function serve(
@@ -58,8 +59,7 @@ async function connected(
 	events: Partial<LineEvents> = {},
 ): Promise<LineSocket> {
 	const dialed = await connectLineSocket(socketPath, () => ({
-		line() {},
-		closed() {},
+		...noEvents(),
 		...events,
 	}));
 	if (dialed.kind !== 'connected') throw new Error(dialed.message);
@@ -201,8 +201,9 @@ test('a character split across two chunks arrives whole', async () => {
 	const split = encoder.encode('é🍝\n');
 
 	// The first line arriving shows the chunk that ends inside 🍝 was read.
-	peer.write(encoder.encode('first\n'));
-	peer.write(split.subarray(0, 4));
+	peer.write(
+		new Uint8Array([...encoder.encode('first\n'), ...split.subarray(0, 4)]),
+	);
 	await until(() => end.heard.length === 1, {what: 'the first chunk'});
 	peer.write(split.subarray(4));
 	await until(() => end.heard.length === 2, {what: 'the rest of the line'});
@@ -282,13 +283,12 @@ test('connecting where nothing listens is nobody-listening: no socket file, or o
 	const missing = testSocketPath();
 	const stale = testSocketPath();
 	await leaveStaleSocket(stale);
-	const events = () => ({line() {}, closed() {}});
 
-	expect(await connectLineSocket(missing, events)).toStrictEqual({
+	expect(await connectLineSocket(missing, noEvents)).toStrictEqual({
 		kind: 'nobody-listening',
 		message: `connect ENOENT ${missing}`,
 	});
-	expect(await connectLineSocket(stale, events)).toStrictEqual({
+	expect(await connectLineSocket(stale, noEvents)).toStrictEqual({
 		kind: 'nobody-listening',
 		message: `connect ECONNREFUSED ${stale}`,
 	});
@@ -304,16 +304,15 @@ test('a connect that fails any other way is failed, with what failed', async () 
 		fs.chmodSync(locked, 0o700);
 	});
 
-	expect(
-		await connectLineSocket(socketPath, () => ({line() {}, closed() {}})),
-	).toStrictEqual({kind: 'failed', message: `connect EACCES ${socketPath}`});
+	expect(await connectLineSocket(socketPath, noEvents)).toStrictEqual({
+		kind: 'failed',
+		message: `connect EACCES ${socketPath}`,
+	});
 });
 
 test('listening on a path that is taken throws', () => {
 	const socketPath = testSocketPath();
 	serve(socketPath);
 
-	expect(() =>
-		listenLineSockets(socketPath, () => ({line() {}, closed() {}})),
-	).toThrow();
+	expect(() => listenLineSockets(socketPath, noEvents)).toThrow();
 });

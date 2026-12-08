@@ -254,13 +254,13 @@ export class StatusClient {
 			resolveAttempt();
 		};
 
-		const closed = () => this.link === 'closed';
+		const clientClosed = () => this.link === 'closed';
 		const end = () => {
 			if (over) return;
 			over = true;
 			settleConnecting(false);
 			settleAttempt();
-			if (closed()) return;
+			if (clientClosed()) return;
 			if (connected) {
 				this.failedAttempts = 0;
 				this.refusalsSinceConnected = 0;
@@ -273,7 +273,7 @@ export class StatusClient {
 
 		const dialed = await connectLineSocket(this.socketPath, socket => {
 			// close() could not reach a socket that was still connecting.
-			if (closed()) {
+			if (clientClosed()) {
 				socket.close();
 			} else {
 				this.socket = socket;
@@ -308,7 +308,7 @@ export class StatusClient {
 			};
 		});
 		if (dialed.kind !== 'connected') {
-			if (!closed() && this.start && dialed.kind === 'nobody-listening')
+			if (!clientClosed() && this.start && dialed.kind === 'nobody-listening')
 				this.startDaemonIfDue();
 			end();
 		}
