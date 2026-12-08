@@ -18,6 +18,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 import {endSession} from './process-tree.ts';
+import {runProcessSync} from './subprocess.ts';
 
 const SHIM = String.raw`
 struct winsize { unsigned short row, col, xpixel, ypixel; };
@@ -136,6 +137,15 @@ export function windowSize(fd: number): WindowSize | undefined {
 	if (libc().pty_get_size(fd, ptr(words)) !== 0) return undefined;
 	const [rows = 0, cols = 0, xPixels = 0, yPixels = 0] = words;
 	return {rows, cols, xPixels, yPixels};
+}
+
+/**
+ * Sets the modes of the terminal this process reads, for a proxy that runs a
+ * program on a pty of its own: raw before the program starts, so the
+ * program's pty does the echo and line editing, and sane before it exits.
+ */
+export function setTerminalModes(...modes: string[]): void {
+	runProcessSync('stty', modes, {stdin: 'inherit', output: 'ignore'});
 }
 
 /** `name` is the program's side, such as /dev/ttys012. */

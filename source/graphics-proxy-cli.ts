@@ -10,8 +10,8 @@ import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
-import {PtyProcess, windowSize} from './pty.ts';
-import {runProcess, runProcessSync} from './subprocess.ts';
+import {PtyProcess, setTerminalModes, windowSize} from './pty.ts';
+import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
@@ -28,7 +28,7 @@ const stream = files
 
 function finish(status: number): never {
 	files?.dispose();
-	stty('sane');
+	setTerminalModes('sane');
 	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
 }
@@ -78,10 +78,7 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 		void hangUp('SIGHUP', event);
 	});
 
-// The program's own pty does its echo and line editing.
-const stty = (...modes: string[]) =>
-	runProcessSync('stty', modes, {stdin: 'inherit', output: 'ignore'});
-stty('raw', '-echo');
+setTerminalModes('raw', '-echo');
 
 program = new PtyProcess(
 	command,

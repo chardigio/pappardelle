@@ -47,7 +47,7 @@ import type {RexClient} from './client.ts';
 import {rexCompanionPanes, type RexSplitLaunch} from './companion-panes.ts';
 import {describeFailure, isAbsent, outcomeOf} from './failure.ts';
 import {rexKeyStep} from './keys.ts';
-import {childForeground} from '../process-tree.ts';
+import {foregroundListing, parseChildForeground} from '../process-tree.ts';
 import {watchRexReports} from './report-watch.ts';
 import {mirrorRexResumeRecords} from './resume-mirror.ts';
 import {rexStatusPane} from './status-filter-stream.ts';
@@ -114,10 +114,17 @@ export function rexRuntime(deps: {
 
 	// The status filter holds the block's terminal, so the agent or its launch
 	// shell is in front on the filter's own terminal instead.
-	const withProgramForeground = (proc: RexProcessResult): RexProcessResult => {
+	const programListing = async (procs: readonly RexProcessResult[]) =>
+		statusFilter && procs.some(proc => proc.foreground)
+			? foregroundListing()
+			: undefined;
+	const withProgramForeground = (
+		proc: RexProcessResult,
+		listing: string | undefined,
+	): RexProcessResult => {
 		const filter = proc.foreground;
-		if (!statusFilter || !filter) return proc;
-		const name = childForeground(filter.pid);
+		if (listing === undefined || !filter) return proc;
+		const name = parseChildForeground(listing, filter.pid);
 		return name ? {...proc, foreground: {...filter, name}} : proc;
 	};
 
@@ -289,7 +296,10 @@ export function rexRuntime(deps: {
 						kind: 'agent',
 						facts: agentFactsOf(
 							lookup.block,
-							withProgramForeground(lookup.process),
+							withProgramForeground(
+								lookup.process,
+								await programListing([lookup.process]),
+							),
 							status.value,
 							daemonReport,
 						),
@@ -338,6 +348,9 @@ export function rexRuntime(deps: {
 				}),
 			);
 
+			const listing = await programListing(
+				results.flatMap(({proc}) => (proc.ok ? [proc.value] : [])),
+			);
 			for (const {entry, proc, status, daemonReport} of results) {
 				if (!proc.ok) {
 					if (isAbsent(proc.failure)) continue;
@@ -354,7 +367,7 @@ export function rexRuntime(deps: {
 					entry.parsed.key,
 					agentFactsOf(
 						entry.block,
-						withProgramForeground(proc.value),
+						withProgramForeground(proc.value, listing),
 						status.value,
 						daemonReport,
 					),

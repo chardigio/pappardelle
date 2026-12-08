@@ -11,7 +11,6 @@
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
 
-import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {existsSync, realpathSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
@@ -28,6 +27,7 @@ import {
 import type {ResolvedAgentProfile} from './config.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import type {ChannelResult, NativeChannel} from './space-message.ts';
+import {commandFailedMessage, runProcess} from './subprocess.ts';
 
 export const CHANNEL_TIMEOUT_MS = 15_000;
 
@@ -42,36 +42,41 @@ export type ChannelRun = (
 	options: {env: NodeJS.ProcessEnv; cwd: string; timeoutMs: number},
 ) => Promise<ChannelRunResult>;
 
+// A side command that writes more than node's execFile buffered counts as
+// not having taken the message.
+const CHANNEL_MAX_OUTPUT_BYTES = 1024 * 1024;
+
 export const runChannelCommand: ChannelRun = async (
 	executable,
 	args,
 	{env, cwd, timeoutMs},
-) =>
-	new Promise(resolve => {
-		execFile(
-			executable,
-			[...args],
-			{env, cwd, timeout: timeoutMs, encoding: 'utf8'},
-			(error, stdout, stderr) => {
-				if (!error) {
-					resolve({kind: 'exited', code: 0, stdout, stderr});
-					return;
-				}
-
-				if (error.killed) {
-					resolve({kind: 'timed-out'});
-					return;
-				}
-
-				if (typeof error.code === 'number') {
-					resolve({kind: 'exited', code: error.code, stdout, stderr});
-					return;
-				}
-
-				resolve({kind: 'spawn-error', message: error.message});
-			},
-		);
+) => {
+	const outcome = await runProcess(executable, args, {
+		env,
+		cwd,
+		timeoutMs,
+		maxOutputBytes: CHANNEL_MAX_OUTPUT_BYTES,
 	});
+	switch (outcome.kind) {
+		case 'exited': {
+			return outcome;
+		}
+
+		case 'timed-out': {
+			return {kind: 'timed-out'};
+		}
+
+		case 'output-too-large':
+		case 'signaled':
+		case 'not-found':
+		case 'spawn-failed': {
+			return {
+				kind: 'spawn-error',
+				message: commandFailedMessage(executable, args, outcome),
+			};
+		}
+	}
+};
 
 /** How a side command is spawned: its executable, environment and directory. */
 export type ChannelCommand = {
