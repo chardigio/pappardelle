@@ -405,6 +405,14 @@ export interface SousChefConfig {
 	key?: string | false;
 }
 
+export interface LineCookConfig {
+	/**
+	 * The agent profile a line cook's agent launches with. Absent or '' ⇒ the
+	 * one the space's workspace profile resolves to.
+	 */
+	agent_profile?: string;
+}
+
 export interface PappardelleConfig {
 	version: number;
 	default_profile?: string;
@@ -441,6 +449,7 @@ export interface PappardelleConfig {
 	 */
 	auto_remove_when_done?: boolean;
 	sous_chef?: SousChefConfig;
+	line_cook?: LineCookConfig;
 	/**
 	 * How spaces are reported to the TUI's terminal, and which can make it
 	 * notify. Absent ⇒ DEFAULT_STATUS_NOTIFICATIONS.
@@ -2224,7 +2233,7 @@ export const DEFAULT_RESOLVED_AGENT_PROFILE: ResolvedAgentProfile =
 
 /**
  * Resolve which agent profile a workspace profile's spaces run, the main
- * space aside (see spaceAgentProfileName).
+ * space and line cooks aside (see spaceAgentProfileName).
  *
  * Name resolution follows the launch-field convention: the matched profile's
  * `agent_profile` → top-level `agent_profile` → `'claude'`, where the profile layer wins on
@@ -2284,6 +2293,13 @@ export function getNamedAgentProfile(
 	};
 }
 
+/** What is stored of a space that decides the agent profile config gives it. */
+type ConfiguredInputs = {
+	issueTitle?: string;
+	profile?: string;
+	lineCook?: boolean;
+};
+
 /**
  * The agent profile a space is running: the one last launched in it (if still
  * defined in config), else the one it launches with (spaceAgentProfileName).
@@ -2291,16 +2307,13 @@ export function getNamedAgentProfile(
 export function getSpaceAgentProfile(
 	config: PappardelleConfig,
 	key: string,
-	state?: {
-		agentProfile?: {name: string};
-		issueTitle?: string;
-		profile?: string;
-	} | null,
+	state?: (ConfiguredInputs & {agentProfile?: {name: string}}) | null,
 ): ResolvedAgentProfile {
 	return lastRunOrConfigured(config, key, {
 		lastRun: state?.agentProfile?.name,
 		issueTitle: state?.issueTitle,
 		profile: state?.profile,
+		lineCook: state?.lineCook,
 	}).profile;
 }
 
@@ -2314,11 +2327,7 @@ export type ResumeAgentProfile =
 			profile: ResolvedAgentProfile;
 	  };
 
-type ResumeInputs = {
-	lastRun?: string;
-	issueTitle?: string;
-	profile?: string;
-};
+type ResumeInputs = ConfiguredInputs & {lastRun?: string};
 
 /**
  * The agent profile a relaunch of a space starts: its last-run one, so a
@@ -2339,11 +2348,11 @@ export function resumeAgentProfile(
 function lastRunOrConfigured(
 	config: PappardelleConfig,
 	key: string,
-	{lastRun, issueTitle, profile}: ResumeInputs,
+	{lastRun, ...space}: ResumeInputs,
 ): ResumeAgentProfile {
-	const configured = spaceAgentProfileName(config, key, issueTitle, profile);
+	const configured = spaceAgentProfileName(config, key, space);
 	const resolve = (name: string) =>
-		getNamedAgentProfile(config, name, issueTitle, profile);
+		getNamedAgentProfile(config, name, space.issueTitle, space.profile);
 	if (lastRun === undefined)
 		return {kind: 'configured', profile: resolve(configured)};
 	if (checkAgentProfile(config, lastRun).kind === 'unknown')
@@ -2366,14 +2375,14 @@ export function resolveAgentProfileName(
 
 /**
  * The agent profile a space launches with: the main space runs the
- * sous-chef's own while sous-chef mode is on and names one, and every other
- * space the one its workspace profile resolves to.
+ * sous-chef's own while sous-chef mode is on and names one, a line cook the
+ * line cooks' own when config names one, and every other space the one its
+ * workspace profile resolves to.
  */
 export function spaceAgentProfileName(
 	config: PappardelleConfig,
 	key: string,
-	issueTitle?: string,
-	profileName?: string,
+	{issueTitle, profile, lineCook}: ConfiguredInputs = {},
 ): string {
 	const sousChef = config.sous_chef;
 	if (
@@ -2383,7 +2392,10 @@ export function spaceAgentProfileName(
 	) {
 		return sousChef.agent_profile;
 	}
-	return resolveAgentProfileName(config, issueTitle, profileName);
+	if (lineCook && config.line_cook?.agent_profile) {
+		return config.line_cook.agent_profile;
+	}
+	return resolveAgentProfileName(config, issueTitle, profile);
 }
 
 /**

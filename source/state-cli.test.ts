@@ -439,48 +439,56 @@ test('a highlight request made through the highlight verb reaches the TUI watchi
 	expect(seen).toStrictEqual([{issueKey: 'STA-1', focus: true}]);
 });
 
-test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+/** `resume-agent-profile` for the `dev` workspace profile, under `config`. */
+async function resumeAgentProfileCli(config: string) {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const project = path.join(home, 'linked');
 	const main = path.join(home, 'main');
 	fs.mkdirSync(project);
 	fs.mkdirSync(main);
-	fs.writeFileSync(
-		path.join(project, '.pappardelle.yml'),
-		'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n',
-	);
-	const resume = (key: string) => {
-		const result = spawnSync(
-			process.execPath,
-			[
-				stateCli,
-				'resume-agent-profile',
-				'--project-root',
-				project,
-				'--main-root',
-				main,
-				'--repo',
-				'repo',
-				'--profile',
-				'dev',
-				key,
-			],
-			{
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					HOME: home,
-					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
-				},
-			},
-		);
-		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
-		return JSON.parse(result.stdout) as unknown;
-	};
+	fs.writeFileSync(path.join(project, '.pappardelle.yml'), config);
 	const {
 		daos: {spaceState},
 	} = await testState({stateDir});
+	return {
+		spaceState,
+		resume(...args: string[]): unknown {
+			const result = spawnSync(
+				process.execPath,
+				[
+					stateCli,
+					'resume-agent-profile',
+					'--project-root',
+					project,
+					'--main-root',
+					main,
+					'--repo',
+					'repo',
+					'--profile',
+					'dev',
+					...args,
+				],
+				{
+					encoding: 'utf8',
+					env: {
+						...process.env,
+						HOME: home,
+						PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+					},
+				},
+			);
+			expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+			return JSON.parse(result.stdout);
+		},
+	};
+}
+
+const RESUME_CONFIG =
+	'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n';
+
+test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(RESUME_CONFIG);
 	await spaceState.write('STA-1', {
 		agentProfile: {name: 'opus', isClaude: true},
 	});
@@ -499,6 +507,43 @@ test('resume-agent-profile names the agent profile an existing space relaunches 
 		name: 'codex',
 	});
 	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
+});
+
+test('resume-agent-profile names line_cook.agent_profile for a line cook, marked in the store or by this open', async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(
+		`${RESUME_CONFIG}line_cook:\n  agent_profile: opus\n`,
+	);
+	await spaceState.write('STA-1', {lineCook: true});
+	await spaceState.write('STA-2', {
+		lineCook: true,
+		agentProfile: {name: 'codex', isClaude: false},
+	});
+
+	expect(resume('STA-1')).toStrictEqual({kind: 'configured', name: 'opus'});
+	expect(resume('STA-2')).toStrictEqual({
+		kind: 'last-run',
+		configured: 'opus',
+		name: 'codex',
+	});
+	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
+	expect(resume('--line-cook', 'STA-3')).toStrictEqual({
+		kind: 'configured',
+		name: 'opus',
+	});
+});
+
+// A new issue's key can't own a conversation, so what was run under it
+// belonged to an earlier issue with the same key.
+test("resume-agent-profile --created-issue leaves out what the key's earlier issue ran", async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(RESUME_CONFIG);
+	await spaceState.write('STA-1', {
+		agentProfile: {name: 'opus', isClaude: true},
+	});
+
+	expect(resume('--created-issue', 'STA-1')).toStrictEqual({
+		kind: 'configured',
+		name: 'codex',
+	});
 });
 
 test("resume-agent-profile fails on a store it can't read rather than report no last run", () => {

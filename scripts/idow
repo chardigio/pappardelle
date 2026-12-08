@@ -186,12 +186,20 @@ LOCAL_CONFIG_PATH=$(resolve_repo_config .pappardelle.local.yml)
 
 # An existing space relaunches on the agent profile it last ran, so a config
 # that switched agents doesn't strand the conversation recorded under the old
-# one (resumeAgentProfile() in source/config.ts). The notice waits for the
-# launch: a tracker project can re-select the profile, and an agent already
-# running isn't relaunched.
+# one, and a space that ran none launches on the one config gives it, a line
+# cook's included (resumeAgentProfile() in source/config.ts). The notice waits
+# for the launch: a tracker project can re-select the profile, and an agent
+# already running isn't relaunched.
 resume_agent_profile() {
     local json kind name configured last_run
-    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
+    local this_open=()
+    if [[ "$LINE_COOK" == true ]]; then
+        this_open+=(--line-cook)
+    fi
+    if [[ "$IS_NEW_ISSUE" == true ]]; then
+        this_open+=(--created-issue)
+    fi
+    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "${this_open[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
         error "Could not look up the agent profile $ISSUE_KEY last ran: $(cat "$STATE_CLI_ERRORS")"
     jq -e 'has("kind") and has("name")' <<< "$json" >/dev/null 2>&1 ||
         error "Could not read the agent profile $ISSUE_KEY last ran from: $json"
@@ -201,12 +209,11 @@ resume_agent_profile() {
         IFS= read -r -d '' configured
         IFS= read -r -d '' last_run
     } < <(jq -j '[.kind, .name, .configured // "", .lastRun // ""][] + "\u0000"' <<< "$json")
-    RESUMED_AGENT_PROFILE=""
+    RESUMED_AGENT_PROFILE="$name"
     RESUME_NOTICE=""
     RESUME_WARNING=""
     case "$kind" in
         last-run)
-            RESUMED_AGENT_PROFILE="$name"
             if [[ "$name" != "$configured" ]]; then
                 RESUME_NOTICE="Agent profile: $name (the space's last run; config has $configured)"
             fi
@@ -231,7 +238,8 @@ resolve_agent_launch_config() {
     local json agent_profile="$FORCED_AGENT_PROFILE"
     RESUME_NOTICE=""
     RESUME_WARNING=""
-    if [[ -z "$agent_profile" && "$IS_NEW_ISSUE" != true ]]; then
+    # The lookup is by key, which a description has only once its issue is created.
+    if [[ -z "$agent_profile" && -n "$ISSUE_KEY" ]]; then
         resume_agent_profile "$profile"
         agent_profile="$RESUMED_AGENT_PROFILE"
     fi
@@ -776,6 +784,11 @@ if [[ "$IS_NEW_ISSUE" == true ]]; then
     # project (STA-959). When the profile has no tracker_projects, the issue
     # is created unassigned.
     print_success "Created issue: $ISSUE_KEY"
+    # The agent profile above was resolved before the issue had a key, without
+    # asking what a line cook launches on.
+    if [[ "$LINE_COOK" == true ]]; then
+        resolve_agent_launch_config "$SELECTED_PROFILE"
+    fi
 else
     # Fetch existing issue via provider
     print_step 3 "Fetching issue ($TRACKER_PROVIDER)..."
@@ -981,7 +994,7 @@ cd "$WORKTREE_PATH"
 
 # Step 6: Ensure the agent and companion run (always, regardless of --open)
 print_step 6 "Starting the agent and companion..."
-space_get --field tmux --field agentSessions --field role --field parent --field launchPrompt || error "Workspace $ISSUE_KEY was not recorded"
+space_get --agent-profile "$AGENT_PROFILE" --field tmux --field agentSessions --field role --field parent --field launchPrompt || error "Workspace $ISSUE_KEY was not recorded"
 {
     IFS= read -r -d '' AGENT_SESSION_NAME
     IFS= read -r -d '' COMPANION_SESSION_NAME
@@ -1102,6 +1115,12 @@ if [[ -z "$RELAUNCH_SESSION_ID" ]] && agent_running; then
         print_warning "Agent session already running, so the agent profile override was not applied"
         # Read by idowSkippedAgentOverride() in source/session-routing.ts.
         echo "PAPPARDELLE_AGENT_PROFILE_OVERRIDE=skipped"
+        # The prompt above was written for the agent profile that was not
+        # launched; what is said below names the running agent's.
+        space_get --field launchPrompt || error "Workspace $ISSUE_KEY was not recorded"
+        if [[ -n "$SPACE_GET" ]]; then
+            INIT_CMD="$SPACE_GET"
+        fi
     fi
 else
     if [[ -n "$RESUME_NOTICE" ]]; then print_success "$RESUME_NOTICE"; fi

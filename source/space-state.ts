@@ -188,9 +188,7 @@ export function resolveSpaceAgentKind(
 	const launched = state?.agentProfile;
 	const agentProfileName =
 		launched?.name ??
-		(config
-			? spaceAgentProfileName(config, key, state?.issueTitle, state?.profile)
-			: 'claude');
+		(config ? spaceAgentProfileName(config, key, state ?? {}) : 'claude');
 	const defined = config?.agent_profiles?.[agentProfileName];
 	const isClaude =
 		launched?.isClaude ??

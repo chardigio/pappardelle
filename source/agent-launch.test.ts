@@ -326,6 +326,33 @@ test("a line cook's prompt takes its agent's skill prefix, and an agent that tak
 	expect(on('pi')).toBe(undefined);
 });
 
+test('a line cook that never ran launches on line_cook.agent_profile, and one that ran keeps its own', () => {
+	const load = {
+		kind: 'valid',
+		config: testConfig({
+			agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
+			line_cook: {agent_profile: 'codex'},
+		}),
+	} as const;
+	const agentOf = (stored: Partial<StoredLaunch>) => {
+		const launch = resolveSpaceLaunch('K-1', undefined, load, {
+			...NEVER_RAN,
+			...stored,
+		});
+		if (launch.kind !== 'launch') throw new Error(launch.kind);
+		return {profile: launch.agent.profile.name, ...launch.agent.launch};
+	};
+
+	expect(agentOf({lineCook: true})).toMatchObject({
+		profile: 'codex',
+		prompt: '$line-cook',
+	});
+	expect(agentOf({}).profile).toBe('claude');
+	expect(
+		agentOf({lineCook: true, lastRun: {kind: 'last-run', name: 'pi'}}).profile,
+	).toBe('pi');
+});
+
 // Claude's --name is what SendMessage addresses, so a line cook keeps its key
 // for its children to report to.
 test('a line cook launches on its skill under its own key, a resumed launch too', async () => {

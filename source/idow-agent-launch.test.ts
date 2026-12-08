@@ -203,6 +203,32 @@ test("idow writes the skill prefix of a line cook's own agent, and leaves an unm
 	expect(initCommand()).toBe('$line-cook');
 });
 
+// The open picks the agent before the space records it, so the prompt is
+// written for the one idow launches.
+test('--agent-profile on a line cook writes the skill prefix of the agent profile it launches', async () => {
+	const launchedOn = async (
+		config: Record<string, unknown>,
+		agentProfile: string,
+	) => {
+		const fixture = setup(true);
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({agent_profiles: {codex: {command: 'codex'}}, ...config}),
+		);
+		await fixture.run({lineCook: true, agentProfile});
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		return [
+			args[args.indexOf('--agent-command') + 1],
+			args[args.indexOf('--init-cmd') + 1],
+		];
+	};
+
+	expect(
+		await launchedOn({line_cook: {agent_profile: 'codex'}}, 'claude'),
+	).toStrictEqual(['claude', '/line-cook']);
+	expect(await launchedOn({}, 'codex')).toStrictEqual(['codex', '$line-cook']);
+});
+
 test("idow writes agy's rules for what the space is: a line cook its skill, a child its parent", async () => {
 	const fixture = setup();
 	fs.writeFileSync(
@@ -335,6 +361,70 @@ test('--agent-profile launches another agent profile, and the space keeps it', a
 	expect(launched()).toStrictEqual({name: 'codex', isClaude: false});
 });
 
+/** An idow fixture whose line cooks launch on codex, with the agent command its last run launched. */
+function lineCookOnCodex() {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
+			line_cook: {agent_profile: 'codex'},
+		}),
+	);
+	return {
+		fixture,
+		agentCommand() {
+			const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+			return args[args.indexOf('--agent-command') + 1];
+		},
+	};
+}
+
+test('a line cook first opens on line_cook.agent_profile and keeps it, and an unmarked space opens on its own', async () => {
+	const lineCook = lineCookOnCodex();
+	await lineCook.fixture.run({lineCook: true});
+	expect(lineCook.agentCommand()).toBe('codex');
+	const {daos} = await idowState(lineCook.fixture);
+	expect(daos.spaceState.read('test-abc')?.agentProfile).toStrictEqual({
+		name: 'codex',
+		isClaude: false,
+	});
+	await lineCook.fixture.run({open: true});
+	expect(lineCook.agentCommand()).toBe('codex');
+
+	const worker = lineCookOnCodex();
+	await worker.fixture.run();
+	expect(worker.agentCommand()).toBe('claude');
+});
+
+test('--agent-profile beats line_cook.agent_profile, and so does the agent profile a space last ran', async () => {
+	const forced = lineCookOnCodex();
+	await forced.fixture.run({lineCook: true, agentProfile: 'pi'});
+	expect(forced.agentCommand()).toBe('pi');
+
+	const converted = lineCookOnCodex();
+	await converted.fixture.run();
+	const stdout = await converted.fixture.run({lineCook: true});
+	expect(converted.agentCommand()).toBe('claude');
+	expect(stdout).toContain(
+		"Agent profile: claude (the space's last run; config has codex)",
+	);
+});
+
+// The key of a description's issue can't own a conversation yet, so what an
+// earlier issue with the same key ran is not the line cook's to keep.
+test('a description opened as a line cook launches on line_cook.agent_profile', async () => {
+	const {fixture, agentCommand} = lineCookOnCodex();
+	const {daos} = await idowState(fixture);
+	await daos.spaceState.write('test-abc', {
+		agentProfile: {name: 'pi', isClaude: false},
+	});
+
+	await fixture.run({lineCook: true, input: 'Build the billing export'});
+
+	expect(agentCommand()).toBe('codex');
+});
+
 test("the agent profile's env reaches start-agent-session.sh, one --agent-env per variable", async () => {
 	const fixture = setup();
 	fs.writeFileSync(
@@ -425,6 +515,31 @@ test('--line-cook on a space whose agent is running says when that agent takes u
 	);
 	const {daos} = await idowState(fixture);
 	expect(daos.spaceState.read('test-abc')?.lineCook).toBe(true);
+});
+
+// Nothing launches, so the prompt named is the one the running agent takes.
+test("--agent-profile not applied to a running line cook leaves the messages on its own agent's prompt", async () => {
+	const running = (config: Record<string, unknown> = {}) => {
+		const fixture = setup(true);
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({agent_profiles: {codex: {command: 'codex'}}, ...config}),
+		);
+		writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+		return fixture;
+	};
+
+	const onClaude = running();
+	expect(await onClaude.run({lineCook: true, agentProfile: 'codex'})).toContain(
+		'test-abc is a line cook. Its running agent takes up the flow at its next launch, or when /line-cook is run in it.',
+	);
+
+	const onCodex = running({agent_profile: 'codex'});
+	const {daos} = await idowState(onCodex);
+	await daos.spaceState.write('test-abc', {lineCook: true});
+	expect(await onCodex.run({agentProfile: 'claude'})).toContain(
+		'Agent session ready with $line-cook.',
+	);
 });
 
 test('--line-cook on a space whose agent this open starts says it is ready with the prompt', async () => {

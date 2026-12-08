@@ -35,7 +35,7 @@ If you don't have the tools, either the repo's config doesn't set `workspace_awa
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | `companion_*`                | `pappardelle companion run\|keys\|read\|resize\|close\|list\|width`                                                                  |
 | `spaces_list`                | `pappardelle spaces [--json]`                                                                                                        |
-| `space_get`                  | `pappardelle space get [KEY] [--json] [--field NAME]`, `space list` for `all`                                                        |
+| `space_get`                  | `pappardelle space get [KEY] [--json] [--field NAME] [--agent-profile NAME]`, `space list` for `all`                                 |
 | `space_read`                 | `pappardelle read KEY [--turns N] [--json]`                                                                                          |
 | `space_highlight`            | `pappardelle highlight KEY [--focus]`                                                                                                |
 | `space_message`              | `pappardelle message KEY --from SENDER`, with the text on stdin                                                                      |

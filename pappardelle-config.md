@@ -900,9 +900,10 @@ profiles:
 
 **Semantics:**
 
-- In the new-session profile picker, `a` on a profile opens a tmux popup to pick a different agent profile for the space (`idow --agent-profile <name>`). The space keeps it: later relaunches use it and resume its conversation until another agent profile is picked. From the command line it is `pappardelle --agent-profile <name> <issue-key or prompt>` (the sous-chef's `space_open` has the same `agent_profile` option), and `pappardelle agent-profile list` prints the names it takes.
+- In the new-session profile picker, `a` on a profile opens a tmux popup to pick a different agent profile for the space (`idow --agent-profile <name>`). The space keeps it: later relaunches use it and resume its conversation until another agent profile is picked. The `profile's agent` row at the top of the popup takes the pick back. From the command line it is `pappardelle --agent-profile <name> <issue-key or prompt>` (the sous-chef's `space_open` has the same `agent_profile` option), and `pappardelle agent-profile list` prints the names it takes.
 - `agent_profile:` is a **string reference** into the `agent_profiles:` map — no inline definitions. A built-in `claude` agent profile (command `claude`) always exists; defining `agent_profiles.claude` shadows it.
 - Resolution: workspace profile `agent_profile` → top-level `agent_profile` → `claude`. An explicit `agent_profile: ''` at the profile level clears an inherited reference back to claude.
+- Two kinds of space resolve another name first when it is set: the main space in sous-chef mode launches on [`sous_chef.agent_profile`](#sous-chef-mode), and a line cook on [`line_cook.agent_profile`](#line-cooks).
 - An existing space relaunches on the agent profile it last ran, not the one config names now, so switching `agent_profile` doesn't strand a space's conversation. Only new spaces, and the main space, follow the config; pick an agent profile explicitly to move an existing space. idow says so when the two differ, and warns when the last-run agent profile is no longer defined, in which case the configured one launches.
 - Referencing an undefined agent profile is a validation error, as is an `agent_profiles` entry without a `command`. `idow` fails the same way on an undefined name.
 - `model`, `effort` and `mode` reach the CLI through their templates, placed after `args` and before the resume args, so codex's `resume` subcommand still follows every flag. Values that aren't a bare token are single-quoted for the shell (`'claude-opus-5[1m]'`). Setting `model`, `effort` or `mode` on a CLI with no template, or a template without its placeholder, is a validation error in the TUI and an error in `idow`.
@@ -1221,7 +1222,7 @@ sous_chef?: {
 - The pappardelle MCP server tells a session in the repo but outside any space to keep the other spaces moving: watch them with `space_watch`, bring each prompt and question to you, and answer on your word
 - It tells Claude agents inside a space to reach the coordinator with SendMessage to `<repo>-sous-chef` when the sous-chef runs Claude, and with `space_message` to `main` when it runs another agent. Agents other than Claude Code are always told to use `space_message`
 - The launch applies when the TUI next starts the main checkout's agent session. To apply it now, end that session (`/exit`, then `exit` in the shell left behind) and select the main row again
-- While `enabled` is true, a space first opened on an epic launches its agent as a [line cook](README.md#child-spaces-and-line-cooks), which coordinates the epic through child spaces: `<skill_prefix>line-cook` is its first prompt, on resume too, on the space's usual agent profile and under its own name. An epic is a beads issue of type `epic`, a Jira issue of type Epic, or a Linear issue with sub-issues. There is no config for it: `--line-cook`, `pappardelle line-cook` or `/line-cook` marks any other space, with `enabled` on or off
+- While `enabled` is true, a space first opened on an epic launches its agent as a [line cook](README.md#child-spaces-and-line-cooks), which coordinates the epic through child spaces: `<skill_prefix>line-cook` is its first prompt, on resume too, on the agent profile [`line_cook.agent_profile`](#line-cooks) names or else the space's usual one, and under its own name. An epic is a beads issue of type `epic`, a Jira issue of type Epic, or a Linear issue with sub-issues. `--line-cook`, `pappardelle line-cook` or `/line-cook` marks any other space, with `enabled` on or off
 - The sous-chef deals with a line cook's child spaces only through the line cook: its watch and wake-ups leave them out, and it can't answer or relay their prompts
 - Put your own instructions for the sous-chef in `SOUS-CHEF.md` at the main checkout's root, such as which spaces to prioritize, what it may approve without asking, or how to report. `/sous-chef` reads it first and follows it over its own routine, and the MCP instructions point the sous-chef at it so it still applies after the conversation is compacted. Commit it to share it, or leave it untracked to keep it to yourself
 - A main checkout running Pi or another unregistered CLI without `prompt_args` gets the MCP instructions and the rail label, without a rename or bare `/sous-chef` prompt
@@ -1243,6 +1244,30 @@ sous_chef:
 - If Pappardelle is killed without a clean exit while running inside a window of your own tmux session, the key stays bound in that window until Pappardelle runs there again or the window closes
 - `pappardelle highlight main --focus` does the same from a script
 - Bound under the `tmux` and `rex` [backends](#terminal-backend) (in `rex`, managed via a small loader block in Rex's `init.lua` and hot-reloaded with `server.config_reload`, scoped to Pappardelle's session so other Rex sessions keep the key). Under `herdr` and `herdr-app`, select the main row directly
+
+## Line Cooks
+
+The top-level `line_cook` map sets which agent profile a [line cook](README.md#child-spaces-and-line-cooks) launches with.
+
+```yaml
+line_cook:
+  agent_profile: claude # default: the space's usual agent profile
+```
+
+```typescript
+line_cook?: {
+	agent_profile?: string;
+};
+```
+
+| Field           | Type     | Default                           | Description                                                                                                                                                                      |
+| --------------- | -------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent_profile` | `string` | the space's usual `agent_profile` | The agent profile a line cook's agent launches with, a name from `agent_profiles:` (or `claude`). `''` or leaving it out uses the one the space's workspace profile resolves to. |
+
+- It applies to every line cook, whether its epic marked it or `--line-cook`, `pappardelle line-cook` or `/line-cook` did, with sous-chef mode on or off
+- An agent profile picked for one open wins over it: `pappardelle --agent-profile <name> --line-cook <issue-key>`, `space_open`'s `agent_profile`, or `a` in the new-session profile picker
+- A space that already ran an agent keeps the agent profile it last ran when it is marked a line cook, so its conversation resumes. idow says so when that differs from `line_cook.agent_profile`
+- It merges across config layers like any other field, so `~/.pappardelle/.pappardelle.yml` can name it for every repo
 
 ## Status Notifications
 

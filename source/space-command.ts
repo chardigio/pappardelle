@@ -14,14 +14,18 @@ import type {
 import {createBackend, processBackendDeps} from './backends.ts';
 import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
 import {
+	checkAgentProfile,
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	getMainRepoRoot,
+	getNamedAgentProfile,
 	getRepoName,
 	getSpaceAgentProfile,
 	readConfig,
 	roleLaunch,
 	sousChefLaunch,
+	unknownAgentProfileMessage,
 	type ConfigLoad,
+	type PappardelleConfig,
 } from './config.ts';
 import {inlineConfigErrors} from './config-errors.ts';
 import {readCurrentBranch} from './git-status.ts';
@@ -147,6 +151,12 @@ export type SpaceCommandDeps = {
 /** Where a space's record is read: its key, in its repo. */
 type SpaceAt = {key: string; repo: string};
 
+/**
+ * The space a record is read for. `agentProfile` is the one an open is about
+ * to launch it on, which the space has not recorded yet.
+ */
+type RecordOf = SpaceAt & {agentProfile?: string};
+
 type PhaseLookup =
 	| {kind: 'phase'; phase: SpaceRecord['phase']}
 	| {kind: 'unknown'}
@@ -185,11 +195,12 @@ function statusOf(info: ProgramStatusInfo | null): SpaceStatus | null {
 
 /**
  * What a space is to the others, and the prompt that role launches its agent
- * on. Only main's role and a line cook's prompt depend on the config; an
- * invalid one holds the prompt back, as it does the launch.
+ * on: the agent profile an open is about to launch, else the space's own.
+ * Only main's role and a line cook's prompt depend on the config; an invalid
+ * one holds the prompt back, as it does the launch.
  */
 async function roleOf(
-	key: string,
+	{key, agentProfile}: Pick<RecordOf, 'key' | 'agentProfile'>,
 	state: SpaceState | null,
 	parent: string | null,
 	readConfig: () => Promise<ConfigLoad>,
@@ -202,9 +213,16 @@ async function roleOf(
 	const config = load?.kind === 'valid' ? load.config : null;
 	const role = spaceRole(key, sousChefLaunch(config) !== undefined, marks);
 	if (!load || load.kind === 'invalid') return {role, launchPrompt: null};
-	const profile = config
-		? getSpaceAgentProfile(config, key, state)
-		: DEFAULT_RESOLVED_AGENT_PROFILE;
+	const launchedIn = (config: PappardelleConfig) =>
+		agentProfile === undefined
+			? getSpaceAgentProfile(config, key, state)
+			: getNamedAgentProfile(
+					config,
+					agentProfile,
+					state?.issueTitle,
+					state?.profile,
+				);
+	const profile = config ? launchedIn(config) : DEFAULT_RESOLVED_AGENT_PROFILE;
 	return {
 		role,
 		launchPrompt: roleLaunch(role, config, profile).prompt ?? null,
@@ -233,7 +251,7 @@ async function oneSpaceReads(
 }
 
 export async function spaceRecord(
-	{key, repo}: SpaceAt,
+	{key, repo, agentProfile}: RecordOf,
 	deps: SpaceCommandDeps,
 	groups: ReadonlySet<SpaceGroup>,
 	given?: RunningReads,
@@ -287,7 +305,7 @@ export async function spaceRecord(
 			key,
 			phase: phase.phase,
 			parent,
-			...(await roleOf(key, state, parent, deps.config)),
+			...(await roleOf({key, agentProfile}, state, parent, deps.config)),
 			title: state?.issueTitle ?? null,
 			worktreePath: identity?.worktreePath ?? null,
 			branch,
@@ -497,6 +515,7 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 			options: {
 				json: {type: 'boolean'},
 				field: {type: 'string', multiple: true},
+				'agent-profile': {type: 'string'},
 			},
 		});
 	} catch (error) {
@@ -513,6 +532,17 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		for (const group of needed) groups.add(group);
 	}
 
+	const agentProfile = values['agent-profile'];
+	if (agentProfile !== undefined) {
+		const load = await deps.config();
+		const check =
+			load.kind === 'valid'
+				? checkAgentProfile(load.config, agentProfile)
+				: undefined;
+		if (check?.kind === 'unknown')
+			return usage(deps, unknownAgentProfileMessage(agentProfile, check.names));
+	}
+
 	const wanted = fields.length > 0 ? groups : ALL_GROUPS;
 	const space = await target(positionals[0], deps);
 	if (space.kind === 'not-in-a-repo') {
@@ -525,7 +555,8 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		return 1;
 	}
 
-	let lookup = await spaceRecord(space, deps, wanted);
+	const read = {...space, agentProfile};
+	let lookup = await spaceRecord(read, deps, wanted);
 	// A key as typed (`5`, `sta-5`) is no stored key, and the runtime is asked
 	// whether it is starting before Pappardelle's own resolution is tried.
 	if (
@@ -534,7 +565,7 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 	) {
 		const resolved = await deps.resolveKey(space.key);
 		if (resolved !== space.key) {
-			const again = await spaceRecord({...space, key: resolved}, deps, wanted);
+			const again = await spaceRecord({...read, key: resolved}, deps, wanted);
 			if (again.kind !== 'unknown' || lookup.kind === 'unknown') lookup = again;
 		}
 	}

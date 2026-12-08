@@ -9,7 +9,7 @@ export const CLI_HELP = `
     $ pappardelle line-cook [issue-key]
     $ pappardelle send <issue-key> --keys <key>...
     $ pappardelle spaces [--json]
-    $ pappardelle space get [issue-key] [--json] [--field <name>]...
+    $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
     $ pappardelle space list [--json]
     $ pappardelle agent-profile list [--json]
     $ pappardelle read <issue-key> [--turns N] [--json]
@@ -133,12 +133,12 @@ export const CLI_HELP = `
     $ pappardelle restart --hard  # End agent sessions, restart every TUI
 `;
 
-export const SPACE_USAGE = `Usage: pappardelle space get [issue-key] [--json] [--field <name>]...
+export const SPACE_USAGE = `Usage: pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
        pappardelle space list [--json]`;
 
 export const SPACE_HELP = `
 	Usage
-	  $ pappardelle space get [issue-key] [--json] [--field <name>]...
+	  $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
 	  $ pappardelle space list [--json]
 
 	space get prints what Pappardelle knows about a space, from its stores:
@@ -158,6 +158,9 @@ export const SPACE_HELP = `
 	  --field <name>  Print one field, such as profile or tmux.agentTarget: a
 	                  string bare, an object as JSON, nothing for null. Repeat
 	                  for several, printed as one JSON object keyed by name
+	  --agent-profile <name>
+	                  Write launchPrompt for this agent profile, the one an
+	                  open is about to launch, instead of the space's own
 
 	Exit codes
 	  0  Printed

@@ -51,7 +51,11 @@ import {
 } from '../profile-picker.ts';
 import {useSkillSnapshot} from '../use-skill-snapshot.ts';
 import {pickAgentProfileInPopup} from '../popup/agent-profile.ts';
-import {cutAgentProfileName} from '../agent-profile-picker.ts';
+import {
+	agentProfileRequest,
+	cutAgentProfileName,
+	withAgentProfilePick,
+} from '../agent-profile-picker.ts';
 import {ReadyWorkList, useReadyWork} from './ReadyWork.tsx';
 import {INPUT_INDEX, resolveSubmission} from './ready-picker.ts';
 import {promptDialogLayout} from './prompt-dialog-layout.ts';
@@ -398,16 +402,6 @@ export default function PromptDialog({
 		loadedConfig: PappardelleConfig,
 	) => {
 		const key = rowKey(option);
-		// The deferred row's profile isn't known until idow fetches the issue, so
-		// it gets a row of its own, named '', that leaves the choice to idow.
-		const profileDefault =
-			option.kind === 'profile'
-				? resolveAgentProfileName(
-						loadedConfig,
-						undefined,
-						option.name ?? undefined,
-					)
-				: '';
 		agentPopupOpen.current = true;
 		let name: string | null;
 		try {
@@ -415,26 +409,25 @@ export default function PromptDialog({
 				loadedConfig,
 				await loadAgentProfileSources(),
 			);
-			name = await pickAgentProfileInPopup({
-				options:
+			name = await pickAgentProfileInPopup(
+				agentProfileRequest(
+					agentProfiles,
 					option.kind === 'profile'
-						? agentProfiles
-						: [
-								{name: '', source: "whichever the issue's profile uses"},
-								...agentProfiles,
-							],
-				selected: agentOverrides[key] ?? profileDefault,
-				profileDefault,
-			});
+						? resolveAgentProfileName(
+								loadedConfig,
+								undefined,
+								option.name ?? undefined,
+							)
+						: '',
+					agentOverrides[key],
+				),
+			);
 		} finally {
 			agentPopupOpen.current = false;
 		}
 
 		if (name === null) return;
-		setAgentOverrides(current => {
-			const {[key]: _previous, ...rest} = current;
-			return name === profileDefault ? rest : {...rest, [key]: name};
-		});
+		setAgentOverrides(current => withAgentProfilePick(current, key, name));
 	};
 
 	// The list re-ranks on every keystroke, so an index parked deep in a long
