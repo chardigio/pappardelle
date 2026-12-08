@@ -437,13 +437,18 @@ test('a detached start outlives the process that made it, with the environment a
 	const result = inFreshProcess(
 		`import {startDetached} from ${JSON.stringify(moduleUrl)};
 process.env.SET_LATER = 'set';
-const started = startDetached('/bin/sh', ['-c', 'sleep 0.3; printf "%s" "$SET_LATER" > "$1"', 'sh', ${JSON.stringify(marker)}]);
+const started = startDetached('/bin/sh', ['-c', 'sleep 0.3; echo "$SET_LATER" $$ $(ps -o sid= -p $$) > "$1"', 'sh', ${JSON.stringify(marker)}]);
 console.log(started.kind);`,
 	);
 	expect(result.stdout.trim()).toBe('started');
 	expect(fs.existsSync(marker)).toBe(false);
 	await until(() => fs.existsSync(marker), {what: 'the detached command'});
-	expect(fs.readFileSync(marker, 'utf8')).toBe('set');
+	const [fromEnv, pid, session] = fs
+		.readFileSync(marker, 'utf8')
+		.trim()
+		.split(/\s+/);
+	expect(fromEnv).toBe('set');
+	expect(session).toBe(pid);
 
 	expect(startDetached('pappardelle-no-such-command', [])).toStrictEqual({
 		kind: 'not-found',
