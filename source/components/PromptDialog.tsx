@@ -1,6 +1,6 @@
 import {useKeyboard, usePaste} from '@opentui/react';
 import {textAttributes, terminalColor, dimText} from '../tui-style.ts';
-import {Fragment, useState, useMemo, useRef} from 'react';
+import {Fragment, useEffect, useState, useMemo, useRef} from 'react';
 
 import TextInput from './TextInput.tsx';
 import TitledBox from './TitledBox.tsx';
@@ -12,6 +12,8 @@ import {
 	exampleIssueKeys,
 	listAgentProfiles,
 	loadAgentProfileSources,
+	loadBeadsIssuePrefix,
+	readBeadsIssuePrefix,
 	resolveAgentProfileName,
 	type PappardelleConfig,
 	type ProfileSelection,
@@ -175,9 +177,15 @@ export default function PromptDialog({
 	// Load config once
 	const configLoad = useMemo(() => readReportedConfig(), []);
 	const config = configLoad.kind === 'valid' ? configLoad.config : null;
+	// A prefix bd is still answering for arrives while the dialog is open.
+	const [beadsPrefix, setBeadsPrefix] = useState(() => readBeadsIssuePrefix());
+	useEffect(() => {
+		void loadBeadsIssuePrefix().then(setBeadsPrefix);
+	}, []);
 	const exampleKeys = useMemo(
-		() => (config ? exampleIssueKeys(config) : ['STA-123', '123']),
-		[config],
+		() =>
+			config ? exampleIssueKeys(config, () => beadsPrefix) : ['STA-123', '123'],
+		[config, beadsPrefix],
 	);
 	const placeholder = useMemo(
 		() =>
