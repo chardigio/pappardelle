@@ -118,7 +118,7 @@ export class StatusHarness {
 		}
 		mkdirSync(this.stateDir, {recursive: true});
 		this.statusServer = createStatusServer();
-		this.statusServer.server.listen(this.statusSocket);
+		this.statusServer.listen(this.statusSocket);
 
 		this.daosFor = stateDaosByRepo({stateDir: this.stateDir});
 		this.claudeStatus = this.daosFor('status-harness').claudeStatus;
@@ -374,7 +374,7 @@ export class StatusHarness {
 		closeStateDb(path.join(this.stateDir, 'state.db'));
 		this.daosFor('status-harness').disconnectStatusDaemon();
 		this.statusServer.disconnectAll();
-		this.statusServer.server.close();
+		this.statusServer.close();
 		if (!process.argv.includes('--keep'))
 			rmSync(this.root, {recursive: true, force: true});
 	}

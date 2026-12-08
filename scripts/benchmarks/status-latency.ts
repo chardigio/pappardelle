@@ -8,10 +8,10 @@
 // can be measured against each other, or one's daemon with the other's client.
 
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
+import {connectLineSocket} from '../../source/line-socket.ts';
 
 const here = path.resolve(import.meta.dir, '../..');
 const {values} = parseArgs({
@@ -82,7 +82,14 @@ try {
 				},
 			}) + '\n';
 		const change = nextChange();
-		net.connect(socketPath).end(line);
+		const hook = await connectLineSocket(socketPath, () => ({
+			line() {},
+			closed() {},
+		}));
+		if (hook.kind !== 'connected') throw new Error(hook.message);
+		hook.socket.write(line);
+		await hook.socket.written();
+		hook.socket.close();
 		await change;
 	}
 

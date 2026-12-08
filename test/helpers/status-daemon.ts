@@ -4,6 +4,7 @@ import type {
 	ClaudeSessionState,
 	ClaudeStatus,
 } from '../../source/claude-status.ts';
+import {LineReader} from '../../source/line-socket.ts';
 import type {StatusPane} from '../../source/program-status-monitor.ts';
 import {
 	createStatusServer,
@@ -12,7 +13,6 @@ import {
 	type StatusDaemonOptions,
 } from '../../source/status-daemon.ts';
 import {
-	LineReader,
 	encodeMessage,
 	parseDaemonMessage,
 	type ClientMessage,
@@ -83,10 +83,10 @@ export function serveTestHub(
 	socketPath: string,
 	cleanup: Cleanup = teardown,
 ): void {
-	const {server, disconnectAll} = createStatusServer();
+	const server = createStatusServer();
 	server.listen(socketPath);
 	cleanup(() => {
-		disconnectAll();
+		server.disconnectAll();
 		server.close();
 	});
 }
