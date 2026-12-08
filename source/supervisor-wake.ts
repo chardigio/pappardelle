@@ -143,7 +143,7 @@ export function wakeNote(
 	return `${FROM_PAPPARDELLE} ${list}. Call space_watch with keys ${JSON.stringify(detailed)}, since "${cursor}" and timeout_seconds 1 for the details`;
 }
 
-export type SousChefWakeDeps = {
+export type SupervisorWakeDeps = {
 	/** Who supervises whom, or null when the state database could not be read. */
 	stations: () => Stations | null;
 	/** Whether a space's own loop runs: a running process holds its wake lock. */
@@ -254,7 +254,7 @@ const TURN_POLL_MS = 500;
  * Whether the supervisor started a turn: the inbox gives no reply, and a post
  * it took but dropped would otherwise be lost.
  */
-async function startsTurn(deps: SousChefWakeDeps): Promise<boolean> {
+async function startsTurn(deps: SupervisorWakeDeps): Promise<boolean> {
 	const until = deps.now().getTime() + TURN_STARTS_MS;
 	do {
 		await deps.waitForChange(TURN_POLL_MS);
@@ -267,7 +267,7 @@ async function startsTurn(deps: SousChefWakeDeps): Promise<boolean> {
 }
 
 async function supervisorChannel(
-	deps: SousChefWakeDeps,
+	deps: SupervisorWakeDeps,
 ): Promise<NativeChannel | null> {
 	const post = deps.postToSupervisor;
 	if (post) {
@@ -286,9 +286,9 @@ async function supervisorChannel(
 	return (await deps.supervisorChannel?.()) ?? null;
 }
 
-export async function wakeSousChef(
+export async function wakeSupervisor(
 	supervisor: string,
-	deps: SousChefWakeDeps,
+	deps: SupervisorWakeDeps,
 ): Promise<void> {
 	let baseline: WatchCursor | null = deps.since ?? null;
 	let reported: string | null = null;

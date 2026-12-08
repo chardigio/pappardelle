@@ -78,10 +78,10 @@ import {
 import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
 import {
 	parseWatchAck,
-	wakeSousChef,
-	type SousChefWakeDeps,
+	wakeSupervisor,
+	type SupervisorWakeDeps,
 	type WatchAck,
-} from './sous-chef-wake.ts';
+} from './supervisor-wake.ts';
 import {readCompanionPane} from './companion.ts';
 import {
 	fireJob,
@@ -1525,7 +1525,7 @@ function wakeDeps(
 	since: WatchCursor | undefined,
 	supervisor: string,
 	deps: SuperviseDeps,
-): SousChefWakeDeps {
+): SupervisorWakeDeps {
 	let acks: WatchAck[] = [];
 	let open = true;
 	deps.followStdin(
@@ -2115,7 +2115,10 @@ async function execute(
 				);
 			}
 
-			await wakeSousChef(caller.key, wakeDeps(command.since, caller.key, deps));
+			await wakeSupervisor(
+				caller.key,
+				wakeDeps(command.since, caller.key, deps),
+			);
 			return 0;
 		}
 
