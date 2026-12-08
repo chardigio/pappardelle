@@ -216,6 +216,25 @@ test('a Close Space dialog with no room for a child row besides its blank rows g
 	});
 });
 
+// Measured in QA: on a 100x14 window, a parent with one child had no room
+// for its blank rows, and a popup sized for them left one row over.
+test('a Close Space popup too short for its blank rows is as tall as the rows it draws without them', () => {
+	const size = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'qa-solo',
+				currentIssue: null,
+				childSpaces: [{key: 'qa-s1', title: 'Child one'}],
+			},
+		},
+		{cols: 100, rows: 14},
+	);
+	// Border and padding 4, title, question, the child and the blank row
+	// under it, issue state, note, hint.
+	expect(size).toStrictEqual({width: 72, height: 11});
+});
+
 const agentProfiles = (count: number) => ({
 	kind: 'agent-profile' as const,
 	props: {

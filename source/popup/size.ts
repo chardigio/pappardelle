@@ -94,12 +94,19 @@ export function closeSpaceLayout(
 	children: number,
 	area: PopupSize,
 ): CloseLayout {
-	const inner = dialogRowWidth(area);
-	const controls =
+	return closeLayout(
+		area.height - closeControlRows(content, dialogRowWidth(area)),
+		children,
+	);
+}
+
+/** A Close Space dialog's rows besides its child list and blank rows. */
+function closeControlRows(content: ConfirmPopupProps, inner: number): number {
+	return (
 		VERTICAL_CHROME +
 		confirmTextRows(content, inner, CLOSE_SPACE_HINT) +
-		closeStateRows(inner);
-	return closeLayout(area.height - controls, children);
+		closeStateRows(inner)
+	);
 }
 
 export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
@@ -125,7 +132,12 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 				childRows +
 				closeStateRows(inner) +
 				1;
-			return clamp({width, height}, client);
+			const size = clamp({width, height}, client);
+			const layout = closeSpaceLayout(content, childSpaces.length, size);
+			// Without its blank rows, a list that fits whole leaves rows over.
+			return layout.gaps || layout.children.kind !== 'all'
+				? size
+				: {...size, height: closeControlRows(content, inner) + childRows};
 		}
 
 		case 'help': {
