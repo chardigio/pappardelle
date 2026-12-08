@@ -48,6 +48,8 @@ export type FakeRexBlock = {
 	resumeRecords: FakeRexResumeRecord[];
 	/** Rex restored it after a restart: only the user's shell runs in it. */
 	restoredShell: boolean;
+	/** The program in front of the block's command, `cat` unless a test says. */
+	foreground?: string;
 };
 
 export type FakeRexResumeRecord = {
@@ -1168,7 +1170,7 @@ export function fakeRex(options: FakeRexOptions = {}) {
 									foreground: {
 										pid: 1001,
 										user_id: 502,
-										name: 'cat',
+										name: blk.foreground ?? 'cat',
 										cwd: blk.cwd,
 									},
 								};

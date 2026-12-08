@@ -180,7 +180,7 @@ export type RexHostDeps = {
 };
 
 type EnsuredSpace =
-	| {kind: 'ready'; companion: boolean}
+	| {kind: 'ready'; companion: boolean; title: string}
 	| {kind: 'not-ready'; outcome: Exclude<ShowOutcome, {kind: 'shown'}>};
 
 async function ensureRexSpace(
@@ -213,6 +213,7 @@ async function ensureRexSpace(
 	return {
 		kind: 'ready',
 		companion: companion !== null && ensuredRunning(companion),
+		title: start.title(),
 	};
 }
 
@@ -1717,6 +1718,7 @@ function rexLayoutSession(init: {
 			}
 
 			let hasCompanion = companionAlive;
+			let title = request.label;
 			if (!agentAlive || (plan.hasCompanion && !companionAlive)) {
 				const ensured = await ensureRexSpace(space, request, runtime);
 				if (ensured.kind === 'not-ready') {
@@ -1727,6 +1729,7 @@ function rexLayoutSession(init: {
 				}
 
 				hasCompanion = ensured.companion;
+				title = ensured.title;
 				const refreshed = await listSessionRepoBlocks(
 					sessionId,
 					space.repo,
@@ -1759,11 +1762,11 @@ function rexLayoutSession(init: {
 					? companionEntry.block.block_id
 					: null;
 
-			if (request.label && agentEntry.block.label !== request.label) {
+			if (title && agentEntry.block.label !== title) {
 				await withMutation(async () => {
 					const relabeled = await client.call<{revision?: number}>(
 						'session.set_block_label',
-						{block_id: agentId, label: request.label!},
+						{block_id: agentId, label: title},
 						{sessionId},
 					);
 					recordRevision(relabeled);
@@ -1861,7 +1864,7 @@ function rexLayoutSession(init: {
 				return outcome;
 			}
 
-			log.info(`Showing ${request.label ?? space.key} in Rex`);
+			log.info(`Showing ${title ?? space.key} in Rex`);
 			traceDone?.();
 			return {kind: 'shown'};
 		},

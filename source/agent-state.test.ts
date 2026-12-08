@@ -6,7 +6,12 @@ import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
 import {innerServerOver} from '../test/helpers/tmux-command-list.ts';
 import {parseAgentScreen} from './agent-screen.ts';
-import {classifyAgent, readAgentState, WAIT_TARGETS} from './agent-state.ts';
+import {
+	agentRuns,
+	classifyAgent,
+	readAgentState,
+	WAIT_TARGETS,
+} from './agent-state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import {
 	parseStatusPane,
@@ -384,4 +389,36 @@ test('the supervision runners refuse to end any tmux session', () => {
 		}
 		expect(() => supervisedServerTmuxRunner([verb, '-t', 'x'])).toThrow();
 	}
+});
+
+test('an agent back at its shell no longer runs, though its terminal does', () => {
+	const reported = (atShell: boolean) => ({
+		info: {status: 'idle' as const},
+		authoritative: true,
+		exited: false,
+		atShell,
+		generation: 'g',
+		updatedAt: 0,
+	});
+	expect(
+		agentRuns({exited: false, reported: reported(true), currentCommand: 'zsh'}),
+	).toBe(false);
+	expect(agentRuns({exited: true, reported: null, currentCommand: null})).toBe(
+		false,
+	);
+	// Started again by hand in that shell: the exit mark predates it.
+	expect(
+		agentRuns({
+			exited: false,
+			reported: reported(true),
+			currentCommand: 'claude',
+		}),
+	).toBe(true);
+	expect(
+		agentRuns({
+			exited: false,
+			reported: reported(false),
+			currentCommand: 'zsh',
+		}),
+	).toBe(true);
 });

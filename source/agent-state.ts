@@ -17,7 +17,12 @@ import {
 	type UsageLimit,
 } from './agent-screen.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
-import type {SpaceRef, TerminalRuntime, Unavailable} from './backend-port.ts';
+import type {
+	AgentFacts,
+	SpaceRef,
+	TerminalRuntime,
+	Unavailable,
+} from './backend-port.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -137,6 +142,16 @@ export function isBackAtShell(
 	currentCommand: string | null | undefined,
 ): boolean {
 	return Boolean(atShell) && isShellCommand(currentCommand);
+}
+
+/** An agent back at its shell has ended, though its terminal lives on. */
+export function agentRuns(
+	facts: Pick<AgentFacts, 'exited' | 'reported' | 'currentCommand'>,
+): boolean {
+	return (
+		!facts.exited &&
+		!isBackAtShell(facts.reported?.atShell, facts.currentCommand)
+	);
 }
 
 export function classifyAgent(

@@ -280,6 +280,42 @@ test('--agent-profile on a space whose agent is running says it was not applied'
 	expect(daos.spaceState.read('test-abc')?.agentProfile).toBe(undefined);
 });
 
+// An agent that exited to its shell leaves its tmux session up. idow names
+// that session, by id, for start-agent-session.sh to end and make again.
+test('idow on tmux relaunches an agent back at its shell, and only that', async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({agent_profiles: {codex: {command: 'codex'}}}),
+	);
+	writeScript(
+		path.join(fixture.bin, 'tmux'),
+		`[[ " $* " != *" display-message "* ]] || printf '%s\\n' "\\$7"`,
+	);
+	const relaunched = () => {
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		const at = args.indexOf('--relaunch-agent');
+		return at === -1 ? null : args[at + 1];
+	};
+
+	const atShell = await fixture.run({
+		agentProfile: 'codex',
+		extraEnv: {IDOW_TEST_AGENT_LIVE: '1'},
+	});
+	expect(relaunched()).toBe('$7');
+	expect(idowSkippedAgentOverride(atShell)).toBe(false);
+	expect(
+		idowState(fixture).daos.spaceState.read('test-abc')?.agentProfile,
+	).toStrictEqual({name: 'codex', isClaude: false});
+
+	const running = await fixture.run({
+		agentProfile: 'codex',
+		extraEnv: {IDOW_TEST_AGENT_LIVE: '0'},
+	});
+	expect(relaunched()).toBe(null);
+	expect(idowSkippedAgentOverride(running)).toBe(true);
+});
+
 test('an unknown --agent-profile stops idow before any setup', async () => {
 	const fixture = setup();
 	fs.writeFileSync(

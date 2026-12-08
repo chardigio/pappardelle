@@ -14,6 +14,9 @@ import {
 	fakeTuiTmux,
 	tuiStateRoot,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {idowIdentities} from '../test/helpers/state.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {stateDaosByRepo} from './state-daos.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 
 type Harness = {
@@ -24,6 +27,8 @@ type Harness = {
 	attached: string[];
 	printed: string[];
 	confirmCalls: string[];
+	/** What the repo's next TUI would start again. */
+	taken: (repo: string) => Promise<string[]>;
 };
 
 function harness(
@@ -37,6 +42,8 @@ function harness(
 		inTmux?: boolean;
 		isTTY?: boolean;
 		confirmAnswer?: boolean;
+		/** Each repo's open spaces, by repo. */
+		spaces?: Record<string, string[]>;
 	} = {},
 ): Harness {
 	const {repoStateRoot, tuiMarker} = tuiStateRoot(options.repos ?? []);
@@ -47,6 +54,7 @@ function harness(
 		attached: [],
 		printed: [],
 		confirmCalls: [],
+		taken: async () => [],
 		deps: undefined as unknown as RestartCommandDeps,
 	};
 	const outer = fakeTuiTmux({
@@ -73,12 +81,22 @@ function harness(
 		return {status: options.innerSessions === null ? 1 : 0, stdout: ''};
 	};
 
+	const daosFor = stateDaosByRepo({stateDir: tempDir('restart-state-')});
+	h.taken = async repo => daosFor(repo).restoredSpaces.take();
 	h.deps = {
 		tmux,
 		innerTmux,
 		repoStateRoot,
 		knownRepos: () => options.repos ?? [],
 		tuiMarker,
+		identities: repo =>
+			idowIdentities(repo, () => options.spaces?.[repo] ?? []),
+		restoredSpaces: repo => ({
+			async mark(keys) {
+				if (keys.length > 0) h.calls.push(`mark ${repo} ${keys.join(' ')}`);
+				await daosFor(repo).restoredSpaces.mark(keys);
+			},
+		}),
 		launchCommand: COMMAND,
 		cliPath: FAKE_CLI_PATH,
 		timing: FAST,
@@ -234,6 +252,34 @@ test('--hard --yes kills the inner server before restarting every TUI', async ()
 		restartOf('%1'),
 		restartOf('%0'),
 	]);
+});
+
+test("--hard records the spaces whose sessions it ends, for each repo's next TUI", async () => {
+	const sessionsOf = (repo: string, key: string) => {
+		const listed = idowIdentities(repo, () => [key]).list();
+		if (listed.kind !== 'identities') throw new Error('unreadable');
+		return listed.identities[0]!.tmux;
+	};
+	const h = harness({
+		sessions: ['pappardelle-app'],
+		repos: ['app', 'web'],
+		spaces: {app: ['STA-1', 'STA-2'], web: ['WEB-1']},
+		innerSessions: [
+			sessionsOf('app', 'STA-1').agentSession,
+			sessionsOf('web', 'WEB-1').companionSession,
+			'stray',
+		],
+	});
+
+	expect(await hardRestart(true, h.deps)).toBe(0);
+	expect(mutations(h).slice(0, 3)).toStrictEqual([
+		'mark app STA-1',
+		'mark web WEB-1',
+		'inner kill-server',
+	]);
+	expect(await h.taken('app')).toStrictEqual(['STA-1']);
+	expect(await h.taken('web')).toStrictEqual(['WEB-1']);
+	expect(await h.taken('app')).toStrictEqual([]);
 });
 
 test('--hard fails when a TUI is not confirmed running afterwards', async () => {

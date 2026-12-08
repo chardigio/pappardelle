@@ -738,6 +738,48 @@ tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-${TEST_REPO}-${IS
 
 # ==========================================================================
 
+# idow passes the id of an agent session whose agent is back at its shell. That
+# session is ended and made again with the agent; any other is left alone.
+section "--relaunch-agent makes again only the session it names"
+ISSUE_KEY_RL="${TEST_PREFIX}-140"
+WORKTREE_PATH_RL="$TMPDIR_ROOT/worktree_rl"
+mkdir -p "$WORKTREE_PATH_RL"
+AGENT_RL="agent-${TEST_REPO}-${ISSUE_KEY_RL}"
+session_id_rl() {
+    tmux -L "$PAPPARDELLE_TMUX_SOCKET" display-message -p -t "=$AGENT_RL:" '#{session_id}' 2>/dev/null
+}
+# The shell an exited agent leaves behind.
+tmux -L "$PAPPARDELLE_TMUX_SOCKET" new-session -d -s "$AGENT_RL" -c "$WORKTREE_PATH_RL"
+AT_SHELL_RL="$(session_id_rl)"
+
+start_session --issue-key "$ISSUE_KEY_RL" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH_RL" \
+    --relaunch-agent '$999999' 2>/dev/null
+assert_eq "a session other than the one named is kept" "$AT_SHELL_RL" "$(session_id_rl)"
+
+: > "$CLAUDE_SHIM_LOG"
+start_session --issue-key "$ISSUE_KEY_RL" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH_RL" \
+    --relaunch-agent "$AT_SHELL_RL" 2>/dev/null
+RELAUNCHED_RL="$(session_id_rl)"
+if [[ -n "$RELAUNCHED_RL" && "$RELAUNCHED_RL" != "$AT_SHELL_RL" ]]; then
+    pass "the named session is made again"
+else
+    fail "the named session is made again" "before $AT_SHELL_RL, after ${RELAUNCHED_RL:-none}"
+fi
+wait_until test -s "$CLAUDE_SHIM_LOG" || true
+if [[ -s "$CLAUDE_SHIM_LOG" ]]; then
+    pass "the session made again runs the agent"
+else
+    fail "the session made again runs the agent" "the claude shim never ran"
+fi
+
+start_session --issue-key "$ISSUE_KEY_RL" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH_RL" 2>/dev/null
+assert_eq "without --relaunch-agent a running session is kept" "$RELAUNCHED_RL" "$(session_id_rl)"
+
+tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=$AGENT_RL:" 2>/dev/null || true
+tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-${TEST_REPO}-${ISSUE_KEY_RL}:" 2>/dev/null || true
+
+# ==========================================================================
+
 # tmux falls back to prefix matching when no session has the exact name, so a
 # bare `-t agent-<repo>-<KEY>1` lookup finds `agent-<repo>-<KEY>12`. Starting a
 # space whose sessions don't exist yet must create them, and must leave

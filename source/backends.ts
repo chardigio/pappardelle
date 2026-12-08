@@ -194,6 +194,7 @@ export function railToolsFor(
 				place,
 				repo: () => getRepoName(),
 				tuiMarker: repo => daosFor(repo).tuiMarker,
+				restoredSpaces: repo => daosFor(repo).restoredSpaces,
 				launchCommand: tuiLaunchCommand({
 					execPath: process.execPath,
 					cliPath,

@@ -7,6 +7,7 @@
 // streaming (`rex events`).
 
 import {named} from '../agent-keys.ts';
+import {agentRuns} from '../agent-state.ts';
 import type {ProgramStatusDao} from '../program-status-monitor.ts';
 import type {ResumePanes} from '../resume-panes.ts';
 import type {
@@ -161,6 +162,16 @@ export function rexRuntime(deps: {
 			return ensureRexAgentSession(space, start, place, client, {
 				statusFilter,
 				resume,
+				// Only the daemon's report carries the launch wrapper's exit mark.
+				backAtShell: async ({block, process}) =>
+					!agentRuns(
+						agentFactsOf(
+							block,
+							withProgramForeground(process),
+							[],
+							await readDaemonReport(space.key, block.block_id, process),
+						),
+					),
 			});
 		},
 

@@ -319,6 +319,7 @@ export default function App({
 		companionWidths,
 		companionRequests,
 		tuiMarker,
+		restoredSpaces,
 	} = daos;
 	const renderer = useRenderer();
 	const {stdout} = process;
@@ -1396,34 +1397,43 @@ export default function App({
 		backend.runtime.companionPanes,
 	]);
 
-	// A restart of the runtime took every space's programs down. The selected
-	// space starts again as it is shown; the others start here, unseen.
+	// A restart of the runtime, or `restart --hard`, took spaces' programs
+	// down. The selected space starts again as it is shown; the others start
+	// here, unseen. Only a TUI started after `restart --hard` takes its record:
+	// one still running then would find the programs up and drop it.
+	const hardRestartTaken = useRef(false);
 	useEffect(() => {
 		if (!layout || loading) return;
-		const restored = backend.runtime.takeRestoredSpaces?.(repoName) ?? [];
-		if (restored.length === 0) return;
-		let registered: string[] | null;
-		try {
-			registered = registry.openSpaces();
-		} catch {
-			registered = null;
-		}
-
-		const due = spaces.filter(
-			space =>
-				restored.includes(space.name) &&
-				space.name !== selectedSpaceName &&
-				!closingSpacesRef.current.has(space.name) &&
-				shouldAttach(
-					{
-						name: space.name,
-						isMainWorktree: space.isMainWorktree,
-						isPending: space.isPending,
-					},
-					registered,
-				),
-		);
+		const fromRuntime = backend.runtime.takeRestoredSpaces?.(repoName) ?? [];
+		const takeHardRestart = !hardRestartTaken.current;
+		hardRestartTaken.current = true;
 		void (async () => {
+			const restored = [
+				...fromRuntime,
+				...(takeHardRestart ? await restoredSpaces.take() : []),
+			];
+			if (restored.length === 0) return;
+			let registered: string[] | null;
+			try {
+				registered = registry.openSpaces();
+			} catch {
+				registered = null;
+			}
+
+			const due = spaces.filter(
+				space =>
+					restored.includes(space.name) &&
+					space.name !== selectedSpaceName &&
+					!closingSpacesRef.current.has(space.name) &&
+					shouldAttach(
+						{
+							name: space.name,
+							isMainWorktree: space.isMainWorktree,
+							isPending: space.isPending,
+						},
+						registered,
+					),
+			);
 			for (const space of due) {
 				const ref = {repo: repoName, key: space.name};
 				const {request, configuredSplits} = showRequest({
@@ -1468,6 +1478,7 @@ export default function App({
 		selectedSpaceName,
 		registry,
 		repoName,
+		restoredSpaces,
 		showRequest,
 		railLabel,
 	]);
