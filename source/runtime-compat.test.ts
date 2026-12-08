@@ -13,7 +13,7 @@ test('Bun runtime floor agrees across package, installer and documentation', () 
 	expect(
 		fs
 			.readFileSync(path.join(root, 'install.sh'), 'utf8')
-			.includes(`MIN_BUN_VERSION=${floor}`),
+			.includes(`MIN_BUN_VERSION=${floor}\n`),
 	).toBe(true);
 	expect(
 		fs
