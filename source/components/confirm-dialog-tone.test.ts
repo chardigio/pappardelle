@@ -31,7 +31,12 @@ test('confirmations that remove spaces keep the red double frame', async () => {
 		{kind: 'confirm', props: buildKillDoneConfirmContent(3)},
 		{
 			kind: 'close-space',
-			props: {spaceName: 'PAP-1', currentIssue: null, tracker: null},
+			props: {
+				spaceName: 'PAP-1',
+				currentIssue: null,
+				childSpaces: [],
+				tracker: null,
+			},
 		},
 	] as PopupSpec[]) {
 		const span = await corner(spec);

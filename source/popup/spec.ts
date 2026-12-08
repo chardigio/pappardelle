@@ -20,6 +20,8 @@ export type ConfirmPopupProps = {
 export type CloseSpacePopupProps = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
+	/** The keys of its open child spaces, which close with it. */
+	childSpaces: string[];
 };
 
 export type HelpPopupProps = {

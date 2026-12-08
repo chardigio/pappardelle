@@ -1053,7 +1053,7 @@ issue_watchlist:
 3. For Jira: uses JQL `status IN ("To Do", "In Progress") ORDER BY created DESC`, then reverses the page so results run oldest first (adds `assignee = currentUser()` when configured)
 4. If `key_prefixes` is configured, results are filtered client-side to only issues whose key prefix is in the allowlist
 5. If `labels` is configured, results are filtered client-side to only include issues with at least one matching label
-6. New issues (not already in the space list) are auto-spawned as full workspaces via `idow`
+6. New issues (not already in the space list) are auto-spawned as full workspaces via `idow`. In [sous-chef mode](#sous-chef-mode) an epic among them launches as a line cook, as it does when opened by hand
 7. If `max_workspaces` is set, only as many new issues as there are free slots are spawned, oldest first. Slots are recorded in the [state database](#state-database), so the cap holds across restarts and across several Pappardelle instances on the same repo. Workspaces opened before `max_workspaces` was set, or opened by hand, don't count
 8. Each issue is only spawned once per Pappardelle session (tracked in memory)
 
@@ -1186,7 +1186,7 @@ workspace_aware_agents?: boolean;
 - **On:**
   - the pappardelle MCP server serves its tools (`companion_*`, `space_*`, `spaces_list`, `link_pr` and the rest) in this repo
   - the server's instructions tell each agent which space it's in, to keep the companion showing its work, and how to message other spaces
-  - Codex and Pi get the companion rules at launch, and agy gets a git-excluded rule file (`.agents/rules/pappardelle.md`) in its worktree with its space identity, messaging rules (`space_message`), companion rules and, for `main` with `sous_chef.enabled: true`, the sous-chef routine
+  - Codex and Pi get the companion rules at launch, and agy gets a git-excluded rule file (`.agents/rules/pappardelle.md`) in its worktree with its space identity, messaging rules (`space_message`), companion rules and, for `main` with `sous_chef.enabled: true`, the sous-chef routine. A child space is told to report to its parent, and a line cook to run `/line-cook`
 - **Off:** the server serves nothing in this repo, as if it weren't a Pappardelle repo, and agents launch without the rules. The `pappardelle` CLI verbs work either way
 - The MCP server reads the flag when an agent starts, and the rules go in at launch, so a running agent keeps what it started with
 
@@ -1221,6 +1221,8 @@ sous_chef?: {
 - The pappardelle MCP server tells a session in the repo but outside any space to keep the other spaces moving: watch them with `space_watch`, bring each prompt and question to you, and answer on your word
 - It tells Claude agents inside a space to reach the coordinator with SendMessage to `<repo>-sous-chef` when the sous-chef runs Claude, and with `space_message` to `main` when it runs another agent. Agents other than Claude Code are always told to use `space_message`
 - The launch applies when the TUI next starts the main checkout's agent session. To apply it now, end that session (`/exit`, then `exit` in the shell left behind) and select the main row again
+- While `enabled` is true, a space first opened on an epic launches its agent as a [line cook](README.md#child-spaces-and-line-cooks), which coordinates the epic through child spaces: `<skill_prefix>line-cook` is its first prompt, on resume too, on the space's usual agent profile and under its own name. An epic is a beads issue of type `epic`, a Jira issue of type Epic, or a Linear issue with sub-issues. There is no config for it: `--line-cook`, `pappardelle line-cook` or `/line-cook` marks any other space, with `enabled` on or off
+- The sous-chef deals with a line cook's child spaces only through the line cook: its watch and wake-ups leave them out, and it can't answer or relay their prompts
 - Put your own instructions for the sous-chef in `SOUS-CHEF.md` at the main checkout's root, such as which spaces to prioritize, what it may approve without asking, or how to report. `/sous-chef` reads it first and follows it over its own routine, and the MCP instructions point the sous-chef at it so it still applies after the conversation is compacted. Commit it to share it, or leave it untracked to keep it to yourself
 - A main checkout running Pi or another unregistered CLI without `prompt_args` gets the MCP instructions and the rail label, without a rename or bare `/sous-chef` prompt
 

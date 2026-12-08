@@ -110,6 +110,28 @@ test('skips spaces without a tracker issue', () => {
 	expect(findSpacesToAutoRemove(spaces, true)).toStrictEqual([]);
 });
 
+// The close would be refused while the child is open, and a refused
+// auto-remove is not tried again.
+test('leaves a done parent alone until no listed space names it as parent', () => {
+	const done = makeIssue('completed', 'Done');
+	const parent = spaceData('EPIC-1', {trackerIssue: done});
+	const names = (spaces: SpaceData[]) =>
+		findDoneSpaces(spaces).map(space => space.name);
+	expect(
+		names([
+			parent,
+			spaceData('KID-1', {
+				parent: 'EPIC-1',
+				trackerIssue: makeIssue('started', 'In Progress'),
+			}),
+		]),
+	).toStrictEqual([]);
+	expect(
+		names([parent, spaceData('KID-1', {parent: 'EPIC-1', trackerIssue: done})]),
+	).toStrictEqual(['KID-1']);
+	expect(names([parent])).toStrictEqual(['EPIC-1']);
+});
+
 test('also accepts the legacy linearIssue field', () => {
 	const spaces: SpaceData[] = [
 		spaceData('STA-10', {linearIssue: makeIssue('completed', 'Done')}),

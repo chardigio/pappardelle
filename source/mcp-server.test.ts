@@ -9,16 +9,20 @@ import {testState} from '../test/helpers/state.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {
 	callerHarness,
-	claimSousChefWake,
+	claimWake,
 	createMcpServer,
+	wakeOnFirstChild,
 	workspaceInstructions,
 	type CliResult,
+	type InstructionOptions,
 	type RunCli,
 	type WorkspaceAwareness,
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {wakeNote} from './sous-chef-wake.ts';
 import type {CliCall} from './mcp-tools.ts';
-import {sousChefWakeLockPath} from './tui-marker.ts';
+import {wakeLockPath} from './tui-marker.ts';
 
 async function connect(
 	options: {
@@ -130,7 +134,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 			caller: 'other',
 		});
 		expect(other).toMatch(/Message them too with `space_message` and the key/);
-		expect(other).toMatch(/updated with `space_message` to `sous-chef`/);
+		expect(other).toMatch(/coordinator with `space_message` to `sous-chef`/);
 		expect(other).not.toMatch(/SendMessage/);
 	}
 
@@ -325,6 +329,121 @@ test('instructions fit before Claude Code truncates them', () => {
 	).toBe(true);
 });
 
+test('a worker, a child and a line cook with 32-character keys fit too', () => {
+	const key = 'A-SPACE-KEY-OF-32-CHARACTERS-000';
+	const parent = 'A-PARENT-KEY-OF-32-CHARACTERS-00';
+	expect([key.length, parent.length]).toEqual([32, 32]);
+	const fits = (options: InstructionOptions) =>
+		workspaceInstructions(key, 'repo-008', {sousChef: true, ...options})
+			.length < 3000;
+	for (const caller of ['claude', 'other'] as const) {
+		for (const takesSendMessage of [true, false]) {
+			const told = {
+				caller,
+				mainTakesSendMessage: takesSendMessage,
+				parentTakesSendMessage: takesSendMessage,
+			};
+			expect(fits(told)).toBe(true);
+			expect(fits({...told, role: 'child', parent})).toBe(true);
+			for (const wakes of [true, false])
+				expect(fits({...told, role: 'line-cook', wakes})).toBe(true);
+		}
+	}
+});
+
+test('a child is told to report to its parent, over the channel its parent takes, and never to the sous-chef', () => {
+	const child = (options: {
+		parentTakesSendMessage: boolean;
+		caller: 'claude' | 'other';
+	}) =>
+		workspaceInstructions('STA-2', 'repo', {
+			sousChef: true,
+			role: 'child',
+			parent: 'STA-1',
+			...options,
+		});
+
+	const claudeToClaude = child({
+		parentTakesSendMessage: true,
+		caller: 'claude',
+	});
+	expect(claudeToClaude).toContain(
+		"Update this space's coordinator with SendMessage to `STA-1` when you are blocked, finish, open a PR or change plan.",
+	);
+	expect(claudeToClaude).not.toContain('sous-chef');
+
+	// SendMessage reaches a parent only from Claude Code, and only when the
+	// parent runs it too.
+	for (const options of [
+		{parentTakesSendMessage: false, caller: 'claude'},
+		{parentTakesSendMessage: true, caller: 'other'},
+	] as const) {
+		const told = child(options);
+		expect(told).toContain('coordinator with `space_message` to `STA-1`');
+		expect(told).not.toContain('with SendMessage');
+		expect(told).not.toContain('sous-chef');
+	}
+});
+
+test('a line cook is pointed at its skill in place of the report a worker is told to make, and keeps the sous-chef updated over the channel it takes', () => {
+	const lineCook = workspaceInstructions('STA-1', 'repo', {
+		sousChef: true,
+		role: 'line-cook',
+		mainTakesSendMessage: true,
+	});
+	expect(lineCook).toContain(
+		'You are a line cook: follow the /line-cook skill. Update `repo-sous-chef` with SendMessage.',
+	);
+	expect(lineCook).not.toContain("this space's coordinator");
+	expect(
+		workspaceInstructions('STA-1', 'repo', {
+			sousChef: true,
+			role: 'line-cook',
+			caller: 'other',
+		}),
+	).toContain('Update `sous-chef` with `space_message`.');
+});
+
+test('a line cook with sous-chef mode off is not told of the sous-chef', () => {
+	for (const caller of ['claude', 'other'] as const) {
+		const lineCook = workspaceInstructions('STA-1', 'repo', {
+			role: 'line-cook',
+			mainTakesSendMessage: true,
+			wakes: true,
+			caller,
+		});
+		expect(lineCook).toContain(
+			'You are a line cook: follow the /line-cook skill. Pappardelle wakes you',
+		);
+		expect(lineCook).not.toContain('sous-chef');
+	}
+});
+
+test('a line cook that Pappardelle wakes is told to run nothing in the background, and one it does not to check at the start of each turn', () => {
+	const woken = workspaceInstructions('STA-1', 'repo', {
+		sousChef: true,
+		role: 'line-cook',
+		wakes: true,
+	});
+	expect(woken).toContain('Pappardelle wakes you');
+	expect(woken).toContain('run nothing in the background');
+	expect(woken).not.toContain('start each turn');
+
+	const unwoken = workspaceInstructions('STA-1', 'repo', {
+		sousChef: true,
+		role: 'line-cook',
+	});
+	expect(unwoken).toContain('start each turn by calling `space_watch`');
+	expect(unwoken).not.toContain('Pappardelle wakes you');
+});
+
+test('only a line cook is told about waking: a worker Pappardelle would wake reads as any worker', () => {
+	const options = {sousChef: true, mainTakesSendMessage: true};
+	expect(
+		workspaceInstructions('STA-1', 'repo', {...options, wakes: true}),
+	).toBe(workspaceInstructions('STA-1', 'repo', options));
+});
+
 test('only a session in a space is told to keep a companion current', () => {
 	expect(workspaceInstructions('STA-1', 'repo')).toMatch(/companion_run/);
 	expect(workspaceInstructions(undefined, 'repo')).not.toMatch(/companion_run/);
@@ -349,7 +468,7 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 
 test('a space is told to reach a non-Claude sous-chef with space_message', () => {
 	const inSpace = workspaceInstructions('STA-1', 'repo', {sousChef: true});
-	expect(inSpace).toMatch(/updated with `space_message` to `sous-chef`/);
+	expect(inSpace).toMatch(/coordinator with `space_message` to `sous-chef`/);
 	expect(inSpace).not.toMatch(/SendMessage to `repo-sous-chef`/);
 });
 
@@ -369,7 +488,7 @@ test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => 
 test('a sous-chef that Pappardelle wakes is told to run nothing between turns', () => {
 	const woken = workspaceInstructions(undefined, 'repo', {
 		sousChef: true,
-		wakesSousChef: true,
+		wakes: true,
 	});
 	expect(woken).toMatch(/Between turns run nothing in the background/);
 	expect(woken).not.toMatch(/keep a `pappardelle watch` running/);
@@ -379,7 +498,7 @@ test('a sous-chef that Pappardelle wakes is told to run nothing between turns', 
 	expect(
 		workspaceInstructions(undefined, 'repo', {
 			sousChef: true,
-			wakesSousChef: true,
+			wakes: true,
 			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
 		}).length < 3000,
 	).toBe(true);
@@ -400,29 +519,115 @@ test("only the session's successful space_watch results reach its wake-ups", asy
 	expect(seen).toEqual(['{"result":"changed","changes":[],"cursor":"e30"}\n']);
 });
 
-test('only the first session in the main pane wakes the sous-chef, until it ends', async () => {
+test("only the first session in a supervisor's pane wakes it, until it ends", async () => {
 	const root = tempDir('papp-wake-lock-');
-	const sousChef = await claimSousChefWake(root, 'repo');
+	const sousChef = await claimWake(root, 'repo', 'main');
 	expect(sousChef).not.toBeNull();
-	expect(await claimSousChefWake(root, 'repo')).toBeNull();
-	expect(await claimSousChefWake(root, 'other')).not.toBeNull();
+	expect(await claimWake(root, 'repo', 'main')).toBeNull();
+	expect(await claimWake(root, 'other', 'main')).not.toBeNull();
+	expect(await claimWake(root, 'repo', 'STA-1')).not.toBeNull();
 	// A sous-chef that died without releasing it hands it over.
 	expect(
-		await claimSousChefWake(root, 'repo', async () => false),
+		await claimWake(root, 'repo', 'main', async () => false),
 	).not.toBeNull();
 	await sousChef!.release();
 });
 
 test('a wake lock naming a pid a reboot gave to another process is taken over', async () => {
 	const root = tempDir('papp-wake-lock-');
-	fs.mkdirSync(path.join(root, 'repo'), {recursive: true});
+	fs.mkdirSync(path.join(root, 'repo', 'wake'), {recursive: true});
 	fs.writeFileSync(
-		sousChefWakeLockPath(root, 'repo'),
+		wakeLockPath(root, 'repo', 'main'),
 		`${process.pid}\nMon Jan  1 00:00:00 2024\n`,
 	);
 
-	const sousChef = await claimSousChefWake(root, 'repo');
+	const sousChef = await claimWake(root, 'repo', 'main');
 
 	expect(sousChef).not.toBeNull();
 	await sousChef!.release();
+});
+
+/** A space's wake loop over the real stores, told of a change by `changed`. */
+function spaceWake(
+	space: string,
+	daos: Awaited<ReturnType<typeof testState>>['daos'],
+) {
+	const loop = {starts: 0, stops: 0, seen: [] as string[], unwatched: 0};
+	let changed = () => {};
+	const wake = wakeOnFirstChild({
+		space,
+		stations: () => readStations(daos),
+		onStateChange(listener) {
+			changed = listener;
+			return () => loop.unwatched++;
+		},
+		start() {
+			loop.starts++;
+			return {
+				seen: stdout => loop.seen.push(stdout),
+				async stop() {
+					loop.stops++;
+				},
+			};
+		},
+	});
+	return {wake, loop, changed: () => changed()};
+}
+
+const link = (key: string, parent: string) => ({
+	key,
+	parent,
+	baseBranch: parent,
+});
+
+test("a space's wake loop starts once it has a child of its own, and only once", async () => {
+	const {daos} = await testState({spaces: ['EPIC-1', 'SOLO-1']});
+	const {wake, loop, changed} = spaceWake('EPIC-1', daos);
+	expect(loop.starts).toBe(0);
+
+	await daos.spaceParents.record(link('KID-9', 'SOLO-1'));
+	await daos.registry.add('KID-9');
+	changed();
+	expect(loop.starts).toBe(0);
+	// Nothing runs yet for a watch result to reach.
+	wake.seen('early');
+
+	await daos.spaceParents.record(link('KID-1', 'EPIC-1'));
+	await daos.registry.add('KID-1');
+	changed();
+	changed();
+	expect(loop.starts).toBe(1);
+
+	wake.seen('late');
+	expect(loop.seen).toEqual(['late']);
+	await wake.stop();
+	expect(loop).toMatchObject({stops: 1, unwatched: 1});
+});
+
+test('a space that already has a child when its session starts is woken from the start', async () => {
+	const {daos} = await testState({spaces: ['EPIC-1', 'KID-1']});
+	await daos.spaceParents.record(link('KID-1', 'EPIC-1'));
+	expect(spaceWake('EPIC-1', daos).loop.starts).toBe(1);
+});
+
+test('a space that never has a child runs no wake loop, and stops watching for one', async () => {
+	const {daos} = await testState({spaces: ['SOLO-1']});
+	const {wake, loop} = spaceWake('SOLO-1', daos);
+	await wake.stop();
+	expect(loop).toMatchObject({starts: 0, stops: 0, unwatched: 1});
+});
+
+test("the sous-chef is told a child space is its parent's, and how a note marks one", () => {
+	const marked = wakeNote([{key: 'KID-1', state: 'idle', parent: 'KEY'}], {});
+	expect(marked).toContain('KID-1 idle (child of KEY)');
+	const woken = workspaceInstructions(undefined, 'repo', {
+		sousChef: true,
+		wakes: true,
+	});
+	expect(woken).toContain('only through its parent');
+	expect(woken).toContain('`(child of KEY)`');
+	expect(woken).toContain('instead of answering');
+	const unwoken = workspaceInstructions(undefined, 'repo', {sousChef: true});
+	expect(unwoken).toContain('only through its parent');
+	expect(unwoken).not.toContain('(child of KEY)');
 });

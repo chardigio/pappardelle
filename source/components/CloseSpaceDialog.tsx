@@ -13,6 +13,7 @@ import {
 	STATE_ROW_ONE_LINE_COLS,
 	type StateChoice,
 } from '../close-state-choice.ts';
+import {closeSpaceChildRows, type PopupSize} from '../popup/size.ts';
 import {createIssueTracker} from '../providers/index.ts';
 import type {
 	IssueTrackerProvider,
@@ -75,6 +76,13 @@ function defaultTracker(): IssueTrackerProvider | null {
 type Props = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
+	/** The keys of its open child spaces, which close with it. */
+	childSpaces: string[];
+	/**
+	 * The cells the dialog may fill. Child spaces it has no row for collapse
+	 * into one row counting them.
+	 */
+	area: PopupSize;
 	/** `choice` is undefined when the tracker can't set states. */
 	onConfirm: (choice?: StateChoice) => void | PromiseLike<void>;
 	onCancel: () => void;
@@ -85,6 +93,8 @@ type Props = {
 export default function CloseSpaceDialog({
 	spaceName,
 	currentIssue,
+	childSpaces,
+	area,
 	onConfirm,
 	onCancel,
 	isFullHeight,
@@ -129,7 +139,31 @@ export default function CloseSpaceDialog({
 		});
 	});
 
-	const content = closeSpaceContent(spaceName);
+	const content = closeSpaceContent(spaceName, childSpaces);
+	const rows = closeSpaceChildRows(content, childSpaces.length, area);
+	const childLines =
+		rows.kind === 'all'
+			? childSpaces
+			: rows.kind === 'some'
+				? [...childSpaces.slice(0, rows.shown), `+${rows.more} more`]
+				: [];
+	const childRows =
+		childLines.length > 0 ? (
+			<>
+				{childLines.map(line => (
+					<text
+						key={line}
+						{...dimText()}
+						flexShrink={0}
+						wrapMode="none"
+						height={1}
+					>
+						{line}
+					</text>
+				))}
+				<Gap />
+			</>
+		) : null;
 	const stateRow = useRef<BoxRenderable>(null);
 	const [rowWidth, setRowWidth] = useState<number | undefined>(undefined);
 	const isNarrow = rowWidth !== undefined && rowWidth < STATE_ROW_ONE_LINE_COLS;
@@ -141,7 +175,9 @@ export default function CloseSpaceDialog({
 				isFullHeight={isFullHeight}
 				onConfirm={async () => onConfirm()}
 				onCancel={onCancel}
-			/>
+			>
+				{childRows}
+			</ConfirmDialog>
 		);
 	}
 
@@ -161,6 +197,7 @@ export default function CloseSpaceDialog({
 			}}
 			onCancel={onCancel}
 		>
+			{childRows}
 			<box
 				ref={stateRow}
 				flexDirection={isNarrow ? 'column' : 'row'}

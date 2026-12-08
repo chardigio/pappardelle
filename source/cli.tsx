@@ -80,18 +80,32 @@ import {
 import {
 	CLI_HELP,
 	CliUsageError,
+	LINE_COOK_USAGE,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
 	unexpectedSubcommandArgs,
 } from './cli-args.ts';
-import {callerFromEnv, recordSupervision} from './supervise-log.ts';
+import {
+	callerFromEnv,
+	callerLabel,
+	recordSupervision,
+} from './supervise-log.ts';
 import {isSuperviseVerb} from './supervise-args.ts';
 import {
 	confirmNewIssue,
+	decideOpen,
 	defaultConfirmNewIssueDeps,
+	idowOpenFlags,
+	markLineCook,
+	runGit,
 	runOpenSpaceCommand,
 } from './open-space-command.ts';
+import {
+	describeChildOpened,
+	describeLineCookMarkRefusal,
+	describeOpenRefusal,
+} from './supervise-format.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
@@ -105,7 +119,7 @@ import {
 	mainIdentity,
 	spaceWorktreePath,
 } from './space-identity.ts';
-import {resolveTargetSpace} from './space-target.ts';
+import {callerSpace, readCheckout, resolveTargetSpace} from './space-target.ts';
 
 const SCRIPTS_DIR = scriptsDir;
 const REARM_SCHEDULES_DELAY_MS = 5000;
@@ -359,6 +373,15 @@ async function main(): Promise<number> {
 		return 1;
 	}
 
+	// A child space opens an issue that is already a child of its parent's in the
+	// tracker, so there has to be one to check.
+	const parentNeedsIssueKey =
+		'--parent needs an issue key: pappardelle --parent <space-key> <issue-key>';
+	if (cli.flags.parent !== undefined && cli.input.length === 0) {
+		console.error(parentNeedsIssueKey);
+		return 2;
+	}
+
 	if (cli.flags.resume && cli.input.length === 0) {
 		console.error('Usage: pappardelle --resume <prompt or issue-key>');
 		return 1;
@@ -544,7 +567,7 @@ async function main(): Promise<number> {
 			pressed ?? (await submitPrompt(backend.runtime, space, text, {force}));
 		await recordSupervision(
 			getRepoName(),
-			callerFromEnv(process.env),
+			callerLabel(callerFromEnv(process.env)),
 			{
 				action: 'send',
 				key: issueKey,
@@ -563,6 +586,50 @@ async function main(): Promise<number> {
 		}
 
 		return 0;
+	}
+
+	if (cli.input[0] === 'line-cook') {
+		const caller = callerFromEnv(process.env);
+		const rawKey = cli.input[1];
+		if (cli.input.length > 2) {
+			console.error(`Usage: ${LINE_COOK_USAGE}`);
+			return 2;
+		}
+
+		const own = await callerSpace({
+			env: process.env,
+			cwd: process.cwd(),
+			checkout: readCheckout({
+				repoName: getRepoName,
+				mainRoot: getMainRepoRoot,
+			}),
+			identities: () => daos.spaceIdentities,
+		});
+		const key =
+			rawKey !== undefined
+				? await resolveCliSpaceKey(rawKey)
+				: own.kind === 'none'
+					? undefined
+					: own.key;
+		if (key === undefined) {
+			console.error('Not in a Pappardelle space; pass a KEY');
+			return 2;
+		}
+
+		const mark = await markLineCook(caller, key, {daos});
+		if (mark.kind === 'marked' || mark.kind === 'already') {
+			console.log(
+				`${key} is ${mark.kind === 'marked' ? 'now' : 'already'} a line cook`,
+			);
+			return 0;
+		}
+
+		console.error(
+			mark.kind === 'refused'
+				? describeLineCookMarkRefusal(mark.reason, key)
+				: `Could not read the spaces: ${mark.error instanceof Error ? mark.error.message : String(mark.error)}`,
+		);
+		return 1;
 	}
 
 	if (cli.input[0] === 'close') {
@@ -586,6 +653,7 @@ async function main(): Promise<number> {
 		return runSpacesCommand({
 			repoName,
 			registry: daos.registry,
+			spaceParents: daos.spaceParents,
 			spaceIdentities: daos.spaceIdentities,
 			claudeStatus: daos.claudeStatus,
 			runtime,
@@ -664,6 +732,11 @@ async function main(): Promise<number> {
 		);
 		const finalPrompt = normalizedIssueKey ?? prompt;
 
+		if (cli.flags.parent !== undefined && normalizedIssueKey === null) {
+			console.error(parentNeedsIssueKey);
+			return 2;
+		}
+
 		if (normalizedIssueKey === null && !isLinearIssueUrl(prompt)) {
 			const outcome = await confirmNewIssue(
 				prompt,
@@ -672,6 +745,34 @@ async function main(): Promise<number> {
 			);
 			if (outcome === 'rejected') return 1;
 			if (outcome === 'cancelled') return 0;
+		}
+
+		const caller = callerFromEnv(process.env);
+		const parent =
+			cli.flags.parent === undefined
+				? null
+				: await resolveCliSpaceKey(cli.flags.parent);
+		const decision = await decideOpen(
+			{
+				opener: caller,
+				...(normalizedIssueKey === null
+					? {issueKey: null, parent: null}
+					: {issueKey: normalizedIssueKey, parent}),
+				lineCook: cli.flags.lineCook === true,
+				sousChefEnabled: config?.sous_chef?.enabled === true,
+			},
+			{daos, tracker: createIssueTracker(), git: runGit},
+		);
+		if (decision.kind === 'unreadable') {
+			console.error(
+				`Could not read the spaces: ${decision.error instanceof Error ? decision.error.message : String(decision.error)}`,
+			);
+			return 1;
+		}
+
+		if (decision.kind === 'refused') {
+			console.error(describeOpenRefusal(decision.reason, finalPrompt));
+			return 1;
 		}
 
 		console.log(`Starting new session with: "${finalPrompt}"`);
@@ -695,6 +796,7 @@ async function main(): Promise<number> {
 			issueKey: normalizedIssueKey,
 			profileName: cli.flags.profile,
 			agentProfileName: agentProfile,
+			...idowOpenFlags(decision),
 			resume: cli.flags.resume ?? (await worktreeOnDisk(normalizedIssueKey)),
 			cwd: getRepoRoot(),
 			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendName),
@@ -722,6 +824,11 @@ async function main(): Promise<number> {
 					}
 				: undefined,
 		});
+		if (status === 0 && decision.kind === 'child') {
+			console.log(
+				describeChildOpened({parent: decision.parent, child: finalPrompt}),
+			);
+		}
 
 		return status;
 	}

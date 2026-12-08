@@ -1,7 +1,7 @@
-// The relay watcher: follows one relay group while the sous-chef's dialog
-// for it is up. Once every relayed prompt has ended in its space, the dialog
-// is moot: it presses Escape on it and tells the sous-chef what happened.
-// The sous-chef's turn is held by that dialog, so nothing else can.
+// The relay watcher: follows one relay group while its relayer's dialog for
+// it is up. Once every relayed prompt has ended in its space, the dialog is
+// moot: it presses Escape on it and tells the relayer what happened. The
+// relayer's turn is held by that dialog, so nothing else can.
 
 import type {RelayAnswer} from './agent-prompts.ts';
 import type {AgentStateReport} from './agent-state.ts';
@@ -26,10 +26,16 @@ export type RelayWatchDeps = {
 	relays: QuestionRelayDao;
 	/** A space's agent, or null when the backend could not be asked. */
 	read: (key: string) => Promise<AgentStateReport | null>;
-	/** Main's agent, where the sous-chef runs. */
-	readMain: () => Promise<AgentStateReport | null>;
-	pressEscapeOnMain: () => Promise<'sent' | 'no-session' | 'failed'>;
-	sendToMain: (text: string) => Promise<SendOutcome>;
+	/** The agent of the space that relayed the group. */
+	readRelayer: () => Promise<AgentStateReport | null>;
+	pressEscapeOnRelayer: () => Promise<'sent' | 'no-session' | 'failed'>;
+	sendToRelayer: (text: string) => Promise<SendOutcome>;
+	/**
+	 * Runs `task` while no answer presses keys in the relayer, or returns
+	 * `busy`. A parent that relayed its child is itself answered by main, so
+	 * the watcher is not the only one pressing there.
+	 */
+	lockRelayer: <T>(task: () => Promise<T>) => Promise<T | 'busy'>;
 	/** What the chef chose in the space, when its transcript shows it. */
 	answerOf: (relay: QuestionRelay) => Promise<RelayAnswer>;
 	log: (entry: {
@@ -46,7 +52,7 @@ const POLL_MS = 2000;
 // A redraw can drop a prompt from one read; an answer keeps it gone.
 const ENDED_READS = 2;
 const CLOSED_READS = 2;
-// The sous-chef may show the chef context before asking.
+// The relayer may show the chef context before asking.
 const DIALOG_APPEAR_MS = 10 * 60_000;
 const DISMISS_SETTLE_MS = 3000;
 const DISMISS_POLL_MS = 250;
@@ -62,7 +68,7 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 	const endedReads = new Map<string, EndedReads>();
 	let dialogSeen = false;
 	let closedReads: SpacedReads | undefined;
-	// Endings once Escape went to main, before its dialog was seen to close.
+	// Endings once Escape went to the relayer, before its dialog was seen to close.
 	let escaped: string[] | null = null;
 	let dismissed: Dismissed | null = null;
 	const elapsed = () => deps.now().getTime() - started;
@@ -77,13 +83,13 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 
 		if (dismissed) {
 			const note = relayNote(dismissed.endings);
-			const sent = await deps.sendToMain(note);
+			const sent = await deps.sendToRelayer(note);
 			// A draft can hold the note for hours; one line per outcome.
 			if (sent !== dismissed.lastSent) {
 				await deps.log({action: 'send', sent: note, detail: sent});
 				dismissed.lastSent = sent;
 			}
-			// The note is all that tells the sous-chef why its dialog went, so a
+			// The note is all that tells the relayer why its dialog went, so a
 			// draft or a busy agent is waited out. Unsent, the endings still reach
 			// it through space_answer.
 			if (sent === 'sent') {
@@ -102,18 +108,18 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 
 		await resolveEnded(relays, endedReads, deps);
 		const current = deps.relays.group(deps.group);
-		const main = await deps.readMain();
-		if (main === null) {
+		const relayer = await deps.readRelayer();
+		if (relayer === null) {
 			await deps.waitForChange(POLL_MS);
 			continue;
 		}
 
-		if (main.state === 'exited' || main.state === 'no_session') {
+		if (relayer.state === 'exited' || relayer.state === 'no_session') {
 			await stampDialogEnded(deps);
 			return;
 		}
 
-		const match: DialogMatch = relayDialog(current, main);
+		const match: DialogMatch = relayDialog(current, relayer);
 		if (match !== 'none') {
 			dialogSeen = true;
 			closedReads = undefined;
@@ -126,12 +132,12 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 				}
 
 				// The chef answered or dismissed it; what ended in the spaces
-				// reaches the sous-chef through space_answer.
+				// reaches the relayer through space_answer.
 				await stampDialogEnded(deps);
 				return;
 			}
 		} else if (elapsed() >= DIALOG_APPEAR_MS) {
-			// The sous-chef never asked: nothing stands for these relays.
+			// The relayer never asked: nothing stands for these relays.
 			await deps.relays.deleteGroups([deps.group]);
 			return;
 		}
@@ -194,21 +200,26 @@ async function dismiss(
 	relays: readonly ResolvedRelay[],
 	deps: RelayWatchDeps,
 ): Promise<{endings: string[]; closed: boolean} | null> {
-	// Checked again just before the key, which would otherwise land in
-	// whatever main shows by then.
-	const main = await deps.readMain();
-	if (!main || relayDialog(relays, main) !== 'match') return null;
-	// A newer relay of the same space takes its row, and its dialog the same
-	// header, while main was read.
-	if (!sameRelays(relays, deps.relays.group(deps.group))) return null;
-	const pressed = await deps.pressEscapeOnMain();
-	const closed = pressed === 'sent' && (await dialogCloses(relays, deps));
-	await deps.log({
-		action: 'answer',
-		sent: 'Escape',
-		detail: `dismissed the relayed question: ${closed ? 'closed' : `still up (${pressed})`}`,
+	const dismissal = await deps.lockRelayer(async () => {
+		// Checked again just before the key, which would otherwise land in
+		// whatever the relayer shows by then.
+		const relayer = await deps.readRelayer();
+		if (!relayer || relayDialog(relays, relayer) !== 'match') return null;
+		// A newer relay of the same space takes its row, and its dialog the same
+		// header, while the relayer was read.
+		if (!sameRelays(relays, deps.relays.group(deps.group))) return null;
+		const pressed = await deps.pressEscapeOnRelayer();
+		const closed = pressed === 'sent' && (await dialogCloses(relays, deps));
+		await deps.log({
+			action: 'answer',
+			sent: 'Escape',
+			detail: `dismissed the relayed question: ${closed ? 'closed' : `still up (${pressed})`}`,
+		});
+		return pressed === 'sent' ? {closed} : null;
 	});
-	if (pressed !== 'sent') return null;
+	// Busy is an answer pressing in the relayer: its dialog is read again on
+	// the next poll, once that answer is through.
+	if (dismissal === 'busy' || dismissal === null) return null;
 	const endings = await Promise.all(
 		relays.map(async relay =>
 			relayEnding(
@@ -220,7 +231,7 @@ async function dismiss(
 			),
 		),
 	);
-	return {endings, closed};
+	return {endings, closed: dismissal.closed};
 }
 
 async function answerOnceWritten(
@@ -254,11 +265,11 @@ async function dialogCloses(
 	const deadline = deps.now().getTime() + DISMISS_SETTLE_MS;
 	while (deps.now().getTime() < deadline) {
 		await deps.waitForChange(DISMISS_POLL_MS);
-		const main = await deps.readMain();
+		const relayer = await deps.readRelayer();
 		// Judged by the screen: an interrupted turn may leave the hook's
 		// question status behind.
-		if (main && !main.question) return true;
-		if (main && relayDialog(relays, main) === 'none') return true;
+		if (relayer && !relayer.question) return true;
+		if (relayer && relayDialog(relays, relayer) === 'none') return true;
 	}
 
 	return false;

@@ -141,6 +141,101 @@ test.each(['herdr', 'herdr-app'])(
 	},
 );
 
+test('--base reaches the new worktree and --line-cook marks the space', async () => {
+	const fixture = setup();
+
+	await fixture.run({base: 'sd-epic', lineCook: true});
+
+	const worktreeArgs = fs
+		.readFileSync(fixture.worktreeArgs, 'utf8')
+		.split('\n');
+	expect(worktreeArgs[worktreeArgs.indexOf('--base') + 1]).toBe('sd-epic');
+	const {daos} = await idowState(fixture);
+	expect(daos.spaceState.read('test-abc')?.lineCook).toBe(true);
+});
+
+// Claude's --name is what SendMessage addresses, so a line cook keeps its key
+// for its children to report to. It picks its epic up from the brief at every
+// launch, so a reopened one is prompted too.
+test('idow launches a line cook on its skill under its own key, a reopened one too', async () => {
+	const fixture = setup(false, {realStartAgentSession: true});
+	const tmuxCalls = path.join(fixture.home, 'tmux-calls');
+	recordingTmux(fixture.bin, tmuxCalls);
+	const launched = () => {
+		const command = fs
+			.readFileSync(tmuxCalls, 'utf8')
+			.split('\n')
+			.find(arg => arg.startsWith('claude '));
+		fs.rmSync(tmuxCalls);
+		return command;
+	};
+
+	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /line-cook\ test-abc || { printf '\033[A\033[2K'; false; } || claude --model main-model --name test-abc /line-cook\ test-abc`;
+
+	await fixture.run({lineCook: true});
+	expect(launched()).toBe(onItsSkill);
+
+	await fixture.run({open: true});
+	expect(launched()).toBe(onItsSkill);
+});
+
+// The prompt is written for the agent the space's config names, which a real
+// worktree's checkout is what resolves.
+test("idow writes the skill prefix of a line cook's own agent, and leaves an unmarked space on its configured prompt", async () => {
+	const fixture = setup(true);
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			agent_profile: 'codex',
+			agent_profiles: {codex: {command: 'codex'}},
+			profiles: {dev: {vcs: {}, initialization_command: 'plan'}},
+		}),
+	);
+	const initCommand = () => {
+		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
+		return args[args.indexOf('--init-cmd') + 1];
+	};
+
+	await fixture.run();
+	expect(initCommand()).toBe('$plan');
+
+	await fixture.run({lineCook: true});
+	expect(initCommand()).toBe('$line-cook');
+});
+
+test("idow writes agy's rules for what the space is: a line cook its skill, a child its parent", async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			workspace_aware_agents: true,
+			agent_profile: 'agy',
+			agent_profiles: {agy: {command: 'agy'}},
+		}),
+	);
+	const worktree = path.join(fixture.home, '.worktrees/main checkout/test-abc');
+	fs.mkdirSync(worktree, {recursive: true});
+	const rules = () =>
+		fs.readFileSync(
+			path.join(worktree, '.agents/rules/pappardelle.md'),
+			'utf8',
+		);
+	const {daos} = await idowState(fixture);
+	await daos.registry.add('test-par');
+	await daos.spaceParents.record({
+		key: 'test-abc',
+		parent: 'test-par',
+		baseBranch: 'test-par',
+	});
+
+	await fixture.run();
+	expect(rules()).toContain('coordinator with `space_message` to `test-par`');
+	expect(rules()).not.toContain('sous-chef');
+
+	await fixture.run({lineCook: true});
+	expect(rules()).toContain('follow the /line-cook skill');
+});
+
 // codex's `resume --last` is not scoped to the cwd, so resuming in a brand new
 // worktree would reopen another workspace's conversation.
 test('a recreated worktree launches the agent without resume args not tied to it', async () => {
@@ -316,6 +411,36 @@ test('idow on tmux relaunches an agent back at its shell, and only that', async 
 	});
 	expect(relaunched()).toBe(null);
 	expect(idowSkippedAgentOverride(running)).toBe(true);
+});
+
+// A running agent is left alone, so it was never handed the line-cook prompt.
+test('--line-cook on a space whose agent is running says when that agent takes up the flow', async () => {
+	const fixture = setup();
+	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+
+	const stdout = await fixture.run({lineCook: true});
+	expect(stdout).not.toMatch(/Agent session ready with/);
+	expect(stdout).toContain(
+		'test-abc is a line cook. Its running agent takes up the flow at its next launch, or when /line-cook is run in it.',
+	);
+	const {daos} = await idowState(fixture);
+	expect(daos.spaceState.read('test-abc')?.lineCook).toBe(true);
+});
+
+test('--line-cook on a space whose agent this open starts says it is ready with the prompt', async () => {
+	const fixture = setup();
+	const started = path.join(fixture.home, 'agent-started');
+	writeScript(
+		path.join(fixture.bin, 'tmux'),
+		`[[ " $* " == *" has-session "* ]] || exit 0
+[[ ! -e ${JSON.stringify(started)} ]] || exit 0
+touch ${JSON.stringify(started)}
+exit 1`,
+	);
+
+	const stdout = await fixture.run({lineCook: true});
+	expect(stdout).toContain('Agent session ready with /line-cook.');
+	expect(stdout).not.toMatch(/is a line cook/);
 });
 
 test('an unknown --agent-profile stops idow before any setup', async () => {

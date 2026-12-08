@@ -4,7 +4,7 @@
 #
 # A command-line tool that sets up a development workspace.
 #
-# Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--issue-key <key>] <input>
+# Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--base <branch>] [--line-cook] [--issue-key <key>] <input>
 #   Input can be:
 #     - Issue key:   idow STA-123 | idow 123
 #     - Linear URL:  idow https://linear.app/stardust-labs/issue/STA-123
@@ -99,7 +99,7 @@ run_command() {
 
 # Handle help flag
 if [[ "$1" == "--help" || "$1" == "-h" ]]; then
-    echo "Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--issue-key <key>] <input>"
+    echo "Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--base <branch>] [--line-cook] [--issue-key <key>] <input>"
     echo ""
     echo "Input can be:"
     echo "  Issue key:   idow STA-123 | idow 123"
@@ -112,6 +112,8 @@ if [[ "$1" == "--help" || "$1" == "-h" ]]; then
     echo "  --profile <name>  Force a specific profile from .pappardelle.yml"
     echo "  --agent-profile <name>"
     echo "                    Launch this agent profile instead of the space's last-run or the profile's; the space keeps it"
+    echo "  --base <branch>   Start a new space's branch from this local branch instead of origin's default"
+    echo "  --line-cook       Mark the space a line cook"
     echo "  --issue-key <key> Use this issue key verbatim, skipping input-type detection"
     exit 0
 fi
@@ -579,6 +581,24 @@ if [[ "$1" == "--agent-profile" ]]; then
     fi
 fi
 
+# Pappardelle decides both before it runs idow: a child space's branch starts
+# from its parent's, and a line cook's agent coordinates its issue.
+BASE_BRANCH=""
+if [[ "$1" == "--base" ]]; then
+    BASE_BRANCH="$2"
+    if [[ -z "$BASE_BRANCH" ]]; then
+        echo "Error: --base needs a branch name" >&2
+        exit 1
+    fi
+    shift 2
+fi
+
+LINE_COOK=false
+if [[ "$1" == "--line-cook" ]]; then
+    LINE_COOK=true
+    shift
+fi
+
 # A beads ID is a content hash, so `myproj-a1b2` and the description `fix-crash`
 # are the same shape. Callers that already hold a resolved key say so rather than
 # leaving the detection below to guess.
@@ -872,6 +892,9 @@ if [[ -d "$WORKTREE_PATH" ]]; then
 else
     WORKTREE_CREATED=true
     CREATE_WORKTREE_ARGS=(--issue-key "$ISSUE_KEY" --project-key "$PROJECT_KEY" --worktree "$WORKTREE_PATH")
+    if [[ -n "$BASE_BRANCH" ]]; then
+        CREATE_WORKTREE_ARGS+=(--base "$BASE_BRANCH")
+    fi
     WORKTREE_JSON=$("$SCRIPT_DIR/create-worktree.sh" "${CREATE_WORKTREE_ARGS[@]}") || error "Failed to create worktree"
     WORKTREE_PATH=$(echo "$WORKTREE_JSON" | jq -r '.worktree_path')
     print_success "Created worktree: $WORKTREE_PATH"
@@ -907,6 +930,9 @@ fi
 # to an earlier issue with the same key.
 if [[ "$FRESH_WORKSPACE" == true ]]; then
     STATE_ARGS+=(--fresh)
+fi
+if [[ "$LINE_COOK" == true ]]; then
+    STATE_ARGS+=(--line-cook)
 fi
 # The sessions are named and found through the stores, so a space they don't
 # know can't be started. There is nothing to undo yet.
@@ -955,7 +981,7 @@ cd "$WORKTREE_PATH"
 
 # Step 6: Ensure the agent and companion run (always, regardless of --open)
 print_step 6 "Starting the agent and companion..."
-space_get --field tmux --field agentSessions || error "Workspace $ISSUE_KEY was not recorded"
+space_get --field tmux --field agentSessions --field role --field parent --field launchPrompt || error "Workspace $ISSUE_KEY was not recorded"
 {
     IFS= read -r -d '' AGENT_SESSION_NAME
     IFS= read -r -d '' COMPANION_SESSION_NAME
@@ -964,8 +990,18 @@ space_get --field tmux --field agentSessions || error "Workspace $ISSUE_KEY was 
     IFS= read -r -d '' PAPPARDELLE_TMUX_SOCKET
     IFS= read -r -d '' TMUX_SOCKET_FLAG
     IFS= read -r -d '' RECORDED_SESSION_ID
+    IFS= read -r -d '' SPACE_ROLE
+    IFS= read -r -d '' SPACE_PARENT
+    IFS= read -r -d '' LAUNCH_PROMPT
 } < <(jq -j --arg profile "$AGENT_PROFILE" '[.tmux.agentSession, .tmux.companionSession, .tmux.legacyAgentSession, .tmux.agentTarget, .tmux.socket, .tmux.socketFlag,
-    (.agentSessions[$profile] // "")][] + "\u0000"' <<< "$SPACE_GET")
+    (.agentSessions[$profile] // ""), .role, (.parent // ""), (.launchPrompt // "")][] + "\u0000"' <<< "$SPACE_GET")
+# A space whose role opens on a skill gets it at every launch in place of the
+# profile's initialization_command, a reopened one too: a line cook picks its
+# epic back up from the brief, with or without a conversation to resume.
+if [[ -n "$LAUNCH_PROMPT" ]]; then
+    INIT_CMD="$LAUNCH_PROMPT"
+    RESUME_MODE=false
+fi
 # start-agent-session.sh starts the sessions on the same socket.
 export PAPPARDELLE_TMUX_SOCKET
 # A new issue has no conversation of its own to resume. An existing issue keeps
@@ -997,7 +1033,11 @@ elif [[ "$WORKTREE_CREATED" == true && "$AGENT_IS_CLAUDE" != true ]]; then
     AGENT_RESUME_ARGS=""
 fi
 if [[ "$WORKSPACE_AWARE" == true ]]; then
-    "$SCRIPT_DIR/install-agent-rules.sh" "$AGENT_COMMAND" "$WORKTREE_PATH" --space "$ISSUE_KEY" --repo "$REPO_NAME" --role worker ||
+    AGENT_RULES_ARGS=(--space "$ISSUE_KEY" --repo "$REPO_NAME" --role "$SPACE_ROLE")
+    if [[ -n "$SPACE_PARENT" ]]; then
+        AGENT_RULES_ARGS+=(--parent "$SPACE_PARENT")
+    fi
+    "$SCRIPT_DIR/install-agent-rules.sh" "$AGENT_COMMAND" "$WORKTREE_PATH" "${AGENT_RULES_ARGS[@]}" ||
         print_warning "Could not write the companion rules for $AGENT_COMMAND"
 fi
 
@@ -1055,7 +1095,9 @@ if [[ "$BACKEND" == tmux ]] &&
 fi
 # start-agent-session.sh leaves a running agent alone, so the space keeps the
 # agent profile its agent was started with.
+AGENT_ALREADY_RUNNING=false
 if [[ -z "$RELAUNCH_SESSION_ID" ]] && agent_running; then
+    AGENT_ALREADY_RUNNING=true
     if [[ -n "$FORCED_AGENT_PROFILE" ]]; then
         print_warning "Agent session already running, so the agent profile override was not applied"
         # Read by idowSkippedAgentOverride() in source/session-routing.ts.
@@ -1308,7 +1350,10 @@ echo ""
 if [[ "$BACKEND" != tmux ]]; then
     echo "Space ${SPACE_STARTED:-not started} (backend: $BACKEND)."
 elif agent_running; then
-    if [[ "$RESUME_MODE" == true ]]; then
+    # An agent that was already running was never handed the prompt.
+    if [[ "$LINE_COOK" == true && "$AGENT_ALREADY_RUNNING" == true ]]; then
+        echo "$ISSUE_KEY is a line cook. Its running agent takes up the flow at its next launch, or when $INIT_CMD is run in it."
+    elif [[ "$RESUME_MODE" == true ]]; then
         echo "Agent session ready (resume mode)."
     elif [[ -n "$INIT_CMD" ]]; then
         echo "Agent session ready with $INIT_CMD."

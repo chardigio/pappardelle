@@ -36,10 +36,12 @@ import {
 	getMainRepoRoot,
 	resumeAgentProfile,
 	mainSessionName,
+	roleLaunch,
 	sousChefLaunch,
 	workspaceAwareAgents,
 	type AgentLaunch,
 	type ConfigLoad,
+	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
 import {
@@ -55,8 +57,12 @@ import {codexRemoteArgs} from './codex-daemon.ts';
 import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {spaceRole} from './space-role.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
+import type {StateDaos} from './state-daos.ts';
 import {stateDbPath} from './state-db.ts';
+import {parentOf} from './station.ts';
 import {
 	lastRunAgentProfile,
 	type LastRunLookup,
@@ -135,6 +141,10 @@ export type StoredLaunch = {
 	/** The main space's is never read: it relaunches on its configured agent profile. */
 	lastRun: LastRunLookup;
 	sessionId(agentProfile: string): string | undefined;
+	/** Whether the space is marked a line cook. */
+	lineCook: boolean;
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
 };
 
 /** What the stores remember of `key`'s launches. */
@@ -146,13 +156,34 @@ export function storedLaunchOf(
 			AgentSessionsDao,
 			'read' | 'sessions' | 'latestProfile'
 		>;
-	},
+	} & Pick<StateDaos, 'registry' | 'spaceParents'>,
 ): StoredLaunch {
-	const main = key === MAIN_WORKTREE_KEY;
+	const sessionId = (profile: string) =>
+		stores.agentSessions.read(key, profile);
+	if (key === MAIN_WORKTREE_KEY) {
+		return {
+			profile: undefined,
+			lastRun: {kind: 'none'},
+			sessionId,
+			lineCook: false,
+			parent: null,
+		};
+	}
+
+	const state = stores.spaceState.read(key);
+	const stations = readStations(stores);
+	if (stations.kind === 'unreadable')
+		log.warn(
+			`Could not read whether ${key} has a parent, so it launches as a space with none`,
+			stations.error instanceof Error ? stations.error : undefined,
+		);
 	return {
-		profile: main ? undefined : stores.spaceState.read(key)?.profile,
-		lastRun: main ? {kind: 'none'} : lastRunAgentProfile(key, stores),
-		sessionId: profile => stores.agentSessions.read(key, profile),
+		profile: state?.profile,
+		lastRun: lastRunAgentProfile(key, stores),
+		sessionId,
+		lineCook: state?.lineCook === true,
+		parent:
+			stations.kind === 'stations' ? parentOf(stations.stations, key) : null,
 	};
 }
 
@@ -466,6 +497,25 @@ export function reportHeldBack(key: string, because: HeldBackReason): void {
 }
 
 /**
+ * What a space's place among the others adds to its launch: the sous-chef and
+ * a line cook open on their skill at every launch, and a child's rules name
+ * its parent.
+ */
+function stationLaunch(
+	key: string,
+	stored: StoredLaunch,
+	config: PappardelleConfig | null,
+	profile: ResolvedAgentProfile,
+): Pick<AgentLaunch, 'role' | 'parent' | 'sousChef' | 'prompt'> {
+	const role = spaceRole(key, sousChefLaunch(config) !== undefined, stored);
+	return {
+		role,
+		...(stored.parent === null ? {} : {parent: stored.parent}),
+		...roleLaunch(role, config, profile),
+	};
+}
+
+/**
  * How a space is launched. The profile the space was created with wins over
  * issue-title keyword matching, which remains the fallback for spaces that
  * predate it, and the agent relaunches on its last-run agent profile:
@@ -493,7 +543,10 @@ export function resolveSpaceLaunch(
 				agent: {
 					skipPermissions: false,
 					profile: DEFAULT_RESOLVED_AGENT_PROFILE,
-					launch: {rules: false},
+					launch: {
+						rules: false,
+						...stationLaunch(key, stored, null, DEFAULT_RESOLVED_AGENT_PROFILE),
+					},
 				},
 				companionCommand: DEFAULT_COMPANION_COMMAND,
 			};
@@ -526,9 +579,7 @@ export function resolveSpaceLaunch(
 						...(resume.kind === 'last-run-undefined'
 							? {undefinedLastRun: resume.lastRun}
 							: {}),
-						...(key === MAIN_WORKTREE_KEY
-							? sousChefLaunch(config, profile)
-							: {}),
+						...stationLaunch(key, stored, config, profile),
 					},
 				},
 				companionCommand,
@@ -599,7 +650,8 @@ export async function prepareAgentLaunch(
 			await installAgentRules(profile.command, cwd, {
 				space: space.key,
 				repo: space.repo,
-				role: launch.sousChef ? 'sous-chef' : 'worker',
+				role: launch.role,
+				parent: launch.parent,
 			});
 		} catch (error) {
 			log.warn(

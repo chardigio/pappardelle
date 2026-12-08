@@ -2,6 +2,7 @@ import {test, expect} from 'bun:test';
 import {
 	buildRailRows,
 	flatRailRows,
+	nestStations,
 	nextSelectableRow,
 	railRowHeight,
 	railGroupOf,
@@ -44,7 +45,7 @@ function shape(rows: readonly RailRow[]): string[] {
 			? `# ${row.group.name} (${row.count})`
 			: row.kind === 'pending'
 				? `~ ${row.space.name}`
-				: `  ${row.space.name}`,
+				: `${row.nested ? '    ' : '  '}${row.space.name}`,
 	);
 }
 
@@ -181,6 +182,90 @@ test('the narrow layout keeps the group order without headers', () => {
 	).toStrictEqual(['  main', '  STE-20', '  STE-10', '  STE-15', '  STE-5']);
 });
 
+// ============================================================================
+// stations
+// ============================================================================
+
+// STE-20 leads a station: STE-12 is done and STE-8 in review, both under it.
+const station = [
+	main,
+	issueSpace('STE-20', 'In Progress', 'started'),
+	issueSpace('STE-15', 'In Review', 'started'),
+	issueSpace('STE-12', 'Done', 'completed', {parent: 'STE-20'}),
+	issueSpace('STE-8', 'In Review', 'started', {parent: 'STE-20'}),
+	issueSpace('STE-5', 'Done', 'completed'),
+];
+
+test('children are listed under their parent, in its group whatever their own status', () => {
+	expect(
+		shape(buildRailRows({displaySpaces: station, groups: defaults})),
+	).toStrictEqual([
+		'  main',
+		'# In Progress (3)',
+		'  STE-20',
+		'    STE-12',
+		'    STE-8',
+		'# In Review (1)',
+		'  STE-15',
+		'# Done (1)',
+		'  STE-5',
+	]);
+});
+
+test('a child moves with its parent when the parent changes group', () => {
+	const reviewed = station.map(space =>
+		space.name === 'STE-20'
+			? issueSpace('STE-20', 'In Review', 'started')
+			: space,
+	);
+	expect(
+		shape(buildRailRows({displaySpaces: reviewed, groups: defaults})),
+	).toStrictEqual([
+		'  main',
+		'# In Review (4)',
+		'  STE-20',
+		'    STE-12',
+		'    STE-8',
+		'  STE-15',
+		'# Done (1)',
+		'  STE-5',
+	]);
+});
+
+test('a child whose parent is not listed is a top-level row in its own group', () => {
+	const orphaned = station.filter(space => space.name !== 'STE-20');
+	expect(
+		shape(buildRailRows({displaySpaces: orphaned, groups: defaults})),
+	).toStrictEqual([
+		'  main',
+		'# In Review (2)',
+		'  STE-15',
+		'  STE-8',
+		'# Done (2)',
+		'  STE-12',
+		'  STE-5',
+	]);
+});
+
+test('the flat rail lists children under their parent too', () => {
+	expect(shape(flatRailRows(station))).toStrictEqual([
+		'  main',
+		'  STE-20',
+		'    STE-12',
+		'    STE-8',
+		'  STE-15',
+		'  STE-5',
+	]);
+});
+
+test("nestStations keeps the incoming order of parents and of each parent's children", () => {
+	expect(
+		nestStations(station.slice(1)).map(
+			({space, nested}) => `${nested ? '>' : ''}${space.name}`,
+		),
+	).toStrictEqual(['STE-20', '>STE-12', '>STE-8', 'STE-15', 'STE-5']);
+});
+
 test('flat rows are the display list with pending rows marked', () => {
 	const pending: SpaceData = {
 		name: 'STE-30',
@@ -267,5 +352,15 @@ test('search results are one flat list of agents and spaces', () => {
 	expect(shape(searchRailRows([main, spaces[1]!]))).toStrictEqual([
 		'  main',
 		'  STE-20',
+	]);
+});
+
+test('search results keep their ranked order, with no child moved under its parent', () => {
+	const ranked = [station[4]!, station[2]!, station[1]!, station[3]!];
+	expect(shape(searchRailRows(ranked))).toStrictEqual([
+		'  STE-8',
+		'  STE-15',
+		'  STE-20',
+		'  STE-12',
 	]);
 });
