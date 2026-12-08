@@ -188,7 +188,14 @@ test('a command that writes more than it may is ended', async () => {
 		['-c', 'head -c 300000 /dev/zero; sleep 5'],
 		{maxOutputBytes: 1000},
 	);
-	expect(outcome.kind).toBe('output-too-large');
+	expect(outcome).toMatchObject({kind: 'output-too-large', stream: 'stdout'});
+	expect(
+		await runProcess(
+			'/bin/sh',
+			['-c', 'head -c 300000 /dev/zero >&2; sleep 5'],
+			{maxOutputBytes: 1000},
+		),
+	).toMatchObject({kind: 'output-too-large', stream: 'stderr'});
 	expect(
 		await runProcess('/bin/sh', ['-c', 'printf 12345'], {maxOutputBytes: 5}),
 	).toMatchObject({kind: 'exited', stdout: '12345'});
@@ -375,8 +382,12 @@ test('a failed command is worded as it has always been', async () => {
 		}),
 	).toBe('Command failed: tmux wait-for x');
 	expect(
-		commandFailedMessage('gh', [], {kind: 'output-too-large', ...output}),
-	).toBe('stdout maxBuffer length exceeded');
+		commandFailedMessage('gh', [], {
+			kind: 'output-too-large',
+			stream: 'stderr',
+			...output,
+		}),
+	).toBe('stderr maxBuffer length exceeded');
 
 	const dir = tempDir('pappardelle-subprocess-wording-');
 	const gone = await rejectionOf(

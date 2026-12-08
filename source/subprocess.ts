@@ -12,7 +12,7 @@ export type ProcessOutcome =
 	/** Ended by a signal that was not this module's timeout or output limit: someone else's, or the caller's abort. */
 	| ({kind: 'signaled'; signal: NodeJS.Signals | number} & ProcessOutput)
 	| ({kind: 'timed-out'} & ProcessOutput)
-	| ({kind: 'output-too-large'} & ProcessOutput)
+	| ({kind: 'output-too-large'; stream: 'stdout' | 'stderr'} & ProcessOutput)
 	| {kind: 'not-found'}
 	/** The executable is there and could not be started. */
 	| {kind: 'spawn-failed'; error: Error};
@@ -90,6 +90,7 @@ export async function runProcess(
 
 	let hasExited = false;
 	let stopped: 'timed-out' | 'output-too-large' | undefined;
+	let overflowed: 'stdout' | 'stderr' = 'stdout';
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
 	const stop = (why: 'timed-out' | 'output-too-large') => {
 		// Something the child started can hold its pipes open after it is gone.
@@ -103,17 +104,21 @@ export async function runProcess(
 		}, KILL_GRACE_MS);
 	};
 
-	const read = (stream: ReadableStream<Uint8Array> | undefined) =>
+	const read = (
+		stream: ReadableStream<Uint8Array> | undefined,
+		name: 'stdout' | 'stderr',
+	) =>
 		stream &&
 		readText(
 			stream,
 			{maxBytes: options.maxOutputBytes, keep: output === 'collect'},
 			() => {
+				if (!stopped) overflowed = name;
 				stop('output-too-large');
 			},
 		);
-	const stdout = read(child.stdout);
-	const stderr = read(child.stderr);
+	const stdout = read(child.stdout, 'stdout');
+	const stderr = read(child.stderr, 'stderr');
 	const timer =
 		options.timeoutMs === undefined
 			? undefined
@@ -128,6 +133,8 @@ export async function runProcess(
 	};
 	clearTimeout(timer);
 	clearTimeout(killTimer);
+	if (stopped === 'output-too-large')
+		return {kind: stopped, stream: overflowed, ...written};
 	if (stopped) return {kind: stopped, ...written};
 	return child.exitCode === null
 		? {kind: 'signaled', signal: child.signalCode!, ...written}
@@ -317,7 +324,7 @@ export function commandFailedMessage(
 		}
 
 		case 'output-too-large': {
-			return 'stdout maxBuffer length exceeded';
+			return `${outcome.stream} maxBuffer length exceeded`;
 		}
 
 		case 'exited':
