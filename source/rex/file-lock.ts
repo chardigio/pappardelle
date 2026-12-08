@@ -1,32 +1,31 @@
 // Lightweight cross-process advisory lock using an atomic lock directory
-// (`mkdirSync`). Used to serialize read-modify-write updates to Rex sidecar
+// (`mkdir`). Used to serialize read-modify-write updates to Rex sidecar
 // files and session creation across concurrent Pappardelle processes (TUI,
 // CLI, MCP, idow).
 
-import {mkdirSync, rmSync, statSync} from 'node:fs';
+import {mkdir, rm, stat} from 'node:fs/promises';
 import path from 'node:path';
 
 const LOCK_TIMEOUT_MS = 2_000;
 const STALE_LOCK_MS = 10_000;
-const SYNC_WAIT_BUFFER = new Int32Array(new SharedArrayBuffer(4));
 
 function lockDirFor(targetPath: string): string {
 	return `${targetPath}.lock`;
 }
 
-function tryAcquireLock(lockDir: string): boolean {
+async function tryAcquireLock(lockDir: string): Promise<boolean> {
 	try {
-		mkdirSync(path.dirname(lockDir), {recursive: true});
-		mkdirSync(lockDir);
+		await mkdir(path.dirname(lockDir), {recursive: true});
+		await mkdir(lockDir);
 		return true;
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException | undefined)?.code;
 		if (code !== 'EEXIST') return false;
 		try {
-			const stat = statSync(lockDir);
-			if (Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
-				rmSync(lockDir, {recursive: true, force: true});
-				mkdirSync(lockDir);
+			const {mtimeMs} = await stat(lockDir);
+			if (Date.now() - mtimeMs > STALE_LOCK_MS) {
+				await rm(lockDir, {recursive: true, force: true});
+				await mkdir(lockDir);
 				return true;
 			}
 		} catch {
@@ -37,38 +36,38 @@ function tryAcquireLock(lockDir: string): boolean {
 	}
 }
 
-function releaseLock(lockDir: string): void {
+async function releaseLock(lockDir: string): Promise<void> {
 	try {
-		rmSync(lockDir, {recursive: true, force: true});
+		await rm(lockDir, {recursive: true, force: true});
 	} catch {
 		// Best-effort cleanup.
 	}
 }
 
-export function withFileLockSync<T>(targetPath: string, fn: () => T): T {
-	const lockDir = lockDirFor(targetPath);
-	const deadline = Date.now() + LOCK_TIMEOUT_MS;
-	let acquired = false;
-	let delayMs = 2;
+const queues = new Map<string, Promise<unknown>>();
 
-	while (Date.now() < deadline) {
-		if (tryAcquireLock(lockDir)) {
-			acquired = true;
-			break;
-		}
-
-		Atomics.wait(SYNC_WAIT_BUFFER, 0, 0, delayMs);
-		delayMs = Math.min(25, delayMs * 2);
-	}
-
+/**
+ * Callers in this process queue behind each other: past its deadline the lock
+ * runs `fn` without the lock dir, and only the queue then keeps this
+ * process's read-modify-writes of one file apart.
+ */
+export async function withFileLock<T>(
+	targetPath: string,
+	fn: () => Promise<T>,
+): Promise<T> {
+	const previous = queues.get(targetPath) ?? Promise.resolve();
+	const task = previous
+		.catch(() => {})
+		.then(async () => withLockDir(targetPath, fn));
+	queues.set(targetPath, task);
 	try {
-		return fn();
+		return await task;
 	} finally {
-		if (acquired) releaseLock(lockDir);
+		if (queues.get(targetPath) === task) queues.delete(targetPath);
 	}
 }
 
-export async function withFileLock<T>(
+async function withLockDir<T>(
 	targetPath: string,
 	fn: () => Promise<T>,
 ): Promise<T> {
@@ -78,7 +77,7 @@ export async function withFileLock<T>(
 	let delayMs = 4;
 
 	while (Date.now() < deadline) {
-		if (tryAcquireLock(lockDir)) {
+		if (await tryAcquireLock(lockDir)) {
 			acquired = true;
 			break;
 		}
@@ -90,6 +89,6 @@ export async function withFileLock<T>(
 	try {
 		return await fn();
 	} finally {
-		if (acquired) releaseLock(lockDir);
+		if (acquired) await releaseLock(lockDir);
 	}
 }

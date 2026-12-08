@@ -32,8 +32,9 @@ export function mirrorRexResumeRecords(
 	const adopted = new Set<string>();
 	const syncing = new Map<string, Promise<void>>();
 
-	const spaceBlock = (blockId: string) => {
-		const meta = readBlockMetaMap(place, client).get(blockId) ?? null;
+	const spaceBlock = async (blockId: string) => {
+		const metas = await readBlockMetaMap(place, client);
+		const meta = metas.get(blockId) ?? null;
 		return blockOwnsRepo(meta, repo) ? meta : null;
 	};
 
@@ -43,7 +44,7 @@ export function mirrorRexResumeRecords(
 	// One read and save at a time for a block, so an older list never lands last.
 	const sync = (sessionId: string, blockId: string) => {
 		const run = async () => {
-			const meta = spaceBlock(blockId);
+			const meta = await spaceBlock(blockId);
 			if (!meta) return;
 			await syncBlockRecords(
 				resume,
@@ -77,7 +78,7 @@ export function mirrorRexResumeRecords(
 				if (started.value !== serverStartedAt) adopted.clear();
 				serverStartedAt = started.value;
 				for (const block of listed.value) {
-					const meta = spaceBlock(block.block_id);
+					const meta = await spaceBlock(block.block_id);
 					if (!meta) continue;
 					if (!restoredByServer(block.block_id, serverStartedAt)) {
 						sync(sessionId, block.block_id);
@@ -120,9 +121,11 @@ export function mirrorRexResumeRecords(
 				// A block whose shell exited takes its records with it. One that
 				// Pappardelle closed has no metadata left by now.
 				if (type === 'block_closed') {
-					const meta = spaceBlock(blockId);
-					if (meta)
-						void resume.dropLaunch(meta.key, resumePaneOf(meta), blockId);
+					void (async () => {
+						const meta = await spaceBlock(blockId);
+						if (meta)
+							await resume.dropLaunch(meta.key, resumePaneOf(meta), blockId);
+					})();
 				}
 			},
 		},

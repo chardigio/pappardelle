@@ -210,7 +210,7 @@ export async function createResumableBlock(
 		block.split,
 	);
 	if (!created.ok) return created;
-	setBlockMeta(target.place, client, created.value, block.meta);
+	await setBlockMeta(target.place, client, created.value, block.meta);
 	if (resume)
 		await syncBlockRecords(
 			resume,

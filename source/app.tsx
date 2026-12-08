@@ -1440,12 +1440,13 @@ export default function App({
 	const hardRestartTaken = useRef(false);
 	useEffect(() => {
 		if (!layout || loading) return;
-		const fromRuntime = backend.runtime.takeRestoredSpaces?.(repoName) ?? [];
 		const takeHardRestart = !hardRestartTaken.current;
 		hardRestartTaken.current = true;
 		void (async () => {
+			// Each list is handed out once, so one taken is acted on even after
+			// the spaces or the selection changed meanwhile.
 			const restored = [
-				...fromRuntime,
+				...((await backend.runtime.takeRestoredSpaces?.(repoName)) ?? []),
 				...(takeHardRestart ? await restoredSpaces.take() : []),
 			];
 			if (restored.length === 0) return;
@@ -1456,10 +1457,10 @@ export default function App({
 				registered = null;
 			}
 
-			const due = spaces.filter(
+			const due = spacesRef.current.filter(
 				space =>
 					restored.includes(space.name) &&
-					space.name !== selectedSpaceName &&
+					space.name !== selectedSpaceNameRef.current &&
 					!closingSpacesRef.current.has(space.name) &&
 					shouldAttach(
 						{

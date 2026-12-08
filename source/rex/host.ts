@@ -424,7 +424,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			// Clean up any Pappardelle blocks left in the rail's window from an
 			// earlier run: detach space blocks (keeping their programs alive) and
 			// close stale message blocks.
-			const metaMap = readBlockMetaMap(place, client);
+			const metaMap = await readBlockMetaMap(place, client);
 			// Measure the window from existing settled leaves before detaching
 			// them: right after detach, the restarted rail block still reports
 			// its narrow pre-detach PTY width until the Rex GUI resizes it.
@@ -470,7 +470,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				if (!parsed) continue;
 				if (parsed.kind === 'message') {
 					await closeBlock(sessionId, block.block_id, client);
-					deleteBlockMeta(place, client, block.block_id);
+					await deleteBlockMeta(place, client, block.block_id);
 				} else {
 					const detached = await client.call(
 						'session.detach_block',
@@ -652,7 +652,7 @@ async function listSessionRepoBlocks(
 ): Promise<RexResult<SpaceBlockEntry[]>> {
 	const blocks = await listBlocks(sessionId, client);
 	if (!blocks.ok) return blocks;
-	const metaMap = readBlockMetaMap(place, client);
+	const metaMap = await readBlockMetaMap(place, client);
 	const entries: SpaceBlockEntry[] = [];
 	for (const block of blocks.value) {
 		const parsed = resolveBlockMeta(block, metaMap);
@@ -952,7 +952,7 @@ function rexLayoutSession(init: {
 			// inside the visible window.
 			await detachBlock(id);
 			const closed = await closeBlock(sessionId, id, client);
-			deleteBlockMeta(place, client, id);
+			await deleteBlockMeta(place, client, id);
 			if (closed.kind !== 'killed') {
 				log.warn(`Could not close Rex message block ${id}: ${closed.reason}`);
 			}
@@ -1042,7 +1042,7 @@ function rexLayoutSession(init: {
 			};
 		}
 
-		setBlockMeta(place, client, created.value.block_id, {
+		await setBlockMeta(place, client, created.value.block_id, {
 			kind: 'message',
 			railBlockId,
 			role,
@@ -1627,7 +1627,7 @@ function rexLayoutSession(init: {
 				...messages.values(),
 				...floatingPreviousFocus.keys(),
 			]);
-			const metaMap = readBlockMetaMap(place, client);
+			const metaMap = await readBlockMetaMap(place, client);
 			for (const blockId of placed) {
 				if (keepIds.has(blockId)) continue;
 				if (blockId === prevAgent || blockId === prevCompanion) continue;

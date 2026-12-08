@@ -483,10 +483,9 @@ test('the spaces a Rex restart took down are given once to start again, whicheve
 	expect(t.blocks().filter(block => block.label.startsWith('agent'))).toEqual(
 		[],
 	);
-	expect(
-		[...(t.runtime.takeRestoredSpaces?.(space.repo) ?? [])].sort(),
-	).toEqual(['K-1', 'K-2']);
-	expect(t.runtime.takeRestoredSpaces?.(space.repo)).toEqual([]);
+	const taken = (await t.runtime.takeRestoredSpaces?.(space.repo)) ?? [];
+	expect([...taken].sort()).toEqual(['K-1', 'K-2']);
+	expect(await t.runtime.takeRestoredSpaces?.(space.repo)).toEqual([]);
 });
 
 test('a stored split Rex brought back as a shell starts again beside a companion Rex kept running', async () => {

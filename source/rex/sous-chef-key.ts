@@ -13,14 +13,14 @@
 // restarts brings the rail back running Pappardelle instead of a shell.
 
 import {
-	lstatSync,
-	mkdirSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	unlinkSync,
-	writeFileSync,
-} from 'node:fs';
+	lstat,
+	mkdir,
+	readFile,
+	realpath,
+	rename,
+	unlink,
+	writeFile,
+} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {parseAgentKeys} from '../agent-keys.ts';
 import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
@@ -465,9 +465,9 @@ export function updateInitLuaContent(
 		: `${existing}\n\n${block}`;
 }
 
-function readOptionalFile(path: string): string | null {
+async function readOptionalFile(path: string): Promise<string | null> {
 	try {
-		return readFileSync(path, 'utf8');
+		return await readFile(path, 'utf8');
 	} catch {
 		return null;
 	}
@@ -516,8 +516,10 @@ function parseBindingsRecord(raw: unknown): RexSessionBindings {
 	return bindings;
 }
 
-function readState(statePath: string): Record<string, StoredSessionState> {
-	const raw = readOptionalFile(statePath);
+async function readState(
+	statePath: string,
+): Promise<Record<string, StoredSessionState>> {
+	const raw = await readOptionalFile(statePath);
 	if (!raw) return {};
 	try {
 		const parsed = JSON.parse(raw) as unknown;
@@ -553,28 +555,29 @@ function readState(statePath: string): Record<string, StoredSessionState> {
 }
 
 /** Write atomically, resolving an existing symlink so dotfiles stay linked. */
-function writeAtomic(targetPath: string, content: string): void {
+async function writeAtomic(targetPath: string, content: string): Promise<void> {
 	let destPath = targetPath;
 	try {
-		if (lstatSync(targetPath).isSymbolicLink()) {
-			destPath = realpathSync(targetPath);
+		const stats = await lstat(targetPath);
+		if (stats.isSymbolicLink()) {
+			destPath = await realpath(targetPath);
 		}
 	} catch {
 		// File does not exist yet; create it at targetPath.
 	}
 
 	const dir = dirname(destPath);
-	mkdirSync(dir, {recursive: true});
+	await mkdir(dir, {recursive: true});
 	const tmp = join(
 		dir,
 		`.pappardelle-tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 	);
 	try {
-		writeFileSync(tmp, content, 'utf8');
-		renameSync(tmp, destPath);
+		await writeFile(tmp, content, 'utf8');
+		await rename(tmp, destPath);
 	} catch (error) {
 		try {
-			unlinkSync(tmp);
+			await unlink(tmp);
 		} catch {
 			// Best-effort cleanup of temp file.
 		}
@@ -660,7 +663,7 @@ export async function bindRexSessionKeys(
 	const statePath = join(configDir, STATE_FILENAME);
 
 	return withFileLock(statePath, async () => {
-		const entries = new Map(Object.entries(readState(statePath)));
+		const entries = new Map(Object.entries(await readState(statePath)));
 
 		// Drop bindings for sessions that no longer exist on the server.
 		const sessionsRes = await client.call<SessionListResponse>(
@@ -682,7 +685,7 @@ export async function bindRexSessionKeys(
 
 		if (clearing) {
 			const hadEntry = entries.delete(sessionId);
-			const existingInit = readOptionalFile(configPath);
+			const existingInit = await readOptionalFile(configPath);
 			const hasManagedBlock =
 				existingInit !== null && FENCED_BLOCK_RE.test(existingInit);
 			if (!hadEntry && !hasManagedBlock) {
@@ -714,8 +717,10 @@ export async function bindRexSessionKeys(
 			railArgv ?? (await railResumeArgv()),
 			metaBySession,
 		);
-		const existingHelper = readOptionalFile(helperPath);
-		const existingInit = readOptionalFile(configPath);
+		const [existingHelper, existingInit] = await Promise.all([
+			readOptionalFile(helperPath),
+			readOptionalFile(configPath),
+		]);
 		// The loader stays once the last session's keys are cleared: a TUI that
 		// quits as the machine shuts down must not take the rail's trust rule
 		// with it, or Rex brings the rail back as a shell.
@@ -733,16 +738,19 @@ export async function bindRexSessionKeys(
 		const needsReload = helperChanged || initChanged || missingFromKeymap;
 
 		try {
-			if (activeCount > 0 || readOptionalFile(statePath) !== null) {
-				writeAtomic(statePath, `${JSON.stringify(entriesObj, null, 2)}\n`);
+			if (activeCount > 0 || (await readOptionalFile(statePath)) !== null) {
+				await writeAtomic(
+					statePath,
+					`${JSON.stringify(entriesObj, null, 2)}\n`,
+				);
 			}
 
 			if (helperChanged) {
-				writeAtomic(helperPath, nextHelper);
+				await writeAtomic(helperPath, nextHelper);
 			}
 
 			if (initChanged) {
-				writeAtomic(configPath, nextInit);
+				await writeAtomic(configPath, nextInit);
 			}
 		} catch (error) {
 			log.warn(

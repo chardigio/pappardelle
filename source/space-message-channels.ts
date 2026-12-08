@@ -11,7 +11,6 @@
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
 
-import {existsSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {mkdir, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -25,6 +24,7 @@ import {
 } from './agent-endpoint.ts';
 import {opencodeService} from './opencode-service.ts';
 import type {AgentStateReport} from './agent-state.ts';
+import {pathExists} from './path-exists.ts';
 import type {ChannelResult, NativeChannel} from './space-message.ts';
 
 // Codex pauses its queue after an interrupted turn until someone types, so a
@@ -166,7 +166,7 @@ export function agyInboxChannel(options: {
 			}
 
 			const conversation = path.join(brainDir, conversationId);
-			if (!existsSync(conversation)) {
+			if (!(await pathExists(conversation))) {
 				return {
 					kind: 'unavailable',
 					reason: `no agy conversation ${conversationId}`,

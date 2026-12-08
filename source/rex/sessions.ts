@@ -89,9 +89,9 @@ export async function listRepoBlocks(
 	}
 
 	const liveIds = new Set(blocks.value.map(b => b.block_id));
-	pruneRepoBlockMeta(place, client, repo, liveIds, snapshotStartedAtMs);
+	await pruneRepoBlockMeta(place, client, repo, liveIds, snapshotStartedAtMs);
 
-	const metaMap = readBlockMetaMap(place, client);
+	const metaMap = await readBlockMetaMap(place, client);
 	const entries: SpaceBlockEntry[] = [];
 	for (const block of blocks.value) {
 		const parsed = resolveBlockMeta(block, metaMap);
@@ -131,8 +131,8 @@ export async function closeRestoredShells(
 			continue;
 		}
 
-		deleteBlockMeta(place, client, blockId);
-		markRestoredSpace(place, client, entry.parsed.repo, entry.parsed.key);
+		await deleteBlockMeta(place, client, blockId);
+		await markRestoredSpace(place, client, entry.parsed.repo, entry.parsed.key);
 		if (entry.parsed.kind === 'split') closedSplits.add(entry.parsed.key);
 		log.info(
 			`Closed the shell Rex restored in ${entry.parsed.key}'s ${entry.parsed.kind} block ${blockId}`,
@@ -142,7 +142,7 @@ export async function closeRestoredShells(
 	// Splits start with their companion, so one kept running seeds again.
 	for (const entry of kept)
 		if (entry.parsed.kind === 'companion' && closedSplits.has(entry.parsed.key))
-			setBlockMeta(place, client, entry.block.block_id, {
+			await setBlockMeta(place, client, entry.block.block_id, {
 				...entry.parsed,
 				seeded: false,
 			});
@@ -271,7 +271,7 @@ async function startRoleBlock(
 			client,
 		);
 		if (closed.kind !== 'killed') return closed;
-		deleteBlockMeta(place, client, lookup.block.block_id);
+		await deleteBlockMeta(place, client, lookup.block.block_id);
 		await resume?.dropLaunch(space.key, pane, lookup.block.block_id);
 	}
 
@@ -389,7 +389,7 @@ export async function killRexSpaceSessions(
 			return killed;
 		}
 
-		deleteBlockMeta(place, client, entry.block.block_id);
+		await deleteBlockMeta(place, client, entry.block.block_id);
 	}
 
 	return {kind: 'killed'};
@@ -417,7 +417,7 @@ export async function cleanupOrphanedRexBlocks(
 		if (key === MAIN_WORKTREE_KEY || keep.has(key)) continue;
 		const closed = await closeBlock(sessionId, entry.block.block_id, client);
 		if (closed.kind === 'killed') {
-			deleteBlockMeta(place, client, entry.block.block_id);
+			await deleteBlockMeta(place, client, entry.block.block_id);
 			swept++;
 		} else {
 			log.warn(
