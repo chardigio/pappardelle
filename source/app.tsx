@@ -294,7 +294,8 @@ interface AppProps {
 	layout: LayoutSession | null;
 	/** Panes were asked for and could not be laid out. */
 	isStandalone: boolean;
-	commitSha: string;
+	/** Absent until git has answered, which is after the first paint. */
+	commitSha?: string;
 	installedVersion: string | null;
 	// True when running a dev/worktree build (no reachable release tag); renders
 	// the help-overlay version with a `-dev` marker (STA-1494).
@@ -613,10 +614,10 @@ export default function App({
 		process.exit(0);
 	}, [layout, renderer]);
 
-	// Tells `pappardelle restart` which build came up in this pane. Written on
-	// first paint, after display metadata is available.
+	// Tells `pappardelle restart` which build came up in this pane, so it waits
+	// for the commit: restart prints the first marker it reads.
 	useEffect(() => {
-		if (!layout || !backgroundReady) return;
+		if (!layout || !backgroundReady || commitSha === undefined) return;
 		clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName);
 		void tuiMarker
 			.write({
@@ -2138,7 +2139,7 @@ export default function App({
 									getSousChefKey(configMemo),
 									Boolean(layout?.bindGlobalKeys),
 								),
-								commitSha,
+								commitSha: commitSha ?? 'unknown',
 								installedVersion,
 								isDevBuild,
 							},
@@ -3377,7 +3378,7 @@ export default function App({
 						getSousChefKey(configMemo),
 						Boolean(layout?.bindGlobalKeys),
 					)}
-					commitSha={commitSha}
+					commitSha={commitSha ?? 'unknown'}
 					installedVersion={installedVersion}
 					isDevBuild={isDevBuild}
 					availableHeight={dialogHeight}

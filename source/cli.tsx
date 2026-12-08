@@ -920,11 +920,11 @@ async function readDisplayMetadata() {
 
 	return {commitSha, installedVersion, isDevBuild};
 }
-let metadata = {
-	commitSha: 'unknown',
-	installedVersion: null as string | null,
-	isDevBuild: true,
-};
+let metadata: {
+	commitSha?: string;
+	installedVersion: string | null;
+	isDevBuild: boolean;
+} = {installedVersion: null, isDevBuild: true};
 let finishUpdate: (
 	info: Awaited<ReturnType<typeof safeCheckForUpdate>>,
 ) => void;
