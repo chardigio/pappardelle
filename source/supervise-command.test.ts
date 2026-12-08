@@ -192,8 +192,8 @@ function harness(
 		holds: () => holds,
 		newHoldId: () => `h${++ids}`,
 		timers: () => ({
-			create() {},
-			remove() {},
+			async create() {},
+			async remove() {},
 			exists: () =>
 				unreachable('supervise never asks whether a timer is loaded'),
 		}),
@@ -1851,7 +1851,11 @@ test('a wake-up that fires while the runtime is unreachable keeps its job and tr
 			sent.push(text);
 			return 'sent';
 		},
-		timers: () => ({create() {}, remove() {}, exists: () => true}),
+		timers: () => ({
+			async create() {},
+			async remove() {},
+			exists: async () => true,
+		}),
 	});
 
 	expect(await runSuperviseCommand(['schedule', 'fire', 'w1'], deps)).toBe(0);

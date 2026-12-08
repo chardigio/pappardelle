@@ -2,7 +2,6 @@
 // eslint-disable-next-line import-x/no-unassigned-import
 import './resume-token.ts';
 import {Buffer} from 'node:buffer';
-import {spawnSync} from 'node:child_process';
 import process from 'node:process';
 import {
 	BoxRenderable,
@@ -17,6 +16,7 @@ import {FrameInputRouter} from './frame-input.ts';
 import {createLogger} from './logger.ts';
 import {interceptInput} from './lone-escape.ts';
 import {rendererOutput} from './renderer-output.ts';
+import {runProcess} from './subprocess.ts';
 import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
@@ -59,25 +59,9 @@ const paneId = process.env['TMUX_PANE'] ?? '';
 // Its answer can be stale by the time it's written, if the pane was resized
 // again meanwhile, so it's asked again until the pty agrees.
 async function takePaneSize(): Promise<void> {
-	if (!outerSocket || !paneId) return;
 	for (let attempt = 0; attempt < 5; attempt++) {
-		const query = Bun.spawn(
-			[
-				'tmux',
-				...tmuxArgv([
-					'-S',
-					outerSocket,
-					'display-message',
-					'-p',
-					'-t',
-					paneId,
-					'#{pane_width} #{pane_height}',
-				]),
-			],
-			{stdout: 'pipe', stderr: 'ignore'},
-		);
-		const answer = await new Response(query.stdout).text();
-		const [cols = 0, rows = 0] = answer.trim().split(' ').map(Number);
+		const answer = await outerTmux('#{pane_width} #{pane_height}');
+		const [cols = 0, rows = 0] = answer.split(' ').map(Number);
 		const own = windowSize(0);
 		if (!own || cols <= 0 || rows <= 0) return;
 		if (own.cols === cols && own.rows === rows) return;
@@ -91,12 +75,16 @@ async function takePaneSize(): Promise<void> {
 	}
 }
 
-function outerTmux(tmuxArgs: string[]): string {
+/** What the outer tmux makes of `format` for this frame's pane, or '' when it can't be asked. */
+async function outerTmux(format: string): Promise<string> {
 	if (!outerSocket || !paneId) return '';
-	const result = spawnSync('tmux', tmuxArgv(['-S', outerSocket, ...tmuxArgs]), {
-		encoding: 'utf8',
-	});
-	return result.status === 0 ? result.stdout.trim() : '';
+	const result = await runProcess(
+		'tmux',
+		tmuxArgv(['-S', outerSocket, 'display-message', '-p', '-t', paneId, format]),
+	);
+	return result.kind === 'exited' && result.code === 0
+		? result.stdout.trim()
+		: '';
 }
 
 const flags = separator === -1 ? args : args.slice(0, separator);
@@ -106,36 +94,14 @@ const hasTitle = titleFlag !== -1 && flags.includes('--title');
 // drew nothing for most of a second. Only a frame told no title asks first.
 let title = hasTitle
 	? (args[titleFlag + 1] ?? '')
-	: outerTmux([
-			'display-message',
-			'-p',
-			'-t',
-			paneId,
-			`#{${PANE_TITLE_OPTION}}`,
-		]);
+	: await outerTmux(`#{${PANE_TITLE_OPTION}}`);
 // Drawn dim until tmux says otherwise.
 let isActive = false;
 function readActive(): void {
-	if (!outerSocket || !paneId) return;
-	const query = Bun.spawn(
-		[
-			'tmux',
-			...tmuxArgv([
-				'-S',
-				outerSocket,
-				'display-message',
-				'-p',
-				'-t',
-				paneId,
-				// A frame starting out of sight is its window's active pane, and
-				// only joins the user's window later.
-				'#{&&:#{pane_active},#{window_active}}',
-			]),
-		],
-		{stdout: 'pipe', stderr: 'ignore'},
-	);
-	void new Response(query.stdout).text().then(active => {
-		isActive = active.trim() === '1';
+	// A frame starting out of sight is its window's active pane, and only
+	// joins the user's window later.
+	void outerTmux('#{&&:#{pane_active},#{window_active}}').then(active => {
+		isActive = active === '1';
 		renderer.requestRender();
 	});
 }

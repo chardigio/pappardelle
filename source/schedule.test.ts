@@ -1,5 +1,6 @@
 import {execFile} from 'node:child_process';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {Database} from 'bun:sqlite';
 import {test, expect} from 'bun:test';
@@ -67,12 +68,14 @@ function harness(
 	const dismissed: string[] = [];
 	const timers: Job[] = [];
 	const removed: string[] = [];
+	const timerCalls: string[] = [];
 	return {
 		store,
 		sent,
 		dismissed,
 		timers,
 		removed,
+		timerCalls,
 		async fire(job: Job, now = NOW) {
 			return fireJob(store.load(job.id) ?? job, {
 				store,
@@ -88,11 +91,14 @@ function harness(
 				async dismissDialog(key) {
 					dismissed.push(key);
 				},
-				createTimer(next) {
+				async createTimer(next) {
+					await delay(1);
 					timers.push(next);
+					timerCalls.push(`create ${next.id}`);
 				},
-				removeTimer(done) {
+				async removeTimer(done) {
 					removed.push(done.id);
+					timerCalls.push(`remove ${done.id}`);
 				},
 			});
 		},
@@ -239,6 +245,9 @@ storeTest(
 		]);
 		expect(h.timers[0]).toMatchObject({id: 'al', arm: 1});
 		expect(h.removed).toStrictEqual(['al']);
+		// launchd ends the fire's own process when its timer is removed, so
+		// the next timer has to exist by then.
+		expect(h.timerCalls).toStrictEqual(['create al', 'remove al']);
 	},
 );
 
@@ -498,8 +507,9 @@ storeTest(
 		const rearmed = await rearmMissingTimers(
 			store,
 			{
-				exists: job => job.id === 'loaded',
-				create(job, when) {
+				exists: async job => job.id === 'loaded',
+				async create(job, when) {
+					await delay(1);
 					created.push([job, when]);
 				},
 			},
@@ -523,7 +533,7 @@ test('--at takes a time of day as its next occurrence', () => {
 });
 
 const context = (
-	run: TimerContext['run'] = () => ({status: 0, stderr: ''}),
+	run: TimerContext['run'] = async () => ({status: 0, stderr: ''}),
 ) => ({
 	repo: 'my repo',
 	cwd: '/src/repo',
@@ -532,10 +542,10 @@ const context = (
 	run,
 });
 
-test('a systemd one-shot fires at local time and unloads once it has', () => {
+test('a systemd one-shot fires at local time and unloads once it has', async () => {
 	const calls: string[][] = [];
 	const backend = systemdBackend(
-		context((command, args) => {
+		context(async (command, args) => {
 			calls.push([command, ...args]);
 			return {status: 0, stderr: ''};
 		}),
@@ -548,7 +558,7 @@ test('a systemd one-shot fires at local time and unloads once it has', () => {
 		message: 'hi',
 		arm: 0,
 	};
-	backend.create(job, {at: new Date(2026, 10, 9, 23, 59, 5)});
+	await backend.create(job, {at: new Date(2026, 10, 9, 23, 59, 5)});
 	expect(calls[0]).toStrictEqual([
 		'systemd-run',
 		'--user',

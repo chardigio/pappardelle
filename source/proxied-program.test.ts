@@ -14,6 +14,6 @@ test("a proxied pane runs the program in its pty's foreground, not the proxy", a
 		program.kill('SIGKILL');
 	});
 	await delay(300);
-	expect(paneCommand('pappardelle', program.ttyName)).toBe('sleep');
-	expect(paneCommand('zsh', '')).toBe('zsh');
+	expect(await paneCommand('pappardelle', program.ttyName)).toBe('sleep');
+	expect(await paneCommand('zsh', '')).toBe('zsh');
 });

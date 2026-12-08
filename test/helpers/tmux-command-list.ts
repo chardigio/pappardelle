@@ -1,7 +1,8 @@
-import type {OuterTmuxRunner} from '../../source/tmux.ts';
-import type {SendTmuxRunner} from '../../source/tmux-send.ts';
-
-type Result = ReturnType<OuterTmuxRunner>;
+import type {
+	OuterTmuxRunner,
+	SendTmuxRunner,
+	TmuxResult as Result,
+} from '../../source/tmux.ts';
 
 /** The commands of one tmux call: its arguments split at each lone `;`. */
 export function tmuxCommands(args: readonly string[]): string[][] {

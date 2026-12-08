@@ -48,6 +48,7 @@ import {
 	getBeadsPrefixes,
 	parseBdIssuePrefix,
 	exampleIssueKeys,
+	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	clearBeadsIssuePrefixCache,
 	matchProfilesByKeyPrefix,
@@ -64,6 +65,7 @@ import {
 } from './config.ts';
 import {ConfigValidationError} from './config-errors.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {setTestEnv} from '../test/helpers/teardown.ts';
 import {
 	CODE_IDE_COMMAND,
 	testConfig,
@@ -2932,6 +2934,69 @@ test('parseBdIssuePrefix reads plain and enveloped bd config output', () => {
 test('readBeadsIssuePrefix asks bd only in a beads repo', () => {
 	const dir = tempDir('beads-prefix-');
 	expect(readBeadsIssuePrefix(dir, () => 'qa')).toBe(undefined);
+});
+
+test('loadBeadsIssuePrefix asks bd without blocking, and readers get its answer after', async () => {
+	const dir = tempDir('beads-prefix-');
+	fs.mkdirSync(path.join(dir, '.beads'));
+	const bin = tempDir('beads-prefix-bin-');
+	const calls = path.join(bin, 'calls');
+	fs.writeFileSync(
+		path.join(bin, 'bd'),
+		`#!/bin/sh
+echo "$PWD $BD_JSON_ENVELOPE $*" >> ${calls}
+sleep 0.3
+echo '{"schema_version":1,"data":{"key":"issue_prefix","value":"qa"}}'
+`,
+		{mode: 0o755},
+	);
+	setTestEnv('PATH', `${bin}:${process.env['PATH']}`);
+	const blockingRead = () => expect.unreachable('the rail would wait on bd');
+
+	const load = loadBeadsIssuePrefix(dir);
+	expect(readBeadsIssuePrefix(dir, blockingRead)).toBe(undefined);
+	expect(await Promise.all([load, loadBeadsIssuePrefix(dir)])).toStrictEqual([
+		'qa',
+		'qa',
+	]);
+	expect(readBeadsIssuePrefix(dir, blockingRead)).toBe('qa');
+	expect(await loadBeadsIssuePrefix(dir)).toBe('qa');
+	expect(fs.readFileSync(calls, 'utf8')).toBe(
+		`${dir} 1 config get issue_prefix --json\n`,
+	);
+});
+
+test('loadBeadsIssuePrefix takes a config.yaml prefix without asking bd', async () => {
+	const dir = tempDir('beads-prefix-');
+	fs.mkdirSync(path.join(dir, '.beads'));
+	fs.writeFileSync(
+		path.join(dir, '.beads', 'config.yaml'),
+		'issue-prefix: vendor-sdk\n',
+	);
+	const load = loadBeadsIssuePrefix(dir);
+	// Known before the load is awaited: only bd is waited on.
+	expect(
+		readBeadsIssuePrefix(dir, () => expect.unreachable('bd is not asked')),
+	).toBe('vendor-sdk');
+	expect(await load).toBe('vendor-sdk');
+});
+
+test('loadBeadsIssuePrefix has no prefix when bd fails or answers nothing readable', async () => {
+	const bin = tempDir('beads-prefix-bin-');
+	setTestEnv('PATH', `${bin}:${process.env['PATH']}`);
+	for (const script of ['exit 1', 'echo not-json']) {
+		const dir = tempDir('beads-prefix-');
+		fs.mkdirSync(path.join(dir, '.beads'));
+		fs.writeFileSync(path.join(bin, 'bd'), `#!/bin/sh\n${script}\n`, {
+			mode: 0o755,
+		});
+		expect(await loadBeadsIssuePrefix(dir)).toBe(undefined);
+		expect(
+			readBeadsIssuePrefix(dir, () =>
+				expect.unreachable('bd already answered'),
+			),
+		).toBe(undefined);
+	}
 });
 
 // determineProfileForInput runs on every keystroke in the new-session prompt,

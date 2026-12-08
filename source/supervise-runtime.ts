@@ -30,6 +30,7 @@ import {promptsFor, screenOnly} from './prompts-for.ts';
 import {channelFor} from './space-message-channels.ts';
 import {systemProcesses} from './process-tree.ts';
 import {selfLaunchArgs} from './runtime.ts';
+import {processFailure, runProcess} from './subprocess.ts';
 import {rearmMissingTimers, type ScheduleDao} from './schedule.ts';
 import {
 	launchdBackend,
@@ -198,12 +199,11 @@ function timerBackend(backend: TerminalBackend): TimerBackend {
 		cwd: getMainRepoRoot(),
 		launch: [process.execPath, ...selfLaunchArgs()],
 		env,
-		run(command, args) {
-			const result = spawnSync(command, args, {encoding: 'utf8'});
-			return {
-				status: result.status,
-				stderr: result.stderr ?? result.error?.message ?? '',
-			};
+		async run(command, args) {
+			const result = await runProcess(command, args);
+			return result.kind === 'exited'
+				? {status: result.code, stderr: result.stderr}
+				: {status: null, stderr: processFailure(result)};
 		},
 	};
 	if (process.platform === 'linux') return systemdBackend(context);

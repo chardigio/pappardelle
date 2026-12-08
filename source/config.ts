@@ -21,6 +21,7 @@ import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
 import {logger} from './logger.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
+import {processFailure, runProcess} from './subprocess.ts';
 import {
 	ConfigNotFoundError,
 	ConfigValidationError,
@@ -1448,34 +1449,74 @@ export function getProfileDefaultProject(profile: Profile): string | undefined {
 }
 
 const beadsIssuePrefixCache = new Map<string, string | undefined>();
+const beadsIssuePrefixLoads = new Map<string, Promise<string | undefined>>();
 
-export function readBeadsIssuePrefix(
-	repoRoot?: string,
-	readDatabasePrefix: (root: string) => string | undefined = readBdIssuePrefix,
-): string | undefined {
-	// getMainRepoRoot throws outside a git repo; this function's contract is to
+type BeadsPrefixLookup =
+	| {kind: 'known'; prefix: string | undefined}
+	/** Only `bd` can say: the repo is a beads one with no prefix in its config.yaml. */
+	| {kind: 'in-database'; root: string};
+
+function lookUpBeadsIssuePrefix(repoRoot?: string): BeadsPrefixLookup {
+	// getMainRepoRoot throws outside a git repo; the readers' contract is to
 	// return undefined rather than propagate, so it has to resolve inside the try.
 	let root: string;
 	try {
 		root = repoRoot ?? getMainRepoRoot();
 	} catch {
-		return undefined;
+		return {kind: 'known', prefix: undefined};
 	}
 
 	if (beadsIssuePrefixCache.has(root)) {
-		return beadsIssuePrefixCache.get(root);
+		return {kind: 'known', prefix: beadsIssuePrefixCache.get(root)};
 	}
-	const result =
-		resolveBeadsIssuePrefix(root) ??
-		(fs.existsSync(path.join(root, '.beads'))
-			? readDatabasePrefix(root)
-			: undefined);
-	beadsIssuePrefixCache.set(root, result);
-	return result;
+
+	const prefix = resolveBeadsIssuePrefix(root);
+	if (prefix === undefined && fs.existsSync(path.join(root, '.beads'))) {
+		return {kind: 'in-database', root};
+	}
+
+	beadsIssuePrefixCache.set(root, prefix);
+	return {kind: 'known', prefix};
+}
+
+/**
+ * Blocks on `bd` for a prefix kept in its database, except while
+ * `loadBeadsIssuePrefix` is asking for the same repo: then there is no
+ * prefix yet, so the rail never waits on `bd`.
+ */
+export function readBeadsIssuePrefix(
+	repoRoot?: string,
+	readDatabasePrefix: (root: string) => string | undefined = readBdIssuePrefix,
+): string | undefined {
+	const lookup = lookUpBeadsIssuePrefix(repoRoot);
+	if (lookup.kind === 'known') return lookup.prefix;
+	if (beadsIssuePrefixLoads.has(lookup.root)) return undefined;
+	const prefix = readDatabasePrefix(lookup.root);
+	beadsIssuePrefixCache.set(lookup.root, prefix);
+	return prefix;
+}
+
+/** `readBeadsIssuePrefix`'s answer without blocking, kept for its later calls. */
+export async function loadBeadsIssuePrefix(
+	repoRoot?: string,
+): Promise<string | undefined> {
+	const lookup = lookUpBeadsIssuePrefix(repoRoot);
+	if (lookup.kind === 'known') return lookup.prefix;
+	const {root} = lookup;
+	const pending = beadsIssuePrefixLoads.get(root);
+	if (pending) return pending;
+	const load = loadBdIssuePrefix(root).then(prefix => {
+		beadsIssuePrefixCache.set(root, prefix);
+		beadsIssuePrefixLoads.delete(root);
+		return prefix;
+	});
+	beadsIssuePrefixLoads.set(root, load);
+	return load;
 }
 
 export function clearBeadsIssuePrefixCache(): void {
 	beadsIssuePrefixCache.clear();
+	beadsIssuePrefixLoads.clear();
 }
 
 function resolveBeadsIssuePrefix(root: string): string | undefined {
@@ -1500,23 +1541,23 @@ export function parseBdIssuePrefix(output: string): string | undefined {
 	return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+const BD_ISSUE_PREFIX_ARGS = ['config', 'get', 'issue_prefix', '--json'];
+const BD_ISSUE_PREFIX_TIMEOUT_MS = 5000;
+const bdIssuePrefixEnv = () => ({...process.env, BD_JSON_ENVELOPE: '1'});
+
 /**
  * `bd init --prefix` (bd 1.3+) keeps the prefix in its database and leaves
  * `issue-prefix` commented out in config.yaml.
  */
 function readBdIssuePrefix(root: string): string | undefined {
 	try {
-		const output = execFileSync(
-			'bd',
-			['config', 'get', 'issue_prefix', '--json'],
-			{
-				cwd: root,
-				encoding: 'utf-8',
-				env: {...process.env, BD_JSON_ENVELOPE: '1'},
-				stdio: ['ignore', 'pipe', 'ignore'],
-				timeout: 5000,
-			},
-		);
+		const output = execFileSync('bd', BD_ISSUE_PREFIX_ARGS, {
+			cwd: root,
+			encoding: 'utf-8',
+			env: bdIssuePrefixEnv(),
+			stdio: ['ignore', 'pipe', 'ignore'],
+			timeout: BD_ISSUE_PREFIX_TIMEOUT_MS,
+		});
 		return parseBdIssuePrefix(output);
 	} catch (error) {
 		logger.debug(
@@ -1526,6 +1567,27 @@ function readBdIssuePrefix(root: string): string | undefined {
 	}
 }
 
+async function loadBdIssuePrefix(root: string): Promise<string | undefined> {
+	const result = await runProcess('bd', BD_ISSUE_PREFIX_ARGS, {
+		cwd: root,
+		env: bdIssuePrefixEnv(),
+		timeoutMs: BD_ISSUE_PREFIX_TIMEOUT_MS,
+	});
+	const failed = (reason: string) => {
+		logger.debug(`bd config get issue_prefix failed in ${root}: ${reason}`);
+		return undefined;
+	};
+
+	if (result.kind !== 'exited' || result.code !== 0) {
+		return failed(processFailure(result));
+	}
+
+	try {
+		return parseBdIssuePrefix(result.stdout);
+	} catch (error) {
+		return failed(error instanceof Error ? error.message : String(error));
+	}
+}
 /**
  * Issue keys the new-session prompt offers as examples. Beads ids carry a hash
  * rather than a number, so a `TEAM-123` example would mislead there.

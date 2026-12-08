@@ -31,7 +31,7 @@ import {
 	CLEAR_COMPOSER_ROUNDS,
 	CLEAR_COMPOSER_ROUNDS_PER_CALL,
 } from './agent-send.ts';
-import type {SendTmuxRunner} from './tmux-send.ts';
+import type {SendTmuxRunner} from './tmux.ts';
 
 // tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];

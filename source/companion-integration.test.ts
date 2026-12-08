@@ -85,7 +85,6 @@ beforeAll(() => {
 	panes = tmuxCompanionPanes({
 		identities: state.daos.spaceIdentities,
 		run: runner,
-		inner: runner,
 	});
 });
 afterAll(async () => {

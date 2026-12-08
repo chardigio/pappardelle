@@ -9,7 +9,7 @@ import type {Job, TimerWhen} from './schedule.ts';
 export type RunCommand = (
 	command: string,
 	args: string[],
-) => {status: number | null; stderr: string};
+) => Promise<{status: number | null; stderr: string}>;
 
 export type TimerContext = {
 	repo: string;
@@ -23,10 +23,10 @@ export type TimerContext = {
 };
 
 export interface TimerBackend {
-	create(job: Job, when: TimerWhen): void;
-	remove(job: Job): void;
+	create(job: Job, when: TimerWhen): Promise<void>;
+	remove(job: Job): Promise<void>;
 	/** Whether the job's timer is still loaded; a reboot drops systemd's. */
-	exists(job: Job): boolean;
+	exists(job: Job): Promise<boolean>;
 }
 
 export class TimerError extends Error {}
@@ -35,7 +35,7 @@ function fireArgs(context: TimerContext, job: Job): string[] {
 	return [...context.launch, 'schedule', 'fire', job.id];
 }
 
-function check(result: ReturnType<RunCommand>, what: string): void {
+function check(result: Awaited<ReturnType<RunCommand>>, what: string): void {
 	if (result.status !== 0) {
 		throw new TimerError(`${what} failed: ${result.stderr.trim()}`);
 	}
@@ -62,7 +62,7 @@ export function systemdUnitName(repo: string, job: Job): string {
 
 export function systemdBackend(context: TimerContext): TimerBackend {
 	return {
-		create(job, when) {
+		async create(job, when) {
 			const unit = systemdUnitName(context.repo, job);
 			const schedule =
 				'at' in when
@@ -72,7 +72,7 @@ export function systemdBackend(context: TimerContext): TimerBackend {
 							`--on-unit-active=${when.everySeconds}s`,
 						];
 			check(
-				context.run('systemd-run', [
+				await context.run('systemd-run', [
 					'--user',
 					`--unit=${unit}`,
 					`--description=Pappardelle wake-up for ${job.key}`,
@@ -91,22 +91,21 @@ export function systemdBackend(context: TimerContext): TimerBackend {
 				'systemd-run',
 			);
 		},
-		remove(job) {
+		async remove(job) {
 			const unit = systemdUnitName(context.repo, job);
 			// Stopping only the timer: a fired job removes itself from inside the
 			// service, which stopping would kill mid-run.
-			context.run('systemctl', ['--user', 'stop', `${unit}.timer`]);
+			await context.run('systemctl', ['--user', 'stop', `${unit}.timer`]);
 		},
-		exists(job) {
+		async exists(job) {
 			const unit = systemdUnitName(context.repo, job);
-			return (
-				context.run('systemctl', [
-					'--user',
-					'is-active',
-					'--quiet',
-					`${unit}.timer`,
-				]).status === 0
-			);
+			const active = await context.run('systemctl', [
+				'--user',
+				'is-active',
+				'--quiet',
+				`${unit}.timer`,
+			]);
+			return active.status === 0;
 		},
 	};
 }
@@ -195,30 +194,33 @@ export function launchdBackend(
 			`${launchdLabel(context.repo, job)}.plist`,
 		);
 	return {
-		create(job, when) {
+		async create(job, when) {
 			const file = plistPath(job);
 			mkdirSync(path.dirname(file), {recursive: true});
 			writeFileSync(file, launchdPlist(context, job, when));
 			check(
-				context.run('launchctl', ['bootstrap', `gui/${context.uid}`, file]),
+				await context.run('launchctl', [
+					'bootstrap',
+					`gui/${context.uid}`,
+					file,
+				]),
 				'launchctl bootstrap',
 			);
 		},
-		remove(job) {
+		async remove(job) {
 			rmSync(plistPath(job), {force: true});
 			// Last, since booting out a job that is running ends its process.
-			context.run('launchctl', [
+			await context.run('launchctl', [
 				'bootout',
 				`gui/${context.uid}/${launchdLabel(context.repo, job)}`,
 			]);
 		},
-		exists(job) {
-			return (
-				context.run('launchctl', [
-					'print',
-					`gui/${context.uid}/${launchdLabel(context.repo, job)}`,
-				]).status === 0
-			);
+		async exists(job) {
+			const printed = await context.run('launchctl', [
+				'print',
+				`gui/${context.uid}/${launchdLabel(context.repo, job)}`,
+			]);
+			return printed.status === 0;
 		},
 	};
 }
