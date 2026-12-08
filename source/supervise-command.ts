@@ -2,7 +2,6 @@
 // `screen`, `state`, `wait`, `answer`, `queue`, the schedule verbs and the
 // `tui` diagnostics. See supervise-args.ts for their flags.
 
-import {readFileSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {
 	isEndedAgentState,
@@ -2121,11 +2120,6 @@ export async function runSuperviseCommand(
 		deps.err((error as Error).message);
 		return error instanceof SuperviseUsageError ? 2 : 1;
 	}
-}
-
-export function defaultReadStdin(): string | undefined {
-	if (process.stdin.isTTY) return undefined;
-	return readFileSync(0, 'utf8').replace(/\n$/, '');
 }
 
 function messageDetail(outcome: SpaceMessageOutcome): string {
