@@ -3,10 +3,7 @@
 // Tools run the CLI as a subprocess instead of calling its handlers: those exit
 // the process and write to stdout, which here is the MCP protocol channel.
 
-import {spawn, type ChildProcessByStdio} from 'node:child_process';
 import path from 'node:path';
-import {createInterface} from 'node:readline';
-import type {Readable, Writable} from 'node:stream';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -32,7 +29,14 @@ import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
-import {commandFailedMessage, runProcess} from './subprocess.ts';
+import {
+	commandFailedMessage,
+	processFailure,
+	runProcess,
+	startProcess,
+	textChunks,
+} from './subprocess.ts';
+import {LineReader} from './line-socket.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
@@ -289,6 +293,8 @@ export function claimSousChefWake(
 const WAKE_RESPAWN_MS = 5000;
 const WAKE_RESPAWN_MAX_MS = 60_000;
 
+type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
+
 /**
  * Runs `watch --sous-chef` for as long as this server, starting it again
  * when it ends: the sous-chef was told Pappardelle wakes it, so nothing else
@@ -300,46 +306,71 @@ function startSousChefWake(lock: {release: () => void}): {
 	seen: (stdout: string) => void;
 	stop: () => void;
 } {
-	let child: ChildProcessByStdio<Writable, Readable, null> | null = null;
+	let child: WakeChild | null = null;
 	let stopped = false;
 	let backoff = WAKE_RESPAWN_MS;
 	let baseline: string | null = null;
 	// Results while no child runs, for the next one.
 	let waiting: string[] = [];
+	const takeBaseline = (line: string) => {
+		// A line cut short by the child's death would fail every restart.
+		if (decodeCursor(line.trim())) baseline = line.trim();
+	};
+
+	const follow = async (output: ReadableStream<Uint8Array>) => {
+		const reader = new LineReader();
+		try {
+			for await (const chunk of textChunks(output))
+				for (const line of reader.feed(chunk)) takeBaseline(line);
+		} catch {}
+	};
+
+	const startAgain = (started: number, why: string) => {
+		if (stopped) return;
+		const wait =
+			Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
+		backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
+		log.warn(
+			`Sous-chef wake-ups ${why}; starting them again in ${wait / 1000}s`,
+		);
+		setTimeout(() => {
+			if (!stopped) start();
+		}, wait).unref();
+	};
+
+	const send = (next: WakeChild, text: string) => {
+		try {
+			next.stdin.write(text);
+			void Promise.resolve(next.stdin.flush()).catch(() => {});
+		} catch {}
+	};
+
 	const start = () => {
 		const started = Date.now();
-		const next = spawn(
+		const launched = startProcess(
 			process.execPath,
 			cliArgv([
 				'watch',
 				'--sous-chef',
 				...(baseline ? ['--since', baseline] : []),
 			]),
-			{stdio: ['pipe', 'pipe', 'ignore']},
+			{stdin: 'pipe', stdout: 'pipe'},
 		);
+		if (launched.kind !== 'started') {
+			startAgain(started, `could not start: ${processFailure(launched)}`);
+			return;
+		}
+
+		const next = launched.process;
 		child = next;
-		next.stdin.on('error', () => {});
-		for (const line of waiting) next.stdin.write(line);
+		for (const line of waiting) send(next, line);
 		waiting = [];
-		createInterface({input: next.stdout}).on('line', line => {
-			// A line cut short by the child's death would fail every restart.
-			if (decodeCursor(line.trim())) baseline = line.trim();
-		});
-		next.on('error', error => {
-			log.warn('Sous-chef wake-ups could not start', error);
-		});
-		next.on('close', (code, signal) => {
+		// Results that come once it has exited wait for the next one.
+		void next.exited.then(() => {
 			child = null;
-			if (stopped) return;
-			const wait =
-				Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
-			backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
-			log.warn(
-				`Sous-chef wake-ups exited (${signal ?? code}); starting them again in ${wait / 1000}s`,
-			);
-			setTimeout(() => {
-				if (!stopped) start();
-			}, wait).unref();
+		});
+		void Promise.all([next.exited, follow(next.stdout)]).then(() => {
+			startAgain(started, `exited (${next.signalCode ?? next.exitCode})`);
 		});
 	};
 
@@ -348,7 +379,7 @@ function startSousChefWake(lock: {release: () => void}): {
 		seen(stdout) {
 			const line = stdout.trim();
 			if (!line) return;
-			if (child?.stdin.writable) child.stdin.write(`${line}\n`);
+			if (child) send(child, `${line}\n`);
 			else waiting.push(`${line}\n`);
 		},
 		stop() {
