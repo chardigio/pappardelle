@@ -291,6 +291,17 @@ test('a closed space is reported once, as closed', async () => {
 	]);
 });
 
+test('a space still listed after it closes, as one whose companion runs on, is reported once', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'no_session'}],
+		polls: 20,
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual([
+		`${FROM_PAPPARDELLE} STE-59 closed`,
+	]);
+});
+
 test('a note left unsubmitted in the sous-chef is sent again over itself', async () => {
 	const note = (text: string) => main('draft', text);
 	const wake = harness({

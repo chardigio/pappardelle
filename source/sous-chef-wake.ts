@@ -155,9 +155,10 @@ function advance(
 ): WatchCursor {
 	const next: WatchCursor = {};
 	for (const key of Object.keys({...baseline, ...seen})) {
+		// A closed space is kept while the runtime still lists it, as it does
+		// one whose companion runs on, so it isn't reported closed again.
 		const kept = news.has(key) ? baseline[key] : seen[key];
-		// A closed space the sous-chef has seen is forgotten.
-		if (kept !== undefined && stateOf(kept) !== 'no_session') next[key] = kept;
+		if (kept !== undefined) next[key] = kept;
 	}
 
 	return next;
@@ -239,7 +240,13 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		// Taken before the read, so the read is never older than what they say.
 		const acks = deps.takeAcks();
 		if (baseline !== null) baseline = acknowledge(baseline, acks);
-		const reports = await deps.readSpaces(Object.keys(baseline ?? {}));
+		// A closed space is asked after no more, so it is forgotten once the
+		// runtime stops listing it.
+		const reports = await deps.readSpaces(
+			Object.entries(baseline ?? {})
+				.filter(([, seen]) => stateOf(seen) !== 'no_session')
+				.map(([key]) => key),
+		);
 		if (reports === null) {
 			await deps.waitForChange(POLL_MS);
 			continue;
