@@ -495,7 +495,7 @@ const child = new PtyProcess(
 // process waiting forever.
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 	process.on(signal, () => {
-		child.kill(signal);
+		void child.kill(signal);
 		leaveKeypadMode();
 		renderer.destroy();
 		process.exit(0);

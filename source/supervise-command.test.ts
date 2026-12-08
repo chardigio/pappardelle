@@ -10,7 +10,7 @@ import {
 	runSuperviseCommand,
 	type SuperviseDeps,
 } from './supervise-command.ts';
-import {formatChange} from './supervise-format.ts';
+import {formatChange, type SpaceChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
@@ -1703,14 +1703,75 @@ test('plan-approval prompt relays Yes options without classifier, hook wait, or 
 	expect(formatState(report)).toContain(
 		'Plan approval\n~/.claude/plans/logical-growing-sutton.md\n  1. Yes, and switch to BYPASS PERMISSIONS',
 	);
+	const watchH = harness([planScreen]);
 	expect(
-		formatChange({
-			key: 'STA-1',
-			from: 'working',
-			to: 'permission',
-			permission: report.permission,
-		}),
-	).toContain('  Plan approval: ~/.claude/plans/logical-growing-sutton.md\n');
+		await watchH.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	const watched = JSON.parse(watchH.out[0]!) as {changes: SpaceChange[]};
+	expect(formatChange(watched.changes[0]!)).toContain(
+		'  Plan approval: ~/.claude/plans/logical-growing-sutton.md\n',
+	);
+});
+
+test('watch reports a prompt by what answers or relays it, and cuts a long command short', async () => {
+	const longEdit = fixture('claude-permission-edit').replace(
+		' 3  }\n',
+		` 3  }\n${Array.from({length: 30}, (_, line) => ` ${line + 4}  // ${line}\n`).join('')}`,
+	);
+	const h = harness([longEdit]);
+	expect(
+		await h.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	const {permission} = (JSON.parse(h.out[0]!) as {changes: SpaceChange[]})
+		.changes[0]!;
+	expect(permission).not.toHaveProperty('choose');
+	const command = permission!.command.split('\n');
+	expect(command).toHaveLength(13);
+	expect(command.at(-1)).toMatch(
+		/^… \d+ more lines; the space's state shows them all$/,
+	);
+	expect(permission!.options.map(option => Object.keys(option).sort())).toEqual(
+		permission!.options.map(option =>
+			option.kind ? ['kind', 'label', 'number'] : ['label', 'number'],
+		),
+	);
+	expect(
+		permission!.options.some(option => option.kind === 'approve_once'),
+	).toBe(true);
+
+	const q = harness([fixture('claude-question-two')]);
+	expect(
+		await q.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	const {question} = (JSON.parse(q.out[0]!) as {changes: SpaceChange[]})
+		.changes[0]!;
+	expect(Object.keys(question!).sort()).toEqual([
+		'multiSelect',
+		'options',
+		'question',
+		'tabs',
+	]);
+	expect(question!.options[0]!.description).toBeTruthy();
+
+	const typed = harness([fixture('claude-q-text-typed')]);
+	expect(
+		await typed.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	expect(
+		(JSON.parse(typed.out[0]!) as {changes: SpaceChange[]}).changes[0]!
+			.question!.typed,
+	).toBe('hello there');
+});
+
+test('watch names the files of a Codex patch once, in its command', async () => {
+	const h = harness([fixture('codex-permission-patch')]);
+	expect(
+		await h.run('watch', '--until', 'blocked', '--json', '--', 'STA-1'),
+	).toBe(0);
+	const {permission} = (JSON.parse(h.out[0]!) as {changes: SpaceChange[]})
+		.changes[0]!;
+	expect(permission!.command).toContain('/');
+	expect(permission).not.toHaveProperty('files');
 });
 
 test('plan-approval highlight-only digit follows up with Enter, but stops if options changed', async () => {

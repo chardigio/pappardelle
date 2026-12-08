@@ -5,7 +5,8 @@ import path from 'node:path';
 // A running TUI records itself once it has rendered, so `pappardelle restart`
 // can tell which build came up in the pane it respawned.
 // ~/.pappardelle/repos/<repo>/restart.lock keeps two restarts of one repo's
-// TUI from overlapping.
+// TUI from overlapping, and sous-chef-wake.lock two sessions in the main
+// pane's environment from both waking the sous-chef.
 
 export const DEFAULT_REPO_STATE_ROOT = path.join(
 	homedir(),
@@ -48,6 +49,13 @@ export function restartLockPath(repoStateRoot: string, repo: string): string {
 	return path.join(repoStateRoot, repo, 'restart.lock');
 }
 
+export function sousChefWakeLockPath(
+	repoStateRoot: string,
+	repo: string,
+): string {
+	return path.join(repoStateRoot, repo, 'sous-chef-wake.lock');
+}
+
 export function processIsAlive(pid: number): boolean {
 	try {
 		process.kill(pid, 0);
@@ -60,7 +68,7 @@ export function processIsAlive(pid: number): boolean {
 
 // `holder` is null when the lock exists but its pid can't be read. `error` is
 // set when the lock file can't be created at all, which no wait will fix.
-export type RestartLock =
+export type PidLock =
 	| {held: true; release: () => void}
 	| {held: false; holder: number | null; error?: string};
 
@@ -69,15 +77,22 @@ function readLockHolder(file: string): number | null {
 	return Number.isInteger(holder) ? holder : null;
 }
 
-// A lock left by a process that has died (a TUI restarting itself dies in its
-// own respawn) is taken over.
 export function tryRestartLock(
 	repoStateRoot: string,
 	repo: string,
 	isAlive: (pid: number) => boolean = processIsAlive,
-): RestartLock {
+): PidLock {
+	return tryPidLock(restartLockPath(repoStateRoot, repo), isAlive);
+}
+
+// A lock left by a process that has died (a TUI restarting itself dies in its
+// own respawn) is taken over.
+export function tryPidLock(
+	file: string,
+	isAlive: (pid: number) => boolean = processIsAlive,
+): PidLock {
 	try {
-		return acquireRestartLock(repoStateRoot, repo, isAlive);
+		return acquirePidLock(file, isAlive);
 	} catch (error) {
 		return {
 			held: false,
@@ -87,12 +102,10 @@ export function tryRestartLock(
 	}
 }
 
-function acquireRestartLock(
-	repoStateRoot: string,
-	repo: string,
+function acquirePidLock(
+	file: string,
 	isAlive: (pid: number) => boolean,
-): RestartLock {
-	const file = restartLockPath(repoStateRoot, repo);
+): PidLock {
 	mkdirSync(path.dirname(file), {recursive: true});
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {

@@ -45,6 +45,7 @@ function loadGetsid(): ((pid: number) => number) | null {
 	}
 }
 
+const PS_ATTEMPTS = 3;
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
 
 export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
@@ -78,11 +79,19 @@ function lsofCwd(pid: number): string | undefined {
 
 export const systemProcesses: ProcessInspector = {
 	processes() {
-		const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,uid=,lstart='], {
-			encoding: 'utf8',
-			env: {...process.env, LC_ALL: 'C'},
-		});
-		return result.status === 0 ? parsePsListing(result.stdout) : new Map();
+		// On Linux CI a listing taken while a pane's terminal was torn down
+		// came back empty now and then, which left a hung-up program running.
+		for (let attempt = 1; ; attempt++) {
+			const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,uid=,lstart='], {
+				encoding: 'utf8',
+				env: {...process.env, LC_ALL: 'C'},
+			});
+			if (result.status === 0) return parsePsListing(result.stdout);
+			log.warn(
+				`ps failed (attempt ${attempt}): status ${result.status}, signal ${result.signal}, ${String(result.error ?? result.stderr.trim())}`,
+			);
+			if (attempt === PS_ATTEMPTS) return new Map();
+		}
 	},
 	cwd(pid) {
 		if (process.platform === 'linux') {
@@ -110,13 +119,41 @@ export function signalSession(
 	sessionId: number,
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
-): void {
-	for (const pid of inspector.processes().keys()) {
+): number {
+	const processes = inspector.processes();
+	const signalled: number[] = [];
+	for (const pid of processes.keys()) {
 		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
 		try {
 			process.kill(pid, signal);
+			signalled.push(pid);
 		} catch {}
 	}
+	log.debug(
+		`Sent ${signal} to session ${sessionId}: ${signalled.join(', ') || 'none'} of ${processes.size} processes listed`,
+	);
+	return signalled.length;
+}
+
+const SESSION_END_MS = 2000;
+const SESSION_POLL_MS = 100;
+
+/**
+ * Signals a session again until nothing is left in it, for up to 2 s: an
+ * interactive shell hung up in a loop can fork the loop's next job, in a
+ * group of its own, after the first listing, and nothing else reaches it.
+ */
+export async function endSession(
+	sessionId: number,
+	signal: NodeJS.Signals,
+	inspector: ProcessInspector = systemProcesses,
+): Promise<void> {
+	const deadline = Date.now() + SESSION_END_MS;
+	while (
+		signalSession(sessionId, signal, inspector) > 0 &&
+		Date.now() < deadline
+	)
+		await Bun.sleep(SESSION_POLL_MS);
 }
 
 /**

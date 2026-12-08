@@ -451,6 +451,50 @@ function finishablePrivateDir(): string {
 );
 
 (guarded ? test : test.skip)(
+	"finishing a run stops a live server even when the guard's tmux can't run",
+	() => {
+		const extra = tempDir('finish-broken-tmux-');
+		const socket = path.join(extra, 's');
+		const tmux = tmuxOn(socket);
+		teardown(() => {
+			tmux('kill-server');
+		});
+		expect(tmux('new-session', '-d', 'sleep 60').status).toBe(0);
+		// As a version manager's shim does under a throwaway HOME.
+		const guardHome = tempDir('finish-broken-guard-');
+		fs.mkdirSync(path.join(guardHome, 'bin'));
+		fs.writeFileSync(
+			path.join(guardHome, 'bin', 'tmux'),
+			'#!/bin/sh\nexit 1\n',
+			{
+				mode: 0o755,
+			},
+		);
+		const result = spawnSync(
+			setupScript,
+			[
+				'--finish',
+				path.join(finishablePrivateDir(), 'refusals.log'),
+				'--fail-on-leaks',
+				extra,
+			],
+			{
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					PATH: `${path.join(guardHome, 'bin')}:${process.env['PATH']}`,
+					[TEST_TMUX_GUARD]: guardHome,
+				},
+			},
+		);
+		expect(result.stdout).toContain(
+			`Stopped a tmux server left running on ${socket}`,
+		);
+		expect(tmux('has-session').status).not.toBe(0);
+	},
+);
+
+(guarded ? test : test.skip)(
 	'finishing a run sweeps nothing when the tmux on PATH is not the guard',
 	() => {
 		const extra = tempDir('finish-unguarded-');

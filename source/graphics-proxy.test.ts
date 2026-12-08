@@ -132,3 +132,76 @@ tmuxTest(
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );
+
+test(
+	'a terminal that closes without a hangup still hangs up the program',
+	async () => {
+		const marker = `proxy-loop-${process.pid}`;
+		const loops = () =>
+			spawnSync('pgrep', ['-f', marker], {encoding: 'utf8'}).stdout.trim();
+		const proxy = Bun.spawn(
+			[
+				...internalEntryCommand(
+					'--internal-graphics-proxy',
+					'graphics-proxy-cli',
+				),
+				'--',
+				'/bin/bash',
+				'-ic',
+				`while true; do sleep 1; done # ${marker}`,
+			],
+			{stdin: 'pipe', stdout: 'ignore', stderr: 'ignore'},
+		);
+		for (let attempt = 0; attempt < 400 && loops() === ''; attempt++)
+			await delay(50);
+		expect(loops()).not.toBe('');
+		await proxy.stdin.end();
+		await proxy.exited;
+		for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
+			await delay(50);
+		expect(loops()).toBe('');
+	},
+	PROXY_TEST_TIMEOUT_MS,
+);
+
+test(
+	'a child the program starts as it hangs up is hung up too',
+	async () => {
+		const marker = `proxy-late-${process.pid}`;
+		const running = (text: string) =>
+			spawnSync('pgrep', ['-f', text], {encoding: 'utf8'}).stdout.trim();
+		// Like an interactive shell that forks its loop's next job, in a group
+		// of its own, as the hangup ends it: the job starts after the hangup
+		// went out, and the terminal closing doesn't reach it.
+		const proxy = Bun.spawn(
+			[
+				...internalEntryCommand(
+					'--internal-graphics-proxy',
+					'graphics-proxy-cli',
+				),
+				'--',
+				'/bin/bash',
+				'-c',
+				`trap '(trap "" HUP; sleep 0.3; exec perl -e "\\$SIG{HUP} = q(DEFAULT); setpgrp; sleep 30" ${marker}-late) & exit' HUP; while :; do sleep 0.2; done # ${marker}`,
+			],
+			{stdin: 'pipe', stdout: 'ignore', stderr: 'ignore'},
+		);
+		for (let attempt = 0; attempt < 400 && running(marker) === ''; attempt++)
+			await delay(50);
+		expect(running(marker)).not.toBe('');
+		// Past the trap, into the loop.
+		await delay(500);
+		proxy.kill('SIGHUP');
+		await proxy.exited;
+		for (
+			let attempt = 0;
+			attempt < 40 && running(`${marker}-late`) !== '';
+			attempt++
+		)
+			await delay(50);
+		const left = running(`${marker}-late`);
+		if (left) spawnSync('pkill', ['-f', `${marker}-late`]);
+		expect(left).toBe('');
+	},
+	PROXY_TEST_TIMEOUT_MS,
+);

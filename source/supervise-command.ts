@@ -32,6 +32,8 @@ import {
 	permissionIdentity,
 	type AgentScreen,
 	type AgyQuotaParseResult,
+	type PermissionPrompt,
+	type PromptOption,
 	type QuestionDialog,
 } from './agent-screen.ts';
 import {
@@ -63,6 +65,12 @@ import {
 	type RelayState,
 } from './question-relays.ts';
 import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
+import {
+	parseWatchAck,
+	wakeSousChef,
+	type SousChefWakeDeps,
+	type WatchAck,
+} from './sous-chef-wake.ts';
 import {readCompanionPane} from './companion.ts';
 import {
 	fireJob,
@@ -94,6 +102,8 @@ import {
 	holdMessage,
 	type QuestionTab,
 	type SpaceChange,
+	type WatchedOption,
+	type WatchedPermission,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
@@ -135,7 +145,12 @@ export type SuperviseDeps = {
 	sleep: (ms: number) => Promise<void>;
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForStatusChange: (ms: number) => Promise<void>;
-	send: (key: string, text: string) => Promise<SendOutcome>;
+	/** `force` types over a draft in the agent's input box. */
+	send: (
+		key: string,
+		text: string,
+		options?: {force: boolean},
+	) => Promise<SendOutcome>;
 	/** What a message from `key` is signed as: main is the sous-chef in sous-chef mode. */
 	messageSender: (key: string) => string;
 	/** The receiving space's own channel for a message from `sender`, if any. */
@@ -179,6 +194,10 @@ export type SuperviseDeps = {
 	) => Promise<T | 'busy'>;
 	caller: string;
 	readStdin: () => string | undefined;
+	/** Each line on stdin as it comes; `closed` once it ends. */
+	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
+	/** Posts to the inbox of the Claude Code session this runs under, when there is one. */
+	postToSession: ((text: string) => Promise<boolean>) | null;
 	out: (text: string) => void;
 	err: (text: string) => void;
 	log?: typeof recordSupervision;
@@ -423,11 +442,62 @@ export type WatchResult =
 	| {result: 'changed'; changes: SpaceChange[]; cursor: string}
 	| {result: 'timed_out'; changes: []; cursor: string};
 
+/** A watcher reads many prompts; `state` shows one whole. */
+const WATCHED_COMMAND_LINES = 12;
+
+function watchedOptions(options: readonly PromptOption[]): WatchedOption[] {
+	return options.map(({number, label, kind, description, checked}) => ({
+		number,
+		label,
+		...(kind === 'other' ? {} : {kind}),
+		...(description ? {description} : {}),
+		...(checked === undefined ? {} : {checked}),
+	}));
+}
+
+function watchedCommand(command: string): string {
+	const lines = command.split('\n');
+	// Hiding one line would take a line to say so.
+	if (lines.length <= WATCHED_COMMAND_LINES + 1) return command;
+	return [
+		...lines.slice(0, WATCHED_COMMAND_LINES),
+		`… ${lines.length - WATCHED_COMMAND_LINES} more lines; the space's state shows them all`,
+	].join('\n');
+}
+
+function watchedPermission({
+	options,
+	command,
+	files,
+	choose: _choose,
+	subagentBanner: _banner,
+	...rest
+}: PermissionPrompt): WatchedPermission {
+	return {
+		...rest,
+		command: watchedCommand(command),
+		options: watchedOptions(options),
+		// A Codex patch prompt's command is its files, one per line.
+		...(files && files.join('\n') !== command ? {files} : {}),
+	};
+}
+
 function describeChange(report: AgentStateReport, from: AgentState | null) {
 	const change: SpaceChange = {key: report.key, from, to: report.state};
+	if (report.permission)
+		change.permission = watchedPermission(report.permission);
+	if (report.question) {
+		const {tabs, question, multiSelect, options, textOption} = report.question;
+		change.question = {
+			tabs,
+			question,
+			multiSelect,
+			options: watchedOptions(options),
+			...(textOption?.text ? {typed: textOption.text} : {}),
+		};
+	}
+
 	for (const field of [
-		'permission',
-		'question',
 		'codexDialog',
 		'agyDialog',
 		'usageLimit',
@@ -471,6 +541,47 @@ function ownSpace(deps: SuperviseDeps): string | null {
 	}
 }
 
+/**
+ * The agents of `keys`, or of every live space and `also` but `except`, with
+ * their deferred schedules.
+ */
+async function readSpaces(
+	deps: SuperviseDeps,
+	{
+		keys,
+		also,
+		except,
+	}: {
+		keys: readonly string[] | null;
+		also: readonly string[];
+		except: string | null;
+	},
+): Promise<AgentStateReport[] | NotAsked> {
+	let watched = keys;
+	if (!watched) {
+		const live = await listAgentKeys(deps.runtime, deps.repo());
+		if (live.kind === 'unavailable') {
+			return {...live, what: "the spaces' agents"};
+		}
+
+		const all = new Set([...live.keys, ...also]);
+		if (except) all.delete(except);
+		watched = [...all];
+	}
+
+	const jobs = deps.store().list();
+	const reads = await Promise.all(
+		watched.map(async key => readReport(key, deps, {quota: 'never'})),
+	);
+	const reports: AgentStateReport[] = [];
+	for (const report of reads) {
+		if (isNotAsked(report)) return report;
+		reports.push(withDeferredSchedules(report, jobs));
+	}
+
+	return reports;
+}
+
 async function watchSpaces(
 	command: Extract<SuperviseCommand, {verb: 'watch'}>,
 	deps: SuperviseDeps,
@@ -478,18 +589,6 @@ async function watchSpaces(
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
 	const named = command.keys.map(raw => deps.resolveKey(raw));
 	const own = ownSpace(deps);
-	const keys = async () => {
-		if (named.length > 0) return named;
-		// A space in the cursor that has since closed still reports, as no_session.
-		const live = await listAgentKeys(deps.runtime, deps.repo());
-		if (live.kind === 'unavailable') {
-			return {...live, what: "the spaces' agents"};
-		}
-
-		const all = new Set([...live.keys, ...Object.keys(command.since ?? {})]);
-		if (own) all.delete(own);
-		return [...all];
-	};
 
 	// Once a space reported closed, watching every space forgets it.
 	const toCursor = (seen: WatchCursor) =>
@@ -503,21 +602,13 @@ async function watchSpaces(
 					),
 		);
 
-	const read = async (): Promise<AgentStateReport[] | NotAsked> => {
-		const jobs = deps.store().list();
-		const watched = await keys();
-		if (!Array.isArray(watched)) return watched;
-		const reads = await Promise.all(
-			watched.map(async key => readReport(key, deps, {quota: 'never'})),
-		);
-		const reports: AgentStateReport[] = [];
-		for (const report of reads) {
-			if (isNotAsked(report)) return report;
-			reports.push(withDeferredSchedules(report, jobs));
-		}
-
-		return reports;
-	};
+	const read = async () =>
+		readSpaces(deps, {
+			keys: named.length > 0 ? named : null,
+			// A space in the cursor that has since closed still reports, as no_session.
+			also: Object.keys(command.since ?? {}),
+			except: own,
+		});
 	const targets = targetStates(command.until);
 	let reports = await read();
 	if (isNotAsked(reports)) return reports;
@@ -1348,6 +1439,67 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 	};
 }
 
+/**
+ * The sous-chef's MCP server runs this as its child and writes each of the
+ * sous-chef's `space_watch` results to its stdin; it ends with the server.
+ * Each baseline it prints is where a restart takes up from.
+ */
+function sousChefWakeDeps(
+	since: WatchCursor | undefined,
+	deps: SuperviseDeps,
+): SousChefWakeDeps {
+	let acks: WatchAck[] = [];
+	let open = true;
+	deps.followStdin(
+		line => {
+			const ack = parseWatchAck(line);
+			if (ack) acks.push(ack);
+		},
+		() => {
+			open = false;
+		},
+	);
+	const read = async (key: string) => {
+		const report = await readReport(key, deps, {quota: 'never'});
+		return isNotAsked(report) ? null : report;
+	};
+
+	return {
+		async readSpaces(also) {
+			const reports = await readSpaces(deps, {
+				keys: null,
+				also,
+				except: MAIN_WORKTREE_KEY,
+			});
+			return isNotAsked(reports) ? null : reports;
+		},
+		readMain: async () => read(MAIN_WORKTREE_KEY),
+		sendToMain: async (text, options) =>
+			deps.send(MAIN_WORKTREE_KEY, text, options),
+		...(deps.postToSession ? {postToMain: deps.postToSession} : {}),
+		mainChannel: async () =>
+			deps.messageChannel(MAIN_WORKTREE_KEY, 'pappardelle'),
+		takeAcks() {
+			const taken = acks;
+			acks = [];
+			return taken;
+		},
+		log(entry) {
+			(deps.log ?? recordSupervision)(
+				deps.repo(),
+				'sous-chef-wake',
+				{action: 'send', key: MAIN_WORKTREE_KEY, ...entry},
+				deps.now(),
+			);
+		},
+		now: deps.now,
+		waitForChange: deps.waitForStatusChange,
+		running: () => open,
+		...(since ? {since} : {}),
+		reportBaseline: cursor => deps.out(cursor),
+	};
+}
+
 async function answerSpace(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
@@ -1676,6 +1828,11 @@ async function execute(
 
 		case 'relay-watch': {
 			await watchRelayGroup(relayWatchDeps(command.group, deps));
+			return 0;
+		}
+
+		case 'sous-chef-wake': {
+			await wakeSousChef(sousChefWakeDeps(command.since, deps));
 			return 0;
 		}
 

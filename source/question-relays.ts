@@ -92,7 +92,10 @@ export function relayHeader(key: string): string {
 const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
 
 /** No whitespace: a pane's width moves wraps, and text across fields. */
-const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
+export const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
+
+/** How every note Pappardelle types into the sous-chef starts. */
+export const FROM_PAPPARDELLE = '[from pappardelle]';
 
 /**
  * Each row a person picks, label and description together: where a long
@@ -206,7 +209,7 @@ export function relayEnding(
 
 /** The message main's agent gets once its dialog was dismissed. */
 export function relayNote(endings: readonly string[]): string {
-	return `[from pappardelle] ${endings.join('. ')}. Your question was dismissed; don't answer ${endings.length === 1 ? 'it' : 'them'} again`;
+	return `${FROM_PAPPARDELLE} ${endings.join('. ')}. Your question was dismissed; don't answer ${endings.length === 1 ? 'it' : 'them'} again`;
 }
 
 /**

@@ -83,6 +83,7 @@ export type SuperviseCommand =
 	| {verb: 'relay'; keys: string[]}
 	| {verb: 'relay-watch'; group: string}
 	| {verb: 'message'; key: string; from: string; text?: string}
+	| {verb: 'sous-chef-wake'; since?: WatchCursor}
 	| {verb: 'schedule'; key: string; request: ScheduleRequest}
 	| {verb: 'fire'; id: string}
 	| {verb: 'schedules'; key?: string}
@@ -355,6 +356,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				since: {type: 'string'},
 				timeout: {type: 'string'},
 				json: {type: 'boolean'},
+				'sous-chef': {type: 'boolean'},
 			});
 			const until = (values.until as string[] | undefined) ?? [];
 			const unknown = until.find(
@@ -376,6 +378,8 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				}
 			}
 
+			if (values['sous-chef'])
+				return {verb: 'sous-chef-wake', ...(since ? {since} : {})};
 			return {
 				verb,
 				keys: positionals,

@@ -12,6 +12,9 @@ import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {PtyProcess, windowSize} from './pty.ts';
+import {createLogger} from './logger.ts';
+
+const log = createLogger('graphics-proxy');
 
 const STDIN = 0;
 const command = process.argv.slice(2);
@@ -22,12 +25,64 @@ const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
 
+function finish(status: number): never {
+	files?.dispose();
+	stty('sane');
+	// eslint-disable-next-line unicorn/no-process-exit
+	process.exit(status);
+}
+
+// eslint-disable-next-line prefer-const -- set once the handlers below are in
+let program: PtyProcess | undefined;
+
+// The program leads a session of its own, so a pane closed or respawned
+// hangs up only this process until it passes that on. A server that ends
+// can close the pane's terminal before its hangup arrives, and an
+// interactive shell waiting on a foreground job misses the hangup its own
+// terminal sends. On Linux a closed terminal also fails this process's writes.
+// The handlers go in before the program starts: a hangup that arrived before
+// them would end this process and leave the program running.
+let hangingUp = false;
+async function hangUp(
+	signal: 'SIGHUP' | 'SIGTERM',
+	why: string,
+): Promise<void> {
+	if (hangingUp) return;
+	hangingUp = true;
+	log.debug(`${why}: passing ${signal} on to session ${program?.pid}`);
+	await program?.kill(signal);
+	finish(128 + constants.signals[signal]);
+}
+
+for (const signal of ['SIGHUP', 'SIGTERM'] as const)
+	process.on(signal, () => {
+		void hangUp(signal, signal);
+	});
+process.stdin.on('end', () => {
+	void hangUp('SIGHUP', 'terminal input ended');
+});
+process.stdin.on('error', () => {
+	void hangUp('SIGHUP', 'terminal input failed');
+});
+process.stdout.on('error', () => {
+	void hangUp('SIGHUP', 'terminal output failed');
+});
+// Nothing else hangs the program up if this process dies.
+for (const event of ['uncaughtException', 'unhandledRejection'] as const)
+	process.on(event, (error: unknown) => {
+		log.error(
+			'Graphics proxy failed',
+			error instanceof Error ? error : undefined,
+		);
+		void hangUp('SIGHUP', event);
+	});
+
 // The program's own pty does its echo and line editing.
 const stty = (...modes: string[]) =>
 	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
 stty('raw', '-echo');
 
-const program = new PtyProcess(
+program = new PtyProcess(
 	command,
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
 	bytes => process.stdout.write(rewrite(bytes)),
@@ -63,32 +118,6 @@ function rewrite(bytes: Buffer): Buffer {
 	}
 }
 
-function finish(status: number): never {
-	files?.dispose();
-	stty('sane');
-	// eslint-disable-next-line unicorn/no-process-exit
-	process.exit(status);
-}
-
-// The program leads a session of its own, so a pane closed or respawned
-// hangs up only this process until it passes that on. A server that ends
-// can close the pane's terminal before its hangup arrives, and an
-// interactive shell waiting on a foreground job misses the hangup its own
-// terminal sends.
-const hangUp = (signal: 'SIGHUP' | 'SIGTERM') => {
-	program.kill(signal);
-	finish(128 + constants.signals[signal]);
-};
-
-for (const signal of ['SIGHUP', 'SIGTERM'] as const)
-	process.on(signal, () => {
-		hangUp(signal);
-	});
-process.stdin.on('end', () => {
-	hangUp('SIGHUP');
-});
-process.stdin.on('error', () => {
-	hangUp('SIGHUP');
-});
-
-finish(await program.exited);
+const status = await program.exited;
+// A hangup in progress finishes once what the program started is gone too.
+if (!hangingUp) finish(status);

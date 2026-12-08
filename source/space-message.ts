@@ -9,7 +9,12 @@ import type {SendOutcome} from './schedule.ts';
 const log = createLogger('space-message');
 
 /** A receiving harness's own way to take a message without typing. */
-export type ChannelName = 'codex-queue' | 'opencode-api' | 'agy-inbox';
+export type ChannelName =
+	| 'codex-queue'
+	| 'opencode-api'
+	| 'agy-inbox'
+	/** Only the session's own, so only for Pappardelle's notes to the sous-chef. */
+	| 'claude-inbox';
 
 export type ChannelResult =
 	| {kind: 'delivered'}

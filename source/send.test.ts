@@ -57,7 +57,12 @@ function makeRunner(options: {
 	/** The agent's screen, fixed or drawn from what the send has done so far. */
 	screen?:
 		| string
-		| ((sent: {cleared: boolean; pasted: boolean; enters: number}) => string);
+		| ((sent: {
+				cleared: boolean;
+				pasted: boolean;
+				enters: number;
+				escapes: number;
+		  }) => string);
 	captureFails?: boolean;
 }): {
 	runner: SendTmuxRunner;
@@ -90,6 +95,7 @@ function makeRunner(options: {
 								cleared: calls.some(call => call.includes('C-u')),
 								pasted: calls.some(call => call[0] === 'paste-buffer'),
 								enters: calls.filter(call => call.at(-1) === 'Enter').length,
+								escapes: calls.filter(call => call.at(-1) === 'Escape').length,
 							}),
 			};
 		}
@@ -443,6 +449,25 @@ test('a send presses Enter again when the first leaves the text in the box', asy
 		'sent',
 	);
 	expect(enters(calls)).toBe(2);
+});
+
+test('a send to agy in vim insert mode leaves insert mode before Enter, since Enter there adds a line', async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen({pasted, enters, escapes}) {
+			if (!pasted) return agentScreenFixture('agy-idle');
+			if (escapes === 0) return agentScreenFixture('agy-draft');
+			return enters === 0
+				? agentScreenFixture('agy-draft-normal')
+				: agentScreenFixture('agy-idle');
+		},
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'sent',
+	);
+	const keys = calls.map(call => call.at(-1));
+	expect(keys.indexOf('Escape')).toBeLessThan(keys.indexOf('Enter'));
+	expect(enters(calls)).toBe(1);
 });
 
 test('a send whose text stays in the box after two Enters is unsubmitted', async () => {

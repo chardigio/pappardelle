@@ -2,10 +2,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
 import {test, expect} from 'bun:test';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {testState} from '../test/helpers/state.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {
 	callerHarness,
+	claimSousChefWake,
 	createMcpServer,
 	workspaceInstructions,
 	type CliResult,
@@ -22,6 +24,7 @@ async function connect(
 		sender?: string;
 		sousChef?: boolean;
 		runCli?: RunCli;
+		onWatchResult?: (stdout: string) => void;
 	} = {},
 ) {
 	const calls: CliCall[] = [];
@@ -32,6 +35,7 @@ async function connect(
 		...(options.sender !== undefined ? {sender: options.sender} : {}),
 		...(options.sousChef !== undefined ? {sousChef: options.sousChef} : {}),
 		repoName: 'repo',
+		...(options.onWatchResult ? {onWatchResult: options.onWatchResult} : {}),
 		runCli:
 			options.runCli ??
 			(async call => {
@@ -166,6 +170,15 @@ test('callerHarness reads the profile the calling space runs, and a session in n
 	expect(harness({kind: 'env', key: 'STA-2'})).toBe('other');
 	expect(harness({kind: 'env', key: 'STA-3'})).toBe('other');
 	expect(harness({kind: 'none'})).toBe('claude');
+});
+
+test('a sous-chef outside Claude Code without wake-ups is told to check at the start of each turn, not to keep a background watch', () => {
+	const main = workspaceInstructions(undefined, 'repo', {
+		sousChef: true,
+		caller: 'other',
+	});
+	expect(main).toContain('start each turn by calling `space_watch`');
+	expect(main).not.toContain('running in the background');
 });
 
 test('a command with no output still answers', async () => {
@@ -336,4 +349,49 @@ test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => 
 	expect(
 		workspaceInstructions(undefined, 'repo', {sousChef: true}),
 	).not.toMatch(/SOUS-CHEF\.md/);
+});
+
+test('a sous-chef that Pappardelle wakes is told to run nothing between turns', () => {
+	const woken = workspaceInstructions(undefined, 'repo', {
+		sousChef: true,
+		wakesSousChef: true,
+	});
+	expect(woken).toMatch(/Between turns run nothing in the background/);
+	expect(woken).not.toMatch(/keep a `pappardelle watch` running/);
+	expect(workspaceInstructions(undefined, 'repo', {sousChef: true})).toMatch(
+		/keep a `pappardelle watch` running in the background/,
+	);
+	expect(
+		workspaceInstructions(undefined, 'repo', {
+			sousChef: true,
+			wakesSousChef: true,
+			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
+		}).length < 3000,
+	).toBe(true);
+});
+
+test("only the session's successful space_watch results reach its wake-ups", async () => {
+	const seen: string[] = [];
+	const {client, result} = await connect({
+		space: undefined,
+		sousChef: true,
+		onWatchResult: stdout => seen.push(stdout),
+	});
+	result.stdout = '{"result":"changed","changes":[],"cursor":"e30"}\n';
+	await client.callTool({name: 'space_watch', arguments: {}});
+	await client.callTool({name: 'space_state', arguments: {key: 'STA-2'}});
+	result.code = 1;
+	await client.callTool({name: 'space_watch', arguments: {}});
+	expect(seen).toEqual(['{"result":"changed","changes":[],"cursor":"e30"}\n']);
+});
+
+test('only the first session in the main pane wakes the sous-chef, until it ends', () => {
+	const root = tempDir('papp-wake-lock-');
+	const sousChef = claimSousChefWake(root, 'repo');
+	expect(sousChef).not.toBeNull();
+	expect(claimSousChefWake(root, 'repo')).toBeNull();
+	expect(claimSousChefWake(root, 'other')).not.toBeNull();
+	// A sous-chef that died without releasing it hands it over.
+	expect(claimSousChefWake(root, 'repo', () => false)).not.toBeNull();
+	sousChef!.release();
 });

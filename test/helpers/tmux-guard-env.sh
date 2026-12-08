@@ -45,7 +45,22 @@ if [[ ${1:-} == --finish ]]; then
 	# Removing the private directory would leave such a server running with no
 	# socket to reach it by.
 	while IFS= read -r socket; do
-		pids=$(tmux -S "$socket" list-panes -a -F '#{pane_pid}' 2>/dev/null) || continue
+		if ! pids=$(tmux -S "$socket" list-panes -a -F '#{pane_pid}' 2>/dev/null); then
+			# A stale socket, or a tmux that can't run here (a version manager's
+			# shim fails under a throwaway HOME). A live server holds its socket.
+			server=$(lsof -t -- "$socket" 2>/dev/null || true)
+			[[ -n $server ]] || continue
+			panes=''
+			for pid in $server; do
+				panes="$panes $(pgrep -P "$pid" 2>/dev/null || true)"
+			done
+			for pid in $server $panes; do
+				kill -9 "$pid" 2>/dev/null || true
+			done
+			echo "Stopped a tmux server left running on $socket"
+			[[ -z $fail_on_leaks ]] || status=1
+			continue
+		fi
 		# A pane shell that never got the terminal ignores the SIGHUP from
 		# kill-server and keeps running as an orphan; one that exits leaves its
 		# children to init, where they can no longer be found by parent.
