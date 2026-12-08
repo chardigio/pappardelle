@@ -1,7 +1,6 @@
 import {test, expect, beforeAll} from 'bun:test';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
-import stringWidth from 'string-width';
 import SpaceListItem from './SpaceListItem.tsx';
 import {setTmuxVersionProbeForTests} from '../tmux-skin-tone.ts';
 import type {SpaceData} from '../types.ts';
@@ -87,7 +86,9 @@ test('emoji in the prefix and title keep the status rail on the same row', async
 				'Fix ✨ ⭐ ✅ and 👨‍🍳 rendering',
 			);
 			expect(frame.split('\n').length, `Rendered row: ${frame}`).toBe(1);
-			expect(stringWidth(frame) <= width, `Rendered row: ${frame}`).toBe(true);
+			expect(Bun.stringWidth(frame) <= width, `Rendered row: ${frame}`).toBe(
+				true,
+			);
 			expect(frame.includes('✓'), `Rendered row: ${frame}`).toBe(true);
 		}
 	}

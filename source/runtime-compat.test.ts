@@ -1,15 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import semver from 'semver';
 
 const root = path.join(import.meta.dirname, '..');
 const pkg = JSON.parse(
 	fs.readFileSync(path.join(root, 'package.json'), 'utf8'),
 );
-const floor = semver.minVersion(pkg.engines.bun)!.version;
 test('Bun runtime floor agrees across package, installer and documentation', () => {
 	expect(pkg.engines.node).toBe(undefined);
+	expect(pkg.engines.bun).toMatch(/^>=\d+\.\d+\.\d+$/);
+	const floor = pkg.engines.bun.slice(2);
 	expect(
 		fs
 			.readFileSync(path.join(root, 'install.sh'), 'utf8')
