@@ -1,5 +1,5 @@
 import type {ProgramStatusInfo} from './program-status.ts';
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {applyStatusUpdates, type StatusReader} from './workspace-status.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';

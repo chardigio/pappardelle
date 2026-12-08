@@ -5,7 +5,7 @@
 // undo another's write, and a write that changes nothing leaves the row
 // alone.
 
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {createLogger} from './logger.ts';
 import type {PipelineStatus} from './providers/types.ts';
 import {

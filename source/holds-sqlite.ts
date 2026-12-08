@@ -1,6 +1,6 @@
 // Holds as rows.
 
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import type {Hold, HoldDao, HoldState} from './holds.ts';
 import {createLogger} from './logger.ts';
 import {GuardedReads, type StateDb} from './state-db.ts';
