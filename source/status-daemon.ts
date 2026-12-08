@@ -3,12 +3,17 @@
 
 import {Buffer} from 'node:buffer';
 import fs from 'node:fs';
-import net from 'node:net';
 import {withFileLock} from './file-lock.ts';
+import {
+	connectLineSocket,
+	listenLineSockets,
+	type LineEvents,
+	type LineListener,
+	type LineSocket,
+} from './line-socket.ts';
 import {createLogger} from './logger.ts';
 import {StatusHub, type Delivery} from './status-hub.ts';
 import {
-	LineReader,
 	backgroundTimers,
 	encodeMessage,
 	parseClientMessage,
@@ -57,21 +62,21 @@ export type StatusDaemonOptions = {
 };
 
 async function answers(socketPath: string): Promise<boolean> {
-	return new Promise(resolve => {
-		const probe = net.connect(socketPath);
-		probe.once('connect', () => {
-			probe.destroy();
-			resolve(true);
-		});
-		probe.once('error', () => {
-			resolve(false);
-		});
-	});
+	const probe = await connectLineSocket(socketPath, () => ({
+		line() {},
+		closed() {},
+	}));
+	if (probe.kind !== 'connected') return false;
+	probe.socket.close();
+	return true;
 }
 
 export type StatusServer = {
-	server: net.Server;
-	connections: ReadonlySet<net.Socket>;
+	/** Throws when `socketPath` cannot be listened on. */
+	listen(socketPath: string): void;
+	/** Stops listening and removes the socket. Connections stay open. */
+	close(): void;
+	connections: ReadonlySet<LineSocket>;
 	disconnectAll(): void;
 };
 
@@ -83,17 +88,18 @@ export type StatusServer = {
 export function createStatusServer(
 	on: {opened?: () => void; closed?: () => void} = {},
 ): StatusServer {
-	const hub = new StatusHub<net.Socket>(crypto.randomUUID());
-	const connections = new Set<net.Socket>();
+	const hub = new StatusHub<LineSocket>(crypto.randomUUID());
+	const connections = new Set<LineSocket>();
+	let listener: LineListener | undefined;
 
-	const disconnect = (connection: net.Socket) => {
+	const disconnect = (connection: LineSocket) => {
 		hub.disconnect(connection);
-		connection.destroy();
+		connection.close();
 	};
 
-	const stateBytes = new WeakMap<net.Socket, number>();
+	const stateBytes = new WeakMap<LineSocket, number>();
 
-	const send = (deliveries: Array<Delivery<net.Socket>>) => {
+	const send = (deliveries: Array<Delivery<LineSocket>>) => {
 		let encoded: {message: DaemonMessage; line: string} | undefined;
 		for (const {to, message} of deliveries) {
 			if (encoded?.message !== message)
@@ -102,7 +108,7 @@ export function createStatusServer(
 				stateBytes.set(to, Buffer.byteLength(encoded.line));
 			to.write(encoded.line);
 			if (
-				to.writableLength >
+				to.pendingBytes >
 				MAX_SUBSCRIBER_BACKLOG_BYTES + (stateBytes.get(to) ?? 0)
 			) {
 				log.warn('Disconnected a subscriber that stopped reading');
@@ -111,14 +117,12 @@ export function createStatusServer(
 		}
 	};
 
-	const server = net.createServer(connection => {
+	const accept = (connection: LineSocket): LineEvents => {
 		connections.add(connection);
 		on.opened?.();
-		const reader = new LineReader();
 		let invalidLogged = false;
-		connection.setEncoding('utf8');
-		connection.on('data', (text: string) => {
-			for (const line of reader.feed(text)) {
+		return {
+			line(line) {
 				const parsed = parseClientMessage(line);
 				if (parsed.kind === 'message') {
 					send(hub.receive(connection, parsed.message));
@@ -128,20 +132,23 @@ export function createStatusServer(
 						`Ignored a line that is not a status message: ${line.slice(0, LOGGED_LINE_LENGTH)}`,
 					);
 				}
-			}
-		});
-		connection.on('error', error => {
-			log.debug(`Connection failed: ${error.message}`);
-		});
-		connection.on('close', () => {
-			connections.delete(connection);
-			hub.disconnect(connection);
-			on.closed?.();
-		});
-	});
+			},
+			closed(error) {
+				if (error) log.debug(`Connection failed: ${error.message}`);
+				connections.delete(connection);
+				hub.disconnect(connection);
+				on.closed?.();
+			},
+		};
+	};
 
 	return {
-		server,
+		listen(socketPath) {
+			listener = listenLineSockets(socketPath, accept);
+		},
+		close() {
+			listener?.close();
+		},
 		connections,
 		disconnectAll() {
 			for (const connection of connections) disconnect(connection);
@@ -173,7 +180,6 @@ export async function serveStatusDaemon(
 		stopped = true;
 		cancelIdleExit?.();
 		server.close();
-		fs.rmSync(socketPath, {force: true});
 		disconnectAll();
 		markClosed();
 	};
@@ -198,7 +204,7 @@ export async function serveStatusDaemon(
 		});
 	};
 
-	const {server, connections, disconnectAll} = createStatusServer({
+	const server = createStatusServer({
 		opened() {
 			arrivals++;
 			cancelIdleExit?.();
@@ -207,18 +213,7 @@ export async function serveStatusDaemon(
 			if (connections.size === 0 && !stopped) armIdleExit();
 		},
 	});
-
-	const listen = async () =>
-		new Promise<void>((resolve, reject) => {
-			server.once('error', reject);
-			server.listen(socketPath, () => {
-				server.off('error', reject);
-				server.on('error', error => {
-					log.error('Status daemon socket failed', error);
-				});
-				resolve();
-			});
-		});
+	const {connections, disconnectAll} = server;
 
 	try {
 		return await withFileLock(
@@ -227,7 +222,7 @@ export async function serveStatusDaemon(
 				if (await answers(socketPath)) return {kind: 'already-served'};
 				await options.beforeListen?.();
 				fs.rmSync(socketPath, {force: true});
-				await listen();
+				server.listen(socketPath);
 				fs.chmodSync(socketPath, SOCKET_MODE);
 				armIdleExit();
 				return {

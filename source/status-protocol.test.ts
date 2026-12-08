@@ -2,7 +2,6 @@ import {test, expect} from 'bun:test';
 import {snapshotOf} from '../test/helpers/program-status.ts';
 import {hookState, testPane} from '../test/helpers/status-daemon.ts';
 import {
-	LineReader,
 	encodeMessage,
 	parseClientMessage,
 	parseDaemonMessage,
@@ -98,15 +97,4 @@ test('a line that is not a message is invalid, and reading it does not throw', (
 			kind: 'invalid',
 		});
 	}
-});
-
-test('a line is handed over once its end has arrived, whatever the chunks', () => {
-	const reader = new LineReader();
-	expect(reader.feed('{"a"')).toStrictEqual([]);
-	expect(reader.feed(':1}\n{"b":2}\n{"c"')).toStrictEqual([
-		'{"a":1}',
-		'{"b":2}',
-	]);
-	expect(reader.feed(':3}')).toStrictEqual([]);
-	expect(reader.feed('\n')).toStrictEqual(['{"c":3}']);
 });
