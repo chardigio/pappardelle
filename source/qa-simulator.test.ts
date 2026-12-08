@@ -1,5 +1,6 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {exitError, notFoundError} from '../test/helpers/process-error.ts';
 import {QaSimulatorCleanup} from './qa-simulator.ts';
 
 const inventory = JSON.stringify({
@@ -56,13 +57,11 @@ test('new cleanup requests arriving during deletion run after the current batch'
 	]);
 });
 
-for (const error of [
-	Object.assign(new Error('missing xcrun'), {code: 'ENOENT'}),
-	Object.assign(new Error('no Xcode'), {
-		stderr: 'unable to find utility "simctl"',
-	}),
-]) {
-	test(`unavailable simulator support is cached briefly and then rechecked: ${error.message}`, async () => {
+for (const [name, error] of [
+	['missing xcrun', notFoundError('xcrun')],
+	['no Xcode', exitError('unable to find utility "simctl"', 72, 'xcrun')],
+] as const) {
+	test(`unavailable simulator support is cached briefly and then rechecked: ${name}`, async () => {
 		let calls = 0;
 		let now = 0;
 		const cleanup = new QaSimulatorCleanup(

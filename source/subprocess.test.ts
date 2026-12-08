@@ -4,7 +4,21 @@ import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
-import {processFailure, runProcess} from './subprocess.ts';
+import {
+	commandFailedMessage,
+	commandNotFound,
+	failedOutcome,
+	failedStderr,
+	ProcessError,
+	processFailure,
+	readProcess,
+	runProcess,
+	startDetached,
+	startProcess,
+	textChunks,
+	type ProcessOutcome,
+} from './subprocess.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 
 const moduleUrl = new URL('subprocess.ts', import.meta.url).href;
 
@@ -205,6 +219,236 @@ test('a failure reads as what the command said, else what happened to it', async
 	).toBe('timed out');
 });
 
+test('input is written to the command, which may leave it unread', async () => {
+	expect(await runProcess('cat', [], {input: 'héllo\n'})).toMatchObject({
+		kind: 'exited',
+		code: 0,
+		stdout: 'héllo\n',
+	});
+	expect(
+		await runProcess('/bin/sh', ['-c', 'exit 3'], {
+			input: 'x'.repeat(3_000_000),
+		}),
+	).toMatchObject({kind: 'exited', code: 3});
+	expect(await runProcess('cat', [])).toMatchObject({stdout: ''});
+});
+
+test('an aborted command reads as signaled, whether or not it had started', async () => {
+	const marker = path.join(tempDir('pappardelle-subprocess-abort-'), 'ran');
+	const aborted: ProcessOutcome = {
+		kind: 'signaled',
+		signal: 'SIGTERM',
+		stdout: '',
+		stderr: '',
+	};
+	expect(
+		await runProcess('touch', [marker], {signal: AbortSignal.abort()}),
+	).toStrictEqual(aborted);
+	expect(fs.existsSync(marker)).toBe(false);
+
+	const controller = new AbortController();
+	const started = performance.now();
+	const running = runProcess('sleep', ['30'], {signal: controller.signal});
+	controller.abort();
+	expect(await running).toStrictEqual(aborted);
+	expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test('a detached command leads a session of its own', async () => {
+	const leads = async (detached: boolean) => {
+		const result = await runProcess(
+			'/bin/sh',
+			['-c', 'echo $$; ps -o sid= -p $$'],
+			{detached},
+		);
+		if (result.kind !== 'exited') throw new Error(result.kind);
+		const [pid, session] = result.stdout.trim().split(/\s+/);
+		return pid === session;
+	};
+
+	expect(await leads(true)).toBe(true);
+	expect(await leads(false)).toBe(false);
+});
+
+test('ignored output is not waited for, however much there is and whoever holds it', async () => {
+	const dir = tempDir('pappardelle-subprocess-ignore-');
+	const pidFile = path.join(dir, 'pid');
+	const started = performance.now();
+	expect(
+		await runProcess(
+			'/bin/sh',
+			[
+				'-c',
+				'head -c 3000000 /dev/zero; head -c 3000000 /dev/zero >&2; sleep 5 & echo $! > "$1"',
+				'sh',
+				pidFile,
+			],
+			{output: 'ignore'},
+		),
+	).toStrictEqual({kind: 'exited', code: 0, stdout: '', stderr: ''});
+	expect(performance.now() - started).toBeLessThan(3000);
+	const left = Number(fs.readFileSync(pidFile, 'utf8'));
+	expect(() => process.kill(left, 0)).not.toThrow();
+	process.kill(left, 'SIGKILL');
+});
+
+test('discarded output is read and dropped, so the command is never held up by it', async () => {
+	expect(
+		await runProcess(
+			'/bin/sh',
+			['-c', 'head -c 3000000 /dev/zero; head -c 3000000 /dev/zero >&2'],
+			{output: 'discard'},
+		),
+	).toStrictEqual({kind: 'exited', code: 0, stdout: '', stderr: ''});
+});
+
+test('readProcess resolves the stdout of exit 0 and throws how anything else ended', async () => {
+	expect(
+		await readProcess('/bin/sh', ['-c', 'printf out; printf err >&2']),
+	).toBe('out');
+
+	const refused = await rejectionOf(
+		readProcess('/bin/sh', [
+			'-c',
+			'printf out; printf "no such thing\n" >&2; exit 2',
+		]),
+	);
+	expect(refused).toBeInstanceOf(ProcessError);
+	expect(refused.name).toBe('Error');
+	expect(failedOutcome(refused)).toStrictEqual({
+		kind: 'exited',
+		code: 2,
+		stdout: 'out',
+		stderr: 'no such thing\n',
+	});
+	expect(failedStderr(refused)).toBe('no such thing\n');
+	expect(commandNotFound(refused)).toBe(false);
+
+	const missing = await rejectionOf(
+		readProcess('pappardelle-no-such-command', []),
+	);
+	expect(commandNotFound(missing)).toBe(true);
+	expect(failedStderr(missing)).toBe('');
+
+	const slow = await rejectionOf(readProcess('sleep', ['30'], {timeoutMs: 50}));
+	expect(failedOutcome(slow)?.kind).toBe('timed-out');
+
+	const other = new Error('not a command');
+	expect(failedOutcome(other)).toBe(undefined);
+	expect(commandNotFound(other)).toBe(false);
+	expect(failedStderr(other)).toBe('');
+});
+
+// The rail's error list and the CLI print these, so the wording is pinned.
+test('a failed command is worded as it has always been', async () => {
+	const output = {stdout: '', stderr: ''};
+	expect(commandFailedMessage('bd', ['list'], {kind: 'not-found'})).toBe(
+		'Executable not found in $PATH: "bd"',
+	);
+	expect(
+		commandFailedMessage('/opt/bin/idow', ['STA-1'], {kind: 'not-found'}),
+	).toBe("ENOENT: no such file or directory, posix_spawn '/opt/bin/idow'");
+	expect(
+		commandFailedMessage('gh', ['pr', 'view'], {
+			kind: 'exited',
+			code: 1,
+			stdout: 'ignored',
+			stderr: 'no pull requests found\n',
+		}),
+	).toBe('Command failed: gh pr view\nno pull requests found\n');
+	expect(
+		commandFailedMessage('gh', ['pr', 'view'], {
+			kind: 'exited',
+			code: 1,
+			...output,
+		}),
+	).toBe('Command failed: gh pr view');
+	expect(
+		commandFailedMessage('acli', ['jira'], {kind: 'timed-out', ...output}),
+	).toBe('Command failed: acli jira');
+	expect(
+		commandFailedMessage('tmux', ['wait-for', 'x'], {
+			kind: 'signaled',
+			signal: 'SIGTERM',
+			...output,
+		}),
+	).toBe('Command failed: tmux wait-for x');
+	expect(
+		commandFailedMessage('gh', [], {kind: 'output-too-large', ...output}),
+	).toBe('stdout maxBuffer length exceeded');
+
+	const dir = tempDir('pappardelle-subprocess-wording-');
+	const gone = await rejectionOf(
+		readProcess('true', [], {cwd: path.join(dir, 'gone')}),
+	);
+	expect(gone.message).toBe(
+		"ENOENT: no such file or directory, posix_spawn 'true'",
+	);
+	const unknown = await rejectionOf(
+		readProcess('pappardelle-no-such-command', []),
+	);
+	expect(unknown.message).toBe(
+		'Executable not found in $PATH: "pappardelle-no-such-command"',
+	);
+	const missing = await rejectionOf(readProcess(path.join(dir, 'missing'), []));
+	expect(missing.message).toBe(
+		`ENOENT: no such file or directory, posix_spawn '${path.join(dir, 'missing')}'`,
+	);
+});
+
+test('a started process hands back its streams, and one that could not start says why', async () => {
+	const started = startProcess('/bin/sh', ['-c', 'cat; printf é'], {
+		stdin: 'pipe',
+		stdout: 'pipe',
+	});
+	if (started.kind !== 'started') throw new Error(started.kind);
+	started.process.stdin.write('in ');
+	await started.process.stdin.end();
+	let read = '';
+	for await (const chunk of textChunks(started.process.stdout)) read += chunk;
+	expect(read).toBe('in é');
+	expect(await started.process.exited).toBe(0);
+
+	expect(startProcess('pappardelle-no-such-command', [])).toStrictEqual({
+		kind: 'not-found',
+	});
+	const dir = tempDir('pappardelle-subprocess-started-');
+	expect(startProcess('true', [], {cwd: path.join(dir, 'gone')}).kind).toBe(
+		'spawn-failed',
+	);
+});
+
+test('a character split between two writes is read whole', async () => {
+	const started = startProcess(
+		'/bin/sh',
+		['-c', String.raw`printf '\303'; sleep 0.2; printf '\251'`],
+		{stdout: 'pipe'},
+	);
+	if (started.kind !== 'started') throw new Error(started.kind);
+	const chunks: string[] = [];
+	for await (const chunk of textChunks(started.process.stdout))
+		chunks.push(chunk);
+	expect(chunks.join('')).toBe('é');
+});
+
+test('a detached start outlives the process that made it, with the environment as it is now', async () => {
+	const marker = path.join(tempDir('pappardelle-subprocess-detached-'), 'ran');
+	const result = inFreshProcess(
+		`import {startDetached} from ${JSON.stringify(moduleUrl)};
+process.env.SET_LATER = 'set';
+const started = startDetached('/bin/sh', ['-c', 'sleep 0.3; printf "%s" "$SET_LATER" > "$1"', 'sh', ${JSON.stringify(marker)}]);
+console.log(started.kind);`,
+	);
+	expect(result.stdout.trim()).toBe('started');
+	expect(fs.existsSync(marker)).toBe(false);
+	await until(() => fs.existsSync(marker), {what: 'the detached command'});
+	expect(fs.readFileSync(marker, 'utf8')).toBe('set');
+
+	expect(startDetached('pappardelle-no-such-command', [])).toStrictEqual({
+		kind: 'not-found',
+	});
+});
+
 const SOURCE_DIR = import.meta.dir;
 const sourceFiles = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(SOURCE_DIR)]
 	.filter(file => !/\.test\.tsx?$/.test(file))
@@ -219,6 +463,17 @@ test('nothing outside this module calls Bun.spawn, which would not pass the envi
 	expect(
 		sourceFiles.filter(
 			file => file !== 'subprocess.ts' && bare.test(sourceOf(file)),
+		),
+	).toStrictEqual([]);
+});
+
+test('no child process is started with node:child_process outside the blocking calls', () => {
+	expect(
+		sourceFiles.filter(
+			file =>
+				file !== 'subprocess.ts' &&
+				!(file in BLOCKING_CALLS) &&
+				sourceOf(file).includes('child_process'),
 		),
 	).toStrictEqual([]);
 });

@@ -1,8 +1,7 @@
 // Jira issue tracker provider — wraps acli (Atlassian CLI)
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {commandNotFound, readProcess} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
@@ -10,8 +9,6 @@ import type {
 	TrackerIssue,
 	TrackerProviderName,
 } from './types.ts';
-
-const execFileAsync = promisify(execFile);
 
 const log = createLogger('jira-provider');
 const CACHE_TTL_MS = 60_000;
@@ -26,14 +23,6 @@ const ACLI_TIMEOUT_MS = 60_000;
 const ACLI_VIEW_FIELDS = 'summary,status,project,labels';
 const ACLI_SEARCH_FIELDS =
 	'issuetype,key,assignee,priority,status,summary,labels';
-
-export function isEnoent(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		'code' in err &&
-		(err as NodeJS.ErrnoException).code === 'ENOENT'
-	);
-}
 
 async function defaultSleep(ms: number): Promise<void> {
 	return new Promise(resolve => {
@@ -144,7 +133,7 @@ export function mapJiraIssue(raw: Record<string, unknown>): TrackerIssue {
 export type CliExecutor = (
 	command: string,
 	args: string[],
-	options: {encoding: BufferEncoding; timeout: number},
+	options: {timeoutMs: number},
 ) => Promise<string>;
 
 export type SleepFn = (ms: number) => Promise<void>;
@@ -169,12 +158,7 @@ export class JiraProvider implements IssueTrackerProvider {
 	) {
 		// Strip trailing slash
 		this.baseUrl = baseUrl.replace(/\/+$/, '');
-		this.execCli =
-			execCli ??
-			(async (cmd, args, opts) => {
-				const {stdout} = await execFileAsync(cmd, args, opts);
-				return stdout;
-			});
+		this.execCli = execCli ?? readProcess;
 		this.sleepFn = sleepFn ?? defaultSleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 	}
@@ -225,7 +209,7 @@ export class JiraProvider implements IssueTrackerProvider {
 						ACLI_VIEW_FIELDS,
 						'--json',
 					],
-					{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+					{timeoutMs: ACLI_TIMEOUT_MS},
 				);
 				const raw = JSON.parse(output) as Record<string, unknown>;
 				const issue = this.aliasToRequestedKey(mapJiraIssue(raw), issueKey);
@@ -234,7 +218,7 @@ export class JiraProvider implements IssueTrackerProvider {
 				log.debug(`Fetched Jira issue ${issueKey}: ${issue.title}`);
 				return issue;
 			} catch (err) {
-				if (isEnoent(err)) {
+				if (commandNotFound(err)) {
 					this.acliMissing = true;
 					log.warn(
 						'acli binary not found on PATH — Jira issue fetching disabled. Install acli or check your PATH.',
@@ -313,7 +297,7 @@ export class JiraProvider implements IssueTrackerProvider {
 					ACLI_SEARCH_FIELDS,
 					'--json',
 				],
-				{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+				{timeoutMs: ACLI_TIMEOUT_MS},
 			);
 			const rawList = JSON.parse(output) as Array<Record<string, unknown>>;
 			const requested = new Set(issueKeys);
@@ -355,7 +339,7 @@ export class JiraProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.acliMissing = true;
 				log.warn(
 					'acli binary not found on PATH — Jira issue fetching disabled.',
@@ -444,7 +428,7 @@ export class JiraProvider implements IssueTrackerProvider {
 					ACLI_SEARCH_FIELDS,
 					'--json',
 				],
-				{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+				{timeoutMs: ACLI_TIMEOUT_MS},
 			);
 			const rawList = JSON.parse(output) as Array<Record<string, unknown>>;
 			const results: TrackerIssue[] = [];
@@ -473,7 +457,7 @@ export class JiraProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.acliMissing = true;
 				log.warn('acli binary not found on PATH — Jira issue search disabled.');
 				return [];
@@ -504,11 +488,11 @@ export class JiraProvider implements IssueTrackerProvider {
 						'--body',
 						body,
 					],
-					{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+					{timeoutMs: ACLI_TIMEOUT_MS},
 				);
 				return true;
 			} catch (err) {
-				if (isEnoent(err)) {
+				if (commandNotFound(err)) {
 					this.acliMissing = true;
 					log.warn(
 						'acli binary not found on PATH — Jira comment posting disabled.',

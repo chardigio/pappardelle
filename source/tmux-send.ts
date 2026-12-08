@@ -1,12 +1,13 @@
 // Typing into a space's agent session on the inner tmux server: the tmux
 // half of the send rule in agent-send.ts.
-import {spawn} from 'node:child_process';
 import {keyName, type AgentKey} from './agent-keys.ts';
 import type {Failed, PasteOutcome} from './backend-port.ts';
+import {runProcess} from './subprocess.ts';
 import {
 	innerTmuxArgs,
 	TMUX_SERVER_CWD,
 	tmuxFailure,
+	tmuxResult,
 	type SendTmuxRunner,
 	type TmuxResult,
 } from './tmux.ts';
@@ -16,30 +17,13 @@ function spawnTmuxRunnerAsync(
 	toArgv: (args: readonly string[]) => string[],
 ): SendTmuxRunner {
 	return async (args, input) =>
-		new Promise(resolve => {
-			let stdout = '';
-			let stderr = '';
-			const child = spawn('tmux', tmuxArgv(toArgv(args)), {
+		tmuxResult(
+			await runProcess('tmux', tmuxArgv(toArgv(args)), {
 				cwd: TMUX_SERVER_CWD,
-				stdio: ['pipe', 'pipe', 'pipe'],
-				timeout: 5000,
-			});
-			child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-				stdout += chunk;
-			});
-			child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-				stderr += chunk;
-			});
-			child.on('error', error => {
-				resolve({error, status: null, stdout, stderr});
-			});
-			child.on('close', status => {
-				resolve({status, stdout, stderr});
-			});
-			// tmux exiting early (a bad target) closes stdin under a large paste.
-			child.stdin.on('error', () => {});
-			child.stdin.end(input);
-		});
+				input,
+				timeoutMs: 5000,
+			}),
+		);
 }
 
 export const defaultInnerSendRunner = spawnTmuxRunnerAsync(innerTmuxArgs);

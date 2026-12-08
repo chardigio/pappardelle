@@ -1,12 +1,11 @@
-import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {getMainRepoRoot} from '../config.ts';
 import {issueKeyPrefix} from '../issue-utils.ts';
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {commandNotFound, readProcess} from '../subprocess.ts';
 import {viewIssue} from '../popup/issue-viewer.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
@@ -17,8 +16,6 @@ import type {
 	TrackerState,
 	TrackerProviderName,
 } from './types.ts';
-
-const execFileAsync = promisify(execFile);
 
 const log = createLogger('beads-provider');
 const CACHE_TTL_MS = 60_000;
@@ -33,14 +30,6 @@ const NON_WORK_TYPES = [
 	'--exclude-type',
 	'epic,convoy,molecule,event,merge-request',
 ];
-
-export function isEnoent(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		'code' in err &&
-		(err as NodeJS.ErrnoException).code === 'ENOENT'
-	);
-}
 
 async function defaultSleep(ms: number): Promise<void> {
 	return new Promise(resolve => {
@@ -193,12 +182,7 @@ export function buildIssuePopupArgv(
 export type CliExecutor = (
 	command: string,
 	args: string[],
-	options: {
-		encoding: BufferEncoding;
-		timeout: number;
-		cwd: string;
-		env: NodeJS.ProcessEnv;
-	},
+	options: {timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv},
 ) => Promise<string>;
 
 export type SleepFn = (ms: number) => Promise<void>;
@@ -226,12 +210,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 		stateColorCache?: StateColorCache,
 		resolveCwd?: () => string,
 	) {
-		this.execCli =
-			execCli ??
-			(async (cmd, args, opts) => {
-				const {stdout} = await execFileAsync(cmd, args, opts);
-				return stdout;
-			});
+		this.execCli = execCli ?? readProcess;
 		this.sleepFn = sleepFn ?? defaultSleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.resolveCwd = resolveCwd ?? getMainRepoRoot;
@@ -247,8 +226,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 	 */
 	private async runBd(args: string[], timeout: number): Promise<string> {
 		return this.execCli('bd', args, {
-			encoding: 'utf-8',
-			timeout,
+			timeoutMs: timeout,
 			cwd: this.resolveCwd(),
 			env: {...process.env, BD_JSON_ENVELOPE: '1'},
 		});
@@ -313,7 +291,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 				log.debug(`Fetched beads issue ${issueKey}: ${issue.title}`);
 				return issue;
 			} catch (err) {
-				if (isEnoent(err)) {
+				if (commandNotFound(err)) {
 					this.noteMissing('issue fetching');
 					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
 					return null;
@@ -388,7 +366,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('issue fetching');
 				for (const key of issueKeys) {
 					results.set(key, this.issueCache.get(key)?.issue ?? null);
@@ -499,7 +477,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('issue search');
 				return [];
 			}
@@ -525,7 +503,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('ready issue listing');
 				return [];
 			}
@@ -549,7 +527,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			this.issueCache.delete(issueKey);
 			return true;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('issue closing');
 				return false;
 			}
@@ -570,7 +548,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			this.issueCache.delete(issueKey);
 			return true;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('issue claiming');
 				return false;
 			}
@@ -595,7 +573,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			if (states.length > 0) this.states = states;
 			return states;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('status listing');
 				return [];
 			}
@@ -619,7 +597,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			this.issueCache.delete(issueKey);
 			return true;
 		} catch (err) {
-			if (isEnoent(err)) {
+			if (commandNotFound(err)) {
 				this.noteMissing('issue updating');
 				return false;
 			}
@@ -669,7 +647,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 					);
 					return true;
 				} catch (err) {
-					if (isEnoent(err)) {
+					if (commandNotFound(err)) {
 						this.noteMissing('comment posting');
 						return false;
 					}
@@ -705,8 +683,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 		try {
 			const gitName = await this.execCli('git', ['config', 'user.name'], {
-				encoding: 'utf-8',
-				timeout: 5000,
+				timeoutMs: 5000,
 				cwd: this.resolveCwd(),
 				env: process.env,
 			});

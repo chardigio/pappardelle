@@ -1,3 +1,5 @@
+import {failedOutcome} from './subprocess.ts';
+
 export function remoteProject(remote: string, host: string): string | null {
 	let remoteHost: string;
 	let project: string;
@@ -43,7 +45,8 @@ export async function readRemoteUrls(
 		return await git(remoteUrlsArgs);
 	} catch (error) {
 		// git config exits 1 when no key matches, which here means no remotes.
-		if ((error as {code?: number}).code === 1) return '';
+		const failure = failedOutcome(error);
+		if (failure?.kind === 'exited' && failure.code === 1) return '';
 		throw error;
 	}
 }

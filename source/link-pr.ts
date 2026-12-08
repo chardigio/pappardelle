@@ -1,22 +1,16 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import path from 'node:path';
 import type {StateDaos} from './state-daos.ts';
 import {readRemoteUrls, remoteProjects} from './git-remotes.ts';
 import {readCurrentBranch} from './git-status.ts';
+import {readProcess} from './subprocess.ts';
 
-const exec = promisify(execFile);
 export type LinkExecutor = (
 	command: string,
 	args: string[],
 	cwd: string,
 ) => Promise<string>;
 const execute: LinkExecutor = async (command, args, cwd) => {
-	const {stdout} = await exec(command, args, {
-		cwd,
-		encoding: 'utf-8',
-		timeout: 15_000,
-	});
+	const stdout = await readProcess(command, args, {cwd, timeoutMs: 15_000});
 	return stdout.trim();
 };
 

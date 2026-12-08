@@ -1,5 +1,7 @@
 import {test, expect, beforeAll, afterAll} from 'bun:test';
+import {exitError, notFoundError} from '../test/helpers/process-error.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import {ProcessError} from './subprocess.ts';
 import {tearDownSpace} from './space-utils.ts';
 import {innerKillSession, killSpaceSessions, innerTmuxArgs} from './tmux.ts';
 import {testTmuxSpaces} from '../test/helpers/state.ts';
@@ -36,32 +38,30 @@ for (const stderr of [
 	test(`already absent sessions close successfully: ${stderr}`, async () => {
 		expect(
 			await innerKillSession('claude-repo-A', async () => {
-				throw Object.assign(new Error(stderr), {code: 1, stderr});
+				throw exitError(stderr);
 			}),
 		).toEqual({kind: 'killed'});
 	});
 }
 
-for (const [error, kind] of [
-	[Object.assign(new Error('missing tmux'), {code: 'ENOENT'}), 'unavailable'],
+for (const [name, error, kind] of [
+	['missing tmux', notFoundError('tmux'), 'unavailable'],
 	[
-		Object.assign(new Error('permission denied'), {
-			code: 1,
-			stderr: 'error connecting to /tmp/socket (Permission denied)',
-		}),
+		'permission denied',
+		exitError('error connecting to /tmp/socket (Permission denied)'),
 		'failed',
 	],
 	[
-		Object.assign(new Error('timed out'), {
-			code: 1,
+		'timed out',
+		new ProcessError('tmux', [], {
+			kind: 'timed-out',
+			stdout: '',
 			stderr: "can't find session: A",
-			killed: true,
-			signal: 'SIGTERM',
 		}),
 		'unavailable',
 	],
 ] as const) {
-	test(`real kill failures are reported: ${error.message}`, async () => {
+	test(`real kill failures are reported: ${name}`, async () => {
 		const killed = await innerKillSession('claude-repo-A', async () => {
 			throw error;
 		});

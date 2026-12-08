@@ -1,7 +1,3 @@
-import {spawn, type ChildProcess} from 'node:child_process';
-import {once} from 'node:events';
-import {Writable} from 'node:stream';
-import {pipeline} from 'node:stream/promises';
 import {confirm} from './confirm.ts';
 import {
 	buildNewSessionArgs,
@@ -10,6 +6,7 @@ import {
 	IDOW_SKIPPED_AGENT_OVERRIDE,
 } from './session-routing.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
+import {ProcessError, startProcess, textChunks} from './subprocess.ts';
 
 export interface OpenSpaceCommandOptions {
 	command: string;
@@ -83,9 +80,8 @@ export async function runOpenSpaceCommand(
 	// idow's marker is read below, not shown to whoever reads its output.
 	let partialLine = '';
 	let code: number | null;
-	let signal: NodeJS.Signals | null;
-	let child: ChildProcess | undefined;
-	let exited: ReturnType<typeof once> | undefined;
+	let signal: NodeJS.Signals | number | null;
+	let child: Bun.Subprocess<'inherit', 'pipe', 'inherit'> | undefined;
 	let terminationSignal: NodeJS.Signals | undefined;
 	const stopChild = (signal: NodeJS.Signals = 'SIGTERM') => {
 		if (!child?.pid) return;
@@ -105,69 +101,58 @@ export async function runOpenSpaceCommand(
 	process.on('SIGTERM', handleTermination);
 	process.on('SIGHUP', handleTermination);
 	try {
-		child = spawn(
-			options.command,
-			[
-				...(options.resume ? ['--resume'] : []),
-				...buildNewSessionArgs(options.prompt, {
-					profileName: options.profileName,
-					agentProfileName: options.agentProfileName,
-					inputIsIssueKey: options.issueKey !== null,
-				}),
-			],
-			{
-				cwd: options.cwd,
-				env: options.env,
-				// Setup commands must stop with idow when forwarding its output fails.
-				detached: true,
-				stdio: ['inherit', 'pipe', 'inherit'],
-			},
-		);
-		exited = once(child, 'exit');
-		const [exit] = await Promise.all([
-			exited,
-			pipeline(
-				child.stdout!.setEncoding('utf8'),
-				new Writable({
-					decodeStrings: false,
-					write(chunk: string, _encoding, callback) {
-						stdout += chunk;
-						const lines = (partialLine + chunk).split('\n');
-						partialLine = lines.pop()!;
-						process.stdout.write(
-							lines
-								.filter(line => line !== IDOW_SKIPPED_AGENT_OVERRIDE)
-								.map(line => `${line}\n`)
-								.join(''),
-							callback,
-						);
-					},
-					final(callback) {
-						process.stdout.write(
-							partialLine === IDOW_SKIPPED_AGENT_OVERRIDE ? '' : partialLine,
-							callback,
-						);
-					},
-				}),
-			),
-		]);
-		[code, signal] = exit as [number | null, NodeJS.Signals | null];
-		// The startup banner may still be buffered even when idow produced no output.
-		await writeOutput(process.stdout, '');
+		const args = [
+			...(options.resume ? ['--resume'] : []),
+			...buildNewSessionArgs(options.prompt, {
+				profileName: options.profileName,
+				agentProfileName: options.agentProfileName,
+				inputIsIssueKey: options.issueKey !== null,
+			}),
+		];
+		const started = startProcess(options.command, args, {
+			cwd: options.cwd,
+			env: options.env,
+			// Setup commands must stop with idow when forwarding its output fails.
+			detached: true,
+			stdin: 'inherit',
+			stdout: 'pipe',
+			stderr: 'inherit',
+		});
+		if (started.kind !== 'started')
+			throw new ProcessError(options.command, args, started);
+		child = started.process;
+		const idow = child;
+		// Each write is awaited, so a reader slower than idow slows idow down
+		// instead of filling this process's memory.
+		const forward = async () => {
+			for await (const chunk of textChunks(idow.stdout)) {
+				stdout += chunk;
+				const lines = (partialLine + chunk).split('\n');
+				partialLine = lines.pop()!;
+				await writeOutput(
+					process.stdout,
+					lines
+						.filter(line => line !== IDOW_SKIPPED_AGENT_OVERRIDE)
+						.map(line => `${line}\n`)
+						.join(''),
+				);
+			}
+
+			await writeOutput(
+				process.stdout,
+				partialLine === IDOW_SKIPPED_AGENT_OVERRIDE ? '' : partialLine,
+			);
+		};
+
+		await Promise.all([idow.exited, forward()]);
+		code = idow.exitCode;
+		signal = idow.signalCode;
 	} catch (error) {
 		stopChild();
-		// Bun may close the stdout pipe before emitting a failed spawn's error.
-		// Prefer that actionable error over the secondary 'Premature close'.
-		let failure = error;
-		try {
-			await exited;
-		} catch (spawnError) {
-			failure = spawnError;
-		}
-
+		await child?.exited;
 		await writeOutput(
 			process.stderr,
-			`Failed to run idow: ${failure instanceof Error ? failure.message : String(failure)}\n`,
+			`Failed to run idow: ${error instanceof Error ? error.message : String(error)}\n`,
 		);
 		if (!process.stdout.errored)
 			await writeOutput(process.stdout, '').catch(() => {});

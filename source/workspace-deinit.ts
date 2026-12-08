@@ -1,7 +1,7 @@
 // Utility for running pre_workspace_deinit commands before workspace deletion.
 
 import fs from 'node:fs';
-import {spawnQuietCommand} from './quiet-command.ts';
+import {runProcess, succeeded} from './subprocess.ts';
 import type {CommandConfig, TemplateVars} from './config.ts';
 import {expandTemplate} from './config.ts';
 
@@ -17,19 +17,16 @@ export interface DeinitContext {
 	repoName?: string;
 }
 
-async function runCommand(
-	command: string,
-	cwd: string,
-): Promise<{exitCode: number | null}> {
-	return new Promise(resolve => {
-		const child = spawnQuietCommand('bash', ['-c', command], {
+async function passes(command: string, cwd: string): Promise<boolean> {
+	return succeeded(
+		// The hook's output must not reach the TUI, nor a process it leaves
+		// behind hold the close up.
+		await runProcess('bash', ['-c', command], {
 			cwd,
-			timeout: 30_000,
-			env: {...process.env},
-		});
-		child.on('close', code => resolve({exitCode: code}));
-		child.on('error', () => resolve({exitCode: 1}));
-	});
+			timeoutMs: 30_000,
+			output: 'ignore',
+		}),
+	);
 }
 
 /**
@@ -50,9 +47,7 @@ export async function runPreWorkspaceDeinit(
 		const expandedRun = expandVars(cmd.run, worktreePath, context);
 
 		const cwd = fs.existsSync(worktreePath) ? worktreePath : process.cwd();
-		const result = await runCommand(expandedRun, cwd);
-
-		if (result.exitCode !== 0) {
+		if (!(await passes(expandedRun, cwd))) {
 			if (cmd.continue_on_error) {
 				continue;
 			}

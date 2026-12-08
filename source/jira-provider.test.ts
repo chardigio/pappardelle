@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {notFoundError} from '../test/helpers/process-error.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
 	JiraProvider,
@@ -8,12 +9,6 @@ import {
 	type SleepFn,
 } from './providers/jira-provider.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
-
-function makeEnoentError(): Error & {code: string} {
-	const err = new Error('spawn acli ENOENT') as Error & {code: string};
-	err.code = 'ENOENT';
-	return err;
-}
 
 // No-op sleep so tests don't wait
 const noopSleep: SleepFn = async () => {};
@@ -413,7 +408,7 @@ test('getIssue with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('acli');
 	};
 
 	const provider = new JiraProvider(
@@ -432,7 +427,7 @@ test('getIssue with ENOENT — subsequent calls return cached without CLI call',
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('acli');
 	};
 
 	const provider = new JiraProvider(
@@ -595,7 +590,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('acli');
 	};
 
 	const provider = new JiraProvider(
@@ -917,7 +912,7 @@ test('getIssues returns cached values when acliMissing', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('acli');
 	};
 
 	const provider = new JiraProvider(
@@ -941,7 +936,7 @@ test('getIssues sets acliMissing on ENOENT during batch search', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('acli');
 	};
 
 	const provider = new JiraProvider(
@@ -1124,7 +1119,7 @@ test('searchAssignedIssues returns the newest-first page oldest first', async ()
 
 test('searchAssignedIssues returns empty array when acliMissing', async () => {
 	const exec: CliExecutor = async () => {
-		throw makeEnoentError();
+		throw notFoundError('acli');
 	};
 
 	const provider = new JiraProvider(

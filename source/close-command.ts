@@ -4,8 +4,8 @@ import type {
 	LiveSpaces,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {spawn} from 'node:child_process';
 import {selfLaunchArgs} from './runtime.ts';
+import {startDetached} from './subprocess.ts';
 import {getMainRepoRoot, getRepoName} from './config.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
 import {formatConfigErrors} from './config-errors.ts';
@@ -214,11 +214,11 @@ export function defaultCloseCommandDeps(
 		currentSpace: async () => runtime.currentSpace(repo),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {
-			spawn(
+			startDetached(
 				process.execPath,
 				[...selfLaunchArgs(), 'close', key, '--yes', '--teardown-only'],
-				{cwd, detached: true, stdio: 'ignore'},
-			).unref();
+				{cwd},
+			);
 		},
 		isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 		async confirm(question) {

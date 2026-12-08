@@ -12,9 +12,6 @@ import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
 import PaneFrame, {RailDivider} from './components/PaneFrame.tsx';
-import {spawn} from 'node:child_process';
-import {spawnQuietCommand} from './quiet-command.ts';
-import {once} from 'node:events';
 import {openPR} from './open-pr.ts';
 import {WorkspaceCloseTasks} from './workspace-close.ts';
 import {WorkspaceRefresh} from './workspace-refresh.ts';
@@ -178,7 +175,14 @@ import {
 	reportStartedWithInvalidConfig,
 } from './config-report.ts';
 import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
-import {runWorkspaceSetup} from './workspace-startup.ts';
+import {
+	commandFailedMessage,
+	exitCode,
+	ProcessError,
+	runProcess,
+	startDetached,
+	succeeded,
+} from './subprocess.ts';
 import {LatestTask} from './latest-task.ts';
 import {
 	sendToSelectedAgent,
@@ -1519,23 +1523,16 @@ export default function App({
 
 		if (space.isMainWorktree) {
 			++openPRRequest.current;
-			const generation = showHeaderMessage('Opening repo...');
-			const child = spawn('gh', ['repo', 'view', '--web'], {
-				detached: true,
-				stdio: 'ignore',
-			});
-			child.on('error', err => {
-				log.error(`Failed to launch gh: ${err.message}`, err);
-				if (headerGeneration.current === generation) {
-					setHeaderWithTimeout('Could not launch gh', 3000);
-				}
-			});
-			child.on('spawn', () => {
-				if (headerGeneration.current === generation) {
-					setHeaderWithTimeout('Opened repo', 3000);
-				}
-			});
-			child.unref();
+			const args = ['repo', 'view', '--web'];
+			const launched = startDetached('gh', args);
+			if (launched.kind === 'started') {
+				setHeaderWithTimeout('Opened repo', 3000);
+			} else {
+				const error = new ProcessError('gh', args, launched);
+				log.error(`Failed to launch gh: ${error.message}`, error);
+				setHeaderWithTimeout('Could not launch gh', 3000);
+			}
+
 			return;
 		}
 
@@ -1548,15 +1545,11 @@ export default function App({
 			isLatest: () => openPRRequest.current === request,
 			ownsHeader: () => headerGeneration.current === generation,
 			async openUrl(url) {
-				const child = spawn('open', [url], {
-					detached: true,
-					stdio: 'ignore',
-				});
-				child.on('error', err => {
-					log.error(`Failed to launch open: ${err.message}`, err);
-				});
-				await once(child, 'spawn');
-				child.unref();
+				const launched = startDetached('open', [url]);
+				if (launched.kind === 'started') return;
+				const error = new ProcessError('open', [url], launched);
+				log.error(`Failed to launch open: ${error.message}`, error);
+				throw error;
 			},
 			showMessage: message => setHeaderWithTimeout(message, 3000),
 		});
@@ -1618,10 +1611,11 @@ export default function App({
 		// Unlike every other command template, the vars are not expandTemplate'd
 		// in: bash expands them from the environment after parsing, so a worktree
 		// path containing `$(...)` cannot run as the user.
-		const child = spawn('bash', ['-c', command], {
+		const args = ['-c', command];
+		const launch = runProcess('bash', args, {
 			cwd: worktreePath,
 			detached: true,
-			stdio: 'ignore',
+			output: 'ignore',
 			env: {...process.env, ...vars},
 		});
 
@@ -1635,14 +1629,18 @@ export default function App({
 			}
 		};
 
-		child.on('error', err => {
-			reportFailure(err.message.slice(0, IDE_ERROR_HEADER_CHARS));
+		void launch.then(result => {
+			if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+				reportFailure(
+					commandFailedMessage('bash', args, result).slice(
+						0,
+						IDE_ERROR_HEADER_CHARS,
+					),
+				);
+			} else if (!succeeded(result)) {
+				reportFailure(`exit ${exitCode(result)}`);
+			}
 		});
-		child.on('close', code => {
-			if (code !== 0) reportFailure(`exit ${code}`);
-		});
-
-		child.unref();
 		setHeaderWithTimeout(`Opening IDE for ${space.name}`, 3000);
 	};
 
@@ -1698,32 +1696,50 @@ export default function App({
 		setRunningCommand('git pull');
 		showHeaderMessage('Pulling...');
 
-		const startTime = Date.now();
-		const child = spawn('git', ['pull'], {
+		void runHeaderCommand({
+			name: 'git pull',
+			failedToStart: 'git pull failed',
+			command: 'git',
+			args: ['pull'],
 			cwd: worktreePath,
+		});
+	};
+
+	/** Runs a rail command in a worktree and says in the header how it ended. */
+	const runHeaderCommand = async ({
+		name,
+		failedToStart,
+		command,
+		args,
+		cwd,
+	}: {
+		name: string;
+		failedToStart: string;
+		command: string;
+		args: string[];
+		cwd: string;
+	}) => {
+		const startTime = Date.now();
+		const result = await runProcess(command, args, {
+			cwd,
 			detached: true,
-			stdio: ['ignore', 'pipe', 'pipe'],
+			output: 'discard',
 		});
-		child.stdout?.resume();
-		child.stderr?.resume();
+		setRunningCommand(null);
+		if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+			const error = new ProcessError(command, args, result);
+			log.error(`${failedToStart}: ${error.message}`, error);
+			setHeaderWithTimeout(`✗ ${name}: ${error.message.slice(0, 40)}`, 5000);
+			return;
+		}
 
-		child.on('close', code => {
-			const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-			setRunningCommand(null);
-			if (code === 0) {
-				setHeaderWithTimeout(`✓ git pull (${elapsed}s)`, 5000);
-			} else {
-				setHeaderWithTimeout(`✗ git pull failed (exit ${code})`, 5000);
-			}
-		});
-
-		child.on('error', err => {
-			setRunningCommand(null);
-			log.error(`git pull failed: ${err.message}`, err);
-			setHeaderWithTimeout(`✗ git pull: ${err.message.slice(0, 40)}`, 5000);
-		});
-
-		child.unref();
+		const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+		setHeaderWithTimeout(
+			succeeded(result)
+				? `✓ ${name} (${elapsed}s)`
+				: `✗ ${name} failed (exit ${exitCode(result)})`,
+			5000,
+		);
 	};
 
 	// Send text to the agent pane for the selected workspace
@@ -1810,7 +1826,6 @@ export default function App({
 			return;
 		}
 
-		const startTime = Date.now();
 		setRunningCommand(kb.name);
 		showHeaderMessage(`Running: ${kb.name}...`);
 
@@ -1823,32 +1838,13 @@ export default function App({
 		);
 		const expandedCommand = expandTemplate(kb.run!, vars);
 
-		const child = spawn('bash', ['-c', expandedCommand], {
+		void runHeaderCommand({
+			name: kb.name,
+			failedToStart: 'Keybinding command failed',
+			command: 'bash',
+			args: ['-c', expandedCommand],
 			cwd: worktreePath,
-			detached: true,
-			stdio: ['ignore', 'pipe', 'pipe'],
-			env: {...process.env},
 		});
-		child.stdout?.resume();
-		child.stderr?.resume();
-
-		child.on('close', code => {
-			const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-			setRunningCommand(null);
-			if (code === 0) {
-				setHeaderWithTimeout(`✓ ${kb.name} (${elapsed}s)`, 5000);
-			} else {
-				setHeaderWithTimeout(`✗ ${kb.name} failed (exit ${code})`, 5000);
-			}
-		});
-
-		child.on('error', err => {
-			setRunningCommand(null);
-			log.error(`Keybinding command failed: ${err.message}`, err);
-			setHeaderWithTimeout(`✗ ${kb.name}: ${err.message.slice(0, 40)}`, 5000);
-		});
-
-		child.unref();
 	};
 
 	// Only one popup at a time, and "at a time" lasts until its action has
@@ -2244,27 +2240,24 @@ export default function App({
 					if (pending.name && pending.inputIsIssueKey)
 						claimIssueInBackground(pending.name);
 					log.info(`Starting idow for pending session: ${pending.name}`);
-					const result = await runWorkspaceSetup(
-						path.join(SCRIPTS_DIR, 'idow'),
-						buildNewSessionArgs(pending.idowArg, {
-							profileName: pending.profileName,
-							agentProfileName: pending.agentProfileName,
-							inputIsIssueKey: pending.inputIsIssueKey,
-						}),
-						{
-							cwd: getRepoRoot(),
-							env: buildSpawnEnv(
-								getRepoRoot(),
-								getMainRepoRoot(),
-								backend.name,
-							),
-						},
-					);
-					if (result.code !== 0) {
+					const idow = path.join(SCRIPTS_DIR, 'idow');
+					const idowArgs = buildNewSessionArgs(pending.idowArg, {
+						profileName: pending.profileName,
+						agentProfileName: pending.agentProfileName,
+						inputIsIssueKey: pending.inputIsIssueKey,
+					});
+					const result = await runProcess(idow, idowArgs, {
+						cwd: getRepoRoot(),
+						env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+						detached: true,
+					});
+					if (!succeeded(result)) {
+						if (result.kind !== 'exited' && result.kind !== 'signaled')
+							throw new ProcessError(idow, idowArgs, result);
 						throw new Error(
 							result.stderr.trim() ||
 								result.stdout.match(/Error: .*/)?.[0] ||
-								`idow exited with ${result.signal ?? `code ${result.code}`}`,
+								`idow exited with ${result.kind === 'signaled' ? result.signal : `code ${result.code}`}`,
 						);
 					}
 					// Description routes only acquire an issue key once idow creates it.
@@ -2795,30 +2788,24 @@ export default function App({
 
 		showHeaderMessage(`Opening ${space.name}...`);
 
-		const child = spawnQuietCommand(
-			path.join(SCRIPTS_DIR, 'idow'),
-			buildOpenWorkspaceArgs(space.name),
-			{
-				detached: true,
-				cwd: getRepoRoot(),
-				env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
-			},
-		);
-
-		child.on('close', code => {
-			if (code !== 0 && code !== null) {
-				setHeaderWithTimeout(`Open failed (exit ${code})`, 3000);
+		const idow = path.join(SCRIPTS_DIR, 'idow');
+		const idowArgs = buildOpenWorkspaceArgs(space.name);
+		void runProcess(idow, idowArgs, {
+			detached: true,
+			output: 'ignore',
+			cwd: getRepoRoot(),
+			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+		}).then(result => {
+			if (result.kind === 'not-found' || result.kind === 'spawn-failed') {
+				const error = new ProcessError(idow, idowArgs, result);
+				log.error(`Failed to open workspace: ${error.message}`, error);
+				setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
+			} else if (result.kind === 'exited' && result.code !== 0) {
+				setHeaderWithTimeout(`Open failed (exit ${result.code})`, 3000);
 			} else {
 				setHeaderWithTimeout(`Opened ${space.name}`, 3000);
 			}
 		});
-
-		child.on('error', err => {
-			log.error(`Failed to open workspace: ${err.message}`, err);
-			setHeaderWithTimeout(`Failed: ${err.message.slice(0, 40)}`, 5000);
-		});
-
-		child.unref();
 	};
 
 	// Handle new session creation.

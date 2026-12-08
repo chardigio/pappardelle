@@ -1,14 +1,11 @@
 import {Buffer} from 'node:buffer';
-import {execFile} from 'node:child_process';
 import os from 'node:os';
 import type {Dirent} from 'node:fs';
 import fs, {type FileHandle} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {getRepoRoot} from './config.ts';
 import {typedText, type KeyPress} from './key-press.ts';
-
-const run = promisify(execFile);
+import {runProcess, succeeded} from './subprocess.ts';
 
 /**
  * Slash-command autocomplete for the "+ New Session" prompt.
@@ -524,18 +521,14 @@ async function gitCommonDir(dir: string): Promise<string | undefined> {
 		}
 	}
 
-	try {
-		const {stdout} = await run('git', [
-			'-C',
-			existing,
-			'rev-parse',
-			'--path-format=absolute',
-			'--git-common-dir',
-		]);
-		return stdout.trim() || undefined;
-	} catch {
-		return undefined;
-	}
+	const result = await runProcess('git', [
+		'-C',
+		existing,
+		'rev-parse',
+		'--path-format=absolute',
+		'--git-common-dir',
+	]);
+	return (succeeded(result) && result.stdout.trim()) || undefined;
 }
 
 /**

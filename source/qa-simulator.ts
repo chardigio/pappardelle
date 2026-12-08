@@ -1,18 +1,11 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from './logger.ts';
 import {isSimctlUnavailableError} from './simctl-check.ts';
+import {commandNotFound, failedStderr, readProcess} from './subprocess.ts';
 
 const log = createLogger('qa-simulator');
-const execFileAsync = promisify(execFile);
 type SimctlRunner = (args: string[], timeout: number) => Promise<string>;
-const runSimctl: SimctlRunner = async (args, timeout) => {
-	const {stdout} = await execFileAsync('xcrun', ['simctl', ...args], {
-		encoding: 'utf-8',
-		timeout,
-	});
-	return stdout;
-};
+const runSimctl: SimctlRunner = async (args, timeout) =>
+	readProcess('xcrun', ['simctl', ...args], {timeoutMs: timeout});
 
 export class QaSimulatorCleanup {
 	private readonly pending = new Map<string, (success: boolean) => void>();
@@ -92,11 +85,7 @@ export class QaSimulatorCleanup {
 			};
 			return Object.values(data.devices).flat();
 		} catch (err) {
-			const error = err as NodeJS.ErrnoException & {stderr?: string};
-			if (
-				error.code === 'ENOENT' ||
-				isSimctlUnavailableError(error.stderr ?? '')
-			) {
+			if (commandNotFound(err) || isSimctlUnavailableError(failedStderr(err))) {
 				// Recheck later so installing/selecting Xcode does not require restarting the UI.
 				this.unavailableUntil = this.now() + 60_000;
 				return [];

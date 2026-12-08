@@ -1,16 +1,13 @@
 // Linear issue tracker provider — wraps linctl CLI
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {commandNotFound, readProcess} from '../subprocess.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerProviderName,
 } from './types.ts';
-
-const execFileAsync = promisify(execFile);
 
 const log = createLogger('linear-provider');
 const CACHE_TTL_MS = 60_000; // 60 seconds
@@ -51,14 +48,6 @@ function parseLinearIssue(raw: Record<string, unknown>): TrackerIssue {
 export const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
 
-export function isEnoent(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		'code' in err &&
-		(err as NodeJS.ErrnoException).code === 'ENOENT'
-	);
-}
-
 async function defaultSleep(ms: number): Promise<void> {
 	return new Promise(resolve => {
 		setTimeout(resolve, ms);
@@ -68,7 +57,7 @@ async function defaultSleep(ms: number): Promise<void> {
 export type CliExecutor = (
 	command: string,
 	args: string[],
-	options: {encoding: BufferEncoding; timeout: number},
+	options: {timeoutMs: number},
 ) => Promise<string>;
 
 export type SleepFn = (ms: number) => Promise<void>;
@@ -111,12 +100,7 @@ export class LinearProvider implements IssueTrackerProvider {
 		stateColorCache?: StateColorCache,
 		graphql?: LinearGraphQLClient,
 	) {
-		this.execCli =
-			execCli ??
-			(async (cmd, args, opts) => {
-				const {stdout} = await execFileAsync(cmd, args, opts);
-				return stdout;
-			});
+		this.execCli = execCli ?? readProcess;
 		this.sleepFn = sleepFn ?? defaultSleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.graphql = graphql;
@@ -145,7 +129,7 @@ export class LinearProvider implements IssueTrackerProvider {
 				const output = await this.execCli(
 					'linctl',
 					['issue', 'get', issueKey, '--json'],
-					{encoding: 'utf-8', timeout: 10_000},
+					{timeoutMs: 10_000},
 				);
 				const raw = JSON.parse(output) as Record<string, unknown>;
 				const issue = parseLinearIssue(raw);
@@ -154,7 +138,7 @@ export class LinearProvider implements IssueTrackerProvider {
 				log.debug(`Fetched issue ${issueKey}: ${issue.title}`);
 				return issue;
 			} catch (err) {
-				if (isEnoent(err)) {
+				if (commandNotFound(err)) {
 					this.linctlMissing = true;
 					log.warn(
 						'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
@@ -287,7 +271,7 @@ export class LinearProvider implements IssueTrackerProvider {
 				const output = await this.execCli(
 					'linctl',
 					['issue', 'list', ...assigneeArgs, '--state', status, '--json'],
-					{encoding: 'utf-8', timeout: 15_000},
+					{timeoutMs: 15_000},
 				);
 				const parsed = JSON.parse(output) as unknown;
 				const rawList = Array.isArray(parsed)
@@ -307,7 +291,7 @@ export class LinearProvider implements IssueTrackerProvider {
 					}
 				}
 			} catch (err) {
-				if (isEnoent(err)) {
+				if (commandNotFound(err)) {
 					this.linctlMissing = true;
 					log.warn(
 						'linctl binary not found on PATH — Linear issue listing disabled.',
@@ -344,11 +328,11 @@ export class LinearProvider implements IssueTrackerProvider {
 				await this.execCli(
 					'linctl',
 					['comment', 'create', issueKey, '--body', body],
-					{encoding: 'utf-8', timeout: 30_000},
+					{timeoutMs: 30_000},
 				);
 				return true;
 			} catch (err) {
-				if (isEnoent(err)) {
+				if (commandNotFound(err)) {
 					this.linctlMissing = true;
 					log.warn(
 						'linctl binary not found on PATH — Linear comment posting disabled.',

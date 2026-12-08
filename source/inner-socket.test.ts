@@ -190,7 +190,7 @@ test('terminal-browser runs on its own pane tty, outside the proxy', () => {
 
 /**
  * A command handed to tmux with no socket named, whatever starts tmux:
- * `'tmux', ['has-session'` (spawnSync, execFile, runProcess) or one argv,
+ * `'tmux', ['has-session'` (spawnSync, runProcess, readProcess) or one argv,
  * `['tmux', 'has-session'`.
  */
 function bareTmux(...command: string[]): RegExp {
@@ -204,7 +204,7 @@ function bareTmux(...command: string[]): RegExp {
 test('the bare tmux guards see each way of starting tmux', () => {
 	for (const call of [
 		"spawnSync('tmux', ['has-session', '-t', name])",
-		"execFile('tmux', [\n\t'has-session',",
+		"readProcess('tmux', [\n\t'has-session',",
 		"await runProcess('tmux', ['has-session'])",
 		'spawn(["tmux", "has-session"])',
 	])

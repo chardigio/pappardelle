@@ -1,10 +1,7 @@
-import {execFile} from 'node:child_process';
 import process from 'node:process';
-import {promisify} from 'node:util';
 import type {CliRenderer, PasteEvent} from '@opentui/core';
+import {readProcess} from './subprocess.ts';
 import {tmuxArgv} from './tmux-argv.ts';
-
-const run = promisify(execFile);
 
 /** Window option naming the pane the pointer last moved over, and when. */
 export const POINTER_OPTION = '@pappardelle_pointer';
@@ -59,7 +56,7 @@ export function routeDrops(
 	}: {socket: string; paneId: string; isFocused: boolean},
 ): void {
 	const tmux = async (args: string[]) =>
-		run('tmux', tmuxArgv(['-S', socket, ...args]), {encoding: 'utf8'});
+		readProcess('tmux', tmuxArgv(['-S', socket, ...args]));
 
 	let isFocused = initiallyFocused;
 	renderer.on('focus', () => {
@@ -143,7 +140,7 @@ export function routeDrops(
 			paneId,
 			`#{${POINTER_OPTION}}`,
 		]).catch(() => undefined);
-		const record = parsePointerRecord(result?.stdout.trim() ?? '');
+		const record = parsePointerRecord(result?.trim() ?? '');
 		if (!record || Date.now() - record.at > POINTER_FRESH_MS) return undefined;
 		return record.paneId;
 	}

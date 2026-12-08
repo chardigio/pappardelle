@@ -1,5 +1,4 @@
 import {Buffer} from 'node:buffer';
-import {execFile} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {
 	existsSync,
@@ -9,7 +8,7 @@ import {
 	rmSync,
 } from 'node:fs';
 import path from 'node:path';
-import {isDeepStrictEqual, promisify} from 'node:util';
+import {isDeepStrictEqual} from 'node:util';
 import {
 	ProgramStatusStore,
 	TerminalStatusParser,
@@ -19,20 +18,18 @@ import {
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
+import {readProcess} from './subprocess.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
-const execute = promisify(execFile);
 const log = createLogger('program-status');
 export const STATUS_MONITOR_OPTION = '@pappardelle_status_generation';
 export const STATUS_PANE_OPTION = '@pappardelle_status_pane';
 export type StatusTmuxRunner = (args: string[]) => Promise<string>;
-export const runStatusTmux: StatusTmuxRunner = async args => {
-	const result = await execute('tmux', tmuxArgv(args), {
-		timeout: 5000,
-		maxBuffer: 1024 * 1024,
+export const runStatusTmux: StatusTmuxRunner = async args =>
+	readProcess('tmux', tmuxArgv(args), {
+		timeoutMs: 5000,
+		maxOutputBytes: 1024 * 1024,
 	});
-	return result.stdout;
-};
 
 export function statusSocket(env: NodeJS.ProcessEnv = process.env): string {
 	return env['PAPPARDELLE_TMUX_SOCKET'] ?? 'pappardelle_inner';

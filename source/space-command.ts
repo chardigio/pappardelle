@@ -2,8 +2,7 @@
 // the stores, so agents, hooks and scripts stop deriving session names,
 // worktree paths and state file locations from the issue key themselves.
 
-import {execFile} from 'node:child_process';
-import {parseArgs, promisify} from 'node:util';
+import {parseArgs} from 'node:util';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	AgentFactsLookup,
@@ -28,6 +27,7 @@ import {
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
+import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 const STATUS_FIELDS = [
@@ -597,15 +597,12 @@ export async function runSpaceCommand(
 	return usage(deps);
 }
 
-const exec = promisify(execFile);
-
 export async function gitBranch(directory: string): Promise<string | null> {
 	try {
 		return await readCurrentBranch(async args => {
-			const {stdout} = await exec('git', args, {
+			const stdout = await readProcess('git', args, {
 				cwd: directory,
-				encoding: 'utf8',
-				timeout: 5000,
+				timeoutMs: 5000,
 			});
 			return stdout.trim();
 		});

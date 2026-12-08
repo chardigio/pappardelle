@@ -3,10 +3,8 @@
 // the shape of the sous-chef's old gather-spaces.sh, which the board reads,
 // and adds title, prUrl and git.
 
-import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {
 	statusInfo,
 	type ClaudeStatus,
@@ -26,9 +24,8 @@ import {
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
 import {getIssues} from './tracker.ts';
+import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
-
-const execFileAsync = promisify(execFile);
 
 export interface GitSummary {
 	base: string;
@@ -368,11 +365,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-	const {stdout} = await execFileAsync('git', args, {
-		cwd,
-		timeout: 5000,
-		encoding: 'utf8',
-	});
+	const stdout = await readProcess('git', args, {cwd, timeoutMs: 5000});
 	return stdout.trim();
 }
 

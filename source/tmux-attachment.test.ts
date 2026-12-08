@@ -12,6 +12,7 @@ import {join} from 'node:path';
 import {newSpaceIdentity, sessionNamesFor} from './space-identity.ts';
 import {statusSocket} from './program-status-monitor.ts';
 import {test, expect, beforeAll, afterAll, beforeEach} from 'bun:test';
+import {exitError} from '../test/helpers/process-error.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {LatestTask} from './latest-task.ts';
@@ -949,10 +950,7 @@ test('a first switch to a workspace without sessions falls back without reportin
 	const run: AsyncTmuxRunner = async args => {
 		const output = await fake.run(args);
 		if (isSwitchBatch(args)) {
-			throw Object.assign(new Error('Command failed'), {
-				code: 1,
-				stderr: "can't find session: agent-TEST-B\n",
-			});
+			throw exitError("can't find session: agent-TEST-B\n");
 		}
 
 		return output;
@@ -977,10 +975,7 @@ test('a switch whose viewer client left with its ended session falls back withou
 	const run: AsyncTmuxRunner = async args => {
 		const output = await fake.run(args);
 		if (isSwitchBatch(args)) {
-			throw Object.assign(new Error('Command failed'), {
-				code: 1,
-				stderr: "can't find client: /dev/pts/9\n",
-			});
+			throw exitError("can't find client: /dev/pts/9\n");
 		}
 
 		return output;
@@ -1003,7 +998,7 @@ test('a missing companion session says the companion, not the agent, is not runn
 			(args.includes('has-session') || args.includes('new-session')) &&
 			args.some(arg => arg.includes(companion))
 		)
-			throw Object.assign(new Error('companion failed'), {code: 1});
+			throw exitError();
 		return fake.run(args);
 	};
 	clearCurrentlyViewingSpace();
@@ -1025,10 +1020,7 @@ test('a missing companion session says the companion, not the agent, is not runn
 
 test('an absent inner server displays no-session state without hiding real client-query errors', async () => {
 	const fake = fakeTmux();
-	const missing = Object.assign(new Error('no server'), {
-		code: 1,
-		stderr: 'no server running on /tmp/fixture',
-	});
+	const missing = exitError('no server running on /tmp/fixture');
 	const run: AsyncTmuxRunner = async args => {
 		if (args.includes('has-session') || args.includes('list-clients'))
 			throw missing;
@@ -1058,11 +1050,7 @@ test('an absent inner server displays no-session state without hiding real clien
 	).toBe(false);
 	clearCurrentlyViewingSpace();
 	const denied: AsyncTmuxRunner = async args => {
-		if (args.includes('list-clients'))
-			throw Object.assign(new Error('permission denied'), {
-				code: 1,
-				stderr: 'Permission denied',
-			});
+		if (args.includes('list-clients')) throw exitError('Permission denied');
 		return fake.run(args);
 	};
 	expect(
@@ -1460,7 +1448,7 @@ function tmuxMissingSessions(...missing: string[]) {
 			args.includes('has-session') &&
 			args.some(arg => missing.some(session => arg.includes(session)))
 		)
-			throw Object.assign(new Error('no session'), {code: 1});
+			throw exitError();
 		return fake.run(args);
 	};
 	return {calls: fake.calls, run};

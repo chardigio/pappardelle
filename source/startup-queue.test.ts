@@ -2,7 +2,6 @@ import {setImmediate as nextTurn} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
-import {runWorkspaceSetup} from './workspace-startup.ts';
 
 function gate() {
 	let release = () => {};
@@ -42,47 +41,20 @@ test('burst startups yield between launches and never exceed two active setups',
 	expect(peak).toBe(2);
 });
 
-test('failed process creation releases a queue slot without registering success', async () => {
+test('a failed setup releases its queue slot', async () => {
 	const queue = new StartupQueue(1);
-	const completed: string[] = [];
-	const failed = queue.enqueue(async () => {
-		await runWorkspaceSetup('/missing/pappardelle-idow', [], {});
-		completed.push('missing');
-	});
-	const failure = rejectionOf(failed);
+	const failure = rejectionOf(
+		queue.enqueue(async () => {
+			throw new Error('idow exited with code 7');
+		}),
+	);
+	let ranNext = false;
 	const next = queue.enqueue(async () => {
-		const result = await runWorkspaceSetup(
-			process.execPath,
-			['-e', 'process.stdout.write("ready"); process.stderr.write("detail");'],
-			{},
-		);
-		expect(result).toStrictEqual({
-			code: 0,
-			signal: null,
-			stdout: 'ready',
-			stderr: 'detail',
-		});
-		completed.push('next');
+		ranNext = true;
 	});
-	expect(await failure).toHaveProperty('code', 'ENOENT');
+	expect(await failure).toHaveProperty('message', 'idow exited with code 7');
 	await next;
-	expect(completed).toStrictEqual(['next']);
-});
-
-test('setup failures and signals are distinguishable from successful completion', async () => {
-	const failed = await runWorkspaceSetup(
-		process.execPath,
-		['-e', 'process.exitCode = 7;'],
-		{},
-	);
-	expect(failed.code).toBe(7);
-	const killed = await runWorkspaceSetup(
-		process.execPath,
-		['-e', 'process.kill(process.pid, "SIGTERM");'],
-		{},
-	);
-	expect(killed.code).toBe(null);
-	expect(killed.signal).toBe('SIGTERM');
+	expect(ranNext).toBe(true);
 });
 
 test('stopping the queue drops pending launches and lets active setup finish', async () => {

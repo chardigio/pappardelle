@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {notFoundError} from '../test/helpers/process-error.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
@@ -31,12 +32,6 @@ function makeIssueJson(
 			nodes: (labels ?? []).map(name => ({name})),
 		},
 	});
-}
-
-function makeEnoentError(): Error & {code: string} {
-	const err = new Error('spawn linctl ENOENT') as Error & {code: string};
-	err.code = 'ENOENT';
-	return err;
 }
 
 // No-op sleep so tests don't wait
@@ -181,7 +176,7 @@ test('getIssue with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('linctl');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -195,7 +190,7 @@ test('getIssue with ENOENT — subsequent calls return cached without CLI call',
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('linctl');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -352,7 +347,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		throw notFoundError('linctl');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -656,7 +651,7 @@ test('searchAssignedIssues deduplicates issues across statuses', async () => {
 
 test('searchAssignedIssues returns empty array when linctlMissing', async () => {
 	const exec: CliExecutor = async () => {
-		throw makeEnoentError();
+		throw notFoundError('linctl');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());

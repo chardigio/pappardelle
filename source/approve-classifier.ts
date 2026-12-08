@@ -5,11 +5,16 @@
 // what leaves the space. A check that fails to run says so, rather than no,
 // so the prompt waits for another try instead of being declined.
 
-import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type {ApprovalVerdict} from './approve-policy.ts';
 import type {ApprovalClassifierConfig} from './config.ts';
+import {
+	commandFailedMessage,
+	runProcess,
+	succeeded,
+	type ProcessOutcome,
+} from './subprocess.ts';
 
 export type ClassifierVerdict =
 	| ApprovalVerdict
@@ -34,7 +39,7 @@ export type SpawnClassifier = (
 	args: string[],
 	input: string,
 	timeoutMs: number,
-) => Promise<{status: number | null; stdout: string}>;
+) => Promise<ProcessOutcome>;
 
 export type ClassifierBackend = 'claude' | 'agy';
 
@@ -152,14 +157,6 @@ export function parseClassifierOutput(stdout: string): ClassifierVerdict {
 	return {kind: 'unavailable', reason: 'the approval check gave no answer'};
 }
 
-function isEnoent(error: unknown): boolean {
-	return Boolean(
-		error &&
-		typeof error === 'object' &&
-		(error as NodeJS.ErrnoException).code === 'ENOENT',
-	);
-}
-
 /**
  * Resolve a classifier command to its backend, or null when unsupported.
  * Rejects relative paths with separators because the classifier runs in `tmpdir()`.
@@ -199,27 +196,40 @@ async function runOnce(
 	call: ClassifierCall,
 	spawnFn: SpawnClassifier,
 ): Promise<{verdict: ClassifierVerdict; enoent: boolean}> {
-	let result;
-	try {
-		result = await spawnFn(call.command, call.args, call.stdin, TIMEOUT_MS);
-	} catch (error) {
-		return {
-			verdict: {
-				kind: 'unavailable',
-				reason: `the approval check didn't run: ${(error as Error).message}`,
-			},
-			enoent: isEnoent(error),
-		};
-	}
+	const result = await spawnFn(call.command, call.args, call.stdin, TIMEOUT_MS);
+	if (succeeded(result))
+		return {verdict: parseClassifierOutput(result.stdout), enoent: false};
+	const didNotRun = (why: string): ClassifierVerdict => ({
+		kind: 'unavailable',
+		reason: `the approval check didn't run: ${why}`,
+	});
+	switch (result.kind) {
+		case 'not-found':
+		case 'spawn-failed': {
+			return {
+				verdict: didNotRun(
+					commandFailedMessage(call.command, call.args, result),
+				),
+				enoent: result.kind === 'not-found',
+			};
+		}
 
-	if (result.status !== 0) {
-		return {
-			verdict: {kind: 'unavailable', reason: 'the approval check failed'},
-			enoent: false,
-		};
-	}
+		case 'timed-out': {
+			return {
+				verdict: didNotRun(`timed out after ${TIMEOUT_MS / 1000}s`),
+				enoent: false,
+			};
+		}
 
-	return {verdict: parseClassifierOutput(result.stdout), enoent: false};
+		case 'exited':
+		case 'signaled':
+		case 'output-too-large': {
+			return {
+				verdict: {kind: 'unavailable', reason: 'the approval check failed'},
+				enoent: false,
+			};
+		}
+	}
 }
 
 async function runWithRetry(
@@ -284,35 +294,14 @@ export const spawnClassifier: SpawnClassifier = async (
 	input,
 	timeoutMs,
 ) =>
-	new Promise((resolve, reject) => {
-		const env = Object.fromEntries(
+	runProcess(command, args, {
+		cwd: tmpdir(),
+		env: Object.fromEntries(
 			Object.entries(process.env).filter(
 				([name]) =>
 					!name.startsWith('PAPPARDELLE_') && !name.startsWith('TMUX'),
 			),
-		);
-		const child = spawn(command, args, {
-			cwd: tmpdir(),
-			env,
-			stdio: ['pipe', 'pipe', 'ignore'],
-		});
-		// Settles on the deadline itself: a child that keeps stdout open would
-		// otherwise hold the answer past it.
-		const timer = setTimeout(() => {
-			child.kill();
-			reject(new Error(`timed out after ${timeoutMs / 1000}s`));
-		}, timeoutMs);
-		let stdout = '';
-		child.stdout.on('data', (chunk: Uint8Array) => {
-			stdout += String(chunk);
-		});
-		child.on('error', error => {
-			clearTimeout(timer);
-			reject(error);
-		});
-		child.on('close', status => {
-			clearTimeout(timer);
-			resolve({status, stdout});
-		});
-		child.stdin.end(input);
+		),
+		input,
+		timeoutMs,
 	});
