@@ -127,8 +127,13 @@ try {
 			);
 			assert.ok(!listOpenSpaces(daos.registry).includes(key));
 		}
-		// Revocation is synchronous, and the daemon forgets the snapshot after.
-		assert.ok(!existsSync(lease), `${mode} revokes the lease`);
+		// The reaper revokes the lease after it returns, and the daemon forgets
+		// the snapshot after that.
+		await untilSeen(
+			async () => existsSync(lease),
+			exists => !exists,
+			`${mode} revokes the lease`,
+		);
 		await untilSeen(
 			async () => harness.heldSnapshots(repo, key),
 			held => held === 0,
@@ -197,7 +202,11 @@ try {
 		cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
 		1,
 	);
-	assert.ok(!existsSync(lease));
+	await untilSeen(
+		async () => existsSync(lease),
+		exists => !exists,
+		'retried orphan cleanup revokes the lease',
+	);
 	await untilSeen(
 		async () => harness.heldSnapshots(repo, key),
 		held => held === 0,
