@@ -517,6 +517,20 @@ test('--line-cook on a space whose agent is running says when that agent takes u
 	expect(daos.spaceState.read('test-abc')?.lineCook).toBe(true);
 });
 
+// An agent profile that takes no first prompt is handed no skill to name.
+test('--line-cook on a running agent whose agent profile takes no launch prompt names nothing to run in it', async () => {
+	const fixture = setup(true);
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({agent_profiles: {pi: {command: 'pi'}}, agent_profile: 'pi'}),
+	);
+	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+
+	expect(await fixture.run({lineCook: true})).toContain(
+		'test-abc is a line cook. Its running agent takes up the flow at its next launch.\n',
+	);
+});
+
 // Nothing launches, so the prompt named is the one the running agent takes.
 test("--agent-profile not applied to a running line cook leaves the messages on its own agent's prompt", async () => {
 	const running = (config: Record<string, unknown> = {}) => {
