@@ -24,12 +24,6 @@ const ACLI_VIEW_FIELDS = 'summary,status,project,labels';
 const ACLI_SEARCH_FIELDS =
 	'issuetype,key,assignee,priority,status,summary,labels';
 
-async function defaultSleep(ms: number): Promise<void> {
-	return new Promise(resolve => {
-		setTimeout(resolve, ms);
-	});
-}
-
 interface CacheEntry {
 	issue: TrackerIssue | null;
 	timestamp: number;
@@ -159,7 +153,7 @@ export class JiraProvider implements IssueTrackerProvider {
 		// Strip trailing slash
 		this.baseUrl = baseUrl.replace(/\/+$/, '');
 		this.execCli = execCli ?? readProcess;
-		this.sleepFn = sleepFn ?? defaultSleep;
+		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 	}
 

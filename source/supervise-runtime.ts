@@ -392,11 +392,7 @@ export function defaultSuperviseDeps(
 		backend: backendName,
 		railTools: backend.railTools,
 		now,
-		async sleep(ms) {
-			await new Promise(resolve => {
-				setTimeout(resolve, ms);
-			});
-		},
+		sleep: Bun.sleep,
 		async waitForStatusChange(ms) {
 			await firstChange(listener => {
 				const stopHooks = claudeStatus.watch(listener);

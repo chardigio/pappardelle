@@ -207,11 +207,7 @@ export function railToolsFor(
 					console.log(line);
 				},
 				now: () => new Date(),
-				async sleep(ms) {
-					await new Promise(resolve => {
-						setTimeout(resolve, ms);
-					});
-				},
+				sleep: Bun.sleep,
 			});
 		}
 

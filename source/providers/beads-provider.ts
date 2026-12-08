@@ -31,12 +31,6 @@ const NON_WORK_TYPES = [
 	'epic,convoy,molecule,event,merge-request',
 ];
 
-async function defaultSleep(ms: number): Promise<void> {
-	return new Promise(resolve => {
-		setTimeout(resolve, ms);
-	});
-}
-
 interface CacheEntry {
 	issue: TrackerIssue | null;
 	timestamp: number;
@@ -211,7 +205,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 		resolveCwd?: () => string,
 	) {
 		this.execCli = execCli ?? readProcess;
-		this.sleepFn = sleepFn ?? defaultSleep;
+		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.resolveCwd = resolveCwd ?? getMainRepoRoot;
 	}
