@@ -15,7 +15,7 @@ import {
 	type OuterTmuxRunner,
 } from './tmux.ts';
 import {shellQuote} from './shell-quote.ts';
-import {startDetached} from './subprocess.ts';
+import {exitCode, startDetached} from './subprocess.ts';
 import {
 	listRunningTuis,
 	listSessionNames,
@@ -221,7 +221,7 @@ export function defaultRestartCommandDeps(): RestartCommandDeps {
 		onInnerServer: isOnInnerServer(process.env),
 		inTmux: isInTmux(),
 		attach(sessionName) {
-			return attachOuterSession(sessionName).status ?? 1;
+			return exitCode(attachOuterSession(sessionName)) ?? 1;
 		},
 		runDetached(steps) {
 			const script = steps

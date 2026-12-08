@@ -190,8 +190,8 @@ test('terminal-browser runs on its own pane tty, outside the proxy', () => {
 
 /**
  * A command handed to tmux with no socket named, whatever starts tmux:
- * `'tmux', ['has-session'` (spawnSync, runProcess, readProcess) or one argv,
- * `['tmux', 'has-session'`.
+ * `'tmux', ['has-session'` (runProcess, readProcess, runProcessSync) or one
+ * argv, `['tmux', 'has-session'`.
  */
 function bareTmux(...command: string[]): RegExp {
 	const words = command.map(word => `['"]${word}['"]`);
@@ -203,16 +203,16 @@ function bareTmux(...command: string[]): RegExp {
 
 test('the bare tmux guards see each way of starting tmux', () => {
 	for (const call of [
-		"spawnSync('tmux', ['has-session', '-t', name])",
+		"runProcessSync('tmux', ['has-session', '-t', name])",
 		"readProcess('tmux', [\n\t'has-session',",
 		"await runProcess('tmux', ['has-session'])",
 		'spawn(["tmux", "has-session"])',
 	])
 		expect(call).toMatch(bareTmux('has-session'));
-	expect("spawnSync('tmux', ['new-session', '-d', '-s'").toMatch(
+	expect("runProcessSync('tmux', ['new-session', '-d', '-s'").toMatch(
 		bareTmux('new-session', '-d'),
 	);
-	expect("spawnSync('tmux', innerTmuxArgs(['has-session'").not.toMatch(
+	expect("runProcessSync('tmux', innerTmuxArgs(['has-session'").not.toMatch(
 		bareTmux('has-session'),
 	);
 });

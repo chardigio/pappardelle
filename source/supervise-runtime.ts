@@ -2,7 +2,6 @@
 // timers and environment. Read once here, so the verbs stay testable.
 
 import {postToSession, sessionInboxFromEnv} from './session-inbox.ts';
-import {spawnSync} from 'node:child_process';
 import {readFileSync, realpathSync} from 'node:fs';
 import {homedir, tmpdir, userInfo} from 'node:os';
 import path from 'node:path';
@@ -29,6 +28,7 @@ import {
 	ProcessError,
 	processFailure,
 	runProcess,
+	runProcessSync,
 	startDetached,
 	succeeded,
 } from './subprocess.ts';
@@ -217,12 +217,14 @@ function tempRoots(): string[] {
 }
 
 function defaultBranch(worktree: string): string | null {
-	const result = spawnSync(
-		'git',
-		['-C', worktree, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
-		{encoding: 'utf8'},
-	);
-	return result.status === 0
+	const result = runProcessSync('git', [
+		'-C',
+		worktree,
+		'symbolic-ref',
+		'--short',
+		'refs/remotes/origin/HEAD',
+	]);
+	return succeeded(result)
 		? result.stdout.trim().replace(/^origin\//, '') || null
 		: null;
 }

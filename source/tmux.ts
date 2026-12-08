@@ -1,6 +1,5 @@
 // Tmux session attachment for pappardelle
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
-import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
@@ -13,6 +12,7 @@ import {
 	failedStderr,
 	readProcess,
 	runProcess,
+	runProcessSync,
 	succeeded,
 	type ProcessOutcome,
 } from './subprocess.ts';
@@ -1286,6 +1286,17 @@ export function tmuxResult(outcome: ProcessOutcome): TmuxResult {
 	}
 }
 
+/**
+ * The blocking runners' answer. Their callers print why tmux gave no status,
+ * so one that ran out of time says so.
+ */
+export function blockingTmuxResult(outcome: ProcessOutcome): TmuxResult {
+	const result = tmuxResult(outcome);
+	return outcome.kind === 'timed-out'
+		? {...result, error: new Error('spawnSync tmux ETIMEDOUT')}
+		: result;
+}
+
 export function tmuxFailure(result: TmuxResult): string {
 	return (
 		result.stderr?.trim() ||
@@ -1298,22 +1309,15 @@ function spawnTmuxRunner(
 	toArgv: (args: readonly string[]) => string[],
 	env?: () => NodeJS.ProcessEnv,
 ): OuterTmuxRunner {
-	return (args, input) => {
-		const r = spawnSync('tmux', tmuxArgv(toArgv(args)), {
-			cwd: TMUX_SERVER_CWD,
-			encoding: 'utf-8',
-			input,
-			timeout: 5000,
-			stdio: ['pipe', 'pipe', 'pipe'],
-			env: env?.(),
-		});
-		return {
-			error: r.error,
-			status: r.status,
-			stdout: r.stdout ?? '',
-			stderr: r.stderr ?? '',
-		};
-	};
+	return (args, input) =>
+		blockingTmuxResult(
+			runProcessSync('tmux', tmuxArgv(toArgv(args)), {
+				cwd: TMUX_SERVER_CWD,
+				input,
+				timeoutMs: 5000,
+				env: env?.(),
+			}),
+		);
 }
 
 export const defaultOuterTmuxRunner = spawnTmuxRunner(args => [...args]);
@@ -1377,11 +1381,11 @@ export function outerDetachOnDestroyArgs(sessionName: string): string[] {
 	];
 }
 
-export function attachOuterSession(sessionName: string) {
-	return spawnSync(
+export function attachOuterSession(sessionName: string): ProcessOutcome {
+	return runProcessSync(
 		'tmux',
 		tmuxArgv(['attach-session', '-t', exactSessionTarget(sessionName)]),
-		{stdio: 'inherit'},
+		{stdin: 'inherit', output: 'inherit'},
 	);
 }
 

@@ -4,7 +4,6 @@
 // shown. With no terminal that reads the files, the output only goes through.
 
 import {Buffer} from 'node:buffer';
-import {spawnSync} from 'node:child_process';
 import {constants} from 'node:os';
 import process from 'node:process';
 import {GRAPHICS_FILES} from './companion-graphics-env.ts';
@@ -12,7 +11,7 @@ import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {PtyProcess, windowSize} from './pty.ts';
-import {runProcess} from './subprocess.ts';
+import {runProcess, runProcessSync} from './subprocess.ts';
 import {createLogger} from './logger.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
@@ -81,7 +80,7 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 
 // The program's own pty does its echo and line editing.
 const stty = (...modes: string[]) =>
-	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
+	runProcessSync('stty', modes, {stdin: 'inherit', output: 'ignore'});
 stty('raw', '-echo');
 
 program = new PtyProcess(

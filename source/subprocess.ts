@@ -134,6 +134,62 @@ export async function runProcess(
 		: {kind: 'exited', code: child.exitCode, ...written};
 }
 
+export type SyncProcessOptions = {
+	cwd?: string;
+	env?: NodeJS.ProcessEnv;
+	/**
+	 * The child gets SIGTERM and is waited for. One that ignores it holds the
+	 * call: a blocked process can run no timer to send SIGKILL after.
+	 */
+	timeoutMs?: number;
+	/** Written to the child's stdin, which is then closed. */
+	input?: string;
+	/** `inherit` hands the child this process's terminal to read. */
+	stdin?: 'ignore' | 'inherit';
+	/** `inherit` lets the child write to this process's terminal. */
+	output?: 'collect' | 'inherit' | 'ignore';
+};
+
+/**
+ * Runs a command and blocks until it has ended. Nothing else in this process
+ * runs meanwhile, so it is for where nothing is drawn or the child has the
+ * terminal. Never throws.
+ */
+export function runProcessSync(
+	command: string,
+	args: readonly string[],
+	options: SyncProcessOptions = {},
+): ProcessOutcome {
+	const env = options.env ?? process.env;
+	const {output = 'collect'} = options;
+	const outputTo = output === 'collect' ? 'pipe' : output;
+	let child;
+	try {
+		child = Bun.spawnSync([command, ...args], {
+			cwd: options.cwd,
+			env,
+			timeout: options.timeoutMs,
+			stdin:
+				options.input === undefined
+					? (options.stdin ?? 'ignore')
+					: Buffer.from(options.input),
+			stdout: outputTo,
+			stderr: outputTo,
+		});
+	} catch (error) {
+		return spawnFailure(error, command, env, options.cwd);
+	}
+
+	const written = {
+		stdout: child.stdout?.toString() ?? '',
+		stderr: child.stderr?.toString() ?? '',
+	};
+	if (child.exitedDueToTimeout) return {kind: 'timed-out', ...written};
+	return child.signalCode
+		? {kind: 'signaled', signal: child.signalCode as NodeJS.Signals, ...written}
+		: {kind: 'exited', code: child.exitCode, ...written};
+}
+
 const ABORTED: ProcessOutcome = {
 	kind: 'signaled',
 	signal: 'SIGTERM',

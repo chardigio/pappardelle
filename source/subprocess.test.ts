@@ -13,6 +13,7 @@ import {
 	processFailure,
 	readProcess,
 	runProcess,
+	runProcessSync,
 	startDetached,
 	startProcess,
 	textChunks,
@@ -449,6 +450,91 @@ console.log(started.kind);`,
 	});
 });
 
+test('a blocking command gets the environment as it is now, and is found on the PATH as it is now', () => {
+	const dir = tempDir('pappardelle-subprocess-sync-env-');
+	executable(
+		dir,
+		'only-on-the-new-path',
+		'printf "%s|%s" "$SET_LATER" "$STARTED_WITH"',
+	);
+	const result = inFreshProcess(
+		`import {runProcessSync} from ${JSON.stringify(moduleUrl)};
+process.env.SET_LATER = 'set';
+delete process.env.STARTED_WITH;
+process.env.PATH = ${JSON.stringify(dir)} + ':' + process.env.PATH;
+console.log(JSON.stringify(runProcessSync('only-on-the-new-path', [])));`,
+		{STARTED_WITH: 'set'},
+	);
+	expect(JSON.parse(result.stdout)).toStrictEqual({
+		kind: 'exited',
+		code: 0,
+		stdout: 'set|',
+		stderr: '',
+	});
+});
+
+test('a blocking command reports the same outcomes as one that is awaited', () => {
+	expect(
+		runProcessSync('/bin/sh', ['-c', 'printf out; printf err >&2; exit 3']),
+	).toStrictEqual({kind: 'exited', code: 3, stdout: 'out', stderr: 'err'});
+	expect(
+		runProcessSync('/bin/sh', ['-c', 'printf "%s" "$GIVEN"; pwd'], {
+			env: {GIVEN: 'set'},
+			cwd: '/',
+		}),
+	).toMatchObject({kind: 'exited', code: 0, stdout: 'set/\n'});
+	expect(
+		runProcessSync('/bin/sh', ['-c', 'printf out; kill -KILL $$']),
+	).toStrictEqual({
+		kind: 'signaled',
+		signal: 'SIGKILL',
+		stdout: 'out',
+		stderr: '',
+	});
+	expect(runProcessSync('cat', [], {input: 'héllo\n'})).toMatchObject({
+		kind: 'exited',
+		stdout: 'héllo\n',
+	});
+	expect(runProcessSync('cat', [])).toMatchObject({kind: 'exited', stdout: ''});
+	expect(
+		runProcessSync('/bin/sh', ['-c', 'printf out; printf err >&2'], {
+			output: 'ignore',
+		}),
+	).toStrictEqual({kind: 'exited', code: 0, stdout: '', stderr: ''});
+
+	const started = performance.now();
+	expect(
+		runProcessSync('/bin/sh', ['-c', 'printf out; sleep 30'], {timeoutMs: 200}),
+	).toStrictEqual({kind: 'timed-out', stdout: 'out', stderr: ''});
+	expect(performance.now() - started).toBeLessThan(5000);
+
+	expect(runProcessSync('pappardelle-no-such-command', [])).toStrictEqual({
+		kind: 'not-found',
+	});
+	const dir = tempDir('pappardelle-subprocess-sync-start-');
+	expect(runProcessSync('true', [], {cwd: path.join(dir, 'gone')}).kind).toBe(
+		'spawn-failed',
+	);
+});
+
+test('a blocking command can be handed what this process reads and writes', () => {
+	const result = spawnSync(
+		process.execPath,
+		[
+			'--input-type=module',
+			'-e',
+			`import {runProcessSync} from ${JSON.stringify(moduleUrl)};
+const result = runProcessSync('/bin/sh', ['-c', 'cat; printf err >&2'], {stdin: 'inherit', output: 'inherit'});
+console.log(JSON.stringify(result));`,
+		],
+		{encoding: 'utf8', input: 'typed\n'},
+	);
+	expect(result.stdout).toBe(
+		`typed\n${JSON.stringify({kind: 'exited', code: 0, stdout: '', stderr: ''})}\n`,
+	);
+	expect(result.stderr).toBe('err');
+});
+
 const SOURCE_DIR = import.meta.dir;
 const sourceFiles = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(SOURCE_DIR)]
 	.filter(file => !/\.test\.tsx?$/.test(file))
@@ -467,13 +553,11 @@ test('nothing outside this module calls Bun.spawn, which would not pass the envi
 	).toStrictEqual([]);
 });
 
-test('no child process is started with node:child_process outside the blocking calls', () => {
+test('nothing outside this module starts a child process with node:child_process', () => {
 	expect(
 		sourceFiles.filter(
 			file =>
-				file !== 'subprocess.ts' &&
-				!(file in BLOCKING_CALLS) &&
-				sourceOf(file).includes('child_process'),
+				file !== 'subprocess.ts' && sourceOf(file).includes('child_process'),
 		),
 	).toStrictEqual([]);
 });
@@ -483,7 +567,7 @@ test('no child process is started with node:child_process outside the blocking c
 // the terminal. A new one belongs here with its reason, or on runProcess.
 const BLOCKING_CALLS: Record<string, number> = {
 	// Read once by checkConfig, before any verb or the renderer starts.
-	'config.ts': 3,
+	'config.ts': 2,
 	// The proxy's tty must be raw before its program starts and sane before it exits.
 	'graphics-proxy-cli.ts': 1,
 	// Hands the terminal to the herdr client and waits for it.
@@ -507,11 +591,19 @@ const BLOCKING_CALLS: Record<string, number> = {
 };
 
 test('a child process blocks only where nothing is drawn or it has the terminal', () => {
-	const blocking = /\b(?:spawnSync|execFileSync|execSync)\s*\(/g;
-	expect("spawnSync('tmux', [])".match(blocking)).toHaveLength(1);
+	const imports = /^import\b[^;]*;$/gm;
+	const blocking = /\brunProcessSync\b/g;
+	const mentions = (source: string) =>
+		source.replaceAll(imports, '').match(blocking)?.length ?? 0;
+	expect(
+		mentions(
+			"import {\n\trunProcessSync,\n} from './subprocess.ts';\nconst run = runProcessSync;\nrunProcessSync('tmux', []);",
+		),
+	).toBe(2);
 	const found = Object.fromEntries(
 		sourceFiles
-			.map(file => [file, sourceOf(file).match(blocking)?.length ?? 0] as const)
+			.filter(file => file !== 'subprocess.ts')
+			.map(file => [file, mentions(sourceOf(file))] as const)
 			.filter(([, count]) => count > 0),
 	);
 	expect(found).toStrictEqual(BLOCKING_CALLS);

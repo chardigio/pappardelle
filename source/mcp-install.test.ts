@@ -23,14 +23,13 @@ function fixture(
 		serverCommand: '/shim/pappardelle',
 		run(command, args) {
 			calls.push([command, args]);
-			if (options.missing?.includes(command)) {
-				return {
-					status: null,
-					error: Object.assign(new Error('nope'), {code: 'ENOENT'}),
-				};
-			}
-
-			return {status: options.failing?.includes(command) ? 1 : 0};
+			if (options.missing?.includes(command)) return {kind: 'not-found'};
+			return {
+				kind: 'exited',
+				code: options.failing?.includes(command) ? 1 : 0,
+				stdout: '',
+				stderr: '',
+			};
 		},
 		readFile: file => files.get(file),
 		writeFile(file, content) {
