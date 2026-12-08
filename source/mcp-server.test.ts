@@ -20,7 +20,7 @@ import {
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
 import {readStations} from './space-parents-sqlite.ts';
-import {wakeNote} from './sous-chef-wake.ts';
+import {wakeNote} from './supervisor-wake.ts';
 import type {CliCall} from './mcp-tools.ts';
 import {wakeLockPath} from './tui-marker.ts';
 

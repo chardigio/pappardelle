@@ -6,10 +6,10 @@ import {FROM_PAPPARDELLE} from './question-relays.ts';
 import {
 	parseWatchAck,
 	wakeNote,
-	wakeSousChef,
+	wakeSupervisor,
 	withoutRestingPartners,
 	type WatchAck,
-} from './sous-chef-wake.ts';
+} from './supervisor-wake.ts';
 import type {SendOutcome} from './schedule.ts';
 import type {ChannelResult} from './space-message.ts';
 import type {Stations} from './station.ts';
@@ -94,7 +94,7 @@ function harness(options: {
 		logged,
 		baselines,
 		run: async () =>
-			wakeSousChef(options.supervisor ?? 'main', {
+			wakeSupervisor(options.supervisor ?? 'main', {
 				stations: () =>
 					stationsOf(Object.keys(at(options.ticks)), options.parents),
 				wakeLockHeld: async key =>
@@ -388,7 +388,7 @@ test("the chef's own draft in the sous-chef holds the note", async () => {
 test('an unreadable runtime or state database is retried', async () => {
 	const sent: string[] = [];
 	let tick = 0;
-	await wakeSousChef('main', {
+	await wakeSupervisor('main', {
 		stations: () => (tick === 2 ? null : stationsOf(['STE-59'])),
 		wakeLockHeld: async () => false,
 		async readSpaces() {
