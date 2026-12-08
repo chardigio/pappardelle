@@ -4,7 +4,6 @@
 // the process and write to stdout, which here is the MCP protocol channel.
 
 import {spawn, type ChildProcessByStdio} from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import type {Readable, Writable} from 'node:stream';
@@ -360,10 +359,10 @@ function startSousChefWake(lock: {release: () => void}): {
 	};
 }
 
-function findSousChefFile(): string | undefined {
+async function findSousChefFile(): Promise<string | undefined> {
 	try {
 		const file = path.join(getMainRepoRoot(), SOUS_CHEF_FILE);
-		return fs.existsSync(file) ? file : undefined;
+		return (await Bun.file(file).exists()) ? file : undefined;
 	} catch {
 		return undefined;
 	}
@@ -470,7 +469,7 @@ export async function runMcpServer(): Promise<void> {
 		sousChef,
 		mainTakesSendMessage,
 		wakesSousChef: wake !== null,
-		sousChefFile: sousChef && !space ? findSousChefFile() : undefined,
+		sousChefFile: sousChef && !space ? await findSousChefFile() : undefined,
 		caller: harness,
 		runCli: spawnCli(space),
 		onWatchResult: wake?.seen,

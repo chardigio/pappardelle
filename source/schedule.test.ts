@@ -1,4 +1,5 @@
 import {execFile} from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
@@ -9,6 +10,7 @@ import {storeTest} from '../test/helpers/store-test.ts';
 import {testState, type TestState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 import {draftIn, parseAgentScreen, parseAgyQuota} from './agent-screen.ts';
 import {
 	classifyAgent,
@@ -26,6 +28,7 @@ import {
 } from './schedule.ts';
 import {SqliteScheduleDao} from './schedule-sqlite.ts';
 import {
+	launchdBackend,
 	launchdPlist,
 	onCalendar,
 	systemdBackend,
@@ -579,6 +582,65 @@ test('a systemd one-shot fires at local time and unloads once it has', async () 
 		'pappardelle-a.b-ab12-2',
 	);
 	expect(onCalendar(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02 03:04:05');
+});
+
+const launchdJob: Job = {
+	kind: 'at',
+	id: 'ab12',
+	key: 'STA-1',
+	at: '',
+	message: 'hi',
+	arm: 0,
+};
+const launchdPlistName = 'dev.pappardelle.my_repo.ab12.plist';
+
+test('a launchd agent is bootstrapped from the plist written for it, in place of the one a re-arm left', async () => {
+	const home = tempDir('papp-launchd-');
+	const when = {at: new Date(2026, 10, 14, 7, 51)};
+	const file = path.join(home, 'Library', 'LaunchAgents', launchdPlistName);
+	const plist = launchdPlist(context(), launchdJob, when);
+	const bootstrapped: string[] = [];
+	const backend = launchdBackend({
+		...context(async (command, args) => {
+			expect([command, ...args]).toStrictEqual([
+				'launchctl',
+				'bootstrap',
+				'gui/501',
+				file,
+			]);
+			bootstrapped.push(fs.readFileSync(file, 'utf8'));
+			return {status: 0, stderr: ''};
+		}),
+		home,
+		uid: 501,
+	});
+
+	await backend.create(launchdJob, when);
+	fs.writeFileSync(file, `${plist}<!-- stale -->`);
+	await backend.create(launchdJob, when);
+	expect(bootstrapped).toStrictEqual([plist, plist]);
+});
+
+test('a launchd agent whose plist cannot be written is not bootstrapped', async () => {
+	const home = tempDir('papp-launchd-');
+	fs.mkdirSync(path.join(home, 'Library', 'LaunchAgents', launchdPlistName), {
+		recursive: true,
+	});
+	let ran = false;
+	const backend = launchdBackend({
+		...context(async () => {
+			ran = true;
+			return {status: 0, stderr: ''};
+		}),
+		home,
+		uid: 501,
+	});
+
+	const error = await rejectionOf<NodeJS.ErrnoException>(
+		backend.create(launchdJob, {at: new Date(2026, 10, 14, 7, 51)}),
+	);
+	expect(error.code).toBe('EISDIR');
+	expect(ran).toBe(false);
 });
 
 test('a launchd agent runs the same command on the calendar date', () => {
