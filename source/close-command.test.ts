@@ -53,7 +53,7 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 		async getIssue() {
 			return ISSUE;
 		},
-		worktreePath: key => `/wt/${key}`,
+		worktreePath: async key => `/wt/${key}`,
 		async runHooks(space) {
 			events.push(
 				`hooks ${space.name} ${space.worktreePath} ${space.trackerIssue?.identifier ?? 'no-issue'}`,
@@ -252,9 +252,10 @@ test('closing a space from inside its own herdr-core terminal hands teardown to 
 			},
 		},
 	]);
+	const {core: address} = await readBackendEnv({});
 	const runtime = herdrRuntime({
 		core,
-		address: readBackendEnv({}).core,
+		address,
 		terminalId: terminals[0]!.address,
 		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
 		events: () => core,

@@ -1,5 +1,5 @@
 import {test, expect} from 'bun:test';
-import {thrownBy} from '../test/helpers/thrown.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 import path from 'node:path';
 import type {PappardelleConfig} from './config.ts';
 import {setupTempDir, writeFiles} from '../test/helpers/config-fixtures.ts';
@@ -719,7 +719,7 @@ test('local profile overrides same-named project profile', () => {
 // loadConfigFromPaths — file-based loading tests
 // ============================================================================
 
-test('loadConfigFromPaths loads from home config only', () => {
+test('loadConfigFromPaths loads from home config only', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 team_prefix: HOME
@@ -731,7 +731,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 		});
 		expect(getTeamPrefix(config)).toBe('HOME');
@@ -741,7 +741,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths loads from project config only', () => {
+test('loadConfigFromPaths loads from project config only', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 team_prefix: STA
@@ -753,7 +753,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(getTeamPrefix(config)).toBe('STA');
@@ -763,7 +763,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths loads from local config only', () => {
+test('loadConfigFromPaths loads from local config only', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.local.yml': `version: 1
 team_prefix: LOCAL
@@ -773,7 +773,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(getTeamPrefix(config)).toBe('LOCAL');
@@ -782,7 +782,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths merges home + project', () => {
+test('loadConfigFromPaths merges home + project', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 team_prefix: HOME
@@ -804,7 +804,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -820,7 +820,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths merges all three layers', () => {
+test('loadConfigFromPaths merges all three layers', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 team_prefix: HOME
@@ -848,7 +848,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -862,21 +862,22 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths throws when no config found at any layer', () => {
+test('loadConfigFromPaths throws when no config found at any layer', async () => {
 	const {dir, cleanup} = setupTempDir({});
 	try {
-		expect(() =>
+		await rejectionOf(
 			loadConfigFromPaths({
 				homeConfigDir: path.join(dir, 'home'),
 				projectDir: path.join(dir, 'project'),
 			}),
-		).toThrow(ConfigNotFoundError);
+			ConfigNotFoundError,
+		);
 	} finally {
 		cleanup();
 	}
 });
 
-test('loadConfigFromPaths home provides profiles, project does not need them', () => {
+test('loadConfigFromPaths home provides profiles, project does not need them', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 profiles:
@@ -896,7 +897,7 @@ claude:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -910,7 +911,7 @@ claude:
 	}
 });
 
-test('loadConfigFromPaths keybindings smart-merged across layers from files', () => {
+test('loadConfigFromPaths keybindings smart-merged across layers from files', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 keybindings:
@@ -945,7 +946,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -967,7 +968,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths local can override every field from files', () => {
+test('loadConfigFromPaths local can override every field from files', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 team_prefix: STA
@@ -995,7 +996,7 @@ vcs_host:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(getTeamPrefix(config)).toBe('LOCAL');
@@ -1007,7 +1008,7 @@ vcs_host:
 	}
 });
 
-test('loadConfigFromPaths local overrides default_profile from project', () => {
+test('loadConfigFromPaths local overrides default_profile from project', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 team_prefix: STA
@@ -1026,7 +1027,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(config.default_profile).toBe('music');
@@ -1038,7 +1039,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths gracefully ignores missing home config dir', () => {
+test('loadConfigFromPaths gracefully ignores missing home config dir', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 team_prefix: STA
@@ -1048,7 +1049,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'nonexistent'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1058,7 +1059,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths home config dir uses .pappardelle.yml filename', () => {
+test('loadConfigFromPaths home config dir uses .pappardelle.yml filename', async () => {
 	// The home config file should be at ~/.pappardelle/.pappardelle.yml
 	const {dir, cleanup} = setupTempDir({
 		'.pappardelle.yml': `version: 1
@@ -1070,7 +1071,7 @@ profiles:
 	});
 	try {
 		// dir itself is the "home config dir" (like ~/.pappardelle/)
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: dir,
 		});
 		expect(getTeamPrefix(config)).toBe('HOME');
@@ -1083,7 +1084,7 @@ profiles:
 // loadConfigFromPaths — empty YAML files
 // ============================================================================
 
-test('loadConfigFromPaths accepts old init spelling in one layer and new in another', () => {
+test('loadConfigFromPaths accepts old init spelling in one layer and new in another', async () => {
 	// Regression: the both-spellings check used to run on the MERGED config, so
 	// a home config still on the deprecated spelling bricked a project that
 	// had already migrated — despite each file being individually valid.
@@ -1103,7 +1104,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1116,7 +1117,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths accepts cross-layer init spellings per profile', () => {
+test('loadConfigFromPaths accepts cross-layer init spellings per profile', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 profiles:
@@ -1133,7 +1134,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1147,7 +1148,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths lets a more specific layer on the old init spelling win', () => {
+test('loadConfigFromPaths lets a more specific layer on the old init spelling win', async () => {
 	// Layer precedence decides, not which spelling a layer uses: a project
 	// that hasn't migrated yet still overrides a home config that has.
 	const {dir, cleanup} = setupTempDir({
@@ -1169,7 +1170,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1182,7 +1183,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths rejects both init spellings on one profile in the same file', () => {
+test('loadConfigFromPaths rejects both init spellings on one profile in the same file', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 profiles:
@@ -1194,8 +1195,8 @@ profiles:
 `,
 	});
 	try {
-		const error = thrownBy(
-			() => loadConfigFromPaths({projectDir: path.join(dir, 'project')}),
+		const error = await rejectionOf(
+			loadConfigFromPaths({projectDir: path.join(dir, 'project')}),
 			ConfigValidationError,
 		);
 		expect(
@@ -1207,7 +1208,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths rejects both init spellings in the same file, naming it', () => {
+test('loadConfigFromPaths rejects both init spellings in the same file, naming it', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 initialization_command: /new
@@ -1219,8 +1220,8 @@ profiles:
 `,
 	});
 	try {
-		const error = thrownBy(
-			() => loadConfigFromPaths({projectDir: path.join(dir, 'project')}),
+		const error = await rejectionOf(
+			loadConfigFromPaths({projectDir: path.join(dir, 'project')}),
 			ConfigValidationError,
 		);
 		expect(error?.message.includes('.pappardelle.yml')).toBeTruthy();
@@ -1230,7 +1231,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths ignores empty home YAML file', () => {
+test('loadConfigFromPaths ignores empty home YAML file', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': '',
 		'project/.pappardelle.yml': `version: 1
@@ -1241,7 +1242,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1251,7 +1252,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths ignores empty project YAML file', () => {
+test('loadConfigFromPaths ignores empty project YAML file', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 team_prefix: HOME
@@ -1262,7 +1263,7 @@ profiles:
 		'project/.pappardelle.yml': '',
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1272,7 +1273,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths ignores empty local YAML file', () => {
+test('loadConfigFromPaths ignores empty local YAML file', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 team_prefix: STA
@@ -1283,7 +1284,7 @@ profiles:
 		'project/.pappardelle.local.yml': '',
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(getTeamPrefix(config)).toBe('STA');
@@ -1296,17 +1297,16 @@ profiles:
 // loadConfigFromPaths — YAML parse error handling
 // ============================================================================
 
-test('loadConfigFromPaths wraps invalid home YAML in ConfigValidationError', () => {
+test('loadConfigFromPaths wraps invalid home YAML in ConfigValidationError', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
   bad indentation: [`,
 	});
 	try {
-		const error = thrownBy(
-			() =>
-				loadConfigFromPaths({
-					homeConfigDir: path.join(dir, 'home'),
-				}),
+		const error = await rejectionOf(
+			loadConfigFromPaths({
+				homeConfigDir: path.join(dir, 'home'),
+			}),
 			ConfigValidationError,
 		);
 		expect(error?.message.includes('.pappardelle.yml')).toBeTruthy();
@@ -1315,17 +1315,16 @@ test('loadConfigFromPaths wraps invalid home YAML in ConfigValidationError', () 
 	}
 });
 
-test('loadConfigFromPaths wraps invalid project YAML in ConfigValidationError', () => {
+test('loadConfigFromPaths wraps invalid project YAML in ConfigValidationError', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
   bad indentation: [`,
 	});
 	try {
-		const error = thrownBy(
-			() =>
-				loadConfigFromPaths({
-					projectDir: path.join(dir, 'project'),
-				}),
+		const error = await rejectionOf(
+			loadConfigFromPaths({
+				projectDir: path.join(dir, 'project'),
+			}),
 			ConfigValidationError,
 		);
 		expect(error?.message.includes('.pappardelle.yml')).toBeTruthy();
@@ -1334,7 +1333,7 @@ test('loadConfigFromPaths wraps invalid project YAML in ConfigValidationError', 
 	}
 });
 
-test('loadConfigFromPaths wraps invalid local YAML in ConfigValidationError', () => {
+test('loadConfigFromPaths wraps invalid local YAML in ConfigValidationError', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 profiles:
@@ -1344,11 +1343,10 @@ profiles:
 		'project/.pappardelle.local.yml': `bad: [`,
 	});
 	try {
-		const error = thrownBy(
-			() =>
-				loadConfigFromPaths({
-					projectDir: path.join(dir, 'project'),
-				}),
+		const error = await rejectionOf(
+			loadConfigFromPaths({
+				projectDir: path.join(dir, 'project'),
+			}),
 			ConfigValidationError,
 		);
 		expect(error?.message.includes('.pappardelle.local.yml')).toBeTruthy();
@@ -1361,7 +1359,7 @@ profiles:
 // state_colors layer merge
 // ============================================================================
 
-test('state_colors merges key by key across project and local layers', () => {
+test('state_colors merges key by key across project and local layers', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'.pappardelle.yml': `version: 1
 state_colors:
@@ -1379,7 +1377,7 @@ state_colors:
 	});
 
 	try {
-		const config = loadConfigFromPaths({projectDir: dir});
+		const config = await loadConfigFromPaths({projectDir: dir});
 		expect(getStateColors(config)).toStrictEqual({
 			'In Progress': '#f2c94c',
 			'In Review': 'cyan',
@@ -1390,7 +1388,7 @@ state_colors:
 	}
 });
 
-test('a local layer can add state_colors when the project layer has none', () => {
+test('a local layer can add state_colors when the project layer has none', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'.pappardelle.yml': `version: 1
 profiles:
@@ -1404,14 +1402,14 @@ state_colors:
 	});
 
 	try {
-		const config = loadConfigFromPaths({projectDir: dir});
+		const config = await loadConfigFromPaths({projectDir: dir});
 		expect(getStateColors(config)).toStrictEqual({'In Review': 'cyan'});
 	} finally {
 		cleanup();
 	}
 });
 
-test('an invalid color in a merged layer fails validation', () => {
+test('an invalid color in a merged layer fails validation', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'.pappardelle.yml': `version: 1
 state_colors:
@@ -1427,7 +1425,8 @@ state_colors:
 	});
 
 	try {
-		expect(() => loadConfigFromPaths({projectDir: dir})).toThrow(
+		await rejectionOf(
+			loadConfigFromPaths({projectDir: dir}),
 			ConfigValidationError,
 		);
 	} finally {
@@ -1435,7 +1434,7 @@ state_colors:
 	}
 });
 
-test('a case-variant state name across layers fails the duplicate check', () => {
+test('a case-variant state name across layers fails the duplicate check', async () => {
 	// deepMerge is generic and keys objects by their literal string, so
 	// "In Progress" in the project layer and "in progress" in the local layer
 	// survive as two entries rather than one overriding the other. The
@@ -1457,8 +1456,8 @@ state_colors:
 	});
 
 	try {
-		const error = thrownBy(
-			() => loadConfigFromPaths({projectDir: dir}),
+		const error = await rejectionOf(
+			loadConfigFromPaths({projectDir: dir}),
 			ConfigValidationError,
 		);
 		expect(error?.errors).toStrictEqual([
@@ -1482,11 +1481,11 @@ profiles:
     display_name: Test
 `;
 
-function schemaErrors(files: Record<string, string>): string[] {
+async function schemaErrors(files: Record<string, string>): Promise<string[]> {
 	const dir = tempDir('pappardelle-merge-');
 	writeFiles(dir, files);
 	try {
-		loadConfigFromPaths({
+		await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -1497,9 +1496,9 @@ function schemaErrors(files: Record<string, string>): string[] {
 	}
 }
 
-test('a single-file config reports its schema errors without a file name', () => {
+test('a single-file config reports its schema errors without a file name', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile.replace(
 				'    command: claude\n',
 				'    command: claude\n    model: 5\n',
@@ -1508,9 +1507,9 @@ test('a single-file config reports its schema errors without a file name', () =>
 	).toStrictEqual(['agent_profiles.opus.model: must be a string']);
 });
 
-test('a schema error from the local file is labelled with it', () => {
+test('a schema error from the local file is labelled with it', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile,
 			'project/.pappardelle.local.yml':
 				'agent_profiles:\n  opus:\n    model: 5\n',
@@ -1520,9 +1519,9 @@ test('a schema error from the local file is labelled with it', () => {
 	]);
 });
 
-test('a schema error from the home file is labelled with it', () => {
+test('a schema error from the home file is labelled with it', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml': 'agent_profiles:\n  opus:\n    model: 5\n',
 			'project/.pappardelle.yml': opusProfile,
 		}),
@@ -1531,18 +1530,18 @@ test('a schema error from the home file is labelled with it', () => {
 	]);
 });
 
-test('an error no single file causes stays unlabelled', () => {
+test('an error no single file causes stays unlabelled', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml': 'team_prefix: ABC\n',
 			'project/.pappardelle.yml': 'profiles: {}\n',
 		}),
 	).toStrictEqual(['version: must be 1']);
 });
 
-test('a bad value shadowed by a good one in a higher file is no error', () => {
+test('a bad value shadowed by a good one in a higher file is no error', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile.replace(
 				'    command: claude\n',
 				'    command: claude\n    model: 5\n',
@@ -1555,9 +1554,9 @@ test('a bad value shadowed by a good one in a higher file is no error', () => {
 
 // Leaving the home file out removes the profiles default_profile is checked
 // against, but home sets no default_profile, so it is not the file to fix.
-test('an error is not labelled with a file that does not set its key', () => {
+test('an error is not labelled with a file that does not set its key', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml':
 				'version: 1\nprofiles:\n  main:\n    display_name: Main\n',
 			'project/.pappardelle.yml': 'default_profile: nope\n',
@@ -1565,7 +1564,7 @@ test('an error is not labelled with a file that does not set its key', () => {
 		}),
 	).toStrictEqual(['default_profile: profile "nope" not found in profiles']);
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml': 'version: 1\ndefault_profile: nope\n',
 			'project/.pappardelle.yml':
 				'profiles:\n  main:\n    display_name: Main\n',
@@ -1574,9 +1573,9 @@ test('an error is not labelled with a file that does not set its key', () => {
 	).toStrictEqual(['default_profile: profile "nope" not found in profiles']);
 });
 
-test('an error is not labelled with a file whose value a higher file overrides', () => {
+test('an error is not labelled with a file whose value a higher file overrides', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml':
 				'version: 1\ndefault_profile: main\nprofiles:\n  main:\n    display_name: Main\n',
 			'project/.pappardelle.yml': 'default_profile: nope\n',
@@ -1587,9 +1586,9 @@ test('an error is not labelled with a file whose value a higher file overrides',
 
 // The key the error names is missing everywhere, so the file to fix is the
 // one that sets the nearest key around it.
-test('an error about a missing key is labelled with the file that sets its parent', () => {
+test('an error about a missing key is labelled with the file that sets its parent', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile,
 			'project/.pappardelle.local.yml': 'issue_tracker:\n  provider: jira\n',
 		}),
@@ -1597,7 +1596,7 @@ test('an error about a missing key is labelled with the file that sets its paren
 		'.pappardelle.local.yml: issue_tracker.base_url: required when provider is "jira"',
 	]);
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile,
 			'project/.pappardelle.local.yml':
 				'agent_profiles:\n  foo:\n    model: opus\n',
@@ -1607,9 +1606,9 @@ test('an error about a missing key is labelled with the file that sets its paren
 	]);
 });
 
-test('an error under a name with a dot is labelled with its file', () => {
+test('an error under a name with a dot is labelled with its file', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml': 'agent_profiles:\n  gpt-4.1:\n    command: 1\n',
 			'project/.pappardelle.yml': opusProfile,
 			'project/.pappardelle.local.yml':
@@ -1619,7 +1618,7 @@ test('an error under a name with a dot is labelled with its file', () => {
 		'~/.pappardelle/.pappardelle.yml: agent_profiles.gpt-4.1.command: required non-empty string',
 	]);
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': opusProfile.replace(
 				'    command: claude\n',
 				'    command: claude\n  gpt-4:\n    command: codex\n',
@@ -1632,7 +1631,7 @@ test('an error under a name with a dot is labelled with its file', () => {
 	]);
 });
 
-test('keybindings that are not a list of bindings fail validation, not the merge', () => {
+test('keybindings that are not a list of bindings fail validation, not the merge', async () => {
 	for (const [local, expected] of [
 		[
 			'keybindings: nope\n',
@@ -1640,7 +1639,7 @@ test('keybindings that are not a list of bindings fail validation, not the merge
 		],
 		['keybindings:\n  - ~\n', 'keybindings[0]: must be a map'],
 	] as const) {
-		const errors = schemaErrors({
+		const errors = await schemaErrors({
 			'project/.pappardelle.yml': `${opusProfile}keybindings:
   - key: x
     name: X
@@ -1652,9 +1651,9 @@ test('keybindings that are not a list of bindings fail validation, not the merge
 	}
 });
 
-test('a bad keybinding in a higher file stays unlabelled', () => {
+test('a bad keybinding in a higher file stays unlabelled', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'project/.pappardelle.yml': `${opusProfile}keybindings:
   - key: x
     name: X
@@ -1669,9 +1668,9 @@ test('a bad keybinding in a higher file stays unlabelled', () => {
 	).toStrictEqual(['keybindings[1].key: "q" conflicts with built-in shortcut']);
 });
 
-test('a keybinding error names no file, since merging re-indexes the bindings', () => {
+test('a keybinding error names no file, since merging re-indexes the bindings', async () => {
 	expect(
-		schemaErrors({
+		await schemaErrors({
 			'home/.pappardelle.yml': `keybindings:
   - key: a
     name: A
@@ -1694,7 +1693,7 @@ test('a keybinding error names no file, since merging re-indexes the bindings', 
 	).toStrictEqual(['keybindings[0].name: required string field']);
 });
 
-test('a layer that repeats a state name verbatim overrides it cleanly', () => {
+test('a layer that repeats a state name verbatim overrides it cleanly', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'.pappardelle.yml': `version: 1
 state_colors:
@@ -1710,7 +1709,7 @@ state_colors:
 	});
 
 	try {
-		const config = loadConfigFromPaths({projectDir: dir});
+		const config = await loadConfigFromPaths({projectDir: dir});
 		expect(getStateColors(config)).toStrictEqual({'In Progress': 'cyan'});
 	} finally {
 		cleanup();
@@ -1727,7 +1726,7 @@ state_colors:
 // hold at once, which is why the two layers resolve per file rather than per
 // directory.
 
-test('loadConfigFromPaths falls back to the main checkout for a missing project config', () => {
+test('loadConfigFromPaths falls back to the main checkout for a missing project config', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'main/.pappardelle.yml': `version: 1
 team_prefix: MAIN
@@ -1738,7 +1737,7 @@ profiles:
 		'worktree/.keep': '',
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'worktree'),
 			fallbackProjectDir: () => path.join(dir, 'main'),
 		});
@@ -1749,7 +1748,7 @@ profiles:
 	}
 });
 
-test("loadConfigFromPaths prefers the worktree's own local override", () => {
+test("loadConfigFromPaths prefers the worktree's own local override", async () => {
 	const {dir, cleanup} = setupTempDir({
 		'main/.pappardelle.yml': `version: 1
 team_prefix: MAIN
@@ -1763,7 +1762,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'worktree'),
 			fallbackProjectDir: () => path.join(dir, 'main'),
 		});
@@ -1775,7 +1774,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths without a fallback behaves exactly as before', () => {
+test('loadConfigFromPaths without a fallback behaves exactly as before', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'main/.pappardelle.yml': `version: 1
 profiles:
@@ -1785,15 +1784,16 @@ profiles:
 		'worktree/.keep': '',
 	});
 	try {
-		expect(() =>
+		await rejectionOf(
 			loadConfigFromPaths({projectDir: path.join(dir, 'worktree')}),
-		).toThrow(ConfigNotFoundError);
+			ConfigNotFoundError,
+		);
 	} finally {
 		cleanup();
 	}
 });
 
-test('loadConfigFromPaths never resolves the fallback when the project dir has every layer', () => {
+test('loadConfigFromPaths never resolves the fallback when the project dir has every layer', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'worktree/.pappardelle.yml': `version: 1
 team_prefix: WT
@@ -1805,7 +1805,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'worktree'),
 			fallbackProjectDir() {
 				throw new Error('fallback resolved');
@@ -1817,7 +1817,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths merges agent profile env per variable across layers', () => {
+test('loadConfigFromPaths merges agent profile env per variable across layers', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 profiles: {}
@@ -1838,7 +1838,7 @@ agent_profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});

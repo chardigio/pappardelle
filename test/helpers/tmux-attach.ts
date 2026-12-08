@@ -53,7 +53,7 @@ export async function attachToSpace(
 				name,
 			),
 			async start() {
-				const load = readReportedConfig();
+				const load = await readReportedConfig();
 				latestConfigLoad = load;
 				const launch = resolveSpaceLaunch(issueKey, issueTitle, load, stored());
 				return {

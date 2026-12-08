@@ -91,9 +91,9 @@ storeTest(
 				snapshot => snapshot === null,
 			),
 		).toBe(null);
-		expect(store.monitored('STA-1', old.generation)).toBe(false);
+		expect(await store.monitored('STA-1', old.generation)).toBe(false);
 		expect(await readStatus(state, 'STA-1', current)).toBe('working');
-		expect(store.monitored('STA-1', current.generation)).toBe(true);
+		expect(await store.monitored('STA-1', current.generation)).toBe(true);
 		expect(await readStatus(state, 'STA-2', old)).toBe('working');
 	},
 );
@@ -121,7 +121,7 @@ storeTest(
 					snapshot => snapshot === null,
 				),
 			).toBe(null);
-			expect(store.monitored('STA-1', generation.generation)).toBe(false);
+			expect(await store.monitored('STA-1', generation.generation)).toBe(false);
 		}
 
 		expect(await readStatus(state, 'STA-2', old)).toBe('working');
@@ -322,9 +322,9 @@ test('a cancelled publish does not go out later', () => {
 	expect(published).toBe(1);
 });
 
-test('closing a space that never had a status lease reports no error', () => {
+test('closing a space that never had a status lease reports no error', async () => {
 	clearRecentErrors();
 	const missing = path.join(tempDir('psl-'), 'program-status', 'repo');
-	expect(removeProgramStatusLeases(missing, 'K-1')).toEqual([]);
+	expect(await removeProgramStatusLeases(missing, 'K-1')).toEqual([]);
 	expect(getRecentErrors()).toEqual([]);
 });

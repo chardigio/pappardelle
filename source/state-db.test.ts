@@ -170,7 +170,7 @@ test('an empty variable is the default database and socket, not a temporary data
 	);
 });
 
-test('a repo is known by its rows in the database or by its directory under repos', () => {
+test('a repo is known by its rows in the database or by its directory under repos', async () => {
 	const stateDir = tempDir('papp-known-repos-');
 	const dbPath = path.join(stateDir, 'state.db');
 	teardown(() => {
@@ -186,7 +186,7 @@ test('a repo is known by its rows in the database or by its directory under repo
 		VALUES ('tui-only', 1, '/cli', 'sha', '%1', 1)`,
 	).run();
 
-	expect(listKnownRepos(dbPath, stateDir)).toEqual([
+	expect(await listKnownRepos(dbPath, stateDir)).toEqual([
 		'from-files',
 		'open-space',
 		'tui-only',

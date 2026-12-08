@@ -2,7 +2,7 @@
 // and program status in memory and pushes each change to the rails.
 
 import {Buffer} from 'node:buffer';
-import fs from 'node:fs';
+import {chmod, rm} from 'node:fs/promises';
 import {withFileLock} from './file-lock.ts';
 import {
 	connectLineSocket,
@@ -221,9 +221,9 @@ export async function serveStatusDaemon(
 			async (): Promise<StatusDaemonStart> => {
 				if (await answers(socketPath)) return {kind: 'already-served'};
 				await options.beforeListen?.();
-				fs.rmSync(socketPath, {force: true});
+				await rm(socketPath, {force: true});
 				server.listen(socketPath);
-				fs.chmodSync(socketPath, SOCKET_MODE);
+				await chmod(socketPath, SOCKET_MODE);
 				armIdleExit();
 				return {
 					kind: 'serving',

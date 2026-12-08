@@ -65,7 +65,7 @@ async function main() {
 	header('Step 1: Load config + get watchlist');
 	let watchlist: IssueWatchlistConfig | undefined;
 	try {
-		const config = loadConfig();
+		const config = await loadConfig();
 		pass('Config loaded successfully');
 		watchlist = getIssueWatchlist(config);
 	} catch (err) {
@@ -91,7 +91,7 @@ async function main() {
 	// Detect which provider is configured
 	try {
 		const {loadProviderConfigs} = await import('../source/config.ts');
-		const providerConfigs = loadProviderConfigs();
+		const providerConfigs = await loadProviderConfigs();
 		if (providerConfigs.issue_tracker?.provider === 'jira') {
 			const baseUrl = providerConfigs.issue_tracker.base_url;
 			if (!baseUrl) {

@@ -501,7 +501,7 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 	const programStatus: ProgramStatusDao = {
 		attach,
 		monitor: attach,
-		monitored: () => true,
+		monitored: async () => true,
 		async read(key, pane) {
 			if (holdNextRead) {
 				holdNextRead = false;

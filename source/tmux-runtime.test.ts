@@ -48,11 +48,11 @@ async function tmuxHarness() {
 	});
 	const space = {repo: state.repo, key: 'RT-1'};
 	await recordIdentities(state, [space.key]);
-	const deps = (
+	const deps = async (
 		tmux: Omit<BackendDeps['tmux'], 'status'>,
 		env: NodeJS.ProcessEnv = {},
-	): BackendDeps => ({
-		env: readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
+	): Promise<BackendDeps> => ({
+		env: await readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
 		identities: state.daos.spaceIdentities,
 		tmux: {
 			...tmux,
@@ -82,11 +82,14 @@ async function tmuxHarness() {
 	return {
 		runtime: createBackend(
 			'tmux',
-			deps({inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner}),
+			await deps({
+				inner: defaultInnerTmuxRunner,
+				outer: defaultOuterTmuxRunner,
+			}),
 		).runtime,
 		down: createBackend(
 			'tmux',
-			deps({
+			await deps({
 				inner: () => ({error: new Error('ENOENT'), status: null, stdout: ''}),
 				outer: () => ({error: new Error('ENOENT'), status: null, stdout: ''}),
 				run: missingTmux,
@@ -107,7 +110,7 @@ async function tmuxHarness() {
 			]).stdout.trim();
 			return createBackend(
 				'tmux',
-				deps(
+				await deps(
 					{inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
 					{TMUX: `${socket},1,0`, TMUX_PANE: pane},
 				),

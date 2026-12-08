@@ -1,5 +1,5 @@
 import {bunIsolationArgs, cliFilePath} from './runtime.ts';
-import {existsSync} from 'node:fs';
+import {pathExists} from './path-exists.ts';
 import {homedir} from 'node:os';
 import {sameFile} from './same-file.ts';
 import path from 'node:path';
@@ -308,7 +308,10 @@ export async function restartAndVerifyTui(
 		}
 
 		const {cliPath, sha} = ready.marker;
-		if (expectedCliPath !== null && !sameFile(cliPath, expectedCliPath)) {
+		if (
+			expectedCliPath !== null &&
+			!(await sameFile(cliPath, expectedCliPath))
+		) {
 			deps.print(
 				`${tui.session} is running ${cliPath}, not ${expectedCliPath}`,
 			);
@@ -326,9 +329,9 @@ export async function restartAndVerifyTui(
 export async function restartTuis(
 	tuis: RunningTui[],
 	command: string,
-	deps: RestartTuiDeps & {currentSession: () => string | null},
+	deps: RestartTuiDeps & {currentSession: () => Promise<string | null>},
 ): Promise<string[]> {
-	const current = deps.currentSession();
+	const current = await deps.currentSession();
 	const failed: string[] = [];
 	for (const tui of orderCurrentLast(tuis, tui => tui.session === current)) {
 		// One at a time: restarting the current session may end this process.
@@ -346,26 +349,24 @@ export async function restartTuis(
 // a later local install instead of staying on the release. Other builds (e.g. a
 // dev build at ~/.local/bin/pappardelle-sta862, or a source run) keep their own
 // command so they don't fall back to the release.
-export function tuiLaunchCommand(options: {
+export async function tuiLaunchCommand(options: {
 	execPath: string;
 	cliPath: string;
 	args: string[];
 	home: string;
-	exists?: (file: string) => boolean;
-}): string {
-	return [
-		...tuiLaunchArgv(options).map(arg => shellQuote(arg)),
-		...options.args,
-	].join(' ');
+	exists?: (file: string) => Promise<boolean>;
+}): Promise<string> {
+	const argv = await tuiLaunchArgv(options);
+	return [...argv.map(arg => shellQuote(arg)), ...options.args].join(' ');
 }
 
-export function tuiLaunchArgv(options: {
+export async function tuiLaunchArgv(options: {
 	execPath: string;
 	cliPath: string;
 	home: string;
-	exists?: (file: string) => boolean;
-}): string[] {
-	const exists = options.exists ?? existsSync;
+	exists?: (file: string) => Promise<boolean>;
+}): Promise<string[]> {
+	const exists = options.exists ?? pathExists;
 	// The curl install's release and a local install's snapshot, which the
 	// shim runs.
 	const installedExecutables = ['repo', 'local'].map(install =>
@@ -374,7 +375,7 @@ export function tuiLaunchArgv(options: {
 	const shim = path.join(options.home, '.local', 'bin', 'pappardelle');
 	if (
 		installedExecutables.includes(path.resolve(options.cliPath)) &&
-		exists(shim)
+		(await exists(shim))
 	)
 		return [shim];
 	return options.execPath === options.cliPath
@@ -383,7 +384,7 @@ export function tuiLaunchArgv(options: {
 }
 
 /** What the rail reports to the terminal it runs in, to be started again. */
-export function railResumeArgv(): string[] {
+export async function railResumeArgv(): Promise<string[]> {
 	return tuiLaunchArgv({
 		execPath: process.execPath,
 		cliPath: cliFilePath(),
@@ -393,15 +394,15 @@ export function railResumeArgv(): string[] {
 
 // What a restart runs after an install: the shim the installer just rewrote,
 // or this build when there is no shim.
-export function installedLaunchCommand(options: {
+export async function installedLaunchCommand(options: {
 	execPath: string;
 	cliPath: string;
 	home: string;
-	exists?: (file: string) => boolean;
-}): string {
-	const exists = options.exists ?? existsSync;
+	exists?: (file: string) => Promise<boolean>;
+}): Promise<string> {
+	const exists = options.exists ?? pathExists;
 	const shim = path.join(options.home, '.local', 'bin', 'pappardelle');
-	return exists(shim)
+	return (await exists(shim))
 		? shellQuote(shim)
 		: tuiLaunchCommand({...options, args: []});
 }

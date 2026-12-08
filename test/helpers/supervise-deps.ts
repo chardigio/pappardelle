@@ -50,7 +50,7 @@ export function superviseDeps(
 		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
-		resolveKey: raw => raw,
+		resolveKey: async raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
 		// No agent on record: prompts are read from the screen.
@@ -109,7 +109,7 @@ export function superviseDeps(
 		postToSession: null,
 		out: text => out.push(text),
 		err: text => err.push(text),
-		log(_repo, _caller, entry) {
+		async log(_repo, _caller, entry) {
 			logged.push(entry);
 		},
 		...overrides,

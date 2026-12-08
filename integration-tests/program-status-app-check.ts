@@ -17,6 +17,7 @@ import {
 	getRepoName,
 	getResolvedWatchlists,
 	loadConfig,
+	readConfig,
 } from '../source/config.ts';
 import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -44,7 +45,7 @@ try {
 		'version: 1\ndefault_profile: fixture\nstatus_notifications: all\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
 	);
 	assert.equal(
-		getResolvedWatchlists(loadConfig()).length,
+		getResolvedWatchlists(await loadConfig()).length,
 		0,
 		'Full app verification requires no automatic watchlists',
 	);
@@ -104,8 +105,9 @@ try {
 			.map(report => report.state);
 	view = await render(
 		React.createElement(App, {
+			startupConfig: await readConfig(),
 			daos,
-			backend: createBackend('tmux', processBackendDeps(daos)),
+			backend: createBackend('tmux', await processBackendDeps(daos)),
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',

@@ -3,9 +3,10 @@
 // config files keep their comments and symlinks. Claude Code gets the server
 // and its auto-approval from the plugin instead.
 
-import fs from 'node:fs';
+import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {pathExists} from './path-exists.ts';
 import {AUTO_APPROVED_TOOLS} from './mcp-tools.ts';
 import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
 
@@ -18,14 +19,14 @@ export type McpInstallDeps = {
 	codexHome: string;
 	/** How the agents start the server: the shim, by path when it's installed. */
 	serverCommand: string;
-	readFile: (file: string) => string | undefined;
-	writeFile: (file: string, content: string) => void;
+	readFile: (file: string) => Promise<string | undefined>;
+	writeFile: (file: string, content: string) => Promise<void>;
 	print: (line: string) => void;
 };
 
-function approveInCodex(deps: McpInstallDeps): void {
+async function approveInCodex(deps: McpInstallDeps): Promise<void> {
 	const file = path.join(deps.codexHome, 'config.toml');
-	let config = deps.readFile(file) ?? '';
+	let config = (await deps.readFile(file)) ?? '';
 	let parsed: {mcp_servers?: Record<string, {tools?: Record<string, unknown>}>};
 	try {
 		parsed = Bun.TOML.parse(config) as typeof parsed;
@@ -44,17 +45,17 @@ function approveInCodex(deps: McpInstallDeps): void {
 			config += `\n[mcp_servers.${SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
 	}
 
-	deps.writeFile(file, config);
+	await deps.writeFile(file, config);
 }
 
-function approveInAgy(deps: McpInstallDeps): void {
+async function approveInAgy(deps: McpInstallDeps): Promise<void> {
 	const file = path.join(
 		deps.home,
 		'.gemini',
 		'antigravity-cli',
 		'settings.json',
 	);
-	const current = deps.readFile(file);
+	const current = await deps.readFile(file);
 	let settings: {permissions?: {allow?: string[]}};
 	try {
 		settings = current === undefined ? {} : JSON.parse(current);
@@ -71,13 +72,13 @@ function approveInAgy(deps: McpInstallDeps): void {
 		...settings.permissions,
 		allow: [...allow, ...rules.filter(rule => !allow.includes(rule))],
 	};
-	deps.writeFile(file, JSON.stringify(settings, null, 2) + '\n');
+	await deps.writeFile(file, JSON.stringify(settings, null, 2) + '\n');
 }
 
 type Agent = {
 	binary: string;
 	addArgs: (serverCommand: string) => string[];
-	approve?: (deps: McpInstallDeps) => void;
+	approve?: (deps: McpInstallDeps) => Promise<void>;
 };
 
 // Neither OpenCode nor Pi asks before an MCP tool call by default, so they have
@@ -123,7 +124,7 @@ const AGENTS: Agent[] = [
 ];
 
 /** Returns a nonzero status when an installed agent couldn't be registered. */
-export function installMcpServer(deps: McpInstallDeps): number {
+export async function installMcpServer(deps: McpInstallDeps): Promise<number> {
 	let status = 0;
 	for (const agent of AGENTS) {
 		const result = deps.run(agent.binary, agent.addArgs(deps.serverCommand));
@@ -137,7 +138,7 @@ export function installMcpServer(deps: McpInstallDeps): number {
 		}
 
 		try {
-			agent.approve?.(deps);
+			await agent.approve?.(deps);
 			deps.print(`Added the Pappardelle MCP server to ${agent.binary}.`);
 		} catch (error) {
 			deps.print(
@@ -150,26 +151,26 @@ export function installMcpServer(deps: McpInstallDeps): number {
 	return status;
 }
 
-export function defaultMcpInstallDeps(): McpInstallDeps {
+export async function defaultMcpInstallDeps(): Promise<McpInstallDeps> {
 	const home = homedir();
 	const shim = path.join(home, '.local', 'bin', 'pappardelle');
 	return {
 		home,
 		codexHome: process.env['CODEX_HOME'] ?? path.join(home, '.codex'),
-		serverCommand: fs.existsSync(shim) ? shim : 'pappardelle',
+		serverCommand: (await pathExists(shim)) ? shim : 'pappardelle',
 		run(command, args) {
 			return runProcessSync(command, args, {output: 'ignore'});
 		},
-		readFile(file) {
+		async readFile(file) {
 			try {
-				return fs.readFileSync(file, 'utf8');
+				return await readFile(file, 'utf8');
 			} catch {
 				return undefined;
 			}
 		},
-		writeFile(file, content) {
-			fs.mkdirSync(path.dirname(file), {recursive: true});
-			fs.writeFileSync(file, content);
+		async writeFile(file, content) {
+			await mkdir(path.dirname(file), {recursive: true});
+			await writeFile(file, content);
 		},
 		print(line) {
 			console.log(line);

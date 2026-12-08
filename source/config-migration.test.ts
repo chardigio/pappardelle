@@ -71,19 +71,19 @@ function launches(config: PappardelleConfig) {
 	);
 }
 
-function readyMigrations(paths: ConfigPaths): ConfigMigration[] {
-	const plan = planConfigMigrations(paths);
+async function readyMigrations(paths: ConfigPaths): Promise<ConfigMigration[]> {
+	const plan = await planConfigMigrations(paths);
 	if (plan.kind !== 'ready') throw new Error(`plan is ${JSON.stringify(plan)}`);
 	return plan.migrations;
 }
 
-function migrate(paths: ConfigPaths): ConfigMigration[] {
-	const migrations = readyMigrations(paths);
-	applyConfigMigrations(migrations);
+async function migrate(paths: ConfigPaths): Promise<ConfigMigration[]> {
+	const migrations = await readyMigrations(paths);
+	await applyConfigMigrations(migrations);
 	return migrations;
 }
 
-test('every profile launches the same way after the rewrite', () => {
+test('every profile launches the same way after the rewrite', async () => {
 	const paths = setup(
 		{
 			version: 1,
@@ -124,12 +124,12 @@ test('every profile launches the same way after the rewrite', () => {
 			},
 		},
 	);
-	const before = loadConfigFromPaths(paths);
+	const before = await loadConfigFromPaths(paths);
 
-	const migrations = migrate(paths);
+	const migrations = await migrate(paths);
 
 	expect(migrations.length).toBe(2);
-	const after = loadConfigFromPaths(paths);
+	const after = await loadConfigFromPaths(paths);
 	expect(launches(after)).toStrictEqual(launches(before));
 	expect(getInitializationCommand(after)).toBe('idow');
 	expect(after.profiles['project']!.initialization_command).toBe('plan');
@@ -142,10 +142,10 @@ test('every profile launches the same way after the rewrite', () => {
 		expect(findDeprecatedClaudeFields(layer)).toStrictEqual([]);
 	}
 
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 });
 
-test('the shared home config never takes on one repo’s settings', () => {
+test('the shared home config never takes on one repo’s settings', async () => {
 	const home = {
 		version: 1,
 		claude: {model: 'opus', extra_args: ['--verbose']},
@@ -161,16 +161,16 @@ test('the shared home config never takes on one repo’s settings', () => {
 		...setup(undefined, {version: 1, profiles: {}}),
 		homeConfigDir: repoP.homeConfigDir,
 	};
-	const beforeP = launches(loadConfigFromPaths(repoP));
-	const beforeQ = launches(loadConfigFromPaths(repoQ));
+	const beforeP = launches(await loadConfigFromPaths(repoP));
+	const beforeQ = launches(await loadConfigFromPaths(repoQ));
 
-	migrate(repoP);
+	await migrate(repoP);
 
-	expect(launches(loadConfigFromPaths(repoP))).toStrictEqual(beforeP);
-	expect(launches(loadConfigFromPaths(repoQ))).toStrictEqual(beforeQ);
+	expect(launches(await loadConfigFromPaths(repoP))).toStrictEqual(beforeP);
+	expect(launches(await loadConfigFromPaths(repoQ))).toStrictEqual(beforeQ);
 });
 
-test('extra args survive a higher file that sets the agent profile’s args', () => {
+test('extra args survive a higher file that sets the agent profile’s args', async () => {
 	const paths = setup(
 		{
 			version: 1,
@@ -180,14 +180,14 @@ test('extra args survive a higher file that sets the agent profile’s args', ()
 		},
 		{version: 1, agent_profiles: {opus: {args: '--foo'}}, profiles: {}},
 	);
-	const before = launches(loadConfigFromPaths(paths));
+	const before = launches(await loadConfigFromPaths(paths));
 
-	migrate(paths);
+	await migrate(paths);
 
-	expect(launches(loadConfigFromPaths(paths))).toStrictEqual(before);
+	expect(launches(await loadConfigFromPaths(paths))).toStrictEqual(before);
 });
 
-test('a block-scalar args value still loads once extra args join it', () => {
+test('a block-scalar args value still loads once extra args join it', async () => {
 	const paths = setup(
 		[
 			'version: 1',
@@ -203,24 +203,24 @@ test('a block-scalar args value still loads once extra args join it', () => {
 			'',
 		].join('\n'),
 	);
-	const before = launches(loadConfigFromPaths(paths));
+	const before = launches(await loadConfigFromPaths(paths));
 
-	migrate(paths);
+	await migrate(paths);
 
-	expect(launches(loadConfigFromPaths(paths))).toStrictEqual(before);
+	expect(launches(await loadConfigFromPaths(paths))).toStrictEqual(before);
 });
 
-test('an agent profile named like the generated one is left alone', () => {
+test('an agent profile named like the generated one is left alone', async () => {
 	const paths = setup({
 		version: 1,
 		agent_profiles: {'work-claude': {command: 'codex'}},
 		profiles: {work: {display_name: 'Work', claude: {model: 'opus'}}},
 	});
-	const before = launches(loadConfigFromPaths(paths));
+	const before = launches(await loadConfigFromPaths(paths));
 
-	migrate(paths);
+	await migrate(paths);
 
-	const after = loadConfigFromPaths(paths);
+	const after = await loadConfigFromPaths(paths);
 	expect(after.agent_profiles?.['work-claude']).toStrictEqual({
 		command: 'codex',
 	});
@@ -228,7 +228,7 @@ test('an agent profile named like the generated one is left alone', () => {
 	expect(launches(after)).toStrictEqual(before);
 });
 
-test('no rewrite is offered when a higher file would undo it', () => {
+test('no rewrite is offered when a higher file would undo it', async () => {
 	const paths = setup(
 		{
 			version: 1,
@@ -242,10 +242,12 @@ test('no rewrite is offered when a higher file would undo it', () => {
 		{version: 1, profiles: {foo: {agent_profile: 'fast'}}},
 	);
 
-	expect(planConfigMigrations(paths)).toMatchObject({kind: 'unsupported'});
+	expect(await planConfigMigrations(paths)).toMatchObject({
+		kind: 'unsupported',
+	});
 });
 
-test('comments and untouched keys keep their formatting', () => {
+test('comments and untouched keys keep their formatting', async () => {
 	const paths = setup(
 		[
 			'# my config',
@@ -260,7 +262,7 @@ test('comments and untouched keys keep their formatting', () => {
 		].join('\n'),
 	);
 
-	migrate(paths);
+	await migrate(paths);
 
 	expect(
 		fs.readFileSync(path.join(paths.homeConfigDir, '.pappardelle.yml'), 'utf8'),
@@ -283,7 +285,7 @@ test('comments and untouched keys keep their formatting', () => {
 	);
 });
 
-test('comments on moved keys follow them, and a header above claude: stays', () => {
+test('comments on moved keys follow them, and a header above claude: stays', async () => {
 	const paths = setup(
 		[
 			'# home config',
@@ -297,7 +299,7 @@ test('comments on moved keys follow them, and a header above claude: stays', () 
 		].join('\n'),
 	);
 
-	migrate(paths);
+	await migrate(paths);
 
 	expect(
 		fs.readFileSync(path.join(paths.homeConfigDir, '.pappardelle.yml'), 'utf8'),
@@ -318,7 +320,7 @@ test('comments on moved keys follow them, and a header above claude: stays', () 
 	);
 });
 
-test('an initialization_command written with its skill prefix loses it', () => {
+test('an initialization_command written with its skill prefix loses it', async () => {
 	const paths = setup(
 		[
 			'version: 1',
@@ -331,7 +333,7 @@ test('an initialization_command written with its skill prefix loses it', () => {
 		].join('\n'),
 	);
 
-	migrate(paths);
+	await migrate(paths);
 
 	expect(
 		fs.readFileSync(path.join(paths.homeConfigDir, '.pappardelle.yml'), 'utf8'),
@@ -346,22 +348,24 @@ test('an initialization_command written with its skill prefix loses it', () => {
 			'',
 		].join('\n'),
 	);
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 });
 
-test('dropping a skill prefix in the home config warns about nothing it doesn’t move', () => {
+test('dropping a skill prefix in the home config warns about nothing it doesn’t move', async () => {
 	const paths = setup({
 		version: 1,
 		initialization_command: '/idow',
 		profiles: {plain: {display_name: 'Plain'}},
 	});
 
-	const {detail} = buildConfigMigrationConfirmContent(readyMigrations(paths));
+	const {detail} = buildConfigMigrationConfirmContent(
+		await readyMigrations(paths),
+	);
 
 	expect(detail.includes('shared by every repo')).toBe(false);
 });
 
-test('a config on the current format needs no rewrite', () => {
+test('a config on the current format needs no rewrite', async () => {
 	const paths = setup({
 		version: 1,
 		initialization_command: 'idow',
@@ -369,10 +373,10 @@ test('a config on the current format needs no rewrite', () => {
 		profiles: {plain: {display_name: 'Plain'}},
 	});
 
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 });
 
-test('the rewrite clears the deprecation warnings from the error pane', () => {
+test('the rewrite clears the deprecation warnings from the error pane', async () => {
 	const paths = setup({
 		version: 1,
 		claude: {effort: 'xhigh'},
@@ -382,27 +386,25 @@ test('the rewrite clears the deprecation warnings from the error pane', () => {
 		getRecentErrors().some(entry =>
 			entry.message.includes('claude.effort is deprecated'),
 		);
-	loadConfigFromPaths(paths);
+	await loadConfigFromPaths(paths);
 	expect(isWarning()).toBe(true);
 
-	migrate(paths);
+	await migrate(paths);
 
 	expect(isWarning()).toBe(false);
 });
 
-test('no file is rewritten when any of them cannot be written', () => {
+test('no file is rewritten when any of them cannot be written', async () => {
 	const paths = setup(
 		{version: 1, claude: {model: 'opus'}, profiles: {}},
 		{version: 1, claude: {effort: 'low'}, profiles: {}},
 	);
-	const migrations = readyMigrations(paths);
+	const migrations = await readyMigrations(paths);
 	const homeFile = path.join(paths.homeConfigDir, '.pappardelle.yml');
 	const original = fs.readFileSync(homeFile, 'utf8');
 	fs.chmodSync(paths.projectDir, 0o555);
 	try {
-		expect(() => {
-			applyConfigMigrations(migrations);
-		}).toThrow();
+		await rejectionOf(applyConfigMigrations(migrations));
 	} finally {
 		fs.chmodSync(paths.projectDir, 0o755);
 	}
@@ -426,20 +428,20 @@ for (const [name, home, project] of [
 		{profiles: {p: {claude: {extra_args: []}}}},
 	],
 ] as const) {
-	test(`a higher file's empty ${name} still clears the one beneath it`, () => {
+	test(`a higher file's empty ${name} still clears the one beneath it`, async () => {
 		const paths = setup(
 			{version: 1, profiles: {}, ...home},
 			{version: 1, profiles: {}, ...project},
 		);
-		const before = launches(loadConfigFromPaths(paths));
+		const before = launches(await loadConfigFromPaths(paths));
 
-		migrate(paths);
+		await migrate(paths);
 
-		expect(launches(loadConfigFromPaths(paths))).toStrictEqual(before);
+		expect(launches(await loadConfigFromPaths(paths))).toStrictEqual(before);
 	});
 }
 
-test('YAML aliases make the rewrite unsupported rather than throw', () => {
+test('YAML aliases make the rewrite unsupported rather than throw', async () => {
 	const paths = setup(
 		[
 			'version: 1',
@@ -450,10 +452,12 @@ test('YAML aliases make the rewrite unsupported rather than throw', () => {
 		].join('\n'),
 	);
 
-	expect(planConfigMigrations(paths)).toMatchObject({kind: 'unsupported'});
+	expect(await planConfigMigrations(paths)).toMatchObject({
+		kind: 'unsupported',
+	});
 });
 
-test('a symlinked config is rewritten at its target with its permissions', () => {
+test('a symlinked config is rewritten at its target with its permissions', async () => {
 	const paths = setup(undefined, {version: 1, profiles: {}});
 	const dotfiles = path.join(tempDir('config-migration-'), 'pappardelle.yml');
 	fs.writeFileSync(dotfiles, stringify({version: 1, claude: {model: 'opus'}}));
@@ -462,7 +466,7 @@ test('a symlinked config is rewritten at its target with its permissions', () =>
 	const link = path.join(paths.homeConfigDir, '.pappardelle.yml');
 	fs.symlinkSync(dotfiles, link);
 
-	migrate(paths);
+	await migrate(paths);
 
 	expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
 	expect(
@@ -473,47 +477,46 @@ test('a symlinked config is rewritten at its target with its permissions', () =>
 	expect((fs.statSync(dotfiles).mode % 0o1000).toString(8)).toBe('664');
 });
 
-test('a read-only config is not rewritten', () => {
+test('a read-only config is not rewritten', async () => {
 	const paths = setup({version: 1, claude: {model: 'opus'}, profiles: {}});
 	const file = path.join(paths.homeConfigDir, '.pappardelle.yml');
 	const original = fs.readFileSync(file, 'utf8');
 	fs.chmodSync(file, 0o444);
 
-	expect(() => {
-		applyConfigMigrations(readyMigrations(paths));
-	}).toThrow();
+	const migrations = await readyMigrations(paths);
+	await rejectionOf(applyConfigMigrations(migrations));
 	expect(fs.readFileSync(file, 'utf8')).toBe(original);
 });
 
-test('warnings clear once the old keys are gone, even by hand', () => {
+test('warnings clear once the old keys are gone, even by hand', async () => {
 	const paths = setup({version: 1, claude: {model: 'opus'}, profiles: {}});
 	const isWarning = () =>
 		getRecentErrors().some(entry =>
 			entry.message.includes('claude.model is deprecated'),
 		);
-	loadConfigFromPaths(paths);
-	dismissResolvedDeprecationWarnings(paths);
+	await loadConfigFromPaths(paths);
+	await dismissResolvedDeprecationWarnings(paths);
 	expect(isWarning()).toBe(true);
 
 	writeConfig(paths.homeConfigDir, '.pappardelle.yml', {
 		version: 1,
 		profiles: {},
 	});
-	dismissResolvedDeprecationWarnings(paths);
+	await dismissResolvedDeprecationWarnings(paths);
 
 	expect(isWarning()).toBe(false);
 });
 
 test('confirming rewrites the files the user was shown', async () => {
 	const paths = setup({version: 1, claude: {model: 'opus'}, profiles: {}});
-	const approved = readyMigrations(paths);
+	const approved = await readyMigrations(paths);
 
 	expect(
 		await confirmConfigMigrations(approved, noSessions, noSpaces, paths),
 	).toStrictEqual({
 		kind: 'rewritten',
 	});
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 });
 
 test('a space whose profile moves to a new agent profile keeps its session id', async () => {
@@ -548,7 +551,7 @@ test('a space whose profile moves to a new agent profile keeps its session id', 
 
 	expect(
 		await confirmConfigMigrations(
-			readyMigrations(paths),
+			await readyMigrations(paths),
 			agentSessions,
 			spaceState,
 			paths,
@@ -568,7 +571,7 @@ test('a space whose profile moves to a new agent profile keeps its session id', 
 
 test('confirming keeps edits made while the dialog was open', async () => {
 	const paths = setup({version: 1, claude: {model: 'opus'}, profiles: {}});
-	const approved = readyMigrations(paths);
+	const approved = await readyMigrations(paths);
 	writeConfig(paths.homeConfigDir, '.pappardelle.yml', {
 		version: 1,
 		claude: {model: 'opus'},
@@ -580,7 +583,8 @@ test('confirming keeps edits made while the dialog was open', async () => {
 	).toStrictEqual({
 		kind: 'rewritten',
 	});
-	expect(loadConfigFromPaths(paths).profiles['added']).toBeTruthy();
+	const {profiles} = await loadConfigFromPaths(paths);
+	expect(profiles['added']).toBeTruthy();
 });
 
 test('confirming writes nothing once the rewrite covers files the user was not shown', async () => {
@@ -588,7 +592,7 @@ test('confirming writes nothing once the rewrite covers files the user was not s
 		{version: 1, profiles: {}},
 		{version: 1, profiles: {b: {display_name: 'B', claude: {effort: 'low'}}}},
 	);
-	const approved = readyMigrations(paths);
+	const approved = await readyMigrations(paths);
 	const homeFile = path.join(paths.homeConfigDir, '.pappardelle.yml');
 	writeConfig(paths.homeConfigDir, '.pappardelle.yml', {
 		version: 1,
@@ -607,7 +611,7 @@ test('confirming writes nothing once the rewrite covers files the user was not s
 
 test('confirming reports a failed write so it can be handed to Claude', async () => {
 	const paths = setup({version: 1, claude: {model: 'opus'}, profiles: {}});
-	const approved = readyMigrations(paths);
+	const approved = await readyMigrations(paths);
 	fs.chmodSync(path.join(paths.homeConfigDir, '.pappardelle.yml'), 0o444);
 
 	expect(
@@ -617,35 +621,35 @@ test('confirming reports a failed write so it can be handed to Claude', async ()
 	});
 });
 
-test('a multi-line extra arg is named as the reason it cannot be rewritten', () => {
+test('a multi-line extra arg is named as the reason it cannot be rewritten', async () => {
 	const paths = setup({
 		version: 1,
 		claude: {extra_args: ['--append-system-prompt', 'line one\nline two']},
 		profiles: {},
 	});
 
-	expect(planConfigMigrations(paths)).toStrictEqual({
+	expect(await planConfigMigrations(paths)).toStrictEqual({
 		kind: 'unsupported',
 		reason:
 			"~/.pappardelle/.pappardelle.yml: claude.extra_args has a multi-line value, and an agent profile's args must fit on one line",
 	});
 });
 
-test('an extra arg repeating the model flag blocks the rewrite', () => {
+test('an extra arg repeating the model flag blocks the rewrite', async () => {
 	const paths = setup({
 		version: 1,
 		claude: {model: 'opus', extra_args: ['--model', 'sonnet']},
 		profiles: {},
 	});
 
-	expect(planConfigMigrations(paths)).toStrictEqual({
+	expect(await planConfigMigrations(paths)).toStrictEqual({
 		kind: 'unsupported',
 		reason:
 			'claude.extra_args repeats --model, and the rewrite would change which model wins at the top level',
 	});
 });
 
-test('an extra arg repeating a model flag written with = blocks the rewrite', () => {
+test('an extra arg repeating a model flag written with = blocks the rewrite', async () => {
 	const paths = setup({
 		version: 1,
 		agent_profiles: {
@@ -660,26 +664,26 @@ test('an extra arg repeating a model flag written with = blocks the rewrite', ()
 		profiles: {},
 	});
 
-	expect(planConfigMigrations(paths)).toMatchObject({
+	expect(await planConfigMigrations(paths)).toMatchObject({
 		reason:
 			'claude.extra_args repeats --model, and the rewrite would change which model wins at the top level',
 	});
 });
 
-test('an end-of-options marker in extra args blocks the rewrite', () => {
+test('an end-of-options marker in extra args blocks the rewrite', async () => {
 	const paths = setup({
 		version: 1,
 		claude: {model: 'opus', extra_args: ['--verbose', '--']},
 		profiles: {},
 	});
 
-	expect(planConfigMigrations(paths)).toMatchObject({
+	expect(await planConfigMigrations(paths)).toMatchObject({
 		reason:
 			'claude.extra_args has --, and the rewrite would put the model flag at the top level after it',
 	});
 });
 
-test('a partial fix clears the warnings for the keys that are gone', () => {
+test('a partial fix clears the warnings for the keys that are gone', async () => {
 	const paths = setup(
 		{version: 1, claude: {model: 'opus'}, profiles: {}},
 		{version: 1, claude: {effort: 'low'}, profiles: {}},
@@ -688,10 +692,10 @@ test('a partial fix clears the warnings for the keys that are gone', () => {
 		getRecentErrors().some(entry =>
 			entry.message.includes(`claude.${field} is deprecated`),
 		);
-	loadConfigFromPaths(paths);
+	await loadConfigFromPaths(paths);
 	writeConfig(paths.projectDir, '.pappardelle.yml', {version: 1, profiles: {}});
 
-	expect(dismissResolvedDeprecationWarnings(paths)).toBe(false);
+	expect(await dismissResolvedDeprecationWarnings(paths)).toBe(false);
 
 	expect(isWarning('model')).toBe(true);
 	expect(isWarning('effort')).toBe(false);
@@ -710,10 +714,10 @@ profiles:
   argon-high: {display_name: Argon high, agent_profile: 'argon:high'}
 `;
 
-test('agy profiles lose the -i workaround and built-in agents their default fields', () => {
+test('agy profiles lose the -i workaround and built-in agents their default fields', async () => {
 	const paths = setup(AGY_WORKAROUND);
 
-	const migrations = migrate(paths);
+	const migrations = await migrate(paths);
 
 	expect(migrations[0]!.removesBuiltinDefaults).toBe(true);
 	expect(fs.readFileSync(migrations[0]!.path, 'utf8')).toBe(`version: 1
@@ -727,12 +731,12 @@ profiles:
   argon: {display_name: Argon, agent_profile: 'argon:medium'}
   argon-high: {display_name: Argon high, agent_profile: 'argon:high'}
 `);
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 });
 
-test('the -i workaround is offered with a warning naming the field', () => {
+test('the -i workaround is offered with a warning naming the field', async () => {
 	const paths = setup(AGY_WORKAROUND);
-	loadConfigFromPaths(paths);
+	await loadConfigFromPaths(paths);
 
 	expect(
 		getRecentErrors().some(({message}) =>
@@ -741,17 +745,16 @@ test('the -i workaround is offered with a warning naming the field', () => {
 			),
 		),
 	).toBe(true);
-	expect(
-		buildConfigMigrationConfirmContent(readyMigrations(paths)),
-	).toMatchObject({
+	const migrations = await readyMigrations(paths);
+	expect(buildConfigMigrationConfirmContent(migrations)).toMatchObject({
 		detail:
 			'Rewrites ' +
-			readyMigrations(paths)[0]!.displayPath +
+			migrations[0]!.displayPath +
 			', keeping comments and formatting. Agent profile fields that codex, agy and claude now get built in are removed, along with the -i at the end of an agy model_args or effort_args.',
 	});
 });
 
-test('fields that only repeat a built-in default never prompt a rewrite on their own', () => {
+test('fields that only repeat a built-in default never prompt a rewrite on their own', async () => {
 	const paths = setup({
 		version: 1,
 		agent_profiles: {
@@ -760,10 +763,10 @@ test('fields that only repeat a built-in default never prompt a rewrite on their
 		profiles: {},
 	});
 
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 });
 
-test('a default-valued field stays when a lower file sets it differently', () => {
+test('a default-valued field stays when a lower file sets it differently', async () => {
 	const paths = setup(
 		{
 			version: 1,
@@ -780,16 +783,16 @@ test('a default-valued field stays when a lower file sets it differently', () =>
 		},
 	);
 
-	migrate(paths);
+	await migrate(paths);
 
-	const after = loadConfigFromPaths(paths);
+	const after = await loadConfigFromPaths(paths);
 	expect(after.agent_profiles?.['codex']?.resume_args).toBe(
 		'resume {session_id}',
 	);
 	expect(after.agent_profiles?.['argon']?.model_args).toBe(undefined);
 });
 
-test('a default-valued field stays when a higher file changes the command', () => {
+test('a default-valued field stays when a higher file changes the command', async () => {
 	const paths = setup(
 		{
 			version: 1,
@@ -802,18 +805,17 @@ test('a default-valued field stays when a higher file changes the command', () =
 		{version: 1, agent_profiles: {x: {command: 'aider'}}, profiles: {}},
 	);
 
-	migrate(paths);
+	await migrate(paths);
 
-	expect(loadConfigFromPaths(paths).agent_profiles?.['x']?.model_args).toBe(
-		'-m {model}',
-	);
+	const config = await loadConfigFromPaths(paths);
+	expect(config.agent_profiles?.['x']?.model_args).toBe('-m {model}');
 });
 
 for (const [name, override] of [
 	['changes the command', {command: 'gemini'}],
 	['sets prompt_args', {prompt_args: '--prompt {prompt}'}],
 ] as const) {
-	test(`a trailing -i stays when a higher file ${name}`, () => {
+	test(`a trailing -i stays when a higher file ${name}`, async () => {
 		const paths = setup(
 			{
 				version: 1,
@@ -826,16 +828,16 @@ for (const [name, override] of [
 			{version: 1, agent_profiles: {argon: override}, profiles: {}},
 		);
 
-		loadConfigFromPaths(paths);
+		await loadConfigFromPaths(paths);
 
-		expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+		expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 		expect(
 			getRecentErrors().some(({message}) => message.includes('ends with -i')),
 		).toBe(false);
 	});
 }
 
-test('a trailing -i is found in a file that sets only model_args', () => {
+test('a trailing -i is found in a file that sets only model_args', async () => {
 	const paths = setup(
 		{
 			version: 1,
@@ -850,14 +852,13 @@ test('a trailing -i is found in a file that sets only model_args', () => {
 		},
 	);
 
-	migrate(paths);
+	await migrate(paths);
 
-	expect(loadConfigFromPaths(paths).agent_profiles?.['argon']?.model_args).toBe(
-		undefined,
-	);
+	const config = await loadConfigFromPaths(paths);
+	expect(config.agent_profiles?.['argon']?.model_args).toBe(undefined);
 });
 
-test("a rewrite that would drop an agent profile's env from a higher layer is unsupported", () => {
+test("a rewrite that would drop an agent profile's env from a higher layer is unsupported", async () => {
 	const paths = setup(
 		null,
 		{
@@ -867,7 +868,9 @@ test("a rewrite that would drop an agent profile's env from a higher layer is un
 		{agent_profiles: {claude: {command: 'claude', env: {CODE_MODE: '1'}}}},
 	);
 
-	expect(planConfigMigrations(paths)).toMatchObject({kind: 'unsupported'});
+	expect(await planConfigMigrations(paths)).toMatchObject({
+		kind: 'unsupported',
+	});
 });
 
 /** Runs a fix command with a stub claude that records the arguments it gets. */
@@ -932,7 +935,7 @@ test('the config fix removes the prompt when running claude fails', async () => 
 	expect(fs.existsSync(promptDir!)).toBe(false);
 });
 
-test('mode on an agy profile never triggers deprecation or rewrites and drops redundant mode_args', () => {
+test('mode on an agy profile never triggers deprecation or rewrites and drops redundant mode_args', async () => {
 	const paths = setup({
 		version: 1,
 		agent_profiles: {
@@ -940,7 +943,7 @@ test('mode on an agy profile never triggers deprecation or rewrites and drops re
 		},
 		profiles: {main: {display_name: 'Main', agent_profile: 'agy'}},
 	});
-	expect(planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
+	expect(await planConfigMigrations(paths)).toStrictEqual({kind: 'none'});
 
 	const withRedundantTemplate = setup({
 		version: 1,
@@ -950,8 +953,8 @@ test('mode on an agy profile never triggers deprecation or rewrites and drops re
 		},
 		profiles: {main: {display_name: 'Main'}},
 	});
-	migrate(withRedundantTemplate);
-	const migrated = loadConfigFromPaths(withRedundantTemplate);
+	await migrate(withRedundantTemplate);
+	const migrated = await loadConfigFromPaths(withRedundantTemplate);
 	expect(migrated.agent_profiles?.['agy']?.mode).toBe('plan');
 	expect(migrated.agent_profiles?.['agy']?.mode_args).toBe(undefined);
 });

@@ -4,7 +4,7 @@
 // closing a space deletes it.
 
 import {Buffer} from 'node:buffer';
-import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdir, rm, writeFile} from 'node:fs/promises';
 import {createLogger} from './logger.ts';
 import {
 	type LocatedStatusPane,
@@ -102,9 +102,9 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				`${pane.id}\t${pane.pid}\t0\t0\t${marker}`,
 				socket,
 			)!;
-			mkdirSync(dir, {recursive: true});
+			await mkdir(dir, {recursive: true});
 			const lease = `${programStatusPath(dir, key, pane.generation)}.lease`;
-			writeFileSync(lease, '');
+			await writeFile(lease, '');
 			const command = [
 				...internalEntryCommand(
 					'--internal-status-monitor',
@@ -180,7 +180,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				// belong to panes that no longer exist.
 				await this.remove(key, pane.generation);
 			} else {
-				rmSync(lease, {force: true});
+				await rm(lease, {force: true});
 			}
 
 			return attached;
@@ -188,11 +188,12 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 			log.debug(`Cannot monitor ${session}: ${String(error)}`);
 			return null;
 		} finally {
-			if (!started && monitorTokenFile) rmSync(monitorTokenFile, {force: true});
+			if (!started && monitorTokenFile)
+				await rm(monitorTokenFile, {force: true});
 		}
 	}
 
-	monitored(key: string, generation: string): boolean {
+	async monitored(key: string, generation: string): Promise<boolean> {
 		return programStatusLeased(this.dir, key, generation);
 	}
 
@@ -214,7 +215,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 	 * subscribers, a moment after this resolves.
 	 */
 	async remove(key: string, keepGeneration?: string): Promise<void> {
-		const generations = removeProgramStatusLeases(
+		const generations = await removeProgramStatusLeases(
 			this.dir,
 			key,
 			keepGeneration,
@@ -284,6 +285,9 @@ export function daemonPublisher(
 	let latest: ProgramStatusSnapshot | undefined;
 	let lastSend: Promise<void> = Promise.resolve();
 	let unsettledSends = 0;
+	// A send queued behind the one in flight, which sends whatever is latest
+	// when its turn comes.
+	let queued = false;
 
 	// Generations whose drop the daemon has taken, or is being sent.
 	const dropped = new Set<string>();
@@ -294,29 +298,43 @@ export function daemonPublisher(
 		const {repo, key, pane} = snapshot;
 		if (dropped.has(pane.generation)) return;
 		dropped.add(pane.generation);
-		lastSend = to
-			.send({type: 'drop', repo, key, generation: pane.generation})
-			.then(result => {
-				if (result !== 'sent') dropped.delete(pane.generation);
-			});
-		return lastSend;
+		const result = await to.send({
+			type: 'drop',
+			repo,
+			key,
+			generation: pane.generation,
+		});
+		if (result !== 'sent') dropped.delete(pane.generation);
 	};
 
-	const send = (to: PublisherClient) => {
+	const sendLatest = async (to: PublisherClient) => {
 		const snapshot = latest;
 		if (!snapshot) return;
 		const {key, pane} = snapshot;
-		if (!programStatusLeased(dir, key, pane.generation)) {
-			void drop(to, snapshot);
+		if (!(await programStatusLeased(dir, key, pane.generation))) {
+			await drop(to, snapshot);
 			return;
 		}
 
+		const result = await to.send({type: 'snapshot', snapshot});
+		if (result !== 'sent') return;
+		if (!(await programStatusLeased(dir, key, pane.generation)))
+			await drop(to, snapshot);
+	};
+
+	// One send at a time, so the lease checks can't let an older snapshot
+	// reach the daemon after a newer one.
+	const send = (to: PublisherClient) => {
+		if (!latest || queued) return;
+		queued = true;
 		unsettledSends++;
-		lastSend = to.send({type: 'snapshot', snapshot}).then(async result => {
-			unsettledSends--;
-			if (result !== 'sent') return;
-			if (!programStatusLeased(dir, key, pane.generation))
-				await drop(to, snapshot);
+		lastSend = lastSend.then(async () => {
+			queued = false;
+			try {
+				await sendLatest(to);
+			} finally {
+				unsettledSends--;
+			}
 		});
 	};
 

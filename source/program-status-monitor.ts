@@ -1,11 +1,6 @@
 import {Buffer} from 'node:buffer';
-import {
-	existsSync,
-	appendFileSync,
-	mkdirSync,
-	readdirSync,
-	rmSync,
-} from 'node:fs';
+import {appendFileSync, mkdirSync} from 'node:fs';
+import {readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from './deep-equal.ts';
 import {
@@ -17,6 +12,7 @@ import {
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
+import {pathExists} from './path-exists.ts';
 import {readProcess} from './subprocess.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
@@ -71,12 +67,12 @@ export function programStatusPath(
 	return path.join(dir, `${pathSegment(key)}--${generation}.json`);
 }
 /** Whether the pane may publish. Closing its space deletes the lease. */
-export function programStatusLeased(
+export async function programStatusLeased(
 	dir: string,
 	key: string,
 	generation: string,
-): boolean {
-	return existsSync(`${programStatusPath(dir, key, generation)}.lease`);
+): Promise<boolean> {
+	return pathExists(`${programStatusPath(dir, key, generation)}.lease`);
 }
 /** The space key and pane generation a lease is named after. */
 function leaseOf(
@@ -322,11 +318,11 @@ export interface ProgramStatusDao {
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null>;
 	/** Whether the monitor of this pane generation may still publish. */
-	monitored(key: string, generation: string): boolean;
+	monitored(key: string, generation: string): Promise<boolean>;
 	read(key: string, pane: StatusPane): Promise<ProgramStatusSnapshot | null>;
 	/**
 	 * Revoke and delete the snapshots of a space, except `keepGeneration`'s.
-	 * The leases are gone when this returns, before it resolves.
+	 * The leases are gone before the daemon is told to forget the rest.
 	 */
 	remove(key: string, keepGeneration?: string): Promise<void>;
 	/** Call `listener` with the space key of each snapshot that changes. */
@@ -339,17 +335,17 @@ export interface ProgramStatusDao {
  * Revoke a space's leases except `keepGeneration`'s. Returns the pane
  * generations whose leases it removed.
  */
-export function removeProgramStatusLeases(
+export async function removeProgramStatusLeases(
 	dir: string,
 	key: string,
 	keepGeneration?: string,
-): string[] {
+): Promise<string[]> {
 	const removed: string[] = [];
 	try {
-		for (const file of readdirSync(dir)) {
+		for (const file of await readdir(dir)) {
 			const lease = leaseOf(file);
 			if (lease?.key !== key || lease.generation === keepGeneration) continue;
-			rmSync(path.join(dir, file), {force: true});
+			await rm(path.join(dir, file), {force: true});
 			removed.push(lease.generation);
 		}
 	} catch (error) {

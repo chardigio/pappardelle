@@ -1,4 +1,4 @@
-import {lstatSync, readdirSync, rmSync} from 'node:fs';
+import {lstat, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {isPidAlive} from './file-lock.ts';
@@ -13,15 +13,27 @@ export function ownedPrefix(name: string): string {
 }
 
 // On a /tmp shared between users, another user's are theirs to remove.
-export function removeAbandonedTempDirs(name: string, dir = tmpdir()): void {
+export async function removeAbandonedTempDirs(
+	name: string,
+	dir = tmpdir(),
+): Promise<void> {
 	const owned = new RegExp(`^${name}-(\\d+)-`);
-	for (const entry of readdirSync(dir)) {
+	let entries: string[];
+	try {
+		entries = await readdir(dir);
+	} catch {
+		// Nothing to sweep this time; the next sweep tries again.
+		return;
+	}
+
+	for (const entry of entries) {
 		const owner = owned.exec(entry)?.[1];
 		if (!owner || isPidAlive(Number(owner))) continue;
 		const entryPath = path.join(dir, entry);
 		try {
-			if (lstatSync(entryPath).uid !== process.getuid?.()) continue;
-			rmSync(entryPath, {recursive: true, force: true});
+			const {uid} = await lstat(entryPath);
+			if (uid !== process.getuid?.()) continue;
+			await rm(entryPath, {recursive: true, force: true});
 		} catch {
 			// Gone already, or not removable; the next sweep tries again.
 		}

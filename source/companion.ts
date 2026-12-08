@@ -218,12 +218,12 @@ export type SeedOutcome =
 export async function seedCompanionSplits(
 	panes: Pick<CompanionPanes, 'list' | 'run' | 'markSeeded' | 'storedSplits'>,
 	space: SpaceRef,
-	configured: () => readonly ResolvedCompanionSplit[] | undefined,
+	configured: () => Promise<readonly ResolvedCompanionSplit[] | undefined>,
 ): Promise<SeedOutcome> {
 	const listing = await panes.list(space);
 	if (listing.kind === 'unavailable') return listing;
 	if (listing.kind !== 'panes' || listing.seeded) return {kind: 'not-due'};
-	const splits = configured();
+	const splits = await configured();
 	// Without a config there are no splits to seed, and an invalid one is
 	// seeded once it is fixed.
 	if (!splits) return {kind: 'not-due'};

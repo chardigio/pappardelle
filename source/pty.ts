@@ -92,7 +92,7 @@ function loadShim() {
 	// TinyCC reads its source from disk, which a compiled executable's embedded
 	// files are not on. A private directory of its own each time, so nothing
 	// another user left in a shared temp directory is ever compiled.
-	removeAbandonedTempDirs(SHIM_DIR);
+	void removeAbandonedTempDirs(SHIM_DIR);
 	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(SHIM_DIR)));
 	try {
 		const source = path.join(dir, 'shim.c');

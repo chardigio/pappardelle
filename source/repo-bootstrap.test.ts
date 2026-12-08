@@ -18,7 +18,7 @@ function trackerInFreshProcess(bootstrap: boolean): string {
 		);
 		const script = [
 			bootstrap
-				? `const {bootstrapRepo} = await import(${JSON.stringify(path.join(here, 'repo-bootstrap.ts'))}); bootstrapRepo();`
+				? `const {bootstrapRepo} = await import(${JSON.stringify(path.join(here, 'repo-bootstrap.ts'))}); await bootstrapRepo();`
 				: '',
 			`const {createIssueTracker} = await import(${JSON.stringify(path.join(here, 'providers', 'index.ts'))});`,
 			'console.log(createIssueTracker().name);',

@@ -10,8 +10,8 @@ function deps(loadConfig: () => PappardelleConfig) {
 	const out: string[] = [];
 	const err: string[] = [];
 	const commandDeps: AgentProfileCommandDeps = {
-		loadConfig,
-		loadSources: () => ({
+		loadConfig: async () => loadConfig(),
+		loadSources: async () => ({
 			'codex-sol:high': [
 				'.pappardelle.local.yml',
 				'~/.pappardelle/.pappardelle.yml',
@@ -30,16 +30,18 @@ const config = testConfig({
 	},
 });
 
-test('list prints one agent profile name per line, the built-in claude first', () => {
+test('list prints one agent profile name per line, the built-in claude first', async () => {
 	const d = deps(() => config);
-	expect(runAgentProfileCommand(['list'], d.commandDeps)).toBe(0);
+	expect(await runAgentProfileCommand(['list'], d.commandDeps)).toBe(0);
 	expect(d.out).toStrictEqual(['claude\ncodex-sol:high\naider']);
 	expect(d.err).toStrictEqual([]);
 });
 
-test('list --json gives each name with the files defining it as a list', () => {
+test('list --json gives each name with the files defining it as a list', async () => {
 	const d = deps(() => config);
-	expect(runAgentProfileCommand(['list', '--json'], d.commandDeps)).toBe(0);
+	expect(await runAgentProfileCommand(['list', '--json'], d.commandDeps)).toBe(
+		0,
+	);
 	expect(JSON.parse(d.out[0]!)).toStrictEqual([
 		{name: 'claude', sources: []},
 		{
@@ -50,11 +52,11 @@ test('list --json gives each name with the files defining it as a list', () => {
 	]);
 });
 
-test('an unknown verb or flag is a usage error, not a listing', () => {
+test('an unknown verb or flag is a usage error, not a listing', async () => {
 	for (const argv of [[], ['ls'], ['list', '--yaml']]) {
 		const d = deps(() => config);
 		expect(
-			runAgentProfileCommand(argv, d.commandDeps),
+			await runAgentProfileCommand(argv, d.commandDeps),
 			`argv: ${argv.join(' ')}`,
 		).toBe(2);
 		expect(d.out).toStrictEqual([]);
@@ -62,11 +64,11 @@ test('an unknown verb or flag is a usage error, not a listing', () => {
 	}
 });
 
-test('-h and --help print the help, before or after the verb', () => {
+test('-h and --help print the help, before or after the verb', async () => {
 	for (const argv of [['-h'], ['--help'], ['list', '-h'], ['list', '--help']]) {
 		const d = deps(() => config);
 		expect(
-			runAgentProfileCommand(argv, d.commandDeps),
+			await runAgentProfileCommand(argv, d.commandDeps),
 			`argv: ${argv.join(' ')}`,
 		).toBe(0);
 		expect(d.out.join('\n')).toMatch(/agent-profile list/);
@@ -74,11 +76,11 @@ test('-h and --help print the help, before or after the verb', () => {
 	}
 });
 
-test('an unreadable config exits 3 with the reason', () => {
+test('an unreadable config exits 3 with the reason', async () => {
 	const d = deps(() => {
 		throw new Error('Not in a git repository');
 	});
-	expect(runAgentProfileCommand(['list'], d.commandDeps)).toBe(3);
+	expect(await runAgentProfileCommand(['list'], d.commandDeps)).toBe(3);
 	expect(d.err).toStrictEqual([
 		'Could not read the config: Not in a git repository',
 	]);

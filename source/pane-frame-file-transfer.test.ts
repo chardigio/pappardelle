@@ -74,14 +74,14 @@ test('files are written again only after a full ring of newer uploads', () => {
 	]);
 });
 
-test('file rings of processes that are gone are removed, and live ones kept', () => {
+test('file rings of processes that are gone are removed, and live ones kept', async () => {
 	const dir = mkdtempSync(path.join(tmpdir(), 'rings-'));
 	try {
 		const gone = spawnSync('/bin/sh', ['-c', 'exit 0']).pid!;
 		mkdirSync(path.join(dir, `pappardelle-frames-${gone}-abc`));
 		mkdirSync(path.join(dir, `pappardelle-frames-${process.pid}-def`));
 		mkdirSync(path.join(dir, 'unrelated'));
-		removeAbandonedFrameFiles(dir);
+		await removeAbandonedFrameFiles(dir);
 		expect(readdirSync(dir).sort()).toStrictEqual(
 			[`pappardelle-frames-${process.pid}-def`, 'unrelated'].sort(),
 		);

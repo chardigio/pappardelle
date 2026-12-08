@@ -1,5 +1,6 @@
 import {spawnSync} from 'node:child_process';
 import {setImmediate as nextTurn} from 'node:timers/promises';
+import {until} from '../test/helpers/wait.ts';
 import {
 	existsSync,
 	mkdtempSync,
@@ -249,8 +250,7 @@ for (const delayed of ['agent-gate', 'companion-create']) {
 		const first = select('TEST-COLD').then(() => {
 			finished = true;
 		});
-		await nextTurn();
-		expect(blocked).toBe(true);
+		await until(() => blocked);
 		const next = select('TEST-NEXT');
 		await nextTurn();
 		expect(finished).toBe(false);
@@ -323,7 +323,7 @@ for (const delayed of ['%1', '%2']) {
 				).toBe(false);
 				finished = true;
 			});
-			await nextTurn();
+			await until(() => started.size === 2);
 			expect([...started].sort()).toStrictEqual(['%1', '%2']);
 			if (cancelled) queue.cancel();
 			const next = queue.exclusive(async () => {
@@ -391,7 +391,7 @@ for (const delayed of ['agent', 'companion']) {
 		const first = select('TEST-A').then(() => {
 			firstFinished = true;
 		});
-		await nextTurn();
+		await until(() => started.size === 2);
 		expect([...started].sort()).toStrictEqual(['agent', 'companion']);
 		const second = select('TEST-B');
 		await nextTurn();
@@ -462,8 +462,7 @@ for (const {delayed, cancel} of [
 			finished = true;
 			return result;
 		});
-		await nextTurn();
-		expect(started.size).toBe(2);
+		await until(() => started.size === 2);
 		if (cancel) controller.abort();
 		expect(finished).toBe(false);
 		expect(getCurrentlyViewingSpace()).toBe(null);

@@ -3,8 +3,9 @@
 // the shape of the sous-chef's old gather-spaces.sh, which the board reads,
 // and adds title, prUrl and git.
 
-import fs from 'node:fs';
+import {readdir} from 'node:fs/promises';
 import path from 'node:path';
+import {pathExists} from './path-exists.ts';
 import {
 	statusInfo,
 	type ClaudeStatus,
@@ -114,7 +115,8 @@ async function sessionsBySpace(
 	const dir = path.join(home, '.claude', 'sessions');
 	let files: string[];
 	try {
-		files = fs.readdirSync(dir).filter(file => file.endsWith('.json'));
+		const entries = await readdir(dir);
+		files = entries.filter(file => file.endsWith('.json'));
 	} catch {
 		return map;
 	}
@@ -337,7 +339,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 				null;
 			entry.prUrl = prUrl;
 			entry.git =
-				worktree && fs.existsSync(worktree)
+				worktree && (await pathExists(worktree))
 					? await deps.gitSummary(worktree).catch(() => null)
 					: null;
 			const titleMap = await titles;

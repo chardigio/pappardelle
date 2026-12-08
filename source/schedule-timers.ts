@@ -2,7 +2,7 @@
 // launchd on macOS. Both survive the TUI restarting, which is the point: a
 // usage limit can be days away.
 
-import {mkdirSync, rmSync} from 'node:fs';
+import {mkdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import type {Job, TimerWhen} from './schedule.ts';
 
@@ -196,7 +196,7 @@ export function launchdBackend(
 	return {
 		async create(job, when) {
 			const file = plistPath(job);
-			mkdirSync(path.dirname(file), {recursive: true});
+			await mkdir(path.dirname(file), {recursive: true});
 			await Bun.write(file, launchdPlist(context, job, when), {
 				createPath: false,
 			});
@@ -210,7 +210,7 @@ export function launchdBackend(
 			);
 		},
 		async remove(job) {
-			rmSync(plistPath(job), {force: true});
+			await rm(plistPath(job), {force: true});
 			// Last, since booting out a job that is running ends its process.
 			await context.run('launchctl', [
 				'bootout',

@@ -145,9 +145,9 @@ test('with no daemon running a pane reads as unpublished, a remove revokes its l
 	);
 
 	expect(await store.read('STA-1', pane)).toBe(null);
-	expect(store.monitored('STA-1', pane.generation)).toBe(true);
+	expect(await store.monitored('STA-1', pane.generation)).toBe(true);
 	await store.remove('STA-1');
-	expect(store.monitored('STA-1', pane.generation)).toBe(false);
+	expect(await store.monitored('STA-1', pane.generation)).toBe(false);
 	expect(started).toStrictEqual([]);
 });
 
@@ -410,6 +410,46 @@ test('a monitor that is stopping gives up on a daemon that does not take its las
 	await h.closing;
 
 	expect(h.held.closed()).toBe(true);
+});
+
+test('what is published while a send is in flight follows it, as the latest snapshot only', async () => {
+	const socketPath = testSocketPath();
+	const dir = path.dirname(socketPath);
+	writeFileSync(
+		`${programStatusPath(dir, target.key, pane.generation)}.lease`,
+		'',
+	);
+	const sent: string[] = [];
+	const settles: Array<(result: SendResult) => void> = [];
+	const publisher = daemonPublisher({
+		dir,
+		socketPath,
+		timers: manualTimers().timers,
+		connect: () => ({
+			async send(message) {
+				if (message.type === 'snapshot')
+					sent.push(message.snapshot.info.status);
+				return new Promise<SendResult>(resolve => {
+					settles.push(resolve);
+				});
+			},
+			onConnect: () => () => {},
+			close() {},
+		}),
+	});
+
+	publisher.publish(snapshotOf(target, report('working')));
+	await until(() => sent.length === 1, {what: 'the first send'});
+	publisher.publish(snapshotOf(target, report('blocked')));
+	publisher.publish(snapshotOf(target, report('idle')));
+	await delay(20);
+	expect(sent).toStrictEqual(['working']);
+
+	settles[0]!('sent');
+	await until(() => sent.length === 2, {what: 'the queued send'});
+	settles[1]!('sent');
+	await publisher.close();
+	expect(sent).toStrictEqual(['working', 'idle']);
 });
 
 const monitorCli = path.join(import.meta.dir, 'program-status-monitor-cli.ts');

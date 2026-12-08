@@ -29,6 +29,7 @@ import {ensureHerdrAgentSession} from './herdr/sessions.ts';
 import {NoTargetSpaceError, resolveTargetSpace} from './space-target.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {ensureAgentSession, type AsyncTmuxRunner} from './tmux.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 
 const SPACE: SpaceRef = {repo: 'r', key: 'K-1'};
 
@@ -82,7 +83,7 @@ function launchDeps(overrides: Partial<AgentLaunchDeps> = {}) {
 	const deps: AgentLaunchDeps = {
 		backend: 'herdr',
 		mainRepoRoot: () => undefined,
-		worktreePath: () => null,
+		worktreePath: async () => null,
 		states: {
 			async write(key, patch) {
 				recorded.set(key, patch.agentProfile);
@@ -269,7 +270,7 @@ test("every space program's env names the backend that runs it", async () => {
 		{worktreePath, skipPermissions: false, profile: CODEX},
 		deps,
 	);
-	const companion = prepareCompanionLaunch(
+	const companion = await prepareCompanionLaunch(
 		SPACE,
 		{worktreePath, command: 'gitui'},
 		deps,
@@ -292,7 +293,7 @@ test("the main space's programs name no space, whatever the server they run in i
 		{worktreePath, skipPermissions: false, profile: CODEX},
 		deps,
 	);
-	const companion = prepareCompanionLaunch(
+	const companion = await prepareCompanionLaunch(
 		main,
 		{worktreePath, command: 'gitui'},
 		deps,
@@ -301,7 +302,9 @@ test("the main space's programs name no space, whatever the server they run in i
 	for (const prepared of [agent, companion]) {
 		if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
 		const env = {PAPPARDELLE_SPACE: 'STA-9', ...prepared.launch.env};
-		expect(() => resolveTargetSpace({env, resolve: raw => raw})).toThrow(
+		// eslint-disable-next-line no-await-in-loop
+		await rejectionOf(
+			resolveTargetSpace({env, resolve: async raw => raw}),
 			NoTargetSpaceError,
 		);
 	}

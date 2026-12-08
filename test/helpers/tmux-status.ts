@@ -65,13 +65,13 @@ export function readStatus(
  * A tmux backend whose inner server is `runner`, for a process other than the
  * rail, reading each agent's report from `read`.
  */
-export function tmuxBackendOver(
+export async function tmuxBackendOver(
 	identities: Pick<SpaceIdentityDao, 'get' | 'list'>,
 	runner: OuterTmuxRunner,
 	read?: ProgramStatusDao['read'],
-): TerminalBackend {
+): Promise<TerminalBackend> {
 	return createBackend('tmux', {
-		env: readBackendEnv({}),
+		env: await readBackendEnv({}),
 		identities,
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {

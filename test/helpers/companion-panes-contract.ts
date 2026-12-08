@@ -173,7 +173,7 @@ export function companionPanesContract(
 		`${name}: the configured splits are started once, so a closed one stays closed`,
 		async () => {
 			const {panes, space} = await started();
-			const configured = () => [
+			const configured = async () => [
 				{name: 'tests', command: 'cat', split: 'down' as const},
 				{name: 'app', command: 'cat', split: 'right' as const},
 			];

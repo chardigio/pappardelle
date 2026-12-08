@@ -131,7 +131,7 @@ function harness(
 			clearQueued: async () => undefined,
 			takeQueued: async () => null,
 		}),
-		policy: () => ({
+		policy: async () => ({
 			worktree: null,
 			roots: [],
 			reserved: [],

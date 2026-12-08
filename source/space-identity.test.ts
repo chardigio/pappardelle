@@ -88,22 +88,22 @@ test('a path is in the space whose worktree holds it, through a symlink too', as
 	fs.symlinkSync(path.join(opened.worktreePath, 'packages'), link);
 	const {spaceIdentities} = f.state.daos;
 
-	expect(spaceIdentities.atPath(deep)).toStrictEqual({
+	expect(await spaceIdentities.atPath(deep)).toStrictEqual({
 		kind: 'identity',
 		identity: opened,
 	});
-	expect(spaceIdentities.atPath(path.join(link, 'app'))).toStrictEqual({
+	expect(await spaceIdentities.atPath(path.join(link, 'app'))).toStrictEqual({
 		kind: 'identity',
 		identity: opened,
 	});
 	expect(
 		(
-			spaceIdentities.atPath(path.join(f.mainRoot, 'src')) as {
+			(await spaceIdentities.atPath(path.join(f.mainRoot, 'src'))) as {
 				identity: SpaceIdentity;
 			}
 		).identity.key,
 	).toBe('main');
-	expect(spaceIdentities.atPath(f.home)).toStrictEqual({kind: 'unknown'});
+	expect(await spaceIdentities.atPath(f.home)).toStrictEqual({kind: 'unknown'});
 });
 
 test('a key never opened has no identity', () => {
@@ -165,14 +165,14 @@ test('a space whose worktree is not where idow puts them is found where it is', 
 	});
 });
 
-test('a checkout with no Pappardelle config or stored identity belongs to no space', () => {
+test('a checkout with no Pappardelle config or stored identity belongs to no space', async () => {
 	const f = fixture();
 	expect(
-		f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
+		await f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
 	).toStrictEqual({kind: 'unknown'});
 });
 
-test('a repo with .pappardelle.yml resolves main even before any spaces are opened', () => {
+test('a repo with .pappardelle.yml resolves main even before any spaces are opened', async () => {
 	const f = fixture();
 	fs.writeFileSync(path.join(f.mainRoot, '.pappardelle.yml'), 'version: 1\n');
 	expect(f.state.daos.spaceIdentities.get('main')).toStrictEqual({
@@ -180,7 +180,7 @@ test('a repo with .pappardelle.yml resolves main even before any spaces are open
 		identity: f.identity('main'),
 	});
 	expect(
-		f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
+		await f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
 	).toStrictEqual({kind: 'identity', identity: f.identity('main')});
 });
 
@@ -415,13 +415,15 @@ test('a path in a checkout nested in a worktree belongs to no space', async () =
 	fs.mkdirSync(path.join(nested, 'src'), {recursive: true});
 	fs.writeFileSync(path.join(nested, '.git'), 'gitdir: elsewhere\n');
 	expect(
-		f.state.daos.spaceIdentities.atPath(path.join(nested, 'src')),
+		await f.state.daos.spaceIdentities.atPath(path.join(nested, 'src')),
 	).toStrictEqual({
 		kind: 'unknown',
 	});
 	expect(
 		(
-			f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')) as {
+			(await f.state.daos.spaceIdentities.atPath(
+				path.join(f.mainRoot, 'src'),
+			)) as {
 				identity: SpaceIdentity;
 			}
 		).identity.key,
@@ -433,7 +435,7 @@ test('a closed space holds no path', async () => {
 	const opened = await f.open('STA-1');
 	await f.state.daos.registry.remove('STA-1');
 	expect(
-		f.state.daos.spaceIdentities.atPath(opened.worktreePath),
+		await f.state.daos.spaceIdentities.atPath(opened.worktreePath),
 	).toStrictEqual({
 		kind: 'unknown',
 	});

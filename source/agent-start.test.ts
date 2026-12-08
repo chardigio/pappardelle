@@ -222,7 +222,7 @@ test('an exited agent, an ended report, a hook-only status or an unknown status 
 test('under herdr-core, an agent whose OSC report is newer than the open confirms its start', async () => {
 	const {core, terminals} = await terminalCore();
 	const {runtime} = createBackend('herdr', {
-		env: readBackendEnv({}),
+		env: await readBackendEnv({}),
 		identities: {
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),

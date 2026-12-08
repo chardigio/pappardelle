@@ -25,13 +25,31 @@ function dismiss(messages: ReadonlySet<string>): void {
 	dismissRecentErrors(entry => messages.has(entry.message));
 }
 
+let reads = 0;
+
 /**
  * The config, with the rail saying whether it is invalid. Fixing or removing
  * the file takes the line down at the next read, along with the lines that
  * only held while it was invalid.
  */
-export function readReportedConfig(paths?: ConfigPaths): ConfigLoad {
-	const load = readConfig(paths);
+export async function readReportedConfig(
+	paths?: ConfigPaths,
+): Promise<ConfigLoad> {
+	const read = ++reads;
+	const load = await readConfig(paths);
+	// A read that a later one overtook would put back the state of a file
+	// that has changed since.
+	if (read === reads) report(load);
+	return load;
+}
+
+/** Has the rail say what an already read config says, as `readReportedConfig` does. */
+export function reportConfigLoad(load: ConfigLoad): void {
+	reads++;
+	report(load);
+}
+
+function report(load: ConfigLoad): void {
 	const message =
 		load.kind === 'invalid'
 			? `.pappardelle.yml is invalid: ${inlineConfigErrors(load.errors)}`
@@ -41,7 +59,7 @@ export function readReportedConfig(paths?: ConfigPaths): ConfigLoad {
 	stateLine = message;
 	if (message) {
 		raise(message);
-		return load;
+		return;
 	}
 
 	if (linesWhileInvalid.size > 0) {
@@ -54,8 +72,6 @@ export function readReportedConfig(paths?: ConfigPaths): ConfigLoad {
 		dismiss(new Set([OFF_UNTIL_RESTART]));
 		raise(RESTART_AFTER_FIX);
 	}
-
-	return load;
 }
 
 /**

@@ -595,7 +595,7 @@ const onlyMain = {
 		},
 	],
 } as const;
-const configured = () => [
+const configured = async () => [
 	{name: 'logs', command: 'cat', split: 'down' as const},
 ];
 

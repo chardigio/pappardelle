@@ -26,9 +26,9 @@ import {HC_INSTALL_HINT} from './cli.ts';
 import type {CoreEvents} from './client.ts';
 import {findTerminalsByLabels, KIND_LABEL, SPACE_LABEL} from './terminals.ts';
 
-function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
+async function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	return createBackend('herdr', {
-		env: readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
+		env: await readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
 		identities: {
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
@@ -45,7 +45,7 @@ function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	}).runtime;
 }
 
-function harness(core: CoreEvents) {
+async function harness(core: CoreEvents) {
 	const cwd = tempDir('hrt-');
 	const start: StartPolicy = {
 		kind: 'start',
@@ -55,9 +55,11 @@ function harness(core: CoreEvents) {
 		}),
 	};
 	return {
-		runtime: herdrRuntimeOn(core),
+		runtime: await herdrRuntimeOn(core),
 		// Nothing listens there, and starting a core there does nothing.
-		down: herdrRuntimeOn(connection(path.join(tempDir('hcdown-'), 'c.sock'))),
+		down: await herdrRuntimeOn(
+			connection(path.join(tempDir('hcdown-'), 'c.sock')),
+		),
 		space: {repo: 'r', key: 'K-1'},
 		start,
 		cwd,
@@ -93,7 +95,7 @@ async function agentAfterCoreRestart(
 	{core, restart}: {core: CoreEvents; restart: () => void | Promise<void>},
 	sent: () => readonly string[],
 ) {
-	const {runtime, space, start} = harness(core);
+	const {runtime, space, start} = await harness(core);
 	expect(await runtime.ensureAgent(space, start)).toEqual({kind: 'started'});
 	await restart();
 
@@ -142,7 +144,7 @@ test('with hc missing, starting an agent is unavailable with the way to install 
 
 test("the rail's statuses hear an agent's own report without waiting for a refresh", async () => {
 	const fake = await terminalCore();
-	const {runtime, space, start} = harness(fake.core);
+	const {runtime, space, start} = await harness(fake.core);
 	await runtime.ensureAgent(space, start);
 	const statuses = new WorkspaceStatuses(space.repo, runtime, {
 		read: async () => ({status: 'unknown'}),
@@ -164,7 +166,7 @@ test("the rail's statuses hear an agent's own report without waiting for a refre
 
 test('a report watch subscribes again after the core restarts, and stops when asked', async () => {
 	const fake = await terminalCore();
-	const {runtime, space, start} = harness(fake.core);
+	const {runtime, space, start} = await harness(fake.core);
 	await runtime.ensureAgent(space, start);
 	const heard: string[] = [];
 	const stop = watchAgentReports(
@@ -198,7 +200,7 @@ test('a report watch subscribes again after the core restarts, and stops when as
 	"an isolated core tells the watch of an agent's report",
 	async () => {
 		const {core, socket} = await startIsolatedCore();
-		const {runtime, space} = harness(core);
+		const {runtime, space} = await harness(core);
 		const heard: string[] = [];
 		const stop = watchAgentReports(
 			() => connection(socket),
@@ -238,7 +240,7 @@ function splitShell() {
 companionPanesContract('herdr-core (fake)', async () => {
 	splitShell();
 	const {core} = await terminalCore([], {echo: true});
-	return {...harness(core), replaces: true, timeoutMs: 2000};
+	return {...(await harness(core)), replaces: true, timeoutMs: 2000};
 });
 
 // hc waits for a quiet screen before it types, a few seconds each time.
@@ -247,14 +249,14 @@ companionPanesContract(
 	async () => {
 		splitShell();
 		const {core} = await startIsolatedCore();
-		return {...harness(core), replaces: true, timeoutMs: 30_000};
+		return {...(await harness(core)), replaces: true, timeoutMs: 30_000};
 	},
 	process.env[TEST_REAL_HC] ? test : test.skip,
 );
 
 test('an agent that reported itself blocked on a permission is blocked, by its own word', async () => {
 	const {core, terminals} = await terminalCore();
-	const {runtime} = harness(core);
+	const {runtime} = await harness(core);
 	const space = {repo: 'r', key: 'K-1'};
 	await runtime.ensureAgent(space, {
 		kind: 'start',
@@ -283,7 +285,7 @@ test('an agent that reported itself blocked on a permission is blocked, by its o
 
 test('an agent that never reported has no reported status', async () => {
 	const {core} = await terminalCore();
-	const {runtime, space, start} = harness(core);
+	const {runtime, space, start} = await harness(core);
 	await runtime.ensureAgent(space, start);
 	const lookup = await runtime.agentFacts(space);
 	expect(lookup.kind === 'agent' && lookup.facts.reported).toBe(null);
@@ -291,7 +293,7 @@ test('an agent that never reported has no reported status', async () => {
 
 test('a restarted main keeps its labels, so its splits are not seeded again', async () => {
 	const {core, terminals} = await terminalCore();
-	const {runtime, space, start} = harness(core);
+	const {runtime, space, start} = await harness(core);
 	await runtime.ensureCompanion(space, start);
 	const panes = runtime.companionPanes;
 	expect(await panes.markSeeded(space)).toEqual({kind: 'done'});

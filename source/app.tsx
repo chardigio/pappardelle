@@ -172,6 +172,7 @@ import {deinitSkipped, runCloseHooks, shouldAttach} from './close-space.ts';
 import {
 	readReportedConfig,
 	reportConfigEvent,
+	reportConfigLoad,
 	reportStartedWithInvalidConfig,
 } from './config-report.ts';
 import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
@@ -191,7 +192,7 @@ import {
 } from './send-to-claude.ts';
 import {
 	getWorktreePath,
-	getWorktreePathAsync,
+	lookUpWorktree,
 	getMainWorktreeInfo,
 	deleteQaSimulator,
 	runningAgentProfile,
@@ -288,6 +289,8 @@ interface AppProps {
 		registry: Promise<string[]>;
 		mainWorktree: ReturnType<typeof getMainWorktreeInfo>;
 	};
+	/** The config as it was when the TUI started. */
+	startupConfig: ConfigLoad;
 	firstRailPaint?: Promise<void>;
 	onFirstRailPaint?: () => void;
 	/** The rail's laid-out screen, or null when the rail runs standalone. */
@@ -308,6 +311,7 @@ export default function App({
 	daos,
 	backend,
 	initialWorkspaces,
+	startupConfig,
 	firstRailPaint,
 	onFirstRailPaint,
 	layout,
@@ -384,7 +388,10 @@ export default function App({
 		if (firstRailPaint)
 			void firstRailPaint.then(() => setBackgroundReady(true));
 	}, [firstRailPaint]);
-	const [showPromptDialog, setShowPromptDialog] = useState(false);
+	// The config the new-space dialog was opened with; null while it is closed.
+	const [promptDialogConfig, setPromptDialogConfig] =
+		useState<ConfigLoad | null>(null);
+	const showPromptDialog = promptDialogConfig !== null;
 	// Snapshotted at keypress like killDoneTargets below, so the 10s poll can't
 	// move the selection onto a different space while the confirm is open.
 	const [deleteTarget, setDeleteTarget] = useState<SpaceData | null>(null);
@@ -410,6 +417,9 @@ export default function App({
 	const errorCount = recentErrors.filter(entry => isErrorEntry(entry)).length;
 	const noticeCount = recentErrors.length - errorCount;
 	const [runningCommand, setRunningCommand] = useState<string | null>(null);
+	// A keybinding's command from its key press until it runs, while it reads
+	// the config.
+	const commandStarting = useRef<string | null>(null);
 	// One key reaches the rail's key handler and then the search input's
 	// onChange before it is committed, and a click is not committed before a
 	// key that follows it. Search handlers read the ref so each acts on what
@@ -489,15 +499,15 @@ export default function App({
 	const ideLaunchCounter = useRef(0);
 	const openPRRequest = useRef(0);
 
-	// Load config once at startup. Used for keybindings, emoji lookup, etc.
+	// Read once at startup. Used for keybindings, emoji lookup, etc.
 	const {configMemo, configLoad} = React.useMemo(() => {
-		const load = readReportedConfig();
-		if (load.kind === 'invalid') reportStartedWithInvalidConfig();
+		reportConfigLoad(startupConfig);
+		if (startupConfig.kind === 'invalid') reportStartedWithInvalidConfig();
 		return {
-			configMemo: load.kind === 'valid' ? load.config : null,
-			configLoad: load,
+			configMemo: startupConfig.kind === 'valid' ? startupConfig.config : null,
+			configLoad: startupConfig,
 		};
-	}, []);
+	}, [startupConfig]);
 
 	const railGrouped = isRailGroupedByStatus(configMemo);
 	const [stackedLayout, setStackedLayout] = useState(false);
@@ -595,7 +605,7 @@ export default function App({
 		// Reruns the TUI through the shim the installer just rewrote (which
 		// still points at the old build after a failed install).
 		const relaunched = await layout?.relaunch(
-			installedLaunchCommand({
+			await installedLaunchCommand({
 				execPath: process.execPath,
 				cliPath: cliFilePath(),
 				home: homedir(),
@@ -711,7 +721,12 @@ export default function App({
 				return registry.openSpaces();
 			}),
 			statusReader: () => workspaceStatuses.reader(),
-			readWorktreePath: async key => getWorktreePathAsync(key),
+			async readWorktreePath(key) {
+				const found = await lookUpWorktree(key);
+				// The refresh keeps the path it had for a worktree it can't read.
+				if (found.kind === 'unreadable') throw found.error;
+				return found.kind === 'found' ? found.path : null;
+			},
 			readMainWorktree: firstFrom(early?.mainWorktree, getMainWorktreeInfo),
 			readDirty: isWorktreeDirty,
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
@@ -1258,7 +1273,7 @@ export default function App({
 		}): {
 			request: ShowRequest;
 			/** The splits the space's companion starts with, read only when it was never seeded. */
-			configuredSplits: () => ResolvedCompanionSplit[] | undefined;
+			configuredSplits: () => Promise<ResolvedCompanionSplit[] | undefined>;
 		} => {
 			const stored = () =>
 				storedLaunchOf(target.key, {spaceState, agentSessions});
@@ -1272,7 +1287,7 @@ export default function App({
 				signal: target.signal,
 				label: viewerTitle(latestConfigLoad.current ?? configLoad),
 				async start() {
-					const load = readReportedConfig();
+					const load = await readReportedConfig();
 					latestConfigLoad.current = load;
 					started = load;
 					return {
@@ -1294,8 +1309,8 @@ export default function App({
 			};
 			return {
 				request,
-				configuredSplits() {
-					const load = started ?? readConfig();
+				async configuredSplits() {
+					const load = started ?? (await readConfig());
 					return load.kind === 'valid'
 						? getCompanionSplits(
 								load.config,
@@ -1659,7 +1674,9 @@ export default function App({
 
 	// While a dialog or prompt is open, the rail owns the keyboard.
 	const railInputBlockedNow = () =>
-		dialogOpenRef.current || popupOpening.current;
+		dialogOpenRef.current ||
+		popupOpening.current ||
+		promptDialogOpening.current;
 
 	// Selects a space and focuses its agent, as the sous-chef key and `s` do.
 	const focusSpaceAgent = (issueKey: string) => {
@@ -1767,7 +1784,7 @@ export default function App({
 					text,
 				);
 				const name = resultName(result);
-				recordSupervision(
+				await recordSupervision(
 					repoName,
 					'tui',
 					{action: 'send', key: targetSpace, sent: text, detail: name},
@@ -1787,7 +1804,7 @@ export default function App({
 	};
 
 	// Execute a custom keybinding command for the selected workspace
-	const handleCustomKeybinding = (kb: KeybindingConfig) => {
+	const handleCustomKeybinding = async (kb: KeybindingConfig) => {
 		if (kb.send_to_claude) {
 			handleSendToAgent(kb.send_to_claude);
 			return;
@@ -1816,13 +1833,16 @@ export default function App({
 			return;
 		}
 
-		if (runningCommand) {
-			setHeaderWithTimeout(`Already running: ${runningCommand}`, 2000);
+		const running = runningCommand ?? commandStarting.current;
+		if (running) {
+			setHeaderWithTimeout(`Already running: ${running}`, 2000);
 			return;
 		}
 
+		commandStarting.current = kb.name;
 		// Read fresh so profile vars edited since startup reach the command.
-		const load = readReportedConfig();
+		const load = await readReportedConfig();
+		commandStarting.current = null;
 		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(`${kb.name} not run: the config is invalid`, 4000);
 			return;
@@ -1856,6 +1876,9 @@ export default function App({
 	// Keys typed right after a popup opener (`x Enter`, `x n`) still reach the
 	// rail until the popup is on screen, and would act behind the dialog.
 	const popupOpening = useRef(false);
+	// Keys typed after `n` while the config is read would act on the rail
+	// behind the dialog.
+	const promptDialogOpening = useRef(false);
 	const showDialog = (
 		spec: PopupSpec,
 		handlers: PopupHandlers,
@@ -1911,7 +1934,7 @@ export default function App({
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}
 
-					if (dismissResolvedDeprecationWarnings()) {
+					if (await dismissResolvedDeprecationWarnings()) {
 						dismissRecentErrors(entry => entry.message === warning);
 					}
 				},
@@ -1964,25 +1987,26 @@ export default function App({
 	// Offered once per launch; declining leaves the config and its warnings as
 	// they are until the next start.
 	useEffect(() => {
-		const plan = planConfigMigrations();
-		if (plan.kind === 'unsupported') offerConfigFix(plan.reason);
-		if (plan.kind !== 'ready') return;
-		const {migrations} = plan;
-		showDialog(
-			{
-				kind: 'confirm',
-				props: buildConfigMigrationConfirmContent(migrations),
-			},
-			{
-				closeBeforeConfirm: true,
-				async onConfirm() {
-					await handleConfigMigration(migrations);
+		void planConfigMigrations().then(plan => {
+			if (plan.kind === 'unsupported') offerConfigFix(plan.reason);
+			if (plan.kind !== 'ready') return;
+			const {migrations} = plan;
+			showDialog(
+				{
+					kind: 'confirm',
+					props: buildConfigMigrationConfirmContent(migrations),
 				},
-			},
-			() => {
-				setConfigMigrations(migrations);
-			},
-		);
+				{
+					closeBeforeConfirm: true,
+					async onConfirm() {
+						await handleConfigMigration(migrations);
+					},
+				},
+				() => {
+					setConfigMigrations(migrations);
+				},
+			);
+		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
@@ -2011,7 +2035,7 @@ export default function App({
 		const kb = keybindingMap.get(input);
 		if (kb) {
 			if (!kb.disabled) {
-				handleCustomKeybinding(kb);
+				void handleCustomKeybinding(kb);
 			}
 			return;
 		}
@@ -2040,41 +2064,59 @@ export default function App({
 		} else if (isFocusAgentKey(event)) {
 			handleFocusAgent();
 		} else if (input === 'n') {
-			if (hasNoProfiles()) {
-				setHeaderWithTimeout(
-					'Add a profile to .pappardelle.yml to create spaces',
-					4000,
-				);
-			} else if (backend.layout.promptInPopup) {
-				showDialog(
-					{
-						kind: 'prompt',
-						props: {
-							savedProfileFor,
-							hasPopup: backend.layout.popupAvailable(),
-						},
-					},
-					{
-						closeBeforeConfirm: true,
-						onConfirm(payload) {
-							const submitted = payload?.promptSubmission;
-							if (submitted) {
-								handleNewSession(
-									submitted.prompt,
-									submitted.profileName,
-									submitted.inputIsIssueKey,
-									submitted.agentProfileName,
-								);
-							}
-						},
-					},
-					() => {
-						setShowPromptDialog(true);
-					},
-				);
-			} else {
-				setShowPromptDialog(true);
-			}
+			promptDialogOpening.current = true;
+			void readConfig().then(load => {
+				// The new-space dialog picks a profile for every space, so it can't
+				// open without one. An invalid config is left to the dialog to report.
+				if (
+					load.kind === 'valid' &&
+					Object.keys(load.config.profiles).length === 0
+				) {
+					setHeaderWithTimeout(
+						'Add a profile to .pappardelle.yml to create spaces',
+						4000,
+					);
+				} else {
+					const showInline = () => {
+						setPromptDialogConfig(load);
+					};
+
+					// Committed before the gate opens, so the next key finds the dialog.
+					flushSync(() => {
+						if (backend.layout.promptInPopup) {
+							showDialog(
+								{
+									kind: 'prompt',
+									props: {
+										configLoad: load,
+										savedProfileFor,
+										hasPopup: backend.layout.popupAvailable(),
+									},
+								},
+								{
+									closeBeforeConfirm: true,
+									onConfirm(payload) {
+										const submitted = payload?.promptSubmission;
+										if (submitted) {
+											handleNewSession(
+												submitted.prompt,
+												submitted.profileName,
+												submitted.inputIsIssueKey,
+												submitted.agentProfileName,
+											);
+										}
+									},
+								},
+								showInline,
+							);
+						} else {
+							showInline();
+						}
+					});
+				}
+
+				promptDialogOpening.current = false;
+			});
 		} else if (isCloseSpaceKey(event)) {
 			// Backspace, Delete, or 'x' closes the selected space
 			const space = selectedSpaceNow();
@@ -2170,7 +2212,7 @@ export default function App({
 					break;
 				}
 				case 'o': {
-					handleOpenWorkspace();
+					void handleOpenWorkspace();
 
 					break;
 				}
@@ -2326,7 +2368,8 @@ export default function App({
 			try {
 				// A space started now would stop at idow's config check, and its issue
 				// would not be picked up again until Pappardelle restarts.
-				if (readReportedConfig().kind === 'invalid') return;
+				const load = await readReportedConfig();
+				if (load.kind === 'invalid') return;
 
 				// Fetch the registered space set once per poll cycle; the
 				// per-issue spawn guard (watchlistSpawnedRef) handles dedup both
@@ -2644,34 +2687,46 @@ export default function App({
 			? getAutoRemoveWhenDone(configMemo)
 			: false;
 		if (!autoRemoveWhenDone) return;
-		// Nobody asked for these closes, so they wait for a config that can say
-		// which deinit commands to run.
-		if (readReportedConfig().kind === 'invalid') return;
+		let superseded = false;
+		void (async () => {
+			// Nobody asked for these closes, so they wait for a config that can
+			// say which deinit commands to run.
+			const load = await readReportedConfig();
+			if (load.kind === 'invalid') return;
+			// A later refresh may have taken an issue out of its done state.
+			if (superseded) return;
+			removeDoneSpaces();
+		})();
+		return () => {
+			superseded = true;
+		};
 
-		const candidates = findSpacesToAutoRemove(spaces, true);
-		for (const space of candidates) {
-			if (autoRemoveInFlightRef.current.has(space.name)) continue;
-			if (autoRemoveFailedRef.current.has(space.name)) continue;
-			autoRemoveInFlightRef.current.add(space.name);
-			const stateName =
-				space.trackerIssue?.state.name ??
-				space.linearIssue?.state.name ??
-				'done';
-			log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
-			deleteSpace(space)
-				.then(ok => {
-					if (!ok) {
-						autoRemoveFailedRef.current.add(space.name);
-						return;
-					}
-					setHeaderWithTimeout(
-						`Auto-removed ${space.name} (${stateName})`,
-						4000,
-					);
-				})
-				.finally(() => {
-					autoRemoveInFlightRef.current.delete(space.name);
-				});
+		function removeDoneSpaces() {
+			const candidates = findSpacesToAutoRemove(spaces, true);
+			for (const space of candidates) {
+				if (autoRemoveInFlightRef.current.has(space.name)) continue;
+				if (autoRemoveFailedRef.current.has(space.name)) continue;
+				autoRemoveInFlightRef.current.add(space.name);
+				const stateName =
+					space.trackerIssue?.state.name ??
+					space.linearIssue?.state.name ??
+					'done';
+				log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
+				deleteSpace(space)
+					.then(ok => {
+						if (!ok) {
+							autoRemoveFailedRef.current.add(space.name);
+							return;
+						}
+						setHeaderWithTimeout(
+							`Auto-removed ${space.name} (${stateName})`,
+							4000,
+						);
+					})
+					.finally(() => {
+						autoRemoveInFlightRef.current.delete(space.name);
+					});
+			}
 		}
 	}, [spaces, configMemo, deleteSpace, setHeaderWithTimeout]);
 
@@ -2736,7 +2791,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = getWorktreePath(name);
+				const worktreePath = await getWorktreePath(name);
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({
@@ -2771,7 +2826,7 @@ export default function App({
 	});
 
 	// Open workspace apps/links/etc for the selected space (runs idow --resume)
-	const handleOpenWorkspace = () => {
+	const handleOpenWorkspace = async () => {
 		const space = selectedSpaceNow();
 		if (!space) return;
 		if (space.isPending) return;
@@ -2780,7 +2835,8 @@ export default function App({
 			return;
 		}
 
-		if (readReportedConfig().kind === 'invalid') {
+		const load = await readReportedConfig();
+		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(
 				`${space.name} not opened: the config is invalid`,
 				4000,
@@ -2820,10 +2876,10 @@ export default function App({
 		inputIsIssueKey: boolean,
 		agentProfileName: string | null,
 	) => {
-		setShowPromptDialog(false);
+		setPromptDialogConfig(null);
 
 		// Try to normalize as an issue identifier (supports bare numbers like '400')
-		const load = readReportedConfig();
+		const load = await readReportedConfig();
 		if (load.kind === 'invalid') {
 			const message = 'New space not created: the config is invalid';
 			setHeaderWithTimeout(message, 5000);
@@ -3342,10 +3398,11 @@ export default function App({
 					}}
 					onCancel={() => setConfigMigrations(null)}
 				/>
-			) : showPromptDialog ? (
+			) : promptDialogConfig ? (
 				<PromptDialog
+					configLoad={promptDialogConfig}
 					onSubmit={handleNewSession}
-					onCancel={() => setShowPromptDialog(false)}
+					onCancel={() => setPromptDialogConfig(null)}
 					savedProfileFor={savedProfileFor}
 					availableWidth={termDimensions.cols}
 					availableHeight={dialogHeight}
@@ -3457,22 +3514,6 @@ export default function App({
 			</PaneFrame>
 		</box>
 	);
-}
-
-// The new-space dialog picks a profile for every space, so it can't open
-// without one. An invalid config is left to the dialog to report.
-function hasNoProfiles(): boolean {
-	const load = readConfig();
-	switch (load.kind) {
-		case 'valid': {
-			return Object.keys(load.config.profiles).length === 0;
-		}
-
-		case 'missing':
-		case 'invalid': {
-			return false;
-		}
-	}
 }
 
 function sendResultMessage(

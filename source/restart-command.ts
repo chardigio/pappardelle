@@ -46,14 +46,14 @@ export type RestartCommandDeps = {
 	innerTmux: OuterTmuxRunner;
 	repoStateRoot: string;
 	/** Every repo with Pappardelle state, whose TUIs may be running. */
-	knownRepos: () => string[];
+	knownRepos: () => Promise<string[]>;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	identities: (repo: string) => Pick<SpaceIdentityDao, 'list'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
 	launchCommand: string;
 	cliPath: string;
 	timing?: Partial<RestartTiming>;
-	currentSession: () => string | null;
+	currentSession: () => Promise<string | null>;
 	onInnerServer: boolean;
 	inTmux: boolean;
 	attach: (sessionName: string) => number;
@@ -91,7 +91,7 @@ export async function restartRepo(
 	repoName: string,
 	deps: RestartCommandDeps,
 ): Promise<number> {
-	const tui = listRunningTuis(deps.tmux, deps.knownRepos()).find(
+	const tui = listRunningTuis(deps.tmux, await deps.knownRepos()).find(
 		running => running.repo === repoName,
 	);
 	if (!tui) {
@@ -110,7 +110,7 @@ export async function hardRestart(
 	yes: boolean,
 	deps: RestartCommandDeps,
 ): Promise<number> {
-	const running = listRunningTuis(deps.tmux, deps.knownRepos());
+	const running = listRunningTuis(deps.tmux, await deps.knownRepos());
 	const innerSessions = listSessionNames(deps.innerTmux);
 	const innerCount = innerSessions.length;
 
@@ -183,7 +183,7 @@ async function markTakenDown(
 		'knownRepos' | 'identities' | 'restoredSpaces' | 'print'
 	>,
 ): Promise<void> {
-	for (const repo of deps.knownRepos()) {
+	for (const repo of await deps.knownRepos()) {
 		const listed = deps.identities(repo).list();
 		if (listed.kind === 'unreadable') {
 			deps.print(
@@ -198,7 +198,7 @@ async function markTakenDown(
 	}
 }
 
-export function defaultRestartCommandDeps(): RestartCommandDeps {
+export async function defaultRestartCommandDeps(): Promise<RestartCommandDeps> {
 	const cliPath = cliFilePath();
 	// A hard restart reaches every repo's TUI, from any directory.
 	const daosFor = stateDaosByRepo();
@@ -206,19 +206,19 @@ export function defaultRestartCommandDeps(): RestartCommandDeps {
 		tmux: defaultServerTmuxRunner,
 		innerTmux: defaultInnerTmuxRunner,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-		knownRepos: () => listKnownRepos(),
+		knownRepos: async () => listKnownRepos(),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
 		identities: repo => daosFor(repo).spaceIdentities,
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
-		launchCommand: tuiLaunchCommand({
+		launchCommand: await tuiLaunchCommand({
 			execPath: process.execPath,
 			cliPath,
 			args: [],
 			home: homedir(),
 		}),
 		cliPath,
-		currentSession: () => currentDefaultServerSession(process.env),
-		onInnerServer: isOnInnerServer(process.env),
+		currentSession: async () => currentDefaultServerSession(process.env),
+		onInnerServer: await isOnInnerServer(process.env),
 		inTmux: isInTmux(),
 		attach(sessionName) {
 			return exitCode(attachOuterSession(sessionName)) ?? 1;

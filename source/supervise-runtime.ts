@@ -127,18 +127,18 @@ export async function readAgyQuota(
 	return parseAgyQuota(result.output, now(), model);
 }
 
-function agyQuotaTargetForSpace(
+async function agyQuotaTargetForSpace(
 	key: string,
 	report: AgentStateReport,
 	spaceState: Pick<SpaceStateDao, 'read'>,
-): {
+): Promise<{
 	command: string;
 	env: Record<string, string>;
 	unset: readonly string[];
 	model: string | undefined;
-} | null {
+} | null> {
 	if (report.app && report.app !== 'antigravity') return null;
-	const load = readConfig();
+	const load = await readConfig();
 	if (load.kind === 'valid') {
 		const profile = getSpaceAgentProfile(
 			load.config,
@@ -230,12 +230,12 @@ function defaultBranch(worktree: string): string | null {
 		: null;
 }
 
-const worktreeOf = (key: string) =>
+const worktreeOf = async (key: string) =>
 	key === MAIN_WORKTREE_KEY ? null : getWorktreePath(key);
 
 /** What is inside a space on this machine. */
-function approvalPolicy(key: string): ApprovalPolicy {
-	const worktree = worktreeOf(key);
+async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
+	const worktree = await worktreeOf(key);
 	const claude = `claude-${userInfo().uid}`;
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
@@ -275,7 +275,7 @@ export async function rearmSchedules(
 			new Date(),
 		);
 		for (const job of rearmed) {
-			recordSupervision(
+			await recordSupervision(
 				getRepoName(),
 				'tui',
 				{
@@ -319,8 +319,8 @@ export async function withAnswerLock<T>(
 	}
 }
 
-export function defaultSuperviseDeps(
-	resolveKey: (raw: string) => string,
+export async function defaultSuperviseDeps(
+	resolveKey: (raw: string) => Promise<string>,
 	backendName: TerminalBackendName,
 	{
 		agentSessions,
@@ -350,11 +350,11 @@ export function defaultSuperviseDeps(
 		| 'stateDir'
 		| 'dbPath'
 	>,
-): SuperviseDeps {
+): Promise<SuperviseDeps> {
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
-		processBackendDeps(
+		await processBackendDeps(
 			{
 				spaceIdentities,
 				tuiMarker,
@@ -374,10 +374,10 @@ export function defaultSuperviseDeps(
 	};
 	const inbox = sessionInboxFromEnv(process.env);
 	const claudeTranscriptOf = async (key: string) => {
-		const load = readConfig();
+		const load = await readConfig();
 		const transcript = await findSpaceTranscript({
 			issueKey: key,
-			worktreePath: worktreeOf(key),
+			worktreePath: await worktreeOf(key),
 			state: spaceState.read(key),
 			agentSessions,
 			config: load.kind === 'valid' ? load.config : null,
@@ -396,7 +396,7 @@ export function defaultSuperviseDeps(
 			profile,
 			session: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
-			cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
+			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? getMainRepoRoot(),
 		});
 	};
 	const pendingCalls = fileCallsDao();
@@ -406,7 +406,7 @@ export function defaultSuperviseDeps(
 		hookKey: async key => claudeStatus.readableKey(getRepoName(), key),
 		readHook: async hookKey => claudeStatus.read(hookKey),
 		async prompts(key) {
-			const load = readConfig();
+			const load = await readConfig();
 			if (load.kind !== 'valid')
 				return screenOnly(
 					`the config is invalid, so ${key}'s agent isn't known`,
@@ -418,7 +418,7 @@ export function defaultSuperviseDeps(
 			});
 		},
 		async readAgyQuota(key, report) {
-			const target = agyQuotaTargetForSpace(key, report, spaceState);
+			const target = await agyQuotaTargetForSpace(key, report, spaceState);
 			return target
 				? readAgyQuota(target.command, {
 						env: target.env,
@@ -452,7 +452,7 @@ export function defaultSuperviseDeps(
 			return resultName(result);
 		},
 		messageSender(key) {
-			const load = readConfig();
+			const load = await readConfig();
 			return key === MAIN_WORKTREE_KEY &&
 				load.kind === 'valid' &&
 				load.config.sous_chef?.enabled === true
@@ -460,7 +460,7 @@ export function defaultSuperviseDeps(
 				: key;
 		},
 		async messageChannel(key, sender) {
-			const load = readConfig();
+			const load = await readConfig();
 			if (load.kind !== 'valid') return null;
 			return channelFor(await endpointOf(load.config, key), sender);
 		},
@@ -482,11 +482,11 @@ export function defaultSuperviseDeps(
 			return typeAnswerText(runtime, space(key), text);
 		},
 		async classify(key, request) {
-			const load = readConfig();
+			const load = await readConfig();
 			return classifyWithConfig(
 				{
 					...request,
-					worktree: worktreeOf(key),
+					worktree: await worktreeOf(key),
 					cwd: request.cwd ?? (await agentCwd(key)),
 					tempRoots: tempRoots(),
 				},

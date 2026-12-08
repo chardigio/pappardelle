@@ -154,7 +154,7 @@ async function main() {
 	// ------------------------------------------------------------------
 	header('Profile resolution from the ID prefix');
 	try {
-		const config = loadConfig();
+		const config = await loadConfig();
 		const match = issue.project
 			? matchProfileByProject(config, issue.project.name, issue.project.key)
 			: null;

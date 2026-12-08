@@ -107,7 +107,7 @@ function spaces(
 			'repo',
 			() => identified ?? Object.keys(screens),
 		),
-		resolveKey: raw => (/^\d+$/.test(raw) ? `STA-${raw}` : raw),
+		resolveKey: async raw => (/^\d+$/.test(raw) ? `STA-${raw}` : raw),
 		readHook: async key => hooks[key] ?? {status: 'unknown'},
 		readSnapshot: async () => null,
 		runner,

@@ -315,7 +315,7 @@ test('several TUIs restart one at a time, the current session last', async () =>
 			repo: session.replace('pappardelle-', ''),
 		})),
 		COMMAND,
-		{...h.deps, currentSession: () => 'pappardelle-app'},
+		{...h.deps, currentSession: async () => 'pappardelle-app'},
 	);
 
 	expect(failed).toStrictEqual(['pappardelle-web']);
@@ -593,77 +593,79 @@ test('q in a vertical layout closes its one viewer pane', async () => {
 // Launch commands
 // ============================================================================
 
-test('after an install, restarts go through the shim when there is one', () => {
+test('after an install, restarts go through the shim when there is one', async () => {
 	const options = {
 		execPath: '/bun',
 		cliPath: '/work/pappardelle/source/cli.tsx',
 		home: '/home/me',
 	};
 
-	expect(installedLaunchCommand({...options, exists: () => true})).toBe(
-		"'/home/me/.local/bin/pappardelle'",
-	);
-	expect(installedLaunchCommand({...options, exists: () => false})).toBe(
+	expect(
+		await installedLaunchCommand({...options, exists: async () => true}),
+	).toBe("'/home/me/.local/bin/pappardelle'");
+	expect(
+		await installedLaunchCommand({...options, exists: async () => false}),
+	).toBe(
 		"'/bun' '--no-env-file' '--config=/dev/null' '/work/pappardelle/source/cli.tsx'",
 	);
 });
 
-test('a source run keeps its own Bun and entry file', () => {
+test('a source run keeps its own Bun and entry file', async () => {
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: '/old/bun',
 			cliPath: '/work/pappardelle/source/cli.tsx',
 			args: ['--foo'],
 			home: '/home/me',
-			exists: () => true,
+			exists: async () => true,
 		}),
 	).toBe(
 		"'/old/bun' '--no-env-file' '--config=/dev/null' '/work/pappardelle/source/cli.tsx' --foo",
 	);
 });
 
-test('the release runs its executable itself when the shim is missing', () => {
+test('the release runs its executable itself when the shim is missing', async () => {
 	const release = '/home/me/.pappardelle/repo/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: release,
 			cliPath: release,
 			args: [],
 			home: '/home/me',
-			exists: () => false,
+			exists: async () => false,
 		}),
 	).toBe(`'${release}'`);
 });
 
-test('a standalone restart invokes the executable once and installed releases use the shim', () => {
+test('a standalone restart invokes the executable once and installed releases use the shim', async () => {
 	const binary = '/work/pappardelle/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: binary,
 			cliPath: binary,
 			args: ['--no-layout'],
 			home: '/home/me',
-			exists: () => false,
+			exists: async () => false,
 		}),
 	).toBe("'/work/pappardelle/dist/pappardelle' --no-layout");
 	const installed = '/home/me/.pappardelle/repo/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: installed,
 			cliPath: installed,
 			args: [],
 			home: '/home/me',
-			exists: () => true,
+			exists: async () => true,
 		}),
 	).toBe("'/home/me/.local/bin/pappardelle'");
 	const snapshot = '/home/me/.pappardelle/local/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: snapshot,
 			cliPath: snapshot,
 			args: [],
 			home: '/home/me',
-			exists: () => true,
+			exists: async () => true,
 		}),
 	).toBe("'/home/me/.local/bin/pappardelle'");
 });

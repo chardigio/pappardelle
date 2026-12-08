@@ -55,12 +55,12 @@ export type FileWriter = (index: number, bytes: Uint8Array) => string;
 const RING_DIR = 'pappardelle-frames';
 
 /** Removes the file rings of processes that are gone. */
-export function removeAbandonedFrameFiles(dir = tmpdir()): void {
-	removeAbandonedTempDirs(RING_DIR, dir);
+export async function removeAbandonedFrameFiles(dir = tmpdir()): Promise<void> {
+	await removeAbandonedTempDirs(RING_DIR, dir);
 }
 
 export function frameFileWriter(): {write: FileWriter; dispose(): void} {
-	removeAbandonedFrameFiles();
+	void removeAbandonedFrameFiles();
 	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(RING_DIR)));
 	return {
 		write(index, bytes) {

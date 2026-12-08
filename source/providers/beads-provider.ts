@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {getMainRepoRoot} from '../config.ts';
@@ -53,10 +53,10 @@ const BEADS_STATUS_COLORS: Record<string, string> = {
 const FALLBACK_STATUS_COLOR = 'gray';
 
 /** Best effort — a temp directory that outlives us is harmless, a throw is not. */
-function removeQuietly(dir: string | undefined): void {
+async function removeQuietly(dir: string | undefined): Promise<void> {
 	if (!dir) return;
 	try {
-		fs.rmSync(dir, {recursive: true, force: true});
+		await rm(dir, {recursive: true, force: true});
 	} catch {
 		// Nothing useful to do about a temp directory we cannot remove.
 	}
@@ -616,9 +616,9 @@ export class BeadsProvider implements IssueTrackerProvider {
 		let bodyDir: string | undefined;
 		let bodyPath: string | undefined;
 		try {
-			bodyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-beads-'));
+			bodyDir = await mkdtemp(path.join(os.tmpdir(), 'pappardelle-beads-'));
 			bodyPath = path.join(bodyDir, 'comment.md');
-			fs.writeFileSync(bodyPath, body, {mode: 0o600});
+			await writeFile(bodyPath, body, {mode: 0o600});
 		} catch (err) {
 			log.warn(
 				'Failed to stage beads comment body',
@@ -627,7 +627,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			// mkdtemp can succeed and the write still fail (ENOSPC, a restrictive
 			// umask). The finally below belongs to the *next* try, so without this
 			// the private directory is orphaned on every failed AskUserQuestion.
-			removeQuietly(bodyDir);
+			await removeQuietly(bodyDir);
 			return false;
 		}
 
@@ -662,7 +662,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			);
 			return false;
 		} finally {
-			removeQuietly(bodyDir);
+			await removeQuietly(bodyDir);
 		}
 	}
 

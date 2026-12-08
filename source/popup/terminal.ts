@@ -1,12 +1,5 @@
-import {
-	closeSync,
-	existsSync,
-	mkdtempSync,
-	openSync,
-	readFileSync,
-	rmSync,
-	watch,
-} from 'node:fs';
+import {closeSync, openSync, watch} from 'node:fs';
+import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -166,14 +159,20 @@ export async function waitForPopupReady(
 	const timeout = new AbortController();
 	try {
 		const reported = new Promise<string>(resolve => {
-			const check = () => {
-				if (existsSync(readyPath)) {
-					resolve(readFileSync(readyPath, 'utf8').trim());
+			// The shell renames the file into place, so it is absent or whole.
+			const check = async () => {
+				try {
+					const ready = await Bun.file(readyPath).text();
+					resolve(ready.trim());
+				} catch {
+					// Not reported yet.
 				}
 			};
 
-			watcher.on('change', check);
-			check();
+			watcher.on('change', () => {
+				void check();
+			});
+			void check();
 		});
 		return await Promise.race([
 			reported,
@@ -237,7 +236,7 @@ export async function openPopupTerminal(
 	size: PopupSize,
 	client: string[] = [],
 ): Promise<PopupTerminal | undefined> {
-	const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-popup-'));
+	const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-popup-'));
 	const readyPath = path.join(dir, 'ready');
 	let isPopupOpen = true;
 	const args = buildDisplayPopupArgs({
@@ -299,6 +298,6 @@ export async function openPopupTerminal(
 			},
 		};
 	} finally {
-		rmSync(dir, {recursive: true, force: true});
+		await rm(dir, {recursive: true, force: true});
 	}
 }
