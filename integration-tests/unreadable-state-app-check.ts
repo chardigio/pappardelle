@@ -19,6 +19,7 @@ import {
 import {initTmuxState} from '../source/tmux.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
 
 // The rail over a state.db that SQLite refuses to open: it has to draw, list
 // no space it cannot read, report the problem, and list the space once the
@@ -73,6 +74,7 @@ try {
 	view = await render(
 		React.createElement(App, {
 			startupConfig: await readConfig(),
+			startupMigrationPlan: await planConfigMigrations(),
 			daos,
 			backend: createBackend('tmux', await processBackendDeps(daos)),
 			layout: null,

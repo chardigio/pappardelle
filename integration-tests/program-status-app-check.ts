@@ -30,6 +30,7 @@ import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {initTmuxState} from '../source/tmux.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -106,6 +107,7 @@ try {
 	view = await render(
 		React.createElement(App, {
 			startupConfig: await readConfig(),
+			startupMigrationPlan: await planConfigMigrations(),
 			daos,
 			backend: createBackend('tmux', await processBackendDeps(daos)),
 			layout: null,
