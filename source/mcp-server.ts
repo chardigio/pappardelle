@@ -312,17 +312,20 @@ function startSousChefWake(lock: {release: () => void}): {
 	let baseline: string | null = null;
 	// Results while no child runs, for the next one.
 	let waiting: string[] = [];
-	const takeBaseline = (line: string) => {
-		// A line cut short by the child's death would fail every restart.
-		if (decodeCursor(line.trim())) baseline = line.trim();
-	};
-
 	const follow = async (output: ReadableStream<Uint8Array>) => {
 		const reader = new LineReader();
 		try {
-			for await (const chunk of textChunks(output))
-				for (const line of reader.feed(chunk)) takeBaseline(line);
-		} catch {}
+			for await (const chunk of textChunks(output)) {
+				for (const line of reader.feed(chunk)) {
+					// Only a cursor may go to --since: anything else would fail
+					// every restart.
+					if (decodeCursor(line.trim())) baseline = line.trim();
+				}
+			}
+		} catch {
+			// A read that fails as the child dies ends like a close: its exit
+			// still schedules the restart.
+		}
 	};
 
 	const startAgain = (started: number, why: string) => {
@@ -338,10 +341,10 @@ function startSousChefWake(lock: {release: () => void}): {
 		}, wait).unref();
 	};
 
-	const send = (next: WakeChild, text: string) => {
+	const send = (to: WakeChild, text: string) => {
 		try {
-			next.stdin.write(text);
-			void Promise.resolve(next.stdin.flush()).catch(() => {});
+			to.stdin.write(text);
+			void Promise.resolve(to.stdin.flush()).catch(() => {});
 		} catch {}
 	};
 
