@@ -12,7 +12,6 @@
 // The same file trusts the rail's own resume command, so a Rex server that
 // restarts brings the rail back running Pappardelle instead of a shell.
 
-import {createHash} from 'node:crypto';
 import {
 	lstatSync,
 	mkdirSync,
@@ -26,6 +25,7 @@ import {dirname, join} from 'node:path';
 import {parseAgentKeys} from '../agent-keys.ts';
 import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
+import {sha256} from '../program-resume.ts';
 import {railResumeArgv} from '../tui-sessions.ts';
 import {rexArray, type RexClient} from './client.ts';
 import {withFileLock} from './file-lock.ts';
@@ -426,7 +426,7 @@ export function renderHelperLua(
 }
 
 function shortHash(content: string): string {
-	return createHash('sha256').update(content).digest('hex').slice(0, 12);
+	return sha256(content).slice(0, 12);
 }
 
 const FENCED_BLOCK_RE =
