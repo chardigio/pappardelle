@@ -283,7 +283,7 @@ function main() {
 		);
 
 		// The session starts claude asynchronously; give it a moment to run the shim.
-		execFileSync('sleep', ['1.5']);
+		Bun.sleepSync(1500);
 		const argv = fs.existsSync(argvLog)
 			? (fs.readFileSync(argvLog, 'utf-8').split('\n')[0] ?? '')
 			: '';
@@ -400,7 +400,7 @@ function main() {
 				env: shimEnv,
 			},
 		);
-		execFileSync('sleep', ['4']);
+		Bun.sleepSync(4000);
 
 		const argv = fs.existsSync(argvLog)
 			? (fs.readFileSync(argvLog, 'utf-8').split('\n')[0] ?? '')
