@@ -71,7 +71,8 @@ A line cook is a space whose agent coordinates an epic end to end with the [`/li
 
 - With [sous-chef mode](../pappardelle-config.md#sous-chef-mode) on, a space first opened on an epic is a line cook, from the command line, the TUI, `space_open` and the watchlist alike. An epic is a beads issue of type `epic`, a Jira issue of type Epic, or a Linear issue with sub-issues
 - `pappardelle --line-cook STE-20`, `pappardelle line-cook [KEY]` or `/line-cook` typed in a space marks any other space a line cook
-- It runs on the space's usual agent profile and launches on `<skill_prefix>line-cook`, on resume too
+- It first launches on the agent profile [`line_cook.agent_profile`](../pappardelle-config.md#line-cooks) names, or on the space's usual one when that is unset. `--agent-profile` picks another for one open
+- Its first prompt is `<skill_prefix>line-cook`, on resume too
 - Pappardelle wakes a Claude Code parent when one of its children blocks, goes idle or closes, as it wakes the sous-chef. For a parent it can't wake, such as one running Codex or OpenCode, the note goes to the sous-chef, which passes it on. With sous-chef mode off, that parent checks its children at the start of each turn
 
 ## Approval guardrails and supervision

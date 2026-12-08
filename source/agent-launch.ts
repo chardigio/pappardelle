@@ -587,6 +587,7 @@ export function resolveSpaceLaunch(
 				lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
 				issueTitle: title,
 				profile: stored.profile,
+				lineCook: stored.lineCook,
 			});
 			const {profile} = resume;
 			return {
