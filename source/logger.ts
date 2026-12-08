@@ -190,26 +190,18 @@ export function createLogSink({
 		const prefix = stream.tornTail ? '\n' : '';
 		const text = prefix + stream.queue.slice(0, lines).join('');
 		stream.inFlight = lines;
-		const before = fstatSync(stream.fd);
-		let refused = false;
+		const sizeBefore = fstatSync(stream.fd).size;
 		try {
 			await stream.writer.write(text);
 			await stream.writer.flush();
 		} catch {
-			refused = true;
-		}
-
-		// On macOS a FileSink reports a write the kernel refused as written
-		// (Bun 1.4.4), so a file that grew by less than the write is a failed
-		// write too.
-		const grown = fstatSync(stream.fd).size - before.size;
-		if (refused || (before.isFile() && grown < prefix.length + bytes)) {
 			stream.inFlight = 0;
 			// A FileSink does not say how much of a failed write reached the file.
 			// No more of it did than the file grew by, so the lines that start
 			// beyond that stay queued. Writing the ones before it again could
 			// write a line twice, so they count as dropped, and the file may end
 			// in half a line.
+			const grown = fstatSync(stream.fd).size - sizeBefore;
 			let unknown = 0;
 			let start = prefix.length;
 			while (unknown < lines && start < grown) {
