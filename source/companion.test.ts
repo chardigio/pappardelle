@@ -361,15 +361,17 @@ test('a pane that is not there is named with the panes that are', async () => {
 		splits: [{name: 'log', split: 'down', order: 1, paneId: '%2'}],
 	});
 	for (const call of [
-		closeCompanionPane(tmux.companionPanes, SPACE, 'tests'),
-		readCompanionPane(tmux.companionPanes, SPACE, {pane: 'tests', lines: 5}),
-		sendCompanionKeys(tmux.companionPanes, SPACE, {
-			pane: 'tests',
-			keys: [named('Enter')],
-			enter: true,
-		}),
+		async () => closeCompanionPane(tmux.companionPanes, SPACE, 'tests'),
+		async () =>
+			readCompanionPane(tmux.companionPanes, SPACE, {pane: 'tests', lines: 5}),
+		async () =>
+			sendCompanionKeys(tmux.companionPanes, SPACE, {
+				pane: 'tests',
+				keys: [named('Enter')],
+				enter: true,
+			}),
 	]) {
-		const error = await rejectionOf(call, CompanionError);
+		const error = await rejectionOf(call(), CompanionError);
 		expect(error.message).toBe(
 			'No companion pane named tests (panes: main, log)',
 		);
