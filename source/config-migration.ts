@@ -906,7 +906,9 @@ export async function runConfigFix(
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-config-fix-'));
 	try {
 		const promptFile = path.join(dir, 'prompt.md');
-		fs.writeFileSync(promptFile, buildConfigFixPrompt(reason, paths));
+		await Bun.write(promptFile, buildConfigFixPrompt(reason, paths), {
+			createPath: false,
+		});
 		return await run(
 			buildConfigFixCommand(
 				promptFile,

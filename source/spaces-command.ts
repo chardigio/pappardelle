@@ -23,6 +23,7 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import {readJsonFile} from './json-file.ts';
 import {getIssues} from './tracker.ts';
 import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
@@ -92,10 +93,6 @@ export interface SpacesDeps {
 	titleTimeoutMs?: number;
 }
 
-function readJson(file: string): unknown {
-	return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -109,10 +106,10 @@ function roundTenth(value: number): number {
  * space. A session in a subdirectory counts for the space whose worktree is
  * its nearest ancestor.
  */
-function sessionsBySpace(
+async function sessionsBySpace(
 	home: string,
 	worktrees: ReadonlyMap<string, string>,
-): Map<string, Record<string, unknown>> {
+): Promise<Map<string, Record<string, unknown>>> {
 	const map = new Map<string, Record<string, unknown>>();
 	const dir = path.join(home, '.claude', 'sessions');
 	let files: string[];
@@ -122,14 +119,10 @@ function sessionsBySpace(
 		return map;
 	}
 
-	for (const file of files) {
-		let session: unknown;
-		try {
-			session = readJson(path.join(dir, file));
-		} catch {
-			continue;
-		}
-
+	const sessions = await Promise.all(
+		files.map(async file => readJsonFile(path.join(dir, file))),
+	);
+	for (const session of sessions) {
 		if (!isRecord(session) || typeof session['cwd'] !== 'string') continue;
 		const key = spaceHolding(session['cwd'], worktrees);
 		if (!key) continue;
@@ -258,7 +251,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 		if (lookup.kind === 'identity') identities.set(key, lookup.identity);
 	}
 
-	const sessions = sessionsBySpace(
+	const sessions = await sessionsBySpace(
 		home,
 		new Map(
 			[...identities].map(([key, identity]) => [key, identity.worktreePath]),

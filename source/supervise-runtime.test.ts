@@ -1,16 +1,25 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
+import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {connection, terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {publishSnapshot, snapshotOf} from '../test/helpers/program-status.ts';
-import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
-import {setTestEnv} from '../test/helpers/teardown.ts';
+import {
+	recordIdentities,
+	testState,
+	testTmuxState,
+	writeClaudeStatus,
+} from '../test/helpers/state.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {createBackend, readBackendEnv} from './backends.ts';
 import {parseStatusPane} from './program-status-monitor.ts';
+import type {QuestionRelay} from './question-relays.ts';
+import {worktreePathFor} from './space-identity.ts';
+import {claudeProjectDir} from './space-state.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import {
 	defaultSuperviseDeps,
@@ -290,4 +299,43 @@ test('defaultSuperviseDeps refuses concurrent answers on one space and allows di
 	release();
 	expect(await first).toBe('ok');
 	expect(await deps.withAnswerLock('STA-1', async () => 'after')).toBe('after');
+});
+
+test("a relay's answer is the one the chef gave in the space's Claude transcript", async () => {
+	const state = testTmuxState();
+	const home = tempDir('papp-relay-home-');
+	await recordIdentities(state, ['STA-1'], home);
+	await state.daos.spaceState.write('STA-1', {
+		agentProfile: {name: 'claude', isClaude: true},
+	});
+	const worktree = worktreePathFor(home, state.repo, 'STA-1');
+	fs.mkdirSync(worktree, {recursive: true});
+	const project = claudeProjectDir(worktree);
+	teardown(() => {
+		fs.rmSync(project, {recursive: true, force: true});
+	});
+	fs.mkdirSync(project, {recursive: true});
+	const transcript = path.join(project, 'session.jsonl');
+	fs.writeFileSync(
+		transcript,
+		`${JSON.stringify({
+			timestamp: '2026-12-02T12:06:00.000Z',
+			toolUseResult: {answers: {'Which toppings do you want?': 'Cheese'}},
+		})}\n`,
+	);
+	const relay: QuestionRelay = {
+		key: 'STA-1',
+		group: 'group',
+		header: '1',
+		fingerprint: 'fingerprint',
+		question: 'Which toppings do you want?',
+		state: {kind: 'resolved', outcome: 'closed', told: false},
+		createdAt: '2026-12-02T12:00:00.000Z',
+		dialogEndedAt: null,
+	};
+	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+
+	expect(await deps.relayAnswer(relay)).toBe('Cheese');
+	fs.writeFileSync(transcript, '');
+	expect(await deps.relayAnswer(relay)).toBe(null);
 });

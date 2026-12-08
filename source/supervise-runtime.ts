@@ -2,7 +2,7 @@
 // timers and environment. Read once here, so the verbs stay testable.
 
 import {postToSession, sessionInboxFromEnv} from './session-inbox.ts';
-import {readFileSync, realpathSync} from 'node:fs';
+import {realpathSync} from 'node:fs';
 import {homedir, tmpdir, userInfo} from 'node:os';
 import path from 'node:path';
 import {inferAgyModel, parseAgyQuota} from './agent-screen.ts';
@@ -387,7 +387,7 @@ export function defaultSuperviseDeps(
 		});
 		if (transcript?.format !== 'claude') return null;
 		try {
-			return readFileSync(transcript.file, 'utf8');
+			return await Bun.file(transcript.file).text();
 		} catch (error) {
 			log.warn(`Could not read ${key}'s transcript`, error as Error);
 			return null;

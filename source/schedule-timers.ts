@@ -2,7 +2,7 @@
 // launchd on macOS. Both survive the TUI restarting, which is the point: a
 // usage limit can be days away.
 
-import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, rmSync} from 'node:fs';
 import path from 'node:path';
 import type {Job, TimerWhen} from './schedule.ts';
 
@@ -197,7 +197,9 @@ export function launchdBackend(
 		async create(job, when) {
 			const file = plistPath(job);
 			mkdirSync(path.dirname(file), {recursive: true});
-			writeFileSync(file, launchdPlist(context, job, when));
+			await Bun.write(file, launchdPlist(context, job, when), {
+				createPath: false,
+			});
 			check(
 				await context.run('launchctl', [
 					'bootstrap',

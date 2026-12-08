@@ -1,7 +1,7 @@
 import {bunForChildren} from './runtime.ts';
-import {readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {readJsonFile} from './json-file.ts';
 import {createLogger} from './logger.ts';
 import {exitCode, runProcess, runProcessSync} from './subprocess.ts';
 
@@ -54,17 +54,15 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
 // package.json + cache IO
 // ============================================================================
 
-export function readInstalledVersion(pkgJsonPath: string): string | null {
-	try {
-		const raw = readFileSync(pkgJsonPath, 'utf8');
-		const parsed = JSON.parse(raw) as {version?: unknown};
-		if (typeof parsed.version === 'string' && parsed.version.length > 0) {
-			return parsed.version;
-		}
-		return null;
-	} catch {
-		return null;
-	}
+export async function readInstalledVersion(
+	pkgJsonPath: string,
+): Promise<string | null> {
+	const parsed = (await readJsonFile(pkgJsonPath)) as
+		| {version?: unknown}
+		| null
+		| undefined;
+	const version = parsed?.version;
+	return typeof version === 'string' && version.length > 0 ? version : null;
 }
 
 // The installed version is whatever semver tag is reachable from HEAD in the
@@ -116,7 +114,8 @@ export async function readCommitSha(
 	projectDir: string,
 ): Promise<string | undefined> {
 	try {
-		return readFileSync(path.join(projectDir, 'commit-sha'), 'utf8').trim();
+		const stamped = await Bun.file(path.join(projectDir, 'commit-sha')).text();
+		return stamped.trim();
 	} catch {}
 
 	return (

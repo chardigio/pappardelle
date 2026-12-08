@@ -387,6 +387,20 @@ test('sessions match on the full worktree prefix and the newest wins', async () 
 	expect(byName.get('STA-500')?.pid).toBe(undefined);
 });
 
+test('a session file that cannot be read does not hide the sessions beside it', async () => {
+	const home = tempHome();
+	await openSpaces(home, ['STA-400']);
+	const sessions = path.join(home, '.claude', 'sessions');
+	writeJson(path.join(sessions, 'half-written.json'), '{"pid": 11111, "cwd"');
+	fs.mkdirSync(path.join(sessions, 'directory.json'));
+	writeJson(path.join(sessions, 'whole.json'), {
+		pid: 22_222,
+		cwd: `${home}/.worktrees/${REPO}/STA-400`,
+	});
+	const [space] = await gather(home);
+	expect(space!.pid).toBe(22_222);
+});
+
 test('the newest top-level jsonl is the conversation log', async () => {
 	const home = tempHome();
 	await openSpaces(home, ['STA-800']);

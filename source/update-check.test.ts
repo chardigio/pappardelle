@@ -103,24 +103,35 @@ test('compareSemver: unparsable falls back to 0', () => {
 // readInstalledVersion
 // ============================================================================
 
-test('readInstalledVersion: reads from package.json', () => {
+test('readInstalledVersion: reads from package.json', async () => {
 	const dir = tempDir('pap-uc-');
 	const pkg = path.join(dir, 'package.json');
 	writeFileSync(pkg, JSON.stringify({name: 'pappardelle', version: '1.2.3'}));
-	expect(readInstalledVersion(pkg)).toBe('1.2.3');
+	expect(await readInstalledVersion(pkg)).toBe('1.2.3');
 });
 
-test('readInstalledVersion: returns null when file missing', () => {
-	expect(readInstalledVersion('/definitely/does/not/exist/package.json')).toBe(
-		null,
-	);
+test('readInstalledVersion: returns null when file missing', async () => {
+	expect(
+		await readInstalledVersion('/definitely/does/not/exist/package.json'),
+	).toBe(null);
 });
 
-test('readInstalledVersion: returns null when version missing', () => {
+test('readInstalledVersion: returns null when version missing', async () => {
 	const dir = tempDir('pap-uc-');
 	const pkg = path.join(dir, 'package.json');
 	writeFileSync(pkg, JSON.stringify({name: 'pappardelle'}));
-	expect(readInstalledVersion(pkg)).toBe(null);
+	expect(await readInstalledVersion(pkg)).toBe(null);
+	writeFileSync(pkg, JSON.stringify({name: 'pappardelle', version: ''}));
+	expect(await readInstalledVersion(pkg)).toBe(null);
+});
+
+test('readInstalledVersion: returns null when package.json is not JSON or not an object', async () => {
+	const dir = tempDir('pap-uc-');
+	const pkg = path.join(dir, 'package.json');
+	writeFileSync(pkg, '{"version": "1.2.3"');
+	expect(await readInstalledVersion(pkg)).toBe(null);
+	writeFileSync(pkg, 'null');
+	expect(await readInstalledVersion(pkg)).toBe(null);
 });
 
 // ============================================================================
