@@ -20,6 +20,7 @@ test('a rex run that timed out failed in transport', () => {
 test('a rex run that wrote too much reached the server', () => {
 	const failure = classifyRexCliError('send-key', ['send-key'], {
 		kind: 'output-too-large',
+		stream: 'stdout',
 		...output,
 	});
 	expect([failure.kind, failure.transport, failure.message]).toEqual([
