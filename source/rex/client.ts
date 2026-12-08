@@ -1,0 +1,615 @@
+// Driving the Rex server through a persistent `rex do` Lua worker (for fast
+// ~0.1ms RPC calls over one connection), `rex send-key`, and `rex events`.
+// All callers depend on the small `RexClient` port so tests can run against
+// both an in-memory fake and an isolated `rex server run`.
+
+import {Buffer} from 'node:buffer';
+import {execFile, spawn, type ChildProcessByStdio} from 'node:child_process';
+import type {Readable, Writable} from 'node:stream';
+import {
+	failed,
+	reportedFailure,
+	REX_INSTALL_HINT,
+	succeeded,
+	transportFailure,
+	type RexFailure,
+	type RexResult,
+} from './failure.ts';
+
+export type RexEvent = {
+	type: string;
+	payload: Record<string, unknown>;
+};
+
+export type RexEventStream = {
+	close(): void;
+};
+
+export type RexClient = {
+	/** Call a Rex server or block API method and return its parsed JSON response. */
+	call<T = Record<string, unknown>>(
+		method: string,
+		args?: Record<string, unknown>,
+		options?: {sessionId?: string; timeoutMs?: number},
+	): Promise<RexResult<T>>;
+
+	/** Press one or more Rex key specs in a terminal block via `rex send-key`. */
+	sendKeys(
+		sessionId: string,
+		blockId: string,
+		keys: readonly string[],
+	): Promise<RexResult<void>>;
+
+	/** Stream server or session events as JSON lines until closed. */
+	streamEvents(
+		options: {sessionId?: string; all?: boolean},
+		handlers: {
+			onEvent: (event: RexEvent) => void;
+			onEnd: (reason: string) => void;
+		},
+	): RexEventStream;
+};
+
+/** Default timeout for one Rex request, in ms. */
+export const REX_CALL_TIMEOUT_MS = 10_000;
+const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
+const WORKER_IDLE_MS = 60_000;
+
+const realClients = new WeakSet<RexClient>();
+
+/** Whether `client` talks to a real Rex server (as opposed to an in-memory test fake). */
+export function isRealRexClient(client: RexClient): boolean {
+	return realClients.has(client);
+}
+
+/**
+ * Normalize a JSON array field from a Rex response. Lua's `rex.json.encode`
+ * serializes empty tables as `{}` rather than `[]`.
+ */
+export function rexArray<T>(value: unknown): T[] {
+	return Array.isArray(value) ? (value as T[]) : [];
+}
+
+export type RexCliOptions = {
+	/** Explicit Rex server endpoint or host label, e.g. `unix:///tmp/rex.sock`. */
+	server: string | null;
+	env: NodeJS.ProcessEnv;
+};
+
+/**
+ * Strip ambient session/block identifiers so a CLI call aimed at another
+ * session or server-wide never inherits the caller's own block by accident.
+ */
+function cliEnv(
+	base: NodeJS.ProcessEnv,
+	server: string | null,
+): NodeJS.ProcessEnv {
+	const next: NodeJS.ProcessEnv = {...base};
+	delete next['REX_SESSION'];
+	delete next['REX_BLOCK'];
+	delete next['REX_CLIENT'];
+	if (server) {
+		// Pass the server explicitly via -S instead of REX_SERVER, because
+		// Rex falls back silently when REX_SERVER doesn't answer.
+		delete next['REX_SERVER'];
+	}
+
+	return next;
+}
+
+function serverArgs(server: string | null): string[] {
+	return server ? ['-S', server, '--autostart=false'] : [];
+}
+
+/** Classify an error message returned by Rex CLI or the Lua RPC worker. */
+export function classifyRexErrorMessage(
+	call: string,
+	message: string,
+): RexFailure {
+	const trimmed = message.trim();
+	if (/rex is not installed/i.test(trimmed)) {
+		return reportedFailure({
+			call,
+			code: 'rex_missing',
+			message: 'rex binary is not installed',
+			hint: `Install Rex: ${REX_INSTALL_HINT}`,
+		});
+	}
+
+	if (/timed out|deadline exceeded/i.test(trimmed)) {
+		return transportFailure(call, 'timeout', trimmed);
+	}
+
+	// Rex API errors end with `(status=<http> code=<rex_code>)`.
+	const codeMatch = /\(status=\d+\s+code=([a-z_]+)\)/i.exec(trimmed);
+	if (codeMatch?.[1]) {
+		return reportedFailure({call, code: codeMatch[1], message: trimmed});
+	}
+
+	if (/control message too large/i.test(trimmed)) {
+		return reportedFailure({call, code: 'too_large', message: trimmed});
+	}
+
+	if (/block target\s+"[^"]+"\s+not found/i.test(trimmed)) {
+		return reportedFailure({call, code: 'not_found', message: trimmed});
+	}
+
+	if (/rex worker exited/i.test(trimmed)) {
+		return transportFailure(call, 'closed', trimmed);
+	}
+
+	if (
+		/dial unix|connect:|connection refused|no such file or directory|cannot connect|no rex server is running|server is not running|not reachable|EOF|broken pipe/i.test(
+			trimmed,
+		)
+	) {
+		return transportFailure(call, 'connect', trimmed);
+	}
+
+	return reportedFailure({call, code: null, message: trimmed});
+}
+
+/** Classify a non-zero exit or spawn error from `rex`. */
+export function classifyRexCliError(
+	call: string,
+	error: Error & {code?: string | number; killed?: boolean; signal?: string},
+	stderr: string,
+): RexFailure {
+	const message = stderr.trim() || error.message;
+	if (error.code === 'ENOENT' || /rex is not installed/i.test(message)) {
+		return reportedFailure({
+			call,
+			code: 'rex_missing',
+			message: 'rex binary is not installed',
+			hint: `Install Rex: ${REX_INSTALL_HINT}`,
+		});
+	}
+
+	if (error.killed || error.code === 'ETIMEDOUT') {
+		return transportFailure(call, 'timeout', message);
+	}
+
+	return classifyRexErrorMessage(call, message);
+}
+
+async function runRex(
+	args: readonly string[],
+	call: string,
+	options: {env: NodeJS.ProcessEnv; timeoutMs: number},
+): Promise<RexResult<string>> {
+	return new Promise(resolve => {
+		execFile(
+			'rex',
+			args,
+			{
+				encoding: 'utf8',
+				env: options.env,
+				timeout: options.timeoutMs,
+				maxBuffer: MAX_OUTPUT_BYTES,
+			},
+			(error, stdout, stderr) => {
+				if (error) {
+					resolve(failed(classifyRexCliError(call, error, stderr)));
+					return;
+				}
+
+				resolve(succeeded(stdout));
+			},
+		);
+	});
+}
+
+// Persistent Lua RPC loop run inside `rex do`. Keeps one connection open to
+// the Rex server so sequential RPCs cost ~0.1ms instead of ~32ms per spawn.
+// Requests are length-prefixed (`<byte-len>\n<json>`) because `io.lines()` in
+// Rex's embedded Lua caps single lines at 4 KB (too small for PATH or pastes).
+const LUA_RPC_WORKER = [
+	'local attached = {}',
+	'pcall(rex.call, "session.attach_all", {})',
+	'local function attach(sid)',
+	'  if sid and not attached[sid] then',
+	'    local ok, _, err = pcall(rex.call, "session.attach", {session_id = sid})',
+	'    if ok and err == nil then attached[sid] = true end',
+	'  end',
+	'end',
+	'while true do',
+	'  local header = io.read("*l")',
+	'  if not header then break end',
+	'  local len = tonumber(header)',
+	'  if len and len > 0 then',
+	'    local line = io.read(len)',
+	'    if not line then break end',
+	'    local ok_dec, req = pcall(rex.json.decode, line)',
+	'    if ok_dec and type(req) == "table" then',
+	'      local args = req.args',
+	'      if type(args) ~= "table" then args = {} end',
+	'      local sid = req.session_id',
+	'      if sid then',
+	'        args.session_id = sid',
+	'        attach(sid)',
+	'      end',
+	'      local ok, res, err = pcall(rex.call, req.method, args)',
+	'      if not ok then',
+	'        err = tostring(res)',
+	'        res = nil',
+	'      end',
+	'      if err ~= nil and sid and tostring(err):find("not attached", 1, true) then',
+	'        attached[sid] = nil',
+	'        attach(sid)',
+	'        ok, res, err = pcall(rex.call, req.method, args)',
+	'        if not ok then',
+	'          err = tostring(res)',
+	'          res = nil',
+	'        end',
+	'      end',
+	'      if err ~= nil then',
+	'        io.write(rex.json.encode({id = req.id, ok = false, error = tostring(err)}), "\\n")',
+	'      else',
+	'        io.write(rex.json.encode({id = req.id, ok = true, result = res}), "\\n")',
+	'      end',
+	'      io.flush()',
+	'    end',
+	'  end',
+	'end',
+].join('\n');
+
+type WorkerChild = ChildProcessByStdio<Writable, Readable, Readable>;
+
+type PendingRpc = {
+	method: string;
+	resolve: (result: RexResult<unknown>) => void;
+	timer: ReturnType<typeof setTimeout>;
+};
+
+type Unrefable = {unref?: () => void};
+
+/**
+ * Let the process exit while the worker is up, so short-lived CLI commands
+ * end as soon as they have answered and the TUI keeps its warm worker. A
+ * pending request's timeout timer holds the process until its answer comes.
+ * Once only: Bun never lets go of a pipe that was ref'd again after an unref.
+ */
+function unrefWorker(child: WorkerChild): void {
+	child.unref();
+	(child.stdin as unknown as Unrefable).unref?.();
+	(child.stdout as unknown as Unrefable).unref?.();
+	(child.stderr as unknown as Unrefable).unref?.();
+}
+
+/**
+ * For a process that can't tell which Rex server its spaces live on: every
+ * call fails as unreachable with `reason`, where a client with no server
+ * would ask the user's default one.
+ */
+export function unknownServerRexClient(reason: string): RexClient {
+	const failure = (call: string) =>
+		failed<never>(
+			transportFailure(
+				call,
+				'connect',
+				reason,
+				'set REX_SERVER, or start pappardelle so it records its server',
+			),
+		);
+	return {
+		async call(method) {
+			return failure(method);
+		},
+		async sendKeys() {
+			return failure('send-key');
+		},
+		streamEvents(_options, handlers) {
+			queueMicrotask(() => {
+				handlers.onEnd(reason);
+			});
+			return {close() {}};
+		},
+	};
+}
+
+export function rexCliClient(options: RexCliOptions): RexClient {
+	const baseArgs = serverArgs(options.server);
+	const env = cliEnv(options.env, options.server);
+
+	let worker: WorkerChild | undefined;
+	let workerBuffer = '';
+	let workerStderr = '';
+	let workerIdleTimer: ReturnType<typeof setTimeout> | undefined;
+	let nextId = 0;
+	const pending = new Map<number, PendingRpc>();
+
+	const clearIdleTimer = () => {
+		if (workerIdleTimer) {
+			clearTimeout(workerIdleTimer);
+			workerIdleTimer = undefined;
+		}
+	};
+
+	const shutdownWorker = () => {
+		clearIdleTimer();
+		const current = worker;
+		if (!current) return;
+		worker = undefined;
+		workerBuffer = '';
+		workerStderr = '';
+		try {
+			current.stdin.end();
+		} catch {}
+
+		try {
+			current.kill('SIGTERM');
+		} catch {}
+	};
+
+	const failAllPending = (
+		error: Error & {code?: string | number; killed?: boolean; signal?: string},
+		stderr: string,
+	) => {
+		const entries = [...pending.values()];
+		pending.clear();
+		for (const entry of entries) {
+			clearTimeout(entry.timer);
+			entry.resolve(failed(classifyRexCliError(entry.method, error, stderr)));
+		}
+	};
+
+	const updateIdleState = () => {
+		if (!worker) return;
+		clearIdleTimer();
+		if (pending.size > 0) return;
+
+		workerIdleTimer = setTimeout(shutdownWorker, WORKER_IDLE_MS);
+		workerIdleTimer.unref();
+	};
+
+	const ensureWorker = (): WorkerChild => {
+		if (worker) return worker;
+
+		workerBuffer = '';
+		workerStderr = '';
+		const child = spawn('rex', [...baseArgs, 'do', '-e', LUA_RPC_WORKER], {
+			env,
+			stdio: ['pipe', 'pipe', 'pipe'],
+		});
+		worker = child;
+		unrefWorker(child);
+
+		child.stdout.setEncoding('utf8');
+		child.stdout.on('data', (chunk: string) => {
+			if (worker !== child) return;
+			workerBuffer += chunk;
+			for (;;) {
+				const newline = workerBuffer.indexOf('\n');
+				if (newline === -1) break;
+				const line = workerBuffer.slice(0, newline).trim();
+				workerBuffer = workerBuffer.slice(newline + 1);
+				if (!line) continue;
+				let parsed: {
+					id?: number;
+					ok?: boolean;
+					result?: unknown;
+					error?: string;
+				};
+				try {
+					parsed = JSON.parse(line) as typeof parsed;
+				} catch {
+					continue;
+				}
+
+				if (typeof parsed.id !== 'number') continue;
+				const entry = pending.get(parsed.id);
+				if (!entry) continue;
+				pending.delete(parsed.id);
+				clearTimeout(entry.timer);
+				if (parsed.ok) {
+					entry.resolve(succeeded(parsed.result ?? {}));
+				} else {
+					const failure = classifyRexErrorMessage(
+						entry.method,
+						parsed.error ?? 'rex rpc failed',
+					);
+					entry.resolve(failed(failure));
+					// The worker keeps the connection it made at start, so after the
+					// server restarts only a new worker reaches it.
+					if (failure.kind === 'transport') {
+						for (const other of pending.values()) {
+							clearTimeout(other.timer);
+							other.resolve(failed({...failure, call: other.method}));
+						}
+
+						pending.clear();
+						shutdownWorker();
+						return;
+					}
+				}
+
+				updateIdleState();
+			}
+		});
+
+		child.stderr.setEncoding('utf8');
+		child.stderr.on('data', (chunk: string) => {
+			if (worker !== child) return;
+			if (workerStderr.length < 8192) workerStderr += chunk;
+		});
+
+		child.stdin.on('error', () => {
+			// Handled by child `error` / `exit` below.
+		});
+
+		child.once('error', error => {
+			if (worker !== child) return;
+			worker = undefined;
+			clearIdleTimer();
+			failAllPending(error, workerStderr);
+		});
+
+		child.once('exit', (code, signal) => {
+			if (worker !== child) return;
+			worker = undefined;
+			clearIdleTimer();
+			const err = new Error(
+				workerStderr.trim() ||
+					`rex worker exited (${signal ?? `code ${code ?? 'unknown'}`})`,
+			);
+			failAllPending(err, workerStderr);
+		});
+
+		return child;
+	};
+
+	const client: RexClient = {
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			callOptions?: {sessionId?: string; timeoutMs?: number},
+		): Promise<RexResult<T>> {
+			const timeoutMs = callOptions?.timeoutMs ?? REX_CALL_TIMEOUT_MS;
+			const child = ensureWorker();
+			const id = ++nextId;
+
+			return new Promise<RexResult<T>>(resolve => {
+				const timer = setTimeout(() => {
+					const entry = pending.get(id);
+					if (!entry) return;
+					pending.delete(id);
+					entry.resolve(
+						failed(
+							transportFailure(
+								method,
+								'timeout',
+								`rex ${method} timed out after ${timeoutMs}ms`,
+							),
+						),
+					);
+					// Drop a wedged worker so the next request gets a clean connection.
+					if (worker === child) shutdownWorker();
+				}, timeoutMs);
+
+				pending.set(id, {
+					method,
+					resolve: resolve as (result: RexResult<unknown>) => void,
+					timer,
+				});
+				updateIdleState();
+
+				const payload = JSON.stringify({
+					id,
+					method,
+					args: args ?? null,
+					session_id: callOptions?.sessionId ?? null,
+				});
+				try {
+					const bytes = Buffer.byteLength(payload, 'utf8');
+					child.stdin.write(`${bytes}\n${payload}`);
+				} catch (error) {
+					pending.delete(id);
+					clearTimeout(timer);
+					shutdownWorker();
+					resolve(
+						failed(
+							classifyRexCliError(
+								method,
+								error instanceof Error ? error : new Error(String(error)),
+								workerStderr,
+							),
+						),
+					);
+				}
+			});
+		},
+
+		async sendKeys(sessionId, blockId, keys) {
+			if (keys.length === 0) return succeeded(undefined);
+			const argv = [
+				...baseArgs,
+				'send-key',
+				'-s',
+				sessionId,
+				'-b',
+				blockId,
+				...keys,
+			];
+			const ran = await runRex(argv, 'send-key', {
+				env,
+				timeoutMs: REX_CALL_TIMEOUT_MS,
+			});
+			return ran.ok ? succeeded(undefined) : ran;
+		},
+
+		streamEvents(streamOptions, handlers) {
+			const argv = [...baseArgs, 'events', '--json'];
+			if (streamOptions.sessionId) argv.push('-s', streamOptions.sessionId);
+			if (streamOptions.all) argv.push('--all');
+
+			const child = spawn('rex', argv, {
+				env,
+				stdio: ['ignore', 'pipe', 'pipe'],
+			});
+			let closed = false;
+			let ended = false;
+			let buffer = '';
+			let stderr = '';
+
+			const finish = (reason: string) => {
+				if (ended) return;
+				ended = true;
+				handlers.onEnd(reason);
+			};
+
+			child.stdout.setEncoding('utf8');
+			child.stdout.on('data', (chunk: string) => {
+				if (closed) return;
+				buffer += chunk;
+				for (;;) {
+					const newline = buffer.indexOf('\n');
+					if (newline === -1) break;
+					const line = buffer.slice(0, newline).trim();
+					buffer = buffer.slice(newline + 1);
+					if (!line) continue;
+					try {
+						const parsed = JSON.parse(line) as RexEvent;
+						if (
+							parsed &&
+							typeof parsed.type === 'string' &&
+							typeof parsed.payload === 'object' &&
+							parsed.payload !== null
+						) {
+							handlers.onEvent(parsed);
+						}
+					} catch {
+						// Ignore non-JSON diagnostic lines in stream.
+					}
+				}
+			});
+
+			child.stderr.setEncoding('utf8');
+			child.stderr.on('data', (chunk: string) => {
+				if (stderr.length < 4096) stderr += chunk;
+			});
+
+			child.once('error', error => {
+				finish(error.message);
+			});
+			child.once('exit', (code, signal) => {
+				finish(
+					stderr.trim() ||
+						`rex events exited (${signal ?? `code ${code ?? 'unknown'}`})`,
+				);
+			});
+
+			return {
+				close() {
+					if (closed) return;
+					closed = true;
+					ended = true;
+					try {
+						child.kill('SIGTERM');
+					} catch {}
+				},
+			};
+		},
+	};
+	realClients.add(client);
+	return client;
+}

@@ -168,7 +168,7 @@ curl -fsSL https://raw.githubusercontent.com/chardigio/pappardelle/main/examples
 
 ### Jumping to the sous-chef
 
-Press `Option+s` (`M-s`) from any pane in the Pappardelle window (the rail, an agent pane or a companion pane) to select the `main` space and focus its agent, where the [sous-chef](#skills) runs. The terminal must send Option as Meta (an "Option as Meta" or "Option as Alt" setting). Pappardelle installs this as a tmux key binding, so in your other tmux windows `M-s` still reaches the program running there. Change or turn off the key with [`sous_chef.key`](pappardelle-config.md#sous-chef-key). Only the tmux backend binds it. When the rail has focus, plain `s` does the same. From a script, `pappardelle highlight main --focus` does.
+Press `Option+s` (`M-s`) from any pane in the Pappardelle window (the rail, an agent pane or a companion pane) to select the `main` space and focus its agent, where the [sous-chef](#skills) runs. Under tmux, the terminal must send Option as Meta (an "Option as Meta" or "Option as Alt" setting); Pappardelle installs a session-scoped binding under `tmux` and `rex` so other windows and sessions keep the key. Change or turn off the key with [`sous_chef.key`](pappardelle-config.md#sous-chef-key). When the rail has focus, plain `s` does the same. From a script, `pappardelle highlight main --focus` does.
 
 ### Exiting Pappardelle
 
@@ -181,15 +181,15 @@ tmux -L pappardelle_inner kill-server
 tmux kill-server
 ```
 
-### Other terminal backends
+### Terminal backends
 
-tmux is the default and the supported backend. The herdr integration (`herdr` and `herdr-app`) is experimental: it has known gaps, and its behaviour may change between releases.
+`tmux` (the default) and [Rex](https://www.superlogical.com/rex/docs) (`rex`) are supported backends. The herdr (`herdr`, `herdr-app`) integrations are experimental: they have known gaps, and their behaviour may change between releases.
 
-`backend: herdr` or `backend: herdr-app` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND` for one run) runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. Some things work only under tmux: typing without Enter, the draft check before a send, `companion width`, the sous-chef key, [program resume](#program-resume), `restart` and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full list.
+`backend: rex` in `.pappardelle.yml` (or `PAPPARDELLE_BACKEND=rex` for one run) keeps each repo in a dedicated `pappardelle-<repo>` Rex session, swapping detached Rex terminal blocks (`com.superlogical.terminal.shell`) in place beside a borderless rail, opening dialogs and the floating sous-chef (`⇧⌥S`) in Rex floating layers, and exposing Pappardelle actions (`Switch Space`, `Open Space`, `Toggle Sous-Chef Overlay`, pane focus, `Restart Rail`, etc.) in Rex's `Cmd+K` command palette. `backend: herdr` or `backend: herdr-app` runs each space's agent, companion and splits as [herdr-core](https://herdr.dev) terminals instead, shown in a `herdr` workspace or in the Herdr desktop window. Some things work only under `tmux` and `rex`: the sous-chef key, `restart`, program resume, and the `tui` diagnostics. See [Terminal backend](pappardelle-config.md#terminal-backend) for what each backend needs and the full comparison.
 
 ## Program resume
 
-Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions.
+Under the tmux backend, Pappardelle implements the [OSC 7577 Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (revision 0.5) in both directions. Under `backend: rex`, Rex is the terminal: see [Under Rex](#under-rex).
 
 As the terminal of a space's agent pane, its companion main pane and every companion split, it gives each pane's first process a fresh `OSC7577_TOKEN` and keeps what the program in the pane reports. When the pane is made again after the tmux server dies, a reboot or `pappardelle restart --hard`, the pane runs the reported command instead of what it runs by default:
 
@@ -205,7 +205,15 @@ As the terminal of a space's agent pane, its companion main pane and every compa
 - Each argument of a record reaches the program as one argument, never as shell source, after the user's shell has run its startup files. A record whose reported directory is gone is not restored
 - Records are rows in the [state database](pappardelle-config.md#state-database), which only the user can read. Running as root, Pappardelle gives no token and restores nothing
 
-As a program, Pappardelle started outside tmux in a terminal that gives it a token, such as Rex, reports itself, so that terminal reopens it in the same directory after it restarts. It reports no arguments: they may describe a new space. It strips an inherited token from everything it starts. Rex resumes only commands its config trusts: add a `resume.trust` rule for the path Pappardelle reports, `~/.local/bin/pappardelle` for an installed one.
+### Under Rex
+
+Rex gives each block's program its token and keeps what it reports. While a rail runs, Pappardelle keeps a copy of the record Rex would resume for each pane, since Rex drops a block's records once it has restored the block. After the Rex server restarts, it brings every block back running your shell, and Pappardelle starts each pane again, restoring its copy as above. Running `pappardelle` again closes the shell Rex restored in the old rail's block before it opens a new rail, and starts every space whose blocks it closed, not only the one it shows. The table and the rules above hold, with three differences:
+
+- Pappardelle copies the records when a rail opens and while it runs: a record reported while no Pappardelle TUI runs for the repo is lost if the Rex server restarts before one opens
+- Every Rex agent pane runs its agent on a terminal of Pappardelle's status filter, and Rex takes no report from a program on another terminal. The filter gives the agent a token of its own and reports the record it would resume to Rex as its own. Rex sees the filter, not the agent, so no `resume.trust` rule matches an agent pane, and it always comes back from Pappardelle's copy
+- A block Rex restored with its program running, because a `resume.trust` rule in its config matched, is kept as it is, and Pappardelle's copy of what that block reported before the restart is dropped
+
+As a program, Pappardelle started outside tmux in a terminal that gives it a token, such as Rex, reports itself, so that terminal reopens it in the same directory after it restarts. It reports no arguments: they may describe a new space. It strips an inherited token from everything it starts. Rex resumes only commands its config trusts, so under `backend: rex` Pappardelle adds a `resume.trust.pappardelle` rule for the command it reports (`~/.local/bin/pappardelle` for an installed one) to the Lua file it keeps loaded from Rex's `init.lua`, beside its key bindings. The loader stays in `init.lua` after Pappardelle quits, so the rule outlives a TUI that quits as the machine shuts down. After the Rex server restarts, it brings the rail back running Pappardelle, which then starts every space again.
 
 ---
 
@@ -536,6 +544,7 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 | [hc](https://herdr.dev) (herdr-core)                                   | Optional   | `curl -fsSL https://releases.herdr.dev/core/install.sh \| sh` (for `backend: herdr` or `herdr-app`, experimental) |
 | [herdr](https://herdr.dev)                                             | Optional   | `brew install herdr` (for `backend: herdr`, experimental)                                                         |
 | [Herdr](https://herdr.dev)                                             | Optional   | `brew install --cask herdr-app` (for `backend: herdr-app`, experimental)                                          |
+| [Rex](https://www.superlogical.com/rex/docs)                           | Optional   | [superlogical.com/rex/docs/installation](https://www.superlogical.com/rex/docs/installation) (for `backend: rex`) |
 
 ### Manual installation
 
@@ -737,6 +746,7 @@ Claude Code gets the server from the plugin. `install.sh` runs `pappardelle mcp 
 | `companion_width`                                                                                                                    | Set a space's companion column width in the TUI                                              |
 | `spaces_list`, `space_read`, `space_highlight`                                                                                       | See open spaces and their conversations                                                      |
 | `space_get`                                                                                                                          | Look up a space's phase, title, worktree, branch, tmux sessions and panes                    |
+| `space_message`                                                                                                                      | Message another space's agent, tagged with your space                                        |
 | `space_send`, `space_press_keys`                                                                                                     | Prompt or press keys in a space's agent TUI                                                  |
 | `space_open`, `space_close`, `tui_restart`                                                                                           | Open or close spaces, restart the TUI                                                        |
 | `agent_profiles_list`                                                                                                                | List the agent profiles `space_open` can open a space on                                     |
@@ -748,10 +758,10 @@ Claude Code gets the server from the plugin. `install.sh` runs `pappardelle mcp 
 | `space_queue`, `space_schedule`, `space_schedules`, `space_unschedule`                                                               | Wake it later with an OS timer                                                               |
 | `tui_panes`, `tui_focus_log`                                                                                                         | Diagnostics for the TUIs' panes                                                              |
 
-The `companion_*` tools are auto-approved, because an agent has to change the companion constantly to keep showing its work. That includes `companion_run`, `companion_type` and `companion_press_keys`, which can run any shell line in a pane, so an agent has Bash's power through them without a Bash prompt. So are `space_get`, `agent_profiles_list`, `space_send` and the supervision tools, since watching other spaces means calling them in a loop. Two checks hold without a prompt, and no tool can override them:
+The `companion_*` tools are auto-approved, because an agent has to change the companion constantly to keep showing its work. That includes `companion_run`, `companion_type` and `companion_press_keys`, which can run any shell line in a pane, so an agent has Bash's power through them without a Bash prompt. So are `space_get`, `agent_profiles_list`, `space_send`, `space_message` and the supervision tools, since watching other spaces means calling them in a loop. Two checks hold without a prompt, and no tool can override them:
 
 - `space_answer` approves once whatever stays inside the space: its worktree, its own scratchpad, the temp directories, isolated tmux sockets and git on its own branch. Edits, writes and reads are placed by their path (recorded by Claude's status hook or parsed from agy's prompt), outside the agent's own settings (`.claude/settings*.json`, `.mcp.json`, `.codex/`, `.git/`). Commands first pass hard stops: deploy and cloud CLIs (dokku, doctl, aws, gcloud, kubectl, wrangler deploy and the like), publishes, `sudo`, deletes outside the space, pushes to main, master or the default branch, dropping shared stash entries or worktrees, and anything that would answer prompts for agents. Then a model check (defaulting to Haiku through `claude -p`, falling back to `gemini-4-hydrogen-low` through `agy -p` when `claude` isn't installed, or configured via `approval_classifier`) approves unless the call sends secrets off the machine or reaches outside the space. Pushes to other branches and PR changes are fine. A hard stop or a no from the check is held: the prompt is declined, the agent is told to carry on, and the hold waits in `pappardelle holds`. Approving it lets the agent's retry of that exact prompt through once. Only the sous-chef and the chef answer prompts and resolve holds: a call from a space is refused, the sous-chef can't approve a hold from its own space, and `space_hold_resolve` asks first. An approval never covers a Codex edit, whose patch isn't on record. If the check can't be reached twice in a row, nothing is pressed. Choosing "Yes, and don't ask again" (or agy's persistent always-allow) on a tool prompt is an error. Claude's plan-approval prompt is passed to the chef; its Yes options are pressed on their word, without the tool check. `pappardelle answer --force` on the command line is the override
-- Sends refuse while a permission prompt or question is on screen, so they can't answer one around that check. They also refuse over text sitting in the agent's input box unless forced, since a send clears the line first
+- Sends refuse while a permission prompt or question is on screen, so they can't answer one around that check. They also refuse over text sitting in the agent's input box unless forced, since a send clears the line first. `space_message` types only into a Claude or Pi agent, an idle agy, or an agent whose own channel couldn't take it, and refuses the same way there; through `codex queue`, OpenCode's API or agy's inbox nothing is typed, so a prompt or a draft doesn't stop it
 
 In Claude Code the approval is a plugin hook, and it also applies in plan mode. The other tools ask first wherever the agent normally asks. Every send, answer, schedule and change `space_watch` reports is logged to `~/.pappardelle/repos/<repo>/supervise.jsonl`.
 
@@ -765,6 +775,8 @@ An agent in a space is told to keep the companion showing its work, from `script
 | Codex                 | `-c developer_instructions=...` at launch, which replaces any you set in your own Codex config |
 | Pi                    | `--append-system-prompt` at launch                                                             |
 | Antigravity           | `.agents/rules/pappardelle.md`, written into the worktree at launch and git-excluded           |
+
+How to message other spaces comes with them. Agents name a space `@KEY` (`@main` for the main checkout, also `@sous-chef`), are told to expect messages from other spaces and to keep the sous-chef up to date when they are blocked, finish, open a PR or change plan, messages arrive tagged `[from @KEY]`, and every tool and command that takes a space key also takes `@KEY`. Claude Code is told to use SendMessage for a Claude space and `space_message` for any other. Every other agent gets `scripts/messaging-rules.txt`, which says to use `space_message` for all of them, through the MCP server's instructions and, for Antigravity, the same rule file.
 
 They ship in the `pappardelle` plugin with the [hooks](#agent-hooks). `install.sh` (and so `U` and `pappardelle update`) runs `pappardelle plugin install`, which installs the plugin from the install it made (`~/.pappardelle/local` for a local clone) into each agent it finds:
 

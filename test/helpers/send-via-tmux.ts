@@ -138,7 +138,9 @@ export async function sendKeysToSpaceAgent(
 		pause?: (ms: number) => void;
 		readSnapshot?: SnapshotReader;
 	} = {},
-): Promise<'sent' | 'prompt' | 'no-session' | 'failed' | 'unavailable'> {
+): Promise<
+	'sent' | 'prompt' | 'no-session' | 'exited' | 'failed' | 'unavailable'
+> {
 	const parsed = parseAgentKeys(names);
 	if (parsed.kind === 'invalid') throw new Error(parsed.hint);
 	const result = await pressAgentKeys(

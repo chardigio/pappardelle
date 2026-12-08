@@ -87,6 +87,7 @@ export function agentFactsOf(terminal: TerminalFacts): AgentFacts {
 					info: statusInfo(terminal.status),
 					authoritative: true,
 					exited,
+					atShell: false,
 					generation: `${terminal.address}:${terminal.createdMs ?? ''}`,
 					updatedAt: terminal.statusMs ?? terminal.createdMs ?? 0,
 				}
@@ -95,6 +96,7 @@ export function agentFactsOf(terminal: TerminalFacts): AgentFacts {
 		currentCommand: terminal.foreground?.name ?? null,
 		exited,
 		startedAtMs: terminal.createdMs,
+		pid: terminal.pid,
 	};
 }
 

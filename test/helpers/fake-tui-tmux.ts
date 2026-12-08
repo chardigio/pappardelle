@@ -101,6 +101,7 @@ export function fakeTuiTmux(options: {
 						sha: FAKE_SHA,
 						paneId,
 						startedAt: Date.now(),
+						backendEnv: null,
 					});
 				}
 

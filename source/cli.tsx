@@ -93,16 +93,11 @@ import {
 } from './open-space-command.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
-import {tuiLaunchArgv, tuiLaunchCommand} from './tui-sessions.ts';
+import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
-import {
-	defaultRestartCommandDeps,
-	hardRestart,
-	railNotSupported,
-	restartRail,
-} from './restart-command.ts';
+import {railNotSupported, restartRail} from './restart-command.ts';
 import {
 	protectedSessionNames,
 	mainIdentity,
@@ -350,14 +345,19 @@ if (process.argv[2] === 'plugin') {
 }
 
 if (isRestart && cli.flags.hard) {
-	if (!railToolsFor(backendName)) {
+	const tools = railToolsFor(backendName);
+	if (!tools?.hardRestart) {
 		console.log(railNotSupported('pappardelle restart --hard', backendName));
 		process.exit(1);
 	}
 
-	process.exit(
-		await hardRestart(cli.flags.yes ?? false, defaultRestartCommandDeps()),
-	);
+	const res = await tools.hardRestart(cli.flags.yes ?? false);
+	if (res.kind === 'failed') {
+		console.error(res.reason);
+		process.exit(1);
+	}
+
+	process.exit(0);
 }
 
 // Check for .pappardelle.yml config file
@@ -727,7 +727,7 @@ if (cli.input.length > 0) {
 }
 
 // The rail starts the status monitors of the agents it lists.
-const backend = terminalBackend(daos, {monitors: 'start'});
+const backend = terminalBackend(daos, {rail: true});
 
 /**
  * Asks the terminal Pappardelle runs in (Rex, say) to start it again in this
@@ -743,11 +743,7 @@ function resumeReport(): string | null {
 		{
 			pid: process.pid,
 			time: Math.floor(Date.now() / 1000),
-			argv: tuiLaunchArgv({
-				execPath: process.execPath,
-				cliPath: cliFilePath(),
-				home: homedir(),
-			}),
+			argv: railResumeArgv(),
 			cwd: process.cwd(),
 		},
 		token,
@@ -1045,6 +1041,10 @@ function sendRefusal(
 			return `No agent is running in ${issueKey}`;
 		}
 
+		case 'exited': {
+			return `Not sent: ${issueKey}'s agent has exited and its terminal is back at the shell`;
+		}
+
 		case 'busy': {
 			return `Not sent: another send to ${issueKey} is still running after ${SEND_LOCK_TIMEOUT_MS / 1000}s`;
 		}
@@ -1070,8 +1070,9 @@ function keyRefusal(
 			return sendRefusal('prompt', issueKey);
 		}
 
-		case 'no-session': {
-			return sendRefusal('no-session', issueKey);
+		case 'no-session':
+		case 'exited': {
+			return sendRefusal(result.kind, issueKey);
 		}
 
 		case 'unsupported': {

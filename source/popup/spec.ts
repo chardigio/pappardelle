@@ -1,7 +1,8 @@
 import type {AgentProfileRequest} from '../agent-profile-picker.ts';
-import type {KeybindingConfig} from '../config.ts';
+import type {KeybindingConfig, PappardelleConfig} from '../config.ts';
 import type {StateChoice} from '../close-state-choice.ts';
 import type {LogEntry} from '../logger.ts';
+import type {HelpRow} from '../components/help-rows.ts';
 import type {TrackerIssue} from '../providers/types.ts';
 
 export type ConfirmPopupProps = {
@@ -19,6 +20,7 @@ export type CloseSpacePopupProps = {
 
 export type HelpPopupProps = {
 	customKeybindings: KeybindingConfig[];
+	globalShortcuts?: HelpRow[];
 	commitSha: string;
 	installedVersion?: string | null;
 	isDevBuild?: boolean;
@@ -28,17 +30,37 @@ export type ErrorsPopupProps = {errors: LogEntry[]};
 
 export type IssuePopupProps = {argv: string[]; title: string};
 
+export type PromptPopupProps = {
+	savedProfileFor?: (
+		input: string,
+		config: PappardelleConfig | null,
+	) => string | undefined;
+	hasPopup: boolean;
+};
+
+export type PromptSubmission = {
+	prompt: string;
+	profileName: string | null;
+	inputIsIssueKey: boolean;
+	agentProfileName: string | null;
+};
+
 export type PopupSpec =
 	| {kind: 'confirm'; props: ConfirmPopupProps}
 	| {kind: 'close-space'; props: CloseSpacePopupProps}
 	| {kind: 'help'; props: HelpPopupProps}
 	| {kind: 'errors'; props: ErrorsPopupProps}
 	| {kind: 'issue'; props: IssuePopupProps}
-	| {kind: 'agent-profile'; props: AgentProfileRequest};
+	| {kind: 'agent-profile'; props: AgentProfileRequest}
+	| {kind: 'prompt'; props: PromptPopupProps};
 
 export type PopupKind = PopupSpec['kind'];
 
-export type ConfirmPayload = {choice?: StateChoice; agentProfile?: string};
+export type ConfirmPayload = {
+	choice?: StateChoice;
+	agentProfile?: string;
+	promptSubmission?: PromptSubmission;
+};
 
 /** What a dialog in a popup can ask of the TUI. */
 export type PopupActions = {

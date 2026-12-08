@@ -23,13 +23,16 @@ team_prefix: ENG
 
 # Which terminal backend runs each space's programs and shows them.
 #   tmux       (default, supported) the pappardelle-<repo> session plus tmux sessions per space
+#   rex        (supported) dedicated `pappardelle-<repo>` Rex session with Rex terminal
+#              blocks, floating-pane dialogs, global shortcuts and Cmd+K actions; needs rex
+#              (https://www.superlogical.com/rex/docs)
 #   herdr      (experimental) herdr-core (hc) terminals shown in a herdr workspace;
 #              needs hc and herdr
 #   herdr-app  (experimental) herdr-core (hc) terminals shown in the Herdr window;
 #              needs hc, and Pappardelle started from a pane in that window
 # PAPPARDELLE_BACKEND=<name> overrides this for a single run. Any other value is
-# an error. What works only under tmux: pappardelle-config.md, "Terminal backend".
-# backend: herdr
+# an error. Comparison across backends: pappardelle-config.md, "Terminal backend".
+# backend: rex
 
 # Issue tracker (optional). Linear is assumed when omitted.
 # For Jira, you can set `default_issue_type` if your project doesn't accept the

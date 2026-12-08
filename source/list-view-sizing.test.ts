@@ -786,3 +786,35 @@ test('the status row gives way when a group header would take the only list row'
 	expect(deep.listRows).toBe(2);
 	expect(deep.scrollOffset).toBe(6);
 });
+
+test('borderless native-frame rail uses full pane height and drops idle status row', () => {
+	const rows = Array.from({length: 20}, () => ({height: 1, isSpace: true}));
+	const idle = railWindow({
+		merged: false,
+		rows,
+		cursorRow: 0,
+		paneRows: 25,
+		bannerHeight: 0,
+		agentRows: 1,
+		linesPerItem: 1,
+		frameRows: 0,
+		statusShown: false,
+	});
+	expect(idle.statusFits).toBe(false);
+	expect(idle.listRows).toBe(24);
+	expect(idle.visibleCount).toBe(20);
+
+	const searching = railWindow({
+		merged: true,
+		rows,
+		cursorRow: 0,
+		paneRows: 25,
+		bannerHeight: 0,
+		agentRows: 0,
+		linesPerItem: 1,
+		frameRows: 0,
+		statusShown: true,
+	});
+	expect(searching.statusFits).toBe(true);
+	expect(searching.listRows).toBe(24);
+});

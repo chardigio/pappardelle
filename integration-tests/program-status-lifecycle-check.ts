@@ -229,6 +229,23 @@ try {
 		'PASS the liveness check makes no tmux call and keeps the monitor live',
 	);
 
+	// What the agent launch wrapper prints once the agent ends.
+	await harness.raw(session, new TextEncoder().encode('\x1b]133;A\x07'));
+	await untilSeen(
+		async () => programStatus.read(key, pane),
+		snapshot => snapshot?.atShell === true,
+		'the exit mark reaches the snapshot',
+	);
+	await harness.emit(session, 'state=working:app=fixture');
+	await untilSeen(
+		async () => programStatus.read(key, pane),
+		snapshot => snapshot?.atShell === false,
+		'a report after the exit mark clears it',
+	);
+	evidence['exit-mark'] =
+		'OSC 133;A sets atShell in the snapshot and the next report clears it';
+	console.log('PASS the exit mark is kept until the next report');
+
 	const racePane = parseStatusPane(
 		`${pane.id}\t${pane.pid}\t0\t1\t${randomUUID()}`,
 		harness.socket,

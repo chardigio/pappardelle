@@ -1,0 +1,1 @@
+`@KEY` names a space's agent (`@main`: the main checkout). Other agents message you as `[from @<key>]`: answer with `space_message` to that key when there is something to say, never only to acknowledge. Message them too with `space_message` and the key, not a messaging tool of your own: it arrives tagged with your space.

@@ -11,7 +11,7 @@ import {terminalColor, dimText} from './tui-style.ts';
 import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
-import PaneFrame from './components/PaneFrame.tsx';
+import PaneFrame, {RailDivider} from './components/PaneFrame.tsx';
 import {spawn} from 'node:child_process';
 import {spawnQuietCommand} from './quiet-command.ts';
 import {once} from 'node:events';
@@ -88,13 +88,14 @@ import {
 	type StateChoice,
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
+import {buildGlobalHelpRows} from './components/help-rows.ts';
 import {
 	closeShownPopups,
 	openPopup,
 	runCommandPopup,
+	setActivePopupHost,
 	type PopupHandlers,
 } from './popup/host.ts';
-import {sousChefKeyNotice} from './sous-chef-notice.ts';
 import type {PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
@@ -230,7 +231,18 @@ import {
 } from './space-state.ts';
 import {useRailStatusPolling} from './use-rail-status-polling.ts';
 import {resolveSpaceEmoji, resolveSpaceProfileName} from './space-emoji.ts';
-import {findSpaceIndexByIssueKey, highlightShellCommand} from './highlight.ts';
+import {
+	HIGHLIGHT_ACTION_FLOAT_MAIN,
+	HIGHLIGHT_ACTION_FOCUS_RAIL,
+	HIGHLIGHT_ACTION_NEXT_FIRE,
+	HIGHLIGHT_ACTION_NEXT_SPACE,
+	HIGHLIGHT_ACTION_PREV_SPACE,
+	findAdjacentSpaceKey,
+	findNextFireSpaceKey,
+	findSpaceIndexByIssueKey,
+	highlightShellCommand,
+	parseHighlightAction,
+} from './highlight.ts';
 import {stateDbPath} from './state-db.ts';
 import {skillRoots, skillSnapshot} from './skill-completion.ts';
 import {startupTrace} from './startup-trace.ts';
@@ -605,6 +617,7 @@ export default function App({
 				sha: commitSha,
 				paneId: layout.railRef,
 				startedAt: Date.now(),
+				backendEnv: backend.runtime.detachedEnv(),
 			})
 			.catch((error: unknown) => {
 				log.warn(
@@ -612,7 +625,7 @@ export default function App({
 					error instanceof Error ? error : undefined,
 				);
 			});
-	}, [layout, repoName, commitSha, backgroundReady, tuiMarker]);
+	}, [layout, repoName, commitSha, backgroundReady, tuiMarker, backend]);
 
 	// Track if panes have been initialized
 	const panesInitialized = useRef(false);
@@ -624,12 +637,16 @@ export default function App({
 	const closeTasks = useRef(new WorkspaceCloseTasks());
 	const workspaceRefresh = useRef<WorkspaceRefresh | null>(null);
 
+	const nativeBorders = Boolean(backend.layout.nativeBorders);
 	const [paneDimensions, setPaneDimensions] = useState({
 		rows: stdout?.rows ?? 40,
 		cols: stdout?.columns ?? 80,
 	});
 	const termDimensions = {
-		cols: Math.max(1, paneDimensions.cols - PANE_FRAME_SIZE),
+		cols: Math.max(
+			1,
+			paneDimensions.cols - (nativeBorders ? 0 : PANE_FRAME_SIZE),
+		),
 	};
 	const [isRailFocused, setIsRailFocused] = useState(true);
 	useEffect(() => {
@@ -739,23 +756,83 @@ export default function App({
 	// Watch for cross-terminal highlight requests (pappardelle highlight STA-XXX)
 	const focusSpaceAgentRef = useRef((_issueKey: string) => {});
 	useEffect(() => {
-		const unwatch = highlight.watch(({issueKey, focus}) => {
+		const unwatch = highlight.watch(request => {
 			highlight.clear().catch((error: unknown) => {
 				log.warn(
 					'Could not clear the highlight request',
 					error instanceof Error ? error : undefined,
 				);
 			});
-			if (focus) focusSpaceAgentRef.current(issueKey);
-			// Not a key, so nothing else commits it before the rail's next key.
-			else
-				flushSync(() => {
-					selectSpace(issueKey);
-				});
+			const action = parseHighlightAction(request);
+			switch (action.kind) {
+				case 'float-main': {
+					if (dialogOpenRef.current) return;
+					void layout
+						?.toggleFloatingSpace?.({
+							repo: repoName,
+							key: MAIN_WORKTREE_KEY,
+						})
+						.then(outcome => {
+							if (outcome.kind === 'failed') {
+								log.warn(
+									`Could not toggle floating sous-chef: ${outcome.reason}`,
+								);
+							}
+						});
+					return;
+				}
+
+				case 'focus-rail': {
+					if (dialogOpenRef.current) return;
+					void layout?.focus('rail').then(outcome => {
+						if (outcome.kind === 'failed') {
+							log.warn(`Could not focus rail: ${outcome.reason}`);
+						}
+					});
+					return;
+				}
+
+				case 'next-fire':
+				case 'next-space':
+				case 'prev-space': {
+					if (dialogOpenRef.current) return;
+					const rail = railNow();
+					const {rows, cursor} =
+						rail ??
+						(() => {
+							const {spaces: currentSpaces, selectedIndex: currentIdx} =
+								currentSelection();
+							const flat = flatRailRows(currentSpaces);
+							return {
+								rows: flat,
+								cursor: resolveCursorRow(flat, currentSpaces[currentIdx]),
+							};
+						})();
+					const targetKey =
+						action.kind === 'next-fire'
+							? findNextFireSpaceKey(rows, cursor)
+							: findAdjacentSpaceKey(
+									rows,
+									cursor,
+									action.kind === 'next-space' ? 1 : -1,
+								);
+					if (targetKey) focusSpaceAgentRef.current(targetKey);
+					return;
+				}
+
+				case 'space': {
+					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
+					// Not a key, so nothing else commits it before the rail's next key.
+					else
+						flushSync(() => {
+							selectSpace(action.issueKey);
+						});
+				}
+			}
 		});
 
 		return unwatch;
-	}, [highlight, selectSpace]);
+	}, [highlight, selectSpace, layout, repoName, railNow, currentSelection]);
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
@@ -790,27 +867,78 @@ export default function App({
 	const shownSpaceRef = useRef<string | null>(null);
 
 	useEffect(() => {
+		setActivePopupHost(layout?.popup ?? null);
+		return () => {
+			setActivePopupHost(null);
+		};
+	}, [layout]);
+
+	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
-		void layout
-			.bindSousChefKey(
-				key,
-				highlightShellCommand(repoName, stateDbPath(), {
-					issueKey: MAIN_WORKTREE_KEY,
-					focus: true,
-				}),
-			)
-			.then(bound => {
-				const notice = sousChefKeyNotice(
-					bound,
+		const dbPath = stateDbPath();
+		if (layout.bindGlobalKeys) {
+			void layout.bindGlobalKeys([
+				{
+					id: 'sous_chef',
 					key,
-					sousChefLaunch(configMemo) !== undefined,
-				);
-				if (!notice) return;
-				log.notice(notice.detail);
-				setHeaderWithTimeout(notice.header, 10_000);
-			});
-	}, [layout, configMemo, repoName, setHeaderWithTimeout]);
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: MAIN_WORKTREE_KEY,
+						focus: true,
+					}),
+				},
+				{
+					id: 'float_sous_chef',
+					key: 'M-S',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
+						focus: true,
+					}),
+				},
+				{
+					id: 'next_fire',
+					key: 'M-f',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
+						focus: true,
+					}),
+				},
+				{
+					id: 'focus_rail',
+					key: 'M-r',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
+						focus: true,
+					}),
+				},
+				{
+					id: 'next_space',
+					key: 'M-j',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
+						focus: true,
+					}),
+				},
+				{
+					id: 'prev_space',
+					key: 'M-k',
+					command: highlightShellCommand(repoName, dbPath, {
+						issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
+						focus: true,
+					}),
+				},
+			]);
+			return;
+		}
+
+		void layout.bindSousChefKey(
+			key,
+			highlightShellCommand(repoName, dbPath, {
+				issueKey: MAIN_WORKTREE_KEY,
+				focus: true,
+			}),
+		);
+	}, [layout, configMemo, repoName]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
@@ -1266,6 +1394,82 @@ export default function App({
 		attachmentRevision,
 		setViewed,
 		backend.runtime.companionPanes,
+	]);
+
+	// A restart of the runtime took every space's programs down. The selected
+	// space starts again as it is shown; the others start here, unseen.
+	useEffect(() => {
+		if (!layout || loading) return;
+		const restored = backend.runtime.takeRestoredSpaces?.(repoName) ?? [];
+		if (restored.length === 0) return;
+		let registered: string[] | null;
+		try {
+			registered = registry.openSpaces();
+		} catch {
+			registered = null;
+		}
+
+		const due = spaces.filter(
+			space =>
+				restored.includes(space.name) &&
+				space.name !== selectedSpaceName &&
+				!closingSpacesRef.current.has(space.name) &&
+				shouldAttach(
+					{
+						name: space.name,
+						isMainWorktree: space.isMainWorktree,
+						isPending: space.isPending,
+					},
+					registered,
+				),
+		);
+		void (async () => {
+			for (const space of due) {
+				const ref = {repo: repoName, key: space.name};
+				const {request, configuredSplits} = showRequest({
+					key: space.name,
+					issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
+					worktreePath: space.isMainWorktree
+						? (space.worktreePath ?? undefined)
+						: undefined,
+					label: railLabel(space),
+					signal: new AbortController().signal,
+				});
+				log.info(`Starting ${space.name} again after its programs restarted`);
+				const start = await request.start();
+				const agent = await backend.runtime.ensureAgent(ref, start.agent);
+				const companion = start.companion
+					? await backend.runtime.ensureCompanion(ref, start.companion)
+					: null;
+				for (const outcome of [agent, companion])
+					if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
+						log.warn(`Could not start ${space.name} again: ${outcome.reason}`);
+				const seeded = await seedCompanionSplits(
+					backend.runtime.companionPanes,
+					ref,
+					configuredSplits,
+				);
+				if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
+					log.warn(
+						`Companion splits of ${space.name} not all started; tried again when shown: ${seeded.reason}`,
+					);
+			}
+		})().catch((error: unknown) => {
+			log.error(
+				'Failed to start spaces again after a restart',
+				error instanceof Error ? error : undefined,
+			);
+		});
+	}, [
+		backend.runtime,
+		layout,
+		loading,
+		spaces,
+		selectedSpaceName,
+		registry,
+		repoName,
+		showRequest,
+		railLabel,
 	]);
 
 	// Initialize panes with empty state message on first load
@@ -1820,6 +2024,33 @@ export default function App({
 					'Add a profile to .pappardelle.yml to create spaces',
 					4000,
 				);
+			} else if (backend.layout.promptInPopup) {
+				showDialog(
+					{
+						kind: 'prompt',
+						props: {
+							savedProfileFor,
+							hasPopup: backend.layout.popupAvailable(),
+						},
+					},
+					{
+						closeBeforeConfirm: true,
+						onConfirm(payload) {
+							const submitted = payload?.promptSubmission;
+							if (submitted) {
+								handleNewSession(
+									submitted.prompt,
+									submitted.profileName,
+									submitted.inputIsIssueKey,
+									submitted.agentProfileName,
+								);
+							}
+						},
+					},
+					() => {
+						setShowPromptDialog(true);
+					},
+				);
 			} else {
 				setShowPromptDialog(true);
 			}
@@ -1883,6 +2114,10 @@ export default function App({
 							kind: 'help',
 							props: {
 								customKeybindings: keybindings,
+								globalShortcuts: buildGlobalHelpRows(
+									getSousChefKey(configMemo),
+									Boolean(layout?.bindGlobalKeys),
+								),
 								commitSha,
 								installedVersion,
 								isDevBuild,
@@ -2815,8 +3050,8 @@ export default function App({
 		() =>
 			layout?.watch({
 				focus: setTerminalFocused,
-				// Rex announces every report it gets, so records are sent again
-				// only to a client that missed them, never on a timer.
+				// The terminal announces every report it gets, so records are sent
+				// again only when it may have missed or lost them, never on a timer.
 				resync() {
 					statusReporter.resync(statusReportsRef.current);
 				},
@@ -2863,6 +3098,20 @@ export default function App({
 		height: railRowHeight(row, linesPerItem),
 		isSpace: isSpaceRow(row),
 	}));
+	const nativeDiagnosticsBadge = nativeBorders
+		? [
+				isStandalone ? 'Standalone' : '',
+				!isMerged && agentRowCount > 1 ? `${agentRowCount} agents` : '',
+				errorCount > 0
+					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
+					: '',
+				noticeCount > 0
+					? `${noticeCount} notice${noticeCount === 1 ? '' : 's'}`
+					: '',
+			]
+				.filter(Boolean)
+				.join(' · ')
+		: '';
 	const listCursor = allCursor - agentRowCount;
 	const {statusFits, listRows, scrollOffset, visibleCount} = railWindow({
 		merged: isMerged,
@@ -2870,9 +3119,13 @@ export default function App({
 		cursorRow: listCursor,
 		paneRows,
 		bannerHeight,
-		agentRows: agentRowCount,
+		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
+		agentRows: agentRowCount + (nativeBorders && !isMerged ? 1 : 0),
 		linesPerItem,
-		statusShown: !stackedLayout || isSearching || headerMessage !== '',
+		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
+		statusShown: nativeBorders
+			? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
+			: !stackedLayout || isSearching || headerMessage !== '',
 	});
 	const visibleRows = split.spaces.slice(
 		scrollOffset,
@@ -2977,13 +3230,20 @@ export default function App({
 	const dialogHeight = listRows;
 
 	if (loading && spaces.length === 0) {
-		return (
+		const loadingContent = (
+			<box flexDirection="column" padding={1}>
+				<text fg={terminalColor()} flexShrink={1}>
+					Loading spaces...
+				</text>
+			</box>
+		);
+		return nativeBorders ? (
+			<box flexDirection="column" width="100%" height="100%">
+				{loadingContent}
+			</box>
+		) : (
 			<PaneFrame isGrowing title="rail" isActive={isRailFocused}>
-				<box flexDirection="column" padding={1}>
-					<text fg={terminalColor()} flexShrink={1}>
-						Loading spaces...
-					</text>
-				</box>
+				{loadingContent}
 			</PaneFrame>
 		);
 	}
@@ -3032,10 +3292,21 @@ export default function App({
 		>
 			{isSearching ? (
 				searchRow
-			) : (
+			) : headerMessage !== '' ? (
 				<TruncatedLine
 					runs={[{text: headerMessage, fg: terminalColor('yellow')}]}
 				/>
+			) : nativeDiagnosticsBadge !== '' ? (
+				<TruncatedLine
+					runs={[
+						{
+							text: `${nativeDiagnosticsBadge} (e)`,
+							fg: terminalColor(errorCount > 0 ? 'red' : 'yellow'),
+						},
+					]}
+				/>
+			) : (
+				<TruncatedLine runs={[{text: '', fg: terminalColor('yellow')}]} />
 			)}
 		</box>
 	);
@@ -3091,6 +3362,10 @@ export default function App({
 				<HelpOverlay
 					onClose={() => setShowHelp(false)}
 					customKeybindings={keybindings}
+					globalShortcuts={buildGlobalHelpRows(
+						getSousChefKey(configMemo),
+						Boolean(layout?.bindGlobalKeys),
+					)}
 					commitSha={commitSha}
 					installedVersion={installedVersion}
 					isDevBuild={isDevBuild}
@@ -3110,6 +3385,29 @@ export default function App({
 			)}
 		</box>
 	);
+
+	if (nativeBorders) {
+		const dividerTrailing = isListShown
+			? isSearching
+				? mergedTrailingLabel()
+				: workspaceCountLabel
+			: undefined;
+
+		return (
+			<box flexDirection="column" width="100%" height="100%">
+				{banner}
+				{statusFits && statusRow}
+				{!isMerged &&
+					split.agents.map((row, index) => renderRow(row, index === allCursor))}
+				<RailDivider
+					title="rail"
+					trailing={dividerTrailing}
+					isActive={isRailFocused}
+				/>
+				{body}
+			</box>
+		);
+	}
 
 	if (isMerged) {
 		return (
@@ -3185,6 +3483,10 @@ function sendResultMessage(
 
 		case 'no-session': {
 			return `✗ Not sent: ${targetSpace} has no agent session`;
+		}
+
+		case 'exited': {
+			return `✗ Not sent: ${targetSpace}'s agent has exited`;
 		}
 
 		case 'prompt': {

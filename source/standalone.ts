@@ -8,6 +8,7 @@ const internalEntries: Record<string, () => Promise<unknown>> = {
 	'--internal-status-daemon': async () => import('./status-daemon-cli.ts'),
 	'--internal-pane-frame': async () => import('./pane-frame-cli.ts'),
 	'--internal-graphics-proxy': async () => import('./graphics-proxy-cli.ts'),
+	'--internal-status-filter': async () => import('./rex/status-filter-cli.ts'),
 	'--internal-state': async () => import('./state-cli.ts'),
 	'--internal-runtime': async () => import('./runtime-cli.ts'),
 };

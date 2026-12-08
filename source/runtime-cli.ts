@@ -5,6 +5,7 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 // eslint-disable-next-line import-x/no-unassigned-import
 import './resume-token.ts';
+import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
 import {
 	companionLaunch,
@@ -22,6 +23,7 @@ import {createBackend, processBackendDeps} from './backends.ts';
 import {DEFAULT_COMPANION_COMMAND, resolveBackend} from './config.ts';
 import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
+import {stateDbPath} from './state-db.ts';
 import {createStateDaos} from './state-daos.ts';
 
 type Runtimes = {
@@ -63,6 +65,42 @@ const verbs: Record<string, Verb> = {
 		switch (lookup.kind) {
 			case 'agent': {
 				return lookup.facts.exited ? 1 : 0;
+			}
+
+			case 'no-session': {
+				return 1;
+			}
+
+			case 'unavailable': {
+				console.error(lookup.reason);
+				return 3;
+			}
+		}
+	},
+
+	/**
+	 * The pid of the first process in the space's agent terminal, for a hook
+	 * that has to find the agent without running in its terminal (Codex runs
+	 * hooks in its shared daemon). Exit 1 when no agent runs or the runtime
+	 * can't tell its pid, 3 when the runtime can't be asked.
+	 */
+	async 'agent-pid'(args, {runtime}) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {repo: {type: 'string'}},
+		});
+		const [key] = positionals;
+		const {repo} = values;
+		if (!repo || !key || positionals.length !== 1)
+			return usage('agent-pid needs --repo <name> and one space key');
+		const lookup = await runtime(repo).agentFacts({repo, key});
+		switch (lookup.kind) {
+			case 'agent': {
+				const {exited, pid} = lookup.facts;
+				if (exited || pid === null) return 1;
+				console.log(pid);
+				return 0;
 			}
 
 			case 'no-session': {
@@ -150,7 +188,10 @@ const verbs: Record<string, Verb> = {
 					cwd: worktree,
 					env: {
 						...sessionEnv(key, repo, context.mainRepoRoot(), backend),
-						...agentSessionEnv(profileEnv),
+						...agentSessionEnv(profileEnv, {
+							stateDb: stateDbPath(),
+							userHome: homedir(),
+						}),
 					},
 				},
 			}),

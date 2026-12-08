@@ -21,11 +21,10 @@ import {
 	type PappardelleConfig,
 } from './config.ts';
 import {inlineConfigErrors} from './config-errors.ts';
-import {isAgyCommand} from './config-launch-flags.ts';
 import {createLogger} from './logger.ts';
 
 const log = createLogger('mcp');
-import {companionRules} from './companion-rules.ts';
+import {companionRules, messagingRules} from './companion-rules.ts';
 import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
@@ -36,15 +35,17 @@ import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 export type CliResult = {code: number | null; stdout: string; stderr: string};
 export type RunCli = (call: CliCall, signal: AbortSignal) => Promise<CliResult>;
 
-const MESSAGING =
-	"To message the agent in another space, use SendMessage with the space key as `to` (ListAgents lists them): the agent sees who sent it and can reply. `space_send` types into that agent's TUI as if the user did. Codex, Pi and agy agents can't receive SendMessage, so `space_send` is the only way to reach them.";
+// Claude Code's SendMessage reaches only Claude sessions, and space_message
+// reaches every space; agents on other harnesses get messaging-rules.txt.
+const CLAUDE_MESSAGING =
+	"`@KEY` names a space's agent (`@main`: the main checkout). Other agents message you as `[from @<key>]`: answer with `space_message` to that key when there is something to say, never only to acknowledge. Message them too: SendMessage with the key as `to` for a Claude space (ListAgents lists them), `space_message` with the key otherwise.";
 
-const AGY_MESSAGING =
-	'To message the agent in another space or the sous-chef in `main`, list spaces with `spaces_list` and send a prompt with `space_send` — never use SendMessage.';
+const SEND_MESSAGE_SOUS_CHEF = `The sous-chef (\`@${SOUS_CHEF_NAME}\`, the main checkout) coordinates the spaces: update it with SendMessage to \`${SOUS_CHEF_NAME}\` when you are blocked, finish, open a PR or change plan.`;
 
-const MESSAGE_SOUS_CHEF = `The main checkout's agent coordinates the spaces; reach it with SendMessage to \`${SOUS_CHEF_NAME}\`.`;
+const SPACE_MESSAGE_SOUS_CHEF = `The sous-chef (\`@${SOUS_CHEF_NAME}\`, the main checkout) coordinates the spaces: update it with \`space_message\` to \`${SOUS_CHEF_NAME}\` when you are blocked, finish, open a PR or change plan.`;
 
-const SPACE_SEND_SOUS_CHEF = `The main checkout's agent coordinates the spaces; reach it with \`space_send\` to \`${MAIN_WORKTREE_KEY}\`.`;
+/** Which harness the calling agent runs, which decides how it messages. */
+export type CallerHarness = 'claude' | 'other';
 
 const SOUS_CHEF =
 	"Sous-chef mode is on: this session coordinates the repo's spaces. Keep the other agents moving: `spaces_list` for the board, `space_watch` with `until: [blocked, idle]` in a loop to catch every space waiting on a person or stopped, `space_state` and `space_question_tabs` to read what it asks, and `space_answer` to answer. Bring each question and each plan-approval prompt (`permission.kind === 'plan_approval'`) to the user, calling `space_relay` with the spaces right before you ask, and answer it with `space_answer` only on their word. Approve every other permission prompt with `space_answer` without asking: it holds what leaves the space for the user, so call out each hold, list them with `space_holds` when the user asks, and approve one with `space_hold_resolve` only on their word. Nudge an idle agent that stopped with work it can carry on alone, such as waiting on CI or a background task after a restart. When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you. Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. The /sous-chef skill has the full kitchen routine.";
@@ -58,11 +59,11 @@ export function workspaceInstructions(
 		sousChefTakesSendMessage?: boolean;
 		/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
 		sousChefFile?: string;
-		/** An agy session reads `.agents/rules/pappardelle.md`, so keep MCP instructions aligned. */
-		agy?: boolean;
+		caller?: CallerHarness;
 	} = {},
 ): string {
-	const messaging = options.agy ? AGY_MESSAGING : MESSAGING;
+	const claude = (options.caller ?? 'claude') === 'claude';
+	const messaging = claude ? CLAUDE_MESSAGING : messagingRules();
 	if (!space) {
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
@@ -78,7 +79,7 @@ export function workspaceInstructions(
 
 	return `You are in Pappardelle space ${space}${repoName ? ` (repo ${repoName})` : ''}. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use this server's tools rather than tmux; they target your own space unless you pass \`space\`. The pappardelle-agent skill covers updating and restarting Pappardelle.
 
-${options.sousChef && !options.agy ? `${messaging} ${options.sousChefTakesSendMessage ? MESSAGE_SOUS_CHEF : SPACE_SEND_SOUS_CHEF}` : messaging}
+${options.sousChef ? `${messaging} ${claude && options.sousChefTakesSendMessage ? SEND_MESSAGE_SOUS_CHEF : SPACE_MESSAGE_SOUS_CHEF}` : messaging}
 
 ${companionRules()}`;
 }
@@ -100,7 +101,7 @@ export function createMcpServer(options: {
 	sousChef?: boolean;
 	sousChefTakesSendMessage?: boolean;
 	sousChefFile?: string;
-	agy?: boolean;
+	caller?: CallerHarness;
 	runCli: RunCli;
 }): McpServer {
 	const {
@@ -110,7 +111,7 @@ export function createMcpServer(options: {
 		sousChef,
 		sousChefTakesSendMessage,
 		sousChefFile,
-		agy,
+		caller,
 		runCli,
 	} = options;
 	const sender = options.sender ?? space;
@@ -121,7 +122,7 @@ export function createMcpServer(options: {
 				sousChef,
 				sousChefTakesSendMessage,
 				sousChefFile,
-				agy,
+				caller,
 			});
 			break;
 		}
@@ -252,19 +253,18 @@ function workspaceAwareness(load: ConfigLoad): WorkspaceAwareness {
 	}
 }
 
-export function callerIsAgy(options: {
+/** A session in no space, or with no config, runs the built-in Claude profile. */
+export function callerHarness(options: {
 	caller: CallerSpace;
 	config: PappardelleConfig | null;
 	spaceState: Pick<SpaceStateDao, 'read'> | null;
-}): boolean {
+}): CallerHarness {
 	const {caller, config, spaceState} = options;
-	if (caller.kind === 'none' || !config) return false;
-	const profile = getSpaceAgentProfile(
-		config,
-		caller.key,
-		spaceState?.read(caller.key),
-	);
-	return isAgyCommand(profile.command);
+	if (caller.kind === 'none' || !config) return 'claude';
+	return getSpaceAgentProfile(config, caller.key, spaceState?.read(caller.key))
+		.isClaude
+		? 'claude'
+		: 'other';
 }
 
 /** Resolves when the client closes the connection. */
@@ -304,7 +304,7 @@ export async function runMcpServer(): Promise<void> {
 	const sousChef =
 		awareness.kind === 'on' && sousChefLaunch(config) !== undefined;
 	const sender = caller.kind === 'none' ? undefined : caller.key;
-	const agy = callerIsAgy({
+	const harness = callerHarness({
 		caller,
 		config,
 		spaceState: daos?.spaceState ?? null,
@@ -327,7 +327,7 @@ export async function runMcpServer(): Promise<void> {
 				daos?.spaceState.read(MAIN_WORKTREE_KEY),
 			).isClaude,
 		sousChefFile: sousChef && !space ? findSousChefFile() : undefined,
-		agy,
+		caller: harness,
 		runCli: spawnCli(space),
 	}).connect(new StdioServerTransport());
 	await closed;

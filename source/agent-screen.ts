@@ -468,6 +468,63 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 	};
 }
 
+const CODEX_MCP_APPROVAL =
+	/^\s*Allow the (.+?) MCP server to run tool "(.+)"\?\s*$/;
+const CODEX_MCP_FOOTER = /^\s*enter to submit \| esc to cancel\s*$/;
+// `› 1. Allow                   Run the tool and continue`
+const CODEX_MCP_OPTION = /^\s*(›\s*)?(\d+)\.\s+(.+?)(?:\s{2,}(.+?))?\s*$/;
+const CODEX_MCP_OPTION_KINDS: Record<string, OptionKind> = {
+	Allow: 'approve_once',
+	'Allow for this session': 'approve_always',
+	'Always allow': 'approve_always',
+	Cancel: 'deny',
+};
+
+/**
+ * Codex's approval for a call to an MCP tool: the server and tool, the call's
+ * arguments, and options the arrows and Enter choose, except Cancel, which
+ * Escape takes.
+ */
+function parseCodexMcpApproval(lines: string[]): PermissionPrompt | null {
+	const footerAt = lastIndex(lines, line => CODEX_MCP_FOOTER.test(line));
+	if (footerAt === -1 || lines.slice(footerAt + 1).some(line => line.trim()))
+		return null;
+	const questionAt = lastIndex(lines.slice(0, footerAt), line =>
+		CODEX_MCP_APPROVAL.test(line),
+	);
+	if (questionAt === -1) return null;
+	const [, server, tool] = CODEX_MCP_APPROVAL.exec(lines[questionAt]!)!;
+	const body = lines.slice(questionAt + 1, footerAt);
+	const firstOption = body.findIndex(line => /^\s*(?:›\s*)?1\.\s/.test(line));
+	if (firstOption === -1) return null;
+	const options = body
+		.slice(firstOption)
+		.map(line => CODEX_MCP_OPTION.exec(line))
+		.filter(match => match !== null)
+		.map(
+			([, selected, number, label, description]): PromptOption => ({
+				number: Number(number),
+				label: label!,
+				kind: CODEX_MCP_OPTION_KINDS[label!] ?? 'other',
+				selected: Boolean(selected),
+				...(description ? {description} : {}),
+				...(label === 'Cancel' ? {shortcut: 'esc'} : {}),
+			}),
+		);
+	return {
+		tool: 'MCP',
+		subagent: null,
+		description: `${server}/${tool}`,
+		command: trimBlankLines(body.slice(0, firstOption))
+			.map(line => line.trim())
+			.join('\n'),
+		question: lines[questionAt]!.trim(),
+		options,
+		choose: 'shortcut',
+		cutOff: false,
+	};
+}
+
 function trimBlankLines(lines: readonly string[]): string[] {
 	let start = 0;
 	let end = lines.length;
@@ -1032,7 +1089,7 @@ function parsePermission(
 	lines: string[],
 	raw: string[],
 ): PermissionPrompt | null {
-	const codex = parseCodexApproval(lines);
+	const codex = parseCodexApproval(lines) ?? parseCodexMcpApproval(lines);
 	if (codex) return codex;
 	const agy = parseAgyPermission(lines);
 	if (agy) return agy;
@@ -1553,7 +1610,7 @@ function parseAgyQuotaPanelLimit(
 	};
 }
 
-type ComposerGlyph = '›' | '❯' | '!' | '>';
+type ComposerGlyph = '›' | '❯' | '!' | '>' | '┃';
 
 function looksLikeAgyScreen(
 	raw: readonly string[],
@@ -1642,9 +1699,25 @@ function parseUsageLimit(
 	return toUsageLimit(resetText, now);
 }
 
+// OpenCode 2 draws its input as a box with a `┃` gutter: a padding line,
+// the input, a padding line, the agent and model, then a `╹▀▀▀` edge. A
+// permission prompt or question takes the box's place.
+const OPENCODE_EDGE = /^\s*╹▀/;
+const OPENCODE_FOOTER = /^\s*┃\s+\S.* · \S/;
+const OPENCODE_GUTTER = /^\s*┃/;
+
+/** The first line of OpenCode's input, inside its box. */
+function opencodeInput(lines: string[]): number {
+	const edge = lastIndex(lines, line => OPENCODE_EDGE.test(line));
+	if (edge < 2 || !OPENCODE_FOOTER.test(lines[edge - 1]!)) return -1;
+	let top = edge - 1;
+	while (top > 0 && OPENCODE_GUTTER.test(lines[top - 1]!)) top--;
+	return top + 1 < edge - 2 ? top + 1 : -1;
+}
+
 /**
  * The input line: Codex's `›`, Claude's `❯` (`!` in shell mode) between two
- * rules, or agy's `>` between two rules.
+ * rules, agy's `>` between two rules, or OpenCode's boxed input.
  */
 function composerLine(
 	lines: string[],
@@ -1677,8 +1750,10 @@ function composerLine(
 			)
 			? -1
 			: codex;
-	const best = Math.max(effectiveCodex, claude, agy);
+	const opencode = opencodeInput(lines);
+	const best = Math.max(effectiveCodex, claude, agy, opencode);
 	if (best === -1) return null;
+	if (opencode === best) return {at: opencode, glyph: '┃'};
 	if (effectiveCodex === best) return {at: effectiveCodex, glyph: '›'};
 	if (claude === best)
 		return {at: claude, glyph: lines[claude]!.startsWith('!') ? '!' : '❯'};
@@ -1686,30 +1761,113 @@ function composerLine(
 }
 
 const RESET_SGR_PREFIX = new RegExp(`^(?:${ESC}\\[(?:0|39)m)+`);
-const AGY_GREY_SGR = new RegExp(
-	`^${ESC}\\[(?:90|38;5;(?:8|23[89]|24\\d|25[01]))m`,
-);
-const TRUECOLOR_SGR = new RegExp(`^${ESC}\\[38;2;(\\d+);(\\d+);(\\d+)m`);
+const LEADING_SGR = new RegExp(`^${ESC}\\[([\\d;]*)m`);
 // Tinted dark terminal themes render muted grey placeholders with slight warm
 // or cool RGB channel bias, while < 40 and > 215 are near-black or active text.
 const MAX_GREY_CHANNEL_SPREAD = 24;
 const MIN_TRUECOLOR_GREY = 40;
 const MAX_TRUECOLOR_GREY = 215;
 
-function isPlaceholderStyle(text: string, glyph: ComposerGlyph): boolean {
-	if (text.startsWith(`${ESC}[2m`)) return true;
-	if (glyph !== '>') return false;
-	if (AGY_GREY_SGR.test(text)) return true;
-	const rgb = TRUECOLOR_SGR.exec(text);
-	if (!rgb) return false;
-	const channels = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
-	const min = Math.min(...channels);
-	const max = Math.max(...channels);
+function isGreyRgb(r: number, g: number, b: number): boolean {
+	const min = Math.min(r, g, b);
+	const max = Math.max(r, g, b);
 	return (
 		min >= MIN_TRUECOLOR_GREY &&
 		max <= MAX_TRUECOLOR_GREY &&
 		max - min <= MAX_GREY_CHANNEL_SPREAD
 	);
+}
+
+/**
+ * Parse all leading SGR sequences on a cell, handling combined parameters
+ * (`ESC[0;2m`, `ESC[2;7m`, `ESC[7;38;5;246m`) emitted by Rex's `vt` formatter
+ * as well as separate SGR sequences emitted by `tmux capture-pane -e`.
+ */
+function leadingSgrState(text: string): {dim: boolean; greyFg: boolean} {
+	let dim = false;
+	let greyFg = false;
+	let rest = text;
+	while (rest.length > 0) {
+		const match = LEADING_SGR.exec(rest);
+		if (!match) break;
+		rest = rest.slice(match[0].length);
+		const rawParams = match[1] ?? '';
+		const params =
+			rawParams === '' ? [0] : rawParams.split(';').map(p => Number(p || '0'));
+		for (let i = 0; i < params.length; i++) {
+			const code = params[i]!;
+			switch (code) {
+				case 0: {
+					dim = false;
+					greyFg = false;
+					break;
+				}
+
+				case 2: {
+					dim = true;
+					break;
+				}
+
+				case 22: {
+					dim = false;
+					break;
+				}
+
+				case 90: {
+					greyFg = true;
+					break;
+				}
+
+				case 38: {
+					if (params[i + 1] === 5 && i + 2 < params.length) {
+						const color = params[i + 2]!;
+						greyFg = color === 8 || (color >= 238 && color <= 251);
+						i += 2;
+					} else if (params[i + 1] === 2 && i + 4 < params.length) {
+						greyFg = isGreyRgb(params[i + 2]!, params[i + 3]!, params[i + 4]!);
+						i += 4;
+					}
+
+					break;
+				}
+
+				case 48: {
+					if (params[i + 1] === 5 && i + 2 < params.length) {
+						i += 2;
+					} else if (params[i + 1] === 2 && i + 4 < params.length) {
+						i += 4;
+					}
+
+					break;
+				}
+
+				default: {
+					if (
+						code === 39 ||
+						(code >= 30 && code <= 37) ||
+						(code >= 91 && code <= 97)
+					) {
+						greyFg = false;
+					}
+
+					break;
+				}
+			}
+		}
+	}
+
+	return {dim, greyFg};
+}
+
+function isPlaceholderStyle(text: string, glyph: ComposerGlyph): boolean {
+	const {dim, greyFg} = leadingSgrState(text);
+	if (dim) return true;
+	if (glyph !== '>') return false;
+	return greyFg;
+}
+
+function isGreyForeground(text: string): boolean {
+	return leadingSgrState(text).greyFg;
 }
 
 function parseComposer(
@@ -1718,13 +1876,15 @@ function parseComposer(
 	input: {at: number; glyph: ComposerGlyph},
 ): string {
 	const {at, glyph} = input;
+	if (glyph === '┃') return parseOpencodeComposer(raw, lines, at);
 	// Claude and Codex draw their placeholder dim (SGR 2); agy draws it grey
 	// (SGR 90 in 16-color themes, or 256-color/truecolor grey such as 38;5;246).
 	const line = raw[at]!;
 	const afterPrompt = line
 		.slice(line.indexOf(glyph) + 1)
 		.replace(RESET_SGR_PREFIX, '')
-		.replace(/^[ \u00A0]/, '');
+		.replace(/^[ \u00A0]/, '')
+		.replace(RESET_SGR_PREFIX, '');
 	if (isPlaceholderStyle(afterPrompt, glyph)) return '';
 	const draft = [lines[at]!.slice(lines[at]!.indexOf(glyph) + 1)];
 	if (glyph !== '›') {
@@ -1740,6 +1900,31 @@ function parseComposer(
 		.filter(Boolean)
 		.join('\n');
 	return glyph === '!' && text ? `!${text}` : text;
+}
+
+const LEADING_STYLE_OR_SPACE = new RegExp(`^(?:${ESC}\\[[\\d;]*m|[ \u00A0])*`);
+const SGR = new RegExp(`${ESC}\\[[\\d;]*m`, 'g');
+
+/** OpenCode's input: the box's lines between its padding, its placeholder grey. */
+function parseOpencodeComposer(
+	raw: string[],
+	lines: string[],
+	at: number,
+): string {
+	const line = raw[at]!;
+	const lead = LEADING_STYLE_OR_SPACE.exec(
+		line.slice(line.indexOf('┃') + 1),
+	)![0];
+	const lastStyle = lead.match(SGR)?.findLast(style => !style.includes('48;'));
+	if (lastStyle && isGreyForeground(lastStyle)) return '';
+	const footer =
+		lines.findIndex((next, index) => index > at && OPENCODE_EDGE.test(next)) -
+		1;
+	return lines
+		.slice(at, footer - 1)
+		.map(next => next.slice(next.indexOf('┃') + 1).trim())
+		.filter(Boolean)
+		.join('\n');
 }
 
 function parseCodexDialog(raw: string[], lines: string[]): CodexDialog | null {

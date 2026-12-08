@@ -67,6 +67,7 @@ export function setup(
 		'resolve-terminal-app.sh',
 		'derive-title.sh',
 		'companion-rules.txt',
+		'messaging-rules.txt',
 		'install-agent-rules.sh',
 	]) {
 		fs.copyFileSync(path.join(scriptsDir, file), path.join(scripts, file));

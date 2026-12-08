@@ -234,6 +234,49 @@ test('dead pane and exited-to-shell panes classify as exited, not idle or permis
 	expect(nonShell.state).toBe('idle');
 });
 
+test("a pane back at the shell after the wrapper's exit mark is exited, whatever the agent left on screen", async () => {
+	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', statusSocket())!;
+	const target = {repo: 'repo', key: 'STA-1', pane};
+	// agy's /quit leaves its last frame, its `>` composer included, above the
+	// shell prompt.
+	const quitScreen = `${fixture('agy-idle')}\n[user@host qa-a1]$ `;
+	const atShell = snapshotOf(
+		target,
+		[{state: 'idle', id: '', app: 'antigravity'}],
+		{atShell: true},
+	);
+
+	const quit = await state(
+		quitScreen,
+		{},
+		{paneListing: paneRow('bash'), snapshot: atShell},
+	);
+	expect(quit.state).toBe('exited');
+	expect(quit.composer).toBe(null);
+
+	// Without the mark the same screen is a live agent's.
+	const live = await state(
+		quitScreen,
+		{},
+		{paneListing: paneRow('bash'), snapshot: {...atShell, atShell: false}},
+	);
+	expect(live.state).toBe('idle');
+
+	// The agent started again from that shell.
+	const relaunched = await state(
+		fixture('agy-idle'),
+		{},
+		{paneListing: paneRow('agy'), snapshot: atShell},
+	);
+	expect(relaunched.state).toBe('idle');
+});
+
+test("Codex's MCP tool approval reads as a permission prompt, not a draft", async () => {
+	const report = await state(fixture('codex-mcp-approval'));
+	expect(report.state).toBe('permission');
+	expect(report.composer).toBe(null);
+});
+
 test('a shell foreground with no prior agent status source does not classify as exited', async () => {
 	// A newly created space still running its login shell before the agent
 	// launches (or an unmonitored test stub) has no status source yet.

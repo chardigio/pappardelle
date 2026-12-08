@@ -7,6 +7,7 @@ import CloseSpaceDialog from './CloseSpaceDialog.tsx';
 import ConfirmDialog from './ConfirmDialog.tsx';
 import ErrorDialog from './ErrorDialog.tsx';
 import HelpOverlay from './HelpOverlay.tsx';
+import PromptDialog from './PromptDialog.tsx';
 import TextViewer from './TextViewer.tsx';
 
 type Props = {
@@ -97,6 +98,33 @@ export default function PopupRoot({spec, actions, width, height}: Props) {
 							void actions.confirm({agentProfile});
 						}}
 						onCancel={actions.cancel}
+					/>
+				);
+			}
+
+			case 'prompt': {
+				return (
+					<PromptDialog
+						onSubmit={(
+							prompt,
+							profileName,
+							inputIsIssueKey,
+							agentProfileName,
+						) => {
+							void actions.confirm({
+								promptSubmission: {
+									prompt,
+									profileName,
+									inputIsIssueKey,
+									agentProfileName,
+								},
+							});
+						}}
+						onCancel={actions.cancel}
+						savedProfileFor={spec.props.savedProfileFor}
+						availableWidth={width}
+						availableHeight={height}
+						hasPopup={spec.props.hasPopup}
 					/>
 				);
 			}

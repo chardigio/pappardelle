@@ -157,3 +157,45 @@ export function paintFrame(
 		bottom,
 	);
 }
+
+/**
+ * Paint a 1-row rule divider (`━ rail ━━━━━━━━ 4 spaces ━` when focused,
+ * `─ rail ──────── 4 spaces ─` when unfocused) spanning columns `0..width-1`.
+ * Uses heavy `━` when active to match Rex's active pane border weight, and
+ * thin `─` with dim styling when unfocused, with no background fill so it
+ * never reads like a selected row on any theme.
+ */
+export function paintDivider(
+	box: Pick<BoxRenderable, 'x' | 'y' | 'width'>,
+	buffer: OptimizedBuffer,
+	{title, trailing, isDim}: {title: string; trailing?: string; isDim: boolean},
+) {
+	if (box.width <= 0) return;
+	const {widthMethod} = buffer;
+	const ch = isDim ? '─' : '━';
+	const fg = parseColor(terminalColor());
+	const attrs = textAttributes({bold: !isDim, dim: isDim});
+
+	buffer.drawText(ch.repeat(box.width), box.x, box.y, fg, undefined, attrs);
+
+	const titleRun = ` ${title} `;
+	const titleCells = displayWidth(titleRun, widthMethod);
+	if (box.width >= titleCells + 2) {
+		buffer.drawText(titleRun, box.x + 1, box.y, fg, undefined, attrs);
+	}
+
+	if (trailing) {
+		const trailingRun = ` ${trailing} `;
+		const trailingCells = displayWidth(trailingRun, widthMethod);
+		if (1 + titleCells + 1 + trailingCells + 1 <= box.width) {
+			buffer.drawText(
+				trailingRun,
+				box.x + box.width - 1 - trailingCells,
+				box.y,
+				fg,
+				undefined,
+				attrs,
+			);
+		}
+	}
+}

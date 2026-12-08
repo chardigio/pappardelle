@@ -10,6 +10,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {until, REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {buildShellLaunchArgs} from './agent-launch.ts';
+import type {PaneLaunchFiles} from './resume-launch.ts';
 
 function alive(pid: number) {
 	try {
@@ -82,7 +83,7 @@ function fixture(shellName: 'bash' | 'zsh') {
 	}).stdout.trim();
 	const start = (
 		command: string,
-		files: {tokenFile?: string; restoreFile?: string},
+		files: PaneLaunchFiles,
 		env: Record<string, string> = {},
 	) => {
 		const previous = process.env['SHELL'];
@@ -202,5 +203,26 @@ tmuxTest(
 		g.start(`'${g.recorder}'`, {}, {OSC7577_TOKEN: 'inherited'});
 		const gRecorded = await g.recorded();
 		expect(gRecorded.token).toBe('unset');
+	},
+);
+
+tmuxTest(
+	'a pane whose terminal gave it a token keeps it, and restores with it',
+	async () => {
+		const f = fixture('bash');
+		f.start(
+			`touch '${f.root}/fallback-ran'`,
+			{
+				restoreFile: f.restoreFile(f.work, [f.recorder, 'restored']),
+				terminalToken: true,
+			},
+			{OSC7577_TOKEN: 'from-rex'},
+		);
+		const got = await f.recorded();
+		expect(got).toStrictEqual({
+			argv: ['restored'],
+			cwd: f.work,
+			token: 'from-rex',
+		});
 	},
 );

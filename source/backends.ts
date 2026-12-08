@@ -8,6 +8,7 @@ import {mainRepoRootIfKnown} from './agent-launch.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
 import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
+import {confirm} from './confirm.ts';
 import {getRepoName} from './config.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
@@ -20,9 +21,28 @@ import {
 import {herdrClient, herdrServerStarter} from './herdr/launch.ts';
 import {herdrRpc, type HerdrRpc} from './herdr/rpc.ts';
 import {herdrRuntime, type CoreAddress} from './herdr/runtime.ts';
-import {defaultRestartCommandDeps, restartRepo} from './restart-command.ts';
+import type {RexPlace} from './rex/blocks.ts';
+import {
+	rexCliClient,
+	unknownServerRexClient,
+	type RexClient,
+} from './rex/client.ts';
+import {rexLayoutHost} from './rex/host.ts';
+import {rexRailTools} from './rex/rail-tools.ts';
+import {
+	rexRuntime,
+	type RexProgramStatusSource,
+	type RexResume,
+} from './rex/runtime.ts';
+import {ResumePanes} from './resume-panes.ts';
+import {
+	defaultRestartCommandDeps,
+	hardRestart,
+	restartRepo,
+} from './restart-command.ts';
+import {cliFilePath} from './runtime.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
-import type {StateDaos} from './state-daos.ts';
+import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import {
 	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
@@ -43,7 +63,8 @@ import {
 	type TmuxRunners,
 	type TmuxStatus,
 } from './tmux-runtime.ts';
-import type {TuiMarkerDao} from './tui-marker.ts';
+import type {TuiMarker, TuiMarkerDao} from './tui-marker.ts';
+import {tuiLaunchCommand} from './tui-sessions.ts';
 
 export type BackendEnv = {
 	home: string;
@@ -57,6 +78,8 @@ export type BackendEnv = {
 	herdr: HerdrPlace;
 	/** `HERDR_APP_HOME`: which Herdr window `herdr-app` drives. */
 	herdrApp: {home: string | null};
+	/** `REX_SERVER`, `REX_SESSION`, and `REX_BLOCK`. */
+	rex: RexPlace;
 	/** The env the programs this process starts begin from. */
 	inherited: NodeJS.ProcessEnv;
 };
@@ -103,6 +126,11 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 			workspaceId: value('HERDR_WORKSPACE_ID'),
 		},
 		herdrApp: {home: value('HERDR_APP_HOME')},
+		rex: {
+			server: value('REX_SERVER'),
+			sessionId: value('REX_SESSION'),
+			blockId: value('REX_BLOCK'),
+		},
 		inherited: env,
 	};
 }
@@ -120,12 +148,19 @@ export type BackendDeps = {
 	herdr: HerdrRpc;
 	/** `herdr-app`, already pointed at the window `env.herdrApp` names. */
 	herdrApp: AppCli;
+	/** Client talking to the Rex server (`rex api call`, `send-key`, `events`). */
+	rex?: RexClient;
+	/** Daemon-backed program status store for Rex's OSC 7501 pass-through filter. */
+	programStatus?: RexProgramStatusSource;
+	/** The resume records of Rex blocks, which Rex is the terminal of. */
+	resume?: RexResume;
 };
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
 export function railToolsFor(
 	name: TerminalBackendName,
 	server: OuterTmuxRunner = defaultServerTmuxRunner,
+	rexOptions?: {client?: RexClient; place?: RexPlace},
 ): RailTools | null {
 	switch (name) {
 		case 'tmux': {
@@ -133,6 +168,43 @@ export function railToolsFor(
 				server,
 				restart: async () =>
 					restartRepo(getRepoName(), defaultRestartCommandDeps()),
+				hardRestart: async yes => hardRestart(yes, defaultRestartCommandDeps()),
+				now: () => new Date(),
+				async sleep(ms) {
+					await new Promise(resolve => {
+						setTimeout(resolve, ms);
+					});
+				},
+			});
+		}
+
+		case 'rex': {
+			const place: RexPlace = rexOptions?.place ?? {
+				server: process.env['REX_SERVER'] || null,
+				sessionId: process.env['REX_SESSION'] || null,
+				blockId: process.env['REX_BLOCK'] || null,
+			};
+			const client =
+				rexOptions?.client ??
+				rexCliClient({server: place.server, env: process.env});
+			const daosFor = stateDaosByRepo();
+			const cliPath = cliFilePath();
+			return rexRailTools({
+				client,
+				place,
+				repo: () => getRepoName(),
+				tuiMarker: repo => daosFor(repo).tuiMarker,
+				launchCommand: tuiLaunchCommand({
+					execPath: process.execPath,
+					cliPath,
+					args: [],
+					home: homedir(),
+				}),
+				isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+				confirm,
+				print(line) {
+					console.log(line);
+				},
 				now: () => new Date(),
 				async sleep(ms) {
 					await new Promise(resolve => {
@@ -150,10 +222,7 @@ export function railToolsFor(
 }
 
 /** The core both herdr backends run their programs in, and the runtime over it. */
-function herdrCoreRuntime(
-	name: Exclude<TerminalBackendName, 'tmux'>,
-	deps: BackendDeps,
-) {
+function herdrCoreRuntime(name: 'herdr' | 'herdr-app', deps: BackendDeps) {
 	const core = deps.connectCore(deps.env.core);
 	const runtime = herdrRuntime({
 		core,
@@ -231,29 +300,101 @@ export function createBackend(
 				tmuxDetails: null,
 			};
 		}
+
+		case 'rex': {
+			const client =
+				deps.rex ??
+				rexCliClient({
+					server: deps.env.rex.server,
+					env: deps.env.inherited,
+				});
+			const runtime = rexRuntime({
+				client,
+				place: deps.env.rex,
+				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+				programStatus: deps.programStatus,
+				statusFilter: Boolean(deps.programStatus),
+				resume: deps.resume,
+			});
+			return {
+				name,
+				runtime,
+				layout: rexLayoutHost({
+					place: deps.env.rex,
+					runtime,
+					client,
+					tuiMarker: deps.tuiMarker,
+				}),
+				railTools: railToolsFor(name, undefined, {
+					client,
+					place: deps.env.rex,
+				}),
+				tmuxDetails: null,
+			};
+		}
 	}
 }
 
 /**
+ * The Rex server a process that isn't the rail finds the repo's spaces on:
+ * its own `REX_SERVER`, else the one the rail recorded in its marker, where
+ * none means the default server. Codex starts MCP servers with almost no env,
+ * and a rex call without a server goes to the default one, wherever the
+ * spaces are.
+ */
+function spacesRexServer(
+	own: string | null,
+	rail: TuiMarker | null,
+): {kind: 'known'; server: string | null} | {kind: 'unknown'} {
+	if (own) return {kind: 'known', server: own};
+	if (!rail?.backendEnv) return {kind: 'unknown'};
+	return {kind: 'known', server: rail.backendEnv['REX_SERVER'] ?? null};
+}
+
+/**
  * This process's real tmux servers, core, herdr and window, from its env.
- * The rail passes `monitors: 'start'`; see `TmuxStatus`. Supervision passes
- * `supervised`: it reads and types into other spaces but never ends a
+ * The rail passes `rail`: it starts the program status monitors (see
+ * `TmuxStatus`), and its own env says which Rex server it runs on. Supervision
+ * passes `supervised`: it reads and types into other spaces but never ends a
  * server, so its runners refuse to.
  */
 export function processBackendDeps(
-	daos: Pick<StateDaos, 'spaceIdentities' | 'tuiMarker' | 'programStatus'>,
+	daos: Pick<
+		StateDaos,
+		| 'spaceIdentities'
+		| 'tuiMarker'
+		| 'programStatus'
+		| 'resumeRecords'
+		| 'stateDir'
+		| 'dbPath'
+	>,
 	options: {
 		supervised?: boolean;
-		monitors?: TmuxStatus['monitors'];
+		rail?: boolean;
 	} = {},
 ): BackendDeps {
-	const env = readBackendEnv(process.env);
+	const own = readBackendEnv(process.env);
+	const rexServer = options.rail
+		? {kind: 'known' as const, server: own.rex.server}
+		: spacesRexServer(own.rex.server, daos.tuiMarker.read());
+	const env: BackendEnv =
+		rexServer.kind === 'known'
+			? {...own, rex: {...own.rex, server: rexServer.server}}
+			: own;
 	return {
 		env,
 		identities: daos.spaceIdentities,
 		tuiMarker: daos.tuiMarker,
 		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
+		rex:
+			rexServer.kind === 'known'
+				? rexCliClient({server: env.rex.server, env: env.inherited})
+				: unknownServerRexClient(
+						'REX_SERVER is unset and no Pappardelle TUI of this repo has recorded the Rex server its spaces run on',
+					),
+		programStatus: daos.programStatus,
+		resume: {panes: new ResumePanes(daos), mirror: Boolean(options.rail)},
 		tmux: {
 			...(options.supervised
 				? {
@@ -269,7 +410,7 @@ export function processBackendDeps(
 			send: defaultInnerSendRunner,
 			status: {
 				snapshots: daos.programStatus,
-				monitors: options.monitors ?? 'read',
+				monitors: options.rail ? 'start' : 'read',
 				run: runStatusTmux,
 			},
 		},

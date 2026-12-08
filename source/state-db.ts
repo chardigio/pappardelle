@@ -271,6 +271,17 @@ const MIGRATIONS: string[] = [
 		CHECK ((state = 'resolved') = (outcome IS NOT NULL)),
 		CHECK ((state = 'resolved') = (told IS NOT NULL))
 	) STRICT`,
+	// The env a `pappardelle` started apart from the TUI needs to reach its
+	// spaces, kept as JSON.
+	`ALTER TABLE tui_markers ADD COLUMN backend_env TEXT`,
+	// The Rex session that holds a repo's blocks, by server. `server` is
+	// REX_SERVER, or '' for the default server.
+	`CREATE TABLE rex_sessions (
+		server TEXT NOT NULL,
+		repo TEXT NOT NULL,
+		session_id TEXT NOT NULL,
+		PRIMARY KEY (server, repo)
+	) STRICT`,
 ];
 
 let defaultPathForTests: string | undefined;

@@ -2,8 +2,8 @@
 //
 // The choice is made once per process:
 //
-//   backend: tmux | herdr | herdr-app     in .pappardelle.yml, or
-//   PAPPARDELLE_BACKEND                   in the environment (wins, per run).
+//   backend: tmux | herdr | herdr-app | rex  in .pappardelle.yml, or
+//   PAPPARDELLE_BACKEND                      in the environment (wins, per run).
 //
 // The default is tmux, so nothing changes for anyone who has not asked. The
 // names are exact, with no aliases; any other value is an error, never a
@@ -17,8 +17,10 @@
 //               viewers running `hc attach`, driven over its socket
 //   herdr-app   herdr-core (hc) terminals; a Herdr window pane draws one,
 //               and `terminal.show` points it at another
+//   rex         Rex terminal blocks (`com.superlogical.terminal.shell`);
+//               detached blocks are moved into and out of the rail's window
 
-export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app'] as const;
+export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app', 'rex'] as const;
 
 /** The environment variable that picks the backend for one run, and tells programs which one holds them. */
 export const BACKEND_ENV_VAR = 'PAPPARDELLE_BACKEND';
