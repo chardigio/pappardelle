@@ -1,6 +1,5 @@
-import {test, expect} from 'bun:test';
+import {test, expect, spyOn} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
-import {mock} from 'node:test';
 import React from 'react';
 import {render} from '../test/helpers/render.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
@@ -14,16 +13,18 @@ function Harness(props: {isEnabled: boolean; poll: () => Promise<void>}) {
 test('polls on readiness, retains cadence across renders, and cleans up', async () => {
 	const intervals: Array<{tick: () => Promise<void>; delay: number}> = [];
 	const timer = {ref() {}, unref() {}};
-	mock.method(
-		globalThis,
-		'setInterval',
-		(tick: () => Promise<void>, delay: number) => {
-			intervals.push({tick, delay});
-			return timer;
-		},
-	);
-	const clear = mock.method(globalThis, 'clearInterval', () => {});
-	teardown(() => mock.restoreAll());
+	const set = spyOn(globalThis, 'setInterval').mockImplementation(((
+		tick: () => Promise<void>,
+		delay: number,
+	) => {
+		intervals.push({tick, delay});
+		return timer;
+	}) as typeof setInterval);
+	const clear = spyOn(globalThis, 'clearInterval').mockImplementation(() => {});
+	teardown(() => {
+		set.mockRestore();
+		clear.mockRestore();
+	});
 	let calls = 0;
 	const poll = async () => {
 		calls++;
@@ -71,11 +72,11 @@ test('polls on readiness, retains cadence across renders, and cleans up', async 
 
 	await view.rerender(React.createElement(Harness, {isEnabled: false, poll}));
 	await nextTurn();
-	expect(clear.mock.callCount()).toBe(1);
+	expect(clear).toHaveBeenCalledTimes(1);
 	await view.rerender(React.createElement(Harness, {isEnabled: true, poll}));
 	await nextTurn();
 	expect(calls, 'polling resumes immediately when targets return').toBe(2);
 	await view.unmount();
 	await nextTurn();
-	expect(clear.mock.callCount()).toBe(2);
+	expect(clear).toHaveBeenCalledTimes(2);
 });
