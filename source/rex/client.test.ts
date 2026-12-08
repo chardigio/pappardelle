@@ -1,4 +1,7 @@
 import {expect, test} from 'bun:test';
+import {chmodSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
+import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {classifyRexCliError, rexCliClient} from './client.ts';
 
 const output = {stdout: '', stderr: ''};
@@ -61,4 +64,21 @@ test('an event stream with no rex installed ends once, saying why', async () => 
 	);
 	await Bun.sleep(10);
 	expect(reasons).toEqual(['Executable not found in $PATH: "rex"']);
+});
+
+test('a call the gone worker cannot take failed as a closed connection', async () => {
+	const bin = tempDir('pappardelle-rex-gone-');
+	const rex = path.join(bin, 'rex');
+	writeFileSync(rex, '#!/bin/sh\nread -r _\nexec 0<&-\nsleep 3\n');
+	chmodSync(rex, 0o755);
+	const client = rexCliClient({
+		server: null,
+		env: {...process.env, PATH: `${bin}:/usr/bin:/bin`},
+	});
+	void client.call('session.list', undefined, {timeoutMs: 5000});
+	await Bun.sleep(300);
+	const result = await client.call('session.list', undefined, {
+		timeoutMs: 5000,
+	});
+	expect(result.ok ? undefined : result.failure.transport).toBe('closed');
 });
