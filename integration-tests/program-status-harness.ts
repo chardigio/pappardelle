@@ -10,7 +10,6 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {isDeepStrictEqual} from '../source/deep-equal.ts';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
@@ -361,7 +360,7 @@ export class StatusHarness {
 			await this.tmux(['kill-server']);
 		} catch {}
 		if (repo && key) await this.programStatus(repo).remove(key);
-		await delay(200);
+		await Bun.sleep(200);
 		const left = this.statusFiles();
 		if (left.length > 0) {
 			console.error(`FAIL status files left: ${left.join(', ')}`);

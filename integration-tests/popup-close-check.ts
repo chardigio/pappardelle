@@ -3,7 +3,6 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync, readdirSync, readlinkSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {
 	openPopupTerminal,
 	type PopupTerminal,
@@ -22,7 +21,10 @@ const tmux = (args: string[]) =>
 	execFileSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
 
 async function settles(promise: Promise<void>, ms: number) {
-	return Promise.race([promise.then(() => true), delay(ms).then(() => false)]);
+	return Promise.race([
+		promise.then(() => true),
+		Bun.sleep(ms).then(() => false),
+	]);
 }
 
 function popupTtyPath(terminal: PopupTerminal) {
@@ -47,7 +49,7 @@ async function readLikeRenderer(terminal: PopupTerminal) {
 	const onData = () => {};
 	terminal.input.setRawMode(true);
 	terminal.input.on('data', onData);
-	await delay(200);
+	await Bun.sleep(200);
 	terminal.input.setRawMode(false);
 	terminal.input.removeListener('data', onData);
 	terminal.input.pause();
@@ -106,7 +108,7 @@ try {
 	);
 	console.log('PASS a closed popup goes away');
 	if (ttyPath) {
-		await delay(200);
+		await Bun.sleep(200);
 		assert.deepEqual(fdsOn(ttyPath), [], `fds left open on ${ttyPath}`);
 		console.log('PASS the rail keeps no fd on the closed popup pty');
 	}

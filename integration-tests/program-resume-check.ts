@@ -16,7 +16,6 @@ import {
 	closeSync,
 } from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {ensuredRunning} from '../source/agent-launch.ts';
 import {
 	closeCompanionPane,
@@ -242,7 +241,7 @@ try {
 		}),
 		0,
 	);
-	await delay(1000);
+	await Bun.sleep(1000);
 	for (const pane of [agent, main, logs]) assert.equal(records(pane).length, 1);
 	for (const name of ['agent', 'main', 'logs'])
 		rmSync(path.join(out, `${name}.argv`));
@@ -361,7 +360,7 @@ try {
 	);
 	send(now, ['older'], token);
 	send(now + 2, ['forged'], 'not-the-token');
-	await delay(1500);
+	await Bun.sleep(1500);
 	assert.deepEqual(records(agent)[0]!.argv.slice(3), ['newer']);
 	const traced = readdirSync(path.join(harness.root, 'trace'))
 		.flatMap(name =>
@@ -418,7 +417,7 @@ try {
 	});
 	await recorded(notes, ['one'], "the notes split's report is recorded");
 	await harness.tmux(['kill-server']);
-	await delay(1000);
+	await Bun.sleep(1000);
 	assert.equal(records(notes).length, 1);
 	assert.ok(await startCompanion(run('main', 'fallback')));
 	await runInCompanion(panes, space, {

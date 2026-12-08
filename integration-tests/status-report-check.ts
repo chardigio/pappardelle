@@ -4,7 +4,6 @@ import {execFileSync} from 'node:child_process';
 import {closeSync, mkdtempSync, openSync, rmSync, writeSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {
 	TerminalStatusParser,
 	type ProgramReport,
@@ -59,7 +58,7 @@ async function until(check: () => boolean, label: string, ms = 5000) {
 	const end = Date.now() + ms;
 	while (!check()) {
 		assert.ok(Date.now() < end, label);
-		await delay(50);
+		await Bun.sleep(50);
 	}
 }
 
