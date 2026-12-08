@@ -113,9 +113,11 @@ if [[ ! -d "$WORKTREE_PATH" ]]; then
     if git show-ref --verify --quiet "refs/heads/$ISSUE_KEY"; then
         log "Branch $ISSUE_KEY already exists, reusing it"
         git worktree add "$WORKTREE_PATH" "$ISSUE_KEY" >&2 2>&1
-    elif [[ -n "$BASE_BRANCH" ]]; then
+    elif [[ -n "$BASE_BRANCH" ]] && git show-ref --verify --quiet "refs/heads/$BASE_BRANCH"; then
         # The parent's work may never have been pushed, so the start point is
-        # its local branch and nothing is fetched.
+        # its local branch and nothing is fetched. A base that is gone was
+        # merged and deleted with its parent, so the child starts from the
+        # default branch below, where that work now is.
         log "Preparing worktree (new branch '$ISSUE_KEY' from '$BASE_BRANCH')"
         git worktree add "$WORKTREE_PATH" -b "$ISSUE_KEY" "refs/heads/$BASE_BRANCH" >&2 2>&1
     else

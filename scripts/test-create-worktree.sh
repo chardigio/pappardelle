@@ -228,6 +228,17 @@ assert_eq "the worktree is on the issue's own branch" "STA-160" \
 assert_main_repo_unchanged "based on a local branch"
 teardown_repo
 
+# A child opened again after its parent's branch was merged and deleted finds
+# that work in the default branch.
+section "--base naming a branch that is gone starts from the default branch"
+setup_repo
+ORIGIN_TIP=$(git -C "$MAIN_REPO" rev-parse refs/remotes/origin/master)
+OUTPUT=$(create_worktree --issue-key STA-161 --project-key test --base sd-gone 2>/dev/null)
+assert_valid_json "a worktree is created though the base is gone" "$OUTPUT"
+assert_eq "the new branch starts from the default branch" "$ORIGIN_TIP" \
+    "$(git -C "$WORKTREES_ROOT/repo/STA-161" rev-parse HEAD)"
+teardown_repo
+
 # ==========================================================================
 
 section "create-worktree with uncommitted changes (no auto-stash, no checkout)"
