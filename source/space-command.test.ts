@@ -458,6 +458,49 @@ storeTest(
 	},
 );
 
+// idow asks before it records the agent profile an open picked, so the
+// space's own would be the one the open replaces.
+storeTest(
+	"--agent-profile writes a line cook's launch prompt for the agent profile about to launch, and refuses a name config lacks",
+	async state => {
+		await openSpace(state, 'STA-1');
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		const promptOn = async (own: string, launched: string) =>
+			run(
+				[
+					'get',
+					'STA-1',
+					'--agent-profile',
+					launched,
+					'--field',
+					'launchPrompt',
+				],
+				deps(state, {
+					config: async () =>
+						valid({
+							agent_profile: own,
+							agent_profiles: {codex: {command: 'codex'}},
+						}),
+				}),
+			);
+
+		expect(await promptOn('codex', 'claude')).toMatchObject({
+			code: 0,
+			stdout: '/line-cook',
+		});
+		expect(await promptOn('claude', 'codex')).toMatchObject({
+			code: 0,
+			stdout: '$line-cook',
+		});
+		const unknown = await promptOn('claude', 'codx');
+		expect(unknown.code).toBe(2);
+		expect(unknown.stdout).toBe('');
+		expect(unknown.stderr).toContain(
+			'Unknown agent profile "codx". Agent profiles: claude, codex',
+		);
+	},
+);
+
 storeTest(
 	'an invalid config holds a launch prompt back, and a space whose role no config decides never reads it',
 	async state => {

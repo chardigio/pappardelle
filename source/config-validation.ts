@@ -313,6 +313,10 @@ export function configErrors(config: unknown): string[] {
 		);
 	}
 
+	if (cfg['line_cook'] !== undefined) {
+		errors.push(...validateLineCook(cfg['line_cook'], agentProfileNames));
+	}
+
 	if (
 		cfg['workspace_aware_agents'] !== undefined &&
 		typeof cfg['workspace_aware_agents'] !== 'boolean'
@@ -853,6 +857,23 @@ function validateSousChef(
 		);
 	}
 	return errors;
+}
+
+function validateLineCook(
+	value: unknown,
+	agentProfileNames: Set<string>,
+): string[] {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return ['line_cook: must be a map (agent_profile)'];
+	}
+	const agentProfile = (value as Record<string, unknown>)['agent_profile'];
+	return agentProfile === undefined
+		? []
+		: validateAgentProfileReference(
+				agentProfile,
+				'line_cook.agent_profile',
+				agentProfileNames,
+			);
 }
 
 /**

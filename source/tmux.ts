@@ -2327,10 +2327,12 @@ export function runningAgentProfile(
 	issueKey: string,
 	issueTitle?: string,
 ): ResolvedAgentProfile {
+	const state = spaceState().read(issueKey);
 	return getSpaceAgentProfile(config, issueKey, {
-		agentProfile: spaceState().read(issueKey)?.agentProfile,
+		agentProfile: state?.agentProfile,
 		issueTitle,
 		profile: savedSpaceProfile(issueKey),
+		lineCook: state?.lineCook,
 	});
 }
 
