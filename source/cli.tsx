@@ -2,7 +2,7 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 import {inheritedResumeToken} from './resume-token.ts';
 import {startStartupTrace, startupTrace} from './startup-trace.ts';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
@@ -96,6 +96,7 @@ import {
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
+import {readPipedStdin} from './piped-stdin.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
@@ -513,9 +514,7 @@ if (cli.input[0] === 'send') {
 		process.exit(1);
 	}
 
-	if (!text && keys.length === 0 && !process.stdin.isTTY) {
-		text = readFileSync(0, 'utf8').replace(/\n$/, '');
-	}
+	if (!text && keys.length === 0) text = readPipedStdin() ?? '';
 
 	if (!rawKey || (!text && keys.length === 0)) {
 		console.error(

@@ -1,4 +1,3 @@
-import {readFileSync} from 'node:fs';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	CompanionPanes,
@@ -26,6 +25,7 @@ import {
 	requestCompanionWidth,
 	type LayoutOutcome,
 } from './companion-width.ts';
+import {readPipedStdin} from './piped-stdin.ts';
 import {NoTargetSpaceError} from './space-target.ts';
 import type {StateDaos} from './state-daos.ts';
 import {processIsAlive, type TuiMarkerDao} from './tui-marker.ts';
@@ -51,11 +51,6 @@ export interface CompanionCommandDeps {
 	readStdin?: () => string | undefined;
 	out?: (text: string) => void;
 	err?: (text: string) => void;
-}
-
-function defaultReadStdin(): string | undefined {
-	if (process.stdin.isTTY) return undefined;
-	return readFileSync(0, 'utf8').replace(/\n$/, '');
 }
 
 function tuiIsRunning(tuiMarker: TuiMarkerDao): boolean {
@@ -264,7 +259,7 @@ export async function runCompanionCommand(
 	options: CompanionCommandDeps,
 ): Promise<number> {
 	const deps: Required<CompanionCommandDeps> = {
-		readStdin: defaultReadStdin,
+		readStdin: readPipedStdin,
 		out: text => console.log(text),
 		err: text => console.error(text),
 		...options,

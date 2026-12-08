@@ -10,6 +10,7 @@ import type {AgentStateReport} from './agent-state.ts';
 import {classifyWithConfig} from './approve-classifier.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import {newHoldId} from './holds.ts';
+import {readPipedStdin} from './piped-stdin.ts';
 import {newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
@@ -60,11 +61,7 @@ import {
 	SendLockTimeout,
 	withSendLock,
 } from './send-lock.ts';
-import {
-	defaultReadStdin,
-	type AgyQuotaResult,
-	type SuperviseDeps,
-} from './supervise-command.ts';
+import type {AgyQuotaResult, SuperviseDeps} from './supervise-command.ts';
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
@@ -518,7 +515,7 @@ export function defaultSuperviseDeps(
 				leaseMs: answerLockLeaseMs(runtime.sendLeaseMs),
 			}),
 		caller: callerFromEnv(process.env),
-		readStdin: defaultReadStdin,
+		readStdin: readPipedStdin,
 		postToSession: inbox ? async text => postToSession(inbox, text) : null,
 		followStdin(onLine, closed) {
 			createInterface({input: process.stdin})
