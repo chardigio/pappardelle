@@ -10,6 +10,7 @@ import {
 	type WatchAck,
 } from './sous-chef-wake.ts';
 import type {SendOutcome} from './schedule.ts';
+import type {ChannelResult} from './space-message.ts';
 
 const space = (key: string, state: AgentState): AgentStateReport =>
 	reportOf(key, '', state);
@@ -37,12 +38,21 @@ function harness(options: {
 	posts?: boolean[];
 	/** Whether a post the inbox took starts a turn in main. Default true. */
 	postsStartTurns?: boolean;
+	/** Each Codex queue delivery's result, the last repeating; none when absent. */
+	queued?: ChannelResult[];
 }) {
 	let tick = 0;
 	let clock = Date.parse('2026-12-04T12:00:00.000Z');
 	const sent: Array<{text: string; force: boolean}> = [];
-	const logged: Array<{sent: string; detail: string; via: string}> = [];
+	const logged: Array<{
+		sent: string;
+		detail: string;
+		via: string;
+		reason?: string;
+	}> = [];
 	const posted: string[] = [];
+	const queuedNotes: string[] = [];
+	const queued = [...(options.queued ?? [])];
 	const posts = [...(options.posts ?? [])];
 	let turnStarted = false;
 	const sends = [...(options.sends ?? ['sent'])];
@@ -53,6 +63,7 @@ function harness(options: {
 	return {
 		sent,
 		posted,
+		queuedNotes,
 		logged,
 		baselines,
 		run: async () =>
@@ -81,6 +92,19 @@ function harness(options: {
 								const taken = posts.length > 1 ? posts.shift()! : posts[0]!;
 								turnStarted = taken && (options.postsStartTurns ?? true);
 								return taken;
+							},
+						}
+					: {}),
+				...(options.queued
+					? {
+							async mainChannel() {
+								return {
+									name: 'codex-queue' as const,
+									async deliver(text: string) {
+										queuedNotes.push(text);
+										return queued.length > 1 ? queued.shift()! : queued[0]!;
+									},
+								};
 							},
 						}
 					: {}),
@@ -443,7 +467,7 @@ test("in a Claude Code session the note goes to the sous-chef's inbox, not its i
 	expect(wake.posted).toHaveLength(1);
 	expect(wake.posted[0]).toStartWith(`${FROM_PAPPARDELLE} STE-59 question.`);
 	expect(wake.logged).toEqual([
-		{sent: wake.posted[0]!, detail: 'sent', via: 'inbox'},
+		{sent: wake.posted[0]!, detail: 'sent', via: 'claude-inbox'},
 	]);
 });
 
@@ -479,17 +503,86 @@ test('an inbox that takes nothing falls back to typing the note', async () => {
 	expect(wake.logged.map(entry => entry.via)).toEqual(['input']);
 });
 
-test('a post that starts no turn is logged unconfirmed and the note is typed instead', async () => {
+test('a post that starts no turn is held, never typed, until the news changes', async () => {
 	const wake = harness({
-		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		ticks: [
+			{'STE-59': 'working', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'working'},
+			{'STE-59': 'idle', 'STE-60': 'question'},
+		],
 		posts: [true],
 		postsStartTurns: false,
+		// Each wait for a turn takes 20 polls.
+		polls: 60,
 	});
 	await wake.run();
-	expect(wake.posted).toHaveLength(1);
-	expect(wake.sent.map(send => send.text)).toEqual(wake.posted);
+	expect(wake.sent).toEqual([]);
+	expect(wake.posted.map(note => note.split('.')[0])).toEqual([
+		`${FROM_PAPPARDELLE} STE-59 idle`,
+		`${FROM_PAPPARDELLE} STE-60 question, STE-59 idle`,
+	]);
+	expect(wake.logged[0]).toEqual({
+		sent: wake.posted[0]!,
+		detail: 'failed',
+		via: 'claude-inbox',
+		reason: 'no turn started',
+	});
+});
+
+test("a Codex sous-chef gets the note through its queue, past the chef's draft, with nothing typed", async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'question'}],
+		mains: [main('draft', 'look at 696')],
+		queued: [{kind: 'delivered'}],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+	expect(wake.queuedNotes).toHaveLength(1);
+	expect(wake.logged).toEqual([
+		{sent: wake.queuedNotes[0]!, detail: 'sent', via: 'codex-queue'},
+	]);
+});
+
+test('a channel that can take nothing falls back to typing into an idle input box', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		queued: [{kind: 'unavailable', reason: 'this codex has no queue'}],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual(wake.queuedNotes);
+	expect(wake.logged).toEqual([
+		{
+			sent: wake.queuedNotes[0]!,
+			detail: 'sent',
+			via: 'input',
+			reason: 'codex-queue: this codex has no queue',
+		},
+	]);
+});
+
+test("a channel that can take nothing never types over the chef's draft", async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		mains: [main('draft', 'look at 696')],
+		queued: [{kind: 'unavailable', reason: 'agy is idle'}],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+	expect(wake.logged).toEqual([]);
+});
+
+test('a channel that may have taken the note holds it rather than typing or resending it', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}, {'STE-59': 'idle'}],
+		queued: [{kind: 'failed', detail: 'codex queue timed out'}],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+	expect(wake.queuedNotes).toHaveLength(1);
 	expect(wake.logged.map(({detail, via}) => `${via} ${detail}`)).toEqual([
-		'inbox unconfirmed',
-		'input sent',
+		'codex-queue failed',
 	]);
 });

@@ -1477,6 +1477,8 @@ function sousChefWakeDeps(
 		sendToMain: async (text, options) =>
 			deps.send(MAIN_WORKTREE_KEY, text, options),
 		...(deps.postToSession ? {postToMain: deps.postToSession} : {}),
+		mainChannel: async () =>
+			deps.messageChannel(MAIN_WORKTREE_KEY, 'pappardelle'),
 		takeAcks() {
 			const taken = acks;
 			acks = [];

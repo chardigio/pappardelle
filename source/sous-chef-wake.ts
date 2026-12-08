@@ -1,6 +1,8 @@
 // Sous-chef wake-ups: between its turns the sous-chef runs nothing, so
-// Pappardelle types a note into it when a space blocks, goes idle or closes,
-// the changes `watch --until blocked --until idle` reports. The sous-chef's
+// Pappardelle sends it a note when a space blocks, goes idle or closes, the
+// changes `watch --until blocked --until idle` reports. The note goes through
+// the sous-chef's own channel where it has one (Claude Code's inbox, Codex's
+// queue), and is typed into its input box only where that can't take it. The sous-chef's
 // own `space_watch` results acknowledge what it has seen, so a change it
 // already read during its turn doesn't wake it again.
 
@@ -20,6 +22,7 @@ import {
 } from './space-watch.ts';
 import {FROM_PAPPARDELLE, unwrapped} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
+import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
 
 const TARGETS = targetStates(['blocked', 'idle'])!;
 
@@ -92,20 +95,25 @@ export type SousChefWakeDeps = {
 	 */
 	readSpaces: (also: readonly string[]) => Promise<AgentStateReport[] | null>;
 	readMain: () => Promise<AgentStateReport | null>;
-	/** `force` replaces a note of ours left in main's input box. */
+	/**
+	 * Types into main's input box. `force` replaces a note of ours left there.
+	 */
 	sendToMain: (text: string, options: {force: boolean}) => Promise<SendOutcome>;
 	/**
-	 * Posts to the sous-chef's Claude Code inbox, which leaves its input box
-	 * alone; false when it couldn't. Absent outside a Claude Code session.
+	 * Posts to the sous-chef's Claude Code inbox; false when it couldn't.
+	 * Absent outside a Claude Code session.
 	 */
 	postToMain?: (text: string) => Promise<boolean>;
+	/** The sous-chef harness's own message channel, if it has one. */
+	mainChannel?: () => Promise<NativeChannel | null>;
 	/** The sous-chef's `space_watch` results since the last call. */
 	takeAcks: () => WatchAck[];
 	log: (entry: {
 		sent: string;
-		/** `unconfirmed`: posted to the inbox, but no turn started. */
-		detail: SendOutcome | 'unconfirmed';
-		via: 'inbox' | 'input';
+		/** `failed`: a channel may have taken it, so it is held, not typed. */
+		detail: SendOutcome | 'failed';
+		via: NativeChannel['name'] | 'input';
+		reason?: string;
 	}) => void;
 	now: () => Date;
 	/** Resolves early when a reported status changes, else after `ms`. */
@@ -171,7 +179,7 @@ function acknowledge(
 	return Object.fromEntries(next);
 }
 
-/** How long a note posted to the inbox has to start a turn before it's typed instead. */
+/** How long a note posted to the inbox has to start a turn. */
 const TURN_STARTS_MS = 10_000;
 const TURN_POLL_MS = 500;
 
@@ -190,6 +198,26 @@ async function startsTurn(deps: SousChefWakeDeps): Promise<boolean> {
 	return false;
 }
 
+async function mainChannel(
+	deps: SousChefWakeDeps,
+): Promise<NativeChannel | null> {
+	const post = deps.postToMain;
+	if (post) {
+		return {
+			name: 'claude-inbox',
+			async deliver(note) {
+				if (!(await post(note)))
+					return {kind: 'unavailable', reason: 'the inbox took nothing'};
+				return (await startsTurn(deps))
+					? {kind: 'delivered'}
+					: {kind: 'failed', detail: 'no turn started'};
+			},
+		};
+	}
+
+	return (await deps.mainChannel?.()) ?? null;
+}
+
 export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 	let baseline: WatchCursor | null = deps.since ?? null;
 	let reported: string | null = null;
@@ -197,6 +225,8 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 	let lastOutcome: SendOutcome | undefined;
 	/** The last note typed into main that it didn't take. */
 	let unsent: string | null = null;
+	/** A note a channel may have taken: never sent again, typed or otherwise. */
+	let held: string | null = null;
 	const settle = async (next: WatchCursor) => {
 		baseline = next;
 		const cursor = encodeCursor(next);
@@ -238,35 +268,74 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 			}
 
 			const note = wakeNote(news, baseline);
-			const delivery = main && deliverable(main, unsent);
-			// A draft is the person's: the inbox leaves it where it is.
-			let posted = false;
-			if (
-				deps.postToMain !== undefined &&
-				(main?.state === 'idle' || main?.state === 'draft') &&
-				(await deps.postToMain(note))
-			) {
-				posted = await startsTurn(deps);
-				if (!posted)
-					deps.log({sent: note, detail: 'unconfirmed', via: 'inbox'});
+			let delivered = false;
+			// Typed only into an idle input box, or over our own unsent note.
+			const typing = main && deliverable(main, unsent);
+			// A channel leaves a draft, which is the person's, where it is.
+			const channel =
+				main && (main.state === 'idle' || main.state === 'draft')
+					? await mainChannel(deps)
+					: null;
+			if (main && note !== held && (channel ?? typing)) {
+				let typed = false;
+				const outcome = await deliverSpaceMessage(main, note, {
+					channel,
+					async send(body) {
+						if (!typing) return main.state === 'draft' ? 'draft' : 'busy';
+						typed = true;
+						return deps.sendToMain(body, typing);
+					},
+				});
+				switch (outcome.kind) {
+					case 'delivered': {
+						deps.log({sent: note, detail: 'sent', via: outcome.channel});
+						delivered = true;
+						break;
+					}
+
+					case 'channel-failed': {
+						deps.log({
+							sent: note,
+							detail: 'failed',
+							via: outcome.channel,
+							reason: outcome.detail,
+						});
+						held = note;
+						break;
+					}
+
+					case 'sent':
+					case 'refused': {
+						if (!typed) break;
+						const sent = outcome.kind === 'sent' ? 'sent' : outcome.reason;
+						// A draft can hold a note for hours; one line per note and outcome.
+						if (sent !== lastOutcome) {
+							deps.log({
+								sent: note,
+								detail: sent,
+								via: 'input',
+								...(outcome.fallback
+									? {
+											reason: `${outcome.fallback.channel}: ${outcome.fallback.reason}`,
+										}
+									: {}),
+							});
+							lastOutcome = sent;
+						}
+
+						if (sent === 'sent') delivered = true;
+						else unsent = note;
+						break;
+					}
+				}
 			}
 
-			if (posted || delivery) {
-				const sent = posted ? 'sent' : await deps.sendToMain(note, delivery!);
-				// A draft can hold a note for hours; one line per note and outcome.
-				if (sent !== lastOutcome) {
-					deps.log({sent: note, detail: sent, via: posted ? 'inbox' : 'input'});
-					lastOutcome = sent;
-				}
-
-				if (sent === 'sent') {
-					newsKeys.clear();
-					pendingSince = null;
-					lastOutcome = undefined;
-					unsent = null;
-				} else {
-					unsent = note;
-				}
+			if (delivered) {
+				newsKeys.clear();
+				pendingSince = null;
+				lastOutcome = undefined;
+				unsent = null;
+				held = null;
 			}
 		}
 
