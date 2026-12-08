@@ -104,8 +104,6 @@ export type InstructionOptions = {
 	parent?: string;
 	/** Main runs Claude Code, which SendMessage reaches. */
 	mainTakesSendMessage?: boolean;
-	/** A child's parent runs Claude Code, which SendMessage reaches. */
-	parentTakesSendMessage?: boolean;
 	/** Pappardelle sends this session a note when a space it supervises needs it. */
 	wakes?: boolean;
 	/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
@@ -136,15 +134,10 @@ function stationRules(
 				: []),
 			lineCookTurns(options.wakes ?? false),
 		].join(' ');
-	if (options.role === 'child')
-		return options.parent === undefined
-			? undefined
-			: reportToRules(
-					options.parent,
-					claude && options.parentTakesSendMessage
-						? SEND_MESSAGE
-						: SPACE_MESSAGE,
-				);
+	// A child's sentence names its parent's key, which may be long; the
+	// messaging rules already say how to reach it.
+	if (options.role === 'child' && options.parent !== undefined)
+		return reportToRules(options.parent, null);
 	return options.sousChef
 		? reportToRules(sousChef.target, sousChef.channel)
 		: undefined;
@@ -610,11 +603,13 @@ export async function runMcpServer(): Promise<void> {
 					lineCook: daos?.spaceState.read(space)?.lineCook === true,
 					parent,
 				});
-	const takesSendMessage = (key: string) =>
+	const mainTakesSendMessage =
 		config !== null &&
-		getSpaceAgentProfile(config, key, daos?.spaceState.read(key)).isClaude;
-	const mainTakesSendMessage = takesSendMessage(MAIN_WORKTREE_KEY);
-	const parentTakesSendMessage = parent !== null && takesSendMessage(parent);
+		getSpaceAgentProfile(
+			config,
+			MAIN_WORKTREE_KEY,
+			daos?.spaceState.read(MAIN_WORKTREE_KEY),
+		).isClaude;
 	// Only the agent Pappardelle launched in the space's own pane, the
 	// supervisor itself; a session started by hand in its checkout lacks that
 	// environment, and so does one whose harness filters it (Codex, OpenCode).
@@ -637,7 +632,6 @@ export async function runMcpServer(): Promise<void> {
 		role,
 		...(parent === null ? {} : {parent}),
 		mainTakesSendMessage,
-		parentTakesSendMessage,
 		wakes: wake !== null,
 		sousChefFile: sousChef && !space ? await findSousChefFile() : undefined,
 		caller: harness,

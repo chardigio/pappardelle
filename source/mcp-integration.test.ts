@@ -200,7 +200,7 @@ test('a child space is told to report to its parent, and can never be a line coo
 
 	const child = await connect(f, {PAPPARDELLE_SPACE: 'KEY-2'});
 	const instructions = child.getInstructions() ?? '';
-	expect(instructions).toContain('Update `KEY-1` with SendMessage when');
+	expect(instructions).toContain('Update `KEY-1` when blocked');
 	expect(instructions).not.toContain('sous-chef');
 
 	const refused = await child.callTool({
