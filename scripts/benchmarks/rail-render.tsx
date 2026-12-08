@@ -8,7 +8,7 @@
  *   [--blink-ms 6000] [--output benchmark-results/rail-render.jsonl]
  *   [--checkout <other checkout>]
  */
-import {copyFile, mkdir, mkdtemp, rm, unlink} from 'node:fs/promises';
+import {mkdir, mkdtemp, rm, unlink} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
@@ -734,7 +734,9 @@ async function runParent() {
 
 	const home = await mkdtemp(path.join(os.tmpdir(), 'rail-render-'));
 	try {
-		if (copied) await copyFile(import.meta.path, copied);
+		if (copied) {
+			await Bun.write(copied, Bun.file(import.meta.path), {createPath: false});
+		}
 		const runs = Number(options.runs);
 		const environment = {
 			type: 'environment',
