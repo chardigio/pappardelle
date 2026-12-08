@@ -22,6 +22,9 @@ import {
 import {rejectionOf} from '../test/helpers/thrown.ts';
 
 const moduleUrl = new URL('subprocess.ts', import.meta.url).href;
+// How ps marks a session leader in a process's state, on Linux and macOS
+// alike. Only Linux's ps has a column for the session itself.
+const SESSION_LEADER = 's';
 
 function executable(dir: string, name: string, script: string): string {
 	const file = path.join(dir, name);
@@ -257,14 +260,11 @@ test('an aborted command reads as signaled, whether or not it had started', asyn
 
 test('a detached command leads a session of its own', async () => {
 	const leads = async (detached: boolean) => {
-		const result = await runProcess(
-			'/bin/sh',
-			['-c', 'echo $$; ps -o sid= -p $$'],
-			{detached},
-		);
+		const result = await runProcess('/bin/sh', ['-c', 'ps -o stat= -p $$'], {
+			detached,
+		});
 		if (result.kind !== 'exited') throw new Error(result.kind);
-		const [pid, session] = result.stdout.trim().split(/\s+/);
-		return pid === session;
+		return result.stdout.includes(SESSION_LEADER);
 	};
 
 	expect(await leads(true)).toBe(true);
@@ -461,18 +461,15 @@ test('a detached start outlives the process that made it, with the environment a
 	const result = inFreshProcess(
 		`import {startDetached} from ${JSON.stringify(moduleUrl)};
 process.env.SET_LATER = 'set';
-const started = startDetached('/bin/sh', ['-c', 'sleep 0.3; echo "$SET_LATER" $$ $(ps -o sid= -p $$) > "$1"', 'sh', ${JSON.stringify(marker)}]);
+const started = startDetached('/bin/sh', ['-c', 'sleep 0.3; echo "$SET_LATER" $(ps -o stat= -p $$) > "$1"', 'sh', ${JSON.stringify(marker)}]);
 console.log(started.kind);`,
 	);
 	expect(result.stdout.trim()).toBe('started');
 	expect(fs.existsSync(marker)).toBe(false);
 	await until(() => fs.existsSync(marker), {what: 'the detached command'});
-	const [fromEnv, pid, session] = fs
-		.readFileSync(marker, 'utf8')
-		.trim()
-		.split(/\s+/);
+	const [fromEnv, state] = fs.readFileSync(marker, 'utf8').trim().split(/\s+/);
 	expect(fromEnv).toBe('set');
-	expect(session).toBe(pid);
+	expect(state).toContain(SESSION_LEADER);
 
 	expect(startDetached('pappardelle-no-such-command', [])).toStrictEqual({
 		kind: 'not-found',
