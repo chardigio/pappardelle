@@ -121,8 +121,3 @@ export async function pressInPane(
 	);
 	return failed(pressed) ? failureOnTarget(pressed) : {kind: 'sent'};
 }
-
-export function sleepSync(ms: number): void {
-	if (ms <= 0) return;
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}

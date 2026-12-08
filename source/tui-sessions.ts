@@ -15,7 +15,6 @@ import {
 	type OuterTmuxRunner,
 	type PaneLayout,
 } from './tmux.ts';
-import {sleepSync} from './tmux-send.ts';
 import {shellQuote} from './shell-quote.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
@@ -509,7 +508,7 @@ export function restartOwnTui(
 	}
 
 	const timing = {...DEFAULT_RESTART_TIMING, ...deps.timing};
-	const sleep = deps.sleep ?? sleepSync;
+	const sleep = deps.sleep ?? Bun.sleepSync;
 	const deadline = Date.now() + timing.lockTimeoutMs;
 	let lock = tryRestartLock(deps.repoStateRoot, options.repoName);
 	while (!lock.held && lock.error === undefined && Date.now() < deadline) {
