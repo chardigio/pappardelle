@@ -345,7 +345,9 @@ export async function* textChunks(
 		const rest = decoder.decode();
 		if (rest) yield rest;
 	} finally {
-		void reader.cancel();
+		// Cancelling a stream that failed rejects with the failure the read
+		// already threw.
+		void reader.cancel().catch(() => {});
 	}
 }
 
