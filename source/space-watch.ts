@@ -4,7 +4,6 @@
 // is still reported on its next call.
 
 import {Buffer} from 'node:buffer';
-import {createHash} from 'node:crypto';
 import {permissionIdentity} from './agent-screen.ts';
 import {
 	AGENT_STATES,
@@ -64,7 +63,7 @@ export function stateOf(seen: string): AgentState | null {
 }
 
 function shortHash(value: unknown): string {
-	return createHash('sha256')
+	return new Bun.CryptoHasher('sha256')
 		.update(JSON.stringify(value))
 		.digest('hex')
 		.slice(0, 8);

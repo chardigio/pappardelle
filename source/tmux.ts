@@ -1,6 +1,5 @@
 // Tmux session attachment for pappardelle
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
-import {randomUUID} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {homedir} from 'node:os';
@@ -4517,7 +4516,7 @@ export async function ensureAgentSession(
 
 	const {launch} = prepared;
 	// Native agents report at startup, before an ungated monitor could attach.
-	const gate = `pappardelle-status-${randomUUID()}`;
+	const gate = `pappardelle-status-${crypto.randomUUID()}`;
 	const resume = requireResumePanes().prepare(
 		identity,
 		{kind: 'agent'},

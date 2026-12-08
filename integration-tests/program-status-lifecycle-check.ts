@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawn, type ChildProcess} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -247,7 +246,7 @@ try {
 	console.log('PASS the exit mark is kept until the next report');
 
 	const racePane = parseStatusPane(
-		`${pane.id}\t${pane.pid}\t0\t1\t${randomUUID()}`,
+		`${pane.id}\t${pane.pid}\t0\t1\t${crypto.randomUUID()}`,
 		harness.socket,
 	)!;
 	const lease = `${programStatusPath(harness.statusDir(repo), 'race', racePane.generation)}.lease`;

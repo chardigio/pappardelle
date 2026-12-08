@@ -2,7 +2,6 @@
 // https://www.superlogical.com/rex/docs/build/program-resume
 
 import {Buffer} from 'node:buffer';
-import {createHash, timingSafeEqual} from 'node:crypto';
 import {decodeText, hasControlCharacter} from './program-status.ts';
 import {depthBelow, type ProcessInspector} from './process-tree.ts';
 
@@ -53,11 +52,11 @@ export type ResumeReport =
 	| {type: 'clear'; pid: number; time: number};
 
 export function sha256(text: string): string {
-	return createHash('sha256').update(text).digest('hex');
+	return new Bun.CryptoHasher('sha256').update(text).digest('hex');
 }
 
 function macMatches(signed: string, mac: string, token: string): boolean {
-	return timingSafeEqual(
+	return crypto.timingSafeEqual(
 		Buffer.from(sha256(`${signed}:${token}`)),
 		Buffer.from(mac),
 	);

@@ -6,7 +6,6 @@
 // it in its own way, so an agent started under tmux and one started as an hc
 // terminal run the same command with the same env.
 
-import {randomUUID} from 'node:crypto';
 import {
 	chmodSync,
 	mkdirSync,
@@ -384,7 +383,7 @@ export function pretrustDirectoryForAgy(
 
 		settings['trustedWorkspaces'] = [...existing, worktreePath];
 		mkdirSync(dirname(targetPath), {recursive: true});
-		const tmpPath = `${targetPath}.tmp.${process.pid}.${randomUUID()}`;
+		const tmpPath = `${targetPath}.tmp.${process.pid}.${crypto.randomUUID()}`;
 		try {
 			writeFileSync(tmpPath, JSON.stringify(settings, null, 2) + '\n', {
 				encoding: 'utf-8',

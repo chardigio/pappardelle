@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -22,7 +21,7 @@ const harness = new StatusHarness();
 const repo = 'claude-prototype';
 const key = 'STATUS-LIVE';
 const session = 'claude-status-live';
-const conversation = randomUUID();
+const conversation = crypto.randomUUID();
 const hookScript = path.join(
 	projectRoot,
 	'plugins/pappardelle/hooks/update-status.py',
