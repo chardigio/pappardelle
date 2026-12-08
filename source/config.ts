@@ -1588,6 +1588,7 @@ async function loadBdIssuePrefix(root: string): Promise<string | undefined> {
 		return failed(error instanceof Error ? error.message : String(error));
 	}
 }
+
 /**
  * Issue keys the new-session prompt offers as examples. Beads ids carry a hash
  * rather than a number, so a `TEAM-123` example would mislead there.

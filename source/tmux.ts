@@ -542,7 +542,7 @@ export function exactSessionTarget(sessionName: string): string {
 /**
  * Check if a tmux session exists on the default socket. Used for the outer
  * `pappardelle-{repo}` session. Do not call for per-issue claude/companion
- * sessions — those live on the inner socket; use `innerSessionExistsAsync` instead.
+ * sessions — those live on the inner socket.
  *
  * The name is matched exactly: tmux otherwise falls back to a prefix match,
  * and the default-terminal launcher's viewer sessions share this socket.

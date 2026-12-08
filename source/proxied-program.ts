@@ -25,7 +25,7 @@ export async function foregroundCommand(tty: string): Promise<string | null> {
 		'-t',
 		tty.replace(/^\/dev\//, ''),
 	]);
-	const listed = 'stdout' in result ? result.stdout : '';
+	const listed = result.kind === 'exited' ? result.stdout : '';
 	for (const line of listed.split('\n')) {
 		const [pid, foreground, ...comm] = line.trim().split(/\s+/);
 		if (pid && pid === foreground && comm.length > 0)
