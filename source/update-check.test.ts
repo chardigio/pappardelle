@@ -116,7 +116,7 @@ test('readInstalledVersion: returns null when file missing', async () => {
 	).toBe(null);
 });
 
-test('readInstalledVersion: returns null when version missing', async () => {
+test('readInstalledVersion: returns null when version missing or empty', async () => {
 	const dir = tempDir('pap-uc-');
 	const pkg = path.join(dir, 'package.json');
 	writeFileSync(pkg, JSON.stringify({name: 'pappardelle'}));

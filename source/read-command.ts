@@ -79,13 +79,6 @@ export function parseTurns(
 	return turns;
 }
 
-export async function readTurns(
-	jsonlPath: string,
-	format: TranscriptFormat = 'claude',
-): Promise<Turn[]> {
-	return parseTurns(await Bun.file(jsonlPath).text(), format);
-}
-
 function clock(ts: string | undefined): string {
 	if (!ts) return '';
 	const date = new Date(ts);
@@ -160,7 +153,10 @@ export async function runReadCommand(options: {
 		return 1;
 	}
 
-	const turns = await readTurns(transcript.file, transcript.format);
+	const turns = parseTurns(
+		await Bun.file(transcript.file).text(),
+		transcript.format,
+	);
 	options.out(
 		options.json
 			? JSON.stringify(turnsJson(options.issueKey, turns, count), null, 2)
