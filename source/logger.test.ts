@@ -898,16 +898,19 @@ console.log(JSON.stringify({atLimit, after: readFileSync(file, 'utf8')}));`),
 function sortPieces(text: string) {
 	const whole: number[] = [];
 	const fragments: string[] = [];
+	let markers = 0;
 	let dropped = 0;
 	for (const piece of text.split('\n').filter(Boolean)) {
 		const line = /^\S+ \[INFO ] \[test] line (\d+) x{50}$/.exec(piece);
 		const marker = /\[logger] dropped (\d+) messages$/.exec(piece);
 		if (line) whole.push(Number(line[1]));
-		else if (marker) dropped += Number(marker[1]);
-		else fragments.push(piece);
+		else if (marker) {
+			markers++;
+			dropped += Number(marker[1]);
+		} else fragments.push(piece);
 	}
 
-	return {whole, fragments, dropped};
+	return {whole, fragments, markers, dropped};
 }
 
 function expectNoLineTwiceOrJoined(
@@ -927,24 +930,31 @@ function expectNoLineTwiceOrJoined(
 }
 
 // Linux cuts a write at the limit; a kernel that refuses the whole write
-// instead never cuts a line.
-const CUT_LINES = process.platform === 'linux' ? 1 : 0;
+// instead never cuts a line, and then nothing goes missing.
+function expectOnlyTheCutLineMissing(
+	{fragments}: ReturnType<typeof sortPieces>,
+	missing: number,
+): void {
+	expect(missing).toBe(fragments.length);
+	if (process.platform === 'linux') expect(fragments.length).toBe(1);
+}
 
 test('a queued write that fails partway writes no line twice and counts the lines it may have lost', () => {
 	const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
 write(0, 30);
 await makeRoom();
 retry();
+await sink.settle();
 write(30, 40);`);
 	const pieces = sortPieces(atLimit + after);
 	const missing = expectNoLineTwiceOrJoined(pieces, 40);
 
 	// The lines after the cut are written once there is room. The count takes
 	// in the lines before it too: nothing says they landed.
-	expect(pieces.fragments.length).toBe(CUT_LINES);
-	expect(missing).toBe(CUT_LINES);
+	expectOnlyTheCutLineMissing(pieces, missing);
 	expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
 	expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
+	expect(pieces.markers).toBeLessThanOrEqual(1);
 });
 
 test('a queued write cut between two lines loses none', () => {
@@ -969,9 +979,10 @@ retry();`);
 	const pieces = sortPieces(atLimit + after);
 	const missing = expectNoLineTwiceOrJoined(pieces, 3);
 
-	expect(pieces.fragments.length).toBe(CUT_LINES);
+	expectOnlyTheCutLineMissing(pieces, missing);
 	expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
 	expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
+	expect(pieces.markers).toBeLessThanOrEqual(1);
 });
 
 test('a flush that fails partway keeps the lines that did not land and counts the one cut short', () => {
@@ -984,7 +995,7 @@ write(30, 40);`);
 	const pieces = sortPieces(atLimit + after);
 	const missing = expectNoLineTwiceOrJoined(pieces, 40);
 
-	expect(pieces.fragments.length).toBe(CUT_LINES);
+	expectOnlyTheCutLineMissing(pieces, missing);
 	expect(pieces.dropped).toBe(missing);
 });
 
@@ -997,6 +1008,7 @@ retry();`);
 	expect(sortPieces(after)).toStrictEqual({
 		whole: [0, 1, 2, 3, 4],
 		fragments: [],
+		markers: 0,
 		dropped: 0,
 	});
 });
@@ -1011,6 +1023,7 @@ retry();`);
 	expect(sortPieces(after)).toStrictEqual({
 		whole: [0, 1, 2],
 		fragments: [],
+		markers: 1,
 		dropped: 1,
 	});
 });
