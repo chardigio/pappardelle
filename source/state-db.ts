@@ -477,12 +477,7 @@ function enableWal(db: Database): void {
 			return;
 		} catch (error) {
 			if (!isBusyError(error) || performance.now() >= deadline) throw error;
-			Atomics.wait(
-				new Int32Array(new SharedArrayBuffer(4)),
-				0,
-				0,
-				BUSY_RETRY_MS,
-			);
+			Bun.sleepSync(BUSY_RETRY_MS);
 		}
 	}
 }
