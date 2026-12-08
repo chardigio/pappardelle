@@ -6,7 +6,7 @@
 // focused this way, which the `herdr` CLI cannot do: its `pane split` takes no
 // command and its `pane focus` only moves to a neighbour.
 
-import {connect} from 'node:net';
+import {connectLineSocket, type LineSocket} from '../line-socket.ts';
 import {
 	failed,
 	reportedFailure,
@@ -32,65 +32,71 @@ export function herdrRpc(
 	socket: string,
 	timeoutMs = HERDR_REQUEST_TIMEOUT_MS,
 ): HerdrRpc {
-	return async (method, params) =>
-		new Promise(resolve => {
-			const connection = connect(socket);
-			let buffer = '';
-			const finish = (result: HerdrResult<Record<string, unknown>>) => {
-				clearTimeout(timer);
-				connection.destroy();
-				resolve(result);
+	return async (method, params) => {
+		const answer =
+			Promise.withResolvers<HerdrResult<Record<string, unknown>>>();
+		let connection: LineSocket | undefined;
+		let answered = false;
+		const finish = (result: HerdrResult<Record<string, unknown>>) => {
+			answered = true;
+			clearTimeout(timer);
+			connection?.close();
+			answer.resolve(result);
+		};
+
+		const timer = setTimeout(() => {
+			finish(
+				failed(
+					transportFailure(
+						'herdr',
+						method,
+						'timeout',
+						`no answer within ${timeoutMs}ms`,
+					),
+				),
+			);
+		}, timeoutMs);
+
+		const dialed = await connectLineSocket(socket, opened => {
+			connection = opened;
+			// A server too busy to accept can outlast the timeout.
+			if (answered) opened.close();
+			else opened.write(`${JSON.stringify({id: 'ppd', method, params})}\n`);
+			return {
+				line(line) {
+					finish(parseAnswer(method, line));
+				},
+				closed() {
+					finish(
+						failed(
+							transportFailure(
+								'herdr',
+								method,
+								'closed',
+								`${socket} hung up without an answer`,
+							),
+						),
+					);
+				},
 			};
-
-			const timer = setTimeout(() => {
-				finish(
-					failed(
-						transportFailure(
-							'herdr',
-							method,
-							'timeout',
-							`no answer within ${timeoutMs}ms`,
-						),
-					),
-				);
-			}, timeoutMs);
-
-			connection.setEncoding('utf8');
-			connection.once('connect', () => {
-				connection.write(`${JSON.stringify({id: 'ppd', method, params})}\n`);
-			});
-			connection.on('error', (error: NodeJS.ErrnoException) => {
-				finish(
-					failed(
-						error.code === 'ENOENT' || error.code === 'ECONNREFUSED'
-							? reportedFailure({
-									source: 'herdr',
-									call: method,
-									code: 'server_not_running',
-									message: `no herdr server at ${socket}`,
-								})
-							: transportFailure('herdr', method, 'connect', error.message),
-					),
-				);
-			});
-			connection.on('data', (chunk: string) => {
-				buffer += chunk;
-				const end = buffer.indexOf('\n');
-				if (end !== -1) finish(parseAnswer(method, buffer.slice(0, end)));
-			});
-			connection.on('close', () => {
-				finish(
-					failed(
-						transportFailure(
-							'herdr',
-							method,
-							'closed',
-							`${socket} hung up without an answer`,
-						),
-					),
-				);
-			});
 		});
+		if (dialed.kind !== 'connected') {
+			finish(
+				failed(
+					dialed.kind === 'nobody-listening'
+						? reportedFailure({
+								source: 'herdr',
+								call: method,
+								code: 'server_not_running',
+								message: `no herdr server at ${socket}`,
+							})
+						: transportFailure('herdr', method, 'connect', dialed.message),
+				),
+			);
+		}
+
+		return answer.promise;
+	};
 }
 
 function parseAnswer(
