@@ -31,17 +31,12 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {getAgentProfile, loadConfigFromPaths} from '../source/config.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 
 requireTmuxGuard();
 
-const scriptsDir = path.resolve(
-	path.dirname(fileURLToPath(import.meta.url)),
-	'..',
-	'scripts',
-);
+const scriptsDir = path.resolve(import.meta.dir, '..', 'scripts');
 const live = !process.argv.includes('--no-live');
 
 let failed = false;

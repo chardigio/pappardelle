@@ -11,7 +11,6 @@ import {
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from '../source/deep-equal.ts';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
@@ -48,7 +47,7 @@ import type {SpaceData} from '../source/types.ts';
 
 requireTmuxGuard();
 
-export const projectRoot = fileURLToPath(new URL('..', import.meta.url));
+export const projectRoot = path.join(import.meta.dir, '../');
 
 export async function untilSeen<T>(
 	read: () => T | Promise<T>,

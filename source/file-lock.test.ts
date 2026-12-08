@@ -2,14 +2,13 @@ import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {withFileLock} from './file-lock.ts';
 
 const execute = promisify(execFile);
-const fileLockModule = fileURLToPath(new URL('file-lock.ts', import.meta.url));
+const fileLockModule = path.join(import.meta.dir, 'file-lock.ts');
 
 /** What another process gets when it asks for the lock and gives up after 100 ms. */
 async function lockFromAnotherProcess(target: string): Promise<string> {

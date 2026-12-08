@@ -2,7 +2,6 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
@@ -136,7 +135,7 @@ test('a space whose worktree is not where idow puts them is found where it is', 
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			path.join(import.meta.dir, 'state-cli.ts'),
 			'prepare-space',
 			'--repo',
 			'repo',

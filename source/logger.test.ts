@@ -17,7 +17,6 @@ import {
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {pathToFileURL} from 'node:url';
 import {test, expect, beforeEach} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
@@ -613,7 +612,7 @@ function runChild(script: string) {
 	teardown(() => {
 		rmSync(home, {recursive: true, force: true});
 	});
-	const loggerUrl = pathToFileURL(path.resolve('source/logger.ts')).href;
+	const loggerUrl = Bun.pathToFileURL(path.resolve('source/logger.ts')).href;
 	const child = spawnSync(
 		process.execPath,
 		[

@@ -3,7 +3,6 @@ import {Buffer} from 'node:buffer';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
@@ -554,9 +553,7 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 	expect(attached).toStrictEqual([first, second]);
 });
 
-const monitorCli = fileURLToPath(
-	new URL('program-status-monitor-cli.ts', import.meta.url),
-);
+const monitorCli = path.join(import.meta.dir, 'program-status-monitor-cli.ts');
 
 // A pane's monitor is another process than the rail that shows its status.
 test("a status published by a pane's monitor reaches a watching rail", async () => {

@@ -8,8 +8,7 @@
 // fails CI rather than silently regressing nested-tmux behavior.
 import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {join, dirname} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
 import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -61,7 +60,7 @@ function stored(keys: string[] = [], repo = 'repo'): ProtectedSessions {
 
 const NOTHING: ProtectedSessions = {names: new Set(), keys: new Set()};
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dir;
 const TMUX_SOURCE = readFileSync(join(__dirname, 'tmux.ts'), 'utf-8');
 const TMUX_SEND_SOURCE = readFileSync(join(__dirname, 'tmux-send.ts'), 'utf-8');
 const BACKENDS_SOURCE = readFileSync(join(__dirname, 'backends.ts'), 'utf-8');
