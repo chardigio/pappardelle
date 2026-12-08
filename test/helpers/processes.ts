@@ -48,3 +48,24 @@ export async function stopProcessesNaming(
 	killProcessesNaming(text);
 	while (left.some(pid => isAlive(pid))) await Bun.sleep(20);
 }
+
+/**
+ * Let `pids` exit on their own for a while, then kill what is left, and
+ * resolve once none is alive. For a teardown about to remove a directory
+ * they may still write to.
+ */
+export async function stopPids(
+	pids: readonly number[],
+	graceMs = 3000,
+): Promise<void> {
+	const deadline = Date.now() + graceMs;
+	while (pids.some(pid => isAlive(pid)) && Date.now() < deadline)
+		await Bun.sleep(50);
+	for (const pid of pids) {
+		try {
+			process.kill(pid, 'SIGKILL');
+		} catch {}
+	}
+
+	while (pids.some(pid => isAlive(pid))) await Bun.sleep(20);
+}

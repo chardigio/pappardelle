@@ -8,7 +8,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {killProcessesNaming} from '../test/helpers/processes.ts';
+import {killProcessesNaming, stopPids} from '../test/helpers/processes.ts';
 import {getRepoName} from './config.ts';
 
 // tmux.ts names a space's sessions from the stores.
@@ -40,16 +40,27 @@ function privateInnerServer(tmuxConf = '') {
 	process.env['HOME'] = root;
 	delete process.env['XDG_CONFIG_HOME'];
 	process.env['PAPPARDELLE_TMUX_SOCKET'] = socket;
-	teardown(() => {
+	teardown(async () => {
 		for (const [key, value] of Object.entries(saved)) {
 			if (value === undefined) Reflect.deleteProperty(process.env, key);
 			else process.env[key] = value;
 		}
 
+		// Each pane's first process is a companion's graphics proxy, which logs
+		// the hangup it passes on under this HOME.
+		const proxies = spawnSync(
+			'tmux',
+			['-S', socket, 'list-panes', '-a', '-F', '#{pane_pid}'],
+			{encoding: 'utf8'},
+		)
+			.stdout.split('\n')
+			.map(Number)
+			.filter(pid => pid > 0);
 		spawnSync('tmux', ['-S', socket, 'kill-server']);
 		// The companions' resume monitors run Bun with this HOME, and one still
 		// starting would make HOME/.bun after the directory is removed.
 		killProcessesNaming(socket);
+		await stopPids(proxies);
 	});
 	const tmux = (...args: string[]) =>
 		spawnSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
