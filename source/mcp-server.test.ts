@@ -19,7 +19,6 @@ import {
 	type WorkspaceAwareness,
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
-import {readStations} from './space-parents-sqlite.ts';
 import {wakeNote} from './supervisor-wake.ts';
 import type {CliCall} from './mcp-tools.ts';
 import {wakeLockPath} from './tui-marker.ts';
@@ -552,11 +551,28 @@ function spaceWake(
 	space: string,
 	daos: Awaited<ReturnType<typeof testState>>['daos'],
 ) {
-	const loop = {starts: 0, stops: 0, seen: [] as string[], unwatched: 0};
+	const loop = {
+		starts: 0,
+		stops: 0,
+		seen: [] as string[],
+		unwatched: 0,
+		registryReads: 0,
+	};
 	let changed = () => {};
 	const wake = wakeOnFirstChild({
 		space,
-		stations: () => readStations(daos),
+		daos: {
+			spaceParents: daos.spaceParents,
+			registry: Object.assign(
+				Object.create(daos.registry) as typeof daos.registry,
+				{
+					protectedSpaces() {
+						loop.registryReads++;
+						return daos.registry.protectedSpaces();
+					},
+				},
+			),
+		},
 		onStateChange(listener) {
 			changed = listener;
 			return () => loop.unwatched++;
@@ -589,6 +605,9 @@ test("a space's wake loop starts once it has a child of its own, and only once",
 	await daos.registry.add('KID-9');
 	changed();
 	expect(loop.starts).toBe(0);
+	// Every space's server hears every commit: one that is nobody's parent
+	// stops at the links.
+	expect(loop.registryReads).toBe(0);
 	// Nothing runs yet for a watch result to reach.
 	wake.seen('early');
 

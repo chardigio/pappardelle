@@ -106,6 +106,11 @@ import {
 	describeLineCookMarkRefusal,
 	describeOpenRefusal,
 } from './supervise-format.ts';
+import {
+	DEFAULT_REPO_STATE_ROOT,
+	pidLockHeld,
+	wakeLockPath,
+} from './tui-marker.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
@@ -196,6 +201,10 @@ async function readOptionalConfig() {
 	}
 
 	return load.kind === 'valid' ? load.config : null;
+}
+
+function spacesUnreadable(error: unknown): string {
+	return `Could not read the spaces: ${error instanceof Error ? error.message : String(error)}`;
 }
 
 async function main(): Promise<number> {
@@ -627,7 +636,7 @@ async function main(): Promise<number> {
 		console.error(
 			mark.kind === 'refused'
 				? describeLineCookMarkRefusal(mark.reason, key)
-				: `Could not read the spaces: ${mark.error instanceof Error ? mark.error.message : String(mark.error)}`,
+				: spacesUnreadable(mark.error),
 		);
 		return 1;
 	}
@@ -764,9 +773,7 @@ async function main(): Promise<number> {
 			{daos, tracker: createIssueTracker(), git: runGit},
 		);
 		if (decision.kind === 'unreadable') {
-			console.error(
-				`Could not read the spaces: ${decision.error instanceof Error ? decision.error.message : String(decision.error)}`,
-			);
+			console.error(spacesUnreadable(decision.error));
 			return 1;
 		}
 
@@ -824,9 +831,17 @@ async function main(): Promise<number> {
 					}
 				: undefined,
 		});
-		if (status === 0 && decision.kind === 'child') {
+		// The opener is told what it took on by naming the parent. A recorded
+		// child opened with none named puts nothing new on anyone.
+		if (status === 0 && decision.kind === 'child' && parent !== null) {
 			console.log(
-				describeChildOpened({parent: decision.parent, child: finalPrompt}),
+				describeChildOpened({
+					parent,
+					child: finalPrompt,
+					parentWoken: await pidLockHeld(
+						wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, parent),
+					),
+				}),
 			);
 		}
 

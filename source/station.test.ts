@@ -4,6 +4,7 @@ import {
 	admitChild,
 	childrenOf,
 	mayLeadStation,
+	mayLinkChild,
 	mayRelay,
 	mayResolveHold,
 	maySettle,
@@ -87,13 +88,12 @@ test('main and a child cannot lead a station, whether or not the parent is open'
 	});
 });
 
-/** EPIC-1 opening NEW-1, a tracker child of its issue that has no space yet. */
+/** EPIC-1 opening NEW-1, an issue that has no space yet. */
 const admission = (rest: Partial<ChildAdmission> = {}): ChildAdmission => ({
 	opener: space('EPIC-1'),
 	parent: 'EPIC-1',
 	child: 'NEW-1',
 	childHasSpace: false,
-	trackerParent: 'EPIC-1',
 	...rest,
 });
 
@@ -102,21 +102,17 @@ const refusal = (rest: Partial<ChildAdmission>) => {
 	return admitted.kind === 'refused' ? admitted.reason : admitted;
 };
 
-test('a space opens a tracker child of its own issue as its child', () => {
-	expect(admitChild(kitchen(), admission())).toStrictEqual({kind: 'admitted'});
+test('a space may open an issue with no space yet as its child, left to the tracker', () => {
+	expect(admitChild(kitchen(), admission())).toStrictEqual({kind: 'unlinked'});
 });
 
 test('a space that never had children may open its first', () => {
 	expect(
 		admitChild(
 			kitchen(),
-			admission({
-				opener: space('SOLO-1'),
-				parent: 'SOLO-1',
-				trackerParent: 'SOLO-1',
-			}),
+			admission({opener: space('SOLO-1'), parent: 'SOLO-1'}),
 		),
-	).toStrictEqual({kind: 'admitted'});
+	).toStrictEqual({kind: 'unlinked'});
 });
 
 test("a space's agent acts for its own space only; the chef, a timer and main act for any", () => {
@@ -136,32 +132,28 @@ test('a space may name only itself as the parent', () => {
 test('the chef and main may name any parent', () => {
 	expect(
 		admitChild(kitchen(), admission({opener: {kind: 'user'}})),
-	).toStrictEqual({kind: 'admitted'});
+	).toStrictEqual({kind: 'unlinked'});
 	expect(
 		admitChild(kitchen(), admission({opener: space('main')})),
-	).toStrictEqual({kind: 'admitted'});
+	).toStrictEqual({kind: 'unlinked'});
 });
 
 test('main is never a parent', () => {
-	expect(
-		refusal({opener: {kind: 'user'}, parent: 'main', trackerParent: 'main'}),
-	).toStrictEqual({kind: 'parent-is-main'});
+	expect(refusal({opener: {kind: 'user'}, parent: 'main'})).toStrictEqual({
+		kind: 'parent-is-main',
+	});
 });
 
 test('a parent that is not open admits no child', () => {
-	expect(
-		refusal({
-			opener: {kind: 'user'},
-			parent: 'EPIC-2',
-			trackerParent: 'EPIC-2',
-		}),
-	).toStrictEqual({kind: 'parent-not-open'});
+	expect(refusal({opener: {kind: 'user'}, parent: 'EPIC-2'})).toStrictEqual({
+		kind: 'parent-not-open',
+	});
 });
 
 test('a child cannot open children', () => {
-	expect(
-		refusal({opener: space('KID-1'), parent: 'KID-1', trackerParent: 'KID-1'}),
-	).toStrictEqual({kind: 'parent-is-child'});
+	expect(refusal({opener: space('KID-1'), parent: 'KID-1'})).toStrictEqual({
+		kind: 'parent-is-child',
+	});
 });
 
 test('a space with children of its own cannot become a child', () => {
@@ -171,7 +163,6 @@ test('a space with children of its own cannot become a child', () => {
 			parent: 'SOLO-1',
 			child: 'EPIC-2',
 			childHasSpace: true,
-			trackerParent: 'SOLO-1',
 		}),
 	).toStrictEqual({kind: 'child-is-parent'});
 });
@@ -189,25 +180,35 @@ test('a space opened under no parent is not adopted', () => {
 	});
 });
 
-test("an issue that is not a tracker child of the parent's issue is refused", () => {
-	expect(refusal({trackerParent: 'EPIC-2'})).toStrictEqual({
-		kind: 'not-tracker-child',
-	});
-	expect(refusal({trackerParent: null})).toStrictEqual({
-		kind: 'not-tracker-child',
-	});
+test("an unlinked issue takes a parent only as a tracker child of the parent's issue", () => {
+	expect(mayLinkChild('EPIC-1', 'EPIC-1')).toStrictEqual({kind: 'allowed'});
+	for (const trackerParent of ['EPIC-2', null])
+		expect(mayLinkChild('EPIC-1', trackerParent)).toStrictEqual({
+			kind: 'refused',
+			reason: {kind: 'not-tracker-child'},
+		});
 });
 
-// A retry after a failed open and a reopen both find the link already there,
-// and by then the space exists and the tracker may have moved the issue.
-test('a child already linked to the parent is admitted again', () => {
+// A retry after a failed open and a reopen both find the link already there.
+// By then the space exists, and the tracker may be down or have moved the
+// issue, so it is not asked.
+test('a child already linked to the parent is admitted again on its link', () => {
 	for (const child of ['KID-2', 'KID-3'])
 		expect(
-			admitChild(
-				kitchen(),
-				admission({child, childHasSpace: true, trackerParent: null}),
-			),
-		).toStrictEqual({kind: 'admitted'});
+			admitChild(kitchen(), admission({child, childHasSpace: true})),
+		).toStrictEqual({
+			kind: 'linked',
+			link: {key: child, parent: 'EPIC-1', baseBranch: 'EPIC-1'},
+		});
+});
+
+test('a link passes none of the other rules by', () => {
+	expect(refusal({child: 'KID-2', opener: space('SOLO-1')})).toStrictEqual({
+		kind: 'not-own-space',
+	});
+	expect(
+		refusal({opener: {kind: 'user'}, parent: 'EPIC-2', child: 'ORPHAN-1'}),
+	).toStrictEqual({kind: 'parent-not-open'});
 });
 
 test('the chef and a timer settle any prompt', () => {

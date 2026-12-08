@@ -383,17 +383,31 @@ async function git(cwd: string, args: string[]): Promise<string> {
 	return stdout.trim();
 }
 
-async function resolveBase(cwd: string): Promise<string | null> {
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+	try {
+		await git(cwd, ['rev-parse', '--verify', '--quiet', ref]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The branch to compare against: `recorded` while it exists, else the repo's
+ * default branch. A child's recorded base is its parent's branch, which is
+ * deleted once the parent merges.
+ */
+async function resolveBase(
+	cwd: string,
+	recorded?: string,
+): Promise<string | null> {
+	if (recorded !== undefined && (await refExists(cwd, recorded)))
+		return recorded;
 	try {
 		return await git(cwd, ['rev-parse', '--abbrev-ref', 'origin/HEAD']);
 	} catch {
 		for (const branch of ['main', 'master']) {
-			try {
-				await git(cwd, ['rev-parse', '--verify', '--quiet', branch]);
-				return branch;
-			} catch {
-				// Try the next name
-			}
+			if (await refExists(cwd, branch)) return branch;
 		}
 
 		return null;
@@ -414,13 +428,14 @@ export function parseShortstat(
 /**
  * Commits ahead of the base branch, and the diff from where the branch left
  * it to the working tree, so uncommitted work counts and upstream changes
- * since then don't. The base is the repo's default branch unless one is given.
+ * since then don't. The base is `base` while that branch exists, else the
+ * repo's default branch.
  */
 export async function worktreeGitSummary(
 	cwd: string,
 	base?: string,
 ): Promise<GitSummary | null> {
-	const against = base ?? (await resolveBase(cwd));
+	const against = await resolveBase(cwd, base);
 	if (!against) return null;
 	const [ahead, mergeBase] = await Promise.all([
 		git(cwd, ['rev-list', '--count', `${against}..HEAD`]),
