@@ -7,7 +7,7 @@ import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
-import {failedOutcome, failedStderr} from './subprocess.ts';
+import {failedOutcome, failedStderr, runProcess} from './subprocess.ts';
 import {
 	ControlClientNeverStarted,
 	TmuxControlClient,
@@ -186,6 +186,32 @@ tmuxTest(
 		).toBe('second\n');
 	},
 );
+
+test('an idle client does not keep its process alive', async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-control-'));
+	teardown(() => {
+		fs.rmSync(dir, {recursive: true, force: true});
+	});
+	// Stands in for a control client that connected and has nothing to say.
+	fs.writeFileSync(path.join(dir, 'tmux'), '#!/bin/sh\nexec cat\n', {
+		mode: 0o755,
+	});
+	const script = path.join(dir, 'idle.ts');
+	fs.writeFileSync(
+		script,
+		[
+			`import {TmuxControlClient} from ${JSON.stringify(path.join(import.meta.dir, 'tmux-control.ts'))};`,
+			`new TmuxControlClient(['-C'], {cwd: ${JSON.stringify(dir)}});`,
+		].join('\n'),
+	);
+
+	expect(
+		await runProcess(process.execPath, [script], {
+			env: {...process.env, PATH: `${dir}:${process.env['PATH']}`},
+			timeoutMs: 4000,
+		}),
+	).toMatchObject({kind: 'exited', code: 0});
+});
 
 tmuxTest(
 	'commands queued on a client that never starts say tmux has not run them',
