@@ -7,17 +7,10 @@ import {
 	innerTmuxArgs,
 	TMUX_SERVER_CWD,
 	tmuxFailure,
-	type OuterTmuxRunner,
+	type SendTmuxRunner,
+	type TmuxResult,
 } from './tmux.ts';
 import {tmuxArgv} from './tmux-argv.ts';
-
-type TmuxResult = ReturnType<OuterTmuxRunner>;
-
-/** Same shape as `OuterTmuxRunner`, without blocking the TUI's input and rendering. */
-export type SendTmuxRunner = (
-	args: readonly string[],
-	input?: string,
-) => TmuxResult | Promise<TmuxResult>;
 
 function spawnTmuxRunnerAsync(
 	toArgv: (args: readonly string[]) => string[],

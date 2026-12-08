@@ -43,6 +43,7 @@ import {
 	unknownAgentProfileMessage,
 	loadProviderConfigs,
 	getBeadsPrefixes,
+	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	getTeamPrefix,
 	getProfileTeamPrefix,
@@ -316,7 +317,7 @@ if (cli.input.length === 1 && cli.input[0] === 'update') {
 	process.exit(
 		await runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
-			defaultUpdateCommandDeps(
+			await defaultUpdateCommandDeps(
 				pappardelleDir,
 				backendChoice.kind === 'chosen'
 					? {
@@ -885,6 +886,7 @@ function startWorkspaceReads() {
 }
 
 // From here this process renders the TUI. The CLI verbs above exit first.
+void loadBeadsIssuePrefix();
 daos.deferCheckpoints();
 daos.allowStatusDaemonStart();
 const initialWorkspaces = startWorkspaceReads();
@@ -902,9 +904,9 @@ if (cli.flags.layout) {
 	);
 }
 
-function readDisplayMetadata() {
+async function readDisplayMetadata() {
 	const commitDone = startupTrace.current?.begin('commit-metadata');
-	const sha = readCommitSha(pappardelleDir);
+	const sha = await readCommitSha(pappardelleDir);
 	commitDone?.(sha === undefined ? 'unavailable' : 'ok');
 	const commitSha = sha ?? 'unknown';
 
@@ -914,7 +916,7 @@ function readDisplayMetadata() {
 	// neither resolvable → null, and the help line degrades to sha-only (STA-1494).
 	const versionDone = startupTrace.current?.begin('version-metadata');
 	const {version: installedVersion, isDev: isDevBuild} =
-		resolveDisplayVersion(pappardelleDir);
+		await resolveDisplayVersion(pappardelleDir);
 	versionDone?.();
 
 	return {commitSha, installedVersion, isDevBuild};
@@ -971,8 +973,11 @@ function finishStartup() {
 	railPainted = true;
 	railReady.resolve();
 	finishFirstRailPaint();
-	metadata = readDisplayMetadata();
-	rerender(app());
+	void readDisplayMetadata().then(read => {
+		metadata = read;
+		// The user can quit while git is still answering.
+		if (!renderer.isDestroyed) rerender(app());
+	});
 	void safeCheckForUpdate({
 		projectDir: pappardelleDir,
 		cache: daos.updateCheck,

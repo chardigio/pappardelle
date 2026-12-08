@@ -314,14 +314,14 @@ function programStatus(): ProgramStatusDao {
  * started with the new program's token. A replaced pane restores nothing,
  * and its records go once it runs the new program.
  */
-export function respawnCompanionPane(
+export async function respawnCompanionPane(
 	identity: SpaceIdentity,
 	pane: ResumePane,
 	paneId: string,
 	command: string,
-	runner: OuterTmuxRunner,
+	runner: SendTmuxRunner,
 	arrangement?: SplitArrangement,
-): ReturnType<OuterTmuxRunner> {
+): Promise<TmuxResult> {
 	const launch = requireResumePanes().prepare(
 		identity,
 		pane,
@@ -339,7 +339,7 @@ export function respawnCompanionPane(
 		'#{session_path}',
 		...companionLaunchArgs(command, launchFiles(launch)),
 	];
-	const result = runner(
+	const result = await runner(
 		launch
 			? [
 					'pipe-pane',
@@ -542,7 +542,7 @@ export function exactSessionTarget(sessionName: string): string {
 /**
  * Check if a tmux session exists on the default socket. Used for the outer
  * `pappardelle-{repo}` session. Do not call for per-issue claude/companion
- * sessions — those live on the inner socket; use `innerSessionExists` instead.
+ * sessions — those live on the inner socket; use `innerSessionExistsAsync` instead.
  *
  * The name is matched exactly: tmux otherwise falls back to a prefix match,
  * and the default-terminal launcher's viewer sessions share this socket.
@@ -554,29 +554,6 @@ export function sessionExists(sessionName: string): boolean {
 		exactSessionTarget(sessionName),
 	]);
 	return !result.error && result.status === 0;
-}
-
-/**
- * Check if a per-issue tmux session exists on the inner socket
- * (`tmux -L pappardelle_inner`).
- */
-export function innerSessionExists(sessionName: string): boolean {
-	try {
-		const result = spawnSync(
-			'tmux',
-			tmuxArgv(
-				innerTmuxArgs(['has-session', '-t', exactSessionTarget(sessionName)]),
-			),
-			{
-				encoding: 'utf-8',
-				timeout: 5000,
-				stdio: ['pipe', 'pipe', 'pipe'],
-			},
-		);
-		return !result.error && result.status === 0;
-	} catch {
-		return false;
-	}
 }
 
 /**
@@ -1279,14 +1256,22 @@ export async function innerKillSession(
 export type OuterTmuxRunner = (
 	args: readonly string[],
 	input?: string,
-) => {
+) => TmuxResult;
+
+export type TmuxResult = {
 	error?: Error;
 	status: number | null;
 	stdout: string;
 	stderr?: string;
 };
 
-export function tmuxFailure(result: ReturnType<OuterTmuxRunner>): string {
+/** Same shape as `OuterTmuxRunner`, without blocking the TUI's input and rendering. */
+export type SendTmuxRunner = (
+	args: readonly string[],
+	input?: string,
+) => TmuxResult | Promise<TmuxResult>;
+
+export function tmuxFailure(result: TmuxResult): string {
 	return (
 		result.stderr?.trim() ||
 		result.error?.message ||
@@ -1696,11 +1681,11 @@ function innerSpaceSessions(
 }
 
 /** Every session on the inner socket, or null when tmux did not answer. */
-export function liveInnerSessions(
-	runner: OuterTmuxRunner = defaultInnerTmuxRunner,
-): Set<string> | null {
+export async function liveInnerSessions(
+	runner: SendTmuxRunner,
+): Promise<Set<string> | null> {
 	try {
-		const result = runner(['list-sessions', '-F', '#{session_name}']);
+		const result = await runner(['list-sessions', '-F', '#{session_name}']);
 		if (result.error || result.status !== 0) return null;
 		return new Set(result.stdout.trim().split('\n').filter(Boolean));
 	} catch {
@@ -2022,16 +2007,13 @@ function recordGeometry(snapshot: WindowGeometry, layout: PaneLayout): void {
 	lastCompanionWidth = companionColumnWidth(snapshot, layout);
 }
 
-function readGeometrySync(paneId: string): WindowGeometry | null {
-	const result = spawnSync('tmux', tmuxArgv(paneGeometryArgs(paneId)), {
-		encoding: 'utf-8',
-		timeout: 5000,
-	});
-	if (result.error || result.status !== 0) return null;
+async function readPaneSize(paneId: string): Promise<PaneGeometry | undefined> {
 	try {
-		return parseWindowGeometry(result.stdout);
+		return parseWindowGeometry(
+			await runTmux(paneGeometryArgs(paneId)),
+		).panes.get(paneId);
 	} catch {
-		return null;
+		return undefined;
 	}
 }
 
@@ -2124,9 +2106,7 @@ export async function setupPappardellLayout(
 		// Before the splits the rail's own terminal is the whole pane.
 		const {columns, rows} = process.stdout;
 		const initial =
-			columns && rows
-				? {cols: columns, rows}
-				: readGeometrySync(listPaneId)?.panes.get(listPaneId);
+			columns && rows ? {cols: columns, rows} : await readPaneSize(listPaneId);
 		const size = initial ?? DEFAULT_GEOMETRY;
 		const layout = planWindow(size, inputs ?? storedLayoutInputs());
 
@@ -4718,7 +4698,7 @@ export type CreateSplitResult =
  * space's companion session started in, so a split of the main space runs in
  * the main checkout. `order` places it among the splits, and defaults to now.
  */
-export function createCompanionSplit(
+export async function createCompanionSplit(
 	identity: SpaceIdentity,
 	split: {
 		name: string;
@@ -4727,8 +4707,8 @@ export function createCompanionSplit(
 		size?: PaneWidth;
 		order?: number;
 	},
+	runner: SendTmuxRunner,
 	options: {
-		runner?: OuterTmuxRunner;
 		restore?: boolean;
 		/**
 		 * Keep the command for a restart. A configured split comes back from
@@ -4736,9 +4716,8 @@ export function createCompanionSplit(
 		 */
 		remember?: boolean;
 	} = {},
-): CreateSplitResult {
-	const runner = options.runner ?? defaultInnerTmuxRunner;
-	const failure = (args: string[], result: ReturnType<OuterTmuxRunner>) =>
+): Promise<CreateSplitResult> {
+	const failure = (args: string[], result: TmuxResult) =>
 		`tmux ${args[0]} failed: ${tmuxFailure(result)}`;
 	const main = identity.tmux.companionSession;
 	const pathArgs = [
@@ -4748,7 +4727,7 @@ export function createCompanionSplit(
 		exactSessionTarget(main),
 		'#{session_path}',
 	];
-	const cwd = runner(pathArgs);
+	const cwd = await runner(pathArgs);
 	if (cwd.error || cwd.status !== 0)
 		return {ok: false, reason: failure(pathArgs, cwd)};
 	const session = splitSessionName(main, split.name);
@@ -4781,7 +4760,7 @@ export function createCompanionSplit(
 			? []
 			: [';', ...splitOptionArgs(session, 'size', split.size)]),
 	];
-	const created = runner(createArgs);
+	const created = await runner(createArgs);
 	const ok = !created.error && created.status === 0;
 	void requireResumePanes().finish(identity, resume, ok, {
 		split: split.split,

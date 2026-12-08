@@ -132,7 +132,6 @@ try {
 	const panes = tmuxCompanionPanes({
 		identities: daos.spaceIdentities,
 		run: inner,
-		inner,
 	});
 	const startAgent = async (command: string) =>
 		ensuredRunning(

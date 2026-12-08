@@ -113,7 +113,9 @@ function fakeTmux(
 					status: 0,
 					stdout: panes
 						.map(p =>
-							[p.id, p.name ?? '', 'zsh', '80', '24', '1', 'zsh'].join('\t'),
+							[p.id, p.name ?? '', 'zsh', '80', '24', '1', '', 'zsh'].join(
+								'\t',
+							),
 						)
 						.join('\n'),
 				};
@@ -177,7 +179,6 @@ function fakeTmux(
 	const companionPanes: CompanionPanes = tmuxCompanionPanes({
 		identities: derived.daos.spaceIdentities,
 		run: runner,
-		inner: runner,
 	});
 	return {runner, calls, panes, splits, companionPanes};
 }
@@ -243,6 +244,28 @@ test('a split made after one with a later order still comes after it', async () 
 	expect(tmux.splits.find(split => split.name === 'app')!.order).toBe(
 		later + 1,
 	);
+});
+
+test('a restart tmux never answered is unavailable, not a failed command', async () => {
+	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
+	const panes = tmuxCompanionPanes({
+		identities: derived.daos.spaceIdentities,
+		// A tmux stopped at its timeout exits with no status.
+		run: async args =>
+			args.includes('respawn-pane')
+				? {status: null, stdout: ''}
+				: tmux.runner(args),
+	});
+	expect(
+		await panes.run(SPACE, 'main', {
+			command: 'make',
+			split: 'right',
+			origin: 'request',
+		}),
+	).toStrictEqual({
+		kind: 'unavailable',
+		reason: 'tmux exited without a status',
+	});
 });
 
 test('run on an existing split respawns it in place and keeps the new size', async () => {
@@ -489,7 +512,6 @@ test('the companion verbs target the companion session stored for the space', as
 	const panes = tmuxCompanionPanes({
 		identities: stored.daos.spaceIdentities,
 		run: runner,
-		inner: runner,
 	});
 	const listed = await listCompanion(panes, SPACE);
 	expect(listed.map(pane => [pane.name, pane.shown])).toStrictEqual([

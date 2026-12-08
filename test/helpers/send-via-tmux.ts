@@ -10,12 +10,9 @@ import type {
 	StatusPane,
 	StatusTmuxRunner,
 } from '../../source/program-status-monitor.ts';
-import {storedIdentity} from '../../source/tmux.ts';
+import {storedIdentity, type SendTmuxRunner} from '../../source/tmux.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
-import {
-	defaultInnerSendRunner,
-	type SendTmuxRunner,
-} from '../../source/tmux-send.ts';
+import {defaultInnerSendRunner} from '../../source/tmux-send.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';

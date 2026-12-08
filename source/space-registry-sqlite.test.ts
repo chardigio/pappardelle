@@ -227,7 +227,8 @@ test('settle opens a starting space whose stored session is live and drops one w
 	const runtime = tmuxRuntime({
 		identities: spaceIdentities,
 		runners: {
-			inner: () => ({
+			inner: () => unreachable('the rail settles without blocking on tmux'),
+			send: async () => ({
 				status: 0,
 				stdout: 'hand-named-LIVE-1\nagent-repo-GONE-1\n',
 			}),

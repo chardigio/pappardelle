@@ -88,8 +88,8 @@ function agyHarness(
 		holds: () => holds,
 		newHoldId: () => `h${++ids}`,
 		timers: () => ({
-			create() {},
-			remove() {},
+			async create() {},
+			async remove() {},
 			exists: () => unreachable('exists is not stubbed'),
 		}),
 	});

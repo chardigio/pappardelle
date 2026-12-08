@@ -12,6 +12,7 @@ import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {PtyProcess, windowSize} from './pty.ts';
+import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
@@ -89,19 +90,16 @@ program = new PtyProcess(
 	bytes => process.stdout.write(rewrite(bytes)),
 );
 if (process.env['TMUX_PANE'])
-	Bun.spawn(
-		[
-			'tmux',
-			...tmuxArgv([
-				'set-option',
-				'-p',
-				'-t',
-				process.env['TMUX_PANE'],
-				PROGRAM_TTY_OPTION,
-				program.ttyName,
-			]),
-		],
-		{stdio: ['ignore', 'ignore', 'ignore']},
+	void runProcess(
+		'tmux',
+		tmuxArgv([
+			'set-option',
+			'-p',
+			'-t',
+			process.env['TMUX_PANE'],
+			PROGRAM_TTY_OPTION,
+			program.ttyName,
+		]),
 	);
 program.pipeFrom(process.stdin);
 process.on('SIGWINCH', () => {

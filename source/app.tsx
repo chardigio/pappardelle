@@ -113,6 +113,7 @@ import {
 	SOUS_CHEF_NAME,
 	getStateColors,
 	getBeadsPrefixes,
+	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	getTeamPrefix,
 	getRepoRoot,
@@ -2824,7 +2825,7 @@ export default function App({
 	// profileName is whatever the PromptDialog displayed — we forward
 	// it to idow via --profile so the runtime selection can't diverge from the
 	// UI preview.
-	const handleNewSession = (
+	const handleNewSession = async (
 		input: string,
 		profileName: string | null,
 		inputIsIssueKey: boolean,
@@ -2850,7 +2851,7 @@ export default function App({
 					input,
 					teamPrefix,
 					createIssueTracker().name,
-					config ? getBeadsPrefixes(config, readBeadsIssuePrefix()) : [],
+					config ? getBeadsPrefixes(config, await loadBeadsIssuePrefix()) : [],
 				);
 
 		// Route the session: always pass just the issue key (or description) to idow.

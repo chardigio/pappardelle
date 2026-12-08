@@ -127,111 +127,111 @@ test('readInstalledVersion: returns null when version missing', () => {
 // readInstalledVersionFromGit
 // ============================================================================
 
-test('readInstalledVersionFromGit: returns the latest semver tag reachable from HEAD', () => {
+test('readInstalledVersionFromGit: returns the latest semver tag reachable from HEAD', async () => {
 	const dir = tempDir('pap-uc-git-');
 	initRepoWithTag(dir, 'v1.2.3');
-	expect(readInstalledVersionFromGit(dir)).toBe('v1.2.3');
+	expect(await readInstalledVersionFromGit(dir)).toBe('v1.2.3');
 });
 
-test('readInstalledVersionFromGit: ignores non-semver tags', () => {
+test('readInstalledVersionFromGit: ignores non-semver tags', async () => {
 	const dir = tempDir('pap-uc-git-');
 	initRepoWithTag(dir, 'not-a-version');
-	expect(readInstalledVersionFromGit(dir)).toBe(null);
+	expect(await readInstalledVersionFromGit(dir)).toBe(null);
 });
 
-test('readInstalledVersionFromGit: returns null when no tags exist', () => {
+test('readInstalledVersionFromGit: returns null when no tags exist', async () => {
 	const dir = tempDir('pap-uc-git-');
 	initRepoWithTag(dir, null);
-	expect(readInstalledVersionFromGit(dir)).toBe(null);
+	expect(await readInstalledVersionFromGit(dir)).toBe(null);
 });
 
-test('readInstalledVersionFromGit: returns null when not a git repo', () => {
+test('readInstalledVersionFromGit: returns null when not a git repo', async () => {
 	const dir = tempDir('pap-uc-git-');
-	expect(readInstalledVersionFromGit(dir)).toBe(null);
+	expect(await readInstalledVersionFromGit(dir)).toBe(null);
 });
 
 // ============================================================================
 // resolveInstalledVersion (git tag preferred, package.json fallback)
 // ============================================================================
 
-test('resolveInstalledVersion: uses the git tag when present', () => {
+test('resolveInstalledVersion: uses the git tag when present', async () => {
 	const dir = tempDir('pap-uc-resolve-');
 	initRepoWithTag(dir, 'v2.0.0');
 	writeFileSync(
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
-	expect(resolveInstalledVersion(dir)).toBe('v2.0.0');
+	expect(await resolveInstalledVersion(dir)).toBe('v2.0.0');
 });
 
-test('resolveInstalledVersion: falls back to package.json when no tags', () => {
+test('resolveInstalledVersion: falls back to package.json when no tags', async () => {
 	const dir = tempDir('pap-uc-resolve-');
 	initRepoWithTag(dir, null);
 	writeFileSync(
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
-	expect(resolveInstalledVersion(dir)).toBe('0.1.0');
+	expect(await resolveInstalledVersion(dir)).toBe('0.1.0');
 });
 
-test('resolveInstalledVersion: returns null when neither source works', () => {
+test('resolveInstalledVersion: returns null when neither source works', async () => {
 	const dir = tempDir('pap-uc-resolve-');
-	expect(resolveInstalledVersion(dir)).toBe(null);
+	expect(await resolveInstalledVersion(dir)).toBe(null);
 });
 
 // ============================================================================
 // readCommitSha (help-overlay sha: stamped snapshot vs git checkout)
 // ============================================================================
 
-test('readCommitSha: a snapshot reports the sha install.sh stamped, not the git history around it', () => {
+test('readCommitSha: a snapshot reports the sha install.sh stamped, not the git history around it', async () => {
 	const dir = tempDir('pap-sha-');
 	initRepoWithTag(dir, null);
 	writeFileSync(path.join(dir, 'commit-sha'), 'abc1234-dirty\n');
-	expect(readCommitSha(dir)).toBe('abc1234-dirty');
+	expect(await readCommitSha(dir)).toBe('abc1234-dirty');
 });
 
-test('readCommitSha: a checkout without a stamp reports its last commit', () => {
+test('readCommitSha: a checkout without a stamp reports its last commit', async () => {
 	const dir = tempDir('pap-sha-');
 	initRepoWithTag(dir, null);
 	const head = execFileSync('git', ['-C', dir, 'log', '-1', '--format=%h'], {
 		encoding: 'utf8',
 	}).trim();
-	expect(readCommitSha(dir)).toBe(head);
+	expect(await readCommitSha(dir)).toBe(head);
 });
 
-test('readCommitSha: neither a stamp nor git reports no sha', () => {
+test('readCommitSha: neither a stamp nor git reports no sha', async () => {
 	const dir = tempDir('pap-sha-');
-	expect(readCommitSha(dir)).toBe(undefined);
+	expect(await readCommitSha(dir)).toBe(undefined);
 });
 
 // ============================================================================
 // resolveDisplayVersion (help-overlay version: real tag vs -dev build)
 // ============================================================================
 
-test('resolveDisplayVersion: real release checkout reports the tag, not dev', () => {
+test('resolveDisplayVersion: real release checkout reports the tag, not dev', async () => {
 	const proj = tempDir('pap-disp-proj-');
 	const install = tempDir('pap-disp-inst-');
 	initRepoWithTag(proj, 'v0.7.9');
 	initRepoWithTag(install, 'v0.7.9');
-	expect(resolveDisplayVersion(proj, install)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj, install)).toStrictEqual({
 		version: 'v0.7.9',
 		isDev: false,
 	});
 });
 
-test('resolveDisplayVersion: monorepo/worktree build reports the installed clone tag, flagged -dev', () => {
+test('resolveDisplayVersion: monorepo/worktree build reports the installed clone tag, flagged -dev', async () => {
 	// projectDir has no vX.Y.Z tag (mirrors the monorepo); installed clone does.
 	const proj = tempDir('pap-disp-proj-');
 	const install = tempDir('pap-disp-inst-');
 	initRepoWithTag(proj, null);
 	initRepoWithTag(install, 'v0.7.9');
-	expect(resolveDisplayVersion(proj, install)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj, install)).toStrictEqual({
 		version: 'v0.7.9',
 		isDev: true,
 	});
 });
 
-test('resolveDisplayVersion: NEVER reports the stale package.json 0.1.0 for a dev build', () => {
+test('resolveDisplayVersion: NEVER reports the stale package.json 0.1.0 for a dev build', async () => {
 	// Regression guard for STA-1494: a worktree build whose package.json says
 	// 0.1.0 must surface the installed clone's real tag (as -dev), not 0.1.0.
 	const proj = tempDir('pap-disp-proj-');
@@ -242,28 +242,28 @@ test('resolveDisplayVersion: NEVER reports the stale package.json 0.1.0 for a de
 		JSON.stringify({version: '0.1.0'}),
 	);
 	initRepoWithTag(install, 'v0.7.9');
-	const result = resolveDisplayVersion(proj, install);
+	const result = await resolveDisplayVersion(proj, install);
 	expect(result.version).not.toBe('0.1.0');
 	expect(result).toStrictEqual({version: 'v0.7.9', isDev: true});
 });
 
-test('resolveDisplayVersion: returns null version (sha-only) when nothing is resolvable', () => {
+test('resolveDisplayVersion: returns null version (sha-only) when nothing is resolvable', async () => {
 	const proj = tempDir('pap-disp-proj-');
 	const install = tempDir('pap-disp-inst-');
 	initRepoWithTag(proj, null);
 	initRepoWithTag(install, null);
-	expect(resolveDisplayVersion(proj, install)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj, install)).toStrictEqual({
 		version: null,
 		isDev: false,
 	});
 });
 
-test('resolveDisplayVersion: defaults installedRoot to ~/.pappardelle/repo', () => {
+test('resolveDisplayVersion: defaults installedRoot to ~/.pappardelle/repo', async () => {
 	// When projectDir itself carries the tag, the default installedRoot is never
 	// consulted, so this is safe to run without touching the real home dir.
 	const proj = tempDir('pap-disp-proj-');
 	initRepoWithTag(proj, 'v1.2.3');
-	expect(resolveDisplayVersion(proj)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj)).toStrictEqual({
 		version: 'v1.2.3',
 		isDev: false,
 	});

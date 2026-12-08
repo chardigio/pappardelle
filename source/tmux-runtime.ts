@@ -45,13 +45,9 @@ import {
 	tmuxFailure,
 	type AsyncTmuxRunner,
 	type OuterTmuxRunner,
-} from './tmux.ts';
-import {
-	pasteIntoPane,
-	pressInPane,
-	failureOnTarget,
 	type SendTmuxRunner,
-} from './tmux-send.ts';
+} from './tmux.ts';
+import {pasteIntoPane, pressInPane, failureOnTarget} from './tmux-send.ts';
 
 export type TmuxRunners = {
 	/** The inner server, where every space's sessions run. */
@@ -471,7 +467,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		async liveSpaces(): Promise<LiveSpaces> {
-			const live = liveInnerSessions(runners.inner);
+			const live = await liveInnerSessions(send);
 			if (!live) {
 				return {kind: 'unavailable', reason: 'tmux did not list its sessions'};
 			}
@@ -638,10 +634,6 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 
 		sendLeaseMs: TMUX_SEND_LEASE_MS,
 
-		companionPanes: tmuxCompanionPanes({
-			identities,
-			run: send,
-			inner: runners.inner,
-		}),
+		companionPanes: tmuxCompanionPanes({identities, run: send}),
 	};
 }

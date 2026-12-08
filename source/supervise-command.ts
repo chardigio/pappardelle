@@ -1901,7 +1901,7 @@ async function execute(
 			if (isNotAsked(job)) return reportNotAsked(job, deps);
 			await deps.store().save(job);
 			try {
-				deps.timers().create(job, timerWhen(job));
+				await deps.timers().create(job, timerWhen(job));
 			} catch (error) {
 				await deps.store().delete(job.id);
 				throw error;
@@ -1956,10 +1956,10 @@ async function execute(
 					);
 					await deps.sleep(MODEL_SWITCH_SETTLE_MS);
 				},
-				createTimer(next) {
-					deps.timers().create(next, timerWhen(next));
+				async createTimer(next) {
+					await deps.timers().create(next, timerWhen(next));
 				},
-				removeTimer(done) {
+				async removeTimer(done) {
 					retired.push(done);
 				},
 			});
@@ -1978,7 +1978,7 @@ async function execute(
 				},
 				caller,
 			);
-			for (const done of retired) deps.timers().remove(done);
+			for (const done of retired) await deps.timers().remove(done);
 			deps.out(`${job.id}: ${result}`);
 			return 0;
 		}
@@ -2004,7 +2004,7 @@ async function execute(
 				return 1;
 			}
 
-			deps.timers().remove(job);
+			await deps.timers().remove(job);
 			await deps.store().delete(job.id);
 			log({action: 'unschedule', key: job.key, detail: describeJob(job)});
 			deps.out(`Cancelled ${describeJob(job)}`);

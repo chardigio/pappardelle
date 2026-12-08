@@ -1,4 +1,4 @@
-import {execFile, execFileSync, spawn} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import {
 	closeSync,
 	existsSync,
@@ -14,6 +14,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import tty from 'node:tty';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
+import {processFailure, runProcess} from '../subprocess.ts';
 import type {ClientSize, PopupSize} from './size.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
@@ -204,18 +205,17 @@ export function openPopupTtyStreams(ttyPath: string): {
 	return {input, output, outputFd};
 }
 
-function closePopupOnClient(client: string[]) {
-	try {
-		execFileSync('tmux', tmuxArgv(['display-popup', ...client, '-C']), {
-			stdio: 'ignore',
-			timeout: 2000,
-		});
-	} catch (error) {
-		log.warn(
-			'display-popup -C failed',
-			error instanceof Error ? error : undefined,
-		);
-	}
+/**
+ * Asks tmux to take the popup off the client, without waiting for it: the
+ * TUI quits right after, and `PopupTerminal.closed` says when it is gone.
+ */
+function closePopupOnClient(client: string[]): void {
+	void runProcess('tmux', tmuxArgv(['display-popup', ...client, '-C']), {
+		timeoutMs: 2000,
+	}).then(result => {
+		if (result.kind !== 'exited' || result.code !== 0)
+			log.warn(`display-popup -C failed: ${processFailure(result)}`);
+	});
 }
 
 export function killPopupShell(shellPid: number) {
@@ -260,7 +260,7 @@ export async function openPopupTerminal(
 
 	try {
 		const ready = await waitForPopupReady(dir, readyPath, closed, () => {
-			execFile('tmux', tmuxArgv(['display-popup', ...client, '-C']));
+			closePopupOnClient(client);
 		});
 		if (!ready) return undefined;
 		const [pid, ttyPath = ''] = ready.split(' ');
@@ -285,12 +285,7 @@ export async function openPopupTerminal(
 			output,
 			closed,
 			dismiss() {
-				if (isPopupOpen)
-					execFile(
-						'tmux',
-						tmuxArgv(['display-popup', ...client, '-C']),
-						() => {},
-					);
+				if (isPopupOpen) closePopupOnClient(client);
 			},
 			close() {
 				if (isClosing) return;

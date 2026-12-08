@@ -107,11 +107,11 @@ export async function runUpdateCommand(
 	return 1;
 }
 
-export function defaultUpdateCommandDeps(
+export async function defaultUpdateCommandDeps(
 	pappardelleDir: string,
 	rail: RailChoice,
-): UpdateCommandDeps {
-	const {version, isDev} = resolveDisplayVersion(pappardelleDir);
+): Promise<UpdateCommandDeps> {
+	const {version, isDev} = await resolveDisplayVersion(pappardelleDir);
 	const daosFor = stateDaosByRepo();
 	return {
 		installedVersion: version && isDev ? `${version}-dev` : version,

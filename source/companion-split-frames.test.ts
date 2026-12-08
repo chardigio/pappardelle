@@ -30,6 +30,7 @@ import {
 	syncCompanionSplits,
 	takePendingSplitSync,
 } from './tmux.ts';
+import {defaultInnerSendRunner} from './tmux-send.ts';
 
 const exec = promisify(execFile);
 
@@ -104,10 +105,11 @@ async function startSpace(
 	const {companion} = sessionNamesFor(key, getRepoName());
 	await innerTmux('new-session', '-d', '-s', companion, '-c', dir, 'sleep 600');
 	for (const split of splits) {
-		const created = createCompanionSplit(storedIdentity(key)!, {
-			...split,
-			command: 'sleep 600',
-		});
+		const created = await createCompanionSplit(
+			storedIdentity(key)!,
+			{...split, command: 'sleep 600'},
+			defaultInnerSendRunner,
+		);
 		if (!created.ok) throw new Error(created.reason);
 		// Creation order is by the millisecond.
 		await delay(5);
@@ -397,13 +399,12 @@ tmuxTest(
 		);
 
 		// An open dialog zooms the rail; splitting would unzoom it.
-		expect(
-			createCompanionSplit(storedIdentity(a)!, {
-				name: 'dev',
-				split: 'down',
-				command: 'sleep 600',
-			}).ok,
-		).toBe(true);
+		const dev = await createCompanionSplit(
+			storedIdentity(a)!,
+			{name: 'dev', split: 'down', command: 'sleep 600'},
+			defaultInnerSendRunner,
+		);
+		expect(dev.ok).toBe(true);
 		await run(['resize-pane', '-Z', '-t', pane]);
 		expect(await syncCompanionSplits(layout, a, {run})).toBe('deferred');
 		expect(await display(pane, '#{window_zoomed_flag}')).toBe('1');
@@ -435,13 +436,12 @@ tmuxTest(
 		// Splits with no size share the column with main as a grid of even
 		// cells, main the first of them.
 		for (const name of ['g1', 'g2', 'g3', 'g4', 'g5']) {
-			expect(
-				createCompanionSplit(storedIdentity(c)!, {
-					name,
-					split: 'right',
-					command: 'sleep 600',
-				}).ok,
-			).toBe(true);
+			const cell = await createCompanionSplit(
+				storedIdentity(c)!,
+				{name, split: 'right', command: 'sleep 600'},
+				defaultInnerSendRunner,
+			);
+			expect(cell.ok).toBe(true);
 			// Creation order is by the millisecond.
 			await delay(5);
 		}
