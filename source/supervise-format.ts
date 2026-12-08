@@ -13,7 +13,11 @@ import type {
 	DeferredSchedule,
 } from './agent-state.ts';
 import type {Hold} from './holds.ts';
-import type {LineCookMarkRefusal, OpenRefusal} from './open-space-command.ts';
+import type {
+	LineCookMarkRefusal,
+	OpenRefusal,
+	OrdinaryReason,
+} from './open-space-command.ts';
 import type {Job, SendOutcome} from './schedule.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import type {
@@ -334,11 +338,29 @@ export function describeOpenRefusal(
 	const {parent, reason} = refusal;
 	if (reason.kind === 'lineage-unavailable')
 		return `The tracker could not say whether ${child} is a child issue of ${parent}, so it was not opened as its child space`;
+	if (reason.kind === 'issue-not-found')
+		return `${child} is not an issue in the tracker, so it was not opened as a child space of ${parent}`;
 	if (reason.kind === 'parent-detached')
 		return `${parent} has no branch checked out, so ${child} has no branch to start from`;
 	if (reason.kind === 'branch-exists')
 		return `A branch named ${child} already exists, and a child space's branch has to start from ${parent}'s. Delete or rename that branch, then open ${child} again; Pappardelle never resets a branch`;
 	return describeChildRefusal(reason, {parent, child});
+}
+
+/** What the opener is told of `key` opening as an ordinary space, if anything. */
+export function describeOrdinaryOpen(
+	why: OrdinaryReason,
+	key: string,
+): string | null {
+	switch (why) {
+		case 'plain': {
+			return null;
+		}
+
+		case 'epic-unknown': {
+			return `Pappardelle couldn't tell whether ${key} is an epic, so it opened as an ordinary space. \`pappardelle line-cook ${key}\` makes it a line cook`;
+		}
+	}
 }
 
 /**

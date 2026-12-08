@@ -181,7 +181,7 @@ test('a space that marks itself a line cook is told so by its next session', asy
 	// Its session carries the space's environment, so this server wakes it.
 	const next = await connect(f, space);
 	expect(next.getInstructions()).toContain(
-		'You are a line cook: follow the /line-cook skill',
+		'You are a line cook: follow /line-cook.',
 	);
 	expect(next.getInstructions()).toContain('Pappardelle wakes you');
 });
@@ -200,7 +200,7 @@ test('a child space is told to report to its parent, and can never be a line coo
 
 	const child = await connect(f, {PAPPARDELLE_SPACE: 'KEY-2'});
 	const instructions = child.getInstructions() ?? '';
-	expect(instructions).toContain('coordinator with SendMessage to `KEY-1`');
+	expect(instructions).toContain('Update `KEY-1` with SendMessage when');
 	expect(instructions).not.toContain('sous-chef');
 
 	const refused = await child.callTool({

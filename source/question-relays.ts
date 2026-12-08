@@ -277,6 +277,19 @@ export function isOpenRelay(relay: QuestionRelay, now: Date): boolean {
 	);
 }
 
+/**
+ * Whether a relay is still its relayer's to answer: open, or ended in its
+ * space before the relayer's answer heard so.
+ */
+export function isUnfinishedRelay(relay: QuestionRelay, now: Date): boolean {
+	return (
+		isOpenRelay(relay, now) ||
+		(relay.state.kind === 'resolved' &&
+			!relay.state.told &&
+			!relayExpired(relay, now))
+	);
+}
+
 /** An `answering` mark left by an answer that died counts as open. */
 export function isWatched(relay: QuestionRelay, now: Date): boolean {
 	return (

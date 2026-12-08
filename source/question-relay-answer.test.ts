@@ -397,3 +397,25 @@ test("the reopened parent's answer to a child main relayed leaves the relay to m
 		['main', dismissed('KID-8 closed in the space')],
 	]);
 });
+
+test("main's answer to a relay that ended after the reopened parent answered says the prompt closed, once", async () => {
+	const s = await orphaned();
+	expect(await s.run(EPIC, 'answer', 'KID-8', '--option', '1')).toBe(0);
+	// Main's watcher saw the prompt end in KID-8; its note hasn't reached main.
+	await s.relays.transition(s.relays.get('KID-8')!, {
+		kind: 'resolved',
+		outcome: 'closed',
+		told: false,
+	});
+	expect(await s.run(MAIN, 'answer', 'KID-8', '--option', '1')).toBe(1);
+	expect(s.err.at(-1)).toBe(
+		'The prompt you relayed from KID-8 closed in the space; nothing was pressed. Drop that relay',
+	);
+	expect(s.relays.get('KID-8')?.state).toStrictEqual({
+		kind: 'resolved',
+		outcome: 'closed',
+		told: true,
+	});
+	// Told once: KID-8's prompts are its parent's again.
+	expect(await s.run(MAIN, 'answer', 'KID-8', '--option', '1')).toBe(3);
+});

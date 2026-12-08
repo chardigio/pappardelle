@@ -113,7 +113,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 	});
 	expect(claude).toMatch(/SendMessage with the key as `to` for a Claude space/);
 	expect(claude).toMatch(/`space_message` with the key otherwise/);
-	expect(claude).toMatch(/SendMessage to `repo-sous-chef`/);
+	expect(claude).toMatch(/Update `repo-sous-chef` with SendMessage when/);
 	for (const caller of ['claude', 'other'] as const) {
 		const told = workspaceInstructions('STA-1', 'repo', {
 			sousChef: true,
@@ -133,7 +133,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 			caller: 'other',
 		});
 		expect(other).toMatch(/Message them too with `space_message` and the key/);
-		expect(other).toMatch(/coordinator with `space_message` to `sous-chef`/);
+		expect(other).toMatch(/Update `sous-chef` with `space_message` when/);
 		expect(other).not.toMatch(/SendMessage/);
 	}
 
@@ -328,13 +328,14 @@ test('instructions fit before Claude Code truncates them', () => {
 	).toBe(true);
 });
 
-test('a worker, a child and a line cook with 32-character keys fit too', () => {
-	const key = 'A-SPACE-KEY-OF-32-CHARACTERS-000';
+test('a worker, a line cook and a child with 52-character keys in a 20-character repo fit too', () => {
+	const key = 'A-SPACE-KEY-OF-52-CHARACTERS-00000000000000000000000';
 	const parent = 'A-PARENT-KEY-OF-32-CHARACTERS-00';
-	expect([key.length, parent.length]).toEqual([32, 32]);
+	const repo = 'a-repo-named-in-20-c';
+	expect([key.length, parent.length, repo.length]).toEqual([52, 32, 20]);
 	const fits = (options: InstructionOptions) =>
-		workspaceInstructions(key, 'repo-008', {sousChef: true, ...options})
-			.length < 3000;
+		workspaceInstructions(key, repo, {sousChef: true, ...options}).length <
+		3000;
 	for (const caller of ['claude', 'other'] as const) {
 		for (const takesSendMessage of [true, false]) {
 			const told = {
@@ -367,7 +368,7 @@ test('a child is told to report to its parent, over the channel its parent takes
 		caller: 'claude',
 	});
 	expect(claudeToClaude).toContain(
-		"Update this space's coordinator with SendMessage to `STA-1` when you are blocked, finish, open a PR or change plan.",
+		'Update `STA-1` with SendMessage when you are blocked, finish, open a PR or change plan.',
 	);
 	expect(claudeToClaude).not.toContain('sous-chef');
 
@@ -378,7 +379,7 @@ test('a child is told to report to its parent, over the channel its parent takes
 		{parentTakesSendMessage: true, caller: 'other'},
 	] as const) {
 		const told = child(options);
-		expect(told).toContain('coordinator with `space_message` to `STA-1`');
+		expect(told).toContain('Update `STA-1` with `space_message` when');
 		expect(told).not.toContain('with SendMessage');
 		expect(told).not.toContain('sous-chef');
 	}
@@ -391,9 +392,9 @@ test('a line cook is pointed at its skill in place of the report a worker is tol
 		mainTakesSendMessage: true,
 	});
 	expect(lineCook).toContain(
-		'You are a line cook: follow the /line-cook skill. Update `repo-sous-chef` with SendMessage.',
+		'You are a line cook: follow /line-cook. Update `repo-sous-chef` with SendMessage.',
 	);
-	expect(lineCook).not.toContain("this space's coordinator");
+	expect(lineCook).not.toContain('when you are blocked');
 	expect(
 		workspaceInstructions('STA-1', 'repo', {
 			sousChef: true,
@@ -412,27 +413,28 @@ test('a line cook with sous-chef mode off is not told of the sous-chef', () => {
 			caller,
 		});
 		expect(lineCook).toContain(
-			'You are a line cook: follow the /line-cook skill. Pappardelle wakes you',
+			'You are a line cook: follow /line-cook. Pappardelle wakes you',
 		);
 		expect(lineCook).not.toContain('sous-chef');
 	}
 });
 
-test('a line cook that Pappardelle wakes is told to run nothing in the background, and one it does not to check at the start of each turn', () => {
+// The /line-cook skill tells a line cook Pappardelle wakes to run nothing in
+// the background.
+test('a line cook is told whether Pappardelle wakes it, and one it does not wake to check at the start of each turn', () => {
 	const woken = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
 		role: 'line-cook',
 		wakes: true,
 	});
 	expect(woken).toContain('Pappardelle wakes you');
-	expect(woken).toContain('run nothing in the background');
-	expect(woken).not.toContain('start each turn');
+	expect(woken).not.toContain('Start each turn');
 
 	const unwoken = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
 		role: 'line-cook',
 	});
-	expect(unwoken).toContain('start each turn by calling `space_watch`');
+	expect(unwoken).toContain('Start each turn with `space_watch`.');
 	expect(unwoken).not.toContain('Pappardelle wakes you');
 });
 
@@ -461,14 +463,14 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 		mainTakesSendMessage: true,
 	});
 	expect(inSpace).not.toMatch(/Sous-chef mode/);
-	expect(inSpace).toMatch(/SendMessage to `repo-sous-chef`/);
+	expect(inSpace).toMatch(/Update `repo-sous-chef` with SendMessage when/);
 	expect(workspaceInstructions('STA-1', 'repo')).not.toMatch(/sous-chef/);
 });
 
 test('a space is told to reach a non-Claude sous-chef with space_message', () => {
 	const inSpace = workspaceInstructions('STA-1', 'repo', {sousChef: true});
-	expect(inSpace).toMatch(/coordinator with `space_message` to `sous-chef`/);
-	expect(inSpace).not.toMatch(/SendMessage to `repo-sous-chef`/);
+	expect(inSpace).toMatch(/Update `sous-chef` with `space_message` when/);
+	expect(inSpace).not.toMatch(/Update `repo-sous-chef` with SendMessage when/);
 });
 
 test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => {

@@ -479,10 +479,16 @@ function stationLaunch(
 	profile: ResolvedAgentProfile,
 ): Pick<AgentLaunch, 'role' | 'parent' | 'sousChef' | 'prompt'> {
 	const role = spaceRole(key, sousChefLaunch(config) !== undefined, stored);
+	const {prompt, ...named} = roleLaunch(role, config, profile);
 	return {
 		role,
 		...(stored.parent === null ? {} : {parent: stored.parent}),
-		...roleLaunch(role, config, profile),
+		...named,
+		// A space's prompt names its issue, as start-agent-session.sh does when
+		// idow launches it on the same prompt; main has no issue to name.
+		...(prompt === undefined
+			? {}
+			: {prompt: key === MAIN_WORKTREE_KEY ? prompt : `${prompt} ${key}`}),
 	};
 }
 

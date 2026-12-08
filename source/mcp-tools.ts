@@ -702,7 +702,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			line_cook,
 		}) => ({
 			args: [
-				...flags({profile, 'agent-profile': agent_profile, parent}),
+				...flags({
+					profile,
+					'agent-profile': agent_profile,
+					parent: parent || undefined,
+				}),
 				...(line_cook ? ['--line-cook'] : []),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),
 				...(wait ? ['--wait'] : []),

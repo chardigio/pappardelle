@@ -4,7 +4,9 @@ import {
 	buildHelpRows,
 	headingText,
 } from '../components/help-rows.ts';
-import {popupSize} from './size.ts';
+import {closeSpaceContent} from '../close-state-choice.ts';
+import {wrappedLineCount, POPUP_WIDTH_METHOD} from '../text-measure.ts';
+import {closeSpaceLayout, popupSize} from './size.ts';
 
 const client = {cols: 200, rows: 50};
 
@@ -147,6 +149,71 @@ test('a close-space popup grows a row for each child, whatever its title, and on
 	);
 
 	expect(size).toStrictEqual({width: 72, height: 16});
+});
+
+test("a parent's disk note fits on one row wherever a lone space's does", () => {
+	const lone = closeSpaceContent('bd-a1b2', []).detail;
+	const parent = closeSpaceContent('bd-a1b2', [
+		{key: 'bd-c3d4', title: null},
+	]).detail;
+	const narrowest = Bun.stringWidth(lone);
+	expect(wrappedLineCount(lone, narrowest, POPUP_WIDTH_METHOD)).toBe(1);
+	expect(wrappedLineCount(parent, narrowest, POPUP_WIDTH_METHOD)).toBe(1);
+});
+
+const twelveChildren = closeSpaceContent(
+	'qa-big',
+	Array.from({length: 12}, (_, i) => ({key: `qa-m${i + 1}`, title: null})),
+);
+
+// Measured in QA: the popup at 100x25 and 100x27, and the rail's inline
+// dialog at 100x28 and 100x30, are 23, 25, 22 and 24 rows. Each keeps every
+// blank row and lists fewer children.
+test('a Close Space dialog too short for every child keeps its blank rows and lists fewer children', () => {
+	const layout = (height: number) =>
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height});
+	expect([22, 23, 24, 25].map(height => layout(height))).toStrictEqual(
+		[7, 8, 9, 10].map(shown => ({
+			children: {kind: 'some', shown, more: 12 - shown},
+			gaps: true,
+		})),
+	);
+	const full = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'qa-big',
+				currentIssue: null,
+				childSpaces: Array.from({length: 12}, (_, i) => ({
+					key: `qa-m${i + 1}`,
+					title: null,
+				})),
+			},
+		},
+		client,
+	);
+	expect(layout(full.height)).toStrictEqual({
+		children: {kind: 'all'},
+		gaps: true,
+	});
+});
+
+test('a Close Space dialog with no room for a child row besides its blank rows gives them all up, but the one under the list', () => {
+	expect(
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 14}),
+	).toStrictEqual({children: {kind: 'some', shown: 3, more: 9}, gaps: false});
+	expect(
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 10}),
+	).toStrictEqual({children: {kind: 'none'}, gaps: false});
+	const lone = closeSpaceContent('qa-big', []);
+	expect(closeSpaceLayout(lone, 0, {width: 72, height: 13})).toStrictEqual({
+		children: {kind: 'all'},
+		gaps: true,
+	});
+	expect(closeSpaceLayout(lone, 0, {width: 72, height: 12})).toStrictEqual({
+		children: {kind: 'all'},
+		gaps: false,
+	});
 });
 
 const agentProfiles = (count: number) => ({

@@ -54,6 +54,7 @@ import type {ClaudeSessionState, StoredClaudeStatus} from './claude-status.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
 	isOpenRelay,
+	isUnfinishedRelay,
 	relayedPrompt,
 	relayEnding,
 	relayExpired,
@@ -567,11 +568,13 @@ function currentStations(deps: SuperviseDeps): Stations | NotAsked {
 
 /**
  * The exit code when `rule` refuses the caller one of `targets`, with the
- * reason printed; null when it may answer or relay them all.
+ * reason printed; null when it may answer or relay them all. A target's relay
+ * counts for the rule while `counts` holds for it.
  */
 async function refuseSettle(
 	targets: readonly string[],
 	rule: typeof maySettle | typeof mayRelay,
+	counts: typeof isOpenRelay,
 	deps: SuperviseDeps,
 ): Promise<number | null> {
 	const stations = currentStations(deps);
@@ -583,7 +586,7 @@ async function refuseSettle(
 			caller,
 			target,
 			stations,
-			relay && isOpenRelay(relay, deps.now()) ? relay : null,
+			relay && counts(relay, deps.now()) ? relay : null,
 		);
 		if (ruling.kind === 'refused') {
 			deps.err(describeSettleRefusal(ruling.reason, target));
@@ -1897,7 +1900,12 @@ async function execute(
 
 		case 'answer': {
 			const key = await deps.resolveKey(command.key);
-			const refused = await refuseSettle([key], maySettle, deps);
+			const refused = await refuseSettle(
+				[key],
+				maySettle,
+				isUnfinishedRelay,
+				deps,
+			);
 			if (refused !== null) return refused;
 			return runLocked(key, deps, async () => {
 				const before = await readReport(key, deps);
@@ -1920,7 +1928,7 @@ async function execute(
 					),
 				),
 			];
-			const refused = await refuseSettle(keys, mayRelay, deps);
+			const refused = await refuseSettle(keys, mayRelay, isOpenRelay, deps);
 			if (refused !== null) return refused;
 			return relayQuestions(keys, deps, log);
 		}

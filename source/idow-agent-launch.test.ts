@@ -255,11 +255,11 @@ test("idow writes agy's rules for what the space is: a line cook its skill, a ch
 	});
 
 	await fixture.run();
-	expect(rules()).toContain('coordinator with `space_message` to `test-par`');
+	expect(rules()).toContain('Update `test-par` with `space_message` when');
 	expect(rules()).not.toContain('sous-chef');
 
 	await fixture.run({lineCook: true});
-	expect(rules()).toContain('follow the /line-cook skill');
+	expect(rules()).toContain('follow /line-cook');
 });
 
 // codex's `resume --last` is not scoped to the cwd, so resuming in a brand new

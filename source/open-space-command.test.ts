@@ -1023,7 +1023,12 @@ function stubBd(
 		`#!${process.execPath}
 const rows = ${JSON.stringify(rows)};
 const id = process.argv.find(arg => arg.startsWith('--id='))?.slice(5);
-console.log(JSON.stringify(rows.filter(row => row.id === id)));
+const found = rows.filter(row => row.id === id);
+if (found.length === 0) {
+	console.error('Error: no issues found matching the provided IDs');
+	process.exit(1);
+}
+console.log(JSON.stringify(found));
 `,
 		{mode: 0o755},
 	);
@@ -1033,7 +1038,7 @@ console.log(JSON.stringify(rows.filter(row => row.id === id)));
 const BEADS_EPIC = {id: 'ste-a1b2', issue_type: 'epic'};
 const BEADS_CHILD = {id: 'ste-a1b2.1', issue_type: 'task', parent: 'ste-a1b2'};
 
-test('CLI --parent needs an issue key, and exits 2 before asking to file an issue', async () => {
+test('CLI --parent needs a space key and an issue key, and exits 2 before asking to file an issue', async () => {
 	const f = await fixture();
 	for (const args of [
 		['--parent', 'STE-1', '--yes', 'fix auth bug'],
@@ -1045,6 +1050,11 @@ test('CLI --parent needs an issue key, and exits 2 before asking to file an issu
 		expect(fs.existsSync(f.record)).toBe(false);
 		expect(f.readRegistry()).toStrictEqual([]);
 	}
+
+	const empty = await f.run(['--parent', '', 'STE-2']);
+	expect(empty.code).toBe(2);
+	expect(empty.stderr).toMatch(/--parent needs a space key/);
+	expect(fs.existsSync(f.record)).toBe(false);
 });
 
 test('CLI refuses a child space before idow runs, recording no link', async () => {
@@ -1153,6 +1163,33 @@ test('CLI reopens a recorded child from its recorded base when no parent is name
 	expect(result.stdout).not.toMatch(/alone answers its prompts/);
 });
 
+test('CLI refuses a child space whose key the tracker has no issue for', async () => {
+	const f = await epicOpen();
+	const result = await f.run(
+		['--parent', 'ste-a1b2', 'ste-c99'],
+		stubBd(f, [BEADS_EPIC]),
+	);
+	expect(result.code, result.stderr).toBe(1);
+	expect(result.stderr).toMatch(
+		/ste-c99 is not an issue in the tracker, so it was not opened as a child space of ste-a1b2/,
+	);
+	expect(fs.existsSync(f.record)).toBe(false);
+});
+
+test("CLI says when, in sous-chef mode, it couldn't tell whether an issue is an epic", async () => {
+	const f = await fixture('beads');
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'sous_chef:\n  enabled: true\n',
+	);
+	const opened = await f.run(['ste-a1b2'], stubBd(f, [{id: 'ste-a1b2'}]));
+	expect(opened.code, opened.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'ste-a1b2']);
+	expect(opened.stdout).toContain(
+		"Pappardelle couldn't tell whether ste-a1b2 is an epic, so it opened as an ordinary space. `pappardelle line-cook ste-a1b2` makes it a line cook",
+	);
+});
+
 test('CLI opens an epic as a line cook in sous-chef mode, and any issue with --line-cook', async () => {
 	const epic = await fixture('beads');
 	fs.appendFileSync(
@@ -1215,6 +1252,8 @@ const CHILD_ISSUE: IssueLineageLookup = {
 	lineage: {kind: 'issue', parent: PARENT},
 };
 const UNAVAILABLE: IssueLineageLookup = {kind: 'unavailable'};
+const NOT_FOUND: IssueLineageLookup = {kind: 'not-found'};
+const PLAIN: OpenDecision = {kind: 'ordinary', why: 'plain'};
 
 /**
  * Stores with PARENT open, a tracker that answers `lineage`, and a git that
@@ -1284,24 +1323,31 @@ test('an epic opened for the first time in sous-chef mode is a line cook, and on
 	expect(await epic.open({sousChefEnabled: true})).toStrictEqual({
 		kind: 'line-cook',
 	});
-	expect(await epic.open()).toStrictEqual({kind: 'ordinary'});
+	expect(await epic.open()).toStrictEqual(PLAIN);
 	expect(epic.asked).toStrictEqual([CHILD]);
 
 	const issue = await opening({lineage: CHILD_ISSUE});
-	expect(await issue.open({sousChefEnabled: true})).toStrictEqual({
-		kind: 'ordinary',
-	});
+	expect(await issue.open({sousChefEnabled: true})).toStrictEqual(PLAIN);
 });
 
-test('an epic whose lineage the tracker cannot give opens as an ordinary space', async () => {
+test('an issue whose lineage the tracker cannot give opens as an ordinary space, saying so in sous-chef mode', async () => {
 	const {open} = await opening({lineage: UNAVAILABLE});
-	expect(await open({sousChefEnabled: true})).toStrictEqual({kind: 'ordinary'});
+	expect(await open({sousChefEnabled: true})).toStrictEqual({
+		kind: 'ordinary',
+		why: 'epic-unknown',
+	});
+	expect(await open()).toStrictEqual(PLAIN);
+});
+
+test('a key the tracker has no issue for opens as a plain space, which idow then reports missing', async () => {
+	const {open} = await opening({lineage: NOT_FOUND});
+	expect(await open({sousChefEnabled: true})).toStrictEqual(PLAIN);
 });
 
 test('an epic that already has a space stays what it was, unless the open asks for a line cook', async () => {
 	const {state, open, asked} = await opening({lineage: EPIC});
 	await recordIdentities(state, [CHILD]);
-	expect(await open({sousChefEnabled: true})).toStrictEqual({kind: 'ordinary'});
+	expect(await open({sousChefEnabled: true})).toStrictEqual(PLAIN);
 	expect(await open({lineCook: true})).toStrictEqual({kind: 'line-cook'});
 	expect(asked).toStrictEqual([]);
 });
@@ -1319,7 +1365,7 @@ test('a description opens an ordinary space, or a line cook when asked, without 
 			},
 			deps,
 		);
-	expect(await describe(false)).toStrictEqual({kind: 'ordinary'});
+	expect(await describe(false)).toStrictEqual(PLAIN);
 	expect(await describe(true)).toStrictEqual({kind: 'line-cook'});
 	expect(asked).toStrictEqual([]);
 });
@@ -1399,6 +1445,12 @@ test('a child is refused, and no link recorded, when its parent may not take it'
 		refusedAs({kind: 'lineage-unavailable'}),
 	);
 	expect(unavailable.links()).toStrictEqual([]);
+
+	const missing = await opening({lineage: NOT_FOUND});
+	expect(await missing.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'issue-not-found'}),
+	);
+	expect(missing.links()).toStrictEqual([]);
 
 	const detached = await opening({lineage: CHILD_ISSUE, parentBranch: null});
 	expect(await detached.open({parent: PARENT})).toStrictEqual(

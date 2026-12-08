@@ -178,6 +178,13 @@ export function mapBeadsIssue(raw: Record<string, unknown>): TrackerIssue {
 
 const EPIC_ISSUE_TYPE = 'epic';
 
+// What `bd show` fails with for an ID it has no issue for.
+const NO_SUCH_ISSUE = 'no issues found matching the provided IDs';
+
+function bdFoundNoIssue(err: unknown): boolean {
+	return err instanceof Error && err.message.includes(NO_SUCH_ISSUE);
+}
+
 export function beadsLineage(
 	raw: Record<string, unknown>,
 ): IssueLineage | null {
@@ -323,7 +330,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 				const row = rows.find(r => r['id'] === issueKey) ?? rows[0];
 				return row ? {kind: 'row', row} : {kind: 'no-row'};
 			} catch (err) {
-				if (attempt === MAX_RETRIES) throw err;
+				if (bdFoundNoIssue(err) || attempt === MAX_RETRIES) throw err;
 				log.debug(
 					`bd show ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
 				);
@@ -381,6 +388,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			if (lineage) return {kind: 'lineage', lineage};
 			log.warn(`bd show gave no issue type for ${issueKey}`);
 		} catch (err) {
+			if (bdFoundNoIssue(err)) return {kind: 'not-found'};
 			log.warn(
 				`Failed to read the lineage of beads issue ${issueKey}`,
 				sanitizeSubprocessError(err),

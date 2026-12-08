@@ -156,7 +156,7 @@ test('wrapper commands still detect agy and write space identity and role-approp
 	expect(workerRule).toMatch(
 		/Message them too with `space_message` and the key/,
 	);
-	expect(workerRule).toMatch(/coordinator with `space_message` to `sous-chef`/);
+	expect(workerRule).toMatch(/Update `sous-chef` with `space_message` when/);
 	expect(workerRule).not.toMatch(/SendMessage|space_send/);
 
 	const {tree: mainTree} = worktree();
@@ -175,9 +175,7 @@ test('wrapper commands still detect agy and write space identity and role-approp
 	expect(mainRule).toMatch(/space_watch/);
 	expect(mainRule).toMatch(/space_answer/);
 	expect(mainRule).toMatch(/Message them too with `space_message` and the key/);
-	expect(mainRule).not.toMatch(
-		/coordinator with `space_message` to `sous-chef`/,
-	);
+	expect(mainRule).not.toMatch(/Update `sous-chef` with `space_message` when/);
 	expect(mainRule).not.toMatch(/SendMessage|space_send/);
 
 	const script = path.join(

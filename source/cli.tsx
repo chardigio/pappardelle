@@ -108,6 +108,7 @@ import {
 	describeChildOpened,
 	describeLineCookMarkRefusal,
 	describeOpenRefusal,
+	describeOrdinaryOpen,
 } from './supervise-format.ts';
 import {
 	DEFAULT_REPO_STATE_ROOT,
@@ -347,6 +348,13 @@ if (cli.flags.agentProfile !== undefined && cli.input.length === 0) {
 // tracker, so there has to be one to check.
 const PARENT_NEEDS_ISSUE_KEY =
 	'--parent needs an issue key: pappardelle --parent <space-key> <issue-key>';
+if (cli.flags.parent?.trim() === '') {
+	console.error(
+		'--parent needs a space key: pappardelle --parent <space-key> <issue-key>',
+	);
+	process.exit(2);
+}
+
 if (cli.flags.parent !== undefined && cli.input.length === 0) {
 	console.error(PARENT_NEEDS_ISSUE_KEY);
 	process.exit(2);
@@ -862,6 +870,12 @@ if (cli.input.length > 0) {
 				}
 			: undefined,
 	});
+	const notice =
+		status === 0 && decision.kind === 'ordinary'
+			? describeOrdinaryOpen(decision.why, finalPrompt)
+			: null;
+	if (notice) console.log(notice);
+
 	// The opener is told what it took on by naming the parent. A recorded
 	// child opened with none named puts nothing new on anyone.
 	if (status === 0 && decision.kind === 'child' && parent !== null) {

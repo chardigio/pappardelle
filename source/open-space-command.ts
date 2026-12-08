@@ -110,6 +110,7 @@ export type OpenRequest = {
 export type ChildOpenRefusal =
 	| ChildRefusal
 	| {kind: 'lineage-unavailable'}
+	| {kind: 'issue-not-found'}
 	| {kind: 'parent-detached'}
 	| {kind: 'branch-exists'};
 
@@ -117,9 +118,16 @@ export type OpenRefusal =
 	| {kind: 'child'; parent: string; reason: ChildOpenRefusal}
 	| {kind: 'line-cook'; reason: LeadRefusal};
 
+/**
+ * Why an open is an ordinary space: `epic-unknown` when sous-chef mode would
+ * have made its issue a line cook had the tracker said it is an epic, `plain`
+ * otherwise.
+ */
+export type OrdinaryReason = 'plain' | 'epic-unknown';
+
 /** An open that goes ahead, as what kind of space. */
 export type OpenKind =
-	| {kind: 'ordinary'}
+	| {kind: 'ordinary'; why: OrdinaryReason}
 	| {kind: 'child'; parent: string; baseBranch: string}
 	| {kind: 'line-cook'};
 
@@ -200,6 +208,8 @@ async function linkChild(
 	const lineage = await deps.tracker.getIssueLineage(child);
 	if (lineage.kind === 'unavailable')
 		return {kind: 'refused', reason: {kind: 'lineage-unavailable'}};
+	if (lineage.kind === 'not-found')
+		return {kind: 'refused', reason: {kind: 'issue-not-found'}};
 	const vouched = mayLinkChild(parent, lineage.lineage.parent);
 	if (vouched.kind === 'refused') return vouched;
 
@@ -230,7 +240,7 @@ export async function decideOpen(
 	deps: DecideOpenDeps,
 ): Promise<OpenDecision> {
 	const {issueKey, parent, lineCook} = request;
-	if (issueKey === null) return {kind: lineCook ? 'line-cook' : 'ordinary'};
+	if (issueKey === null) return lineCook ? {kind: 'line-cook'} : PLAIN;
 	const read = readStations(deps.daos);
 	if (read.kind === 'unreadable') return read;
 	const {stations} = read;
@@ -287,10 +297,13 @@ function askedLineCook(stations: Stations, issueKey: string): OpenDecision {
 		: {kind: 'refused', reason: {kind: 'line-cook', reason: lead.reason}};
 }
 
+const PLAIN = {kind: 'ordinary', why: 'plain'} as const;
+
 /**
  * An epic is a line cook from its first open in sous-chef mode. The mode
  * never refuses an open: an epic that can't lead a station opens as any other
- * space, and so does one the tracker can't vouch for.
+ * space, and so does one the tracker can't vouch for. A key the tracker has no
+ * issue for is left to idow, which reports it.
  */
 async function epicLineCook(
 	stations: Stations,
@@ -298,16 +311,18 @@ async function epicLineCook(
 	sousChefEnabled: boolean,
 	deps: DecideOpenDeps,
 ): Promise<OpenDecision> {
-	if (!sousChefEnabled) return {kind: 'ordinary'};
+	if (!sousChefEnabled) return PLAIN;
 	const identity = deps.daos.spaceIdentities.get(issueKey);
 	if (identity.kind === 'unreadable') return identity;
-	if (identity.kind === 'identity') return {kind: 'ordinary'};
+	if (identity.kind === 'identity') return PLAIN;
 	const lineage = await deps.tracker.getIssueLineage(issueKey);
-	if (lineage.kind === 'unavailable' || lineage.lineage.kind !== 'epic')
-		return {kind: 'ordinary'};
+	if (lineage.kind === 'not-found') return PLAIN;
+	if (lineage.kind === 'unavailable')
+		return {kind: 'ordinary', why: 'epic-unknown'};
+	if (lineage.lineage.kind !== 'epic') return PLAIN;
 	return mayLeadStation(stations, issueKey).kind === 'allowed'
 		? {kind: 'line-cook'}
-		: {kind: 'ordinary'};
+		: PLAIN;
 }
 
 export type LineCookMarkRefusal = LeadRefusal | 'not-own-space' | 'no-space';

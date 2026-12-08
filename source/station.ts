@@ -153,18 +153,19 @@ export type SettleRefusal = {kind: 'not-supervisor'; supervisor: string};
 
 /**
  * Whether `caller` may answer or relay `target`'s prompt. The relayer of the
- * target's open relay may still settle it after the supervisor changed: main
- * holds a relay it asked the chef about when the child's parent reopens.
+ * target's relay may still settle it after the supervisor changed: main holds
+ * a relay it asked the chef about when the child's parent reopens, and hears
+ * from its answer when the prompt ended in the space meanwhile.
  */
 export function maySettle(
 	caller: Caller,
 	target: string,
 	stations: Stations,
-	openRelay: {relayer: string} | null,
+	relay: {relayer: string} | null,
 ): Ruling<SettleRefusal> {
 	if (caller.kind !== 'space') return {kind: 'allowed'};
 	const supervisor = supervisorOf(stations, target);
-	return caller.key === supervisor || caller.key === openRelay?.relayer
+	return caller.key === supervisor || caller.key === relay?.relayer
 		? {kind: 'allowed'}
 		: {kind: 'refused', reason: {kind: 'not-supervisor', supervisor}};
 }

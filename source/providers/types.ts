@@ -92,12 +92,14 @@ export type IssueKind = 'epic' | 'issue';
 export type IssueLineage = {kind: IssueKind; parent: string | null};
 
 /**
+ * `not-found`: the tracker answered that it has no such issue.
  * `unavailable`: the tracker could not be asked, or answered with something
  * unusable. It says nothing about the issue, so it is never read as "not an
  * epic" or "no parent".
  */
 export type IssueLineageLookup =
 	| {kind: 'lineage'; lineage: IssueLineage}
+	| {kind: 'not-found'}
 	| {kind: 'unavailable'};
 
 /**

@@ -155,7 +155,7 @@ test('closing a parent says how many child spaces close with it', () => {
 	const child = (key: string) => ({key, title: 'Export the invoices'});
 	expect(closeSpaceContent('STA-1', [child('STA-2')])).toMatchObject({
 		message: 'Close space STA-1 and its 1 child space?',
-		detail: 'The worktrees and git branches will remain on disk.',
+		detail: 'The worktrees and branches will remain on disk.',
 		processingMessage: 'Closing space STA-1 and its 1 child space…',
 	});
 	expect(

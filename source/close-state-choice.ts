@@ -39,7 +39,7 @@ export function closeSpaceContent(
 		detail:
 			count === 0
 				? 'The worktree and git branch will remain on disk.'
-				: 'The worktrees and git branches will remain on disk.',
+				: 'The worktrees and branches will remain on disk.',
 		processingMessage: `Closing ${closing}…`,
 		isDestructive: true,
 	};
@@ -62,6 +62,31 @@ export function closeChildRows(available: number, children: number): ChildRows {
 	if (available < 1) return {kind: 'none'};
 	const shown = available - 1;
 	return {kind: 'some', shown, more: children - shown};
+}
+
+/**
+ * How a Close Space dialog fills its rows: the child rows it lists, and
+ * whether it keeps the blank rows between its sections.
+ */
+export type CloseLayout = {children: ChildRows; gaps: boolean};
+
+// Under the title, the question, the issue state and the note.
+const SECTION_GAPS = 4;
+
+/**
+ * The layout that fits in `available` rows besides the dialog's text. The
+ * blank rows go together, and only once the list is down to none: spacing
+ * dropped here and there reads as uneven. The one under the list stays
+ * whenever it shows, or the issue state reads as one more child.
+ */
+export function closeLayout(available: number, children: number): CloseLayout {
+	const list = (rows: number): ChildRows =>
+		children === 0 ? {kind: 'all'} : closeChildRows(rows - 1, children);
+	const spaced = available - SECTION_GAPS;
+	const withGaps = list(spaced);
+	return spaced >= 0 && withGaps.kind !== 'none'
+		? {children: withGaps, gaps: true}
+		: {children: list(available), gaps: false};
 }
 
 /**
