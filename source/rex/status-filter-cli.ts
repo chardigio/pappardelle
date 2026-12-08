@@ -3,7 +3,6 @@
 // don't fire native Rex notifications and bypass `status_notifications`) while
 // forwarding the parsed status snapshots to Pappardelle's status daemon.
 
-import {randomBytes} from 'node:crypto';
 import {constants} from 'node:os';
 import process from 'node:process';
 import {ProgramStatusStore, TerminalStatusParser} from '../program-status.ts';
@@ -110,7 +109,11 @@ const filter = new Osc7501Filter(undefined, body => relay?.report(body) ?? '');
 setTerminalModes('raw', '-echo');
 
 const rexToken = inheritedResumeToken();
-const agentToken = rexToken && randomBytes(24).toString('base64url');
+const agentToken =
+	rexToken &&
+	crypto
+		.getRandomValues(new Uint8Array(24))
+		.toBase64({alphabet: 'base64url', omitPadding: true});
 const program = new PtyProcess(
 	command,
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},

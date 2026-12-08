@@ -11,7 +11,6 @@
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
 
-import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {mkdir, rename, writeFile} from 'node:fs/promises';
@@ -156,7 +155,7 @@ export function agyInboxChannel(options: {
 	now?: () => Date;
 }): NativeChannel {
 	const {brainDir, conversationId, sender} = options;
-	const newId = options.newId ?? randomUUID;
+	const newId = options.newId ?? (() => crypto.randomUUID());
 	const now = options.now ?? (() => new Date());
 	return {
 		name: 'agy-inbox',

@@ -1,4 +1,5 @@
 import {Buffer} from 'node:buffer';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startIsolatedRex} from '../../test/helpers/isolated-rex.ts';
@@ -123,6 +124,11 @@ test('rexStatusPane produces a deterministic 32-hex generation from blockId', ()
 	expect(a).toEqual(b);
 	expect(a.generation).toMatch(/^[a-f\d]{32}$/);
 	expect(a.generation).not.toBe(c.generation);
+	// The rail and each block's status filter compute it apart, and an older
+	// filter may still be running when the rail is updated.
+	expect(a.generation).toBe(
+		createHash('sha256').update('block:123').digest('hex').slice(0, 32),
+	);
 });
 
 (process.env[TEST_REAL_REX] ? test : test.skip)(
