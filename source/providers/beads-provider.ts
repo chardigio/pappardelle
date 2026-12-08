@@ -6,6 +6,7 @@ import {issueKeyPrefix} from '../issue-utils.ts';
 import {createLogger, dismissRecentErrors} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {
+	ProcessError,
 	runProcess,
 	stdoutOf,
 	succeeded,
@@ -178,11 +179,20 @@ export function mapBeadsIssue(raw: Record<string, unknown>): TrackerIssue {
 
 const EPIC_ISSUE_TYPE = 'epic';
 
-// What `bd show` fails with for an ID it has no issue for.
+// The error `bd show` puts in its JSON on stdout for an ID it has no issue
+// for; stderr only has a note for people.
 const NO_SUCH_ISSUE = 'no issues found matching the provided IDs';
 
 function bdFoundNoIssue(err: unknown): boolean {
-	return err instanceof Error && err.message.includes(NO_SUCH_ISSUE);
+	if (!(err instanceof ProcessError) || err.outcome.kind !== 'exited')
+		return false;
+	try {
+		return unwrapBeadsJson(err.outcome.stdout).some(
+			row => row['error'] === NO_SUCH_ISSUE,
+		);
+	} catch {
+		return false;
+	}
 }
 
 export function beadsLineage(
