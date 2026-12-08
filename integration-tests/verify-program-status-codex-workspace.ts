@@ -13,7 +13,6 @@ import {
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import type {ProgramStatusSnapshot} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -24,7 +23,7 @@ assert.ok(
 	process.argv.includes('--live'),
 	'Pass --live to run installed Codex',
 );
-const project = fileURLToPath(new URL('..', import.meta.url));
+const project = path.join(import.meta.dir, '../');
 const version = execFileSync('codex', ['--version'], {encoding: 'utf8'}).trim();
 const auth = path.join(
 	process.env['CODEX_HOME'] ?? path.join(homedir(), '.codex'),

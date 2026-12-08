@@ -2,7 +2,6 @@ import {execFile, spawn} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -14,9 +13,10 @@ import {statusSocketPath} from './state-db.ts';
 import {spawnStatusDaemon} from './status-client.ts';
 
 const execute = promisify(execFile);
-const daosModule = fileURLToPath(new URL('state-daos.ts', import.meta.url));
-const hook = fileURLToPath(
-	new URL('../plugins/pappardelle/hooks/update-status.py', import.meta.url),
+const daosModule = path.join(import.meta.dir, 'state-daos.ts');
+const hook = path.join(
+	import.meta.dir,
+	'../plugins/pappardelle/hooks/update-status.py',
 );
 
 // The whole path of a status change, each part in its own process as in

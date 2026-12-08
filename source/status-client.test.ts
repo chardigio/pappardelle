@@ -1,7 +1,6 @@
 import {execFile} from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {isDeepStrictEqual} from './deep-equal.ts';
 import {test, expect} from 'bun:test';
@@ -34,9 +33,7 @@ import {
 } from './status-protocol.ts';
 
 const execute = promisify(execFile);
-const clientModule = fileURLToPath(
-	new URL('status-client.ts', import.meta.url),
-);
+const clientModule = path.join(import.meta.dir, 'status-client.ts');
 
 const snapshot = (key: string, generation: string) =>
 	snapshotOf({repo: 'repo', key, pane: testPane(generation)}, [], {

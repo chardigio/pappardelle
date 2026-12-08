@@ -3,16 +3,14 @@ import {Database} from 'bun:sqlite';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {testState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import type {HighlightRequest} from './highlight.ts';
 
-const helper = fileURLToPath(
-	new URL('../scripts/state-cli.sh', import.meta.url),
-);
+const helper = path.join(import.meta.dir, '../scripts/state-cli.sh');
+const stateCli = path.join(import.meta.dir, 'state-cli.ts');
 
 function pappardelleState(
 	args: string[],
@@ -163,7 +161,7 @@ test('prepare-space stores an issue title that starts with a dash', () => {
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -195,7 +193,7 @@ test('prepare-space --open lists the space as open, with the worktree it was giv
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -229,14 +227,7 @@ test("launch-agent records the agent profile a space's agent session starts with
 	const launch = (...args: string[]) =>
 		spawnSync(
 			process.execPath,
-			[
-				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-				'launch-agent',
-				'--repo',
-				'repo',
-				...args,
-				'STA-1',
-			],
+			[stateCli, 'launch-agent', '--repo', 'repo', ...args, 'STA-1'],
 			{
 				encoding: 'utf8',
 				env: {
@@ -325,15 +316,10 @@ test('backend names the configured backend, the environment winning, and exits 2
 test('migrate takes at most one database path', () => {
 	const dir = tempDir('papp-state-cli-');
 	const migrate = (...args: string[]) =>
-		spawnSync(
-			process.execPath,
-			[
-				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-				'migrate',
-				...args,
-			],
-			{encoding: 'utf8', cwd: dir},
-		);
+		spawnSync(process.execPath, [stateCli, 'migrate', ...args], {
+			encoding: 'utf8',
+			cwd: dir,
+		});
 
 	const flag = migrate('--bogus');
 	expect(flag.status, `stderr: ${flag.stderr}`).toBe(2);
@@ -352,7 +338,7 @@ test('prepare-space --register without an owner records nothing', () => {
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -391,14 +377,7 @@ test('a highlight request made through the highlight verb reaches the TUI watchi
 
 	const result = spawnSync(
 		process.execPath,
-		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-			'highlight',
-			'--repo',
-			'repo',
-			'STA-1',
-			'--focus',
-		],
+		[stateCli, 'highlight', '--repo', 'repo', 'STA-1', '--focus'],
 		{
 			encoding: 'utf8',
 			env: {
@@ -428,7 +407,7 @@ test('resume-agent-profile names the agent profile an existing space relaunches 
 		const result = spawnSync(
 			process.execPath,
 			[
-				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+				stateCli,
 				'resume-agent-profile',
 				'--project-root',
 				project,
@@ -486,7 +465,7 @@ test("resume-agent-profile fails on a store it can't read rather than report no 
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'resume-agent-profile',
 			'--project-root',
 			project,
@@ -517,7 +496,7 @@ test("prepare-space --fresh forgets the agent profile the key's earlier issue ra
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
