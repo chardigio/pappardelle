@@ -129,14 +129,18 @@ test('a close-space popup leaves room for the state row', () => {
 	expect(size).toStrictEqual({width: 72, height: 13});
 });
 
-test('a close-space popup grows a row for each child and one margin for them all', () => {
+// A child's row never wraps, so a title longer than the popup adds no row.
+test('a close-space popup grows a row for each child, whatever its title, and one margin for them all', () => {
 	const size = popupSize(
 		{
 			kind: 'close-space',
 			props: {
 				spaceName: 'bd-a1b2',
 				currentIssue: null,
-				childSpaces: ['bd-c3d4', 'bd-e5f6'],
+				childSpaces: [
+					{key: 'bd-c3d4', title: 'Export invoices '.repeat(12)},
+					{key: 'bd-e5f6', title: null},
+				],
 			},
 		},
 		client,

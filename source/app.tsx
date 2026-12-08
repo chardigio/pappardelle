@@ -296,7 +296,10 @@ function closeSpaceProps({space, children}: CloseTarget): CloseSpacePopupProps {
 	return {
 		spaceName: space.name,
 		currentIssue: space.trackerIssue ?? space.linearIssue ?? null,
-		childSpaces: children.map(child => child.name),
+		childSpaces: children.map(child => ({
+			key: child.name,
+			title: child.trackerIssue?.title ?? child.linearIssue?.title ?? null,
+		})),
 	};
 }
 

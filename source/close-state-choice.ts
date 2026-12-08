@@ -1,9 +1,12 @@
+import type {WidthMethod} from '@opentui/core';
 import {AUTO_REMOVE_STATE_TYPES} from './auto-remove.ts';
 import type {
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerState,
 } from './providers/types.ts';
+import {displayWidth} from './text-measure.ts';
+import {truncateToWidth} from './truncate-to-width.ts';
 
 export type StateChoice =
 	// Stands in for the done state until the tracker's states have loaded, so
@@ -17,10 +20,13 @@ export type StateChoice =
 // and is sized one row taller for it.
 export const STATE_ROW_ONE_LINE_COLS = 40;
 
-/** `childSpaces` are the keys of the child spaces that close with it. */
+/** A child space that closes with its parent; `title` is its issue's, when known. */
+export type ChildSpace = {key: string; title: string | null};
+
+/** `childSpaces` are the child spaces that close with it. */
 export function closeSpaceContent(
 	spaceName: string,
-	childSpaces: readonly string[],
+	childSpaces: readonly ChildSpace[],
 ) {
 	const count = childSpaces.length;
 	const closing =
@@ -56,6 +62,23 @@ export function closeChildRows(available: number, children: number): ChildRows {
 	if (available < 1) return {kind: 'none'};
 	const shown = available - 1;
 	return {kind: 'some', shown, more: children - shown};
+}
+
+/**
+ * A child space's row in `width` cells: its key, then its title cut to what
+ * the key leaves, the way the rail cuts a row's title.
+ */
+export function closeChildRow(
+	{key, title}: ChildSpace,
+	width: number,
+	widthMethod: WidthMethod,
+): string {
+	const cut = truncateToWidth(
+		title ?? '',
+		width - displayWidth(key, widthMethod) - 1,
+		widthMethod,
+	);
+	return cut ? `${key} ${cut}` : key;
 }
 
 const DONE_KEY = 'done';
