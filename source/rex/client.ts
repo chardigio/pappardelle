@@ -494,15 +494,19 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 				} catch (error) {
 					pending.delete(id);
 					clearTimeout(timer);
-					const stderr = workerStderr;
+					const stderr = workerStderr.trim();
 					shutdownWorker();
+					// The pipe to the worker refused the request: the worker is gone,
+					// which is no failure to reach the server.
 					resolve(
 						failed(
-							classifyRexErrorMessage(
-								method,
-								stderr.trim() ||
-									(error instanceof Error ? error.message : String(error)),
-							),
+							stderr
+								? classifyRexErrorMessage(method, stderr)
+								: transportFailure(
+										method,
+										'closed',
+										`rex worker exited (${error instanceof Error ? error.message : String(error)})`,
+									),
 						),
 					);
 				}
