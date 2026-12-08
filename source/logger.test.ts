@@ -1027,3 +1027,37 @@ retry();`);
 		dropped: 1,
 	});
 });
+
+// TEMPORARY (pappardelle-3yf4.2): prints what a FileSink and the sink do at a
+// file size limit on the machine running the tests. Removed once macOS CI has
+// printed it.
+const PROBE =
+	"const fs = await import('node:fs');\nconst os = await import('node:os');\nconst dir = fs.mkdtempSync(os.tmpdir() + '/fsprobe-');\nconst file = dir + '/pappardelle-2026-10-05.log';\nconst out = {platform: process.platform, bun: Bun.version, room: ROOM, mode: 'MODE'};\nconst err = e => String(e && e.code) + ':' + String(e && e.message);\nconst show = v => (v instanceof Promise ? 'promise' : typeof v + ':' + String(v));\nconst late = [];\nprocess.on('unhandledRejection', e => late.push('rejection ' + err(e)));\nprocess.on('uncaughtException', e => late.push('exception ' + err(e)));\nconst fill = () => {\n\tconst fd = fs.openSync(file, 'a');\n\tfor (const pad of ['\\n'.repeat(512), '\\n']) {\n\t\tfor (;;) {\n\t\t\ttry { fs.writeSync(fd, pad); } catch (e) { out.fillErr = err(e); break; }\n\t\t}\n\t}\n\tfs.closeSync(fd);\n\tout.limit = fs.statSync(file).size;\n\tfs.truncateSync(file, out.limit - ROOM);\n};\nconst summary = () => {\n\tconst t = fs.readFileSync(file, 'latin1');\n\treturn {len: t.length, nul: t.split('\\0').length - 1, nl: t.split('\\n').length - 1, lines: (t.match(/L\\d{3}|line \\d+/g) || []).join(',').replace(/line /g, '')};\n};\nif ('MODE' === 'logger') {\n\tconst retries = [];\n\tconst sink = createLogSink({dir, maxWriteBytes: 950, scheduleRetry: retry => retries.push(retry)});\n\tconst write = (from, to) => { for (let i = from; i < to; i++) sink.write({timestamp: '2026-10-05T12:00:00.000Z', level: 'info', component: 'test', message: 'line ' + i + ' ' + 'x'.repeat(50)}); };\n\tfill();\n\twrite(0, 30);\n\tawait sink.settle();\n\tout.retries1 = retries.length;\n\tout.atLimit = summary();\n\tfs.truncateSync(file, 0);\n\tif (retries.length > 0) retries.shift()();\n\tawait sink.settle();\n\tout.retries2 = retries.length;\n\tout.afterRoom = summary();\n\twrite(30, 40);\n\tawait sink.settle();\n\tout.final = summary();\n} else {\n\tfill();\n\tconst fd = fs.openSync(file, 'a');\n\tlet n = 0;\n\tconst text = () => Array.from({length: 10}, () => 'L' + String(n++).padStart(3, '0') + ' ' + 'x'.repeat(89) + '\\n').join('');\n\tconst size = () => fs.fstatSync(fd).size;\n\tif ('MODE' === 'sync') {\n\t\tfor (const key of ['sync0', 'sync1']) {\n\t\t\ttry { out[key] = fs.writeSync(fd, text()); } catch (e) { out[key] = err(e); }\n\t\t\tout[key + 'Size'] = size();\n\t\t}\n\t} else {\n\t\tconst w = Bun.file(fd).writer();\n\t\tconst step = async () => {\n\t\t\tconst s = {before: size()};\n\t\t\ttry { const r = w.write(text()); s.write = show(r); s.writeAwait = show(await r); } catch (e) { s.writeThrow = err(e); }\n\t\t\ts.afterWrite = size();\n\t\t\ttry { const r = w.flush(); s.flush = show(r); s.flushAwait = show(await r); } catch (e) { s.flushThrow = err(e); }\n\t\t\ts.after = size();\n\t\t\tawait Bun.sleep(20);\n\t\t\ts.later = size();\n\t\t\treturn s;\n\t\t};\n\t\tout.s0 = await step();\n\t\tout.s1 = await step();\n\t\tout.atLimit = summary();\n\t\tfs.truncateSync(file, 0);\n\t\tout.s2 = await step();\n\t\tout.s3 = await step();\n\t\tout.final = summary();\n\t}\n}\nawait Bun.sleep(20);\nout.late = late;\nconsole.log(JSON.stringify(out));";
+
+test('prints what a FileSink does at the file size limit here', () => {
+	const cases: Array<[number, string]> = [
+		[0, 'sink'],
+		[237, 'sink'],
+		[237, 'sync'],
+		[0, 'logger'],
+		[237, 'logger'],
+	];
+	for (const [room, mode] of cases) {
+		const child = spawnSync(
+			'sh',
+			[
+				'-c',
+				'ulimit -f 16 && trap "" XFSZ && exec "$@"',
+				'sh',
+				...childArgv(
+					PROBE.replaceAll('ROOM', String(room)).replaceAll('MODE', mode),
+				),
+			],
+			{encoding: 'utf8'},
+		);
+		expect(typeof child.stdout).toBe('string');
+		process.stdout.write(
+			`FSPROBE status=${String(child.status)} ${child.stdout.trim()} ${child.stderr.slice(0, 600)}\n`,
+		);
+	}
+});
