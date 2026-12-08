@@ -1,7 +1,6 @@
 // Tmux session attachment for pappardelle
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
 import {statSync} from 'node:fs';
-import {stat} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -4230,7 +4229,7 @@ export async function getWorktreePathAsync(
 	const identity = storedIdentity(issueKey);
 	if (!identity) return null;
 	try {
-		const stats = await stat(identity.worktreePath);
+		const stats = await Bun.file(identity.worktreePath).stat();
 		return stats.isDirectory() ? identity.worktreePath : null;
 	} catch (err) {
 		if (

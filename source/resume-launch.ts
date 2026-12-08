@@ -2,7 +2,6 @@
 // restores. Nothing here is committed until the pane exists, so a launch
 // that fails or loses a race leaves the records for the next one.
 
-import {randomBytes} from 'node:crypto';
 import {
 	chmodSync,
 	existsSync,
@@ -116,7 +115,7 @@ function launchPlace(
 	const stateDir = deps.stateDir ?? DEFAULT_STATE_DIR;
 	const dir = resumeDir(stateDir, deps.repo, key);
 	privateDir(dir, stateDir);
-	const id = `${resumePaneId(pane).replace(':', '-')}.${randomBytes(6).toString('hex')}`;
+	const id = `${resumePaneId(pane).replace(':', '-')}.${crypto.getRandomValues(new Uint8Array(6)).toHex()}`;
 	return {uid, dir, id};
 }
 
@@ -174,7 +173,9 @@ export function preparePaneLaunch(
 ): PaneLaunch | undefined {
 	const place = launchPlace(deps, key, pane);
 	if (!place) return undefined;
-	const token = randomBytes(32).toString('base64url');
+	const token = crypto
+		.getRandomValues(new Uint8Array(32))
+		.toBase64({alphabet: 'base64url', omitPadding: true});
 	const launch: PaneLaunch = {
 		pane,
 		token,
