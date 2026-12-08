@@ -1,4 +1,4 @@
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from '../../source/deep-equal.ts';
 import type {
 	QuestionRelay,
 	QuestionRelayDao,

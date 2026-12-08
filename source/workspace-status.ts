@@ -1,4 +1,4 @@
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import type {
 	AgentListing,
 	ReportedStatus,

@@ -8,7 +8,7 @@ import {
 	rmSync,
 } from 'node:fs';
 import path from 'node:path';
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {
 	ProgramStatusStore,
 	TerminalStatusParser,

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import os from 'node:os';
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from '../../source/deep-equal.ts';
 import type {ClaudeSessionState} from '../../source/claude-status.ts';
 import {statusSocket} from '../../source/program-status-monitor.ts';
 import {
