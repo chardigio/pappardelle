@@ -1,9 +1,6 @@
 import {test, expect} from 'bun:test';
-import {
-	installPlugin,
-	type PluginInstallDeps,
-	type RunResult,
-} from './plugin-install.ts';
+import {installPlugin, type PluginInstallDeps} from './plugin-install.ts';
+import type {ProcessOutcome} from './subprocess.ts';
 
 const REPO = '/home/me/.pappardelle/repo';
 const SETTINGS = '/home/me/.claude/settings.json';
@@ -11,9 +8,11 @@ const CODEX_HOOKS = '/home/me/.codex/hooks.json';
 const AGY = '/home/me/.gemini/config';
 const AGY_LINK = `${AGY}/plugins/pappardelle`;
 const PLUGIN_DIR = `${REPO}/plugins/pappardelle`;
-const enoent = (command: string): RunResult => ({
-	status: null,
-	error: Object.assign(new Error(`spawn ${command} ENOENT`), {code: 'ENOENT'}),
+const exited = (code: number): ProcessOutcome => ({
+	kind: 'exited',
+	code,
+	stdout: '',
+	stderr: '',
 });
 
 const legacy = (script: string) => ({
@@ -27,7 +26,7 @@ function fakeDeps(
 		settings?: string;
 		codexHooks?: string;
 		agy?: boolean;
-		respond?: (command: string, args: string[]) => RunResult | undefined;
+		respond?: (command: string, args: string[]) => ProcessOutcome | undefined;
 		worktree?: boolean;
 	} = {},
 ) {
@@ -48,7 +47,7 @@ function fakeDeps(
 		agyConfigDir: AGY,
 		run(command, args, quiet) {
 			calls.push([command, ...args, ...(quiet ? ['(quiet)'] : [])].join(' '));
-			return options.respond?.(command, args) ?? {status: 0};
+			return options.respond?.(command, args) ?? exited(0);
 		},
 		readFile: file => files.get(file),
 		writeFile(file, content) {
@@ -83,7 +82,8 @@ test('skips an agent whose CLI is missing, leaving its old hooks running', () =>
 	const settings = JSON.stringify({hooks: {Stop: [{hooks: [legacy('x.py')]}]}});
 	const {deps, calls, files, printed} = fakeDeps({
 		settings,
-		respond: command => (command === 'claude' ? enoent(command) : undefined),
+		respond: command =>
+			command === 'claude' ? {kind: 'not-found'} : undefined,
 	});
 	expect(installPlugin(deps)).toBe(0);
 	expect(printed[0]!.includes('not on PATH')).toBe(true);
@@ -97,9 +97,7 @@ test("a failed marketplace add skips that agent's install and hook cleanup but n
 	const {deps, calls, files} = fakeDeps({
 		settings: JSON.stringify({hooks: {Stop: [{hooks: [legacy('x.py')]}]}}),
 		respond: (command, args) =>
-			command === 'claude' && args[1] === 'marketplace'
-				? {status: 1}
-				: undefined,
+			command === 'claude' && args[1] === 'marketplace' ? exited(1) : undefined,
 	});
 	expect(installPlugin(deps)).toBe(1);
 	expect(calls.some(call => call.startsWith('claude plugin install'))).toBe(
@@ -114,7 +112,7 @@ test("a failed marketplace add skips that agent's install and hook cleanup but n
 test('a Codex marketplace that is not there to remove does not stop the install', () => {
 	const {deps, calls} = fakeDeps({
 		respond: (command, args) =>
-			command === 'codex' && args[2] === 'remove' ? {status: 1} : undefined,
+			command === 'codex' && args[2] === 'remove' ? exited(1) : undefined,
 	});
 	expect(installPlugin(deps)).toBe(0);
 	expect(

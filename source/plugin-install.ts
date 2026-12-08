@@ -1,7 +1,7 @@
-import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
 
 // Claude Code and agy load the plugin in place from the install this runs
 // from, so a new install is live after /reload-plugins (Claude Code) or in new
@@ -37,14 +37,9 @@ const CODEX_SESSION_EVENTS: Array<[event: string, matcher?: string]> = [
 	['UserPromptSubmit'],
 ];
 
-export type RunResult = {
-	status: number | null;
-	error?: Error;
-};
-
 export type PluginInstallDeps = {
 	/** `quiet` hides the command's output from the user. */
-	run: (command: string, args: string[], quiet?: boolean) => RunResult;
+	run: (command: string, args: string[], quiet?: boolean) => ProcessOutcome;
 	repoDir: string;
 	settingsPath: string;
 	codexHooksPath: string;
@@ -80,9 +75,6 @@ export function installPlugin(deps: PluginInstallDeps): number {
 	return outcomes.has('failed') ? 1 : 0;
 }
 
-const isMissingCli = (result: RunResult) =>
-	(result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
-
 function skipMissing(
 	deps: PluginInstallDeps,
 	agent: string,
@@ -100,11 +92,11 @@ function runSteps(
 ): Outcome {
 	for (const args of steps) {
 		const result = deps.run(command, args);
-		if (result.status === 0) continue;
-		if (isMissingCli(result)) return skipMissing(deps, agent, command);
+		if (succeeded(result)) continue;
+		if (result.kind === 'not-found') return skipMissing(deps, agent, command);
 
 		deps.print(
-			`${command} ${args.join(' ')} failed${result.error ? `: ${result.error.message}` : ''}`,
+			`${command} ${args.join(' ')} failed${result.kind === 'spawn-failed' ? `: ${result.error.message}` : ''}`,
 		);
 		return 'failed';
 	}
@@ -143,7 +135,7 @@ function installForCodex(deps: PluginInstallDeps): Outcome {
 		['plugin', 'marketplace', 'remove', MARKETPLACE],
 		true,
 	);
-	if (isMissingCli(removed)) return skipMissing(deps, 'Codex', 'codex');
+	if (removed.kind === 'not-found') return skipMissing(deps, 'Codex', 'codex');
 	const outcome = runSteps(deps, 'codex', 'Codex', [
 		['plugin', 'marketplace', 'add', deps.repoDir],
 		['plugin', 'add', PLUGIN_ID],
@@ -388,10 +380,10 @@ export function defaultPluginInstallDeps(
 		codexHooksPath: path.join(codexDir, 'hooks.json'),
 		agyConfigDir: path.join(homedir(), '.gemini', 'config'),
 		run(command, args, quiet) {
-			const result = spawnSync(command, args, {
-				stdio: quiet ? 'ignore' : 'inherit',
+			return runProcessSync(command, args, {
+				stdin: quiet ? 'ignore' : 'inherit',
+				output: quiet ? 'ignore' : 'inherit',
 			});
-			return {status: result.status, error: result.error};
 		},
 		readFile(file) {
 			try {
@@ -427,12 +419,14 @@ export function defaultPluginInstallDeps(
 			console.log(line);
 		},
 		isLinkedWorktree() {
-			const result = spawnSync(
-				'git',
-				['-C', pappardelleDir, 'rev-parse', '--git-dir', '--git-common-dir'],
-				{encoding: 'utf8'},
-			);
-			if (result.status !== 0) return false;
+			const result = runProcessSync('git', [
+				'-C',
+				pappardelleDir,
+				'rev-parse',
+				'--git-dir',
+				'--git-common-dir',
+			]);
+			if (!succeeded(result)) return false;
 			const [gitDir, commonDir] = result.stdout
 				.trim()
 				.split('\n')

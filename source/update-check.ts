@@ -1,10 +1,9 @@
 import {bunForChildren} from './runtime.ts';
 import {readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {spawnSync} from 'node:child_process';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
-import {runProcess} from './subprocess.ts';
+import {exitCode, runProcess, runProcessSync} from './subprocess.ts';
 
 const log = createLogger('update-check');
 
@@ -323,14 +322,15 @@ export function updateShellScript({
 
 // Runs the update script in the foreground and returns its exit status.
 export function runUpdateScript(options: {waitOnFailure: boolean}): number {
-	const result = spawnSync('bash', ['-c', updateShellScript(options)], {
-		stdio: 'inherit',
+	const result = runProcessSync('bash', ['-c', updateShellScript(options)], {
+		stdin: 'inherit',
+		output: 'inherit',
 		env: {
 			...process.env,
 			PAPPARDELLE_BUN: bunForChildren(),
 		},
 	});
-	return result.status ?? 1;
+	return exitCode(result) ?? 1;
 }
 
 // Exported only for tests — ensures the test file sees the cache dir constant.

@@ -3,18 +3,16 @@
 // config files keep their comments and symlinks. Claude Code gets the server
 // and its auto-approval from the plugin instead.
 
-import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {AUTO_APPROVED_TOOLS} from './mcp-tools.ts';
+import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
 
 const SERVER = 'pappardelle';
 
-export type RunResult = {status: number | null; error?: Error};
-
 export type McpInstallDeps = {
-	run: (command: string, args: string[]) => RunResult;
+	run: (command: string, args: string[]) => ProcessOutcome;
 	home: string;
 	/** Codex's config directory, which CODEX_HOME can move. */
 	codexHome: string;
@@ -129,9 +127,8 @@ export function installMcpServer(deps: McpInstallDeps): number {
 	let status = 0;
 	for (const agent of AGENTS) {
 		const result = deps.run(agent.binary, agent.addArgs(deps.serverCommand));
-		if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT')
-			continue;
-		if (result.status !== 0) {
+		if (result.kind === 'not-found') continue;
+		if (!succeeded(result)) {
 			deps.print(
 				`Could not add the Pappardelle MCP server to ${agent.binary}.`,
 			);
@@ -161,8 +158,7 @@ export function defaultMcpInstallDeps(): McpInstallDeps {
 		codexHome: process.env['CODEX_HOME'] ?? path.join(home, '.codex'),
 		serverCommand: fs.existsSync(shim) ? shim : 'pappardelle',
 		run(command, args) {
-			const result = spawnSync(command, args, {stdio: 'ignore'});
-			return {status: result.status, error: result.error};
+			return runProcessSync(command, args, {output: 'ignore'});
 		},
 		readFile(file) {
 			try {

@@ -6,9 +6,8 @@
 // handed to a herdr client showing it. A second `pappardelle` in the same repo
 // finds the workspace by its label instead of stacking a duplicate beside it.
 
-import {spawnSync} from 'node:child_process';
 import type {Failed} from '../backend-port.ts';
-import {startDetached} from '../subprocess.ts';
+import {processFailure, runProcessSync, startDetached} from '../subprocess.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	describeFailure,
@@ -275,18 +274,29 @@ export function herdrClient(
 	env: NodeJS.ProcessEnv,
 ): () => ClientExit {
 	return () => {
-		const client = spawnSync('herdr', [], {
-			stdio: 'inherit',
+		const client = runProcessSync('herdr', [], {
+			stdin: 'inherit',
+			output: 'inherit',
 			env: {...env, HERDR_SOCKET_PATH: socket},
 		});
-		if (client.error) {
-			return (client.error as NodeJS.ErrnoException).code === 'ENOENT'
-				? {kind: 'not-installed'}
-				: {kind: 'failed', reason: `herdr: ${client.error.message}`};
-		}
+		switch (client.kind) {
+			case 'exited': {
+				return {kind: 'exited', code: client.code};
+			}
 
-		return client.status === null
-			? {kind: 'failed', reason: `herdr ended by ${client.signal}`}
-			: {kind: 'exited', code: client.status};
+			case 'not-found': {
+				return {kind: 'not-installed'};
+			}
+
+			case 'spawn-failed': {
+				return {kind: 'failed', reason: `herdr: ${client.error.message}`};
+			}
+
+			case 'signaled':
+			case 'timed-out':
+			case 'output-too-large': {
+				return {kind: 'failed', reason: `herdr ${processFailure(client)}`};
+			}
+		}
 	};
 }

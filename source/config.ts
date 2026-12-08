@@ -1,5 +1,4 @@
 // Config loading and parsing for .pappardelle.yml
-import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +20,14 @@ import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
 import {logger} from './logger.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
-import {processFailure, runProcess} from './subprocess.ts';
+import {
+	ProcessError,
+	processFailure,
+	runProcess,
+	runProcessSync,
+	succeeded,
+	type ProcessOutcome,
+} from './subprocess.ts';
 import {
 	ConfigNotFoundError,
 	ConfigValidationError,
@@ -520,18 +526,11 @@ export function getRepoRoot(): string {
 	try {
 		// The TUI asks for the common directory right after the root, so one git
 		// process answers both.
-		const [root, commonDir] = execFileSync(
-			'git',
-			[
-				'rev-parse',
-				'--show-toplevel',
-				'--path-format=absolute',
-				'--git-common-dir',
-			],
-			{encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe']},
-		)
-			.trim()
-			.split('\n');
+		const [root, commonDir] = gitRevParse(
+			'--show-toplevel',
+			'--path-format=absolute',
+			'--git-common-dir',
+		).split('\n');
 		if (!root) throw new Error('git reported no working tree');
 		repoRootCache = root;
 		gitCommonDirCache ??= commonDir || undefined;
@@ -548,12 +547,19 @@ let gitCommonDirCache: string | undefined;
  * read from a bare repository, where there is no working tree to report.
  */
 function getGitCommonDir(): string {
-	gitCommonDirCache ??= execFileSync(
-		'git',
-		['rev-parse', '--path-format=absolute', '--git-common-dir'],
-		{encoding: 'utf-8', stdio: ['pipe', 'pipe', 'pipe']},
-	).trim();
+	gitCommonDirCache ??= gitRevParse(
+		'--path-format=absolute',
+		'--git-common-dir',
+	);
 	return gitCommonDirCache;
+}
+
+/** What `git rev-parse` prints in this directory. Throws outside a repository. */
+function gitRevParse(...flags: string[]): string {
+	const args = ['rev-parse', ...flags];
+	const result = runProcessSync('git', args);
+	if (!succeeded(result)) throw new ProcessError('git', args, result);
+	return result.stdout.trim();
 }
 
 let mainRepoRootCache: string | undefined;
@@ -1543,44 +1549,40 @@ export function parseBdIssuePrefix(output: string): string | undefined {
 
 const BD_ISSUE_PREFIX_ARGS = ['config', 'get', 'issue_prefix', '--json'];
 const BD_ISSUE_PREFIX_TIMEOUT_MS = 5000;
-const bdIssuePrefixEnv = () => ({...process.env, BD_JSON_ENVELOPE: '1'});
+const bdIssuePrefixOptions = (root: string) => ({
+	cwd: root,
+	env: {...process.env, BD_JSON_ENVELOPE: '1'},
+	timeoutMs: BD_ISSUE_PREFIX_TIMEOUT_MS,
+});
 
 /**
  * `bd init --prefix` (bd 1.3+) keeps the prefix in its database and leaves
  * `issue-prefix` commented out in config.yaml.
  */
 function readBdIssuePrefix(root: string): string | undefined {
-	try {
-		const output = execFileSync('bd', BD_ISSUE_PREFIX_ARGS, {
-			cwd: root,
-			encoding: 'utf-8',
-			env: bdIssuePrefixEnv(),
-			stdio: ['ignore', 'pipe', 'ignore'],
-			timeout: BD_ISSUE_PREFIX_TIMEOUT_MS,
-		});
-		return parseBdIssuePrefix(output);
-	} catch (error) {
-		logger.debug(
-			`bd config get issue_prefix failed in ${root}: ${error instanceof Error ? error.message : String(error)}`,
-		);
-		return undefined;
-	}
+	return bdIssuePrefix(
+		root,
+		runProcessSync('bd', BD_ISSUE_PREFIX_ARGS, bdIssuePrefixOptions(root)),
+	);
 }
 
 async function loadBdIssuePrefix(root: string): Promise<string | undefined> {
-	const result = await runProcess('bd', BD_ISSUE_PREFIX_ARGS, {
-		cwd: root,
-		env: bdIssuePrefixEnv(),
-		timeoutMs: BD_ISSUE_PREFIX_TIMEOUT_MS,
-	});
+	return bdIssuePrefix(
+		root,
+		await runProcess('bd', BD_ISSUE_PREFIX_ARGS, bdIssuePrefixOptions(root)),
+	);
+}
+
+function bdIssuePrefix(
+	root: string,
+	result: ProcessOutcome,
+): string | undefined {
 	const failed = (reason: string) => {
 		logger.debug(`bd config get issue_prefix failed in ${root}: ${reason}`);
 		return undefined;
 	};
 
-	if (result.kind !== 'exited' || result.code !== 0) {
-		return failed(processFailure(result));
-	}
+	if (!succeeded(result)) return failed(processFailure(result));
 
 	try {
 		return parseBdIssuePrefix(result.stdout);

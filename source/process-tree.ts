@@ -6,6 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {readlinkSync} from 'node:fs';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
+import {processFailure, runProcessSync, succeeded} from './subprocess.ts';
 
 const log = createLogger('program-resume');
 
@@ -65,14 +66,15 @@ export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
 }
 
 function lsofCwd(pid: number): string | undefined {
-	const result = spawnSync(
-		'lsof',
-		['-a', '-p', String(pid), '-d', 'cwd', '-Fn'],
-		{
-			encoding: 'utf8',
-		},
-	);
-	if (result.status !== 0) return undefined;
+	const result = runProcessSync('lsof', [
+		'-a',
+		'-p',
+		String(pid),
+		'-d',
+		'cwd',
+		'-Fn',
+	]);
+	if (!succeeded(result)) return undefined;
 	const name = result.stdout.split('\n').find(line => line.startsWith('n'));
 	return name?.slice(1) || undefined;
 }
@@ -82,14 +84,13 @@ export const systemProcesses: ProcessInspector = {
 		// On Linux CI a listing taken while a pane's terminal was torn down
 		// came back empty now and then, which left a hung-up program running.
 		for (let attempt = 1; ; attempt++) {
-			const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,uid=,lstart='], {
-				encoding: 'utf8',
-				env: {...process.env, LC_ALL: 'C'},
-			});
-			if (result.status === 0) return parsePsListing(result.stdout);
-			log.warn(
-				`ps failed (attempt ${attempt}): status ${result.status}, signal ${result.signal}, ${String(result.error ?? result.stderr.trim())}`,
+			const result = runProcessSync(
+				'ps',
+				['-A', '-o', 'pid=,ppid=,uid=,lstart='],
+				{env: {...process.env, LC_ALL: 'C'}},
 			);
+			if (succeeded(result)) return parsePsListing(result.stdout);
+			log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
 			if (attempt === PS_ATTEMPTS) return new Map();
 		}
 	},

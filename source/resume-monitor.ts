@@ -2,7 +2,6 @@
 // the pane runs, and decides what happens to them when the monitor stops.
 
 import type {Buffer} from 'node:buffer';
-import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {createLogger} from './logger.ts';
 import {
@@ -27,6 +26,7 @@ import {
 } from './resume-records-sqlite.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {openStateDb} from './state-db.ts';
+import {runProcessSync, succeeded} from './subprocess.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
 	LIVENESS_CHECK_MS,
@@ -162,11 +162,11 @@ function tmuxPaneState(socket: string, paneId: string) {
 	return (): PaneState => {
 		const flag = socket.startsWith('/') ? '-S' : '-L';
 		const tmux = (...args: string[]) =>
-			spawnSync('tmux', tmuxArgv([flag, socket, ...args]), {encoding: 'utf8'});
-		if (tmux('list-sessions', '-F', '#{session_id}').status !== 0)
+			runProcessSync('tmux', tmuxArgv([flag, socket, ...args]));
+		if (!succeeded(tmux('list-sessions', '-F', '#{session_id}')))
 			return 'server-gone';
 		const pane = tmux('display-message', '-p', '-t', paneId, '#{pane_id}');
-		return pane.status === 0 && pane.stdout.trim() === paneId
+		return succeeded(pane) && pane.stdout.trim() === paneId
 			? 'present'
 			: 'pane-gone';
 	};
