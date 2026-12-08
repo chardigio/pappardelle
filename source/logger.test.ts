@@ -936,6 +936,19 @@ write(120, 130);`);
 	expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
 });
 
+test('lines lost by the last queued write are reported once there is room, with nothing more logged', () => {
+	const {atLimit, after} = runAtFileSizeLimit(`write(0, 90);
+await sink.settle();
+retry();
+await makeRoom();
+retry();`);
+	const pieces = sortPieces(atLimit + after);
+	const missing = expectNoLineTwiceOrJoined(pieces, 90);
+
+	expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
+	expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
+});
+
 test('a flush that fails partway keeps the lines that did not land and counts the one cut short', () => {
 	const {atLimit, after} = runAtFileSizeLimit(`write(0, 120);
 sink.flushSync();

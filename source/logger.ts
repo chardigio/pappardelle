@@ -90,11 +90,7 @@ type LogStream = {
 };
 
 // Persists log entries through a Bun FileSink over the day's append-opened
-// descriptor. A FileSink writes a regular file on the calling thread, so the
-// day's log is written on the TUI's event loop and a stalled disk stalls the
-// TUI: the trade-off accepted for writing the log with Bun's own writer
-// (pappardelle-3yf4.2). A loop turn therefore writes at most maxWriteBytes,
-// so a backlog cannot hold up a frame.
+// descriptor.
 //
 // Failures are never reported through stderr or the logger: captureStderr
 // routes stderr back into the logger, which would loop.
@@ -166,6 +162,7 @@ export function createLogSink({
 	async function pump(stream: LogStream): Promise<void> {
 		if (stream.inFlight > 0) return;
 		if (stream.queue.length === 0) {
+			if (stream === current && !reportDropped()) retryLater();
 			if (stream.ended) {
 				openStreams.delete(stream);
 				try {
@@ -179,6 +176,8 @@ export function createLogSink({
 			return;
 		}
 
+		// The write runs on the event loop, so a backlog goes out a bounded piece
+		// per turn instead of holding up a frame.
 		let lines = 0;
 		let bytes = 0;
 		while (lines < stream.queue.length) {
@@ -188,15 +187,8 @@ export function createLogSink({
 			lines++;
 		}
 
-		let text =
+		const text =
 			(stream.tornTail ? '\n' : '') + stream.queue.slice(0, lines).join('');
-		let reported = 0;
-		if (lines === stream.queue.length && dropped > 0 && stream === current) {
-			reported = dropped;
-			dropped = 0;
-			text += droppedMarker(reported);
-		}
-
 		stream.inFlight = lines;
 		const sizeBefore = fstatSync(stream.fd).size;
 		try {
@@ -204,7 +196,6 @@ export function createLogSink({
 			await stream.writer.flush();
 		} catch {
 			stream.inFlight = 0;
-			dropped += reported;
 			// A FileSink does not say how much of a failed write reached the file.
 			// If the file is no longer than before, nothing did, and the lines stay
 			// queued. Otherwise writing them again could write a line twice, so
@@ -241,7 +232,7 @@ export function createLogSink({
 				written += writeSync(stream.fd, bytes, written);
 			}
 		} catch {
-			// What landed is worked out below
+			// The caller hears of it as lines that did not land
 		}
 
 		if (written === 0) return {landed: 0, cut: false};
@@ -258,6 +249,16 @@ export function createLogSink({
 		return {landed, cut: stream.tornTail};
 	}
 
+	// Whether storage took the count of dropped lines, if there was one.
+	function reportDropped(): boolean {
+		if (dropped === 0 || !current) return true;
+		const count = dropped;
+		dropped = 0;
+		if (writeNow(current, [droppedMarker(count)]).landed > 0) return true;
+		dropped += count;
+		return false;
+	}
+
 	function openStream(date: string): LogStream | undefined {
 		const filePath = path.join(dir, `pappardelle-${date}.log`);
 		let fd: number;
@@ -268,6 +269,10 @@ export function createLogSink({
 			return undefined;
 		}
 
+		// A FileSink writes a regular file on the calling thread, so the day's
+		// log is written on the TUI's event loop and a stalled disk stalls the
+		// TUI: the trade-off accepted for writing the log with Bun's own writer
+		// (pappardelle-3yf4.2).
 		const stream: LogStream = {
 			fd,
 			writer: Bun.file(fd).writer(),
@@ -297,15 +302,9 @@ export function createLogSink({
 			if (cut) dropped++;
 		}
 
-		// The marker otherwise goes out with the last queued lines, which never
-		// happens if the process is exiting.
-		if (dropped > 0 && current) {
-			const count = dropped;
-			dropped = 0;
-			if (writeNow(current, [droppedMarker(count)]).landed === 0) {
-				dropped += count;
-			}
-		}
+		// The pump otherwise reports drops once the queue is empty, on a loop
+		// turn that never comes if the process is exiting.
+		reportDropped();
 	}
 
 	return {
