@@ -2,17 +2,24 @@
 // every route to the model: the MCP server's instructions, the launch flags
 // below, and agy's rule file. resolve-agent-config.sh renders the same flags
 // for sessions idow starts. The messaging rule for agents other than Claude
-// Code is kept the same way, for the MCP server and agy's rule file.
+// Code is kept the same way, for the MCP server and agy's rule file, and so
+// are the sentences that tell a space whom it reports to and a line cook what
+// it is.
 
 import path from 'node:path';
 import companionRulesText from '../scripts/companion-rules.txt';
+import lineCookRulesText from '../scripts/line-cook-rules.txt';
 import messagingRulesText from '../scripts/messaging-rules.txt';
+import reportToRulesText from '../scripts/report-to-rules.txt';
 import {isAgyCommand, quoteLaunchValue} from './config-launch-flags.ts';
 import {scriptsDir} from './runtime.ts';
 import {readProcess} from './subprocess.ts';
+import type {SpaceRole} from './space-role.ts';
 
 const SCRIPTS_DIR = scriptsDir;
 const RULES_PLACEHOLDER = '{rules}';
+const TARGET_PLACEHOLDER = '{target}';
+const CHANNEL_PLACEHOLDER = '{channel}';
 
 export function companionRules(): string {
 	return companionRulesText.trim();
@@ -20,6 +27,22 @@ export function companionRules(): string {
 
 export function messagingRules(): string {
 	return messagingRulesText.trim();
+}
+
+/**
+ * Whom a space keeps up to date, and when: `target`, the name its messages
+ * go to, over `channel`.
+ */
+export function reportToRules(target: string, channel: string): string {
+	return reportToRulesText
+		.trim()
+		.replaceAll(TARGET_PLACEHOLDER, () => target)
+		.replaceAll(CHANNEL_PLACEHOLDER, () => channel);
+}
+
+/** What a line cook is. */
+export function lineCookRules(): string {
+	return lineCookRulesText.trim();
 }
 
 /**
@@ -44,7 +67,9 @@ export async function installAgentRules(
 	options: {
 		space?: string;
 		repo?: string;
-		role?: 'sous-chef' | 'worker';
+		role?: SpaceRole;
+		/** The space a child reports to. */
+		parent?: string;
 	} = {},
 ): Promise<void> {
 	if (!isAgyCommand(command)) return;
@@ -54,5 +79,6 @@ export async function installAgentRules(
 		...(options.space ? ['--space', options.space] : []),
 		...(options.repo ? ['--repo', options.repo] : []),
 		...(options.role ? ['--role', options.role] : []),
+		...(options.parent ? ['--parent', options.parent] : []),
 	]);
 }

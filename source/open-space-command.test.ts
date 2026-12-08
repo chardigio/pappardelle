@@ -2,6 +2,7 @@ import {Database} from 'bun:sqlite';
 import {spawn, execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,12 +10,23 @@ import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {isLinearIssueUrl} from './issue-utils.ts';
-import {confirmNewIssue} from './open-space-command.ts';
-import {newSpaceIdentity} from './space-identity.ts';
+import {
+	confirmNewIssue,
+	decideOpen,
+	markLineCook,
+	type ChildOpenRefusal,
+	type DecideOpenDeps,
+	type OpenDecision,
+} from './open-space-command.ts';
+import type {IssueLineageLookup} from './providers/types.ts';
+import {newSpaceIdentity, worktreePathFor} from './space-identity.ts';
+import type {SpaceParent} from './space-parents.ts';
+import type {Caller} from './station.ts';
 import {gatherSpaces} from './spaces-command.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath, statusSocketPath} from './state-db.ts';
+import {recordIdentities, testState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {isAlive} from '../test/helpers/processes.ts';
 import {sendHookEvent, serveTestDaemon} from '../test/helpers/status-daemon.ts';
@@ -39,6 +51,8 @@ async function fixture(provider = 'jira') {
 		'builtin-agents.json',
 		'companion-rules.txt',
 		'messaging-rules.txt',
+		'report-to-rules.txt',
+		'line-cook-rules.txt',
 	])
 		fs.copyFileSync(
 			path.join(projectRoot, 'scripts', imported),
@@ -127,17 +141,25 @@ setTimeout(() => {
 		PAPPARDELLE_MAIN_REPO_ROOT: repo,
 		IDOW_TEST_RECORD: record,
 	};
-	const start = (args: string[], overrides: NodeJS.ProcessEnv = {}) => {
+	const start = (
+		args: string[],
+		overrides: NodeJS.ProcessEnv = {},
+		cwd = repo,
+	) => {
 		const child = spawn(cli[0]!, [...cli.slice(1), ...args], {
-			cwd: repo,
+			cwd,
 			env: {...env, ...overrides},
 			stdio: 'pipe',
 		});
 		teardown(() => child.kill());
 		return child;
 	};
-	const run = async (args: string[], overrides: NodeJS.ProcessEnv = {}) => {
-		const child = start(args, overrides);
+	const run = async (
+		args: string[],
+		overrides: NodeJS.ProcessEnv = {},
+		cwd = repo,
+	) => {
+		const child = start(args, overrides, cwd);
 		let stdout = '';
 		let stderr = '';
 		child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
@@ -986,4 +1008,477 @@ test('CLI rejects restart and update with extra positional args even when --yes 
 		expect(fs.existsSync(f.record)).toBe(false);
 		expect(f.readRegistry()).toStrictEqual([]);
 	}
+});
+
+/** A `bd` that answers `show` with these rows, first on the PATH it returns. */
+function stubBd(
+	f: Awaited<ReturnType<typeof fixture>>,
+	rows: Array<Record<string, unknown>>,
+): NodeJS.ProcessEnv {
+	const bin = path.join(f.root, 'bin');
+	fs.mkdirSync(bin);
+	fs.writeFileSync(
+		path.join(bin, 'bd'),
+		`#!${process.execPath}
+const rows = ${JSON.stringify(rows)};
+const id = process.argv.find(arg => arg.startsWith('--id='))?.slice(5);
+console.log(JSON.stringify(rows.filter(row => row.id === id)));
+`,
+		{mode: 0o755},
+	);
+	return {PATH: [bin, process.env['PATH']].join(path.delimiter)};
+}
+
+const BEADS_EPIC = {id: 'ste-a1b2', issue_type: 'epic'};
+const BEADS_CHILD = {id: 'ste-a1b2.1', issue_type: 'task', parent: 'ste-a1b2'};
+
+test('CLI --parent needs an issue key, and exits 2 before asking to file an issue', async () => {
+	const f = await fixture();
+	for (const args of [
+		['--parent', 'STE-1', '--yes', 'fix auth bug'],
+		['--parent', 'STE-1', '--no-layout'],
+	]) {
+		const result = await f.run(args);
+		expect(result.code).toBe(2);
+		expect(result.stderr).toMatch(/--parent needs an issue key/);
+		expect(fs.existsSync(f.record)).toBe(false);
+		expect(f.readRegistry()).toStrictEqual([]);
+	}
+});
+
+test('CLI refuses a child space before idow runs, recording no link', async () => {
+	const f = await fixture('beads');
+	const bd = stubBd(f, [BEADS_CHILD]);
+	for (const [env, message] of [
+		[bd, /ste-a1b2 is not open/],
+		[
+			{...bd, PAPPARDELLE_SPACE: 'ste-zzzz'},
+			/opens child spaces only under itself/,
+		],
+	] as const) {
+		const result = await f.run(['--parent', 'ste-a1b2', 'ste-a1b2.1'], env);
+		expect(result.code, result.stderr).toBe(1);
+		expect(result.stderr).toMatch(message);
+		expect(fs.existsSync(f.record)).toBe(false);
+		expect(f.readRegistry()).toStrictEqual([]);
+		expect(f.stores().spaceParents.list()).toStrictEqual({
+			kind: 'parents',
+			parents: [],
+		});
+	}
+});
+
+test("CLI opens a child space from its parent's branch and says who answers it", async () => {
+	const f = await fixture('beads');
+	execFileSync('git', [
+		'-C',
+		f.repo,
+		'symbolic-ref',
+		'HEAD',
+		'refs/heads/sd-epic',
+	]);
+	await f.stores().spaceIdentities.record(
+		newSpaceIdentity({
+			repo: 'project',
+			key: 'ste-a1b2',
+			worktreePath: f.repo,
+			socket: 'pappardelle_inner',
+		}),
+	);
+	await f.stores().registry.add('ste-a1b2');
+	const result = await f.run(
+		['--parent', 'ste-a1b2', 'ste-a1b2.1'],
+		stubBd(f, [BEADS_CHILD]),
+	);
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual([
+		'--base',
+		'sd-epic',
+		'--issue-key',
+		'ste-a1b2.1',
+	]);
+	expect(f.stores().spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [{key: 'ste-a1b2.1', parent: 'ste-a1b2', baseBranch: 'sd-epic'}],
+	});
+	expect(result.stdout).toMatch(/ste-a1b2 alone answers its prompts/);
+	expect(result.stdout).toMatch(/\/line-cook/);
+});
+
+test('CLI opens an epic as a line cook in sous-chef mode, and any issue with --line-cook', async () => {
+	const epic = await fixture('beads');
+	fs.appendFileSync(
+		path.join(epic.repo, '.pappardelle.yml'),
+		'sous_chef:\n  enabled: true\n',
+	);
+	const opened = await epic.run(['ste-a1b2'], stubBd(epic, [BEADS_EPIC]));
+	expect(opened.code, opened.stderr).toBe(0);
+	expect(epic.readRecord().args).toStrictEqual([
+		'--line-cook',
+		'--issue-key',
+		'ste-a1b2',
+	]);
+
+	const flagged = await fixture();
+	const result = await flagged.run(['--line-cook', 'STE-20']);
+	expect(result.code, result.stderr).toBe(0);
+	expect(flagged.readRecord().args).toStrictEqual([
+		'--line-cook',
+		'--issue-key',
+		'STE-20',
+	]);
+});
+
+test('CLI line-cook with no key marks the space whose worktree it runs in', async () => {
+	const f = await fixture();
+	const worktree = path.join(f.home, '.worktrees', 'project', 'STE-20');
+	const git = (...args: string[]) =>
+		execFileSync('git', ['-C', f.repo, ...args], {stdio: 'ignore'});
+	git(
+		'-c',
+		'user.name=t',
+		'-c',
+		'user.email=t@example.invalid',
+		'commit',
+		'--quiet',
+		'--allow-empty',
+		'-m',
+		'init',
+	);
+	git('worktree', 'add', '--quiet', '-b', 'STE-20', worktree);
+	await f.existingWorktree('STE-20');
+	await f.stores().registry.add('STE-20');
+	const result = await f.run(['line-cook'], {}, worktree);
+	expect(result.stderr).toBe('');
+	expect(result.stdout).toBe('STE-20 is now a line cook\n');
+	expect(f.stores().spaceState.read('STE-20')?.lineCook).toBe(true);
+});
+
+// decideOpen: what an open is, decided before idow runs
+
+const PARENT = 'STA-1';
+const CHILD = 'STA-2';
+const EPIC: IssueLineageLookup = {
+	kind: 'lineage',
+	lineage: {kind: 'epic', parent: null},
+};
+const CHILD_ISSUE: IssueLineageLookup = {
+	kind: 'lineage',
+	lineage: {kind: 'issue', parent: PARENT},
+};
+const UNAVAILABLE: IssueLineageLookup = {kind: 'unavailable'};
+
+/**
+ * Stores with PARENT open, a tracker that answers `lineage`, and a git that
+ * knows the branch checked out in PARENT's worktree (null: HEAD is detached)
+ * and the branches that exist.
+ */
+async function opening(
+	options: {
+		lineage?: IssueLineageLookup;
+		parentBranch?: string | null;
+		branches?: string[];
+	} = {},
+) {
+	const state = await testState({spaces: [PARENT]});
+	const parentWorktree = worktreePathFor(os.homedir(), state.repo, PARENT);
+	const asked: string[] = [];
+	const deps: DecideOpenDeps = {
+		daos: state.daos,
+		tracker: {
+			async getIssueLineage(key) {
+				asked.push(key);
+				return options.lineage ?? UNAVAILABLE;
+			},
+		},
+		async git(cwd, args) {
+			const [verb] = args;
+			const {parentBranch = 'sd-epic', branches = []} = options;
+			if (verb === 'symbolic-ref' && cwd === parentWorktree && parentBranch)
+				return parentBranch;
+			if (
+				verb === 'show-ref' &&
+				branches.some(branch => args.at(-1) === `refs/heads/${branch}`)
+			)
+				return '';
+			throw new Error(`git ${args.join(' ')} exited 1 in ${cwd}`);
+		},
+	};
+	const open = async (
+		request: {
+			opener?: Caller;
+			issueKey?: string;
+			parent?: string;
+			lineCook?: boolean;
+			sousChefEnabled?: boolean;
+		} = {},
+	) =>
+		decideOpen(
+			{
+				opener: request.opener ?? {kind: 'user'},
+				issueKey: request.issueKey ?? CHILD,
+				parent: request.parent ?? null,
+				lineCook: request.lineCook ?? false,
+				sousChefEnabled: request.sousChefEnabled ?? false,
+			},
+			deps,
+		);
+	const links = (): SpaceParent[] => {
+		const listed = state.daos.spaceParents.list();
+		if (listed.kind === 'unreadable') throw listed.error;
+		return listed.parents;
+	};
+	return {state, deps, asked, open, links};
+}
+
+test('an epic opened for the first time in sous-chef mode is a line cook, and only then', async () => {
+	const epic = await opening({lineage: EPIC});
+	expect(await epic.open({sousChefEnabled: true})).toStrictEqual({
+		kind: 'line-cook',
+	});
+	expect(await epic.open()).toStrictEqual({kind: 'ordinary'});
+	expect(epic.asked).toStrictEqual([CHILD]);
+
+	const issue = await opening({lineage: CHILD_ISSUE});
+	expect(await issue.open({sousChefEnabled: true})).toStrictEqual({
+		kind: 'ordinary',
+	});
+});
+
+test('an epic whose lineage the tracker cannot give opens as an ordinary space', async () => {
+	const {open} = await opening({lineage: UNAVAILABLE});
+	expect(await open({sousChefEnabled: true})).toStrictEqual({kind: 'ordinary'});
+});
+
+test('an epic that already has a space stays what it was, unless the open asks for a line cook', async () => {
+	const {state, open, asked} = await opening({lineage: EPIC});
+	await recordIdentities(state, [CHILD]);
+	expect(await open({sousChefEnabled: true})).toStrictEqual({kind: 'ordinary'});
+	expect(await open({lineCook: true})).toStrictEqual({kind: 'line-cook'});
+	expect(asked).toStrictEqual([]);
+});
+
+test('a description opens an ordinary space, or a line cook when asked, without the tracker', async () => {
+	const {deps, asked} = await opening({lineage: EPIC});
+	const describe = async (lineCook: boolean) =>
+		decideOpen(
+			{
+				opener: {kind: 'user'},
+				issueKey: null,
+				parent: null,
+				lineCook,
+				sousChefEnabled: true,
+			},
+			deps,
+		);
+	expect(await describe(false)).toStrictEqual({kind: 'ordinary'});
+	expect(await describe(true)).toStrictEqual({kind: 'line-cook'});
+	expect(asked).toStrictEqual([]);
+});
+
+test("a child opens from the branch checked out in its parent's worktree, and the link is recorded", async () => {
+	const {open, links} = await opening({lineage: CHILD_ISSUE});
+	expect(await open({parent: PARENT})).toStrictEqual({
+		kind: 'child',
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+	expect(links()).toStrictEqual([
+		{key: CHILD, parent: PARENT, baseBranch: 'sd-epic'},
+	]);
+});
+
+test('a child already linked reopens on its recorded base, whatever its parent has checked out since', async () => {
+	const {state, open, links} = await opening({
+		lineage: CHILD_ISSUE,
+		parentBranch: 'sd-epic-2',
+		branches: [CHILD],
+	});
+	const link = {key: CHILD, parent: PARENT, baseBranch: 'sd-epic'};
+	await state.daos.spaceParents.record(link);
+	await recordIdentities(state, [CHILD]);
+	expect(await open({parent: PARENT})).toStrictEqual({
+		kind: 'child',
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+	expect(links()).toStrictEqual([link]);
+});
+
+test('an epic opened under a parent is its child, never a line cook', async () => {
+	const {open} = await opening({
+		lineage: {kind: 'lineage', lineage: {kind: 'epic', parent: PARENT}},
+	});
+	expect(await open({parent: PARENT, sousChefEnabled: true})).toStrictEqual({
+		kind: 'child',
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+});
+
+test('a child is refused, and no link recorded, when its parent may not take it', async () => {
+	const refusedAs = (reason: ChildOpenRefusal): OpenDecision => ({
+		kind: 'refused',
+		reason: {kind: 'child', parent: PARENT, reason},
+	});
+	const unavailable = await opening({lineage: UNAVAILABLE});
+	expect(await unavailable.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'lineage-unavailable'}),
+	);
+	expect(unavailable.links()).toStrictEqual([]);
+
+	const detached = await opening({lineage: CHILD_ISSUE, parentBranch: null});
+	expect(await detached.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'parent-detached'}),
+	);
+	expect(detached.links()).toStrictEqual([]);
+
+	const branchTaken = await opening({lineage: CHILD_ISSUE, branches: [CHILD]});
+	expect(await branchTaken.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'branch-exists'}),
+	);
+	expect(branchTaken.links()).toStrictEqual([]);
+
+	const unrelated = await opening({
+		lineage: {kind: 'lineage', lineage: {kind: 'issue', parent: 'STA-9'}},
+	});
+	expect(await unrelated.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'not-tracker-child'}),
+	);
+	expect(
+		await unrelated.open({
+			parent: PARENT,
+			opener: {kind: 'space', key: 'STA-9'},
+		}),
+	).toStrictEqual(refusedAs({kind: 'not-own-space'}));
+	expect(unrelated.links()).toStrictEqual([]);
+});
+
+test('a line cook cannot have a parent, named with it or recorded before', async () => {
+	const refused: OpenDecision = {
+		kind: 'refused',
+		reason: {kind: 'line-cook', reason: 'child'},
+	};
+	const {state, open, links} = await opening({lineage: CHILD_ISSUE});
+	expect(await open({parent: PARENT, lineCook: true})).toStrictEqual(refused);
+	expect(links()).toStrictEqual([]);
+
+	await state.daos.spaceParents.record({
+		key: CHILD,
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+	expect(await open({lineCook: true})).toStrictEqual(refused);
+});
+
+test('an epic recorded as a child opens as an ordinary space when no parent is named: sous-chef mode never refuses an open', async () => {
+	const {state, open} = await opening({lineage: EPIC});
+	await state.daos.spaceParents.record({
+		key: CHILD,
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+	expect(await open({sousChefEnabled: true})).toStrictEqual({kind: 'ordinary'});
+});
+
+test('stores that cannot be read are never read as no parent links', async () => {
+	const {deps} = await opening({lineage: CHILD_ISSUE});
+	const error = new Error('database is locked');
+	expect(
+		await decideOpen(
+			{
+				opener: {kind: 'user'},
+				issueKey: CHILD,
+				parent: PARENT,
+				lineCook: false,
+				sousChefEnabled: false,
+			},
+			{
+				...deps,
+				daos: {
+					...deps.daos,
+					spaceParents: {
+						list: () => ({kind: 'unreadable', error}),
+						record: deps.daos.spaceParents.record.bind(deps.daos.spaceParents),
+					},
+				},
+			},
+		),
+	).toStrictEqual({kind: 'unreadable', error});
+});
+
+/** Stores with three spaces open, none under another. */
+async function marking() {
+	const state = await testState({spaces: [PARENT, CHILD, 'STA-3']});
+	const mark = async (caller: Caller, key: string) =>
+		markLineCook(caller, key, state);
+	const marked = (key: string) =>
+		state.daos.spaceState.read(key)?.lineCook === true;
+	return {state, mark, marked};
+}
+
+test('the chef, main and the space itself mark a space a line cook, once', async () => {
+	const {mark, marked} = await marking();
+
+	expect(await mark({kind: 'user'}, PARENT)).toStrictEqual({kind: 'marked'});
+	expect(marked(PARENT)).toBe(true);
+	expect(await mark({kind: 'space', key: PARENT}, PARENT)).toStrictEqual({
+		kind: 'already',
+	});
+
+	expect(await mark({kind: 'space', key: 'STA-3'}, 'STA-3')).toStrictEqual({
+		kind: 'marked',
+	});
+	expect(await mark({kind: 'space', key: 'main'}, 'STA-3')).toStrictEqual({
+		kind: 'already',
+	});
+});
+
+test('a space marks only itself', async () => {
+	const {mark, marked} = await marking();
+	expect(await mark({kind: 'space', key: 'STA-3'}, PARENT)).toStrictEqual({
+		kind: 'refused',
+		reason: 'not-own-space',
+	});
+	expect(marked(PARENT)).toBe(false);
+});
+
+test('main, a child space and a key with no space are never marked', async () => {
+	const {state, mark, marked} = await marking();
+	await state.daos.spaceParents.record({
+		key: CHILD,
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+
+	expect(await mark({kind: 'user'}, 'main')).toStrictEqual({
+		kind: 'refused',
+		reason: 'main',
+	});
+	expect(await mark({kind: 'space', key: CHILD}, CHILD)).toStrictEqual({
+		kind: 'refused',
+		reason: 'child',
+	});
+	expect(await mark({kind: 'user'}, 'STA-404')).toStrictEqual({
+		kind: 'refused',
+		reason: 'no-space',
+	});
+	for (const key of ['main', CHILD, 'STA-404']) expect(marked(key)).toBe(false);
+});
+
+test('parent links that cannot be read mark nothing', async () => {
+	const {state, marked} = await marking();
+	const error = new Error('database is locked');
+	expect(
+		await markLineCook({kind: 'user'}, PARENT, {
+			daos: {
+				...state.daos,
+				spaceParents: {
+					list: () => ({kind: 'unreadable', error}),
+					record: state.daos.spaceParents.record.bind(state.daos.spaceParents),
+				},
+			},
+		}),
+	).toStrictEqual({kind: 'unreadable', error});
+	expect(marked(PARENT)).toBe(false);
 });

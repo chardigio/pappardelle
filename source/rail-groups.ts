@@ -30,7 +30,7 @@ export type RailAttention = 'approval' | 'question';
 
 export type RailRow =
 	| {kind: 'header'; group: RailGroup; count: number}
-	| {kind: 'space'; space: SpaceData}
+	| {kind: 'space'; space: SpaceData; nested: boolean}
 	| {kind: 'pending'; space: SpaceData};
 
 export const DEFAULT_RAIL_GROUPS: readonly RailGroupConfig[] = [
@@ -105,26 +105,52 @@ export function spaceAttention(space: SpaceData): RailAttention | null {
 	return space.programStatus.kind === 'question' ? 'question' : 'approval';
 }
 
-function agentRows(agents: readonly SpaceData[]): RailRow[] {
-	return agents.map(space => ({kind: 'space', space}));
+type StationRow = {space: SpaceData; nested: boolean};
+
+/**
+ * Each space followed by its children, both in their incoming order. A child
+ * whose parent is not among `spaces` keeps its own place.
+ */
+export function nestStations(spaces: readonly SpaceData[]): StationRow[] {
+	const listed = new Set(spaces.map(space => space.name));
+	const isNested = (space: SpaceData) =>
+		space.parent !== undefined && listed.has(space.parent);
+	return spaces
+		.filter(space => !isNested(space))
+		.flatMap(space => [
+			{space, nested: false},
+			...spaces
+				.filter(child => child.parent === space.name)
+				.map(child => ({space: child, nested: true})),
+		]);
 }
 
-function spaceRows(spaces: readonly SpaceData[]): RailRow[] {
-	return spaces.map(space =>
-		space.isPending ? {kind: 'pending', space} : {kind: 'space', space},
+function unnested(spaces: readonly SpaceData[]): StationRow[] {
+	return spaces.map(space => ({space, nested: false}));
+}
+
+function spaceRows(rows: readonly StationRow[]): RailRow[] {
+	return rows.map(({space, nested}) =>
+		space.isPending ? {kind: 'pending', space} : {kind: 'space', space, nested},
 	);
 }
 
-/** The ungrouped rail: agent spaces, then the display list. */
+/** The ungrouped rail: agent spaces, then the display list by station. */
 export function flatRailRows(displaySpaces: readonly SpaceData[]): RailRow[] {
 	const agents = displaySpaces.filter(space => isAgentSpace(space));
 	const workspaces = displaySpaces.filter(space => !isAgentSpace(space));
-	return [...agentRows(agents), ...spaceRows(workspaces)];
+	return [
+		...spaceRows(unnested(agents)),
+		...spaceRows(nestStations(workspaces)),
+	];
 }
 
-/** Search results: the matches as they are, with no headers. */
+/**
+ * Search results: the matches as they are, with no headers. They are ranked,
+ * so no child is moved under its parent.
+ */
 export function searchRailRows(matches: readonly SpaceData[]): RailRow[] {
-	return spaceRows(matches);
+	return spaceRows(unnested(matches));
 }
 
 /**
@@ -132,7 +158,8 @@ export function searchRailRows(matches: readonly SpaceData[]): RailRow[] {
  * newest-first order holds whatever their status history. A starting session
  * has no status yet; it shows at the top of the first group. The narrow layout
  * has too few rows to spare for headers, so it keeps the group order without
- * them.
+ * them. A child is listed under its parent, in the parent's group whatever its
+ * own status.
  */
 export function buildRailRows(options: {
 	displaySpaces: readonly SpaceData[];
@@ -143,13 +170,16 @@ export function buildRailRows(options: {
 	const agents: SpaceData[] = [];
 	const pending: SpaceData[] = [];
 	const members = new Map<string, SpaceData[]>();
+	const listed = new Map(displaySpaces.map(space => [space.name, space]));
 	for (const space of displaySpaces) {
 		if (space.isPending) {
 			pending.push(space);
 			continue;
 		}
 
-		const group = railGroupOf(space, groups);
+		const parent =
+			space.parent === undefined ? undefined : listed.get(space.parent);
+		const group = railGroupOf(parent ?? space, groups);
 		if (!group) {
 			agents.push(space);
 			continue;
@@ -173,10 +203,10 @@ export function buildRailRows(options: {
 				count: spaces.length + starting.length,
 			});
 		for (const space of starting) groupRows.push({kind: 'pending', space});
-		for (const space of spaces) groupRows.push({kind: 'space', space});
+		groupRows.push(...spaceRows(nestStations(spaces)));
 	}
 
-	return [...agentRows(agents), ...groupRows];
+	return [...spaceRows(unnested(agents)), ...groupRows];
 }
 
 /**

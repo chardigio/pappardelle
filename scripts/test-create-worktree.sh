@@ -206,6 +206,28 @@ assert_eq "reused branch preserves its commit" "$SNAPSHOT_HEAD" \
 assert_main_repo_unchanged "offline branch reuse"
 teardown_repo
 
+# A child space carries on from its parent's work, which may never have been
+# pushed, so its branch starts from the parent's local branch.
+section "--base starts the new branch from a local branch without fetching"
+setup_repo
+cd "$MAIN_REPO"
+git checkout -b sd-epic --quiet
+echo "epic work" > epic.txt
+git add epic.txt
+git commit -m "epic work" --quiet
+PARENT_TIP=$(git rev-parse HEAD)
+git checkout master --quiet
+git remote set-url origin "$TMPDIR_ROOT/missing-origin.git"
+snapshot_main_repo
+OUTPUT=$(create_worktree --issue-key STA-160 --project-key test --base sd-epic 2>/dev/null)
+assert_valid_json "a based worktree is created with origin unreachable" "$OUTPUT"
+assert_eq "the new branch's merge-base is the base branch's local tip" "$PARENT_TIP" \
+    "$(git -C "$MAIN_REPO" merge-base STA-160 sd-epic)"
+assert_eq "the worktree is on the issue's own branch" "STA-160" \
+    "$(git -C "$WORKTREES_ROOT/repo/STA-160" rev-parse --abbrev-ref HEAD)"
+assert_main_repo_unchanged "based on a local branch"
+teardown_repo
+
 # ==========================================================================
 
 section "create-worktree with uncommitted changes (no auto-stash, no checkout)"

@@ -9,6 +9,7 @@ import {
 	formatState,
 	runSuperviseCommand,
 	type SuperviseDeps,
+	type WatchResult,
 } from './supervise-command.ts';
 import {formatChange, type SpaceChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
@@ -19,8 +20,11 @@ import type {ClaudeSessionState, ClaudeStatusInfo} from './claude-status.ts';
 import type {Hold} from './holds.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 import type {ProgramStatusDao} from './program-status-monitor.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import type {Caller} from './station.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
-import {testState} from '../test/helpers/state.ts';
+import {questionScreen} from '../test/helpers/relay-screens.ts';
+import {idowIdentities, testState} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
@@ -50,6 +54,10 @@ const permission = (command: string) =>
 		' Esc to cancel · Tab to amend',
 	].join('\n');
 
+const MAIN: Caller = {kind: 'space', key: 'main'};
+const CHEF: Caller = {kind: 'user'};
+const space = (key: string): Caller => ({kind: 'space', key});
+
 const worktree = '/home/u/.worktrees/repo/STA-1';
 const policy: ApprovalPolicy = {
 	worktree,
@@ -68,7 +76,7 @@ async function harness(
 	screens: string[],
 	{
 		ignoresKeys = false,
-		caller = 'main',
+		caller = MAIN,
 		readAgyQuota,
 		readSnapshot,
 		paneListings,
@@ -84,7 +92,7 @@ async function harness(
 		/** The backend submits text with Enter and cannot type it alone, as herdr-core does. */
 		submitOnly?: boolean;
 		ignoresKeys?: boolean;
-		caller?: string;
+		caller?: Caller;
 		readAgyQuota?: SuperviseDeps['readAgyQuota'];
 		readSnapshot?: ProgramStatusDao['read'];
 		paneListings?: string[];
@@ -377,20 +385,26 @@ test('an approved hold is not used up by a press the agent did not take', async 
 	expect(h.holds.load('h9')?.state).toBe('approved');
 });
 
-test('a space answers no prompts and resolves no holds', async () => {
+test('a space answers no prompts outside its station and resolves no holds', async () => {
 	const h = await harness([permission('doctl account get')]);
 	await h.run('answer', 'STA-1', '--option', '1');
-	const space = await harness([permission('rm -rf node_modules')], {
-		caller: 'STA-9',
+	const other = await harness([permission('rm -rf node_modules')], {
+		caller: space('STA-9'),
 	});
-	expect(await space.run('answer', 'STA-1', '--option', '1')).toBe(
+	expect(await other.run('answer', 'STA-1', '--option', '1')).toBe(
 		POLICY_REFUSED_EXIT,
 	);
-	expect(space.pressed).toStrictEqual([]);
-	await space.holds.save(h.holds.load('h1')!);
-	expect(await space.run('holds', 'approve', 'h1')).toBe(POLICY_REFUSED_EXIT);
-	expect(await space.run('holds', 'dismiss', 'h1')).toBe(POLICY_REFUSED_EXIT);
-	expect(space.holds.load('h1')?.state).toBe('open');
+	expect(other.err.at(-1)).toBe(
+		"Only the chef or the sous-chef answers STA-1's prompts",
+	);
+	expect(other.pressed).toStrictEqual([]);
+	await other.holds.save(h.holds.load('h1')!);
+	expect(await other.run('holds', 'approve', 'h1')).toBe(POLICY_REFUSED_EXIT);
+	expect(await other.run('holds', 'dismiss', 'h1')).toBe(POLICY_REFUSED_EXIT);
+	expect(other.err.at(-1)).toBe(
+		'Only the chef or the sous-chef resolves holds',
+	);
+	expect(other.holds.load('h1')?.state).toBe('open');
 });
 
 test('a hold an approval cannot match is refused, not approved', async () => {
@@ -546,7 +560,9 @@ test('a tool call that answers prompts holds; a Bash command naming one goes to 
 	});
 	expect(await tool.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(tool.classified).toStrictEqual([]);
-	expect(tool.holds.load('h1')!.reason).toMatch(/answers prompts/);
+	expect(tool.holds.load('h1')!.reason).toBe(
+		"it answers prompts for agents, which only the chef or a space's supervisor does",
+	);
 
 	const bash = await harness([permission('rg space_answer source')]);
 	expect(await bash.run('answer', 'STA-1', '--option', '1')).toBe(0);
@@ -1358,7 +1374,7 @@ test('agy shell, edit, read and MCP prompts pass through answer without the 10s 
 	expect(mcpSelfApprove.pressed).toStrictEqual([['2']]);
 	expect(mcpSelfApprove.classified).toStrictEqual([]);
 	expect(mcpSelfApprove.holds.load('h1')?.reason).toMatch(
-		/answers prompts for agents/,
+		/answers prompts for agents, which only the chef or a space's supervisor does/,
 	);
 });
 
@@ -1973,4 +1989,338 @@ test('each tab of a multi-question dialog counts as answered once the dialog mov
 	]);
 	expect(await last.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(last.pressed).toStrictEqual([['1']]);
+});
+
+const toppings = questionScreen({
+	tabs: ['Toppings'],
+	question: 'Which toppings do you want?',
+	options: ['Cheese', 'Olives'],
+});
+const crust = questionScreen({
+	tabs: ['Crust'],
+	question: 'Which crust do you want?',
+	options: ['Thin', 'Deep'],
+});
+
+/**
+ * A repo whose spaces are open and each show their screen, with `links`
+ * recorded from child to parent; a parent with no screen is closed. The
+ * registry, the links, the relays and the holds are the real stores, and each
+ * verb runs as the caller given.
+ */
+async function kitchen(
+	initial: Record<string, string>,
+	links: Record<string, string> = {},
+) {
+	const screens = {...initial};
+	const {daos} = await testState({
+		spaces: Object.keys(screens).filter(key => key !== 'main'),
+	});
+	for (const [key, parent] of Object.entries(links))
+		await daos.spaceParents.record({key, parent, baseBranch: parent});
+	const pressed: string[][] = [];
+	const spawned: string[] = [];
+	let ids = 0;
+	let clock = new Date(2026, 10, 9, 12, 0).getTime();
+	const runner: OuterTmuxRunner = args => {
+		if (args[0] === 'list-sessions') {
+			return {
+				status: 0,
+				stdout: Object.keys(screens)
+					.map(key => `agent-repo-${key}\n`)
+					.join(''),
+			};
+		}
+
+		if (args[0] === 'capture-pane') {
+			const key = /^=agent-repo-(.*):$/.exec(args.at(-1)!)?.[1] ?? '';
+			const screen = screens[key];
+			return screen === undefined
+				? {status: 1, stdout: ''}
+				: {status: 0, stdout: screen};
+		}
+
+		return {status: 1, stdout: ''};
+	};
+
+	const {deps, out, err} = superviseDeps({
+		identities: idowIdentities('repo', () => Object.keys(screens)),
+		runner,
+		readSnapshot: async () => null,
+		readHookState: async () => ({kind: 'none'}),
+		now: () => new Date(clock),
+		async sleep(ms) {
+			clock += ms;
+		},
+		async waitForStatusChange(ms) {
+			clock += ms;
+		},
+		async sendKeys(key, keys) {
+			pressed.push([key, ...keys.map(name => keyName(name))]);
+			// The agent takes the key: its prompt is gone.
+			screens[key] = fixture('claude-idle');
+			return 'sent';
+		},
+		policy: async () => policy,
+		store: () => daos.schedules,
+		holds: () => daos.holds,
+		newHoldId: () => `h${++ids}`,
+		relays: () => daos.questionRelays,
+		spawnRelayWatch: group => spawned.push(group),
+		stations: () => readStations(daos),
+	});
+	const run = async (caller: Caller, ...argv: string[]) =>
+		runSuperviseCommand(argv, {...deps, caller});
+	return {
+		deps,
+		screens,
+		pressed,
+		spawned,
+		out,
+		err,
+		holds: daos.holds,
+		relays: daos.questionRelays,
+		async opens(key: string, screen: string) {
+			await daos.registry.add(key);
+			screens[key] = screen;
+		},
+		run,
+		async watch(caller: Caller, ...argv: string[]): Promise<WatchResult> {
+			await run(caller, 'watch', '--until', 'blocked', '--json', ...argv);
+			return JSON.parse(out.at(-1)!) as WatchResult;
+		},
+		/** The spaces a watch with no keys reports as blocked. */
+		async watched(caller: Caller, ...argv: string[]): Promise<string[]> {
+			const {changes} = await this.watch(caller, ...argv);
+			return changes.map(change => change.key).sort();
+		},
+	};
+}
+
+test('a parent answers its child, and so does the chef', async () => {
+	for (const caller of [space('EPIC-1'), CHEF]) {
+		const k = await kitchen(
+			{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings},
+			{'KID-1': 'EPIC-1'},
+		);
+		expect(await k.run(caller, 'answer', 'KID-1', '--option', '1')).toBe(0);
+		expect(k.pressed).toStrictEqual([['KID-1', '1']]);
+	}
+});
+
+test("main, a sibling and the child itself are refused the child's prompt", async () => {
+	const k = await kitchen(
+		{
+			'EPIC-1': fixture('claude-idle'),
+			'KID-1': toppings,
+			'KID-2': fixture('claude-idle'),
+		},
+		{'KID-1': 'EPIC-1', 'KID-2': 'EPIC-1'},
+	);
+	for (const caller of [MAIN, space('KID-2'), space('KID-1')]) {
+		expect(await k.run(caller, 'answer', 'KID-1', '--option', '1')).toBe(
+			POLICY_REFUSED_EXIT,
+		);
+		expect(k.err.at(-1)).toBe(
+			"Only the chef or EPIC-1 answers KID-1's prompts",
+		);
+	}
+
+	expect(k.pressed).toStrictEqual([]);
+});
+
+test("a relay outside the relayer's station records nothing, and one inside it names the relayer", async () => {
+	const k = await kitchen(
+		{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings, 'SOLO-1': crust},
+		{'KID-1': 'EPIC-1'},
+	);
+	expect(await k.run(MAIN, 'relay', 'SOLO-1', 'KID-1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.err.at(-1)).toBe("Only the chef or EPIC-1 answers KID-1's prompts");
+	expect(k.relays.list()).toStrictEqual([]);
+	expect(k.spawned).toStrictEqual([]);
+
+	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
+	expect(k.relays.get('KID-1')?.relayer).toBe('EPIC-1');
+	// The chef has no dialog of its own to mirror into: its relay is main's.
+	expect(await k.run(CHEF, 'relay', 'SOLO-1')).toBe(0);
+	expect(k.relays.get('SOLO-1')?.relayer).toBe('main');
+});
+
+test('main still answers a relay it holds after the parent of its space reopened, and nothing after it', async () => {
+	const k = await kitchen({'ORPHAN-1': toppings}, {'ORPHAN-1': 'EPIC-2'});
+	expect(await k.run(MAIN, 'relay', 'ORPHAN-1')).toBe(0);
+	await k.opens('EPIC-2', fixture('claude-idle'));
+	expect(await k.run(MAIN, 'answer', 'ORPHAN-1', '--option', '1')).toBe(0);
+	expect(k.pressed).toStrictEqual([['ORPHAN-1', '1']]);
+
+	k.screens['ORPHAN-1'] = crust;
+	expect(await k.run(MAIN, 'answer', 'ORPHAN-1', '--option', '1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.pressed).toHaveLength(1);
+});
+
+test("a reopened parent cannot relay a prompt main already relayed, and main's relay stands", async () => {
+	const k = await kitchen(
+		{'ORPHAN-1': toppings, 'ORPHAN-2': crust},
+		{'ORPHAN-1': 'EPIC-2', 'ORPHAN-2': 'EPIC-2'},
+	);
+	expect(await k.run(MAIN, 'relay', 'ORPHAN-1')).toBe(0);
+	const held = k.relays.get('ORPHAN-1');
+	await k.opens('EPIC-2', fixture('claude-idle'));
+
+	expect(await k.run(space('EPIC-2'), 'relay', 'ORPHAN-2', 'ORPHAN-1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.err.at(-1)).toBe(
+		"ORPHAN-1's prompt is already relayed by the sous-chef: leave the answer to it",
+	);
+	expect(k.relays.get('ORPHAN-2')).toBe(null);
+	expect(k.relays.get('ORPHAN-1')).toStrictEqual(held);
+	expect(k.spawned).toHaveLength(1);
+
+	// Its own relayer relays it again, as when it asks the chef anew.
+	expect(await k.run(MAIN, 'relay', 'ORPHAN-1')).toBe(0);
+	expect(k.relays.get('ORPHAN-1')?.relayer).toBe('main');
+	expect(k.spawned).toHaveLength(2);
+});
+
+test("a parent's hold says to pass it to the sous-chef, and only main or the chef approves it", async () => {
+	const k = await kitchen(
+		{
+			'EPIC-1': fixture('claude-idle'),
+			'KID-1': permission('doctl account get'),
+		},
+		{'KID-1': 'EPIC-1'},
+	);
+	expect(await k.run(space('EPIC-1'), 'answer', 'KID-1', '--option', '1')).toBe(
+		0,
+	);
+	expect(k.out.at(-1)!.split('\n').at(-1)).toBe(
+		"Holds are the chef's to resolve: report h1 to the sous-chef in a message",
+	);
+	expect(await k.run(space('EPIC-1'), 'holds', 'approve', 'h1')).toBe(
+		POLICY_REFUSED_EXIT,
+	);
+	expect(k.err.at(-1)).toBe('Only the chef or the sous-chef resolves holds');
+	expect(k.holds.load('h1')?.state).toBe('open');
+	expect(await k.run(MAIN, 'holds', 'approve', 'h1')).toBe(0);
+	expect(k.holds.load('h1')?.state).toBe('approved');
+});
+
+test("the sous-chef's own hold carries no escalation", async () => {
+	const k = await kitchen({'SOLO-1': permission('doctl account get')});
+	expect(await k.run(MAIN, 'answer', 'SOLO-1', '--option', '1')).toBe(0);
+	expect(k.out.at(-1)).not.toContain('report h1');
+});
+
+test("a watch with no keys covers the caller's station", async () => {
+	// EPIC-2 is closed, so its child is main's until it reopens.
+	const k = await kitchen(
+		{
+			main: fixture('claude-idle'),
+			'EPIC-1': permission('ls'),
+			'KID-1': permission('ls'),
+			'ORPHAN-1': permission('ls'),
+			'SOLO-1': permission('ls'),
+		},
+		{'KID-1': 'EPIC-1', 'ORPHAN-1': 'EPIC-2'},
+	);
+	const top = ['EPIC-1', 'ORPHAN-1', 'SOLO-1'];
+	expect(await k.watched(MAIN)).toStrictEqual(top);
+	expect(await k.watched(CHEF)).toStrictEqual(top);
+	expect(await k.watched(space('EPIC-1'))).toStrictEqual(['KID-1']);
+	expect(await k.watched(space('KID-1'), '--timeout', '1')).toStrictEqual([]);
+});
+
+test("a child whose parent reopens leaves main's watch for its parent's", async () => {
+	const k = await kitchen(
+		{'ORPHAN-1': permission('ls')},
+		{'ORPHAN-1': 'EPIC-2'},
+	);
+	const first = await k.watch(MAIN);
+	expect(first.changes.map(change => change.key)).toStrictEqual(['ORPHAN-1']);
+	await k.opens('EPIC-2', fixture('claude-idle'));
+	k.screens['ORPHAN-1'] = permission('ls -la');
+	expect(
+		await k.watched(MAIN, '--since', first.cursor, '--timeout', '1'),
+	).toStrictEqual([]);
+	expect(await k.watched(space('EPIC-2'))).toStrictEqual(['ORPHAN-1']);
+});
+
+test('a state database that cannot be read answers nothing, rather than reading as no stations', async () => {
+	const {deps, err} = superviseDeps({
+		stations: () => ({kind: 'unreadable', error: new Error('disk I/O error')}),
+	});
+	expect(
+		await runSuperviseCommand(['answer', 'STA-1', '--option', '1'], deps),
+	).toBe(1);
+	expect(err).toStrictEqual([
+		'Could not reach the state database: Error: disk I/O error',
+	]);
+});
+
+/**
+ * `watch --wake` run as `caller` over six polls, `change` made after the
+ * first: each note it sent, by the space that got it.
+ */
+async function wakes(
+	k: Awaited<ReturnType<typeof kitchen>>,
+	caller: Caller,
+	change: () => void,
+	{wakeLocks = []}: {wakeLocks?: string[]} = {},
+) {
+	const sent: Array<[key: string, note: string]> = [];
+	let polls = 0;
+	let close = () => {};
+	await runSuperviseCommand(['watch', '--wake'], {
+		...k.deps,
+		caller,
+		followStdin(_onLine, closed) {
+			close = closed;
+		},
+		wakeLockHeld: async key => wakeLocks.includes(key),
+		async waitForStatusChange(ms) {
+			if (++polls === 1) change();
+			if (polls === 6) close();
+			await k.deps.waitForStatusChange(ms);
+		},
+		async send(key, text) {
+			sent.push([key, text.split('.')[0]!]);
+			return 'sent';
+		},
+	});
+	return sent;
+}
+
+test('watch --wake wakes the space it runs in about its own station', async () => {
+	const idle = fixture('claude-idle');
+	const k = await kitchen(
+		{main: idle, 'EPIC-1': idle, 'KID-1': idle, 'SOLO-1': idle},
+		{'KID-1': 'EPIC-1'},
+	);
+	const asks = () => {
+		k.screens['KID-1'] = toppings;
+		k.screens['SOLO-1'] = crust;
+	};
+
+	expect(await wakes(k, space('EPIC-1'), asks)).toStrictEqual([
+		['EPIC-1', '[from pappardelle] KID-1 question'],
+	]);
+
+	k.screens['KID-1'] = idle;
+	k.screens['SOLO-1'] = idle;
+	expect(await wakes(k, MAIN, asks, {wakeLocks: ['EPIC-1']})).toStrictEqual([
+		['main', '[from pappardelle] SOLO-1 question'],
+	]);
+});
+
+test('watch --wake is refused outside a space, which has no agent to wake', async () => {
+	const k = await kitchen({'SOLO-1': fixture('claude-idle')});
+	expect(await k.run(CHEF, 'watch', '--wake')).toBe(2);
+	expect(k.err.at(-1)).toBe(
+		'watch --wake wakes the agent of the space it runs in; run it from a space',
+	);
 });

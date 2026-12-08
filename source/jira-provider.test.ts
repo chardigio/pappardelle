@@ -5,6 +5,7 @@ import {testState} from '../test/helpers/state.ts';
 import {
 	JiraProvider,
 	MAX_RETRIES,
+	jiraLineage,
 	mapJiraIssue,
 	type CliExecutor,
 	type SleepFn,
@@ -1357,4 +1358,130 @@ test('mapJiraIssue falls back to "unstarted" for an unknown category', () => {
 test('mapJiraIssue defaults to "unstarted" when status is missing', () => {
 	const raw = {key: 'CHEX-506', fields: {summary: 'No status at all'}};
 	expect(mapJiraIssue(raw).state.type).toBe('unstarted');
+});
+
+// ============================================================================
+// Issue lineage — an issue's kind and tracker parent
+// ============================================================================
+
+const JIRA_EPIC = {
+	key: 'KAN-1',
+	fields: {issuetype: {name: 'Epic', subtask: false, hierarchyLevel: 1}},
+};
+const JIRA_EPIC_CHILD = {
+	key: 'KAN-2',
+	fields: {
+		issuetype: {name: 'Story', subtask: false, hierarchyLevel: 0},
+		parent: {
+			key: 'KAN-1',
+			fields: {summary: 'Child spaces', issuetype: {name: 'Epic'}},
+		},
+	},
+};
+
+test('jiraLineage reads an epic with no parent', () => {
+	expect(jiraLineage(JIRA_EPIC)).toStrictEqual({kind: 'epic', parent: null});
+});
+
+test("jiraLineage reads an epic's child as an issue under it", () => {
+	expect(jiraLineage(JIRA_EPIC_CHILD)).toStrictEqual({
+		kind: 'issue',
+		parent: 'KAN-1',
+	});
+});
+
+test('jiraLineage has no answer for a response without an issue type', () => {
+	expect(jiraLineage({key: 'KAN-2', fields: {summary: 'Trackers'}})).toBe(null);
+});
+
+test('getIssueLineage asks acli for the issue type and parent only', async () => {
+	const calls: string[][] = [];
+	const provider = new JiraProvider(
+		'https://example.com',
+		async (_cmd, args) => {
+			calls.push(args);
+			return ok(JSON.stringify(JIRA_EPIC_CHILD));
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-2')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: 'KAN-1'},
+	});
+	expect(calls).toStrictEqual([
+		[
+			'jira',
+			'workitem',
+			'view',
+			'KAN-2',
+			'--fields',
+			'issuetype,parent',
+			'--json',
+		],
+	]);
+});
+
+test('getIssueLineage reads the JSON acli printed before exiting non-zero', async () => {
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => exited(1, '', JSON.stringify(JIRA_EPIC)),
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage is unavailable when acli keeps failing', async () => {
+	let callCount = 0;
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => {
+			callCount++;
+			return exited(1, 'Connection refused');
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(MAX_RETRIES);
+});
+
+test('getIssueLineage is unavailable without acli, after one attempt', async () => {
+	let callCount = 0;
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => {
+			callCount++;
+			return NOT_FOUND;
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(1);
+});
+
+test('getIssueLineage is unavailable when the response carries no issue type', async () => {
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => ok(JSON.stringify({key: 'KAN-2', fields: {}})),
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-2')).toStrictEqual({
+		kind: 'unavailable',
+	});
 });

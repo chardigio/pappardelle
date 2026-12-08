@@ -288,6 +288,23 @@ const MIGRATIONS: string[] = [
 		key TEXT NOT NULL,
 		PRIMARY KEY (repo, key)
 	) STRICT`,
+	// The space a space was opened under. Rows are never deleted: a child
+	// opened again is still its parent's. Main is no one's child or parent.
+	`CREATE TABLE space_parents (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		parent_key TEXT NOT NULL,
+		base_branch TEXT NOT NULL,
+		PRIMARY KEY (repo, key),
+		CHECK (key <> parent_key),
+		CHECK (key <> 'main' AND parent_key <> 'main')
+	) STRICT`,
+	// Whether the space's agent runs the line-cook flow.
+	`ALTER TABLE space_state ADD COLUMN line_cook INTEGER
+		CHECK (line_cook IN (0, 1))`,
+	// The space that recorded each relay. Until a parent could relay its
+	// children, every relay was main's.
+	`ALTER TABLE question_relays ADD COLUMN relayer TEXT NOT NULL DEFAULT 'main'`,
 ];
 
 let defaultPathForTests: string | undefined;

@@ -307,11 +307,6 @@ function spaceState(): SpaceStateDao {
 	return stateDaos.spaceState;
 }
 
-function agentSessions(): AgentSessionsDao {
-	if (!stateDaos) throw new Error('initTmuxState() was not called');
-	return stateDaos.agentSessions;
-}
-
 function spaceIdentities(): SpaceIdentityDao {
 	if (!stateDaos) throw new Error('initTmuxState() was not called');
 	return stateDaos.spaceIdentities;
@@ -4323,10 +4318,8 @@ export function companionStartPolicy(
 
 /** What the stores this process was bound to remember of `issueKey`'s launches. */
 export function storedLaunch(issueKey: string): StoredLaunch {
-	return storedLaunchOf(issueKey, {
-		spaceState: spaceState(),
-		agentSessions: agentSessions(),
-	});
+	if (!stateDaos) throw new Error('initTmuxState() was not called');
+	return storedLaunchOf(issueKey, stateDaos);
 }
 
 /** `new-session`'s `-e` flags for a launch's env. */

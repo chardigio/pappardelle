@@ -36,6 +36,8 @@ import {
 import {SqliteScheduleDao} from './schedule-sqlite.ts';
 import type {IdentityDefaults, SpaceIdentityDao} from './space-identity.ts';
 import {SqliteSpaceIdentityDao} from './space-identity-sqlite.ts';
+import type {SpaceParentDao} from './space-parents.ts';
+import {SqliteSpaceParentDao} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
@@ -56,6 +58,7 @@ import {SqliteUpdateCheckDao} from './update-check-sqlite.ts';
 export type StateDaos = {
 	registry: SpaceRegistryDao;
 	spaceIdentities: SpaceIdentityDao;
+	spaceParents: SpaceParentDao;
 	claudeStatus: ClaudeStatusDao;
 	spaceState: SpaceStateDao;
 	issueMeta: IssueMetaDao;
@@ -126,6 +129,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 	return {
 		registry: new SqliteSpaceRegistryDao(openDb, repo, spaceIdentities),
 		spaceIdentities,
+		spaceParents: new SqliteSpaceParentDao(openDb, repo),
 		spaceState: new SqliteSpaceStateDao(openDb, repo, clock),
 		issueMeta: new SqliteIssueMetaDao(openDb, repo, clock),
 		highlight: new SqliteHighlightDao(openDb, dbPath, repo, clock),

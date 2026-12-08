@@ -83,7 +83,7 @@ export type SuperviseCommand =
 	| {verb: 'relay'; keys: string[]}
 	| {verb: 'relay-watch'; group: string}
 	| {verb: 'message'; key: string; from: string; text?: string}
-	| {verb: 'sous-chef-wake'; since?: WatchCursor}
+	| {verb: 'wake'; since?: WatchCursor}
 	| {verb: 'schedule'; key: string; request: ScheduleRequest}
 	| {verb: 'fire'; id: string}
 	| {verb: 'schedules'; key?: string}
@@ -130,9 +130,11 @@ export const superviseHelp = `
 	  wait        Return once the state matches (or at once if the agent has
 	              exited or the session is gone), or after --timeout (default 50,
 	              at most ${MAX_WAIT_SECONDS}) with the state as it is then
-	  watch       Wait for any of several spaces (default: every space with an
-	              agent but your own) to change state, or with --until to reach
-	              one of those states (blocked is any that waits on a person).
+	  watch       Wait for any of several spaces (default: your station, which
+	              is a space's open child spaces, and for main and the chef
+	              every space with no open parent) to change state, or with
+	              --until to reach one of those states (blocked is any that
+	              waits on a person).
 	              A space that closes or whose agent exits comes back whatever
 	              --until says.
 	              Without --since, spaces already in an --until state come back
@@ -356,7 +358,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				since: {type: 'string'},
 				timeout: {type: 'string'},
 				json: {type: 'boolean'},
-				'sous-chef': {type: 'boolean'},
+				wake: {type: 'boolean'},
 			});
 			const until = (values.until as string[] | undefined) ?? [];
 			const unknown = until.find(
@@ -378,8 +380,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				}
 			}
 
-			if (values['sous-chef'])
-				return {verb: 'sous-chef-wake', ...(since ? {since} : {})};
+			if (values.wake) return {verb: 'wake', ...(since ? {since} : {})};
 			return {
 				verb,
 				keys: positionals,

@@ -2,9 +2,11 @@ export const CLI_HELP = `
   Usage
     $ pappardelle [--profile <name>] [--yes] [prompt]
     $ pappardelle --resume <prompt or issue-key>
+    $ pappardelle --parent <space-key> <issue-key>
     $ pappardelle highlight <issue-key> [--focus]
     $ pappardelle send <issue-key> [text]
     $ pappardelle close <issue-key> [--yes]
+    $ pappardelle line-cook [issue-key]
     $ pappardelle send <issue-key> --keys <key>...
     $ pappardelle spaces [--json]
     $ pappardelle space get [issue-key] [--json] [--field <name>]...
@@ -35,6 +37,8 @@ export const CLI_HELP = `
                      Everything after the key is sent as is, flags
                      included. Reads stdin when no text is given
     close <key>      Close a space, same as x in the TUI
+    line-cook [key]  Mark a space a line cook; with no key, the space this
+                     runs in. See pappardelle line-cook --help
     send <key> --keys <key>
                      Press keys (tmux key names such as Escape, S-Tab, C-c,
                      M-Enter, C-Left, F5, PageUp, or one character) in the
@@ -89,6 +93,14 @@ export const CLI_HELP = `
                         Launch the space's agent on this agent profile,
                         which the space keeps. Not applied to an agent
                         already running
+    --parent <key>      Open the issue as a child space of this space: its
+                        branch starts from the parent's, and the parent alone
+                        answers its prompts. The issue must be a child of the
+                        parent's issue in the tracker. A space names only
+                        itself
+    --line-cook         Mark the space a line cook, whose agent coordinates
+                        its issue through child spaces. An epic first opened
+                        in sous-chef mode is one without it
     --resume            Skip the initialization prompt when opening a space
     --no-resume         Enable the initialization prompt for an existing space
     --wait              After opening a space, wait up to 60s for its agent to
@@ -109,6 +121,7 @@ export const CLI_HELP = `
     $ pappardelle --resume STA-313  # Reopen without an initialization prompt
     $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
     $ pappardelle --resume --wait STA-313  # Reopen, then wait for its agent
+    $ pappardelle --parent STA-313 STA-314  # Open STA-314 as a child space of STA-313
     $ pappardelle highlight STA-313  # Highlight row in running TUI
     $ pappardelle highlight main --focus  # Jump to the sous-chef's agent pane
     $ pappardelle send 313 "fix the failing tests"  # Prompt STA-313's agent
@@ -129,8 +142,9 @@ export const SPACE_HELP = `
 	  $ pappardelle space list [--json]
 
 	space get prints what Pappardelle knows about a space, from its stores:
-	repo, key, phase (starting, open, closing or closed), title, worktreePath,
-	branch, profile, agentSessions, tmux (socket, socketFlag, agentSession,
+	repo, key, phase (starting, open, closing or closed), parent, role (sous-chef,
+	line-cook, child or worker), launchPrompt, title, worktreePath, branch,
+	profile, agentSessions, tmux (socket, socketFlag, agentSession,
 	companionSession, agentTarget, companionTarget), panes (agent, companion),
 	prNumber, prLinks, pipeline, unresolvedCommentCount, status and
 	runtimeUnavailable (why the runtime could not be asked, else null). With no
@@ -183,6 +197,8 @@ export const AGENT_PROFILE_HELP = `
 const flagTypes = {
 	profile: 'string',
 	'agent-profile': 'string',
+	parent: 'string',
+	'line-cook': 'boolean',
 	resume: 'boolean',
 	wait: 'boolean',
 	workspace: 'string',
@@ -375,6 +391,8 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	};
 }
 
+export const LINE_COOK_USAGE = 'pappardelle line-cook [issue-key]';
+
 const subcommands = {
 	close: {
 		usage: 'pappardelle close <issue-key> [--yes]',
@@ -392,6 +410,20 @@ const subcommands = {
 
 	Options
 	  --yes  Skip the confirmation. Required when not run from a terminal
+`,
+	},
+	'line-cook': {
+		usage: LINE_COOK_USAGE,
+		flags: [],
+		help: `
+	Usage
+	  $ ${LINE_COOK_USAGE}
+
+	Marks a space a line cook, whose agent coordinates its issue through child
+	spaces: from then on its agent opens on the line-cook skill at every
+	launch. With no key it marks the space it runs in. A space marks only
+	itself; the chef and the sous-chef mark any. The main checkout and a child
+	space can't be one.
 `,
 	},
 	restart: {

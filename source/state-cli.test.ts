@@ -225,6 +225,46 @@ test('prepare-space --open lists the space as open, with the worktree it was giv
 	});
 });
 
+test('prepare-space --line-cook marks the space a line cook, and a later run without it leaves the mark', async () => {
+	const home = tempDir('papp-state-cli-');
+	const stateDir = path.join(home, '.pappardelle');
+	const prepare = (...flags: string[]) =>
+		spawnSync(
+			process.execPath,
+			[
+				stateCli,
+				'prepare-space',
+				'--repo',
+				'repo',
+				'--worktree',
+				path.join(home, '.worktrees', 'repo', 'STA-1'),
+				'--main-root',
+				path.join(home, 'repo'),
+				...flags,
+				'STA-1',
+			],
+			{
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					HOME: home,
+					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+				},
+			},
+		);
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
+	const unmarked = prepare('--title=Epic');
+	expect(unmarked.status, `stderr: ${unmarked.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.lineCook).toBeUndefined();
+	const marked = prepare('--line-cook');
+	expect(marked.status, `stderr: ${marked.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.lineCook).toBe(true);
+	expect(prepare('--title=Epic').status).toBe(0);
+	expect(spaceState.read('STA-1')?.lineCook).toBe(true);
+});
+
 test("launch-agent records the agent profile a space's agent session starts with", async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');

@@ -8,9 +8,11 @@ import {testState} from '../test/helpers/state.ts';
 import {
 	clearDeadRestartLock,
 	isTuiDead,
+	pidLockHeld,
 	restartLockPath,
 	tryPidLock,
 	tryRestartLock,
+	wakeLockPath,
 } from './tui-marker.ts';
 import {createStateDaos} from './state-daos.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -195,4 +197,34 @@ test('a lock being taken is never there without its holder', async () => {
 		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
 		if (lock.held) await lock.release();
 	}
+});
+
+test("each supervisor's wake lock is its own file, whatever its key holds", async () => {
+	const dir = tempDir('tui-marker-test-');
+	expect(wakeLockPath(dir, 'app', 'main')).toBe(
+		path.join(dir, 'app', 'wake', 'main.lock'),
+	);
+
+	const branch = wakeLockPath(dir, 'app', 'feat/login');
+	const escape = wakeLockPath(dir, 'app', '../main');
+	for (const file of [branch, escape])
+		expect(path.dirname(file)).toBe(path.join(dir, 'app', 'wake'));
+	const locks = await Promise.all(
+		[branch, escape, wakeLockPath(dir, 'app', 'main')].map(async file =>
+			tryPidLock(file),
+		),
+	);
+	expect(locks.map(lock => lock.held)).toStrictEqual([true, true, true]);
+});
+
+test('a lock is held while the process that took it lives', async () => {
+	const file = wakeLockPath(tempDir('tui-marker-test-'), 'app', 'STA-1');
+	expect(await pidLockHeld(file)).toBe(false);
+
+	const lock = await tryPidLock(file);
+	expect(await pidLockHeld(file)).toBe(true);
+	expect(await pidLockHeld(file, async () => false)).toBe(false);
+
+	if (lock.held) await lock.release();
+	expect(await pidLockHeld(file)).toBe(false);
 });

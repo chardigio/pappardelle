@@ -93,7 +93,7 @@ import {
 	setActivePopupHost,
 	type PopupHandlers,
 } from './popup/host.ts';
-import type {PopupSpec} from './popup/spec.ts';
+import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
 	isPendingSessionResolved,
@@ -152,6 +152,8 @@ import {
 } from './rail-groups.ts';
 import RailGroupHeader from './components/RailGroupHeader.tsx';
 import {findSpacesToAutoRemove} from './auto-remove.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {childrenOf, type Stations} from './station.ts';
 import {
 	buildKillDoneConfirmContent,
 	findDoneSpaces,
@@ -168,6 +170,11 @@ import {
 	type ConfigMigrationPlan,
 	runConfigFix,
 } from './config-migration.ts';
+import {
+	closeRefusalNotice,
+	closeWithChildren,
+	type CloseRefusal,
+} from './close-children.ts';
 import {deinitSkipped, runCloseHooks, shouldAttach} from './close-space.ts';
 import {
 	readReportedConfig,
@@ -185,6 +192,8 @@ import {
 	startDetached,
 	succeeded,
 } from './subprocess.ts';
+import {decideOpen, idowOpenFlags, runGit} from './open-space-command.ts';
+import {describeOpenRefusal} from './supervise-format.ts';
 import {LatestTask} from './latest-task.ts';
 import {
 	sendToSelectedAgent,
@@ -279,6 +288,17 @@ function claimIssueInBackground(issueKey: string): void {
 // looked at only once the selection has stayed on it this long: holding j/k
 // past an unread space leaves it unread.
 const VIEW_SETTLE_MS = 400;
+
+/** A space the user asked to close, and its open children, which close with it. */
+type CloseTarget = {space: SpaceData; children: SpaceData[]};
+
+function closeSpaceProps({space, children}: CloseTarget): CloseSpacePopupProps {
+	return {
+		spaceName: space.name,
+		currentIssue: space.trackerIssue ?? space.linearIssue ?? null,
+		childSpaces: children.map(child => child.name),
+	};
+}
 
 // Props passed from cli.tsx with pane layout info
 interface AppProps {
@@ -397,7 +417,7 @@ export default function App({
 	const showPromptDialog = promptDialogConfig !== null;
 	// Snapshotted at keypress like killDoneTargets below, so the 10s poll can't
 	// move the selection onto a different space while the confirm is open.
-	const [deleteTarget, setDeleteTarget] = useState<SpaceData | null>(null);
+	const [deleteTarget, setDeleteTarget] = useState<CloseTarget | null>(null);
 	// The batch of done/canceled spaces the `K` shortcut is asking about
 	// (STA-2111). Null means the dialog is closed. The list is snapshotted at
 	// keypress time rather than recomputed on render, because the 10s
@@ -516,16 +536,18 @@ export default function App({
 	const [stackedLayout, setStackedLayout] = useState(false);
 	const railGroups = useMemo(() => getRailGroups(configMemo), [configMemo]);
 	const railNow = useCallback(() => {
-		if (!railGrouped || searchNow.current) return null;
+		if (searchNow.current) return null;
 		const {spaces, selectedIndex} = currentSelection();
-		const rows = buildRailRows({
-			displaySpaces: [
-				...spaces,
-				...displaySpacesRef.current.filter(space => space.isPending),
-			],
-			groups: railGroups,
-			headers: !stackedLayout,
-		});
+		const rows = railGrouped
+			? buildRailRows({
+					displaySpaces: [
+						...spaces,
+						...displaySpacesRef.current.filter(space => space.isPending),
+					],
+					groups: railGroups,
+					headers: !stackedLayout,
+				})
+			: flatRailRows(spaces);
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
@@ -724,6 +746,7 @@ export default function App({
 					});
 				return registry.openSpaces();
 			}),
+			readStations: () => readStations(daos),
 			statusReader: () => workspaceStatuses.reader(),
 			async readWorktreePath(key) {
 				const found = await lookUpWorktree(key);
@@ -1279,8 +1302,7 @@ export default function App({
 			/** The splits the space's companion starts with, read only when it was never seeded. */
 			configuredSplits: () => Promise<ResolvedCompanionSplit[] | undefined>;
 		} => {
-			const stored = () =>
-				storedLaunchOf(target.key, {spaceState, agentSessions});
+			const stored = () => storedLaunchOf(target.key, daos);
 			const viewerTitle = (load: ConfigLoad) =>
 				agentFrameTitle(
 					spaceAgentName(load, target.key, target.issueTitle),
@@ -1325,7 +1347,7 @@ export default function App({
 				},
 			};
 		},
-		[spaceState, agentSessions, configLoad, repoName, backend.name],
+		[daos, spaceState, configLoad, repoName, backend.name],
 	);
 
 	useEffect(() => {
@@ -2126,22 +2148,24 @@ export default function App({
 			if (space?.isMainWorktree) {
 				setHeaderWithTimeout('Cannot close main worktree', 2000);
 			} else if (space) {
-				showDialog(
-					{
-						kind: 'close-space',
-						props: {
-							spaceName: space.name,
-							currentIssue: space.trackerIssue ?? space.linearIssue ?? null,
+				const target: CloseTarget = {
+					space,
+					children: currentSelection().spaces.filter(
+						other => other.parent === space.name,
+					),
+				};
+				if (mayCloseTarget(target)) {
+					showDialog(
+						{kind: 'close-space', props: closeSpaceProps(target)},
+						{
+							onConfirm: async payload =>
+								handleDeleteSpace(target, payload?.choice),
 						},
-					},
-					{
-						onConfirm: async payload =>
-							handleDeleteSpace(space, payload?.choice),
-					},
-					() => {
-						setDeleteTarget(space);
-					},
-				);
+						() => {
+							setDeleteTarget(target);
+						},
+					);
+				}
 			}
 		} else if (input === 'K') {
 			// Shift+K closes every done/canceled space at once (STA-2111).
@@ -2284,6 +2308,21 @@ export default function App({
 			void scheduleWorkspaceStart(
 				startupQueue,
 				async () => {
+					// Asks the tracker, so it waits until the pending row is up.
+					const decision = await decideOpen(
+						{
+							opener: {kind: 'user'},
+							...(pending.type === 'issue'
+								? {issueKey: pending.name, parent: null}
+								: {issueKey: null, parent: null}),
+							lineCook: false,
+							sousChefEnabled: configMemo?.sous_chef?.enabled === true,
+						},
+						{daos, tracker: createIssueTracker(), git: runGit},
+					);
+					if (decision.kind === 'unreadable') throw decision.error;
+					if (decision.kind === 'refused')
+						throw new Error(describeOpenRefusal(decision.reason, pending.name));
 					if (pending.name && pending.inputIsIssueKey)
 						claimIssueInBackground(pending.name);
 					log.info(`Starting idow for pending session: ${pending.name}`);
@@ -2291,6 +2330,7 @@ export default function App({
 					const idowArgs = buildNewSessionArgs(pending.idowArg, {
 						profileName: pending.profileName,
 						agentProfileName: pending.agentProfileName,
+						...idowOpenFlags(decision),
 						inputIsIssueKey: pending.inputIsIssueKey,
 					});
 					const result = await runProcess(idow, idowArgs, {
@@ -2346,7 +2386,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[startupQueue, loadSpaces, setHeaderWithTimeout],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, daos, configMemo],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues
@@ -2522,6 +2562,28 @@ export default function App({
 		};
 	}, [watchlists, configMemo, spawnSession]);
 
+	const stationsForClose = useCallback(
+		(space: string): Stations | null => {
+			const read = readStations(daos);
+			if (read.kind === 'stations') return read.stations;
+			setHeaderWithTimeout(
+				`Could not read the space registry — ${space} is still open`,
+				5000,
+			);
+			return null;
+		},
+		[daos, setHeaderWithTimeout],
+	);
+
+	const refuseClose = useCallback(
+		(space: string, refusal: CloseRefusal) => {
+			const notice = closeRefusalNotice(space, refusal);
+			log.warn(notice.detail);
+			setHeaderWithTimeout(notice.header, 5000);
+		},
+		[setHeaderWithTimeout],
+	);
+
 	// Tear down a single space: run pre_workspace_deinit hooks, kill its tmux
 	// sessions, remove it from the persisted registry, clear the viewer
 	// panes if it was current, and optimistically prune it from local state.
@@ -2531,6 +2593,16 @@ export default function App({
 	// auto-remove-on-done flow.
 	const performDeleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> => {
+			// The confirm closed the children it listed. One opened since, or
+			// still being set up, keeps its parent open.
+			const stations = stationsForClose(space.name);
+			if (!stations) return false;
+			const children = childrenOf(stations, space.name);
+			if (children.length > 0) {
+				refuseClose(space.name, {kind: 'open', children});
+				return false;
+			}
+
 			const deinit = await runCloseHooks({
 				name: space.name,
 				worktreePath: space.worktreePath,
@@ -2648,8 +2720,11 @@ export default function App({
 			repoName,
 			selectedSpaceNow,
 			registry,
+			daos,
 			backend.runtime,
 			layout,
+			stationsForClose,
+			refuseClose,
 		],
 	);
 
@@ -2944,14 +3019,41 @@ export default function App({
 		}
 	};
 
+	// Asked when x is pressed and again at the confirm, on stations read fresh:
+	// a child still being set up has no rail row, and one may open while the
+	// dialog is up.
+	const mayCloseTarget = ({space, children}: CloseTarget): boolean => {
+		const stations = stationsForClose(space.name);
+		if (!stations) return false;
+		const ruling = closeWithChildren(
+			stations,
+			space.name,
+			children.map(child => child.name),
+		);
+		if (ruling.kind === 'refused') refuseClose(space.name, ruling.reason);
+		return ruling.kind === 'allowed';
+	};
+
 	// Handle user-triggered space deletion (the `x` key with confirm dialog).
 	// STA-1373: keep the dialog mounted across the await so it can render its
 	// "Closing space…" loading state — the pre_workspace_deinit hooks can run
 	// for several seconds, and hiding the dialog up front made the TUI look
 	// frozen. The issue-state write runs after the dialog closes: `bd close`
 	// can take seconds after the row has already left the rail.
-	const handleDeleteSpace = async (space: SpaceData, choice?: StateChoice) => {
+	// A parent's children close first, and a child that stays open stops the
+	// rest. The chosen issue state is the parent's: a child's issue is left as
+	// it is.
+	const handleDeleteSpace = async (
+		target: CloseTarget,
+		choice?: StateChoice,
+	) => {
+		const {space, children} = target;
 		try {
+			if (!mayCloseTarget(target)) return;
+			for (const child of children) {
+				if (!(await deleteSpace(child))) return;
+			}
+
 			const ok = await deleteSpace(space);
 			if (!ok) return;
 
@@ -3267,6 +3369,7 @@ export default function App({
 				layout={isAgentSpace(row.space) ? 'single_line' : listLayout}
 				label={railLabel(row.space)}
 				isUnread={unread.names.has(row.space.name)}
+				isNested={row.kind === 'space' && row.nested}
 			/>
 		);
 
@@ -3423,10 +3526,8 @@ export default function App({
 				/>
 			) : deleteTarget ? (
 				<CloseSpaceDialog
-					spaceName={deleteTarget.name}
-					currentIssue={
-						deleteTarget.trackerIssue ?? deleteTarget.linearIssue ?? null
-					}
+					{...closeSpaceProps(deleteTarget)}
+					area={{width: termDimensions.cols, height: dialogHeight}}
 					onConfirm={async choice => handleDeleteSpace(deleteTarget, choice)}
 					onCancel={() => setDeleteTarget(null)}
 				/>

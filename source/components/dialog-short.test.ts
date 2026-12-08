@@ -33,7 +33,7 @@ test('a close dialog too short for its spacing keeps every line of text', async 
 		const lines = await frame(
 			{
 				kind: 'close-space',
-				props: {spaceName: 'STA-123', currentIssue: null},
+				props: {spaceName: 'STA-123', currentIssue: null, childSpaces: []},
 			},
 			44,
 			height,

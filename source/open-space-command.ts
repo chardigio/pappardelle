@@ -1,11 +1,28 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
 import {confirm} from './confirm.ts';
+import {readCurrentBranch} from './git-status.ts';
+import type {IssueTrackerProvider} from './providers/types.ts';
 import {
 	buildNewSessionArgs,
 	extractIssueKeyFromIdowOutput,
 	idowSkippedAgentOverride,
 	IDOW_SKIPPED_AGENT_OVERRIDE,
 } from './session-routing.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import type {SpaceParent} from './space-parents.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
+import type {StateDaos} from './state-daos.ts';
+import type {Unreadable} from './state-db.ts';
+import {
+	actsFor,
+	admitChild,
+	mayLeadStation,
+	type Caller,
+	type ChildRefusal,
+	type LeadRefusal,
+	type Stations,
+} from './station.ts';
 import {ProcessError, startProcess, textChunks} from './subprocess.ts';
 
 export interface OpenSpaceCommandOptions {
@@ -16,6 +33,9 @@ export interface OpenSpaceCommandOptions {
 	profileName?: string;
 	/** Launches the space's agent on this agent profile, which the space keeps. */
 	agentProfileName?: string;
+	/** The local branch a child space's branch starts from. */
+	base?: string;
+	lineCook?: boolean;
 	cwd: string;
 	env: NodeJS.ProcessEnv;
 	/** Resolves false when the space's agent didn't start after `since`. */
@@ -72,6 +92,284 @@ export function defaultConfirmNewIssueDeps(): ConfirmNewIssueDeps {
 	};
 }
 
+export type OpenRequest = {
+	opener: Caller;
+	/** Asked for outright, whatever the issue is. */
+	lineCook: boolean;
+	sousChefEnabled: boolean;
+} & (
+	| {issueKey: string; parent: string | null}
+	// A description's issue is filed by idow, so it has no key to check
+	// against a parent's issue yet.
+	| {issueKey: null; parent: null}
+);
+
+/** Why an issue was not opened as a child space. */
+export type ChildOpenRefusal =
+	| ChildRefusal
+	| {kind: 'lineage-unavailable'}
+	| {kind: 'parent-detached'}
+	| {kind: 'branch-exists'};
+
+export type OpenRefusal =
+	| {kind: 'child'; parent: string; reason: ChildOpenRefusal}
+	| {kind: 'line-cook'; reason: LeadRefusal};
+
+/** An open that goes ahead, as what kind of space. */
+export type OpenKind =
+	| {kind: 'ordinary'}
+	| {kind: 'child'; parent: string; baseBranch: string}
+	| {kind: 'line-cook'};
+
+export type OpenDecision =
+	| OpenKind
+	| {kind: 'refused'; reason: OpenRefusal}
+	| Unreadable;
+
+/** Runs git in a directory. Rejects when git exits non-zero. */
+export type GitRunner = (cwd: string, args: string[]) => Promise<string>;
+
+export type DecideOpenDeps = {
+	daos: Pick<StateDaos, 'registry' | 'spaceParents' | 'spaceIdentities'>;
+	tracker: Pick<IssueTrackerProvider, 'getIssueLineage'>;
+	git: GitRunner;
+};
+
+const exec = promisify(execFile);
+const GIT_TIMEOUT_MS = 5000;
+
+export const runGit: GitRunner = async (cwd, args) => {
+	const {stdout} = await exec('git', args, {
+		cwd,
+		encoding: 'utf8',
+		timeout: GIT_TIMEOUT_MS,
+	});
+	return stdout.trim();
+};
+
+/** The branch checked out in a worktree, or null when its HEAD is detached. */
+async function checkedOutBranch(
+	git: GitRunner,
+	worktree: string,
+): Promise<string | null> {
+	try {
+		return await readCurrentBranch(async args => git(worktree, args));
+	} catch {
+		return null;
+	}
+}
+
+async function branchExists(
+	git: GitRunner,
+	worktree: string,
+	branch: string,
+): Promise<boolean> {
+	try {
+		await git(worktree, [
+			'show-ref',
+			'--verify',
+			'--quiet',
+			`refs/heads/${branch}`,
+		]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+type ChildLink =
+	| {kind: 'link'; link: SpaceParent; recorded: boolean}
+	| {kind: 'refused'; reason: ChildOpenRefusal}
+	| Unreadable;
+
+/**
+ * The link `child` opens under: the one recorded for it, or a new one from
+ * the branch its parent has checked out now.
+ */
+async function linkChild(
+	stations: Stations,
+	admission: {
+		opener: Caller;
+		parent: string;
+		child: string;
+		childHasSpace: boolean;
+	},
+	deps: DecideOpenDeps,
+): Promise<ChildLink> {
+	const {parent, child} = admission;
+	const lineage = await deps.tracker.getIssueLineage(child);
+	if (lineage.kind === 'unavailable')
+		return {kind: 'refused', reason: {kind: 'lineage-unavailable'}};
+	const admitted = admitChild(stations, {
+		...admission,
+		trackerParent: lineage.lineage.parent,
+	});
+	if (admitted.kind === 'refused') return admitted;
+	const recorded = stations.parents.get(child);
+	if (recorded) return {kind: 'link', link: recorded, recorded: true};
+
+	const identity = deps.daos.spaceIdentities.get(parent);
+	if (identity.kind === 'unreadable') return identity;
+	if (identity.kind === 'unknown')
+		return {kind: 'refused', reason: {kind: 'parent-not-open'}};
+	const worktree = identity.identity.worktreePath;
+	const baseBranch = await checkedOutBranch(deps.git, worktree);
+	if (baseBranch === null)
+		return {kind: 'refused', reason: {kind: 'parent-detached'}};
+	// A branch that is already there was not made from the parent's, and
+	// may hold work, so it is neither reused nor reset.
+	if (await branchExists(deps.git, worktree, child))
+		return {kind: 'refused', reason: {kind: 'branch-exists'}};
+	return {
+		kind: 'link',
+		link: {key: child, parent, baseBranch},
+		recorded: false,
+	};
+}
+
+/**
+ * What opening `issueKey` is: an ordinary space, a child of `parent`, or a
+ * line cook. A child's link is recorded here, before idow runs, so its parent
+ * can't close while the child is still being set up.
+ */
+export async function decideOpen(
+	request: OpenRequest,
+	deps: DecideOpenDeps,
+): Promise<OpenDecision> {
+	const {issueKey, parent, lineCook} = request;
+	if (issueKey === null) return {kind: lineCook ? 'line-cook' : 'ordinary'};
+	if (parent === null) {
+		return lineCook
+			? askedLineCook(issueKey, deps)
+			: epicLineCook(issueKey, request.sousChefEnabled, deps);
+	}
+
+	const read = readStations(deps.daos);
+	if (read.kind === 'unreadable') return read;
+	const {stations} = read;
+	const identity = deps.daos.spaceIdentities.get(issueKey);
+	if (identity.kind === 'unreadable') return identity;
+	const linked = await linkChild(
+		stations,
+		{
+			opener: request.opener,
+			parent,
+			child: issueKey,
+			childHasSpace: identity.kind === 'identity',
+		},
+		deps,
+	);
+	if (linked.kind === 'unreadable') return linked;
+	if (linked.kind === 'refused')
+		return {
+			kind: 'refused',
+			reason: {kind: 'child', parent, reason: linked.reason},
+		};
+	const {link} = linked;
+	if (lineCook) {
+		const lead = mayLeadStation(
+			{...stations, parents: new Map(stations.parents).set(issueKey, link)},
+			issueKey,
+		);
+		if (lead.kind === 'refused')
+			return {
+				kind: 'refused',
+				reason: {kind: 'line-cook', reason: lead.reason},
+			};
+	}
+
+	if (!linked.recorded) await deps.daos.spaceParents.record(link);
+	return {kind: 'child', parent, baseBranch: link.baseBranch};
+}
+
+/** An open that asks for a line cook, whatever the issue is. */
+async function askedLineCook(
+	issueKey: string,
+	deps: DecideOpenDeps,
+): Promise<OpenDecision> {
+	const read = readStations(deps.daos);
+	if (read.kind === 'unreadable') return read;
+	const lead = mayLeadStation(read.stations, issueKey);
+	return lead.kind === 'allowed'
+		? {kind: 'line-cook'}
+		: {kind: 'refused', reason: {kind: 'line-cook', reason: lead.reason}};
+}
+
+/**
+ * An epic is a line cook from its first open in sous-chef mode. The mode
+ * never refuses an open: an epic that can't lead a station opens as any other
+ * space, and so does one the tracker can't vouch for.
+ */
+async function epicLineCook(
+	issueKey: string,
+	sousChefEnabled: boolean,
+	deps: DecideOpenDeps,
+): Promise<OpenDecision> {
+	if (!sousChefEnabled) return {kind: 'ordinary'};
+	const identity = deps.daos.spaceIdentities.get(issueKey);
+	if (identity.kind === 'unreadable') return identity;
+	if (identity.kind === 'identity') return {kind: 'ordinary'};
+	const lineage = await deps.tracker.getIssueLineage(issueKey);
+	if (lineage.kind === 'unavailable' || lineage.lineage.kind !== 'epic')
+		return {kind: 'ordinary'};
+	const read = readStations(deps.daos);
+	if (read.kind === 'unreadable') return read;
+	return mayLeadStation(read.stations, issueKey).kind === 'allowed'
+		? {kind: 'line-cook'}
+		: {kind: 'ordinary'};
+}
+
+export type LineCookMarkRefusal = LeadRefusal | 'not-own-space' | 'no-space';
+
+export type LineCookMark =
+	| {kind: 'marked'}
+	| {kind: 'already'}
+	| {kind: 'refused'; reason: LineCookMarkRefusal}
+	| Unreadable;
+
+/**
+ * Mark `key` a line cook, so every later launch of its agent opens on the
+ * line-cook flow. A space marks only itself; the chef and main mark any.
+ */
+export async function markLineCook(
+	caller: Caller,
+	key: string,
+	deps: {
+		daos: Pick<
+			StateDaos,
+			'registry' | 'spaceParents' | 'spaceIdentities' | 'spaceState'
+		>;
+	},
+): Promise<LineCookMark> {
+	const {daos} = deps;
+	if (!actsFor(caller, key)) return {kind: 'refused', reason: 'not-own-space'};
+	const read = readStations(daos);
+	if (read.kind === 'unreadable') return read;
+	const lead = mayLeadStation(read.stations, key);
+	if (lead.kind === 'refused') return lead;
+	const identity = daos.spaceIdentities.get(key);
+	if (identity.kind === 'unreadable') return identity;
+	if (identity.kind !== 'identity')
+		return {kind: 'refused', reason: 'no-space'};
+	const state = daos.spaceState.lookup(key);
+	if (state.kind === 'unreadable') return state;
+	if (state.kind === 'state' && state.state.lineCook === true)
+		return {kind: 'already'};
+	await daos.spaceState.write(key, {lineCook: true});
+	return {kind: 'marked'};
+}
+
+/** What idow is told about an open that goes ahead. */
+export function idowOpenFlags(open: OpenKind): {
+	base?: string;
+	lineCook: boolean;
+} {
+	return {
+		base: open.kind === 'child' ? open.baseBranch : undefined,
+		lineCook: open.kind === 'line-cook',
+	};
+}
+
 export async function runOpenSpaceCommand(
 	options: OpenSpaceCommandOptions,
 ): Promise<number> {
@@ -106,6 +404,8 @@ export async function runOpenSpaceCommand(
 			...buildNewSessionArgs(options.prompt, {
 				profileName: options.profileName,
 				agentProfileName: options.agentProfileName,
+				base: options.base,
+				lineCook: options.lineCook,
 				inputIsIssueKey: options.issueKey !== null,
 			}),
 		];

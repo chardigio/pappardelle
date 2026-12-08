@@ -13,9 +13,10 @@ import {unreachable} from './unreachable.ts';
 
 /**
  * Supervise deps for repo `repo` with one space, STA-1, whose agent is
- * unknown to the hooks. A dep the test does not pass fails the test when
- * called, so each test states what its command reads. `identities` and
- * `readSnapshot` are what the runtime reads the agents' names and reports from.
+ * unknown to the hooks, called by main with no space under a parent. A dep
+ * the test does not pass fails the test when called, so each test states what
+ * its command reads. `identities` and `readSnapshot` are what the runtime
+ * reads the agents' names and reports from.
  */
 export function superviseDeps(
 	options: Partial<SuperviseDeps> & {
@@ -93,7 +94,12 @@ export function superviseDeps(
 		relayAnswer: async () => null,
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
-		caller: 'main',
+		caller: {kind: 'space', key: 'main'},
+		stations: () => ({
+			kind: 'stations',
+			stations: {open: new Set(), starting: new Set(), parents: new Map()},
+		}),
+		wakeLockHeld: () => unreachable('wakeLockHeld is not stubbed'),
 		readStdin: async () => undefined,
 		followStdin: () => unreachable('followStdin is not stubbed'),
 		postToSession: null,

@@ -7,8 +7,10 @@ import {
 } from '../components/help-rows.ts';
 import {formatVersionLine} from '../help-version-line.ts';
 import {
+	closeChildRows,
 	closeSpaceContent,
 	STATE_ROW_ONE_LINE_COLS,
+	type ChildRows,
 } from '../close-state-choice.ts';
 import {agentPickerHeight, agentPickerWidth} from '../agent-profile-picker.ts';
 import {
@@ -50,20 +52,49 @@ function lines(text: string, inner: number): number {
 	return wrappedLineCount(text, inner, POPUP_WIDTH_METHOD);
 }
 
-function confirmHeight(
+function confirmTextRows(
 	{title, message, detail}: ConfirmPopupProps,
 	inner: number,
 	hint: string,
 ): number {
 	return (
-		VERTICAL_CHROME +
 		lines(title, inner) +
-		1 +
 		lines(message, inner) +
-		1 +
-		(detail ? lines(detail, inner) + 1 : 0) +
+		(detail ? lines(detail, inner) : 0) +
 		lines(hint, inner)
 	);
+}
+
+function confirmHeight(
+	props: ConfirmPopupProps,
+	inner: number,
+	hint: string,
+): number {
+	// A blank row under the title, the message and the detail.
+	const gaps = props.detail ? 3 : 2;
+	return VERTICAL_CHROME + confirmTextRows(props, inner, hint) + gaps;
+}
+
+function closeStateRows(inner: number): number {
+	return inner < STATE_ROW_ONE_LINE_COLS ? 2 : 1;
+}
+
+/**
+ * How a Close Space dialog drawn in `area` lists its `children` child spaces.
+ * Counted as the popup is sized, for the state row either way, and with the
+ * dialog's blank rows given up: its spacing goes before a child row does.
+ */
+export function closeSpaceChildRows(
+	content: ConfirmPopupProps,
+	children: number,
+	area: PopupSize,
+): ChildRows {
+	const inner = area.width - HORIZONTAL_CHROME;
+	const controls =
+		VERTICAL_CHROME +
+		confirmTextRows(content, inner, CLOSE_SPACE_HINT) +
+		closeStateRows(inner);
+	return closeChildRows(area.height - controls, children);
 }
 
 export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
@@ -78,12 +109,17 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 		case 'close-space': {
 			const width = Math.min(CONFIRM_MAX_WIDTH, client.cols - 4);
 			const inner = width - HORIZONTAL_CHROME;
-			const content = closeSpaceContent(spec.props.spaceName);
+			const {spaceName, childSpaces} = spec.props;
+			const content = closeSpaceContent(spaceName, childSpaces);
+			// One row for each child, then their margin.
+			const childRows = childSpaces.length > 0 ? childSpaces.length + 1 : 0;
 			// The tracker's ability to pick a state is only known inside the
 			// popup, so it is sized for the state row and its margin either way.
-			const stateRows = inner < STATE_ROW_ONE_LINE_COLS ? 2 : 1;
 			const height =
-				confirmHeight(content, inner, CLOSE_SPACE_HINT) + stateRows + 1;
+				confirmHeight(content, inner, CLOSE_SPACE_HINT) +
+				childRows +
+				closeStateRows(inner) +
+				1;
 			return clamp({width, height}, client);
 		}
 

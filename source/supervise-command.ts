@@ -53,6 +53,7 @@ import type {ClassifierVerdict} from './approve-classifier.ts';
 import type {ClaudeSessionState, StoredClaudeStatus} from './claude-status.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
+	isOpenRelay,
 	relayedPrompt,
 	relayEnding,
 	relayExpired,
@@ -90,14 +91,21 @@ import {
 	type ScheduleRequest,
 	type SuperviseCommand,
 } from './supervise-args.ts';
-import {recordSupervision, type SuperviseEntry} from './supervise-log.ts';
+import {
+	callerLabel,
+	recordSupervision,
+	type SuperviseEntry,
+} from './supervise-log.ts';
 import {
 	describeHold,
+	describeHoldRefusal,
 	describeJob,
+	describeSettleRefusal,
 	formatChange,
 	formatQuestion,
 	formatState,
 	holdDelivery,
+	holdEscalation,
 	holdMessage,
 	type QuestionTab,
 	type SpaceChange,
@@ -105,6 +113,16 @@ import {
 	type WatchedPermission,
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import type {StationsLookup} from './space-parents-sqlite.ts';
+import {
+	mayRelay,
+	mayResolveHold,
+	maySettle,
+	relayerOf,
+	supervisorOf,
+	type Caller,
+	type Stations,
+} from './station.ts';
 import {
 	deliverSpaceMessage,
 	formatSpaceMessage,
@@ -191,7 +209,11 @@ export type SuperviseDeps = {
 		key: string,
 		task: () => Promise<T>,
 	) => Promise<T | 'busy'>;
-	caller: string;
+	caller: Caller;
+	/** Which spaces are open and whose child each is, read for each verb. */
+	stations: () => StationsLookup;
+	/** Whether a space's own wake loop runs: a running process holds its wake lock. */
+	wakeLockHeld: (key: string) => Promise<boolean>;
 	readStdin: () => Promise<string | undefined>;
 	/** Each line on stdin as it comes; `closed` once it ends. */
 	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
@@ -249,7 +271,10 @@ function withDeferredSchedules(
 	return deferredSchedules.length > 0 ? {...report, deferredSchedules} : report;
 }
 
-/** Why a verb stops: the backend's runtime could not be asked about `what`. */
+/**
+ * Why a verb stops: `what`, the backend's runtime or the state database,
+ * could not be asked.
+ */
 type NotAsked = {kind: 'unavailable'; what: string; reason: string};
 
 const notAsked = (key: string, {reason}: {reason: string}): NotAsked => ({
@@ -518,59 +543,79 @@ function describeChanges(
 	);
 }
 
-/**
- * Why the caller may not answer prompts or resolve holds: only the chef and
- * the sous-chef in the main checkout do, or one space could approve its way
- * past another's hold.
- */
-async function refusedCaller(deps: SuperviseDeps): Promise<string | null> {
-	const own = await ownSpace(deps);
-	return own && own !== MAIN_WORKTREE_KEY
-		? `${own} is a space; only the chef or the sous-chef answers prompts and resolves holds`
-		: null;
-}
-
-/** The caller's own space, which watching every space leaves out. */
-async function ownSpace(deps: SuperviseDeps): Promise<string | null> {
-	if (deps.caller === 'user' || deps.caller.startsWith('timer:')) return null;
+/** The caller, its space named by its full key as the targets are. */
+async function callerOf(deps: SuperviseDeps): Promise<Caller> {
+	const {caller} = deps;
+	if (caller.kind !== 'space') return caller;
 	try {
-		return await deps.resolveKey(deps.caller);
+		return {kind: 'space', key: await deps.resolveKey(caller.key)};
 	} catch {
-		return deps.caller;
+		return caller;
 	}
 }
 
-/**
- * The agents of `keys`, or of every live space and `also` but `except`, with
- * their deferred schedules.
- */
-async function readSpaces(
-	deps: SuperviseDeps,
-	{
-		keys,
-		also,
-		except,
-	}: {
-		keys: readonly string[] | null;
-		also: readonly string[];
-		except: string | null;
-	},
-): Promise<AgentStateReport[] | NotAsked> {
-	let watched = keys;
-	if (!watched) {
-		const live = await listAgentKeys(deps.runtime, deps.repo());
-		if (live.kind === 'unavailable') {
-			return {...live, what: "the spaces' agents"};
-		}
+function readStations(deps: SuperviseDeps): Stations | NotAsked {
+	const lookup = deps.stations();
+	return lookup.kind === 'stations'
+		? lookup.stations
+		: {
+				kind: 'unavailable',
+				what: 'the state database',
+				reason: String(lookup.error),
+			};
+}
 
-		const all = new Set([...live.keys, ...also]);
-		if (except) all.delete(except);
-		watched = [...all];
+/**
+ * The exit code when `rule` refuses the caller one of `targets`, with the
+ * reason printed; null when it may answer or relay them all.
+ */
+async function refuseSettle(
+	targets: readonly string[],
+	rule: typeof maySettle | typeof mayRelay,
+	deps: SuperviseDeps,
+): Promise<number | null> {
+	const stations = readStations(deps);
+	if (isNotAsked(stations)) return reportNotAsked(stations, deps);
+	const caller = await callerOf(deps);
+	for (const target of targets) {
+		const relay = deps.relays().get(target);
+		const ruling = rule(
+			caller,
+			target,
+			stations,
+			relay && isOpenRelay(relay, deps.now()) ? relay : null,
+		);
+		if (ruling.kind === 'refused') {
+			deps.err(describeSettleRefusal(ruling.reason, target));
+			return POLICY_REFUSED_EXIT;
+		}
 	}
 
+	return null;
+}
+
+/**
+ * Every space with an agent, and `also`: a space of `also` that closed has
+ * none, and its supervisor still hears that it closed.
+ */
+async function liveSpaces(
+	also: readonly string[],
+	deps: SuperviseDeps,
+): Promise<string[] | NotAsked> {
+	const live = await listAgentKeys(deps.runtime, deps.repo());
+	return live.kind === 'unavailable'
+		? {...live, what: "the spaces' agents"}
+		: [...new Set([...live.keys, ...also])];
+}
+
+/** The agents of `keys`, with their deferred schedules. */
+async function readAgents(
+	keys: readonly string[],
+	deps: SuperviseDeps,
+): Promise<AgentStateReport[] | NotAsked> {
 	const jobs = deps.store().list();
 	const reads = await Promise.all(
-		watched.map(async key => readReport(key, deps, {quota: 'never'})),
+		keys.map(async key => readReport(key, deps, {quota: 'never'})),
 	);
 	const reports: AgentStateReport[] = [];
 	for (const report of reads) {
@@ -581,6 +626,37 @@ async function readSpaces(
 	return reports;
 }
 
+/**
+ * The agents of `keys`, or of the watcher's station: every live space and
+ * `also` that it supervises. The chef watches what main supervises.
+ */
+async function readSpaces(
+	deps: SuperviseDeps,
+	{
+		keys,
+		also,
+		watcher,
+	}: {
+		keys: readonly string[] | null;
+		also: readonly string[];
+		watcher: Caller;
+	},
+): Promise<AgentStateReport[] | NotAsked> {
+	if (keys) return readAgents(keys, deps);
+	const live = await liveSpaces(also, deps);
+	if (isNotAsked(live)) return live;
+	const stations = readStations(deps);
+	if (isNotAsked(stations)) return stations;
+	const own = watcher.kind === 'space' ? watcher.key : null;
+	const supervisor = own ?? MAIN_WORKTREE_KEY;
+	return readAgents(
+		live.filter(
+			key => key !== own && supervisorOf(stations, key) === supervisor,
+		),
+		deps,
+	);
+}
+
 async function watchSpaces(
 	command: Extract<SuperviseCommand, {verb: 'watch'}>,
 	deps: SuperviseDeps,
@@ -589,7 +665,6 @@ async function watchSpaces(
 	const named = await Promise.all(
 		command.keys.map(async raw => deps.resolveKey(raw)),
 	);
-	const own = await ownSpace(deps);
 
 	// Once a space reported closed, watching every space forgets it.
 	const toCursor = (seen: WatchCursor) =>
@@ -608,7 +683,7 @@ async function watchSpaces(
 			keys: named.length > 0 ? named : null,
 			// A space in the cursor that has since closed still reports, as no_session.
 			also: Object.keys(command.since ?? {}),
-			except: own,
+			watcher: await callerOf(deps),
 		});
 	const targets = targetStates(command.until);
 	let reports = await read();
@@ -1192,6 +1267,9 @@ async function holdPrompt(
 			`Held ${hold.id}: ${reason}`,
 			prompt.command,
 			...holdDelivery(key, sent, message),
+			...(mayResolveHold(await callerOf(deps)).kind === 'refused'
+				? [holdEscalation(hold.id)]
+				: []),
 		].join('\n'),
 	);
 	return 0;
@@ -1351,13 +1429,11 @@ async function releaseRelay(
 }
 
 async function relayQuestions(
-	raw: readonly string[],
+	keys: readonly string[],
 	deps: SuperviseDeps,
 	log: (entry: SuperviseEntry) => Promise<void>,
 ): Promise<number> {
-	const keys = [
-		...new Set(await Promise.all(raw.map(async key => deps.resolveKey(key)))),
-	];
+	const relayer = relayerOf(await callerOf(deps));
 	const group = deps.newRelayGroup();
 	const createdAt = deps.now().toISOString();
 	const relays: QuestionRelay[] = [];
@@ -1376,6 +1452,7 @@ async function relayQuestions(
 			key,
 			group,
 			header: relayHeader(key),
+			relayer,
 			state: {kind: 'open'},
 			createdAt,
 			dialogEndedAt: null,
@@ -1414,7 +1491,11 @@ async function relayQuestions(
 	return 0;
 }
 
-function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
+function relayWatchDeps(
+	group: string,
+	relayer: string,
+	deps: SuperviseDeps,
+): RelayWatchDeps {
 	const read = async (key: string) => {
 		const report = await readReport(key, deps, {quota: 'never'});
 		return isNotAsked(report) ? null : report;
@@ -1424,16 +1505,16 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 		group,
 		relays: deps.relays(),
 		read,
-		readMain: async () => read(MAIN_WORKTREE_KEY),
-		pressEscapeOnMain: async () =>
-			deps.sendKeys(MAIN_WORKTREE_KEY, [named('Escape')]),
-		sendToMain: async text => deps.send(MAIN_WORKTREE_KEY, text),
+		readRelayer: async () => read(relayer),
+		pressEscapeOnRelayer: async () => deps.sendKeys(relayer, [named('Escape')]),
+		sendToRelayer: async text => deps.send(relayer, text),
+		lockRelayer: async task => deps.withAnswerLock(relayer, task),
 		answerOf: async relay => deps.relayAnswer(relay),
 		async log(entry) {
 			await (deps.log ?? recordSupervision)(
 				deps.repo(),
 				`relay:${group}`,
-				{...entry, key: MAIN_WORKTREE_KEY},
+				{...entry, key: relayer},
 				deps.now(),
 			);
 		},
@@ -1443,12 +1524,13 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 }
 
 /**
- * The sous-chef's MCP server runs this as its child and writes each of the
- * sous-chef's `space_watch` results to its stdin; it ends with the server.
+ * The supervisor's MCP server runs this as its child and writes each of the
+ * supervisor's `space_watch` results to its stdin; it ends with the server.
  * Each baseline it prints is where a restart takes up from.
  */
-function sousChefWakeDeps(
+function wakeDeps(
 	since: WatchCursor | undefined,
+	supervisor: string,
 	deps: SuperviseDeps,
 ): SousChefWakeDeps {
 	let acks: WatchAck[] = [];
@@ -1468,20 +1550,26 @@ function sousChefWakeDeps(
 	};
 
 	return {
-		async readSpaces(also) {
-			const reports = await readSpaces(deps, {
-				keys: null,
-				also,
-				except: MAIN_WORKTREE_KEY,
-			});
+		stations() {
+			const stations = readStations(deps);
+			return isNotAsked(stations) ? null : stations;
+		},
+		wakeLockHeld: deps.wakeLockHeld,
+		async readSpaces(covered, also) {
+			const live = await liveSpaces(also, deps);
+			if (isNotAsked(live)) return null;
+			const reports = await readAgents(
+				live.filter(key => covered(key)),
+				deps,
+			);
 			return isNotAsked(reports) ? null : reports;
 		},
-		readMain: async () => read(MAIN_WORKTREE_KEY),
-		sendToMain: async (text, options) =>
-			deps.send(MAIN_WORKTREE_KEY, text, options),
-		...(deps.postToSession ? {postToMain: deps.postToSession} : {}),
-		mainChannel: async () =>
-			deps.messageChannel(MAIN_WORKTREE_KEY, 'pappardelle'),
+		readSupervisor: async () => read(supervisor),
+		sendToSupervisor: async (text, options) =>
+			deps.send(supervisor, text, options),
+		...(deps.postToSession ? {postToSupervisor: deps.postToSession} : {}),
+		supervisorChannel: async () =>
+			deps.messageChannel(supervisor, 'pappardelle'),
 		takeAcks() {
 			const taken = acks;
 			acks = [];
@@ -1490,8 +1578,8 @@ function sousChefWakeDeps(
 		log(entry) {
 			(deps.log ?? recordSupervision)(
 				deps.repo(),
-				'sous-chef-wake',
-				{action: 'send', key: MAIN_WORKTREE_KEY, ...entry},
+				'wake',
+				{action: 'send', key: supervisor, ...entry},
 				deps.now(),
 			);
 		},
@@ -1709,7 +1797,12 @@ async function execute(
 	deps: SuperviseDeps,
 ): Promise<number> {
 	const log = async (entry: SuperviseEntry, caller = deps.caller) =>
-		(deps.log ?? recordSupervision)(deps.repo(), caller, entry, deps.now());
+		(deps.log ?? recordSupervision)(
+			deps.repo(),
+			callerLabel(caller),
+			entry,
+			deps.now(),
+		);
 	switch (command.verb) {
 		case 'screen': {
 			const key = await deps.resolveKey(command.key);
@@ -1799,13 +1892,9 @@ async function execute(
 		}
 
 		case 'answer': {
-			const refused = await refusedCaller(deps);
-			if (refused) {
-				deps.err(refused);
-				return POLICY_REFUSED_EXIT;
-			}
-
 			const key = await deps.resolveKey(command.key);
+			const refused = await refuseSettle([key], maySettle, deps);
+			if (refused !== null) return refused;
 			return runLocked(key, deps, async () => {
 				const before = await readReport(key, deps);
 				if (isNotAsked(before)) return reportNotAsked(before, deps);
@@ -1820,22 +1909,39 @@ async function execute(
 		}
 
 		case 'relay': {
-			const refused = await refusedCaller(deps);
-			if (refused) {
-				deps.err(refused);
-				return POLICY_REFUSED_EXIT;
-			}
-
-			return relayQuestions(command.keys, deps, log);
+			const keys = [
+				...new Set(
+					await Promise.all(
+						command.keys.map(async key => deps.resolveKey(key)),
+					),
+				),
+			];
+			const refused = await refuseSettle(keys, mayRelay, deps);
+			if (refused !== null) return refused;
+			return relayQuestions(keys, deps, log);
 		}
 
 		case 'relay-watch': {
-			await watchRelayGroup(relayWatchDeps(command.group, deps));
+			// One `relay` call records a whole group, so its relays share a relayer.
+			const [relay] = deps.relays().group(command.group);
+			if (relay) {
+				await watchRelayGroup(
+					relayWatchDeps(command.group, relay.relayer, deps),
+				);
+			}
+
 			return 0;
 		}
 
-		case 'sous-chef-wake': {
-			await wakeSousChef(sousChefWakeDeps(command.since, deps));
+		case 'wake': {
+			const caller = await callerOf(deps);
+			if (caller.kind !== 'space') {
+				throw new SuperviseUsageError(
+					'watch --wake wakes the agent of the space it runs in; run it from a space',
+				);
+			}
+
+			await wakeSousChef(caller.key, wakeDeps(command.since, caller.key, deps));
 			return 0;
 		}
 
@@ -1882,7 +1988,7 @@ async function execute(
 					sent: body,
 					detail: messageDetail(outcome),
 				},
-				from,
+				{kind: 'space', key: from},
 			);
 			const problem = messageProblem(outcome, key);
 			if (problem) {
@@ -1922,7 +2028,7 @@ async function execute(
 				return 1;
 			}
 
-			const caller = `timer:${job.id}`;
+			const caller: Caller = {kind: 'timer', id: job.id};
 			// Removed only after the log line is written: on macOS, booting out
 			// the job that fired ends this process.
 			const retired: Job[] = [];
@@ -2037,9 +2143,10 @@ async function execute(
 		}
 
 		case 'hold-resolve': {
-			const refused = await refusedCaller(deps);
-			if (refused) {
-				deps.err(refused);
+			const caller = await callerOf(deps);
+			const ruling = mayResolveHold(caller);
+			if (ruling.kind === 'refused') {
+				deps.err(describeHoldRefusal(ruling.reason));
 				return POLICY_REFUSED_EXIT;
 			}
 
@@ -2057,7 +2164,8 @@ async function execute(
 
 			if (
 				command.resolution === 'approve' &&
-				(await ownSpace(deps)) === hold.key
+				caller.kind === 'space' &&
+				caller.key === hold.key
 			) {
 				deps.err(
 					`${hold.key} can't approve its own hold; the chef decides ${hold.id}`,

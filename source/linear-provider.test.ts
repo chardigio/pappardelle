@@ -5,6 +5,7 @@ import {testState} from '../test/helpers/state.ts';
 import {
 	LinearProvider,
 	MAX_RETRIES,
+	linearLineage,
 	type CliExecutor,
 	type LinearGraphQLClient,
 	type SleepFn,
@@ -976,4 +977,131 @@ test('an unchanged color is not stored again', async () => {
 	await provider.getIssue('STA-930');
 
 	expect(sets).toBe(1);
+});
+
+// ============================================================================
+// Issue lineage — an issue's kind and tracker parent
+// ============================================================================
+
+const LINEAR_STATE = {name: 'In Progress', type: 'started', color: '#f2c94c'};
+const LINEAR_EPIC = {
+	identifier: 'STA-700',
+	title: 'Child spaces',
+	state: LINEAR_STATE,
+	parent: null,
+	children: {
+		nodes: [
+			{identifier: 'STA-701', title: 'Trackers', state: LINEAR_STATE},
+			{identifier: 'STA-702', title: 'Open path', state: LINEAR_STATE},
+		],
+	},
+};
+const LINEAR_SUB_ISSUE = {
+	identifier: 'STA-701',
+	title: 'Trackers',
+	state: LINEAR_STATE,
+	parent: {identifier: 'STA-700', title: 'Child spaces', state: LINEAR_STATE},
+	children: {nodes: []},
+};
+
+test('linearLineage reads an issue with sub-issues as an epic', () => {
+	expect(linearLineage(LINEAR_EPIC)).toStrictEqual({
+		kind: 'epic',
+		parent: null,
+	});
+});
+
+test('linearLineage reads a sub-issue with no sub-issues of its own as an issue under its parent', () => {
+	expect(linearLineage(LINEAR_SUB_ISSUE)).toStrictEqual({
+		kind: 'issue',
+		parent: 'STA-700',
+	});
+});
+
+test('linearLineage has no answer for JSON that lists no children', () => {
+	expect(
+		linearLineage({identifier: 'STA-701', title: 'Trackers', parent: null}),
+	).toBe(null);
+});
+
+test('getIssueLineage asks linctl for the one issue', async () => {
+	const calls: string[][] = [];
+	const provider = new LinearProvider(
+		async (_cmd, args) => {
+			calls.push(args);
+			return ok(JSON.stringify(LINEAR_SUB_ISSUE));
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('STA-701')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: 'STA-700'},
+	});
+	expect(calls).toStrictEqual([['issue', 'get', 'STA-701', '--json']]);
+});
+
+test('getIssueLineage asks linctl every time, since an issue can gain sub-issues', async () => {
+	const outputs = [{...LINEAR_EPIC, children: {nodes: []}}, LINEAR_EPIC];
+	const provider = new LinearProvider(
+		async () => ok(JSON.stringify(outputs.shift())),
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('STA-700')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: null},
+	});
+	expect(await provider.getIssueLineage('STA-700')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage is unavailable when linctl keeps failing', async () => {
+	let callCount = 0;
+	const provider = new LinearProvider(
+		async () => {
+			callCount++;
+			return exited(1, 'network timeout');
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('STA-700')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(MAX_RETRIES);
+});
+
+test('getIssueLineage is unavailable without linctl, after one attempt', async () => {
+	let callCount = 0;
+	const provider = new LinearProvider(
+		async () => {
+			callCount++;
+			return NOT_FOUND;
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('STA-700')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(1);
+});
+
+test('getIssueLineage is unavailable when the JSON lists no children', async () => {
+	const provider = new LinearProvider(
+		async () => issueOutcome('STA-701'),
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('STA-701')).toStrictEqual({
+		kind: 'unavailable',
+	});
 });

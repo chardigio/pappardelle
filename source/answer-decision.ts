@@ -164,8 +164,9 @@ const FILE_HEADER =
 	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;
 // What a file prompt asks when its header is off the screen.
 const FILE_QUESTION = /^Do you want to (?:create|make this edit to|overwrite) /;
-// Answering prompts is the chef's: a call to these from a space would let
-// one agent approve another's, or its own.
+// Answering a space's prompts is its supervisor's, and resolving a hold the
+// chef's: a call to these that an agent approved would let it approve
+// another's prompt, or its own.
 const ANSWERS_PROMPTS =
 	/\b(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
@@ -510,7 +511,9 @@ export async function decideAnswer(
 		tool !== 'Bash command' &&
 		ANSWERS_PROMPTS.test(`${tool}\n${permission.command}`)
 	)
-		return held('it answers prompts for agents, which only the chef does');
+		return held(
+			"it answers prompts for agents, which only the chef or a space's supervisor does",
+		);
 	if (tool === 'Bash command') {
 		// Codex and agy can wrap a long command onto more lines with no mark, so
 		// its lines are also checked as one.

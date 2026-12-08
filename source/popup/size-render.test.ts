@@ -68,16 +68,23 @@ const pickingTracker = {
 	closeIssue: async () => true,
 } as unknown as IssueTrackerProvider;
 
-for (const cols of [30, 80]) {
-	test(`a ${cols}-column Close Space popup fits its rows and shows the whole state choice`, async () => {
+const closePopups = [30, 80].flatMap(cols =>
+	[[], ['bd-2'], ['bd-2', 'bd-3', 'bd-4']].map(childSpaces => ({
+		cols,
+		childSpaces,
+	})),
+);
+for (const {cols, childSpaces} of closePopups) {
+	test(`a ${cols}-column Close Space popup with ${childSpaces.length} child spaces fits its rows and shows the whole state choice`, async () => {
 		const spec = {
 			kind: 'close-space',
-			props: {spaceName: 'bd-1', currentIssue: null},
+			props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
 		} as const;
 		const size = popupSize(spec, {cols, rows: 80});
 		const view = await render(
 			React.createElement(CloseSpaceDialog, {
 				...spec.props,
+				area: size,
 				tracker: pickingTracker,
 				isFullHeight: true,
 				onConfirm: noop,
@@ -94,11 +101,60 @@ for (const cols of [30, 80]) {
 		});
 		const rows = view.lastFrame().split('\n');
 		expect(rows.length).toBe(size.height);
+		for (const child of childSpaces)
+			expect(
+				rows.some(row => row.includes(child)),
+				`${child} has a row`,
+			).toBe(true);
 		expect(rows.at(-3)!.includes('cancel'), 'the hint is the last row').toBe(
 			true,
 		);
 	});
 }
+
+test('a Close Space popup a short client cuts down keeps its controls and counts the child spaces it has no row for', async () => {
+	const childSpaces = Array.from({length: 9}, (_, i) => `bd-${i + 2}`);
+	const spec = {
+		kind: 'close-space',
+		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+	} as const;
+	const size = popupSize(spec, {cols: 120, rows: 16});
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			...spec.props,
+			area: size,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		{width: size.width, height: size.height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+	expect(rows.length).toBe(14);
+	expect(rows.slice(2, 12)).toStrictEqual([
+		'CloseSpace',
+		'Closespacebd-1andits9childspaces?',
+		'bd-2',
+		'bd-3',
+		'bd-4',
+		'bd-5',
+		'+5more',
+		'Issuestate:‹Closed›',
+		'Theworktreesandgitbrancheswillremainondisk.',
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+	]);
+});
 
 test('the help popup is wide enough for a custom command with soft hyphens, which OpenTUI draws a cell each', async () => {
 	const customKeybindings = [

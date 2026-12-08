@@ -1,0 +1,200 @@
+// Who supervises whom. A space opened under a parent is that parent's to
+// answer, relay and close while the parent is open, and main's otherwise.
+// Every rule about that relation is here, over one reading of it.
+
+import type {SpaceParent} from './space-parents.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+
+export type Stations = {
+	open: ReadonlySet<string>;
+	starting: ReadonlySet<string>;
+	/** Every recorded link by child key, whether its spaces are open or closed. */
+	parents: ReadonlyMap<string, SpaceParent>;
+};
+
+type Ruling<Reason> = {kind: 'allowed'} | {kind: 'refused'; reason: Reason};
+
+/** The recorded parent, while it is open. */
+export function parentOf(stations: Stations, key: string): string | null {
+	const parent = stations.parents.get(key)?.parent;
+	return parent !== undefined && stations.open.has(parent) ? parent : null;
+}
+
+/** The one space that may answer and relay a space's prompts. */
+export function supervisorOf(stations: Stations, key: string): string {
+	return parentOf(stations, key) ?? MAIN_WORKTREE_KEY;
+}
+
+/** The open spaces a supervisor covers. */
+export function stationOf(stations: Stations, supervisor: string): string[] {
+	return [...stations.open].filter(
+		key => supervisorOf(stations, key) === supervisor,
+	);
+}
+
+/**
+ * A parent's children that are open or starting. A starting child counts, or
+ * its parent could close while idow is still setting it up.
+ */
+export function childrenOf(stations: Stations, parent: string): string[] {
+	return [...stations.parents.values()]
+		.filter(
+			link =>
+				link.parent === parent &&
+				(stations.open.has(link.key) || stations.starting.has(link.key)),
+		)
+		.map(link => link.key);
+}
+
+export type LeadRefusal = 'main' | 'child';
+
+/**
+ * Whether a space may have children. Stations are one level deep, and a
+ * child stays a child while its parent is closed, since that parent may
+ * reopen.
+ */
+export function mayLeadStation(
+	stations: Stations,
+	key: string,
+): Ruling<LeadRefusal> {
+	if (key === MAIN_WORKTREE_KEY) return {kind: 'refused', reason: 'main'};
+	if (stations.parents.has(key)) return {kind: 'refused', reason: 'child'};
+	return {kind: 'allowed'};
+}
+
+/** Who runs a supervision verb: the chef, a schedule's timer, or a space's agent. */
+export type Caller =
+	| {kind: 'user'}
+	| {kind: 'timer'; id: string}
+	| {kind: 'space'; key: string};
+
+/**
+ * Whether `caller` may act for the space `key`. A space's agent acts for its
+ * own space only; the chef, a timer and main act for any.
+ */
+export function actsFor(caller: Caller, key: string): boolean {
+	return (
+		caller.kind !== 'space' ||
+		caller.key === MAIN_WORKTREE_KEY ||
+		caller.key === key
+	);
+}
+
+export type ChildAdmission = {
+	opener: Caller;
+	parent: string;
+	child: string;
+	/** Whether the child's key has a space already, open or closed. */
+	childHasSpace: boolean;
+	/** The parent of the child's issue, as the tracker reports it. */
+	trackerParent: string | null;
+};
+
+export type ChildRefusal =
+	| {kind: 'not-own-space'}
+	| {kind: 'parent-is-main'}
+	| {kind: 'parent-not-open'}
+	| {kind: 'parent-is-child'}
+	| {kind: 'child-is-parent'}
+	| {kind: 'child-of-another'; parent: string}
+	| {kind: 'already-a-space'}
+	| {kind: 'not-tracker-child'};
+
+const PARENT_REFUSALS = {
+	main: {kind: 'parent-is-main'},
+	child: {kind: 'parent-is-child'},
+} as const satisfies Record<LeadRefusal, ChildRefusal>;
+
+/**
+ * Whether `child` may open as a child space of `parent`. A child already
+ * linked to that parent is admitted without asking the tracker again, so a
+ * retry after a failed open and a reopen both pass.
+ */
+export function admitChild(
+	stations: Stations,
+	{opener, parent, child, childHasSpace, trackerParent}: ChildAdmission,
+): {kind: 'admitted'} | {kind: 'refused'; reason: ChildRefusal} {
+	const refused = (reason: ChildRefusal) =>
+		({kind: 'refused', reason}) as const;
+	if (!actsFor(opener, parent)) return refused({kind: 'not-own-space'});
+	const lead = mayLeadStation(stations, parent);
+	if (lead.kind === 'refused') return refused(PARENT_REFUSALS[lead.reason]);
+	if (!stations.open.has(parent)) return refused({kind: 'parent-not-open'});
+	if ([...stations.parents.values()].some(link => link.parent === child))
+		return refused({kind: 'child-is-parent'});
+	const link = stations.parents.get(child);
+	if (link) {
+		return link.parent === parent
+			? {kind: 'admitted'}
+			: refused({kind: 'child-of-another', parent: link.parent});
+	}
+
+	if (childHasSpace) return refused({kind: 'already-a-space'});
+	if (trackerParent !== parent) return refused({kind: 'not-tracker-child'});
+	return {kind: 'admitted'};
+}
+
+export type SettleRefusal = {kind: 'not-supervisor'; supervisor: string};
+
+/**
+ * Whether `caller` may answer or relay `target`'s prompt. The relayer of the
+ * target's open relay may still settle it after the supervisor changed: main
+ * holds a relay it asked the chef about when the child's parent reopens.
+ */
+export function maySettle(
+	caller: Caller,
+	target: string,
+	stations: Stations,
+	openRelay: {relayer: string} | null,
+): Ruling<SettleRefusal> {
+	if (caller.kind !== 'space') return {kind: 'allowed'};
+	const supervisor = supervisorOf(stations, target);
+	return caller.key === supervisor || caller.key === openRelay?.relayer
+		? {kind: 'allowed'}
+		: {kind: 'refused', reason: {kind: 'not-supervisor', supervisor}};
+}
+
+/**
+ * The space a relay run by `caller` is recorded for. The chef has no dialog
+ * of its own to mirror a prompt into, so a relay it runs is main's.
+ */
+export function relayerOf(caller: Caller): string {
+	return caller.kind === 'space' ? caller.key : MAIN_WORKTREE_KEY;
+}
+
+export type RelayRefusal =
+	| SettleRefusal
+	| {kind: 'relay-held'; relayer: string};
+
+/**
+ * Whether `caller` may relay `target`'s prompt. An open relay stays its
+ * relayer's after the supervisor changed: the chef may be answering it in
+ * that relayer's dialog, and a second relay would take the answer from it.
+ */
+export function mayRelay(
+	caller: Caller,
+	target: string,
+	stations: Stations,
+	openRelay: {relayer: string} | null,
+): Ruling<RelayRefusal> {
+	const settle = maySettle(caller, target, stations, openRelay);
+	if (settle.kind === 'refused') return settle;
+	return openRelay !== null && openRelay.relayer !== relayerOf(caller)
+		? {
+				kind: 'refused',
+				reason: {kind: 'relay-held', relayer: openRelay.relayer},
+			}
+		: {kind: 'allowed'};
+}
+
+export type HoldRefusal = {kind: 'holds-are-the-chefs'};
+
+/**
+ * Whether `caller` may approve or dismiss a hold. A hold is what leaves a
+ * space for the chef, so no parent resolves one, its own children's included.
+ */
+export function mayResolveHold(caller: Caller): Ruling<HoldRefusal> {
+	return caller.kind === 'space' && caller.key !== MAIN_WORKTREE_KEY
+		? {kind: 'refused', reason: {kind: 'holds-are-the-chefs'}}
+		: {kind: 'allowed'};
+}

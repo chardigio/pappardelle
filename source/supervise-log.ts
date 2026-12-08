@@ -5,6 +5,7 @@
 import {appendFile, mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import type {Caller} from './station.ts';
 import {DEFAULT_REPO_STATE_ROOT} from './tui-marker.ts';
 
 export type SuperviseAction =
@@ -52,17 +53,34 @@ export type HoldChangeEntry = {
 
 export type SuperviseEntry = ActionEntry | HoldEntry | HoldChangeEntry;
 
-/** The supervising agent's space, `timer:{id}`, or `user`. */
-export type Caller = string;
-
 /**
  * Who is acting, from the session's environment. The main space's session
  * has no PAPPARDELLE_SPACE, since its checkout changes branch, but every
  * space's session carries PAPPARDELLE_REPO.
  */
 export function callerFromEnv(env: NodeJS.ProcessEnv): Caller {
-	if (env['PAPPARDELLE_SPACE']) return env['PAPPARDELLE_SPACE'];
-	return env['PAPPARDELLE_REPO'] ? MAIN_WORKTREE_KEY : 'user';
+	if (env['PAPPARDELLE_SPACE'])
+		return {kind: 'space', key: env['PAPPARDELLE_SPACE']};
+	return env['PAPPARDELLE_REPO']
+		? {kind: 'space', key: MAIN_WORKTREE_KEY}
+		: {kind: 'user'};
+}
+
+/** How a log line names a caller: its space, `timer:{id}`, or `user`. */
+export function callerLabel(caller: Caller): string {
+	switch (caller.kind) {
+		case 'user': {
+			return 'user';
+		}
+
+		case 'timer': {
+			return `timer:${caller.id}`;
+		}
+
+		case 'space': {
+			return caller.key;
+		}
+	}
 }
 
 export function superviseLogPath(
@@ -74,7 +92,8 @@ export function superviseLogPath(
 
 export async function recordSupervision(
 	repo: string,
-	caller: Caller,
+	/** A caller's label, or the Pappardelle process that acted for no caller. */
+	caller: string,
 	entry: SuperviseEntry,
 	now: Date,
 	root = DEFAULT_REPO_STATE_ROOT,

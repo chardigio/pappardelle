@@ -53,6 +53,8 @@ export interface SpaceState {
 	 * (plugins/pappardelle/hooks/agent_session.py) reads it.
 	 */
 	agentProfile?: LaunchedAgentProfile;
+	/** Whether the space's agent runs the line-cook flow, coordinating an epic. */
+	lineCook?: boolean;
 }
 
 /** The agent profile an agent session was started with. */
@@ -64,10 +66,13 @@ export type LaunchedAgentProfile = {name: string; isClaude: boolean};
  */
 export type SpaceStatePatch = Omit<SpaceState, 'prLinks' | 'updatedAt'>;
 
-/** What the rail poll learns about a space. It never chooses the profile. */
+/**
+ * What the rail poll learns about a space. It never chooses the profile or
+ * the line-cook mark.
+ */
 export type RailStatusPatch = Omit<
 	SpaceStatePatch,
-	'profile' | 'issueTitle' | 'agentProfile'
+	'profile' | 'issueTitle' | 'agentProfile' | 'lineCook'
 >;
 
 /** What is recorded for one space. */

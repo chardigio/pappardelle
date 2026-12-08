@@ -19,6 +19,7 @@ import type {TrackerProviderName, VcsProviderName} from './providers/types.ts';
 import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
 import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
 import {logger} from './logger.ts';
+import type {SpaceRole} from './space-role.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
 import {
@@ -1931,6 +1932,8 @@ export const SOUS_CHEF_NAME = 'sous-chef';
 /** The user's own instructions for the sous-chef, at the main checkout's root. */
 export const SOUS_CHEF_FILE = 'SOUS-CHEF.md';
 
+const LINE_COOK_SKILL = 'line-cook';
+
 export type SousChefLaunch = {sousChef: true; prompt?: string};
 
 /**
@@ -1946,6 +1949,10 @@ export function mainSessionName(repo: string, sousChef: boolean): string {
 export type AgentLaunch = Partial<SousChefLaunch> & {
 	/** Pass the companion rules to the agents that take them at launch. */
 	rules: boolean;
+	/** What the rules tell the agent it is; a worker when absent. */
+	role?: SpaceRole;
+	/** The space a child reports to. */
+	parent?: string;
 	/**
 	 * The space's last-run agent profile when config no longer defines it, so a
 	 * new session says its conversation can't resume.
@@ -1959,6 +1966,20 @@ export function workspaceAwareAgents(
 	return config?.workspace_aware_agents === true;
 }
 
+type SkillAgent = Pick<
+	ResolvedAgentProfile,
+	'command' | 'isClaude' | 'promptArgs' | 'skillPrefix'
+>;
+
+/** The first prompt that invokes `skill`, for the CLIs that accept one. */
+function skillPrompt(
+	skill: string,
+	agentProfile?: SkillAgent,
+): {prompt?: string} {
+	if (agentProfile && !supportsSousChefPrompt(agentProfile)) return {};
+	return {prompt: `${agentProfile?.skillPrefix ?? '/'}${skill}`};
+}
+
 /**
  * How the main checkout's agent launches in sous-chef mode: under the
  * coordinator's session name, which Claude agents address with SendMessage,
@@ -1967,17 +1988,30 @@ export function workspaceAwareAgents(
  */
 export function sousChefLaunch(
 	config: PappardelleConfig | null,
-	agentProfile?: Pick<
-		ResolvedAgentProfile,
-		'command' | 'isClaude' | 'promptArgs' | 'skillPrefix'
-	>,
+	agentProfile?: SkillAgent,
 ): SousChefLaunch | undefined {
 	if (config?.sous_chef?.enabled !== true) return undefined;
-	if (agentProfile && !supportsSousChefPrompt(agentProfile)) {
-		return {sousChef: true};
-	}
-	const prefix = agentProfile?.skillPrefix ?? '/';
-	return {sousChef: true, prompt: `${prefix}${SOUS_CHEF_NAME}`};
+	return {sousChef: true, ...skillPrompt(SOUS_CHEF_NAME, agentProfile)};
+}
+
+/**
+ * How a line cook's agent launches: with the skill as its first prompt, so
+ * every launch picks its epic up from the brief. Its session keeps the space
+ * key as its name, which its children address it by.
+ */
+export function lineCookLaunch(agentProfile: SkillAgent): {prompt?: string} {
+	return skillPrompt(LINE_COOK_SKILL, agentProfile);
+}
+
+/** What a space's role adds to its agent's launch. */
+export function roleLaunch(
+	role: SpaceRole,
+	config: PappardelleConfig | null,
+	agentProfile: SkillAgent,
+): Partial<SousChefLaunch> {
+	if (role === 'sous-chef') return sousChefLaunch(config, agentProfile) ?? {};
+	if (role === 'line-cook') return lineCookLaunch(agentProfile);
+	return {};
 }
 
 /**

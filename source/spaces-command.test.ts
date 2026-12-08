@@ -509,6 +509,54 @@ test('the git summary counts commits ahead of main and the diff since the branch
 	});
 });
 
+test('a child names its open parent and is compared against the branch it started from', async () => {
+	const home = await tempHome();
+	await openSpaces(home, ['EPIC-1', 'KID-1']);
+	await stores(home).spaceParents.record({
+		key: 'KID-1',
+		parent: 'EPIC-1',
+		baseBranch: 'epic',
+	});
+	const worktree = path.join(home, '.worktrees', REPO, 'KID-1');
+	fs.mkdirSync(worktree, {recursive: true});
+	git(worktree, 'init', '-q', '-b', 'main');
+	const commit = (file: string) => {
+		fs.writeFileSync(path.join(worktree, file), 'line\n');
+		git(worktree, 'add', '.');
+		git(worktree, 'commit', '-qm', file);
+	};
+
+	commit('base.txt');
+	git(worktree, 'checkout', '-qb', 'epic');
+	commit('epic.txt');
+	git(worktree, 'checkout', '-qb', 'kid');
+	commit('kid.txt');
+
+	const space = async (name: string) => {
+		const spaces = await gather(home, {gitSummary: worktreeGitSummary});
+		return spaces.find(space => space.name === name)!;
+	};
+
+	const underParent = await space('KID-1');
+	expect(underParent.parent).toBe('EPIC-1');
+	// Against main the parent's commit would count as the child's.
+	expect(underParent.git).toStrictEqual({
+		base: 'epic',
+		ahead: 1,
+		filesChanged: 1,
+		insertions: 1,
+		deletions: 0,
+		untracked: 0,
+	});
+	const parent = await space('EPIC-1');
+	expect(parent.parent).toBe(null);
+
+	await stores(home).registry.remove('EPIC-1');
+	const orphaned = await space('KID-1');
+	expect(orphaned.parent).toBe(null);
+	expect(orphaned.git?.base).toBe('epic');
+});
+
 test('parseShortstat reads each count, singular or plural, and missing ones as 0', () => {
 	expect(
 		parseShortstat(' 3 files changed, 120 insertions(+), 45 deletions(-)'),
@@ -535,6 +583,7 @@ test('text output puts one space per line with its flags', () => {
 				status: 'waiting_for_input',
 				minutesAgo: 12,
 				tmuxSession: 'claude-r-STA-1',
+				parent: null,
 				title: 'Fix auth',
 				prUrl: null,
 				git: {

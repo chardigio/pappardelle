@@ -177,6 +177,31 @@ test('buildNewSessionArgs orders --agent-profile the way idow parses it', () => 
 	]);
 });
 
+test('buildNewSessionArgs puts --base then --line-cook after --agent-profile, where idow reads them', () => {
+	expect(
+		buildNewSessionArgs('STA-500', {
+			profileName: 'pappardelle',
+			agentProfileName: 'codex',
+			base: 'sd-epic',
+			lineCook: true,
+			inputIsIssueKey: true,
+		}),
+	).toStrictEqual([
+		'--profile',
+		'pappardelle',
+		'--agent-profile',
+		'codex',
+		'--base',
+		'sd-epic',
+		'--line-cook',
+		'--issue-key',
+		'STA-500',
+	]);
+	expect(
+		buildNewSessionArgs('STA-500', {base: 'sd-epic', inputIsIssueKey: true}),
+	).toStrictEqual(['--base', 'sd-epic', '--issue-key', 'STA-500']);
+});
+
 // ============================================================================
 // buildOpenWorkspaceArgs (pressing 'o' should open with --resume --open)
 // ============================================================================

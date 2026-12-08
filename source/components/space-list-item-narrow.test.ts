@@ -98,12 +98,14 @@ async function rowSpans({
 	boxWidth = width,
 	layout = 'single_line',
 	isSelected = false,
+	isNested = false,
 }: {
 	row: SpaceData;
 	width: number;
 	boxWidth?: number;
 	layout?: ListLayout;
 	isSelected?: boolean;
+	isNested?: boolean;
 }) {
 	const view = await render(
 		React.createElement(
@@ -114,6 +116,7 @@ async function rowSpans({
 				isSelected,
 				width,
 				layout,
+				isNested,
 			}),
 		),
 		{width: boxWidth, height: 2},
@@ -191,6 +194,38 @@ test('a row fills its width exactly and ends in its rail icons', async () => {
 
 		const keyLine = lines[0]!.map(span => span.text).join('');
 		expect(keyLine.endsWith(`${icons} `), `${label}: ${keyLine}`).toBe(true);
+	}
+});
+
+test('a nested row starts two cells in and still fills its width and ends in its rail icons', async () => {
+	const text = (spans: Array<{text: string}>) =>
+		spans.map(span => span.text).join('');
+	const indent = (line: string) => line.length - line.trimStart().length;
+	const cases = (['single_line', 'two_line'] as const).flatMap(layout =>
+		[24, 40, 60].flatMap(width =>
+			[false, true].map(isSelected => ({
+				row: space,
+				width,
+				layout,
+				isSelected,
+			})),
+		),
+	);
+	for (const options of cases) {
+		const flat = await rowSpans(options);
+		const nested = await rowSpans({...options, isNested: true});
+		const {width, layout, isSelected} = options;
+		const label = `${width} ${layout} selected=${isSelected}`;
+		for (const [index, spans] of nested.entries()) {
+			const line = text(spans);
+			expect(Bun.stringWidth(line), `${label}: ${line}`).toBe(width);
+			expect(indent(line), `${label}: ${line}`).toBe(
+				indent(text(flat[index]!)) + 2,
+			);
+			expect(inverseCells(spans), label).toBe(isSelected ? width : 0);
+		}
+
+		expect(text(nested[0]!).endsWith(' (3) ✓ '), label).toBe(true);
 	}
 });
 

@@ -15,6 +15,7 @@ type RelayRow = {
 	key: string;
 	group_id: string;
 	header: string;
+	relayer: string;
 	fingerprint: string;
 	question: string;
 	state: 'open' | 'answering' | 'answered' | 'resolved';
@@ -26,13 +27,14 @@ type RelayRow = {
 };
 
 const COLUMNS =
-	'key, group_id, header, fingerprint, question, state, since, outcome, told, created_at, dialog_ended_at';
+	'key, group_id, header, relayer, fingerprint, question, state, since, outcome, told, created_at, dialog_ended_at';
 
 function toRelay(row: RelayRow): QuestionRelay {
 	return {
 		key: row.key,
 		group: row.group_id,
 		header: row.header,
+		relayer: row.relayer,
 		fingerprint: row.fingerprint,
 		question: row.question,
 		state:
@@ -153,13 +155,14 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 		this.openDb()
 			.db.query(
 				`INSERT OR REPLACE INTO question_relays (repo, ${COLUMNS})
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				this.repo,
 				relay.key,
 				relay.group,
 				relay.header,
+				relay.relayer,
 				relay.fingerprint,
 				relay.question,
 				...stateColumns(relay.state),

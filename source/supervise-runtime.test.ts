@@ -327,6 +327,7 @@ test("a relay's answer is the one the chef gave in the space's Claude transcript
 		key: 'STA-1',
 		group: 'group',
 		header: '1',
+		relayer: 'main',
 		fingerprint: 'fingerprint',
 		question: 'Which toppings do you want?',
 		state: {kind: 'resolved', outcome: 'closed', told: false},

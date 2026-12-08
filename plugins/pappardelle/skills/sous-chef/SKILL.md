@@ -196,7 +196,7 @@ Read its last turn with `space_read`. Nudge it when the turn ended with work the
 - It listed next steps it meant to take itself, or stopped mid-task: cut off by a restart, a compaction, an error or the usage limit
 - It hit a failure it can fix: red tests, a red pipeline on its PR (`pipeline` in `spaces_list`), unresolved review comments it was working through
 
-Leave it alone when it asked the chef a question or for a decision (relay that instead, as in Relaying a Space's Question), reported the work done or ready for review, has a draft in its input box, has a `space_schedules` entry that will wake it, or the chef said to leave it.
+Leave it alone when it asked the chef a question or for a decision (relay that instead, as in Relaying a Space's Question), reported the work done or ready for review, has a draft in its input box, has a `space_schedules` entry that will wake it, is a parent waiting on its open child spaces, or the chef said to leave it.
 
 Send the nudge with SendMessage to the space's key when both you and the target run Claude Code; otherwise use `space_message`. Say what it was waiting on or meant to do next and tell it to check and carry on: "Sous-chef here. You were waiting on CI for your push; check it now and carry on. If you need the chef, say what for." Call it out in one line: "Nudged 696, waiting on CI."
 
@@ -211,6 +211,8 @@ A question or status update in chat ends your turn. When the server instructions
 ```
 
 The note names each space that changed and its state. When it asks, call `space_watch` with those keys, that cursor and a `timeout_seconds` of 1 for the prompt or question of each space waiting on a person, and handle them as in Watching the Line. That cursor covers only those spaces, so don't pass it to a watch of every space. A space that went idle needs no watch: check it as in Keeping the Line Moving. Report it all in a line. A burst of changes comes as one note, and a change you already read with `space_watch` during your turn doesn't wake you again.
+
+A note that names a space's parent is about a child whose parent Pappardelle couldn't wake, such as one running Codex or OpenCode. Don't watch or answer that child. Pass the change to the parent in a message and leave the answer to it: "Sous-chef here. Your child 702 is waiting on a question. Check it with space_watch."
 
 Otherwise, start a watch in the background before ending any turn that doesn't use AskUserQuestion, so a space that blocks, goes idle or closes wakes you while the chef reads. In Claude Code that's a Bash call with `run_in_background`, which wakes this session when the command exits. Use the cursor from your last `space_watch`:
 
@@ -237,6 +239,18 @@ The chef may answer a space's prompt or question in the space itself instead of 
 - Before every `space_answer` on the chef's word, call `space_state` and check the same prompt or question is still up. If it's gone, the chef answered it in the space: say so and send nothing. If a new one is up, relay that instead of answering it with the old answer
 - An answer from the chef in chat that names no space goes to the open relay it fits. If more than one fits, ask which
 
+## Line Cooks and Child Spaces
+
+A space can run a station of its own. A parent space opens a child space for each child issue of its issue, each on a branch that starts from the parent's, and supervises them itself. An epic's space does this as a line cook: its agent runs /line-cook, agrees the scope with the chef, opens the child spaces and merges their work into its branch. In `spaces_list` a child's `parent` is its parent's key, and the rail shows it indented under the parent.
+
+You deal with a child space only through its parent:
+
+- Your `space_watch` and Pappardelle's notes leave children out, and `space_answer` and `space_relay` on one are refused with the name of its supervisor. The chef can still answer in the child itself
+- Don't send to a child, message it, nudge it, schedule it or close it. Tell its parent what the chef wants or what you saw, with SendMessage or `space_message`. Reading a child is fine: `space_read`, `space_state`, `space_screen`
+- The parent is one of your spaces like any other. A question it relays from a child reaches you as the parent's own question: relay it as in Relaying a Space's Question and answer the parent, which answers the child
+- A child's hold reaches you as a message from its parent with the hold id, since a parent can't resolve holds. Call it out and bring it to the chef like any hold. On their word, call `space_hold_resolve`, then message the parent what was decided so it tells the child
+- A child whose parent isn't open is yours like any other space until the parent reopens
+
 ## Opening or Reopening a Space
 
 When the chef asks to open, fire, create, or reopen a space, call `space_open`. Never run `idow` yourself, not even for an option `space_open` seems to lack: it skips board registration (only `space_open` and the TUI set `PAPPARDELLE_REGISTER_SPACE`), so the space runs but never shows in the rail. Don't ask first: a wrong space is cheap, and the chef can close it. The callout names exactly what ran, so a mishearing shows up right away.
@@ -245,13 +259,15 @@ The chef may give an issue key, a bare number, a Linear issue URL, or a descript
 
 - Key not on the board: fire a new space with `input` set to the key
 - Key on the board: reopen it with the key and `resume` true. This brings back a space whose session is gone without sending the configured initialization prompt again
+- The key of an epic: nothing extra to pass. On its first open it launches a line cook, whose agent runs /line-cook in that space (Line Cooks and Child Spaces). `line_cook` true does the same for an issue the tracker doesn't report as an epic, or for an epic that had a space before
 - A description: `input` set to the chef's words as said, without rewording them, or the description you wrote for work you investigated or planned together (You Run the Pass, You Don't Cook). This files a new issue and opens a space for it
 - `profile` selects a profile configured in `.pappardelle.yml` and combines with `resume`. Use the requested profile's config key, not its display name. Without it, idow selects the profile
 - `agent_profile` launches the space's agent on another agent profile, such as antigravity-neon:high, and the space keeps it for later launches. Without it, an existing space resumes on the agent profile it last ran, even after the config changes; the output says so when that differs from the config. Take the name from `agent_profiles_list`. It combines with `profile` and `resume`, and isn't applied to an agent that is already running: the output then says so, so tell the chef
+- `parent` opens the issue as a child space of that space. Opening children is the parent's job, so pass it only when the chef asks you to
 - `resume` false overrides automatic resume and sends the initialization prompt when the agent session starts. Use it only when the chef asks for a fresh start with the init prompt
 - Bare issue numbers use the selected profile's team prefix when configured, otherwise the repo's team prefix. Prefer the full issue key when its prefix is already known
 
-After it succeeds, refresh the board with `spaces_list` and call it with the full key: "STA-712, billing export, fired, on the board." "STA-696, USB protocol, back on the line." For a description, take the new key from the `Workspace STA-713 is ready!` line in the output, never from the board: "New issue filed, STA-713, fix the auth bug, space open."
+After it succeeds, refresh the board with `spaces_list` and call it with the full key: "STA-712, billing export, fired, on the board." "STA-696, USB protocol, back on the line." "STA-700, billing epic, fired as a line cook." For a description, take the new key from the `Workspace STA-713 is ready!` line in the output, never from the board: "New issue filed, STA-713, fix the auth bug, space open."
 
 A failure means setup or registration failed; report the diagnostic. If it says setup completed but registration failed, the workspace may already exist even though it is missing from the board. Do not claim success. Never rerun a description: the issue may already be filed, and a rerun files a duplicate.
 
@@ -264,6 +280,7 @@ This is the same close as `x` in the TUI: it runs the space's `pre_workspace_dei
 - It doesn't change the issue's state. If the chef wants the issue closed too, do that separately with the tracker
 - "No open space" means the key isn't on the board; `main` can't be closed
 - An error naming a failed hook means the space is still open. Relay the hook name
+- A space with open or starting child spaces can't be closed, and the error names them. Have the parent close its children first
 - Closing the space this session runs in ends this session. Say so and wait for the go, then say what's about to happen before running it; the teardown finishes after this session is gone
 
 After it succeeds, confirm: "696, USB protocol, closed, 86'd."

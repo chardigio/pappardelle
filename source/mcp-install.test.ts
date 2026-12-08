@@ -90,7 +90,7 @@ test('Codex approves each auto-approved tool and keeps the rest of its config', 
 		).toBe(true);
 	}
 
-	expect(config.includes('tools.space_close')).toBe(false);
+	expect(config.includes('tools.space_hold_resolve')).toBe(false);
 });
 
 test('running it again adds no duplicate Codex tables or agy rules', async () => {

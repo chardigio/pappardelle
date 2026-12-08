@@ -31,6 +31,9 @@ import {useAttentionFrame} from '../animation-clock.ts';
 /** Cells of highlight kept at each end of a row. */
 export const ROW_PADDING_CELLS = 1;
 
+/** Cells a child space's row starts in from its parent's. */
+const NESTED_INDENT_CELLS = 2;
+
 interface Props {
 	space: SpaceData;
 	isSelected: boolean;
@@ -40,6 +43,8 @@ interface Props {
 	label?: string;
 	/** The agent finished a turn the user hasn't looked at (an unread space). */
 	isUnread?: boolean;
+	/** The row of a child space, listed under its parent. */
+	isNested?: boolean;
 	onSelect?: (name: string) => void;
 }
 
@@ -66,6 +71,7 @@ function SpaceListItem({
 	layout,
 	label,
 	isUnread = false,
+	isNested = false,
 	onSelect,
 }: Props) {
 	const handleClick = (event: MouseEvent) => {
@@ -138,7 +144,8 @@ function SpaceListItem({
 
 	// A highlighted cell at each end keeps the emoji and the rail icons off the
 	// edges of the selection bar.
-	const contentWidth = Math.max(0, width - 2 * ROW_PADDING_CELLS);
+	const leftPadCells = ROW_PADDING_CELLS + (isNested ? NESTED_INDENT_CELLS : 0);
+	const contentWidth = Math.max(0, width - leftPadCells - ROW_PADDING_CELLS);
 
 	// The status icon must stay visible like the rail icons do, so on a rail
 	// too narrow for the emoji, the status icon and the rail icons together,
@@ -216,12 +223,13 @@ function SpaceListItem({
 	// highlight to them, and gives way first when the row is narrower than
 	// `width`. Spaces past the room it is given are clipped.
 	const filler = <span {...gap}>{' '.repeat(width)}</span>;
-	const edgePad = <span {...gap}>{' '.repeat(ROW_PADDING_CELLS)}</span>;
+	const leftPad = <span {...gap}>{' '.repeat(leftPadCells)}</span>;
+	const rightPad = <span {...gap}>{' '.repeat(ROW_PADDING_CELLS)}</span>;
 	const titleSpan = <span {...paint({dim: true})}>{truncatedTitle}</span>;
 
 	const left = (
 		<text flexGrow={1} flexShrink={1} minWidth={0} wrapMode="none" height={1}>
-			{edgePad}
+			{leftPad}
 			{keyLineEmoji ? (
 				<span {...gap}>
 					{emojiNeedsSeparator ? `${keyLineEmoji} ` : keyLineEmoji}
@@ -285,7 +293,7 @@ function SpaceListItem({
 					</span>
 				</>
 			) : null}
-			{edgePad}
+			{rightPad}
 		</text>
 	);
 
@@ -316,7 +324,7 @@ function SpaceListItem({
 					wrapMode="none"
 					height={1}
 				>
-					<span {...gap}>{' '.repeat(ROW_PADDING_CELLS + twoLineIndent)}</span>
+					<span {...gap}>{' '.repeat(leftPadCells + twoLineIndent)}</span>
 					{inlineTitle ? null : titleSpan}
 					{filler}
 				</text>

@@ -47,6 +47,7 @@ export default function PopupRoot({spec, actions, width, height}: Props) {
 					<CloseSpaceDialog
 						isFullHeight
 						{...spec.props}
+						area={{width, height}}
 						onConfirm={async choice => actions.confirm({choice})}
 						onCancel={actions.cancel}
 					/>

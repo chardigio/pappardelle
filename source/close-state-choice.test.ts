@@ -5,6 +5,8 @@ import {
 	buildStateChoices,
 	choiceKey,
 	choiceLabel,
+	closeChildRows,
+	closeSpaceContent,
 	cycleChoice,
 	defaultChoiceKey,
 	type StateChoice,
@@ -138,4 +140,43 @@ test('the current status is offered only as Leave', () => {
 		'Deferred',
 		'Leave as In Progress',
 	]);
+});
+
+test('closing a space with no children asks about it alone', () => {
+	expect(closeSpaceContent('STA-1', [])).toMatchObject({
+		message: 'Close space STA-1?',
+		detail: 'The worktree and git branch will remain on disk.',
+		processingMessage: 'Closing space STA-1…',
+	});
+});
+
+test('closing a parent says how many child spaces close with it', () => {
+	expect(closeSpaceContent('STA-1', ['STA-2'])).toMatchObject({
+		message: 'Close space STA-1 and its 1 child space?',
+		detail: 'The worktrees and git branches will remain on disk.',
+		processingMessage: 'Closing space STA-1 and its 1 child space…',
+	});
+	expect(closeSpaceContent('STA-1', ['STA-2', 'STA-3', 'STA-4'])).toMatchObject(
+		{
+			message: 'Close space STA-1 and its 3 child spaces?',
+			processingMessage: 'Closing space STA-1 and its 3 child spaces…',
+		},
+	);
+});
+
+test('every child space has a row when the rows are there', () => {
+	expect(closeChildRows(3, 3)).toStrictEqual({kind: 'all'});
+	expect(closeChildRows(8, 3)).toStrictEqual({kind: 'all'});
+	expect(closeChildRows(0, 0)).toStrictEqual({kind: 'all'});
+});
+
+test('child spaces that do not fit give their last row to a count of the rest', () => {
+	expect(closeChildRows(5, 9)).toStrictEqual({kind: 'some', shown: 4, more: 5});
+	expect(closeChildRows(2, 3)).toStrictEqual({kind: 'some', shown: 1, more: 2});
+	expect(closeChildRows(1, 2)).toStrictEqual({kind: 'some', shown: 0, more: 2});
+});
+
+test('with no row to spare no child space is listed', () => {
+	expect(closeChildRows(0, 2)).toStrictEqual({kind: 'none'});
+	expect(closeChildRows(-1, 2)).toStrictEqual({kind: 'none'});
 });
