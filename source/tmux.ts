@@ -1,16 +1,22 @@
 // Tmux session attachment for pappardelle
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
-import {execFile, spawn, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
-import {promisify} from 'node:util';
+import {
+	commandFailedMessage,
+	failedOutcome,
+	failedStderr,
+	readProcess,
+	runProcess,
+	succeeded,
+	type ProcessOutcome,
+} from './subprocess.ts';
 import {tmuxArgv} from './tmux-argv.ts';
-
-const execFileAsync = promisify(execFile);
 
 export type AsyncTmuxRunner = (args: string[]) => Promise<string>;
 
@@ -22,14 +28,11 @@ export const TMUX_SERVER_CWD = homedir();
 const tmuxTimeoutMs = (args: string[]) =>
 	args.includes('new-session') || args.includes('wait-for') ? 10_000 : 5000;
 
-const runTmuxProcess: AsyncTmuxRunner = async args => {
-	const {stdout} = await execFileAsync('tmux', tmuxArgv(args), {
+const runTmuxProcess: AsyncTmuxRunner = async args =>
+	readProcess('tmux', tmuxArgv(args), {
 		cwd: TMUX_SERVER_CWD,
-		encoding: 'utf-8',
-		timeout: tmuxTimeoutMs(args),
+		timeoutMs: tmuxTimeoutMs(args),
 	});
-	return stdout;
-};
 
 // One control-mode client per tmux server, keyed by the socket flags a call
 // carries. A server that refuses one is left to processes.
@@ -881,20 +884,17 @@ function watchChannel(
 	onSignal: () => Promise<void> | void,
 ): () => void {
 	let stopped = false;
-	let waiter: ReturnType<typeof spawn> | undefined;
-	const waitForSignal = async () =>
-		new Promise<boolean>(resolve => {
-			waiter = spawn('tmux', tmuxArgv(['wait-for', channel]), {
+	let waiter: AbortController | undefined;
+	const waitForSignal = async () => {
+		waiter = new AbortController();
+		return succeeded(
+			await runProcess('tmux', tmuxArgv(['wait-for', channel]), {
 				cwd: TMUX_SERVER_CWD,
-				stdio: 'ignore',
-			});
-			waiter.once('error', () => {
-				resolve(false);
-			});
-			waiter.once('exit', code => {
-				resolve(code === 0);
-			});
-		});
+				output: 'ignore',
+				signal: waiter.signal,
+			}),
+		);
+	};
 
 	const follow = async (): Promise<void> => {
 		if (stopped) return;
@@ -911,7 +911,7 @@ function watchChannel(
 	void follow();
 	return () => {
 		stopped = true;
-		waiter?.kill();
+		waiter?.abort();
 	};
 }
 
@@ -1123,17 +1123,8 @@ async function innerClientTtys(run: AsyncTmuxRunner): Promise<Set<string>> {
 		);
 		return new Set(output.trim().split('\n'));
 	} catch (err) {
-		const error = err as NodeJS.ErrnoException & {
-			stderr?: string;
-			killed?: boolean;
-			signal?: string;
-		};
-		if (
-			typeof error.code === 'number' &&
-			!error.killed &&
-			!error.signal &&
-			SERVER_GONE.test(error.stderr ?? '')
-		)
+		const failure = failedOutcome(err);
+		if (failure?.kind === 'exited' && SERVER_GONE.test(failure.stderr))
 			return new Set();
 		throw err;
 	}
@@ -1224,25 +1215,20 @@ export async function innerKillSession(
 		log.info(`Killed inner session: ${sessionName}`);
 		return {kind: 'killed'};
 	} catch (err) {
-		const error = err as NodeJS.ErrnoException & {
-			stderr?: string;
-			signal?: string;
-			killed?: boolean;
-		};
-		const answered =
-			typeof error.code === 'number' && !error.signal && !error.killed;
+		const answered = failedOutcome(err)?.kind === 'exited';
+		const said = failedStderr(err);
 		// Only tmux's explicit missing-target/server errors mean the session is gone.
 		if (
 			answered &&
-			(SERVER_GONE.test(error.stderr ?? '') ||
-				/^(?:can't find session:|no current target)/m.test(error.stderr ?? ''))
+			(SERVER_GONE.test(said) ||
+				/^(?:can't find session:|no current target)/m.test(said))
 		)
 			return {kind: 'killed'};
 		log.error(
 			`Failed to kill inner session ${sessionName}`,
 			err instanceof Error ? err : undefined,
 		);
-		const reason = `tmux kill-session ${sessionName}: ${error.stderr?.trim() || error.message}`;
+		const reason = `tmux kill-session ${sessionName}: ${said.trim() || (err as Error).message}`;
 		// tmux that never ran or never answered could not be asked.
 		return answered ? {kind: 'failed', reason} : {kind: 'unavailable', reason};
 	}
@@ -1270,6 +1256,35 @@ export type SendTmuxRunner = (
 	args: readonly string[],
 	input?: string,
 ) => TmuxResult | Promise<TmuxResult>;
+
+/** What a `tmux` process answered, as the tmux runners report it. */
+export function tmuxResult(outcome: ProcessOutcome): TmuxResult {
+	switch (outcome.kind) {
+		case 'exited': {
+			return {
+				status: outcome.code,
+				stdout: outcome.stdout,
+				stderr: outcome.stderr,
+			};
+		}
+
+		case 'not-found':
+		case 'spawn-failed': {
+			return {
+				error: new Error(commandFailedMessage('tmux', [], outcome)),
+				status: null,
+				stdout: '',
+				stderr: '',
+			};
+		}
+
+		case 'signaled':
+		case 'timed-out':
+		case 'output-too-large': {
+			return {status: null, stdout: outcome.stdout, stderr: outcome.stderr};
+		}
+	}
+}
 
 export function tmuxFailure(result: TmuxResult): string {
 	return (
@@ -2317,26 +2332,17 @@ async function runSetup(
 	try {
 		return {ok: true, stdout: await runTmux(args), stderr: ''};
 	} catch (error) {
-		const failed = error as {stdout?: string; stderr?: string};
-		return {
-			ok: false,
-			stdout: failed.stdout ?? '',
-			stderr: failed.stderr ?? String(error),
-		};
+		const failure = failedOutcome(error);
+		return failure && 'stdout' in failure
+			? {ok: false, stdout: failure.stdout, stderr: failure.stderr}
+			: {ok: false, stdout: '', stderr: String(error)};
 	}
 }
 
 function isMissingSessionError(err: unknown): boolean {
-	const error = err as NodeJS.ErrnoException & {
-		stderr?: string;
-		signal?: string;
-		killed?: boolean;
-	};
 	return (
-		typeof error.code === 'number' &&
-		!error.signal &&
-		!error.killed &&
-		/^can't find (?:session|client):/m.test(error.stderr ?? '')
+		failedOutcome(err)?.kind === 'exited' &&
+		/^can't find (?:session|client):/m.test(failedStderr(err))
 	);
 }
 
@@ -2725,8 +2731,7 @@ export async function showInViewers(
 					cause: agentAttachment.reason,
 				});
 			if (companionAttachment.status === 'rejected') {
-				const {stderr} = companionAttachment.reason as {stderr?: string};
-				if (!PANE_GONE.test(stderr ?? ''))
+				if (!PANE_GONE.test(failedStderr(companionAttachment.reason)))
 					throw new Error('Companion attachment failed', {
 						cause: companionAttachment.reason,
 					});
@@ -4251,13 +4256,10 @@ export async function getMainWorktreeInfo(): Promise<{
 		//   branch refs/heads/master
 		//
 		// The first block is always the main worktree.
-		const {stdout} = await execFileAsync(
+		const stdout = await readProcess(
 			'git',
 			['worktree', 'list', '--porcelain'],
-			{
-				encoding: 'utf-8',
-				timeout: 5000,
-			},
+			{timeoutMs: 5000},
 		);
 
 		const lines = stdout.split('\n');

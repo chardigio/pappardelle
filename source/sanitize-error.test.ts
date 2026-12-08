@@ -1,9 +1,7 @@
 import {test, expect} from 'bun:test';
+import {exitError} from '../test/helpers/process-error.ts';
 import {MAX_CHARS, sanitizeSubprocessError} from './sanitize-error.ts';
 
-// Mimics what `promisify(execFile)` produces on rejection: an Error with
-// `message = "Command failed: <full cmd>\n<stderr>"` plus `stdout`/`stderr`
-// properties on the error object.
 function makeExecFileError({
 	command,
 	stderr,
@@ -11,15 +9,7 @@ function makeExecFileError({
 	command: string;
 	stderr: string;
 }): Error {
-	const err = new Error(`Command failed: ${command}\n${stderr}`) as Error & {
-		stdout: string;
-		stderr: string;
-		code: number;
-	};
-	err.stdout = '';
-	err.stderr = stderr;
-	err.code = 1;
-	return err;
+	return exitError(stderr, 1, command);
 }
 
 test('prefers err.stderr when present', () => {
@@ -58,10 +48,10 @@ test('falls back to err.message when stderr is missing', () => {
 });
 
 test('falls back to err.message when stderr is empty/whitespace', () => {
-	const err = new Error('something broke') as Error & {stderr: string};
-	err.stderr = '   \n  ';
-	const sanitized = sanitizeSubprocessError(err);
-	expect(sanitized.message).toBe('something broke');
+	const sanitized = sanitizeSubprocessError(
+		makeExecFileError({command: 'gh api graphql', stderr: '   \n  '}),
+	);
+	expect(sanitized.message).toBe('Command failed: gh api graphql');
 });
 
 test('strips the "Command failed: <cmd>" prefix line on fallback', () => {

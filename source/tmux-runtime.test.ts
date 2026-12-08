@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {expect, test} from 'bun:test';
 import path from 'node:path';
 import {companionPanesContract} from '../test/helpers/companion-panes-contract.ts';
+import {notFoundError} from '../test/helpers/process-error.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {runtimeContract} from '../test/helpers/runtime-contract.ts';
 import {
@@ -30,7 +31,7 @@ import {tmuxRuntime} from './tmux-runtime.ts';
 
 /** tmux as it fails when it is not installed. */
 const missingTmux: AsyncTmuxRunner = async () => {
-	throw Object.assign(new Error('spawn tmux ENOENT'), {code: 'ENOENT'});
+	throw notFoundError('tmux');
 };
 
 async function tmuxHarness() {

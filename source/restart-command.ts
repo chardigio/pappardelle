@@ -2,7 +2,6 @@ import type {TerminalBackend} from './backend-port.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {listKnownRepos} from './state-db.ts';
 import {cliFilePath} from './runtime.ts';
-import {spawn} from 'node:child_process';
 import {homedir} from 'node:os';
 import {
 	attachOuterSession,
@@ -16,6 +15,7 @@ import {
 	type OuterTmuxRunner,
 } from './tmux.ts';
 import {shellQuote} from './shell-quote.ts';
+import {startDetached} from './subprocess.ts';
 import {
 	listRunningTuis,
 	listSessionNames,
@@ -229,11 +229,9 @@ export function defaultRestartCommandDeps(): RestartCommandDeps {
 					['tmux', ...tmuxArgv(argv)].map(arg => shellQuote(arg)).join(' '),
 				)
 				.join('; ');
-			spawn('/bin/sh', ['-c', script], {
-				detached: true,
-				stdio: 'ignore',
+			startDetached('/bin/sh', ['-c', script], {
 				env: defaultServerTmuxEnv(process.env),
-			}).unref();
+			});
 		},
 		isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 		async confirm(question) {

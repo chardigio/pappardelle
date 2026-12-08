@@ -1,4 +1,3 @@
-import {execFile, spawn} from 'node:child_process';
 import {
 	closeSync,
 	existsSync,
@@ -14,7 +13,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import tty from 'node:tty';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
-import {processFailure, runProcess} from '../subprocess.ts';
+import {
+	ProcessError,
+	processFailure,
+	runProcess,
+	succeeded,
+} from '../subprocess.ts';
 import type {ClientSize, PopupSize} from './size.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
@@ -85,28 +89,24 @@ export async function findPopupClient(): Promise<PopupClient> {
 	};
 	const pane = process.env['TMUX_PANE'];
 	if (!pane) return {args: [], size: fallback};
-	return new Promise(resolve => {
-		execFile(
-			'tmux',
-			tmuxArgv([
-				'display-message',
-				'-p',
-				'#{client_control_mode}\t#{client_width}\t#{client_height}',
-				';',
-				'list-clients',
-				'-t',
-				pane,
-				'-F',
-				'#{client_control_mode}\t#{client_activity}\t#{client_tty}\t#{client_width}\t#{client_height}',
-			]),
-			{encoding: 'utf8', timeout: 2000},
-			(error, stdout) => {
-				resolve(
-					error ? {args: [], size: fallback} : popupClient(stdout, fallback),
-				);
-			},
-		);
-	});
+	const listed = await runProcess(
+		'tmux',
+		tmuxArgv([
+			'display-message',
+			'-p',
+			'#{client_control_mode}\t#{client_width}\t#{client_height}',
+			';',
+			'list-clients',
+			'-t',
+			pane,
+			'-F',
+			'#{client_control_mode}\t#{client_activity}\t#{client_tty}\t#{client_width}\t#{client_height}',
+		]),
+		{timeoutMs: 2000},
+	);
+	return succeeded(listed)
+		? popupClient(listed.stdout, fallback)
+		: {args: [], size: fallback};
 }
 
 export function buildPopupReadyScript(
@@ -213,7 +213,7 @@ function closePopupOnClient(client: string[]): void {
 	void runProcess('tmux', tmuxArgv(['display-popup', ...client, '-C']), {
 		timeoutMs: 2000,
 	}).then(result => {
-		if (result.kind !== 'exited' || result.code !== 0)
+		if (!succeeded(result))
 			log.warn(`display-popup -C failed: ${processFailure(result)}`);
 	});
 }
@@ -239,24 +239,19 @@ export async function openPopupTerminal(
 	const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-popup-'));
 	const readyPath = path.join(dir, 'ready');
 	let isPopupOpen = true;
-	const closed = new Promise<void>(resolve => {
-		const popup = spawn(
-			'tmux',
-			tmuxArgv(
-				buildDisplayPopupArgs({readyPath, size, ownerPid: process.pid, client}),
-			),
-			{stdio: 'ignore'},
-		);
-		popup.on('error', error => {
-			log.warn('display-popup failed', error);
-			isPopupOpen = false;
-			resolve();
-		});
-		popup.on('exit', () => {
-			isPopupOpen = false;
-			resolve();
-		});
+	const args = buildDisplayPopupArgs({
+		readyPath,
+		size,
+		ownerPid: process.pid,
+		client,
 	});
+	const closed = runProcess('tmux', tmuxArgv(args), {output: 'ignore'}).then(
+		popup => {
+			if (popup.kind === 'not-found' || popup.kind === 'spawn-failed')
+				log.warn('display-popup failed', new ProcessError('tmux', args, popup));
+			isPopupOpen = false;
+		},
+	);
 
 	try {
 		const ready = await waitForPopupReady(dir, readyPath, closed, () => {

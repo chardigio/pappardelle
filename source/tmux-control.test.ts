@@ -7,6 +7,7 @@ import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
+import {failedOutcome, failedStderr} from './subprocess.ts';
 import {
 	ControlClientNeverStarted,
 	TmuxControlClient,
@@ -106,10 +107,8 @@ tmuxTest(
 		const failure = await rejectionOf(
 			run(['has-session', '-t', '=no-such-session:']),
 		);
-		expect(failure).toMatchObject({code: 1, killed: false, signal: null});
-		expect((failure as unknown as {stderr: string}).stderr).toMatch(
-			/^can't find session:/m,
-		);
+		expect(failedOutcome(failure)).toMatchObject({kind: 'exited', code: 1});
+		expect(failedStderr(failure)).toMatch(/^can't find session:/m);
 		// A conditional's own commands answer as part of the list that ran it.
 		expect(
 			await run([
@@ -136,7 +135,7 @@ tmuxTest(
 				'=no-such-session:',
 			]),
 		);
-		expect((partial as unknown as {stdout: string}).stdout).toBe('before\n');
+		expect(failedOutcome(partial)).toMatchObject({stdout: 'before\n'});
 		// The queue keeps answering after a failure.
 		expect(await run(['show-option', '-gqv', '@probe'])).toBe(`${awkward}\n`);
 	},

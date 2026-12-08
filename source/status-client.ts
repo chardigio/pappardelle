@@ -1,13 +1,13 @@
 // A process's connection to the status daemon: a copy of the daemon's state
 // kept current by its pushes, and the way to send it status.
 
-import {spawn} from 'node:child_process';
 import net from 'node:net';
 import type {ClaudeSessionState} from './claude-status.ts';
 import {createLogger} from './logger.ts';
 import type {ProgramStatusSnapshot} from './program-status-monitor.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {SnapshotIndex} from './snapshot-index.ts';
+import {ProcessError, startDetached} from './subprocess.ts';
 import {
 	LineReader,
 	backgroundTimers,
@@ -67,16 +67,14 @@ export function spawnStatusDaemon(
 		'--internal-status-daemon',
 		'status-daemon-cli',
 	);
-	const daemon = spawn(command!, [...args, socketPath], {
-		detached: true,
-		stdio: 'ignore',
-		env,
-	});
-	daemon.on('error', error => {
-		log.warn('Cannot start the status daemon', error);
-	});
-	daemon.unref();
-	return daemon.pid;
+	const daemonArgs = [...args, socketPath];
+	const daemon = startDetached(command!, daemonArgs, {env});
+	if (daemon.kind === 'started') return daemon.process.pid;
+	log.warn(
+		'Cannot start the status daemon',
+		new ProcessError(command!, daemonArgs, daemon),
+	);
+	return undefined;
 }
 
 /** Resolve at the first change `watch` reports, or after `ms`. */

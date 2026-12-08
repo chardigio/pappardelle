@@ -1,6 +1,6 @@
-import {spawn} from 'node:child_process';
 import type {PopupHost} from '../backend-port.ts';
 import {createLogger, type LogEntry} from '../logger.ts';
+import {ProcessError, runProcess} from '../subprocess.ts';
 import type {ConfirmPayload, PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
 import {
@@ -118,35 +118,31 @@ export async function runCommandPopup(
 	}
 
 	const client = await findPopupClient();
-	return new Promise(resolve => {
-		const popup = spawn(
-			'tmux',
-			tmuxArgv([
-				'display-popup',
-				...client.args,
-				'-EE',
-				'-w',
-				'90%',
-				'-h',
-				'90%',
-				'-T',
-				title,
-				'-d',
-				cwd,
-				'-e',
-				`PATH=${process.env['PATH'] ?? ''}`,
-				command,
-			]),
-			{stdio: 'ignore'},
+	const args = [
+		'display-popup',
+		...client.args,
+		'-EE',
+		'-w',
+		'90%',
+		'-h',
+		'90%',
+		'-T',
+		title,
+		'-d',
+		cwd,
+		'-e',
+		`PATH=${process.env['PATH'] ?? ''}`,
+		command,
+	];
+	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
+	if (popup.kind === 'not-found' || popup.kind === 'spawn-failed') {
+		log.warn(
+			`Popup for ${title} failed to open`,
+			new ProcessError('tmux', args, popup),
 		);
-		popup.on('error', error => {
-			log.warn(`Popup for ${title} failed to open`, error);
-			resolve(undefined);
-		});
-		popup.on('exit', code => {
-			resolve(code ?? undefined);
-		});
-	});
+	}
+
+	return popup.kind === 'exited' ? popup.code : undefined;
 }
 
 function popupTitle(spec: PopupSpec): string {

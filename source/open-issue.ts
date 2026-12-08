@@ -1,6 +1,6 @@
-import {spawn} from 'node:child_process';
 import {createIssueTracker} from './providers/index.ts';
 import type {IssueTrackerProvider} from './providers/types.ts';
+import {startDetached} from './subprocess.ts';
 
 /** The slice of the provider this needs, so callers can stub it in tests. */
 type OpenableTracker = Pick<IssueTrackerProvider, 'buildIssueUrl'> &
@@ -20,10 +20,7 @@ export interface OpenIssueResult {
 }
 
 function launchBrowser(url: string): void {
-	const child = spawn('open', [url], {detached: true, stdio: 'ignore'});
-
-	child.on('error', () => {});
-	child.unref();
+	startDetached('open', [url]);
 }
 
 /**

@@ -6,8 +6,9 @@
 // handed to a herdr client showing it. A second `pappardelle` in the same repo
 // finds the workspace by its label instead of stacking a duplicate beside it.
 
-import {spawn, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import type {Failed} from '../backend-port.ts';
+import {startDetached} from '../subprocess.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	describeFailure,
@@ -242,31 +243,22 @@ export function herdrServerStarter({
 }): () => Promise<ServerStart> {
 	return async () => {
 		const sessionArgs = session ? ['--session', session] : [];
-		const spawned = await new Promise<ServerStart>(resolve => {
-			const server = spawn('herdr', [...sessionArgs, 'server'], {
-				detached: true,
-				stdio: 'ignore',
-				env: serverEnv(env),
-			});
-			server.once('error', (error: NodeJS.ErrnoException) => {
-				resolve(
-					error.code === 'ENOENT'
-						? {kind: 'not-installed'}
-						: {kind: 'failed', reason: `herdr server: ${error.message}`},
-				);
-			});
-			server.once('spawn', () => {
-				server.unref();
-				resolve({kind: 'started'});
-			});
+		const server = startDetached('herdr', [...sessionArgs, 'server'], {
+			env: serverEnv(env),
 		});
-		if (spawned.kind !== 'started') return spawned;
+		if (server.kind === 'not-found') return {kind: 'not-installed'};
+		if (server.kind === 'spawn-failed') {
+			return {
+				kind: 'failed',
+				reason: `herdr server: ${server.error.message}`,
+			};
+		}
 
 		const deadline = now() + SERVER_START_WAIT_MS;
 		while (now() < deadline) {
 			const answered = await rpc('workspace.list', {});
 			if (answered.ok || answered.failure.kind !== 'server_not_running')
-				return spawned;
+				return {kind: 'started'};
 			await sleep(SERVER_START_POLL_MS);
 		}
 

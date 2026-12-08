@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import {test, expect} from 'bun:test';
+import {notFoundError} from '../test/helpers/process-error.ts';
 import {
 	BeadsProvider,
 	MAX_RETRIES,
@@ -16,12 +17,6 @@ import {
 import {unwrapBeadsJson} from './providers/beads-json.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
 import {clearRecentErrors, getRecentErrors} from './logger.ts';
-
-function makeEnoentError(): Error & {code: string} {
-	const err = new Error('spawn bd ENOENT') as Error & {code: string};
-	err.code = 'ENOENT';
-	return err;
-}
 
 // No-op sleep so tests don't wait
 const noopSleep: SleepFn = async () => {};
@@ -264,7 +259,7 @@ test('getIssue gives up after MAX_RETRIES', async () => {
 });
 
 test('a missing bd binary disables the provider instead of retrying', async () => {
-	const {provider, calls} = providerReturning(makeEnoentError());
+	const {provider, calls} = providerReturning(notFoundError('bd'));
 	expect(await provider.getIssue('sddamico-hic')).toBe(null);
 	expect(await provider.getIssue('sddamico-other')).toBe(null);
 	// One attempt total: ENOENT is sticky, and no retry can fix it.
@@ -512,7 +507,7 @@ test('unreachableReadyStatuses flags statuses bd ready never returns', () => {
 });
 
 test('searchAssignedIssues returns nothing when bd is missing', async () => {
-	const {provider} = providerReturning(makeEnoentError());
+	const {provider} = providerReturning(notFoundError('bd'));
 	expect(await provider.searchAssignedIssues(undefined, [])).toStrictEqual([]);
 });
 
@@ -538,7 +533,7 @@ test('listReadyIssues keeps every row bd ready returns', async () => {
 });
 
 test('listReadyIssues returns nothing when bd is missing', async () => {
-	const {provider} = providerReturning(makeEnoentError());
+	const {provider} = providerReturning(notFoundError('bd'));
 	expect(await provider.listReadyIssues()).toStrictEqual([]);
 });
 
@@ -580,7 +575,7 @@ test('closeIssue drops the cached copy so the next read comes from bd', async ()
 	const {provider} = providerReturning(
 		JSON.stringify([OPEN_ISSUE]),
 		'',
-		makeEnoentError(),
+		notFoundError('bd'),
 	);
 	await provider.getIssue('sddamico-hic');
 	await provider.closeIssue('sddamico-hic');
@@ -596,7 +591,7 @@ test('closeIssue reports failure when bd fails', async () => {
 });
 
 test('closeIssue reports failure when bd is missing', async () => {
-	const {provider} = providerReturning(makeEnoentError());
+	const {provider} = providerReturning(notFoundError('bd'));
 	expect(await provider.closeIssue('sddamico-hic')).toBe(false);
 });
 
@@ -626,7 +621,7 @@ test('claimIssue drops the cached copy so the next read sees in_progress', async
 	const {provider} = providerReturning(
 		JSON.stringify([OPEN_ISSUE]),
 		'',
-		makeEnoentError(),
+		notFoundError('bd'),
 	);
 	await provider.getIssue('sddamico-hic');
 	await provider.claimIssue('sddamico-hic');
@@ -642,7 +637,7 @@ test('claimIssue reports failure when bd fails', async () => {
 });
 
 test('claimIssue reports failure when bd is missing', async () => {
-	const {provider} = providerReturning(makeEnoentError());
+	const {provider} = providerReturning(notFoundError('bd'));
 	expect(await provider.claimIssue('sddamico-hic')).toBe(false);
 });
 
@@ -672,7 +667,7 @@ test('createComment retries then reports failure', async () => {
 });
 
 test('createComment gives up immediately when bd is missing', async () => {
-	const {provider, calls} = providerReturning(makeEnoentError());
+	const {provider, calls} = providerReturning(notFoundError('bd'));
 	expect(await provider.createComment('bd-a1b2', 'body')).toBe(false);
 	expect(calls.length).toBe(1);
 });
@@ -732,7 +727,7 @@ test('a row bd spells differently is cached under the key we asked for', async (
 	// answered null forever, so the row never stopped saying "Loading…".
 	const {provider, calls} = providerReturning(
 		JSON.stringify([OPEN_ISSUE]),
-		makeEnoentError(),
+		notFoundError('bd'),
 	);
 
 	const fetched = await provider.getIssue('SDDAMICO-HIC');
@@ -839,7 +834,7 @@ test('setIssueState reports a failed write', async () => {
 		),
 	).toBe(false);
 	expect(
-		await providerReturning(makeEnoentError()).provider.setIssueState(
+		await providerReturning(notFoundError('bd')).provider.setIssueState(
 			'bd-1',
 			'deferred',
 		),

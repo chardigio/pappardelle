@@ -31,6 +31,7 @@ import {
 	type SpaceIdentity,
 	type SpaceIdentityDao,
 } from './space-identity.ts';
+import {failedOutcome} from './subprocess.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	cleanupOrphanedInnerSessions,
@@ -366,8 +367,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			);
 		} catch (error) {
 			// tmux exits with a code when the session or the server is not there.
-			const {code} = error as {code?: unknown};
-			return typeof code === 'number'
+			return failedOutcome(error)?.kind === 'exited'
 				? new Map()
 				: {kind: 'unavailable', reason: String(error)};
 		}

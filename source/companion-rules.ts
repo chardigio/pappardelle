@@ -4,14 +4,12 @@
 // for sessions idow starts. The messaging rule for agents other than Claude
 // Code is kept the same way, for the MCP server and agy's rule file.
 
-import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {isAgyCommand, quoteLaunchValue} from './config-launch-flags.ts';
 import {scriptsDir} from './runtime.ts';
+import {readProcess} from './subprocess.ts';
 
-const execFileAsync = promisify(execFile);
 const SCRIPTS_DIR = scriptsDir;
 const RULES_PLACEHOLDER = '{rules}';
 
@@ -53,7 +51,7 @@ export async function installAgentRules(
 	} = {},
 ): Promise<void> {
 	if (!isAgyCommand(command)) return;
-	await execFileAsync(path.join(SCRIPTS_DIR, 'install-agent-rules.sh'), [
+	await readProcess(path.join(SCRIPTS_DIR, 'install-agent-rules.sh'), [
 		command,
 		worktreePath,
 		...(options.space ? ['--space', options.space] : []),

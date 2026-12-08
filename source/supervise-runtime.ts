@@ -2,11 +2,10 @@
 // timers and environment. Read once here, so the verbs stay testable.
 
 import {postToSession, sessionInboxFromEnv} from './session-inbox.ts';
-import {execFile, spawn, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {readFileSync, realpathSync} from 'node:fs';
 import {homedir, tmpdir, userInfo} from 'node:os';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {inferAgyModel, parseAgyQuota} from './agent-screen.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {classifyWithConfig} from './approve-classifier.ts';
@@ -26,7 +25,13 @@ import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {channelFor} from './space-message-channels.ts';
 import {systemProcesses} from './process-tree.ts';
 import {selfLaunchArgs} from './runtime.ts';
-import {processFailure, runProcess} from './subprocess.ts';
+import {
+	ProcessError,
+	processFailure,
+	runProcess,
+	startDetached,
+	succeeded,
+} from './subprocess.ts';
 import {rearmMissingTimers, type ScheduleDao} from './schedule.ts';
 import {
 	launchdBackend,
@@ -63,7 +68,6 @@ import {getWorktreePath} from './tmux.ts';
 import {createInterface} from 'node:readline';
 
 const log = createLogger('supervise');
-const execFileAsync = promisify(execFile);
 
 export const AGY_QUOTA_TIMEOUT_MS = 10_000;
 
@@ -80,17 +84,13 @@ async function defaultQuotaRunner(
 	args: readonly string[],
 	{env, timeoutMs}: {env: NodeJS.ProcessEnv; timeoutMs: number},
 ): Promise<QuotaCommandResult> {
-	try {
-		const {stdout} = await execFileAsync(command, [...args], {
-			env,
-			timeout: timeoutMs,
-			encoding: 'utf8',
-		});
-		return {kind: 'ok', output: stdout};
-	} catch (error) {
-		log.warn(`agy quota check failed for ${command}`, error as Error);
-		return {kind: 'error'};
-	}
+	const result = await runProcess(command, args, {env, timeoutMs});
+	if (succeeded(result)) return {kind: 'ok', output: result.stdout};
+	log.warn(
+		`agy quota check failed for ${command}`,
+		new ProcessError(command, args, result),
+	);
+	return {kind: 'error'};
 }
 
 export async function readAgyQuota(
@@ -476,15 +476,11 @@ export function defaultSuperviseDeps(
 		relays: () => questionRelays,
 		newRelayGroup: newRelayGroupId,
 		spawnRelayWatch(group) {
-			spawn(
+			startDetached(
 				process.execPath,
 				[...selfLaunchArgs(), 'relay', '--watch', group],
-				{
-					detached: true,
-					stdio: 'ignore',
-					env: {...process.env, ...runtime.detachedEnv()},
-				},
-			).unref();
+				{env: {...process.env, ...runtime.detachedEnv()}},
+			);
 		},
 		async relayAnswer(relay) {
 			const load = readConfig();

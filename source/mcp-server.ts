@@ -33,6 +33,7 @@ import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
+import {commandFailedMessage, runProcess} from './subprocess.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
@@ -232,32 +233,39 @@ const cliArgv = (args: readonly string[]) =>
 
 const spawnCli =
 	(space: string | undefined): RunCli =>
-	async ({args, stdin, cwd}, signal) =>
-		new Promise(resolve => {
-			const child = spawn(process.execPath, cliArgv(args), {
-				signal,
-				stdio: 'pipe',
-				cwd,
-				env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
-			});
-			let stdout = '';
-			let stderr = '';
-			child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-				stdout += chunk;
-			});
-			child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-				stderr += chunk;
-			});
-			child.on('error', error => {
-				stderr += error.message;
-			});
-			child.on('close', code => {
-				resolve({code, stdout, stderr});
-			});
-			// A command that fails before reading its text closes the pipe early.
-			child.stdin.on('error', () => {});
-			child.stdin.end(stdin);
+	async ({args, stdin, cwd}, signal) => {
+		const cliArgs = cliArgv(args);
+		const result = await runProcess(process.execPath, cliArgs, {
+			signal,
+			cwd,
+			env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
+			input: stdin ?? '',
 		});
+		switch (result.kind) {
+			case 'exited': {
+				return {
+					code: result.code,
+					stdout: result.stdout,
+					stderr: result.stderr,
+				};
+			}
+
+			case 'not-found':
+			case 'spawn-failed': {
+				return {
+					code: null,
+					stdout: '',
+					stderr: commandFailedMessage(process.execPath, cliArgs, result),
+				};
+			}
+
+			case 'signaled':
+			case 'timed-out':
+			case 'output-too-large': {
+				return {code: null, stdout: result.stdout, stderr: result.stderr};
+			}
+		}
+	};
 
 /**
  * Every Claude started in the main pane's environment passes the checks for
