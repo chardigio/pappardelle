@@ -874,7 +874,7 @@ if (cli.input.length > 0) {
 		status === 0 && decision.kind === 'ordinary'
 			? describeOrdinaryOpen(decision.why, finalPrompt)
 			: null;
-	if (notice) console.log(notice);
+	if (notice) console.log(notice.detail);
 
 	// The opener is told what it took on by naming the parent. A recorded
 	// child opened with none named puts nothing new on anyone.

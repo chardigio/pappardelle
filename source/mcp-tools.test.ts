@@ -227,9 +227,10 @@ test('space_open passes parent and line_cook to the CLI as --parent and --line-c
 	expect(lineCook.flags.parent).toBe(undefined);
 	expect(lineCook.flags.lineCook).toBe(true);
 	// Agents send "" for an optional string they mean to leave out.
-	expect(cli('space_open', {input: 'STA-2', parent: ''}).flags.parent).toBe(
-		undefined,
-	);
+	for (const parent of ['', '  '])
+		expect(cli('space_open', {input: 'STA-2', parent}).flags.parent).toBe(
+			undefined,
+		);
 });
 
 test('space_line_cook marks the named space, or the calling one when none is named', () => {

@@ -1009,9 +1009,21 @@ test('getIssueLineage is unavailable when bd show keeps failing', async () => {
 	expect(calls.length).toBe(MAX_RETRIES);
 });
 
+// As bd 1.3.4 fails for a missing ID: exit 1, the error in the JSON on
+// stdout, a note for people on stderr.
 test('getIssueLineage reports an issue bd has none of, after one attempt', async () => {
 	const {provider, calls} = providerReturning(
-		exited(1, 'Error: no issues found matching the provided IDs\n'),
+		exited(
+			1,
+			"Issue qa-c99 not found\nHint: this ID may have never existed, or may reference a deleted/purged record with no trace left in the live database — try 'bd history qa-c99'\n",
+			JSON.stringify({
+				data: {
+					error: 'no issues found matching the provided IDs',
+					hint: '...',
+				},
+				schema_version: 1,
+			}),
+		),
 	);
 	expect(await provider.getIssueLineage('qa-c99')).toStrictEqual({
 		kind: 'not-found',

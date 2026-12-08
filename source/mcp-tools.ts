@@ -705,7 +705,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				...flags({
 					profile,
 					'agent-profile': agent_profile,
-					parent: parent || undefined,
+					parent: parent?.trim() || undefined,
 				}),
 				...(line_cook ? ['--line-cook'] : []),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),

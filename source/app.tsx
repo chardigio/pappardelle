@@ -2373,7 +2373,10 @@ export default function App({
 						decision.kind === 'ordinary'
 							? describeOrdinaryOpen(decision.why, pending.name)
 							: null;
-					if (notice) setHeaderWithTimeout(notice, 5000);
+					if (notice) {
+						log.warn(notice.detail);
+						setHeaderWithTimeout(notice.header, 5000);
+					}
 
 					await loadSpaces();
 				},

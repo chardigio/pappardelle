@@ -347,18 +347,25 @@ export function describeOpenRefusal(
 	return describeChildRefusal(reason, {parent, child});
 }
 
-/** What the opener is told of `key` opening as an ordinary space, if anything. */
+/**
+ * What the opener is told of `key` opening as an ordinary space, if anything:
+ * the rail's header leads with the key, all a rail at its default width has
+ * room for, and the detail is the CLI's line and the rail's logged warning.
+ */
 export function describeOrdinaryOpen(
 	why: OrdinaryReason,
 	key: string,
-): string | null {
+): {header: string; detail: string} | null {
 	switch (why) {
 		case 'plain': {
 			return null;
 		}
 
 		case 'epic-unknown': {
-			return `Pappardelle couldn't tell whether ${key} is an epic, so it opened as an ordinary space. \`pappardelle line-cook ${key}\` makes it a line cook`;
+			return {
+				header: `${key}: epic unknown — see errors`,
+				detail: `Pappardelle couldn't tell whether ${key} is an epic, so it opened as an ordinary space. \`pappardelle line-cook ${key}\` makes it a line cook`,
+			};
 		}
 	}
 }

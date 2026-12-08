@@ -1025,7 +1025,8 @@ const rows = ${JSON.stringify(rows)};
 const id = process.argv.find(arg => arg.startsWith('--id='))?.slice(5);
 const found = rows.filter(row => row.id === id);
 if (found.length === 0) {
-	console.error('Error: no issues found matching the provided IDs');
+	console.error('Issue ' + id + ' not found');
+	console.log(JSON.stringify({data: {error: 'no issues found matching the provided IDs'}, schema_version: 1}));
 	process.exit(1);
 }
 console.log(JSON.stringify(found));
