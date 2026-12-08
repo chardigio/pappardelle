@@ -172,7 +172,7 @@ function harness(
 				classifierVerdicts.shift() ?? {kind: 'approve', reason: 'local cleanup'}
 			);
 		},
-		policy: () => policy,
+		policy: async () => policy,
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId: () => `h${++ids}`,

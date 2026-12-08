@@ -8,7 +8,7 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
-import {getRepoName} from '../source/config.ts';
+import {getRepoName, readConfig} from '../source/config.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
 import {initTmuxState} from '../source/tmux.ts';
 import {
@@ -54,8 +54,9 @@ async function mount(width = 80, height = 40) {
 	view?.unmount();
 	view = await render(
 		React.createElement(App, {
+			startupConfig: await readConfig(),
 			daos: daos!,
-			backend: createBackend('tmux', processBackendDeps(daos!)),
+			backend: createBackend('tmux', await processBackendDeps(daos!)),
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',

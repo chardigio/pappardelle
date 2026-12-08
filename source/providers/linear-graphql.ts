@@ -11,7 +11,7 @@
 // fails for any reason, this returns null and LinearProvider falls back to
 // the per-issue CLI path so nothing regresses.
 
-import fs from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {createLogger} from '../logger.ts';
@@ -60,15 +60,15 @@ function aliasFor(index: number): string {
  * workspace key in homebase while the global auth file still points at the
  * default workspace).
  */
-export function resolveApiKey(
+export async function resolveApiKey(
 	env: NodeJS.ProcessEnv = process.env,
 	authPath: string = LINCTL_AUTH_PATH,
-): string | null {
+): Promise<string | null> {
 	const envKey = env['LINCTL_API_KEY']?.trim();
 	if (envKey) return envKey;
 
 	try {
-		const raw = fs.readFileSync(authPath, 'utf-8');
+		const raw = await readFile(authPath, 'utf8');
 		const parsed = JSON.parse(raw) as {api_key?: unknown};
 		if (typeof parsed.api_key === 'string' && parsed.api_key.length > 0) {
 			return parsed.api_key;
@@ -211,8 +211,8 @@ async function fetchBatch(
  * Build a LinearGraphQLClient from an explicit API key + (optionally) an
  * injectable fetch and batch size. The factory variant
  * `createDefaultLinearGraphQLClient()` reads the key from ~/.linctl-auth.json
- * and returns undefined when no key is available; this lower-level entry
- * point is what the unit tests exercise.
+ * on its first fetch; this lower-level entry point is what the unit tests
+ * exercise.
  */
 export function makeLinearGraphQLClient(
 	opts: LinearGraphQLClientOptions,
@@ -250,21 +250,28 @@ export function makeLinearGraphQLClient(
 }
 
 /**
- * Build the default LinearGraphQLClient. Returns undefined when no auth key
- * is available so the LinearProvider can skip wiring it up entirely and rely
- * on its CLI path. Callers that want test-time isolation should construct a
- * client directly via `makeLinearGraphQLClient` instead.
+ * Build the default LinearGraphQLClient, which reads the API key on its first
+ * fetch. Without a key it answers every fetch with no issues, as the
+ * LinearProvider does without a client. Callers that want test-time isolation
+ * should construct a client directly via `makeLinearGraphQLClient` instead.
  */
-export function createDefaultLinearGraphQLClient():
-	| LinearGraphQLClient
-	| undefined {
-	const apiKey = resolveApiKey();
-	if (!apiKey) {
+export function createDefaultLinearGraphQLClient(
+	readKey: () => Promise<string | null> = async () => resolveApiKey(),
+	fetchImpl?: FetchLike,
+): LinearGraphQLClient {
+	let client: Promise<LinearGraphQLClient | undefined> | undefined;
+	const load = async () => {
+		const apiKey = await readKey();
+		if (apiKey) return makeLinearGraphQLClient({apiKey, fetchImpl});
 		log.debug(
 			`No LINCTL_API_KEY env var and no ${LINCTL_AUTH_PATH} — bulk Linear fetch disabled, will use linctl CLI.`,
 		);
 		return undefined;
-	}
+	};
 
-	return makeLinearGraphQLClient({apiKey});
+	return async issueKeys => {
+		client ??= load();
+		const loaded = await client;
+		return loaded ? loaded(issueKeys) : new Map();
+	};
 }

@@ -223,8 +223,9 @@ const verbs: Record<string, Verb> = {
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
 				repo,
-				resolveKey: key => key,
-				backendName: () => backendNameOrExit(resolveBackend(process.env)),
+				resolveKey: async key => key,
+				backendName: async () =>
+					backendNameOrExit(await resolveBackend(process.env)),
 			}),
 		);
 	},
@@ -234,14 +235,14 @@ const verbs: Record<string, Verb> = {
 	 * config layers idow reads: `--project-root <dir>` is the checkout idow
 	 * runs for and `--main-root <dir>` the main checkout it falls back to.
 	 */
-	'check-agent-profile'(args) {
+	async 'check-agent-profile'(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		const [name] = positionals;
 		if (!paths || !name || positionals.length !== 1)
 			return usage(
 				'check-agent-profile needs --project-root <dir>, --main-root <dir> and one agent profile name',
 			);
-		const config = loadConfigFromPaths(paths);
+		const config = await loadConfigFromPaths(paths);
 		const check = checkAgentProfile(config, name);
 		if (check.kind === 'known') return 0;
 		console.error(unknownAgentProfileMessage(name, check.names));
@@ -255,7 +256,7 @@ const verbs: Record<string, Verb> = {
 	 * workspace profile idow selected. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
-	'resume-agent-profile'(args) {
+	async 'resume-agent-profile'(args) {
 		const {paths, positionals, values} = idowConfigPaths(args, [
 			'repo',
 			'profile',
@@ -266,7 +267,7 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
 			);
-		const config = loadConfigFromPaths(paths);
+		const config = await loadConfigFromPaths(paths);
 		const lastRun = lastRunAgentProfile(key, createStateDaos({repo}));
 		if (lastRun.kind === 'unreadable') throw lastRun.error;
 		const resume = resumeAgentProfile(config, key, {
@@ -283,13 +284,13 @@ const verbs: Record<string, Verb> = {
 	 * TUI runs, so idow refuses the same configs. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
-	'check-config'(args) {
+	async 'check-config'(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage(
 				'check-config needs --project-root <dir> and --main-root <dir>',
 			);
-		const load = readConfig(paths);
+		const load = await readConfig(paths);
 		if (load.kind !== 'invalid') return 0;
 		console.error(`Error: ${formatConfigErrors(load.errors)}`);
 		return 1;
@@ -300,11 +301,11 @@ const verbs: Record<string, Verb> = {
 	 * the layers `check-config` reads. A layer that fails to parse is left out,
 	 * so the home layer's choice still holds.
 	 */
-	backend(args) {
+	async backend(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		console.log(backendNameOrExit(resolveBackend(process.env, paths)));
+		console.log(backendNameOrExit(await resolveBackend(process.env, paths)));
 		return 0;
 	},
 

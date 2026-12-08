@@ -408,7 +408,7 @@ export async function runMcpServer(): Promise<void> {
 		checkout.kind === 'checkout'
 			? createStateDaos({repo: checkout.checkout.repoName})
 			: null;
-	const caller = callerSpace({
+	const caller = await callerSpace({
 		env: process.env,
 		cwd: process.cwd(),
 		checkout,
@@ -427,7 +427,7 @@ export async function runMcpServer(): Promise<void> {
 			: caller.key;
 	const repoName =
 		checkout.kind === 'checkout' ? checkout.checkout.repoName : undefined;
-	const load = readConfig();
+	const load = await readConfig();
 	const config = load.kind === 'valid' ? load.config : null;
 	const awareness = workspaceAwareness(load);
 	if (awareness.kind === 'invalid-config')

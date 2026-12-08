@@ -57,7 +57,7 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 		}
 	}
 
-	atPath(at: string): SpaceIdentityLookup {
+	async atPath(at: string): Promise<SpaceIdentityLookup> {
 		let identities: SpaceIdentity[];
 		try {
 			// Closed rows are kept forever, and a closed space holds no caller.
@@ -73,7 +73,7 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 			return {kind: 'unreadable', error};
 		}
 
-		const identity = identityAt(at, identities);
+		const identity = await identityAt(at, identities);
 		return identity ? {kind: 'identity', identity} : {kind: 'unknown'};
 	}
 

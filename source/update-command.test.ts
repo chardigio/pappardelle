@@ -74,11 +74,11 @@ function harness(
 			},
 			tmux,
 			repoStateRoot,
-			knownRepos: () => options.repos ?? [],
+			knownRepos: async () => options.repos ?? [],
 			tuiMarker,
-			launchCommand: () => SHIM,
+			launchCommand: async () => SHIM,
 			timing: FAST,
-			currentSession: () => options.currentSession ?? null,
+			currentSession: async () => options.currentSession ?? null,
 			isTTY: options.isTTY ?? false,
 			async confirm(question) {
 				confirmCalls.push(question);
@@ -277,7 +277,8 @@ test('the restart command is chosen after the install, which is what creates the
 		installed = true;
 		return 0;
 	};
-	h.deps.launchCommand = () => (installed ? SHIM : "'/old/node' '/old/cli.js'");
+	h.deps.launchCommand = async () =>
+		installed ? SHIM : "'/old/node' '/old/cli.js'";
 
 	await runUpdateCommand({restartTuis: true}, h.deps);
 

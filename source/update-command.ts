@@ -36,12 +36,12 @@ export type UpdateCommandDeps = {
 	tmux: OuterTmuxRunner;
 	repoStateRoot: string;
 	/** Every repo with Pappardelle state, whose TUIs may be running. */
-	knownRepos: () => string[];
+	knownRepos: () => Promise<string[]>;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	// Read after the install, which is what creates or rewrites the shim.
-	launchCommand: () => string;
+	launchCommand: () => Promise<string>;
 	timing?: Partial<RestartTiming>;
-	currentSession: () => string | null;
+	currentSession: () => Promise<string | null>;
 	isTTY: boolean;
 	confirm: (question: string) => Promise<boolean>;
 	print: (line: string) => void;
@@ -73,7 +73,7 @@ export async function runUpdateCommand(
 		return options.restartTuis ? 1 : 0;
 	}
 
-	const running = listRunningTuis(deps.tmux, deps.knownRepos());
+	const running = listRunningTuis(deps.tmux, await deps.knownRepos());
 	if (running.length === 0) return 0;
 
 	const shouldRestart =
@@ -97,7 +97,7 @@ export async function runUpdateCommand(
 		return 0;
 	}
 
-	const failed = await restartTuis(running, deps.launchCommand(), deps);
+	const failed = await restartTuis(running, await deps.launchCommand(), deps);
 	if (failed.length === 0) return 0;
 	deps.print(
 		`Pappardelle is updated, but ${failed.join(', ')} ${
@@ -119,15 +119,15 @@ export async function defaultUpdateCommandDeps(
 		runInstaller: () => runUpdateScript({waitOnFailure: false}),
 		tmux: defaultServerTmuxRunner,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-		knownRepos: () => listKnownRepos(),
+		knownRepos: async () => listKnownRepos(),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
-		launchCommand: () =>
+		launchCommand: async () =>
 			installedLaunchCommand({
 				execPath: process.execPath,
 				cliPath: cliFilePath(),
 				home: homedir(),
 			}),
-		currentSession: () => currentDefaultServerSession(process.env),
+		currentSession: async () => currentDefaultServerSession(process.env),
 		isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 		async confirm(question) {
 			return confirm(question);

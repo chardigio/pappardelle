@@ -87,7 +87,7 @@ function harness(
 		tmux,
 		innerTmux,
 		repoStateRoot,
-		knownRepos: () => options.repos ?? [],
+		knownRepos: async () => options.repos ?? [],
 		tuiMarker,
 		identities: repo =>
 			idowIdentities(repo, () => options.spaces?.[repo] ?? []),
@@ -100,7 +100,7 @@ function harness(
 		launchCommand: COMMAND,
 		cliPath: FAKE_CLI_PATH,
 		timing: FAST,
-		currentSession: () => options.currentSession ?? null,
+		currentSession: async () => options.currentSession ?? null,
 		onInnerServer: options.onInnerServer ?? false,
 		inTmux: options.inTmux ?? true,
 		attach(sessionName) {

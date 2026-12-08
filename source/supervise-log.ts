@@ -2,7 +2,7 @@
 // it schedules there, is recorded here, so the user can see afterwards who
 // approved what and why.
 
-import {appendFileSync, mkdirSync} from 'node:fs';
+import {appendFile, mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {DEFAULT_REPO_STATE_ROOT} from './tui-marker.ts';
@@ -72,16 +72,16 @@ export function superviseLogPath(
 	return path.join(root, repo, 'supervise.jsonl');
 }
 
-export function recordSupervision(
+export async function recordSupervision(
 	repo: string,
 	caller: Caller,
 	entry: SuperviseEntry,
 	now: Date,
 	root = DEFAULT_REPO_STATE_ROOT,
-): void {
+): Promise<void> {
 	const file = superviseLogPath(repo, root);
-	mkdirSync(path.dirname(file), {recursive: true});
-	appendFileSync(
+	await mkdir(path.dirname(file), {recursive: true});
+	await appendFile(
 		file,
 		JSON.stringify({time: now.toISOString(), caller, ...entry}) + '\n',
 	);

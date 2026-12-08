@@ -7,7 +7,7 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
-import {getRepoName} from '../source/config.ts';
+import {getRepoName, readConfig} from '../source/config.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {closeStateDb, stateDbPath} from '../source/state-db.ts';
@@ -72,8 +72,9 @@ try {
 	vcs.getBulkRailStatus = async () => new Map();
 	view = await render(
 		React.createElement(App, {
+			startupConfig: await readConfig(),
 			daos,
-			backend: createBackend('tmux', processBackendDeps(daos)),
+			backend: createBackend('tmux', await processBackendDeps(daos)),
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',

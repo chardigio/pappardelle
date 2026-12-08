@@ -33,10 +33,16 @@ function fixture(provider = 'jira') {
 	fs.mkdirSync(repo);
 	fs.mkdirSync(home);
 	fs.mkdirSync(path.join(install, 'scripts'), {recursive: true});
-	fs.copyFileSync(
-		path.join(projectRoot, 'scripts', 'builtin-agents.json'),
-		path.join(install, 'scripts', 'builtin-agents.json'),
-	);
+	// What source/ imports from scripts/, which a compiled build carries itself.
+	for (const imported of [
+		'builtin-agents.json',
+		'companion-rules.txt',
+		'messaging-rules.txt',
+	])
+		fs.copyFileSync(
+			path.join(projectRoot, 'scripts', imported),
+			path.join(install, 'scripts', imported),
+		);
 	const directory = useStandalone ? 'dist' : 'source';
 	fs.cpSync(path.join(projectRoot, directory), path.join(install, directory), {
 		recursive: true,

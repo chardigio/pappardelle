@@ -123,18 +123,18 @@ export async function readAgyQuota(
 	return parseAgyQuota(result.output, now(), model);
 }
 
-function agyQuotaTargetForSpace(
+async function agyQuotaTargetForSpace(
 	key: string,
 	report: AgentStateReport,
 	spaceState: Pick<SpaceStateDao, 'read'>,
-): {
+): Promise<{
 	command: string;
 	env: Record<string, string>;
 	unset: readonly string[];
 	model: string | undefined;
-} | null {
+} | null> {
 	if (report.app && report.app !== 'antigravity') return null;
-	const load = readConfig();
+	const load = await readConfig();
 	if (load.kind === 'valid') {
 		const profile = getSpaceAgentProfile(
 			load.config,
@@ -226,12 +226,12 @@ function defaultBranch(worktree: string): string | null {
 		: null;
 }
 
-const worktreeOf = (key: string) =>
+const worktreeOf = async (key: string) =>
 	key === MAIN_WORKTREE_KEY ? null : getWorktreePath(key);
 
 /** What is inside a space on this machine. */
-function approvalPolicy(key: string): ApprovalPolicy {
-	const worktree = worktreeOf(key);
+async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
+	const worktree = await worktreeOf(key);
 	const claude = `claude-${userInfo().uid}`;
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
@@ -271,7 +271,7 @@ export async function rearmSchedules(
 			new Date(),
 		);
 		for (const job of rearmed) {
-			recordSupervision(
+			await recordSupervision(
 				getRepoName(),
 				'tui',
 				{
@@ -314,8 +314,8 @@ export async function withAnswerLock<T>(
 	}
 }
 
-export function defaultSuperviseDeps(
-	resolveKey: (raw: string) => string,
+export async function defaultSuperviseDeps(
+	resolveKey: (raw: string) => Promise<string>,
 	backendName: TerminalBackendName,
 	{
 		agentSessions,
@@ -345,11 +345,11 @@ export function defaultSuperviseDeps(
 		| 'stateDir'
 		| 'dbPath'
 	>,
-): SuperviseDeps {
+): Promise<SuperviseDeps> {
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
-		processBackendDeps(
+		await processBackendDeps(
 			{
 				spaceIdentities,
 				tuiMarker,
@@ -375,7 +375,7 @@ export function defaultSuperviseDeps(
 		readHook: async hookKey => claudeStatus.read(hookKey),
 		readHookState: async hookKey => claudeStatus.readState(hookKey),
 		async readAgyQuota(key, report) {
-			const target = agyQuotaTargetForSpace(key, report, spaceState);
+			const target = await agyQuotaTargetForSpace(key, report, spaceState);
 			return target
 				? readAgyQuota(target.command, {
 						env: target.env,
@@ -450,11 +450,11 @@ export function defaultSuperviseDeps(
 			return typeAnswerText(runtime, space(key), text);
 		},
 		async classify(key, request) {
-			const load = readConfig();
+			const load = await readConfig();
 			return classifyWithConfig(
 				{
 					...request,
-					worktree: worktreeOf(key),
+					worktree: await worktreeOf(key),
 					cwd: request.cwd ?? (await agentCwd(key)),
 					tempRoots: tempRoots(),
 				},
@@ -478,10 +478,10 @@ export function defaultSuperviseDeps(
 			);
 		},
 		async relayAnswer(relay) {
-			const load = readConfig();
+			const load = await readConfig();
 			const transcript = await findSpaceTranscript({
 				issueKey: relay.key,
-				worktreePath: worktreeOf(relay.key),
+				worktreePath: await worktreeOf(relay.key),
 				state: spaceState.read(relay.key),
 				agentSessions,
 				config: load.kind === 'valid' ? load.config : null,

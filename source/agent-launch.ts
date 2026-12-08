@@ -7,15 +7,15 @@
 // terminal run the same command with the same env.
 
 import {
-	chmodSync,
-	mkdirSync,
-	readFileSync,
-	realpathSync,
-	renameSync,
-	rmSync,
-	statSync,
-	writeFileSync,
-} from 'node:fs';
+	chmod,
+	mkdir,
+	readFile,
+	realpath,
+	rename,
+	rm,
+	stat,
+	writeFile,
+} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
@@ -94,7 +94,7 @@ export type LaunchContext = {
 	/** The main checkout, or undefined when it can't be found: the hook can still work it out. */
 	mainRepoRoot(): string | undefined;
 	/** A space's stored worktree, or null when it has none or it is gone. */
-	worktreePath(key: string): string | null;
+	worktreePath(key: string): Promise<string | null>;
 };
 
 export type AgentLaunchDeps = LaunchContext & {
@@ -268,6 +268,15 @@ export function buildAgentResumeCommand(
 	return `${base} ${resumeArgs}${prompt} || { printf '\\033[A\\033[2K'; false; } || ${base}${prompt}`;
 }
 
+// Two spaces launched together would each write the file back without the
+// other's directory.
+let pretrustWrites = Promise.resolve();
+async function oneAtATime(write: () => Promise<void>): Promise<void> {
+	const turn = pretrustWrites.then(write);
+	pretrustWrites = turn;
+	return turn;
+}
+
 /**
  * Pre-trust a directory for Claude Code by writing hasTrustDialogAccepted
  * to ~/.claude.json. Without this, every new worktree directory triggers
@@ -276,45 +285,47 @@ export function buildAgentResumeCommand(
  * This trust dialog was introduced in Claude Code v2.1.53 for directories
  * with risky project settings (e.g. .claude/commands/ with Bash tool access).
  */
-export function pretrustDirectoryForClaude(
+export async function pretrustDirectoryForClaude(
 	worktreePath: string,
 	configPath?: string,
-): void {
+): Promise<void> {
 	const resolvedConfigPath =
 		configPath ??
 		process.env['PAPPARDELLE_CLAUDE_CONFIG_PATH'] ??
 		join(homedir(), '.claude.json');
-	try {
-		let config: Record<string, unknown> = {};
+	await oneAtATime(async () => {
 		try {
-			config = JSON.parse(readFileSync(resolvedConfigPath, 'utf-8'));
-		} catch {
-			// File doesn't exist or is invalid JSON - start fresh
-		}
+			let config: Record<string, unknown> = {};
+			try {
+				config = JSON.parse(await readFile(resolvedConfigPath, 'utf8'));
+			} catch {
+				// File doesn't exist or is invalid JSON - start fresh
+			}
 
-		const projects = (config['projects'] ?? {}) as Record<
-			string,
-			Record<string, unknown>
-		>;
-		if (!projects[worktreePath]) {
-			projects[worktreePath] = {};
-		}
-		if (!projects[worktreePath]!['hasTrustDialogAccepted']) {
-			projects[worktreePath]!['hasTrustDialogAccepted'] = true;
-			config['projects'] = projects;
-			writeFileSync(
-				resolvedConfigPath,
-				JSON.stringify(config, null, 2),
-				'utf-8',
+			const projects = (config['projects'] ?? {}) as Record<
+				string,
+				Record<string, unknown>
+			>;
+			if (!projects[worktreePath]) {
+				projects[worktreePath] = {};
+			}
+			if (!projects[worktreePath]!['hasTrustDialogAccepted']) {
+				projects[worktreePath]!['hasTrustDialogAccepted'] = true;
+				config['projects'] = projects;
+				await writeFile(
+					resolvedConfigPath,
+					JSON.stringify(config, null, 2),
+					'utf8',
+				);
+				log.info(`Pre-trusted directory for Claude: ${worktreePath}`);
+			}
+		} catch (err) {
+			log.warn(
+				`Failed to pre-trust directory for Claude: ${worktreePath}`,
+				err instanceof Error ? err : undefined,
 			);
-			log.info(`Pre-trusted directory for Claude: ${worktreePath}`);
 		}
-	} catch (err) {
-		log.warn(
-			`Failed to pre-trust directory for Claude: ${worktreePath}`,
-			err instanceof Error ? err : undefined,
-		);
-	}
+	});
 }
 
 /**
@@ -322,90 +333,92 @@ export function pretrustDirectoryForClaude(
  * `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`.
  * Never overwrites an existing file whose JSON cannot be parsed.
  */
-export function pretrustDirectoryForAgy(
+export async function pretrustDirectoryForAgy(
 	worktreePath: string,
 	settingsPath?: string,
-): void {
+): Promise<void> {
 	const resolvedSettingsPath =
 		settingsPath ??
 		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
 		join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
-	try {
-		let targetPath = resolvedSettingsPath;
-		let fileMode = 0o600;
-		let raw: string | undefined;
+	await oneAtATime(async () => {
 		try {
-			targetPath = realpathSync(resolvedSettingsPath);
-			fileMode = statSync(targetPath).mode % 0o1000;
-			raw = readFileSync(targetPath, 'utf-8');
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-				log.warn(
-					`Failed to read agy settings (${resolvedSettingsPath})`,
-					err instanceof Error ? err : undefined,
-				);
-				return;
-			}
-		}
-
-		let settings: Record<string, unknown> = {};
-		if (raw !== undefined) {
-			let parsed: unknown;
+			let targetPath = resolvedSettingsPath;
+			let fileMode = 0o600;
+			let raw: string | undefined;
 			try {
-				parsed = JSON.parse(raw);
+				targetPath = await realpath(resolvedSettingsPath);
+				const {mode} = await stat(targetPath);
+				fileMode = mode % 0o1000;
+				raw = await readFile(targetPath, 'utf8');
 			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+					log.warn(
+						`Failed to read agy settings (${resolvedSettingsPath})`,
+						err instanceof Error ? err : undefined,
+					);
+					return;
+				}
+			}
+
+			let settings: Record<string, unknown> = {};
+			if (raw !== undefined) {
+				let parsed: unknown;
+				try {
+					parsed = JSON.parse(raw);
+				} catch (err) {
+					log.warn(
+						`Refusing to overwrite invalid JSON in agy settings (${targetPath})`,
+						err instanceof Error ? err : undefined,
+					);
+					return;
+				}
+
+				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+					log.warn(
+						`Refusing to overwrite non-object agy settings (${targetPath})`,
+					);
+					return;
+				}
+
+				settings = parsed as Record<string, unknown>;
+			}
+
+			const existing = settings['trustedWorkspaces'] ?? [];
+			if (!Array.isArray(existing)) {
 				log.warn(
-					`Refusing to overwrite invalid JSON in agy settings (${targetPath})`,
-					err instanceof Error ? err : undefined,
+					`Refusing to overwrite non-array trustedWorkspaces in agy settings (${targetPath})`,
 				);
 				return;
 			}
 
-			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-				log.warn(
-					`Refusing to overwrite non-object agy settings (${targetPath})`,
-				);
-				return;
-			}
+			if (existing.includes(worktreePath)) return;
 
-			settings = parsed as Record<string, unknown>;
-		}
-
-		const existing = settings['trustedWorkspaces'] ?? [];
-		if (!Array.isArray(existing)) {
-			log.warn(
-				`Refusing to overwrite non-array trustedWorkspaces in agy settings (${targetPath})`,
-			);
-			return;
-		}
-
-		if (existing.includes(worktreePath)) return;
-
-		settings['trustedWorkspaces'] = [...existing, worktreePath];
-		mkdirSync(dirname(targetPath), {recursive: true});
-		const tmpPath = `${targetPath}.tmp.${process.pid}.${crypto.randomUUID()}`;
-		try {
-			writeFileSync(tmpPath, JSON.stringify(settings, null, 2) + '\n', {
-				encoding: 'utf-8',
-				mode: fileMode,
-			});
-			chmodSync(tmpPath, fileMode);
-			renameSync(tmpPath, targetPath);
-			log.info(`Pre-trusted directory for agy: ${worktreePath}`);
-		} catch (err) {
+			settings['trustedWorkspaces'] = [...existing, worktreePath];
+			await mkdir(dirname(targetPath), {recursive: true});
+			const tmpPath = `${targetPath}.tmp.${process.pid}.${crypto.randomUUID()}`;
 			try {
-				rmSync(tmpPath, {force: true});
-			} catch {}
+				await writeFile(tmpPath, JSON.stringify(settings, null, 2) + '\n', {
+					encoding: 'utf8',
+					mode: fileMode,
+				});
+				await chmod(tmpPath, fileMode);
+				await rename(tmpPath, targetPath);
+				log.info(`Pre-trusted directory for agy: ${worktreePath}`);
+			} catch (err) {
+				await rm(tmpPath, {force: true}).catch(() => {});
 
-			throw err;
+				throw err;
+			}
+		} catch (err) {
+			log.warn(
+				`Failed to pre-trust directory for agy: ${worktreePath}`,
+				err instanceof Error ? err : undefined,
+			);
 		}
-	} catch (err) {
-		log.warn(
-			`Failed to pre-trust directory for agy: ${worktreePath}`,
-			err instanceof Error ? err : undefined,
-		);
-	}
+	});
 }
+
 /** Says why a space's program was not started. */
 export function reportHeldBack(key: string, because: HeldBackReason): void {
 	switch (because) {
@@ -542,15 +555,15 @@ export async function prepareAgentLaunch(
 	inputs: AgentLaunchInputs,
 	deps: AgentLaunchDeps,
 ): Promise<Prepared> {
-	const cwd = inputs.worktreePath ?? deps.worktreePath(space.key);
+	const cwd = inputs.worktreePath ?? (await deps.worktreePath(space.key));
 	if (!cwd) return {kind: 'failed', reason: `no worktree for ${space.key}`};
 	const {profile, launch} = inputs;
 
 	// Without it Claude or agy stops on a folder-trust prompt on first launch.
 	if (profile.isClaude) {
-		pretrustDirectoryForClaude(cwd);
+		await pretrustDirectoryForClaude(cwd);
 	} else if (isAgyCommand(profile.command)) {
-		pretrustDirectoryForAgy(cwd);
+		await pretrustDirectoryForAgy(cwd);
 	}
 
 	if (launch?.rules) {
@@ -631,12 +644,12 @@ export function companionLaunch(
 	};
 }
 
-export function prepareCompanionLaunch(
+export async function prepareCompanionLaunch(
 	space: SpaceRef,
 	inputs: CompanionLaunchInputs,
 	context: LaunchContext,
-): Prepared {
-	const cwd = inputs.worktreePath ?? context.worktreePath(space.key);
+): Promise<Prepared> {
+	const cwd = inputs.worktreePath ?? (await context.worktreePath(space.key));
 	if (!cwd) return {kind: 'failed', reason: `no worktree for ${space.key}`};
 	return {
 		kind: 'prepared',

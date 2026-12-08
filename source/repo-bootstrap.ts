@@ -21,7 +21,10 @@ const log = createLogger('repo-bootstrap');
  * a fresh Bun process, so anything the TUI set up at startup is missing
  * there until this runs again.
  */
-export function bootstrapRepo(): {repoName: string; daos: StateDaos} {
+export async function bootstrapRepo(): Promise<{
+	repoName: string;
+	daos: StateDaos;
+}> {
 	// Load $REPO_ROOT/.envrc (plain `export KEY=VAL` lines) into process.env so
 	// per-repo Linear credentials and similar reach the providers even when
 	// pappardelle was launched from a shell or tmux server that didn't have
@@ -54,7 +57,7 @@ export function bootstrapRepo(): {repoName: string; daos: StateDaos} {
 	// initialization succeeds even when unrelated config sections (e.g.
 	// profiles) have validation errors.
 	try {
-		const providerCfg = loadProviderConfigs();
+		const providerCfg = await loadProviderConfigs();
 		if (providerCfg.layerErrors.length > 0)
 			log.error(
 				`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(providerCfg.layerErrors)}`,

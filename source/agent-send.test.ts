@@ -269,7 +269,7 @@ test('under tmux, typed answer text is pasted as text, never pressed as a key', 
 		return {status: 0, stdout: ''};
 	};
 
-	const {runtime} = tmuxBackendOver(
+	const {runtime} = await tmuxBackendOver(
 		idowIdentities(space.repo, () => [space.key]),
 		runner,
 	);

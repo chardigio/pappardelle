@@ -592,8 +592,9 @@ test('nothing outside this module starts a child process with node:child_process
 // as it runs, so one is allowed only where nothing is drawn or the child has
 // the terminal. A new one belongs here with its reason, or on runProcess.
 const BLOCKING_CALLS: Record<string, number> = {
-	// Read once by checkConfig, before any verb or the renderer starts.
-	'config.ts': 2,
+	// git rev-parse for the repo root, run once and cached before any verb or
+	// the renderer starts.
+	'config.ts': 1,
 	// The proxy's tty must be raw before its program starts and sane before it exits.
 	'graphics-proxy-cli.ts': 1,
 	// Hands the terminal to the herdr client and waits for it.

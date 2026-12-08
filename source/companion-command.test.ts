@@ -55,14 +55,14 @@ async function herdrCompanion() {
 	const err: string[] = [];
 	const run = async (argv: string[]) =>
 		runCompanionCommand(argv, {
-			resolveSpace: flag => flag ?? SPACE.key,
-			runtime: () => ({
+			resolveSpace: async flag => flag ?? SPACE.key,
+			runtime: async () => ({
 				repo: SPACE.repo,
 				backend: 'herdr',
 				panes: runtime.companionPanes,
 				companionWidth: windowCompanionWidth('herdr'),
 			}),
-			daos: () => state.daos,
+			daos: async () => state.daos,
 			readStdin: () => unreachable('no text on stdin'),
 			out: text => out.push(text),
 			err: text => err.push(text),

@@ -30,7 +30,7 @@ import {sanitizedSideEnv} from './side-command.ts';
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
 	const state = testState();
-	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
 		const waiting = deps.waitForStatusChange(ms);
@@ -75,7 +75,7 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 	setTestEnv('HC_SOCKET', fake.socket);
 	const out: string[] = [];
 	const deps = {
-		...defaultSuperviseDeps(raw => raw, 'herdr', state.daos),
+		...(await defaultSuperviseDeps(async raw => raw, 'herdr', state.daos)),
 		out(text: string) {
 			out.push(text);
 		},
@@ -210,10 +210,10 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 	});
 });
 
-test('a timer started under herdr reaches the same backend and core', () => {
+test('a timer started under herdr reaches the same backend and core', async () => {
 	const socket = path.join(tempDir('timer-core-'), 'core.sock');
 	const backend = createBackend('herdr', {
-		env: readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
+		env: await readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
 		identities: {
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
@@ -239,9 +239,9 @@ test('a timer started under herdr reaches the same backend and core', () => {
 	});
 });
 
-test('a timer started under tmux reaches the tmux servers this process reaches', () => {
+test('a timer started under tmux reaches the tmux servers this process reaches', async () => {
 	const backend = createBackend('tmux', {
-		env: readBackendEnv({
+		env: await readBackendEnv({
 			TMUX_TMPDIR: '/run/tmux-dir',
 			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
 		}),
@@ -276,7 +276,7 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 
 test('defaultSuperviseDeps refuses concurrent answers on one space and allows different spaces', async () => {
 	const state = testState();
-	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 	let entered!: () => void;
 	let release!: () => void;
 	const inside = new Promise<void>(resolve => {
@@ -333,7 +333,7 @@ test("a relay's answer is the one the chef gave in the space's Claude transcript
 		createdAt: '2026-12-02T12:00:00.000Z',
 		dialogEndedAt: null,
 	};
-	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 
 	expect(await deps.relayAnswer(relay)).toBe('Cheese');
 	fs.writeFileSync(transcript, '');

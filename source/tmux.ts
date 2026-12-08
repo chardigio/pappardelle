@@ -1,6 +1,5 @@
 // Tmux session attachment for pappardelle
 // Attaches to existing agent-STA-XXX and companion-STA-XXX sessions created by idow
-import {statSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {
@@ -212,7 +211,6 @@ import {sameFile} from './same-file.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {shellQuote} from './shell-quote.ts';
 import {listOpenSpaces, type SpaceRegistryDao} from './space-registry.ts';
-import {listKnownRepos} from './state-db.ts';
 import type {StateDaos} from './state-daos.ts';
 import {QaSimulatorCleanup} from './qa-simulator.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
@@ -493,9 +491,9 @@ export function setConfiguredPaneWidthsForTests(widths: PaneWidths): void {
 	configuredPaneWidths = widths;
 }
 
-function getConfiguredPaneWidths(): PaneWidths {
+async function getConfiguredPaneWidths(): Promise<PaneWidths> {
 	if (configuredPaneWidths === undefined) {
-		const load = readReportedConfig();
+		const load = await readReportedConfig();
 		configuredPaneWidths =
 			load.kind === 'valid' ? getPaneWidths(load.config) : {};
 	}
@@ -509,9 +507,9 @@ let configuredListLines: 1 | 2 | undefined;
 export function setConfiguredListLines(lines: 1 | 2 | undefined): void {
 	configuredListLines = lines;
 }
-function getConfiguredListLines(): 1 | 2 {
+async function getConfiguredListLines(): Promise<1 | 2> {
 	if (configuredListLines === undefined) {
-		const load = readReportedConfig();
+		const load = await readReportedConfig();
 		configuredListLines =
 			load.kind === 'valid' && getListLayout(load.config) === 'two_line'
 				? 2
@@ -1401,7 +1399,10 @@ export const defaultServerTmuxRunner = spawnTmuxRunner(
 	() => defaultServerTmuxEnv(process.env),
 );
 
-function envSocketIs(env: NodeJS.ProcessEnv, socketName: string): boolean {
+async function envSocketIs(
+	env: NodeJS.ProcessEnv,
+	socketName: string,
+): Promise<boolean> {
 	const socket = env['TMUX']?.split(',')[0];
 	if (!socket) return false;
 	const uid = process.getuid?.() ?? 0;
@@ -1413,41 +1414,45 @@ function envSocketIs(env: NodeJS.ProcessEnv, socketName: string): boolean {
 
 // True inside a claude/companion pane. Killing the inner server from there
 // ends this process.
-export function isOnInnerServer(env: NodeJS.ProcessEnv): boolean {
+export async function isOnInnerServer(
+	env: NodeJS.ProcessEnv,
+): Promise<boolean> {
 	return envSocketIs(env, statusSocket(env));
 }
 
 // True inside a pane of the user's default tmux server.
-export function isOnDefaultServer(env: NodeJS.ProcessEnv): boolean {
+export async function isOnDefaultServer(
+	env: NodeJS.ProcessEnv,
+): Promise<boolean> {
 	return envSocketIs(env, 'default');
 }
 
 // The default-server session this process runs in, or null when it runs
 // outside tmux or on another server (an inner claude pane, where killing an
 // outer session only detaches the client and leaves this process alive).
-export function currentDefaultServerSession(
+export async function currentDefaultServerSession(
 	env: NodeJS.ProcessEnv,
 	runner: OuterTmuxRunner = defaultServerTmuxRunner,
-): string | null {
+): Promise<string | null> {
 	return currentSession(env, 'default', runner);
 }
 
 // The inner-server session this process runs in: a space's claude or
 // companion session, which ends this process when it is killed.
-export function currentInnerServerSession(
+export async function currentInnerServerSession(
 	env: NodeJS.ProcessEnv,
 	runner: OuterTmuxRunner = defaultInnerTmuxRunner,
-): string | null {
+): Promise<string | null> {
 	return currentSession(env, statusSocket(env), runner);
 }
 
-function currentSession(
+async function currentSession(
 	env: NodeJS.ProcessEnv,
 	socketName: string,
 	runner: OuterTmuxRunner,
-): string | null {
+): Promise<string | null> {
 	const pane = env['TMUX_PANE'];
-	if (!pane || !envSocketIs(env, socketName)) return null;
+	if (!pane || !(await envSocketIs(env, socketName))) return null;
 	return paneSession(pane, runner);
 }
 
@@ -1720,14 +1725,12 @@ export async function liveInnerSessions(
  * their stored session names (`protectedSessionNames`). A session is kept
  * when the session that owns it is one of them; nothing is parsed back into a
  * key.
- *
- * `runner` is exposed for tests only; production uses the spawnSync default.
  */
 export function cleanupOrphanedInnerSessions(
 	owned: ProtectedSessions,
-	repoName?: string,
-	runner: OuterTmuxRunner = defaultInnerTmuxRunner,
-	knownRepos: string[] = listKnownRepos(),
+	repoName: string | undefined,
+	runner: OuterTmuxRunner,
+	knownRepos: string[],
 ): number {
 	try {
 		const sessions = innerSpaceSessions(repoName, runner, knownRepos);
@@ -1936,15 +1939,14 @@ export function sharedSessionListingRunner(
  * for a registered key, so the legacy process would otherwise run unseen
  * forever.
  *
- * Returns the number of sessions renamed. `runner` is exposed for tests only.
+ * Returns the number of sessions renamed.
  */
 export function migrateLegacyAgentSessions(
-	repoName?: string,
-	runner: OuterTmuxRunner = defaultInnerTmuxRunner,
-	knownRepos: string[] = listKnownRepos(),
+	repo: string,
+	runner: OuterTmuxRunner,
+	knownRepos: string[],
 ): number {
 	try {
-		const repo = repoName ?? getRepoName();
 		const agentPrefix = sessionPrefix('agent', repo);
 		const legacyPrefix = sessionPrefix('claude', repo);
 		const siblingPrefixes = siblingRepoPrefixes(repo, knownRepos);
@@ -2047,12 +2049,12 @@ export function getActiveSpaceCount(): number {
  * What the layout depends on, read from the repo's config and the space
  * registry: for a layout no host passed its inputs to.
  */
-function storedLayoutInputs(): LayoutInputs {
+async function storedLayoutInputs(): Promise<LayoutInputs> {
 	return {
 		spaceCount: getActiveSpaceCount(),
-		paneWidths: getConfiguredPaneWidths(),
+		paneWidths: await getConfiguredPaneWidths(),
 		spaceCompanionWidth: null,
-		listLines: getConfiguredListLines(),
+		listLines: await getConfiguredListLines(),
 	};
 }
 
@@ -2124,7 +2126,7 @@ export async function setupPappardellLayout(
 		const initial =
 			columns && rows ? {cols: columns, rows} : await readPaneSize(listPaneId);
 		const size = initial ?? DEFAULT_GEOMETRY;
-		const layout = planWindow(size, inputs ?? storedLayoutInputs());
+		const layout = planWindow(size, inputs ?? (await storedLayoutInputs()));
 
 		log.info(
 			`Terminal size: ${size.cols}x${size.rows}, layout: ${layout.direction}`,
@@ -3863,7 +3865,7 @@ export async function rebuildLayout(
 		const {width: totalWidth, height: totalHeight} = windowDims;
 		const layout = planWindow(
 			{cols: totalWidth, rows: totalHeight},
-			inputs ?? storedLayoutInputs(),
+			inputs ?? (await storedLayoutInputs()),
 		);
 
 		log.info(
@@ -4169,7 +4171,7 @@ export async function reconcilePaneLayout(
 			await run(paneGeometryArgs(layout.listPaneId)),
 		);
 	}
-	const inputs = given ?? storedLayoutInputs();
+	const inputs = given ?? (await storedLayoutInputs());
 	let plan = planWindow(
 		{cols: geometry.window.width, rows: geometry.window.height},
 		inputs,
@@ -4206,38 +4208,37 @@ export async function reconcilePaneLayout(
 	return {layout, dimensions: {cols, rows}, plan, geometry};
 }
 
-function existingDirectory(identity: SpaceIdentity): string | null {
-	try {
-		return statSync(identity.worktreePath).isDirectory()
-			? identity.worktreePath
-			: null;
-	} catch {
-		return null;
-	}
-}
+export type WorktreeLookup =
+	| {kind: 'found'; path: string}
+	| {kind: 'gone'}
+	| {kind: 'unreadable'; error: unknown};
 
-/** A space's stored worktree, or null when it has none or it is gone. */
-export function getWorktreePath(issueKey: string): string | null {
-	const identity = storedIdentity(issueKey);
-	return identity && existingDirectory(identity);
-}
-
-/** `getWorktreePath` off the event loop. */
-export async function getWorktreePathAsync(
+/** A space's stored worktree, and whether it is still there. */
+export async function lookUpWorktree(
 	issueKey: string,
-): Promise<string | null> {
+): Promise<WorktreeLookup> {
 	const identity = storedIdentity(issueKey);
-	if (!identity) return null;
+	if (!identity) return {kind: 'gone'};
 	try {
 		const stats = await Bun.file(identity.worktreePath).stat();
-		return stats.isDirectory() ? identity.worktreePath : null;
-	} catch (err) {
-		if (
-			['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')
+		return stats.isDirectory()
+			? {kind: 'found', path: identity.worktreePath}
+			: {kind: 'gone'};
+	} catch (error) {
+		return ['ENOENT', 'ENOTDIR'].includes(
+			(error as NodeJS.ErrnoException).code ?? '',
 		)
-			return null;
-		throw err;
+			? {kind: 'gone'}
+			: {kind: 'unreadable', error};
 	}
+}
+
+/** A space's stored worktree, or null when it has none or it can't be found. */
+export async function getWorktreePath(
+	issueKey: string,
+): Promise<string | null> {
+	const found = await lookUpWorktree(issueKey);
+	return found.kind === 'found' ? found.path : null;
 }
 
 /**

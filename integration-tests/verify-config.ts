@@ -50,12 +50,12 @@ function info(label: string, value: unknown) {
 	);
 }
 
-function main() {
+async function main() {
 	console.log('Config System — Local Verification');
 
 	// ── configExists ──────────────────────────────────────────
 	header('configExists()');
-	const exists = configExists();
+	const exists = await configExists();
 	info('result', exists);
 
 	if (exists) {
@@ -69,7 +69,7 @@ function main() {
 	header('loadConfig()');
 	let config: PappardelleConfig;
 	try {
-		config = loadConfig();
+		config = await loadConfig();
 		pass('Config loaded and validated successfully');
 	} catch (err) {
 		fail(`loadConfig() threw: ${err instanceof Error ? err.message : err}`);
@@ -78,7 +78,7 @@ function main() {
 
 	// ── loadProviderConfigs ───────────────────────────────────
 	header('loadProviderConfigs()');
-	const providerConfigs = loadProviderConfigs();
+	const providerConfigs = await loadProviderConfigs();
 	info('issue_tracker', providerConfigs.issue_tracker);
 	info('vcs_host', providerConfigs.vcs_host);
 
@@ -280,4 +280,4 @@ function main() {
 	}
 }
 
-main();
+await main();

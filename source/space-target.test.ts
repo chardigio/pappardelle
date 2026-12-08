@@ -4,12 +4,13 @@ import {
 	NoTargetSpaceError,
 	resolveTargetSpace,
 } from './space-target.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 
-const resolve = (raw: string) => `resolved:${raw}`;
+const resolve = async (raw: string) => `resolved:${raw}`;
 
-test('--space resolves like a typed issue key', () => {
+test('--space resolves like a typed issue key', async () => {
 	expect(
-		resolveTargetSpace({
+		await resolveTargetSpace({
 			flag: '696',
 			env: {PAPPARDELLE_SPACE: 'STA-1'},
 			resolve,
@@ -17,17 +18,16 @@ test('--space resolves like a typed issue key', () => {
 	).toBe('resolved:696');
 });
 
-test('PAPPARDELLE_SPACE is the exact key and is not normalized', () => {
+test('PAPPARDELLE_SPACE is the exact key and is not normalized', async () => {
 	expect(
-		resolveTargetSpace({env: {PAPPARDELLE_SPACE: 'DEMO-2'}, resolve}),
+		await resolveTargetSpace({env: {PAPPARDELLE_SPACE: 'DEMO-2'}, resolve}),
 	).toBe('DEMO-2');
 });
 
-test('with neither, the caller is told it is not in a workspace', () => {
+test('with neither, the caller is told it is not in a workspace', async () => {
 	for (const env of [{}, {PAPPARDELLE_SPACE: ' '}]) {
-		expect(() => resolveTargetSpace({env, resolve})).toThrow(
-			NoTargetSpaceError,
-		);
+		// eslint-disable-next-line no-await-in-loop
+		await rejectionOf(resolveTargetSpace({env, resolve}), NoTargetSpaceError);
 	}
 });
 
@@ -35,7 +35,7 @@ const checkout = {repoName: 'repo', mainRoot: '/w/repo'};
 
 /** Identities in which every path is in `key`'s worktree. */
 const allIn = (key: string) => () => ({
-	atPath: () => ({
+	atPath: async () => ({
 		kind: 'identity' as const,
 		identity: {
 			repo: 'repo',
@@ -46,9 +46,9 @@ const allIn = (key: string) => () => ({
 	}),
 });
 
-test('PAPPARDELLE_SPACE names the space wherever the caller runs', () => {
+test('PAPPARDELLE_SPACE names the space wherever the caller runs', async () => {
 	expect(
-		callerSpace({
+		await callerSpace({
 			env: {PAPPARDELLE_SPACE: 'STA-9'},
 			cwd: '/w',
 			checkout: {kind: 'checkout', checkout},
@@ -57,15 +57,17 @@ test('PAPPARDELLE_SPACE names the space wherever the caller runs', () => {
 	).toStrictEqual({kind: 'env', key: 'STA-9'});
 });
 
-test('outside a git checkout only PAPPARDELLE_SPACE names a space', () => {
+test('outside a git checkout only PAPPARDELLE_SPACE names a space', async () => {
 	const options = {
 		cwd: '/w',
 		checkout: {kind: 'not-in-a-repo'} as const,
 		identities: allIn('STA-1'),
 	};
-	expect(callerSpace({...options, env: {}})).toStrictEqual({kind: 'none'});
+	expect(await callerSpace({...options, env: {}})).toStrictEqual({
+		kind: 'none',
+	});
 	expect(
-		callerSpace({...options, env: {PAPPARDELLE_SPACE: 'STA-1'}}),
+		await callerSpace({...options, env: {PAPPARDELLE_SPACE: 'STA-1'}}),
 	).toStrictEqual({
 		kind: 'env',
 		key: 'STA-1',

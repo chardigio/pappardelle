@@ -83,7 +83,7 @@ function agyHarness(
 			classified.push(request.command);
 			return {kind: 'approve', reason: 'safe'};
 		},
-		policy: () => policy,
+		policy: async () => policy,
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId: () => `h${++ids}`,

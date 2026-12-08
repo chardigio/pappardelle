@@ -1,7 +1,8 @@
 // Config loading and parsing for .pappardelle.yml
-import fs from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import {pathExists} from './path-exists.ts';
 import {scriptsDir} from './runtime.ts';
 import {parse as parseYaml, parseDocument} from 'yaml';
 import {
@@ -739,8 +740,10 @@ export function getDefaultHomeConfigDir(): string {
  *
  * At least one layer must provide a config file, otherwise throws ConfigNotFoundError.
  */
-export function loadConfigFromPaths(opts: ConfigPaths): PappardelleConfig {
-	const files = readConfigLayers(opts);
+export async function loadConfigFromPaths(
+	opts: ConfigPaths,
+): Promise<PappardelleConfig> {
+	const files = await readConfigLayers(opts);
 	const errors = layerErrors(files);
 	if (errors.length > 0) {
 		throw new ConfigValidationError(errors);
@@ -754,24 +757,28 @@ export function loadConfigFromPaths(opts: ConfigPaths): PappardelleConfig {
 	return buildConfigFromLayers(layers);
 }
 
-const HOME_CONFIG_LABEL = '~/.pappardelle/.pappardelle.yml';
+export const HOME_CONFIG_LABEL = '~/.pappardelle/.pappardelle.yml';
+export const PROJECT_CONFIG_LABEL = '.pappardelle.yml';
+const LOCAL_CONFIG_LABEL = '.pappardelle.local.yml';
 
 /** The three config files, lowest priority first; `path` is unset for a missing file. */
-export function configLayerFiles({
+export async function configLayerFiles({
 	homeConfigDir,
 	projectDir,
 	fallbackProjectDir,
-}: ConfigPaths): Array<{label: string; path: string | undefined}> {
-	const resolveProjectFile = (filename: string): string | undefined => {
+}: ConfigPaths): Promise<Array<{label: string; path: string | undefined}>> {
+	const resolveProjectFile = async (
+		filename: string,
+	): Promise<string | undefined> => {
 		if (projectDir) {
 			const candidate = path.join(projectDir, filename);
-			if (fs.existsSync(candidate)) return candidate;
+			if (await pathExists(candidate)) return candidate;
 		}
 
 		const fallbackDir = fallbackProjectDir?.();
 		if (fallbackDir) {
 			const candidate = path.join(fallbackDir, filename);
-			if (fs.existsSync(candidate)) return candidate;
+			if (await pathExists(candidate)) return candidate;
 		}
 
 		return undefined;
@@ -783,12 +790,15 @@ export function configLayerFiles({
 	return [
 		{
 			label: HOME_CONFIG_LABEL,
-			path: homePath && fs.existsSync(homePath) ? homePath : undefined,
+			path: homePath && (await pathExists(homePath)) ? homePath : undefined,
 		},
-		{label: '.pappardelle.yml', path: resolveProjectFile('.pappardelle.yml')},
 		{
-			label: '.pappardelle.local.yml',
-			path: resolveProjectFile('.pappardelle.local.yml'),
+			label: PROJECT_CONFIG_LABEL,
+			path: await resolveProjectFile(PROJECT_CONFIG_LABEL),
+		},
+		{
+			label: LOCAL_CONFIG_LABEL,
+			path: await resolveProjectFile(LOCAL_CONFIG_LABEL),
 		},
 	];
 }
@@ -979,7 +989,7 @@ export function mergedAgentProfiles(
  * Supports 3-layer merge: home (~/.pappardelle/.pappardelle.yml) →
  * project (.pappardelle.yml) → local (.pappardelle.local.yml).
  */
-export function loadConfig(): PappardelleConfig {
+export async function loadConfig(): Promise<PappardelleConfig> {
 	return loadConfigFromPaths(defaultConfigPaths());
 }
 
@@ -992,11 +1002,11 @@ export type ConfigLoad =
  * The config, or why there is none. Only a missing config falls back to the
  * built-in defaults: an invalid one would replace the settings the user wrote.
  */
-export function readConfig(paths?: ConfigPaths): ConfigLoad {
+export async function readConfig(paths?: ConfigPaths): Promise<ConfigLoad> {
 	try {
 		return {
 			kind: 'valid',
-			config: loadConfigFromPaths(paths ?? defaultConfigPaths()),
+			config: await loadConfigFromPaths(paths ?? defaultConfigPaths()),
 		};
 	} catch (error) {
 		if (error instanceof ConfigNotFoundError) return {kind: 'missing'};
@@ -1046,32 +1056,39 @@ export type ConfigLayerFile =
  * thrown, so callers that only need part of the config keep working while
  * another section is broken.
  */
-export function readConfigLayers(paths: ConfigPaths): ConfigLayerFile[] {
-	return configLayerFiles(paths).map(({label, path: filePath}) => {
-		if (!filePath) return {kind: 'missing', label};
-		try {
-			const content = fs.readFileSync(filePath, 'utf8');
-			return {
-				kind: 'read',
-				label,
-				path: filePath,
-				content,
-				layer: parseConfigLayer(label, content),
-			};
-		} catch (error) {
-			return {
-				kind: 'invalid',
-				label,
-				path: filePath,
-				errors:
-					error instanceof ConfigValidationError
-						? error.errors
-						: [
-								`${label}: ${error instanceof Error ? error.message : String(error)}`,
-							],
-			};
-		}
-	});
+export async function readConfigLayers(
+	paths: ConfigPaths,
+): Promise<ConfigLayerFile[]> {
+	const files = await configLayerFiles(paths);
+	return Promise.all(
+		files.map(async ({label, path: filePath}): Promise<ConfigLayerFile> => {
+			if (!filePath) return {kind: 'missing', label};
+			try {
+				// Not Bun.file().text(): it drops a leading BOM, which moves yaml's
+				// error columns on the first line, and words EISDIR differently.
+				const content = await readFile(filePath, 'utf8');
+				return {
+					kind: 'read',
+					label,
+					path: filePath,
+					content,
+					layer: parseConfigLayer(label, content),
+				};
+			} catch (error) {
+				return {
+					kind: 'invalid',
+					label,
+					path: filePath,
+					errors:
+						error instanceof ConfigValidationError
+							? error.errors
+							: [
+									`${label}: ${error instanceof Error ? error.message : String(error)}`,
+								],
+				};
+			}
+		}),
+	);
 }
 
 /** What a file adds to the merge: nothing unless it was read and holds a document. */
@@ -1107,13 +1124,13 @@ export function parsedLayers(
  * reason. Reads the same files as loadConfigFromPaths(); the defaults are
  * what loadConfig() uses.
  */
-export function loadProviderConfigs(opts?: ConfigPaths): {
+export async function loadProviderConfigs(opts?: ConfigPaths): Promise<{
 	issue_tracker?: IssueTrackerConfig;
 	vcs_host?: VcsHostConfig;
 	/** Why a layer that exists was skipped; its providers are missing from the result. */
 	layerErrors: string[];
-} {
-	const files = readConfigLayers(opts ?? defaultConfigPaths());
+}> {
+	const files = await readConfigLayers(opts ?? defaultConfigPaths());
 	const merged = mergeConfigLayers(files.map(file => layerOf(file)));
 	return {
 		issue_tracker: merged['issue_tracker'] as IssueTrackerConfig | undefined,
@@ -1128,11 +1145,11 @@ export function loadProviderConfigs(opts?: ConfigPaths): {
  * profile can be spread over several layers, e.g. a command in the home config
  * with a model overridden in `.pappardelle.local.yml`.
  */
-export function loadAgentProfileSources(
+export async function loadAgentProfileSources(
 	opts?: ConfigPaths,
-): Record<string, string[]> {
+): Promise<Record<string, string[]>> {
 	const sources: Record<string, string[]> = {};
-	for (const file of readConfigLayers(opts ?? defaultConfigPaths())) {
+	for (const file of await readConfigLayers(opts ?? defaultConfigPaths())) {
 		const agentProfiles = layerOf(file)?.['agent_profiles'];
 		if (!agentProfiles || typeof agentProfiles !== 'object') continue;
 		for (const name of Object.keys(agentProfiles)) {
@@ -1151,8 +1168,10 @@ export function loadAgentProfileSources(
  * naming it, so with none named it makes the backend unknown. Outside a git
  * repo only the home layer counts.
  */
-export function loadBackendSetting(paths?: ConfigPaths): BackendSetting {
-	const files = readConfigLayers(paths ?? backendConfigPaths());
+export async function loadBackendSetting(
+	paths?: ConfigPaths,
+): Promise<BackendSetting> {
+	const files = await readConfigLayers(paths ?? backendConfigPaths());
 	const value = mergeConfigLayers(files.map(file => layerOf(file)))['backend'];
 	if (value !== undefined) return {kind: 'named', value: String(value)};
 	const unreadable = files.find(file => file.kind === 'invalid');
@@ -1172,11 +1191,11 @@ function backendConfigPaths(): ConfigPaths {
 }
 
 /** The backend this process runs: the environment's, else the config's, else tmux. */
-export function resolveBackend(
+export async function resolveBackend(
 	env: NodeJS.ProcessEnv,
 	paths?: ConfigPaths,
-): BackendChoice {
-	return selectBackend({env, configured: loadBackendSetting(paths)});
+): Promise<BackendChoice> {
+	return selectBackend({env, configured: await loadBackendSetting(paths)});
 }
 
 /**
@@ -1187,11 +1206,10 @@ export function resolveBackend(
  * The home layer counting is what lets a repo with no `.pappardelle.yml` run
  * on machine-wide defaults instead of refusing to start.
  */
-export function configExists(paths?: ConfigPaths): boolean {
+export async function configExists(paths?: ConfigPaths): Promise<boolean> {
 	try {
-		return configLayerFiles(paths ?? defaultConfigPaths()).some(
-			({path: filePath}) => filePath !== undefined,
-		);
+		const files = await configLayerFiles(paths ?? defaultConfigPaths());
+		return files.some(({path: filePath}) => filePath !== undefined);
 	} catch {
 		return false;
 	}
@@ -1457,61 +1475,36 @@ export function getProfileDefaultProject(profile: Profile): string | undefined {
 const beadsIssuePrefixCache = new Map<string, string | undefined>();
 const beadsIssuePrefixLoads = new Map<string, Promise<string | undefined>>();
 
-type BeadsPrefixLookup =
-	| {kind: 'known'; prefix: string | undefined}
-	/** Only `bd` can say: the repo is a beads one with no prefix in its config.yaml. */
-	| {kind: 'in-database'; root: string};
-
-function lookUpBeadsIssuePrefix(repoRoot?: string): BeadsPrefixLookup {
-	// getMainRepoRoot throws outside a git repo; the readers' contract is to
-	// return undefined rather than propagate, so it has to resolve inside the try.
-	let root: string;
+/** The repo whose prefix is asked for; undefined outside a git repo. */
+function beadsRoot(repoRoot?: string): string | undefined {
+	// getMainRepoRoot throws outside a git repo, and the readers answer
+	// undefined there rather than throw.
 	try {
-		root = repoRoot ?? getMainRepoRoot();
+		return repoRoot ?? getMainRepoRoot();
 	} catch {
-		return {kind: 'known', prefix: undefined};
+		return undefined;
 	}
-
-	if (beadsIssuePrefixCache.has(root)) {
-		return {kind: 'known', prefix: beadsIssuePrefixCache.get(root)};
-	}
-
-	const prefix = resolveBeadsIssuePrefix(root);
-	if (prefix === undefined && fs.existsSync(path.join(root, '.beads'))) {
-		return {kind: 'in-database', root};
-	}
-
-	beadsIssuePrefixCache.set(root, prefix);
-	return {kind: 'known', prefix};
 }
 
 /**
- * Blocks on `bd` for a prefix kept in its database, except while
- * `loadBeadsIssuePrefix` is asking for the same repo: then there is no
- * prefix yet, so the rail never waits on `bd`.
+ * The prefix `loadBeadsIssuePrefix` found for the repo, unknown until a load
+ * has finished, so the rail never waits on a file or on `bd`.
  */
-export function readBeadsIssuePrefix(
-	repoRoot?: string,
-	readDatabasePrefix: (root: string) => string | undefined = readBdIssuePrefix,
-): string | undefined {
-	const lookup = lookUpBeadsIssuePrefix(repoRoot);
-	if (lookup.kind === 'known') return lookup.prefix;
-	if (beadsIssuePrefixLoads.has(lookup.root)) return undefined;
-	const prefix = readDatabasePrefix(lookup.root);
-	beadsIssuePrefixCache.set(lookup.root, prefix);
-	return prefix;
+export function readBeadsIssuePrefix(repoRoot?: string): string | undefined {
+	const root = beadsRoot(repoRoot);
+	return root === undefined ? undefined : beadsIssuePrefixCache.get(root);
 }
 
-/** `readBeadsIssuePrefix`'s answer without blocking, kept for its later calls. */
+/** The repo's beads issue prefix, read once and kept for `readBeadsIssuePrefix`. */
 export async function loadBeadsIssuePrefix(
 	repoRoot?: string,
 ): Promise<string | undefined> {
-	const lookup = lookUpBeadsIssuePrefix(repoRoot);
-	if (lookup.kind === 'known') return lookup.prefix;
-	const {root} = lookup;
+	const root = beadsRoot(repoRoot);
+	if (root === undefined) return undefined;
+	if (beadsIssuePrefixCache.has(root)) return beadsIssuePrefixCache.get(root);
 	const pending = beadsIssuePrefixLoads.get(root);
 	if (pending) return pending;
-	const load = loadBdIssuePrefix(root).then(prefix => {
+	const load = lookUpBeadsIssuePrefix(root).then(prefix => {
 		beadsIssuePrefixCache.set(root, prefix);
 		beadsIssuePrefixLoads.delete(root);
 		return prefix;
@@ -1520,17 +1513,23 @@ export async function loadBeadsIssuePrefix(
 	return load;
 }
 
+async function lookUpBeadsIssuePrefix(
+	root: string,
+): Promise<string | undefined> {
+	const prefix = await readConfigYamlPrefix(root);
+	if (prefix !== undefined || !(await pathExists(path.join(root, '.beads'))))
+		return prefix;
+	return loadBdIssuePrefix(root);
+}
+
 export function clearBeadsIssuePrefixCache(): void {
 	beadsIssuePrefixCache.clear();
 	beadsIssuePrefixLoads.clear();
 }
 
-function resolveBeadsIssuePrefix(root: string): string | undefined {
+async function readConfigYamlPrefix(root: string): Promise<string | undefined> {
 	try {
-		const raw = fs.readFileSync(
-			path.join(root, '.beads', 'config.yaml'),
-			'utf-8',
-		);
+		const raw = await Bun.file(path.join(root, '.beads', 'config.yaml')).text();
 		const parsed = parseYaml(raw) as Record<string, unknown> | undefined;
 		const prefix = parsed?.['issue-prefix'];
 		return typeof prefix === 'string' && prefix.trim()
@@ -1559,13 +1558,6 @@ const bdIssuePrefixOptions = (root: string) => ({
  * `bd init --prefix` (bd 1.3+) keeps the prefix in its database and leaves
  * `issue-prefix` commented out in config.yaml.
  */
-function readBdIssuePrefix(root: string): string | undefined {
-	return bdIssuePrefix(
-		root,
-		runProcessSync('bd', BD_ISSUE_PREFIX_ARGS, bdIssuePrefixOptions(root)),
-	);
-}
-
 async function loadBdIssuePrefix(root: string): Promise<string | undefined> {
 	return bdIssuePrefix(
 		root,

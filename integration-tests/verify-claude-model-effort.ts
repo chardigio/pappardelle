@@ -155,7 +155,7 @@ function resolveViaBash(profile?: string): Resolved {
 	) as Resolved;
 }
 
-function main() {
+async function main() {
 	console.log('claude.model / claude.effort — end-to-end verification');
 	console.log(`Fixture: ${tmpRoot}`);
 
@@ -191,7 +191,10 @@ function main() {
 
 	header('2. getAgentProfile (the resolver the TUI calls)');
 
-	const config = loadConfigFromPaths({homeConfigDir: homeDir, projectDir});
+	const config = await loadConfigFromPaths({
+		homeConfigDir: homeDir,
+		projectDir,
+	});
 	pass('3-layer config loaded and validated by the TS loader');
 
 	// The TS side matches a profile from the issue title rather than by name,
@@ -466,7 +469,7 @@ function main() {
 }
 
 try {
-	main();
+	await main();
 } catch (error) {
 	cleanup();
 	throw error;

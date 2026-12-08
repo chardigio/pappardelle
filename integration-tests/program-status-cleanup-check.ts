@@ -17,7 +17,11 @@ import {
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {listOpenSpaces} from '../source/space-registry.ts';
 import {createStateDaos} from '../source/state-daos.ts';
-import {cleanupOrphanedInnerSessions, initTmuxState} from '../source/tmux.ts';
+import {
+	cleanupOrphanedInnerSessions,
+	defaultInnerTmuxRunner,
+	initTmuxState,
+} from '../source/tmux.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
 const harness = new StatusHarness();
@@ -96,7 +100,7 @@ try {
 		assert.ok(await published(key));
 		if (mode === 'orphan') {
 			assert.equal(
-				cleanupOrphanedInnerSessions(nothing, repo, undefined, []),
+				cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
 				1,
 			);
 		} else {
@@ -104,7 +108,7 @@ try {
 			const deps = {
 				...defaultCloseCommandDeps(
 					daos,
-					createBackend('tmux', processBackendDeps(daos)).runtime,
+					createBackend('tmux', await processBackendDeps(daos)).runtime,
 				),
 				async getIssue() {
 					return null;
@@ -112,7 +116,7 @@ try {
 				async runHooks() {
 					return {kind: 'ran' as const};
 				},
-				worktreePath: () => harness.root,
+				worktreePath: async () => harness.root,
 				currentInnerSession: () => null,
 			};
 			assert.equal(
@@ -189,7 +193,10 @@ try {
 	);
 	assert.ok(await published(key));
 	assert.ok(existsSync(lease));
-	assert.equal(cleanupOrphanedInnerSessions(nothing, repo, undefined, []), 1);
+	assert.equal(
+		cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
+		1,
+	);
 	assert.ok(!existsSync(lease));
 	await untilSeen(
 		async () => harness.heldSnapshots(repo, key),

@@ -37,7 +37,7 @@ export type CloseCommandDeps = {
 	>;
 	liveSpaces: () => Promise<LiveSpaces>;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
-	worktreePath: (key: string) => string | null;
+	worktreePath: (key: string) => Promise<string | null>;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
 	killSpaceSessions: (key: string) => Promise<KillOutcome>;
 	cleanup: (key: string) => Promise<boolean>;
@@ -87,7 +87,7 @@ export async function runCloseCommand(
 	deps.print('Running pre_workspace_deinit hooks...');
 	const deinit = await deps.runHooks({
 		name: key,
-		worktreePath: deps.worktreePath(key),
+		worktreePath: await deps.worktreePath(key),
 		trackerIssue,
 	});
 	switch (deinit.kind) {

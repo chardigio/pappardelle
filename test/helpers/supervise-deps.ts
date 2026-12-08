@@ -44,7 +44,7 @@ export function superviseDeps(
 		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
-		resolveKey: raw => raw,
+		resolveKey: async raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
 		readHookState: () => unreachable('readHookState is not stubbed'),
@@ -99,7 +99,7 @@ export function superviseDeps(
 		postToSession: null,
 		out: text => out.push(text),
 		err: text => err.push(text),
-		log(_repo, _caller, entry) {
+		async log(_repo, _caller, entry) {
 			logged.push(entry);
 		},
 		...overrides,

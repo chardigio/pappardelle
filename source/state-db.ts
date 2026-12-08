@@ -2,6 +2,7 @@
 
 import {Database} from 'bun:sqlite';
 import fs from 'node:fs';
+import {readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
@@ -536,13 +537,13 @@ export function openStateDb(dbPath: string): StateDb {
  * the database at `dbPath` holds, and those with a directory under
  * `<stateDir>/repos` from before it held them. None when neither can be read.
  */
-export function listKnownRepos(
+export async function listKnownRepos(
 	dbPath = stateDbPath(),
 	stateDir = DEFAULT_STATE_DIR,
-): string[] {
+): Promise<string[]> {
 	const repos = new Set<string>();
 	try {
-		for (const entry of fs.readdirSync(path.join(stateDir, 'repos'), {
+		for (const entry of await readdir(path.join(stateDir, 'repos'), {
 			withFileTypes: true,
 		}))
 			if (entry.isDirectory()) repos.add(entry.name);

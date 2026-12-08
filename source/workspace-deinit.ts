@@ -1,6 +1,6 @@
 // Utility for running pre_workspace_deinit commands before workspace deletion.
 
-import fs from 'node:fs';
+import {pathExists} from './path-exists.ts';
 import {runProcess, succeeded} from './subprocess.ts';
 import type {CommandConfig, TemplateVars} from './config.ts';
 import {expandTemplate} from './config.ts';
@@ -46,7 +46,7 @@ export async function runPreWorkspaceDeinit(
 	for (const cmd of commands) {
 		const expandedRun = expandVars(cmd.run, worktreePath, context);
 
-		const cwd = fs.existsSync(worktreePath) ? worktreePath : process.cwd();
+		const cwd = (await pathExists(worktreePath)) ? worktreePath : process.cwd();
 		if (!(await passes(expandedRun, cwd))) {
 			if (cmd.continue_on_error) {
 				continue;

@@ -4,7 +4,7 @@ import {getAgentProfile, loadConfigFromPaths} from './config.ts';
 import {getRecentErrors} from './logger.ts';
 import {setupTempDir} from '../test/helpers/config-fixtures.ts';
 
-test('loadConfigFromPaths warns about a deprecated home spelling shadowed by the project', () => {
+test('loadConfigFromPaths warns about a deprecated home spelling shadowed by the project', async () => {
 	// The merge shares nested objects with the raw layers, so the home layer
 	// must be checked before anything rewrites the merged config.
 	const {dir, cleanup} = setupTempDir({
@@ -23,7 +23,7 @@ profiles:
 `,
 	});
 	try {
-		loadConfigFromPaths({
+		await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -38,7 +38,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths warns about a deprecated init spelling only once per process', () => {
+test('loadConfigFromPaths warns about a deprecated init spelling only once per process', async () => {
 	// The TUI reloads config on every space selection; re-warning on each
 	// reload would fill the logger's 10-entry recent-error buffer and evict
 	// real errors from the overlay.
@@ -54,8 +54,8 @@ profiles:
 	try {
 		const load = () =>
 			loadConfigFromPaths({projectDir: path.join(dir, 'project')});
-		load();
-		load();
+		await load();
+		await load();
 		const warnings = getRecentErrors().filter(entry =>
 			entry.message.includes('warnonceprofile'),
 		);
@@ -65,7 +65,7 @@ profiles:
 	}
 });
 
-test('loadConfigFromPaths warns about claude.model and claude.effort, top-level and per profile', () => {
+test('loadConfigFromPaths warns about claude.model and claude.effort, top-level and per profile', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 claude:
@@ -78,7 +78,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(getAgentProfile(config).model).toBe('claudemodelwarn');
@@ -104,7 +104,7 @@ profiles:
 
 // An alias is a copy in YAML, so renaming the old spelling where the anchor
 // sits must leave every alias of it with the old spelling to rename.
-test('a deprecated claude map shared through an alias renames for every profile', () => {
+test('a deprecated claude map shared through an alias renames for every profile', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.yml': `version: 1
 team_prefix: BASE
@@ -117,7 +117,7 @@ profiles:
 `,
 	});
 	try {
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -128,7 +128,7 @@ profiles:
 	}
 });
 
-test('experimental.sqliteState in a project config gets a deprecation warning naming that file, and the config still loads', () => {
+test('experimental.sqliteState in a project config gets a deprecation warning naming that file, and the config still loads', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'project/.pappardelle.local.yml': `experimental:
   sqliteState: true
@@ -137,7 +137,7 @@ test('experimental.sqliteState in a project config gets a deprecation warning na
 			'version: 1\nprofiles:\n  only:\n    display_name: T\n',
 	});
 	try {
-		loadConfigFromPaths({projectDir: path.join(dir, 'project')});
+		await loadConfigFromPaths({projectDir: path.join(dir, 'project')});
 		expect(
 			getRecentErrors().some(entry =>
 				entry.message.includes(

@@ -17,12 +17,12 @@ export type CliSpaceKey =
  * `pappardelle space …` (what the MCP tools run) working on a broken config;
  * only a beads key typed in another case misses its space then.
  */
-export function cliSpaceKey(
+export async function cliSpaceKey(
 	rawKey: string,
 	load: ConfigLoad,
 	provider: TrackerProviderName,
-	beadsIssuePrefix: () => string | undefined,
-): CliSpaceKey {
+	beadsIssuePrefix: () => Promise<string | undefined>,
+): Promise<CliSpaceKey> {
 	switch (load.kind) {
 		case 'valid': {
 			return {
@@ -31,7 +31,7 @@ export function cliSpaceKey(
 					rawKey,
 					getTeamPrefix(load.config),
 					provider,
-					getBeadsPrefixes(load.config, beadsIssuePrefix()),
+					getBeadsPrefixes(load.config, await beadsIssuePrefix()),
 				),
 			};
 		}

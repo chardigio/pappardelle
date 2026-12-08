@@ -146,11 +146,11 @@ function deps(
 		daos: () => state.daos,
 		env: {},
 		cwd: '/',
-		backend: () =>
+		backend: async () =>
 			tmuxBackendOver(state.daos.spaceIdentities, runner, readSnapshot),
 		gitBranch: async directory =>
 			directory === MAIN_ROOT ? 'master' : path.basename(directory),
-		resolveKey: raw => raw,
+		resolveKey: async raw => raw,
 		out: text => out.push(text),
 		err: text => err.push(text),
 		...rest,
@@ -375,7 +375,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 		},
 	]);
 	const backend = createBackend('herdr', {
-		env: readBackendEnv({}),
+		env: await readBackendEnv({}),
 		identities: state.daos.spaceIdentities,
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {
@@ -389,7 +389,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 	});
 	const result = await run(
 		['get', 'STA-5', '--field', 'phase', '--field', 'tmux', '--field', 'panes'],
-		deps(state, {backend: () => backend}),
+		deps(state, {backend: async () => backend}),
 	);
 	expect(JSON.parse(result.stdout)).toStrictEqual({
 		phase: 'starting',
@@ -402,7 +402,10 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 	const state = stateOf();
 	await openSpace(state, 'STA-1');
 	const unreachableBackend = deps(state, {
-		backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+		backend: async () => ({
+			runtime: unreachableHerdrRuntime(),
+			tmuxDetails: null,
+		}),
 	});
 
 	const got = await run(['get', 'STA-1', '--json'], unreachableBackend);
@@ -419,7 +422,10 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 	const unregistered = await run(
 		['get', 'STA-9'],
 		deps(state, {
-			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+			backend: async () => ({
+				runtime: unreachableHerdrRuntime(),
+				tmuxDetails: null,
+			}),
 		}),
 	);
 	expect(unregistered.code).toBe(4);
@@ -431,7 +437,10 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 	const listed = await run(
 		['list'],
 		deps(state, {
-			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+			backend: async () => ({
+				runtime: unreachableHerdrRuntime(),
+				tmuxDetails: null,
+			}),
 		}),
 	);
 	expect(listed.code).toBe(4);
@@ -462,7 +471,7 @@ test('a typed key the stores lack is looked up again as Pappardelle resolves it'
 	await openSpace(state, 'STA-8');
 	const result = await run(
 		['get', '8', '--field', 'key'],
-		deps(state, {resolveKey: raw => `STA-${raw}`}),
+		deps(state, {resolveKey: async raw => `STA-${raw}`}),
 	);
 	expect(result).toStrictEqual({code: 0, stdout: 'STA-8', stderr: ''});
 });
@@ -473,8 +482,11 @@ test('a typed key is resolved also when the runtime cannot say whether it as typ
 	const result = await run(
 		['get', '8', '--field', 'key'],
 		deps(state, {
-			resolveKey: raw => `STA-${raw}`,
-			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+			resolveKey: async raw => `STA-${raw}`,
+			backend: async () => ({
+				runtime: unreachableHerdrRuntime(),
+				tmuxDetails: null,
+			}),
 		}),
 	);
 	expect(result).toStrictEqual({code: 0, stdout: 'STA-8', stderr: ''});
@@ -862,10 +874,16 @@ function cli() {
 	fs.mkdirSync(repo);
 	fs.mkdirSync(home);
 	fs.mkdirSync(path.join(install, 'scripts'), {recursive: true});
-	fs.copyFileSync(
-		path.join(projectRoot, 'scripts', 'builtin-agents.json'),
-		path.join(install, 'scripts', 'builtin-agents.json'),
-	);
+	// What source/ imports from scripts/, which a compiled build carries itself.
+	for (const imported of [
+		'builtin-agents.json',
+		'companion-rules.txt',
+		'messaging-rules.txt',
+	])
+		fs.copyFileSync(
+			path.join(projectRoot, 'scripts', imported),
+			path.join(install, 'scripts', imported),
+		);
 	fs.cpSync(path.join(projectRoot, 'source'), path.join(install, 'source'), {
 		recursive: true,
 		filter: file => !file.endsWith('.test.ts') && !file.endsWith('.test.tsx'),

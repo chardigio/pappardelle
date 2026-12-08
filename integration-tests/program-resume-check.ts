@@ -232,10 +232,10 @@ try {
 	// `restart --hard` ends the server; the records outlive it.
 	assert.equal(
 		await hardRestart(true, {
-			...defaultRestartCommandDeps(),
+			...(await defaultRestartCommandDeps()),
 			tmux: inner,
 			innerTmux: inner,
-			knownRepos: () => [],
+			knownRepos: async () => [],
 			onInnerServer: false,
 			print() {},
 		}),
@@ -278,7 +278,7 @@ try {
 	);
 	assert.ok(await startCompanion(run('main', 'fallback')));
 	await started('main', ['one'], 'the companion main pane restores its record');
-	await seedCompanionSplits(panes, space, () => []);
+	await seedCompanionSplits(panes, space, async () => []);
 	await started(
 		'logs',
 		['one'],

@@ -2,7 +2,7 @@
 // directory next to the file it guards, holding one marker file named after
 // its owner's pid, so a crashed owner's lock can be reclaimed.
 
-import fs from 'node:fs';
+import {mkdir, readdir, rm, rmdir, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -67,7 +67,7 @@ export async function withFileLock<T>(
 		.then(async () => {
 			signal?.throwIfAborted();
 			const lockPath = `${p}.lock`;
-			fs.mkdirSync(path.dirname(lockPath), {recursive: true});
+			await mkdir(path.dirname(lockPath), {recursive: true});
 			const owner = `${process.pid}-${crypto.randomUUID()}`;
 			const marker = path.join(lockPath, owner);
 			const deadline = Date.now() + lockTimeoutMs;
@@ -75,19 +75,19 @@ export async function withFileLock<T>(
 				signal?.throwIfAborted();
 				let acquired = false;
 				try {
-					fs.mkdirSync(lockPath);
+					await mkdir(lockPath);
 					try {
-						fs.writeFileSync(marker, '', {flag: 'wx'});
+						await writeFile(marker, '', {flag: 'wx'});
 						// A dead-owner reaper may remove an empty directory while its creator
 						// is descheduled. Only the sole marker owner may enter the critical section.
-						const entries = fs.readdirSync(lockPath);
+						const entries = await readdir(lockPath);
 						if (entries.length === 1 && entries[0] === owner) {
 							acquired = true;
 						}
 					} finally {
 						if (!acquired) {
-							fs.rmSync(marker, {force: true});
-							removeEmptyLock(lockPath);
+							await rm(marker, {force: true});
+							await removeEmptyLock(lockPath);
 						}
 					}
 				} catch (err) {
@@ -97,15 +97,15 @@ export async function withFileLock<T>(
 						)
 					)
 						throw err;
-					reapDeadOwners(lockPath);
+					await reapDeadOwners(lockPath);
 				}
 				if (acquired) {
 					try {
 						signal?.throwIfAborted();
 						return await fn(p);
 					} finally {
-						fs.rmSync(marker, {force: true});
-						removeEmptyLock(lockPath);
+						await rm(marker, {force: true});
+						await removeEmptyLock(lockPath);
 					}
 				}
 				if (Date.now() >= deadline)
@@ -121,9 +121,9 @@ export async function withFileLock<T>(
 	}
 }
 
-function removeEmptyLock(lockPath: string): void {
+async function removeEmptyLock(lockPath: string): Promise<void> {
 	try {
-		fs.rmdirSync(lockPath);
+		await rmdir(lockPath);
 	} catch (err) {
 		if (
 			!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(
@@ -134,25 +134,26 @@ function removeEmptyLock(lockPath: string): void {
 	}
 }
 
-function reapDeadOwners(lockPath: string): void {
+async function isStale(lockPath: string): Promise<boolean> {
+	const {mtimeMs} = await stat(lockPath);
+	return Date.now() - mtimeMs > lockStaleMs;
+}
+
+async function reapDeadOwners(lockPath: string): Promise<void> {
 	try {
-		const entries = fs.readdirSync(lockPath);
+		const entries = await readdir(lockPath);
 		let removed = false;
 		for (const entry of entries) {
 			const match = /^(\d+)-[\da-f-]+$/.exec(entry);
 			if (match && !isPidAlive(Number(match[1]))) {
 				// A unique filename prevents a concurrent reaper from deleting a new
 				// holder's marker after the dead owner's directory has been replaced.
-				fs.rmSync(path.join(lockPath, entry), {force: true});
+				await rm(path.join(lockPath, entry), {force: true});
 				removed = true;
 			}
 		}
-		if (
-			removed ||
-			(entries.length === 0 &&
-				Date.now() - fs.statSync(lockPath).mtimeMs > lockStaleMs)
-		)
-			removeEmptyLock(lockPath);
+		if (removed || (entries.length === 0 && (await isStale(lockPath))))
+			await removeEmptyLock(lockPath);
 	} catch (err) {
 		if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
 	}
