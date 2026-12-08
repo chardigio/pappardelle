@@ -299,7 +299,6 @@ const MIGRATIONS: string[] = [
 		CHECK (key <> parent_key),
 		CHECK (key <> 'main' AND parent_key <> 'main')
 	) STRICT`,
-	// Whether the space's agent runs the line-cook flow.
 	`ALTER TABLE space_state ADD COLUMN line_cook INTEGER
 		CHECK (line_cook IN (0, 1))`,
 	// The space that recorded each relay. Until a parent could relay its

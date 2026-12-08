@@ -252,6 +252,7 @@ A space can open child spaces and supervise them itself, the way the sous-chef s
 - STE-21 has to be a child of STE-20's issue in the tracker, and STE-20 has to be open. `--parent` takes an issue key, never a description
 - An agent names only its own space as the parent. You and the sous-chef can name any space
 - The child's branch starts from the local tip of the branch checked out in the parent's worktree, and `pappardelle spaces` counts its commits against that branch. A branch that already has the child's name is never reset: the open is refused
+- A child stays its parent's child. Opened again, with or without `--parent`, it keeps the base branch recorded at its first open, and the tracker is not asked again
 - Stations are one level deep: a child can't open children, and the main checkout is never a parent or a child
 - The parent alone answers and relays its children's prompts (`answer`, `relay`). A call from any other space is refused, the sous-chef's included, and you can always answer in the child itself. While the parent is closed, its children fall under the sous-chef
 - Holds are resolved only by you or the sous-chef. A parent reports a child's hold to the sous-chef by message

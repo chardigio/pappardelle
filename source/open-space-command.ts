@@ -18,7 +18,9 @@ import {
 	actsFor,
 	admitChild,
 	mayLeadStation,
+	mayLinkChild,
 	type Caller,
+	type ChildAdmission,
 	type ChildRefusal,
 	type LeadRefusal,
 	type Stations,
@@ -178,7 +180,8 @@ async function branchExists(
 }
 
 type ChildLink =
-	| {kind: 'link'; link: SpaceParent; recorded: boolean}
+	| {kind: 'linked'; link: SpaceParent}
+	| {kind: 'new'; link: SpaceParent}
 	| {kind: 'refused'; reason: ChildOpenRefusal}
 	| Unreadable;
 
@@ -188,25 +191,17 @@ type ChildLink =
  */
 async function linkChild(
 	stations: Stations,
-	admission: {
-		opener: Caller;
-		parent: string;
-		child: string;
-		childHasSpace: boolean;
-	},
+	admission: ChildAdmission,
 	deps: DecideOpenDeps,
 ): Promise<ChildLink> {
 	const {parent, child} = admission;
+	const admitted = admitChild(stations, admission);
+	if (admitted.kind !== 'unlinked') return admitted;
 	const lineage = await deps.tracker.getIssueLineage(child);
 	if (lineage.kind === 'unavailable')
 		return {kind: 'refused', reason: {kind: 'lineage-unavailable'}};
-	const admitted = admitChild(stations, {
-		...admission,
-		trackerParent: lineage.lineage.parent,
-	});
-	if (admitted.kind === 'refused') return admitted;
-	const recorded = stations.parents.get(child);
-	if (recorded) return {kind: 'link', link: recorded, recorded: true};
+	const vouched = mayLinkChild(parent, lineage.lineage.parent);
+	if (vouched.kind === 'refused') return vouched;
 
 	const identity = deps.daos.spaceIdentities.get(parent);
 	if (identity.kind === 'unreadable') return identity;
@@ -220,17 +215,15 @@ async function linkChild(
 	// may hold work, so it is neither reused nor reset.
 	if (await branchExists(deps.git, worktree, child))
 		return {kind: 'refused', reason: {kind: 'branch-exists'}};
-	return {
-		kind: 'link',
-		link: {key: child, parent, baseBranch},
-		recorded: false,
-	};
+	return {kind: 'new', link: {key: child, parent, baseBranch}};
 }
 
 /**
  * What opening `issueKey` is: an ordinary space, a child of `parent`, or a
- * line cook. A child's link is recorded here, before idow runs, so its parent
- * can't close while the child is still being set up.
+ * line cook. A child's link is recorded here, before idow runs, so the child
+ * is its parent's from the moment it is admitted, whatever becomes of the
+ * open. A key with a link is that parent's child on every later open, with
+ * or without the parent named.
  */
 export async function decideOpen(
 	request: OpenRequest,
@@ -238,15 +231,19 @@ export async function decideOpen(
 ): Promise<OpenDecision> {
 	const {issueKey, parent, lineCook} = request;
 	if (issueKey === null) return {kind: lineCook ? 'line-cook' : 'ordinary'};
-	if (parent === null) {
-		return lineCook
-			? askedLineCook(issueKey, deps)
-			: epicLineCook(issueKey, request.sousChefEnabled, deps);
-	}
-
 	const read = readStations(deps.daos);
 	if (read.kind === 'unreadable') return read;
 	const {stations} = read;
+	if (parent === null) {
+		if (lineCook) return askedLineCook(stations, issueKey);
+		// Naming no parent claims no station, so the link is taken as it is,
+		// with nothing asked of the opener or of the parent.
+		const link = stations.parents.get(issueKey);
+		return link
+			? {kind: 'child', parent: link.parent, baseBranch: link.baseBranch}
+			: epicLineCook(stations, issueKey, request.sousChefEnabled, deps);
+	}
+
 	const identity = deps.daos.spaceIdentities.get(issueKey);
 	if (identity.kind === 'unreadable') return identity;
 	const linked = await linkChild(
@@ -278,18 +275,13 @@ export async function decideOpen(
 			};
 	}
 
-	if (!linked.recorded) await deps.daos.spaceParents.record(link);
+	if (linked.kind === 'new') await deps.daos.spaceParents.record(link);
 	return {kind: 'child', parent, baseBranch: link.baseBranch};
 }
 
 /** An open that asks for a line cook, whatever the issue is. */
-async function askedLineCook(
-	issueKey: string,
-	deps: DecideOpenDeps,
-): Promise<OpenDecision> {
-	const read = readStations(deps.daos);
-	if (read.kind === 'unreadable') return read;
-	const lead = mayLeadStation(read.stations, issueKey);
+function askedLineCook(stations: Stations, issueKey: string): OpenDecision {
+	const lead = mayLeadStation(stations, issueKey);
 	return lead.kind === 'allowed'
 		? {kind: 'line-cook'}
 		: {kind: 'refused', reason: {kind: 'line-cook', reason: lead.reason}};
@@ -301,6 +293,7 @@ async function askedLineCook(
  * space, and so does one the tracker can't vouch for.
  */
 async function epicLineCook(
+	stations: Stations,
 	issueKey: string,
 	sousChefEnabled: boolean,
 	deps: DecideOpenDeps,
@@ -312,9 +305,7 @@ async function epicLineCook(
 	const lineage = await deps.tracker.getIssueLineage(issueKey);
 	if (lineage.kind === 'unavailable' || lineage.lineage.kind !== 'epic')
 		return {kind: 'ordinary'};
-	const read = readStations(deps.daos);
-	if (read.kind === 'unreadable') return read;
-	return mayLeadStation(read.stations, issueKey).kind === 'allowed'
+	return mayLeadStation(stations, issueKey).kind === 'allowed'
 		? {kind: 'line-cook'}
 		: {kind: 'ordinary'};
 }

@@ -40,7 +40,6 @@ export function reportToRules(target: string, channel: string): string {
 		.replaceAll(CHANNEL_PLACEHOLDER, () => channel);
 }
 
-/** What a line cook is. */
 export function lineCookRules(): string {
 	return lineCookRulesText.trim();
 }

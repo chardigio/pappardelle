@@ -86,8 +86,6 @@ export type ChildAdmission = {
 	child: string;
 	/** Whether the child's key has a space already, open or closed. */
 	childHasSpace: boolean;
-	/** The parent of the child's issue, as the tracker reports it. */
-	trackerParent: string | null;
 };
 
 export type ChildRefusal =
@@ -108,12 +106,16 @@ const PARENT_REFUSALS = {
 /**
  * Whether `child` may open as a child space of `parent`. A child already
  * linked to that parent is admitted without asking the tracker again, so a
- * retry after a failed open and a reopen both pass.
+ * retry after a failed open and a reopen both pass. One with no link yet is
+ * `unlinked`: it takes the parent only as the tracker has it (`mayLinkChild`).
  */
 export function admitChild(
 	stations: Stations,
-	{opener, parent, child, childHasSpace, trackerParent}: ChildAdmission,
-): {kind: 'admitted'} | {kind: 'refused'; reason: ChildRefusal} {
+	{opener, parent, child, childHasSpace}: ChildAdmission,
+):
+	| {kind: 'linked'; link: SpaceParent}
+	| {kind: 'unlinked'}
+	| {kind: 'refused'; reason: ChildRefusal} {
 	const refused = (reason: ChildRefusal) =>
 		({kind: 'refused', reason}) as const;
 	if (!actsFor(opener, parent)) return refused({kind: 'not-own-space'});
@@ -125,13 +127,26 @@ export function admitChild(
 	const link = stations.parents.get(child);
 	if (link) {
 		return link.parent === parent
-			? {kind: 'admitted'}
+			? {kind: 'linked', link}
 			: refused({kind: 'child-of-another', parent: link.parent});
 	}
 
-	if (childHasSpace) return refused({kind: 'already-a-space'});
-	if (trackerParent !== parent) return refused({kind: 'not-tracker-child'});
-	return {kind: 'admitted'};
+	return childHasSpace
+		? refused({kind: 'already-a-space'})
+		: {kind: 'unlinked'};
+}
+
+/**
+ * Whether an unlinked child may be linked to `parent`: its issue has to be a
+ * child of the parent's issue, as the tracker reports it.
+ */
+export function mayLinkChild(
+	parent: string,
+	trackerParent: string | null,
+): Ruling<ChildRefusal> {
+	return trackerParent === parent
+		? {kind: 'allowed'}
+		: {kind: 'refused', reason: {kind: 'not-tracker-child'}};
 }
 
 export type SettleRefusal = {kind: 'not-supervisor'; supervisor: string};

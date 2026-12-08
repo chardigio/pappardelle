@@ -109,6 +109,11 @@ import {
 	describeLineCookMarkRefusal,
 	describeOpenRefusal,
 } from './supervise-format.ts';
+import {
+	DEFAULT_REPO_STATE_ROOT,
+	pidLockHeld,
+	wakeLockPath,
+} from './tui-marker.ts';
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
@@ -608,6 +613,10 @@ if (cli.input[0] === 'send') {
 	process.exit(0);
 }
 
+function spacesUnreadable(error: unknown): string {
+	return `Could not read the spaces: ${error instanceof Error ? error.message : String(error)}`;
+}
+
 if (cli.input[0] === 'line-cook') {
 	const caller = callerFromEnv(process.env);
 	const rawKey = cli.input[1];
@@ -644,7 +653,7 @@ if (cli.input[0] === 'line-cook') {
 	console.error(
 		mark.kind === 'refused'
 			? describeLineCookMarkRefusal(mark.reason, key)
-			: `Could not read the spaces: ${mark.error instanceof Error ? mark.error.message : String(mark.error)}`,
+			: spacesUnreadable(mark.error),
 	);
 	process.exit(1);
 }
@@ -796,9 +805,7 @@ if (cli.input.length > 0) {
 		{daos, tracker: createIssueTracker(), git: runGit},
 	);
 	if (decision.kind === 'unreadable') {
-		console.error(
-			`Could not read the spaces: ${decision.error instanceof Error ? decision.error.message : String(decision.error)}`,
-		);
+		console.error(spacesUnreadable(decision.error));
 		process.exit(1);
 	}
 
@@ -855,9 +862,17 @@ if (cli.input.length > 0) {
 				}
 			: undefined,
 	});
-	if (status === 0 && decision.kind === 'child') {
+	// The opener is told what it took on by naming the parent. A recorded
+	// child opened with none named puts nothing new on anyone.
+	if (status === 0 && decision.kind === 'child' && parent !== null) {
 		console.log(
-			describeChildOpened({parent: decision.parent, child: finalPrompt}),
+			describeChildOpened({
+				parent,
+				child: finalPrompt,
+				parentWoken: await pidLockHeld(
+					wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, parent),
+				),
+			}),
 		);
 	}
 

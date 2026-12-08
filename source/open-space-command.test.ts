@@ -26,6 +26,7 @@ import {gatherSpaces} from './spaces-command.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath, statusSocketPath} from './state-db.ts';
+import {wakeLockPath} from './tui-marker.ts';
 import {recordIdentities, testState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {isAlive} from '../test/helpers/processes.ts';
@@ -1068,7 +1069,8 @@ test('CLI refuses a child space before idow runs, recording no link', async () =
 	}
 });
 
-test("CLI opens a child space from its parent's branch and says who answers it", async () => {
+/** A beads fixture with ste-a1b2 open, its worktree on the branch sd-epic. */
+async function epicOpen() {
 	const f = await fixture('beads');
 	execFileSync('git', [
 		'-C',
@@ -1086,6 +1088,14 @@ test("CLI opens a child space from its parent's branch and says who answers it",
 		}),
 	);
 	await f.stores().registry.add('ste-a1b2');
+	return f;
+}
+
+const WAKES_PARENT =
+	'Pappardelle sends ste-a1b2 a note when ste-a1b2.1 blocks, goes idle or closes, so it runs nothing in the background to watch it';
+
+test("CLI opens a child space from its parent's branch and says who answers it", async () => {
+	const f = await epicOpen();
 	const result = await f.run(
 		['--parent', 'ste-a1b2', 'ste-a1b2.1'],
 		stubBd(f, [BEADS_CHILD]),
@@ -1103,6 +1113,44 @@ test("CLI opens a child space from its parent's branch and says who answers it",
 	});
 	expect(result.stdout).toMatch(/ste-a1b2 alone answers its prompts/);
 	expect(result.stdout).toMatch(/\/line-cook/);
+	expect(result.stdout).not.toContain(WAKES_PARENT);
+});
+
+// Any Pappardelle-launched Claude space holds its wake lock, line cook or
+// not, and only a line cook's instructions say what that means.
+test('CLI tells a parent whose session holds its wake lock that Pappardelle wakes it about the child', async () => {
+	const f = await epicOpen();
+	const lock = wakeLockPath(
+		path.join(f.home, '.pappardelle', 'repos'),
+		'project',
+		'ste-a1b2',
+	);
+	fs.mkdirSync(path.dirname(lock), {recursive: true});
+	fs.writeFileSync(lock, String(process.pid));
+	const result = await f.run(
+		['--parent', 'ste-a1b2', 'ste-a1b2.1'],
+		stubBd(f, [BEADS_CHILD]),
+	);
+	expect(result.code, result.stderr).toBe(0);
+	expect(result.stdout).toContain(WAKES_PARENT);
+});
+
+test('CLI reopens a recorded child from its recorded base when no parent is named, and claims nothing for a parent', async () => {
+	const f = await fixture('beads');
+	await f.stores().spaceParents.record({
+		key: 'ste-a1b2.1',
+		parent: 'ste-a1b2',
+		baseBranch: 'sd-epic',
+	});
+	const result = await f.run(['ste-a1b2.1']);
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual([
+		'--base',
+		'sd-epic',
+		'--issue-key',
+		'ste-a1b2.1',
+	]);
+	expect(result.stdout).not.toMatch(/alone answers its prompts/);
 });
 
 test('CLI opens an epic as a line cook in sous-chef mode, and any issue with --line-cook', async () => {
@@ -1276,6 +1324,11 @@ test('a description opens an ordinary space, or a line cook when asked, without 
 	expect(asked).toStrictEqual([]);
 });
 
+const refusedAs = (reason: ChildOpenRefusal): OpenDecision => ({
+	kind: 'refused',
+	reason: {kind: 'child', parent: PARENT, reason},
+});
+
 test("a child opens from the branch checked out in its parent's worktree, and the link is recorded", async () => {
 	const {open, links} = await opening({lineage: CHILD_ISSUE});
 	expect(await open({parent: PARENT})).toStrictEqual({
@@ -1305,6 +1358,30 @@ test('a child already linked reopens on its recorded base, whatever its parent h
 	expect(links()).toStrictEqual([link]);
 });
 
+// The link was vouched for when it was recorded: a retry after a failed open
+// and a reopen must not depend on the tracker answering again.
+test('a child already linked opens under its parent without the tracker, and under nobody else', async () => {
+	const {state, open, asked} = await opening({lineage: UNAVAILABLE});
+	await state.daos.spaceParents.record({
+		key: CHILD,
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+	expect(await open({parent: PARENT})).toStrictEqual({
+		kind: 'child',
+		parent: PARENT,
+		baseBranch: 'sd-epic',
+	});
+	expect(
+		await open({parent: PARENT, opener: {kind: 'space', key: 'STA-9'}}),
+	).toStrictEqual(refusedAs({kind: 'not-own-space'}));
+	await state.daos.registry.remove(PARENT);
+	expect(await open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'parent-not-open'}),
+	);
+	expect(asked).toStrictEqual([]);
+});
+
 test('an epic opened under a parent is its child, never a line cook', async () => {
 	const {open} = await opening({
 		lineage: {kind: 'lineage', lineage: {kind: 'epic', parent: PARENT}},
@@ -1317,10 +1394,6 @@ test('an epic opened under a parent is its child, never a line cook', async () =
 });
 
 test('a child is refused, and no link recorded, when its parent may not take it', async () => {
-	const refusedAs = (reason: ChildOpenRefusal): OpenDecision => ({
-		kind: 'refused',
-		reason: {kind: 'child', parent: PARENT, reason},
-	});
 	const unavailable = await opening({lineage: UNAVAILABLE});
 	expect(await unavailable.open({parent: PARENT})).toStrictEqual(
 		refusedAs({kind: 'lineage-unavailable'}),
@@ -1371,14 +1444,31 @@ test('a line cook cannot have a parent, named with it or recorded before', async
 	expect(await open({lineCook: true})).toStrictEqual(refused);
 });
 
-test('an epic recorded as a child opens as an ordinary space when no parent is named: sous-chef mode never refuses an open', async () => {
-	const {state, open} = await opening({lineage: EPIC});
-	await state.daos.spaceParents.record({
-		key: CHILD,
+// The rail, the dialog and `pappardelle KEY` name no parent. A child whose
+// first open failed before its worktree existed still has to start from its
+// parent's branch, not the default one.
+test("a recorded child opened with no parent named is still its parent's child, on its recorded base", async () => {
+	const {state, open, asked, links} = await opening({
+		lineage: EPIC,
+		parentBranch: 'sd-epic-2',
+	});
+	const link = {key: CHILD, parent: PARENT, baseBranch: 'sd-epic'};
+	await state.daos.spaceParents.record(link);
+	const child: OpenDecision = {
+		kind: 'child',
 		parent: PARENT,
 		baseBranch: 'sd-epic',
-	});
-	expect(await open({sousChefEnabled: true})).toStrictEqual({kind: 'ordinary'});
+	};
+	expect(await open({sousChefEnabled: true})).toStrictEqual(child);
+
+	// Naming no parent claims nothing, so nothing is checked of the opener or
+	// of the parent.
+	await state.daos.registry.remove(PARENT);
+	expect(await open({opener: {kind: 'space', key: 'STA-9'}})).toStrictEqual(
+		child,
+	);
+	expect(asked).toStrictEqual([]);
+	expect(links()).toStrictEqual([link]);
 });
 
 test('stores that cannot be read are never read as no parent links', async () => {

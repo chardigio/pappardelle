@@ -554,7 +554,7 @@ async function callerOf(deps: SuperviseDeps): Promise<Caller> {
 	}
 }
 
-function readStations(deps: SuperviseDeps): Stations | NotAsked {
+function currentStations(deps: SuperviseDeps): Stations | NotAsked {
 	const lookup = deps.stations();
 	return lookup.kind === 'stations'
 		? lookup.stations
@@ -574,7 +574,7 @@ async function refuseSettle(
 	rule: typeof maySettle | typeof mayRelay,
 	deps: SuperviseDeps,
 ): Promise<number | null> {
-	const stations = readStations(deps);
+	const stations = currentStations(deps);
 	if (isNotAsked(stations)) return reportNotAsked(stations, deps);
 	const caller = await callerOf(deps);
 	for (const target of targets) {
@@ -645,7 +645,7 @@ async function readSpaces(
 	if (keys) return readAgents(keys, deps);
 	const live = await liveSpaces(also, deps);
 	if (isNotAsked(live)) return live;
-	const stations = readStations(deps);
+	const stations = currentStations(deps);
 	if (isNotAsked(stations)) return stations;
 	const own = watcher.kind === 'space' ? watcher.key : null;
 	const supervisor = own ?? MAIN_WORKTREE_KEY;
@@ -1363,9 +1363,12 @@ function notSupported(verb: string, deps: SuperviseDeps): number {
 }
 
 /**
- * The relay of the prompt a space shows, marked while the sous-chef's answer
+ * The relay of the prompt a space shows, marked while its relayer's answer
  * presses; `refused` when that prompt already ended in the space, which
- * says so instead of answering whatever the space shows now.
+ * says so instead of answering whatever the space shows now. Null for an
+ * answer by anyone else (a reopened parent's while main holds the relay):
+ * the relay stays as it is, so its watcher sees the prompt end in the space
+ * and dismisses the relayer's dialog.
  */
 async function claimRelay(
 	key: string,
@@ -1375,6 +1378,7 @@ async function claimRelay(
 	const store = deps.relays();
 	const relay = store.get(key);
 	if (!relay || relayExpired(relay, deps.now())) return null;
+	if (relay.relayer !== relayerOf(await callerOf(deps))) return null;
 	const {state} = relay;
 	if (state.kind === 'answered') return null;
 	if (state.kind === 'resolved' && state.told) return null;
@@ -1551,7 +1555,7 @@ function wakeDeps(
 
 	return {
 		stations() {
-			const stations = readStations(deps);
+			const stations = currentStations(deps);
 			return isNotAsked(stations) ? null : stations;
 		},
 		wakeLockHeld: deps.wakeLockHeld,

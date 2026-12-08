@@ -1118,8 +1118,9 @@ if [[ -z "$RELAUNCH_SESSION_ID" ]] && agent_running; then
         # The prompt above was written for the agent profile that was not
         # launched; what is said below names the running agent's.
         space_get --field launchPrompt || error "Workspace $ISSUE_KEY was not recorded"
-        if [[ -n "$SPACE_GET" ]]; then
-            INIT_CMD="$SPACE_GET"
+        LAUNCH_PROMPT="$SPACE_GET"
+        if [[ -n "$LAUNCH_PROMPT" ]]; then
+            INIT_CMD="$LAUNCH_PROMPT"
         fi
     fi
 else
@@ -1371,7 +1372,8 @@ if [[ "$BACKEND" != tmux ]]; then
 elif agent_running; then
     # An agent that was already running was never handed the prompt.
     if [[ "$LINE_COOK" == true && "$AGENT_ALREADY_RUNNING" == true ]]; then
-        echo "$ISSUE_KEY is a line cook. Its running agent takes up the flow at its next launch, or when $INIT_CMD is run in it."
+        # An agent profile that takes no first prompt has no skill to name.
+        echo "$ISSUE_KEY is a line cook. Its running agent takes up the flow at its next launch${LAUNCH_PROMPT:+, or when $LAUNCH_PROMPT is run in it}."
     elif [[ "$RESUME_MODE" == true ]]; then
         echo "Agent session ready (resume mode)."
     elif [[ -n "$INIT_CMD" ]]; then

@@ -379,6 +379,46 @@ storeTest(
 	},
 );
 
+storeTest(
+	"space list names each child's parent from one reading of the stations",
+	async state => {
+		for (const key of ['STA-1', 'STA-2', 'STA-3']) await openSpace(state, key);
+		for (const key of ['STA-2', 'STA-3'])
+			await state.daos.spaceParents.record({
+				key,
+				parent: 'STA-1',
+				baseBranch: 'STA-1',
+			});
+		const {spaceParents} = state.daos;
+		let reads = 0;
+		const daos = (): SpaceDaos => ({
+			...state.daos,
+			spaceParents: Object.assign(
+				Object.create(spaceParents) as typeof spaceParents,
+				{
+					list() {
+						reads++;
+						return spaceParents.list();
+					},
+				},
+			),
+		});
+
+		const list = await run(['list', '--json'], deps(state, {daos}));
+		expect(
+			(
+				JSON.parse(list.stdout) as Array<{key: string; parent: string | null}>
+			).map(({key, parent}) => [key, parent]),
+		).toStrictEqual([
+			['main', null],
+			['STA-3', 'STA-1'],
+			['STA-2', 'STA-1'],
+			['STA-1', null],
+		]);
+		expect(reads).toBe(1);
+	},
+);
+
 const NO_CONFIG: ConfigLoad = {kind: 'missing'};
 
 /** `key`'s role and launch prompt, as `space get` prints them under `load`. */

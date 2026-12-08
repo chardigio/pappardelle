@@ -355,18 +355,19 @@ test("the chef's answer in main's dialog goes down the chain, one press in each 
 	expect(s.notes).toStrictEqual([]);
 });
 
-test("a relay main recorded while the child's parent was closed stays main's once the parent reopens", async () => {
-	const orphaned = async () => {
-		const s = await station(
-			{main: IDLE, 'KID-8': toppings},
-			{'KID-8': 'EPIC-7'},
-		);
-		expect(await s.run(MAIN, 'relay', 'KID-8')).toBe(0);
-		s.screens['main'] = mirror('KID-8', ASKED);
-		await s.opens('EPIC-7', IDLE);
-		return s;
-	};
+/**
+ * KID-8 asks while its parent EPIC-7 is closed; main relays it (r1) and asks
+ * the chef; then EPIC-7 reopens and supervises KID-8 again.
+ */
+async function orphaned() {
+	const s = await station({main: IDLE, 'KID-8': toppings}, {'KID-8': 'EPIC-7'});
+	expect(await s.run(MAIN, 'relay', 'KID-8')).toBe(0);
+	s.screens['main'] = mirror('KID-8', ASKED);
+	await s.opens('EPIC-7', IDLE);
+	return s;
+}
 
+test("a relay main recorded while the child's parent was closed stays main's once the parent reopens", async () => {
 	const answered = await orphaned();
 	answered.screens['main'] = IDLE;
 	expect(await answered.run(MAIN, 'answer', 'KID-8', '--option', '1')).toBe(0);
@@ -379,6 +380,20 @@ test("a relay main recorded while the child's parent was closed stays main's onc
 	await dismissedInMain.watch(MAIN, 'r1');
 	expect(dismissedInMain.pressed).toStrictEqual([['main', 'Escape']]);
 	expect(dismissedInMain.notes).toStrictEqual([
+		['main', dismissed('KID-8 closed in the space')],
+	]);
+});
+
+test("the reopened parent's answer to a child main relayed leaves the relay to main's watcher, which dismisses main's dialog", async () => {
+	const s = await orphaned();
+	expect(await s.run(EPIC, 'answer', 'KID-8', '--option', '1')).toBe(0);
+	expect(s.relays.get('KID-8')?.state).toStrictEqual({kind: 'open'});
+	await s.watch(MAIN, 'r1');
+	expect(s.pressed).toStrictEqual([
+		['KID-8', '1'],
+		['main', 'Escape'],
+	]);
+	expect(s.notes).toStrictEqual([
 		['main', dismissed('KID-8 closed in the space')],
 	]);
 });

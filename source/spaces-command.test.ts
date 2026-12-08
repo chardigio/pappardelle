@@ -555,6 +555,19 @@ test('a child names its open parent and is compared against the branch it starte
 	const orphaned = await space('KID-1');
 	expect(orphaned.parent).toBe(null);
 	expect(orphaned.git?.base).toBe('epic');
+
+	// The parent merged and its branch was deleted: the child's work is what
+	// the default branch lacks.
+	git(worktree, 'branch', '-qD', 'epic');
+	const merged = await space('KID-1');
+	expect(merged.git).toStrictEqual({
+		base: 'main',
+		ahead: 2,
+		filesChanged: 2,
+		insertions: 2,
+		deletions: 0,
+		untracked: 0,
+	});
 });
 
 test('parseShortstat reads each count, singular or plural, and missing ones as 0', () => {

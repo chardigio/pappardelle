@@ -32,7 +32,7 @@ import {
 import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
-import {readStations, type StationsLookup} from './space-parents-sqlite.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
@@ -439,7 +439,7 @@ function startWake(): WakeLoop {
  */
 export function wakeOnFirstChild(options: {
 	space: string;
-	stations: () => StationsLookup;
+	daos: Pick<StateDaos, 'registry' | 'spaceParents'>;
 	/** Calls `listener` after each change to the state database, until the function it returns is called. */
 	onStateChange: (listener: () => void) => () => void;
 	start: () => WakeLoop;
@@ -447,7 +447,15 @@ export function wakeOnFirstChild(options: {
 	let loop: WakeLoop | null = null;
 	const check = () => {
 		if (loop) return;
-		const lookup = options.stations();
+		// Every space's server runs this on every commit, so one that no link
+		// names as parent stops here, before the registry is read.
+		const links = options.daos.spaceParents.list();
+		if (
+			links.kind !== 'parents' ||
+			!links.parents.some(link => link.parent === options.space)
+		)
+			return;
+		const lookup = readStations(options.daos);
 		if (
 			lookup.kind === 'stations' &&
 			childrenOf(lookup.stations, options.space).length > 0
@@ -486,7 +494,7 @@ async function superviseStation(
 			? startWake()
 			: wakeOnFirstChild({
 					space: supervisor,
-					stations: () => readStations(daos),
+					daos,
 					onStateChange: listener => onStateDbChange(daos.dbPath, listener),
 					start: startWake,
 				});

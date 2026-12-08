@@ -341,15 +341,24 @@ export function describeOpenRefusal(
 	return describeChildRefusal(reason, {parent, child});
 }
 
-/** What `parent` takes on when `child` opens under it. */
+/**
+ * What `parent` takes on when `child` opens under it. `parentWoken`: the
+ * parent's session holds its wake lock, so Pappardelle's notes reach it. Only
+ * a line cook's instructions say so, and any space may be a parent.
+ */
 export function describeChildOpened({
 	parent,
 	child,
+	parentWoken,
 }: {
 	parent: string;
 	child: string;
+	parentWoken: boolean;
 }): string {
-	return `${child} is a child space of ${parent}: ${parent} alone answers its prompts. The station sections of /line-cook have the routine`;
+	const woken = parentWoken
+		? ` Pappardelle sends ${parent} a note when ${child} blocks, goes idle or closes, so it runs nothing in the background to watch it.`
+		: '';
+	return `${child} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /line-cook have the routine`;
 }
 
 const supervisorName = (key: string) =>

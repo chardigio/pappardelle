@@ -31,7 +31,7 @@ import {inlineConfigErrors} from './config-errors.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {PipelineStatus} from './providers/types.ts';
-import {readStations} from './space-parents-sqlite.ts';
+import {readStations, type StationsLookup} from './space-parents-sqlite.ts';
 import type {SpacePhase} from './space-registry.ts';
 import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceState} from './space-state.ts';
@@ -237,6 +237,7 @@ type RunningReads = {
 	facts: (space: SpaceAt) => Promise<AgentFactsLookup>;
 	/** Null under backends that run no tmux sessions. */
 	panes: ((space: SpaceAt) => SpacePanes) | null;
+	stations: () => StationsLookup;
 };
 
 async function oneSpaceReads(
@@ -247,6 +248,7 @@ async function oneSpaceReads(
 	return {
 		facts: async space => backend.runtime.agentFacts(space),
 		panes: backend.tmuxDetails?.panes() ?? null,
+		stations: () => readStations(deps.daos(repo)),
 	};
 }
 
@@ -269,7 +271,7 @@ export async function spaceRecord(
 		identityLookup.kind === 'identity' ? identityLookup.identity : null;
 	const phase = await storedPhase(space, daos, backend, state);
 	if (phase.kind !== 'phase') return phase;
-	const stations = readStations(daos);
+	const stations = reads.stations();
 	if (stations.kind === 'unreadable') return stations;
 	const agentSessions = groups.has('agentSessions')
 		? daos.agentSessions.sessions(key)
@@ -640,6 +642,7 @@ async function runList(
 	const keys = [MAIN_WORKTREE_KEY, ...open.sort(compareSpaceNames)];
 	const backend = await deps.backend(repo);
 	const listing = backend.runtime.agents(repo);
+	const stations = readStations(deps.daos(repo));
 	const reads: RunningReads = {
 		async facts({key}) {
 			const listed = await listing;
@@ -648,6 +651,7 @@ async function runList(
 			return facts ? {kind: 'agent', facts} : {kind: 'no-session'};
 		},
 		panes: backend.tmuxDetails?.panes() ?? null,
+		stations: () => stations,
 	};
 	const lookups = await Promise.all(
 		keys.map(async key => spaceRecord({key, repo}, deps, ALL_GROUPS, reads)),

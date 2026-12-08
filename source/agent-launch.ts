@@ -140,7 +140,6 @@ export type StoredLaunch = {
 	/** The main space's is never read: it relaunches on its configured agent profile. */
 	lastRun: LastRunLookup;
 	sessionId(agentProfile: string): string | undefined;
-	/** Whether the space is marked a line cook. */
 	lineCook: boolean;
 	/** The space it was opened under, while that space is open. */
 	parent: string | null;
