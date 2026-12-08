@@ -198,13 +198,13 @@ test('a Close Space dialog too short for every child keeps its blank rows and li
 	});
 });
 
-test('a Close Space dialog with no room for a child row besides its blank rows gives them all up, but the one under the list', () => {
+test('a Close Space dialog with no room for a child row besides its blank rows gives them all up, but the one under the list, and one with no list is spaced as without children', () => {
 	expect(
 		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 14}),
 	).toStrictEqual({children: {kind: 'some', shown: 3, more: 9}, gaps: false});
 	expect(
 		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 10}),
-	).toStrictEqual({children: {kind: 'none'}, gaps: false});
+	).toStrictEqual({children: {kind: 'none'}, gaps: true});
 	const lone = closeSpaceContent('qa-big', []);
 	expect(closeSpaceLayout(lone, 0, {width: 72, height: 13})).toStrictEqual({
 		children: {kind: 'all'},
@@ -212,7 +212,7 @@ test('a Close Space dialog with no room for a child row besides its blank rows g
 	});
 	expect(closeSpaceLayout(lone, 0, {width: 72, height: 12})).toStrictEqual({
 		children: {kind: 'all'},
-		gaps: false,
+		gaps: true,
 	});
 });
 

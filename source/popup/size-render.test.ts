@@ -162,6 +162,67 @@ test('a Close Space popup a short client cuts down keeps its controls and counts
 	]);
 });
 
+/** The rows a Close Space popup of `area` draws, its border and spaces taken out. */
+async function closeRows(
+	childSpaces: Array<{key: string; title: string | null}>,
+	area: {width: number; height: number},
+): Promise<string[]> {
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			spaceName: 'qa-o1',
+			currentIssue: null,
+			childSpaces,
+			area,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		area,
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	return view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+}
+
+// What 48599b22, before child spaces, drew in a 100x12 window's popup: the
+// blank rows give way one by one, the one under the question last.
+test('a Close Space popup with no children, or none it has room to list, is spaced as before child spaces', async () => {
+	const area = {width: 72, height: 10};
+	const spaced = (question: string, note: string) => [
+		'',
+		'CloseSpace',
+		question,
+		'',
+		'Issuestate:‹Closed›',
+		note,
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+		'',
+	];
+	const lone = await closeRows([], area);
+	expect(lone.slice(1, 9)).toStrictEqual(
+		spaced('Closespaceqa-o1?', 'Theworktreeandgitbranchwillremainondisk.'),
+	);
+	const children = Array.from({length: 12}, (_, i) => ({
+		key: `qa-m${i + 1}`,
+		title: null,
+	}));
+	const parent = await closeRows(children, area);
+	expect(parent.slice(1, 9)).toStrictEqual(
+		spaced(
+			'Closespaceqa-o1andits12childspaces?',
+			'Theworktreesandbrancheswillremainondisk.',
+		),
+	);
+});
+
 test('a Close Space popup too short for every child keeps a blank row between each of its sections', async () => {
 	const childSpaces = Array.from({length: 12}, (_, i) => ({
 		key: `bd-${i + 2}`,

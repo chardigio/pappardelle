@@ -66,7 +66,8 @@ export function closeChildRows(available: number, children: number): ChildRows {
 
 /**
  * How a Close Space dialog fills its rows: the child rows it lists, and
- * whether it keeps the blank rows between its sections.
+ * whether it draws the blank rows between its sections, which give way one by
+ * one where they don't fit.
  */
 export type CloseLayout = {children: ChildRows; gaps: boolean};
 
@@ -74,19 +75,18 @@ export type CloseLayout = {children: ChildRows; gaps: boolean};
 const SECTION_GAPS = 4;
 
 /**
- * The layout that fits in `available` rows besides the dialog's text. The
- * blank rows go together, and only once the list is down to none: spacing
- * dropped here and there reads as uneven. The one under the list stays
- * whenever it shows, or the issue state reads as one more child.
+ * The layout that fits in `available` rows besides the dialog's text. With a
+ * list, the blank rows go together, and only once the list is down to none:
+ * spacing dropped here and there beside it reads as uneven. The one under the
+ * list stays whenever it shows, or the issue state reads as one more child. A
+ * dialog that lists none is spaced as a lone space's.
  */
 export function closeLayout(available: number, children: number): CloseLayout {
-	const list = (rows: number): ChildRows =>
-		children === 0 ? {kind: 'all'} : closeChildRows(rows - 1, children);
-	const spaced = available - SECTION_GAPS;
-	const withGaps = list(spaced);
-	return spaced >= 0 && withGaps.kind !== 'none'
-		? {children: withGaps, gaps: true}
-		: {children: list(available), gaps: false};
+	if (children === 0) return {children: {kind: 'all'}, gaps: true};
+	const spaced = closeChildRows(available - SECTION_GAPS - 1, children);
+	if (spaced.kind !== 'none') return {children: spaced, gaps: true};
+	const tight = closeChildRows(available - 1, children);
+	return {children: tight, gaps: tight.kind === 'none'};
 }
 
 /**
