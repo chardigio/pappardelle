@@ -7,21 +7,29 @@ import {
 	buildStateChoices,
 	choiceKey,
 	choiceLabel,
+	closeChildRow,
 	closeSpaceContent,
 	cycleChoice,
 	defaultChoiceKey,
 	STATE_ROW_ONE_LINE_COLS,
+	type ChildSpace,
 	type StateChoice,
 } from '../close-state-choice.ts';
-import {closeSpaceChildRows, type PopupSize} from '../popup/size.ts';
+import {
+	closeSpaceChildRows,
+	dialogRowWidth,
+	type PopupSize,
+} from '../popup/size.ts';
 import {createIssueTracker} from '../providers/index.ts';
 import type {
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerState,
 } from '../providers/types.ts';
+import {maybeStripSkinTones, useTmuxSkinToneWide} from '../tmux-skin-tone.ts';
 import ConfirmDialog from './ConfirmDialog.tsx';
 import Gap from './Gap.tsx';
+import {useWidthMethod} from './use-width-method.ts';
 
 export function canPickCloseState(
 	tracker: IssueTrackerProvider | null,
@@ -76,8 +84,8 @@ function defaultTracker(): IssueTrackerProvider | null {
 type Props = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
-	/** The keys of its open child spaces, which close with it. */
-	childSpaces: string[];
+	/** Its open child spaces, which close with it. */
+	childSpaces: ChildSpace[];
 	/**
 	 * The cells the dialog may fill. Child spaces it has no row for collapse
 	 * into one row counting them.
@@ -141,12 +149,22 @@ export default function CloseSpaceDialog({
 
 	const content = closeSpaceContent(spaceName, childSpaces);
 	const rows = closeSpaceChildRows(content, childSpaces.length, area);
-	const childLines =
+	const widthMethod = useWidthMethod();
+	const skinToneWide = useTmuxSkinToneWide();
+	const listed =
 		rows.kind === 'all'
 			? childSpaces
-			: rows.kind === 'some'
-				? [...childSpaces.slice(0, rows.shown), `+${rows.more} more`]
-				: [];
+			: childSpaces.slice(0, rows.kind === 'some' ? rows.shown : 0);
+	const childLines = [
+		...listed.map(child =>
+			closeChildRow(
+				{...child, title: maybeStripSkinTones(child.title ?? '', skinToneWide)},
+				dialogRowWidth(area),
+				widthMethod,
+			),
+		),
+		...(rows.kind === 'some' ? [`+${rows.more} more`] : []),
+	];
 	const childRows =
 		childLines.length > 0 ? (
 			<>

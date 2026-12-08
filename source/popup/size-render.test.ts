@@ -69,9 +69,12 @@ const pickingTracker = {
 } as unknown as IssueTrackerProvider;
 
 const closePopups = [30, 80].flatMap(cols =>
-	[[], ['bd-2'], ['bd-2', 'bd-3', 'bd-4']].map(childSpaces => ({
+	[[], ['bd-2'], ['bd-2', 'bd-3', 'bd-4']].map(keys => ({
 		cols,
-		childSpaces,
+		childSpaces: keys.map(key => ({
+			key,
+			title: `Rework the importer for ${key} so a retried batch is not billed twice`,
+		})),
 	})),
 );
 for (const {cols, childSpaces} of closePopups) {
@@ -103,9 +106,9 @@ for (const {cols, childSpaces} of closePopups) {
 		expect(rows.length).toBe(size.height);
 		for (const child of childSpaces)
 			expect(
-				rows.some(row => row.includes(child)),
-				`${child} has a row`,
-			).toBe(true);
+				rows.filter(row => row.includes(child.key)).length,
+				`${child.key} has one row`,
+			).toBe(1);
 		expect(rows.at(-3)!.includes('cancel'), 'the hint is the last row').toBe(
 			true,
 		);
@@ -113,7 +116,10 @@ for (const {cols, childSpaces} of closePopups) {
 }
 
 test('a Close Space popup a short client cuts down keeps its controls and counts the child spaces it has no row for', async () => {
-	const childSpaces = Array.from({length: 9}, (_, i) => `bd-${i + 2}`);
+	const childSpaces = Array.from({length: 9}, (_, i) => ({
+		key: `bd-${i + 2}`,
+		title: `Step ${i + 2}`,
+	}));
 	const spec = {
 		kind: 'close-space',
 		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
@@ -145,14 +151,61 @@ test('a Close Space popup a short client cuts down keeps its controls and counts
 	expect(rows.slice(2, 12)).toStrictEqual([
 		'CloseSpace',
 		'Closespacebd-1andits9childspaces?',
-		'bd-2',
-		'bd-3',
-		'bd-4',
-		'bd-5',
+		'bd-2Step2',
+		'bd-3Step3',
+		'bd-4Step4',
+		'bd-5Step5',
 		'+5more',
 		'Issuestate:‹Closed›',
 		'Theworktreesandgitbrancheswillremainondisk.',
 		'←/→changestate·y/Enterconfirm·n/Esccancel',
+	]);
+});
+
+test("a Close Space popup writes each child's key and title on one row, a long title cut at the popup's width", async () => {
+	const childSpaces = [
+		{key: 'bd-2', title: 'Export invoices'},
+		{
+			key: 'bd-3',
+			title:
+				'Rework the importer so a retried batch is not billed twice by the ledger',
+		},
+		{key: 'bd-4', title: null},
+	];
+	const spec = {
+		kind: 'close-space',
+		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+	} as const;
+	const size = popupSize(spec, {cols: 120, rows: 80});
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			...spec.props,
+			area: size,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		{width: size.width, height: size.height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll('║', '').trim());
+	expect(rows.length).toBe(size.height);
+	const first = rows.indexOf('bd-2 Export invoices');
+	expect(rows.slice(first, first + 4)).toStrictEqual([
+		'bd-2 Export invoices',
+		'bd-3 Rework the importer so a retried batch is not billed twice b…',
+		'bd-4',
+		'',
 	]);
 });
 

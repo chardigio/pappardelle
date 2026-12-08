@@ -148,7 +148,10 @@ const CONTROLS = [
 /** The rows a dialog with `children` child spaces draws in a rail `width` by `height`. */
 async function shortDialog(children: number, width: number, height: number) {
 	const {tracker} = trackerWithStates();
-	const childSpaces = Array.from({length: children}, (_, i) => `kid-${i + 1}`);
+	const childSpaces = Array.from({length: children}, (_, i) => ({
+		key: `kid-${i + 1}`,
+		title: `Step ${i + 1}`,
+	}));
 	const view = await render(
 		React.createElement(CloseSpaceDialog, {
 			spaceName: 'bd-1',
@@ -181,14 +184,14 @@ test('a rail with no row for a child space still shows every control', async () 
 test('child spaces that do not fit the rail collapse into a count under the ones that do', async () => {
 	const frame = await shortDialog(9, 200, 14);
 	for (const control of CONTROLS) expect(frame).toContain(control);
-	const rows = frame.split('\n').map(row => row.replaceAll(/[║ ]/g, ''));
-	const first = rows.indexOf('kid-1');
+	const rows = frame.split('\n').map(row => row.replaceAll('║', '').trim());
+	const first = rows.indexOf('kid-1 Step 1');
 	expect(rows.slice(first, first + 5)).toStrictEqual([
-		'kid-1',
-		'kid-2',
-		'kid-3',
-		'kid-4',
-		'+5more',
+		'kid-1 Step 1',
+		'kid-2 Step 2',
+		'kid-3 Step 3',
+		'kid-4 Step 4',
+		'+5 more',
 	]);
 	expect(frame).not.toContain('kid-5');
 });

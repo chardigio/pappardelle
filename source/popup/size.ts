@@ -79,6 +79,11 @@ function closeStateRows(inner: number): number {
 	return inner < STATE_ROW_ONE_LINE_COLS ? 2 : 1;
 }
 
+/** The cells a row has in a dialog drawn `area` wide, inside its border and padding. */
+export function dialogRowWidth(area: PopupSize): number {
+	return area.width - HORIZONTAL_CHROME;
+}
+
 /**
  * How a Close Space dialog drawn in `area` lists its `children` child spaces.
  * Counted as the popup is sized, for the state row either way, and with the
@@ -89,7 +94,7 @@ export function closeSpaceChildRows(
 	children: number,
 	area: PopupSize,
 ): ChildRows {
-	const inner = area.width - HORIZONTAL_CHROME;
+	const inner = dialogRowWidth(area);
 	const controls =
 		VERTICAL_CHROME +
 		confirmTextRows(content, inner, CLOSE_SPACE_HINT) +
