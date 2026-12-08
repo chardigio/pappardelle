@@ -80,7 +80,7 @@ It fails on a refusal, and fails a suite that passed but left a tmux server runn
 
 ## Terminal backends
 
-A terminal backend runs each space's agent, companion and splits, and shows them next to the rail. Four ship: `tmux`, the default and supported one, and `herdr`, `herdr-app` and `rex`, which are experimental.
+A terminal backend runs each space's agent, companion and splits, and shows them next to the rail. Four ship: `tmux` (the default) and `rex` are supported; `herdr` and `herdr-app` are experimental.
 
 - `source/backend.ts` holds the names (`BACKEND_NAMES`) and picks one from the config and `PAPPARDELLE_BACKEND`
 - `source/backend-port.ts` holds the types everything above the backends uses. Code above the port never names a session, pane id, terminal address or host env var, and every outcome is a closed union where `unavailable` means the backend could not be asked, never that the thing is absent
