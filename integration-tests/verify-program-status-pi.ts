@@ -1,7 +1,6 @@
 import {homedir} from 'node:os';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -19,7 +18,7 @@ const harness = new StatusHarness();
 const repo = 'pi-prototype';
 const key = 'STATUS-PI';
 const session = 'pi-status-live';
-const conversation = randomUUID();
+const conversation = crypto.randomUUID();
 const extension = path.join(harness.root, 'status-dialogs.mjs');
 writeFileSync(
 	extension,

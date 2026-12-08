@@ -4,7 +4,6 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 
 // Live owners keep their lock regardless of age. Empty abandoned lock
@@ -69,7 +68,7 @@ export async function withFileLock<T>(
 			signal?.throwIfAborted();
 			const lockPath = `${p}.lock`;
 			fs.mkdirSync(path.dirname(lockPath), {recursive: true});
-			const owner = `${process.pid}-${randomUUID()}`;
+			const owner = `${process.pid}-${crypto.randomUUID()}`;
 			const marker = path.join(lockPath, owner);
 			const deadline = Date.now() + lockTimeoutMs;
 			for (;;) {

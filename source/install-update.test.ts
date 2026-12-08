@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -121,8 +120,7 @@ function fakeBunDist(options: {corruptChecksum?: boolean} = {}): string {
 	spawnSync('zip', ['-qr', path.join(dist, tarball), name], {cwd: build});
 	const hash = options.corruptChecksum
 		? '0'.repeat(64)
-		: crypto
-				.createHash('sha256')
+		: new Bun.CryptoHasher('sha256')
 				.update(fs.readFileSync(path.join(dist, tarball)))
 				.digest('hex');
 	fs.writeFileSync(

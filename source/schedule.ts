@@ -4,7 +4,6 @@
 // each job.
 
 import type {SendResultName} from './agent-send.ts';
-import {randomUUID} from 'node:crypto';
 import {
 	isEndedAgentState,
 	type AgentStateRead,
@@ -79,7 +78,7 @@ export interface ScheduleDao {
 }
 
 export function newJobId(): string {
-	return randomUUID().slice(0, 8);
+	return crypto.randomUUID().slice(0, 8);
 }
 
 const DURATION = /^(\d+)([smh])$/;

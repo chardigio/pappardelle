@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {readdirSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -28,6 +29,18 @@ const pane = (marker: string) =>
 const old = pane('12.old');
 const current = pane('12.current');
 const working = [{state: 'working', id: '', app: 'fixture'}] as const;
+
+// A pane's monitor and the TUI that reads its snapshot can run from different
+// installs, and each works the generation out for itself.
+test('a pane generation is the first 32 hex of the sha256 of its socket, id, pid and marker', () => {
+	const socket = '/tmp/tmux-1000/pappardellé_inner';
+	expect(parseStatusPane('%1\t12\t0\t1\t12.owner', socket)!.generation).toBe(
+		createHash('sha256')
+			.update(`${socket}:%1:12:12.owner`)
+			.digest('hex')
+			.slice(0, 32),
+	);
+});
 
 /** The pane's snapshot once its store reads it as `expected`. */
 async function eventually(

@@ -2,7 +2,6 @@
 // and program status in memory and pushes each change to the rails.
 
 import {Buffer} from 'node:buffer';
-import {randomUUID} from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import {withFileLock} from './file-lock.ts';
@@ -84,7 +83,7 @@ export type StatusServer = {
 export function createStatusServer(
 	on: {opened?: () => void; closed?: () => void} = {},
 ): StatusServer {
-	const hub = new StatusHub<net.Socket>(randomUUID());
+	const hub = new StatusHub<net.Socket>(crypto.randomUUID());
 	const connections = new Set<net.Socket>();
 
 	const disconnect = (connection: net.Socket) => {

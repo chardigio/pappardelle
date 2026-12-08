@@ -1,5 +1,4 @@
 import {Buffer} from 'node:buffer';
-import {createHash, randomUUID} from 'node:crypto';
 import {
 	existsSync,
 	appendFileSync,
@@ -102,7 +101,7 @@ export interface StatusPane {
 }
 /** What a monitor marks its pane with: the pane's pid, then a fresh id. */
 export function statusMarker(pid: string): string {
-	return `${pid}.${randomUUID()}`;
+	return `${pid}.${crypto.randomUUID()}`;
 }
 
 /** The pid a pane had when its monitor marked it. */
@@ -126,7 +125,7 @@ export function parseStatusPane(
 		dead: dead === '1',
 		piped: piped === '1',
 		marker,
-		generation: createHash('sha256')
+		generation: new Bun.CryptoHasher('sha256')
 			.update(`${socket}:${id}:${pid}:${marker}`)
 			.digest('hex')
 			.slice(0, 32),
