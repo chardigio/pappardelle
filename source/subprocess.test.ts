@@ -432,6 +432,30 @@ test('a character split between two writes is read whole', async () => {
 	expect(chunks.join('')).toBe('é');
 });
 
+test('a stream that fails is one failure, the one its reader is given', async () => {
+	let pulls = 0;
+	const failing = new ReadableStream<Uint8Array>({
+		pull(controller) {
+			if (pulls++ === 0) controller.enqueue(new TextEncoder().encode('a'));
+			else controller.error(new Error('read broke'));
+		},
+	});
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown) => unhandled.push(reason);
+	process.on('unhandledRejection', onUnhandled);
+	try {
+		const read = (async () => {
+			for await (const _ of textChunks(failing));
+		})();
+		const failure = await rejectionOf(read, Error);
+		expect(failure.message).toBe('read broke');
+		await Bun.sleep(20);
+		expect(unhandled).toEqual([]);
+	} finally {
+		process.off('unhandledRejection', onUnhandled);
+	}
+});
+
 test('a detached start outlives the process that made it, with the environment as it is now', async () => {
 	const marker = path.join(tempDir('pappardelle-subprocess-detached-'), 'ran');
 	const result = inFreshProcess(
