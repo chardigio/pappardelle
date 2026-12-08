@@ -426,9 +426,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 							}
 						}
 
-						await new Promise(resolve => {
-							setTimeout(resolve, 100);
-						});
+						await Bun.sleep(100);
 					}
 				} finally {
 					unsub?.();
