@@ -2388,6 +2388,13 @@ function notShown(
 	return signal?.aborted ? {kind: 'cancelled'} : {kind: 'failed', reason};
 }
 
+function failureText(error: unknown): string {
+	if (!(error instanceof Error)) return String(error);
+	return error.cause === undefined
+		? error.message
+		: `${error.message}: ${failureText(error.cause)}`;
+}
+
 /**
  * Attach viewer panes to a space's sessions
  *
@@ -2750,14 +2757,12 @@ export async function showInViewers(
 	} catch (err) {
 		// A respawn can recycle a pty even when its sibling attachment fails.
 		clearCurrentlyViewingSpace();
-		if (!signal?.aborted) {
-			log.error(
-				`Failed to attach to space ${issueKey}`,
-				err instanceof Error ? err : undefined,
-			);
-		}
 		traceDone?.(signal?.aborted ? 'cancelled' : 'failed');
-		return notShown(signal, `could not attach the viewers to ${issueKey}`);
+		// showSpace puts the reason in the rail's error list.
+		return notShown(
+			signal,
+			`could not attach the viewers to ${issueKey}: ${failureText(err)}`,
+		);
 	}
 }
 

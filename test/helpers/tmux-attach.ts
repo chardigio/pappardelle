@@ -6,6 +6,7 @@ import {
 import type {ConfigLoad} from '../../source/config.ts';
 import {agentFrameTitle} from '../../source/config-launch-flags.ts';
 import {readReportedConfig} from '../../source/config-report.ts';
+import {showSpace} from '../../source/show-space.ts';
 import {
 	agentStartPolicy,
 	companionStartPolicy,
@@ -13,14 +14,17 @@ import {
 	spaceAgentName,
 	storedLaunch,
 	type AsyncTmuxRunner,
+	type ViewerRequest,
 } from '../../source/tmux.ts';
 
 let latestConfigLoad: ConfigLoad | undefined;
 
 /**
  * Show a space in the tmux viewer panes the way the TUI asks for it: the
- * config is read only when the space's programs must be started, and a fast
- * switch names the agent from the config the last slow one read.
+ * config is read only when the space's programs must be started, a fast
+ * switch names the agent from the config the last slow one read, and a show
+ * that fails is reported as the TUI reports it. No test reads the message
+ * the viewers then show, so none is shown.
  */
 export async function attachToSpace(
 	agentViewerPaneId: string,
@@ -38,45 +42,60 @@ export async function attachToSpace(
 ): Promise<boolean> {
 	const name = options.label ?? issueKey;
 	const stored = () => storedLaunch(issueKey);
-	const shown = await showInViewers(
-		{listPaneId: listPaneId ?? '', agentViewerPaneId, companionViewerPaneId},
-		issueKey,
-		{
-			signal: options.signal,
-			run: options.run,
-			title: agentFrameTitle(
-				spaceAgentName(
-					latestConfigLoad ?? options.configLoad,
-					issueKey,
-					issueTitle,
-				),
-				name,
+	const request: ViewerRequest = {
+		signal: options.signal,
+		run: options.run,
+		title: agentFrameTitle(
+			spaceAgentName(
+				latestConfigLoad ?? options.configLoad,
+				issueKey,
+				issueTitle,
 			),
-			async start() {
-				const load = await readReportedConfig();
-				latestConfigLoad = load;
-				const launch = resolveSpaceLaunch(issueKey, issueTitle, load, stored());
-				return {
-					...(launch.kind === 'held-back'
-						? {agent: EXISTING_ONLY, companion: EXISTING_ONLY}
-						: {
-								agent:
-									launch.kind === 'last-run-unreadable'
-										? LAST_RUN_UNREADABLE
-										: agentStartPolicy(issueKey, {
-												...launch.agent,
-												worktreePath: mainWorktreePath,
-											}),
-								companion: companionStartPolicy(issueKey, {
-									worktreePath: mainWorktreePath,
-									command: launch.companionCommand,
-								}),
+			name,
+		),
+		async start() {
+			const load = await readReportedConfig();
+			latestConfigLoad = load;
+			const launch = resolveSpaceLaunch(issueKey, issueTitle, load, stored());
+			return {
+				...(launch.kind === 'held-back'
+					? {agent: EXISTING_ONLY, companion: EXISTING_ONLY}
+					: {
+							agent:
+								launch.kind === 'last-run-unreadable'
+									? LAST_RUN_UNREADABLE
+									: agentStartPolicy(issueKey, {
+											...launch.agent,
+											worktreePath: mainWorktreePath,
+										}),
+							companion: companionStartPolicy(issueKey, {
+								worktreePath: mainWorktreePath,
+								command: launch.companionCommand,
 							}),
-					title: () =>
-						agentFrameTitle(spaceAgentName(load, issueKey, issueTitle), name),
-				};
-			},
+						}),
+				title: () =>
+					agentFrameTitle(spaceAgentName(load, issueKey, issueTitle), name),
+			};
 		},
+	};
+	const done = async () => ({kind: 'done'}) as const;
+	const shown = await showSpace(
+		{
+			show: async () =>
+				showInViewers(
+					{
+						listPaneId: listPaneId ?? '',
+						agentViewerPaneId,
+						companionViewerPaneId,
+					},
+					issueKey,
+					request,
+				),
+			showMessage: done,
+			closeSplits: done,
+		},
+		{repo: 'repo', key: issueKey},
+		request,
 	);
 	return shown.kind === 'shown';
 }

@@ -1047,7 +1047,9 @@ test('an absent inner server displays no-session state without hiding real clien
 		),
 	).toBe(true);
 	expect(
-		getRecentErrors().some(error => error.message.includes('Failed to attach')),
+		getRecentErrors().some(error =>
+			error.message.includes('could not be shown'),
+		),
 	).toBe(false);
 	clearCurrentlyViewingSpace();
 	const denied: AsyncTmuxRunner = answering(async args => {
@@ -1061,7 +1063,11 @@ test('an absent inner server displays no-session state without hiding real clien
 		}),
 	).toBe(false);
 	expect(
-		getRecentErrors().some(error => error.message.includes('Failed to attach')),
+		getRecentErrors().some(
+			error =>
+				error.message.startsWith('TEST-DENIED could not be shown') &&
+				error.message.includes('Permission denied'),
+		),
 	).toBe(true);
 });
 
