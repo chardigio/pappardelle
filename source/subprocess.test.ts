@@ -438,7 +438,7 @@ test('a character split between two writes is read whole', async () => {
 	expect(chunks.join('')).toBe('é');
 });
 
-test("a write to a child's stdin reaches it, and one to a child that closed its stdin says so", async () => {
+test("a write to a child's stdin reaches it", async () => {
 	const reader = startProcess('/bin/sh', ['-c', 'head -n 1'], {
 		stdin: 'pipe',
 		stdout: 'pipe',
@@ -450,7 +450,9 @@ test("a write to a child's stdin reaches it, and one to a child that closed its 
 	let read = '';
 	for await (const chunk of textChunks(reader.process.stdout)) read += chunk;
 	expect(read).toBe('line\n');
+});
 
+test('a write to a child that closed its stdin says so', async () => {
 	const marker = path.join(tempDir('pappardelle-subprocess-stdin-'), 'closed');
 	const closer = startProcess(
 		'/bin/sh',

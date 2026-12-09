@@ -6,6 +6,7 @@ import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {runProcess} from './subprocess.ts';
 import {tmuxStdout} from './tmux-result.ts';
@@ -243,10 +244,7 @@ tmuxTest(
 );
 
 test('commands sent to a client that closed its stdin fail at once', async () => {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-control-'));
-	teardown(() => {
-		fs.rmSync(dir, {recursive: true, force: true});
-	});
+	const dir = tempDir('papp-control-');
 	const marker = path.join(dir, 'closed');
 	fs.writeFileSync(
 		path.join(dir, 'tmux'),

@@ -433,7 +433,7 @@ export async function writeStdin(
 		await Promise.all([stdin.write(text), stdin.flush()]);
 		return {kind: 'written'};
 	} catch (error) {
-		// The one way a pipe write fails is EPIPE: the child closed its end.
+		// On a pipe, a refused write means the child closed its end.
 		return {
 			kind: 'closed',
 			error: error instanceof Error ? error : new Error(String(error)),
