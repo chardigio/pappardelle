@@ -12,9 +12,6 @@ export const installationRoot = path.resolve(
 	'..',
 );
 export const scriptsDir = path.join(installationRoot, 'scripts');
-export const packageJsonUrl = Bun.pathToFileURL(
-	path.join(installationRoot, 'package.json'),
-).href;
 export function cliFilePath(): string {
 	return isStandalone ? process.execPath : path.resolve(process.argv[1] ?? '');
 }
