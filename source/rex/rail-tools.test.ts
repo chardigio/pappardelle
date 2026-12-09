@@ -107,7 +107,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	);
 	expect(selfRes.ok).toBe(true);
 	if (!selfRes.ok) return;
-	setBlockMeta(
+	await setBlockMeta(
 		{server: null, sessionId, blockId: null},
 		fake.client,
 		selfRes.value.block_id,

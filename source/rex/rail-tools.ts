@@ -275,7 +275,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				spaceKeys: string[];
 			};
 
-			const metaMap = readBlockMetaMap(place, client);
+			const metaMap = await readBlockMetaMap(place, client);
 
 			const targets: SessionTarget[] = [];
 			for (const session of pappaSessions) {
