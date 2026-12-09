@@ -1,6 +1,7 @@
 import {link, mkdir, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {isPidAlive, ownerRuns, ownStart} from './file-lock.ts';
 
 // A running TUI records itself once it has rendered, so `pappardelle restart`
 // can tell which build came up in the pane it respawned.
@@ -39,7 +40,7 @@ export interface TuiMarkerDao {
 // only the viewer panes, and its marker behind naming a dead pid.
 export function isTuiDead(
 	tuiMarker: Pick<TuiMarkerDao, 'read'>,
-	isAlive: (pid: number) => boolean = processIsAlive,
+	isAlive: (pid: number) => boolean = isPidAlive,
 ): boolean {
 	const marker = tuiMarker.read();
 	return marker !== null && !isAlive(marker.pid);
@@ -56,43 +57,44 @@ export function sousChefWakeLockPath(
 	return path.join(repoStateRoot, repo, 'sous-chef-wake.lock');
 }
 
-export function processIsAlive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch (error) {
-		// EPERM means the pid exists but belongs to someone else.
-		return (error as NodeJS.ErrnoException).code === 'EPERM';
-	}
-}
-
 // `holder` is null when the lock exists but its pid can't be read. `error` is
 // set when the lock file can't be created at all, which no wait will fix.
 export type PidLock =
 	| {held: true; release: () => Promise<void>}
 	| {held: false; holder: number | null; error?: string};
 
-async function readLockHolder(file: string): Promise<number | null> {
-	const holder = Number.parseInt(await Bun.file(file).text(), 10);
-	return Number.isInteger(holder) ? holder : null;
+/** Who holds a pid lock: its pid, and its start time as ps gave it ('' when ps could not say). */
+export type LockHolder = {pid: number; started: string};
+
+/** Whether a lock's holder still runs, which its pid alone can't say once a reboot gave it to another process. */
+export type HolderRuns = (holder: LockHolder) => Promise<boolean>;
+
+const holderRuns: HolderRuns = async ({pid, started}) =>
+	ownerRuns(pid, started);
+
+async function readLockHolder(file: string): Promise<LockHolder | null> {
+	const text = await Bun.file(file).text();
+	const [pid = '', started = ''] = text.split('\n');
+	const holder = Number.parseInt(pid, 10);
+	return Number.isInteger(holder) ? {pid: holder, started} : null;
 }
 
 export async function tryRestartLock(
 	repoStateRoot: string,
 	repo: string,
-	isAlive: (pid: number) => boolean = processIsAlive,
+	runs: HolderRuns = holderRuns,
 ): Promise<PidLock> {
-	return tryPidLock(restartLockPath(repoStateRoot, repo), isAlive);
+	return tryPidLock(restartLockPath(repoStateRoot, repo), runs);
 }
 
 // A lock left by a process that has died (a TUI restarting itself dies in its
 // own respawn) is taken over.
 export async function tryPidLock(
 	file: string,
-	isAlive: (pid: number) => boolean = processIsAlive,
+	runs: HolderRuns = holderRuns,
 ): Promise<PidLock> {
 	try {
-		return await acquirePidLock(file, isAlive);
+		return await acquirePidLock(file, runs);
 	} catch (error) {
 		return {
 			held: false,
@@ -107,7 +109,9 @@ export async function tryPidLock(
 // with its holder already in it.
 async function createLock(file: string): Promise<void> {
 	const staged = `${file}.${process.pid}.${crypto.randomUUID()}`;
-	await writeFile(staged, `${process.pid}\n`, {flag: 'wx'});
+	await writeFile(staged, `${process.pid}\n${await ownStart()}\n`, {
+		flag: 'wx',
+	});
 	try {
 		await link(staged, file);
 	} finally {
@@ -117,7 +121,7 @@ async function createLock(file: string): Promise<void> {
 
 async function acquirePidLock(
 	file: string,
-	isAlive: (pid: number) => boolean,
+	runs: HolderRuns,
 ): Promise<PidLock> {
 	await mkdir(path.dirname(file), {recursive: true});
 	for (let attempt = 0; attempt < 2; attempt++) {
@@ -137,7 +141,7 @@ async function acquirePidLock(
 			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
 		}
 
-		let holder: number | null;
+		let holder: LockHolder | null;
 		try {
 			holder = await readLockHolder(file);
 		} catch {
@@ -145,8 +149,8 @@ async function acquirePidLock(
 			continue;
 		}
 
-		if (holder !== null && isAlive(holder)) {
-			return {held: false, holder};
+		if (holder !== null && (await runs(holder))) {
+			return {held: false, holder: holder.pid};
 		}
 
 		try {
@@ -160,18 +164,17 @@ async function acquirePidLock(
 }
 
 // A TUI that restarted itself (U) left its lock behind and could not release
-// it. The TUI that replaced it clears it at startup, so the lock doesn't sit
-// there until its pid is reused by some unrelated process. A lock whose holder
-// is alive belongs to a restart command still waiting on this TUI.
+// it. The TUI that replaced it clears it at startup. A lock whose holder
+// still runs belongs to a restart command still waiting on this TUI.
 export async function clearDeadRestartLock(
 	repoStateRoot: string,
 	repo: string,
-	isAlive: (pid: number) => boolean = processIsAlive,
+	runs: HolderRuns = holderRuns,
 ): Promise<void> {
 	const file = restartLockPath(repoStateRoot, repo);
 	try {
 		const holder = await readLockHolder(file);
-		if (holder !== null && !isAlive(holder)) await unlink(file);
+		if (holder !== null && !(await runs(holder))) await unlink(file);
 	} catch {
 		// No lock, or it went away first.
 	}

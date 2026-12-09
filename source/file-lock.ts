@@ -119,10 +119,26 @@ export async function withFileLock<T>(
 
 let ownStartTime: string | undefined;
 
-/** '' when ps could not say, which leaves the marker to be judged by its pid. */
-async function ownStart(): Promise<string> {
+/** This process's start time as ps gives it, '' when ps could not say. */
+export async function ownStart(): Promise<string> {
 	ownStartTime ??= await processStarted(process.pid);
 	return ownStartTime ?? '';
+}
+
+/**
+ * Whether the process that recorded `started` as its start time still runs
+ * as `pid`. A reboot can give the pid to another process, which started at
+ * another time. A record with no start time goes by its pid, and so does a
+ * live pid ps cannot list.
+ */
+export async function ownerRuns(
+	pid: number,
+	started: string,
+): Promise<boolean> {
+	if (!isPidAlive(pid)) return false;
+	if (started === '') return true;
+	const now = await processStarted(pid);
+	return now === undefined || now === started;
 }
 
 async function acquire(
@@ -224,8 +240,7 @@ async function ownerAlive(
 	pid: number,
 	liveOwners: Set<string>,
 ): Promise<boolean> {
-	if (!isPidAlive(pid)) return false;
-	if (liveOwners.has(entry)) return true;
+	if (liveOwners.has(entry)) return isPidAlive(pid);
 	let recorded: string;
 	try {
 		recorded = await readFile(path.join(lockPath, entry), 'utf8');
@@ -234,12 +249,7 @@ async function ownerAlive(
 		throw error;
 	}
 
-	if (recorded !== '') {
-		const started = await processStarted(pid);
-		if (started === undefined) return true;
-		if (started !== recorded) return false;
-	}
-
+	if (!(await ownerRuns(pid, recorded))) return false;
 	liveOwners.add(entry);
 	return true;
 }

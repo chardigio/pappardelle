@@ -111,17 +111,41 @@ test('a lock held by a dead process, or unreadable, is taken over', async () => 
 	fs.mkdirSync(path.join(dir, 'app'));
 
 	fs.writeFileSync(restartLockPath(dir, 'app'), '777\n');
-	expect(await tryRestartLock(dir, 'app', () => false)).toMatchObject({
+	expect(await tryRestartLock(dir, 'app', async () => false)).toMatchObject({
 		held: true,
 	});
-	expect(fs.readFileSync(restartLockPath(dir, 'app'), 'utf8')).toBe(
-		`${process.pid}\n`,
-	);
+	expect(
+		fs.readFileSync(restartLockPath(dir, 'app'), 'utf8').split('\n')[0],
+	).toBe(String(process.pid));
 
 	fs.writeFileSync(restartLockPath(dir, 'app'), 'garbage');
-	expect(await tryRestartLock(dir, 'app', () => true)).toMatchObject({
+	expect(await tryRestartLock(dir, 'app', async () => true)).toMatchObject({
 		held: true,
 	});
+});
+
+// A reboot gives pids out again, so the one a lock names may be some other
+// process by now.
+test('a lock whose pid now belongs to a process started later is taken over', async () => {
+	const dir = tempDir('tui-marker-test-');
+	fs.mkdirSync(path.join(dir, 'app'));
+	const file = restartLockPath(dir, 'app');
+	const beforeReboot = `${process.pid}\nMon Jan  1 00:00:00 2024\n`;
+
+	fs.writeFileSync(file, beforeReboot);
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
+
+	fs.writeFileSync(file, beforeReboot);
+	await clearDeadRestartLock(dir, 'app');
+	expect(fs.existsSync(file)).toBe(false);
+});
+
+test('a starting TUI leaves the lock of a restart still running', async () => {
+	const dir = tempDir('tui-marker-test-');
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
+
+	await clearDeadRestartLock(dir, 'app');
+	expect(fs.existsSync(restartLockPath(dir, 'app'))).toBe(true);
 });
 
 test('a lock that cannot be created says why instead of throwing', async () => {
@@ -140,10 +164,10 @@ test("a starting TUI clears its predecessor's lock but not a live restart's", as
 	const file = restartLockPath(dir, 'app');
 
 	fs.writeFileSync(file, '777\n');
-	await clearDeadRestartLock(dir, 'app', () => true);
+	await clearDeadRestartLock(dir, 'app', async () => true);
 	expect(fs.existsSync(file)).toBe(true);
 
-	await clearDeadRestartLock(dir, 'app', () => false);
+	await clearDeadRestartLock(dir, 'app', async () => false);
 	expect(fs.existsSync(file)).toBe(false);
 
 	expect(await clearDeadRestartLock(dir, 'app')).toBeUndefined();

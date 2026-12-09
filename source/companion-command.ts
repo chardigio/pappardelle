@@ -28,7 +28,8 @@ import {
 import {readPipedStdin} from './piped-stdin.ts';
 import {NoTargetSpaceError} from './space-target.ts';
 import type {StateDaos} from './state-daos.ts';
-import {processIsAlive, type TuiMarkerDao} from './tui-marker.ts';
+import {isPidAlive} from './file-lock.ts';
+import type {TuiMarkerDao} from './tui-marker.ts';
 
 /** Where the verbs reach a space's companion. */
 export type CompanionRuntime = {
@@ -54,7 +55,7 @@ export interface CompanionCommandDeps {
 
 function tuiIsRunning(tuiMarker: TuiMarkerDao): boolean {
 	const marker = tuiMarker.read();
-	return marker !== null && processIsAlive(marker.pid);
+	return marker !== null && isPidAlive(marker.pid);
 }
 
 async function execute(
