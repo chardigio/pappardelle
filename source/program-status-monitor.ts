@@ -1,6 +1,5 @@
 import {Buffer} from 'node:buffer';
-import {appendFileSync, mkdirSync} from 'node:fs';
-import {readdir, rm} from 'node:fs/promises';
+import {appendFile, mkdir, readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from './deep-equal.ts';
 import {
@@ -448,18 +447,29 @@ export function monitorPane(
 		});
 	};
 	const publishing = new PublishWindow(publish);
+	// One append at a time, so the lines stay in the order they happened.
+	let tracing: Promise<void> = Promise.resolve();
 	const trace = (entry: object) => {
 		if (!traceDir) return;
+		let line: string;
 		try {
-			mkdirSync(traceDir, {recursive: true});
-			const file = path.join(
-				traceDir,
-				`${pathSegment(key)}--${pane.generation}.jsonl`,
-			);
-			const line = `${JSON.stringify({at: Date.now(), ...entry})}\n`;
-			traceBytes += Buffer.byteLength(line);
-			if (traceBytes <= 1024 * 1024) appendFileSync(file, line);
-		} catch {}
+			line = `${JSON.stringify({at: Date.now(), ...entry})}\n`;
+		} catch {
+			return;
+		}
+
+		traceBytes += Buffer.byteLength(line);
+		if (traceBytes > 1024 * 1024) return;
+		const file = path.join(
+			traceDir,
+			`${pathSegment(key)}--${pane.generation}.jsonl`,
+		);
+		tracing = tracing
+			.then(async () => {
+				await mkdir(traceDir, {recursive: true});
+				await appendFile(file, line);
+			})
+			.catch(() => undefined);
 	};
 	const parser = new TerminalStatusParser(event => {
 		if (event.type === 'resume') {
