@@ -1,10 +1,9 @@
 // Closing a space on tmux against a real tmux server on its own socket, never
 // the user's servers.
-import {execFile, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {promisify} from 'node:util';
 import {expect} from 'bun:test';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -12,11 +11,9 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {buildAgentResumeCommand, buildShellLaunchArgs} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
-import {runProcess} from './subprocess.ts';
+import {runProcess, stdoutOf} from './subprocess.ts';
 import {tmuxResult} from './tmux-result.ts';
 import {killSpaceSessions} from './tmux.ts';
-
-const execFileAsync = promisify(execFile);
 
 tmuxTest(
 	'closing a space ends the agent without starting it again fresh',
@@ -31,13 +28,13 @@ tmuxTest(
 			`#!/bin/sh\necho "$*" >> '${log}'\nexec sleep 60\n`,
 			{mode: 0o755},
 		);
-		const tmux = async (...args: string[]) => {
-			const {stdout} = await execFileAsync('tmux', ['-S', socket, ...args], {
+		const tmuxOnSocket = async (args: readonly string[]) =>
+			runProcess('tmux', ['-S', socket, ...args], {
 				env: {...process.env, TMUX: ''},
-				timeout: 5000,
+				timeoutMs: 5000,
 			});
-			return stdout;
-		};
+		const tmux = async (...args: string[]) =>
+			stdoutOf('tmux', args, await tmuxOnSocket(args));
 		teardown(async () => {
 			try {
 				await tmux('kill-server');
@@ -85,13 +82,7 @@ tmuxTest(
 
 		expect(
 			await killSpaceSessions('STA-1', {
-				run: async args =>
-					tmuxResult(
-						await runProcess('tmux', ['-S', socket, ...args.slice(2)], {
-							env: {...process.env, TMUX: ''},
-							timeoutMs: 5000,
-						}),
-					),
+				run: async args => tmuxResult(await tmuxOnSocket(args.slice(2))),
 			}),
 		).toEqual({kind: 'killed'});
 		await delay(1000);
