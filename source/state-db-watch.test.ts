@@ -139,6 +139,19 @@ test('a commit made while the bell is being rung rings it again after', async ()
 	expect(fs.readFileSync(stateBellPath(dbPath), 'utf8')).toBe('2000\n');
 });
 
+test('a watch makes no directory for a database whose directory has gone', async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-unwatched-'));
+	fs.rmSync(dir, {recursive: true});
+	teardown(() => {
+		fs.rmSync(dir, {recursive: true, force: true});
+	});
+
+	onStateDbChange(path.join(dir, 'state.db'), () => {})();
+	await Bun.sleep(50);
+
+	expect(fs.existsSync(dir)).toBe(false);
+});
+
 test('a bell is not rung into a directory that has gone', async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-gone-'));
 	fs.rmSync(dir, {recursive: true});
