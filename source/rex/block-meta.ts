@@ -13,6 +13,11 @@
 import {mkdir, readFile, rename, stat, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {
+	describeLockFailure,
+	type LockOutcome,
+	withFileLock,
+} from '../file-lock.ts';
 import {createLogger} from '../logger.ts';
 import {
 	blockOwnsRepo,
@@ -22,7 +27,6 @@ import {
 	type RexPlace,
 } from './blocks.ts';
 import {isRealRexClient, type RexClient} from './client.ts';
-import {withFileLock} from './file-lock.ts';
 
 const log = createLogger('rex-block-meta');
 
@@ -103,24 +107,54 @@ async function writeDiskMap(
 	}
 }
 
+/**
+ * A lock not taken leaves the file as it was and is logged. Writing without it
+ * could drop the entries another process wrote meanwhile.
+ */
+async function withMetaLock<T>(
+	filePath: string,
+	what: string,
+	fn: () => Promise<T>,
+): Promise<LockOutcome<T>> {
+	const locked = await withFileLock(filePath, fn);
+	if (locked.kind !== 'acquired')
+		log.warn(`Could not ${what}: ${describeLockFailure(locked)}`);
+	return locked;
+}
+
+/**
+ * `not-written`: the block has no metadata, so nothing reads it as a space's
+ * block, and the next ensure would start another beside it.
+ */
+export type MetaWrite =
+	| {kind: 'written'}
+	| {kind: 'not-written'; reason: string};
+
 export async function setBlockMeta(
 	place: RexPlace,
 	client: RexClient,
 	blockId: string,
 	meta: RexBlockMeta,
-): Promise<void> {
+): Promise<MetaWrite> {
 	const filePath = metaFilePath(place, client);
 	if (!filePath) {
 		memoryMapFor(client).set(blockId, meta);
-		return;
+		return {kind: 'written'};
 	}
 
-	await withFileLock(filePath, async () => {
-		const {map, corrupt} = await readDiskMap(filePath);
-		if (corrupt) await backupCorruptFile(filePath);
-		map[blockId] = meta;
-		await writeDiskMap(filePath, map);
-	});
+	const locked = await withMetaLock(
+		filePath,
+		`record Rex block ${blockId}`,
+		async () => {
+			const {map, corrupt} = await readDiskMap(filePath);
+			if (corrupt) await backupCorruptFile(filePath);
+			map[blockId] = meta;
+			await writeDiskMap(filePath, map);
+		},
+	);
+	return locked.kind === 'acquired'
+		? {kind: 'written'}
+		: {kind: 'not-written', reason: describeLockFailure(locked)};
 }
 
 export async function deleteBlockMeta(
@@ -134,7 +168,8 @@ export async function deleteBlockMeta(
 		return;
 	}
 
-	await withFileLock(filePath, async () => {
+	// One left behind is dropped by the next prune, as its block is gone.
+	await withMetaLock(filePath, `forget Rex block ${blockId}`, async () => {
 		const {map, corrupt} = await readDiskMap(filePath);
 		if (corrupt || !(blockId in map)) return;
 		const next = Object.fromEntries(
@@ -171,7 +206,7 @@ export async function pruneRepoBlockMeta(
 		return;
 	}
 
-	await withFileLock(filePath, async () => {
+	await withMetaLock(filePath, `prune ${repo}'s Rex blocks`, async () => {
 		try {
 			const {mtimeMs} = await stat(filePath);
 			if (mtimeMs >= snapshotStartedAtMs - 1_000) {
@@ -248,7 +283,8 @@ export async function markRestoredSpace(
 		return;
 	}
 
-	await withFileLock(filePath, async () => {
+	// One not marked starts when the user next shows it.
+	await withMetaLock(filePath, `mark ${key} restored`, async () => {
 		const all = await readRestored(filePath);
 		all[repo] = [...new Set([...(all[repo] ?? []), key])];
 		await mkdir(path.dirname(filePath), {recursive: true});
@@ -269,16 +305,22 @@ export async function takeRestoredSpaces(
 		return [...keys];
 	}
 
-	return withFileLock(filePath, async () => {
-		const all = await readRestored(filePath);
-		const keys = all[repo] ?? [];
-		if (keys.length === 0) return [];
-		const rest = Object.fromEntries(
-			Object.entries(all).filter(([each]) => each !== repo),
-		);
-		await writeFile(filePath, JSON.stringify(rest), 'utf8');
-		return keys;
-	});
+	// Not taken, the keys stay on disk for the next take.
+	const taken = await withMetaLock(
+		filePath,
+		`take ${repo}'s restored spaces`,
+		async () => {
+			const all = await readRestored(filePath);
+			const keys = all[repo] ?? [];
+			if (keys.length === 0) return [];
+			const rest = Object.fromEntries(
+				Object.entries(all).filter(([each]) => each !== repo),
+			);
+			await writeFile(filePath, JSON.stringify(rest), 'utf8');
+			return keys;
+		},
+	);
+	return taken.kind === 'acquired' ? taken.value : [];
 }
 
 /**

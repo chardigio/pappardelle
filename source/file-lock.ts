@@ -1,31 +1,26 @@
 // Advisory file locks shared between Pappardelle processes. A lock is a
 // directory next to the file it guards, holding one marker file named after
-// its owner's pid, so a crashed owner's lock can be reclaimed.
+// its owner's pid, so a crashed owner's lock can be taken over. A lock whose
+// owner died while its pid went to a live process stays held until someone
+// removes it, which is why a lock not taken always names its path.
 
-import {mkdir, readdir, rm, rmdir, stat, writeFile} from 'node:fs/promises';
+import {mkdir, readdir, rename, rm, rmdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 
-// Live owners keep their lock regardless of age. Empty abandoned lock
-// directories can be removed after this grace period. Contention times out
-// without running the mutation; callers can retry safely.
 const DEFAULT_LOCK_TIMEOUT_MS = 5000;
-const DEFAULT_LOCK_STALE_MS = 10_000;
 const DEFAULT_LOCK_RETRY_MS = 25;
-let lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS;
-let lockStaleMs = DEFAULT_LOCK_STALE_MS;
+let testTimeoutMs: number | undefined;
 let lockRetryMs = DEFAULT_LOCK_RETRY_MS;
 
 /**
- * Override advisory-lock timings for contention tests.
+ * Override advisory-lock timings for contention tests. `timeoutMs` replaces
+ * every caller's wait.
  */
 export function setLockTimingForTests(opts: {
 	timeoutMs?: number;
-	staleMs?: number;
 	retryMs?: number;
 }): void {
-	if (opts.timeoutMs !== undefined) lockTimeoutMs = opts.timeoutMs;
-	if (opts.staleMs !== undefined) lockStaleMs = opts.staleMs;
+	if (opts.timeoutMs !== undefined) testTimeoutMs = opts.timeoutMs;
 	if (opts.retryMs !== undefined) lockRetryMs = opts.retryMs;
 }
 
@@ -33,8 +28,7 @@ export function setLockTimingForTests(opts: {
  * Restore default advisory-lock timings (for testing cleanup).
  */
 export function resetLockTimingForTests(): void {
-	lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS;
-	lockStaleMs = DEFAULT_LOCK_STALE_MS;
+	testTimeoutMs = undefined;
 	lockRetryMs = DEFAULT_LOCK_RETRY_MS;
 }
 
@@ -48,69 +42,56 @@ export function isPidAlive(pid: number): boolean {
 	}
 }
 
+/**
+ * `timed-out`: another process held the lock for the whole wait. `failed`:
+ * the lock itself could not be made or checked (a read-only or full disk).
+ */
+export type LockOutcome<T> =
+	| {kind: 'acquired'; value: T}
+	| {kind: 'timed-out'; lockPath: string}
+	| {kind: 'failed'; lockPath: string; error: Error};
+
+export type LockNotTaken = Exclude<LockOutcome<unknown>, {kind: 'acquired'}>;
+
+export function describeLockFailure(outcome: LockNotTaken): string {
+	return outcome.kind === 'timed-out'
+		? `another process holds ${outcome.lockPath}`
+		: `cannot take ${outcome.lockPath}: ${outcome.error.message}`;
+}
+
 const mutationQueues = new Map<string, Promise<unknown>>();
 
 /**
  * Run `fn` while holding the advisory lock `${p}.lock`, shared with every
  * other process that locks the same path, until `fn` has returned and what it
- * returned has settled. Calls in this process queue behind each other. Times
- * out instead of running `fn` when the lock stays held.
+ * returned has settled. Calls in this process queue behind each other, and
+ * each one's wait starts at its turn. `fn` does not run when the lock is not
+ * taken; what it throws is thrown.
  */
 export async function withFileLock<T>(
 	p: string,
-	fn: (p: string) => T | Promise<T>,
-	signal?: AbortSignal,
-): Promise<T> {
+	fn: () => T | Promise<T>,
+	{timeoutMs = DEFAULT_LOCK_TIMEOUT_MS}: {timeoutMs?: number} = {},
+): Promise<LockOutcome<T>> {
 	const previous = mutationQueues.get(p) ?? Promise.resolve();
 	const task = previous
 		.catch(() => {})
-		.then(async () => {
-			signal?.throwIfAborted();
+		.then(async (): Promise<LockOutcome<T>> => {
 			const lockPath = `${p}.lock`;
-			await mkdir(path.dirname(lockPath), {recursive: true});
 			const owner = `${process.pid}-${crypto.randomUUID()}`;
-			const marker = path.join(lockPath, owner);
-			const deadline = Date.now() + lockTimeoutMs;
-			for (;;) {
-				signal?.throwIfAborted();
-				let acquired = false;
-				try {
-					await mkdir(lockPath);
-					try {
-						await writeFile(marker, '', {flag: 'wx'});
-						// A dead-owner reaper may remove an empty directory while its creator
-						// is descheduled. Only the sole marker owner may enter the critical section.
-						const entries = await readdir(lockPath);
-						if (entries.length === 1 && entries[0] === owner) {
-							acquired = true;
-						}
-					} finally {
-						if (!acquired) {
-							await rm(marker, {force: true});
-							await removeEmptyLock(lockPath);
-						}
-					}
-				} catch (err) {
-					if (
-						!['EEXIST', 'ENOENT'].includes(
-							(err as NodeJS.ErrnoException).code ?? '',
-						)
-					)
-						throw err;
-					await reapDeadOwners(lockPath);
-				}
-				if (acquired) {
-					try {
-						signal?.throwIfAborted();
-						return await fn(p);
-					} finally {
-						await rm(marker, {force: true});
-						await removeEmptyLock(lockPath);
-					}
-				}
-				if (Date.now() >= deadline)
-					throw new Error(`Lock timed out after ${lockTimeoutMs}ms: ${p}`);
-				await delay(lockRetryMs, undefined, {signal});
+			let acquired: boolean;
+			try {
+				acquired = await acquire(lockPath, owner, testTimeoutMs ?? timeoutMs);
+			} catch (error) {
+				return {kind: 'failed', lockPath, error: error as Error};
+			}
+
+			if (!acquired) return {kind: 'timed-out', lockPath};
+			try {
+				return {kind: 'acquired', value: await fn()};
+			} finally {
+				await rm(path.join(lockPath, owner), {force: true});
+				await removeEmptyLock(lockPath);
 			}
 		});
 	mutationQueues.set(p, task);
@@ -121,40 +102,73 @@ export async function withFileLock<T>(
 	}
 }
 
+/**
+ * The lock directory appears with its owner's marker already inside, by a
+ * rename that also replaces an empty directory, so a lock never sits ownerless
+ * and none needs taking over by age.
+ */
+async function acquire(
+	lockPath: string,
+	owner: string,
+	timeoutMs: number,
+): Promise<boolean> {
+	const deadline = Date.now() + timeoutMs;
+	const staging = `${lockPath}.${owner}`;
+	await mkdir(staging, {recursive: true});
+	try {
+		await writeFile(path.join(staging, owner), '');
+		for (;;) {
+			try {
+				await rename(staging, lockPath);
+				return true;
+			} catch (error) {
+				if (!isHeld(error)) throw error;
+			}
+
+			await reapDeadOwners(lockPath);
+			if (Date.now() >= deadline) return false;
+			await Bun.sleep(lockRetryMs);
+		}
+	} finally {
+		await rm(staging, {recursive: true, force: true});
+	}
+}
+
+function errorCode(error: unknown): string | undefined {
+	return (error as NodeJS.ErrnoException).code;
+}
+
+function isHeld(error: unknown): boolean {
+	return ['EEXIST', 'ENOTEMPTY'].includes(errorCode(error) ?? '');
+}
+
 async function removeEmptyLock(lockPath: string): Promise<void> {
 	try {
 		await rmdir(lockPath);
-	} catch (err) {
-		if (
-			!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(
-				(err as NodeJS.ErrnoException).code ?? '',
-			)
-		)
-			throw err;
+	} catch (error) {
+		if (errorCode(error) !== 'ENOENT' && !isHeld(error)) throw error;
 	}
-}
-
-async function isStale(lockPath: string): Promise<boolean> {
-	const {mtimeMs} = await stat(lockPath);
-	return Date.now() - mtimeMs > lockStaleMs;
 }
 
 async function reapDeadOwners(lockPath: string): Promise<void> {
+	let entries: string[];
 	try {
-		const entries = await readdir(lockPath);
-		let removed = false;
-		for (const entry of entries) {
-			const match = /^(\d+)-[\da-f-]+$/.exec(entry);
-			if (match && !isPidAlive(Number(match[1]))) {
-				// A unique filename prevents a concurrent reaper from deleting a new
-				// holder's marker after the dead owner's directory has been replaced.
-				await rm(path.join(lockPath, entry), {force: true});
-				removed = true;
-			}
-		}
-		if (removed || (entries.length === 0 && (await isStale(lockPath))))
-			await removeEmptyLock(lockPath);
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+		entries = await readdir(lockPath);
+	} catch (error) {
+		if (errorCode(error) === 'ENOENT') return;
+		throw error;
 	}
+
+	let removed = false;
+	for (const entry of entries) {
+		const match = /^(\d+)-[\da-f-]+$/.exec(entry);
+		if (match && !isPidAlive(Number(match[1]))) {
+			// A unique filename prevents a concurrent reaper from deleting a new
+			// holder's marker after the dead owner's directory has been replaced.
+			await rm(path.join(lockPath, entry), {force: true});
+			removed = true;
+		}
+	}
+
+	if (removed) await removeEmptyLock(lockPath);
 }

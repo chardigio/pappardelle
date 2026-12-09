@@ -58,6 +58,8 @@ export type RexClient = {
 
 /** Default timeout for one Rex request, in ms. */
 export const REX_CALL_TIMEOUT_MS = 10_000;
+/** How long a file lock whose holder makes a few Rex requests is waited for. */
+export const REX_LOCK_TIMEOUT_MS = 3 * REX_CALL_TIMEOUT_MS;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const WORKER_IDLE_MS = 60_000;
 

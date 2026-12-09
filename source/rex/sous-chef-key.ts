@@ -24,11 +24,11 @@ import {
 import {dirname, join} from 'node:path';
 import {parseAgentKeys} from '../agent-keys.ts';
 import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
+import {describeLockFailure, withFileLock} from '../file-lock.ts';
 import {createLogger} from '../logger.ts';
 import {sha256} from '../program-resume.ts';
 import {railResumeArgv} from '../tui-sessions.ts';
-import {rexArray, type RexClient} from './client.ts';
-import {withFileLock} from './file-lock.ts';
+import {REX_LOCK_TIMEOUT_MS, rexArray, type RexClient} from './client.ts';
 import {rexKeyStep} from './keys.ts';
 
 const log = createLogger('rex-sous-chef-key');
@@ -662,7 +662,7 @@ export async function bindRexSessionKeys(
 	const helperPath = join(configDir, HELPER_FILENAME);
 	const statePath = join(configDir, STATE_FILENAME);
 
-	return withFileLock(statePath, async () => {
+	const update = async (): Promise<BindOutcome> => {
 		const entries = new Map(Object.entries(await readState(statePath)));
 
 		// Drop bindings for sessions that no longer exist on the server.
@@ -795,7 +795,16 @@ export async function bindRexSessionKeys(
 		}
 
 		return {kind: 'bound'};
+	};
+
+	const locked = await withFileLock(statePath, update, {
+		timeoutMs: REX_LOCK_TIMEOUT_MS,
 	});
+	if (locked.kind === 'acquired') return locked.value;
+	// Written without the lock, another session's bindings could be lost.
+	const reason = describeLockFailure(locked);
+	log.warn(`Could not update Rex sous-chef key config: ${reason}`);
+	return {kind: 'failed', reason};
 }
 
 /**

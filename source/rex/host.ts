@@ -283,9 +283,11 @@ async function enterDedicatedSession(
 	}
 
 	if (resolved.value.kind !== 'session') {
+		const why =
+			resolved.value.kind === 'locked-out' ? `: ${resolved.value.reason}` : '';
 		return {
 			kind: 'refused',
-			message: `Error: could not create a Rex session for ${launch.repo}.`,
+			message: `Error: could not create a Rex session for ${launch.repo}${why}.`,
 		};
 	}
 
