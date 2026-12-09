@@ -362,6 +362,9 @@ test('--turns is a number', () => {
 	expect(parseCli(['read', 'STA-1', '--turns', '3']).flags.turns).toBe(3);
 	expect(parseCli(['read', 'STA-1', '--turns=3']).flags.turns).toBe(3);
 	expect(parseCli(['read', 'STA-1', '--turns']).flags.turns).toBe(undefined);
+	expect(
+		parseCli(['read', 'STA-1', '--turns', '5', '--turns', '1']).flags.turns,
+	).toBe(6);
 });
 
 test('a value flag given twice is an error', () => {
@@ -432,6 +435,7 @@ test('an --flag=value loses one pair of quotes around the value', () => {
 		'"mobile"',
 	);
 	expect(parseCli(['--help="0"']).flags.help).toBe(false);
+	expect(parseCli(['--help="']).flags.help).toBe(true);
 });
 
 test('a help value of 0 turns help off, but 00 and 0e5 are not numbers', () => {
