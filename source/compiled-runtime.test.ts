@@ -165,5 +165,36 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 				.status !== 0,
 		{frame},
 	);
-	expect().pass();
+	fs.rmSync(path.join(install, 'dist', PTY_SHIM_LIBRARY));
+	runTmux(
+		'new-session',
+		'-d',
+		'-s',
+		'noshim',
+		'-x',
+		'80',
+		'-y',
+		'24',
+		executable,
+		'--internal-graphics-proxy',
+		'--',
+		'/bin/sh',
+		'-c',
+		'echo started',
+	);
+	const failure = () => runTmux('capture-pane', '-p', '-J', '-t', '=noshim:');
+	await until(() => failure().includes('Press a key to close it.'), {
+		frame: failure,
+	});
+	expect(failure()).toContain(
+		'Pappardelle could not start this pane: Failed to open library',
+	);
+	expect(failure()).not.toContain('started');
+	runTmux('send-keys', '-t', '=noshim:', 'x');
+	await until(
+		() =>
+			spawnSync(tmux, ['-S', socket, 'has-session', '-t', '=noshim'], {env})
+				.status !== 0,
+		{frame: failure},
+	);
 });
