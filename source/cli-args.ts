@@ -1,5 +1,3 @@
-import {parseArgs} from 'node:util';
-
 export const CLI_HELP = `
   Usage
     $ pappardelle [--profile <name>] [--yes] [prompt]
@@ -198,6 +196,8 @@ const flagTypes = {
 	focus: 'boolean',
 	json: 'boolean',
 	turns: 'number',
+	help: 'boolean',
+	version: 'boolean',
 } as const satisfies Record<string, 'string' | 'boolean' | 'number'>;
 
 type Flag = keyof typeof flagTypes;
@@ -220,11 +220,6 @@ export class CliUsageError extends Error {
 }
 
 const negativeNumber = /^-(\d+(\.\d+)?|\.\d+)$/;
-const dashesOnly = /^-{3,}(=|$)/;
-
-const coercesToNumber = (value: string) =>
-	/^0x[\da-f]+$/i.test(value) ||
-	(!/^0[^.]/.test(value) && /^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/.test(value));
 
 const unquoted = (value: string) =>
 	value.length > 1 &&
@@ -233,148 +228,110 @@ const unquoted = (value: string) =>
 		? value.slice(1, -1)
 		: value;
 
-const longTakesNext = (next: string) =>
-	!next.startsWith('-') || negativeNumber.test(next);
-const shortTakesNext = (next: string) =>
-	!/^--?[^-]/.test(next) || negativeNumber.test(next);
-
 const camelCase = (flag: string) =>
 	flag.replaceAll(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
 
-const flagNamed = (name: string): Flag | undefined =>
-	[name, name.replaceAll(/[A-Z]/g, c => `-${c.toLowerCase()}`)].find(
-		(spelling): spelling is Flag => Object.hasOwn(flagTypes, spelling),
-	);
+function flagSpelled(
+	spelling: string,
+): {flag: Flag; negated: boolean} | undefined {
+	if (spelling === '-h') return {flag: 'help', negated: false};
+	if (!spelling.startsWith('--')) return undefined;
+	const name = spelling.slice(2);
+	if (Object.hasOwn(flagTypes, name))
+		return {flag: name as Flag, negated: false};
+	const positive = name.slice('no-'.length);
+	return name.startsWith('no-') &&
+		Object.hasOwn(flagTypes, positive) &&
+		flagTypes[positive as Flag] === 'boolean'
+		? {flag: positive as Flag, negated: true}
+		: undefined;
+}
 
-const helpAndVersion = new Set(['help', 'h', 'version']);
-
-// Pappardelle's own flags, by any spelling it reads them by.
-const isOwnFlag = (arg: string) => {
-	const name = arg.replace(/^--?/, '').split('=', 1)[0]!;
-	if (!arg.startsWith('--')) return [...name].every(letter => letter === 'h');
-	return [name, name.replace(/^no-/, '')].some(
-		spelling =>
-			flagNamed(spelling) !== undefined || helpAndVersion.has(spelling),
-	);
-};
-
-// These are the rules meow (yargs-parser) parsed by, so commands people and
-// scripts already type mean the same: flags go anywhere among the words,
-// `--no-<flag>` turns a boolean off, and a negative number is a word.
+// Pappardelle's flags are the spellings --help shows, wherever they appear
+// among the words. Any other flag-shaped word is a typo before the first word
+// of the input, and text after it: a prompt such as `fix the -x flag` is the
+// user's words. A boolean flag takes no value, so `--yes false` leaves
+// `false` to the prompt.
 export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	// `send` reads its key and text from raw argv (parseSendArgs).
 	const args = argv[0] === 'send' ? ['send'] : [...argv];
-	const {tokens} = parseArgs({
-		args,
-		strict: false,
-		allowPositionals: true,
-		tokens: true,
-	});
 	const input: string[] = [];
-	const known: Record<string, unknown> = {};
-	const unknown = new Map<string, unknown>();
+	const flags: Record<string, unknown> = {};
 	const repeated = new Set<Flag>();
-	const read = new Set<number>();
 
-	const set = (name: string, raw: string | boolean | undefined) => {
-		const flag = flagNamed(name);
-		if (flag === undefined) {
-			unknown.set(
-				name,
-				unknown.has(name) ||
-					(typeof raw === 'string' && coercesToNumber(raw) ? Number(raw) : raw),
-			);
-			return;
-		}
-
-		const type = flagTypes[flag];
+	const set = (flag: Flag, value: unknown) => {
 		const key = camelCase(flag);
-		const previous = known[key];
-		const value =
-			type === 'boolean'
-				? raw === true || raw === 'true'
-				: type === 'number' && raw !== undefined
-					? Number(raw)
-					: raw;
+		const previous = flags[key];
 		// yargs-parser reads a number flag given again as 1 as a count, so
 		// `--turns 5 --turns 1` is 6 turns.
 		if (value === 1 && typeof previous === 'number') {
-			known[key] = previous + 1;
+			flags[key] = previous + 1;
 			return;
 		}
 
-		if (type !== 'boolean' && previous !== undefined) repeated.add(flag);
-		known[key] = value;
+		if (flagTypes[flag] !== 'boolean' && previous !== undefined)
+			repeated.add(flag);
+		flags[key] = value;
 	};
 
-	const valueAfter = (
-		name: string,
-		index: number,
-		takesNext: (next: string) => boolean,
-	) => {
-		const flag = flagNamed(name);
-		const type = flag && flagTypes[flag];
-		const next = args[index + 1];
-		if (type === 'boolean') {
-			if (next !== 'true' && next !== 'false') return true;
-			read.add(index + 1);
-			return next;
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index]!;
+		if (arg === '--') {
+			input.push(...args.slice(index + 1));
+			break;
 		}
 
-		if (next !== undefined && takesNext(next)) {
-			read.add(index + 1);
-			return next;
-		}
-
-		return type === 'string' ? '' : type === 'number' ? undefined : true;
-	};
-
-	const readShortGroup = (arg: string, index: number) => {
-		read.add(index);
-		for (let at = 1; at < arg.length - 1; at++) {
-			if (at < arg.length - 2 && arg[at + 1] === '=') {
-				set(arg[at]!, arg.slice(at + 2));
-				return;
-			}
-
-			set(arg[at]!, true);
-		}
-
-		const last = arg.at(-1)!;
-		set(last, valueAfter(last, index, shortTakesNext));
-	};
-
-	for (const token of tokens) {
-		if (read.has(token.index) || token.kind === 'option-terminator') continue;
-		if (token.kind === 'positional') {
-			input.push(token.value);
+		// A word with whitespace in it was quoted as text.
+		if (!arg.startsWith('-') || arg === '-' || /\s/.test(arg)) {
+			input.push(arg);
 			continue;
 		}
 
-		const arg = args[token.index]!;
-		// A word with whitespace in it was quoted as text. Any other flag-shaped
-		// word that isn't Pappardelle's is a typo before the first word of the
-		// input, and text after it: a prompt such as `fix the -x flag` is the
-		// user's words.
-		const isText =
-			/\s/.test(arg) ||
-			negativeNumber.test(arg) ||
-			dashesOnly.test(arg) ||
-			(input.length > 0 && !isOwnFlag(arg));
-		if (isText) {
+		const spelling = arg.split('=', 1)[0]!;
+		// `-h` takes no value, so `-h=` is no spelling of it.
+		const spelled =
+			arg.startsWith('--') || spelling === arg
+				? flagSpelled(spelling)
+				: undefined;
+		if (!spelled) {
+			if (input.length === 0)
+				throw new CliUsageError(
+					`Unknown flag ${flagSpelled(spelling) ? arg : spelling}`,
+				);
 			input.push(arg);
-			read.add(token.index);
-		} else if (!isOwnFlag(arg)) {
-			throw new CliUsageError(`Unknown flag ${arg.split('=', 1)[0]}`);
-		} else if (!token.rawName.startsWith('--')) {
-			readShortGroup(arg, token.index);
-		} else if (token.inlineValue) {
-			set(token.name, unquoted(token.value!));
-		} else if (token.name.startsWith('no-')) {
-			set(token.name.slice(3), false);
-		} else {
-			set(token.name, valueAfter(token.name, token.index, longTakesNext));
+			continue;
 		}
+
+		const inline =
+			spelling === arg ? undefined : arg.slice(spelling.length + 1);
+		const type = flagTypes[spelled.flag];
+		if (type === 'boolean') {
+			set(
+				spelled.flag,
+				!spelled.negated && (inline === undefined || inline === 'true'),
+			);
+			continue;
+		}
+
+		let raw = inline === undefined ? undefined : unquoted(inline);
+		const next = args[index + 1];
+		if (
+			raw === undefined &&
+			next !== undefined &&
+			(!next.startsWith('-') || negativeNumber.test(next))
+		) {
+			raw = next;
+			index++;
+		}
+
+		set(
+			spelled.flag,
+			type === 'number'
+				? raw === undefined
+					? undefined
+					: Number(raw)
+				: (raw ?? ''),
+		);
 	}
 
 	const once = (Object.keys(flagTypes) as Flag[]).find(flag =>
@@ -389,11 +346,10 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	return {
 		input,
 		flags: {
-			...(known as Partial<CliFlags>),
-			layout: (known['layout'] as boolean | undefined) ?? true,
+			...(flags as Partial<CliFlags>),
+			layout: (flags['layout'] as boolean | undefined) ?? true,
 			// A --help after `send` is text for the agent.
-			help:
-				input[0] !== 'send' && Boolean(unknown.get('help') || unknown.get('h')),
+			help: input[0] !== 'send' && flags['help'] === true,
 			version: args.length === 1 && args[0] === '--version',
 		},
 	};

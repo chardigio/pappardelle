@@ -315,7 +315,7 @@ test('a flag Pappardelle does not know is a usage error before the input, and te
 	expect(cli.flags.yes).toBe(true);
 });
 
-test('a prompt keeps its dashes when quoted, after --, or as a negative number', () => {
+test('a prompt keeps its dashes when quoted, after --, or after its first word', () => {
 	expect(parseCli(['--yes', 'fix the --verbose flag']).input).toStrictEqual([
 		'fix the --verbose flag',
 	]);
@@ -323,16 +323,16 @@ test('a prompt keeps its dashes when quoted, after --, or as a negative number',
 		'--yes',
 		'fix',
 	]);
-	expect(parseCli(['--yes', '-5', 'offset', '-.5', '---']).input).toStrictEqual(
-		['-5', 'offset', '-.5', '---'],
+	expect(parseCli(['--yes', 'offset', '-5', '-.5', '---']).input).toStrictEqual(
+		['offset', '-5', '-.5', '---'],
 	);
 });
 
-test('boolean flags take on/off spellings and leave other words to the prompt', () => {
+test('a boolean flag takes no value: --flag=false or --no-flag turns it off, and the word after it is input', () => {
 	for (const [argv, yes, input] of [
 		[['--yes', 'STA-1'], true, ['STA-1']],
-		[['--yes', 'false', 'STA-1'], false, ['STA-1']],
-		[['--yes', 'true', 'STA-1'], true, ['STA-1']],
+		[['--yes', 'false', 'STA-1'], true, ['false', 'STA-1']],
+		[['--yes', 'true', 'STA-1'], true, ['true', 'STA-1']],
 		[['--yes=false', 'STA-1'], false, ['STA-1']],
 		[['--yes=no', 'STA-1'], false, ['STA-1']],
 		[['--no-yes', 'STA-1'], false, ['STA-1']],
@@ -341,6 +341,11 @@ test('boolean flags take on/off spellings and leave other words to the prompt', 
 		expect(cli.flags.yes).toBe(yes);
 		expect(cli.input).toStrictEqual([...input]);
 	}
+
+	expect(parseCli(['--layout', 'false'])).toMatchObject({
+		input: ['false'],
+		flags: {layout: true},
+	});
 });
 
 test('a value flag followed by another flag is empty, so its usage check fires', () => {
@@ -351,12 +356,26 @@ test('a value flag followed by another flag is empty, so its usage check fires',
 	expect(parseCli(['--agent-profile=', 'STA-1']).flags.agentProfile).toBe('');
 });
 
-test('camelCase spellings are the same flags', () => {
-	expect(parseCli(['--agentProfile', 'codex', 'STA-1']).flags).toMatchObject({
-		agentProfile: 'codex',
-	});
-	expect(parseCli(['--teardownOnly']).flags.teardownOnly).toBe(true);
-	expect(parseCli(['--restartTuis']).flags.restartTuis).toBe(true);
+test('only the spellings --help shows are flags, so any other before the input is a usage error', () => {
+	for (const argv of [
+		['-5', 'fix'],
+		['---', 'fix'],
+		['-.5', 'fix'],
+		['--h'],
+		['-hh'],
+		['-h=', 'fix'],
+		['--agentProfile', 'codex', 'STA-1'],
+		['--teardownOnly'],
+		['--no-profile', 'fix'],
+	]) {
+		expect(() => parseCli(argv)).toThrow(CliUsageError);
+	}
+
+	expect(parseCli(['fix', '--agentProfile', '-hh']).input).toStrictEqual([
+		'fix',
+		'--agentProfile',
+		'-hh',
+	]);
 });
 
 test('--turns is a number', () => {
@@ -378,22 +397,20 @@ test('a value flag given twice is an error', () => {
 	expect(parseCli(['--yes', '--yes', 'STA-1']).flags.yes).toBe(true);
 });
 
-test('--help, -h and --h ask for help anywhere, unless given a false value', () => {
-	for (const argv of [
-		['--help'],
-		['-h'],
-		['--h'],
-		['STA-1', '-h'],
-		['--help', 'list'],
-		['--help', '--help='],
-	]) {
+test('--help and -h ask for help anywhere, unless --help= gives another value than true', () => {
+	for (const argv of [['--help'], ['-h'], ['STA-1', '-h'], ['--help=true']]) {
 		expect(parseCli(argv).flags.help).toBe(true);
 	}
 
+	expect(parseCli(['--help', 'list'])).toMatchObject({
+		input: ['list'],
+		flags: {help: true},
+	});
+
 	for (const argv of [
-		['--help', '0'],
 		['--help='],
-		['-h=0'],
+		['--help=1'],
+		['--help', '--help='],
 		['--no-help'],
 		['send', 'STA-1', '--help'],
 	]) {
@@ -414,16 +431,6 @@ test('--help after send is text for the agent, wherever send starts', () => {
 	);
 });
 
-test('a short group ending in = still takes the next word', () => {
-	expect(parseCli(['-h=']).flags.help).toBe(true);
-	for (const argv of [
-		['-h=', 'fix'],
-		['-hh=', 'fix'],
-	]) {
-		expect(parseCli(argv).input).toStrictEqual([]);
-	}
-});
-
 test('an --flag=value loses one pair of quotes around the value', () => {
 	expect(parseCli(['--profile="mobile"', 'STA-1']).flags.profile).toBe(
 		'mobile',
@@ -434,21 +441,6 @@ test('an --flag=value loses one pair of quotes around the value', () => {
 	expect(parseCli(['--profile', '"mobile"', 'STA-1']).flags.profile).toBe(
 		'"mobile"',
 	);
-	expect(parseCli(['--help="0"']).flags.help).toBe(false);
-	expect(parseCli(['--help="']).flags.help).toBe(true);
-});
-
-test('a help value of 0 turns help off, but 00 and 0e5 are not numbers', () => {
-	expect(parseCli(['--help', '0x0']).flags.help).toBe(false);
-	expect(parseCli(['--help', '00']).flags.help).toBe(true);
-	expect(parseCli(['--help=0e5']).flags.help).toBe(true);
-});
-
-test('camelCase spellings take values the way their flag does', () => {
-	expect(parseCli(['--agentProfile']).flags.agentProfile).toBe('');
-	const cli = parseCli(['--restartTuis', 'fix']);
-	expect(cli.flags.restartTuis).toBe(true);
-	expect(cli.input).toStrictEqual(['fix']);
 });
 
 test('-- ends flags even right after a short flag', () => {
