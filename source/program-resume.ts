@@ -248,6 +248,8 @@ export class ResumeRecords {
 	private readonly records = new Map<number, ResumeRecord>();
 	private readonly times = new Map<number, number>();
 	private readonly drops = new Map<number, () => void>();
+	// Accepted reports waiting for their owner's directory from the OS, by pid.
+	private readonly pendingCwd = new Map<number, symbol>();
 
 	constructor(
 		private readonly options: {
@@ -286,6 +288,7 @@ export class ResumeRecords {
 		if (time < (this.times.get(pid) ?? 0)) return 'ignored: stale';
 		this.times.set(pid, time);
 		this.cancelDrop(pid);
+		this.pendingCwd.delete(pid);
 		if (report.type === 'rejected') {
 			this.records.delete(pid);
 			this.save();
@@ -305,27 +308,39 @@ export class ResumeRecords {
 			this.save();
 			return 'rejected: owner';
 		}
-		// A restore passes the directory as one line, and a reported one can't
-		// hold a control character either, so the pane's starting directory
-		// stands in for one that does.
-		const ownCwd = report.cwd ? undefined : this.options.inspector.cwd(pid);
-		const processCwd =
-			ownCwd && !hasControlCharacter(ownCwd) ? ownCwd : undefined;
-		this.records.set(pid, {
+		const record = {
 			pid,
 			started: owner.started,
 			uid: owner.uid,
 			depth,
 			time,
 			argv: report.argv,
-			...(report.cwd
-				? {cwd: report.cwd, cwdSource: 'report' as const}
-				: {
-						...(processCwd ? {cwd: processCwd} : {}),
-						cwdSource: 'process' as const,
-					}),
+		};
+		if (report.cwd) {
+			this.records.set(pid, {...record, cwd: report.cwd, cwdSource: 'report'});
+			this.save();
+			return 'accepted';
+		}
+
+		// Recorded once the OS has said where the owner is, unless a later
+		// report from it came first.
+		const pending = Symbol(pid);
+		this.pendingCwd.set(pid, pending);
+		void this.options.inspector.cwd(pid).then(ownCwd => {
+			if (this.pendingCwd.get(pid) !== pending) return;
+			this.pendingCwd.delete(pid);
+			// A restore passes the directory as one line, and a reported one
+			// can't hold a control character either, so the pane's starting
+			// directory stands in for one that does.
+			const processCwd =
+				ownCwd && !hasControlCharacter(ownCwd) ? ownCwd : undefined;
+			this.records.set(pid, {
+				...record,
+				...(processCwd ? {cwd: processCwd} : {}),
+				cwdSource: 'process',
+			});
+			this.save();
 		});
-		this.save();
 		return 'accepted';
 	}
 

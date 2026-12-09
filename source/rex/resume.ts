@@ -187,7 +187,7 @@ export async function createResumableBlock(
 	},
 ): Promise<RexResult<string>> {
 	const {space, pane, sessionId} = target;
-	const restore = resume?.prepareRestore(
+	const restore = await resume?.prepareRestore(
 		space,
 		pane,
 		block.launch.cwd,

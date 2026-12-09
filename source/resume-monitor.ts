@@ -2,7 +2,6 @@
 // the pane runs, and decides what happens to them when the monitor stops.
 
 import type {Buffer} from 'node:buffer';
-import {existsSync} from 'node:fs';
 import {createLogger} from './logger.ts';
 import {
 	signalSession,
@@ -178,20 +177,20 @@ const inertWatcher: ResumeWatcher = {
 	stop() {},
 };
 
-export function watchResume(
+export async function watchResume(
 	args: ResumeWatchArgs,
 	deps: ResumeWatchDeps = {},
-): ResumeWatcher {
+): Promise<ResumeWatcher> {
 	const label = `${args.key} ${resumePaneId(args.pane)}`;
 	// A launch commits its token to the database before the monitor reads, so
 	// without one there is nothing to restore and nowhere to save, and opening
 	// it would make the database of a space that is gone.
-	if (!deps.dao && !existsSync(args.dbPath)) return inertWatcher;
+	if (!deps.dao && !(await Bun.file(args.dbPath).exists())) return inertWatcher;
 	// A monitor attached again after its launch finds no token: it records
 	// nothing new until the next launch, but still keeps the pane's stored
 	// records, dropping them as their owners exit or the pane closes.
 	const token = args.monitorTokenFile
-		? readOneShot(args.monitorTokenFile)
+		? await readOneShot(args.monitorTokenFile)
 		: undefined;
 	const dao =
 		deps.dao ??

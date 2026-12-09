@@ -32,7 +32,7 @@ export async function runLaunchVerb(
 	}
 	const [dir, reportExit, command] = rest;
 	if (!dir || command === undefined) return 1;
-	const launch = preparePaneLaunch(
+	const launch = await preparePaneLaunch(
 		{dao: daos.resumeRecords, repo, stateDir: daos.stateDir},
 		key,
 		pane,
