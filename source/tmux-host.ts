@@ -306,6 +306,7 @@ export function tmuxLayoutSession(
 				run: deps.run,
 				title: request.label ?? space.key,
 				start: request.start,
+				started: request.started,
 			});
 		},
 

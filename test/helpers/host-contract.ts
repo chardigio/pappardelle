@@ -47,4 +47,24 @@ export function hostContract(
 		expect(await session.show(space, request)).toEqual({kind: 'shown'});
 		expect(viewerTargets()).toBeGreaterThan(before);
 	});
+
+	// The viewers may say the space is starting meanwhile, and that has to
+	// land before they show it, or it would cover the space once shown.
+	test(`${name}: a show that has to start the space points no viewer at it until its request's started resolves`, async () => {
+		const {session, space, request, viewerTargets} = await make();
+		const before = viewerTargets();
+		let whenStarted: number | undefined;
+
+		const shown = await session.show(space, {
+			...request,
+			async started() {
+				await Bun.sleep(50);
+				whenStarted = viewerTargets();
+			},
+		});
+
+		expect(shown).toEqual({kind: 'shown'});
+		expect(whenStarted).toBe(before);
+		expect(viewerTargets()).toBeGreaterThan(before);
+	});
 }

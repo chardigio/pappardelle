@@ -61,6 +61,7 @@ export async function ensureSpace(
 		};
 	}
 
+	await request.started?.();
 	return {
 		kind: 'ready',
 		companion: companion !== null && ensuredRunning(companion),
