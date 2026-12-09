@@ -107,11 +107,11 @@ const runTmux: AsyncTmuxRunner = async args => {
 			: undefined;
 	if (!client) return runTmuxProcess(args);
 	let timedOut = false;
-	// A client that stops answering is not asked again. Stopping it ends the
-	// command's wait as a close.
+	// A client that stops answering is not asked again, and every command
+	// waiting on it times out with this one.
 	const timer = setTimeout(() => {
 		timedOut = true;
-		client.stop();
+		client.stop(new ControlClientTimedOut('tmux did not answer in time'));
 	}, tmuxTimeoutMs(args));
 	try {
 		return await client.run(command!);
@@ -122,8 +122,9 @@ const runTmux: AsyncTmuxRunner = async args => {
 			return await runTmuxProcess(args);
 		return {
 			status: null,
-			noStatus: timedOut
-				? {kind: 'timed-out', stdout: '', stderr: ''}
+			noStatus:
+				timedOut || error instanceof ControlClientTimedOut
+					? {kind: 'timed-out', stdout: '', stderr: ''}
 				: {kind: 'control-closed'},
 		};
 	} finally {
@@ -195,6 +196,7 @@ import {createLogger} from './logger.ts';
 import {readReportedConfig} from './config-report.ts';
 import {
 	ControlClientNeverStarted,
+	ControlClientTimedOut,
 	TmuxControlClient,
 	controlCommandLine,
 	quoteTmuxArgument,
