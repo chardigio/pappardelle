@@ -1,4 +1,5 @@
-import {test, expect} from 'bun:test';
+import {Buffer} from 'node:buffer';
+import {setSystemTime, test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {execFile} from 'node:child_process';
 import fs from 'node:fs';
@@ -6,7 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {closeStateDb, openStateDb} from './state-db.ts';
-import {onStateDbChange} from './state-db-watch.ts';
+import {
+	onStateDbChange,
+	ringStateBell,
+	stateBellPath,
+} from './state-db-watch.ts';
 
 const run = promisify(execFile);
 const moduleUrl = (name: string) =>
@@ -80,4 +85,57 @@ test('a transaction that changes no rows rings nothing', async () => {
 		state.db.run("DELETE FROM marks WHERE name = 'absent'"),
 	);
 	expect(await seen).toBe(false);
+});
+
+test('a process that exits while its bell is being written still rings', async () => {
+	const {dbPath} = fixture();
+	const bell = stateBellPath(dbPath);
+	// A bell nobody reads yet holds the write open until this test reads it.
+	await run('mkfifo', [bell]);
+	const child = Bun.spawn(
+		[
+			process.execPath,
+			'--input-type=module',
+			'-e',
+			`import {openStateDb} from ${moduleUrl('state-db.ts')};
+			const state = openStateDb(${JSON.stringify(dbPath)});
+			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('quick')"));
+			await Bun.sleep(50);
+			process.exit(0);`,
+		],
+		{stdout: 'ignore'},
+	);
+	await Bun.sleep(300);
+	const reader = fs.openSync(bell, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+	teardown(() => {
+		fs.closeSync(reader);
+	});
+	await child.exited;
+	const buffer = Buffer.alloc(64);
+	let read = 0;
+	try {
+		read = fs.readSync(reader, buffer);
+	} catch {}
+	expect(buffer.subarray(0, read).toString()).toMatch(/^\d+\n/);
+});
+
+test('a commit made while the bell is being rung rings it again after', async () => {
+	const {dbPath} = fixture();
+	teardown(() => {
+		setSystemTime();
+	});
+	setSystemTime(new Date(1000));
+	ringStateBell(dbPath);
+	setSystemTime(new Date(2000));
+	ringStateBell(dbPath);
+	await Bun.sleep(50);
+	expect(fs.readFileSync(stateBellPath(dbPath), 'utf8')).toBe('2000\n');
+});
+
+test('a bell is not rung into a directory that has gone', async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-gone-'));
+	fs.rmSync(dir, {recursive: true});
+	ringStateBell(path.join(dir, 'state.db'));
+	await Bun.sleep(50);
+	expect(fs.existsSync(dir)).toBe(false);
 });
