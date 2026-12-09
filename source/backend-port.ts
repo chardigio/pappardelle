@@ -149,8 +149,17 @@ export type CurrentSpace =
 
 /** Runs a space's programs and answers for them. Needs no screen. */
 export type TerminalRuntime = {
-	ensureAgent(space: SpaceRef, start: StartPolicy): Promise<EnsureOutcome>;
-	ensureCompanion(space: SpaceRef, start: StartPolicy): Promise<EnsureOutcome>;
+	/** `signal` ends a wait for another process starting the same program, which a selection that moved on no longer needs. */
+	ensureAgent(
+		space: SpaceRef,
+		start: StartPolicy,
+		signal?: AbortSignal,
+	): Promise<EnsureOutcome>;
+	ensureCompanion(
+		space: SpaceRef,
+		start: StartPolicy,
+		signal?: AbortSignal,
+	): Promise<EnsureOutcome>;
 	/** Splits, then companion, then agent. */
 	kill(space: SpaceRef): Promise<KillOutcome>;
 	/** Spaces of `repo` with an agent or companion running. */

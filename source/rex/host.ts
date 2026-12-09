@@ -191,9 +191,9 @@ async function ensureRexSpace(
 	const start = await request.start();
 	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
 	const [agent, companion] = await Promise.all([
-		runtime.ensureAgent(space, start.agent),
+		runtime.ensureAgent(space, start.agent, signal),
 		start.companion
-			? runtime.ensureCompanion(space, start.companion)
+			? runtime.ensureCompanion(space, start.companion, signal)
 			: Promise.resolve(null),
 	]);
 	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};

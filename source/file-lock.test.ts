@@ -1,7 +1,7 @@
 import {mkdir, readdir, utimes, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
-import {shortLockWaits} from '../test/helpers/held-lock.ts';
+import {holdLockInParent, shortLockWaits} from '../test/helpers/held-lock.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {withFileLock} from './file-lock.ts';
@@ -163,4 +163,25 @@ test('a caller queued in this process starts its wait at its turn, so a long hol
 	const firstOutcome = await first;
 	expect(firstOutcome.kind).toBe('acquired');
 	expect(await second).toEqual({kind: 'acquired', value: 'entered'});
+});
+
+test('a wait for a lock another process holds ends, not taken, once its signal aborts', async () => {
+	const target = path.join(tempDir('file-lock-abort-'), 'pane');
+	await holdLockInParent(target);
+	const controller = new AbortController();
+	setTimeout(() => {
+		controller.abort();
+	}, 50);
+	let ran = false;
+
+	const outcome = await withFileLock(
+		target,
+		() => {
+			ran = true;
+		},
+		{timeoutMs: 3000, signal: controller.signal},
+	);
+
+	expect(outcome).toEqual({kind: 'aborted', lockPath: `${target}.lock`});
+	expect(ran).toBe(false);
 });

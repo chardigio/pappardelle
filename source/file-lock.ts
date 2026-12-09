@@ -53,20 +53,32 @@ export function isPidAlive(pid: number): boolean {
 }
 
 /**
- * `timed-out`: another process held the lock for the whole wait. `failed`:
+ * `timed-out`: another process held the lock for the whole wait. `aborted`:
+ * the caller stopped waiting. `failed`:
  * the lock itself could not be made or checked (a read-only or full disk).
  */
 export type LockOutcome<T> =
 	| {kind: 'acquired'; value: T}
 	| {kind: 'timed-out'; lockPath: string}
+	| {kind: 'aborted'; lockPath: string}
 	| {kind: 'failed'; lockPath: string; error: Error};
 
 export type LockNotTaken = Exclude<LockOutcome<unknown>, {kind: 'acquired'}>;
 
 export function describeLockNotTaken(outcome: LockNotTaken): string {
-	return outcome.kind === 'timed-out'
-		? `another process holds ${outcome.lockPath}`
-		: `cannot take ${outcome.lockPath}: ${outcome.error.message}`;
+	switch (outcome.kind) {
+		case 'timed-out': {
+			return `another process holds ${outcome.lockPath}`;
+		}
+
+		case 'aborted': {
+			return `stopped waiting for ${outcome.lockPath}`;
+		}
+
+		case 'failed': {
+			return `cannot take ${outcome.lockPath}: ${outcome.error.message}`;
+		}
+	}
 }
 
 const mutationQueues = new Map<string, Promise<unknown>>();
@@ -75,13 +87,17 @@ const mutationQueues = new Map<string, Promise<unknown>>();
  * Run `fn` while holding the advisory lock `${p}.lock`, shared with every
  * other process that locks the same path, until `fn` has returned and what it
  * returned has settled. Calls in this process queue behind each other, and
- * each one's wait starts at its turn. `fn` does not run when the lock is not
- * taken; what it throws is thrown.
+ * each one's wait starts at its turn, and ends early, not taken, once
+ * `signal` aborts. `fn` does not run when the lock is not taken; what it
+ * throws is thrown.
  */
 export async function withFileLock<T>(
 	p: string,
 	fn: () => T | Promise<T>,
-	{timeoutMs = DEFAULT_LOCK_TIMEOUT_MS}: {timeoutMs?: number} = {},
+	{
+		timeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
+		signal,
+	}: {timeoutMs?: number; signal?: AbortSignal} = {},
 ): Promise<LockOutcome<T>> {
 	const previous = mutationQueues.get(p) ?? Promise.resolve();
 	const task = previous
@@ -89,19 +105,20 @@ export async function withFileLock<T>(
 		.then(async (): Promise<LockOutcome<T>> => {
 			const lockPath = `${p}.lock`;
 			const owner = `${process.pid}-${crypto.randomUUID()}`;
-			let acquired: boolean;
+			let acquired: Acquired;
 			try {
 				acquired = await acquire(
 					lockPath,
 					owner,
 					await ownStart(),
 					testTimeoutMs ?? timeoutMs,
+					signal,
 				);
 			} catch (error) {
 				return {kind: 'failed', lockPath, error: error as Error};
 			}
 
-			if (!acquired) return {kind: 'timed-out', lockPath};
+			if (acquired !== 'acquired') return {kind: acquired, lockPath};
 			try {
 				return {kind: 'acquired', value: await fn()};
 			} finally {
@@ -141,20 +158,24 @@ export async function ownerRuns(
 	return now === undefined || now === started;
 }
 
+type Acquired = 'acquired' | 'timed-out' | 'aborted';
+
 async function acquire(
 	lockPath: string,
 	owner: string,
 	started: string,
 	timeoutMs: number,
-): Promise<boolean> {
+	signal: AbortSignal | undefined,
+): Promise<Acquired> {
 	const deadline = Date.now() + timeoutMs;
 	// A pid's start time does not change while it lives, so one wait asks ps
 	// about each owner once.
 	const liveOwners = new Set<string>();
 	for (;;) {
-		if (await placeLock(lockPath, owner, started)) return true;
+		if (signal?.aborted) return 'aborted';
+		if (await placeLock(lockPath, owner, started)) return 'acquired';
 		await reapDeadOwners(lockPath, liveOwners);
-		if (Date.now() >= deadline) return false;
+		if (Date.now() >= deadline) return 'timed-out';
 		await Bun.sleep(lockRetryMs);
 	}
 }

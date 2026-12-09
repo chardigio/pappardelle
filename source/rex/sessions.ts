@@ -197,6 +197,8 @@ type RoleBlockOptions = {
 	resume?: ResumePanes;
 	/** Whether the agent of a running block has ended and left its shell. */
 	backAtShell?: (found: FoundBlock) => Promise<boolean>;
+	/** Ends a wait for another process starting the same pane. */
+	signal?: AbortSignal;
 };
 
 /** Look up a space's agent or companion block and check whether its process is still running. */
@@ -238,8 +240,15 @@ async function ensureRoleBlock(
 	options: RoleBlockOptions,
 ): Promise<EnsureOutcome> {
 	const pane: ResumePane = role === 'agent' ? {kind: 'agent'} : {kind: 'main'};
-	return withPaneLock(place, client, space.repo, space.key, pane, async () =>
-		startRoleBlock(space, role, pane, policy, place, client, options),
+	return withPaneLock(
+		place,
+		client,
+		space.repo,
+		space.key,
+		pane,
+		async () =>
+			startRoleBlock(space, role, pane, policy, place, client, options),
+		options.signal,
 	);
 }
 
@@ -369,7 +378,7 @@ export async function ensureRexCompanionSession(
 	policy: StartPolicy,
 	place: RexPlace,
 	client: RexClient,
-	options: {resume?: ResumePanes} = {},
+	options: Pick<RoleBlockOptions, 'resume' | 'signal'> = {},
 ): Promise<EnsureOutcome> {
 	return ensureRoleBlock(space, 'companion', policy, place, client, options);
 }
