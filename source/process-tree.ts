@@ -10,6 +10,7 @@ import {
 	runProcess,
 	runProcessSync,
 	succeeded,
+	type ProcessOutcome,
 } from './subprocess.ts';
 
 const log = createLogger('program-resume');
@@ -52,6 +53,8 @@ function loadGetsid(): ((pid: number) => number) | null {
 
 const PS_ATTEMPTS = 3;
 const PS_COLUMNS = 'pid=,ppid=,uid=,lstart=';
+const PS_EVERY_PROCESS = ['-A', '-o', PS_COLUMNS];
+const psEnv = () => ({...process.env, LC_ALL: 'C'});
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
 
 export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
@@ -84,17 +87,36 @@ async function lsofCwd(pid: number): Promise<string | undefined> {
 	return name?.slice(1) || undefined;
 }
 
+// On Linux CI a listing taken while a pane's terminal was torn down came back
+// empty now and then, which left a hung-up program running, so a failed one
+// is taken again. Undefined means try again.
+function listingAfter(
+	result: ProcessOutcome,
+	attempt: number,
+): Map<number, ProcessInfo> | undefined {
+	if (succeeded(result)) return parsePsListing(result.stdout);
+	log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
+	return attempt === PS_ATTEMPTS ? new Map() : undefined;
+}
+
+async function listProcesses(): Promise<Map<number, ProcessInfo>> {
+	for (let attempt = 1; ; attempt++) {
+		const listing = listingAfter(
+			await runProcess('ps', PS_EVERY_PROCESS, {env: psEnv()}),
+			attempt,
+		);
+		if (listing) return listing;
+	}
+}
+
 export const systemProcesses: ProcessInspector = {
 	processes() {
-		// On Linux CI a listing taken while a pane's terminal was torn down
-		// came back empty now and then, which left a hung-up program running.
 		for (let attempt = 1; ; attempt++) {
-			const result = runProcessSync('ps', ['-A', '-o', PS_COLUMNS], {
-				env: {...process.env, LC_ALL: 'C'},
-			});
-			if (succeeded(result)) return parsePsListing(result.stdout);
-			log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
-			if (attempt === PS_ATTEMPTS) return new Map();
+			const listing = listingAfter(
+				runProcessSync('ps', PS_EVERY_PROCESS, {env: psEnv()}),
+				attempt,
+			);
+			if (listing) return listing;
 		}
 	},
 	async cwd(pid) {
@@ -117,7 +139,7 @@ export const systemProcesses: ProcessInspector = {
 /** When `pid` started, as ProcessInfo has it, or undefined when ps did not list it. */
 export async function processStarted(pid: number): Promise<string | undefined> {
 	const result = await runProcess('ps', ['-o', PS_COLUMNS, '-p', String(pid)], {
-		env: {...process.env, LC_ALL: 'C'},
+		env: psEnv(),
 	});
 	return succeeded(result)
 		? parsePsListing(result.stdout).get(pid)?.started
@@ -134,7 +156,25 @@ export function signalSession(
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
 ): number {
-	const processes = inspector.processes();
+	return signalListed(sessionId, signal, inspector.processes(), inspector);
+}
+
+/** signalSession's hangup for the TUI, which a blocking ps would freeze. */
+export async function hangUpSession(sessionId: number): Promise<number> {
+	return signalListed(
+		sessionId,
+		'SIGHUP',
+		await listProcesses(),
+		systemProcesses,
+	);
+}
+
+function signalListed(
+	sessionId: number,
+	signal: NodeJS.Signals,
+	processes: Map<number, ProcessInfo>,
+	inspector: ProcessInspector,
+): number {
 	const signalled: number[] = [];
 	for (const pid of processes.keys()) {
 		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;

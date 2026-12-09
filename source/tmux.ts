@@ -132,7 +132,7 @@ const runTmux: AsyncTmuxRunner = async args => {
 	}
 };
 import {isPidAlive} from './file-lock.ts';
-import {signalSession} from './process-tree.ts';
+import {hangUpSession} from './process-tree.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	checkAgentProfile,
@@ -1793,7 +1793,7 @@ export async function killSpaceSessions(
 		exactSessionTarget(sessions.agent),
 		async args => run(innerTmuxArgs(args)),
 	);
-	if (agentPid && /^\d+$/.test(agentPid)) signalSession(Number(agentPid));
+	if (agentPid && /^\d+$/.test(agentPid)) await hangUpSession(Number(agentPid));
 
 	const killed = await innerKillSession(sessions.agent, options?.run);
 	// Also address the legacy name: a space whose session hasn't been
