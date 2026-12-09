@@ -1717,7 +1717,7 @@ async function answerSpace(
 	}
 
 	const holds = deps.holds();
-	const decision = decideAnswer(command, key, before, {
+	const decision = await decideAnswer(command, key, before, {
 		policy: await deps.policy(key),
 		holds: holds.list(),
 	});

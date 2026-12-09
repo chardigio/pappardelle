@@ -65,7 +65,7 @@ const policy: ApprovalPolicy = {
 	shared: ['/tmp/claude-1000'],
 	scratchpad: worktree.replaceAll(/[^\w-]/g, '-'),
 	defaultBranch: 'main',
-	realpath(target) {
+	async realpath(target) {
 		throw new Error(`ENOENT: ${target}`);
 	},
 };
