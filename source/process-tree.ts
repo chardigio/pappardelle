@@ -156,30 +156,48 @@ export function signalSession(
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
 ): number {
-	return signalListed(sessionId, signal, inspector.processes(), inspector);
+	return signalListed(sessionId, signal, inspector.processes(), {inspector});
 }
 
 /** signalSession's hangup for the TUI, which a blocking ps would freeze. */
-export async function hangUpSession(sessionId: number): Promise<number> {
-	return signalListed(
-		sessionId,
-		'SIGHUP',
-		await listProcesses(),
-		systemProcesses,
-	);
+export async function hangUpSession(
+	sessionId: number,
+	send: SendSignal = sendSignal,
+): Promise<number> {
+	return signalListed(sessionId, 'SIGHUP', await listProcesses(), {
+		inspector: systemProcesses,
+		send,
+	});
 }
+
+type SendSignal = (pid: number, signal: NodeJS.Signals) => void;
+
+const sendSignal: SendSignal = (pid, signal) => {
+	process.kill(pid, signal);
+};
 
 function signalListed(
 	sessionId: number,
 	signal: NodeJS.Signals,
 	processes: Map<number, ProcessInfo>,
-	inspector: ProcessInspector,
+	{
+		inspector,
+		send = sendSignal,
+	}: {inspector: ProcessInspector; send?: SendSignal},
 ): number {
+	// The terminal hangs up its foreground job when the session's leader exits,
+	// and a shell above that job that has no hangup of its own yet runs what
+	// comes after it: `agent --continue || agent` starts a fresh agent. So
+	// every process is signalled before its children, and the leader last.
+	const order = (pid: number) =>
+		pid === sessionId ? Infinity : (depthBelow(processes, pid, sessionId) ?? 0);
+	const members = [...processes.keys()]
+		.filter(pid => pid !== process.pid && inspector.session(pid) === sessionId)
+		.sort((a, b) => order(a) - order(b));
 	const signalled: number[] = [];
-	for (const pid of processes.keys()) {
-		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
+	for (const pid of members) {
 		try {
-			process.kill(pid, signal);
+			send(pid, signal);
 			signalled.push(pid);
 		} catch {}
 	}
