@@ -42,6 +42,20 @@ test('drops the embedded GraphQL query when err.stderr is non-empty', () => {
 	expect(sanitized.message.includes('HTTP 502')).toBe(true);
 });
 
+test('a timeout says the command timed out and after how long, whatever it wrote', () => {
+	const sanitized = sanitizeSubprocessError(
+		new ProcessError('bd', ['show', '--id=QA-1', '--json'], {
+			kind: 'timed-out',
+			timeoutMs: 10_000,
+			stdout: '',
+			stderr: 'Starting dolt server...\n',
+		}),
+	);
+	expect(sanitized.message).toBe(
+		'bd show --id=QA-1 --json timed out after 10 s',
+	);
+});
+
 test('falls back to err.message when stderr is missing', () => {
 	const err = new Error('Connection timed out');
 	const sanitized = sanitizeSubprocessError(err);

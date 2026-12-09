@@ -29,14 +29,11 @@ export function tmuxFailure(result: TmuxResult): string {
 
 	const {noStatus} = result;
 	switch (noStatus.kind) {
-		case 'timed-out': {
-			return 'tmux timed out';
-		}
-
 		case 'control-closed': {
 			return 'tmux control client closed';
 		}
 
+		case 'timed-out':
 		case 'not-found':
 		case 'spawn-failed':
 		case 'output-too-large': {
@@ -58,6 +55,8 @@ export function tmuxFailedMessage(
 	args: readonly string[],
 	result: TmuxResult,
 ): string {
+	if (result.status === null && result.noStatus.kind === 'timed-out')
+		return commandFailedMessage('tmux', args, result.noStatus);
 	const failed = `Command failed: ${['tmux', ...args].join(' ')}`;
 	if (result.status === null) return `${failed}\n${tmuxFailure(result)}`;
 	return result.stderr ? `${failed}\n${result.stderr}` : failed;

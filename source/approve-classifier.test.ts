@@ -86,7 +86,12 @@ test('a check that did not run says why', async () => {
 	});
 	expect(
 		await classifyWithConfig(request, {
-			spawn: async () => ({kind: 'timed-out', stdout: '', stderr: ''}),
+			spawn: async () => ({
+				kind: 'timed-out',
+				timeoutMs: 30_000,
+				stdout: '',
+				stderr: '',
+			}),
 		}),
 	).toStrictEqual({
 		kind: 'unavailable',

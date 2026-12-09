@@ -253,8 +253,14 @@ test('a command waiting on a client that another command timed out answers timed
 
 	expect(ran).toMatchObject({kind: 'exited', code: 0});
 	expect(ran.kind === 'exited' && JSON.parse(ran.stdout)).toStrictEqual([
-		{kind: 'unavailable', reason: 'tmux kill-session first: tmux timed out'},
-		{kind: 'unavailable', reason: 'tmux kill-session second: tmux timed out'},
+		{
+			kind: 'unavailable',
+			reason: 'tmux kill-session first: tmux timed out after 5 s',
+		},
+		{
+			kind: 'unavailable',
+			reason: 'tmux kill-session second: tmux timed out after 5 s',
+		},
 	]);
 }, 20_000);
 

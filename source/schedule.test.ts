@@ -602,7 +602,12 @@ test('a timer command that fails says why: its stderr, or how it ended', async (
 	expect(await refused.exists(job)).toBe(false);
 
 	const hung = systemdBackend(
-		context(async () => ({kind: 'timed-out', stdout: '', stderr: ''})),
+		context(async () => ({
+			kind: 'timed-out',
+			timeoutMs: 10_000,
+			stdout: '',
+			stderr: '',
+		})),
 	);
 	const timeout = await rejectionOf(hung.create(job, when));
 	expect(timeout.message).toBe('systemd-run failed: timed out');

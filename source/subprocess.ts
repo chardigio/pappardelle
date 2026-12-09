@@ -12,7 +12,7 @@ export type ProcessOutcome =
 	| ({kind: 'exited'; code: number} & ProcessOutput)
 	/** Ended by a signal that was not this module's timeout or output limit: someone else's, or the caller's abort. */
 	| ({kind: 'signaled'; signal: NodeJS.Signals | number} & ProcessOutput)
-	| ({kind: 'timed-out'} & ProcessOutput)
+	| ({kind: 'timed-out'; timeoutMs: number} & ProcessOutput)
 	| ({kind: 'output-too-large'; stream: 'stdout' | 'stderr'} & ProcessOutput)
 	| {kind: 'not-found'}
 	/** The executable is there and could not be started. */
@@ -136,7 +136,8 @@ export async function runProcess(
 	clearTimeout(killTimer);
 	if (stopped === 'output-too-large')
 		return {kind: stopped, stream: overflowed, ...written};
-	if (stopped) return {kind: stopped, ...written};
+	if (stopped)
+		return {kind: stopped, timeoutMs: options.timeoutMs!, ...written};
 	return child.exitCode === null
 		? {kind: 'signaled', signal: child.signalCode!, ...written}
 		: {kind: 'exited', code: child.exitCode, ...written};
@@ -192,7 +193,8 @@ export function runProcessSync(
 		stdout: child.stdout?.toString() ?? '',
 		stderr: child.stderr?.toString() ?? '',
 	};
-	if (child.exitedDueToTimeout) return {kind: 'timed-out', ...written};
+	if (child.exitedDueToTimeout)
+		return {kind: 'timed-out', timeoutMs: options.timeoutMs!, ...written};
 	return child.signalCode
 		? {kind: 'signaled', signal: child.signalCode as NodeJS.Signals, ...written}
 		: {kind: 'exited', code: child.exitCode, ...written};
@@ -298,8 +300,9 @@ export function stdoutOf(
 }
 
 /**
- * The wording the rail's error list and the CLI have always printed for a
- * failed command, which is that of Bun's node:child_process.
+ * The wording the rail's error list and the CLI print for a failed command:
+ * that of Bun's node:child_process, except a timeout, which it words only as
+ * "Command failed" and so reads the same as a command that exited non-zero.
  */
 export function commandFailedMessage(
 	command: string,
@@ -321,9 +324,13 @@ export function commandFailedMessage(
 			return `${outcome.stream} maxBuffer length exceeded`;
 		}
 
-		case 'exited':
-		case 'signaled':
 		case 'timed-out': {
+			const failed = `${[command, ...args].join(' ')} timed out after ${outcome.timeoutMs / 1000} s`;
+			return outcome.stderr ? `${failed}\n${outcome.stderr}` : failed;
+		}
+
+		case 'exited':
+		case 'signaled': {
 			const failed = `Command failed: ${[command, ...args].join(' ')}`;
 			return outcome.stderr ? `${failed}\n${outcome.stderr}` : failed;
 		}

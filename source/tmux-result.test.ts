@@ -23,7 +23,12 @@ test('what tmux answered keeps its status and what it wrote', () => {
 	});
 });
 
-const timedOut = tmuxResult({kind: 'timed-out', stdout: '', stderr: ''});
+const timedOut = tmuxResult({
+	kind: 'timed-out',
+	timeoutMs: 5000,
+	stdout: '',
+	stderr: '',
+});
 
 // The CLI verbs and the rail print these.
 test('a tmux that gave no answer says why', () => {
@@ -37,9 +42,9 @@ test('a tmux that gave no answer says why', () => {
 	).toBe('EACCES: denied');
 	expect(timedOut).toStrictEqual({
 		status: null,
-		noStatus: {kind: 'timed-out', stdout: '', stderr: ''},
+		noStatus: {kind: 'timed-out', timeoutMs: 5000, stdout: '', stderr: ''},
 	});
-	expect(tmuxFailure(timedOut)).toBe('tmux timed out');
+	expect(tmuxFailure(timedOut)).toBe('tmux timed out after 5 s');
 	expect(
 		tmuxFailure(
 			tmuxResult({kind: 'signaled', signal: 'SIGKILL', stdout: '', stderr: ''}),
@@ -70,6 +75,6 @@ test('a command list read for its output throws what tmux said, naming the comma
 		"Command failed: tmux has-session -t =A:\ncan't find session: A\n",
 	);
 	expect(tmuxFailedMessage(args, timedOut)).toBe(
-		'Command failed: tmux has-session -t =A:\ntmux timed out',
+		'tmux has-session -t =A: timed out after 5 s',
 	);
 });

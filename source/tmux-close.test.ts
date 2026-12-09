@@ -60,6 +60,7 @@ for (const [name, result, kind] of [
 		'timed out',
 		tmuxResult({
 			kind: 'timed-out',
+			timeoutMs: 5000,
 			stdout: '',
 			stderr: "can't find session: A",
 		}),
