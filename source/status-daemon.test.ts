@@ -282,6 +282,41 @@ test('an invalid line is ignored, and the lines after it on that connection stil
 	]);
 });
 
+test('a state larger than the backlog cap reaches the subscriber, which stays subscribed', async () => {
+	const socketPath = testSocketPath();
+	await serveTestDaemon(socketPath);
+	const watcher = await subscribeRaw(socketPath, 'repo');
+	const sender = await connectRaw(socketPath);
+	const field = 'x'.repeat(1024 * 1024);
+	const hooks = Math.ceil(MAX_SUBSCRIBER_BACKLOG_BYTES / field.length) + 1;
+	for (let index = 0; index < hooks; index++)
+		sender.send({
+			type: 'hook',
+			state: {...hookState(`repo-${index}`), cwd: field},
+		});
+	await watcher.received(
+		isHook(`repo-${hooks - 1}`),
+		'every hook, so the daemon holds them',
+	);
+
+	const rail = await subscribeRaw(socketPath, 'repo');
+	let closed = false;
+	rail.socket.on('close', () => {
+		closed = true;
+	});
+	await until(
+		() =>
+			rail.messages.some(
+				message => message.type === 'state' && message.hooks.length === hooks,
+			),
+		{what: 'the whole state', timeoutMs: 20_000},
+	);
+
+	sender.send({type: 'hook', state: hookState('repo-late')});
+	await rail.received(isHook('repo-late'), 'a push after the large state');
+	expect(closed).toBe(false);
+});
+
 test('a subscriber that stops reading is disconnected at the backlog cap, and the others are not', async () => {
 	const socketPath = testSocketPath();
 	await serveTestDaemon(socketPath);

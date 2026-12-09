@@ -1,6 +1,7 @@
 // The status daemon: one process per user that holds every repo's hook status
 // and program status in memory and pushes each change to the rails.
 
+import {Buffer} from 'node:buffer';
 import {randomUUID} from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -26,8 +27,10 @@ const log = createLogger('status-daemon');
 export const IDLE_EXIT_MS = 10_000;
 
 /**
- * A subscriber with more than this waiting to be read is disconnected, and
- * gets a fresh state when it reconnects. A stopped TUI process would
+ * A subscriber with more than this waiting to be read, beyond the latest
+ * state it was sent, is disconnected, and gets a fresh state when it
+ * reconnects. The state alone may be larger, and a subscriber that never gets
+ * one never subscribes. A stopped TUI process would
  * otherwise have the daemon keep 40 monitors' output for it without bound.
  */
 export const MAX_SUBSCRIBER_BACKLOG_BYTES = 8 * 1024 * 1024;
@@ -89,13 +92,20 @@ export function createStatusServer(
 		connection.destroy();
 	};
 
+	const stateBytes = new WeakMap<net.Socket, number>();
+
 	const send = (deliveries: Array<Delivery<net.Socket>>) => {
 		let encoded: {message: DaemonMessage; line: string} | undefined;
 		for (const {to, message} of deliveries) {
 			if (encoded?.message !== message)
 				encoded = {message, line: encodeMessage(message)};
+			if (message.type === 'state')
+				stateBytes.set(to, Buffer.byteLength(encoded.line));
 			to.write(encoded.line);
-			if (to.writableLength > MAX_SUBSCRIBER_BACKLOG_BYTES) {
+			if (
+				to.writableLength >
+				MAX_SUBSCRIBER_BACKLOG_BYTES + (stateBytes.get(to) ?? 0)
+			) {
 				log.warn('Disconnected a subscriber that stopped reading');
 				disconnect(to);
 			}
