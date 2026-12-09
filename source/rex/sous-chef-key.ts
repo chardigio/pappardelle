@@ -24,7 +24,7 @@ import {
 import {dirname, join} from 'node:path';
 import {parseAgentKeys} from '../agent-keys.ts';
 import type {BindOutcome, GlobalKeyBinding} from '../backend-port.ts';
-import {describeLockFailure, withFileLock} from '../file-lock.ts';
+import {describeLockNotTaken, withFileLock} from '../file-lock.ts';
 import {createLogger} from '../logger.ts';
 import {sha256} from '../program-resume.ts';
 import {railResumeArgv} from '../tui-sessions.ts';
@@ -802,7 +802,7 @@ export async function bindRexSessionKeys(
 	});
 	if (locked.kind === 'acquired') return locked.value;
 	// Written without the lock, another session's bindings could be lost.
-	const reason = describeLockFailure(locked);
+	const reason = describeLockNotTaken(locked);
 	log.warn(`Could not update Rex sous-chef key config: ${reason}`);
 	return {kind: 'failed', reason};
 }

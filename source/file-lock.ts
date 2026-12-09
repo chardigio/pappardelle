@@ -53,7 +53,7 @@ export type LockOutcome<T> =
 
 export type LockNotTaken = Exclude<LockOutcome<unknown>, {kind: 'acquired'}>;
 
-export function describeLockFailure(outcome: LockNotTaken): string {
+export function describeLockNotTaken(outcome: LockNotTaken): string {
 	return outcome.kind === 'timed-out'
 		? `another process holds ${outcome.lockPath}`
 		: `cannot take ${outcome.lockPath}: ${outcome.error.message}`;
@@ -102,33 +102,36 @@ export async function withFileLock<T>(
 	}
 }
 
-/**
- * The lock directory appears with its owner's marker already inside, by a
- * rename that also replaces an empty directory, so a lock never sits ownerless
- * and none needs taking over by age.
- */
 async function acquire(
 	lockPath: string,
 	owner: string,
 	timeoutMs: number,
 ): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		if (await placeLock(lockPath, owner)) return true;
+		await reapDeadOwners(lockPath);
+		if (Date.now() >= deadline) return false;
+		await Bun.sleep(lockRetryMs);
+	}
+}
+
+/**
+ * The lock directory appears with its owner's marker already inside, by a
+ * rename that also replaces an empty directory, so a lock never sits
+ * ownerless. Staged anew for each attempt, so a waiter killed between attempts
+ * leaves nothing beside the lock.
+ */
+async function placeLock(lockPath: string, owner: string): Promise<boolean> {
 	const staging = `${lockPath}.${owner}`;
 	await mkdir(staging, {recursive: true});
 	try {
 		await writeFile(path.join(staging, owner), '');
-		for (;;) {
-			try {
-				await rename(staging, lockPath);
-				return true;
-			} catch (error) {
-				if (!isHeld(error)) throw error;
-			}
-
-			await reapDeadOwners(lockPath);
-			if (Date.now() >= deadline) return false;
-			await Bun.sleep(lockRetryMs);
-		}
+		await rename(staging, lockPath);
+		return true;
+	} catch (error) {
+		if (!isHeld(error)) throw error;
+		return false;
 	} finally {
 		await rm(staging, {recursive: true, force: true});
 	}

@@ -17,7 +17,7 @@ import {launchArgv} from '../agent-launch.ts';
 import type {PaneLaunchFiles} from '../resume-launch.ts';
 import type {KillOutcome, PreparedLaunch} from '../backend-port.ts';
 import {isSplitDirection, type SplitDirection} from '../companion-splits.ts';
-import {describeLockFailure, withFileLock} from '../file-lock.ts';
+import {describeLockNotTaken, withFileLock} from '../file-lock.ts';
 import {parsePaneWidth, type PaneWidth} from '../layout-sizing.ts';
 import {
 	statusPriority,
@@ -455,7 +455,7 @@ export async function resolveRepoSession(
 	);
 	return locked.kind === 'acquired'
 		? locked.value
-		: succeeded({kind: 'locked-out', reason: describeLockFailure(locked)});
+		: succeeded({kind: 'locked-out', reason: describeLockNotTaken(locked)});
 }
 
 // ---- Running and managing terminal blocks ----

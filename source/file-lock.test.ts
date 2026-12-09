@@ -1,13 +1,10 @@
 import {readdir, utimes} from 'node:fs/promises';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
+import {shortLockWaits} from '../test/helpers/held-lock.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {
-	resetLockTimingForTests,
-	setLockTimingForTests,
-	withFileLock,
-} from './file-lock.ts';
+import {withFileLock} from './file-lock.ts';
 
 const fileLockModule = path.join(import.meta.dir, 'file-lock.ts');
 
@@ -56,11 +53,6 @@ async function holderProcess(target: string) {
 	return holder;
 }
 
-function shortWaits(timeoutMs: number) {
-	setLockTimingForTests({timeoutMs, retryMs: 5});
-	teardown(resetLockTimingForTests);
-}
-
 test('two processes that update one file under the lock lose no update', async () => {
 	const directory = tempDir('papp-lock-');
 	const counter = path.join(directory, 'counter');
@@ -97,7 +89,7 @@ test('a lock whose owner was killed is taken at once', async () => {
 	const holder = await holderProcess(target);
 	holder.kill('SIGKILL');
 	await holder.exited;
-	shortWaits(2000);
+	shortLockWaits(2000);
 
 	const started = Date.now();
 	const locked = await withFileLock(target, async () =>
@@ -116,7 +108,7 @@ test('a live holder keeps the lock however old it is, and the waiter times out w
 	const holder = await holderProcess(target);
 	const longAgo = new Date(Date.now() - 3_600_000);
 	await utimes(`${target}.lock`, longAgo, longAgo);
-	shortWaits(200);
+	shortLockWaits(200);
 	let ran = false;
 
 	const started = Date.now();
@@ -138,7 +130,7 @@ test('a live holder keeps the lock however old it is, and the waiter times out w
 
 test('a caller queued in this process starts its wait at its turn, so a long holder before it does not time it out', async () => {
 	const target = path.join(tempDir('papp-lock-'), 'guarded');
-	shortWaits(100);
+	shortLockWaits(100);
 	const first = withFileLock(target, async () => Bun.sleep(300));
 	const second = withFileLock(target, () => 'entered');
 

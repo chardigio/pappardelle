@@ -3,7 +3,7 @@
 
 import {Buffer} from 'node:buffer';
 import {chmod, rm} from 'node:fs/promises';
-import {describeLockFailure, withFileLock} from './file-lock.ts';
+import {describeLockNotTaken, withFileLock} from './file-lock.ts';
 import {
 	connectLineSocket,
 	listenLineSockets,
@@ -193,7 +193,7 @@ export async function serveStatusDaemon(
 		});
 		if (locked.kind !== 'acquired') {
 			log.warn(
-				`Cannot take the lock to stop when idle: ${describeLockFailure(locked)}`,
+				`Cannot take the lock to stop when idle: ${describeLockNotTaken(locked)}`,
 			);
 			armIdleExit();
 		}
@@ -233,14 +233,16 @@ export async function serveStatusDaemon(
 						async close() {
 							const closing = await withFileLock(socketPath, stop);
 							if (closing.kind !== 'acquired')
-								throw new Error(describeLockFailure(closing));
+								throw new Error(describeLockNotTaken(closing));
 						},
 					},
 				};
 			},
 		);
 		if (locked.kind === 'acquired') return locked.value;
-		log.error(`Cannot listen on ${socketPath}: ${describeLockFailure(locked)}`);
+		log.error(
+			`Cannot listen on ${socketPath}: ${describeLockNotTaken(locked)}`,
+		);
 		return {kind: 'failed'};
 	} catch (error) {
 		log.error(`Cannot listen on ${socketPath}`, error as Error);

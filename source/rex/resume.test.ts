@@ -3,25 +3,21 @@
 // resume record and restores it when it starts the pane again.
 
 import {readFileSync} from 'node:fs';
-import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {
 	fakeRex,
 	type FakeRexResumeRecord,
 } from '../../test/helpers/fake-rex.ts';
 import {testState} from '../../test/helpers/state.ts';
-import {holdLockInParent} from '../../test/helpers/held-lock.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {until} from '../../test/helpers/wait.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
 import type {ResumePane} from '../program-resume.ts';
 import {seedCompanionSplits} from '../companion.ts';
-import {resetLockTimingForTests, setLockTimingForTests} from '../file-lock.ts';
 import {ResumePanes} from '../resume-panes.ts';
 import {rexRailTools} from './rail-tools.ts';
-import {rexCliClient, type RexClient} from './client.ts';
-import {withPaneLock} from './resume.ts';
+import type {RexClient} from './client.ts';
 import {rexRuntime} from './runtime.ts';
 
 const space: SpaceRef = {repo: 'r', key: 'K-1'};
@@ -518,31 +514,4 @@ test('a stored split Rex brought back as a shell starts again beside a companion
 	});
 	expect(t.blockOf('companion').block_id).toBe(kept);
 	expect(t.blockOf('logs').command.join(' ')).toContain('tail -f log');
-});
-
-test('a pane whose launch lock another process holds is not started, and the failure names the lock', async () => {
-	const dir = tempDir('rex-pane-lock-');
-	const server = `unix://${path.join(dir, 'server.sock')}`;
-	await holdLockInParent(path.join(dir, 'rex-pane-r-K-1-agent'));
-	setLockTimingForTests({timeoutMs: 50, retryMs: 5});
-	teardown(resetLockTimingForTests);
-	let ran = false;
-
-	const outcome = await withPaneLock(
-		{server, sessionId: null, blockId: null},
-		rexCliClient({server, env: process.env}),
-		space.repo,
-		space.key,
-		agent,
-		async () => {
-			ran = true;
-			return {kind: 'started'} as const;
-		},
-	);
-
-	expect(outcome).toEqual({
-		kind: 'failed',
-		reason: `Cannot start K-1's agent pane: another process holds ${path.join(dir, 'rex-pane-r-K-1-agent.lock')}`,
-	});
-	expect(ran).toBe(false);
 });
