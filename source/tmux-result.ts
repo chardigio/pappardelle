@@ -16,7 +16,6 @@ export type TmuxNoStatus =
 	| Exclude<ProcessOutcome, {kind: 'exited'}>
 	| {kind: 'control-closed'};
 
-/** What a `tmux` process answered. */
 export function tmuxResult(outcome: ProcessOutcome): TmuxResult {
 	return outcome.kind === 'exited'
 		? {status: outcome.code, stdout: outcome.stdout, stderr: outcome.stderr}
