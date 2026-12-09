@@ -237,9 +237,15 @@ export async function createResumableBlock(
 	);
 	if (recorded.kind === 'not-written') {
 		// Unowned, the block would be passed over and the pane started again.
-		// Its launch is not committed, so the pane's record is restored next time.
+		// A block that may still run the restored record uses it up; one that is
+		// gone leaves it for the next launch.
 		const closed = await closeBlock(sessionId, blockId, client);
-		await resume?.finishRestore(space, restore, undefined, block.split);
+		await resume?.finishRestore(
+			space,
+			restore,
+			closed.kind === 'killed' ? undefined : blockId,
+			block.split,
+		);
 		return {
 			kind: 'failed',
 			reason:
