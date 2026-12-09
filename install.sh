@@ -49,8 +49,8 @@ REPO_URL="https://github.com/chardigio/pappardelle.git"
 # The one Bun build that compiles Pappardelle: a canary, since no release can
 # compile ahead of time yet, and the executable only runs what that exact
 # build compiled. BUN_VERSION is its npm version, which is how it downloads;
-# BUN_REVISION is the commit it reports. package.json's engines.bun and
-# mise.toml name the same build; runtime-compat.test.ts checks they agree.
+# BUN_REVISION is the commit it reports. package.json's engines.bun names the
+# same build; runtime-compat.test.ts checks they agree.
 BUN_VERSION=1.4.5-canary.20261208.1
 BUN_REVISION=2afc4958677ba25c014749ae4e06994062f2e11b
 PRIVATE_BUN_DIR="$PAPPARDELLE_DIR/bun"

@@ -8,23 +8,12 @@ const pkg = JSON.parse(
 	fs.readFileSync(path.join(root, 'package.json'), 'utf8'),
 );
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
-const installSh = read('install.sh');
 
-test('package, mise, the types and the documentation name the Bun canary install.sh pins', () => {
+test('package, the types and the documentation name the Bun canary install.sh pins', () => {
 	expect(pkg.engines.node).toBe(undefined);
 	const revision = installShPin('BUN_REVISION');
 	const version = installShPin('BUN_VERSION');
 	expect(pkg.engines.bun).toEndWith(`+${revision.slice(0, 9)}`);
-	const mise = read('mise.toml');
-	expect(mise).toContain(`version = "${version}"`);
-	const platforms = [
-		...mise.matchAll(
-			/^[\w-]+ = \{ url = "https:\/\/registry\.npmjs\.org\/@oven\/(bun-[\w-]+)\/-\/\1-\{\{version\}\}\.tgz", checksum = "sha256:(\w+)" \}$/gm,
-		),
-	].map(([, name, sha256]) => [name, sha256]);
-	expect(platforms).toHaveLength(4);
-	for (const [name, sha256] of platforms)
-		expect(installSh).toContain(`${name}) echo ${sha256} ;;`);
 	// The types package has a version of its own, dated like the npm one.
 	expect(pkg.overrides['bun-types']).toStartWith(
 		version.replace(/\.(\d{8})\.\d+$/, '.$1T'),

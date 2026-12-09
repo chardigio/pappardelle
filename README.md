@@ -531,7 +531,7 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 | Tool                                                                   | Required   | Install                                                                                                           |
 | ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| The Bun canary `install.sh` pins                                       | Build only | `install.sh` downloads it; `mise install` in a clone                                                              |
+| The Bun canary `install.sh` pins                                       | Build only | `install.sh` downloads it to `~/.pappardelle/bun`                                                                 |
 | A C compiler (`cc`)                                                    | Build only | `build-essential` on Debian and Ubuntu, `xcode-select --install` on macOS                                         |
 | git                                                                    | Yes        | `brew install git`                                                                                                |
 | tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
@@ -584,7 +584,7 @@ cd pappardelle
 git clone https://github.com/chardigio/pappardelle.git
 cd pappardelle
 bun install --frozen-lockfile
-bun run build           # native executable, compiled ahead of time (needs the pinned canary: mise install)
+bun run build           # native executable, compiled ahead of time (needs the pinned canary: see CONTRIBUTING.md)
 bun link                # makes `pappardelle` available globally
 pappardelle plugin install  # installs the plugin (skills, hooks and MCP tools) into Claude Code, Codex and agy
 ```

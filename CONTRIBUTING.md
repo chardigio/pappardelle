@@ -20,9 +20,10 @@ When your PR is merged into `main`, a sync-back workflow automatically applies y
 git clone https://github.com/chardigio/pappardelle.git
 cd pappardelle
 
-# The build needs the Bun canary install.sh pins and a C compiler (cc);
-# mise.toml installs that Bun for this checkout
-mise install
+# The build needs the Bun canary install.sh pins and a C compiler (cc).
+# This downloads that Bun to ~/.pappardelle/bun without installing Pappardelle
+PAPPARDELLE_INSTALL_SOURCE_ONLY=1 bash -c 'source ./install.sh && install_private_bun'
+export PATH="$HOME/.pappardelle/bun/current:$PATH"
 
 # Install dependencies
 bun install --frozen-lockfile
