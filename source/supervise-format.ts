@@ -342,6 +342,8 @@ export function describeOpenRefusal(
 		return `${child} is not an issue in the tracker, so it was not opened as a child space of ${parent}`;
 	if (reason.kind === 'parent-detached')
 		return `${parent} has no branch checked out, so ${child} has no branch to start from`;
+	if (reason.kind === 'git-failed')
+		return `git could not read ${parent}'s worktree (${reason.failure}), so ${child} was not opened as its child space`;
 	if (reason.kind === 'branch-exists')
 		return `A branch named ${child} already exists, and a child space's branch has to start from ${parent}'s. Delete or rename that branch, then open ${child} again; Pappardelle never resets a branch`;
 	return describeChildRefusal(reason, {parent, child});

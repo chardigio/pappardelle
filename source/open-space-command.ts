@@ -1,5 +1,5 @@
 import {confirm} from './confirm.ts';
-import {readCurrentBranch} from './git-status.ts';
+import {CURRENT_BRANCH_ARGS} from './git-status.ts';
 import type {IssueTrackerProvider} from './providers/types.ts';
 import {
 	buildNewSessionArgs,
@@ -24,10 +24,11 @@ import {
 	type Stations,
 } from './station.ts';
 import {
+	exitCode,
 	ProcessError,
+	processFailure,
 	runProcess,
 	startProcess,
-	stdoutOf,
 	succeeded,
 	textChunks,
 	type ProcessOutcome,
@@ -118,7 +119,11 @@ export type ChildOpenRefusal =
 	| {kind: 'lineage-unavailable'}
 	| {kind: 'issue-not-found'}
 	| {kind: 'parent-detached'}
-	| {kind: 'branch-exists'};
+	| {kind: 'branch-exists'}
+	| GitFailed;
+
+/** git could not say what the parent's worktree holds. */
+type GitFailed = {kind: 'git-failed'; failure: string};
 
 export type OpenRefusal =
 	| {kind: 'child'; parent: string; reason: ChildOpenRefusal}
@@ -159,33 +164,35 @@ const GIT_TIMEOUT_MS = 5000;
 export const runGit: GitRunner = async (cwd, args) =>
 	runProcess('git', args, {cwd, timeoutMs: GIT_TIMEOUT_MS});
 
-/** The branch checked out in a worktree, or null when its HEAD is detached. */
+function gitFailed(outcome: ProcessOutcome): GitFailed {
+	return {kind: 'git-failed', failure: processFailure(outcome)};
+}
+
 async function checkedOutBranch(
 	git: GitRunner,
 	worktree: string,
-): Promise<string | null> {
-	try {
-		return await readCurrentBranch(async args =>
-			stdoutOf('git', args, await git(worktree, args)).trim(),
-		);
-	} catch {
-		return null;
-	}
+): Promise<{kind: 'branch'; branch: string} | {kind: 'detached'} | GitFailed> {
+	const outcome = await git(worktree, [...CURRENT_BRANCH_ARGS]);
+	if (succeeded(outcome))
+		return {kind: 'branch', branch: outcome.stdout.trim()};
+	return exitCode(outcome) === 1 ? {kind: 'detached'} : gitFailed(outcome);
 }
 
-async function branchExists(
+// git exits 1 for a ref that is not there. Any other failure leaves the
+// branch unknown, and it may hold work.
+async function findBranch(
 	git: GitRunner,
 	worktree: string,
 	branch: string,
-): Promise<boolean> {
-	return succeeded(
-		await git(worktree, [
-			'show-ref',
-			'--verify',
-			'--quiet',
-			`refs/heads/${branch}`,
-		]),
-	);
+): Promise<{kind: 'exists'} | {kind: 'absent'} | GitFailed> {
+	const outcome = await git(worktree, [
+		'show-ref',
+		'--verify',
+		'--quiet',
+		`refs/heads/${branch}`,
+	]);
+	if (succeeded(outcome)) return {kind: 'exists'};
+	return exitCode(outcome) === 1 ? {kind: 'absent'} : gitFailed(outcome);
 }
 
 type ChildLink =
@@ -219,14 +226,21 @@ async function linkChild(
 	if (identity.kind === 'unknown')
 		return {kind: 'refused', reason: {kind: 'parent-not-open'}};
 	const worktree = identity.identity.worktreePath;
-	const baseBranch = await checkedOutBranch(deps.git, worktree);
-	if (baseBranch === null)
+	const checkedOut = await checkedOutBranch(deps.git, worktree);
+	if (checkedOut.kind === 'git-failed')
+		return {kind: 'refused', reason: checkedOut};
+	if (checkedOut.kind === 'detached')
 		return {kind: 'refused', reason: {kind: 'parent-detached'}};
 	// A branch that is already there was not made from the parent's, and
 	// may hold work, so it is neither reused nor reset.
-	if (await branchExists(deps.git, worktree, child))
+	const taken = await findBranch(deps.git, worktree, child);
+	if (taken.kind === 'git-failed') return {kind: 'refused', reason: taken};
+	if (taken.kind === 'exists')
 		return {kind: 'refused', reason: {kind: 'branch-exists'}};
-	return {kind: 'new', link: {key: child, parent, baseBranch}};
+	return {
+		kind: 'new',
+		link: {key: child, parent, baseBranch: checkedOut.branch},
+	};
 }
 
 /**

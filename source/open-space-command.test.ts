@@ -1256,6 +1256,7 @@ const CHILD_ISSUE: IssueLineageLookup = {
 const UNAVAILABLE: IssueLineageLookup = {kind: 'unavailable'};
 const NOT_FOUND: IssueLineageLookup = {kind: 'not-found'};
 const PLAIN: OpenDecision = {kind: 'ordinary', why: 'plain'};
+const NOT_A_REPO = 'fatal: not a git repository';
 
 /**
  * Stores with PARENT open, a tracker that answers `lineage`, and a git that
@@ -1267,6 +1268,8 @@ async function opening(
 		lineage?: IssueLineageLookup;
 		parentBranch?: string | null;
 		branches?: string[];
+		/** The git command that fails as it does outside a repository. */
+		gitFails?: 'symbolic-ref' | 'show-ref';
 	} = {},
 ) {
 	const state = await testState({spaces: [PARENT]});
@@ -1283,6 +1286,7 @@ async function opening(
 		async git(cwd, args) {
 			const [verb] = args;
 			const {parentBranch = 'sd-epic', branches = []} = options;
+			if (verb === options.gitFails) return exited(128, NOT_A_REPO);
 			if (verb === 'symbolic-ref' && cwd === parentWorktree && parentBranch)
 				return exited(0, '', `${parentBranch}\n`);
 			if (
@@ -1465,6 +1469,25 @@ test('a child is refused, and no link recorded, when its parent may not take it'
 		refusedAs({kind: 'branch-exists'}),
 	);
 	expect(branchTaken.links()).toStrictEqual([]);
+
+	const unreadableParent = await opening({
+		lineage: CHILD_ISSUE,
+		gitFails: 'symbolic-ref',
+	});
+	expect(await unreadableParent.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'git-failed', failure: NOT_A_REPO}),
+	);
+	expect(unreadableParent.links()).toStrictEqual([]);
+
+	const unreadableBranches = await opening({
+		lineage: CHILD_ISSUE,
+		branches: [CHILD],
+		gitFails: 'show-ref',
+	});
+	expect(await unreadableBranches.open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'git-failed', failure: NOT_A_REPO}),
+	);
+	expect(unreadableBranches.links()).toStrictEqual([]);
 
 	const unrelated = await opening({
 		lineage: {kind: 'lineage', lineage: {kind: 'issue', parent: 'STA-9'}},
