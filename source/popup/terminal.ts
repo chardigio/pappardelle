@@ -15,6 +15,7 @@ import tty from 'node:tty';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
 import type {ClientSize, PopupSize} from './size.ts';
+import {tmuxArgv} from '../tmux-argv.ts';
 
 const log = createLogger('popup');
 
@@ -86,7 +87,7 @@ export async function findPopupClient(): Promise<PopupClient> {
 	return new Promise(resolve => {
 		execFile(
 			'tmux',
-			[
+			tmuxArgv([
 				'display-message',
 				'-p',
 				'#{client_control_mode}\t#{client_width}\t#{client_height}',
@@ -96,7 +97,7 @@ export async function findPopupClient(): Promise<PopupClient> {
 				pane,
 				'-F',
 				'#{client_control_mode}\t#{client_activity}\t#{client_tty}\t#{client_width}\t#{client_height}',
-			],
+			]),
 			{encoding: 'utf8', timeout: 2000},
 			(error, stdout) => {
 				resolve(
@@ -205,7 +206,7 @@ export function openPopupTtyStreams(ttyPath: string): {
 
 function closePopupOnClient(client: string[]) {
 	try {
-		execFileSync('tmux', ['display-popup', ...client, '-C'], {
+		execFileSync('tmux', tmuxArgv(['display-popup', ...client, '-C']), {
 			stdio: 'ignore',
 			timeout: 2000,
 		});
@@ -241,7 +242,9 @@ export async function openPopupTerminal(
 	const closed = new Promise<void>(resolve => {
 		const popup = spawn(
 			'tmux',
-			buildDisplayPopupArgs({readyPath, size, ownerPid: process.pid, client}),
+			tmuxArgv(
+				buildDisplayPopupArgs({readyPath, size, ownerPid: process.pid, client}),
+			),
 			{stdio: 'ignore'},
 		);
 		popup.on('error', error => {
@@ -257,7 +260,7 @@ export async function openPopupTerminal(
 
 	try {
 		const ready = await waitForPopupReady(dir, readyPath, closed, () => {
-			execFile('tmux', ['display-popup', ...client, '-C']);
+			execFile('tmux', tmuxArgv(['display-popup', ...client, '-C']));
 		});
 		if (!ready) return undefined;
 		const [pid, ttyPath = ''] = ready.split(' ');
@@ -283,7 +286,11 @@ export async function openPopupTerminal(
 			closed,
 			dismiss() {
 				if (isPopupOpen)
-					execFile('tmux', ['display-popup', ...client, '-C'], () => {});
+					execFile(
+						'tmux',
+						tmuxArgv(['display-popup', ...client, '-C']),
+						() => {},
+					);
 			},
 			close() {
 				if (isClosing) return;

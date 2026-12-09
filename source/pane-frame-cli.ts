@@ -38,6 +38,7 @@ import {
 	frameReadyChannel,
 	frameStartedChannel,
 } from './pane-frame-options.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 // Draws a rounded, titled frame in a viewer pane and runs the pane's command
 // (a nested `tmux attach`, or a message) inside it. tmux can only draw the
@@ -63,13 +64,15 @@ async function takePaneSize(): Promise<void> {
 		const query = Bun.spawn(
 			[
 				'tmux',
-				'-S',
-				outerSocket,
-				'display-message',
-				'-p',
-				'-t',
-				paneId,
-				'#{pane_width} #{pane_height}',
+				...tmuxArgv([
+					'-S',
+					outerSocket,
+					'display-message',
+					'-p',
+					'-t',
+					paneId,
+					'#{pane_width} #{pane_height}',
+				]),
 			],
 			{stdout: 'pipe', stderr: 'ignore'},
 		);
@@ -90,7 +93,7 @@ async function takePaneSize(): Promise<void> {
 
 function outerTmux(tmuxArgs: string[]): string {
 	if (!outerSocket || !paneId) return '';
-	const result = spawnSync('tmux', ['-S', outerSocket, ...tmuxArgs], {
+	const result = spawnSync('tmux', tmuxArgv(['-S', outerSocket, ...tmuxArgs]), {
 		encoding: 'utf8',
 	});
 	return result.status === 0 ? result.stdout.trim() : '';
@@ -117,15 +120,17 @@ function readActive(): void {
 	const query = Bun.spawn(
 		[
 			'tmux',
-			'-S',
-			outerSocket,
-			'display-message',
-			'-p',
-			'-t',
-			paneId,
-			// A frame starting out of sight is its window's active pane, and
-			// only joins the user's window later.
-			'#{&&:#{pane_active},#{window_active}}',
+			...tmuxArgv([
+				'-S',
+				outerSocket,
+				'display-message',
+				'-p',
+				'-t',
+				paneId,
+				// A frame starting out of sight is its window's active pane, and
+				// only joins the user's window later.
+				'#{&&:#{pane_active},#{window_active}}',
+			]),
 		],
 		{stdout: 'pipe', stderr: 'ignore'},
 	);

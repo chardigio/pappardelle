@@ -37,6 +37,7 @@ import {
 	TerminalStatusParser,
 	type TerminalStatusEvent,
 } from './program-status.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('program-resume');
 
@@ -161,7 +162,7 @@ function tmuxPaneState(socket: string, paneId: string) {
 	return (): PaneState => {
 		const flag = socket.startsWith('/') ? '-S' : '-L';
 		const tmux = (...args: string[]) =>
-			spawnSync('tmux', [flag, socket, ...args], {encoding: 'utf8'});
+			spawnSync('tmux', tmuxArgv([flag, socket, ...args]), {encoding: 'utf8'});
 		if (tmux('list-sessions', '-F', '#{session_id}').status !== 0)
 			return 'server-gone';
 		const pane = tmux('display-message', '-p', '-t', paneId, '#{pane_id}');

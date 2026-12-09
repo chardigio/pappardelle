@@ -9,6 +9,7 @@ import {
 	tmuxFailure,
 	type OuterTmuxRunner,
 } from './tmux.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 type TmuxResult = ReturnType<OuterTmuxRunner>;
 
@@ -25,7 +26,7 @@ function spawnTmuxRunnerAsync(
 		new Promise(resolve => {
 			let stdout = '';
 			let stderr = '';
-			const child = spawn('tmux', toArgv(args), {
+			const child = spawn('tmux', tmuxArgv(toArgv(args)), {
 				cwd: TMUX_SERVER_CWD,
 				stdio: ['pipe', 'pipe', 'pipe'],
 				timeout: 5000,

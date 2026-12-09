@@ -13,6 +13,7 @@ import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {PtyProcess, windowSize} from './pty.ts';
 import {createLogger} from './logger.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('graphics-proxy');
 
@@ -91,12 +92,14 @@ if (process.env['TMUX_PANE'])
 	Bun.spawn(
 		[
 			'tmux',
-			'set-option',
-			'-p',
-			'-t',
-			process.env['TMUX_PANE'],
-			PROGRAM_TTY_OPTION,
-			program.ttyName,
+			...tmuxArgv([
+				'set-option',
+				'-p',
+				'-t',
+				process.env['TMUX_PANE'],
+				PROGRAM_TTY_OPTION,
+				program.ttyName,
+			]),
 		],
 		{stdio: ['ignore', 'ignore', 'ignore']},
 	);
