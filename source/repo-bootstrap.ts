@@ -32,7 +32,7 @@ export async function bootstrapRepo(): Promise<{
 	// bulk GraphQL fetch — which reads LINCTL_API_KEY from process.env — uses
 	// the right workspace's key instead of falling back to ~/.linctl-auth.json.
 	// Existing process.env values win; .envrc only fills gaps.
-	loadEnvrcIntoProcessEnv(getRepoRoot());
+	await loadEnvrcIntoProcessEnv(getRepoRoot());
 
 	// Initialize per-repo state directories so state is kept separate
 	// from other repos that may also use pappardelle.

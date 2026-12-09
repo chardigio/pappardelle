@@ -525,7 +525,7 @@ if (cli.input[0] === 'send') {
 		process.exit(1);
 	}
 
-	if (!text && keys.length === 0) text = readPipedStdin() ?? '';
+	if (!text && keys.length === 0) text = (await readPipedStdin()) ?? '';
 
 	if (!rawKey || (!text && keys.length === 0)) {
 		console.error(

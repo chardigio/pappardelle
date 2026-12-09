@@ -47,7 +47,7 @@ export interface CompanionCommandDeps {
 	daos: () => Promise<
 		Pick<StateDaos, 'companionWidths' | 'companionRequests' | 'tuiMarker'>
 	>;
-	readStdin?: () => string | undefined;
+	readStdin?: () => Promise<string | undefined>;
 	out?: (text: string) => void;
 	err?: (text: string) => void;
 }
@@ -90,7 +90,7 @@ async function execute(
 		case 'keys': {
 			const text =
 				command.keys.length === 0 && command.text === undefined
-					? deps.readStdin()
+					? await deps.readStdin()
 					: command.text;
 			if (command.keys.length === 0 && !text && !command.enter) {
 				deps.err(
