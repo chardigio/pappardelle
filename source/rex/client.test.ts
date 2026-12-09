@@ -102,7 +102,7 @@ test('a worker that closed its stdin fails what it was sent and what it cannot t
 	// More than a pipe holds, so the pipe refuses it after the call returns.
 	const refused = client.call(
 		'session.list',
-		{text: 'x'.repeat(1 << 20)},
+		{text: 'x'.repeat(1_048_576)},
 		{timeoutMs: 5000},
 	);
 	const results = await Promise.all([sent, refused]);

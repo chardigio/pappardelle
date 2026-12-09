@@ -469,7 +469,7 @@ test("a write to a child's stdin reaches it, and one to a child that closed its 
 			writeStdin(stdin, 'a\n'),
 			writeStdin(stdin, 'b\n'),
 			// More than a pipe holds, which Bun leaves queued.
-			writeStdin(stdin, 'x'.repeat(1 << 20)),
+			writeStdin(stdin, 'x'.repeat(1_048_576)),
 		]);
 		expect(writes.map(written => written.kind)).toEqual([
 			'closed',
