@@ -3,6 +3,7 @@ import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {test, expect} from 'bun:test';
 import {updateShellScript} from './update-check.ts';
+import {installShPin} from '../test/helpers/install-pins.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 
 const testDir = () => tempDir('install-update-test-');
@@ -16,12 +17,8 @@ const testDir = () => tempDir('install-update-test-');
 
 const root = path.join(import.meta.dirname, '..');
 const installSh = path.join(root, 'install.sh');
-const pinnedRevision = /^BUN_REVISION=(\w+)$/m.exec(
-	fs.readFileSync(installSh, 'utf8'),
-)![1]!;
-const pinnedVersion = /^BUN_VERSION=(\S+)$/m.exec(
-	fs.readFileSync(installSh, 'utf8'),
-)![1]!;
+const pinnedRevision = installShPin('BUN_REVISION');
+const pinnedVersion = installShPin('BUN_VERSION');
 const otherRevision = '38afee6c8';
 
 // Only these tools are on PATH, so a real bun on the test machine (or the CI
@@ -30,9 +27,6 @@ const TOOLS = [
 	'bash',
 	'curl',
 	'tar',
-	'awk',
-	'unzip',
-	'zip',
 	'gzip',
 	'shasum',
 	'sha256sum',
@@ -117,11 +111,15 @@ function platformPackage(): string {
 
 // A local stand-in for the npm registry, served over file:// so the test
 // never touches the network, and the digest to pin for its package.
-function fakeBunRegistry(): {url: string; tarball: string; sha256: string} {
+function fakeBunRegistry(revision = pinnedRevision): {
+	url: string;
+	tarball: string;
+	sha256: string;
+} {
 	const registry = testDir();
 	const name = platformPackage();
 	const build = testDir();
-	writeFakeBun(path.join(build, 'package', 'bin'), pinnedRevision);
+	writeFakeBun(path.join(build, 'package', 'bin'), revision);
 	const tarball = path.join(
 		registry,
 		'@oven',
@@ -273,15 +271,9 @@ test('install_private_bun refuses a checksum mismatch and keeps an earlier priva
 
 test('install_private_bun refuses a download that is not the pinned build', () => {
 	const home = testDir();
-	const registry = fakeBunRegistry();
-	const build = testDir();
-	writeFakeBun(path.join(build, 'package', 'bin'), otherRevision);
-	spawnSync('tar', ['-czf', registry.tarball, 'package'], {cwd: build});
-	const sha256 = new Bun.CryptoHasher('sha256')
-		.update(fs.readFileSync(registry.tarball))
-		.digest('hex');
+	const registry = fakeBunRegistry(otherRevision);
 
-	const result = runInstallFunction(installPrivateBun(sha256), {
+	const result = runInstallFunction(installPrivateBun(registry.sha256), {
 		HOME: home,
 		PATH: toolsDir(),
 		PAPPARDELLE_BUN_REGISTRY_URL: registry.url,

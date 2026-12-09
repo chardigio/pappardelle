@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {PTY_SHIM_LIBRARY} from './pty-shim.ts';
 import {stripHostPappardelleEnv} from '../test/helpers/env.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
 import {until} from '../test/helpers/wait.ts';
@@ -26,8 +27,8 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 		fs.constants.COPYFILE_FICLONE,
 	);
 	fs.copyFileSync(
-		path.join(project, 'dist/pty-shim.so'),
-		path.join(install, 'dist/pty-shim.so'),
+		path.join(project, 'dist', PTY_SHIM_LIBRARY),
+		path.join(install, 'dist', PTY_SHIM_LIBRARY),
 	);
 	fs.copyFileSync(
 		path.join(project, 'package.json'),

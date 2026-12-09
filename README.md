@@ -531,7 +531,7 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 | Tool                                                                   | Required   | Install                                                                                                           |
 | ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| Bun canary 1.4.6-canary.1+2afc49586                                    | Build only | `install.sh` downloads it; `mise install` in a clone                                                              |
+| The Bun canary `install.sh` pins                                       | Build only | `install.sh` downloads it; `mise install` in a clone                                                              |
 | A C compiler (`cc`)                                                    | Build only | `build-essential` on Debian and Ubuntu, `xcode-select --install` on macOS                                         |
 | git                                                                    | Yes        | `brew install git`                                                                                                |
 | tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
@@ -570,8 +570,8 @@ cd pappardelle
 > **Compiled runtime:** release builds compile Pappardelle, production React and
 > OpenTUI to machine code ahead of time, in `dist/pappardelle` with Bun's runtime
 > and `dist/pty-shim.so` beside it. Running the installed app requires neither
-> Node nor a separate Bun. Building or updating needs one Bun canary,
-> 1.4.6-canary.1+2afc49586, since no Bun release compiles ahead of time yet; the
+> Node nor a separate Bun. Building or updating needs the one Bun canary
+> `install.sh` pins, since no Bun release compiles ahead of time yet; the
 > installer supplies a private, checksum-verified copy when no Bun on the
 > machine is that build. Scripts,
 > hooks, and package metadata stay beside the executable. If the executable is

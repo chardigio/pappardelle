@@ -57,8 +57,8 @@ PRIVATE_BUN_DIR="$PAPPARDELLE_DIR/bun"
 BUN_REGISTRY_URL="${PAPPARDELLE_BUN_REGISTRY_URL:-https://registry.npmjs.org}"
 REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
 
-# The sha256 of each npm package of BUN_VERSION that install_private_bun
-# downloads.
+# Kept here rather than read from the registry, so a registry that serves
+# another tarball under BUN_VERSION can't change what is installed.
 bun_package_sha256() {
     case "$1" in
         bun-darwin-aarch64) echo c027a8dcd96712964b57b5643aa0069d7538ba07373a3e52e3fcda6b8b192b35 ;;
@@ -132,7 +132,7 @@ install_private_bun() {
     mv "$tmp/package/bin/bun" "$destination/bun"
     rm -rf "$tmp"
     ln -sfn "$destination" "$PRIVATE_BUN_DIR/current"
-    # Each release is about 90 MB, and only the one `current` names is used.
+    # Each release is about 150 MB, and only the one `current` names is used.
     find "$PRIVATE_BUN_DIR" -mindepth 1 -maxdepth 1 -name 'release.*' ! -path "$destination" -exec rm -rf {} +
     printf '%s\n' "$PRIVATE_BUN_DIR/current/bun"
 }
@@ -324,7 +324,8 @@ if [[ -n "$BUN_BIN" ]]; then
 fi
 
 # The build compiles Pappardelle's pty library (source/pty-shim.c).
-if command -v cc &>/dev/null; then
+# macOS has a cc that only offers to install the Command Line Tools.
+if cc --version &>/dev/null; then
     print_status "C compiler (cc) installed"
 else
     print_error "cc not found (the build compiles a small C library)"

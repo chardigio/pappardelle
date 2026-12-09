@@ -6,7 +6,7 @@
 # - the shim, idow and the installed skill scripts run from a snapshot in
 #   ~/.pappardelle/local, so a later build in this checkout doesn't go live
 #   (pappardelle-c3k5)
-# - the snapshot's dist holds the executable and its source map, nothing else
+# - the snapshot's dist holds the executable and its pty library, nothing else
 # - the shim runs the executable with no Bun, nor anything else, on PATH
 #
 # Runs `bun install --frozen-lockfile` + `bun run build` in this checkout (LOCAL_MODE).

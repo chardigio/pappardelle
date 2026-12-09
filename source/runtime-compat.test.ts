@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {installShPin} from '../test/helpers/install-pins.ts';
 
 const root = path.join(import.meta.dirname, '..');
 const pkg = JSON.parse(
@@ -8,13 +9,11 @@ const pkg = JSON.parse(
 );
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const installSh = read('install.sh');
-const pinned = (name: string) =>
-	new RegExp(`^${name}=(\\S+)$`, 'm').exec(installSh)![1]!;
 
 test('package, mise, the types and the documentation name the Bun canary install.sh pins', () => {
 	expect(pkg.engines.node).toBe(undefined);
-	const revision = pinned('BUN_REVISION');
-	const version = pinned('BUN_VERSION');
+	const revision = installShPin('BUN_REVISION');
+	const version = installShPin('BUN_VERSION');
 	expect(pkg.engines.bun).toEndWith(`+${revision.slice(0, 9)}`);
 	const mise = read('mise.toml');
 	expect(mise).toContain(`version = "${version}"`);
