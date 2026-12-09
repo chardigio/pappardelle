@@ -45,7 +45,7 @@ function framedOutput() {
 		writeScreen(bytes) {
 			written.push(new TextDecoder().decode(bytes));
 		},
-		writeGraphics(commands) {
+		async writeGraphics(commands) {
 			written.push(
 				...commands.map(({command}) => `<${command.slice(3).split(';')[0]!}>`),
 			);
@@ -88,12 +88,12 @@ test('output with no graphics before it goes to the screen at once', () => {
 	expect(framed.frameRequests).toBe(0);
 });
 
-test('an image frame arriving over several reads reaches one renderer frame whole', () => {
+test('an image frame arriving over several reads reaches one renderer frame whole', async () => {
 	const framed = framedOutput();
 	framed.output.receive([graphics('a=T,i=1,m=1'), screen('\u001B[1;1H')]);
 	framed.output.receive([graphics('m=0'), screen('row 1 ')]);
 	framed.output.receive([screen('row 2')]);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(
 		framed.written,
 		'nothing is drawn before the program pauses',
@@ -101,7 +101,7 @@ test('an image frame arriving over several reads reaches one renderer frame whol
 
 	framed.advance(4);
 	expect(framed.frameRequests > 0).toBe(true);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written).toStrictEqual([
 		'<a=T,i=1,m=1>',
 		'<m=0>',
@@ -111,19 +111,19 @@ test('an image frame arriving over several reads reaches one renderer frame whol
 	]);
 });
 
-test('the next image frame starts a new renderer frame, after the cells of the last', () => {
+test('the next image frame starts a new renderer frame, after the cells of the last', async () => {
 	const framed = framedOutput();
 	framed.output.receive([graphics('a=T,i=1'), screen('cells 1')]);
 	framed.output.receive([graphics('a=T,i=2'), screen('cells 2')]);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written).toStrictEqual(['<a=T,i=1>', 'cells 1']);
 
 	framed.advance(4);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written.slice(2)).toStrictEqual(['<a=T,i=2>', 'cells 2']);
 });
 
-test('a program that never pauses still has its frame shown', () => {
+test('a program that never pauses still has its frame shown', async () => {
 	const framed = framedOutput();
 	framed.output.receive([graphics('a=T,i=1'), screen('a')]);
 	for (let read = 0; read < 20; read++) {
@@ -131,19 +131,19 @@ test('a program that never pauses still has its frame shown', () => {
 		framed.output.receive([screen('b')]);
 	}
 
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written.length > 0).toBe(true);
 	expect(framed.written[0]).toBe('<a=T,i=1>');
 });
 
-test('a command the output has no room for waits for the next frame', () => {
+test('a command the output has no room for waits for the next frame', async () => {
 	const written: string[] = [];
 	let isFull = true;
 	const output = new FramedOutput({
 		writeScreen(bytes) {
 			written.push(new TextDecoder().decode(bytes));
 		},
-		writeGraphics(commands) {
+		async writeGraphics(commands) {
 			if (isFull) return false;
 			written.push(...commands.map(({command}) => command));
 			return true;
@@ -155,10 +155,10 @@ test('a command the output has no room for waits for the next frame', () => {
 		},
 	});
 	output.receive([graphics('a=T,i=1'), screen('cells')]);
-	output.flushFrame();
+	await output.flushFrame();
 	expect(written).toStrictEqual([]);
 	isFull = false;
-	output.flushFrame();
+	await output.flushFrame();
 	expect(written.length).toBe(2);
 	expect(written[1]).toBe('cells');
 });
@@ -189,16 +189,16 @@ test("an upload's chunks go out in one passthrough sequence, split only past the
 	]);
 });
 
-test('an upload slower than the hold is not given to the renderer until its last chunk', () => {
+test('an upload slower than the hold is not given to the renderer until its last chunk', async () => {
 	const framed = framedOutput();
 	framed.output.receive([screen('before'), graphics('a=T,i=1,m=1')]);
 	framed.advance(60);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written).toStrictEqual(['before']);
 
 	framed.output.receive([graphics('m=0'), screen('cells')]);
 	framed.advance(4);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written).toStrictEqual([
 		'before',
 		'<a=T,i=1,m=1>',
@@ -207,10 +207,42 @@ test('an upload slower than the hold is not given to the renderer until its last
 	]);
 });
 
-test('an upload whose last chunk never comes stops holding the output after a second', () => {
+test('an upload whose last chunk never comes stops holding the output after a second', async () => {
 	const framed = framedOutput();
 	framed.output.receive([graphics('a=T,i=1,m=1'), screen('text')]);
 	framed.advance(1000);
-	framed.output.flushFrame();
+	await framed.output.flushFrame();
 	expect(framed.written).toStrictEqual(['<a=T,i=1,m=1>', 'text']);
+});
+
+test("a frame's cells wait for its commands to go out, and output meanwhile waits behind them", async () => {
+	const written: string[] = [];
+	let sent: (() => void) | undefined;
+	const output = new FramedOutput({
+		writeScreen(bytes) {
+			written.push(new TextDecoder().decode(bytes));
+		},
+		async writeGraphics(commands) {
+			await new Promise<void>(resolve => {
+				sent = resolve;
+			});
+			written.push(...commands.map(({command}) => command));
+			return true;
+		},
+		requestFrame() {},
+		schedule(callback) {
+			callback();
+			return () => {};
+		},
+	});
+	output.receive([graphics('a=T,i=1'), screen('cells 1')]);
+	const flushed = output.flushFrame();
+	output.receive([screen('more')]);
+	await Bun.sleep(1);
+	expect(written).toStrictEqual([]);
+	sent!();
+	await flushed;
+	expect(written).toStrictEqual([graphics('a=T,i=1').graphics, 'cells 1']);
+	await output.flushFrame();
+	expect(written.slice(2)).toStrictEqual(['more']);
 });

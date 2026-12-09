@@ -21,13 +21,16 @@ const STDIN = 0;
 const command = process.argv.slice(2);
 if (command[0] === '--') command.shift();
 
-const files = process.env[GRAPHICS_FILES] ? frameFileWriter() : undefined;
+const files = process.env[GRAPHICS_FILES] ? await frameFileWriter() : undefined;
+process.on('exit', () => files?.dispose());
 const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
+// The program's output written so far, in order.
+let output: Promise<unknown> = Promise.resolve();
 
-function finish(status: number): never {
-	files?.dispose();
+async function finish(status: number): Promise<never> {
+	await output;
 	setTerminalModes('sane');
 	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
@@ -52,7 +55,7 @@ async function hangUp(
 	hangingUp = true;
 	log.debug(`${why}: passing ${signal} on to session ${program?.pid}`);
 	await program?.kill(signal);
-	finish(128 + constants.signals[signal]);
+	await finish(128 + constants.signals[signal]);
 }
 
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
@@ -84,7 +87,16 @@ setTerminalModes('raw', '-echo');
 program = new PtyProcess(
 	command,
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-	bytes => process.stdout.write(rewrite(bytes)),
+	bytes => {
+		if (!stream) {
+			process.stdout.write(bytes);
+			return;
+		}
+
+		output = output.then(async () =>
+			process.stdout.write(await rewrite(stream, bytes)),
+		);
+	},
 );
 if (process.env['TMUX_PANE'])
 	void runProcess(
@@ -105,10 +117,12 @@ process.on('SIGWINCH', () => {
 });
 
 // The program's output goes on as it came rather than not at all.
-function rewrite(bytes: Buffer): Buffer {
-	if (!stream) return bytes;
+async function rewrite(stream: GraphicsStream, bytes: Buffer): Promise<Buffer> {
 	try {
-		return Buffer.from(stream.rewrite(bytes.toString('latin1')), 'latin1');
+		return Buffer.from(
+			await stream.rewrite(bytes.toString('latin1')),
+			'latin1',
+		);
 	} catch {
 		return bytes;
 	}
@@ -116,4 +130,4 @@ function rewrite(bytes: Buffer): Buffer {
 
 const status = await program.exited;
 // A hangup in progress finishes once what the program started is gone too.
-if (!hangingUp) finish(status);
+if (!hangingUp) await finish(status);
