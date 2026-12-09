@@ -219,15 +219,16 @@ test(
 			await delay(500);
 			const before = rssKib(pid);
 			expect(before).toBeGreaterThan(0);
+			const maxGrowthKib = 64 * 1024;
 			let grown = 0;
 			// Unbounded, the proxy grows by gigabytes a second: stop at the first
 			// sample past the bound.
-			for (let sample = 0; sample < 15 && grown < 64 * 1024; sample++) {
+			for (let sample = 0; sample < 15 && grown < maxGrowthKib; sample++) {
 				await delay(100);
 				grown = rssKib(pid) - before;
 			}
 
-			expect(grown).toBeLessThan(64 * 1024);
+			expect(grown).toBeLessThan(maxGrowthKib);
 		} finally {
 			spawnSync('pkill', ['-KILL', '-f', marker]);
 			feeder.kill('SIGKILL');

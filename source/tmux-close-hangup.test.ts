@@ -2,13 +2,13 @@
 // the user's servers.
 import {execFile, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {buildAgentResumeCommand, buildShellLaunchArgs} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
@@ -19,9 +19,7 @@ const execFileAsync = promisify(execFile);
 tmuxTest(
 	'closing a space ends the agent without starting it again fresh',
 	async () => {
-		const dir = fs.realpathSync(
-			fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-close-hangup-')),
-		);
+		const dir = tempDir('pappardelle-close-hangup-');
 		const socket = path.join(dir, 'socket');
 		const log = path.join(dir, 'launches');
 		const agent = path.join(dir, 'agent');
@@ -43,7 +41,6 @@ tmuxTest(
 				await tmux('kill-server');
 			} catch {}
 			spawnSync('pkill', ['-f', agent]);
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 
 		const state = testTmuxState();
