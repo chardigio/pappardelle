@@ -1,5 +1,9 @@
 # OpenTUI migration
 
+This records the build as it was at the migration: Bun 1.4.4 and a bytecode
+executable. The executable is now compiled ahead of time with the Bun canary
+`install.sh` pins; see CONTRIBUTING.md.
+
 Pappardelle now uses OpenTUI's React renderer and Bun for the CLI, development,
 builds, tests, installer, updater, popup PTYs, and background status monitors.
 Installed releases embed the runtime: neither Node nor a separate Bun is needed
