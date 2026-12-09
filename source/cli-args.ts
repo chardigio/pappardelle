@@ -237,7 +237,6 @@ const longTakesNext = (next: string) =>
 	!next.startsWith('-') || negativeNumber.test(next);
 const shortTakesNext = (next: string) =>
 	!/^--?[^-]/.test(next) || negativeNumber.test(next);
-const dottedTakesNext = (next: string) => !next.startsWith('-');
 
 const camelCase = (flag: string) =>
 	flag.replaceAll(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
@@ -260,9 +259,8 @@ const isOwnFlag = (arg: string) => {
 };
 
 // These are the rules meow (yargs-parser) parsed by, so commands people and
-// scripts already type mean the same: flags go anywhere among the words, a
-// flag Pappardelle doesn't know is ignored but takes the word after it as its
-// value, `--no-<flag>` turns a boolean off, and a negative number is a word.
+// scripts already type mean the same: flags go anywhere among the words,
+// `--no-<flag>` turns a boolean off, and a negative number is a word.
 export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	// `send` reads its key and text from raw argv (parseSendArgs).
 	const args = argv[0] === 'send' ? ['send'] : [...argv];
@@ -380,14 +378,6 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			read.add(token.index);
 		} else if (!isOwnFlag(arg)) {
 			throw new CliUsageError(`Unknown flag ${arg.split('=', 1)[0]}`);
-		} else if (/^-.\..+=/.test(arg)) {
-			read.add(token.index);
-			const [, name, value] = /^-([^=]+)=([\s\S]*)$/.exec(arg) ?? [];
-			if (name !== undefined) set(name, value);
-		} else if (/^-.\..+/.test(arg)) {
-			read.add(token.index);
-			const name = arg.slice(1);
-			set(name, valueAfter(name, token.index, dottedTakesNext));
 		} else if (!token.rawName.startsWith('--')) {
 			readShortGroup(arg, token.index);
 		} else if (token.inlineValue) {
