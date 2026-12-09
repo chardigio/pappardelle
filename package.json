@@ -7,7 +7,7 @@
 	},
 	"type": "module",
 	"engines": {
-		"bun": ">=1.4.4"
+		"bun": "1.4.6-canary.1+2afc49586"
 	},
 	"scripts": {
 		"build": "bun scripts/build.ts",
@@ -39,6 +39,9 @@
 		"typescript": "^5.0.3",
 		"xo": "^1.0.0",
 		"@types/bun": "^1.4.0"
+	},
+	"overrides": {
+		"bun-types": "1.4.5-canary.20261208T141806"
 	},
 	"xo": [
 		{

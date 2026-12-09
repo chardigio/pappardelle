@@ -36,7 +36,6 @@ try {
 		target: 'bun',
 		format: 'esm',
 		compile: nativeCompileOptions(destination),
-		bytecode: true,
 		define: {
 			PAPPARDELLE_COMPILED: 'true',
 			'process.env.NODE_ENV': JSON.stringify('production'),

@@ -30,7 +30,7 @@ cpu = platform.processor()
 if not cpu and Path('/proc/cpuinfo').exists():
     cpu = next((line.split(':', 1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')), '')
 variants = [('ink', args.baseline.resolve(), 'node'), ('opentui', current, 'bun')]
-results = {'environment': {'platform': platform.platform(), 'cpu': cpu, 'logicalCpus': os.cpu_count(), 'node': subprocess.check_output(['node', '--version'], text=True).strip(), 'bun': subprocess.check_output(['bun', '--version'], text=True).strip(), 'terminal': 'PTY, 80x30, TERM=xterm-256color', 'runs': args.runs, 'order': 'alternating variants each run; warm filesystem caches', 'productionBothVariants': args.production, 'candidatePackaging': 'standalone ESM bytecode; production React'}, 'variants': {}}
+results = {'environment': {'platform': platform.platform(), 'cpu': cpu, 'logicalCpus': os.cpu_count(), 'node': subprocess.check_output(['node', '--version'], text=True).strip(), 'bun': subprocess.check_output(['bun', '--version'], text=True).strip(), 'terminal': 'PTY, 80x30, TERM=xterm-256color', 'runs': args.runs, 'order': 'alternating variants each run; warm filesystem caches', 'productionBothVariants': args.production, 'candidatePackaging': 'standalone, compiled ahead of time; production React'}, 'variants': {}}
 scripts = []
 try:
     for name, checkout, runtime in variants:

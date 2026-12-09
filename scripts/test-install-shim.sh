@@ -50,7 +50,7 @@ assert_eq "shim runs the snapshot's executable" "EXECUTABLE=\"$SNAPSHOT/dist/pap
     "$(grep '^EXECUTABLE=' "$SHIM")"
 assert_eq "idow links into the snapshot" "$SNAPSHOT/scripts/idow" \
     "$(readlink "$SANDBOX_HOME/.local/bin/idow")"
-assert_eq "snapshot's dist holds the executable and its source map" "pappardelle pappardelle.map" \
+assert_eq "snapshot's dist holds the executable and its pty library" "pappardelle pty-shim.so" \
     "$(cd "$SNAPSHOT/dist" && echo *)"
 assert_eq "install links nothing to this checkout" "" \
     "$(grep -rlF "$REPO_DIR" "$SANDBOX_HOME" --exclude-dir=logs --exclude=commit-sha 2>/dev/null || true)"

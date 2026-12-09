@@ -1,0 +1,12 @@
+# The Bun canary that builds Pappardelle, for running the repo's scripts and
+# tests here: install.sh pins it (BUN_VERSION and the package digests), and
+# runtime-compat.test.ts checks this file names the same packages.
+[tools."http:bun"]
+version = "1.4.5-canary.20261208.1"
+bin_path = "package/bin"
+
+[tools."http:bun".platforms]
+linux-x64 = { url = "https://registry.npmjs.org/@oven/bun-linux-x64-baseline/-/bun-linux-x64-baseline-{{version}}.tgz", checksum = "sha256:08d05f5d9ae9f154cb2bdde694badeac91dcbd7c4d7d478ece28a2edd34e970b" }
+linux-arm64 = { url = "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-{{version}}.tgz", checksum = "sha256:a1223b2462427ef275f97a5c966fb9950f0d06efa8ab81c7b41eddda1a8913fc" }
+macos-x64 = { url = "https://registry.npmjs.org/@oven/bun-darwin-x64-baseline/-/bun-darwin-x64-baseline-{{version}}.tgz", checksum = "sha256:ec9e124f4b712f5e5ebc5d78662086de37e9e4d54e15ff0df7e83e1e4d53064c" }
+macos-arm64 = { url = "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-{{version}}.tgz", checksum = "sha256:c027a8dcd96712964b57b5643aa0069d7538ba07373a3e52e3fcda6b8b192b35" }
