@@ -46,7 +46,12 @@ function providerReturning(...outputs: Array<string | ProcessOutcome>): {
 		return typeof next === 'object' ? next : ok(next ?? '[]');
 	};
 	return {
-		provider: new BeadsProvider(exec, noopSleep, tempCache(), resolveCwd),
+		provider: new BeadsProvider({
+			execCli: exec,
+			sleepFn: noopSleep,
+			stateColorCache: tempCache(),
+			resolveCwd,
+		}),
 		calls,
 	};
 }
@@ -260,12 +265,66 @@ test('getIssue gives up after MAX_RETRIES', async () => {
 	expect(calls.length).toBe(MAX_RETRIES);
 });
 
-test('a missing bd binary disables the provider instead of retrying', async () => {
-	const {provider, calls} = providerReturning(NOT_FOUND);
+test('a missing bd is not run again for 30 s, and a getIssue after that reads it once it is back', async () => {
+	clearRecentErrors();
+	let clock = 0;
+	let installed = false;
+	const calls: string[][] = [];
+	const exec: CliExecutor = async (_cmd, args) => {
+		calls.push(args);
+		return installed ? ok(JSON.stringify([OPEN_ISSUE])) : NOT_FOUND;
+	};
+	const provider = new BeadsProvider({
+		execCli: exec,
+		sleepFn: noopSleep,
+		stateColorCache: tempCache(),
+		resolveCwd,
+		now: () => clock,
+	});
+	const missingWarnings = () =>
+		getRecentErrors().filter(e => e.message.startsWith('bd binary not found'));
+
 	expect(await provider.getIssue('sddamico-hic')).toBe(null);
-	expect(await provider.getIssue('sddamico-other')).toBe(null);
-	// One attempt total: ENOENT is sticky, and no retry can fix it.
+	clock = 29_999;
+	installed = true;
+	expect(await provider.getIssue('sddamico-hic')).toBe(null);
 	expect(calls.length).toBe(1);
+
+	installed = false;
+	clock = 30_000;
+	expect(await provider.getIssue('sddamico-hic')).toBe(null);
+	expect(calls.length).toBe(2);
+	expect(missingWarnings().length).toBe(1);
+
+	installed = true;
+	clock = 60_000;
+	const back = await provider.getIssue('sddamico-hic');
+	expect(back?.title).toBe("better-sqlite3 can't build");
+	expect(missingWarnings()).toStrictEqual([]);
+});
+
+test('bd going missing again after it came back warns again', async () => {
+	clearRecentErrors();
+	const outcomes = [NOT_FOUND, ok(JSON.stringify([OPEN_ISSUE])), NOT_FOUND];
+	const exec: CliExecutor = async () => outcomes.shift()!;
+	let clock = 0;
+	const provider = new BeadsProvider({
+		execCli: exec,
+		sleepFn: noopSleep,
+		stateColorCache: tempCache(),
+		resolveCwd,
+		now: () => clock,
+	});
+	await provider.getIssue('sddamico-hic');
+	clock = 30_000;
+	await provider.getIssue('sddamico-hic');
+	provider.clearCache();
+	await provider.getIssue('sddamico-hic');
+	expect(outcomes).toStrictEqual([]);
+	expect(
+		getRecentErrors().filter(e => e.message.startsWith('bd binary not found'))
+			.length,
+	).toBe(1);
 });
 
 // getIssues
@@ -304,7 +363,12 @@ test('getIssues falls back to individual fetches when the batch errors', async (
 		if (args[0] === 'list') return exited(1, 'bad flag');
 		return ok(JSON.stringify([OPEN_ISSUE]));
 	};
-	const provider = new BeadsProvider(exec, noopSleep, tempCache(), resolveCwd);
+	const provider = new BeadsProvider({
+		execCli: exec,
+		sleepFn: noopSleep,
+		stateColorCache: tempCache(),
+		resolveCwd,
+	});
 	const map = await provider.getIssues(['sddamico-hic']);
 	expect(map.get('sddamico-hic')?.title).toBe("better-sqlite3 can't build");
 	expect(call > 1).toBe(true);
@@ -437,7 +501,12 @@ function providerWithGit(gitName: string | ProcessOutcome): {
 		return ok('[]');
 	};
 	return {
-		provider: new BeadsProvider(exec, noopSleep, tempCache(), resolveCwd),
+		provider: new BeadsProvider({
+			execCli: exec,
+			sleepFn: noopSleep,
+			stateColorCache: tempCache(),
+			resolveCwd,
+		}),
 		calls,
 	};
 }
@@ -613,7 +682,12 @@ test('claimIssue runs from the main repo root, not the caller cwd', async () => 
 		seenCwd = opts.cwd;
 		return ok('');
 	};
-	const provider = new BeadsProvider(exec, noopSleep, tempCache(), resolveCwd);
+	const provider = new BeadsProvider({
+		execCli: exec,
+		sleepFn: noopSleep,
+		stateColorCache: tempCache(),
+		resolveCwd,
+	});
 	await provider.claimIssue('sddamico-hic');
 	expect(seenCwd).toBe(REPO_ROOT);
 });
@@ -652,7 +726,12 @@ test('createComment hands bd a file holding the body', async () => {
 		seen = fs.readFileSync(bodyPath, 'utf-8');
 		return ok('');
 	};
-	const provider = new BeadsProvider(exec, noopSleep, tempCache(), resolveCwd);
+	const provider = new BeadsProvider({
+		execCli: exec,
+		sleepFn: noopSleep,
+		stateColorCache: tempCache(),
+		resolveCwd,
+	});
 	expect(await provider.createComment('bd-a1b2', '### Answered\n\nyes')).toBe(
 		true,
 	);
@@ -710,7 +789,12 @@ test('bd runs from the repo root with the JSON envelope requested', async () => 
 		options = opts;
 		return ok('[]');
 	};
-	const provider = new BeadsProvider(exec, noopSleep, tempCache(), resolveCwd);
+	const provider = new BeadsProvider({
+		execCli: exec,
+		sleepFn: noopSleep,
+		stateColorCache: tempCache(),
+		resolveCwd,
+	});
 	await provider.getIssue('sddamico-hic');
 	// Every worktree must read the one canonical database at the repo root.
 	expect(options?.cwd).toBe(REPO_ROOT);
