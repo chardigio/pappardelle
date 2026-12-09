@@ -251,7 +251,7 @@ export async function createResumableBlock(
 			reason:
 				closed.kind === 'killed'
 					? `Closed ${space.key}'s new block: ${recorded.reason}`
-					: `Could not close ${space.key}'s new block (${closed.reason}): ${recorded.reason}`,
+					: `Could not close ${space.key}'s new block ${blockId}, which runs unrecorded (${closed.reason}): ${recorded.reason}`,
 		};
 	}
 
