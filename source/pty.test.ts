@@ -5,6 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {
 	exitStatus,
+	loadPty,
 	openPty,
 	PtyProcess,
 	resizePty,
@@ -12,6 +13,8 @@ import {
 	windowSize,
 	type Pty,
 } from './pty.ts';
+
+await loadPty();
 
 const size = {rows: 40, cols: 120, xPixels: 1680, yPixels: 1280};
 
@@ -66,7 +69,8 @@ test('a program on the pty sees its size and reports its exit status', async () 
 // test runner, so the program starts from a bun of its own.
 test('a program on the pty dies of a broken pipe, as in any terminal', () => {
 	const script = `
-		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
 		let output = '';
 		new PtyProcess(['/bin/sh', '-c', 'yes | head -1 >/dev/null; echo done; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
 			output += bytes.toString();
@@ -85,7 +89,8 @@ test('a program on the pty dies of a broken pipe, as in any terminal', () => {
 // cooked mode the pty drops what doesn't fit instead.
 test("input a program isn't reading doesn't stop its output being read", () => {
 	const script = `
-		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
 		let read = 0;
 		let written = false;
 		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; yes'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {
@@ -144,7 +149,8 @@ test('a hangup reaches every process of the program, an interactive shell in a j
 // program inherits, so the program starts from a bun of its own that has one.
 test('a program on the pty gets the environment it is given, without what was deleted', () => {
 	const script = `
-		import {PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
 		delete process.env.PTY_TEST_SECRET;
 		let output = '';
 		new PtyProcess(['/bin/sh', '-c', 'echo "[\${PTY_TEST_SECRET-gone}] [$PTY_TEST_GIVEN]"; sleep 1'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, bytes => {

@@ -15,12 +15,15 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {afterAll, expect, test} from 'bun:test';
 import {internalEntryCommand} from './runtime.ts';
 import {
+	loadPty,
 	openPty,
 	resizePty,
 	spawnOnPty,
 	windowSize,
 	type WindowSize,
 } from './pty.ts';
+
+await loadPty();
 
 const tmuxTest = spawnSync('tmux', ['-V']).status === 0 ? test : test.skip;
 const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'fp-')));

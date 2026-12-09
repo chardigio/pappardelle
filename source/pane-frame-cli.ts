@@ -21,7 +21,13 @@ import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
-import {PtyProcess, setWindowSize, windowSize, type WindowSize} from './pty.ts';
+import {
+	loadPty,
+	PtyProcess,
+	setWindowSize,
+	windowSize,
+	type WindowSize,
+} from './pty.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
@@ -119,6 +125,7 @@ const renderer = await createCliRenderer({
 	exitSignals: [],
 	maxFps: 120,
 });
+await loadPty();
 // eslint-disable-next-line unicorn/prefer-top-level-await -- The frame draws while tmux answers.
 await takePaneSize();
 const frame = new BoxRenderable(renderer, {

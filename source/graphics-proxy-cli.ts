@@ -10,7 +10,7 @@ import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
-import {PtyProcess, setTerminalModes, windowSize} from './pty.ts';
+import {loadPty, PtyProcess, setTerminalModes, windowSize} from './pty.ts';
 import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
 import {tmuxArgv} from './tmux-argv.ts';
@@ -78,6 +78,7 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 		void hangUp('SIGHUP', event);
 	});
 
+await loadPty();
 setTerminalModes('raw', '-echo');
 
 program = new PtyProcess(

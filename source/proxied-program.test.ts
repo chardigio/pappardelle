@@ -1,8 +1,10 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {paneCommand} from './proxied-program.ts';
-import {PtyProcess} from './pty.ts';
+import {loadPty, PtyProcess} from './pty.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+
+await loadPty();
 
 test("a proxied pane runs the program in its pty's foreground, not the proxy", async () => {
 	const program = new PtyProcess(
