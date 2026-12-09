@@ -79,6 +79,7 @@ import {
 	runCloseTeardown,
 } from './close-command.ts';
 import {
+	CliUsageError,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -253,7 +254,15 @@ if (isSuperviseVerb(process.argv[2])) {
 	);
 }
 
-const cli = parseCli();
+const cli = (() => {
+	try {
+		return parseCli();
+	} catch (error) {
+		if (!(error instanceof CliUsageError)) throw error;
+		console.error(error.message);
+		process.exit(2);
+	}
+})();
 
 // meow only auto-prints help when --help is the sole argument, so
 // `pappardelle list --help`, `pappardelle --help list`, and `pappardelle STE-20 -h`

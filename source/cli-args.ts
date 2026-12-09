@@ -183,52 +183,122 @@ export const AGENT_PROFILE_HELP = `
 	  3  The config could not be read
 `;
 
+const flags = {
+	profile: {type: 'string'},
+	agentProfile: {type: 'string'},
+	resume: {type: 'boolean'},
+	wait: {type: 'boolean'},
+	workspace: {type: 'string'},
+	layout: {
+		type: 'boolean',
+		default: true,
+	},
+	restartTuis: {
+		type: 'boolean',
+	},
+	hard: {
+		type: 'boolean',
+	},
+	yes: {
+		type: 'boolean',
+	},
+	teardownOnly: {
+		type: 'boolean',
+	},
+	focus: {
+		type: 'boolean',
+	},
+	keys: {
+		type: 'string',
+		isMultiple: true,
+	},
+	json: {
+		type: 'boolean',
+	},
+	turns: {
+		type: 'number',
+	},
+	// Declared so they can't take the `--` before the input as a value.
+	help: {type: 'boolean'},
+	version: {type: 'boolean'},
+} as const;
+
+/** A command line Pappardelle can't run: print the message and exit 2. */
+export class CliUsageError extends Error {}
+
+const kebab = (name: string) =>
+	name.replaceAll(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
+
+/**
+ * Pappardelle's own flags are flags wherever they appear. Any other
+ * flag-shaped word is a typo before the first word of the input, and text
+ * after it: a prompt such as `fix the -x flag` is the user's words. A word
+ * with whitespace in it was quoted as text, so it is never a flag.
+ */
+function splitArgv(argv: readonly string[]): {
+	options: string[];
+	input: string[];
+} {
+	const known = new Set(['-h']);
+	const takesValue = new Set<string>();
+	for (const [name, spec] of Object.entries(flags)) {
+		known.add(`--${kebab(name)}`);
+		if (spec.type === 'boolean') known.add(`--no-${kebab(name)}`);
+		else takesValue.add(`--${kebab(name)}`);
+	}
+
+	const options: string[] = [];
+	const input: string[] = [];
+	for (let index = 0; index < argv.length; index++) {
+		const arg = argv[index]!;
+		if (arg === '--') {
+			input.push(...argv.slice(index + 1));
+			break;
+		}
+
+		if (!arg.startsWith('-') || arg === '-' || /\s/.test(arg)) {
+			input.push(arg);
+			continue;
+		}
+
+		const name = arg.split('=', 1)[0]!;
+		if (known.has(name)) {
+			options.push(arg === '-h' ? '--help' : arg);
+			if (takesValue.has(arg) && index + 1 < argv.length) {
+				options.push(argv[++index]!);
+			}
+		} else if (input.length > 0) {
+			input.push(arg);
+		} else {
+			throw new CliUsageError(
+				`Unknown flag ${name}\nRun pappardelle --help for usage`,
+			);
+		}
+	}
+
+	return {options, input};
+}
+
 export function parseCli(argv: readonly string[] = process.argv.slice(2)) {
-	return meow(helpText, {
-		importMeta: {...import.meta, url: packageJsonUrl},
-		// `send` reads its key and text from raw argv (parseSendArgs).
-		argv: argv[0] === 'send' ? ['send'] : [...argv],
-		// `update` asks on a TTY only when neither --restart-tuis nor
-		// --no-restart-tuis was passed, which meow's default of false would make
-		// indistinguishable.
-		booleanDefault: undefined,
-		flags: {
-			profile: {type: 'string'},
-			agentProfile: {type: 'string'},
-			resume: {type: 'boolean'},
-			wait: {type: 'boolean'},
-			workspace: {type: 'string'},
-			layout: {
-				type: 'boolean',
-				default: true,
-			},
-			restartTuis: {
-				type: 'boolean',
-			},
-			hard: {
-				type: 'boolean',
-			},
-			yes: {
-				type: 'boolean',
-			},
-			teardownOnly: {
-				type: 'boolean',
-			},
-			focus: {
-				type: 'boolean',
-			},
-			keys: {
-				type: 'string',
-				isMultiple: true,
-			},
-			json: {
-				type: 'boolean',
-			},
-			turns: {
-				type: 'number',
-			},
-		},
-	});
+	// `send` reads its key and text from raw argv (parseSendArgs).
+	const {options, input} =
+		argv[0] === 'send' ? {options: [], input: ['send']} : splitArgv(argv);
+	try {
+		return meow(helpText, {
+			importMeta: {...import.meta, url: packageJsonUrl},
+			argv: input.length > 0 ? [...options, '--', ...input] : options,
+			// `update` asks on a TTY only when neither --restart-tuis nor
+			// --no-restart-tuis was passed, which meow's default of false would make
+			// indistinguishable.
+			booleanDefault: undefined,
+			flags,
+		});
+	} catch (error) {
+		// A flag given twice.
+		throw new CliUsageError(
+			`${error instanceof Error ? error.message : String(error)}\nRun pappardelle --help for usage`,
+		);
+	}
 }
 
 const subcommands = {
