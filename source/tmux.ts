@@ -122,6 +122,7 @@ const runTmux: AsyncTmuxRunner = async args => {
 	}
 };
 import {isPidAlive} from './file-lock.ts';
+import {endSession} from './process-tree.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	checkAgentProfile,
@@ -1183,9 +1184,12 @@ async function switchClientToSession(
 }
 
 /** The pid tmux started in a pane; it changes when the pane is respawned. */
-export async function panePid(paneId: string): Promise<string | undefined> {
+export async function panePid(
+	paneId: string,
+	run: AsyncTmuxRunner = runTmux,
+): Promise<string | undefined> {
 	try {
-		const pid = await runTmux([
+		const pid = await run([
 			'display-message',
 			'-p',
 			'-t',
@@ -1827,6 +1831,17 @@ export async function killSpaceSessions(
 		const killed = await innerKillSession(session, run);
 		if (killed.kind !== 'killed') return killed;
 	}
+
+	// kill-session hangs up only the terminal's foreground job, the agent. The
+	// interactive shell running `agent --continue || agent <prompt>` would
+	// read that as a failed resume and start a fresh conversation, so the
+	// whole pane session goes first.
+	const agentPid = await panePid(
+		exactSessionTarget(sessions.agent),
+		async args => run(innerTmuxArgs(args)),
+	);
+	if (agentPid && /^\d+$/.test(agentPid))
+		await endSession(Number(agentPid), 'SIGHUP');
 
 	const killed = await innerKillSession(sessions.agent, options?.run);
 	// Also address the legacy name: a space whose session hasn't been
