@@ -35,6 +35,7 @@ import {
 	runProcess,
 	startProcess,
 	textChunks,
+	writeStdin,
 } from './subprocess.ts';
 import {LineReader} from './line-socket.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -303,7 +304,8 @@ type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
  * when it ends: the sous-chef was told Pappardelle wakes it, so nothing else
  * would notice. Its stdin carries the sous-chef's `space_watch` results, and
  * closes with this process; each line it prints is its baseline, which the
- * next one takes up from so news it held isn't lost.
+ * next one takes up from so news it held isn't lost. A result a child
+ * refuses is not sent again: that child is exiting.
  */
 function startSousChefWake(lock: {release: () => Promise<void>}): {
 	seen: (stdout: string) => void;
@@ -344,13 +346,6 @@ function startSousChefWake(lock: {release: () => Promise<void>}): {
 		}, wait).unref();
 	};
 
-	const send = (to: WakeChild, text: string) => {
-		try {
-			to.stdin.write(text);
-			void Promise.resolve(to.stdin.flush()).catch(() => {});
-		} catch {}
-	};
-
 	const start = () => {
 		const started = Date.now();
 		const launched = startProcess(
@@ -369,7 +364,7 @@ function startSousChefWake(lock: {release: () => Promise<void>}): {
 
 		const next = launched.process;
 		child = next;
-		for (const line of waiting) send(next, line);
+		for (const line of waiting) void writeStdin(next.stdin, line);
 		waiting = [];
 		// Results that come once it has exited wait for the next one.
 		void next.exited.then(() => {
@@ -385,7 +380,7 @@ function startSousChefWake(lock: {release: () => Promise<void>}): {
 		seen(stdout) {
 			const line = stdout.trim();
 			if (!line) return;
-			if (child) send(child, `${line}\n`);
+			if (child) void writeStdin(child.stdin, `${line}\n`);
 			else waiting.push(`${line}\n`);
 		},
 		async stop() {

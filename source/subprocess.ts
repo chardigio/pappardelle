@@ -3,6 +3,7 @@
 
 import {Buffer} from 'node:buffer';
 import process from 'node:process';
+import type {FileSink} from 'bun';
 
 export type ProcessOutput = {stdout: string; stderr: string};
 
@@ -410,6 +411,34 @@ export function startDetached(
 	const started = startProcess(command, args, {...options, detached: true});
 	if (started.kind === 'started') started.process.unref();
 	return started;
+}
+
+/** How a write to a piped child's stdin went. */
+export type StdinWrite = {kind: 'written'} | {kind: 'closed'; error: Error};
+
+/**
+ * Writes `text` to a piped child's stdin and flushes it. Never rejects.
+ *
+ * `written` is not delivery: a sink whose child has been reaped, or that
+ * already failed, takes writes and drops them, so the child's exit is what
+ * says it is gone.
+ */
+export async function writeStdin(
+	stdin: FileSink,
+	text: string,
+): Promise<StdinWrite> {
+	try {
+		// Flushed before the first await: a flush a tick later reports a write
+		// the closed pipe refused as written.
+		await Promise.all([stdin.write(text), stdin.flush()]);
+		return {kind: 'written'};
+	} catch (error) {
+		// The one way a pipe write fails is EPIPE: the child closed its end.
+		return {
+			kind: 'closed',
+			error: error instanceof Error ? error : new Error(String(error)),
+		};
+	}
 }
 
 /** Why a command did not succeed, for a log line or a failure's reason. */

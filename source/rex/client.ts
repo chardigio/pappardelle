@@ -9,6 +9,7 @@ import {
 	runProcess,
 	startProcess,
 	textChunks,
+	writeStdin,
 	type ProcessOutcome,
 	type ProcessStart,
 } from '../subprocess.ts';
@@ -488,30 +489,17 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 					args: args ?? null,
 					session_id: callOptions?.sessionId ?? null,
 				});
-				try {
-					const bytes = Buffer.byteLength(payload, 'utf8');
-					child.stdin.write(`${bytes}\n${payload}`);
-					// A worker that is gone fails this call as it exits.
-					void Promise.resolve(child.stdin.flush()).catch(() => {});
-				} catch (error) {
-					pending.delete(id);
-					clearTimeout(timer);
+				const bytes = Buffer.byteLength(payload, 'utf8');
+				void writeStdin(child.stdin, `${bytes}\n${payload}`).then(written => {
+					if (written.kind === 'written' || worker !== child) return;
 					const stderr = workerStderr.trim();
 					shutdownWorker();
 					// The pipe to the worker refused the request: the worker is gone,
 					// which is no failure to reach the server.
-					resolve(
-						failed(
-							stderr
-								? classifyRexErrorMessage(method, stderr)
-								: transportFailure(
-										method,
-										'closed',
-										`rex worker exited (${error instanceof Error ? error.message : String(error)})`,
-									),
-						),
+					failAllPending(
+						stderr || `rex worker exited (${written.error.message})`,
 					);
-				}
+				});
 			});
 		},
 

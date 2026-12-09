@@ -14,9 +14,11 @@ import {
 	startDetached,
 	startProcess,
 	textChunks,
+	writeStdin,
 	type ProcessOutcome,
 } from './subprocess.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
+import {teardown} from '../test/helpers/teardown.ts';
 
 const moduleUrl = new URL('subprocess.ts', import.meta.url).href;
 // How ps marks a session leader in a process's state, on Linux and macOS
@@ -434,6 +436,51 @@ test('a character split between two writes is read whole', async () => {
 	for await (const chunk of textChunks(started.process.stdout))
 		chunks.push(chunk);
 	expect(chunks.join('')).toBe('é');
+});
+
+test("a write to a child's stdin reaches it, and one to a child that closed its stdin says so", async () => {
+	const reader = startProcess('/bin/sh', ['-c', 'head -n 1'], {
+		stdin: 'pipe',
+		stdout: 'pipe',
+	});
+	if (reader.kind !== 'started') throw new Error(reader.kind);
+	expect(await writeStdin(reader.process.stdin, 'line\n')).toEqual({
+		kind: 'written',
+	});
+	let read = '';
+	for await (const chunk of textChunks(reader.process.stdout)) read += chunk;
+	expect(read).toBe('line\n');
+
+	const marker = path.join(tempDir('pappardelle-subprocess-stdin-'), 'closed');
+	const closer = startProcess(
+		'/bin/sh',
+		['-c', 'exec 0<&-; : > "$1"; exec sleep 30', 'sh', marker],
+		{stdin: 'pipe'},
+	);
+	if (closer.kind !== 'started') throw new Error(closer.kind);
+	teardown(() => closer.process.kill());
+	await until(() => fs.existsSync(marker), {what: 'the child to close stdin'});
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown) => unhandled.push(reason);
+	process.on('unhandledRejection', onUnhandled);
+	try {
+		const {stdin} = closer.process;
+		const writes = await Promise.all([
+			writeStdin(stdin, 'a\n'),
+			writeStdin(stdin, 'b\n'),
+			// More than a pipe holds, which Bun leaves queued.
+			writeStdin(stdin, 'x'.repeat(1 << 20)),
+		]);
+		expect(writes.map(written => written.kind)).toEqual([
+			'closed',
+			'closed',
+			'closed',
+		]);
+		await Bun.sleep(20);
+		expect(unhandled).toEqual([]);
+	} finally {
+		process.off('unhandledRejection', onUnhandled);
+	}
 });
 
 test('a stream that fails is one failure, the one its reader is given', async () => {

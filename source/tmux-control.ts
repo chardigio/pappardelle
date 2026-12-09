@@ -1,4 +1,4 @@
-import {startProcess, textChunks} from './subprocess.ts';
+import {startProcess, textChunks, writeStdin} from './subprocess.ts';
 import type {TmuxResult} from './tmux-result.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
@@ -134,14 +134,12 @@ export class TmuxControlClient {
 		return new Promise((resolve, reject) => {
 			this.pending.push({resolve, reject, output: []});
 			this.hold(true);
-			try {
-				child.stdin.write(
-					`${command} ; display-message -p ${quoteTmuxArgument(REPLY_END)}\n`,
-				);
-				void Promise.resolve(child.stdin.flush()).catch(this.lost);
-			} catch {
-				this.lost();
-			}
+			void writeStdin(
+				child.stdin,
+				`${command} ; display-message -p ${quoteTmuxArgument(REPLY_END)}\n`,
+			).then(written => {
+				if (written.kind === 'closed') this.lost();
+			});
 		});
 	}
 
