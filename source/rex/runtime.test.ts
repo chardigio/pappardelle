@@ -283,9 +283,9 @@ test('watchReports delivers live OSC 7501 updates and reconnects after drop', as
 
 test('an explicit start replaces an agent block back at its shell, and only that', async () => {
 	const fake = fakeRex();
-	const h = harness(fake.client);
+	const h = await harness(fake.client);
 	// The launch wrapper's exit mark reached the daemon.
-	const runtime = rexRuntimeOn(
+	const runtime = await rexRuntimeOn(
 		fake.client,
 		{},
 		{
@@ -297,12 +297,9 @@ test('an explicit start replaces an agent block back at its shell, and only that
 	expect(await runtime.ensureAgent(h.space, h.start)).toEqual({
 		kind: 'started',
 	});
+	const {rex: place} = await readBackendEnv({});
 	const agentBlocks = async () => {
-		const listed = await listRepoBlocks(
-			h.space.repo,
-			readBackendEnv({}).rex,
-			fake.client,
-		);
+		const listed = await listRepoBlocks(h.space.repo, place, fake.client);
 		if (!listed.ok || listed.value.kind !== 'blocks') return [];
 		const session = fake.sessions.get(listed.value.sessionId);
 		return listed.value.entries

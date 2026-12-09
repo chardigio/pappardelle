@@ -383,7 +383,7 @@ test('a space started as it is shown is titled from the config its start read', 
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});

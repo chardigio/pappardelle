@@ -174,7 +174,7 @@ export function rexRuntime(deps: {
 					!agentRuns(
 						agentFactsOf(
 							block,
-							withProgramForeground(process),
+							withProgramForeground(process, await programListing([process])),
 							[],
 							await readDaemonReport(space.key, block.block_id, process),
 						),
