@@ -583,12 +583,10 @@ async function isSpaceValue(
 	// the subshell.
 	const freshDir = /^\$\(\s*mktemp(?:\s+[^\s;&|$`()]+)*\s*\)$/.test(value);
 	// An unquoted $D splits on whitespace, so "/tmp/q-a /home" is two targets.
+	if (match[2]) return false;
+	if (freshDir) return true;
 	return (
-		!match[2] &&
-		(freshDir ||
-			(!/\s/.test(value) &&
-				value.startsWith('/') &&
-				(await placeOf(value, policy)).kind === 'approve'))
+		!/\s/.test(value) && value.startsWith('/') && approvedPlace(value, policy)
 	);
 }
 
@@ -697,6 +695,14 @@ export function isAgentConfig(relative: string): boolean {
 	);
 }
 
+async function approvedPlace(
+	target: string,
+	policy: ApprovalPolicy,
+): Promise<boolean> {
+	const verdict = await placeOf(target, policy);
+	return verdict.kind === 'approve';
+}
+
 /**
  * Whether an absolute path is inside the space, or why not. A glob in its
  * last component is matched as a name, which holds for a glob that could
@@ -784,7 +790,11 @@ async function isolatedTmux(
 	const real = await resolveReal(socketPath, policy);
 	for (const root of policy.roots) {
 		const relative = below(real, await resolveReal(root, policy));
-		if (relative !== null && relative.startsWith('q-') && relative.includes('/'))
+		if (
+			relative !== null &&
+			relative.startsWith('q-') &&
+			relative.includes('/')
+		)
 			return true;
 	}
 
@@ -1302,7 +1312,7 @@ export async function checkApproval(
 				!['|', '||', '&'].includes(next ?? '') &&
 				paths?.length === 1 &&
 				// Into agent config too, so a write from there is still placed.
-				((await placeOf(paths[0]!, policy)).kind === 'approve' ||
+				((await approvedPlace(paths[0]!, policy)) ||
 					(policy.worktree !== null &&
 						below(path.posix.normalize(paths[0]!), policy.worktree) !== null))
 					? path.posix.normalize(paths[0]!)

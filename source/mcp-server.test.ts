@@ -399,11 +399,11 @@ test("only the session's successful space_watch results reach its wake-ups", asy
 
 test('only the first session in the main pane wakes the sous-chef, until it ends', async () => {
 	const root = tempDir('papp-wake-lock-');
-	const sousChef = (await claimSousChefWake(root, 'repo'));
+	const sousChef = await claimSousChefWake(root, 'repo');
 	expect(sousChef).not.toBeNull();
-	expect((await claimSousChefWake(root, 'repo'))).toBeNull();
-	expect((await claimSousChefWake(root, 'other'))).not.toBeNull();
+	expect(await claimSousChefWake(root, 'repo')).toBeNull();
+	expect(await claimSousChefWake(root, 'other')).not.toBeNull();
 	// A sous-chef that died without releasing it hands it over.
-	expect((await claimSousChefWake(root, 'repo', () => false))).not.toBeNull();
+	expect(await claimSousChefWake(root, 'repo', () => false)).not.toBeNull();
 	await sousChef!.release();
 });

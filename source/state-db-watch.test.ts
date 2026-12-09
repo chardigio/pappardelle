@@ -106,7 +106,11 @@ test('a process that exits while its bell is being written still rings', async (
 		{stdout: 'ignore'},
 	);
 	await Bun.sleep(300);
-	const reader = fs.openSync(bell, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+	const reader = fs.openSync(
+		bell,
+		// eslint-disable-next-line no-bitwise -- Open flags.
+		fs.constants.O_RDONLY | fs.constants.O_NONBLOCK,
+	);
 	teardown(() => {
 		fs.closeSync(reader);
 	});

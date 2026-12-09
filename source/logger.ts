@@ -1,13 +1,6 @@
 // Logging system for Pappardelle
 import {Buffer} from 'node:buffer';
-import {
-	close,
-	fstat,
-	mkdirSync,
-	open,
-	openSync,
-	writeSync,
-} from 'node:fs';
+import {close, fstat, mkdirSync, open, openSync, writeSync} from 'node:fs';
 import {mkdir, readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
@@ -216,7 +209,7 @@ export function createLogSink({
 			return;
 		}
 
-		const sizeBefore = (await fstatAsync(fd)).size;
+		const {size: sizeBefore} = await fstatAsync(fd);
 		// The write runs on the event loop, so a backlog goes out a bounded piece
 		// per turn instead of holding up a frame.
 		let lines = 0;
@@ -241,7 +234,8 @@ export function createLogSink({
 			// beyond that stay queued. Writing the ones before it again could
 			// write a line twice, so they count as dropped, and the file may end
 			// in half a line.
-			const grown = (await fstatAsync(fd)).size - sizeBefore;
+			const {size: sizeAfter} = await fstatAsync(fd);
+			const grown = sizeAfter - sizeBefore;
 			let unknown = 0;
 			let start = prefix.length;
 			while (unknown < lines && start < grown) {

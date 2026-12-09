@@ -63,14 +63,18 @@ test('a launch gets a fresh token in two private one-shot files, and the record 
 		// eslint-disable-next-line no-bitwise -- Permission bits.
 		expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
 	}
-	expect((await readOneShot(launch.tokenFile))).toBe(launch.token);
+	expect(await readOneShot(launch.tokenFile)).toBe(launch.token);
 	expect(existsSync(launch.tokenFile)).toBe(false);
 	expect(readFileSync(launch.restoreFile!, 'utf8')).toBe(
 		'/repo/sub\nclaude\n--resume\nx\n',
 	);
 	expect(
-		(await preparePaneLaunch({...deps, exists: async () => true}, 'k', agent, '/repo'))!
-			.token,
+		(await preparePaneLaunch(
+			{...deps, exists: async () => true},
+			'k',
+			agent,
+			'/repo',
+		))!.token,
 	).not.toBe(launch.token);
 });
 
@@ -107,8 +111,12 @@ test('the records stay until the pane exists, and a launch that made none keeps 
 test('a reported directory that is gone means no restore; one read from the process falls back', async () => {
 	const gone = await withRecords(record());
 	expect(
-		(await preparePaneLaunch({...gone.deps, exists: async () => false}, 'k', agent, '/repo'))!
-			.restoreFile,
+		(await preparePaneLaunch(
+			{...gone.deps, exists: async () => false},
+			'k',
+			agent,
+			'/repo',
+		))!.restoreFile,
 	).toBeUndefined();
 	const fromProcess = await withRecords(record({cwdSource: 'process'}));
 	expect(
@@ -139,11 +147,15 @@ test('a reported directory that is gone means no restore; one read from the proc
 test("root gets no token and restores nothing, and another user's record never restores", async () => {
 	const {deps} = await withRecords(record({uid: 777}));
 	expect(
-		(await preparePaneLaunch({...deps, uid: 0}, 'k', agent, '/repo')),
+		await preparePaneLaunch({...deps, uid: 0}, 'k', agent, '/repo'),
 	).toBeUndefined();
 	expect(
-		(await preparePaneLaunch({...deps, exists: async () => true}, 'k', agent, '/repo'))!
-			.restoreFile,
+		(await preparePaneLaunch(
+			{...deps, exists: async () => true},
+			'k',
+			agent,
+			'/repo',
+		))!.restoreFile,
 	).toBeUndefined();
 });
 

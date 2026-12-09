@@ -516,17 +516,22 @@ test('log sink writes a backlog a bounded piece per event-loop turn', async () =
 	const file = path.join(dir, 'pappardelle-2026-10-05.log');
 	const growth: number[] = [];
 	let size = 0;
-	for (let turn = 0; turn < 30; turn++) {
+	let settled = false;
+	const settling = sink.settle().then(() => {
+		settled = true;
+	});
+	for (;;) {
 		await new Promise(resolve => {
 			setImmediate(resolve);
 		});
 		const grown = existsSync(file) ? statSync(file).size : 0;
 		growth.push(grown - size);
 		size = grown;
+		if (settled) break;
 	}
 
-	await sink.settle();
-	expect(size).toBe(statSync(file).size);
+	await settling;
+	expect(growth.filter(grown => grown > 0).length).toBeGreaterThan(1);
 	expect(Math.max(...growth)).toBeLessThanOrEqual(1000);
 	expect(messages(readLogLines(dir))).toStrictEqual(expected);
 });
