@@ -68,6 +68,7 @@ import {cliSpaceKey} from './cli-space-key.ts';
 import {buildSpawnEnv} from './spawn-env.ts';
 import {
 	readCommitSha,
+	readInstalledVersion,
 	resolveDisplayVersion,
 	safeCheckForUpdate,
 } from './update-check.ts';
@@ -79,6 +80,7 @@ import {
 	runCloseTeardown,
 } from './close-command.ts';
 import {
+	CLI_HELP,
 	CliUsageError,
 	parseCli,
 	parseSendArgs,
@@ -158,7 +160,7 @@ async function resolveCliSpaceKey(rawKey: string): Promise<string> {
 	process.exit(1);
 }
 
-// Dispatched before meow so that `--field x` and `--field=x` both parse, and
+// Dispatched before parseCli so that `--field x` and `--field=x` both parse, and
 // so that a mistyped verb exits instead of being read as a prompt.
 if (process.argv[2] === 'space') {
 	const {runSpaceCommand, defaultSpaceCommandDeps} =
@@ -175,7 +177,7 @@ if (process.argv[2] === 'space') {
 	);
 }
 
-// Dispatched before meow for the same reasons as `space`.
+// Dispatched before parseCli for the same reasons as `space`.
 if (process.argv[2] === 'agent-profile') {
 	const {runAgentProfileCommand, defaultAgentProfileCommandDeps} =
 		await import('./agent-profile-command.ts');
@@ -187,7 +189,7 @@ if (process.argv[2] === 'agent-profile') {
 	);
 }
 
-// Dispatched before meow, which would read the wrapped command's flags
+// Dispatched before parseCli, which would read the wrapped command's flags
 // (including --help) as Pappardelle's own.
 if (process.argv[2] === 'companion') {
 	const companionArgv = process.argv.slice(3);
@@ -249,7 +251,7 @@ async function terminalBackend(
 	);
 }
 
-// Dispatched before meow for the same reason as `companion`: their flags
+// Dispatched before parseCli for the same reason as `companion`: their flags
 // (--keys, --message) would otherwise be read as Pappardelle's own.
 if (isSuperviseVerb(process.argv[2])) {
 	await checkConfig();
@@ -276,16 +278,23 @@ const cli = (() => {
 	}
 })();
 
-// meow only auto-prints help when --help is the sole argument, so
-// `pappardelle list --help`, `pappardelle --help list`, and `pappardelle STE-20 -h`
-// reach here. Handle them before config checks or TUI/idow dispatch.
-const rawFlags = cli.flags as Record<string, unknown>;
-if ((rawFlags['help'] || rawFlags['h']) && cli.input[0] !== 'send') {
-	cli.showHelp(0);
+if (cli.flags.version) {
+	console.log(
+		(await readInstalledVersion(path.join(installationRoot, 'package.json'))) ??
+			'',
+	);
+	process.exit(0);
+}
+
+// Before config checks or TUI/idow dispatch, so `pappardelle list --help`,
+// `pappardelle --help list` and `pappardelle STE-20 -h` print it too.
+if (cli.flags.help) {
+	console.log(CLI_HELP);
+	process.exit(0);
 }
 
 // Neither restart nor update takes positional arguments; reject extra words
-// here (after meow parses flags in any order) so `--yes restart extra` cannot
+// here (after parseCli reads flags in any order) so `--yes restart extra` cannot
 // fall through to the new-issue prompt branch.
 const unexpectedArgs = unexpectedSubcommandArgs(cli.input);
 if (unexpectedArgs !== null) {
