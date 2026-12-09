@@ -89,11 +89,9 @@ export const systemProcesses: ProcessInspector = {
 		// On Linux CI a listing taken while a pane's terminal was torn down
 		// came back empty now and then, which left a hung-up program running.
 		for (let attempt = 1; ; attempt++) {
-			const result = runProcessSync(
-				'ps',
-				['-A', '-o', PS_COLUMNS],
-				{env: {...process.env, LC_ALL: 'C'}},
-			);
+			const result = runProcessSync('ps', ['-A', '-o', PS_COLUMNS], {
+				env: {...process.env, LC_ALL: 'C'},
+			});
 			if (succeeded(result)) return parsePsListing(result.stdout);
 			log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
 			if (attempt === PS_ATTEMPTS) return new Map();
@@ -118,11 +116,9 @@ export const systemProcesses: ProcessInspector = {
 
 /** When `pid` started, as ProcessInfo has it, or undefined when ps did not list it. */
 export async function processStarted(pid: number): Promise<string | undefined> {
-	const result = await runProcess(
-		'ps',
-		['-o', PS_COLUMNS, '-p', String(pid)],
-		{env: {...process.env, LC_ALL: 'C'}},
-	);
+	const result = await runProcess('ps', ['-o', PS_COLUMNS, '-p', String(pid)], {
+		env: {...process.env, LC_ALL: 'C'},
+	});
 	return succeeded(result)
 		? parsePsListing(result.stdout).get(pid)?.started
 		: undefined;
