@@ -507,7 +507,7 @@ test('a space that cannot be recorded fails the script that asked, before it sta
 });
 
 test('a watch hears the open spaces change, and nothing for a space still being set up', async () => {
-	const {stateDir} = testState();
+	const {stateDir} = await testState();
 	const dbPath = stateDbPath(stateDir);
 	const rail = registryAs(dbPath, 'repo', ME, () => true);
 	const cli = registryAs(dbPath, 'repo', ALIVE, () => true);

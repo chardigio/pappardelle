@@ -12,6 +12,8 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {buildAgentResumeCommand, buildShellLaunchArgs} from './agent-launch.ts';
 import {DEFAULT_RESOLVED_AGENT_PROFILE} from './config.ts';
+import {runProcess} from './subprocess.ts';
+import {tmuxResult} from './tmux-result.ts';
 import {killSpaceSessions} from './tmux.ts';
 
 const execFileAsync = promisify(execFile);
@@ -43,7 +45,7 @@ tmuxTest(
 			spawnSync('pkill', ['-f', agent]);
 		});
 
-		const state = testTmuxState();
+		const state = await testTmuxState();
 		await state.daos.spaceIdentities.record({
 			repo: state.repo,
 			key: 'STA-1',
@@ -83,7 +85,13 @@ tmuxTest(
 
 		expect(
 			await killSpaceSessions('STA-1', {
-				run: async args => tmux(...args.slice(2)),
+				run: async args =>
+					tmuxResult(
+						await runProcess('tmux', ['-S', socket, ...args.slice(2)], {
+							env: {...process.env, TMUX: ''},
+							timeoutMs: 5000,
+						}),
+					),
 			}),
 		).toEqual({kind: 'killed'});
 		await delay(1000);
