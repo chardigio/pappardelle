@@ -17,7 +17,7 @@ const policy: ApprovalPolicy = {
 	shared: [],
 	scratchpad: '-worktree',
 	defaultBranch: 'main',
-	realpath: target => target,
+	realpath: async target => target,
 };
 
 function agyHarness(

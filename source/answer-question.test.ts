@@ -139,7 +139,7 @@ function harness(
 			shared: [],
 			scratchpad: '-repo',
 			defaultBranch: null,
-			realpath: target => target,
+			realpath: async target => target,
 		}),
 		holds: () => ({
 			save: async () => undefined,

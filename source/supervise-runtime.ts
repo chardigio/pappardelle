@@ -2,7 +2,7 @@
 // timers and environment. Read once here, so the verbs stay testable.
 
 import {postToSession, sessionInboxFromEnv} from './session-inbox.ts';
-import {realpathSync} from 'node:fs';
+import {realpath} from 'node:fs/promises';
 import {homedir, tmpdir, userInfo} from 'node:os';
 import path from 'node:path';
 import {inferAgyModel, parseAgyQuota} from './agent-screen.ts';
@@ -255,7 +255,7 @@ async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
 		]),
 		scratchpad: (worktree ?? getMainRepoRoot()).replaceAll(/[^\w-]/g, '-'),
 		defaultBranch: worktree ? defaultBranch(worktree) : null,
-		realpath: target => realpathSync(target),
+		realpath: async target => realpath(target),
 	};
 }
 
