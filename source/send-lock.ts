@@ -3,7 +3,7 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import type {SpaceRef} from './backend-port.ts';
 import {pathSegment} from './program-status-monitor.ts';
-import {processIsAlive} from './tui-marker.ts';
+import {isPidAlive} from './file-lock.ts';
 
 export class SendLockTimeout extends Error {}
 
@@ -38,7 +38,7 @@ export async function withSendLock<T>(
 	options: SendLockOptions,
 ): Promise<T> {
 	const dir = options.dir ?? path.join(homedir(), '.pappardelle', 'send-locks');
-	const isAlive = options.isAlive ?? processIsAlive;
+	const isAlive = options.isAlive ?? isPidAlive;
 	const now = options.now ?? Date.now;
 	const file = path.join(
 		dir,

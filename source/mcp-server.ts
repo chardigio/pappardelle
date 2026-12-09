@@ -47,6 +47,7 @@ import {
 	DEFAULT_REPO_STATE_ROOT,
 	sousChefWakeLockPath,
 	tryPidLock,
+	type HolderRuns,
 } from './tui-marker.ts';
 
 export type CliResult = {code: number | null; stdout: string; stderr: string};
@@ -281,11 +282,11 @@ const spawnCli =
 export async function claimSousChefWake(
 	repoStateRoot: string,
 	repo: string,
-	isAlive?: (pid: number) => boolean,
+	runs?: HolderRuns,
 ): Promise<{release: () => Promise<void>} | null> {
 	const lock = await tryPidLock(
 		sousChefWakeLockPath(repoStateRoot, repo),
-		isAlive,
+		runs,
 	);
 	if (lock.held) return lock;
 	if (lock.error)
