@@ -1,0 +1,70 @@
+struct winsize { unsigned short row, col, xpixel, ypixel; };
+int openpty(int *, int *, char *, void *, struct winsize *);
+int ioctl(int, unsigned long, ...);
+int fork(void);
+int setsid(void);
+int dup2(int, int);
+int close(int);
+int execvp(const char *, char *const[]);
+#if defined(__APPLE__)
+/* A macOS shared library cannot link environ itself; only executables can. */
+char ***_NSGetEnviron(void);
+#define environ (*_NSGetEnviron())
+#else
+extern char **environ;
+#endif
+void _exit(int);
+int waitpid(int, int *, int);
+void *signal(int, void *);
+int sigprocmask(int, const void *, void *);
+#if defined(__APPLE__)
+#define GET_SIZE 0x40087468UL
+#define SET_SIZE 0x80087467UL
+#define TAKE_TTY 0x20007461UL
+#define SET_MASK 3
+#else
+#define GET_SIZE 0x5413UL
+#define SET_SIZE 0x5414UL
+#define TAKE_TTY 0x540EUL
+#define SET_MASK 2
+#endif
+int pty_open(int *master, int *slave, char *name, unsigned short *size) {
+	struct winsize w = {size[0], size[1], size[2], size[3]};
+	return openpty(master, slave, name, 0, &w);
+}
+int pty_get_size(int fd, unsigned short *size) {
+	struct winsize w;
+	int rc = ioctl(fd, GET_SIZE, &w);
+	size[0] = w.row; size[1] = w.col; size[2] = w.xpixel; size[3] = w.ypixel;
+	return rc;
+}
+int pty_set_size(int fd, unsigned short *size) {
+	struct winsize w = {size[0], size[1], size[2], size[3]};
+	return ioctl(fd, SET_SIZE, &w);
+}
+/* Between fork and exec the child makes only async-signal-safe calls. */
+int pty_spawn(int master, int slave, char *const argv[], char **envp) {
+	int pid = fork();
+	if (pid != 0) return pid;
+	/* Bun ignores SIGPIPE, and an exec keeps what is ignored or blocked, so
+	   'yes | head' would end in write errors. Big enough for any sigset_t. */
+	unsigned char none[128] = {0};
+	for (int sig = 1; sig < 32; sig++) signal(sig, 0);
+	sigprocmask(SET_MASK, none, 0);
+	setsid();
+	ioctl(slave, TAKE_TTY, 0);
+	dup2(slave, 0); dup2(slave, 1); dup2(slave, 2);
+	if (slave > 2) close(slave);
+	close(master);
+	if (envp) environ = envp;
+	execvp(argv[0], argv);
+	_exit(127);
+	return -1;
+}
+/* The exit status once the child has exited, or -1 while it runs. */
+int pty_reap(int pid) {
+	int status = 0;
+	if (waitpid(pid, &status, 1) != pid) return -1;
+	if ((status & 0x7f) == 0) return (status >> 8) & 0xff;
+	return 128 + (status & 0x7f);
+}

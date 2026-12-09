@@ -10,12 +10,19 @@ const testDir = () => tempDir('install-update-test-');
 // A coworker who presses `U` on an unsupported runtime used to see Pappardelle quit with
 // no message: the installer stopped at its Bun check, and the TUI killed its
 // tmux session (and the error text) right after. These tests pin the three
-// parts of the fix: the installer finds or installs a Bun that meets the
-// floor, it never deletes a working install before the new one builds, and
-// the `U` wrapper keeps failures visible.
+// parts of the fix: the installer finds or installs the pinned Bun, it never
+// deletes a working install before the new one builds, and the `U` wrapper
+// keeps failures visible.
 
 const root = path.join(import.meta.dirname, '..');
 const installSh = path.join(root, 'install.sh');
+const pinnedRevision = /^BUN_REVISION=(\w+)$/m.exec(
+	fs.readFileSync(installSh, 'utf8'),
+)![1]!;
+const pinnedVersion = /^BUN_VERSION=(\S+)$/m.exec(
+	fs.readFileSync(installSh, 'utf8'),
+)![1]!;
+const otherRevision = '38afee6c8';
 
 // Only these tools are on PATH, so a real bun on the test machine (or the CI
 // runner) can never satisfy find_bun by accident.
@@ -61,22 +68,21 @@ function toolsDir(): string {
 	return dir;
 }
 
-// Answers the two questions install.sh asks a bun (`-p` with execPath or the
-// major version, and `--version`) without running JavaScript.
-function fakeBunScript(version: string): string {
+// Answers the questions install.sh asks a bun (`-p` with execPath or its
+// revision) without running JavaScript.
+function fakeBunScript(revision: string): string {
 	return `#!/bin/bash
 case "$*" in
 	*-p*execPath*) echo "$0" ;;
-	*-p*) echo "${version.split('.')[0]!}" ;;
-	--version) echo "${version}" ;;
+	*-p*Bun.revision*) echo "${revision}" ;;
 esac
 `;
 }
 
-function writeFakeBun(dir: string, version: string): string {
+function writeFakeBun(dir: string, revision: string): string {
 	fs.mkdirSync(dir, {recursive: true});
 	const bunPath = path.join(dir, 'bun');
-	fs.writeFileSync(bunPath, fakeBunScript(version), {mode: 0o755});
+	fs.writeFileSync(bunPath, fakeBunScript(revision), {mode: 0o755});
 	return bunPath;
 }
 
@@ -103,31 +109,41 @@ function runInstallFunction(
 	};
 }
 
-function platformSuffix(): string {
+function platformPackage(): string {
 	const osName = process.platform === 'darwin' ? 'darwin' : 'linux';
 	const arch = process.arch === 'arm64' ? 'aarch64' : 'x64-baseline';
-	return `${osName}-${arch}`;
+	return `bun-${osName}-${arch}`;
 }
 
-// A local stand-in for the pinned official Bun release, served over
-// file:// so the test never touches the network.
-function fakeBunDist(options: {corruptChecksum?: boolean} = {}): string {
-	const dist = testDir();
-	const name = `bun-${platformSuffix()}`;
+// A local stand-in for the npm registry, served over file:// so the test
+// never touches the network, and the digest to pin for its package.
+function fakeBunRegistry(): {url: string; tarball: string; sha256: string} {
+	const registry = testDir();
+	const name = platformPackage();
 	const build = testDir();
-	writeFakeBun(path.join(build, name), '1.4.4');
-	const tarball = `${name}.zip`;
-	spawnSync('zip', ['-qr', path.join(dist, tarball), name], {cwd: build});
-	const hash = options.corruptChecksum
-		? '0'.repeat(64)
-		: new Bun.CryptoHasher('sha256')
-				.update(fs.readFileSync(path.join(dist, tarball)))
-				.digest('hex');
-	fs.writeFileSync(
-		path.join(dist, 'SHASUMS256.txt'),
-		`${'1'.repeat(64)}  bun-v1.4.4-aix-ppc64.tar.gz\n${hash}  ${tarball}\n`,
+	writeFakeBun(path.join(build, 'package', 'bin'), pinnedRevision);
+	const tarball = path.join(
+		registry,
+		'@oven',
+		name,
+		'-',
+		`${name}-${pinnedVersion}.tgz`,
 	);
-	return `file://${dist}`;
+	fs.mkdirSync(path.dirname(tarball), {recursive: true});
+	spawnSync('tar', ['-czf', tarball, 'package'], {cwd: build});
+	return {
+		url: `file://${registry}`,
+		tarball,
+		sha256: new Bun.CryptoHasher('sha256')
+			.update(fs.readFileSync(tarball))
+			.digest('hex'),
+	};
+}
+
+// install.sh pins the real packages' digests; the fake registry's are pinned
+// in their place.
+function installPrivateBun(sha256: string): string {
+	return `bun_package_sha256() { echo ${sha256}; }; install_private_bun`;
 }
 
 // ============================================================================
@@ -137,8 +153,8 @@ function fakeBunDist(options: {corruptChecksum?: boolean} = {}): string {
 test('find_bun prefers the bun the TUI passes over a stale PATH bun', () => {
 	const home = testDir();
 	const tools = toolsDir();
-	writeFakeBun(tools, '1.3.0');
-	const tuiBun = writeFakeBun(path.join(testDir(), 'bin'), '1.4.4');
+	writeFakeBun(tools, otherRevision);
+	const tuiBun = writeFakeBun(path.join(testDir(), 'bin'), pinnedRevision);
 
 	const result = runInstallFunction('find_bun', {
 		HOME: home,
@@ -153,8 +169,11 @@ test('find_bun prefers the bun the TUI passes over a stale PATH bun', () => {
 test('find_bun finds the standard user install after a stale PATH runtime', () => {
 	const home = testDir();
 	const tools = toolsDir();
-	writeFakeBun(tools, '1.3.0');
-	const installed = writeFakeBun(path.join(home, '.bun', 'bin'), '1.4.4');
+	writeFakeBun(tools, otherRevision);
+	const installed = writeFakeBun(
+		path.join(home, '.bun', 'bin'),
+		pinnedRevision,
+	);
 	const result = runInstallFunction('find_bun', {HOME: home, PATH: tools});
 	expect(result.status, `stderr: ${result.stderr}`).toBe(0);
 	expect(result.stdout.trim()).toBe(installed);
@@ -190,10 +209,11 @@ test('find_bun ignores the bunfig.toml preload of the directory it runs from', (
 	expect(result.stdout.trim()).toBe(fs.realpathSync(process.execPath));
 });
 
-test('find_bun fails when no bun meets the floor', () => {
+test('find_bun fails when no bun is the pinned build', () => {
 	const home = testDir();
 	const tools = toolsDir();
-	writeFakeBun(tools, '1.3.0');
+	writeFakeBun(tools, otherRevision);
+	writeFakeBun(path.join(home, '.bun', 'bin'), otherRevision);
 
 	const result = runInstallFunction('find_bun', {HOME: home, PATH: tools});
 
@@ -208,14 +228,15 @@ test('find_bun fails when no bun meets the floor', () => {
 test('install_private_bun installs a verified bun that find_bun then uses', () => {
 	const home = testDir();
 	const tools = toolsDir();
-	writeFakeBun(tools, '1.3.0');
+	writeFakeBun(tools, otherRevision);
+	const registry = fakeBunRegistry();
 	const env = {
 		HOME: home,
 		PATH: tools,
-		PAPPARDELLE_BUN_DIST_URL: fakeBunDist(),
+		PAPPARDELLE_BUN_REGISTRY_URL: registry.url,
 	};
 
-	const installed = runInstallFunction('install_private_bun', env);
+	const installed = runInstallFunction(installPrivateBun(registry.sha256), env);
 	expect(installed.status, `stderr: ${installed.stderr}`).toBe(0);
 	const privateBun = path.join(home, '.pappardelle', 'bun', 'current', 'bun');
 	expect(installed.stdout.trim()).toBe(privateBun);
@@ -232,35 +253,56 @@ test('install_private_bun installs a verified bun that find_bun then uses', () =
 test('install_private_bun refuses a checksum mismatch and keeps an earlier private bun', () => {
 	const home = testDir();
 	const tools = toolsDir();
-	const good = runInstallFunction('install_private_bun', {
+	const registry = fakeBunRegistry();
+	const env = {
 		HOME: home,
 		PATH: tools,
-		PAPPARDELLE_BUN_DIST_URL: fakeBunDist(),
-	});
+		PAPPARDELLE_BUN_REGISTRY_URL: registry.url,
+	};
+	const good = runInstallFunction(installPrivateBun(registry.sha256), env);
 	expect(good.status, `stderr: ${good.stderr}`).toBe(0);
 	const current = path.join(home, '.pappardelle', 'bun', 'current');
 	const before = fs.readlinkSync(current);
 
-	const bad = runInstallFunction('install_private_bun', {
-		HOME: home,
-		PATH: tools,
-		PAPPARDELLE_BUN_DIST_URL: fakeBunDist({corruptChecksum: true}),
-	});
+	const bad = runInstallFunction(installPrivateBun('0'.repeat(64)), env);
 
 	expect(bad.status).not.toBe(0);
 	expect(bad.stderr.includes('Checksum mismatch')).toBe(true);
 	expect(fs.readlinkSync(current)).toBe(before);
 });
 
+test('install_private_bun refuses a download that is not the pinned build', () => {
+	const home = testDir();
+	const registry = fakeBunRegistry();
+	const build = testDir();
+	writeFakeBun(path.join(build, 'package', 'bin'), otherRevision);
+	spawnSync('tar', ['-czf', registry.tarball, 'package'], {cwd: build});
+	const sha256 = new Bun.CryptoHasher('sha256')
+		.update(fs.readFileSync(registry.tarball))
+		.digest('hex');
+
+	const result = runInstallFunction(installPrivateBun(sha256), {
+		HOME: home,
+		PATH: toolsDir(),
+		PAPPARDELLE_BUN_REGISTRY_URL: registry.url,
+	});
+
+	expect(result.status).not.toBe(0);
+	expect(fs.existsSync(path.join(home, '.pappardelle', 'bun', 'current'))).toBe(
+		false,
+	);
+});
+
 test('install_private_bun removes the private bun it replaces', () => {
 	const home = testDir();
+	const registry = fakeBunRegistry();
 	const env = {
 		HOME: home,
 		PATH: toolsDir(),
-		PAPPARDELLE_BUN_DIST_URL: fakeBunDist(),
+		PAPPARDELLE_BUN_REGISTRY_URL: registry.url,
 	};
 	for (let run = 0; run < 2; run++) {
-		const result = runInstallFunction('install_private_bun', env);
+		const result = runInstallFunction(installPrivateBun(registry.sha256), env);
 		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
 	}
 
@@ -273,19 +315,21 @@ test('install_private_bun removes the private bun it replaces', () => {
 	]);
 });
 
-test('install_private_bun names the archive URL when its download fails', () => {
-	const dist = fakeBunDist();
-	fs.rmSync(new URL(`${dist}/bun-${platformSuffix()}.zip`));
-	const result = runInstallFunction('install_private_bun', {
+test('install_private_bun names the package URL when its download fails', () => {
+	const registry = fakeBunRegistry();
+	fs.rmSync(registry.tarball);
+	const result = runInstallFunction(installPrivateBun(registry.sha256), {
 		HOME: testDir(),
 		PATH: toolsDir(),
-		PAPPARDELLE_BUN_DIST_URL: dist,
+		PAPPARDELLE_BUN_REGISTRY_URL: registry.url,
 	});
 
 	expect(result.status).not.toBe(0);
-	expect(result.stderr.includes(`${dist}/bun-${platformSuffix()}.zip`)).toBe(
-		true,
-	);
+	expect(
+		result.stderr.includes(
+			`${registry.url}/@oven/${platformPackage()}/-/${platformPackage()}-${pinnedVersion}.tgz`,
+		),
+	).toBe(true);
 });
 
 // ============================================================================

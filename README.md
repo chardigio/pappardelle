@@ -1,7 +1,7 @@
 # 🦀🍝🦀 Pappardelle 🦀🍝🦀
 
 [![Test](https://github.com/chardigio/pappardelle/actions/workflows/test.yml/badge.svg)](https://github.com/chardigio/pappardelle/actions/workflows/test.yml)
-[![Bun](https://img.shields.io/badge/bun-%3E%3D1.4.4-brightgreen)](https://bun.sh/)
+[![Bun](https://img.shields.io/badge/bun-1.4.6--canary.1%2B2afc49586-orange)](https://bun.sh/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A TUI for multi-clauding without losing your marbles.
@@ -531,7 +531,8 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 | Tool                                                                   | Required   | Install                                                                                                           |
 | ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                                         |
+| Bun canary 1.4.6-canary.1+2afc49586                                    | Build only | `install.sh` downloads it; `mise install` in a clone                                                              |
+| A C compiler (`cc`)                                                    | Build only | `build-essential` on Debian and Ubuntu, `xcode-select --install` on macOS                                         |
 | git                                                                    | Yes        | `brew install git`                                                                                                |
 | tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
 | jq                                                                     | Yes        | `brew install jq`                                                                                                 |
@@ -566,10 +567,13 @@ cd pappardelle
 
 `install.sh` typechecks and builds the clone, then copies the build, scripts and plugin to `~/.pappardelle/local/` and runs Pappardelle from there. Later builds in the clone don't reach running spaces until you run `install.sh` again, and you can remove a worktree you installed from. The previous install is kept at `~/.pappardelle/local.previous/`. Processes that are already running (agents' MCP servers, pane monitors, the status daemon and the TUI) keep the binary they started with until they restart, but hooks, and anything those processes start after the install, use the new build.
 
-> **Compiled runtime:** release builds embed Bun, production React, and OpenTUI
-> in `dist/pappardelle`, with startup bytecode. Running the installed app requires
-> neither Node nor a separate Bun. Bun 1.4.4+ is needed to build or update; the
-> installer supplies a private, checksum-verified copy when needed. Scripts,
+> **Compiled runtime:** release builds compile Pappardelle, production React and
+> OpenTUI to machine code ahead of time, in `dist/pappardelle` with Bun's runtime
+> and `dist/pty-shim.so` beside it. Running the installed app requires neither
+> Node nor a separate Bun. Building or updating needs one Bun canary,
+> 1.4.6-canary.1+2afc49586, since no Bun release compiles ahead of time yet; the
+> installer supplies a private, checksum-verified copy when no Bun on the
+> machine is that build. Scripts,
 > hooks, and package metadata stay beside the executable. If the executable is
 > missing, run `install.sh` again to rebuild it. Updates build in a staging
 > folder, so a failed update keeps your current install.
@@ -580,7 +584,7 @@ cd pappardelle
 git clone https://github.com/chardigio/pappardelle.git
 cd pappardelle
 bun install --frozen-lockfile
-bun run build           # native executable with bytecode
+bun run build           # native executable, compiled ahead of time (needs the pinned canary: mise install)
 bun link                # makes `pappardelle` available globally
 pappardelle plugin install  # installs the plugin (skills, hooks and MCP tools) into Claude Code, Codex and agy
 ```

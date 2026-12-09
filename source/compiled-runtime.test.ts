@@ -26,6 +26,10 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 		fs.constants.COPYFILE_FICLONE,
 	);
 	fs.copyFileSync(
+		path.join(project, 'dist/pty-shim.so'),
+		path.join(install, 'dist/pty-shim.so'),
+	);
+	fs.copyFileSync(
 		path.join(project, 'package.json'),
 		path.join(install, 'package.json'),
 	);
@@ -33,6 +37,11 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 	const tmux = execFileSync('which', ['tmux'], {encoding: 'utf8'}).trim();
 	fs.symlinkSync(git, path.join(bin, 'git'));
 	fs.symlinkSync(tmux, path.join(bin, 'tmux'));
+	// The graphics proxy sets its terminal's modes with stty.
+	fs.symlinkSync(
+		execFileSync('which', ['stty'], {encoding: 'utf8'}).trim(),
+		path.join(bin, 'stty'),
+	);
 	execFileSync(git, ['init', '-q', '-b', 'main', repo]);
 	fs.writeFileSync(
 		path.join(repo, '.pappardelle.yml'),
@@ -97,6 +106,35 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 	expect(crash.status).toBe(1);
 	expect(crash.stderr).toMatch(
 		/at .*source\/program-status-monitor-cli\.ts:\d+:\d+/,
+	);
+	runTmux(
+		'new-session',
+		'-d',
+		'-s',
+		'pty',
+		'-x',
+		'80',
+		'-y',
+		'24',
+		'-c',
+		repo,
+		executable,
+		'--internal-graphics-proxy',
+		'--',
+		'/bin/sh',
+		'-c',
+		'stty size; read line; echo "got $line"; read line',
+	);
+	const ptyFrame = () => runTmux('capture-pane', '-p', '-t', '=pty:');
+	await until(() => ptyFrame().includes('24 80'), {frame: ptyFrame});
+	runTmux('send-keys', '-t', '=pty:', 'typed', 'Enter');
+	await until(() => ptyFrame().includes('got typed'), {frame: ptyFrame});
+	runTmux('send-keys', '-t', '=pty:', 'Enter');
+	await until(
+		() =>
+			spawnSync(tmux, ['-S', socket, 'has-session', '-t', '=pty'], {env})
+				.status !== 0,
+		{frame: ptyFrame},
 	);
 	runTmux(
 		'new-session',
