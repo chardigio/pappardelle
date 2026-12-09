@@ -55,7 +55,6 @@ import {
 	readBlockSize,
 	resolveRepoSession,
 	REX_TERMINAL_FLAVOR,
-	terminalBlockOptions,
 	type RexPlace,
 } from './blocks.ts';
 import {
@@ -330,17 +329,18 @@ async function enterDedicatedSession(
 					block: {
 						flavor: REX_TERMINAL_FLAVOR,
 						label: windowTitle,
-						// The rail reports itself to Rex with the token Rex gives it.
-						options: terminalBlockOptions(
-							{
-								command: launch.command,
-								reportExit: false,
-								cwd: launch.cwd,
-								env,
-							},
-							undefined,
-							{terminalToken: true},
-						),
+						// Run through the user's shell for the PATH its startup files
+						// set, as a pane's program is, but with no shell to fall back
+						// to: Rex closes the block when the TUI quits. The rail reports
+						// itself to Rex with the token Rex gives it.
+						options: {
+							shell: process.env['SHELL'] || '/bin/sh',
+							interactive: true,
+							login: false,
+							cwd: launch.cwd,
+							env,
+							command: ['/bin/sh', '-c', launch.command],
+						},
 					},
 				},
 			},
