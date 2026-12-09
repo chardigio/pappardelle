@@ -82,7 +82,28 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 		void hangUp('SIGHUP', event);
 	});
 
-await loadPty();
+/** The pane closes with this process, so the reason stays on it until a key is pressed. */
+async function showFailure(error: unknown): Promise<never> {
+	log.error(
+		'Could not load the pty library',
+		error instanceof Error ? error : undefined,
+	);
+	setTerminalModes('raw', '-echo');
+	process.stdout.write(
+		`Pappardelle could not start this pane: ${error instanceof Error ? error.message : String(error)}\r\nPress a key to close it.\r\n`,
+	);
+	await new Promise(resolve => {
+		process.stdin.once('data', resolve);
+	});
+	return finish(1);
+}
+
+try {
+	await loadPty();
+} catch (error) {
+	await showFailure(error);
+}
+
 setTerminalModes('raw', '-echo');
 
 program = new PtyProcess(
