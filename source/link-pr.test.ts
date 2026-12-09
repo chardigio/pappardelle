@@ -6,8 +6,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {testState} from '../test/helpers/state.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {linkPr, type LinkExecutor} from './link-pr.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
+
+const ok = (stdout: string) => exited(0, '', stdout);
 
 /** Stores for the repo named `workspace`, which every workspace here is in. */
 function stores() {
@@ -44,7 +47,7 @@ test('links a fork PR, preserves state, replaces repeated links and follows the 
 	git(['remote', 'add', 'origin', 'git@github.com:user/fork.git']);
 	let remoteBranch = 'published';
 	const run: LinkExecutor = async (command, args) => {
-		if (command === 'git') return git(args);
+		if (command === 'git') return ok(git(args));
 		expect(command).toBe('gh');
 		expect(args).toStrictEqual([
 			'api',
@@ -52,11 +55,13 @@ test('links a fork PR, preserves state, replaces repeated links and follows the 
 			'github.com',
 			'repos/upstream/repo/pulls/28',
 		]);
-		return JSON.stringify({
-			state: 'open',
-			number: 28,
-			head: {ref: remoteBranch, repo: {full_name: 'user/fork'}},
-		});
+		return ok(
+			JSON.stringify({
+				state: 'open',
+				number: 28,
+				head: {ref: remoteBranch, repo: {full_name: 'user/fork'}},
+			}),
+		);
 	};
 	await spaceState.write('STE-24', {profile: 'codex', pipeline: 'passing'});
 	const url = 'https://github.com/upstream/repo/pull/28';
@@ -95,14 +100,16 @@ test('links an upstream PR whose head is a fork added beside origin, and rejects
 	git(['remote', 'add', 'fork', 'git@github.com:user/fork']);
 	let head = 'user/fork';
 	const run: LinkExecutor = async (command, args) => {
-		if (command === 'git') return git(args);
+		if (command === 'git') return ok(git(args));
 		// Trimmed from `gh api repos/chardigio/pappardelle/pulls/58`.
-		return JSON.stringify({
-			base: {ref: 'main', repo: {full_name: 'upstream/repo'}},
-			head: {ref: 'published', repo: {full_name: head}},
-			number: 28,
-			state: 'open',
-		});
+		return ok(
+			JSON.stringify({
+				base: {ref: 'main', repo: {full_name: 'upstream/repo'}},
+				head: {ref: 'published', repo: {full_name: head}},
+				number: 28,
+				state: 'open',
+			}),
+		);
 	};
 	const url = 'https://github.com/upstream/repo/pull/28';
 	await linkPr(url, workspace, workspace, {...options, run});
@@ -127,23 +134,25 @@ test('GitLab nested repositories retain independent branch mappings', async () =
 		if (command === 'glab') {
 			expect(args[2]).toBe('gitlab.example.com');
 			calls.push(args.at(-1)!);
-			return JSON.stringify(
-				args.at(-1)!.includes('merge_requests')
-					? {
-							state: 'opened',
-							iid: 7,
-							source_project_id: 12,
-							source_branch: 'published',
-							web_url:
-								'https://gitlab-web.example.com/group/sub/repo/-/merge_requests/7',
-						}
-					: {path_with_namespace: 'group/sub/repo'},
+			return ok(
+				JSON.stringify(
+					args.at(-1)!.includes('merge_requests')
+						? {
+								state: 'opened',
+								iid: 7,
+								source_project_id: 12,
+								source_branch: 'published',
+								web_url:
+									'https://gitlab-web.example.com/group/sub/repo/-/merge_requests/7',
+							}
+						: {path_with_namespace: 'group/sub/repo'},
+				),
 			);
 		}
 		if (args[0] === 'config')
-			return 'remote.origin.url git@gitlab.example.com:group/sub/repo.git';
-		if (args[0] === 'rev-parse') return '/repos/workspace/.git';
-		return cwd === '/workspace' ? 'ISSUE-1' : 'local';
+			return ok('remote.origin.url git@gitlab.example.com:group/sub/repo.git');
+		if (args[0] === 'rev-parse') return ok('/repos/workspace/.git');
+		return ok(cwd === '/workspace' ? 'ISSUE-1' : 'local');
 	};
 	await spaceState.addPrLink('ISSUE-1', {
 		host: 'gitlab.example.com',
@@ -170,12 +179,14 @@ test('failed verification and unrelated source repositories do not write state',
 	const {stateDir, options} = stores();
 	const run: LinkExecutor = async command => {
 		if (command === 'gh')
-			return JSON.stringify({
-				state: 'open',
-				number: 1,
-				head: {ref: 'feature', repo: {full_name: 'other/repo'}},
-			});
-		return 'git@github.com:user/repo.git';
+			return ok(
+				JSON.stringify({
+					state: 'open',
+					number: 1,
+					head: {ref: 'feature', repo: {full_name: 'other/repo'}},
+				}),
+			);
+		return ok('git@github.com:user/repo.git');
 	};
 	expect(
 		await rejectionOf(
@@ -193,12 +204,12 @@ test('failed verification and unrelated source repositories do not write state',
 	await rejectionOf(
 		linkPr('https://github.com/user/repo/pull/1', '/workspace', '/workspace', {
 			...options,
-			async run() {
-				throw new Error('API unavailable');
-			},
+			run: async () => exited(1, 'API unavailable'),
 		}),
 	).then(error => {
-		expect(error.message).toBe('API unavailable');
+		expect(error.message).toBe(
+			'Command failed: gh api --hostname github.com repos/user/repo/pulls/1\nAPI unavailable',
+		);
 	});
 	expect(
 		fs.existsSync(path.join(stateDir, 'repos', 'workspace', 'space-state')),

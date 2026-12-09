@@ -253,7 +253,10 @@ test('a restart tmux never answered is unavailable, not a failed command', async
 		// A tmux stopped at its timeout exits with no status.
 		run: async args =>
 			args.includes('respawn-pane')
-				? {status: null, stdout: ''}
+				? {
+						status: null,
+						noStatus: {kind: 'timed-out', stdout: '', stderr: ''},
+					}
 				: tmux.runner(args),
 	});
 	expect(
@@ -264,7 +267,25 @@ test('a restart tmux never answered is unavailable, not a failed command', async
 		}),
 	).toStrictEqual({
 		kind: 'unavailable',
-		reason: 'tmux exited without a status',
+		reason: 'tmux timed out',
+	});
+});
+
+test('a listing tmux never answered is unavailable, not a space without a companion', async () => {
+	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
+	const panes = tmuxCompanionPanes({
+		identities: derived.daos.spaceIdentities,
+		run: async args =>
+			args.includes('list-sessions')
+				? {
+						status: null,
+						noStatus: {kind: 'timed-out', stdout: '', stderr: ''},
+					}
+				: tmux.runner(args),
+	});
+	expect(await panes.list(SPACE)).toStrictEqual({
+		kind: 'unavailable',
+		reason: 'tmux timed out',
 	});
 });
 

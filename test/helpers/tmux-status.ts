@@ -7,7 +7,6 @@ import type {
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import type {TmuxPlace, TmuxStatus} from '../../source/tmux-runtime.ts';
-import {tmuxError} from './process-error.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {unreachable} from './unreachable.ts';
 
@@ -21,20 +20,10 @@ export const OUTSIDE_TMUX: TmuxPlace = {
 	onDefault: false,
 };
 
-/**
- * `status.run` over a test's inner-server fake: the socket flags dropped, and
- * a call tmux would refuse thrown with its exit code, as the real one throws it.
- */
+/** `status.run` over a test's inner-server fake, with the socket flags dropped. */
 export function asyncOver(runner: OuterTmuxRunner): StatusTmuxRunner {
-	return async args => {
-		const result = runner(
-			args[0] === '-L' || args[0] === '-S' ? args.slice(2) : args,
-		);
-		if (result.error) throw result.error;
-		if (result.status !== 0) throw tmuxError(args, result);
-
-		return result.stdout;
-	};
+	return async args =>
+		runner(args[0] === '-L' || args[0] === '-S' ? args.slice(2) : args);
 }
 
 /**

@@ -6,9 +6,6 @@ import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
 	commandFailedMessage,
-	commandNotFound,
-	failedOutcome,
-	failedStderr,
 	ProcessError,
 	processFailure,
 	readProcess,
@@ -320,31 +317,27 @@ test('readProcess resolves the stdout of exit 0 and throws how anything else end
 			'-c',
 			'printf out; printf "no such thing\n" >&2; exit 2',
 		]),
+		ProcessError,
 	);
-	expect(refused).toBeInstanceOf(ProcessError);
 	expect(refused.name).toBe('Error');
-	expect(failedOutcome(refused)).toStrictEqual({
+	expect(refused.outcome).toStrictEqual({
 		kind: 'exited',
 		code: 2,
 		stdout: 'out',
 		stderr: 'no such thing\n',
 	});
-	expect(failedStderr(refused)).toBe('no such thing\n');
-	expect(commandNotFound(refused)).toBe(false);
 
 	const missing = await rejectionOf(
 		readProcess('pappardelle-no-such-command', []),
+		ProcessError,
 	);
-	expect(commandNotFound(missing)).toBe(true);
-	expect(failedStderr(missing)).toBe('');
+	expect(missing.outcome).toStrictEqual({kind: 'not-found'});
 
-	const slow = await rejectionOf(readProcess('sleep', ['30'], {timeoutMs: 50}));
-	expect(failedOutcome(slow)?.kind).toBe('timed-out');
-
-	const other = new Error('not a command');
-	expect(failedOutcome(other)).toBe(undefined);
-	expect(commandNotFound(other)).toBe(false);
-	expect(failedStderr(other)).toBe('');
+	const slow = await rejectionOf(
+		readProcess('sleep', ['30'], {timeoutMs: 50}),
+		ProcessError,
+	);
+	expect(slow.outcome.kind).toBe('timed-out');
 });
 
 // The rail's error list and the CLI print these, so the wording is pinned.

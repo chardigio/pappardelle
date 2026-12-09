@@ -7,7 +7,7 @@
 // clipped to a sane character cap so a runaway error can't fill the TUI even
 // after sanitization.
 
-import {failedStderr} from './subprocess.ts';
+import {ProcessError} from './subprocess.ts';
 
 export const MAX_CHARS = 500;
 
@@ -16,7 +16,11 @@ export function sanitizeSubprocessError(err: unknown): Error {
 		return new Error(typeof err === 'string' ? err : 'Unknown error');
 	}
 
-	const stderr = failedStderr(err).trim();
+	const stderr = (
+		err instanceof ProcessError && 'stderr' in err.outcome
+			? err.outcome.stderr
+			: ''
+	).trim();
 	if (stderr.length > 0) return cloneError(err, clip(stderr));
 
 	const body = stripCommandFailedPrefix(err.message);

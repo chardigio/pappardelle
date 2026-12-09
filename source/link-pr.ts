@@ -2,26 +2,38 @@ import path from 'node:path';
 import type {StateDaos} from './state-daos.ts';
 import {readRemoteUrls, remoteProjects} from './git-remotes.ts';
 import {readCurrentBranch} from './git-status.ts';
-import {readProcess} from './subprocess.ts';
+import {runProcess, stdoutOf, type ProcessOutcome} from './subprocess.ts';
 
 export type LinkExecutor = (
 	command: string,
 	args: string[],
 	cwd: string,
-) => Promise<string>;
-const execute: LinkExecutor = async (command, args, cwd) => {
-	const stdout = await readProcess(command, args, {cwd, timeoutMs: 15_000});
-	return stdout.trim();
-};
+) => Promise<ProcessOutcome>;
+const execute: LinkExecutor = async (command, args, cwd) =>
+	runProcess(command, args, {cwd, timeoutMs: 15_000});
+
+/**
+ * The trimmed stdout of a command that exited 0. Anything else throws a
+ * ProcessError.
+ */
+async function read(
+	run: LinkExecutor,
+	command: string,
+	args: string[],
+	cwd: string,
+): Promise<string> {
+	return stdoutOf(command, args, await run(command, args, cwd)).trim();
+}
 
 export async function workspaceIdentity(directory: string, run = execute) {
-	const common = await run(
+	const common = await read(
+		run,
 		'git',
 		['rev-parse', '--path-format=absolute', '--git-common-dir'],
 		directory,
 	);
 	const branch = await readCurrentBranch(async args =>
-		run('git', args, directory),
+		read(run, 'git', args, directory),
 	);
 	return {repoName: path.basename(path.dirname(common)), issueKey: branch};
 }
@@ -69,7 +81,8 @@ export async function linkPr(
 	let remoteBranch: string;
 	if (kind === 'pull') {
 		const pr = JSON.parse(
-			await run(
+			await read(
+				run,
 				'gh',
 				['api', '--hostname', url.host, `repos/${target}/pulls/${id}`],
 				directory,
@@ -81,7 +94,8 @@ export async function linkPr(
 			throw new Error('PR must be open');
 	} else {
 		const mr = JSON.parse(
-			await run(
+			await read(
+				run,
 				'glab',
 				[
 					'api',
@@ -101,7 +115,8 @@ export async function linkPr(
 		if (host !== url.host && mr.web_url !== urlString.replace(/\/$/, ''))
 			throw new Error('MR URL does not match configured GitLab host');
 		const source = JSON.parse(
-			await run(
+			await read(
+				run,
 				'glab',
 				['api', '--hostname', host, `projects/${mr.source_project_id}`],
 				directory,
@@ -128,7 +143,7 @@ export async function linkPr(
 			`Run link-pr from the source repository (${url.host}/${project})`,
 		);
 	const localBranch = await readCurrentBranch(async args =>
-		run('git', args, directory),
+		read(run, 'git', args, directory),
 	);
 	const {repoName, issueKey} = await workspaceIdentity(workspace, run);
 	const link = {

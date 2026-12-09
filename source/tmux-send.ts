@@ -3,14 +3,8 @@
 import {keyName, type AgentKey} from './agent-keys.ts';
 import type {Failed, PasteOutcome} from './backend-port.ts';
 import {runProcess} from './subprocess.ts';
-import {
-	innerTmuxArgs,
-	TMUX_SERVER_CWD,
-	tmuxFailure,
-	tmuxResult,
-	type SendTmuxRunner,
-	type TmuxResult,
-} from './tmux.ts';
+import {innerTmuxArgs, TMUX_SERVER_CWD, type SendTmuxRunner} from './tmux.ts';
+import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 function spawnTmuxRunnerAsync(
@@ -38,9 +32,6 @@ function outOfPaneMode(target: string, command: readonly string[]): string[] {
 	return ['copy-mode', '-q', '-t', target, ';', ...command];
 }
 
-const failed = (result: TmuxResult) =>
-	result.error !== undefined || result.status !== 0;
-
 /**
  * A failed tmux call on the agent's exact target: tmux saying it can't find
  * it, or that no server runs, means the agent is gone.
@@ -48,9 +39,8 @@ const failed = (result: TmuxResult) =>
 export function failureOnTarget(
 	result: TmuxResult,
 ): {kind: 'no-session'} | Failed {
-	return /can't find|no server running|error connecting/.test(
-		result.stderr ?? '',
-	)
+	return result.status !== null &&
+		/can't find|no server running|error connecting/.test(result.stderr ?? '')
 		? {kind: 'no-session'}
 		: {kind: 'failed', reason: tmuxFailure(result)};
 }
@@ -74,7 +64,7 @@ export async function pasteIntoPane(
 ): Promise<PasteOutcome> {
 	const buffer = `pappardelle-send-${process.pid}`;
 	const loaded = await runner(['load-buffer', '-b', buffer, '-'], text);
-	if (failed(loaded)) return failureOnTarget(loaded);
+	if (loaded.status !== 0) return failureOnTarget(loaded);
 	const pasted = await runner(
 		outOfPaneMode(target, [
 			'paste-buffer',
@@ -87,7 +77,7 @@ export async function pasteIntoPane(
 			target,
 		]),
 	);
-	if (failed(pasted)) {
+	if (pasted.status !== 0) {
 		await runner(['delete-buffer', '-b', buffer]);
 		return failureOnTarget(pasted);
 	}
@@ -119,5 +109,5 @@ export async function pressInPane(
 			...keys.map(key => tmuxKeyName(key)),
 		]),
 	);
-	return failed(pressed) ? failureOnTarget(pressed) : {kind: 'sent'};
+	return pressed.status !== 0 ? failureOnTarget(pressed) : {kind: 'sent'};
 }

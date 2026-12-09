@@ -1,5 +1,5 @@
 import {test, expect} from 'bun:test';
-import {notFoundError} from '../test/helpers/process-error.ts';
+import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
@@ -10,28 +10,35 @@ import {
 	type SleepFn,
 } from './providers/linear-provider.ts';
 import type {TrackerIssue} from './providers/types.ts';
+import type {ProcessOutcome} from './subprocess.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
 
 // ============================================================================
-// Helper: build a fake issue JSON string
+// Helper: a fake linctl answering with an issue's JSON
 // ============================================================================
 
-function makeIssueJson(
+function issueOutcome(
 	identifier = 'STA-100',
 	title = 'Test issue',
 	stateName = 'In Progress',
 	stateColor = '#f2c94c',
 	labels?: string[],
-): string {
-	return JSON.stringify({
-		identifier,
-		title,
-		state: {name: stateName, type: 'started', color: stateColor},
-		project: null,
-		labels: {
-			nodes: (labels ?? []).map(name => ({name})),
-		},
-	});
+): ProcessOutcome {
+	return ok(
+		JSON.stringify({
+			identifier,
+			title,
+			state: {name: stateName, type: 'started', color: stateColor},
+			project: null,
+			labels: {
+				nodes: (labels ?? []).map(name => ({name})),
+			},
+		}),
+	);
+}
+
+function ok(stdout: string): ProcessOutcome {
+	return exited(0, '', stdout);
 }
 
 // No-op sleep so tests don't wait
@@ -74,14 +81,16 @@ test('buildIssueUrl prefers cached issue.url so cross-workspace issues open corr
 	// wabo-ventures workspace) was being advertised as linear.app/stardust-labs/
 	// because buildIssueUrl ignored the API-provided URL on the cached issue.
 	const fetchOnce: CliExecutor = async () =>
-		JSON.stringify({
-			identifier: 'WAB-10',
-			title: 'Cross-workspace issue',
-			state: {name: 'In Progress', type: 'started', color: '#f2c94c'},
-			project: null,
-			labels: {nodes: []},
-			url: 'https://linear.app/wabo-ventures/issue/WAB-10/cross-workspace-issue',
-		});
+		ok(
+			JSON.stringify({
+				identifier: 'WAB-10',
+				title: 'Cross-workspace issue',
+				state: {name: 'In Progress', type: 'started', color: '#f2c94c'},
+				project: null,
+				labels: {nodes: []},
+				url: 'https://linear.app/wabo-ventures/issue/WAB-10/cross-workspace-issue',
+			}),
+		);
 
 	const provider = new LinearProvider(fetchOnce, noopSleep, tempCache());
 	const issue = await provider.getIssue('WAB-10');
@@ -126,7 +135,7 @@ test('getIssue succeeds on first attempt — no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		return makeIssueJson('STA-100', 'First try');
+		return issueOutcome('STA-100', 'First try');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -143,10 +152,10 @@ test('getIssue fails once then succeeds on retry', async () => {
 	const exec: CliExecutor = async () => {
 		callCount++;
 		if (callCount === 1) {
-			throw new Error('Connection timed out');
+			return exited(1, 'Connection timed out');
 		}
 
-		return makeIssueJson('STA-200', 'Retry success');
+		return issueOutcome('STA-200', 'Retry success');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -161,7 +170,7 @@ test('getIssue fails all retries — returns null and caches null', async () => 
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw new Error('Network unreachable');
+		return exited(1, 'Network unreachable');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -176,7 +185,7 @@ test('getIssue with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw notFoundError('linctl');
+		return NOT_FOUND;
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -190,7 +199,7 @@ test('getIssue with ENOENT — subsequent calls return cached without CLI call',
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw notFoundError('linctl');
+		return NOT_FOUND;
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -210,7 +219,7 @@ test('getIssue sleep is called between retries, not after final attempt', async 
 	};
 
 	const exec: CliExecutor = async () => {
-		throw new Error('Timeout');
+		return exited(1, 'Timeout');
 	};
 
 	const provider = new LinearProvider(exec, sleepSpy, tempCache());
@@ -226,7 +235,7 @@ test('getIssue sleep is called between retries, not after final attempt', async 
 
 test('getIssue populates workflow state color cache', async () => {
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-600', 'Color test', 'In Progress', '#4b9fea');
+		issueOutcome('STA-600', 'Color test', 'In Progress', '#4b9fea');
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	await provider.getIssue('STA-600');
@@ -238,7 +247,7 @@ test('getIssue returns cached result within TTL without calling CLI', async () =
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		return makeIssueJson('STA-700', 'Cached');
+		return issueOutcome('STA-700', 'Cached');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -260,7 +269,7 @@ test('getIssue returns cached result within TTL without calling CLI', async () =
 
 test('getIssue refreshes stateColorMap from cache hit within TTL', async () => {
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-800', 'Color refresh', 'In Progress', '#4b9fea');
+		issueOutcome('STA-800', 'Color refresh', 'In Progress', '#4b9fea');
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	await provider.getIssue('STA-800');
@@ -276,7 +285,7 @@ test('getIssue refreshes stateColorMap from cache hit within TTL', async () => {
 
 test('getIssueCached does NOT populate stateColorMap', async () => {
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-810', 'Cache only', 'Done', '#27b067');
+		issueOutcome('STA-810', 'Cache only', 'Done', '#27b067');
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	await provider.getIssue('STA-810');
@@ -301,7 +310,7 @@ test('createComment succeeds on first attempt', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		return '';
+		return ok('');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -316,10 +325,10 @@ test('createComment fails once then succeeds on retry', async () => {
 	const exec: CliExecutor = async () => {
 		callCount++;
 		if (callCount === 1) {
-			throw new Error('Timeout');
+			return exited(1, 'Timeout');
 		}
 
-		return '';
+		return ok('');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -333,7 +342,7 @@ test('createComment fails all retries — returns false', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw new Error('Network error');
+		return exited(1, 'Network error');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -347,7 +356,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw notFoundError('linctl');
+		return NOT_FOUND;
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -366,7 +375,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 test('getIssue stores the state colors it reads', async () => {
 	const {dao} = colorStore();
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-900', 'Persist test', 'In Progress', '#f2c94c');
+		issueOutcome('STA-900', 'Persist test', 'In Progress', '#f2c94c');
 
 	const provider = new LinearProvider(
 		exec,
@@ -401,7 +410,7 @@ test('a new provider starts with the stored state colors', async () => {
 test('persisted colors survive across provider instances', async () => {
 	const {dao} = colorStore();
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-910', 'Cross-instance', 'Done', '#74d09f');
+		issueOutcome('STA-910', 'Cross-instance', 'Done', '#74d09f');
 
 	// First provider fetches an issue with "Done" state
 	const provider1 = new LinearProvider(
@@ -429,7 +438,7 @@ test('state color update overwrites previous persisted value', async () => {
 	await dao.set('In Progress', '#old0000');
 
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-920', 'Color update', 'In Progress', '#new1111');
+		issueOutcome('STA-920', 'Color update', 'In Progress', '#new1111');
 
 	const provider = new LinearProvider(
 		exec,
@@ -465,7 +474,7 @@ test('getIssues without GraphQL client returns null for every uncached key (no C
 	let cliCallCount = 0;
 	const exec: CliExecutor = async () => {
 		cliCallCount++;
-		return makeIssueJson('STA-X', 'should not be called');
+		return issueOutcome('STA-X', 'should not be called');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -482,7 +491,7 @@ test('getIssues without GraphQL client still serves cache-fresh keys', async () 
 	let cliCallCount = 0;
 	const exec: CliExecutor = async () => {
 		cliCallCount++;
-		return makeIssueJson('STA-90', 'Cached via getIssue', 'Done', '#74d09f');
+		return issueOutcome('STA-90', 'Cached via getIssue', 'Done', '#74d09f');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -500,7 +509,7 @@ test('getIssues without GraphQL client still serves cache-fresh keys', async () 
 // searchAssignedIssues
 // ============================================================================
 
-function makeIssueListJson(
+function issueListOutcome(
 	issues: Array<{
 		identifier: string;
 		title: string;
@@ -508,21 +517,23 @@ function makeIssueListJson(
 		stateColor?: string;
 		labels?: string[];
 	}>,
-): string {
-	return JSON.stringify(
-		issues.map(i => ({
-			identifier: i.identifier,
-			title: i.title,
-			state: {
-				name: i.stateName,
-				type: 'started',
-				color: i.stateColor ?? '#f2c94c',
-			},
-			project: null,
-			labels: {
-				nodes: (i.labels ?? []).map(name => ({name})),
-			},
-		})),
+): ProcessOutcome {
+	return ok(
+		JSON.stringify(
+			issues.map(i => ({
+				identifier: i.identifier,
+				title: i.title,
+				state: {
+					name: i.stateName,
+					type: 'started',
+					color: i.stateColor ?? '#f2c94c',
+				},
+				project: null,
+				labels: {
+					nodes: (i.labels ?? []).map(name => ({name})),
+				},
+			})),
+		),
 	);
 }
 
@@ -530,7 +541,7 @@ test('searchAssignedIssues calls linctl with --assignee and --state flags', asyn
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return makeIssueListJson([
+		return issueListOutcome([
 			{identifier: 'STA-10', title: 'Issue 10', stateName: 'To Do'},
 		]);
 	};
@@ -556,7 +567,7 @@ test('searchAssignedIssues omits --assignee flag when assignee is undefined', as
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return makeIssueListJson([
+		return issueListOutcome([
 			{identifier: 'STA-10', title: 'Issue 10', stateName: 'To Do'},
 		]);
 	};
@@ -578,20 +589,22 @@ test('searchAssignedIssues omits --assignee flag when assignee is undefined', as
 
 test('searchAssignedIssues keeps a string createdAt and drops anything else', async () => {
 	const exec: CliExecutor = async () =>
-		JSON.stringify([
-			{
-				identifier: 'STA-10',
-				title: 'Dated',
-				state: {name: 'To Do', type: 'unstarted', color: '#fff'},
-				createdAt: '2026-09-01T12:00:00.000Z',
-			},
-			{
-				identifier: 'STA-11',
-				title: 'Bad date',
-				state: {name: 'To Do', type: 'unstarted', color: '#fff'},
-				createdAt: 12_345,
-			},
-		]);
+		ok(
+			JSON.stringify([
+				{
+					identifier: 'STA-10',
+					title: 'Dated',
+					state: {name: 'To Do', type: 'unstarted', color: '#fff'},
+					createdAt: '2026-09-01T12:00:00.000Z',
+				},
+				{
+					identifier: 'STA-11',
+					title: 'Bad date',
+					state: {name: 'To Do', type: 'unstarted', color: '#fff'},
+					createdAt: 12_345,
+				},
+			]),
+		);
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	const result = await provider.searchAssignedIssues(undefined, ['To Do']);
@@ -606,12 +619,12 @@ test('searchAssignedIssues makes one call per status', async () => {
 		calls.push(args);
 		const state = args[5];
 		if (state === 'To Do') {
-			return makeIssueListJson([
+			return issueListOutcome([
 				{identifier: 'STA-1', title: 'Todo', stateName: 'To Do'},
 			]);
 		}
 
-		return makeIssueListJson([
+		return issueListOutcome([
 			{
 				identifier: 'STA-2',
 				title: 'In Progress',
@@ -634,7 +647,7 @@ test('searchAssignedIssues makes one call per status', async () => {
 
 test('searchAssignedIssues deduplicates issues across statuses', async () => {
 	const exec: CliExecutor = async () =>
-		makeIssueListJson([
+		issueListOutcome([
 			{identifier: 'STA-1', title: 'Shared', stateName: 'To Do'},
 		]);
 
@@ -651,7 +664,7 @@ test('searchAssignedIssues deduplicates issues across statuses', async () => {
 
 test('searchAssignedIssues returns empty array when linctlMissing', async () => {
 	const exec: CliExecutor = async () => {
-		throw notFoundError('linctl');
+		return NOT_FOUND;
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -665,10 +678,10 @@ test('searchAssignedIssues returns empty array when linctlMissing', async () => 
 test('searchAssignedIssues returns empty array on CLI error', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		if (args[0] === 'issue' && args[1] === 'list') {
-			throw new Error('API error');
+			return exited(1, 'API error');
 		}
 
-		return makeIssueJson('STA-1', 'Test');
+		return issueOutcome('STA-1', 'Test');
 	};
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
@@ -678,7 +691,7 @@ test('searchAssignedIssues returns empty array on CLI error', async () => {
 
 test('searchAssignedIssues handles non-array JSON response (e.g. linctl "No issues found")', async () => {
 	const exec: CliExecutor = async () =>
-		JSON.stringify({info: 'No issues found'});
+		ok(JSON.stringify({info: 'No issues found'}));
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	const result = await provider.searchAssignedIssues('me', ['To Do']);
@@ -686,7 +699,7 @@ test('searchAssignedIssues handles non-array JSON response (e.g. linctl "No issu
 });
 
 test('searchAssignedIssues returns empty array for empty statuses', async () => {
-	const exec: CliExecutor = async () => makeIssueListJson([]);
+	const exec: CliExecutor = async () => issueListOutcome([]);
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	const result = await provider.searchAssignedIssues('me', []);
@@ -699,7 +712,7 @@ test('searchAssignedIssues returns empty array for empty statuses', async () => 
 
 test('getIssue parses labels from labels.nodes', async () => {
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-100', 'Labels test', 'In Progress', '#f2c94c', [
+		issueOutcome('STA-100', 'Labels test', 'In Progress', '#f2c94c', [
 			'pappardelle',
 			'platform',
 		]);
@@ -713,7 +726,7 @@ test('getIssue parses labels from labels.nodes', async () => {
 
 test('getIssue returns empty labels for issue with no labels', async () => {
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-100', 'No labels', 'In Progress', '#f2c94c');
+		issueOutcome('STA-100', 'No labels', 'In Progress', '#f2c94c');
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	const issue = await provider.getIssue('STA-100');
@@ -724,22 +737,24 @@ test('getIssue returns empty labels for issue with no labels', async () => {
 
 test('searchAssignedIssues parses labels from list results', async () => {
 	const exec: CliExecutor = async () =>
-		JSON.stringify([
-			{
-				identifier: 'STA-10',
-				title: 'Issue 10',
-				state: {name: 'To Do', type: 'unstarted', color: '#95a2b3'},
-				project: null,
-				labels: {nodes: [{name: 'pappardelle'}, {name: 'urgent'}]},
-			},
-			{
-				identifier: 'STA-20',
-				title: 'Issue 20',
-				state: {name: 'To Do', type: 'unstarted', color: '#95a2b3'},
-				project: null,
-				labels: {nodes: []},
-			},
-		]);
+		ok(
+			JSON.stringify([
+				{
+					identifier: 'STA-10',
+					title: 'Issue 10',
+					state: {name: 'To Do', type: 'unstarted', color: '#95a2b3'},
+					project: null,
+					labels: {nodes: [{name: 'pappardelle'}, {name: 'urgent'}]},
+				},
+				{
+					identifier: 'STA-20',
+					title: 'Issue 20',
+					state: {name: 'To Do', type: 'unstarted', color: '#95a2b3'},
+					project: null,
+					labels: {nodes: []},
+				},
+			]),
+		);
 
 	const provider = new LinearProvider(exec, noopSleep, tempCache());
 	const result = await provider.searchAssignedIssues('me', ['To Do']);
@@ -778,7 +793,7 @@ test('getIssues uses GraphQL client when provided — one batched call, no CLI',
 	let cliCallCount = 0;
 	const exec: CliExecutor = async () => {
 		cliCallCount++;
-		return makeIssueJson('STA-1', 'CLI fallback');
+		return issueOutcome('STA-1', 'CLI fallback');
 	};
 
 	let graphqlCallCount = 0;
@@ -810,7 +825,7 @@ test('getIssues returns null for every key when GraphQL client returns null (no 
 	let cliCallCount = 0;
 	const exec: CliExecutor = async () => {
 		cliCallCount++;
-		return makeIssueJson('STA-X', 'must not be called');
+		return issueOutcome('STA-X', 'must not be called');
 	};
 
 	const graphql: LinearGraphQLClient = async () => null;
@@ -828,7 +843,7 @@ test('getIssues leaves partial-response gaps as null (no per-key CLI rescue)', a
 	let cliCallCount = 0;
 	const exec: CliExecutor = async () => {
 		cliCallCount++;
-		return makeIssueJson('STA-X', 'must not be called');
+		return issueOutcome('STA-X', 'must not be called');
 	};
 
 	const graphql: LinearGraphQLClient = async keys => {
@@ -856,7 +871,7 @@ test('getIssues returns null for every key when GraphQL client throws (no CLI)',
 	let cliCallCount = 0;
 	const exec: CliExecutor = async () => {
 		cliCallCount++;
-		return makeIssueJson('STA-X', 'must not be called');
+		return issueOutcome('STA-X', 'must not be called');
 	};
 
 	const graphql: LinearGraphQLClient = async () => {
@@ -878,7 +893,7 @@ test('getIssues returns null for every key when GraphQL client throws (no CLI)',
 test('getIssues GraphQL path populates cache and stateColors', async () => {
 	const exec: CliExecutor = async () => {
 		unreachable('CLI should not be called');
-		return '';
+		return ok('');
 	};
 
 	const graphql: LinearGraphQLClient = async keys => {
@@ -897,7 +912,7 @@ test('getIssues GraphQL path populates cache and stateColors', async () => {
 test('getIssues GraphQL path respects per-key TTL cache', async () => {
 	let graphqlCalls = 0;
 	const seenKeys: string[][] = [];
-	const exec: CliExecutor = async () => makeIssueJson('STA-X', 'noop');
+	const exec: CliExecutor = async () => issueOutcome('STA-X', 'noop');
 
 	const graphql: LinearGraphQLClient = async keys => {
 		graphqlCalls++;
@@ -921,7 +936,7 @@ test('getIssues GraphQL path respects per-key TTL cache', async () => {
 
 test('getIssues GraphQL path skips entirely when all keys are cache-fresh', async () => {
 	let graphqlCalls = 0;
-	const exec: CliExecutor = async () => makeIssueJson('STA-X', 'noop');
+	const exec: CliExecutor = async () => issueOutcome('STA-X', 'noop');
 
 	const graphql: LinearGraphQLClient = async keys => {
 		graphqlCalls++;
@@ -950,7 +965,7 @@ test('an unchanged color is not stored again', async () => {
 		},
 	};
 	const exec: CliExecutor = async () =>
-		makeIssueJson('STA-930', 'No-op', 'In Progress', '#f2c94c');
+		issueOutcome('STA-930', 'No-op', 'In Progress', '#f2c94c');
 
 	const provider = new LinearProvider(
 		exec,

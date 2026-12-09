@@ -1,4 +1,5 @@
-import {ProcessError, startProcess, textChunks} from './subprocess.ts';
+import {startProcess, textChunks} from './subprocess.ts';
+import type {TmuxResult} from './tmux-result.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 // A tmux command sent over a long-lived control-mode client costs tens of
@@ -6,9 +7,8 @@ import {tmuxArgv} from './tmux-argv.ts';
 // milliseconds, and the attach path chains a dozen of them.
 
 type Pending = {
-	resolve: (stdout: string) => void;
+	resolve: (result: TmuxResult) => void;
 	reject: (error: Error) => void;
-	command: string;
 	output: string[];
 };
 
@@ -62,19 +62,6 @@ export function controlCommandLine(
 	return args
 		.map(arg => (arg === ';' ? ';' : quoteTmuxArgument(arg)))
 		.join(' ');
-}
-
-/**
- * The failure a `tmux` process would have reported for the same command, so
- * a caller reads tmux's answer the same way whichever carried the command.
- */
-function commandError(command: string, stdout: string, stderr: string): Error {
-	return new ProcessError('tmux', [command], {
-		kind: 'exited',
-		code: 1,
-		stdout,
-		stderr: `${stderr}\n`,
-	});
 }
 
 /**
@@ -137,11 +124,15 @@ export class TmuxControlClient {
 		return !this.closed;
 	}
 
-	async run(command: string): Promise<string> {
+	/**
+	 * tmux's answer to a command list, with the status a `tmux` process would
+	 * exit with. Rejects when the client closes before the answer.
+	 */
+	async run(command: string): Promise<TmuxResult> {
 		const {child} = this;
 		if (this.closed || !child) throw new Error('tmux control client closed');
 		return new Promise((resolve, reject) => {
-			this.pending.push({resolve, reject, command, output: []});
+			this.pending.push({resolve, reject, output: []});
 			this.hold(true);
 			try {
 				child.stdin.write(
@@ -221,8 +212,10 @@ export class TmuxControlClient {
 		if (this.pending.length === 0) this.hold(false);
 		const stdout =
 			reply.output.length > 0 ? `${reply.output.join('\n')}\n` : '';
-		if (failed)
-			reply.reject(commandError(reply.command, stdout, output.join('\n')));
-		else reply.resolve(stdout);
+		reply.resolve(
+			failed
+				? {status: 1, stdout, stderr: `${output.join('\n')}\n`}
+				: {status: 0, stdout},
+		);
 	}
 }

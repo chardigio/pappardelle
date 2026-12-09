@@ -1,4 +1,4 @@
-import {failedOutcome} from './subprocess.ts';
+import {exitCode, stdoutOf, type ProcessOutcome} from './subprocess.ts';
 
 export function remoteProject(remote: string, host: string): string | null {
 	let remoteHost: string;
@@ -39,16 +39,12 @@ const remoteUrlsArgs = [
 
 /** `git config --get-regexp` output for every remote URL; '' with no remotes. */
 export async function readRemoteUrls(
-	git: (args: string[]) => Promise<string>,
+	git: (args: string[]) => Promise<ProcessOutcome>,
 ): Promise<string> {
-	try {
-		return await git(remoteUrlsArgs);
-	} catch (error) {
-		// git config exits 1 when no key matches, which here means no remotes.
-		const failure = failedOutcome(error);
-		if (failure?.kind === 'exited' && failure.code === 1) return '';
-		throw error;
-	}
+	const outcome = await git(remoteUrlsArgs);
+	// git config exits 1 when no key matches, which here means no remotes.
+	if (exitCode(outcome) === 1) return '';
+	return stdoutOf('git', remoteUrlsArgs, outcome);
 }
 
 export function remoteProjects(remoteUrlsOutput: string, host: string) {

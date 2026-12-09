@@ -7,7 +7,8 @@ import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
-import {failedOutcome, failedStderr, runProcess} from './subprocess.ts';
+import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 import {
 	ControlClientNeverStarted,
 	TmuxControlClient,
@@ -75,7 +76,9 @@ tmuxTest(
 
 			fs.rmSync(dir, {recursive: true, force: true});
 		});
-		const run = async (args: string[]) => client.run(controlCommandLine(args)!);
+		const answer = async (args: string[]) =>
+			client.run(controlCommandLine(args)!);
+		const run = async (args: string[]) => tmuxStdout(args, await answer(args));
 
 		const awkward = String.raw`it's "quoted" $HOME #{pane_id} ; 'x' \ end`;
 		expect(await run(['set-option', '-g', '@probe', awkward])).toBe('');
@@ -104,11 +107,12 @@ tmuxTest(
 			]),
 		).toBe(`${paneId}${awkward}\n`);
 
-		const failure = await rejectionOf(
-			run(['has-session', '-t', '=no-such-session:']),
-		);
-		expect(failedOutcome(failure)).toMatchObject({kind: 'exited', code: 1});
-		expect(failedStderr(failure)).toMatch(/^can't find session:/m);
+		// A failed command answers with the status a `tmux` process exits with.
+		const failure = await answer(['has-session', '-t', '=no-such-session:']);
+		expect(failure).toMatchObject({
+			status: 1,
+			stderr: expect.stringMatching(/^can't find session:/m),
+		});
 		// A conditional's own commands answer as part of the list that ran it.
 		expect(
 			await run([
@@ -124,18 +128,16 @@ tmuxTest(
 			]),
 		).toBe('from the branch\ntaken\n');
 		// A list that stops part-way has still printed what came before.
-		const partial = await rejectionOf(
-			run([
-				'display-message',
-				'-p',
-				'before',
-				';',
-				'has-session',
-				'-t',
-				'=no-such-session:',
-			]),
-		);
-		expect(failedOutcome(partial)).toMatchObject({stdout: 'before\n'});
+		const partial = await answer([
+			'display-message',
+			'-p',
+			'before',
+			';',
+			'has-session',
+			'-t',
+			'=no-such-session:',
+		]);
+		expect(partial).toMatchObject({status: 1, stdout: 'before\n'});
 		// The queue keeps answering after a failure.
 		expect(await run(['show-option', '-gqv', '@probe'])).toBe(`${awkward}\n`);
 	},
@@ -178,12 +180,12 @@ tmuxTest(
 		});
 		expect(
 			await client.run(controlCommandLine(['display-message', '-p', 'first'])!),
-		).toBe('first\n');
+		).toStrictEqual({status: 0, stdout: 'first\n'});
 		expect(
 			await client.run(
 				controlCommandLine(['display-message', '-p', 'second'])!,
 			),
-		).toBe('second\n');
+		).toStrictEqual({status: 0, stdout: 'second\n'});
 	},
 );
 

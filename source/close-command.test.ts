@@ -19,6 +19,7 @@ import {
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const ISSUE: TrackerIssue = {
 	identifier: 'STA-1',
@@ -430,10 +431,10 @@ test('close kills the sessions stored for the space, and knows its own session b
 		},
 	});
 	const killed: string[] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (args.includes('kill-session')) killed.push(args.at(-1)!);
 		return '';
-	};
+	});
 
 	const {deps} = fakeDeps({
 		killSpaceSessions: async key => killSpaceSessions(key, {run}),
@@ -468,10 +469,10 @@ test('close kills the sessions stored for the space, and knows its own session b
 test('a space with no stored names closes with no sessions to end', async () => {
 	testTmuxState();
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
 		return '';
-	};
+	});
 
 	const {deps, events} = fakeDeps({
 		killSpaceSessions: async key => killSpaceSessions(key, {run}),

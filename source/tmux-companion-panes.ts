@@ -27,10 +27,9 @@ import {
 	exactSessionTarget,
 	respawnCompanionPane,
 	resumePanes,
-	tmuxFailure,
 	type SendTmuxRunner,
-	type TmuxResult,
 } from './tmux.ts';
+import {tmuxFailure, type TmuxResult} from './tmux-result.ts';
 import {tmuxKeyName} from './tmux-send.ts';
 
 type TmuxPane = {
@@ -111,7 +110,7 @@ type Ran = {kind: 'ok'; stdout: string} | Failed | Unavailable;
 
 function ran(result: TmuxResult): Ran {
 	// With no status, tmux never answered: it could not start or was stopped.
-	if (result.error || result.status === null) {
+	if (result.status === null) {
 		return {kind: 'unavailable', reason: tmuxFailure(result)};
 	}
 
@@ -155,7 +154,7 @@ export function tmuxCompanionPanes(deps: {
 		const {identity} = lookup;
 		const session = identity.tmux.companionSession;
 		const listed = await run(['list-sessions', '-F', SPLIT_LIST_FORMAT]);
-		if (listed.error) {
+		if (listed.status === null) {
 			return {kind: 'unavailable', reason: tmuxFailure(listed)};
 		}
 

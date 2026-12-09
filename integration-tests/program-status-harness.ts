@@ -40,6 +40,7 @@ import {
 	type ProgramStatusDao,
 	type StatusTmuxRunner,
 } from '../source/program-status-monitor.ts';
+import {tmuxStdout} from '../source/tmux-result.ts';
 import {tmuxRuntime} from '../source/tmux-runtime.ts';
 import type {ProgramStatusInfo} from '../source/program-status.ts';
 import type {SpaceData} from '../source/types.ts';
@@ -160,10 +161,14 @@ export class StatusHarness {
 	}
 
 	/** `-f /dev/null` keeps the developer's tmux config out of the server it starts. */
-	async tmux(args: string[]) {
+	async tmuxCall(args: string[]) {
 		return runStatusTmux(
 			statusTmuxArgs(['-f', '/dev/null', ...args], this.socket),
 		);
+	}
+
+	async tmux(args: string[]) {
+		return tmuxStdout(args, await this.tmuxCall(args));
 	}
 
 	async type(session: string, text: string) {

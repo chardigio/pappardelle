@@ -5,11 +5,12 @@
 import {mkdir, rm} from 'node:fs/promises';
 import path from 'node:path';
 import type {Job, TimerWhen} from './schedule.ts';
+import {processFailure, succeeded, type ProcessOutcome} from './subprocess.ts';
 
 export type RunCommand = (
 	command: string,
 	args: string[],
-) => Promise<{status: number | null; stderr: string}>;
+) => Promise<ProcessOutcome>;
 
 export type TimerContext = {
 	repo: string;
@@ -35,10 +36,11 @@ function fireArgs(context: TimerContext, job: Job): string[] {
 	return [...context.launch, 'schedule', 'fire', job.id];
 }
 
-function check(result: Awaited<ReturnType<RunCommand>>, what: string): void {
-	if (result.status !== 0) {
-		throw new TimerError(`${what} failed: ${result.stderr.trim()}`);
-	}
+function check(result: ProcessOutcome, what: string): void {
+	if (succeeded(result)) return;
+	const detail =
+		result.kind === 'exited' ? result.stderr.trim() : processFailure(result);
+	throw new TimerError(`${what} failed: ${detail}`);
 }
 
 function pad(value: number): string {
@@ -105,7 +107,7 @@ export function systemdBackend(context: TimerContext): TimerBackend {
 				'--quiet',
 				`${unit}.timer`,
 			]);
-			return active.status === 0;
+			return succeeded(active);
 		},
 	};
 }
@@ -222,7 +224,7 @@ export function launchdBackend(
 				'print',
 				`gui/${context.uid}/${launchdLabel(context.repo, job)}`,
 			]);
-			return printed.status === 0;
+			return succeeded(printed);
 		},
 	};
 }

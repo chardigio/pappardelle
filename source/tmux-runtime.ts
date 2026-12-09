@@ -31,7 +31,6 @@ import {
 	type SpaceIdentityDao,
 } from './space-identity.ts';
 import {listKnownRepos} from './state-db.ts';
-import {failedOutcome} from './subprocess.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	cleanupOrphanedInnerSessions,
@@ -43,11 +42,11 @@ import {
 	liveInnerSessions,
 	migrateLegacyAgentSessions,
 	sharedSessionListingRunner,
-	tmuxFailure,
 	type AsyncTmuxRunner,
 	type OuterTmuxRunner,
 	type SendTmuxRunner,
 } from './tmux.ts';
+import {tmuxFailure} from './tmux-result.ts';
 import {pasteIntoPane, pressInPane, failureOnTarget} from './tmux-send.ts';
 
 export type TmuxRunners = {
@@ -240,7 +239,7 @@ async function readAgentWindow(
 		';',
 		...captureArgs(target, lines),
 	]);
-	if (read.error || read.status !== 0) return captureFailure(read);
+	if (read.status !== 0) return captureFailure(read);
 	const newline = read.stdout.indexOf('\n');
 	const [attached, columns, rows] = read.stdout
 		.slice(0, newline)
@@ -273,13 +272,13 @@ async function readAgentWindow(
 		target,
 		'window-size',
 	]);
-	if (resized.error || resized.status !== 0) {
+	if (resized.status !== 0) {
 		return {kind: 'screen', text: screen, styled: true};
 	}
 
 	await sleep(REDRAW_MS);
 	const grown = await send(captureArgs(target, lines));
-	return grown.error || grown.status !== 0
+	return grown.status !== 0
 		? captureFailure(grown)
 		: {kind: 'screen', text: grown.stdout, styled: true};
 }
@@ -351,27 +350,23 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const listAgentPanes = async (
 		session?: string,
 	): Promise<Map<string, AgentPane> | Unavailable> => {
-		try {
-			return parseAgentPanes(
-				await status.run(
-					statusTmuxArgs(
-						[
-							'list-panes',
-							...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
-							'-F',
-							AGENT_LISTING_FORMAT,
-						],
-						place.innerSocket,
-					),
-				),
+		const listed = await status.run(
+			statusTmuxArgs(
+				[
+					'list-panes',
+					...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
+					'-F',
+					AGENT_LISTING_FORMAT,
+				],
 				place.innerSocket,
-			);
-		} catch (error) {
-			// tmux exits with a code when the session or the server is not there.
-			return failedOutcome(error)?.kind === 'exited'
-				? new Map()
-				: {kind: 'unavailable', reason: String(error)};
-		}
+			),
+		);
+		if (listed.status === null)
+			return {kind: 'unavailable', reason: tmuxFailure(listed)};
+		// tmux exits with a code when the session or the server is not there.
+		return listed.status === 0
+			? parseAgentPanes(listed.stdout, place.innerSocket)
+			: new Map();
 	};
 
 	const statusPane = async (
@@ -586,7 +581,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 				place.pane,
 				'#{session_name}',
 			]);
-			if (shown.error) {
+			if (shown.status === null) {
 				return {kind: 'unavailable', reason: tmuxFailure(shown)};
 			}
 

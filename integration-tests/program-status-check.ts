@@ -58,7 +58,7 @@ try {
 				fixtureArgs[fixtureArgs.indexOf(';') - 4] =
 					`printf '%s' launched > ${shellQuoteStatus(launchMarker)}`;
 			}
-			return harness.tmux(fixtureArgs);
+			return harness.tmuxCall(fixtureArgs);
 		},
 	);
 	assert.deepEqual(launched, {kind: 'started'});

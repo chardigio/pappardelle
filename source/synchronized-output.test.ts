@@ -27,6 +27,7 @@ import {
 	enableInnerSynchronizedOutput,
 	synchronizedOutputArgs,
 } from './tmux.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const exec = promisify(execFile);
 const __dirname = import.meta.dir;
@@ -47,10 +48,12 @@ test('appends rather than assigns, so user-configured features survive', () => {
 
 test('the inner-socket call keeps the -L flag', async () => {
 	const calls: string[][] = [];
-	await enableInnerSynchronizedOutput(async args => {
-		calls.push(args);
-		return '';
-	});
+	await enableInnerSynchronizedOutput(
+		answering(async args => {
+			calls.push(args);
+			return '';
+		}),
+	);
 
 	expect(calls).toStrictEqual([
 		['-L', 'pappardelle_inner', ...synchronizedOutputArgs()],

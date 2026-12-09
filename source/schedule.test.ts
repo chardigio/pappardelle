@@ -6,6 +6,7 @@ import {promisify} from 'node:util';
 import {Database} from 'bun:sqlite';
 import {test, expect} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {testState, type TestState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -534,9 +535,7 @@ test('--at takes a time of day as its next occurrence', () => {
 	expect(parseWhen('09:00', NOW)).toStrictEqual(new Date(2026, 10, 10, 9, 0));
 });
 
-const context = (
-	run: TimerContext['run'] = async () => ({status: 0, stderr: ''}),
-) => ({
+const context = (run: TimerContext['run'] = async () => exited(0)) => ({
 	repo: 'my repo',
 	cwd: '/src/repo',
 	launch: ['/opt/pappardelle/dist/pappardelle'],
@@ -549,7 +548,7 @@ test('a systemd one-shot fires at local time and unloads once it has', async () 
 	const backend = systemdBackend(
 		context(async (command, args) => {
 			calls.push([command, ...args]);
-			return {status: 0, stderr: ''};
+			return exited(0);
 		}),
 	);
 	const job: Job = {
@@ -584,6 +583,30 @@ test('a systemd one-shot fires at local time and unloads once it has', async () 
 	expect(onCalendar(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02 03:04:05');
 });
 
+test('a timer command that fails says why: its stderr, or how it ended', async () => {
+	const job: Job = {
+		kind: 'at',
+		id: 'ab12',
+		key: 'STA-1',
+		at: '',
+		message: 'hi',
+		arm: 0,
+	};
+	const when = {at: new Date(2026, 10, 9, 23, 59, 5)};
+	const refused = systemdBackend(
+		context(async () => exited(1, 'Unit already loaded\n')),
+	);
+	const refusal = await rejectionOf(refused.create(job, when));
+	expect(refusal.message).toBe('systemd-run failed: Unit already loaded');
+	expect(await refused.exists(job)).toBe(false);
+
+	const hung = systemdBackend(
+		context(async () => ({kind: 'timed-out', stdout: '', stderr: ''})),
+	);
+	const timeout = await rejectionOf(hung.create(job, when));
+	expect(timeout.message).toBe('systemd-run failed: timed out');
+});
+
 const launchdJob: Job = {
 	kind: 'at',
 	id: 'ab12',
@@ -609,7 +632,7 @@ test('a launchd agent is bootstrapped from the plist written for it, in place of
 				file,
 			]);
 			bootstrapped.push(fs.readFileSync(file, 'utf8'));
-			return {status: 0, stderr: ''};
+			return exited(0);
 		}),
 		home,
 		uid: 501,
@@ -630,7 +653,7 @@ test('a launchd agent whose plist cannot be written is not bootstrapped', async 
 	const backend = launchdBackend({
 		...context(async () => {
 			ran = true;
-			return {status: 0, stderr: ''};
+			return exited(0);
 		}),
 		home,
 		uid: 501,

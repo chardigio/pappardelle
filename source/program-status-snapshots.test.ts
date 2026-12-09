@@ -23,6 +23,7 @@ import {
 	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
 import {statusSocketPath} from './state-db.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const pane = (marker: string) =>
 	parseStatusPane(`%1\t12\t0\t1\t${marker}`, 'test-status')!;
@@ -226,12 +227,12 @@ storeTest(
 			'STA-1',
 			'agent-repo-STA-1',
 			'test-status',
-			async args => {
+			answering(async args => {
 				commands.push(args.join(' '));
 				return commands.length === 1
 					? 'agent-repo-STA-1\t1\t\t%1\t12\t0\t0\t'
 					: '';
-			},
+			}),
 		);
 
 		expect(pane).toBe(null);

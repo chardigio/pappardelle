@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {expect, test} from 'bun:test';
 import path from 'node:path';
 import {companionPanesContract} from '../test/helpers/companion-panes-contract.ts';
-import {notFoundError} from '../test/helpers/process-error.ts';
+import {NOT_FOUND} from '../test/helpers/process-outcome.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {runtimeContract} from '../test/helpers/runtime-contract.ts';
 import {
@@ -28,11 +28,10 @@ import {
 	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 
 /** tmux as it fails when it is not installed. */
-const missingTmux: AsyncTmuxRunner = async () => {
-	throw notFoundError('tmux');
-};
+const missingTmux: AsyncTmuxRunner = async () => tmuxResult(NOT_FOUND);
 
 async function tmuxHarness() {
 	const root = tempDir('tmux-runtime-');
@@ -90,8 +89,8 @@ async function tmuxHarness() {
 		down: createBackend(
 			'tmux',
 			await deps({
-				inner: () => ({error: new Error('ENOENT'), status: null, stdout: ''}),
-				outer: () => ({error: new Error('ENOENT'), status: null, stdout: ''}),
+				inner: () => tmuxResult(NOT_FOUND),
+				outer: () => tmuxResult(NOT_FOUND),
 				run: missingTmux,
 			}),
 		).runtime,
@@ -101,13 +100,14 @@ async function tmuxHarness() {
 		async inside(inSpace: SpaceRef) {
 			const lookup = state.daos.spaceIdentities.get(inSpace.key);
 			if (lookup.kind !== 'identity') throw new Error('no stored names');
-			const pane = defaultInnerTmuxRunner([
+			const read = [
 				'display-message',
 				'-p',
 				'-t',
 				`=${lookup.identity.tmux.agentSession}:`,
 				'#{pane_id}',
-			]).stdout.trim();
+			];
+			const pane = tmuxStdout(read, defaultInnerTmuxRunner(read)).trim();
 			return createBackend(
 				'tmux',
 				await deps(

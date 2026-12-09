@@ -11,10 +11,10 @@ import {
 	OUTER_SESSION_PREFIX,
 	outerDetachOnDestroyArgs,
 	outerSessionName,
-	tmuxFailure,
 	type OuterTmuxRunner,
 	type PaneLayout,
 } from './tmux.ts';
+import {tmuxFailure} from './tmux-result.ts';
 import {shellQuote} from './shell-quote.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
@@ -61,7 +61,7 @@ export function listRunningTuis(
 // An unreachable server (none running, or tmux missing) has no sessions.
 export function listSessionNames(tmux: OuterTmuxRunner): string[] {
 	const result = tmux(['list-sessions', '-F', '#{session_name}']);
-	if (result.error || result.status !== 0) return [];
+	if (result.status !== 0) return [];
 	return result.stdout
 		.split('\n')
 		.map(name => name.trim())
@@ -93,7 +93,7 @@ export function tuiListPane(
 		'-F',
 		'#{pane_id}',
 	]);
-	if (result.error || result.status !== 0) {
+	if (result.status !== 0) {
 		return {ok: false, reason: tmuxFailure(result)};
 	}
 
@@ -146,7 +146,7 @@ function restartPane(
 	start: {cwd?: string; envArgs?: readonly string[]} = {},
 ): PaneOutcome {
 	const result = tmux(restartTuiArgs(paneId, command, start));
-	return result.error || result.status !== 0
+	return result.status !== 0
 		? {ok: false, reason: tmuxFailure(result)}
 		: {ok: true, paneId};
 }
@@ -240,7 +240,7 @@ async function waitForTuiMarker(
 			paneId,
 			'#{pane_dead}',
 		]);
-		if (pane.error || pane.status !== 0 || pane.stdout.trim() === '1') {
+		if (pane.status !== 0 || pane.stdout.trim() === '1') {
 			return {status: 'exited'};
 		}
 
@@ -478,10 +478,9 @@ export function paneRespawned(
 	tmux: OuterTmuxRunner,
 ): boolean {
 	const result = tmux(['display-message', '-p', '-t', paneId, '#{pane_pid}']);
+	if (result.status !== 0) return false;
 	const pid = result.stdout.trim();
-	return (
-		!result.error && result.status === 0 && pid !== '' && pid !== startedPid
-	);
+	return pid !== '' && pid !== startedPid;
 }
 
 // The TUI restarting itself after U's install. A successful restart ends this

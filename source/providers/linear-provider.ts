@@ -1,7 +1,7 @@
 // Linear issue tracker provider — wraps linctl CLI
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {commandNotFound, readProcess} from '../subprocess.ts';
+import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
 	IssueTrackerProvider,
@@ -52,7 +52,7 @@ export type CliExecutor = (
 	command: string,
 	args: string[],
 	options: {timeoutMs: number},
-) => Promise<string>;
+) => Promise<ProcessOutcome>;
 
 export type SleepFn = (ms: number) => Promise<void>;
 
@@ -94,10 +94,29 @@ export class LinearProvider implements IssueTrackerProvider {
 		stateColorCache?: StateColorCache,
 		graphql?: LinearGraphQLClient,
 	) {
-		this.execCli = execCli ?? readProcess;
+		this.execCli = execCli ?? runProcess;
 		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.graphql = graphql;
+	}
+
+	/**
+	 * Undefined when linctl isn't installed, once `missingWarning` is logged
+	 * and linctl calls are disabled. Any other failure throws a ProcessError.
+	 */
+	private async runLinctl(
+		args: string[],
+		timeoutMs: number,
+		missingWarning: string,
+	): Promise<string | undefined> {
+		const outcome = await this.execCli('linctl', args, {timeoutMs});
+		if (outcome.kind === 'not-found') {
+			this.linctlMissing = true;
+			log.warn(missingWarning);
+			return undefined;
+		}
+
+		return stdoutOf('linctl', args, outcome);
 	}
 
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
@@ -120,11 +139,16 @@ export class LinearProvider implements IssueTrackerProvider {
 		let lastError: unknown;
 		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 			try {
-				const output = await this.execCli(
-					'linctl',
+				const output = await this.runLinctl(
 					['issue', 'get', issueKey, '--json'],
-					{timeoutMs: 10_000},
+					10_000,
+					'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
 				);
+				if (output === undefined) {
+					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
+					return null;
+				}
+
 				const raw = JSON.parse(output) as Record<string, unknown>;
 				const issue = parseLinearIssue(raw);
 				this.issueCache.set(issueKey, {issue, timestamp: Date.now()});
@@ -132,15 +156,6 @@ export class LinearProvider implements IssueTrackerProvider {
 				log.debug(`Fetched issue ${issueKey}: ${issue.title}`);
 				return issue;
 			} catch (err) {
-				if (commandNotFound(err)) {
-					this.linctlMissing = true;
-					log.warn(
-						'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
-					);
-					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
-					return null;
-				}
-
 				lastError = err;
 				if (attempt < MAX_RETRIES) {
 					log.debug(
@@ -262,11 +277,13 @@ export class LinearProvider implements IssueTrackerProvider {
 				`Watchlist query: linctl issue list${assignee ? ` --assignee ${assignee}` : ''} --state "${status}"`,
 			);
 			try {
-				const output = await this.execCli(
-					'linctl',
+				const output = await this.runLinctl(
 					['issue', 'list', ...assigneeArgs, '--state', status, '--json'],
-					{timeoutMs: 15_000},
+					15_000,
+					'linctl binary not found on PATH — Linear issue listing disabled.',
 				);
+				if (output === undefined) return [];
+
 				const parsed = JSON.parse(output) as unknown;
 				const rawList = Array.isArray(parsed)
 					? (parsed as Array<Record<string, unknown>>)
@@ -285,14 +302,6 @@ export class LinearProvider implements IssueTrackerProvider {
 					}
 				}
 			} catch (err) {
-				if (commandNotFound(err)) {
-					this.linctlMissing = true;
-					log.warn(
-						'linctl binary not found on PATH — Linear issue listing disabled.',
-					);
-					return [];
-				}
-
 				log.warn(
 					`Failed to list issues for status "${status}"`,
 					sanitizeSubprocessError(err),
@@ -319,21 +328,13 @@ export class LinearProvider implements IssueTrackerProvider {
 		let lastError: unknown;
 		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 			try {
-				await this.execCli(
-					'linctl',
+				const posted = await this.runLinctl(
 					['comment', 'create', issueKey, '--body', body],
-					{timeoutMs: 30_000},
+					30_000,
+					'linctl binary not found on PATH — Linear comment posting disabled.',
 				);
-				return true;
+				return posted !== undefined;
 			} catch (err) {
-				if (commandNotFound(err)) {
-					this.linctlMissing = true;
-					log.warn(
-						'linctl binary not found on PATH — Linear comment posting disabled.',
-					);
-					return false;
-				}
-
 				lastError = err;
 				if (attempt < MAX_RETRIES) {
 					log.debug(

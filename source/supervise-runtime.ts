@@ -27,7 +27,6 @@ import {systemProcesses} from './process-tree.ts';
 import {selfLaunchArgs} from './runtime.ts';
 import {
 	ProcessError,
-	processFailure,
 	runProcess,
 	runProcessSync,
 	startDetached,
@@ -192,12 +191,7 @@ function timerBackend(backend: TerminalBackend): TimerBackend {
 		cwd: getMainRepoRoot(),
 		launch: [process.execPath, ...selfLaunchArgs()],
 		env,
-		async run(command, args) {
-			const result = await runProcess(command, args);
-			return result.kind === 'exited'
-				? {status: result.code, stderr: result.stderr}
-				: {status: null, stderr: processFailure(result)};
-		},
+		run: runProcess,
 	};
 	if (process.platform === 'linux') return systemdBackend(context);
 	if (process.platform === 'darwin') {

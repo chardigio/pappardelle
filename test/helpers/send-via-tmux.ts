@@ -13,7 +13,6 @@ import type {
 import {storedIdentity, type SendTmuxRunner} from '../../source/tmux.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
 import {defaultInnerSendRunner} from '../../source/tmux-send.ts';
-import {tmuxError} from './process-error.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
@@ -23,17 +22,10 @@ type SnapshotReader = (
 	pane: StatusPane,
 ) => Promise<ProgramStatusSnapshot | null>;
 
-/** `status.run` over the test's inner server, failing as the real one does. */
+/** `status.run` over the test's inner server, with the socket flags dropped. */
 function statusOver(runner: SendTmuxRunner): StatusTmuxRunner {
-	return async args => {
-		const result = await runner(
-			args[0] === '-L' || args[0] === '-S' ? args.slice(2) : args,
-		);
-		if (result.error) throw result.error;
-		if (result.status !== 0) throw tmuxError(args, result);
-
-		return result.stdout;
-	};
+	return async args =>
+		runner(args[0] === '-L' || args[0] === '-S' ? args.slice(2) : args);
 }
 
 /**
