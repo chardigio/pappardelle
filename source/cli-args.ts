@@ -223,13 +223,13 @@ const negativeNumber = /^-(\d+(\.\d+)?|\.\d+)$/;
 const dashesOnly = /^-{3,}(=|$)/;
 
 const coercesToNumber = (value: string) =>
-	(/^0x[\da-f]+$/i.test(value) ||
-		(!/^0[^.]/.test(value) &&
-			/^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/.test(value))) &&
-	Number.isSafeInteger(Math.floor(Number.parseFloat(value)));
+	/^0x[\da-f]+$/i.test(value) ||
+	(!/^0[^.]/.test(value) && /^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/.test(value));
 
 const unquoted = (value: string) =>
-	(value.startsWith('"') || value.startsWith("'")) && value.endsWith(value[0]!)
+	value.length > 1 &&
+	(value.startsWith('"') || value.startsWith("'")) &&
+	value.endsWith(value[0]!)
 		? value.slice(1, -1)
 		: value;
 
@@ -255,7 +255,7 @@ const isOwnFlag = (arg: string) => {
 	if (!arg.startsWith('--')) return [...name].every(letter => letter === 'h');
 	return [name, name.replace(/^no-/, '')].some(
 		spelling =>
-			flagTypes[flagOf(spelling)] !== undefined || helpAndVersion.has(spelling),
+			flagNamed(spelling) !== undefined || helpAndVersion.has(spelling),
 	);
 };
 
@@ -291,13 +291,22 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 
 		const type = flagTypes[flag];
 		const key = camelCase(flag);
-		if (type !== 'boolean' && known[key] !== undefined) repeated.add(flag);
-		known[key] =
+		const previous = known[key];
+		const value =
 			type === 'boolean'
 				? raw === true || raw === 'true'
 				: type === 'number' && raw !== undefined
 					? Number(raw)
 					: raw;
+		// yargs-parser reads a number flag given again as 1 as a count, so
+		// `--turns 5 --turns 1` is 6 turns.
+		if (value === 1 && typeof previous === 'number') {
+			known[key] = previous + 1;
+			return;
+		}
+
+		if (type !== 'boolean' && previous !== undefined) repeated.add(flag);
+		known[key] = value;
 	};
 
 	const valueAfter = (
@@ -371,10 +380,14 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			read.add(token.index);
 		} else if (!isOwnFlag(arg)) {
 			throw new CliUsageError(`Unknown flag ${arg.split('=', 1)[0]}`);
-		} else if (/^-[^-]\./.test(arg)) {
+		} else if (/^-.\..+=/.test(arg)) {
 			read.add(token.index);
-			const [name = '', value] = arg.slice(1).split(/=(.*)/s);
-			set(name, value ?? valueAfter(name, token.index, dottedTakesNext));
+			const [, name, value] = /^-([^=]+)=([\s\S]*)$/.exec(arg) ?? [];
+			if (name !== undefined) set(name, value);
+		} else if (/^-.\..+/.test(arg)) {
+			read.add(token.index);
+			const name = arg.slice(1);
+			set(name, valueAfter(name, token.index, dottedTakesNext));
 		} else if (!token.rawName.startsWith('--')) {
 			readShortGroup(arg, token.index);
 		} else if (token.inlineValue) {
