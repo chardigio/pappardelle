@@ -266,9 +266,15 @@ test('commands sent to a client that closed its stdin fail at once', async () =>
 		client.stop();
 	});
 	await until(() => fs.existsSync(marker), {what: 'the client to close stdin'});
-	await rejectionOf(
-		client.run(controlCommandLine(['display-message', '-p', 'x'])!),
-		ControlClientNeverStarted,
-	);
+	// The fake exits only when its sleep ends, which would also fail the
+	// command, so a failure has to come well before that.
+	const failure = await Promise.race([
+		client.run(controlCommandLine(['display-message', '-p', 'x'])!).then(
+			() => 'answered',
+			(error: unknown) => error,
+		),
+		Bun.sleep(5000).then(() => 'still waiting'),
+	]);
+	expect(failure).toBeInstanceOf(ControlClientNeverStarted);
 	expect(client.usable).toBe(false);
 });
