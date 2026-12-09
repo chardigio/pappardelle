@@ -110,9 +110,9 @@ setTimeout(() => {
 	const stores = (): StateDaos => {
 		if (daos) return daos;
 		const opened = createStateDaos({repo: 'project', ...place});
-		teardown(() => {
+		teardown(async () => {
 			opened.disconnectStatusDaemon();
-			closeStateDb(stateDbPath(stateDir));
+			await closeStateDb(stateDbPath(stateDir));
 		});
 		daos = opened;
 		return opened;

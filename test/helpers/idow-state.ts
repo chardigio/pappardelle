@@ -34,9 +34,9 @@ export async function idowState(fixture: {
 	const place = {stateDir, home: fixture.home, mainRoot: () => fixture.main};
 	await prepareStateDb(place);
 	const daos = createStateDaos({repo: IDOW_REPO, ...place});
-	teardown(() => {
+	teardown(async () => {
 		daos.disconnectStatusDaemon();
-		closeStateDb(dbPath);
+		await closeStateDb(dbPath);
 	});
 	const db = () => openStateDb(dbPath).db;
 	return {

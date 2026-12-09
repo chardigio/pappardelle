@@ -18,8 +18,8 @@ function fileHome(): string {
 	const stateDir = fs.realpathSync(
 		fs.mkdtempSync(path.join(os.tmpdir(), 'papp-import-')),
 	);
-	teardown(() => {
-		closeStateDb(path.join(stateDir, 'state.db'));
+	teardown(async () => {
+		await closeStateDb(path.join(stateDir, 'state.db'));
 		fs.rmSync(stateDir, {recursive: true, force: true});
 	});
 	return stateDir;
@@ -187,7 +187,7 @@ test('a file a write through the database recorded is not imported again, and is
 	raw.db
 		.query(`INSERT INTO space_state (repo, key, profile) VALUES (?, ?, ?)`)
 		.run('repo', 'A-1', 'from-the-rows');
-	closeStateDb(dbPath);
+	await closeStateDb(dbPath);
 
 	const reopened = await daos(stateDir, 'repo');
 	expect(reopened.spaceState.read('A-1')?.profile).toBe('from-the-rows');
@@ -208,7 +208,7 @@ async function recordMalformed(dbPath: string, file: string): Promise<void> {
 			Number(signature.size),
 			String(signature.mtimeNs),
 		);
-	closeStateDb(dbPath);
+	await closeStateDb(dbPath);
 }
 
 test('a file a write recorded as malformed goes through the import like any other', async () => {
@@ -250,7 +250,7 @@ test('a stored record whose file a process without the database removed stays re
 			`INSERT INTO schedules (repo, id, kind, key, at, message, arm) VALUES ('repo', 'fired', 'at', 'A-1', '2026-01-01T00:00:00.000Z', 'hi', 1)`,
 		)
 		.run();
-	closeStateDb(dbPath);
+	await closeStateDb(dbPath);
 
 	const reopened = await daos(stateDir, 'repo');
 	expect(reopened.schedules.list()).toEqual([]);
@@ -400,7 +400,7 @@ test('a file written after the import is never read', async () => {
 	const stores = await daos(stateDir, 'repo');
 	expect(stores.registry.openSpaces()).toEqual([]);
 	const late = write(stateDir, 'repos/repo/open-spaces.json', ['LATE-1']);
-	closeStateDb(path.join(stateDir, 'state.db'));
+	await closeStateDb(path.join(stateDir, 'state.db'));
 
 	const reopened = await daos(stateDir, 'repo');
 	expect(reopened.registry.openSpaces()).toEqual([]);
@@ -419,7 +419,7 @@ test('a database moved away from the state directory imports and deletes none of
 	const reopened = await daos(elsewhere, 'repo');
 	expect(reopened.registry.openSpaces()).toEqual([]);
 	expect(fs.existsSync(registry)).toBe(true);
-	closeStateDb(path.join(elsewhere, 'state.db'));
+	await closeStateDb(path.join(elsewhere, 'state.db'));
 });
 
 test('processes that open a database with files to import at once import them once', async () => {
@@ -476,7 +476,7 @@ test('an import that cannot take the write lock fails the open instead of servin
 	const dbPath = path.join(stateDir, 'state.db');
 	write(stateDir, 'repos/repo/open-spaces.json', ['A-1']);
 	await openBareStateDb(dbPath);
-	closeStateDb(dbPath);
+	await closeStateDb(dbPath);
 	const holder = new Database(dbPath);
 	holder.run('BEGIN IMMEDIATE');
 	teardown(() => {

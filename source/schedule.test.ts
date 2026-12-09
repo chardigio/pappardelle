@@ -440,8 +440,8 @@ test('a schedules table from before the defer columns keeps its jobs and stores 
 	raw.close();
 
 	const stateDb = await openBareStateDb(dbPath);
-	teardown(() => {
-		closeStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 	});
 	expect(
 		stateDb.db

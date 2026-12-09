@@ -103,9 +103,9 @@ async function stateDaos(f: ReturnType<typeof fixture>) {
 	const {stateDir} = place;
 	await prepareStateDb(place);
 	const daos = createStateDaos({repo: 'project', ...place});
-	teardown(() => {
+	teardown(async () => {
 		daos.disconnectStatusDaemon();
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 	});
 	return daos;
 }

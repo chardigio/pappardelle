@@ -63,9 +63,9 @@ export async function testState(
 	};
 	await prepareStateDb(place);
 	const daos = createStateDaos({repo, clock: options.clock, ...place});
-	cleanup(() => {
+	cleanup(async () => {
 		daos.disconnectStatusDaemon();
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 		fs.rmSync(stateDir, {recursive: true, force: true});
 	});
 	if (options.spaces) {
