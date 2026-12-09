@@ -726,6 +726,15 @@ void Promise.reject(new Error('after-duplicates'));`);
 	expect(text).toMatch(/\[crash\] Error: first-rejection\n\s+at /);
 });
 
+test('one error rejected through several promises is one crash entry', () => {
+	const {status, crashes} = runChild(`captureStderr();
+const error = new Error('shared-rejection');
+void Promise.reject(error);
+void Promise.reject(error);`);
+	expect(status).toBe(1);
+	expect(crashes).toStrictEqual(['[crash] Error: shared-rejection']);
+});
+
 test('a rejection raised after startup still crashes the process', () => {
 	for (const script of [
 		`setTimeout(() => { void Promise.reject(new Error('late-boom')); }, 0);`,
