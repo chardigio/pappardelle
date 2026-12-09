@@ -12,10 +12,6 @@ export type LinkExecutor = (
 const execute: LinkExecutor = async (command, args, cwd) =>
 	runProcess(command, args, {cwd, timeoutMs: 15_000});
 
-/**
- * The trimmed stdout of a command that exited 0. Anything else throws a
- * ProcessError.
- */
 async function read(
 	run: LinkExecutor,
 	command: string,

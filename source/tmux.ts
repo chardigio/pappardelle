@@ -118,7 +118,7 @@ const runTmux: AsyncTmuxRunner = async args => {
 	} catch (error) {
 		// A tmux too old for the client's flags refuses it after the first
 		// commands are already queued.
-		if (error instanceof ControlClientNeverStarted)
+		if (!timedOut && error instanceof ControlClientNeverStarted)
 			return await runTmuxProcess(args);
 		return {
 			status: null,
@@ -2469,8 +2469,6 @@ export async function showInViewers(
 	) {
 		const fastAgentTitle = request.title;
 		const fastAgentTty = agentViewerTty;
-		// A session or client that is gone resolves 'missed'; anything else
-		// that fails throws.
 		const fastSwitch = async (): Promise<ShowOutcome | 'missed'> => {
 			const commands = [
 				'switch-client',
