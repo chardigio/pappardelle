@@ -81,7 +81,7 @@ export async function attachToSpace(
 	const done = async () => ({kind: 'done'}) as const;
 	const shown = await showSpace(
 		{
-			show: async () =>
+			show: async (_space, {started}) =>
 				showInViewers(
 					{
 						listPaneId: listPaneId ?? '',
@@ -89,7 +89,7 @@ export async function attachToSpace(
 						companionViewerPaneId,
 					},
 					issueKey,
-					request,
+					{...request, started},
 				),
 			showMessage: done,
 			closeSplits: done,

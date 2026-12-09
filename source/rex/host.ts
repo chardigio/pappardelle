@@ -208,6 +208,7 @@ async function ensureRexSpace(
 		};
 	}
 
+	await request.started?.();
 	return {
 		kind: 'ready',
 		companion: companion !== null && ensuredRunning(companion),

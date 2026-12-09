@@ -2370,6 +2370,7 @@ export type ViewerRequest = {
 	/** The agent frame's title on a switch that starts nothing. */
 	title: string;
 	start: () => Promise<SpaceStart>;
+	started?: () => Promise<void>;
 };
 
 // What tmux says of a pane that no longer exists; the wording depends on the
@@ -2618,6 +2619,7 @@ export async function showInViewers(
 			throw new Error('Companion preparation failed', {
 				cause: companion.reason,
 			});
+		await request.started?.();
 		const hasAgentSession = ensuredRunning(agent.value);
 		const hasCompanionSession =
 			companion.value !== null && ensuredRunning(companion.value);

@@ -39,7 +39,7 @@ import type {HerdrRpc} from './herdr/rpc.ts';
 import {terminalName, VIEWER_ROLE_LABEL, type Core} from './herdr/terminals.ts';
 import type {Geometry} from './layout-plan.ts';
 import {sessionNamesFor} from './space-identity.ts';
-import type {AsyncTmuxRunner} from './tmux.ts';
+import {clearCurrentlyViewingSpace, type AsyncTmuxRunner} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import type {TuiMarker} from './tui-marker.ts';
@@ -187,6 +187,8 @@ hostContract('herdr-app', async (): Promise<HostHarness> => {
 
 hostContract('tmux', async (): Promise<HostHarness> => {
 	const key = 'HC-TMUX';
+	// No client found by an earlier test's show, which would skip the start.
+	clearCurrentlyViewingSpace();
 	const state = await testTmuxSpaces(getRepoName(), [key]);
 	const calls: string[][] = [];
 	// Every session exists and both viewers have a client attached.
