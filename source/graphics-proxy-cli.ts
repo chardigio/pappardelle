@@ -100,9 +100,7 @@ if (process.env['TMUX_PANE'])
 		],
 		{stdio: ['ignore', 'ignore', 'ignore']},
 	);
-process.stdin.on('data', (chunk: Buffer) => {
-	program.write(chunk);
-});
+program.pipeFrom(process.stdin);
 process.on('SIGWINCH', () => {
 	const size = windowSize(STDIN);
 	if (size) program.resize(size);

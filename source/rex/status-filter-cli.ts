@@ -3,7 +3,6 @@
 // don't fire native Rex notifications and bypass `status_notifications`) while
 // forwarding the parsed status snapshots to Pappardelle's status daemon.
 
-import type {Buffer} from 'node:buffer';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {constants} from 'node:os';
@@ -150,9 +149,7 @@ if (rexToken && agentToken)
 		},
 	});
 
-process.stdin.on('data', (chunk: Buffer) => {
-	program.write(chunk);
-});
+program.pipeFrom(process.stdin);
 
 process.on('SIGWINCH', () => {
 	const size = windowSize(STDIN);

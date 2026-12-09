@@ -484,7 +484,9 @@ const child = new PtyProcess(
 		}
 
 		for (const sequence of events.passthrough) process.stdout.write(sequence);
-		childReplies.write ??= reply => child.write(reply);
+		childReplies.write ??= reply => {
+			void child.write(reply);
+		};
 		for (const query of events.sizeQueries) answerSize(query);
 		framedOutput.receive(events.output);
 	},

@@ -165,6 +165,78 @@ test(
 );
 
 test(
+	'input waits for a program that is not reading, instead of piling up in the proxy',
+	async () => {
+		const marker = `proxy-unread-${process.pid}`;
+		const env = {...process.env};
+		delete env['TMUX_PANE'];
+		// The program puts its pty in raw mode without echo, so it neither
+		// reads nor answers what it is sent.
+		const feeder = Bun.spawn(
+			[
+				'/bin/sh',
+				'-c',
+				'cat /dev/zero | "$@"',
+				'sh',
+				...internalEntryCommand(
+					'--internal-graphics-proxy',
+					'graphics-proxy-cli',
+				),
+				'--',
+				'/bin/sh',
+				'-c',
+				`stty raw -echo; sleep 30 # ${marker}`,
+			],
+			{env, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore'},
+		);
+		// The proxy is the wrapper shell's child that names the marker; cat is the other.
+		const proxyPid = () =>
+			spawnSync('pgrep', ['-P', String(feeder.pid), '-f', marker], {
+				encoding: 'utf8',
+			})
+				.stdout.trim()
+				.split('\n')[0];
+		const rssKib = (pid: string) =>
+			Number(
+				spawnSync('ps', ['-o', 'rss=', '-p', pid], {
+					encoding: 'utf8',
+				}).stdout.trim(),
+			);
+		try {
+			let pid = '';
+			for (let attempt = 0; attempt < 400 && !pid; attempt++) {
+				await delay(50);
+				pid = proxyPid() ?? '';
+			}
+
+			for (
+				let attempt = 0;
+				attempt < 400 &&
+				spawnSync('pgrep', ['-f', `sleep 30 # ${marker}`]).status !== 0;
+				attempt++
+			)
+				await delay(50);
+			await delay(500);
+			const before = rssKib(pid);
+			expect(before).toBeGreaterThan(0);
+			let grown = 0;
+			// Unbounded, the proxy grows by gigabytes a second: stop at the first
+			// sample past the bound.
+			for (let sample = 0; sample < 15 && grown < 64 * 1024; sample++) {
+				await delay(100);
+				grown = rssKib(pid) - before;
+			}
+
+			expect(grown).toBeLessThan(64 * 1024);
+		} finally {
+			spawnSync('pkill', ['-KILL', '-f', marker]);
+			feeder.kill('SIGKILL');
+		}
+	},
+	PROXY_TEST_TIMEOUT_MS,
+);
+
+test(
 	'a child the program starts as it hangs up is hung up too',
 	async () => {
 		const marker = `proxy-late-${process.pid}`;
