@@ -125,7 +125,7 @@ const runTmux: AsyncTmuxRunner = async args => {
 			noStatus:
 				timedOut || error instanceof ControlClientTimedOut
 					? {kind: 'timed-out', stdout: '', stderr: ''}
-				: {kind: 'control-closed'},
+					: {kind: 'control-closed'},
 		};
 	} finally {
 		clearTimeout(timer);

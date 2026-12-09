@@ -22,7 +22,6 @@ export function tmuxResult(outcome: ProcessOutcome): TmuxResult {
 		: {status: null, noStatus: outcome};
 }
 
-/** Why a command list did not succeed, for a reason shown to the user. */
 export function tmuxFailure(result: TmuxResult): string {
 	if (result.status !== null) {
 		return result.stderr?.trim() || `tmux exited ${result.status}`;
@@ -64,7 +63,6 @@ export function tmuxFailedMessage(
 	return result.stderr ? `${failed}\n${result.stderr}` : failed;
 }
 
-/** The stdout of a command list a caller does not branch on; a failure throws. */
 export async function readTmux(
 	run: (args: string[]) => Promise<TmuxResult>,
 	args: string[],
@@ -72,7 +70,6 @@ export async function readTmux(
 	return tmuxStdout(args, await run(args));
 }
 
-/** The stdout of a command list that succeeded; anything else throws. */
 export function tmuxStdout(
 	args: readonly string[],
 	result: TmuxResult,
