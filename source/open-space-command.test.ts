@@ -28,6 +28,7 @@ import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath, statusSocketPath} from './state-db.ts';
 import {wakeLockPath} from './tui-marker.ts';
 import {recordIdentities, testState} from '../test/helpers/state.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {isAlive} from '../test/helpers/processes.ts';
 import {sendHookEvent, serveTestDaemon} from '../test/helpers/status-daemon.ts';
@@ -1283,13 +1284,13 @@ async function opening(
 			const [verb] = args;
 			const {parentBranch = 'sd-epic', branches = []} = options;
 			if (verb === 'symbolic-ref' && cwd === parentWorktree && parentBranch)
-				return parentBranch;
+				return exited(0, '', `${parentBranch}\n`);
 			if (
 				verb === 'show-ref' &&
 				branches.some(branch => args.at(-1) === `refs/heads/${branch}`)
 			)
-				return '';
-			throw new Error(`git ${args.join(' ')} exited 1 in ${cwd}`);
+				return exited(0);
+			return exited(1);
 		},
 	};
 	const open = async (

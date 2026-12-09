@@ -1,5 +1,3 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {confirm} from './confirm.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {IssueTrackerProvider} from './providers/types.ts';
@@ -25,7 +23,15 @@ import {
 	type LeadRefusal,
 	type Stations,
 } from './station.ts';
-import {ProcessError, startProcess, textChunks} from './subprocess.ts';
+import {
+	ProcessError,
+	runProcess,
+	startProcess,
+	stdoutOf,
+	succeeded,
+	textChunks,
+	type ProcessOutcome,
+} from './subprocess.ts';
 
 export interface OpenSpaceCommandOptions {
 	command: string;
@@ -136,8 +142,11 @@ export type OpenDecision =
 	| {kind: 'refused'; reason: OpenRefusal}
 	| Unreadable;
 
-/** Runs git in a directory. Rejects when git exits non-zero. */
-export type GitRunner = (cwd: string, args: string[]) => Promise<string>;
+/** Runs git in a directory. */
+export type GitRunner = (
+	cwd: string,
+	args: string[],
+) => Promise<ProcessOutcome>;
 
 export type DecideOpenDeps = {
 	daos: Pick<StateDaos, 'registry' | 'spaceParents' | 'spaceIdentities'>;
@@ -145,17 +154,10 @@ export type DecideOpenDeps = {
 	git: GitRunner;
 };
 
-const exec = promisify(execFile);
 const GIT_TIMEOUT_MS = 5000;
 
-export const runGit: GitRunner = async (cwd, args) => {
-	const {stdout} = await exec('git', args, {
-		cwd,
-		encoding: 'utf8',
-		timeout: GIT_TIMEOUT_MS,
-	});
-	return stdout.trim();
-};
+export const runGit: GitRunner = async (cwd, args) =>
+	runProcess('git', args, {cwd, timeoutMs: GIT_TIMEOUT_MS});
 
 /** The branch checked out in a worktree, or null when its HEAD is detached. */
 async function checkedOutBranch(
@@ -163,7 +165,9 @@ async function checkedOutBranch(
 	worktree: string,
 ): Promise<string | null> {
 	try {
-		return await readCurrentBranch(async args => git(worktree, args));
+		return await readCurrentBranch(async args =>
+			stdoutOf('git', args, await git(worktree, args)).trim(),
+		);
 	} catch {
 		return null;
 	}
@@ -174,17 +178,14 @@ async function branchExists(
 	worktree: string,
 	branch: string,
 ): Promise<boolean> {
-	try {
+	return succeeded(
 		await git(worktree, [
 			'show-ref',
 			'--verify',
 			'--quiet',
 			`refs/heads/${branch}`,
-		]);
-		return true;
-	} catch {
-		return false;
-	}
+		]),
+	);
 }
 
 type ChildLink =
