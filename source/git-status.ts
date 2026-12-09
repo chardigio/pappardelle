@@ -1,11 +1,18 @@
 // Git working tree status utilities
 import {runProcess, succeeded} from './subprocess.ts';
 
-/** The branch checked out in a working tree. git exits 1 when HEAD is detached. */
+/** Reads the branch checked out in a working tree. git exits 1 when HEAD is detached. */
+export const CURRENT_BRANCH_ARGS = [
+	'symbolic-ref',
+	'--quiet',
+	'--short',
+	'HEAD',
+] as const;
+
 export async function readCurrentBranch(
 	git: (args: string[]) => Promise<string>,
 ): Promise<string> {
-	return git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+	return git([...CURRENT_BRANCH_ARGS]);
 }
 
 /**
