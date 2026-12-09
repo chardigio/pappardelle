@@ -3,7 +3,7 @@
 
 import {Buffer} from 'node:buffer';
 import {chmod, rm} from 'node:fs/promises';
-import {withFileLock} from './file-lock.ts';
+import {describeLockFailure, withFileLock} from './file-lock.ts';
 import {
 	connectLineSocket,
 	listenLineSockets,
@@ -186,14 +186,15 @@ export async function serveStatusDaemon(
 
 	const exitIfIdle = async () => {
 		const seen = arrivals;
-		try {
-			await withFileLock(socketPath, () => {
-				// A connection that came and went while this waited for the lock
-				// has started the idle wait again.
-				if (connections.size === 0 && arrivals === seen) stop();
-			});
-		} catch (error) {
-			log.warn('Cannot take the lock to stop when idle', error as Error);
+		const locked = await withFileLock(socketPath, () => {
+			// A connection that came and went while this waited for the lock
+			// has started the idle wait again.
+			if (connections.size === 0 && arrivals === seen) stop();
+		});
+		if (locked.kind !== 'acquired') {
+			log.warn(
+				`Cannot take the lock to stop when idle: ${describeLockFailure(locked)}`,
+			);
 			armIdleExit();
 		}
 	};
@@ -216,7 +217,7 @@ export async function serveStatusDaemon(
 	const {connections, disconnectAll} = server;
 
 	try {
-		return await withFileLock(
+		const locked = await withFileLock(
 			socketPath,
 			async (): Promise<StatusDaemonStart> => {
 				if (await answers(socketPath)) return {kind: 'already-served'};
@@ -230,12 +231,17 @@ export async function serveStatusDaemon(
 					daemon: {
 						closed,
 						async close() {
-							await withFileLock(socketPath, stop);
+							const closing = await withFileLock(socketPath, stop);
+							if (closing.kind !== 'acquired')
+								throw new Error(describeLockFailure(closing));
 						},
 					},
 				};
 			},
 		);
+		if (locked.kind === 'acquired') return locked.value;
+		log.error(`Cannot listen on ${socketPath}: ${describeLockFailure(locked)}`);
+		return {kind: 'failed'};
 	} catch (error) {
 		log.error(`Cannot listen on ${socketPath}`, error as Error);
 		return {kind: 'failed'};

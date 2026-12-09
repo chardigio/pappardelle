@@ -243,7 +243,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				return {kind: 'failed', reason: describeFailure(resolved.failure)};
 			}
 
-			if (resolved.value.kind === 'none') {
+			if (resolved.value.kind !== 'session') {
 				deps.print(
 					`No running Pappardelle TUI for ${repo}. Start one with pappardelle.`,
 				);

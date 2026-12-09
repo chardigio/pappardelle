@@ -8,20 +8,31 @@
 import path from 'node:path';
 import type {ResumePane, ResumeRecord} from '../program-resume.ts';
 import type {ResumePanes} from '../resume-panes.ts';
-import type {PreparedLaunch, SpaceRef} from '../backend-port.ts';
+import type {
+	Failed,
+	PreparedLaunch,
+	SpaceRef,
+	Unavailable,
+} from '../backend-port.ts';
+import {describeLockFailure, withFileLock} from '../file-lock.ts';
 import {resumePaneId} from '../program-resume.ts';
 import type {SplitLaunch} from '../resume-records-sqlite.ts';
 import {
 	blockCreatedAtMs,
+	closeBlock,
 	createDetachedBlock,
 	rexLockDir,
 	type ParsedBlockLabel,
 	type RexPlace,
 	type RexProcessResult,
 } from './blocks.ts';
-import {isRealRexClient, rexArray, type RexClient} from './client.ts';
-import {succeeded, type RexResult} from './failure.ts';
-import {withFileLock} from './file-lock.ts';
+import {
+	isRealRexClient,
+	REX_LOCK_TIMEOUT_MS,
+	rexArray,
+	type RexClient,
+} from './client.ts';
+import {outcomeOf, succeeded, type RexResult} from './failure.ts';
 import {setBlockMeta, type RexBlockMeta} from './block-meta.ts';
 
 /** When the Rex server started: a block made before it was restored by it. */
@@ -141,7 +152,8 @@ export async function syncBlockRecords(
 
 /**
  * One launcher of a space's pane at a time, across processes, so two of
- * them never both start it and restore its record twice.
+ * them never both start it and restore its record twice. Without the lock
+ * nothing is started.
  */
 export async function withPaneLock<T>(
 	place: RexPlace,
@@ -150,16 +162,24 @@ export async function withPaneLock<T>(
 	key: string,
 	pane: ResumePane,
 	run: () => Promise<T>,
-): Promise<T> {
+): Promise<T | Failed> {
 	if (!isRealRexClient(client)) return run();
 	const safe = (value: string) => value.replaceAll(/[^\w.-]/g, '_');
-	return withFileLock(
+	const paneId = resumePaneId(pane);
+	const locked = await withFileLock(
 		path.join(
 			rexLockDir(place),
-			`rex-pane-${safe(repo)}-${safe(key)}-${safe(resumePaneId(pane))}`,
+			`rex-pane-${safe(repo)}-${safe(key)}-${safe(paneId)}`,
 		),
 		run,
+		{timeoutMs: REX_LOCK_TIMEOUT_MS},
 	);
+	return locked.kind === 'acquired'
+		? locked.value
+		: {
+				kind: 'failed',
+				reason: `Cannot start ${key}'s ${paneId} pane: ${describeLockFailure(locked)}`,
+			};
 }
 
 /**
@@ -185,7 +205,7 @@ export async function createResumableBlock(
 		restore: boolean;
 		split?: SplitLaunch;
 	},
-): Promise<RexResult<string>> {
+): Promise<{kind: 'created'; blockId: string} | Failed | Unavailable> {
 	const {space, pane, sessionId} = target;
 	const restore = await resume?.prepareRestore(
 		space,
@@ -209,16 +229,25 @@ export async function createResumableBlock(
 		created.ok ? created.value : undefined,
 		block.split,
 	);
-	if (!created.ok) return created;
-	await setBlockMeta(target.place, client, created.value, block.meta);
+	if (!created.ok) return outcomeOf(created.failure);
+	const blockId = created.value;
+	const recorded = await setBlockMeta(
+		target.place,
+		client,
+		blockId,
+		block.meta,
+	);
+	if (recorded.kind === 'not-written') {
+		// Unowned, the block would be passed over and the pane started again.
+		await closeBlock(sessionId, blockId, client);
+		await resume?.dropLaunch(space.key, pane, blockId);
+		return {
+			kind: 'failed',
+			reason: `Closed ${space.key}'s new block: ${recorded.reason}`,
+		};
+	}
+
 	if (resume)
-		await syncBlockRecords(
-			resume,
-			space.key,
-			pane,
-			sessionId,
-			created.value,
-			client,
-		);
-	return created;
+		await syncBlockRecords(resume, space.key, pane, sessionId, blockId, client);
+	return {kind: 'created', blockId};
 }

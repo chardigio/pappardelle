@@ -1,50 +1,148 @@
-import {execFile} from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
+import {readdir, utimes} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
-import {test, expect} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
-import {withFileLock} from './file-lock.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {
+	resetLockTimingForTests,
+	setLockTimingForTests,
+	withFileLock,
+} from './file-lock.ts';
 
-const execute = promisify(execFile);
 const fileLockModule = path.join(import.meta.dir, 'file-lock.ts');
 
-/** What another process gets when it asks for the lock and gives up after 100 ms. */
-async function lockFromAnotherProcess(target: string): Promise<string> {
-	const script = `
-		import {setLockTimingForTests, withFileLock} from ${JSON.stringify(fileLockModule)};
-		setLockTimingForTests({timeoutMs: 100, retryMs: 5});
-		console.log(await withFileLock(process.argv[1], () => 'entered').catch(() => 'kept out'));
-	`;
-	const {stdout} = await execute(process.execPath, ['-e', script, target]);
-	return stdout.trim();
+/** Bun running `body` with the lock module imported and `target` as argv[1]. */
+function lockProcess(body: string, target: string) {
+	const child = Bun.spawn(
+		[
+			process.execPath,
+			'-e',
+			`import {withFileLock} from ${JSON.stringify(fileLockModule)};\n${body}`,
+			target,
+		],
+		{stdin: 'pipe', stdout: 'pipe', stderr: 'inherit'},
+	);
+	teardown(async () => {
+		child.kill('SIGKILL');
+		await child.exited;
+	});
+	return child;
 }
 
-test('another process does not enter while the first caller’s async callback is pending', async () => {
-	const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-lock-'));
-	teardown(() => {
-		fs.rmSync(directory, {recursive: true, force: true});
-	});
-	const target = path.join(directory, 'guarded');
-	let finish!: () => void;
-	const pending = new Promise<void>(resolve => {
-		finish = resolve;
-	});
-	let entered!: () => void;
-	const inside = new Promise<void>(resolve => {
-		entered = resolve;
+async function firstLine(stream: ReadableStream<Uint8Array>): Promise<string> {
+	const decoder = new TextDecoder();
+	const reader = stream.getReader();
+	let text = '';
+	while (!text.includes('\n')) {
+		const {done, value} = await reader.read();
+		if (done) break;
+		text += decoder.decode(value, {stream: true});
+	}
+
+	reader.releaseLock();
+	return text.split('\n')[0]!;
+}
+
+/** Another process that takes the lock and keeps it until its stdin closes. */
+async function holderProcess(target: string) {
+	const holder = lockProcess(
+		`await withFileLock(process.argv[1], async () => {
+			console.log('held');
+			await Bun.stdin.text();
+		});`,
+		target,
+	);
+	expect(await firstLine(holder.stdout)).toBe('held');
+	return holder;
+}
+
+function shortWaits(timeoutMs: number) {
+	setLockTimingForTests({timeoutMs, retryMs: 5});
+	teardown(resetLockTimingForTests);
+}
+
+test('two processes that update one file under the lock lose no update', async () => {
+	const directory = tempDir('papp-lock-');
+	const counter = path.join(directory, 'counter');
+	const start = path.join(directory, 'start');
+	await Bun.write(counter, '0');
+	const updater = () =>
+		lockProcess(
+			`const start = ${JSON.stringify(start)};
+			console.log('ready');
+			while (!(await Bun.file(start).exists())) await Bun.sleep(2);
+			for (let i = 0; i < 40; i++) {
+				const locked = await withFileLock(process.argv[1], async () => {
+					const n = Number(await Bun.file(process.argv[1]).text());
+					await Bun.sleep(1);
+					await Bun.write(process.argv[1], String(n + 1));
+				});
+				if (locked.kind !== 'acquired') throw new Error(locked.kind);
+			}`,
+			counter,
+		);
+	const updaters = [updater(), updater()];
+	for (const each of updaters)
+		expect(await firstLine(each.stdout)).toBe('ready');
+	await Bun.write(start, '');
+
+	expect(await Promise.all(updaters.map(async each => each.exited))).toEqual([
+		0, 0,
+	]);
+	expect(await Bun.file(counter).text()).toBe('80');
+}, 20_000);
+
+test('a lock whose owner was killed is taken at once', async () => {
+	const target = path.join(tempDir('papp-lock-'), 'guarded');
+	const holder = await holderProcess(target);
+	holder.kill('SIGKILL');
+	await holder.exited;
+	shortWaits(2000);
+
+	const started = Date.now();
+	const locked = await withFileLock(target, async () =>
+		readdir(`${target}.lock`),
+	);
+
+	expect(Date.now() - started).toBeLessThan(1000);
+	expect(locked.kind).toBe('acquired');
+	if (locked.kind !== 'acquired') return;
+	expect(locked.value).toHaveLength(1);
+	expect(locked.value[0]).not.toStartWith(`${holder.pid}-`);
+});
+
+test('a live holder keeps the lock however old it is, and the waiter times out without running', async () => {
+	const target = path.join(tempDir('papp-lock-'), 'guarded');
+	const holder = await holderProcess(target);
+	const longAgo = new Date(Date.now() - 3_600_000);
+	await utimes(`${target}.lock`, longAgo, longAgo);
+	shortWaits(200);
+	let ran = false;
+
+	const started = Date.now();
+	const locked = await withFileLock(target, () => {
+		ran = true;
 	});
 
-	const first = withFileLock(target, async () => {
-		entered();
-		await pending;
-		return 'done';
-	});
-	await inside;
-	expect(await lockFromAnotherProcess(target)).toBe('kept out');
+	expect(Date.now() - started).toBeGreaterThanOrEqual(200);
+	expect(locked).toEqual({kind: 'timed-out', lockPath: `${target}.lock`});
+	expect(ran).toBe(false);
 
-	finish();
-	expect(await first).toBe('done');
-	expect(await lockFromAnotherProcess(target)).toBe('entered');
+	holder.stdin.end();
+	expect(await holder.exited).toBe(0);
+	expect(await withFileLock(target, () => 'entered')).toEqual({
+		kind: 'acquired',
+		value: 'entered',
+	});
+});
+
+test('a caller queued in this process starts its wait at its turn, so a long holder before it does not time it out', async () => {
+	const target = path.join(tempDir('papp-lock-'), 'guarded');
+	shortWaits(100);
+	const first = withFileLock(target, async () => Bun.sleep(300));
+	const second = withFileLock(target, () => 'entered');
+
+	const firstOutcome = await first;
+	expect(firstOutcome.kind).toBe('acquired');
+	expect(await second).toEqual({kind: 'acquired', value: 'entered'});
 });

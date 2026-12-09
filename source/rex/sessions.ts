@@ -75,7 +75,7 @@ export async function listRepoBlocks(
 		create: false,
 	});
 	if (!resolved.ok) return resolved;
-	if (resolved.value.kind === 'none') return succeeded({kind: 'none'});
+	if (resolved.value.kind !== 'session') return succeeded({kind: 'none'});
 	const {sessionId} = resolved.value;
 	const snapshotStartedAtMs = Date.now();
 	const blocks = await listBlocks(sessionId, client);
@@ -294,7 +294,10 @@ async function startRoleBlock(
 	if (resolved.value.kind !== 'session') {
 		return {
 			kind: 'failed',
-			reason: `No Rex session available for ${space.repo}`,
+			reason:
+				resolved.value.kind === 'locked-out'
+					? resolved.value.reason
+					: `No Rex session available for ${space.repo}`,
 		};
 	}
 
@@ -332,14 +335,14 @@ async function startRoleBlock(
 			restore: true,
 		},
 	);
-	if (!created.ok) {
+	if (created.kind !== 'created') {
 		log.error(
-			`Failed to create Rex ${role} block for ${space.key}: ${describeFailure(created.failure)}`,
+			`Failed to create Rex ${role} block for ${space.key}: ${created.reason}`,
 		);
-		return outcomeOf(created.failure);
+		return created;
 	}
 
-	log.info(`Created Rex ${role} block ${created.value} for ${space.key}`);
+	log.info(`Created Rex ${role} block ${created.blockId} for ${space.key}`);
 	return {kind: 'started'};
 }
 
