@@ -70,6 +70,12 @@ export function controlCommandLine(
  */
 export class ControlClientNeverStarted extends Error {}
 
+/**
+ * A client stopped for not answering in time. tmux may still have run the
+ * commands queued on it.
+ */
+export class ControlClientTimedOut extends Error {}
+
 export class TmuxControlClient {
 	private readonly pending: Pending[] = [];
 	private buffer = '';
@@ -143,8 +149,8 @@ export class TmuxControlClient {
 		});
 	}
 
-	stop(): void {
-		this.close(new Error('tmux control client stopped'));
+	stop(reason = new Error('tmux control client stopped')): void {
+		this.close(reason);
 		this.child?.kill();
 	}
 
