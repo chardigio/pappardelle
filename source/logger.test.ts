@@ -548,6 +548,9 @@ test('log sink survives an unusable log dir and retries on the next date', async
 	expect(() => {
 		sink.flushSync();
 	}).not.toThrow();
+	// The failed open's mkdir may still be in flight, and it would make the
+	// directory again once the file is gone.
+	await sink.settle();
 
 	rmSync(dir);
 	mkdirSync(dir);
