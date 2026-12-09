@@ -10,6 +10,7 @@ import {mkdir, mkdtemp, rename} from 'node:fs/promises';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {inOrder} from './in-order.ts';
 
 const ESC = '\u001B';
 // eslint-disable-next-line no-control-regex
@@ -63,11 +64,11 @@ export async function frameFileWriter(): Promise<{
 	const dir = await mkdtemp(path.join(tmpdir(), ownedPrefix(RING_DIR)));
 	// One write at a time: two uploads a ring apart share a file, and the
 	// later one must be what it holds.
-	let previous: Promise<unknown> = Promise.resolve();
+	const oneAtATime = inOrder();
 	return {
 		async write(index, bytes) {
 			const file = path.join(dir, String(index));
-			const written = previous.then(async () => {
+			return oneAtATime(async () => {
 				// The system's temp cleaning, or another process's sweep, may have
 				// removed the directory under a long-running pane.
 				await mkdir(dir, {recursive: true});
@@ -77,8 +78,6 @@ export async function frameFileWriter(): Promise<{
 				await rename(`${file}.next`, file);
 				return file;
 			});
-			previous = written.catch(() => undefined);
-			return written;
 		},
 		dispose() {
 			rmSync(dir, {recursive: true, force: true});

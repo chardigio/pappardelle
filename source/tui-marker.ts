@@ -1,4 +1,4 @@
-import {mkdir, unlink, writeFile} from 'node:fs/promises';
+import {link, mkdir, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 
@@ -102,6 +102,19 @@ export async function tryPidLock(
 	}
 }
 
+// A lock made empty and then written reads as unreadable in between, and
+// another process takes it for stale and removes it. A link puts it there
+// with its holder already in it.
+async function createLock(file: string): Promise<void> {
+	const staged = `${file}.${process.pid}.${crypto.randomUUID()}`;
+	await writeFile(staged, `${process.pid}\n`, {flag: 'wx'});
+	try {
+		await link(staged, file);
+	} finally {
+		await unlink(staged);
+	}
+}
+
 async function acquirePidLock(
 	file: string,
 	isAlive: (pid: number) => boolean,
@@ -109,7 +122,7 @@ async function acquirePidLock(
 	await mkdir(path.dirname(file), {recursive: true});
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			await writeFile(file, `${process.pid}\n`, {flag: 'wx'});
+			await createLock(file);
 			return {
 				held: true,
 				async release() {

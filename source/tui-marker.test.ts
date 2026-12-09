@@ -9,6 +9,7 @@ import {
 	clearDeadRestartLock,
 	isTuiDead,
 	restartLockPath,
+	tryPidLock,
 	tryRestartLock,
 } from './tui-marker.ts';
 import {createStateDaos} from './state-daos.ts';
@@ -144,4 +145,28 @@ test("a starting TUI clears its predecessor's lock but not a live restart's", as
 	expect(fs.existsSync(file)).toBe(false);
 
 	expect(await clearDeadRestartLock(dir, 'app')).toBeUndefined();
+});
+
+test('a lock being taken is never there without its holder', async () => {
+	const file = path.join(tempDir('tui-marker-test-'), 'x.lock');
+	for (let run = 0; run < 50; run++) {
+		let taken = false;
+		const taking = tryPidLock(file).then(lock => {
+			taken = true;
+			return lock;
+		});
+		for (;;) {
+			// eslint-disable-next-line no-await-in-loop -- Polls while the lock is taken.
+			const text = await fs.promises
+				.readFile(file, 'utf8')
+				.catch(() => undefined);
+			expect(text).not.toBe('');
+			if (taken) break;
+		}
+
+		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
+		const lock = await taking;
+		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
+		if (lock.held) await lock.release();
+	}
 });

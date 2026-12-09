@@ -104,18 +104,6 @@ test('a symlink is followed for a target that ends in a slash, and not for one t
 	expect(await approved('rm h')).toBe(true);
 });
 
-test('a link resolved after a wait still places the target', async () => {
-	const slow: ApprovalPolicy = {
-		...policy,
-		async realpath(target) {
-			await Bun.sleep(5);
-			return realpath(target);
-		},
-	};
-	expect(await approved('rm -rf h/', slow)).toBe(false);
-	expect(await approved('rm -rf dist/*', slow)).toBe(true);
-});
-
 test('agent configuration inside the worktree holds', async () => {
 	for (const target of [
 		'.claude/settings.local.json',

@@ -561,6 +561,21 @@ test('log sink survives an unusable log dir and retries on the next date', async
 	]);
 });
 
+test('log sink drops what it queued for a file it could not open, and settles', async () => {
+	const root = makeLogDir();
+	const dir = path.join(root, 'logs');
+	writeFileSync(dir, 'not a directory');
+	const sink = createLogSink({dir});
+
+	sink.write(entry('lost 1'));
+	sink.write(entry('lost 2'));
+	await sink.settle();
+	sink.write(entry('lost 3'));
+	await sink.settle();
+
+	expect(readFileSync(dir, 'utf8')).toBe('not a directory');
+});
+
 test('log sink prunes all but the newest seven log files', async () => {
 	const dir = makeLogDir();
 	const now = Date.now() / 1000;
@@ -769,6 +784,19 @@ process.on('exit', () => {
 		'[child] before-exit',
 		...Array.from({length: 500}, (_, index) => `[child] during-exit-${index}`),
 	]);
+});
+
+test('lines buffered when another handler takes a signal and raises it again land in the file', () => {
+	const {signal, lines} = runChild(`setInterval(() => {}, 1000);
+const reraise = () => {
+	process.off('SIGTERM', reraise);
+	process.kill(process.pid, 'SIGTERM');
+};
+process.on('SIGTERM', reraise);
+for (let i = 0; i < 5000; i++) log.info('line-' + i + ' ' + 'x'.repeat(40));
+process.kill(process.pid, 'SIGTERM');`);
+	expect(signal).toBe('SIGTERM');
+	expect(new Set(lines).size).toBe(5000);
 });
 
 test('lines buffered when a signal kills the process land in the file', () => {
