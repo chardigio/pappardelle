@@ -17,6 +17,7 @@ import type {ResumePane} from '../program-resume.ts';
 import {seedCompanionSplits} from '../companion.ts';
 import {ResumePanes} from '../resume-panes.ts';
 import type {RexClient} from './client.ts';
+import {rexRailTools} from './rail-tools.ts';
 import {rexRuntime} from './runtime.ts';
 
 const space: SpaceRef = {repo: 'r', key: 'K-1'};
@@ -297,6 +298,51 @@ test('a split opened with companion run comes back after a restart, restoring it
 		},
 		{what: 'the split to be forgotten'},
 	);
+});
+
+test('restart --hard keeps the records and stored splits of the spaces it takes down', async () => {
+	const t = setup();
+	await t.runtime.ensureAgent(space, t.start);
+	await t.runtime.ensureCompanion(space, t.start);
+	expect(
+		await t.runtime.companionPanes.run(space, 'logs', {
+			command: 'tail -f log',
+			split: 'down',
+			origin: 'request',
+		}),
+	).toEqual({kind: 'created'});
+	await t.resubscribe();
+	t.report('agent · K-1', [t.record(['agent-cli', '--resume', 'x'])]);
+	t.report('logs', [t.record(['less', 'log'])]);
+	await until(
+		() =>
+			t.kept(agent).length === 1 &&
+			t.kept({kind: 'split', name: 'logs'}).length === 1,
+		{what: 'the mirrored records'},
+	);
+
+	const tools = rexRailTools({
+		client: t.rex.client,
+		place,
+		repo: () => space.repo,
+		tuiMarker: () => ({read: () => null}),
+		restoredSpaces: () => ({async mark() {}}),
+		launchCommand: 'pappardelle',
+		isTTY: false,
+		confirm: async () => true,
+		print() {},
+		now: () => new Date(),
+		async sleep() {},
+	});
+	expect(await tools.hardRestart!(true)).toEqual({kind: 'restarted'});
+	await Bun.sleep(50);
+
+	expect(t.kept(agent)).toEqual([['agent-cli', '--resume', 'x']]);
+	expect(t.kept({kind: 'split', name: 'logs'})).toEqual([['less', 'log']]);
+	expect(await t.runtime.companionPanes.storedSplits(space)).toMatchObject({
+		kind: 'splits',
+		splits: [{name: 'logs', command: 'tail -f log'}],
+	});
 });
 
 test('a record whose directory is gone restores nothing', async () => {
