@@ -631,7 +631,7 @@ export default function App({
 	// for the commit: restart prints the first marker it reads.
 	useEffect(() => {
 		if (!layout || !backgroundReady || commitSha === undefined) return;
-		clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName);
+		void clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName);
 		void tuiMarker
 			.write({
 				pid: process.pid,

@@ -403,7 +403,7 @@ export function tmuxLayoutSession(
 		close,
 
 		async relaunch(command) {
-			restartOwnTui(
+			await restartOwnTui(
 				{
 					repoName: deps.repo,
 					paneId: layout.listPaneId,

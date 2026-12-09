@@ -1,4 +1,4 @@
-import {mkdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
+import {mkdir, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 
@@ -69,30 +69,30 @@ export function processIsAlive(pid: number): boolean {
 // `holder` is null when the lock exists but its pid can't be read. `error` is
 // set when the lock file can't be created at all, which no wait will fix.
 export type PidLock =
-	| {held: true; release: () => void}
+	| {held: true; release: () => Promise<void>}
 	| {held: false; holder: number | null; error?: string};
 
-function readLockHolder(file: string): number | null {
-	const holder = Number.parseInt(readFileSync(file, 'utf8'), 10);
+async function readLockHolder(file: string): Promise<number | null> {
+	const holder = Number.parseInt(await Bun.file(file).text(), 10);
 	return Number.isInteger(holder) ? holder : null;
 }
 
-export function tryRestartLock(
+export async function tryRestartLock(
 	repoStateRoot: string,
 	repo: string,
 	isAlive: (pid: number) => boolean = processIsAlive,
-): PidLock {
+): Promise<PidLock> {
 	return tryPidLock(restartLockPath(repoStateRoot, repo), isAlive);
 }
 
 // A lock left by a process that has died (a TUI restarting itself dies in its
 // own respawn) is taken over.
-export function tryPidLock(
+export async function tryPidLock(
 	file: string,
 	isAlive: (pid: number) => boolean = processIsAlive,
-): PidLock {
+): Promise<PidLock> {
 	try {
-		return acquirePidLock(file, isAlive);
+		return await acquirePidLock(file, isAlive);
 	} catch (error) {
 		return {
 			held: false,
@@ -102,19 +102,19 @@ export function tryPidLock(
 	}
 }
 
-function acquirePidLock(
+async function acquirePidLock(
 	file: string,
 	isAlive: (pid: number) => boolean,
-): PidLock {
-	mkdirSync(path.dirname(file), {recursive: true});
+): Promise<PidLock> {
+	await mkdir(path.dirname(file), {recursive: true});
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			writeFileSync(file, `${process.pid}\n`, {flag: 'wx'});
+			await writeFile(file, `${process.pid}\n`, {flag: 'wx'});
 			return {
 				held: true,
-				release() {
+				async release() {
 					try {
-						unlinkSync(file);
+						await unlink(file);
 					} catch {
 						// Already gone.
 					}
@@ -126,7 +126,7 @@ function acquirePidLock(
 
 		let holder: number | null;
 		try {
-			holder = readLockHolder(file);
+			holder = await readLockHolder(file);
 		} catch {
 			// Released between the write and the read.
 			continue;
@@ -137,7 +137,7 @@ function acquirePidLock(
 		}
 
 		try {
-			unlinkSync(file);
+			await unlink(file);
 		} catch {
 			// Another process took the stale lock over first.
 		}
@@ -150,15 +150,15 @@ function acquirePidLock(
 // it. The TUI that replaced it clears it at startup, so the lock doesn't sit
 // there until its pid is reused by some unrelated process. A lock whose holder
 // is alive belongs to a restart command still waiting on this TUI.
-export function clearDeadRestartLock(
+export async function clearDeadRestartLock(
 	repoStateRoot: string,
 	repo: string,
 	isAlive: (pid: number) => boolean = processIsAlive,
-): void {
+): Promise<void> {
 	const file = restartLockPath(repoStateRoot, repo);
 	try {
-		const holder = readLockHolder(file);
-		if (holder !== null && !isAlive(holder)) unlinkSync(file);
+		const holder = await readLockHolder(file);
+		if (holder !== null && !isAlive(holder)) await unlink(file);
 	} catch {
 		// No lock, or it went away first.
 	}
