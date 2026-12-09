@@ -684,7 +684,15 @@ export function captureStderr(): void {
 	const crashes: unknown[] = [];
 	let exiting = false;
 	const crashLog = createLogger('crash');
+	// A failed OpenTUI session rejects each of its pending waits with the same
+	// error, and none of them is awaited once the renderer is gone.
+	const recorded = new WeakSet<object>();
 	const recordCrash = (crash: unknown) => {
+		if (typeof crash === 'object' && crash !== null) {
+			if (recorded.has(crash)) return;
+			recorded.add(crash);
+		}
+
 		if (exiting) crashLog.error(format(crash));
 		else crashes.push(crash);
 	};
