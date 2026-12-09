@@ -141,11 +141,19 @@ export async function closeRestoredShells(
 
 	// Splits start with their companion, so one kept running seeds again.
 	for (const entry of kept)
-		if (entry.parsed.kind === 'companion' && closedSplits.has(entry.parsed.key))
-			await setBlockMeta(place, client, entry.block.block_id, {
+		if (
+			entry.parsed.kind === 'companion' &&
+			closedSplits.has(entry.parsed.key)
+		) {
+			const recorded = await setBlockMeta(place, client, entry.block.block_id, {
 				...entry.parsed,
 				seeded: false,
 			});
+			if (recorded.kind === 'not-written')
+				log.warn(
+					`${entry.parsed.key}'s closed splits stay closed until its companion restarts: ${recorded.reason}`,
+				);
+		}
 
 	return kept;
 }

@@ -940,26 +940,32 @@ function rexLayoutSession(init: {
 			},
 			{sessionId},
 		);
+		const notCreated = (message: string): RexResult<string> => ({
+			ok: false,
+			failure: {
+				kind: 'other',
+				transport: null,
+				call: 'session.new_block',
+				message,
+				hint: null,
+			},
+		});
 		if (!created.ok) return created;
-		if (!created.value.block_id) {
-			return {
-				ok: false,
-				failure: {
-					kind: 'other',
-					transport: null,
-					call: 'session.new_block',
-					message: 'message block returned no block_id',
-					hint: null,
-				},
-			};
-		}
+		if (!created.value.block_id)
+			return notCreated('message block returned no block_id');
 
-		await setBlockMeta(place, client, created.value.block_id, {
+		const recorded = await setBlockMeta(place, client, created.value.block_id, {
 			kind: 'message',
 			railBlockId,
 			role,
 			seq,
 		});
+		if (recorded.kind === 'not-written') {
+			// Unrecorded, a rail started later would leave it in its window.
+			await closeBlock(sessionId, created.value.block_id, client);
+			return notCreated(`message block not recorded: ${recorded.reason}`);
+		}
+
 		return succeeded(created.value.block_id);
 	};
 

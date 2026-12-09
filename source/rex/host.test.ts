@@ -4,7 +4,12 @@
 // detection, Rex floating-layer popups, and end-to-end tests against a live
 // isolated Rex server.
 
+import path from 'node:path';
 import {expect, test} from 'bun:test';
+import {
+	holdLockInParent,
+	shortLockWaits,
+} from '../../test/helpers/held-lock.ts';
 import {fakeRex, type FakeRexClientInfo} from '../../test/helpers/fake-rex.ts';
 import {
 	hostContract,
@@ -24,7 +29,11 @@ import {createBackend, readBackendEnv} from '../backends.ts';
 import {layoutInputs} from '../layout-plan.ts';
 import {showSpace} from '../show-space.ts';
 import type {TuiMarker} from '../tui-marker.ts';
-import {dedicatedSessionLabel, REX_TERMINAL_FLAVOR} from './blocks.ts';
+import {
+	dedicatedSessionLabel,
+	listBlocks,
+	REX_TERMINAL_FLAVOR,
+} from './blocks.ts';
 import {rexArray, type RexClient} from './client.ts';
 import {rexLayoutHost} from './host.ts';
 import {
@@ -1418,6 +1427,68 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 
 		expect(await railBlocks()).toBe(1);
 		await until(async () => (await railBlocks()) === 0, {timeoutMs: 5000});
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: a message block whose metadata cannot be written is closed and the message fails',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+		const createdSess = await iso.client.call<{session_id: string}>(
+			'session.create',
+			{label: dedicatedSessionLabel('msg-e2e')},
+		);
+		if (!createdSess.ok) throw new Error('no session created');
+		const sessionId = createdSess.value.session_id;
+		const createdWin = await iso.client.call<{
+			window_id: string;
+			block_ids: string[];
+		}>(
+			'session.new_window',
+			{
+				window_label: 'shell',
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: 'rail',
+						options: {
+							shell: 'none',
+							login: false,
+							cwd: iso.dir,
+							size: {columns: 180, rows: 50},
+							command: ['/bin/sh', '-c', 'sleep 60'],
+						},
+					},
+				},
+			},
+			{sessionId},
+		);
+		if (!createdWin.ok) throw new Error('no window created');
+		const railBlockId = createdWin.value.block_ids[0]!;
+		const backend = await rexBackendOn(iso.client, {
+			REX_SERVER: iso.server,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		expect(await backend.layout.enter({...LAUNCH, repo: 'msg-e2e'})).toEqual({
+			kind: 'inside',
+		});
+		const session = await readySession(backend.layout);
+		await holdLockInParent(path.join(iso.dir, 'pappardelle-blocks.json'));
+		shortLockWaits();
+
+		const shown = await session.showMessage('agent', 'hello');
+
+		expect(shown).toMatchObject({
+			kind: 'failed',
+			reason: expect.stringContaining('message block not recorded'),
+		});
+		const blocks = await listBlocks(sessionId, iso.client);
+		expect(blocks.ok && blocks.value.map(block => block.block_id)).toEqual([
+			railBlockId,
+		]);
 	},
 	30_000,
 );
