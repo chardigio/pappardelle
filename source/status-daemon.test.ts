@@ -226,6 +226,37 @@ test('a daemon that nothing connects to stops once the idle wait from its start 
 	expect(fs.existsSync(socketPath)).toBe(false);
 });
 
+test('a daemon that stops when idle but cannot release the lock afterwards says so instead of rejecting', async () => {
+	const socketPath = testSocketPath();
+	const directory = path.dirname(socketPath);
+	const clock = manualTimers();
+	const daemon = await serveTestDaemon(socketPath, {timers: clock.timers});
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown) => {
+		unhandled.push(reason);
+	};
+
+	process.on('unhandledRejection', onUnhandled);
+	teardown(() => {
+		process.off('unhandledRejection', onUnhandled);
+		fs.chmodSync(directory, 0o700);
+	});
+	// Runs between the daemon stopping under the lock and the lock's release.
+	void daemon.closed.then(() => {
+		fs.chmodSync(directory, 0o500);
+	});
+
+	clock.fire();
+	await daemon.closed;
+	await until(() => fs.readdirSync(`${socketPath}.lock`).length === 0, {
+		what: 'the daemon to let go of the lock',
+	});
+	await delay(50);
+
+	expect(unhandled).toStrictEqual([]);
+	expect(clock.delays()).toStrictEqual([]);
+});
+
 test('a daemon about to stop stays for a connection that arrives before it has the lock', async () => {
 	const socketPath = testSocketPath();
 	const clock = manualTimers();

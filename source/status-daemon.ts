@@ -186,17 +186,21 @@ export async function serveStatusDaemon(
 
 	const exitIfIdle = async () => {
 		const seen = arrivals;
-		const locked = await withFileLock(socketPath, () => {
-			// A connection that came and went while this waited for the lock
-			// has started the idle wait again.
-			if (connections.size === 0 && arrivals === seen) stop();
-		});
-		if (locked.kind !== 'acquired') {
+		try {
+			const locked = await withFileLock(socketPath, () => {
+				// A connection that came and went while this waited for the lock
+				// has started the idle wait again.
+				if (connections.size === 0 && arrivals === seen) stop();
+			});
+			if (locked.kind === 'acquired') return;
 			log.warn(
 				`Cannot take the lock to stop when idle: ${describeLockNotTaken(locked)}`,
 			);
-			armIdleExit();
+		} catch (error) {
+			log.warn('Cannot stop when idle', error as Error);
 		}
+
+		if (!stopped) armIdleExit();
 	};
 
 	const armIdleExit = () => {
