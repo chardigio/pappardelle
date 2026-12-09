@@ -241,8 +241,10 @@ test('a daemon about to stop stays for a connection that arrives before it has t
 	clock.fire();
 	const rail = await subscribeRaw(socketPath, 'repo');
 	release();
-	await candidate;
-	await withFileLock(socketPath, () => {});
+	expect(await candidate).toMatchObject({kind: 'acquired'});
+	expect(await withFileLock(socketPath, () => {})).toMatchObject({
+		kind: 'acquired',
+	});
 
 	const sender = await connectRaw(socketPath);
 	sender.send({type: 'hook', state: hookState('repo-A')});
@@ -268,8 +270,10 @@ test('a daemon about to stop starts the idle wait again after a connection that 
 		what: 'the daemon to see that connection close',
 	});
 	release();
-	await candidate;
-	await withFileLock(socketPath, () => {});
+	expect(await candidate).toMatchObject({kind: 'acquired'});
+	expect(await withFileLock(socketPath, () => {})).toMatchObject({
+		kind: 'acquired',
+	});
 
 	expect(clock.delays()).toStrictEqual([IDLE_EXIT_MS]);
 	const rail = await subscribeRaw(socketPath, 'repo');

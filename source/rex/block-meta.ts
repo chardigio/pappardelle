@@ -14,7 +14,7 @@ import {mkdir, readFile, rename, stat, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {
-	describeLockFailure,
+	describeLockNotTaken,
 	type LockOutcome,
 	withFileLock,
 } from '../file-lock.ts';
@@ -108,8 +108,8 @@ async function writeDiskMap(
 }
 
 /**
- * A lock not taken leaves the file as it was and is logged. Writing without it
- * could drop the entries another process wrote meanwhile.
+ * Writing without the lock could drop the entries another process wrote
+ * meanwhile.
  */
 async function withMetaLock<T>(
 	filePath: string,
@@ -118,7 +118,7 @@ async function withMetaLock<T>(
 ): Promise<LockOutcome<T>> {
 	const locked = await withFileLock(filePath, fn);
 	if (locked.kind !== 'acquired')
-		log.warn(`Could not ${what}: ${describeLockFailure(locked)}`);
+		log.warn(`Could not ${what}: ${describeLockNotTaken(locked)}`);
 	return locked;
 }
 
@@ -154,7 +154,7 @@ export async function setBlockMeta(
 	);
 	return locked.kind === 'acquired'
 		? {kind: 'written'}
-		: {kind: 'not-written', reason: describeLockFailure(locked)};
+		: {kind: 'not-written', reason: describeLockNotTaken(locked)};
 }
 
 export async function deleteBlockMeta(

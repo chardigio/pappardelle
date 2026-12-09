@@ -14,7 +14,7 @@ import type {
 	SpaceRef,
 	Unavailable,
 } from '../backend-port.ts';
-import {describeLockFailure, withFileLock} from '../file-lock.ts';
+import {describeLockNotTaken, withFileLock} from '../file-lock.ts';
 import {resumePaneId} from '../program-resume.ts';
 import type {SplitLaunch} from '../resume-records-sqlite.ts';
 import {
@@ -178,7 +178,7 @@ export async function withPaneLock<T>(
 		? locked.value
 		: {
 				kind: 'failed',
-				reason: `Cannot start ${key}'s ${paneId} pane: ${describeLockFailure(locked)}`,
+				reason: `Cannot start ${key}'s ${paneId} pane: ${describeLockNotTaken(locked)}`,
 			};
 }
 
@@ -223,13 +223,11 @@ export async function createResumableBlock(
 		},
 		client,
 	);
-	await resume?.finishRestore(
-		space,
-		restore,
-		created.ok ? created.value : undefined,
-		block.split,
-	);
-	if (!created.ok) return outcomeOf(created.failure);
+	if (!created.ok) {
+		await resume?.finishRestore(space, restore, undefined, block.split);
+		return outcomeOf(created.failure);
+	}
+
 	const blockId = created.value;
 	const recorded = await setBlockMeta(
 		target.place,
@@ -239,14 +237,19 @@ export async function createResumableBlock(
 	);
 	if (recorded.kind === 'not-written') {
 		// Unowned, the block would be passed over and the pane started again.
-		await closeBlock(sessionId, blockId, client);
-		await resume?.dropLaunch(space.key, pane, blockId);
+		// Its launch is not committed, so the pane's record is restored next time.
+		const closed = await closeBlock(sessionId, blockId, client);
+		await resume?.finishRestore(space, restore, undefined, block.split);
 		return {
 			kind: 'failed',
-			reason: `Closed ${space.key}'s new block: ${recorded.reason}`,
+			reason:
+				closed.kind === 'killed'
+					? `Closed ${space.key}'s new block: ${recorded.reason}`
+					: `Could not close ${space.key}'s new block (${closed.reason}): ${recorded.reason}`,
 		};
 	}
 
+	await resume?.finishRestore(space, restore, blockId, block.split);
 	if (resume)
 		await syncBlockRecords(resume, space.key, pane, sessionId, blockId, client);
 	return {kind: 'created', blockId};
