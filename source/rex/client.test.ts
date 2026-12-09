@@ -16,6 +16,7 @@ test('a rex that is not on PATH is rex_missing', () => {
 test('a rex run that timed out failed in transport', () => {
 	const failure = classifyRexCliError('send-key', ['send-key'], {
 		kind: 'timed-out',
+		timeoutMs: 5000,
 		...output,
 	});
 	expect([failure.kind, failure.transport]).toEqual(['transport', 'timeout']);

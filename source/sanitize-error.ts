@@ -16,6 +16,11 @@ export function sanitizeSubprocessError(err: unknown): Error {
 		return new Error(typeof err === 'string' ? err : 'Unknown error');
 	}
 
+	// What a command that ran out of time wrote is not why it failed.
+	if (err instanceof ProcessError && err.outcome.kind === 'timed-out') {
+		return cloneError(err, clip(err.message.split('\n', 1)[0]!));
+	}
+
 	const stderr = (
 		err instanceof ProcessError && 'stderr' in err.outcome
 			? err.outcome.stderr

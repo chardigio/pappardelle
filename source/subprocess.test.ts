@@ -148,7 +148,12 @@ test('a command past its timeout is ended, even one that ignores SIGTERM', async
 		['-c', `trap "" TERM; echo $$ > ${pidFile}; printf out; sleep 5`],
 		{timeoutMs: 200},
 	);
-	expect(outcome).toStrictEqual({kind: 'timed-out', stdout: 'out', stderr: ''});
+	expect(outcome).toStrictEqual({
+		kind: 'timed-out',
+		timeoutMs: 200,
+		stdout: 'out',
+		stderr: '',
+	});
 	expect(performance.now() - started).toBeLessThan(5000);
 	const pid = Number(fs.readFileSync(pidFile, 'utf8'));
 	expect(() => process.kill(pid, 0)).toThrow();
@@ -161,7 +166,12 @@ test('a timed-out command does not wait for what it left holding its output', as
 		['-c', 'sleep 5 & printf out; wait'],
 		{timeoutMs: 200},
 	);
-	expect(outcome).toStrictEqual({kind: 'timed-out', stdout: 'out', stderr: ''});
+	expect(outcome).toStrictEqual({
+		kind: 'timed-out',
+		timeoutMs: 200,
+		stdout: 'out',
+		stderr: '',
+	});
 	expect(performance.now() - started).toBeLessThan(3000);
 });
 
@@ -343,7 +353,7 @@ test('readProcess resolves the stdout of exit 0 and throws how anything else end
 });
 
 // The rail's error list and the CLI print these, so the wording is pinned.
-test('a failed command is worded as it has always been', async () => {
+test('a failed command is worded as Bun words it, and a timeout says how long it was given', async () => {
 	const output = {stdout: '', stderr: ''};
 	expect(commandFailedMessage('bd', ['list'], {kind: 'not-found'})).toBe(
 		'Executable not found in $PATH: "bd"',
@@ -367,8 +377,12 @@ test('a failed command is worded as it has always been', async () => {
 		}),
 	).toBe('Command failed: gh pr view');
 	expect(
-		commandFailedMessage('acli', ['jira'], {kind: 'timed-out', ...output}),
-	).toBe('Command failed: acli jira');
+		commandFailedMessage('bd', ['show', '--id=QA-1', '--json'], {
+			kind: 'timed-out',
+			timeoutMs: 10_000,
+			...output,
+		}),
+	).toBe('bd show --id=QA-1 --json timed out after 10 s');
 	expect(
 		commandFailedMessage('tmux', ['wait-for', 'x'], {
 			kind: 'signaled',
@@ -584,7 +598,12 @@ test('a blocking command reports the same outcomes as one that is awaited', () =
 	const started = performance.now();
 	expect(
 		runProcessSync('/bin/sh', ['-c', 'printf out; sleep 30'], {timeoutMs: 200}),
-	).toStrictEqual({kind: 'timed-out', stdout: 'out', stderr: ''});
+	).toStrictEqual({
+		kind: 'timed-out',
+		timeoutMs: 200,
+		stdout: 'out',
+		stderr: '',
+	});
 	expect(performance.now() - started).toBeLessThan(5000);
 
 	expect(runProcessSync('pappardelle-no-such-command', [])).toStrictEqual({

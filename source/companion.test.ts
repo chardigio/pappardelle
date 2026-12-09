@@ -255,7 +255,12 @@ test('a restart tmux never answered is unavailable, not a failed command', async
 			args.includes('respawn-pane')
 				? {
 						status: null,
-						noStatus: {kind: 'timed-out', stdout: '', stderr: ''},
+						noStatus: {
+							kind: 'timed-out',
+							timeoutMs: 5000,
+							stdout: '',
+							stderr: '',
+						},
 					}
 				: tmux.runner(args),
 	});
@@ -267,7 +272,7 @@ test('a restart tmux never answered is unavailable, not a failed command', async
 		}),
 	).toStrictEqual({
 		kind: 'unavailable',
-		reason: 'tmux timed out',
+		reason: 'tmux timed out after 5 s',
 	});
 });
 
@@ -279,13 +284,18 @@ test('a listing tmux never answered is unavailable, not a space without a compan
 			args.includes('list-sessions')
 				? {
 						status: null,
-						noStatus: {kind: 'timed-out', stdout: '', stderr: ''},
+						noStatus: {
+							kind: 'timed-out',
+							timeoutMs: 5000,
+							stdout: '',
+							stderr: '',
+						},
 					}
 				: tmux.runner(args),
 	});
 	expect(await panes.list(SPACE)).toStrictEqual({
 		kind: 'unavailable',
-		reason: 'tmux timed out',
+		reason: 'tmux timed out after 5 s',
 	});
 });
 
