@@ -182,15 +182,15 @@ export const AGENT_PROFILE_HELP = `
 	  3  The config could not be read
 `;
 
-type FlagType = 'string' | 'boolean' | 'number';
-
-const flagTypes: Record<string, FlagType> = {
+const flagTypes = {
 	profile: 'string',
 	'agent-profile': 'string',
 	resume: 'boolean',
 	wait: 'boolean',
 	workspace: 'string',
 	layout: 'boolean',
+	// Unset unless passed: `update` asks on a TTY only when neither
+	// --restart-tuis nor --no-restart-tuis was.
 	'restart-tuis': 'boolean',
 	hard: 'boolean',
 	yes: 'boolean',
@@ -198,27 +198,17 @@ const flagTypes: Record<string, FlagType> = {
 	focus: 'boolean',
 	json: 'boolean',
 	turns: 'number',
-};
+} as const satisfies Record<string, 'string' | 'boolean' | 'number'>;
+
+type Flag = keyof typeof flagTypes;
+type CamelCase<S extends string> = S extends `${infer Head}-${infer Tail}`
+	? `${Head}${Capitalize<CamelCase<Tail>>}`
+	: S;
+type FlagValues = {string: string; boolean: boolean; number: number};
 
 export type CliFlags = {
-	profile?: string;
-	agentProfile?: string;
-	resume?: boolean;
-	wait?: boolean;
-	workspace?: string;
-	layout: boolean;
-	// `update` asks on a TTY only when neither --restart-tuis nor
-	// --no-restart-tuis was passed.
-	restartTuis?: boolean;
-	hard?: boolean;
-	yes?: boolean;
-	teardownOnly?: boolean;
-	focus?: boolean;
-	json?: boolean;
-	turns?: number;
-	help: boolean;
-	version: boolean;
-};
+	[F in Flag as CamelCase<F>]?: FlagValues[(typeof flagTypes)[F]];
+} & {layout: boolean; help: boolean; version: boolean};
 
 export type Cli = {input: string[]; flags: CliFlags};
 
@@ -231,22 +221,31 @@ export class CliUsageError extends Error {
 
 const negativeNumber = /^-(\d+(\.\d+)?|\.\d+)$/;
 const dashesOnly = /^-{3,}(=|$)/;
-const numberLike = /^(0x[\da-f]+|-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?)$/i;
 
-// Whether a flag without an `=` value takes the next word as its value.
-const longTakes = (next: string) =>
+const coercesToNumber = (value: string) =>
+	(/^0x[\da-f]+$/i.test(value) ||
+		(!/^0[^.]/.test(value) &&
+			/^-?(\d+(\.\d*)?|\.\d+)(e[-+]?\d+)?$/.test(value))) &&
+	Number.isSafeInteger(Math.floor(Number.parseFloat(value)));
+
+const unquoted = (value: string) =>
+	(value.startsWith('"') || value.startsWith("'")) && value.endsWith(value[0]!)
+		? value.slice(1, -1)
+		: value;
+
+const longTakesNext = (next: string) =>
 	!next.startsWith('-') || negativeNumber.test(next);
-const shortTakes = (next: string) =>
+const shortTakesNext = (next: string) =>
 	!/^--?[^-]/.test(next) || negativeNumber.test(next);
-const dottedTakes = (next: string) => !next.startsWith('-');
+const dottedTakesNext = (next: string) => !next.startsWith('-');
 
 const camelCase = (flag: string) =>
 	flag.replaceAll(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
-// `--agentProfile` is `--agent-profile`.
-const flagOf = (name: string) =>
-	flagTypes[name]
-		? name
-		: name.replaceAll(/[A-Z]/g, c => `-${c.toLowerCase()}`);
+
+const flagNamed = (name: string): Flag | undefined =>
+	[name, name.replaceAll(/[A-Z]/g, c => `-${c.toLowerCase()}`)].find(
+		(spelling): spelling is Flag => Object.hasOwn(flagTypes, spelling),
+	);
 
 const helpAndVersion = new Set(['help', 'h', 'version']);
 
@@ -276,21 +275,21 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	const input: string[] = [];
 	const known: Record<string, unknown> = {};
 	const unknown = new Map<string, unknown>();
-	const repeated = new Set<string>();
+	const repeated = new Set<Flag>();
 	const read = new Set<number>();
 
 	const set = (name: string, raw: string | boolean | undefined) => {
-		const flag = flagOf(name);
-		const type = flagTypes[flag];
-		if (type === undefined) {
+		const flag = flagNamed(name);
+		if (flag === undefined) {
 			unknown.set(
 				name,
 				unknown.has(name) ||
-					(typeof raw === 'string' && numberLike.test(raw) ? Number(raw) : raw),
+					(typeof raw === 'string' && coercesToNumber(raw) ? Number(raw) : raw),
 			);
 			return;
 		}
 
+		const type = flagTypes[flag];
 		const key = camelCase(flag);
 		if (type !== 'boolean' && known[key] !== undefined) repeated.add(flag);
 		known[key] =
@@ -304,9 +303,10 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	const valueAfter = (
 		name: string,
 		index: number,
-		takes: (next: string) => boolean,
+		takesNext: (next: string) => boolean,
 	) => {
-		const type = flagTypes[flagOf(name)];
+		const flag = flagNamed(name);
+		const type = flag && flagTypes[flag];
 		const next = args[index + 1];
 		if (type === 'boolean') {
 			if (next !== 'true' && next !== 'false') return true;
@@ -314,7 +314,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			return next;
 		}
 
-		if (next !== undefined && takes(next)) {
+		if (next !== undefined && takesNext(next)) {
 			read.add(index + 1);
 			return next;
 		}
@@ -322,22 +322,21 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		return type === 'string' ? '' : type === 'number' ? undefined : true;
 	};
 
-	// `-abc` sets a and b, and c takes the next word; `-ab=x` and `-n5` give
-	// the letter before them that value.
 	const readShortGroup = (arg: string, index: number) => {
 		read.add(index);
 		for (let at = 1; at < arg.length - 1; at++) {
 			const letter = arg[at]!;
 			const rest = arg.slice(at + 1);
-			if (rest.startsWith('=')) {
-				set(letter, rest.slice(1));
+			const following = at < arg.length - 2 ? arg[at + 1] : undefined;
+			if (following === '=') {
+				set(letter, arg.slice(at + 2));
 				return;
 			}
 
 			if (
 				rest !== '-' &&
 				((/[A-Za-z]/.test(letter) && /^-?\d+(\.\d*)?(e-?\d+)?$/.test(rest)) ||
-					/\W/.test(rest[0]!))
+					(following !== undefined && /\W/.test(following)))
 			) {
 				set(letter, rest);
 				return;
@@ -347,7 +346,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		}
 
 		const last = arg.at(-1)!;
-		if (last !== '-') set(last, valueAfter(last, index, shortTakes));
+		if (last !== '-') set(last, valueAfter(last, index, shortTakesNext));
 	};
 
 	for (const token of tokens) {
@@ -375,19 +374,21 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		} else if (/^-[^-]\./.test(arg)) {
 			read.add(token.index);
 			const [name = '', value] = arg.slice(1).split(/=(.*)/s);
-			set(name, value ?? valueAfter(name, token.index, dottedTakes));
+			set(name, value ?? valueAfter(name, token.index, dottedTakesNext));
 		} else if (!token.rawName.startsWith('--')) {
 			readShortGroup(arg, token.index);
 		} else if (token.inlineValue) {
-			set(token.name, token.value);
+			set(token.name, unquoted(token.value!));
 		} else if (token.name.startsWith('no-')) {
 			set(token.name.slice(3), false);
 		} else {
-			set(token.name, valueAfter(token.name, token.index, longTakes));
+			set(token.name, valueAfter(token.name, token.index, longTakesNext));
 		}
 	}
 
-	const once = Object.keys(flagTypes).find(flag => repeated.has(flag));
+	const once = (Object.keys(flagTypes) as Flag[]).find(flag =>
+		repeated.has(flag),
+	);
 	if (once !== undefined) {
 		throw new CliUsageError(
 			`The flag --${camelCase(once)} can only be set once.`,
@@ -399,7 +400,9 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		flags: {
 			...(known as Partial<CliFlags>),
 			layout: (known['layout'] as boolean | undefined) ?? true,
-			help: Boolean(unknown.get('help') || unknown.get('h')),
+			// A --help after `send` is text for the agent.
+			help:
+				input[0] !== 'send' && Boolean(unknown.get('help') || unknown.get('h')),
 			version: args.length === 1 && args[0] === '--version',
 		},
 	};

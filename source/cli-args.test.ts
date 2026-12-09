@@ -402,3 +402,53 @@ test('--version asks for the version only on its own', () => {
 	expect(parseCli(['--version', 'STA-1']).flags.version).toBe(false);
 	expect(parseCli(['--version=true']).flags.version).toBe(false);
 });
+
+test('--help after send is text for the agent, wherever send starts', () => {
+	expect(parseCli(['--yes', 'send', 'STA-1', '--help']).flags.help).toBe(false);
+	expect(parseCli(['--no-layout', 'send', 'STA-1', '-h']).flags.help).toBe(
+		false,
+	);
+});
+
+test('a short group ending in = or a symbol still takes the next word', () => {
+	expect(parseCli(['-h=']).flags.help).toBe(true);
+	for (const argv of [
+		['-x=', 'fix'],
+		['-x+', 'fix'],
+		['-ab=', 'fix'],
+	]) {
+		expect(parseCli(argv).input).toStrictEqual([]);
+	}
+});
+
+test('an --flag=value loses one pair of quotes around the value', () => {
+	expect(parseCli(['--profile="mobile"', 'STA-1']).flags.profile).toBe(
+		'mobile',
+	);
+	expect(parseCli(["--profile='mobile'", 'STA-1']).flags.profile).toBe(
+		'mobile',
+	);
+	expect(parseCli(['--profile', '"mobile"', 'STA-1']).flags.profile).toBe(
+		'"mobile"',
+	);
+	expect(parseCli(['--help="0"']).flags.help).toBe(false);
+});
+
+test('a help value of 0 turns help off, but 00 and 0e5 are not numbers', () => {
+	expect(parseCli(['--help', '0x0']).flags.help).toBe(false);
+	expect(parseCli(['--help', '00']).flags.help).toBe(true);
+	expect(parseCli(['--help=0e5']).flags.help).toBe(true);
+});
+
+test('camelCase spellings take values the way their flag does', () => {
+	expect(parseCli(['--agentProfile']).flags.agentProfile).toBe('');
+	const cli = parseCli(['--restartTuis', 'fix']);
+	expect(cli.flags.restartTuis).toBe(true);
+	expect(cli.input).toStrictEqual(['fix']);
+});
+
+test('-- ends flags even right after a short flag', () => {
+	const cli = parseCli(['-x', '--', '--yes', 'fix']);
+	expect(cli.flags.yes).toBe(undefined);
+	expect(cli.input).toStrictEqual(['--yes', 'fix']);
+});
