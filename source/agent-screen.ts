@@ -210,6 +210,11 @@ const BOLD_LINE = new RegExp(
 const CODEX_OPTION = /^\s*(›\s*)?(\d+)\.\s/;
 // Typing into the free-text row puts `-- INSERT -- · ` in front.
 const QUESTION_FOOTER = /^\s*(?:-- INSERT -- · )?Enter to select · /;
+// Claude Code 2.1.340 heads a question dialog with `Ask · <header>`, or with
+// every question's header and Submit when it asks several
+// (`Ask  Cold start ✔   mise.toml   Submit`), right under a rule.
+const ASK_HEADER = /^\s*Ask(?: · (.+)|\s{2,}(\S.*))$/;
+const ASK_FOOTER = /^\s*(?:-- INSERT -- · )?↑\/↓ to navigate · /;
 const AGY_QUESTION_FOOTER =
 	/^\s*↑\/↓ Navigate · enter (?:Select|Write-in) · esc Skip\s*$/;
 const AGY_WRITE_IN_FOOTER = /^\s*enter Submit · esc Back\s*$/;
@@ -288,7 +293,7 @@ const AGY_BOTTOM_LINE = new RegExp(
 );
 const AGY_OPTION = /^\s*(>\s*)?(\d+)\.\s+(.+?)\s*$/;
 const AGY_WRITE_IN = /^Write-in(?:\.\.\.|:\s*(.+))$/;
-const TYPE_SOMETHING = /^Type something\.?$/;
+const TYPE_SOMETHING = /^Type something(?: else)?\.?$/;
 const CHECKBOX = /^\[([ ✔])\]\s*/;
 // A bare reset time up to this far in the past is today's and has passed: a
 // limit that reset at 4:28 AM, read at 5:00 AM, isn't tomorrow's.
@@ -318,6 +323,7 @@ function optionKind(label: string): OptionKind {
 function isOptionStop(line: string): boolean {
 	return (
 		QUESTION_FOOTER.test(line) ||
+		ASK_FOOTER.test(line) ||
 		AGY_QUESTION_FOOTER.test(line) ||
 		AGY_WRITE_IN_FOOTER.test(line) ||
 		AGY_YOUR_ANSWER.test(line) ||
@@ -1312,7 +1318,66 @@ function parseAgyQuestion(lines: string[]): QuestionDialog | null {
 	};
 }
 
+function parseAskQuestion(lines: string[]): QuestionDialog | null {
+	const headerAt = lastIndex(
+		lines,
+		(line, index) => ASK_HEADER.test(line) && RULE.test(lines[index - 1] ?? ''),
+	);
+	if (headerAt === -1) return null;
+	const footerOffset = lines
+		.slice(headerAt)
+		.findIndex(line => ASK_FOOTER.test(line));
+	if (footerOffset === -1) return null;
+	const footerAt = headerAt + footerOffset;
+	const firstOptionAt = lines
+		.slice(0, footerAt)
+		.findIndex(
+			(line, index) => index > headerAt && /^\s*(❯\s*)?1\.\s/.test(line),
+		);
+	if (firstOptionAt === -1) return null;
+	const [, one, several] = ASK_HEADER.exec(lines[headerAt]!)!;
+	const tabs = one
+		? [one.trim()]
+		: several!
+				.split(/\s{2,}/)
+				.map(tab => tab.replace(/\s*✔$/, '').trim())
+				.filter(tab => tab !== '' && tab !== 'Submit');
+	// The review step lists the answers where a question would be.
+	const block = questionBlock(
+		lines,
+		firstOptionAt,
+		line => line.trim() === '' || ASK_HEADER.test(line),
+	);
+	const question = (block?.lines ?? [])
+		.map(line => line.trim().replaceAll(/\s+/g, ' '))
+		.join(' ');
+	const rows = withCheckboxes(
+		readOptions(lines, firstOptionAt, {joinWrapped: false}),
+	);
+	const review =
+		rows[0]?.label === 'Submit answers' && rows.at(-1)?.label === 'Cancel';
+	// Every question ends on its free-text row, which shows what's typed in it
+	// in place of its label.
+	const text = review ? undefined : rows.at(-1);
+	return {
+		tabs,
+		question,
+		options: rows.filter(option => option !== text),
+		multiSelect: rows.some(option => option.checked !== undefined),
+		cursor: rows.find(option => option.selected)?.number ?? null,
+		textOption: text
+			? {
+					number: text.number,
+					text: TYPE_SOMETHING.test(text.label) ? '' : text.label,
+					open: lines[footerAt]!.includes('-- INSERT --') && text.selected,
+				}
+			: null,
+	};
+}
+
 function parseQuestion(lines: string[]): QuestionDialog | null {
+	const ask = parseAskQuestion(lines);
+	if (ask) return ask;
 	let footerAt = lastIndex(lines, line => QUESTION_FOOTER.test(line));
 	if (footerAt === -1 && lines.some(line => TAB_BAR.test(line))) {
 		footerAt = lines.length;

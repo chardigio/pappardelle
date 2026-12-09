@@ -1,0 +1,40 @@
+[2m[37m[49m [0m Working[2m[37m · 8s[0m…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Cold start ✔  [1;7m mise.toml [0m  Submit
+
+  Drop mise.toml?
+  [94m❯[39m [2m[37m1.[0m [94mDrop[39m
+       [2m[37mRemove mise.toml[0m
+    [2m[37m2.[0m Keep
+       [2m[37mKeep mise.toml[0m
+    [2m[37m3. [0m[37mType something else[39m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel[0m

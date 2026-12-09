@@ -1,0 +1,40 @@
+
+[2m[37m[49m●[0m Working[2m[37m · 10s[0m…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Cold start ✔   mise.toml ✔  [1;7m Submit [0m
+
+  [1mCold start:[0m  Yes
+  [1mmise.toml:[0m   Drop
+
+  [94m❯[39m [2m[37m1. [0m[94mSubmit answers[39m
+    [2m[37m2. [0mCancel
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel[0m

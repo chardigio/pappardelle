@@ -1922,3 +1922,39 @@ test('a message the typing could not submit either keeps why its channel could n
 		detail: 'unsubmitted (opencode-api unavailable: no session is open)',
 	});
 });
+
+test("Claude 2.1.340's question tabs are walked right and back", async () => {
+	const second = fixture('claude-ask-two-answered').replace(
+		'Cold start ✔',
+		'Cold start  ',
+	);
+	const tabs = harness([
+		fixture('claude-ask-two'),
+		second,
+		fixture('claude-ask-two'),
+	]);
+	expect(await tabs.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
+	const {tabs: read} = JSON.parse(tabs.out[0]!) as {
+		tabs: Array<{question: string}>;
+	};
+	expect(read.map(tab => tab.question)).toStrictEqual([
+		'Ship AOT with slower cold start?',
+		'Drop mise.toml?',
+	]);
+});
+
+test('each tab of a multi-question dialog counts as answered once the dialog moves on', async () => {
+	const first = harness([
+		fixture('claude-ask-two'),
+		fixture('claude-ask-two-answered'),
+	]);
+	expect(await first.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(first.pressed).toStrictEqual([['1']]);
+
+	const last = harness([
+		fixture('claude-ask-two-answered'),
+		fixture('claude-ask-two-review'),
+	]);
+	expect(await last.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(last.pressed).toStrictEqual([['1']]);
+});
