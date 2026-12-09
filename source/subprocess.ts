@@ -287,10 +287,7 @@ export async function readProcess(
 	return stdoutOf(command, args, await runProcess(command, args, options));
 }
 
-/**
- * The stdout of an outcome that exited 0. Anything else throws a ProcessError,
- * for a caller that has already branched on the outcomes it handles.
- */
+/** For a caller that has already branched on the outcomes it handles. */
 export function stdoutOf(
 	command: string,
 	args: readonly string[],
@@ -413,15 +410,12 @@ export function startDetached(
 	return started;
 }
 
-/** How a write to a piped child's stdin went. */
 export type StdinWrite = {kind: 'written'} | {kind: 'closed'; error: Error};
 
 /**
- * Writes `text` to a piped child's stdin and flushes it. Never rejects.
- *
- * `written` is not delivery: a sink whose child has been reaped, or that
- * already failed, takes writes and drops them, so the child's exit is what
- * says it is gone.
+ * Never rejects. `written` is not delivery: a sink whose child has been
+ * reaped, or that already failed, takes writes and drops them, so the child's
+ * exit is what says it is gone.
  */
 export async function writeStdin(
 	stdin: FileSink,
