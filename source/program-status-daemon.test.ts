@@ -38,6 +38,7 @@ import type {ProgramReport, ProgramState} from './program-status.ts';
 import {statusSocketPath} from './state-db.ts';
 import {StatusClient, type SendResult} from './status-client.ts';
 import type {ClientMessage} from './status-protocol.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const execute = promisify(execFile);
 const pane = parseStatusPane('%1\t12\t0\t1\t12.owner', 'test-status')!;
@@ -561,7 +562,7 @@ test("an attach that starts no monitor deletes the monitor's token file", async 
 			'session',
 			located,
 			'test-status',
-			async () => '',
+			answering(async () => ''),
 			tokenFile,
 		);
 		expect(existsSync(tokenFile)).toBe(false);

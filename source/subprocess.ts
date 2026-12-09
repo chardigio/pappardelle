@@ -283,24 +283,20 @@ export async function readProcess(
 	args: readonly string[],
 	options: ProcessOptions = {},
 ): Promise<string> {
-	const outcome = await runProcess(command, args, options);
+	return stdoutOf(command, args, await runProcess(command, args, options));
+}
+
+/**
+ * The stdout of an outcome that exited 0. Anything else throws a ProcessError,
+ * for a caller that has already branched on the outcomes it handles.
+ */
+export function stdoutOf(
+	command: string,
+	args: readonly string[],
+	outcome: ProcessOutcome,
+): string {
 	if (succeeded(outcome)) return outcome.stdout;
 	throw new ProcessError(command, args, outcome);
-}
-
-/** How the command behind a thrown ProcessError ended. */
-export function failedOutcome(error: unknown): ProcessOutcome | undefined {
-	return error instanceof ProcessError ? error.outcome : undefined;
-}
-
-/** What that command wrote to stderr; '' when it never ran. */
-export function failedStderr(error: unknown): string {
-	const failure = failedOutcome(error);
-	return failure && 'stderr' in failure ? failure.stderr : '';
-}
-
-export function commandNotFound(error: unknown): boolean {
-	return failedOutcome(error)?.kind === 'not-found';
 }
 
 /**

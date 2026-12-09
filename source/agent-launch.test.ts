@@ -30,6 +30,7 @@ import {NoTargetSpaceError, resolveTargetSpace} from './space-target.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {ensureAgentSession, type AsyncTmuxRunner} from './tmux.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
+import {answering, tmuxRefused} from '../test/helpers/process-outcome.ts';
 
 const SPACE: SpaceRef = {repo: 'r', key: 'K-1'};
 
@@ -366,11 +367,11 @@ test('tmux and herdr start the same prepared launch, and only tmux hands it a re
 	};
 
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
-		if (args.includes('has-session')) throw new Error('no session');
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 	expect(await ensureAgentSession('K-1', policy, run)).toEqual({
 		kind: 'started',
 	});

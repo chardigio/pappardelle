@@ -35,6 +35,7 @@ import {
 } from './claude-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceData} from './types.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 /**
  * The rail's statuses over tmux: agent sessions named by `session`, of which
@@ -93,12 +94,12 @@ function setup() {
 	const status = railStatuses(programStatus, claudeStatus, {
 		session: key => `claude-repo-${key}`,
 		listed: ['TASK-1', 'main'],
-		async run() {
+		run: answering(async () => {
 			queries++;
 			return ['claude-repo-TASK-1', 'claude-repo-main']
 				.map(session => `${session}\t1\t%1\t${paneOutput}`)
 				.join('\n');
-		},
+		}),
 	});
 	const writeHook = async (
 		status: ClaudeStatus,
@@ -441,10 +442,10 @@ test('a refresh locates every space with one tmux call and pipes only unmonitore
 		{
 			session: key => `agent-${key}`,
 			listed: [...keys, 'main'],
-			async run(args) {
+			run: answering(async args => {
 				calls.push(args);
 				return args.includes('list-panes') ? listing() : '';
-			},
+			}),
 		},
 	);
 	let spaces: SpaceData[] = [];
@@ -530,7 +531,7 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 		{
 			session: key => key,
 			listed: ['TASK-1'],
-			run: async () => 'TASK-1\t1\t\t%1\t12\t0\t1\t12.first',
+			run: answering(async () => 'TASK-1\t1\t\t%1\t12\t0\t1\t12.first'),
 		},
 	);
 	await statuses.read('TASK-1');

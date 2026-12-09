@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {
@@ -22,6 +22,8 @@ import {
 	defaultInnerTmuxRunner,
 	initTmuxState,
 } from '../source/tmux.ts';
+import {runProcessSync} from '../source/subprocess.ts';
+import {tmuxResult} from '../source/tmux-result.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
 const harness = new StatusHarness();
@@ -182,15 +184,7 @@ try {
 					args.includes(`=${sessions.companion}:`)
 				)
 					return {status: 1, stdout: '', stderr: 'injected kill failure'};
-				const result = spawnSync('tmux', statusTmuxArgs([...args]), {
-					encoding: 'utf8',
-				});
-				return {
-					status: result.status,
-					stdout: result.stdout,
-					stderr: result.stderr,
-					error: result.error,
-				};
+				return tmuxResult(runProcessSync('tmux', statusTmuxArgs([...args])));
 			},
 			[],
 		),

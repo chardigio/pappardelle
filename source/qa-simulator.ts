@@ -1,11 +1,20 @@
 import {createLogger} from './logger.ts';
 import {isSimctlUnavailableError} from './simctl-check.ts';
-import {commandNotFound, failedStderr, readProcess} from './subprocess.ts';
+import {
+	ProcessError,
+	runProcess,
+	stdoutOf,
+	succeeded,
+	type ProcessOutcome,
+} from './subprocess.ts';
 
 const log = createLogger('qa-simulator');
-type SimctlRunner = (args: string[], timeout: number) => Promise<string>;
+type SimctlRunner = (
+	args: string[],
+	timeout: number,
+) => Promise<ProcessOutcome>;
 const runSimctl: SimctlRunner = async (args, timeout) =>
-	readProcess('xcrun', ['simctl', ...args], {timeoutMs: timeout});
+	runProcess('xcrun', ['simctl', ...args], {timeoutMs: timeout});
 
 export class QaSimulatorCleanup {
 	private readonly pending = new Map<string, (success: boolean) => void>();
@@ -47,13 +56,14 @@ export class QaSimulatorCleanup {
 				const device = devices.find(item => item.name === `QA-${key}`);
 				let success = true;
 				if (device && this.shouldDelete?.(key) !== false) {
-					try {
-						await this.run(['delete', device.udid], 30_000);
+					const args = ['delete', device.udid];
+					const outcome = await this.run(args, 30_000);
+					if (succeeded(outcome)) {
 						log.info(`Deleted QA simulator: ${device.name} (${device.udid})`);
-					} catch (err) {
+					} else {
 						log.error(
 							`Failed to delete simulator for ${key}`,
-							err instanceof Error ? err : undefined,
+							new ProcessError('xcrun', ['simctl', ...args], outcome),
 						);
 						success = false;
 					}
@@ -78,19 +88,22 @@ export class QaSimulatorCleanup {
 
 	private async listDevices(): Promise<Array<{name: string; udid: string}>> {
 		if (this.now() < this.unavailableUntil) return [];
-		try {
-			const output = await this.run(['list', 'devices', '-j'], 10_000);
-			const data = JSON.parse(output) as {
-				devices: Record<string, Array<{name: string; udid: string}>>;
-			};
-			return Object.values(data.devices).flat();
-		} catch (err) {
-			if (commandNotFound(err) || isSimctlUnavailableError(failedStderr(err))) {
-				// Recheck later so installing/selecting Xcode does not require restarting the UI.
-				this.unavailableUntil = this.now() + 60_000;
-				return [];
-			}
-			throw err;
+		const args = ['list', 'devices', '-j'];
+		const outcome = await this.run(args, 10_000);
+		if (
+			outcome.kind === 'not-found' ||
+			(outcome.kind === 'exited' && isSimctlUnavailableError(outcome.stderr))
+		) {
+			// Recheck later so installing/selecting Xcode does not require restarting the UI.
+			this.unavailableUntil = this.now() + 60_000;
+			return [];
 		}
+
+		const data = JSON.parse(
+			stdoutOf('xcrun', ['simctl', ...args], outcome),
+		) as {
+			devices: Record<string, Array<{name: string; udid: string}>>;
+		};
+		return Object.values(data.devices).flat();
 	}
 }

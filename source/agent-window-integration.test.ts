@@ -3,7 +3,6 @@
 // killed through those sockets only.
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {tmpdir} from 'node:os';
-import {spawnSync} from 'node:child_process';
 import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {expect, afterAll, beforeEach} from 'bun:test';
@@ -12,6 +11,8 @@ import {READ_WINDOW, tmuxRuntime} from './tmux-runtime.ts';
 import {idowIdentities} from '../test/helpers/state.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcessSync} from './subprocess.ts';
 
 const dir = realpathSync(mkdtempSync(`${tmpdir()}/pw-`));
 const inner = `${dir}/i`;
@@ -20,19 +21,10 @@ const env = {...process.env};
 
 const on =
 	(socket: string): OuterTmuxRunner =>
-	args => {
-		const r = spawnSync('tmux', ['-S', socket, ...args], {
-			encoding: 'utf8',
-			env,
-			timeout: 5000,
-		});
-		return {
-			error: r.error,
-			status: r.status,
-			stdout: r.stdout,
-			stderr: r.stderr,
-		};
-	};
+	args =>
+		tmuxResult(
+			runProcessSync('tmux', ['-S', socket, ...args], {env, timeoutMs: 5000}),
+		);
 
 const runner = on(inner);
 const runtime = tmuxRuntime({
@@ -44,14 +36,16 @@ const runtime = tmuxRuntime({
 });
 const space = {repo: 'itest', key: 'KEY-1'};
 const AGENT = 'agent-itest-KEY-1';
-const sizeOf = () =>
-	runner([
+const sizeOf = () => {
+	const args = [
 		'display-message',
 		'-p',
 		'-t',
 		`=${AGENT}:`,
 		'#{window_width}x#{window_height}',
-	]).stdout.trim();
+	];
+	return tmuxStdout(args, runner(args)).trim();
+};
 
 // Redraws its terminal's size the way an agent redraws its dialog.
 const SHOW_SIZE = String.raw`while :; do printf '\033[H\033[2J%s\n' "$(stty size)"; sleep 0.05; done`;

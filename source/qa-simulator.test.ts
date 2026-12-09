@@ -1,7 +1,9 @@
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
-import {exitError, notFoundError} from '../test/helpers/process-error.ts';
+import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
 import {QaSimulatorCleanup} from './qa-simulator.ts';
+
+const ok = (stdout = '') => exited(0, '', stdout);
 
 const inventory = JSON.stringify({
 	devices: {
@@ -23,7 +25,7 @@ test('batches inventory, shares duplicate requests, and serializes simulator del
 		peak = Math.max(peak, active);
 		await delay(10);
 		active--;
-		return args[0] === 'list' ? inventory : '';
+		return ok(args[0] === 'list' ? inventory : '');
 	});
 	const a = cleanup.delete('A');
 	const duplicate = cleanup.delete('A');
@@ -45,7 +47,7 @@ test('new cleanup requests arriving during deletion run after the current batch'
 	const cleanup = new QaSimulatorCleanup(async args => {
 		calls.push(args);
 		if (args[0] === 'delete' && args[1] === 'id-a') b = cleanup.delete('B');
-		return args[0] === 'list' ? inventory : '';
+		return ok(args[0] === 'list' ? inventory : '');
 	});
 	expect(await cleanup.delete('A')).toBe(true);
 	expect(await b).toBe(true);
@@ -57,9 +59,9 @@ test('new cleanup requests arriving during deletion run after the current batch'
 	]);
 });
 
-for (const [name, error] of [
-	['missing xcrun', notFoundError('xcrun')],
-	['no Xcode', exitError('unable to find utility "simctl"', 72, 'xcrun')],
+for (const [name, unavailable] of [
+	['missing xcrun', NOT_FOUND],
+	['no Xcode', exited(72, 'unable to find utility "simctl"')],
 ] as const) {
 	test(`unavailable simulator support is cached briefly and then rechecked: ${name}`, async () => {
 		let calls = 0;
@@ -67,8 +69,7 @@ for (const [name, error] of [
 		const cleanup = new QaSimulatorCleanup(
 			async () => {
 				calls++;
-				if (calls === 1) throw error;
-				return inventory;
+				return calls === 1 ? unavailable : ok(inventory);
 			},
 			undefined,
 			() => now,
@@ -85,9 +86,9 @@ for (const [name, error] of [
 test('a failed deletion does not block the rest of the batch or a retry', async () => {
 	let fail = true;
 	const cleanup = new QaSimulatorCleanup(async args => {
-		if (args[0] === 'list') return inventory;
-		if (args[1] === 'id-a' && fail) throw new Error('device busy');
-		return '';
+		if (args[0] === 'list') return ok(inventory);
+		if (args[1] === 'id-a' && fail) return exited(1, 'device busy');
+		return ok();
 	});
 	expect(
 		await Promise.all([cleanup.delete('A'), cleanup.delete('B')]),
@@ -99,8 +100,7 @@ test('a failed deletion does not block the rest of the batch or a retry', async 
 test('inventory errors resolve every queued request and do not poison retries', async () => {
 	let fail = true;
 	const cleanup = new QaSimulatorCleanup(async () => {
-		if (fail) throw new Error('simulator service unavailable');
-		return inventory;
+		return fail ? exited(1, 'simulator service unavailable') : ok(inventory);
 	});
 	expect(
 		await Promise.all([cleanup.delete('A'), cleanup.delete('B')]),
@@ -116,7 +116,7 @@ test('queued cleanup skips a workspace that reopened while inventory was loading
 		async args => {
 			calls.push(args);
 			reopened = true;
-			return inventory;
+			return ok(inventory);
 		},
 		() => !reopened,
 	);

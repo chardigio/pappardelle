@@ -12,19 +12,22 @@ import {
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
 import {pathExists} from './path-exists.ts';
-import {readProcess} from './subprocess.ts';
+import {runProcess} from './subprocess.ts';
+import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
 import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('program-status');
 export const STATUS_MONITOR_OPTION = '@pappardelle_status_generation';
 export const STATUS_PANE_OPTION = '@pappardelle_status_pane';
-export type StatusTmuxRunner = (args: string[]) => Promise<string>;
+export type StatusTmuxRunner = (args: string[]) => Promise<TmuxResult>;
 export const runStatusTmux: StatusTmuxRunner = async args =>
-	readProcess('tmux', tmuxArgv(args), {
-		timeoutMs: 5000,
-		maxOutputBytes: 1024 * 1024,
-	});
+	tmuxResult(
+		await runProcess('tmux', tmuxArgv(args), {
+			timeoutMs: 5000,
+			maxOutputBytes: 1024 * 1024,
+		}),
+	);
 
 export function statusSocket(env: NodeJS.ProcessEnv = process.env): string {
 	return env['PAPPARDELLE_TMUX_SOCKET'] ?? 'pappardelle_inner';
@@ -275,20 +278,15 @@ export async function listStatusPanes(
 	socket = statusSocket(),
 	run: StatusTmuxRunner = runStatusTmux,
 ): Promise<Map<string, LocatedStatusPane>> {
-	try {
-		return parseStatusListing(
-			await run(
-				statusTmuxArgs(
-					['list-panes', '-a', '-F', STATUS_LISTING_FORMAT],
-					socket,
-				),
-			),
-			socket,
-		);
-	} catch (error) {
-		log.debug(`Cannot list status panes: ${String(error)}`);
+	const listed = await run(
+		statusTmuxArgs(['list-panes', '-a', '-F', STATUS_LISTING_FORMAT], socket),
+	);
+	if (listed.status !== 0) {
+		log.debug(`Cannot list status panes: ${tmuxFailure(listed)}`);
 		return new Map();
 	}
+
+	return parseStatusListing(listed.stdout, socket);
 }
 
 /** The status snapshots of one repo's agent panes. */

@@ -31,6 +31,7 @@ import {
 	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
 import {resumeWatchArgv} from './resume-monitor.ts';
+import {readTmux} from './tmux-result.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {firstChange, StatusClient} from './status-client.ts';
 import {backgroundTimers, type StatusTimers} from './status-protocol.ts';
@@ -88,7 +89,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 				? []
 				: ['set-option', '-t', target, STATUS_PANE_OPTION, pane.id];
 			if (pin.length > 0 && (pane.dead || pane.piped))
-				await run(statusTmuxArgs(pin, socket));
+				await readTmux(run, statusTmuxArgs(pin, socket));
 			if (pane.dead) return pane;
 			if (pane.piped) {
 				if (markerPid(pane.marker) !== pane.pid)
@@ -153,7 +154,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 			// the pane still exists before pinning the session to it. `!:` needs
 			// tmux 3.6, so the unpiped check is spelled with `==:`.
 			const attached = parseStatusPane(
-				await run(
+				await readTmux(
+					run,
 					statusTmuxArgs(
 						[
 							'if-shell',

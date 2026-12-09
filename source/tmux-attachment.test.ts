@@ -13,7 +13,7 @@ import {join} from 'node:path';
 import {newSpaceIdentity, sessionNamesFor} from './space-identity.ts';
 import {statusSocket} from './program-status-monitor.ts';
 import {test, expect, beforeAll, afterAll, beforeEach} from 'bun:test';
-import {exitError} from '../test/helpers/process-error.ts';
+import {answering, tmuxRefused} from '../test/helpers/process-outcome.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {LatestTask} from './latest-task.ts';
@@ -139,7 +139,7 @@ test('background monitor discovery does not consume the selected startup trace',
 		'background',
 		'agent-background',
 		'fixture',
-		async () => '',
+		answering(async () => ''),
 	);
 	expect(records.some(record => record.stage === 'monitor-ready')).toBe(false);
 	await ensureAgentSession(
@@ -148,7 +148,7 @@ test('background monitor discovery does not consume the selected startup trace',
 			skipPermissions: false,
 			profile: DEFAULT_RESOLVED_AGENT_PROFILE,
 		}),
-		async () => '',
+		answering(async () => ''),
 	);
 	expect(
 		records.filter(
@@ -159,13 +159,13 @@ test('background monitor discovery does not consume the selected startup trace',
 
 function fakeTmux() {
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
 		if (ttyQueryPane(args) !== undefined)
 			return ttyQueryPane(args) === '%1' ? '/dev/claude' : '/dev/companion';
 		if (args.includes('list-clients')) return '/dev/claude\n/dev/companion\n';
 		return '';
-	};
+	});
 	return {calls, run};
 }
 
@@ -220,10 +220,11 @@ for (const delayed of ['agent-gate', 'companion-create']) {
 		});
 		let blocked = false;
 		let finished = false;
-		const run: AsyncTmuxRunner = async args => {
+		const run: AsyncTmuxRunner = answering(async args => {
 			calls.push(args);
 			const cold = args.some(arg => arg.includes('TEST-COLD'));
-			if (cold && args.includes('has-session')) throw new Error('no session');
+			if (cold && args.includes('has-session'))
+				return tmuxRefused('no session');
 			if (
 				cold &&
 				((delayed === 'agent-gate' && args.includes('if-shell')) ||
@@ -238,7 +239,7 @@ for (const delayed of ['agent-gate', 'companion-create']) {
 				return ttyQueryPane(args) === '%1' ? '/dev/agent' : '/dev/companion';
 			if (args.includes('list-clients')) return '/dev/agent\n/dev/companion';
 			return '';
-		};
+		});
 		const select = async (key: string) =>
 			queue.run(async signal => {
 				await attachToSpace('%1', '%2', key, '%0', home, undefined, {
@@ -297,7 +298,7 @@ for (const delayed of ['%1', '%2']) {
 			});
 			let recovering = false;
 			let finished = false;
-			const run: AsyncTmuxRunner = async args => {
+			const run: AsyncTmuxRunner = answering(async args => {
 				if (args.includes('list-clients')) return '';
 				if (ttyQueryPane(args) !== undefined)
 					return `/dev/${ttyQueryPane(args)}`;
@@ -305,10 +306,10 @@ for (const delayed of ['%1', '%2']) {
 					const pane = args[args.indexOf('-t') + 1]!;
 					started.add(pane);
 					if (pane === delayed) await pending;
-					else if (!cancelled) throw new Error('respawn failed');
+					else if (!cancelled) return tmuxRefused('respawn failed');
 				}
 				return '';
-			};
+			});
 			const first = queue.run(async signal => {
 				expect(
 					await attachToSpace(
@@ -367,7 +368,7 @@ for (const delayed of ['agent', 'companion']) {
 		});
 		const started = new Set<string>();
 		let firstFinished = false;
-		const run: AsyncTmuxRunner = async args => {
+		const run: AsyncTmuxRunner = answering(async args => {
 			if (
 				args.includes('has-session') &&
 				args.some(arg => arg.endsWith('-TEST-A:'))
@@ -379,7 +380,7 @@ for (const delayed of ['agent', 'companion']) {
 				if (kind === delayed) await pending;
 			}
 			return fake.run(args);
-		};
+		});
 		const select = async (key: string) =>
 			task.run(async signal => {
 				await attachToSpace('%1', '%2', key, '%0', undefined, undefined, {
@@ -441,15 +442,15 @@ for (const {delayed, cancel} of [
 		});
 		const started = new Set<string>();
 		let finished = false;
-		const run: AsyncTmuxRunner = async args => {
+		const run: AsyncTmuxRunner = answering(async args => {
 			if (args.includes('switch-client')) {
 				const tty = args[args.indexOf('-c') + 1]!;
 				started.add(tty);
 				if (tty === delayed) await pending;
-				else if (!cancel) throw new Error('client disappeared');
+				else if (!cancel) return tmuxRefused('client disappeared');
 			}
 			return fake.run(args);
-		};
+		});
 		const attaching = attachToSpace(
 			'%1',
 			'%2',
@@ -499,13 +500,13 @@ test('failed cold respawn discards cached ttys before a recycled pty can target 
 		['%2', '/dev/old-companion'],
 	]);
 	const destinations = new Map<string, string>();
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (args.includes('has-session') && phase === 'empty')
-			throw new Error('no session');
+			return tmuxRefused('no session');
 		if (ttyQueryPane(args) !== undefined) {
 			const pane = ttyQueryPane(args)!;
 			if (phase === 'failed' && pane === '%2')
-				throw new Error('tty query failed after respawn');
+				return tmuxRefused('tty query failed after respawn');
 			return ttys.get(pane)!;
 		}
 		if (args.includes('list-clients'))
@@ -517,11 +518,11 @@ test('failed cold respawn discards cached ttys before a recycled pty can target 
 		if (args.includes('switch-client')) {
 			const tty = args[args.indexOf('-c') + 1]!;
 			const pane = [...ttys].find(([, value]) => value === tty)?.[0];
-			if (!pane) throw new Error('client not found');
+			if (!pane) return tmuxRefused('client not found');
 			destinations.set(pane, args[args.indexOf('-t') + 1]!);
 		}
 		return '';
-	};
+	});
 	const attach = async (key: string) =>
 		attachToSpace('%1', '%2', key, '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
@@ -548,13 +549,13 @@ for (const selected of ['qa-custom', "/tmp/socket with ' quotes"]) {
 			else process.env['PAPPARDELLE_TMUX_SOCKET'] = previous;
 		});
 		const fake = fakeTmux();
-		const run: AsyncTmuxRunner = async args => {
+		const run: AsyncTmuxRunner = answering(async args => {
 			if (args.includes('list-clients')) {
 				fake.calls.push(args);
 				return '';
 			}
 			return fake.run(args);
-		};
+		});
 		expect(
 			await attachToSpace(
 				'%1',
@@ -589,10 +590,10 @@ test('switching yields to input and sends both clients to the selected inner ses
 		release = resolve;
 	});
 	let finished = false;
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		await wait;
 		return fake.run(args);
-	};
+	});
 	const attaching = attachToSpace(
 		'%1',
 		'%2',
@@ -629,11 +630,11 @@ test('a superseded partial switch can return to the previously viewed space', as
 	).toBe(true);
 	fake.calls.length = 0;
 	const controller = new AbortController();
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		const output = await fake.run(args);
 		if (args.includes('switch-client')) controller.abort();
 		return output;
-	};
+	});
 	expect(
 		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
@@ -780,11 +781,11 @@ test('a switch and a session start use the names stored for the space', async ()
 	]);
 
 	const started: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		started.push(args);
-		if (args.includes('has-session')) throw new Error('no session');
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 	expect(
 		await ensureCompanionSession(
 			'TEST-HAND',
@@ -820,7 +821,7 @@ test("a warm switch finds the space's splits in its own request's listing", asyn
 		run: fake.run,
 	});
 	fake.calls.length = 0;
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		const output = await fake.run(args);
 		if (!isSwitchBatch(args)) return output;
 		const companion = args
@@ -830,7 +831,7 @@ test("a warm switch finds the space's splits in its own request's listing", asyn
 			`${companion}\t\t\t\t%8\tsh\t80\t24\t1\t1\t`,
 			`${companion}~logs\tdown\t\t1\t%9\tsh\t80\t24\t0\t\t`,
 		].join('\n');
-	};
+	});
 
 	expect(
 		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
@@ -870,7 +871,7 @@ test('a switch cancelled while its splits are arranged still moves the companion
 	});
 	fake.calls.length = 0;
 	const controller = new AbortController();
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (args.slice(0, 3).join(' ') === 'list-panes -t %1') controller.abort();
 		const output = await fake.run(args);
 		if (!isSwitchBatch(args) || !args.includes('has-session')) return output;
@@ -878,7 +879,7 @@ test('a switch cancelled while its splits are arranged still moves the companion
 			.find(arg => arg.startsWith('=companion-'))!
 			.slice(1, -1);
 		return `${companion}~logs\tdown\t\t1\t%9\tsh\t80\t24\t0\t\t`;
-	};
+	});
 
 	await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
 		configLoad: {kind: 'missing'},
@@ -903,9 +904,9 @@ test('an invalid warm cache falls back and retries both viewers after a partial 
 		run: fake.run,
 	});
 	fake.calls.length = 0;
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		const output = await fake.run(args);
-		if (isSwitchBatch(args)) throw new Error('second client disappeared');
+		if (isSwitchBatch(args)) return tmuxRefused('second client disappeared');
 		if (ttyQueryPane(args) !== undefined) {
 			return ttyQueryPane(args) === '%1'
 				? '/dev/new-claude'
@@ -915,7 +916,7 @@ test('an invalid warm cache falls back and retries both viewers after a partial 
 			return '/dev/new-claude\n/dev/new-companion\n';
 		}
 		return output;
-	};
+	});
 	clearRecentErrors();
 	expect(
 		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
@@ -946,14 +947,14 @@ test('a first switch to a workspace without sessions falls back without reportin
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		const output = await fake.run(args);
 		if (isSwitchBatch(args)) {
-			throw exitError("can't find session: agent-TEST-B\n");
+			return tmuxRefused("can't find session: agent-TEST-B\n");
 		}
 
 		return output;
-	};
+	});
 	clearRecentErrors();
 	expect(
 		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
@@ -971,14 +972,14 @@ test('a switch whose viewer client left with its ended session falls back withou
 		configLoad: {kind: 'missing'},
 		run: fake.run,
 	});
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		const output = await fake.run(args);
 		if (isSwitchBatch(args)) {
-			throw exitError("can't find client: /dev/pts/9\n");
+			return tmuxRefused("can't find client: /dev/pts/9\n");
 		}
 
 		return output;
-	};
+	});
 	clearRecentErrors();
 	expect(
 		await attachToSpace('%1', '%2', 'TEST-B', '%0', undefined, undefined, {
@@ -992,14 +993,14 @@ test('a switch whose viewer client left with its ended session falls back withou
 test('a missing companion session says the companion, not the agent, is not running', async () => {
 	const fake = fakeTmux();
 	const {companion} = sessionNamesFor('TEST-C', getRepoName());
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (
 			(args.includes('has-session') || args.includes('new-session')) &&
 			args.some(arg => arg.includes(companion))
 		)
-			throw exitError();
+			return tmuxRefused();
 		return fake.run(args);
-	};
+	});
 	clearCurrentlyViewingSpace();
 	await attachToSpace('%1', '%2', 'TEST-C', '%0', '/tmp', undefined, {
 		configLoad: {kind: 'missing'},
@@ -1019,12 +1020,12 @@ test('a missing companion session says the companion, not the agent, is not runn
 
 test('an absent inner server displays no-session state without hiding real client-query errors', async () => {
 	const fake = fakeTmux();
-	const missing = exitError('no server running on /tmp/fixture');
-	const run: AsyncTmuxRunner = async args => {
+	const missing = tmuxRefused('no server running on /tmp/fixture');
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (args.includes('has-session') || args.includes('list-clients'))
-			throw missing;
+			return missing;
 		return fake.run(args);
-	};
+	});
 	clearRecentErrors();
 	await attachToSpace(
 		'%1',
@@ -1048,10 +1049,10 @@ test('an absent inner server displays no-session state without hiding real clien
 		getRecentErrors().some(error => error.message.includes('Failed to attach')),
 	).toBe(false);
 	clearCurrentlyViewingSpace();
-	const denied: AsyncTmuxRunner = async args => {
-		if (args.includes('list-clients')) throw exitError('Permission denied');
+	const denied: AsyncTmuxRunner = answering(async args => {
+		if (args.includes('list-clients')) return tmuxRefused('Permission denied');
 		return fake.run(args);
-	};
+	});
 	expect(
 		await attachToSpace('%1', '', 'TEST-DENIED', '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
@@ -1070,15 +1071,15 @@ test('companion teardown failure leaves Claude alive and reattachment sends no l
 		run: fake.run,
 	});
 	fake.calls.length = 0;
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		await fake.run(args);
 		if (
 			args.includes('kill-session') &&
 			args.some(arg => arg.startsWith('=companion-'))
 		)
-			throw new Error('companion kill failed');
+			return tmuxRefused('companion kill failed');
 		return '';
-	};
+	});
 	const killed = await killSpaceSessions('TEST-KEEP', {run});
 	expect(killed.kind).not.toBe('killed');
 	expect(
@@ -1125,10 +1126,10 @@ test('rapid navigation skips stale selections while tmux is still responding', a
 	const wait = new Promise<void>(resolve => {
 		release = resolve;
 	});
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		await wait;
 		return fake.run(args);
-	};
+	});
 	const select = async (key: string) =>
 		task.run(async signal => {
 			await attachToSpace('%1', '%2', key, '%0', undefined, undefined, {
@@ -1156,10 +1157,11 @@ test('rapid navigation skips stale selections while tmux is still responding', a
 
 test('a failed tmux switch is reported as failure and can be retried', async () => {
 	const fake = fakeTmux();
-	const run: AsyncTmuxRunner = async args => {
-		if (args.includes('switch-client')) throw new Error('client disappeared');
+	const run: AsyncTmuxRunner = answering(async args => {
+		if (args.includes('switch-client'))
+			return tmuxRefused('client disappeared');
 		return fake.run(args);
-	};
+	});
 	expect(
 		await attachToSpace('%1', '%2', 'TEST-FAIL', '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
@@ -1177,11 +1179,11 @@ test('a failed tmux switch is reported as failure and can be retried', async () 
 
 test('cold companion creation completes its command before reporting success', async () => {
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
-		if (args.includes('has-session')) throw new Error('no session');
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 	expect(
 		await ensureCompanionSession(
 			'TEST-NEW',
@@ -1222,11 +1224,11 @@ const CODEX_PROFILE: ResolvedAgentProfile = {
 // (plugins/pappardelle/hooks/agent_session.py), never one the session carries.
 test('a new agent session stores the agent profile it was started with', async () => {
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
-		if (args.includes('has-session')) throw new Error('no session');
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 	expect(
 		await ensureAgentSession(
 			'TEST-NEW',
@@ -1256,11 +1258,11 @@ test('a new agent session starts when its agent profile cannot be stored', async
 		spaceState.write = write;
 	});
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
-		if (args.includes('has-session')) throw new Error('no session');
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 	expect(
 		await ensureAgentSession(
 			'TEST-NEW',
@@ -1277,11 +1279,11 @@ test('a new agent session starts when its agent profile cannot be stored', async
 
 test("a new agent session carries its agent profile's env, one -e per variable", async () => {
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
-		if (args.includes('has-session')) throw new Error('no session');
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 	await ensureAgentSession(
 		'TEST-ENV',
 		agentStartPolicy('TEST-ENV', {
@@ -1311,10 +1313,10 @@ test('ensureAgentSession pre-trusts agy and wrapped agy commands without touchin
 	const settingsPath = join(tempDir('ensure-agy-trust-'), 'settings.json');
 	setTestEnv('PAPPARDELLE_AGY_SETTINGS_PATH', settingsPath);
 
-	const run: AsyncTmuxRunner = async args => {
-		if (args.includes('has-session')) throw new Error('no session');
+	const run: AsyncTmuxRunner = answering(async args => {
+		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
-	};
+	});
 
 	await ensureAgentSession(
 		'TEST-NEW',
@@ -1365,11 +1367,11 @@ test('a frame started with its pane is handed its program, and a later start res
 	registerAwaitingFrame('%7');
 	const calls: string[][] = [];
 	let clientGone = false;
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
-		if (clientGone && isSwitchBatch(args)) throw new Error('client gone');
+		if (clientGone && isSwitchBatch(args)) return tmuxRefused('client gone');
 		return ttyQueryPane(args) === undefined ? '' : '/dev/frame';
-	};
+	});
 	const attach = async (key: string) =>
 		attachToSpace('%7', '', key, '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
@@ -1400,11 +1402,11 @@ test('a frame started with its pane is handed its program, and a later start res
 test('a started signal left by an earlier start does not stand in for the new frame', async () => {
 	const calls: string[][] = [];
 	let waits = 0;
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
 		if (args[0] === 'wait-for') return ++waits === 1 ? '' : '/dev/late';
 		return '';
-	};
+	});
 	const attach = async (key: string) =>
 		attachToSpace('%8', '', key, '%0', undefined, undefined, {
 			configLoad: {kind: 'missing'},
@@ -1442,14 +1444,14 @@ function withInvalidConfig(): void {
 
 function tmuxMissingSessions(...missing: string[]) {
 	const fake = fakeTmux();
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (
 			args.includes('has-session') &&
 			args.some(arg => missing.some(session => arg.includes(session)))
 		)
-			throw exitError();
+			return tmuxRefused();
 		return fake.run(args);
-	};
+	});
 	return {calls: fake.calls, run};
 }
 

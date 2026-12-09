@@ -8,8 +8,15 @@ import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {layoutInputs} from './layout-plan.ts';
-import {rebuildLayout, reconcilePaneLayout} from './tmux.ts';
+import {
+	rebuildLayout,
+	reconcilePaneLayout,
+	type AsyncTmuxRunner,
+} from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 
@@ -50,12 +57,15 @@ test('zoom reconciliation waits for geometry without blocking other work or togg
 		companionViewerPaneId: '',
 	};
 	const inputs = layoutInputs(null, 0);
-	const reconciling = reconcilePaneLayout(layout, true, run, inputs).then(
-		result => {
-			finished = true;
-			return result;
-		},
-	);
+	const reconciling = reconcilePaneLayout(
+		layout,
+		true,
+		answering(run),
+		inputs,
+	).then(result => {
+		finished = true;
+		return result;
+	});
 	await nextTurn();
 	expect(finished).toBe(false);
 	expect(zoomed).toBe(false);
@@ -63,7 +73,7 @@ test('zoom reconciliation waits for geometry without blocking other work or togg
 	const result = await reconciling;
 	expect(result.dimensions).toStrictEqual({cols: 160, rows: 50});
 	expect(result.plan.stacked).toBe(false);
-	await reconcilePaneLayout(layout, true, run, inputs);
+	await reconcilePaneLayout(layout, true, answering(run), inputs);
 	expect(mutations).toStrictEqual([['resize-pane', '-Z', '-t', '%fixture']]);
 });
 
@@ -82,13 +92,14 @@ tmuxTest(
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-layout-'));
 		const socket = path.join(dir, 'outer');
 		const inner = path.join(dir, 'inner');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
+		const tmuxRun: AsyncTmuxRunner = async args =>
+			tmuxResult(
+				await runProcess('tmux', ['-S', socket, ...args], {
+					env: {...process.env, TMUX: ''},
+					timeoutMs: 5000,
+				}),
+			);
+		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 		const {daos} = testTmuxState();
 		teardown(async () => {
 			for (const target of [socket, inner]) {
@@ -113,19 +124,19 @@ tmuxTest(
 		await run(['set-option', '-g', 'status', 'off']);
 		const paneOutput = await run(['display-message', '-p', '#{pane_id}']);
 		const pane = paneOutput.trim();
-		const initial = await rebuildLayout(pane, '', '', run);
+		const initial = await rebuildLayout(pane, '', '', tmuxRun);
 		expect(initial).toBeTruthy();
 		if (!initial) return;
 		let {layout} = initial;
 		expect((await paneWidth(pane, run)) < 220).toBe(true);
 		await run(['resize-pane', '-t', pane, '-x', '44']);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await paneWidth(pane, run)).toBe(44);
 		// A companion drag raises no resize in the list pane, so it is only seen
 		// by the next relayout from some other cause, which must keep it.
 		await run(['resize-pane', '-t', layout.companionViewerPaneId, '-x', '60']);
-		await reconcilePaneLayout(layout, false, run);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await paneWidth(layout.companionViewerPaneId, run)).toBe(60);
 		expect(await paneWidth(pane, run)).toBe(44);
 		const createdWindow = await run([
@@ -142,30 +153,34 @@ tmuxTest(
 		await run(['select-window', '-t', otherWindow]);
 		const reconciled: string[][] = [];
 		expect(
-			await reconcilePaneLayout(layout, false, async args => {
-				reconciled.push(args);
-				return run(args);
-			}),
+			await reconcilePaneLayout(
+				layout,
+				false,
+				answering(async args => {
+					reconciled.push(args);
+					return run(args);
+				}),
+			),
 		).toBeTruthy();
 		expect(await paneWidth(pane, run)).toBe(44);
 		expect(await paneWidth(layout.companionViewerPaneId, run)).toBe(60);
 		expect(reconciled.some(args => args[0] === 'resize-pane')).toBe(false);
 		expect(reconciled.filter(args => args[0] === 'list-panes').length).toBe(1);
-		const zoomed = await reconcilePaneLayout(layout, true, run);
+		const zoomed = await reconcilePaneLayout(layout, true, tmuxRun);
 		expect(zoomed.dimensions).toStrictEqual({cols: 220, rows: 50});
-		const restored = await reconcilePaneLayout(zoomed.layout, false, run);
+		const restored = await reconcilePaneLayout(zoomed.layout, false, tmuxRun);
 		expect(restored.dimensions).toStrictEqual({cols: 44, rows: 50});
 		expect(await paneWidth(layout.companionViewerPaneId, run)).toBe(60);
 		await run(['select-window', '-t', pane]);
 
-		await reconcilePaneLayout(layout, true, run);
+		await reconcilePaneLayout(layout, true, tmuxRun);
 		expect(await getPaneDimensions(pane, run)).toStrictEqual({
 			cols: 220,
 			rows: 50,
 		});
-		await reconcilePaneLayout(layout, true, run);
+		await reconcilePaneLayout(layout, true, tmuxRun);
 		expect(await paneWidth(pane, run)).toBe(220);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await paneWidth(pane, run)).toBe(44);
 		await exec('tmux', [
 			'-S',
@@ -194,7 +209,7 @@ tmuxTest(
 		]);
 		await run(['resize-window', '-x', '80', '-y', '40']);
 		let plan: {stacked: boolean};
-		({layout, plan} = await reconcilePaneLayout(layout, false, run));
+		({layout, plan} = await reconcilePaneLayout(layout, false, tmuxRun));
 		expect(plan.stacked).toBe(true);
 		expect(layout).toBeTruthy();
 		if (!layout) return;
@@ -203,13 +218,18 @@ tmuxTest(
 		await Promise.all(
 			Array.from({length: 8}, async (_, i) => daos.registry.add(`TEST-${i}`)),
 		);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		const narrowDimensions = await getPaneDimensions(pane, run);
 		expect(narrowDimensions.rows).toBe(9);
 		const activePane = await run(['display-message', '-p', '#{pane_id}']);
 		expect(activePane.trim()).toBe(pane);
 		await run(['resize-window', '-x', '220', '-y', '50']);
-		const wide = await rebuildLayout(pane, layout.agentViewerPaneId, '', run);
+		const wide = await rebuildLayout(
+			pane,
+			layout.agentViewerPaneId,
+			'',
+			tmuxRun,
+		);
 		expect(wide).toBeTruthy();
 		if (!wide) return;
 		layout = wide.layout;
@@ -232,13 +252,14 @@ tmuxTest(
 	async () => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-layout-'));
 		const socket = path.join(dir, 'outer');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
+		const tmuxRun: AsyncTmuxRunner = async args =>
+			tmuxResult(
+				await runProcess('tmux', ['-S', socket, ...args], {
+					env: {...process.env, TMUX: ''},
+					timeoutMs: 5000,
+				}),
+			);
+		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 		testTmuxState();
 		teardown(async () => {
@@ -263,15 +284,15 @@ tmuxTest(
 		await run(['set-option', '-g', 'status', 'off']);
 		const paneOutput = await run(['display-message', '-p', '#{pane_id}']);
 		const pane = paneOutput.trim();
-		const initial = await rebuildLayout(pane, '', '', run);
+		const initial = await rebuildLayout(pane, '', '', tmuxRun);
 		expect(initial).toBeTruthy();
 		if (!initial) return;
 		const railWidth = await paneWidth(pane, run);
 
 		await run(['kill-pane', '-t', initial.layout.companionViewerPaneId]);
 		await run(['resize-pane', '-t', pane, '-x', String(railWidth + 20)]);
-		await reconcilePaneLayout(initial.layout, false, run);
-		await reconcilePaneLayout(initial.layout, false, run);
+		await reconcilePaneLayout(initial.layout, false, tmuxRun);
+		await reconcilePaneLayout(initial.layout, false, tmuxRun);
 		expect(await paneWidth(pane, run)).toBe(railWidth + 20);
 	},
 );

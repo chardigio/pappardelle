@@ -1,6 +1,7 @@
 import {test, expect} from 'bun:test';
-import {exitError} from '../test/helpers/process-error.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {MAX_CHARS, sanitizeSubprocessError} from './sanitize-error.ts';
+import {ProcessError} from './subprocess.ts';
 
 function makeExecFileError({
 	command,
@@ -9,7 +10,7 @@ function makeExecFileError({
 	command: string;
 	stderr: string;
 }): Error {
-	return exitError(stderr, 1, command);
+	return new ProcessError(command, [], exited(1, stderr));
 }
 
 test('prefers err.stderr when present', () => {

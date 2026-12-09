@@ -43,6 +43,7 @@ import type {AsyncTmuxRunner} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import type {TuiMarker} from './tui-marker.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const space: SpaceRef = {repo: 'hcrepo', key: 'HC-1'};
 
@@ -189,14 +190,14 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 	const state = await testTmuxSpaces(getRepoName(), [key]);
 	const calls: string[][] = [];
 	// Every session exists and both viewers have a client attached.
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
 		const read = args.indexOf('display-message');
 		if (read !== -1)
 			return args[read + 3] === '%1' ? '/dev/agent' : '/dev/companion';
 		if (args.includes('list-clients')) return '/dev/agent\n/dev/companion\n';
 		return '';
-	};
+	});
 
 	const runtime = tmuxRuntime({
 		identities: state.daos.spaceIdentities,

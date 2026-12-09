@@ -1,8 +1,5 @@
-import type {
-	OuterTmuxRunner,
-	SendTmuxRunner,
-	TmuxResult as Result,
-} from '../../source/tmux.ts';
+import type {OuterTmuxRunner, SendTmuxRunner} from '../../source/tmux.ts';
+import type {TmuxResult as Result} from '../../source/tmux-result.ts';
 
 /** The commands of one tmux call: its arguments split at each lone `;`. */
 export function tmuxCommands(args: readonly string[]): string[][] {
@@ -35,13 +32,12 @@ export function asCommandList(
 			if (index === commands.length) return last!;
 			const result = fake(commands[index]!, index === 0 ? input : undefined);
 			const next = (answered: Result): Result | Promise<Result> => {
+				if (answered.status === null) return answered;
 				const output = {
 					...answered,
-					stdout: `${last?.stdout ?? ''}${answered.stdout}`,
+					stdout: `${last?.status === 0 ? last.stdout : ''}${answered.stdout}`,
 				};
-				return answered.error !== undefined || answered.status !== 0
-					? output
-					: run(index + 1, output);
+				return answered.status === 0 ? run(index + 1, output) : output;
 			};
 
 			return result instanceof Promise ? result.then(next) : next(result);

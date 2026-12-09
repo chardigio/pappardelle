@@ -2,10 +2,9 @@
 // Both servers run on sockets in a temp directory and are killed through
 // those sockets only.
 import {tmpdir} from 'node:os';
-import {execFile, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
-import {promisify} from 'node:util';
 import {sessionNamesFor} from './space-identity.ts';
 import {expect, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
@@ -29,10 +28,11 @@ import {
 	setConfiguredPaneWidthsForTests,
 	syncCompanionSplits,
 	takePendingSplitSync,
+	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {defaultInnerSendRunner} from './tmux-send.ts';
-
-const exec = promisify(execFile);
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const dir = fs.realpathSync(fs.mkdtempSync(`${tmpdir()}/pcs-`));
 const outer = `${dir}/o`;
@@ -42,13 +42,14 @@ Object.assign(process.env, {SHELL: '/bin/sh', PAPPARDELLE_TMUX_SOCKET: inner});
 
 // Inner calls already carry `-S inner` from innerTmuxArgs, which wins over
 // the leading `-S outer`.
-const run = async (args: string[]) => {
-	const {stdout} = await exec('tmux', ['-S', outer, ...args], {
-		env,
-		timeout: 10_000,
-	});
-	return stdout;
-};
+const tmuxRun: AsyncTmuxRunner = async args =>
+	tmuxResult(
+		await runProcess('tmux', ['-S', outer, ...args], {
+			env,
+			timeoutMs: 10_000,
+		}),
+	);
+const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 const out = async (...args: string[]) => {
 	const stdout = await run(args);
@@ -163,7 +164,7 @@ tmuxTest(
 			'off',
 		);
 		const pane = await out('display-message', '-p', '#{pane_id}');
-		const built = await rebuildLayout(pane, '', '', run);
+		const built = await rebuildLayout(pane, '', '', tmuxRun);
 		const layout = built?.layout;
 		if (!layout?.companionViewerPaneId) {
 			expect.unreachable('no companion pane');
@@ -183,7 +184,9 @@ tmuxTest(
 		const session = (key: string, name: string) =>
 			`${sessionNamesFor(key, getRepoName()).companion}~${name}`;
 
-		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const splitPanes = companionSplitPaneIds();
 		expect(splitPanes.length).toBe(2);
 		expect(await paneCount()).toBe(5);
@@ -207,7 +210,7 @@ tmuxTest(
 			session(a, 'logs'),
 			session(a, 'tests'),
 		]);
-		const column = await measureCompanionColumnWidth(layout, run);
+		const column = await measureCompanionColumnWidth(layout, tmuxRun);
 		expect(column).toBeTruthy();
 		const tests = await paneSize(splitPanes[0]!);
 		expect(tests.h, '30% of the column height').toBe(
@@ -215,7 +218,9 @@ tmuxTest(
 		);
 
 		// Same splits: the clients move, the panes stay.
-		expect(await syncCompanionSplits(layout, b, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, b, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		expect(companionSplitPaneIds()).toStrictEqual(splitPanes);
 		expect(await clientSessions()).toStrictEqual([
 			session(b, 'logs'),
@@ -246,7 +251,9 @@ tmuxTest(
 			},
 		);
 		await run(['resize-pane', '-t', splitPanes[0]!, '-y', '8']);
-		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, c, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		expect(await option(session(b, 'tests'), '@pappa_size')).toBe('8');
 		await until(() => resumeRecords.storedSplits(b)[0]?.size === 8, {
 			what: "the drag kept as the tests split's resume arrangement",
@@ -263,7 +270,9 @@ tmuxTest(
 		// another terminal's.
 		const exited = splitPanes.at(-1)!;
 		await run(['kill-pane', '-t', exited]);
-		expect(await syncCompanionSplits(layout, b, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, b, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const reopened = companionSplitPaneIds();
 		expect(reopened.slice(0, -1)).toStrictEqual(splitPanes.slice(0, -1));
 		expect(reopened).toHaveLength(splitPanes.length);
@@ -281,7 +290,9 @@ tmuxTest(
 			'@pappa_size',
 			'12',
 		);
-		expect(await syncCompanionSplits(layout, b, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, b, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		expect(await option(session(b, 'tests'), '@pappa_size')).toBe('12');
 		const resized = await paneSize(companionSplitPaneIds()[0]!);
 		expect(resized.h).toBe(12);
@@ -292,16 +303,18 @@ tmuxTest(
 			'@pappa_size',
 			'8',
 		);
-		expect(await syncCompanionSplits(layout, b, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, b, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const reopened2 = companionSplitPaneIds();
 
 		// The rail and the column keep their widths with a split beside main,
 		// and neither writes a split size.
 		await run(['resize-pane', '-t', pane, '-x', '44']);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		const rail = await paneSize(pane);
 		expect(rail.w).toBe(44);
-		expect(await measureCompanionColumnWidth(layout, run)).toBe(column);
+		expect(await measureCompanionColumnWidth(layout, tmuxRun)).toBe(column);
 		expect(await option(session(b, 'logs'), '@pappa_size')).toBe('');
 		expect(companionSplitPaneIds()).toStrictEqual(reopened2);
 
@@ -313,17 +326,19 @@ tmuxTest(
 			'@pappa_size',
 			'30%',
 		);
-		expect(await syncCompanionSplits(layout, b, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, b, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		expect(companionSplitPaneIds()).toStrictEqual(reopened2);
 		const grown = await paneSize(reopened2[0]!);
 		expect(grown.h).toBe(15);
 		await run(['resize-window', '-t', pane, '-y', '40']);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(companionSplitPaneIds()).toStrictEqual(reopened2);
 		const shorter = await paneSize(reopened2[0]!);
 		expect(shorter.h).toBe(12);
 		await run(['resize-window', '-t', pane, '-y', '50']);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(companionSplitPaneIds()).toStrictEqual(reopened2);
 
 		// Dragging the agent pane's border resizes the whole column: the right
@@ -336,9 +351,9 @@ tmuxTest(
 			'-x',
 			String(agent.w - 12),
 		]);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await option(session(b, 'logs'), '@pappa_size')).toBe('');
-		const wider = (await measureCompanionColumnWidth(layout, run))!;
+		const wider = (await measureCompanionColumnWidth(layout, tmuxRun))!;
 		expect(wider).toBe(column! + 12);
 		const logs = await paneSize(companionSplitPaneIds()[1]!);
 		expect(logs.w).toBe(Math.floor((wider - 1) / 2));
@@ -349,7 +364,7 @@ tmuxTest(
 			'-x',
 			String(agent.w),
 		]);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		const settled = companionSplitPaneIds();
 
 		// A split client that left gets a new frame; the others are moved.
@@ -379,7 +394,9 @@ tmuxTest(
 				timeoutMs: REAL_TMUX_TIMEOUT_MS,
 			},
 		);
-		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const rebuilt = companionSplitPaneIds();
 		expect(rebuilt.length).toBe(2);
 		expect(rebuilt[0]).toBe(settled[0]);
@@ -406,7 +423,9 @@ tmuxTest(
 		);
 		expect(dev.ok).toBe(true);
 		await run(['resize-pane', '-Z', '-t', pane]);
-		expect(await syncCompanionSplits(layout, a, {run})).toBe('deferred');
+		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
+			'deferred',
+		);
 		expect(await display(pane, '#{window_zoomed_flag}')).toBe('1');
 		expect(companionSplitPaneIds()).toStrictEqual(rebuilt);
 		await run(['resize-pane', '-Z', '-t', pane]);
@@ -416,8 +435,12 @@ tmuxTest(
 		// Two syncs queued together still end with one set of panes.
 		const queue = new LatestTask();
 		await Promise.all([
-			queue.exclusive(async () => syncCompanionSplits(layout, a, {run})),
-			queue.exclusive(async () => syncCompanionSplits(layout, a, {run})),
+			queue.exclusive(async () =>
+				syncCompanionSplits(layout, a, {run: tmuxRun}),
+			),
+			queue.exclusive(async () =>
+				syncCompanionSplits(layout, a, {run: tmuxRun}),
+			),
 		]);
 		expect(companionSplitPaneIds().length).toBe(3);
 		expect(await paneCount()).toBe(6);
@@ -429,7 +452,9 @@ tmuxTest(
 			timeoutMs: REAL_TMUX_TIMEOUT_MS,
 		});
 		// Its rows went to a neighbour, which is no drag of that neighbour.
-		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		expect(await option(session(a, 'tests'), '@pappa_size')).toBe('30%');
 		expect(await option(session(a, 'logs'), '@pappa_size')).toBe('');
 
@@ -446,7 +471,9 @@ tmuxTest(
 			await delay(5);
 		}
 
-		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, c, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const gridPanes = companionSplitPaneIds();
 		expect(gridPanes.length).toBe(5);
 		const {grid} = companionLayout(
@@ -468,7 +495,7 @@ tmuxTest(
 		// place, every cell at its new size.
 		// A grid that comes out with other columns moves its frames into them.
 		const gridAt = async (height: number) => {
-			const width = (await measureCompanionColumnWidth(layout, run))!;
+			const width = (await measureCompanionColumnWidth(layout, tmuxRun))!;
 			return companionLayout(
 				Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
 				{width, height},
@@ -492,11 +519,11 @@ tmuxTest(
 			'-x',
 			String(agentWidth - 17),
 		]);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(companionSplitPaneIds()).toStrictEqual(gridPanes);
 		expect(await gridSizes()).toStrictEqual(await gridAt(50));
 		await run(['resize-window', '-t', pane, '-y', '37']);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(companionSplitPaneIds()).toStrictEqual(gridPanes);
 		expect(await gridSizes()).toStrictEqual(await gridAt(37));
 
@@ -507,7 +534,9 @@ tmuxTest(
 				listed => listed.split('\n'),
 			);
 		const windowsBefore = await windows();
-		expect(await syncCompanionSplits(layout, a, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const moved = companionSplitPaneIds();
 		expect(moved).toStrictEqual(gridPanes.slice(0, 2));
 		expect(await paneCount()).toBe(5);
@@ -531,7 +560,9 @@ tmuxTest(
 		expect(movedHeight).toBe(Math.floor((37 * 30) / 100));
 
 		// More splits than shown frames: the parked frames come back too.
-		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, c, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		const refilled = companionSplitPaneIds();
 		expect([...refilled].sort()).toStrictEqual([...gridPanes].sort());
 		expect(parkedFramePaneIds()).toStrictEqual([]);
@@ -540,14 +571,19 @@ tmuxTest(
 		expect(await gridSizes2(refilled)).toStrictEqual(
 			companionLayout(
 				Array.from({length: 5}, () => ({split: 'right' as const, size: null})),
-				{width: (await measureCompanionColumnWidth(layout, run))!, height: 37},
+				{
+					width: (await measureCompanionColumnWidth(layout, tmuxRun))!,
+					height: 37,
+				},
 			).grid.flatMap(row => row.widths.map(w => ({w, h: row.height}))),
 		);
 
 		// A split closing frees no other frame: the rest stay, none is parked
 		// and none starts, even before the closed one's frame has exited.
 		await innerTmux('kill-session', '-t', `=${session(c, 'g2')}:`);
-		expect(await syncCompanionSplits(layout, c, {run})).toBe('applied');
+		expect(await syncCompanionSplits(layout, c, {run: tmuxRun})).toBe(
+			'applied',
+		);
 		expect(companionSplitPaneIds()).toStrictEqual(
 			refilled.filter((_, index) => index !== 1),
 		);
@@ -563,7 +599,7 @@ tmuxTest(
 		]);
 		// A repo whose name starts like a parking session keeps its TUI.
 		await run(['new-session', '-d', '-s', 'pappardelle-parked-x', 'sleep 600']);
-		await removeStaleParking(run);
+		await removeStaleParking(tmuxRun);
 		const sessions = await out('list-sessions', '-F', '#{session_name}');
 		const parkingSessions = sessions
 			.split('\n')
@@ -575,7 +611,9 @@ tmuxTest(
 		// The companion pane closes when the shell left in it exits, and its
 		// splits close with it.
 		await run(['kill-pane', '-t', layout.companionViewerPaneId]);
-		expect(await syncCompanionSplits(layout, a, {run})).toBe('no-pane');
+		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
+			'no-pane',
+		);
 		expect(companionSplitPaneIds()).toStrictEqual([]);
 		expect(await paneCount()).toBe(2);
 	},
