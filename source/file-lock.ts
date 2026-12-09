@@ -1,11 +1,21 @@
 // Advisory file locks shared between Pappardelle processes. A lock is a
 // directory next to the file it guards, holding one marker file named after
-// its owner's pid, so a crashed owner's lock can be taken over. A lock whose
-// owner died while its pid went to a live process stays held until someone
-// removes it, which is why a lock not taken always names its path.
+// its owner's pid that holds the owner's start time, so a crashed owner's lock
+// can be taken over, also once a reboot has given its pid to another process.
+// A live owner keeps its lock however long it holds it, which is why a lock
+// not taken always names its path.
 
-import {mkdir, readdir, rename, rm, rmdir, writeFile} from 'node:fs/promises';
+import {
+	mkdir,
+	readdir,
+	readFile,
+	rename,
+	rm,
+	rmdir,
+	writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
+import {processStarted} from './process-tree.ts';
 
 const DEFAULT_LOCK_TIMEOUT_MS = 5000;
 const DEFAULT_LOCK_RETRY_MS = 25;
@@ -81,7 +91,12 @@ export async function withFileLock<T>(
 			const owner = `${process.pid}-${crypto.randomUUID()}`;
 			let acquired: boolean;
 			try {
-				acquired = await acquire(lockPath, owner, testTimeoutMs ?? timeoutMs);
+				acquired = await acquire(
+					lockPath,
+					owner,
+					await ownStart(),
+					testTimeoutMs ?? timeoutMs,
+				);
 			} catch (error) {
 				return {kind: 'failed', lockPath, error: error as Error};
 			}
@@ -102,15 +117,27 @@ export async function withFileLock<T>(
 	}
 }
 
+let ownStartTime: string | undefined;
+
+/** '' when ps could not say, which leaves the marker to be judged by its pid. */
+async function ownStart(): Promise<string> {
+	ownStartTime ??= await processStarted(process.pid);
+	return ownStartTime ?? '';
+}
+
 async function acquire(
 	lockPath: string,
 	owner: string,
+	started: string,
 	timeoutMs: number,
 ): Promise<boolean> {
 	const deadline = Date.now() + timeoutMs;
+	// A pid's start time does not change while it lives, so one wait asks ps
+	// about each owner once.
+	const liveOwners = new Set<string>();
 	for (;;) {
-		if (await placeLock(lockPath, owner)) return true;
-		await reapDeadOwners(lockPath);
+		if (await placeLock(lockPath, owner, started)) return true;
+		await reapDeadOwners(lockPath, liveOwners);
 		if (Date.now() >= deadline) return false;
 		await Bun.sleep(lockRetryMs);
 	}
@@ -119,14 +146,18 @@ async function acquire(
 /**
  * The lock directory appears with its owner's marker already inside, by a
  * rename that also replaces an empty directory, so a lock never sits
- * ownerless. Staged anew for each attempt, so a waiter killed between attempts
- * leaves nothing beside the lock.
+ * ownerless. Staged anew for each attempt; a waiter killed during one can
+ * leave its staging directory beside the lock, which nothing reads.
  */
-async function placeLock(lockPath: string, owner: string): Promise<boolean> {
+async function placeLock(
+	lockPath: string,
+	owner: string,
+	started: string,
+): Promise<boolean> {
 	const staging = `${lockPath}.${owner}`;
 	await mkdir(staging, {recursive: true});
 	try {
-		await writeFile(path.join(staging, owner), '');
+		await writeFile(path.join(staging, owner), started);
 		await rename(staging, lockPath);
 		return true;
 	} catch (error) {
@@ -153,7 +184,10 @@ async function removeEmptyLock(lockPath: string): Promise<void> {
 	}
 }
 
-async function reapDeadOwners(lockPath: string): Promise<void> {
+async function reapDeadOwners(
+	lockPath: string,
+	liveOwners: Set<string>,
+): Promise<void> {
 	let entries: string[];
 	try {
 		entries = await readdir(lockPath);
@@ -165,7 +199,10 @@ async function reapDeadOwners(lockPath: string): Promise<void> {
 	let removed = false;
 	for (const entry of entries) {
 		const match = /^(\d+)-[\da-f-]+$/.exec(entry);
-		if (match && !isPidAlive(Number(match[1]))) {
+		if (
+			match &&
+			!(await ownerAlive(lockPath, entry, Number(match[1]), liveOwners))
+		) {
 			// A unique filename prevents a concurrent reaper from deleting a new
 			// holder's marker after the dead owner's directory has been replaced.
 			await rm(path.join(lockPath, entry), {force: true});
@@ -174,4 +211,35 @@ async function reapDeadOwners(lockPath: string): Promise<void> {
 	}
 
 	if (removed) await removeEmptyLock(lockPath);
+}
+
+/**
+ * Whether the process that wrote `entry` still runs: its pid is alive and
+ * started when the marker says. A marker with no start time goes by its pid,
+ * and so does a live pid ps cannot list, until a later round.
+ */
+async function ownerAlive(
+	lockPath: string,
+	entry: string,
+	pid: number,
+	liveOwners: Set<string>,
+): Promise<boolean> {
+	if (!isPidAlive(pid)) return false;
+	if (liveOwners.has(entry)) return true;
+	let recorded: string;
+	try {
+		recorded = await readFile(path.join(lockPath, entry), 'utf8');
+	} catch (error) {
+		if (errorCode(error) === 'ENOENT') return false;
+		throw error;
+	}
+
+	if (recorded !== '') {
+		const started = await processStarted(pid);
+		if (started === undefined) return true;
+		if (started !== recorded) return false;
+	}
+
+	liveOwners.add(entry);
+	return true;
 }
