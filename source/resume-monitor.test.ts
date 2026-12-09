@@ -34,7 +34,7 @@ async function setup(
 	let clock = NOW * 1000;
 	let checks = 0;
 	const hungUp: number[] = [];
-	const watcher = watchResume(
+	const watcher = await watchResume(
 		{
 			repo: 'repo',
 			key: 'k',
@@ -54,7 +54,7 @@ async function setup(
 					checks++;
 					return new Map(tree);
 				},
-				cwd: () => '/repo',
+				cwd: async () => '/repo',
 				session: () => undefined,
 			},
 			timers: {after: () => () => {}},
@@ -112,6 +112,17 @@ test('a pane closed while the server still runs drops its records; a signal neve
 	}
 });
 
+test('a report still waiting for its directory when the pane closes is not recorded', async () => {
+	const f = await setup('pane-gone');
+	f.watcher.event({
+		type: 'resume',
+		body: report(`pid=20:time=${NOW}:${argv}`, 'tok'),
+	});
+	f.watcher.stop('eof');
+	await f.flush();
+	expect(f.dao.read('k', agent).records).toHaveLength(0);
+});
+
 test('a monitor with no token file records nothing', async () => {
 	const f = await setup('pane-gone', false);
 	f.watcher.event({
@@ -156,6 +167,7 @@ test('prompt marks check owners at most once a second', async () => {
 		type: 'resume',
 		body: report(`pid=20:time=${NOW}:${argv}`, 'tok'),
 	});
+	await f.flush();
 	const before = f.checks;
 	for (let i = 0; i < 50; i++) f.watcher.event({type: 'prompt'});
 	expect(f.checks - before).toBe(1);

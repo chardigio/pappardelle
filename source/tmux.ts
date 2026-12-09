@@ -320,7 +320,7 @@ export async function respawnCompanionPane(
 	runner: SendTmuxRunner,
 	arrangement?: SplitArrangement,
 ): Promise<TmuxResult> {
-	const launch = requireResumePanes().prepare(
+	const launch = await requireResumePanes().prepare(
 		identity,
 		pane,
 		identity.worktreePath,
@@ -4517,7 +4517,7 @@ export async function ensureAgentSession(
 	const {launch} = prepared;
 	// Native agents report at startup, before an ungated monitor could attach.
 	const gate = `pappardelle-status-${crypto.randomUUID()}`;
-	const resume = requireResumePanes().prepare(
+	const resume = await requireResumePanes().prepare(
 		identity,
 		{kind: 'agent'},
 		launch.cwd,
@@ -4737,7 +4737,7 @@ export async function createCompanionSplit(
 	const session = splitSessionName(main, split.name);
 	const startDir = cwd.stdout.trim();
 	const pane = {kind: 'split', name: split.name} as const;
-	const resume = requireResumePanes().prepare(
+	const resume = await requireResumePanes().prepare(
 		identity,
 		pane,
 		startDir,
@@ -4817,7 +4817,7 @@ export async function ensureCompanionSession(
 		return prepared;
 	}
 
-	const resume = requireResumePanes().prepare(
+	const resume = await requireResumePanes().prepare(
 		identity,
 		{kind: 'main'},
 		prepared.launch.cwd,

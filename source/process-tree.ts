@@ -2,7 +2,7 @@
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
 import {dlopen, FFIType} from 'bun:ffi';
-import {readlinkSync} from 'node:fs';
+import {readlink} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {
@@ -25,7 +25,7 @@ export type ProcessInfo = {
 export interface ProcessInspector {
 	processes(): Map<number, ProcessInfo>;
 	/** A process's working directory, or undefined when the OS won't say. */
-	cwd(pid: number): string | undefined;
+	cwd(pid: number): Promise<string | undefined>;
 	/** The id of a process's session, or undefined once it has exited. */
 	session(pid: number): number | undefined;
 }
@@ -69,8 +69,8 @@ export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
 	return processes;
 }
 
-function lsofCwd(pid: number): string | undefined {
-	const result = runProcessSync('lsof', [
+async function lsofCwd(pid: number): Promise<string | undefined> {
+	const result = await runProcess('lsof', [
 		'-a',
 		'-p',
 		String(pid),
@@ -98,10 +98,10 @@ export const systemProcesses: ProcessInspector = {
 			if (attempt === PS_ATTEMPTS) return new Map();
 		}
 	},
-	cwd(pid) {
+	async cwd(pid) {
 		if (process.platform === 'linux') {
 			try {
-				return readlinkSync(`/proc/${pid}/cwd`);
+				return await readlink(`/proc/${pid}/cwd`);
 			} catch {
 				return undefined;
 			}

@@ -32,7 +32,7 @@ async function attach(args: string[]): Promise<number> {
 	return 0;
 }
 
-function watch(args: string[]): number {
+async function watch(args: string[]): Promise<number> {
 	const [repo, key, pane, dir, traceDir, statusSocket, ...resumeArgs] = args;
 	if (!repo || !key || !pane || !dir || !statusSocket) return 1;
 	// An agent pane's monitor also keeps its resume records, and records new
@@ -44,19 +44,19 @@ function watch(args: string[]): number {
 		JSON.parse(Buffer.from(pane, 'base64').toString('utf8')) as StatusPane,
 		daemonPublisher({dir, socketPath: statusSocket}),
 		traceDir || undefined,
-		resume && watchResume(resume),
+		resume && (await watchResume(resume)),
 	);
 	return 0;
 }
 
 // A companion pane's monitor, started by pipe-pane with the pane's own
 // session. Its argv is the space, then resumeWatchArgv.
-function resumeWatch(args: string[]): number {
+async function resumeWatch(args: string[]): Promise<number> {
 	const [repo, key, ...resumeArgs] = args;
 	const resume =
 		repo && key ? parseResumeWatchArgv(repo, key, resumeArgs) : undefined;
 	if (!resume) return 1;
-	monitorResumePane(watchResume(resume), resume.panePid);
+	monitorResumePane(await watchResume(resume), resume.panePid);
 	return 0;
 }
 
@@ -67,11 +67,11 @@ switch (command ?? '') {
 		break;
 	}
 	case 'watch': {
-		process.exitCode = watch(args);
+		process.exitCode = await watch(args);
 		break;
 	}
 	case 'resume-watch': {
-		process.exitCode = resumeWatch(args);
+		process.exitCode = await resumeWatch(args);
 		break;
 	}
 	case 'prepare':
