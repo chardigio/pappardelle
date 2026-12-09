@@ -97,7 +97,7 @@ export type FramedOutputDependencies = {
 	 */
 	writeGraphics(
 		commands: Array<{command: string; laterScreen: Uint8Array[]}>,
-	): boolean;
+	): Promise<boolean>;
 	requestFrame(): void;
 	schedule(callback: () => void, ms: number): () => void;
 };
@@ -158,8 +158,11 @@ export class FramedOutput {
 		}, FRAME_QUIET_MS);
 	}
 
-	/** Gives the renderer's coming frame the first whole image frame. */
-	flushFrame(): void {
+	/**
+	 * Gives the renderer's coming frame the first whole image frame. The
+	 * renderer draws once this has resolved.
+	 */
+	async flushFrame(): Promise<void> {
 		if (this.readyCount === 0) return;
 		let end = 1;
 		while (end < this.readyCount && !this.held[end]!.startsFrame) end++;
@@ -177,7 +180,10 @@ export class FramedOutput {
 					]
 				: [],
 		);
-		if (commands.length > 0 && !this.dependencies.writeGraphics(commands)) {
+		if (
+			commands.length > 0 &&
+			!(await this.dependencies.writeGraphics(commands))
+		) {
 			this.dependencies.requestFrame();
 			return;
 		}

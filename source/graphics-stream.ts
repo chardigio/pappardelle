@@ -26,10 +26,22 @@ export class GraphicsStream {
 	// Where to go on looking for the end of the held sequence.
 	private scannedTo = 0;
 
+	// Each chunk goes on from where the one before it stopped.
+	private previous: Promise<unknown> = Promise.resolve();
+
 	constructor(private readonly transfers: FileTransfers) {}
 
-	/** What to write for this output; the start of an unfinished sequence waits. */
-	rewrite(chunk: string): string {
+	/**
+	 * What to write for this output; the start of an unfinished sequence
+	 * waits. Calls resolve in the order they were made.
+	 */
+	async rewrite(chunk: string): Promise<string> {
+		const rewritten = this.previous.then(async () => this.rewriteNext(chunk));
+		this.previous = rewritten.catch(() => undefined);
+		return rewritten;
+	}
+
+	private async rewriteNext(chunk: string): Promise<string> {
 		let input = this.held + chunk;
 		this.held = '';
 		let out = '';
@@ -64,8 +76,8 @@ export class GraphicsStream {
 
 			this.scannedTo = 0;
 			out += isWrapped
-				? this.rewriteWrapped(input.slice(body, end))
-				: this.transfers.rewrite(input.slice(start, end + 2)).join('');
+				? await this.rewriteWrapped(input.slice(body, end))
+				: (await this.transfers.rewrite(input.slice(start, end + 2))).join('');
 			input = input.slice(end + 2);
 		}
 	}
@@ -78,7 +90,7 @@ export class GraphicsStream {
 		return Math.min(wrapped, bare);
 	}
 
-	private rewriteWrapped(body: string): string {
+	private async rewriteWrapped(body: string): Promise<string> {
 		let rest = body.replaceAll(`${ESC}${ESC}`, ESC);
 		let inner = '';
 		for (;;) {
@@ -91,7 +103,7 @@ export class GraphicsStream {
 
 			inner +=
 				rest.slice(0, start) +
-				this.transfers.rewrite(rest.slice(start, end + 2)).join('');
+				(await this.transfers.rewrite(rest.slice(start, end + 2))).join('');
 			rest = rest.slice(end + 2);
 		}
 

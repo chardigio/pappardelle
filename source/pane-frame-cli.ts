@@ -189,7 +189,7 @@ const graphics = new GraphicsForwarder(
 // A terminal on this machine reads an upload's pixels from a file, which
 // spares every tmux above the frame from parsing them.
 const frameFiles = flags.includes(FRAME_GRAPHICS_FILES_FLAG)
-	? frameFileWriter()
+	? await frameFileWriter()
 	: undefined;
 const fileTransfers = frameFiles
 	? new FileTransfers(frameFiles.write)
@@ -205,15 +205,18 @@ const framedOutput = new FramedOutput({
 	writeScreen(bytes) {
 		terminal.write(imageIds.rewriteCells(bytes));
 	},
-	writeGraphics(commands) {
+	async writeGraphics(commands) {
 		imageIds.nextFrame();
-		return graphics.forward(
-			...commands
-				.flatMap(({command, laterScreen}) =>
-					imageIds.translate(command, laterScreen),
-				)
-				.flatMap(command => fileTransfers?.rewrite(command) ?? [command]),
+		const translated = commands.flatMap(({command, laterScreen}) =>
+			imageIds.translate(command, laterScreen),
 		);
+		if (!fileTransfers) return graphics.forward(...translated);
+		const sent: string[] = [];
+		// An upload's chunks are taken in order, and its file is written before
+		// the command that names it goes out.
+		for (const command of translated)
+			sent.push(...(await fileTransfers.rewrite(command)));
+		return graphics.forward(...sent);
 	},
 	requestFrame() {
 		renderer.requestRender();
@@ -241,7 +244,7 @@ const pixelSizes = new PixelSizeReplies(
 );
 renderer.setFrameCallback(async () => {
 	learnCellSize(terminalCellSize());
-	framedOutput.flushFrame();
+	await framedOutput.flushFrame();
 });
 // Keys go to the program as the bytes tmux wrote, without passing through
 // the renderer's input parser; see FrameInputRouter. Until the program has
