@@ -6,7 +6,7 @@
 
 import {Database, type Statement} from 'bun:sqlite';
 import {watch, writeFileSync, type FSWatcher} from 'node:fs';
-import {mkdir, writeFile} from 'node:fs/promises';
+import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 // A watch can drop an event (a full inotify queue, a filesystem without
@@ -128,20 +128,22 @@ function startWatch(dbPath: string): Watch {
 		else trailing = setTimeout(check, wait);
 	};
 
-	let closed = false;
+	// A watch never makes the database's directory: one started as the
+	// directory is removed would make it again. A directory not there yet is
+	// watched once the poll finds the database.
 	let watcher: FSWatcher | undefined;
-	void mkdir(path.dirname(dbPath), {recursive: true})
-		.then(() => {
-			if (closed) return;
+	const watchDirectory = () => {
+		if (watcher) return;
+		try {
 			// Any change next to the database, not only the bell's: macOS does not
 			// always report the bell's name, and the check is one cheap read.
 			watcher = watch(path.dirname(dbPath), rung);
-			// Commits made while the watch was being set up.
-			check();
-		})
-		.catch(() => {
+		} catch {
 			// Without a watch the poll below is the only signal.
-		});
+		}
+	};
+
+	watchDirectory();
 
 	const poll = setInterval(() => {
 		if (source) {
@@ -150,16 +152,17 @@ function startWatch(dbPath: string): Watch {
 		}
 
 		source = openSource(dbPath);
+		if (!source) return;
+		watchDirectory();
 		// Nothing was seen of the commits made while the database could not be
 		// opened, so what the listeners last read may be out of date.
-		if (source) notify();
+		notify();
 	}, FALLBACK_POLL_MS);
 	poll.unref();
 
 	return {
 		listeners,
 		close() {
-			closed = true;
 			clearInterval(poll);
 			clearTimeout(trailing);
 			watcher?.close();
