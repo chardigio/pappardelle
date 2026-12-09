@@ -34,7 +34,7 @@ async function herdrCompanion() {
 			},
 		}),
 	});
-	const state = testState({repo: SPACE.repo});
+	const state = await testState({repo: SPACE.repo});
 	await state.daos.tuiMarker.write({
 		pid: process.pid,
 		cliPath: '',

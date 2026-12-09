@@ -363,7 +363,7 @@ const DEAD_PID = 2_147_483_646;
 
 test('a space whose setup died is closed when its sessions run, and is gone when they do not', async () => {
 	for (const running of [true, false]) {
-		const state = testState();
+		const state = await testState();
 		await recordIdentities(state, ['STA-1']);
 		await state.daos.registry.reserveStart('STA-1', DEAD_PID);
 		const {deps, events} = fakeDeps({
@@ -382,7 +382,7 @@ test('a space whose setup died is closed when its sessions run, and is gone when
 });
 
 test('a space still being set up by a live idow is not closed', async () => {
-	const state = testState();
+	const state = await testState();
 	await recordIdentities(state, ['STA-1']);
 	await state.daos.registry.reserveStart('STA-1', process.ppid);
 	const {deps, events} = fakeDeps({
@@ -419,7 +419,7 @@ test('a space the registry cannot remove is reported as closed but still registe
 
 // tmux.ts reads one set of stores for the whole process.
 test('close kills the sessions stored for the space, and knows its own session by them', async () => {
-	const state = testTmuxState();
+	const state = await testTmuxState();
 	await state.daos.spaceIdentities.record({
 		repo: state.repo,
 		key: 'STA-1',
@@ -467,7 +467,7 @@ test('close kills the sessions stored for the space, and knows its own session b
 
 // tmux.ts reads one set of stores for the whole process.
 test('a space with no stored names closes with no sessions to end', async () => {
-	testTmuxState();
+	await testTmuxState();
 	const calls: string[][] = [];
 	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);

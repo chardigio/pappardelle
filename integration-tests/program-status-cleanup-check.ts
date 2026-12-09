@@ -17,6 +17,7 @@ import {
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {listOpenSpaces} from '../source/space-registry.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	cleanupOrphanedInnerSessions,
 	defaultInnerTmuxRunner,
@@ -32,10 +33,9 @@ const originalPath = process.env['PATH'];
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
-	const daos = createStateDaos({
-		repo: getRepoName(),
-		stateDir: path.join(harness.root, 'state'),
-	});
+	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
+	const daos = createStateDaos({repo: getRepoName(), stateDir});
 	initTmuxState(daos);
 	const bin = path.join(harness.root, 'bin');
 	mkdirSync(bin);

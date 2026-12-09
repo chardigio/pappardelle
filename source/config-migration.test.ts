@@ -527,7 +527,7 @@ test('a space whose profile moves to a new agent profile keeps its session id', 
 			beta: {display_name: 'Beta'},
 		},
 	});
-	const state = testState();
+	const state = await testState();
 	const {agentSessions, spaceState} = state.daos;
 	const space = async (key: string, profile: string | undefined) => {
 		if (profile)

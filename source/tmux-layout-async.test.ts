@@ -100,7 +100,7 @@ tmuxTest(
 				}),
 			);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
-		const {daos} = testTmuxState();
+		const {daos} = await testTmuxState();
 		teardown(async () => {
 			for (const target of [socket, inner]) {
 				try {
@@ -261,7 +261,7 @@ tmuxTest(
 			);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		testTmuxState();
+		await testTmuxState();
 		teardown(async () => {
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);

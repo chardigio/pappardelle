@@ -27,8 +27,8 @@ import {
 // it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
 let derived: TestState;
-beforeAll(() => {
-	derived = testTmuxState({
+beforeAll(async () => {
+	derived = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: 'repo',
 		spaces: ['STA-1'],
@@ -512,7 +512,7 @@ test('read returns only the last N lines of what tmux captured', async () => {
 });
 
 test('the companion verbs target the companion session stored for the space', async () => {
-	const stored = testState({repo: 'repo'});
+	const stored = await testState({repo: 'repo'});
 	await stored.daos.spaceIdentities.record({
 		repo: 'repo',
 		key: 'STA-1',

@@ -25,6 +25,7 @@ import {
 } from './resume-records-sqlite.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {openStateDb} from './state-db.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {runProcessSync, succeeded} from './subprocess.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
@@ -185,7 +186,11 @@ export async function watchResume(
 	// A launch commits its token to the database before the monitor reads, so
 	// without one there is nothing to restore and nowhere to save, and opening
 	// it would make the database of a space that is gone.
-	if (!deps.dao && !(await Bun.file(args.dbPath).exists())) return inertWatcher;
+	if (!deps.dao) {
+		if (!(await Bun.file(args.dbPath).exists())) return inertWatcher;
+		await prepareStateDb({dbPath: args.dbPath});
+	}
+
 	// A monitor attached again after its launch finds no token: it records
 	// nothing new until the next launch, but still keeps the pane's stored
 	// records, dropping them as their owners exit or the pane closes.

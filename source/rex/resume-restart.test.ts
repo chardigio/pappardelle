@@ -64,7 +64,7 @@ realTest(
 		};
 
 		const rex = await startIsolatedRex({restore: true});
-		const {daos} = testState();
+		const {daos} = await testState();
 		const runtime = rexRuntime({
 			client: rex.client,
 			place: {server: rex.server, sessionId: null, blockId: null},

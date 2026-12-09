@@ -10,6 +10,7 @@ import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {getRepoName, readConfig} from '../source/config.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {initTmuxState} from '../source/tmux.ts';
 import {
 	createIssueTracker,
@@ -96,6 +97,7 @@ try {
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
 	);
 	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
 	daos = createStateDaos({repo, stateDir});
 	initTmuxState(daos);
 	const tracker = createIssueTracker({provider: 'beads'});

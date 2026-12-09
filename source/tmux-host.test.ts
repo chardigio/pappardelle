@@ -26,7 +26,7 @@ async function wideSession() {
 		);
 	const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-	const state = testTmuxState();
+	const state = await testTmuxState();
 	teardown(async () => {
 		await exec('tmux', ['-S', socket, 'kill-server']).catch(() => undefined);
 	});

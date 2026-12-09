@@ -10,6 +10,7 @@ import {StatusReporter} from '../source/status-report.ts';
 import {getRepoName, readConfig} from '../source/config.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {closeStateDb, stateDbPath} from '../source/state-db.ts';
 import {
 	createIssueTracker,
@@ -44,6 +45,7 @@ try {
 	);
 	// The database that replaces the unreadable one, with the space open.
 	const readableDir = path.join(harness.root, 'readable');
+	await prepareStateDb({stateDir: readableDir});
 	const replacement = createStateDaos({repo, stateDir: readableDir});
 	await replacement.registry.add(key);
 	replacement.disconnectStatusDaemon();
@@ -52,6 +54,7 @@ try {
 	mkdirSync(stateDir, {recursive: true});
 	const dbPath = path.join(stateDir, 'state.db');
 	writeFileSync(dbPath, 'not a database '.repeat(600));
+	await prepareStateDb({stateDir});
 	const daos = createStateDaos({repo, stateDir});
 	initTmuxState(daos);
 	const issue: TrackerIssue = {

@@ -32,7 +32,7 @@ test('the herdr socket follows HERDR_SOCKET_PATH, else the named session, else t
 });
 
 test('a supervised backend never ends a tmux server or session, on any server it reaches', async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const {tmux} = await processBackendDeps(daos, {supervised: true});
 	for (const run of [tmux.inner, tmux.outer, tmux.server!]) {
 		for (const verb of ['kill-server', 'kill-session']) {

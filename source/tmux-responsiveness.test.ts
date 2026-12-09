@@ -30,6 +30,8 @@ import {attachToSpace} from ${JSON.stringify(attachUrl)};
 import {getRepoName} from ${JSON.stringify(new URL('config.ts', import.meta.url).href)};
 import {newSpaceIdentity} from ${JSON.stringify(new URL('space-identity.ts', import.meta.url).href)};
 import {createStateDaos} from ${JSON.stringify(new URL('state-daos.ts', import.meta.url).href)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(path.join(dir, 'state'))}});
 const daos = createStateDaos({repo: getRepoName(), stateDir: ${JSON.stringify(path.join(dir, 'state'))}});
 initTmuxState(daos);
 await daos.spaceIdentities.record(newSpaceIdentity({repo: getRepoName(), key: 'TEST-SLOW', worktreePath: '/w/TEST-SLOW', socket: 'pappardelle_inner'}));

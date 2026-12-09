@@ -29,7 +29,7 @@ import {
 import {sanitizedSideEnv} from './side-command.ts';
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
-	const state = testState();
+	const state = await testState();
 	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
@@ -70,7 +70,7 @@ test('a supervised wait ends early when a hook status or a native status changes
 });
 
 test("a wait under herdr wakes on the agent's own report, not the next screen poll", async () => {
-	const state = testState();
+	const state = await testState();
 	const fake = await terminalCore();
 	setTestEnv('HC_SOCKET', fake.socket);
 	const out: string[] = [];
@@ -275,7 +275,7 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 });
 
 test('defaultSuperviseDeps refuses concurrent answers on one space and allows different spaces', async () => {
-	const state = testState();
+	const state = await testState();
 	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 	let entered!: () => void;
 	let release!: () => void;
@@ -302,7 +302,7 @@ test('defaultSuperviseDeps refuses concurrent answers on one space and allows di
 });
 
 test("a relay's answer is the one the chef gave in the space's Claude transcript", async () => {
-	const state = testTmuxState();
+	const state = await testTmuxState();
 	const home = tempDir('papp-relay-home-');
 	await recordIdentities(state, ['STA-1'], home);
 	await state.daos.spaceState.write('STA-1', {

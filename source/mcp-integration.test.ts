@@ -16,6 +16,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 
 const entry = path.join(import.meta.dirname, 'mcp-cli.ts');
@@ -93,14 +94,15 @@ function prepareSpace(
 }
 
 /** The children's state, as this process reads and writes it. */
-function stateDaos(f: ReturnType<typeof fixture>) {
-	const stateDir = path.join(f.home, '.pappardelle');
-	const daos = createStateDaos({
-		repo: 'project',
-		stateDir,
+async function stateDaos(f: ReturnType<typeof fixture>) {
+	const place = {
+		stateDir: path.join(f.home, '.pappardelle'),
 		home: f.home,
 		env: f.env,
-	});
+	};
+	const {stateDir} = place;
+	await prepareStateDb(place);
+	const daos = createStateDaos({repo: 'project', ...place});
 	teardown(() => {
 		daos.disconnectStatusDaemon();
 		closeStateDb(stateDbPath(stateDir));
@@ -146,7 +148,8 @@ test('a repo that leaves workspace_aware_agents off gets no tools or instruction
 test('spaces_list answers from the CLI in a configured repo', async () => {
 	const f = fixture();
 	prepareSpace(f, 'STE-1');
-	await stateDaos(f).registry.add('STE-1');
+	const daos = await stateDaos(f);
+	daos.registry.add('STE-1');
 	const client = await connect(f);
 	expect(client.getInstructions() ?? '').toMatch(/isn't in a space/);
 	const result = await client.callTool({name: 'spaces_list', arguments: {}});
@@ -219,7 +222,8 @@ echo '{"state":"open","number":7,"head":{"repo":{"full_name":"o/child"},"ref":"s
 	});
 
 	expect(result.isError, text(result)).toBeFalsy();
-	expect(stateDaos(f).spaceState.read('KEY-5')?.prLinks?.[0]).toMatchObject({
+	const daos = await stateDaos(f);
+	expect(daos.spaceState.read('KEY-5')?.prLinks?.[0]).toMatchObject({
 		project: 'o/child',
 		localBranch: 'nested',
 		remoteBranch: 'sd-child',

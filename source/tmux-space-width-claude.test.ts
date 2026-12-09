@@ -43,7 +43,7 @@ tmuxTest(
 			);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		testTmuxState();
+		await testTmuxState();
 		teardown(async () => {
 			setSpaceCompanionWidth(null);
 			try {

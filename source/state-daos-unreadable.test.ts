@@ -2,24 +2,26 @@ import fs from 'node:fs';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testState} from '../test/helpers/state.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {until} from '../test/helpers/wait.ts';
 import {clearRecentErrors, subscribeToErrors} from './logger.ts';
 import {stateDbPath} from './state-db.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {onStateDbChange} from './state-db-watch.ts';
 import {WorkspaceStatuses} from './workspace-status.ts';
 
 /** Stores over a state.db that SQLite refuses to open. */
-function unreadable() {
-	const state = testState();
-	const dbPath = stateDbPath(state.stateDir);
+async function unreadable() {
+	const stateDir = tempDir('papp-unreadable-');
+	const dbPath = stateDbPath(stateDir);
 	fs.writeFileSync(dbPath, 'not a database '.repeat(600));
-	return {...state, dbPath};
+	return {...(await testState({stateDir})), dbPath};
 }
 
 // Serial: the warnings are counted in the process's one list of them.
 test('a read over a database that cannot be read answers nothing known, and each store says so once', async () => {
-	const {daos} = unreadable();
+	const {daos} = await unreadable();
 	clearRecentErrors();
 	const warned: string[] = [];
 	teardown(
@@ -63,15 +65,15 @@ test('a read over a database that cannot be read answers nothing known, and each
 	);
 });
 
-test('the registry reports a database that cannot be read as a failed read, not as no spaces', () => {
-	const {daos} = unreadable();
+test('the registry reports a database that cannot be read as a failed read, not as no spaces', async () => {
+	const {daos} = await unreadable();
 	expect(daos.registry.protectedSpaces().ok).toBe(false);
 	expect(() => daos.registry.openSpaces()).toThrow();
 	expect(daos.registry.has('STA-1')).toBe(true);
 });
 
 test('watches begun over a database that cannot be read deliver its changes once it can', async () => {
-	const {daos, dbPath} = unreadable();
+	const {daos, dbPath, stateDir} = await unreadable();
 	const seen = {
 		highlight: [] as string[],
 		requests: [] as string[],
@@ -105,6 +107,7 @@ test('watches begun over a database that cannot be read deliver its changes once
 	stops.push(onStateDbChange(dbPath, () => told++));
 
 	fs.rmSync(dbPath);
+	await prepareStateDb({stateDir});
 	// Requests already in the database a watch comes to read were made for
 	// an earlier TUI, as they are when a watch begins over a readable one.
 	await daos.highlight.request({issueKey: 'STA-1', focus: false});

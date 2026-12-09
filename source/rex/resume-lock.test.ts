@@ -60,7 +60,7 @@ realTest(
 		if (!session.ok || session.value.kind !== 'session')
 			throw new Error('no session created');
 		const {sessionId} = session.value;
-		const {daos} = testState();
+		const {daos} = await testState();
 		const cwd = tempDir('rex-pane-meta-');
 		const kept: ResumeState = {
 			records: [

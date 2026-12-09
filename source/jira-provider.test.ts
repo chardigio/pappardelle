@@ -22,8 +22,8 @@ function tempCache(): StateColorCache {
 }
 
 /** A color store on a temp directory. */
-function colorStore() {
-	const {daos} = testState();
+async function colorStore() {
+	const {daos} = await testState();
 	return {dao: daos.stateColors};
 }
 
@@ -619,7 +619,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 // ============================================================================
 
 test('getIssue stores the state colors it reads', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	const exec: CliExecutor = async () =>
 		ok(
 			makeJiraResponse(
@@ -1256,7 +1256,7 @@ test('searchAssignedIssues returns empty array on CLI error', async () => {
 });
 
 test('a new Jira provider starts with the stored state colors', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	await dao.set('Done', '#custom00');
 	await dao.set('In Progress', '#custom11');
 

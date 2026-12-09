@@ -50,8 +50,8 @@ function tempCache(): StateColorCache {
 }
 
 /** A color store on a temp directory. */
-function colorStore() {
-	const {daos} = testState();
+async function colorStore() {
+	const {daos} = await testState();
 	return {dao: daos.stateColors};
 }
 
@@ -373,7 +373,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 // ============================================================================
 
 test('getIssue stores the state colors it reads', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	const exec: CliExecutor = async () =>
 		issueOutcome('STA-900', 'Persist test', 'In Progress', '#f2c94c');
 
@@ -388,7 +388,7 @@ test('getIssue stores the state colors it reads', async () => {
 });
 
 test('a new provider starts with the stored state colors', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	await dao.set('Done', '#74d09f');
 	await dao.set('In Progress', '#f2c94c');
 
@@ -408,7 +408,7 @@ test('a new provider starts with the stored state colors', async () => {
 });
 
 test('persisted colors survive across provider instances', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	const exec: CliExecutor = async () =>
 		issueOutcome('STA-910', 'Cross-instance', 'Done', '#74d09f');
 
@@ -434,7 +434,7 @@ test('persisted colors survive across provider instances', async () => {
 });
 
 test('state color update overwrites previous persisted value', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	await dao.set('In Progress', '#old0000');
 
 	const exec: CliExecutor = async () =>
@@ -955,7 +955,7 @@ test('getIssues GraphQL path skips entirely when all keys are cache-fresh', asyn
 });
 
 test('an unchanged color is not stored again', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	let sets = 0;
 	const counted = {
 		load: () => dao.load(),

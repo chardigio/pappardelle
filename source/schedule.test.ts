@@ -7,6 +7,7 @@ import {Database} from 'bun:sqlite';
 import {test, expect} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {exited} from '../test/helpers/process-outcome.ts';
+import {openBareStateDb} from '../test/helpers/state-db.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {testState, type TestState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -36,7 +37,7 @@ import {
 	systemdUnitName,
 	type TimerContext,
 } from './schedule-timers.ts';
-import {closeStateDb, openStateDb} from './state-db.ts';
+import {closeStateDb} from './state-db.ts';
 
 const NOW = new Date(2026, 10, 9, 12, 0);
 
@@ -438,7 +439,7 @@ test('a schedules table from before the defer columns keeps its jobs and stores 
 	raw.run('PRAGMA user_version = 7');
 	raw.close();
 
-	const stateDb = openStateDb(dbPath);
+	const stateDb = await openBareStateDb(dbPath);
 	teardown(() => {
 		closeStateDb(dbPath);
 	});
@@ -763,7 +764,7 @@ storeTest(
 
 // `schedule fire` runs from a timer service, a process of its own.
 test('a job saved by one process is read, re-armed and removed by another', async () => {
-	const state = testState();
+	const state = await testState();
 	const store = state.daos.schedules;
 	await store.save(atJob);
 	await store.save(keepGoing());
@@ -775,6 +776,8 @@ test('a job saved by one process is read, re-armed and removed by another', asyn
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(state.stateDir)}});
 const {schedules} = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}});
 const job = schedules.load('at1');
 const queued = schedules.queued(job.key);

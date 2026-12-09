@@ -16,6 +16,7 @@ import {
 	restartTuis,
 } from './tui-sessions.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
 import {resolveDisplayVersion, runUpdateScript} from './update-check.ts';
 
@@ -112,6 +113,7 @@ export async function defaultUpdateCommandDeps(
 	rail: RailChoice,
 ): Promise<UpdateCommandDeps> {
 	const {version, isDev} = await resolveDisplayVersion(pappardelleDir);
+	await prepareStateDb();
 	const daosFor = stateDaosByRepo();
 	return {
 		installedVersion: version && isDev ? `${version}-dev` : version,

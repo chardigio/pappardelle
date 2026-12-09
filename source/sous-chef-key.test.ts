@@ -92,7 +92,7 @@ async function fixture() {
 
 	const repoName = 'fixture-repo';
 	const request = {issueKey: 'main', focus: true};
-	const state = testState({
+	const state = await testState({
 		repo: repoName,
 		stateDir: path.join(dir, '.pappardelle'),
 	});

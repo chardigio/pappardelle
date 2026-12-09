@@ -10,6 +10,7 @@ import {readStatus, tmuxBackendOver} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	testState,
 	writeClaudeStatus,
@@ -100,7 +101,9 @@ function fakeTmux(panes: Pane[] = []) {
 }
 
 /** Stores whose spaces live where idow puts them under HOME. */
-function stateOf(options: Parameters<typeof testState>[0] = {}): TestState {
+async function stateOf(
+	options: Parameters<typeof testState>[0] = {},
+): Promise<TestState> {
 	return testState({home: HOME, mainRoot: () => MAIN_ROOT, ...options});
 }
 
@@ -238,7 +241,7 @@ async function history(state: TestState): Promise<void> {
 }
 
 test('get and list report one history as the stores hold it', async () => {
-	const state = stateOf({clock: CLOCK});
+	const state = await stateOf({clock: CLOCK});
 	await history(state);
 	const tmux = fakeTmux([
 		{session: 'agent-repo-STA-2', id: '%3', current: true},
@@ -277,7 +280,7 @@ test('get and list report one history as the stores hold it', async () => {
 
 test('list reads the panes of every space in the same tmux calls as one space', async () => {
 	const listPanes = async (keys: string[]) => {
-		const state = stateOf();
+		const state = await stateOf();
 		for (const key of ['main', ...keys]) await openSpace(state, key);
 		const tmux = fakeTmux(
 			keys.flatMap((key, index) => [
@@ -312,7 +315,7 @@ test('list reads the panes of every space in the same tmux calls as one space', 
 });
 
 test('session names and targets encode dots and underscores, and name main', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	for (const key of ['a.b_c', 'bd-a3f8e9.1']) await openSpace(state, key);
 	const tmuxOf = async (key: string) => {
 		const {stdout} = await run(['get', key, '--field', 'tmux'], deps(state));
@@ -337,7 +340,9 @@ test('session names and targets encode dots and underscores, and name main', asy
 });
 
 test('a socket path is passed with -S', async () => {
-	const state = stateOf({env: {PAPPARDELLE_TMUX_SOCKET: '/tmp/inner.sock'}});
+	const state = await stateOf({
+		env: {PAPPARDELLE_TMUX_SOCKET: '/tmp/inner.sock'},
+	});
 	await openSpace(state, 'STA-1', {socket: '/tmp/inner.sock'});
 	const result = await run(
 		['get', 'STA-1', '--field', 'tmux.socketFlag', '--field', 'tmux.socket'],
@@ -364,7 +369,7 @@ storeTest(
 );
 
 test('an unregistered key with a live agent under herdr-core is starting, with no tmux fields', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	const session = sessionNamesFor('STA-5', state.repo).agent;
 	const {core} = await terminalCore([
 		{
@@ -399,7 +404,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 });
 
 test('a runtime that cannot be asked is said, and exits 4: the status is the hook record alone, and a key the registry lacks may be starting', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const unreachableBackend = deps(state, {
 		backend: async () => ({
@@ -451,7 +456,7 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 });
 
 test('a key that is not open but has stored state is closed, and one with neither is unknown', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceState.write('STA-7', {profile: 'dev'});
 	expect(
 		await run(['get', 'STA-7', '--field', 'phase'], deps(state)),
@@ -467,7 +472,7 @@ test('a key that is not open but has stored state is closed, and one with neithe
 });
 
 test('a typed key the stores lack is looked up again as Pappardelle resolves it', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-8');
 	const result = await run(
 		['get', '8', '--field', 'key'],
@@ -477,7 +482,7 @@ test('a typed key the stores lack is looked up again as Pappardelle resolves it'
 });
 
 test('a typed key is resolved also when the runtime cannot say whether it as typed is starting', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-8');
 	const result = await run(
 		['get', '8', '--field', 'key'],
@@ -493,11 +498,9 @@ test('a typed key is resolved also when the runtime cannot say whether it as typ
 });
 
 test('a registry or state store that cannot be read exits 3, never 1', async () => {
-	const unreadableRegistry = stateOf();
-	fs.writeFileSync(
-		stateDbPath(unreadableRegistry.stateDir),
-		'not a database '.repeat(600),
-	);
+	const unreadableDir = tempDir('space-unreadable-');
+	fs.writeFileSync(stateDbPath(unreadableDir), 'not a database '.repeat(600));
+	const unreadableRegistry = await stateOf({stateDir: unreadableDir});
 	const get = await run(
 		['get', 'STA-1', '--field', 'profile'],
 		deps(unreadableRegistry),
@@ -506,7 +509,7 @@ test('a registry or state store that cannot be read exits 3, never 1', async () 
 	const list = await run(['list'], deps(unreadableRegistry));
 	expect(list.code).toBe(3);
 
-	const unreadableState = stateOf();
+	const unreadableState = await stateOf();
 	await openSpace(unreadableState, 'STA-1');
 	const result = await run(
 		['get', 'STA-1', '--field', 'profile'],
@@ -563,8 +566,8 @@ storeTest(
 );
 
 test('a space named by PAPPARDELLE_SPACE belongs to PAPPARDELLE_REPO, not the nested checkout', async () => {
-	const outer = stateOf({repo: 'repo'});
-	const nested = stateOf({repo: 'nested'});
+	const outer = await stateOf({repo: 'repo'});
+	const nested = await stateOf({repo: 'nested'});
 	await openSpace(outer, 'STA-1');
 	await outer.daos.spaceState.write('STA-1', {profile: 'dev'});
 	const result = await run(
@@ -590,7 +593,7 @@ test('with no key and no PAPPARDELLE_SPACE, the space is the worktree the caller
 		fs.mkdtempSync(path.join(os.tmpdir(), 'space-home-')),
 	);
 	teardown(() => fs.rmSync(home, {recursive: true, force: true}));
-	const state = stateOf({home});
+	const state = await stateOf({home});
 	const inside = path.join(home, '.worktrees', 'repo', 'STA-1', 'src');
 	fs.mkdirSync(inside, {recursive: true});
 	await openSpace(state, 'STA-1', {home});
@@ -608,7 +611,7 @@ test('with no key and no PAPPARDELLE_SPACE, the space is the worktree the caller
 });
 
 test('a space is reported under the names stored for it', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceIdentities.record({
 		repo: 'repo',
 		key: 'STA-1',
@@ -642,7 +645,7 @@ test('with no key, a worktree outside ~/.worktrees is found by its stored path',
 	teardown(() => fs.rmSync(root, {recursive: true, force: true}));
 	const worktree = path.join(root, 'checkouts', 'login');
 	fs.mkdirSync(path.join(worktree, 'src'), {recursive: true});
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceIdentities.record(
 		newSpaceIdentity({
 			repo: 'repo',
@@ -661,7 +664,7 @@ test('with no key, a worktree outside ~/.worktrees is found by its stored path',
 });
 
 test('a space closed before identities were stored has no names', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceState.write('STA-7', {profile: 'dev'});
 	const result = await run(['get', 'STA-7', '--json'], deps(state));
 	expect(JSON.parse(result.stdout)).toMatchObject({
@@ -673,7 +676,7 @@ test('a space closed before identities were stored has no names', async () => {
 });
 
 test('outside a git checkout, get with a key or PAPPARDELLE_SPACE and list exit 1 with one line', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const outside = {checkout: () => ({kind: 'not-in-a-repo'}) as const};
 	const expected = {
@@ -695,7 +698,7 @@ test('outside a git checkout, get with a key or PAPPARDELLE_SPACE and list exit 
 });
 
 test('--field prints strings bare, objects as JSON and null as an empty line', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	await state.daos.spaceState.write('STA-1', {profile: 'dev'});
 	recordSessions(state, 'STA-1', {claude: 'c-1'});
@@ -724,7 +727,7 @@ test('--field prints strings bare, objects as JSON and null as an empty line', a
 });
 
 test('--field outside the record is a usage error', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	for (const field of [
 		'bogus',
@@ -738,7 +741,7 @@ test('--field outside the record is a usage error', async () => {
 });
 
 test('a stored or tmux field starts no process', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const tmux = fakeTmux([{session: 'agent-repo-STA-1', id: '%1'}]);
 	let gitCalls = 0;
@@ -790,7 +793,7 @@ function workingSnapshots(snapshotPanes: string[]): ProgramStatusDao['read'] {
 }
 
 test("status merges the hook's record with the snapshot of the session's pinned pane", async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const snapshotPanes: string[] = [];
 	const tmux = fakeTmux([
@@ -822,7 +825,7 @@ test("status merges the hook's record with the snapshot of the session's pinned 
 });
 
 test('without a session there are no panes and only the hook status', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const snapshotPanes: string[] = [];
 	const result = await run(
@@ -840,7 +843,7 @@ test('without a session there are no panes and only the hook status', async () =
 });
 
 test("main's status is read under its key, without asking git for its branch", async () => {
-	const state = stateOf({repo: 'repo'});
+	const state = await stateOf({repo: 'repo'});
 	await openSpace(state, 'main');
 	await writeClaudeStatus(state, {
 		sessionId: 's',

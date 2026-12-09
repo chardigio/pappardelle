@@ -3,13 +3,15 @@ import {expect, test} from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {openBareStateDb} from '../test/helpers/state-db.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import type {SpacePrLink} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
 import {closeStateDb, openStateDb} from './state-db.ts';
-import {openImportedStateDb} from './state-import.ts';
+import {prepareStateDb, type StatePlace} from './state-prepare.ts';
 
-const IMPORT_SCRIPT = path.join(import.meta.dir, 'state-import.ts');
+const PREPARE_SCRIPT = path.join(import.meta.dir, 'state-prepare.ts');
+const STATE_DB_SCRIPT = path.join(import.meta.dir, 'state-db.ts');
 
 /** A state directory as a build that kept its state in files left it. */
 function fileHome(): string {
@@ -33,15 +35,20 @@ function write(stateDir: string, file: string, content: unknown): string {
 	return target;
 }
 
-function daos(stateDir: string, repo: string) {
-	return createStateDaos({
-		repo,
+function place(stateDir: string): StatePlace {
+	return {
 		stateDir,
 		home: stateDir,
 		mainRoot() {
 			throw new Error('not in a checkout');
 		},
-	});
+	};
+}
+
+/** The stores of a process that prepared the database at `stateDir`. */
+async function daos(stateDir: string, repo: string) {
+	await prepareStateDb(place(stateDir));
+	return createStateDaos({repo, ...place(stateDir)});
 }
 
 function writeRepo(stateDir: string, repo: string, key: string): string[] {
@@ -91,7 +98,7 @@ function writeRepo(stateDir: string, repo: string, key: string): string[] {
 	];
 }
 
-test('state two repos kept in files is in the database after the first open, and the files are gone', () => {
+test('state two repos kept in files is in the database after the first open, and the files are gone', async () => {
 	const stateDir = fileHome();
 	const files = [
 		...writeRepo(stateDir, 'one', 'ONE-1'),
@@ -106,7 +113,7 @@ test('state two repos kept in files is in the database after the first open, and
 		['one', 'ONE-1'],
 		['two', 'TWO-1'],
 	] as const) {
-		const stores = daos(stateDir, repo);
+		const stores = await daos(stateDir, repo);
 		expect(stores.registry.openSpaces()).toEqual([key]);
 		expect(stores.spaceIdentities.get(key)).toMatchObject({
 			kind: 'identity',
@@ -157,7 +164,7 @@ test('state two repos kept in files is in the database after the first open, and
 	).toEqual({rows: 0});
 });
 
-test('a file a write through the database recorded is not imported again, and is deleted', () => {
+test('a file a write through the database recorded is not imported again, and is deleted', async () => {
 	const stateDir = fileHome();
 	const dbPath = path.join(stateDir, 'state.db');
 	const file = write(stateDir, 'repos/repo/space-state/A-1.json', {
@@ -166,7 +173,7 @@ test('a file a write through the database recorded is not imported again, and is
 	// As a flag-on build left it: the row holds a later write than the file
 	// it last recorded, which a read of that build would not have replaced.
 	const signature = fs.statSync(file, {bigint: true});
-	const raw = openStateDb(dbPath);
+	const raw = await openBareStateDb(dbPath);
 	raw.db
 		.query(
 			`INSERT INTO json_sync (path, ino, size, mtime_ns, malformed) VALUES (?, ?, ?, ?, 0)`,
@@ -182,17 +189,17 @@ test('a file a write through the database recorded is not imported again, and is
 		.run('repo', 'A-1', 'from-the-rows');
 	closeStateDb(dbPath);
 
-	expect(daos(stateDir, 'repo').spaceState.read('A-1')?.profile).toBe(
-		'from-the-rows',
-	);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.spaceState.read('A-1')?.profile).toBe('from-the-rows');
 	expect(fs.existsSync(file)).toBe(false);
 });
 
 /** Record `file` in json_sync as a flag-on build that found it malformed did. */
-function recordMalformed(dbPath: string, file: string): void {
+async function recordMalformed(dbPath: string, file: string): Promise<void> {
 	const signature = fs.statSync(file, {bigint: true});
-	openStateDb(dbPath)
-		.db.query(
+	const raw = await openBareStateDb(dbPath);
+	raw.db
+		.query(
 			`INSERT INTO json_sync (path, ino, size, mtime_ns, malformed) VALUES (?, ?, ?, ?, 1)`,
 		)
 		.run(
@@ -204,7 +211,7 @@ function recordMalformed(dbPath: string, file: string): void {
 	closeStateDb(dbPath);
 }
 
-test('a file a write recorded as malformed goes through the import like any other', () => {
+test('a file a write recorded as malformed goes through the import like any other', async () => {
 	const stateDir = fileHome();
 	const dbPath = path.join(stateDir, 'state.db');
 	const spaceState = write(
@@ -212,27 +219,27 @@ test('a file a write recorded as malformed goes through the import like any othe
 		'repos/repo/space-state/A-1.json',
 		'{"pro',
 	);
-	recordMalformed(dbPath, spaceState);
+	await recordMalformed(dbPath, spaceState);
 
-	expect(daos(stateDir, 'repo').spaceState.read('A-1')).toBeNull();
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.spaceState.read('A-1')).toBeNull();
 	expect(fs.existsSync(spaceState)).toBe(true);
 
 	const other = fileHome();
 	const otherDb = path.join(other, 'state.db');
 	const registry = write(other, 'repos/repo/open-spaces.json', '["A-1"');
-	recordMalformed(otherDb, registry);
+	await recordMalformed(otherDb, registry);
 
-	expect(() => daos(other, 'repo').registry.openSpaces()).toThrow(
-		'open-spaces.json',
-	);
+	const otherStores = await daos(other, 'repo');
+	expect(() => otherStores.registry.openSpaces()).toThrow('open-spaces.json');
 	expect(fs.existsSync(registry)).toBe(true);
 });
 
-test('a stored record whose file a process without the database removed stays removed', () => {
+test('a stored record whose file a process without the database removed stays removed', async () => {
 	const stateDir = fileHome();
 	const dbPath = path.join(stateDir, 'state.db');
 	const jobFile = path.join(stateDir, 'repos/repo/schedules/fired.json');
-	const raw = openStateDb(dbPath);
+	const raw = await openBareStateDb(dbPath);
 	raw.db
 		.query(
 			`INSERT INTO json_sync (path, ino, size, mtime_ns, malformed) VALUES (?, '1', 1, '1', 0)`,
@@ -245,10 +252,11 @@ test('a stored record whose file a process without the database removed stays re
 		.run();
 	closeStateDb(dbPath);
 
-	expect(daos(stateDir, 'repo').schedules.list()).toEqual([]);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.schedules.list()).toEqual([]);
 });
 
-test('a file that is not state, or cannot be read, is kept, and the rest is imported', () => {
+test('a file that is not state, or cannot be read, is kept, and the rest is imported', async () => {
 	const stateDir = fileHome();
 	const broken = write(stateDir, 'repos/repo/space-state/A-1.json', '{"pro');
 	const marker = write(stateDir, 'repos/repo/tui.json', {pid: 'x'});
@@ -262,7 +270,7 @@ test('a file that is not state, or cannot be read, is kept, and the rest is impo
 		{claude: {session_id: 'kept', pid: 7, started: 'Mon'}},
 	);
 
-	const stores = daos(stateDir, 'repo');
+	const stores = await daos(stateDir, 'repo');
 	expect(stores.spaceState.read('A-1')).toBeNull();
 	expect(stores.agentSessions.read('A-1', 'claude')).toBe('kept');
 	expect(
@@ -281,7 +289,7 @@ const link = (rest: Partial<SpacePrLink> = {}): SpacePrLink => ({
 	...rest,
 });
 
-test('a space-state file loses each value that is not what its field holds, and keeps the rest', () => {
+test('a space-state file loses each value that is not what its field holds, and keeps the rest', async () => {
 	const stateDir = fileHome();
 	const valid = {
 		prLinks: [link(), link({localBranch: 'STA-2', number: 2})],
@@ -317,7 +325,7 @@ test('a space-state file loses each value that is not what its field holds, and 
 		write(stateDir, `repos/repo/space-state/NOT-${index}.json`, content),
 	);
 
-	const {spaceState} = daos(stateDir, 'repo');
+	const {spaceState} = await daos(stateDir, 'repo');
 	expect(spaceState.read('VALID')).toStrictEqual(valid);
 	expect(spaceState.read('MIXED')).toStrictEqual({
 		prLinks: [link()],
@@ -335,20 +343,20 @@ test('a space-state file loses each value that is not what its field holds, and 
 
 // The reaper ends the sessions of every space the registry does not list, so
 // a registry file the import could not read must not become an empty list.
-test('a registry file that is not a registry stops the import until it is fixed', () => {
+test('a registry file that is not a registry stops the import until it is fixed', async () => {
 	const stateDir = fileHome();
 	const registry = write(stateDir, 'repos/repo/open-spaces.json', '["A-1"');
 
-	expect(() => daos(stateDir, 'repo').registry.openSpaces()).toThrow(
-		'open-spaces.json',
-	);
+	const stores = await daos(stateDir, 'repo');
+	expect(() => stores.registry.openSpaces()).toThrow('open-spaces.json');
 	expect(fs.existsSync(registry)).toBe(true);
 
 	fs.writeFileSync(registry, '["A-1"]');
-	expect(daos(stateDir, 'repo').registry.openSpaces()).toEqual(['A-1']);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.registry.openSpaces()).toEqual(['A-1']);
 });
 
-test('a highlight request, hook statuses and program status snapshots left in files are deleted, not imported', () => {
+test('a highlight request, hook statuses and program status snapshots left in files are deleted, not imported', async () => {
 	const stateDir = fileHome();
 	const target = write(stateDir, 'repos/repo/highlight-target', 'A-1\tfocus\n');
 	const snapshot = `program-status/repo/A-1--${'a'.repeat(32)}.json`;
@@ -359,7 +367,8 @@ test('a highlight request, hook statuses and program status snapshots left in fi
 		write(stateDir, snapshot, {version: 1}),
 	];
 
-	expect(daos(stateDir, 'repo').registry.openSpaces()).toEqual([]);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.registry.openSpaces()).toEqual([]);
 	expect(
 		openStateDb(path.join(stateDir, 'state.db'))
 			.db.query<
@@ -375,40 +384,40 @@ test('a highlight request, hook statuses and program status snapshots left in fi
 
 // A status monitor started by an older build follows this file, and with the
 // flag off writes snapshot files nothing reads now.
-test('the import tells status monitors from an older build to use the status daemon', () => {
+test('the import tells status monitors from an older build to use the status daemon', async () => {
 	const stateDir = fileHome();
 	write(stateDir, 'state-flag.json', {sqliteState: false});
 
-	expect(daos(stateDir, 'repo').registry.openSpaces()).toEqual([]);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.registry.openSpaces()).toEqual([]);
 	expect(
 		JSON.parse(fs.readFileSync(path.join(stateDir, 'state-flag.json'), 'utf8')),
 	).toEqual({sqliteState: true, db: path.join(stateDir, 'state.db')});
 });
 
-test('a file written after the import is never read', () => {
+test('a file written after the import is never read', async () => {
 	const stateDir = fileHome();
-	const stores = daos(stateDir, 'repo');
+	const stores = await daos(stateDir, 'repo');
 	expect(stores.registry.openSpaces()).toEqual([]);
 	const late = write(stateDir, 'repos/repo/open-spaces.json', ['LATE-1']);
 	closeStateDb(path.join(stateDir, 'state.db'));
 
-	expect(daos(stateDir, 'repo').registry.openSpaces()).toEqual([]);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.registry.openSpaces()).toEqual([]);
 	expect(fs.existsSync(late)).toBe(true);
 });
 
-test('a database moved away from the state directory imports and deletes none of its files', () => {
+test('a database moved away from the state directory imports and deletes none of its files', async () => {
 	const stateDir = fileHome();
 	const elsewhere = fileHome();
 	const registry = write(stateDir, 'repos/repo/open-spaces.json', ['A-1']);
-	openImportedStateDb(path.join(elsewhere, 'state.db'), stateDir, {
-		home: stateDir,
-		socket: 'pappardelle_inner',
-		mainRoot() {
-			throw new Error('not in a checkout');
-		},
+	await prepareStateDb({
+		...place(stateDir),
+		dbPath: path.join(elsewhere, 'state.db'),
 	});
 
-	expect(daos(elsewhere, 'repo').registry.openSpaces()).toEqual([]);
+	const reopened = await daos(elsewhere, 'repo');
+	expect(reopened.registry.openSpaces()).toEqual([]);
 	expect(fs.existsSync(registry)).toBe(true);
 	closeStateDb(path.join(elsewhere, 'state.db'));
 });
@@ -421,11 +430,13 @@ test('processes that open a database with files to import at once import them on
 		write(stateDir, `repos/repo/space-state/${key}.json`, {profile: key});
 
 	const opener = `
-		const {openImportedStateDb} = await import(${JSON.stringify(IMPORT_SCRIPT)});
+		const {prepareStateDb} = await import(${JSON.stringify(PREPARE_SCRIPT)});
+		const {openStateDb} = await import(${JSON.stringify(STATE_DB_SCRIPT)});
 		const dir = ${JSON.stringify(stateDir)};
-		const state = openImportedStateDb(dir + '/state.db', dir, {
-			home: dir, socket: 'pappardelle_inner', mainRoot() { throw new Error('none'); },
+		await prepareStateDb({
+			stateDir: dir, home: dir, mainRoot() { throw new Error('none'); },
 		});
+		const state = openStateDb(dir + '/state.db');
 		const {rows} = state.db.query("SELECT COUNT(*) AS rows FROM space_state WHERE repo = 'repo'").get();
 		console.log(rows);
 	`;
@@ -447,7 +458,8 @@ test('processes that open a database with files to import at once import them on
 	expect(runs).toEqual(
 		runs.map(run => ({...run, exitCode: 0, stdout: String(keys.length)})),
 	);
-	expect(daos(stateDir, 'repo').registry.openSpaces()).toEqual(keys);
+	const reopened = await daos(stateDir, 'repo');
+	expect(reopened.registry.openSpaces()).toEqual(keys);
 	// Each import marks itself done, so one mark means one import.
 	expect(
 		openStateDb(path.join(stateDir, 'state.db'))
@@ -459,11 +471,11 @@ test('processes that open a database with files to import at once import them on
 	).toEqual({marks: 1});
 });
 
-test('an import that cannot take the write lock fails the open instead of serving rows that may be behind the files', () => {
+test('an import that cannot take the write lock fails the open instead of serving rows that may be behind the files', async () => {
 	const stateDir = fileHome();
 	const dbPath = path.join(stateDir, 'state.db');
 	write(stateDir, 'repos/repo/open-spaces.json', ['A-1']);
-	openStateDb(dbPath);
+	await openBareStateDb(dbPath);
 	closeStateDb(dbPath);
 	const holder = new Database(dbPath);
 	holder.run('BEGIN IMMEDIATE');
@@ -472,14 +484,9 @@ test('an import that cannot take the write lock fails the open instead of servin
 		holder.close();
 	});
 
-	expect(() =>
-		openImportedStateDb(dbPath, stateDir, {
-			home: stateDir,
-			socket: 'pappardelle_inner',
-			mainRoot() {
-				throw new Error('not in a checkout');
-			},
-		}),
-	).toThrow();
-	expect(() => daos(stateDir, 'repo').registry.openSpaces()).toThrow();
+	expect(await prepareStateDb(place(stateDir))).toMatchObject({
+		kind: 'failed',
+	});
+	const stores = await daos(stateDir, 'repo');
+	expect(() => stores.registry.openSpaces()).toThrow();
 });

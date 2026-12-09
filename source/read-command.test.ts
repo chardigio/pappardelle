@@ -169,10 +169,10 @@ test('parseTurns extracts agy USER_INPUT and PLANNER_RESPONSE replies and skips 
 	expect(turns[1]!.replies[0]!.length).toBe(500);
 });
 
-function readFixture(issueKey: string, config: PappardelleConfig | null) {
+async function readFixture(issueKey: string, config: PappardelleConfig | null) {
 	const home = tempDir('read-');
 	const worktree = path.join(home, 'wt', issueKey);
-	const {daos, stateDir} = testState({home});
+	const {daos, stateDir} = await testState({home});
 	const {spaceState, agentSessions} = daos;
 	const staleClaude = path.join(
 		claudeProjectDir(worktree, path.join(home, '.claude', 'projects')),
@@ -219,7 +219,7 @@ test('runReadCommand reads agy transcript.jsonl and never falls back to stale Cl
 		agent_profiles: {argon: {command: 'agy'}},
 		profiles: {dev: {display_name: 'Dev'}},
 	};
-	const f = readFixture('STA-9', config);
+	const f = await readFixture('STA-9', config);
 	await f.setProfile({name: 'argon', isClaude: false});
 
 	// Before agy records a conversationId or transcript, must fail instead of reading Claude's log.
@@ -280,7 +280,7 @@ test('runReadCommand reads agy transcript.jsonl and never falls back to stale Cl
 });
 
 test('runReadCommand does not fall back to stale Claude logs for Codex or custom non-Claude spaces', async () => {
-	const f = readFixture('STA-10', null);
+	const f = await readFixture('STA-10', null);
 	for (const agentProfile of [
 		{name: 'codex', isClaude: false},
 		{name: 'custom-agent', isClaude: false},

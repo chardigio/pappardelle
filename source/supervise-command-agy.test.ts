@@ -20,7 +20,7 @@ const policy: ApprovalPolicy = {
 	realpath: async target => target,
 };
 
-function agyHarness(
+async function agyHarness(
 	screens: string[],
 	{
 		readAgyQuota,
@@ -30,7 +30,9 @@ function agyHarness(
 		sendOutcome?: Awaited<ReturnType<SuperviseDeps['send']>>;
 	} = {},
 ) {
-	const {schedules, holds} = testState().daos;
+	const {
+		daos: {schedules, holds},
+	} = await testState();
 	const pressed: string[][] = [];
 	const classified: string[] = [];
 	const sent: Array<{key: string; text: string}> = [];
@@ -120,7 +122,7 @@ test('agy MCP prompt with no visible call line holds as cutOff instead of callin
 		'  ↑/↓ Navigate · tab Amend',
 		'esc to cancel    auto · Gemini 4 Hydrogen · medium',
 	].join('\n');
-	const h = agyHarness([bareMcp]);
+	const h = await agyHarness([bareMcp]);
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.classified).toStrictEqual([]);
 	expect(h.pressed).toStrictEqual([['2']]);
@@ -131,7 +133,7 @@ test('agy MCP prompt with no visible call line holds as cutOff instead of callin
 });
 
 test('agy Models & Quota panel supports after_limit, stale refresh, Escape dismissal on fire, and deferred wake-up visibility', async () => {
-	const exhausted = agyHarness([fixture('agy-quota-panel-exhausted')]);
+	const exhausted = await agyHarness([fixture('agy-quota-panel-exhausted')]);
 	expect(await exhausted.run('state', 'STA-1')).toBe(0);
 	expect(exhausted.out[0]).toBe(
 		'STA-1: usage_limit\nUsage limit resets Refreshes in 4h 58m\nDialog: Models & Quota (/quota)',
@@ -144,7 +146,7 @@ test('agy Models & Quota panel supports after_limit, stale refresh, Escape dismi
 
 	// Stale exhausted panel after window resets: fresh /quota says available,
 	// so `fire` clears the stale limit, presses Escape to close the panel, and sends `continue`.
-	const reset = agyHarness([fixture('agy-quota-panel-exhausted')], {
+	const reset = await agyHarness([fixture('agy-quota-panel-exhausted')], {
 		readAgyQuota: async () => ({kind: 'available'}),
 	});
 	await reset.schedules.save({
@@ -161,7 +163,7 @@ test('agy Models & Quota panel supports after_limit, stale refresh, Escape dismi
 	expect(reset.schedules.list()).toStrictEqual([]);
 
 	// Healthy open Models & Quota panel: `at` job dismisses it with Escape and delivers.
-	const healthy = agyHarness([fixture('agy-quota-panel')]);
+	const healthy = await agyHarness([fixture('agy-quota-panel')]);
 	await healthy.schedules.save({
 		kind: 'at',
 		id: 'at-q',
@@ -182,9 +184,12 @@ test('agy Models & Quota panel supports after_limit, stale refresh, Escape dismi
 	).toBe(true);
 
 	// Deferred `at` job surfaces in schedules, supervise.jsonl, state, and watch.
-	const deferred = agyHarness([fixture('agy-config'), fixture('agy-config')], {
-		sendOutcome: 'prompt',
-	});
+	const deferred = await agyHarness(
+		[fixture('agy-config'), fixture('agy-config')],
+		{
+			sendOutcome: 'prompt',
+		},
+	);
 	await deferred.schedules.save({
 		kind: 'at',
 		id: 'at-def',
@@ -207,7 +212,10 @@ test('agy Models & Quota panel supports after_limit, stale refresh, Escape dismi
 	expect(deferred.out.at(-1)).toContain('Deferred wake-up: at-def (1x: prompt');
 
 	// Watching a space that was already in `draft` still wakes when its at-job defers.
-	const watched = agyHarness([fixture('agy-draft'), fixture('agy-draft')]);
+	const watched = await agyHarness([
+		fixture('agy-draft'),
+		fixture('agy-draft'),
+	]);
 	expect(await watched.run('watch', 'STA-1', '--timeout', '1')).toBe(0);
 	const cursor = /Cursor: (\S+)/.exec(watched.out.at(-1) ?? '')?.[1] ?? '';
 	await watched.schedules.save({

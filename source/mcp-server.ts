@@ -29,6 +29,7 @@ import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {
 	commandFailedMessage,
 	processFailure,
@@ -432,6 +433,7 @@ export function callerHarness(options: {
 
 /** Resolves when the client closes the connection. */
 export async function runMcpServer(): Promise<void> {
+	await prepareStateDb();
 	const checkout = readCheckout({
 		repoName: getRepoName,
 		mainRoot: getMainRepoRoot,

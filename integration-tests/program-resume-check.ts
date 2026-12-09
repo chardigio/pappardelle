@@ -32,6 +32,7 @@ import {statusSocket} from '../source/program-status-monitor.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {forgetClosedSpace} from '../source/space-cleanup.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {resumeDir} from '../source/resume-launch.ts';
 import {buildResumeReport} from '../source/program-resume.ts';
 import {
@@ -64,6 +65,7 @@ try {
 	execFileSync('git', ['init', '--quiet', worktree]);
 	process.chdir(worktree);
 	const repo = getRepoName();
+	await prepareStateDb({stateDir: harness.stateDir});
 	const daos = createStateDaos({repo, stateDir: harness.stateDir});
 	initTmuxState(daos);
 	const key = 'qa-resume';

@@ -9,6 +9,7 @@ import {
 	resolveRepoSession,
 	type RexPlace,
 } from './blocks.ts';
+import {prepareStateDb} from '../state-prepare.ts';
 import {rexCliClient} from './client.ts';
 
 const REPO = 'relabel';
@@ -41,6 +42,7 @@ test('a repo session an agent renamed is still found, and gets its label back', 
 (process.env[TEST_REAL_REX] ? test : test.skip)(
 	'isolated Rex server: another process finds the renamed repo session from the state database and relabels it',
 	async () => {
+		await prepareStateDb();
 		const iso = await startIsolatedRex();
 		const place: RexPlace = {
 			server: iso.server,

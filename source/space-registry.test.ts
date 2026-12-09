@@ -64,7 +64,7 @@ storeTest('removing a space that is not open changes nothing', async s => {
 });
 
 test('each repo has a registry of its own', async () => {
-	const {stateDir} = testState();
+	const {stateDir} = await testState();
 	const repoA = createStateDaos({repo: 'repo-a', stateDir}).registry;
 	const repoB = createStateDaos({repo: 'repo-b', stateDir}).registry;
 	await repoA.add('A-1');

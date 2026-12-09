@@ -14,6 +14,7 @@ import {launchFiles, preparePaneLaunch} from './resume-launch.ts';
 import {resumeMonitorCommand} from './resume-monitor.ts';
 import {tokenHash} from './resume-records-sqlite.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {buildShellLaunchArgs} from './agent-launch.ts';
 
 export async function runLaunchVerb(
@@ -23,6 +24,7 @@ export async function runLaunchVerb(
 	const [repo, key, paneArg, ...rest] = args;
 	const pane = paneArg ? parseResumePaneId(paneArg) : undefined;
 	if (!repo || !key || !pane) return 1;
+	await prepareStateDb();
 	const daos = createStateDaos({repo});
 	if (verb === 'commit') {
 		const [hash] = rest;
