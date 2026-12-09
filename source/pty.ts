@@ -7,13 +7,8 @@
 
 import {Buffer} from 'node:buffer';
 import {cc, ptr} from 'bun:ffi';
-import {
-	createReadStream,
-	mkdtempSync,
-	rmSync,
-	write as fsWrite,
-	writeFileSync,
-} from 'node:fs';
+import {createReadStream, write as fsWrite} from 'node:fs';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
@@ -89,15 +84,15 @@ int pty_reap(int pid) {
 
 const SHIM_DIR = 'pappardelle-pty';
 
-function loadShim() {
+async function loadShim() {
 	// TinyCC reads its source from disk, which a compiled executable's embedded
 	// files are not on. A private directory of its own each time, so nothing
 	// another user left in a shared temp directory is ever compiled.
 	void removeAbandonedTempDirs(SHIM_DIR);
-	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(SHIM_DIR)));
+	const dir = await mkdtemp(path.join(tmpdir(), ownedPrefix(SHIM_DIR)));
 	try {
 		const source = path.join(dir, 'shim.c');
-		writeFileSync(source, SHIM, {mode: 0o600, flag: 'wx'});
+		await writeFile(source, SHIM, {mode: 0o600, flag: 'wx'});
 		return cc({
 			source,
 			library: process.platform === 'darwin' ? [] : ['util'],
@@ -110,13 +105,23 @@ function loadShim() {
 			},
 		}).symbols;
 	} finally {
-		rmSync(dir, {recursive: true, force: true});
+		await rm(dir, {recursive: true, force: true});
 	}
 }
 
-let shim: ReturnType<typeof loadShim> | undefined;
+let shim: Awaited<ReturnType<typeof loadShim>> | undefined;
+let loading: Promise<void> | undefined;
+
+/** Compiles the libc calls this module makes. Everything else here needs it done. */
+export async function loadPty(): Promise<void> {
+	loading ??= loadShim().then(symbols => {
+		shim = symbols;
+	});
+	return loading;
+}
+
 function libc() {
-	shim ??= loadShim();
+	if (!shim) throw new Error('The pty library is not loaded: await loadPty()');
 	return shim;
 }
 
