@@ -356,6 +356,18 @@ test('a value flag followed by another flag is empty, so its usage check fires',
 	expect(parseCli(['--agent-profile=', 'STA-1']).flags.agentProfile).toBe('');
 });
 
+test('--keys is accepted anywhere, as often as given, and leaves the input alone', () => {
+	expect(parseCli(['--keys', 'x'])).toMatchObject({
+		input: [],
+		flags: {keys: ['x']},
+	});
+	expect(parseCli(['qa-aaa', '--keys', 'x', '--keys=y'])).toMatchObject({
+		input: ['qa-aaa'],
+		flags: {keys: ['x', 'y']},
+	});
+	expect(parseCli(['x', '--keys']).flags.keys).toStrictEqual([]);
+});
+
 test('only the spellings --help shows are flags, so any other before the input is a usage error', () => {
 	for (const argv of [
 		['-5', 'fix'],

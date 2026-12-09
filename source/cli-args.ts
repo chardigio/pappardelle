@@ -198,13 +198,24 @@ const flagTypes = {
 	turns: 'number',
 	help: 'boolean',
 	version: 'boolean',
-} as const satisfies Record<string, 'string' | 'boolean' | 'number'>;
+	// Only `send` uses keys, and it reads them from its raw argv. Anywhere
+	// else the flag is accepted and does nothing.
+	keys: 'strings',
+} as const satisfies Record<
+	string,
+	'string' | 'strings' | 'boolean' | 'number'
+>;
 
 type Flag = keyof typeof flagTypes;
 type CamelCase<S extends string> = S extends `${infer Head}-${infer Tail}`
 	? `${Head}${Capitalize<CamelCase<Tail>>}`
 	: S;
-type FlagValues = {string: string; boolean: boolean; number: number};
+type FlagValues = {
+	string: string;
+	strings: string[];
+	boolean: boolean;
+	number: number;
+};
 
 export type CliFlags = {
 	[F in Flag as CamelCase<F>]?: FlagValues[(typeof flagTypes)[F]];
@@ -322,6 +333,15 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		) {
 			raw = next;
 			index++;
+		}
+
+		if (type === 'strings') {
+			const key = camelCase(spelled.flag);
+			flags[key] = [
+				...((flags[key] as string[] | undefined) ?? []),
+				...(raw === undefined ? [] : [raw]),
+			];
+			continue;
 		}
 
 		set(
