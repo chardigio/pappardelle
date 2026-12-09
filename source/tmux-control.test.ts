@@ -9,6 +9,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {runProcess} from './subprocess.ts';
 import {tmuxStdout} from './tmux-result.ts';
+import {until} from '../test/helpers/wait.ts';
 import {
 	ControlClientNeverStarted,
 	TmuxControlClient,
@@ -240,3 +241,34 @@ tmuxTest(
 		expect(client.usable).toBe(false);
 	},
 );
+
+test('commands sent to a client that closed its stdin fail at once', async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-control-'));
+	teardown(() => {
+		fs.rmSync(dir, {recursive: true, force: true});
+	});
+	const marker = path.join(dir, 'closed');
+	fs.writeFileSync(
+		path.join(dir, 'tmux'),
+		`#!/bin/sh\nexec 0<&-\n: > '${marker}'\nexec sleep 30\n`,
+		{mode: 0o755},
+	);
+	const {PATH} = process.env;
+	process.env['PATH'] = `${dir}:${PATH}`;
+	let client: TmuxControlClient;
+	try {
+		client = new TmuxControlClient(['-C'], {cwd: dir});
+	} finally {
+		process.env['PATH'] = PATH;
+	}
+
+	teardown(() => {
+		client.stop();
+	});
+	await until(() => fs.existsSync(marker), {what: 'the client to close stdin'});
+	await rejectionOf(
+		client.run(controlCommandLine(['display-message', '-p', 'x'])!),
+		ControlClientNeverStarted,
+	);
+	expect(client.usable).toBe(false);
+});
