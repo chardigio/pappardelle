@@ -45,7 +45,7 @@ export function nativeCompileOptions(
 	const pinned = packageJson.engines.bun;
 	if (!revision.startsWith(pinned.slice(pinned.indexOf('+') + 1)))
 		throw new Error(
-			`Pappardelle builds with Bun ${pinned}, a canary; this Bun is ${Bun.version} (${revision.slice(0, 9)}). ./install.sh downloads the canary to ~/.pappardelle/bun, and \`mise install\` installs it for this checkout.`,
+			`Pappardelle builds with Bun ${pinned}, a canary; this Bun is ${Bun.version} (${revision.slice(0, 9)}). ./install.sh downloads the canary to ~/.pappardelle/bun; put ~/.pappardelle/bun/current first on PATH.`,
 		);
 	// No explicit target: ahead-of-time output only runs on the Bun build that
 	// produced it, and it cannot be cross-compiled.
