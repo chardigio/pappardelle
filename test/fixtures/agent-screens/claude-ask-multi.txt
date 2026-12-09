@@ -1,0 +1,40 @@
+● Declined to answer Claude's questions:
+  ⎿  · Ship AOT with slower cold start? (Yes / No)
+     · Drop mise.toml? (Drop / Keep)
+
+❯ Call AskUserQuestion once with two questions: header "Pick" multiSelect true asking "Which fruits?" with options Apple / Pear / Plum, and header "Size"
+  asking "What size?" with options Small / Large. Nothing else.
+
+  Working · 7s…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Pick ✔   Size   Submit
+
+  Which fruits?
+  ❯ 1. [✔] Apple
+           Apple
+    2. [ ] Pear
+           Pear
+    3. [ ] Plum
+           Plum
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · Space to toggle · Esc to cancel

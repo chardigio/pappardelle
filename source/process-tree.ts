@@ -149,11 +149,24 @@ export async function endSession(
 	inspector: ProcessInspector = systemProcesses,
 ): Promise<void> {
 	const deadline = Date.now() + SESSION_END_MS;
-	while (
-		signalSession(sessionId, signal, inspector) > 0 &&
-		Date.now() < deadline
-	)
+	for (let round = 1; ; round++) {
+		const left = signalSession(sessionId, signal, inspector);
+		if (left === 0) {
+			log.debug(
+				`Session ${sessionId} ended after ${round} ${round === 1 ? 'round' : 'rounds'} of ${signal}`,
+			);
+			return;
+		}
+
+		if (Date.now() >= deadline) {
+			log.warn(
+				`Session ${sessionId} still had ${left} ${left === 1 ? 'process' : 'processes'} after ${SESSION_END_MS} ms of ${signal}`,
+			);
+			return;
+		}
+
 		await Bun.sleep(SESSION_POLL_MS);
+	}
 }
 
 /**

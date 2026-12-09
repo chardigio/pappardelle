@@ -9,6 +9,7 @@ import {
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
+import {tmuxArgv} from '../tmux-argv.ts';
 
 const log = createLogger('popup');
 
@@ -120,7 +121,7 @@ export async function runCommandPopup(
 	return new Promise(resolve => {
 		const popup = spawn(
 			'tmux',
-			[
+			tmuxArgv([
 				'display-popup',
 				...client.args,
 				'-EE',
@@ -135,7 +136,7 @@ export async function runCommandPopup(
 				'-e',
 				`PATH=${process.env['PATH'] ?? ''}`,
 				command,
-			],
+			]),
 			{stdio: 'ignore'},
 		);
 		popup.on('error', error => {

@@ -37,6 +37,7 @@ import {
 	TerminalStatusParser,
 	type TerminalStatusEvent,
 } from './program-status.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('program-resume');
 
@@ -161,7 +162,7 @@ function tmuxPaneState(socket: string, paneId: string) {
 	return (): PaneState => {
 		const flag = socket.startsWith('/') ? '-S' : '-L';
 		const tmux = (...args: string[]) =>
-			spawnSync('tmux', [flag, socket, ...args], {encoding: 'utf8'});
+			spawnSync('tmux', tmuxArgv([flag, socket, ...args]), {encoding: 'utf8'});
 		if (tmux('list-sessions', '-F', '#{session_id}').status !== 0)
 			return 'server-gone';
 		const pane = tmux('display-message', '-p', '-t', paneId, '#{pane_id}');
@@ -282,13 +283,25 @@ export function watchResume(
 			// A signal comes at logout or shutdown, when the records are what
 			// brings the pane back. A closed pipe on a server that still answers
 			// is a pane closed on purpose.
-			if (why === 'signal') return;
+			if (why === 'signal') {
+				log.debug(`${label} stopped by a signal: records kept, no hangup`);
+				return;
+			}
+
 			const state = paneState();
 			// The pane's first process led its session. A hangup reaches only the
 			// terminal's foreground job, so an interactive shell running a loop
 			// would go on without a terminal, and come back again beside its
 			// restored copy.
-			if (state !== 'present') hangUp(args.panePid);
+			if (state === 'present') {
+				log.debug(`${label}'s pipe closed with its pane present: no hangup`);
+			} else {
+				log.debug(
+					`${label}'s pipe closed (${state}): hanging up session ${args.panePid}`,
+				);
+				hangUp(args.panePid);
+			}
+
 			if (state === 'server-gone') return;
 			log.debug(
 				`Resume records of ${label} dropped: the pane closed (${state})`,

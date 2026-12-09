@@ -294,11 +294,13 @@ export class PtyProcess {
 		});
 	}
 
-	write(data: string | Uint8Array): void {
+	/** Resolves once the program's pty has taken `data` and all before it. */
+	async write(data: string | Uint8Array): Promise<void> {
 		const bytes = typeof data === 'string' ? Buffer.from(data) : data;
 		this.writing = this.writing.then(async () =>
 			writeAll(this.pty.master, bytes),
 		);
+		return this.writing;
 	}
 
 	resize(size: WindowSize): void {
@@ -311,5 +313,17 @@ export class PtyProcess {
 	 */
 	async kill(signal: NodeJS.Signals): Promise<void> {
 		await endSession(this.pid, signal);
+	}
+
+	/**
+	 * Passes `input` on to the program, reading no more of it while a write is
+	 * pending: a program that isn't reading leaves the rest in the kernel, and
+	 * the writer waits, instead of this process holding all of it.
+	 */
+	pipeFrom(input: NodeJS.ReadStream): void {
+		input.on('data', (chunk: Buffer) => {
+			input.pause();
+			void this.write(chunk).then(() => input.resume());
+		});
 	}
 }

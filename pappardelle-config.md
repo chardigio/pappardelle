@@ -438,7 +438,7 @@ When more than one config file exists, an error that comes from a single file na
 
 A config that fails validation, fails to parse, has a layer whose top level isn't a map or can't be read is invalid, never treated as a missing one, so nothing falls back to the built-in defaults in its place:
 
-- The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. Settings read once at startup (keybindings, watchlists, `auto_remove_when_done`, rail layout) stay off until Pappardelle restarts, and the rail says so when the file loads
+- The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. The exception is a layer that can't be read or parsed, or whose top level isn't a map, when no readable layer names `backend:` and `PAPPARDELLE_BACKEND` is unset: the broken file may be the one naming the backend, so the TUI and the verbs that need a backend exit 2 with `The backend is unknown: …` rather than start spaces on the wrong one. Fix the file, or set `PAPPARDELLE_BACKEND`, to get past it. Settings read once at startup (keybindings, watchlists, `auto_remove_when_done`, rail layout) stay off until Pappardelle restarts, and the rail says so when the file loads
 - Spaces aren't created or opened: the new-space dialog shows the errors, `idow` and `pappardelle <prompt>` exit with them, and keybinding commands don't run
 - A dead agent or companion session isn't restarted with the wrong command; the rail names the space
 - Closing a space skips its `pre_workspace_deinit` commands and says so; when the config breaks while the TUI runs, `auto_remove_when_done` and watchlists wait until it loads

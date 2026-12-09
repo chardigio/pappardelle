@@ -1,5 +1,6 @@
 import {test, expect} from 'bun:test';
 import {
+	CliUsageError,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -269,4 +270,27 @@ test('a --force inside the message stays text', () => {
 		text: 'why --force is risky',
 		force: false,
 	});
+});
+
+test('a prompt keeps its flag-shaped words after its first word, and a quoted one that starts with -', () => {
+	expect(
+		parseCli(['--yes', 'fix', 'the', '-x', '--dash-y', 'thing']).input.join(
+			' ',
+		),
+	).toBe('fix the -x --dash-y thing');
+	const quoted = parseCli(['--yes', '-starts with dash']);
+	expect(quoted.input).toStrictEqual(['-starts with dash']);
+	expect(quoted.flags.yes).toBe(true);
+	// Pappardelle's own flags still count after the input.
+	expect(parseCli(['fix', 'it', '--yes']).flags.yes).toBe(true);
+	expect(parseCli(['STE-20', '-h']).flags.help).toBe(true);
+});
+
+test('an unknown flag before the input and a flag given twice are usage errors', () => {
+	expect(() => parseCli(['--cwd=/does/not/exist', 'fix it'])).toThrow(
+		new CliUsageError('Unknown flag --cwd\nRun pappardelle --help for usage'),
+	);
+	expect(() => parseCli(['--turns', '1', '--turns', '2', 'x'])).toThrow(
+		CliUsageError,
+	);
 });

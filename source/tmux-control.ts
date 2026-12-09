@@ -1,4 +1,5 @@
 import {spawn, type ChildProcess} from 'node:child_process';
+import {tmuxArgv} from './tmux-argv.ts';
 
 // A tmux command sent over a long-lived control-mode client costs tens of
 // microseconds; the same command as its own `tmux` process costs about two
@@ -96,7 +97,7 @@ export class TmuxControlClient {
 
 	constructor(tmuxArgs: string[], options: {cwd: string}) {
 		this.startReplies = 1 + tmuxArgs.filter(arg => arg === ';').length;
-		this.child = spawn('tmux', tmuxArgs, {
+		this.child = spawn('tmux', tmuxArgv(tmuxArgs), {
 			cwd: options.cwd,
 			stdio: ['pipe', 'pipe', 'ignore'],
 		});

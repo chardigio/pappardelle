@@ -40,6 +40,10 @@ export function watchAgentReports(
 	let connection: CoreEvents | undefined;
 	let unlisten: Array<() => void> = [];
 	const spaces = new Map<string, string>();
+	// The client hands on an event that came in the same read as the
+	// subscribe reply before the reply's terminals are learned, so events wait
+	// for them.
+	let held: CoreNotification[] | undefined;
 
 	let subscriptions = 0;
 	const learn = (
@@ -55,7 +59,13 @@ export function watchAgentReports(
 		}
 	};
 
-	const onNotification = ({method, params}: CoreNotification) => {
+	const onNotification = (notification: CoreNotification) => {
+		if (held) {
+			held.push(notification);
+			return;
+		}
+
+		const {method, params} = notification;
 		// A subscriber that fell behind lost events, so every agent may have changed.
 		if (method === 'missed') {
 			for (const key of new Set(spaces.values())) listener(key);
@@ -88,6 +98,7 @@ export function watchAgentReports(
 		for (const stop of unlisten) stop();
 		connection = connect();
 		const current = connection;
+		held = [];
 		unlisten = [
 			current.onNotification(onNotification),
 			current.onDrop(() => {
@@ -104,7 +115,11 @@ export function watchAgentReports(
 			// follows a gap whose events were missed.
 			learn(subscribed.value.terminals ?? [], {changed: subscriptions > 0});
 			subscriptions++;
+			const early = held;
+			held = undefined;
+			for (const notification of early) onNotification(notification);
 		} else {
+			held = undefined;
 			current.close();
 			later();
 		}

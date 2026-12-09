@@ -33,6 +33,7 @@ import {stateDaosByRepo} from './state-daos.ts';
 import {liveSpaceKeys} from './tmux-runtime.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
 import {confirm} from './confirm.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 // `pappardelle restart` reruns this repo's TUI in its pane, on the build that
 // ran the command, and waits for it to report ready.
@@ -224,7 +225,9 @@ export function defaultRestartCommandDeps(): RestartCommandDeps {
 		},
 		runDetached(steps) {
 			const script = steps
-				.map(argv => ['tmux', ...argv].map(arg => shellQuote(arg)).join(' '))
+				.map(argv =>
+					['tmux', ...tmuxArgv(argv)].map(arg => shellQuote(arg)).join(' '),
+				)
 				.join('; ');
 			spawn('/bin/sh', ['-c', script], {
 				detached: true,

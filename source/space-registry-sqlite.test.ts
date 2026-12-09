@@ -8,6 +8,7 @@ import {test, expect} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until} from '../test/helpers/wait.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {rejectionOf, thrownBy} from '../test/helpers/thrown.ts';
 import {everyKeyNamed, registryAs} from '../test/helpers/registry.ts';
@@ -502,4 +503,25 @@ test('a space that cannot be recorded fails the script that asked, before it sta
 	other.close();
 	expect((failure as {code?: number} | undefined)?.code).toBe(3);
 	expect(f.states()).toStrictEqual({});
+});
+
+test('a watch hears the open spaces change, and nothing for a space still being set up', async () => {
+	const {stateDir} = testState();
+	const dbPath = stateDbPath(stateDir);
+	const rail = registryAs(dbPath, 'repo', ME, () => true);
+	const cli = registryAs(dbPath, 'repo', ALIVE, () => true);
+	await rail.add('STA-1');
+	let heard = 0;
+	const stop = rail.watch(() => {
+		heard++;
+	});
+	teardown(stop);
+
+	await cli.reserveStart('STA-2', ALIVE);
+	await Bun.sleep(300);
+	expect(heard).toBe(0);
+	await cli.add('STA-2');
+	await until(() => heard === 1, {timeoutMs: 1000});
+	await cli.remove('STA-1');
+	await until(() => heard === 2, {timeoutMs: 1000});
 });

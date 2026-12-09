@@ -21,6 +21,7 @@ import {
 } from './space-registry.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import type {StateDb} from './state-db.ts';
+import {onStateDbChange} from './state-db-watch.ts';
 
 type SpaceRow = {key: string; state: SpacePhase; owner_pid: number | null};
 
@@ -41,6 +42,31 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 
 	openSpaces(): string[] {
 		return this.keysIn('open');
+	}
+
+	watch(listener: () => void): () => void {
+		const listed = () => {
+			try {
+				return this.keysIn('open').join('\n');
+			} catch {
+				return undefined;
+			}
+		};
+
+		let dbPath: string;
+		try {
+			dbPath = this.openDb().path;
+		} catch {
+			return () => {};
+		}
+
+		let last = listed();
+		return onStateDbChange(dbPath, () => {
+			const now = listed();
+			if (now === undefined || now === last) return;
+			last = now;
+			listener();
+		});
 	}
 
 	protectedSpaces(): ProtectedSpaces {

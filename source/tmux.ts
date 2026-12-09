@@ -8,6 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -22,7 +23,7 @@ const tmuxTimeoutMs = (args: string[]) =>
 	args.includes('new-session') || args.includes('wait-for') ? 10_000 : 5000;
 
 const runTmuxProcess: AsyncTmuxRunner = async args => {
-	const {stdout} = await execFileAsync('tmux', args, {
+	const {stdout} = await execFileAsync('tmux', tmuxArgv(args), {
 		cwd: TMUX_SERVER_CWD,
 		encoding: 'utf-8',
 		timeout: tmuxTimeoutMs(args),
@@ -122,6 +123,7 @@ const runTmux: AsyncTmuxRunner = async args => {
 	}
 };
 import {isPidAlive} from './file-lock.ts';
+import {signalSession} from './process-tree.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	checkAgentProfile,
@@ -562,7 +564,9 @@ export function innerSessionExists(sessionName: string): boolean {
 	try {
 		const result = spawnSync(
 			'tmux',
-			innerTmuxArgs(['has-session', '-t', exactSessionTarget(sessionName)]),
+			tmuxArgv(
+				innerTmuxArgs(['has-session', '-t', exactSessionTarget(sessionName)]),
+			),
 			{
 				encoding: 'utf-8',
 				timeout: 5000,
@@ -685,7 +689,7 @@ function frameHostCommand(
 function nestedAttachCommand(session: string): string {
 	return [
 		'tmux',
-		...innerTmuxArgs(['attach', '-t', exactSessionTarget(session)]),
+		...tmuxArgv(innerTmuxArgs(['attach', '-t', exactSessionTarget(session)])),
 	]
 		.map(value => shellQuote(value))
 		.join(' ');
@@ -903,7 +907,7 @@ function watchChannel(
 	let waiter: ReturnType<typeof spawn> | undefined;
 	const waitForSignal = async () =>
 		new Promise<boolean>(resolve => {
-			waiter = spawn('tmux', ['wait-for', channel], {
+			waiter = spawn('tmux', tmuxArgv(['wait-for', channel]), {
 				cwd: TMUX_SERVER_CWD,
 				stdio: 'ignore',
 			});
@@ -1183,9 +1187,12 @@ async function switchClientToSession(
 }
 
 /** The pid tmux started in a pane; it changes when the pane is respawned. */
-export async function panePid(paneId: string): Promise<string | undefined> {
+export async function panePid(
+	paneId: string,
+	run: AsyncTmuxRunner = runTmux,
+): Promise<string | undefined> {
 	try {
-		const pid = await runTmux([
+		const pid = await run([
 			'display-message',
 			'-p',
 			'-t',
@@ -1292,7 +1299,7 @@ function spawnTmuxRunner(
 	env?: () => NodeJS.ProcessEnv,
 ): OuterTmuxRunner {
 	return (args, input) => {
-		const r = spawnSync('tmux', toArgv(args), {
+		const r = spawnSync('tmux', tmuxArgv(toArgv(args)), {
 			cwd: TMUX_SERVER_CWD,
 			encoding: 'utf-8',
 			input,
@@ -1373,7 +1380,7 @@ export function outerDetachOnDestroyArgs(sessionName: string): string[] {
 export function attachOuterSession(sessionName: string) {
 	return spawnSync(
 		'tmux',
-		['attach-session', '-t', exactSessionTarget(sessionName)],
+		tmuxArgv(['attach-session', '-t', exactSessionTarget(sessionName)]),
 		{stdio: 'inherit'},
 	);
 }
@@ -1828,6 +1835,16 @@ export async function killSpaceSessions(
 		if (killed.kind !== 'killed') return killed;
 	}
 
+	// kill-session hangs up only the terminal's foreground job, the agent. The
+	// interactive shell running `agent --continue || agent <prompt>` would
+	// read that as a failed resume and start a fresh conversation, so the
+	// whole pane session goes first.
+	const agentPid = await panePid(
+		exactSessionTarget(sessions.agent),
+		async args => run(innerTmuxArgs(args)),
+	);
+	if (agentPid && /^\d+$/.test(agentPid)) signalSession(Number(agentPid));
+
 	const killed = await innerKillSession(sessions.agent, options?.run);
 	// Also address the legacy name: a space whose session hasn't been
 	// migrated yet would otherwise survive its own teardown (innerKillSession
@@ -2006,7 +2023,7 @@ function recordGeometry(snapshot: WindowGeometry, layout: PaneLayout): void {
 }
 
 function readGeometrySync(paneId: string): WindowGeometry | null {
-	const result = spawnSync('tmux', paneGeometryArgs(paneId), {
+	const result = spawnSync('tmux', tmuxArgv(paneGeometryArgs(paneId)), {
 		encoding: 'utf-8',
 		timeout: 5000,
 	});

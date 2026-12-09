@@ -353,8 +353,11 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						continue;
 					}
 
-					await closeBlock(target.sessionId, blockId, client);
+					// The old rail's resume mirror is still running: a block that
+					// closes with its metadata left reads as a shell that exited,
+					// and its records and stored split would go with it.
 					deleteBlockMeta(place, client, blockId);
+					await closeBlock(target.sessionId, blockId, client);
 				}
 			}
 

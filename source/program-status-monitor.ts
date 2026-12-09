@@ -19,6 +19,7 @@ import {
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const execute = promisify(execFile);
 const log = createLogger('program-status');
@@ -26,7 +27,7 @@ export const STATUS_MONITOR_OPTION = '@pappardelle_status_generation';
 export const STATUS_PANE_OPTION = '@pappardelle_status_pane';
 export type StatusTmuxRunner = (args: string[]) => Promise<string>;
 export const runStatusTmux: StatusTmuxRunner = async args => {
-	const result = await execute('tmux', args, {
+	const result = await execute('tmux', tmuxArgv(args), {
 		timeout: 5000,
 		maxBuffer: 1024 * 1024,
 	});

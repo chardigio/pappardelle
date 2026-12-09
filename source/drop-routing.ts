@@ -2,6 +2,7 @@ import {execFile} from 'node:child_process';
 import process from 'node:process';
 import {promisify} from 'node:util';
 import type {CliRenderer, PasteEvent} from '@opentui/core';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const run = promisify(execFile);
 
@@ -58,7 +59,7 @@ export function routeDrops(
 	}: {socket: string; paneId: string; isFocused: boolean},
 ): void {
 	const tmux = async (args: string[]) =>
-		run('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
+		run('tmux', tmuxArgv(['-S', socket, ...args]), {encoding: 'utf8'});
 
 	let isFocused = initiallyFocused;
 	renderer.on('focus', () => {

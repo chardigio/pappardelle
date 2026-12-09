@@ -1,0 +1,40 @@
+[2m[37m[49m●[0m Working[2m[37m · 6s[0m…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Cold start [0m  mise.toml   Submit
+
+  Ship AOT with slower cold start?
+  [94m❯[39m [2m[37m1.[0m [94mYes[39m
+       [2m[37mShip AOT despite slower cold start[0m
+    [2m[37m2.[0m No
+       [2m[37mDon't ship AOT[0m
+    [2m[37m3. [0m[37mType something else[39m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel[0m

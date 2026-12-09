@@ -25,7 +25,7 @@ import {layoutInputs} from '../layout-plan.ts';
 import {showSpace} from '../show-space.ts';
 import type {TuiMarker} from '../tui-marker.ts';
 import {dedicatedSessionLabel, REX_TERMINAL_FLAVOR} from './blocks.ts';
-import type {RexClient} from './client.ts';
+import {rexArray, type RexClient} from './client.ts';
 import {rexLayoutHost} from './host.ts';
 import {
 	blockRectIn,
@@ -1367,6 +1367,46 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			'main',
 		]);
 		expect(await session.close()).toEqual({kind: 'done'});
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'the rail block closes when the TUI in it quits, so no shell is left beside the next rail',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+		const env = {REX_SERVER: iso.server};
+		const host = rexLayoutHost({
+			place: readBackendEnv(env).rex,
+			runtime: rexBackendOn(iso.client, env).runtime,
+			client: iso.client,
+			tuiMarker: {read: () => null},
+			print() {},
+		});
+		expect(
+			await host.enter({...LAUNCH, command: 'sleep 1', cwd: iso.dir}),
+		).toEqual({kind: 'delegated', exitCode: 0});
+		const railBlocks = async () => {
+			const sessions = await iso.client.call<{
+				sessions: Array<{session_id: string; label?: string}>;
+			}>('session.list', {});
+			const session = sessions.ok
+				? sessions.value.sessions.find(
+						s => s.label === dedicatedSessionLabel(LAUNCH.repo),
+					)
+				: undefined;
+			if (!session) return null;
+			const listed = await iso.client.call<{blocks: unknown[]}>(
+				'session.list_blocks',
+				undefined,
+				{sessionId: session.session_id},
+			);
+			return listed.ok ? rexArray(listed.value.blocks).length : null;
+		};
+
+		expect(await railBlocks()).toBe(1);
+		await until(async () => (await railBlocks()) === 0, {timeoutMs: 5000});
 	},
 	30_000,
 );

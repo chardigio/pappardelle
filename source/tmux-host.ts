@@ -73,6 +73,7 @@ import {
 	isTuiDead,
 	type TuiMarkerDao,
 } from './tui-marker.ts';
+import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('tmux-host');
 
@@ -161,7 +162,10 @@ function enterSession(
 	return {
 		kind: 'delegated',
 		exitCode: exitCodeOf(
-			spawnSync('tmux', tmuxArgs, {stdio: 'inherit', env: process.env}),
+			spawnSync('tmux', tmuxArgv(tmuxArgs), {
+				stdio: 'inherit',
+				env: process.env,
+			}),
 		),
 	};
 }

@@ -934,7 +934,6 @@ test('CLI refuses unknown subcommands and unconfirmed descriptions off a termina
 	for (const args of [
 		['config', 'validate'],
 		['list'],
-		['--YES=false', '--', 'fix auth bug'],
 		['https://linear.app/team/issue/ste-99/fix-auth'],
 		[' https://linear.app/team/issue/STE-99/fix-auth'],
 	]) {
@@ -945,6 +944,11 @@ test('CLI refuses unknown subcommands and unconfirmed descriptions off a termina
 		expect(fs.existsSync(f.record)).toBe(false);
 		expect(f.readRegistry()).toStrictEqual([]);
 	}
+
+	const misCased = await f.run(['--YES=false', '--', 'fix auth bug']);
+	expect(misCased.code).toBe(2);
+	expect(misCased.stderr).toMatch(/Unknown flag --YES/);
+	expect(fs.existsSync(f.record)).toBe(false);
 });
 
 test('CLI prints help instead of running idow for unknown subcommands with --help or -h', async () => {

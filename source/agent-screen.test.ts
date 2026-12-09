@@ -1556,3 +1556,51 @@ test('combined SGR dim and grey placeholder sequences from Rex vt format are not
 	);
 	expect(agyCombinedGrey.composer).toBe('');
 });
+
+test("Claude 2.1.340's question dialog is read from its Ask header, one question or several", () => {
+	expect(screen('claude-ask-two').question).toMatchObject({
+		tabs: ['Cold start', 'mise.toml'],
+		question: 'Ship AOT with slower cold start?',
+		options: [
+			{number: 1, label: 'Yes', selected: true},
+			{number: 2, label: 'No', selected: false},
+		],
+		textOption: {number: 3, text: '', open: false},
+	});
+	expect(screen('claude-ask-two-answered').question).toMatchObject({
+		tabs: ['Cold start', 'mise.toml'],
+		question: 'Drop mise.toml?',
+	});
+	expect(screen('claude-ask-one').question).toMatchObject({
+		tabs: ['Size'],
+		question: 'What size?',
+		textOption: {number: 3, text: ''},
+	});
+});
+
+test("Claude 2.1.340's review step lists the answers and has no free-text row", () => {
+	expect(screen('claude-ask-two-review').question).toMatchObject({
+		question: 'Cold start: Yes mise.toml: Drop',
+		options: [
+			{number: 1, label: 'Submit answers', selected: true},
+			{number: 2, label: 'Cancel', selected: false},
+		],
+		textOption: null,
+	});
+});
+
+test("Claude 2.1.340's free-text row shows what's typed in it, and multi-select rows their ticks", () => {
+	expect(screen('claude-ask-one-typing').question!.textOption).toStrictEqual({
+		number: 3,
+		text: 'medium',
+		open: true,
+	});
+	const multi = screen('claude-ask-multi-typed').question!;
+	expect(multi.multiSelect).toBe(true);
+	expect(multi.options.map(option => option.checked)).toStrictEqual([
+		true,
+		false,
+		false,
+	]);
+	expect(multi.textOption).toStrictEqual({number: 4, text: 'kiwi', open: true});
+});
