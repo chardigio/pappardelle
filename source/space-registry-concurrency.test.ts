@@ -14,7 +14,7 @@ const registryUrl = new URL('../test/helpers/registry.ts', import.meta.url)
 // The registry is shared by every Pappardelle running against a repo, and
 // each of them opens and closes spaces by itself.
 test('two processes add, remove and reserve without losing updates or exceeding capacity', async () => {
-	const {daos, stateDir} = testState();
+	const {daos, stateDir} = await testState();
 	const worker = async (prefix: string) =>
 		exec(
 			process.execPath,
@@ -23,6 +23,8 @@ test('two processes add, remove and reserve without losing updates or exceeding 
 				'-e',
 				`
 import {registryAs} from ${JSON.stringify(registryUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(stateDir)}});
 const registry = registryAs(${JSON.stringify(stateDbPath(stateDir))}, 'repo', ${process.pid}, () => true);
 const keys = Array.from({length:30}, (_, i) => ${JSON.stringify(prefix)} + i);
 await Promise.all(keys.map(key => registry.add(key)));

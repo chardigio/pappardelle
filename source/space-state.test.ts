@@ -47,7 +47,7 @@ storeTest(
 );
 
 test('a write records its fields with the time of the write', async () => {
-	const s = testState({
+	const s = await testState({
 		clock: () => new Date('2026-01-02T03:04:05.678Z'),
 	});
 	await s.daos.spaceState.write('STA-200', {

@@ -11,6 +11,7 @@ import {
 } from './providers/index.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {initTmuxState} from './tmux.ts';
 import {createLogger} from './logger.ts';
 
@@ -37,6 +38,7 @@ export async function bootstrapRepo(): Promise<{
 	// Initialize per-repo state directories so state is kept separate
 	// from other repos that may also use pappardelle.
 	const repoName = getRepoName();
+	await prepareStateDb();
 	const daosByRepo = stateDaosByRepo();
 	const daos = daosByRepo(repoName);
 	initTmuxState(daos);

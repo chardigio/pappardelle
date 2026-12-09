@@ -129,7 +129,7 @@ afterAll(() => {
 tmuxTest(
 	'splits show in framed panes of their own, move between spaces and keep a dragged size',
 	async () => {
-		const state = testTmuxState({
+		const state = await testTmuxState({
 			repo: getRepoName(),
 			spaces: ['KEY-A', 'KEY-B', 'KEY-C'],
 		});

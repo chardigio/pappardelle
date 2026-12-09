@@ -9,9 +9,9 @@ const exec = promisify(execFile);
 const daosUrl = new URL('state-daos.ts', import.meta.url).href;
 
 /** A store whose clock moves a second on every write. */
-function fixture() {
+async function fixture() {
 	let seconds = 0;
-	const s = testState({
+	const s = await testState({
 		clock: () => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds++)),
 	});
 	const {db} = openStateDb(stateDbPath(s.stateDir));
@@ -52,7 +52,7 @@ const link: SpacePrLink = {
 // The rail polls every few seconds and usually learns nothing new. Rewriting
 // every space's record each time made `updatedAt` mean "last poll".
 test('a rail poll that learns nothing new writes no row', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const poll = async (first: RailStatusPatch) =>
 		f.spaceState.writeMany([
 			{key: 'STA-1', patch: first},
@@ -84,7 +84,7 @@ test('a rail poll that learns nothing new writes no row', async () => {
 });
 
 test('recording the same PR link again writes nothing', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.spaceState.addPrLink('STA-1', link);
 	const before = f.changes();
 	await f.spaceState.addPrLink('STA-1', link);
@@ -94,7 +94,7 @@ test('recording the same PR link again writes nothing', async () => {
 // A writer that read the whole record, changed its own field and wrote all
 // of it back would undo a profile saved during a rail poll.
 test('a profile write and rail polls from two processes at once all land', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const worker = async (write: string) =>
 		exec(
 			process.execPath,
@@ -103,6 +103,8 @@ test('a profile write and rail polls from two processes at once all land', async
 				'-e',
 				`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(f.stateDir)}});
 const {spaceState} = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(f.stateDir)}});
 for (let i = 1; i <= 40; i++) await ${write};
 `,

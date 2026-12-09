@@ -135,7 +135,8 @@ test('background monitor discovery does not consume the selected startup trace',
 	teardown(() => {
 		startupTrace.current = previous;
 	});
-	await testState().daos.programStatus.attach(
+	const state = await testState();
+	state.daos.programStatus.attach(
 		'background',
 		'agent-background',
 		'fixture',
@@ -740,7 +741,7 @@ test('warm switches move the agent viewer, then the companion viewer, without se
 });
 
 test('a switch and a session start use the names stored for the space', async () => {
-	const stored = testState({repo: getRepoName()});
+	const stored = await testState({repo: getRepoName()});
 	for (const key of ['TEST-A', 'TEST-HAND']) {
 		await stored.daos.spaceIdentities.record({
 			repo: getRepoName(),

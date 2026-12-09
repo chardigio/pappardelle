@@ -185,7 +185,7 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 
 			// Watch highlight requests in a real state DB to verify the bound command end-to-end.
 			const repoName = 'rex-sous-chef-fixture';
-			const state = testState({
+			const state = await testState({
 				repo: repoName,
 				stateDir: path.join(rex.dir, '.pappardelle'),
 			});

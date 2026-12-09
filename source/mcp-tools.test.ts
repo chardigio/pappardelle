@@ -155,7 +155,7 @@ test('spaces_list and space_read ask for JSON', () => {
 test('space_get maps onto space get, and all onto space list', async () => {
 	const outputs: string[] = [];
 	const errors: string[] = [];
-	const state = testState();
+	const state = await testState();
 	await state.daos.spaceIdentities.record(
 		newSpaceIdentity({
 			repo: state.repo,

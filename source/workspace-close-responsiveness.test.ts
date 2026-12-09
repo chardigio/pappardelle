@@ -36,9 +36,11 @@ setTimeout(() => {
 	const script = `
 import {killSpaceSessions, displayMessageInPaneAsync, initTmuxState} from ${JSON.stringify(tmuxUrl)};
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
 import {newSpaceIdentity} from ${JSON.stringify(new URL('space-identity.ts', import.meta.url).href)};
 import {tearDownSpace} from ${JSON.stringify(utilsUrl)};
 import {QaSimulatorCleanup} from ${JSON.stringify(simulatorUrl)};
+await prepareStateDb({stateDir: process.env.CLOSE_STATE_DIR});
 const daos = createStateDaos({repo: 'fixture', stateDir: process.env.CLOSE_STATE_DIR});
 const {registry} = daos;
 initTmuxState(daos);

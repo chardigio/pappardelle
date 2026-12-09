@@ -13,8 +13,8 @@ import {getRepoName} from './config.ts';
 
 // tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
-beforeAll(() => {
-	testTmuxState({
+beforeAll(async () => {
+	await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: getRepoName(),
 		spaces: ['BAR-1'],

@@ -21,7 +21,7 @@ async function setup(
 	withToken = true,
 	stored?: ResumeState,
 ) {
-	const s = testState();
+	const s = await testState();
 	const dao = s.daos.resumeRecords;
 	await dao.commitLaunch('k', agent, tokenHash('tok'));
 	if (stored) await dao.save('k', agent, tokenHash('tok'), stored);

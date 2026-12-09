@@ -1,7 +1,9 @@
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {openBareStateDb} from '../test/helpers/state-db.ts';
 import {thrownBy} from '../test/helpers/thrown.ts';
+import {until} from '../test/helpers/wait.ts';
 import {Database} from 'bun:sqlite';
 import {execFile} from 'node:child_process';
 import fs from 'node:fs';
@@ -15,6 +17,7 @@ import {
 	isBusyError,
 	listKnownRepos,
 	openStateDb,
+	prepareConnection,
 	stateDbPath,
 	statusSocketPath,
 	DEFAULT_STATE_DIR,
@@ -23,7 +26,7 @@ import {
 
 const run = promisify(execFile);
 
-test('a database moved into a directory of its own keeps that directory as it was, and only its files private', () => {
+test('a database moved into a directory of its own keeps that directory as it was, and only its files private', async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-db-'));
 	fs.chmodSync(dir, 0o755);
 	const dbPath = path.join(dir, 'state.db');
@@ -35,17 +38,61 @@ test('a database moved into a directory of its own keeps that directory as it wa
 		closeStateDb(dbPath);
 		fs.rmSync(dir, {recursive: true, force: true});
 	});
-	openStateDb(dbPath);
+	await openBareStateDb(dbPath);
 	// eslint-disable-next-line no-bitwise -- Permission bits.
 	expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
 	// eslint-disable-next-line no-bitwise -- Permission bits.
 	expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
 });
 
-function fixture() {
+test('a database is opened only once the process has prepared it', async () => {
+	const dir = tempDir('papp-state-unprepared-');
+	const dbPath = path.join(dir, 'state.db');
+	teardown(() => {
+		closeStateDb(dbPath);
+	});
+
+	expect(() => openStateDb(dbPath)).toThrow('before prepareStateDb');
+	expect(fs.existsSync(dbPath)).toBe(false);
+	const seen: string[] = [];
+	expect(
+		await prepareConnection(dbPath, async state => {
+			seen.push(state.path);
+		}),
+	).toStrictEqual({kind: 'prepared'});
+	expect(seen).toStrictEqual([dbPath]);
+	expect(openStateDb(dbPath).path).toBe(dbPath);
+});
+
+test('a database that could not be prepared is prepared again by the reads after it can be', async () => {
+	const dir = tempDir('papp-state-retry-');
+	const dbPath = path.join(dir, 'state.db');
+	teardown(() => {
+		closeStateDb(dbPath);
+	});
+	fs.writeFileSync(dbPath, 'not a database '.repeat(600));
+
+	const failed = await prepareConnection(dbPath, async () => {});
+	expect(failed.kind).toBe('failed');
+	expect(() => openStateDb(dbPath)).toThrow('file is not a database');
+
+	fs.rmSync(dbPath);
+	await until(
+		() => {
+			try {
+				return openStateDb(dbPath).path === dbPath;
+			} catch {
+				return false;
+			}
+		},
+		{what: 'the database to be prepared again', timeoutMs: 5000},
+	);
+});
+
+async function fixture() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-db-'));
 	const dbPath = path.join(dir, 'state.db');
-	const state = openStateDb(dbPath);
+	const state = await openBareStateDb(dbPath);
 	state.db.run(
 		'CREATE TABLE notes (file TEXT, name TEXT, body TEXT, PRIMARY KEY (file, name)) STRICT',
 	);
@@ -57,7 +104,7 @@ function fixture() {
 }
 
 test('a write waits for another writer on a timer, without holding the event loop', async () => {
-	const {state, dbPath} = fixture();
+	const {state, dbPath} = await fixture();
 	const other = new Database(dbPath);
 	other.run('BEGIN IMMEDIATE');
 	const busy = thrownBy(() => state.tryWrite(() => null));
@@ -97,7 +144,8 @@ test('two processes opening a new database at once both end up with the schema',
 	teardown(() => fs.rmSync(dir, {recursive: true, force: true}));
 	const dbPath = path.join(dir, 'state.db');
 	const script = `
-		import {openStateDb} from ${JSON.stringify(new URL('state-db.ts', import.meta.url).href)};
+		import {openStateDb, prepareConnection} from ${JSON.stringify(new URL('state-db.ts', import.meta.url).href)};
+		await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
 		const {db} = openStateDb(${JSON.stringify(dbPath)});
 		console.log(JSON.stringify({
 			tables: db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(row => row.name),
@@ -127,9 +175,9 @@ function fill(state: StateDb, commits: number): void {
 
 // SQLite checkpoints inside the commit that takes the log past 1000 pages,
 // which is two fsyncs on the thread that committed.
-test('a connection that checkpoints outside its writes never checkpoints in a commit', () => {
-	const deferred = fixture();
-	const standard = fixture();
+test('a connection that checkpoints outside its writes never checkpoints in a commit', async () => {
+	const deferred = await fixture();
+	const standard = await fixture();
 	checkpointOutsideWrites(deferred.state);
 	const size = (dbPath: string) => fs.statSync(dbPath).size;
 	const before = size(deferred.dbPath);
@@ -177,7 +225,7 @@ test('a repo is known by its rows in the database or by its directory under repo
 		closeStateDb(dbPath);
 	});
 	fs.mkdirSync(path.join(stateDir, 'repos', 'from-files'), {recursive: true});
-	const {db} = openStateDb(dbPath);
+	const {db} = await openBareStateDb(dbPath);
 	db.query(
 		`INSERT INTO spaces (repo, key, state) VALUES ('open-space', 'A-1', 'open')`,
 	).run();

@@ -1,8 +1,7 @@
 // The SQLite database that holds Pappardelle's state.
 
 import {Database} from 'bun:sqlite';
-import fs from 'node:fs';
-import {readdir} from 'node:fs/promises';
+import {appendFile, chmod, mkdir, readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
@@ -489,29 +488,100 @@ function enableWal(db: Database): void {
  * SQLite gives the -wal and -shm files the database's mode when it makes
  * them, so the file is made 0600 before SQLite opens it.
  */
-function keepPrivate(dbPath: string): void {
+async function keepPrivate(dbPath: string): Promise<void> {
 	const dir = path.dirname(dbPath);
-	fs.mkdirSync(dir, {recursive: true, mode: 0o700});
+	await mkdir(dir, {recursive: true, mode: 0o700});
 	// A database moved by PAPPARDELLE_STATE_DB may sit in a directory that
 	// isn't Pappardelle's, such as /tmp, so only the files are made private.
 	const moved = readStateEnv().dbPath;
 	if (moved === undefined || path.resolve(moved) !== path.resolve(dbPath))
-		fs.chmodSync(dir, 0o700);
-	fs.closeSync(fs.openSync(dbPath, 'a', 0o600));
-	for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
-		try {
-			fs.chmodSync(file, 0o600);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-		}
+		await chmod(dir, 0o700);
+	await appendFile(dbPath, '', {mode: 0o600});
+	await Promise.all(
+		[dbPath, `${dbPath}-wal`, `${dbPath}-shm`].map(async file => {
+			try {
+				await chmod(file, 0o600);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+			}
+		}),
+	);
+}
+
+/** How a process's preparation of one database went (`prepareConnection`). */
+export type StateDbPreparation =
+	| {kind: 'prepared'}
+	| {kind: 'failed'; error: unknown};
+
+type PreparationState =
+	| {kind: 'preparing'; done: Promise<StateDbPreparation>}
+	/** Prepared again after a failure, whose error reads still get meanwhile. */
+	| {kind: 'retrying'; done: Promise<StateDbPreparation>; error: unknown}
+	| {kind: 'prepared'}
+	| {kind: 'failed'; error: unknown; retry: () => void};
+
+const preparations = new Map<string, PreparationState>();
+
+/**
+ * Get the database at `dbPath` ready for openStateDb: make it private, open
+ * it and run `firstOpen` on the connection before anything reads it. Once a
+ * process, which awaits it before its first read. After a failure each read
+ * throws its error and starts the preparation again, so a file fixed while
+ * the process runs is read again.
+ */
+export async function prepareConnection(
+	dbPath: string,
+	firstOpen: (state: StateDb) => Promise<void>,
+): Promise<StateDbPreparation> {
+	const current = preparations.get(dbPath);
+	if (current?.kind === 'prepared') return current;
+	if (current?.kind === 'preparing') return current.done;
+	// A read started this attempt, and one that failed is tried again for a
+	// caller that waits for it.
+	if (current?.kind === 'retrying') {
+		const result = await current.done;
+		return result.kind === 'prepared'
+			? result
+			: prepareConnection(dbPath, firstOpen);
 	}
+
+	const retrying = current?.kind === 'failed';
+	const done = (async (): Promise<StateDbPreparation> => {
+		try {
+			await keepPrivate(dbPath);
+			await firstOpen(connect(dbPath));
+			preparations.set(dbPath, {kind: 'prepared'});
+			return {kind: 'prepared'};
+		} catch (error) {
+			// Info, not a warning: the stores that read it warn on screen, once
+			// each, and each read tries again while the file cannot be used.
+			if (!retrying)
+				log.info(
+					`Could not prepare the state database ${dbPath}: ${error instanceof Error ? error.message : String(error)}`,
+				);
+			preparations.set(dbPath, {
+				kind: 'failed',
+				error,
+				retry() {
+					void prepareConnection(dbPath, firstOpen);
+				},
+			});
+			return {kind: 'failed', error};
+		}
+	})();
+	preparations.set(
+		dbPath,
+		current?.kind === 'failed'
+			? {kind: 'retrying', done, error: current.error}
+			: {kind: 'preparing', done},
+	);
+	return done;
 }
 
 /** The process's connection to the database at `dbPath`, opened on first use. */
-export function openStateDb(dbPath: string): StateDb {
+function connect(dbPath: string): StateDb {
 	const existing = connections.get(dbPath);
 	if (existing) return existing;
-	keepPrivate(dbPath);
 	const db = new Database(dbPath, {create: true, strict: true});
 	try {
 		db.run(`PRAGMA busy_timeout = ${OPEN_BUSY_TIMEOUT_MS}`);
@@ -530,6 +600,36 @@ export function openStateDb(dbPath: string): StateDb {
 	const state = new StateDb(db, dbPath);
 	connections.set(dbPath, state);
 	return state;
+}
+
+/**
+ * The process's connection to the database at `dbPath`, which
+ * `prepareConnection` got ready. Throws before then, and while the
+ * preparation has failed.
+ */
+export function openStateDb(dbPath: string): StateDb {
+	const preparation = preparations.get(dbPath);
+	switch (preparation?.kind) {
+		case 'prepared': {
+			return connect(dbPath);
+		}
+
+		case 'failed': {
+			preparation.retry();
+			throw preparation.error;
+		}
+
+		case 'retrying': {
+			throw preparation.error;
+		}
+
+		case 'preparing':
+		case undefined: {
+			throw new Error(
+				`The state database ${dbPath} was opened before prepareStateDb finished`,
+			);
+		}
+	}
 }
 
 /**
@@ -607,8 +707,12 @@ export function checkpointOutsideWrites(state: StateDb): void {
 	checkpointTimers.set(state, timer);
 }
 
-/** Close and forget a connection, so a test can remove its directory. */
+/**
+ * Close and forget a connection and its preparation, so a test can remove
+ * its directory.
+ */
 export function closeStateDb(dbPath: string): void {
+	preparations.delete(dbPath);
 	const state = connections.get(dbPath);
 	if (!state) return;
 	clearInterval(checkpointTimers.get(state));

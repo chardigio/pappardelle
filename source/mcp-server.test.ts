@@ -152,7 +152,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 });
 
 test('callerHarness reads the profile the calling space runs, and a session in no space is Claude', async () => {
-	const state = testState();
+	const state = await testState();
 	await state.daos.spaceState.write('STA-1', {
 		agentProfile: {name: 'claude', isClaude: true},
 	});

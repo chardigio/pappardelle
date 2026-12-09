@@ -13,8 +13,8 @@ import {discoverWorkspaceRepositories} from './providers/workspace-repositories.
 const ok = (stdout: string) => exited(0, '', stdout);
 
 /** Stores for the repo named `workspace`, which every workspace here is in. */
-function stores() {
-	const {daos, stateDir} = testState({repo: 'workspace'});
+async function stores() {
+	const {daos, stateDir} = await testState({repo: 'workspace'});
 	const spaceStateFor = (repoName: string) => {
 		expect(repoName).toBe('workspace');
 		return daos.spaceState;
@@ -39,7 +39,7 @@ test('links a fork PR, preserves state, replaces repeated links and follows the 
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'link-pr-'));
 	teardown(() => fs.rmSync(root, {recursive: true, force: true}));
 	const workspace = path.join(root, 'workspace');
-	const {spaceState, prLinkStamp, options, discover} = stores();
+	const {spaceState, prLinkStamp, options, discover} = await stores();
 	fs.mkdirSync(workspace);
 	const git = (args: string[]) =>
 		execFileSync('git', args, {cwd: workspace, encoding: 'utf-8'}).trim();
@@ -91,7 +91,7 @@ test('links an upstream PR whose head is a fork added beside origin, and rejects
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'link-pr-upstream-'));
 	teardown(() => fs.rmSync(root, {recursive: true, force: true}));
 	const workspace = path.join(root, 'workspace');
-	const {options, discover} = stores();
+	const {options, discover} = await stores();
 	fs.mkdirSync(workspace);
 	const git = (args: string[]) =>
 		execFileSync('git', args, {cwd: workspace, encoding: 'utf-8'}).trim();
@@ -128,7 +128,7 @@ test('links an upstream PR whose head is a fork added beside origin, and rejects
 });
 
 test('GitLab nested repositories retain independent branch mappings', async () => {
-	const {spaceState, options} = stores();
+	const {spaceState, options} = await stores();
 	const calls: string[] = [];
 	const run: LinkExecutor = async (command, args, cwd) => {
 		if (command === 'glab') {
@@ -176,7 +176,7 @@ test('GitLab nested repositories retain independent branch mappings', async () =
 });
 
 test('failed verification and unrelated source repositories do not write state', async () => {
-	const {stateDir, options} = stores();
+	const {stateDir, options} = await stores();
 	const run: LinkExecutor = async command => {
 		if (command === 'gh')
 			return ok(

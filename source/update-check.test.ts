@@ -328,10 +328,10 @@ test('isLocalMode: false for a subdir of the installed location', () => {
 // checkForUpdate orchestration (no network — uses a fresh cache to avoid it)
 // ============================================================================
 
-function setupFakeInstall(installed: string): {
+async function setupFakeInstall(installed: string): Promise<{
 	projectDir: string;
 	cache: UpdateCheckDao;
-} {
+}> {
 	// Build a fake installed tree under ~/.pappardelle/repo/ (in the run's
 	// throwaway HOME) so LOCAL_MODE detection passes. git-init the fake dir so it
 	// is its own git boundary: `git describe` finds this empty (untagged) repo
@@ -348,9 +348,10 @@ function setupFakeInstall(installed: string): {
 		path.join(dir, 'package.json'),
 		JSON.stringify({name: 'pappardelle', version: installed}),
 	);
+	const state = await testState();
 	return {
 		projectDir: dir,
-		cache: testState().daos.updateCheck,
+		cache: state.daos.updateCheck,
 	};
 }
 
@@ -360,15 +361,16 @@ test('checkForUpdate: returns null when LOCAL_MODE', async () => {
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
+	const state = await testState();
 	const result = await checkForUpdate({
 		projectDir: dir,
-		cache: testState().daos.updateCheck,
+		cache: state.daos.updateCheck,
 	});
 	expect(result).toBe(null);
 });
 
 test('checkForUpdate: returns null when cache says we are up to date', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	await fake.cache.write({
 		checkedAt: Date.now(),
 		latestVersion: '0.1.0',
@@ -381,7 +383,7 @@ test('checkForUpdate: returns null when cache says we are up to date', async () 
 });
 
 test('checkForUpdate: surfaces update when cache shows a newer version', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	await fake.cache.write({
 		checkedAt: Date.now(),
 		latestVersion: 'v0.2.0',
@@ -398,7 +400,7 @@ test('checkForUpdate: surfaces update when cache shows a newer version', async (
 
 test('checkForUpdate: returns null when installed version is newer than cached', async () => {
 	// Can happen if you manually bump package.json locally.
-	const fake = setupFakeInstall('0.3.0');
+	const fake = await setupFakeInstall('0.3.0');
 	await fake.cache.write({
 		checkedAt: Date.now(),
 		latestVersion: '0.2.0',
@@ -411,7 +413,7 @@ test('checkForUpdate: returns null when installed version is newer than cached',
 });
 
 test('checkForUpdate: bypasses stale cache, calls fetchLatest, and rewrites the cache', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	const now = 1_800_000_000_000;
 	const STALE_TTL_MS = 25 * 60 * 60 * 1000;
 	await fake.cache.write({
@@ -444,7 +446,7 @@ test('checkForUpdate: bypasses stale cache, calls fetchLatest, and rewrites the 
 });
 
 test('checkForUpdate: stale cache + fetchLatest returning null does not corrupt the cache', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	const now = 1_800_000_000_000;
 	const STALE_TTL_MS = 25 * 60 * 60 * 1000;
 	const staleEntry: CacheEntry = {
@@ -479,15 +481,16 @@ test('safeCheckForUpdate: resolves to null for LOCAL_MODE', async () => {
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
+	const state = await testState();
 	const result = await safeCheckForUpdate({
 		projectDir: dir,
-		cache: testState().daos.updateCheck,
+		cache: state.daos.updateCheck,
 	});
 	expect(result).toBe(null);
 });
 
 test('safeCheckForUpdate: swallows a throwing fetchLatest and resolves to null', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	const now = 1_800_000_000_000;
 	// No cache written — orchestrator will go straight to fetchLatest.
 	const result = await safeCheckForUpdate({

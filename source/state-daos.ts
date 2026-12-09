@@ -1,7 +1,6 @@
 // The composition root for Pappardelle's stores: SQLite-backed, or for the
 // two status signals the status daemon.
 
-import {homedir} from 'node:os';
 import {SqliteAgentSessionsDao} from './agent-sessions-sqlite.ts';
 import type {ClaudeStatusDao} from './claude-status.ts';
 import {DaemonClaudeStatusDao} from './claude-status-daemon.ts';
@@ -13,7 +12,6 @@ import {
 	SqliteCompanionRequestDao,
 	SqliteCompanionWidthDao,
 } from './companion-width-sqlite.ts';
-import {getMainRepoRoot} from './config.ts';
 import type {HoldDao} from './holds.ts';
 import type {QuestionRelayDao} from './question-relays.ts';
 import {SqliteQuestionRelayDao} from './question-relays-sqlite.ts';
@@ -25,7 +23,7 @@ import {SqliteIssueMetaDao} from './issue-meta-sqlite.ts';
 import type {PrLinkStampDao} from './pr-link-stamp.ts';
 import {SqlitePrLinkStampDao} from './pr-link-stamp-sqlite.ts';
 import {createProgramStatusDao} from './program-status-daemon.ts';
-import {statusSocket, type ProgramStatusDao} from './program-status-monitor.ts';
+import type {ProgramStatusDao} from './program-status-monitor.ts';
 import type {StateColorDao} from './providers/state-color-cache.ts';
 import {SqliteStateColorDao} from './providers/state-color-cache-sqlite.ts';
 import type {RestoredSpacesDao} from './restored-spaces.ts';
@@ -45,11 +43,10 @@ import type {SpaceStateDao} from './space-state.ts';
 import {SqliteSpaceStateDao} from './space-state-sqlite.ts';
 import {
 	checkpointOutsideWrites,
-	DEFAULT_STATE_DIR,
-	stateDbPath,
+	openStateDb,
 	statusSocketPath,
 } from './state-db.ts';
-import {openImportedStateDb} from './state-import.ts';
+import {placeOf, type StatePlace} from './state-prepare.ts';
 import {StatusClient} from './status-client.ts';
 import type {TuiMarkerDao} from './tui-marker.ts';
 import {SqliteTuiMarkerDao} from './tui-marker-sqlite.ts';
@@ -97,36 +94,22 @@ export type StateDaos = {
 	disconnectStatusDaemon(): void;
 };
 
-export type StateDaoOptions = {
+export type StateDaoOptions = StatePlace & {
 	repo: string;
-	/** Where the state files and the database live. */
-	stateDir?: string;
 	/** The time recorded on a write. */
 	clock?: () => Date;
-	/** The home whose `~/.worktrees` holds the spaces idow creates. */
-	home?: string;
-	/** The environment that names the inner tmux socket. */
-	env?: NodeJS.ProcessEnv;
-	/** The main checkout's root. Throws outside a git checkout. */
-	mainRoot?: () => string;
 };
 
 export function createStateDaos(options: StateDaoOptions): StateDaos {
 	const {repo} = options;
-	const stateDir = options.stateDir ?? DEFAULT_STATE_DIR;
-	const identityDefaults: IdentityDefaults = {
-		repo,
-		home: options.home ?? homedir(),
-		socket: statusSocket(options.env),
-		mainRoot: options.mainRoot ?? getMainRepoRoot,
-	};
+	const {stateDir, dbPath, identity} = placeOf(options);
+	const identityDefaults: IdentityDefaults = {repo, ...identity};
 	const clock = options.clock ?? (() => new Date());
-	const dbPath = stateDbPath(options.stateDir);
-	// Applied when a store first opens the connection, so that asking for it
-	// does not open a database nothing has used yet.
+	// Applied when a store opens the connection, so a database that could not
+	// be prepared yet gets it once it can.
 	let checkpointsDeferred = false;
 	const openDb = () => {
-		const state = openImportedStateDb(dbPath, stateDir, identityDefaults);
+		const state = openStateDb(dbPath);
 		if (checkpointsDeferred) checkpointOutsideWrites(state);
 		return state;
 	};

@@ -10,6 +10,7 @@ import {
 	type SpaceIdentityDao,
 } from '../../source/space-identity.ts';
 import {createStateDaos, type StateDaos} from '../../source/state-daos.ts';
+import {prepareStateDb} from '../../source/state-prepare.ts';
 import {
 	closeStateDb,
 	openStateDb,
@@ -34,7 +35,7 @@ export type TestState = {
  * from this process, so nothing the test reads or sends status through
  * starts a daemon.
  */
-export function testState(
+export async function testState(
 	options: {
 		repo?: string;
 		/** A directory to keep the state in, in place of a new temp directory. */
@@ -47,21 +48,21 @@ export function testState(
 		/** Where to undo it, for state a whole file shares; the test's end by default. */
 		cleanup?: Cleanup;
 	} = {},
-): TestState {
+): Promise<TestState> {
 	const cleanup = options.cleanup ?? teardown;
 	const repo = options.repo ?? 'repo';
 	const stateDir =
 		options.stateDir ?? fs.realpathSync(fs.mkdtempSync(stateDirPrefix()));
 	fs.mkdirSync(stateDir, {recursive: true});
 	serveTestHub(statusSocketPath(stateDir), cleanup);
-	const daos = createStateDaos({
-		repo,
+	const place = {
 		stateDir,
-		clock: options.clock,
 		home: options.home,
 		env: options.env,
 		mainRoot: options.mainRoot,
-	});
+	};
+	await prepareStateDb(place);
+	const daos = createStateDaos({repo, clock: options.clock, ...place});
 	cleanup(() => {
 		daos.disconnectStatusDaemon();
 		closeStateDb(stateDbPath(stateDir));
@@ -151,10 +152,10 @@ export async function writeClaudeStatus(
 }
 
 /** `testState`, also handed to tmux.ts for the functions that read stores. */
-export function testTmuxState(
+export async function testTmuxState(
 	options: Parameters<typeof testState>[0] = {},
-): TestState {
-	const state = testState(options);
+): Promise<TestState> {
+	const state = await testState(options);
 	initTmuxState(state.daos);
 	return state;
 }
@@ -189,7 +190,7 @@ export async function testTmuxSpaces(
 	keys: readonly string[],
 	cleanup?: Cleanup,
 ): Promise<TestState> {
-	const state = testTmuxState({repo, cleanup});
+	const state = await testTmuxState({repo, cleanup});
 	await recordIdentities(state, keys);
 	return state;
 }

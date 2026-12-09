@@ -10,8 +10,8 @@ import {lookUpWorktree} from './tmux.ts';
 
 const stateTeardowns: Array<() => unknown> = [];
 let state: TestState;
-beforeAll(() => {
-	state = testTmuxState({cleanup: fn => stateTeardowns.push(fn)});
+beforeAll(async () => {
+	state = await testTmuxState({cleanup: fn => stateTeardowns.push(fn)});
 });
 afterAll(async () => {
 	for (const step of stateTeardowns.reverse()) await step();

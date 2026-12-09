@@ -240,7 +240,7 @@ test('a monitor sends its latest snapshot again to a daemon that replaced the fi
 });
 
 test('a snapshot published after the lease was revoked is not sent', async () => {
-	const state = testState();
+	const state = await testState();
 	const socketPath = statusSocketPath(state.stateDir);
 	const rail = await subscribeRaw(socketPath, 'repo');
 	const h = testPublisher(socketPath);
@@ -262,7 +262,7 @@ test('a snapshot published after the lease was revoked is not sent', async () =>
 });
 
 test('a snapshot that reaches the daemon after its space was forgotten is dropped', async () => {
-	const state = testState();
+	const state = await testState();
 	const socketPath = statusSocketPath(state.stateDir);
 	const rail = await subscribeRaw(socketPath, 'repo');
 	let closed = false;
@@ -289,7 +289,7 @@ test('a snapshot that reaches the daemon after its space was forgotten is droppe
 // connections, so the daemon can take the forget first even when the monitor
 // checked its lease before the close.
 test('a snapshot that reaches the daemon on another connection after its space was forgotten is not kept', async () => {
-	const state = testState();
+	const state = await testState();
 	const socketPath = statusSocketPath(state.stateDir);
 	const rail = await subscribeRaw(socketPath, 'repo');
 	grantLease(state, target);
@@ -548,7 +548,7 @@ tmuxTest(
 );
 
 test("an attach that starts no monitor deletes the monitor's token file", async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.programStatus;
 	expect(dao).toBeInstanceOf(DaemonProgramStatusDao);
 	const tokenFile = path.join(

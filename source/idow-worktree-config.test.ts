@@ -12,6 +12,7 @@ import {stringify} from 'yaml';
 import {repoNameFromGitCommonDir} from './config.ts';
 import {newSpaceIdentity, protectedSessionNames} from './space-identity.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 import {
 	cleanupOrphanedInnerSessions,
@@ -37,7 +38,8 @@ test('idow creates and reopens real worktrees in the main repository namespace',
 	expect(args.includes('--agent-launch-flags\n--model linked-model\n')).toBe(
 		true,
 	);
-	expect(idowState(fixture).daos.spaceState.read('test-abc')).not.toBe(null);
+	const state = await idowState(fixture);
+	expect(state.daos.spaceState.read('test-abc')).not.toBe(null);
 	const reopened = await fixture.run();
 	expect(
 		reopened.includes(`Worktree exists: ${fixture.workspace}`),
@@ -188,12 +190,9 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		).trim(),
 	);
 	const stateDir = path.join(fixture.home, '.pappardelle');
-	const daos = createStateDaos({
-		repo,
-		stateDir,
-		home: fixture.home,
-		mainRoot: () => fixture.main,
-	});
+	const place = {stateDir, home: fixture.home, mainRoot: () => fixture.main};
+	await prepareStateDb(place);
+	const daos = createStateDaos({repo, ...place});
 	teardown(() => {
 		daos.disconnectStatusDaemon();
 		closeStateDb(stateDbPath(stateDir));
@@ -225,7 +224,7 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 
 test('idow opens a space in the worktree the stores name', async () => {
 	const fixture = setup();
-	const {daos} = idowState(fixture);
+	const {daos} = await idowState(fixture);
 	const stored = path.join(fixture.home, 'elsewhere', 'login');
 	await daos.spaceIdentities.record(
 		newSpaceIdentity({
@@ -445,7 +444,7 @@ test('an explicit profile pick on an existing space is persisted and reused', as
 			profiles: {other: {display_name: 'Other', agent_profile: 'codex'}},
 		}),
 	);
-	const {daos} = idowState(fixture);
+	const {daos} = await idowState(fixture);
 	const persisted = () => daos.spaceState.read('test-abc')?.profile;
 	const agentCommand = () => {
 		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');

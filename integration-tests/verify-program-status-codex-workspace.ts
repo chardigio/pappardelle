@@ -15,6 +15,7 @@ import path from 'node:path';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import type {ProgramStatusSnapshot} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {subscribeRaw} from '../test/helpers/status-daemon.ts';
 import {untilSeen} from './program-status-harness.ts';
 
@@ -204,6 +205,7 @@ profiles:
 		.split('\n')
 		.find(name => name.startsWith('agent-'));
 	assert.ok(agent);
+	await prepareStateDb({stateDir});
 	assert.equal(
 		createStateDaos({repo: path.basename(repo), stateDir}).spaceState.read(
 			'main',

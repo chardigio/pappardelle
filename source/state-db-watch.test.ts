@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {closeStateDb, openStateDb} from './state-db.ts';
+import {openBareStateDb} from '../test/helpers/state-db.ts';
+import {closeStateDb} from './state-db.ts';
 import {
 	onStateDbChange,
 	ringStateBell,
@@ -17,10 +18,10 @@ const run = promisify(execFile);
 const moduleUrl = (name: string) =>
 	JSON.stringify(new URL(name, import.meta.url).href);
 
-function fixture() {
+async function fixture() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-state-watch-'));
 	const dbPath = path.join(dir, 'state.db');
-	const state = openStateDb(dbPath);
+	const state = await openBareStateDb(dbPath);
 	state.db.run('CREATE TABLE marks (name TEXT PRIMARY KEY) STRICT');
 	teardown(() => {
 		closeStateDb(dbPath);
@@ -46,12 +47,13 @@ async function changed(dbPath: string, ms: number): Promise<boolean> {
 }
 
 test("another process's write reaches a listener well inside the poll interval", async () => {
-	const {dbPath} = fixture();
+	const {dbPath} = await fixture();
 	const seen = changed(dbPath, 1500);
 	await run(process.execPath, [
 		'--input-type=module',
 		'-e',
-		`import {openStateDb} from ${moduleUrl('state-db.ts')};
+		`import {openStateDb, prepareConnection} from ${moduleUrl('state-db.ts')};
+		await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
 		const state = openStateDb(${JSON.stringify(dbPath)});
 		await state.write(() => state.db.run("INSERT INTO marks VALUES ('child')"));`,
 	]);
@@ -59,7 +61,7 @@ test("another process's write reaches a listener well inside the poll interval",
 });
 
 test("this process's own write reaches its listeners", async () => {
-	const {dbPath, state} = fixture();
+	const {dbPath, state} = await fixture();
 	// Past the 2-second fallback poll: macOS can report the bell later.
 	const seen = changed(dbPath, 3000);
 	await state.write(() => state.db.run("INSERT INTO marks VALUES ('own')"));
@@ -67,7 +69,7 @@ test("this process's own write reaches its listeners", async () => {
 });
 
 test('a commit that rang no bell is still found by the poll', async () => {
-	const {dbPath} = fixture();
+	const {dbPath} = await fixture();
 	const seen = changed(dbPath, 4000);
 	await run(process.execPath, [
 		'--input-type=module',
@@ -79,7 +81,7 @@ test('a commit that rang no bell is still found by the poll', async () => {
 });
 
 test('a transaction that changes no rows rings nothing', async () => {
-	const {dbPath, state} = fixture();
+	const {dbPath, state} = await fixture();
 	const seen = changed(dbPath, 300);
 	await state.write(() =>
 		state.db.run("DELETE FROM marks WHERE name = 'absent'"),
@@ -88,7 +90,7 @@ test('a transaction that changes no rows rings nothing', async () => {
 });
 
 test('a process that exits while its bell is being written still rings', async () => {
-	const {dbPath} = fixture();
+	const {dbPath} = await fixture();
 	const bell = stateBellPath(dbPath);
 	// A bell nobody reads yet holds the write open until this test reads it.
 	await run('mkfifo', [bell]);
@@ -97,7 +99,8 @@ test('a process that exits while its bell is being written still rings', async (
 			process.execPath,
 			'--input-type=module',
 			'-e',
-			`import {openStateDb} from ${moduleUrl('state-db.ts')};
+			`import {openStateDb, prepareConnection} from ${moduleUrl('state-db.ts')};
+			await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
 			const state = openStateDb(${JSON.stringify(dbPath)});
 			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('quick')"));
 			await Bun.sleep(50);
@@ -124,7 +127,7 @@ test('a process that exits while its bell is being written still rings', async (
 });
 
 test('a commit made while the bell is being rung rings it again after', async () => {
-	const {dbPath} = fixture();
+	const {dbPath} = await fixture();
 	teardown(() => {
 		setSystemTime();
 	});

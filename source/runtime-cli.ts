@@ -26,6 +26,7 @@ import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import {stateDbPath} from './state-db.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 
 type Runtimes = {
 	backend: TerminalBackendName;
@@ -242,9 +243,13 @@ if (verb) {
 	const backend = backendNameOrExit(await resolveBackend(process.env));
 	process.exitCode = await verb(args, {
 		backend,
-		runtime: async repo =>
-			createBackend(backend, await processBackendDeps(createStateDaos({repo})))
-				.runtime,
+		async runtime(repo) {
+			await prepareStateDb();
+			return createBackend(
+				backend,
+				await processBackendDeps(createStateDaos({repo})),
+			).runtime;
+		},
 	}).catch((error: unknown) => {
 		if (isParseArgsError(error)) return usage(`${name}: ${error.message}`);
 		console.error(

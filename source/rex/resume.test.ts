@@ -24,11 +24,11 @@ const space: SpaceRef = {repo: 'r', key: 'K-1'};
 const agent: ResumePane = {kind: 'agent'};
 const place = {server: null, sessionId: null, blockId: null};
 
-function setup(
+async function setup(
 	wrap?: (client: RexClient, rex: ReturnType<typeof fakeRex>) => RexClient,
 ) {
 	const rex = fakeRex();
-	const {daos} = testState();
+	const {daos} = await testState();
 	const panes = new ResumePanes(daos);
 	const cwd = tempDir('rex-resume-');
 	const runtime = rexRuntime({
@@ -110,7 +110,7 @@ function setup(
 }
 
 test('a pane Rex brought back as a shell starts again, restoring its record once', async () => {
-	const t = setup();
+	const t = await setup();
 	expect(await t.runtime.ensureAgent(space, t.start)).toEqual({
 		kind: 'started',
 	});
@@ -144,13 +144,13 @@ test('a pane Rex brought back as a shell starts again, restoring its record once
 });
 
 test('the pane keeps the token Rex gave it', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	expect(t.blockOf('agent · K-1').command.at(-1)).toBe('1');
 });
 
 test('a pane Rex restored with its program running is kept, and its records from before are used up', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	t.report('agent · K-1', [t.record(['agent-cli', '--resume', 'abc'])]);
 	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
@@ -168,7 +168,7 @@ test('a pane Rex restored with its program running is kept, and its records from
 });
 
 test("a record Rex drops, or a block whose shell exits, takes the pane's records with it", async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	t.report('agent · K-1', [t.record(['agent-cli'])]);
 	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
@@ -190,7 +190,7 @@ test("a record Rex drops, or a block whose shell exits, takes the pane's records
 });
 
 test("a replaced block's late report does not land on the pane that replaced it", async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureCompanion(space, t.start);
 	const old = t.blockOf('companion');
 	const panes = t.runtime.companionPanes;
@@ -216,7 +216,7 @@ test("a replaced block's late report does not land on the pane that replaced it"
 });
 
 test('a report made before the launch was committed is kept', async () => {
-	const t = setup((client, rex) => ({
+	const t = await setup((client, rex) => ({
 		...client,
 		call: (async (method, args, options) => {
 			const result = await client.call(method, args, options);
@@ -244,7 +244,7 @@ test('a report made before the launch was committed is kept', async () => {
 });
 
 test('a split opened with companion run comes back after a restart, restoring its record, until it is closed', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureCompanion(space, t.start);
 	const panes = t.runtime.companionPanes;
 	expect(
@@ -346,7 +346,7 @@ test('restart --hard keeps the records and stored splits of the spaces it takes 
 });
 
 test('a record whose directory is gone restores nothing', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	t.report('agent · K-1', [t.record(['agent-cli'], '/nonexistent/dir')]);
 	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
@@ -356,7 +356,7 @@ test('a record whose directory is gone restores nothing', async () => {
 });
 
 test('a report Rex holds for a block it restored running its program is kept when the rail connects', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	const block = t.blockOf('agent · K-1');
 	t.restart([block.block_id], () => {
@@ -367,7 +367,7 @@ test('a report Rex holds for a block it restored running its program is kept whe
 });
 
 test('what Rex says about a restored shell does not replace the copy its pane restores', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	t.report('agent · K-1', [t.record(['agent-cli', '--resume', 'abc'])]);
 	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
@@ -386,7 +386,7 @@ test('what Rex says about a restored shell does not replace the copy its pane re
 });
 
 test('a restored shell the user already exited still restores its pane', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	t.report('agent · K-1', [t.record(['agent-cli', '--resume', 'abc'])]);
 	await until(() => t.kept(agent).length === 1, {what: 'the mirrored record'});
@@ -403,7 +403,7 @@ test('a restored shell the user already exited still restores its pane', async (
 });
 
 test('a restored shell that will not close is not started a second time', async () => {
-	const t = setup((client, rex) => ({
+	const t = await setup((client, rex) => ({
 		...client,
 		call: (async (method, args, options) => {
 			const blocks = [...rex.sessions.values()].flatMap(session => [
@@ -436,7 +436,7 @@ test('a restored shell that will not close is not started a second time', async 
 
 test('a report that lands while the launch reads its records is kept', async () => {
 	let reported = false;
-	const t = setup((client, rex) => ({
+	const t = await setup((client, rex) => ({
 		...client,
 		call: (async (method, args, options) => {
 			const result = await client.call(method, args, options);
@@ -468,7 +468,7 @@ test('a report that lands while the launch reads its records is kept', async () 
 });
 
 test('the spaces a Rex restart took down are given once to start again, whichever process closed their shells', async () => {
-	const t = setup();
+	const t = await setup();
 	const other: SpaceRef = {repo: 'r', key: 'K-2'};
 	await t.runtime.ensureAgent(space, t.start);
 	await t.runtime.ensureAgent(other, t.start);
@@ -489,7 +489,7 @@ test('the spaces a Rex restart took down are given once to start again, whicheve
 });
 
 test('a stored split Rex brought back as a shell starts again beside a companion Rex kept running', async () => {
-	const t = setup();
+	const t = await setup();
 	const companion = t.runtime.companionPanes;
 	await t.runtime.ensureCompanion(space, t.start);
 	expect(await seedCompanionSplits(companion, space, async () => [])).toEqual({

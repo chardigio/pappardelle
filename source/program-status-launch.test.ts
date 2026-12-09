@@ -127,10 +127,12 @@ function fixture(python: boolean, staleNode = false) {
 import {execFileSync} from 'node:child_process';
 import {agentStartPolicy, ensureAgentSession, initTmuxState} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/tmux.ts')).href)};
 import {createStateDaos} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-daos.ts')).href)};
+import {prepareStateDb} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/state-prepare.ts')).href)};
 import {buildSpawnEnv} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/spawn-env.ts')).href)};
 import {newSpaceIdentity} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/space-identity.ts')).href)};
 import {statusSocket} from ${JSON.stringify(Bun.pathToFileURL(path.join(project, 'source/program-status-monitor.ts')).href)};
 const profile = ${JSON.stringify(profile)};
+await prepareStateDb({stateDir: ${JSON.stringify(stateDir)}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(stateDir)}});
 initTmuxState(daos);
 await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: statusSocket()}));

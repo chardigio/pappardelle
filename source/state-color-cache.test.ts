@@ -34,8 +34,8 @@ storeTest('a cache with nothing stored knows no colors', s => {
 
 // Each running Pappardelle remembers the colors it loaded at startup. Two
 // of them learning different colors must not undo each other.
-test('a color update writes its own row and leaves the others', () => {
-	const {daos, stateDir} = testState();
+test('a color update writes its own row and leaves the others', async () => {
+	const {daos, stateDir} = await testState();
 	const rows = () =>
 		openStateDb(stateDbPath(stateDir))
 			.db.query<
@@ -56,8 +56,8 @@ test('a color update writes its own row and leaves the others', () => {
 	]);
 });
 
-test('each repo has colors of its own', () => {
-	const {stateDir} = testState();
+test('each repo has colors of its own', async () => {
+	const {stateDir} = await testState();
 	const repoA = createStateDaos({repo: 'repo-a', stateDir});
 	const repoB = createStateDaos({repo: 'repo-b', stateDir});
 	new StateColorCache(repoA.stateColors).update('Done', '#aaa');

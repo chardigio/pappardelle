@@ -8,6 +8,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {until} from '../test/helpers/wait.ts';
 import {restartRepo, type RestartCommandDeps} from './restart-command.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 import {defaultServerTmuxEnv, defaultServerTmuxRunner} from './tmux.ts';
 import {shellQuote} from './shell-quote.ts';
@@ -65,6 +66,7 @@ tmuxTest(
 		});
 
 		const repoStateRoot = join(dir, 'repos');
+		await prepareStateDb({stateDir: dir});
 		const daosFor = stateDaosByRepo({stateDir: dir});
 		const stub = join(dir, 'stub-tui.mjs');
 		writeFileSync(
@@ -72,6 +74,8 @@ tmuxTest(
 			`import {createStateDaos} from ${JSON.stringify(
 				new URL('state-daos.ts', import.meta.url).href,
 			)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(dir)}});
 await createStateDaos({repo: 'itest', stateDir: ${JSON.stringify(dir)}}).tuiMarker.write({pid: process.pid, cliPath: process.argv[1], sha: 'stub', paneId: process.env.TMUX_PANE, startedAt: Date.now()});
 setInterval(() => {}, 1000);`,
 		);

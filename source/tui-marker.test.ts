@@ -70,7 +70,7 @@ storeTest("one repo's marker is not another's", async state => {
 // `pappardelle restart` waits in one process for the marker the TUI writes
 // in another.
 test('a marker written by another process is read here', async () => {
-	const state = testState();
+	const state = await testState();
 	await exec(
 		process.execPath,
 		[
@@ -78,6 +78,8 @@ test('a marker written by another process is read here', async () => {
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(state.stateDir)}});
 await createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}}).tuiMarker.write(${JSON.stringify(marker)});
 `,
 		],

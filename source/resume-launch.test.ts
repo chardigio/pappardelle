@@ -32,7 +32,7 @@ const restored = (launch: PaneLaunch) =>
 		: undefined;
 
 async function withRecords(...records: ResumeRecord[]) {
-	const s = testState();
+	const s = await testState();
 	const deps = {
 		dao: s.daos.resumeRecords,
 		repo: 'repo',

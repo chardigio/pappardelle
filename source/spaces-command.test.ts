@@ -32,7 +32,7 @@ const REPO = 'test-repo';
 
 const states = new Map<string, TestState>();
 
-function tempHome(options: {clock?: () => Date} = {}): string {
+async function tempHome(options: {clock?: () => Date} = {}): Promise<string> {
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-spaces-'));
 	teardown(() => {
 		states.delete(home);
@@ -40,7 +40,7 @@ function tempHome(options: {clock?: () => Date} = {}): string {
 	});
 	states.set(
 		home,
-		testState({
+		await testState({
 			repo: REPO,
 			stateDir: path.join(home, '.pappardelle'),
 			home,
@@ -134,7 +134,7 @@ async function gather(
 }
 
 test('a registry that cannot be read reports the failure and its cause, not that there are no spaces', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const report = await gatherSpaces({
 		repoName: REPO,
 		...spacesDeps(home),
@@ -155,7 +155,7 @@ test('a registry that cannot be read reports the failure and its cause, not that
 });
 
 test('a runtime that cannot be asked about the agents is said, in the report and the text, not read as none running', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = Date.now();
 	await openSpaces(home, ['STA-100']);
 	await writeStatus(home, statusKey('STA-100'), {
@@ -186,7 +186,7 @@ test('a runtime that cannot be asked about the agents is said, in the report and
 });
 
 test('status is what the hook last recorded, however old', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = Date.now();
 	await openSpaces(home, ['STA-100', 'STA-200']);
 	await writeStatus(home, statusKey('STA-100'), {
@@ -208,7 +208,7 @@ test('status is what the hook last recorded, however old', async () => {
 });
 
 test('another repo with a space of the same key does not supply its status', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-1']);
 	await writeStatus(home, statusKey('STA-1', 'other-repo'), {
 		status: 'waiting_for_approval',
@@ -225,7 +225,9 @@ test('another repo with a space of the same key does not supply its status', asy
 });
 
 test('metadata, rail state and the newest PR link are included', async () => {
-	const home = tempHome({clock: () => new Date('2026-04-21T05:00:00.000Z')});
+	const home = await tempHome({
+		clock: () => new Date('2026-04-21T05:00:00.000Z'),
+	});
 	const daos = stores(home);
 	await openSpaces(home, ['STA-350']);
 	await daos.issueMeta.markCreated('STA-350');
@@ -258,7 +260,7 @@ test('metadata, rail state and the newest PR link are included', async () => {
 });
 
 test('rail fields are absent for a space with no stored state', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-360']);
 	for (const space of await gather(home)) {
 		expect('pipeline' in space).toBe(false);
@@ -273,7 +275,7 @@ test('rail fields are absent for a space with no stored state', async () => {
 test('the report is what the polls left, timed by the last change', async () => {
 	const report = async () => {
 		let now = '2026-04-21T05:00:00.000Z';
-		const home = tempHome({clock: () => new Date(now)});
+		const home = await tempHome({clock: () => new Date(now)});
 		const daos = stores(home);
 		await openSpaces(home, ['NEW-1', 'OLD-2', 'IDLE-3']);
 		await daos.issueMeta.markCreated('NEW-1');
@@ -342,7 +344,7 @@ test('the report is what the polls left, timed by the last change', async () => 
 });
 
 test('a session belongs to the space whose stored worktree holds it', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const worktree = path.join(home, 'checkouts', 'login');
 	await stores(home).spaceIdentities.record({
 		repo: REPO,
@@ -364,7 +366,7 @@ test('a session belongs to the space whose stored worktree holds it', async () =
 });
 
 test('sessions match on the full worktree prefix and the newest wins', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-400', 'STA-500']);
 	const sessions = path.join(home, '.claude', 'sessions');
 	writeJson(path.join(sessions, 'stale.json'), {
@@ -388,7 +390,7 @@ test('sessions match on the full worktree prefix and the newest wins', async () 
 });
 
 test('a session file that cannot be read does not hide the sessions beside it', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-400']);
 	const sessions = path.join(home, '.claude', 'sessions');
 	writeJson(path.join(sessions, 'half-written.json'), '{"pid": 11111, "cwd"');
@@ -402,7 +404,7 @@ test('a session file that cannot be read does not hide the sessions beside it', 
 });
 
 test('the newest top-level jsonl is the conversation log', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-800']);
 	const encoded = `${home}/.worktrees/${REPO}/STA-800`
 		.replaceAll('/', '-')
@@ -418,7 +420,7 @@ test('the newest top-level jsonl is the conversation log', async () => {
 });
 
 test('spaces sort by last update and carry tmux session names', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = Date.now();
 	await openSpaces(home, ['STA-OLD', 'STA-NEW', 'a.b_c']);
 	const status = async (key: string, ago: number) =>
@@ -438,7 +440,7 @@ test('spaces sort by last update and carry tmux session names', async () => {
 });
 
 test('titles come from the tracker, and null when it fails or is slow', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-1']);
 	const [found] = await gather(home, {
 		fetchTitles: async () => new Map([['STA-1', 'Fix auth']]),
@@ -477,7 +479,7 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 test('the git summary counts commits ahead of main and the diff since the branch point', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const repo = path.join(home, 'repo');
 	fs.mkdirSync(repo);
 	git(repo, 'init', '-q', '-b', 'main');
@@ -554,7 +556,7 @@ test('text output puts one space per line with its flags', () => {
 });
 
 test('an agent still reporting under the bare status name is read until it reports under the qualified one', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	await openSpaces(home, ['STA-1']);
 	await writeStatus(home, 'STA-1', {
 		status: 'processing',
@@ -631,7 +633,7 @@ async function setupOscSpaces(
 }
 
 test('OSC program status reports Claude-vocabulary status and minutesAgo for agy and Codex spaces without Claude hooks', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = 1_700_000_600_000;
 	const osc = await setupOscSpaces(home, [
 		{
@@ -704,7 +706,7 @@ test('OSC program status reports Claude-vocabulary status and minutesAgo for agy
 });
 
 test('non-authoritative OSC snapshots fall back to Claude hook or no_status', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = 1_700_000_000_000;
 	const osc = await setupOscSpaces(home, [
 		{
@@ -736,7 +738,7 @@ test('non-authoritative OSC snapshots fall back to Claude hook or no_status', as
 });
 
 test('agy and Codex spaces ignore leftover Claude hook status and Claude session files', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = 1_700_000_000_000;
 	const daos = stores(home);
 	await openSpaces(home, ['AGY-SWITCHED', 'CODEX-SWITCHED']);
@@ -774,7 +776,7 @@ test('agy and Codex spaces ignore leftover Claude hook status and Claude session
 });
 
 test('agy spaces expose their transcript as conversationLog and never fall back to stale Claude logs', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = 1_700_000_000_000;
 	const daos = stores(home);
 	await openSpaces(home, ['AGY-WITH-LOG', 'AGY-NO-LOG']);
@@ -820,7 +822,7 @@ test('agy spaces expose their transcript as conversationLog and never fall back 
 });
 
 test('exited OSC snapshots and dead panes report ended, and Claude ended/compacting hooks win over OSC', async () => {
-	const home = tempHome();
+	const home = await tempHome();
 	const now = 1_700_000_000_000;
 	const osc = await setupOscSpaces(home, [
 		{

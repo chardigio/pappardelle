@@ -5,7 +5,9 @@ import {testState} from '../test/helpers/state.ts';
 import {resolveSpaceEmoji, resolveSpaceProfileName} from './space-emoji.ts';
 
 test('the rail emoji honors saved profiles and backfills without dropping other state', async () => {
-	const {spaceState} = testState().daos;
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			a: {display_name: 'A', emoji: '🅰️'},
@@ -35,7 +37,9 @@ test('the rail emoji honors saved profiles and backfills without dropping other 
 // ============================================================================
 
 test('reads persisted profile and returns its emoji directly', async () => {
-	const {spaceState} = testState().daos;
+	const {
+		daos: {spaceState},
+	} = await testState();
 	await spaceState.write('STA-1', {profile: 'pappardelle'});
 	const config = testConfig({
 		profiles: {pappardelle: {display_name: 'Pappardelle', emoji: '🍝'}},
@@ -51,7 +55,9 @@ test('reads persisted profile and returns its emoji directly', async () => {
 });
 
 test('persisted profile takes precedence over a cached-issue project match', async () => {
-	const {spaceState} = testState().daos;
+	const {
+		daos: {spaceState},
+	} = await testState();
 	await spaceState.write('STA-1', {profile: 'a'});
 	const config = testConfig({
 		profiles: {
@@ -76,8 +82,10 @@ test('persisted profile takes precedence over a cached-issue project match', asy
 // next call (and every call after) reads the same single source of truth.
 // ============================================================================
 
-test('backfills persisted profile from cached-issue project match', () => {
-	const {spaceState} = testState().daos;
+test('backfills persisted profile from cached-issue project match', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			pappardelle: {
@@ -97,8 +105,10 @@ test('backfills persisted profile from cached-issue project match', () => {
 	expect(spaceState.read('STA-2')?.profile).toBe('pappardelle');
 });
 
-test('after backfill, subsequent calls resolve emoji without needing the cached issue', () => {
-	const {spaceState} = testState().daos;
+test('after backfill, subsequent calls resolve emoji without needing the cached issue', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			pappardelle: {
@@ -128,9 +138,11 @@ test('after backfill, subsequent calls resolve emoji without needing the cached 
 
 test('does not re-write space-state when profile is already persisted', async () => {
 	let seconds = 0;
-	const {spaceState} = testState({
+	const {
+		daos: {spaceState},
+	} = await testState({
 		clock: () => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds++)),
-	}).daos;
+	});
 	await spaceState.write('STA-3', {profile: 'pappardelle'});
 	const before = spaceState.read('STA-3');
 	const config = testConfig({
@@ -149,8 +161,10 @@ test('does not re-write space-state when profile is already persisted', async ()
 	expect(spaceState.read('STA-3')).toStrictEqual(before);
 });
 
-test('does not persist when cached-issue project does not match any profile', () => {
-	const {spaceState} = testState().daos;
+test('does not persist when cached-issue project does not match any profile', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			pappardelle: {
@@ -169,8 +183,10 @@ test('does not persist when cached-issue project does not match any profile', ()
 	expect(spaceState.read('STA-4')).toBe(null);
 });
 
-test('does not persist when cached issue is null', () => {
-	const {spaceState} = testState().daos;
+test('does not persist when cached issue is null', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {pappardelle: {display_name: 'P', emoji: '🍝'}},
 	});
@@ -191,7 +207,9 @@ test('does not persist when cached issue is null', () => {
 // ============================================================================
 
 test('persisted profile that no longer exists in config returns blank slot, not a cached-issue fallthrough', async () => {
-	const {spaceState} = testState().daos;
+	const {
+		daos: {spaceState},
+	} = await testState();
 	await spaceState.write('STA-8', {profile: 'deleted_profile'});
 	const config = testConfig({
 		profiles: {
@@ -217,8 +235,10 @@ test('persisted profile that no longer exists in config returns blank slot, not 
 // emoji column so they line up with emoji-bearing siblings.
 // ============================================================================
 
-test('returns blank slot when no profile resolves and any sibling has emoji', () => {
-	const {spaceState} = testState().daos;
+test('returns blank slot when no profile resolves and any sibling has emoji', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			a: {display_name: 'A', emoji: '🎸'},
@@ -235,8 +255,10 @@ test('returns blank slot when no profile resolves and any sibling has emoji', ()
 	).toBe('');
 });
 
-test('returns blank slot when issueKey is undefined (main worktree) and a sibling has emoji', () => {
-	const {spaceState} = testState().daos;
+test('returns blank slot when issueKey is undefined (main worktree) and a sibling has emoji', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {a: {display_name: 'A', emoji: '🎸'}},
 	});
@@ -255,8 +277,10 @@ test('returns blank slot when issueKey is undefined (main worktree) and a siblin
 // even though backfill still writes the profile name (it's harmless metadata).
 // ============================================================================
 
-test('emoji-free config returns undefined for every signal combination', () => {
-	const {spaceState} = testState().daos;
+test('emoji-free config returns undefined for every signal combination', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			a: {display_name: 'A', tracker_projects: ['Project A']},
@@ -286,8 +310,10 @@ test('emoji-free config returns undefined for every signal combination', () => {
 // loads with config: null and downstream lookups must not crash or write.
 // ============================================================================
 
-test('null config returns undefined and does not persist anything', () => {
-	const {spaceState} = testState().daos;
+test('null config returns undefined and does not persist anything', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	expect(
 		resolveSpaceEmoji({
 			config: null,
@@ -306,7 +332,9 @@ test('null config returns undefined and does not persist anything', () => {
 // ============================================================================
 
 test('resolveSpaceProfileName returns the persisted profile', async () => {
-	const {spaceState} = testState().daos;
+	const {
+		daos: {spaceState},
+	} = await testState();
 	await spaceState.write('STA-20', {profile: 'backend'});
 	const config = testConfig({
 		profiles: {backend: {display_name: 'Backend'}},
@@ -324,7 +352,9 @@ test('resolveSpaceProfileName returns the persisted profile', async () => {
 test('resolveSpaceProfileName prefers the persisted profile over a project match', async () => {
 	// The case title-keyword matching gets wrong: a space created as `a` whose
 	// issue belongs to `b`'s project must still resolve to `a`.
-	const {spaceState} = testState().daos;
+	const {
+		daos: {spaceState},
+	} = await testState();
 	await spaceState.write('STA-21', {profile: 'a'});
 	const config = testConfig({
 		profiles: {
@@ -342,8 +372,10 @@ test('resolveSpaceProfileName prefers the persisted profile over a project match
 	).toBe('a');
 });
 
-test('resolveSpaceProfileName backfills from a project match and persists it', () => {
-	const {spaceState} = testState().daos;
+test('resolveSpaceProfileName backfills from a project match and persists it', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({
 		profiles: {
 			backend: {display_name: 'Backend', tracker_projects: ['Project B']},
@@ -360,8 +392,10 @@ test('resolveSpaceProfileName backfills from a project match and persists it', (
 	expect(spaceState.read('STA-22')?.profile).toBe('backend');
 });
 
-test('resolveSpaceProfileName returns undefined with neither signal', () => {
-	const {spaceState} = testState().daos;
+test('resolveSpaceProfileName returns undefined with neither signal', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({profiles: {backend: {display_name: 'Backend'}}});
 	expect(
 		resolveSpaceProfileName({
@@ -374,8 +408,10 @@ test('resolveSpaceProfileName returns undefined with neither signal', () => {
 	expect(spaceState.read('STA-23')).toBe(null);
 });
 
-test('resolveSpaceProfileName returns undefined for the main worktree row', () => {
-	const {spaceState} = testState().daos;
+test('resolveSpaceProfileName returns undefined for the main worktree row', async () => {
+	const {
+		daos: {spaceState},
+	} = await testState();
 	const config = testConfig({profiles: {backend: {display_name: 'Backend'}}});
 	expect(
 		resolveSpaceProfileName({

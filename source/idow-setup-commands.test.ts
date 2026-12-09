@@ -44,7 +44,7 @@ test('newly created issues launch fresh; existing keys keep conversation resume'
 // of the new issue must not resume the old one's conversation.
 test('a new issue drops the sessions recorded under its key; an existing one keeps them', async () => {
 	const fixture = setup();
-	const state = idowState(fixture);
+	const state = await idowState(fixture);
 	const record = () => {
 		state.recordSessions('test-abc', {claude: 'earlier'});
 	};
@@ -96,7 +96,7 @@ test('a bad claude config fails before the issue is created', async () => {
 		stringify({claude: {extra_args: '--verbose'}}),
 	);
 	await rejectionOf(fixture.run({input: 'Make workspace startup faster'}));
-	const {daos} = idowState(fixture);
+	const {daos} = await idowState(fixture);
 	expect(daos.issueMeta.read('test-abc')).toBe(null);
 	expect(daos.spaceState.read('test-abc')).toBe(null);
 });
@@ -478,7 +478,7 @@ print(json.dumps(row))
 
 test('a new issue is recorded as created by Pappardelle, with its profile, before post_workspace_init', async () => {
 	const fixture = setup();
-	const state = idowState(fixture);
+	const state = await idowState(fixture);
 	const script = path.join(fixture.home, 'read-meta.py');
 	fs.writeFileSync(script, readMetaScript);
 	fs.appendFileSync(
@@ -515,5 +515,6 @@ test('a new issue is recorded as created by Pappardelle, with its profile, befor
 test('an existing issue is not recorded as created by Pappardelle', async () => {
 	const fixture = setup();
 	await fixture.run();
-	expect(idowState(fixture).daos.issueMeta.read('test-abc')).toBe(null);
+	const state = await idowState(fixture);
+	expect(state.daos.issueMeta.read('test-abc')).toBe(null);
 });

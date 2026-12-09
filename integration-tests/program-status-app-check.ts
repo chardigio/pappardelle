@@ -21,6 +21,7 @@ import {
 } from '../source/config.ts';
 import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	createIssueTracker,
 	createVcsHost,
@@ -50,10 +51,9 @@ try {
 		0,
 		'Full app verification requires no automatic watchlists',
 	);
-	const daos = createStateDaos({
-		repo,
-		stateDir: path.join(harness.root, 'state'),
-	});
+	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
+	const daos = createStateDaos({repo, stateDir});
 	initTmuxState(daos);
 	// As idow records a space before it opens it.
 	await daos.spaceIdentities.record(

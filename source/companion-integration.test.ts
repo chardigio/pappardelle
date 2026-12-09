@@ -72,8 +72,8 @@ beforeAll(() => {
 // it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
 let panes: CompanionPanes;
-beforeAll(() => {
-	const state = testTmuxState({
+beforeAll(async () => {
+	const state = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: 'itest',
 		spaces: ['KEY-1'],

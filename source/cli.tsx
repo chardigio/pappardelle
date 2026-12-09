@@ -74,6 +74,7 @@ import {
 } from './update-check.ts';
 import {linkPr} from './link-pr.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {
 	defaultCloseCommandDeps,
 	runCloseCommand,
@@ -165,6 +166,7 @@ async function resolveCliSpaceKey(rawKey: string): Promise<string> {
 if (process.argv[2] === 'space') {
 	const {runSpaceCommand, defaultSpaceCommandDeps} =
 		await import('./space-command.ts');
+	await prepareStateDb();
 	await exitAfterFlush(
 		await runSpaceCommand(
 			process.argv.slice(3),
@@ -382,6 +384,7 @@ if (isRestart && cli.flags.hard) {
 		process.exit(1);
 	}
 
+	await prepareStateDb();
 	const res = await tools.hardRestart(cli.flags.yes ?? false);
 	if (res.kind === 'failed') {
 		console.error(res.reason);
@@ -461,6 +464,7 @@ if (cli.input[0] === 'link-pr') {
 		// A GitLab host from a layer that failed to parse would link the wrong MR.
 		if (providers.layerErrors.length > 0)
 			throw new Error(formatConfigErrors(providers.layerErrors));
+		await prepareStateDb();
 		const result = await linkPr(
 			cli.input[1]!,
 			process.cwd(),

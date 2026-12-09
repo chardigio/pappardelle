@@ -191,7 +191,7 @@ test('a session recorded by the hook and a profile renamed by another process bo
 	teardown(() => {
 		fs.rmSync(home, {recursive: true, force: true});
 	});
-	const state = testState({stateDir: path.join(home, '.pappardelle')});
+	const state = await testState({stateDir: path.join(home, '.pappardelle')});
 	const f = fixture(state);
 	const dbPath = stateDbPath(state.stateDir);
 	// The hook only writes to a database that Pappardelle has already created.

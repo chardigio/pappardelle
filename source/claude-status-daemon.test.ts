@@ -48,6 +48,8 @@ test('a hook event sent to a running daemon reaches a watch in another process',
 			'-e',
 			`
 			import {createStateDaos} from ${JSON.stringify(daosModule)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+			await prepareStateDb({stateDir: process.argv[1]});
 			const {claudeStatus} = createStateDaos({
 				repo: 'repo',
 				stateDir: process.argv[1],

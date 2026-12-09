@@ -37,7 +37,7 @@ async function tmuxHarness() {
 	const root = tempDir('tmux-runtime-');
 	const socket = path.join(root, 's');
 	setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
-	const state = testTmuxState({repo: getRepoName()});
+	const state = await testTmuxState({repo: getRepoName()});
 	// The panes' monitors write to the state and start a status daemon of
 	// their own when the state's goes, so they end first. kill-server returns
 	// before they have.
@@ -136,7 +136,7 @@ companionPanesContract(
 );
 
 test("inside a space's agent, companion or still-unrenamed claude session, the current space is that space", async () => {
-	const state = testState({repo: getRepoName()});
+	const state = await testState({repo: getRepoName()});
 	await recordIdentities(state, ['RT-2']);
 	const lookup = state.daos.spaceIdentities.get('RT-2');
 	if (lookup.kind !== 'identity') throw new Error('no stored names');

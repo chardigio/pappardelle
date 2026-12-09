@@ -5,6 +5,7 @@ import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {DEFAULT_RESOLVED_AGENT_PROFILE, getRepoName} from '../source/config.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	agentStartPolicy,
 	ensureAgentSession,
@@ -31,6 +32,7 @@ const key = 'STATUS-TS';
 const session = sessionNamesFor(key, repo).agent;
 const launchMarker = path.join(harness.root, 'launch-marker');
 // The launch names the space's agent-sessions file, which the stores place.
+await prepareStateDb({stateDir: harness.stateDir});
 const daos = createStateDaos({repo, stateDir: harness.stateDir});
 initTmuxState(daos);
 // As idow records the space before it starts the space's sessions.
