@@ -519,9 +519,13 @@ export async function decideAnswer(
 			(permission.choose === 'shortcut' || isAgy) &&
 			permission.command.includes('\n') &&
 			!permission.command.includes('<<')
-				? await checkApproval(permission.command.replaceAll('\n', ' '), policy, {
-						startDir: null,
-					})
+				? await checkApproval(
+						permission.command.replaceAll('\n', ' '),
+						policy,
+						{
+							startDir: null,
+						},
+					)
 				: null;
 		if (wrapped?.kind === 'hold') return held(wrapped.reason);
 		const verdict = await checkApproval(permission.command, policy, {

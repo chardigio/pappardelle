@@ -94,7 +94,9 @@ test('a set from a descendant of the pane is kept with its depth and directory',
 	const {records, saves, cwds} = setup();
 	cwds.set(300, '/work');
 	expect(await handled(records, set(300, 10))).toBe('accepted');
-	expect(await handled(records, set(200, 11, ['claude'], '/repo'))).toBe('accepted');
+	expect(await handled(records, set(200, 11, ['claude'], '/repo'))).toBe(
+		'accepted',
+	);
 	expect(saves.at(-1)!.records).toStrictEqual([
 		{
 			pid: 300,
@@ -139,21 +141,35 @@ test('a report older than the last accepted one for its pid has no effect, whate
 		'ignored: stale',
 	);
 	expect(
-		await handled(records, {type: 'rejected', reason: 'cwd', pid: 200, time: 19}),
+		await handled(records, {
+			type: 'rejected',
+			reason: 'cwd',
+			pid: 200,
+			time: 19,
+		}),
 	).toBe('ignored: stale');
 	expect(saves.length).toBe(count);
-	expect(await handled(records, set(200, 20, ['same second']))).toBe('accepted');
+	expect(await handled(records, set(200, 20, ['same second']))).toBe(
+		'accepted',
+	);
 });
 
 test("clear and rejection drop the pid's record but keep its time, so an older set cannot return", async () => {
 	const {records, saves} = setup();
 	await handled(records, set(200, 20));
-	expect(await handled(records, {type: 'clear', pid: 200, time: 21})).toBe('cleared');
+	expect(await handled(records, {type: 'clear', pid: 200, time: 21})).toBe(
+		'cleared',
+	);
 	expect(saves.at(-1)).toStrictEqual({records: [], times: {200: 21}});
 	expect(await handled(records, set(200, 20))).toBe('ignored: stale');
 	await handled(records, set(200, 22));
 	expect(
-		await handled(records, {type: 'rejected', reason: 'cwd', pid: 200, time: 23}),
+		await handled(records, {
+			type: 'rejected',
+			reason: 'cwd',
+			pid: 200,
+			time: 23,
+		}),
 	).toBe('rejected: cwd');
 	expect(saves.at(-1)).toStrictEqual({records: [], times: {200: 23}});
 });
@@ -162,10 +178,12 @@ test('ignored reports and rejections without an owner change nothing', async () 
 	const {records, saves} = setup();
 	await handled(records, set(200, 20));
 	const count = saves.length;
-	expect(await handled(records, {type: 'ignored', reason: 'mac'})).toBe('ignored: mac');
-	expect(await handled(records, {type: 'rejected', reason: 'pid', time: 30})).toBe(
-		'rejected: pid',
+	expect(await handled(records, {type: 'ignored', reason: 'mac'})).toBe(
+		'ignored: mac',
 	);
+	expect(
+		await handled(records, {type: 'rejected', reason: 'pid', time: 30}),
+	).toBe('rejected: pid');
 	expect(saves.length).toBe(count);
 });
 

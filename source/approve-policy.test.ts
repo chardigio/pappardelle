@@ -43,8 +43,10 @@ const policy: ApprovalPolicy = {
 };
 const main: ApprovalPolicy = {...policy, worktree: null};
 
-const approved = async (command: string, given = policy) =>
-	(await checkApproval(command, given)).kind === 'approve';
+async function approved(command: string, given = policy) {
+	const verdict = await checkApproval(command, given);
+	return verdict.kind === 'approve';
+}
 
 test('commands confined to the space pass the rules', async () => {
 	for (const command of [
@@ -125,9 +127,10 @@ test('agent configuration inside the worktree holds', async () => {
 		'.git/config',
 	]) {
 		expect(await approved(`rm -rf ${target}`), `${target}`).toBe(false);
-		expect(await placeOf(`${worktree}/${target}`, policy), `${target}`).not.toBe(
-			'inside',
-		);
+		expect(
+			await placeOf(`${worktree}/${target}`, policy),
+			`${target}`,
+		).not.toBe('inside');
 	}
 
 	expect(await approved('rm -rf .claude/skills/old')).toBe(true);
@@ -162,7 +165,9 @@ test('only a variable the shell has set inside the space before the rm counts', 
 	expect(await approved('rm -rf "$D"; D=$(mktemp -d)')).toBe(false);
 	expect(await approved('D=/tmp/q-x; D+=/../../home; rm -rf $D')).toBe(false);
 	for (const reset of ['export D=$HOME', 'read D', 'for D in / /home']) {
-		expect(await approved(`D=/tmp/q-a; ${reset}; rm -rf $D`), `${reset}`).toBe(false);
+		expect(await approved(`D=/tmp/q-a; ${reset}; rm -rf $D`), `${reset}`).toBe(
+			false,
+		);
 	}
 });
 
@@ -202,9 +207,9 @@ test('deploys, cloud CLIs and publishes are hard stops', async () => {
 
 	expect(await approved('terraform plan')).toBe(true);
 	expect(await approved('npm install')).toBe(true);
-	expect(await approved('wrangler d1 execute db --local --command "select 1"')).toBe(
-		true,
-	);
+	expect(
+		await approved('wrangler d1 execute db --local --command "select 1"'),
+	).toBe(true);
 });
 
 test('hard-stop words in a commit message or heredoc are text, not commands', async () => {
@@ -213,7 +218,9 @@ test('hard-stop words in a commit message or heredoc are text, not commands', as
 			'git commit -m "$(cat <<EOF\nsudo is mentioned; doctl too\nEOF\n)"',
 		),
 	).toBe(true);
-	expect(await approved('git commit -m "fix; sudo rm -rf / no more"')).toBe(true);
+	expect(await approved('git commit -m "fix; sudo rm -rf / no more"')).toBe(
+		true,
+	);
 	expect(await approved("echo 'aws s3 ls' > notes.txt")).toBe(true);
 });
 
@@ -267,9 +274,9 @@ test('kill-server and typing into tmux are approved only on an isolated QA socke
 	expect(
 		await approved('tmux -S /tmp/q-a/../../run/tmux-1000/default kill-server'),
 	).toBe(false);
-	expect(await approved('tmux -S /tmp/q-a/tlink/pappardelle_inner kill-server')).toBe(
-		false,
-	);
+	expect(
+		await approved('tmux -S /tmp/q-a/tlink/pappardelle_inner kill-server'),
+	).toBe(false);
 	expect(await approved('tmux -S /tmp/q-a kill-server')).toBe(false);
 });
 

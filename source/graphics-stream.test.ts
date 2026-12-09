@@ -27,7 +27,9 @@ const fileUpload = (control: string) =>
 test('a bare inline upload becomes a file upload, and the text around it stays', async () => {
 	const {graphics, files} = stream();
 	expect(
-		(await graphics.rewrite(`before${command('a=T,i=1,f=100', b64('abcd'))}after`)),
+		await graphics.rewrite(
+			`before${command('a=T,i=1,f=100', b64('abcd'))}after`,
+		),
 	).toBe(`before${fileUpload('a=T,i=1,f=100')}after`);
 	expect(files).toStrictEqual(['abcd']);
 });
@@ -55,7 +57,7 @@ test('a sequence split across reads anywhere is held until it ends', async () =>
 test('other output, and other passthrough sequences, go through as they came', async () => {
 	const {graphics, files} = stream();
 	const other = `${ESC}[31mred${ESC}[0m${wrap(`${ESC}]52;c;aGk=\u0007`)}${ESC}_Ga=p,i=1${ESC}\\`;
-	expect((await graphics.rewrite(other))).toBe(other);
+	expect(await graphics.rewrite(other)).toBe(other);
 	expect(files).toHaveLength(0);
 });
 

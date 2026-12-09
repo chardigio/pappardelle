@@ -77,7 +77,7 @@ export class GraphicsStream {
 			this.scannedTo = 0;
 			out += isWrapped
 				? await this.rewriteWrapped(input.slice(body, end))
-				: (await this.transfers.rewrite(input.slice(start, end + 2))).join('');
+				: await this.rewriteCommand(input.slice(start, end + 2));
 			input = input.slice(end + 2);
 		}
 	}
@@ -88,6 +88,11 @@ export class GraphicsStream {
 		if (wrapped === -1) return bare;
 		if (bare === -1) return wrapped;
 		return Math.min(wrapped, bare);
+	}
+
+	private async rewriteCommand(command: string): Promise<string> {
+		const commands = await this.transfers.rewrite(command);
+		return commands.join('');
 	}
 
 	private async rewriteWrapped(body: string): Promise<string> {
@@ -103,7 +108,7 @@ export class GraphicsStream {
 
 			inner +=
 				rest.slice(0, start) +
-				(await this.transfers.rewrite(rest.slice(start, end + 2))).join('');
+				(await this.rewriteCommand(rest.slice(start, end + 2)));
 			rest = rest.slice(end + 2);
 		}
 

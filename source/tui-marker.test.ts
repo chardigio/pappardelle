@@ -87,20 +87,20 @@ await createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}
 
 test('the restart lock is exclusive until released', async () => {
 	const dir = tempDir('tui-marker-test-');
-	const first = (await tryRestartLock(dir, 'app'));
+	const first = await tryRestartLock(dir, 'app');
 	expect(first.held).toBe(true);
 
-	const second = (await tryRestartLock(dir, 'app'));
+	const second = await tryRestartLock(dir, 'app');
 	expect(second).toStrictEqual({held: false, holder: process.pid});
 
 	if (first.held) await first.release();
-	expect((await tryRestartLock(dir, 'app')).held).toBe(true);
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
 });
 
 test('locks are per repo', async () => {
 	const dir = tempDir('tui-marker-test-');
-	expect((await tryRestartLock(dir, 'app')).held).toBe(true);
-	expect((await tryRestartLock(dir, 'web')).held).toBe(true);
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
+	expect(await tryRestartLock(dir, 'web')).toMatchObject({held: true});
 });
 
 test('a lock held by a dead process, or unreadable, is taken over', async () => {
@@ -108,20 +108,24 @@ test('a lock held by a dead process, or unreadable, is taken over', async () => 
 	fs.mkdirSync(path.join(dir, 'app'));
 
 	fs.writeFileSync(restartLockPath(dir, 'app'), '777\n');
-	expect((await tryRestartLock(dir, 'app', () => false)).held).toBe(true);
+	expect(await tryRestartLock(dir, 'app', () => false)).toMatchObject({
+		held: true,
+	});
 	expect(fs.readFileSync(restartLockPath(dir, 'app'), 'utf8')).toBe(
 		`${process.pid}\n`,
 	);
 
 	fs.writeFileSync(restartLockPath(dir, 'app'), 'garbage');
-	expect((await tryRestartLock(dir, 'app', () => true)).held).toBe(true);
+	expect(await tryRestartLock(dir, 'app', () => true)).toMatchObject({
+		held: true,
+	});
 });
 
 test('a lock that cannot be created says why instead of throwing', async () => {
 	const dir = tempDir('tui-marker-test-');
 	fs.writeFileSync(path.join(dir, 'app'), 'not a directory');
 
-	const lock = (await tryRestartLock(dir, 'app'));
+	const lock = await tryRestartLock(dir, 'app');
 
 	expect(lock.held).toBe(false);
 	expect(lock.held ? '' : (lock.error ?? '')).toMatch(/^E(EXIST|NOTDIR)/);
