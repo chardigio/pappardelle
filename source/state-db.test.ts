@@ -32,10 +32,10 @@ test('a database moved into a directory of its own keeps that directory as it wa
 	const dbPath = path.join(dir, 'state.db');
 	const before = process.env['PAPPARDELLE_STATE_DB'];
 	process.env['PAPPARDELLE_STATE_DB'] = dbPath;
-	teardown(() => {
+	teardown(async () => {
 		if (before === undefined) delete process.env['PAPPARDELLE_STATE_DB'];
 		else process.env['PAPPARDELLE_STATE_DB'] = before;
-		closeStateDb(dbPath);
+		await closeStateDb(dbPath);
 		fs.rmSync(dir, {recursive: true, force: true});
 	});
 	await openBareStateDb(dbPath);
@@ -48,8 +48,8 @@ test('a database moved into a directory of its own keeps that directory as it wa
 test('a database is opened only once the process has prepared it', async () => {
 	const dir = tempDir('papp-state-unprepared-');
 	const dbPath = path.join(dir, 'state.db');
-	teardown(() => {
-		closeStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 	});
 
 	expect(() => openStateDb(dbPath)).toThrow('before prepareStateDb');
@@ -67,8 +67,8 @@ test('a database is opened only once the process has prepared it', async () => {
 test('a database that could not be prepared is prepared again by the reads after it can be', async () => {
 	const dir = tempDir('papp-state-retry-');
 	const dbPath = path.join(dir, 'state.db');
-	teardown(() => {
-		closeStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 	});
 	fs.writeFileSync(dbPath, 'not a database '.repeat(600));
 
@@ -96,8 +96,8 @@ async function fixture() {
 	state.db.run(
 		'CREATE TABLE notes (file TEXT, name TEXT, body TEXT, PRIMARY KEY (file, name)) STRICT',
 	);
-	teardown(() => {
-		closeStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 		fs.rmSync(dir, {recursive: true, force: true});
 	});
 	return {dbPath, state};
@@ -221,8 +221,8 @@ test('an empty variable is the default database and socket, not a temporary data
 test('a repo is known by its rows in the database or by its directory under repos', async () => {
 	const stateDir = tempDir('papp-known-repos-');
 	const dbPath = path.join(stateDir, 'state.db');
-	teardown(() => {
-		closeStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 	});
 	fs.mkdirSync(path.join(stateDir, 'repos', 'from-files'), {recursive: true});
 	const {db} = await openBareStateDb(dbPath);

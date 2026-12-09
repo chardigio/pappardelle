@@ -709,9 +709,18 @@ export function checkpointOutsideWrites(state: StateDb): void {
 
 /**
  * Close and forget a connection and its preparation, so a test can remove
- * its directory.
+ * its directory. Waits for a preparation in flight first: a read that found
+ * the last one failed starts another, which would make the directory again
+ * after it is removed.
  */
-export function closeStateDb(dbPath: string): void {
+export async function closeStateDb(dbPath: string): Promise<void> {
+	for (
+		let current = preparations.get(dbPath);
+		current?.kind === 'preparing' || current?.kind === 'retrying';
+		current = preparations.get(dbPath)
+	)
+		await current.done;
+
 	preparations.delete(dbPath);
 	const state = connections.get(dbPath);
 	if (!state) return;

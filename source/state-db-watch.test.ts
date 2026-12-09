@@ -23,8 +23,8 @@ async function fixture() {
 	const dbPath = path.join(dir, 'state.db');
 	const state = await openBareStateDb(dbPath);
 	state.db.run('CREATE TABLE marks (name TEXT PRIMARY KEY) STRICT');
-	teardown(() => {
-		closeStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 		fs.rmSync(dir, {recursive: true, force: true});
 	});
 	return {dbPath, state};

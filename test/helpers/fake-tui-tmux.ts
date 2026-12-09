@@ -9,9 +9,9 @@ import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import type {TuiMarkerDao} from '../../source/tui-marker.ts';
 
 const stateDirs: string[] = [];
-afterAll(() => {
+afterAll(async () => {
 	for (const stateDir of stateDirs) {
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 		fs.rmSync(stateDir, {recursive: true, force: true});
 	}
 });

@@ -42,10 +42,10 @@ test('the stores start no status daemon until they are told this process may', a
 	process.env['HOME'] = stateDir;
 	const daos = createStateDaos({repo: 'repo', stateDir});
 	const daemons = () => processesNaming('status-daemon-cli', socketPath);
-	teardown(() => {
+	teardown(async () => {
 		process.env['HOME'] = home;
 		daos.disconnectStatusDaemon();
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 		killProcessesNaming(socketPath);
 	});
 

@@ -193,9 +193,9 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 	const place = {stateDir, home: fixture.home, mainRoot: () => fixture.main};
 	await prepareStateDb(place);
 	const daos = createStateDaos({repo, ...place});
-	teardown(() => {
+	teardown(async () => {
 		daos.disconnectStatusDaemon();
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 	});
 	initTmuxState(daos);
 	const owned = protectedSessionNames(daos.registry, daos.spaceIdentities);

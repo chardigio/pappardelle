@@ -55,13 +55,13 @@ tmuxTest(
 		const dir = mkdtempSync(join(tmpdir(), 'pappardelle-restart-'));
 		const savedTmpdir = process.env['TMUX_TMPDIR'];
 		process.env['TMUX_TMPDIR'] = dir;
-		teardown(() => {
+		teardown(async () => {
 			delete process.env['TMUX'];
 			spawnSync('tmux', ['-L', 'host', 'kill-server'], {stdio: 'ignore'});
 			spawnSync('tmux', ['kill-server'], {stdio: 'ignore'});
 			if (savedTmpdir === undefined) delete process.env['TMUX_TMPDIR'];
 			else process.env['TMUX_TMPDIR'] = savedTmpdir;
-			closeStateDb(stateDbPath(dir));
+			await closeStateDb(stateDbPath(dir));
 			rmSync(dir, {recursive: true, force: true});
 		});
 
