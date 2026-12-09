@@ -363,6 +363,7 @@ test('a state larger than the backlog cap reaches the subscriber, which stays su
 	sender.send({type: 'hook', state: hookState('repo-late')});
 	await rail.received(isHook('repo-late'), 'a push after the large state');
 	expect(closed).toBe(false);
+});
 
 test('a subscriber that stops reading for less than the backlog cap gets every push, in order, once it reads again', async () => {
 	const socketPath = testSocketPath();

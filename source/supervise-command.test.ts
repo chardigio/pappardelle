@@ -1944,7 +1944,7 @@ test("Claude 2.1.340's question tabs are walked right and back", async () => {
 		'Cold start ✔',
 		'Cold start  ',
 	);
-	const tabs = harness([
+	const tabs = await harness([
 		fixture('claude-ask-two'),
 		second,
 		fixture('claude-ask-two'),
@@ -1960,14 +1960,14 @@ test("Claude 2.1.340's question tabs are walked right and back", async () => {
 });
 
 test('each tab of a multi-question dialog counts as answered once the dialog moves on', async () => {
-	const first = harness([
+	const first = await harness([
 		fixture('claude-ask-two'),
 		fixture('claude-ask-two-answered'),
 	]);
 	expect(await first.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(first.pressed).toStrictEqual([['1']]);
 
-	const last = harness([
+	const last = await harness([
 		fixture('claude-ask-two-answered'),
 		fixture('claude-ask-two-review'),
 	]);

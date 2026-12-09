@@ -1397,9 +1397,11 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		setTestEnv('SHELL', '/bin/sh');
 		const iso = await startIsolatedRex();
 		const env = {REX_SERVER: iso.server};
+		const {rex: place} = await readBackendEnv(env);
+		const {runtime} = await rexBackendOn(iso.client, env);
 		const host = rexLayoutHost({
-			place: readBackendEnv(env).rex,
-			runtime: rexBackendOn(iso.client, env).runtime,
+			place,
+			runtime,
 			client: iso.client,
 			tuiMarker: {read: () => null},
 			print() {},

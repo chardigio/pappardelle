@@ -294,6 +294,7 @@ test('an unknown flag before the input and a flag given twice are usage errors',
 	expect(() => parseCli(['--turns', '1', '--turns', '2', 'x'])).toThrow(
 		CliUsageError,
 	);
+});
 
 test('a flag Pappardelle does not know is a usage error before the input, and text after it', () => {
 	for (const argv of [

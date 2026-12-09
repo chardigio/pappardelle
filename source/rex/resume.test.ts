@@ -301,7 +301,7 @@ test('a split opened with companion run comes back after a restart, restoring it
 });
 
 test('restart --hard keeps the records and stored splits of the spaces it takes down', async () => {
-	const t = setup();
+	const t = await setup();
 	await t.runtime.ensureAgent(space, t.start);
 	await t.runtime.ensureCompanion(space, t.start);
 	expect(
@@ -327,7 +327,7 @@ test('restart --hard keeps the records and stored splits of the spaces it takes 
 		repo: () => space.repo,
 		tuiMarker: () => ({read: () => null}),
 		restoredSpaces: () => ({async mark() {}}),
-		launchCommand: 'pappardelle',
+		launchCommand: async () => 'pappardelle',
 		isTTY: false,
 		confirm: async () => true,
 		print() {},
