@@ -96,7 +96,9 @@ realTest(
 			},
 		);
 
-		expect(outcome.kind).toBe('failed');
+		expect(outcome.kind === 'failed' && outcome.reason).toStartWith(
+			"Closed K-1's new agent pane block: another process holds",
+		);
 		const blocks = await listBlocks(sessionId, rex.client);
 		expect(blocks.ok && blocks.value).toEqual([]);
 		expect(daos.resumeRecords.read(space.key, agent)).toEqual(kept);

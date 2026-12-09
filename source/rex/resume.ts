@@ -240,6 +240,7 @@ export async function createResumableBlock(
 		// A block that may still run the restored record uses it up; one that is
 		// gone leaves it for the next launch.
 		const closed = await closeBlock(sessionId, blockId, client);
+		const named = `${space.key}'s new ${pane.kind === 'split' ? pane.name : pane.kind} pane block`;
 		await resume?.finishRestore(
 			space,
 			restore,
@@ -250,8 +251,8 @@ export async function createResumableBlock(
 			kind: 'failed',
 			reason:
 				closed.kind === 'killed'
-					? `Closed ${space.key}'s new block: ${recorded.reason}`
-					: `Could not close ${space.key}'s new block ${blockId}, which runs unrecorded (${closed.reason}): ${recorded.reason}`,
+					? `Closed ${named}: ${recorded.reason}`
+					: `Could not close ${named} ${blockId}, which runs unrecorded (${closed.reason}): ${recorded.reason}`,
 		};
 	}
 
