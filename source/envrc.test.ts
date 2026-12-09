@@ -87,36 +87,36 @@ test('parseEnvrc: value containing = signs (e.g. base64 padding)', () => {
 // loadEnvrcIntoProcessEnv — file + env integration
 // ============================================================================
 
-test('loadEnvrcIntoProcessEnv: applies vars when not already set', () => {
+test('loadEnvrcIntoProcessEnv: applies vars when not already set', async () => {
 	const repo = makeTmpRepo('export FROM_FILE=value-from-file');
 	const env: NodeJS.ProcessEnv = {};
-	loadEnvrcIntoProcessEnv(repo, env);
+	await loadEnvrcIntoProcessEnv(repo, env);
 	expect(env['FROM_FILE']).toBe('value-from-file');
 });
 
-test('loadEnvrcIntoProcessEnv: existing env vars take precedence over .envrc', () => {
+test('loadEnvrcIntoProcessEnv: existing env vars take precedence over .envrc', async () => {
 	// Real failure mode: someone exported a key in their shell to override
 	// homebase's default — pappardelle should respect that explicit value,
 	// not silently overwrite it from disk.
 	const repo = makeTmpRepo('export PRESET=from-file');
 	const env: NodeJS.ProcessEnv = {PRESET: 'from-shell'};
-	loadEnvrcIntoProcessEnv(repo, env);
+	await loadEnvrcIntoProcessEnv(repo, env);
 	expect(env['PRESET']).toBe('from-shell');
 });
 
-test('loadEnvrcIntoProcessEnv: no-op when .envrc is absent', () => {
+test('loadEnvrcIntoProcessEnv: no-op when .envrc is absent', async () => {
 	const repo = makeTmpRepo(null);
 	const env: NodeJS.ProcessEnv = {EXISTING: 'still here'};
-	loadEnvrcIntoProcessEnv(repo, env);
+	await loadEnvrcIntoProcessEnv(repo, env);
 	expect(env).toStrictEqual({EXISTING: 'still here'});
 });
 
-test('loadEnvrcIntoProcessEnv: skips unsupported direnv stdlib calls', () => {
+test('loadEnvrcIntoProcessEnv: skips unsupported direnv stdlib calls', async () => {
 	// Non-export lines should be ignored, not break the load entirely.
 	const repo = makeTmpRepo(
 		'dotenv\nuse nodejs 22\nexport LINCTL_API_KEY=lin_api_xyz\n',
 	);
 	const env: NodeJS.ProcessEnv = {};
-	loadEnvrcIntoProcessEnv(repo, env);
+	await loadEnvrcIntoProcessEnv(repo, env);
 	expect(env['LINCTL_API_KEY']).toBe('lin_api_xyz');
 });

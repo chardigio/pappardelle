@@ -63,7 +63,7 @@ async function herdrCompanion() {
 				companionWidth: windowCompanionWidth('herdr'),
 			}),
 			daos: async () => state.daos,
-			readStdin: () => unreachable('no text on stdin'),
+			readStdin: async () => unreachable('no text on stdin'),
 			out: text => out.push(text),
 			err: text => err.push(text),
 		});

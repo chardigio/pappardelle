@@ -192,7 +192,7 @@ export type SuperviseDeps = {
 		task: () => Promise<T>,
 	) => Promise<T | 'busy'>;
 	caller: string;
-	readStdin: () => string | undefined;
+	readStdin: () => Promise<string | undefined>;
 	/** Each line on stdin as it comes; `closed` once it ends. */
 	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
 	/** Posts to the inbox of the Claude Code session this runs under, when there is one. */
@@ -1841,7 +1841,7 @@ async function execute(
 
 		case 'queue': {
 			const key = await deps.resolveKey(command.key);
-			const text = command.text ?? deps.readStdin();
+			const text = command.text ?? (await deps.readStdin());
 			if (!text)
 				throw new SuperviseUsageError(
 					'queue needs text, as an argument or on stdin',
@@ -1858,7 +1858,7 @@ async function execute(
 
 		case 'message': {
 			const key = await deps.resolveKey(command.key);
-			const text = command.text ?? deps.readStdin();
+			const text = command.text ?? (await deps.readStdin());
 			if (!text)
 				throw new SuperviseUsageError(
 					'message needs text, as an argument or on stdin',

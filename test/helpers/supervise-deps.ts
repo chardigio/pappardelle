@@ -94,7 +94,7 @@ export function superviseDeps(
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',
-		readStdin: () => undefined,
+		readStdin: async () => undefined,
 		followStdin: () => unreachable('followStdin is not stubbed'),
 		postToSession: null,
 		out: text => out.push(text),
