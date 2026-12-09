@@ -71,6 +71,12 @@ export interface SpaceRegistryDao {
 		max: number,
 	): Promise<WatchlistSlots>;
 	releaseWatchlistReservation(key: string): Promise<void>;
+
+	/**
+	 * Call `listener` when the open spaces change, whichever process changed
+	 * them. Returns the function that stops watching.
+	 */
+	watch(listener: () => void): () => void;
 }
 
 /** Open spaces for a caller that treats an unreadable registry as none. */

@@ -737,6 +737,16 @@ export default function App({
 		};
 	}, [configMemo, repoName, setSpaces, workspaceStatuses, firstRailPaint]);
 
+	// A space opened or closed by another process, such as `pappardelle <prompt>`,
+	// shows without waiting for the next refresh.
+	useEffect(
+		() =>
+			registry.watch(() => {
+				void workspaceRefresh.current?.refresh();
+			}),
+		[registry],
+	);
+
 	// Warm the skill list once the rail has painted, so the first new-session
 	// prompt can offer completions without waiting on a scan of its own.
 	useEffect(() => {
