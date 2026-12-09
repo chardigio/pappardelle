@@ -6,8 +6,7 @@
 // Rex supports stacked floating layers and restores focus to the layer beneath
 // (or back to the rail) when a layer closes.
 
-import {closeSync} from 'node:fs';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm, type FileHandle} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type tty from 'node:tty';
@@ -250,9 +249,9 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 				const shellPid = Number(pid);
 				let input: tty.ReadStream;
 				let output: tty.WriteStream;
-				let outputFd: number;
+				let handles: {output: FileHandle};
 				try {
-					({input, output, outputFd} = openPopupTtyStreams(ttyPath));
+					({input, output, handles} = await openPopupTtyStreams(ttyPath));
 				} catch (error) {
 					log.warn(
 						'Could not open Rex popup terminal',
@@ -328,7 +327,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 						output.destroy();
 						// Bun's tty.WriteStream writes through a dup of the fd; close the
 						// original fd so the PTY hangs up cleanly.
-						closeSync(outputFd);
+						void handles.output.close();
 						killPopupShell(shellPid);
 						dismissLayer();
 					},

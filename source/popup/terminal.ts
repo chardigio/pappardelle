@@ -1,5 +1,5 @@
-import {closeSync, openSync, watch} from 'node:fs';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {watch} from 'node:fs';
+import {mkdtemp, open, rm, type FileHandle} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -191,18 +191,27 @@ export async function waitForPopupReady(
 	}
 }
 
-export function openPopupTtyStreams(ttyPath: string): {
+export async function openPopupTtyStreams(ttyPath: string): Promise<{
 	input: tty.ReadStream;
 	output: tty.WriteStream;
-	outputFd: number;
-} {
-	const input = new tty.ReadStream(openSync(ttyPath, 'r+'));
-	const outputFd = openSync(ttyPath, 'r+');
-	const output = new tty.WriteStream(outputFd);
+	/** Bun's tty streams use dups, so closing them leaves these open. */
+	handles: {input: FileHandle; output: FileHandle};
+}> {
+	const inputHandle = await open(ttyPath, 'r+');
+	let outputHandle: FileHandle;
+	try {
+		outputHandle = await open(ttyPath, 'r+');
+	} catch (error) {
+		await inputHandle.close();
+		throw error;
+	}
+
+	const input = new tty.ReadStream(inputHandle.fd);
+	const output = new tty.WriteStream(outputHandle.fd);
 	// Writes can still be in flight when the popup closes under them.
 	input.on('error', () => {});
 	output.on('error', () => {});
-	return {input, output, outputFd};
+	return {input, output, handles: {input: inputHandle, output: outputHandle}};
 }
 
 /**
@@ -262,9 +271,9 @@ export async function openPopupTerminal(
 		const shellPid = Number(pid);
 		let input: tty.ReadStream;
 		let output: tty.WriteStream;
-		let outputFd: number;
+		let handles: {output: FileHandle};
 		try {
-			({input, output, outputFd} = openPopupTtyStreams(ttyPath));
+			({input, output, handles} = await openPopupTtyStreams(ttyPath));
 		} catch (error) {
 			log.warn(
 				'Could not open the popup terminal',
@@ -290,7 +299,7 @@ export async function openPopupTerminal(
 				// Bun's tty.WriteStream writes through a dup of the fd and destroy()
 				// closes only the dup. Left open, the popup's pty never sees EOF,
 				// so tmux keeps the blank popup up and it swallows the client's keys.
-				closeSync(outputFd);
+				void handles.output.close();
 				killPopupShell(shellPid);
 				// The input fd stays open too while Bun has a read pending on it,
 				// and only a hangup ends that read, so tmux has to close the popup.
