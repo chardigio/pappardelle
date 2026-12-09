@@ -1,4 +1,4 @@
-import {readdir, utimes} from 'node:fs/promises';
+import {mkdir, readdir, utimes, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {shortLockWaits} from '../test/helpers/held-lock.ts';
@@ -101,6 +101,32 @@ test('a lock whose owner was killed is taken at once', async () => {
 	if (locked.kind !== 'acquired') return;
 	expect(locked.value).toHaveLength(1);
 	expect(locked.value[0]).not.toStartWith(`${holder.pid}-`);
+});
+
+test('a lock whose owner died and whose pid went to a later process is taken at once', async () => {
+	const target = path.join(tempDir('papp-lock-'), 'guarded');
+	const later = Bun.spawn(['sleep', '30']);
+	teardown(async () => {
+		later.kill('SIGKILL');
+		await later.exited;
+	});
+	const marker = `${later.pid}-${crypto.randomUUID()}`;
+	await mkdir(`${target}.lock`);
+	await writeFile(
+		path.join(`${target}.lock`, marker),
+		'Mon Dec  7 09:00:00 2026',
+	);
+	shortLockWaits(2000);
+
+	const started = Date.now();
+	const locked = await withFileLock(target, async () =>
+		readdir(`${target}.lock`),
+	);
+
+	expect(Date.now() - started).toBeLessThan(1000);
+	expect(locked.kind).toBe('acquired');
+	if (locked.kind !== 'acquired') return;
+	expect(locked.value).not.toContain(marker);
 });
 
 test('a live holder keeps the lock however old it is, and the waiter times out without running', async () => {

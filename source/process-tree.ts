@@ -51,6 +51,7 @@ function loadGetsid(): ((pid: number) => number) | null {
 }
 
 const PS_ATTEMPTS = 3;
+const PS_COLUMNS = 'pid=,ppid=,uid=,lstart=';
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
 
 export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
@@ -90,7 +91,7 @@ export const systemProcesses: ProcessInspector = {
 		for (let attempt = 1; ; attempt++) {
 			const result = runProcessSync(
 				'ps',
-				['-A', '-o', 'pid=,ppid=,uid=,lstart='],
+				['-A', '-o', PS_COLUMNS],
 				{env: {...process.env, LC_ALL: 'C'}},
 			);
 			if (succeeded(result)) return parsePsListing(result.stdout);
@@ -114,6 +115,18 @@ export const systemProcesses: ProcessInspector = {
 		return session === undefined || session < 0 ? undefined : session;
 	},
 };
+
+/** When `pid` started, as ProcessInfo has it, or undefined when ps did not list it. */
+export async function processStarted(pid: number): Promise<string | undefined> {
+	const result = await runProcess(
+		'ps',
+		['-o', PS_COLUMNS, '-p', String(pid)],
+		{env: {...process.env, LC_ALL: 'C'}},
+	);
+	return succeeded(result)
+		? parsePsListing(result.stdout).get(pid)?.started
+		: undefined;
+}
 
 /**
  * Signals every process left in a session, as a closing terminal would. A
