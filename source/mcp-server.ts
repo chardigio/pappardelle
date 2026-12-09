@@ -276,12 +276,15 @@ const spawnCli =
  * The first, the sous-chef itself, wakes it; the rest keep the background
  * watch, which still works.
  */
-export function claimSousChefWake(
+export async function claimSousChefWake(
 	repoStateRoot: string,
 	repo: string,
 	isAlive?: (pid: number) => boolean,
-): {release: () => void} | null {
-	const lock = tryPidLock(sousChefWakeLockPath(repoStateRoot, repo), isAlive);
+): Promise<{release: () => Promise<void>} | null> {
+	const lock = await tryPidLock(
+		sousChefWakeLockPath(repoStateRoot, repo),
+		isAlive,
+	);
 	if (lock.held) return lock;
 	if (lock.error)
 		log.warn(
@@ -302,9 +305,9 @@ type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
  * closes with this process; each line it prints is its baseline, which the
  * next one takes up from so news it held isn't lost.
  */
-function startSousChefWake(lock: {release: () => void}): {
+function startSousChefWake(lock: {release: () => Promise<void>}): {
 	seen: (stdout: string) => void;
-	stop: () => void;
+	stop: () => Promise<void>;
 } {
 	let child: WakeChild | null = null;
 	let stopped = false;
@@ -385,10 +388,10 @@ function startSousChefWake(lock: {release: () => void}): {
 			if (child) send(child, `${line}\n`);
 			else waiting.push(`${line}\n`);
 		},
-		stop() {
+		async stop() {
 			stopped = true;
 			child?.kill();
-			lock.release();
+			await lock.release();
 		},
 	};
 }
@@ -492,7 +495,7 @@ export async function runMcpServer(): Promise<void> {
 		caller.kind !== 'none' &&
 		caller.key === MAIN_WORKTREE_KEY &&
 		callerFromEnv(process.env) === MAIN_WORKTREE_KEY
-			? claimSousChefWake(DEFAULT_REPO_STATE_ROOT, repoName)
+			? await claimSousChefWake(DEFAULT_REPO_STATE_ROOT, repoName)
 			: null;
 	const wake = wakeLock ? startSousChefWake(wakeLock) : null;
 	await createMcpServer({
@@ -509,5 +512,5 @@ export async function runMcpServer(): Promise<void> {
 		onWatchResult: wake?.seen,
 	}).connect(new StdioServerTransport());
 	await closed;
-	wake?.stop();
+	await wake?.stop();
 }

@@ -259,7 +259,7 @@ export async function restartAndVerifyTui(
 ): Promise<boolean> {
 	const timing = {...DEFAULT_RESTART_TIMING, ...deps.timing};
 	const lockDeadline = Date.now() + timing.lockTimeoutMs;
-	let lock = tryRestartLock(deps.repoStateRoot, tui.repo);
+	let lock = await tryRestartLock(deps.repoStateRoot, tui.repo);
 	while (!lock.held) {
 		if (lock.error !== undefined || Date.now() >= lockDeadline) {
 			deps.print(`Couldn't restart ${tui.session}: ${lockRefusal(lock)}`);
@@ -267,7 +267,7 @@ export async function restartAndVerifyTui(
 		}
 
 		await Bun.sleep(timing.pollMs);
-		lock = tryRestartLock(deps.repoStateRoot, tui.repo);
+		lock = await tryRestartLock(deps.repoStateRoot, tui.repo);
 	}
 
 	try {
@@ -321,7 +321,7 @@ export async function restartAndVerifyTui(
 		deps.print(`${tui.session} is running ${cliPath} (${sha})`);
 		return true;
 	} finally {
-		lock.release();
+		await lock.release();
 	}
 }
 
@@ -421,7 +421,7 @@ export type CloseLayoutDeps = {
 export type RestartOwnTuiDeps = Omit<RestartTuiDeps, 'tuiMarker'> &
 	CloseLayoutDeps & {
 		waitForKey: () => void;
-		sleep?: (ms: number) => void;
+		sleep?: (ms: number) => Promise<void>;
 	};
 
 function isOwnTuiSession(
@@ -493,7 +493,7 @@ export function paneRespawned(
 // When the restart is refused, the session is closed once the user has read
 // why: left open it would hold only the viewers, and the next `pappardelle`
 // would attach to it instead of starting a TUI.
-export function restartOwnTui(
+export async function restartOwnTui(
 	options: {
 		repoName: string;
 		paneId: string;
@@ -501,7 +501,7 @@ export function restartOwnTui(
 		paneLayout: PaneLayout | null;
 	},
 	deps: RestartOwnTuiDeps,
-): void {
+): Promise<void> {
 	const current = deps.currentSession();
 	if (!isOwnTuiSession(options.repoName, current)) {
 		if (options.paneLayout) closeViewerPanes(options.paneLayout, deps);
@@ -509,19 +509,19 @@ export function restartOwnTui(
 	}
 
 	const timing = {...DEFAULT_RESTART_TIMING, ...deps.timing};
-	const sleep = deps.sleep ?? Bun.sleepSync;
+	const sleep = deps.sleep ?? Bun.sleep;
 	const deadline = Date.now() + timing.lockTimeoutMs;
-	let lock = tryRestartLock(deps.repoStateRoot, options.repoName);
+	let lock = await tryRestartLock(deps.repoStateRoot, options.repoName);
 	while (!lock.held && lock.error === undefined && Date.now() < deadline) {
-		sleep(timing.pollMs);
-		lock = tryRestartLock(deps.repoStateRoot, options.repoName);
+		await sleep(timing.pollMs);
+		lock = await tryRestartLock(deps.repoStateRoot, options.repoName);
 	}
 
 	const result: PaneOutcome = lock.held
 		? restartPane(options.paneId, options.command, deps.tmux)
 		: {ok: false, reason: lockRefusal(lock)};
 	if (result.ok) return;
-	if (lock.held) lock.release();
+	if (lock.held) await lock.release();
 	deps.print(
 		`Couldn't restart: ${result.reason}. Relaunch with pappardelle.\nPress any key to close.`,
 	);

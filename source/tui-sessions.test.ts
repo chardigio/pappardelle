@@ -367,7 +367,7 @@ function ownHarness(
 			waitForKey() {
 				events.push('wait for key');
 			},
-			sleep() {},
+			async sleep() {},
 		},
 	};
 }
@@ -445,10 +445,10 @@ async function quit(
 	}).close();
 }
 
-test('U reruns its own pane and leaves the lock for the next restart to clear', () => {
+test('U reruns its own pane and leaves the lock for the next restart to clear', async () => {
 	const h = ownHarness();
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.calls).toStrictEqual([
 		[
@@ -470,10 +470,10 @@ test('U reruns its own pane and leaves the lock for the next restart to clear', 
 	expect(fs.existsSync(restartLockPath(h.root, 'app'))).toBe(true);
 });
 
-test('U shows why tmux refused, waits for a key, then closes the TUI-less session', () => {
+test('U shows why tmux refused, waits for a key, then closes the TUI-less session', async () => {
 	const h = ownHarness({behavior: {'pappardelle-app': 'refused'}});
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.printed.at(-1)!.startsWith(`Couldn't restart: ${REFUSAL}.`)).toBe(
 		true,
@@ -482,22 +482,22 @@ test('U shows why tmux refused, waits for a key, then closes the TUI-less sessio
 	expect(fs.existsSync(restartLockPath(h.root, 'app'))).toBe(false);
 });
 
-test('U that cannot create its lock reports that and restarts nothing', () => {
+test('U that cannot create its lock reports that and restarts nothing', async () => {
 	const h = ownHarness();
 	fs.rmSync(path.join(h.root, 'app'), {recursive: true});
 	fs.writeFileSync(path.join(h.root, 'app'), 'not a directory');
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.printed.at(-1)!).toMatch(/^Couldn't restart: E(EXIST|NOTDIR)/);
 	expect(h.calls).toStrictEqual([]);
 	expect(h.events).toStrictEqual(['wait for key', 'kill pappardelle-app']);
 });
 
-test("U inside the user's own tmux session closes only the viewer panes and restarts nothing", () => {
+test("U inside the user's own tmux session closes only the viewer panes and restarts nothing", async () => {
 	const h = ownHarness({current: 'work'});
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.events).toStrictEqual([]);
 	expect(h.calls).toStrictEqual([]);
@@ -509,10 +509,10 @@ test("U inside the user's own tmux session closes only the viewer panes and rest
 	]);
 });
 
-test('U without a pane layout leaves tmux alone', () => {
+test('U without a pane layout leaves tmux alone', async () => {
 	const h = ownHarness({current: null});
 
-	restartOwnTui({...own, paneLayout: null}, h.deps);
+	await restartOwnTui({...own, paneLayout: null}, h.deps);
 
 	expect(h.events).toStrictEqual([]);
 	expect(h.calls).toStrictEqual([]);
