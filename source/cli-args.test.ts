@@ -289,7 +289,7 @@ test('a prompt keeps its flag-shaped words after its first word, and a quoted on
 
 test('an unknown flag before the input and a flag given twice are usage errors', () => {
 	expect(() => parseCli(['--cwd=/does/not/exist', 'fix it'])).toThrow(
-		'Unknown flag --cwd\nRun pappardelle --help for usage',
+		new CliUsageError('Unknown flag --cwd'),
 	);
 	expect(() => parseCli(['--turns', '1', '--turns', '2', 'x'])).toThrow(
 		CliUsageError,

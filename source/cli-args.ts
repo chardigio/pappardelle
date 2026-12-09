@@ -332,28 +332,16 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	const readShortGroup = (arg: string, index: number) => {
 		read.add(index);
 		for (let at = 1; at < arg.length - 1; at++) {
-			const letter = arg[at]!;
-			const rest = arg.slice(at + 1);
-			const following = at < arg.length - 2 ? arg[at + 1] : undefined;
-			if (following === '=') {
-				set(letter, arg.slice(at + 2));
+			if (at < arg.length - 2 && arg[at + 1] === '=') {
+				set(arg[at]!, arg.slice(at + 2));
 				return;
 			}
 
-			if (
-				rest !== '-' &&
-				((/[A-Za-z]/.test(letter) && /^-?\d+(\.\d*)?(e-?\d+)?$/.test(rest)) ||
-					(following !== undefined && /\W/.test(following)))
-			) {
-				set(letter, rest);
-				return;
-			}
-
-			set(letter, rest === '-' ? rest : true);
+			set(arg[at]!, true);
 		}
 
 		const last = arg.at(-1)!;
-		if (last !== '-') set(last, valueAfter(last, index, shortTakesNext));
+		set(last, valueAfter(last, index, shortTakesNext));
 	};
 
 	for (const token of tokens) {
