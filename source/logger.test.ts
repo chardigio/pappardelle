@@ -520,7 +520,7 @@ test('log sink writes a backlog a bounded piece per event-loop turn', async () =
 		await new Promise(resolve => {
 			setImmediate(resolve);
 		});
-		const grown = statSync(file).size;
+		const grown = existsSync(file) ? statSync(file).size : 0;
 		growth.push(grown - size);
 		size = grown;
 	}
@@ -1031,19 +1031,19 @@ retry();`);
 );
 
 limitTest(
-	'an error line that cannot be written is counted, and the lines queued before it are kept',
+	'an error line waits behind the lines queued before it and lands after them once there is room',
 	() => {
 		const {after} = runAtFileSizeLimit(`fill();
 write(0, 3);
-sink.write(entry('lost', 'error'));
+sink.write(entry('error-line', 'error'));
 await makeRoom();
 retry();`);
 
 		expect(sortPieces(after)).toStrictEqual({
 			whole: [0, 1, 2],
-			fragments: [],
-			markers: 1,
-			dropped: 1,
+			fragments: ['2026-10-05T12:00:00.000Z [ERROR] [test] error-line'],
+			markers: 0,
+			dropped: 0,
 		});
 	},
 );

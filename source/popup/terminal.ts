@@ -1,9 +1,10 @@
-import {watch} from 'node:fs';
-import {mkdtemp, open, rm, type FileHandle} from 'node:fs/promises';
+import {close, open, watch} from 'node:fs';
+import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import tty from 'node:tty';
+import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
 import {
@@ -191,27 +192,36 @@ export async function waitForPopupReady(
 	}
 }
 
+const openFd = promisify(open);
+
+// Plain descriptors, not FileHandles: Bun raises an uncaught error when it
+// collects a FileHandle that was never closed, and the input one never is.
 export async function openPopupTtyStreams(ttyPath: string): Promise<{
 	input: tty.ReadStream;
 	output: tty.WriteStream;
-	/** Bun's tty streams use dups, so closing them leaves these open. */
-	handles: {input: FileHandle; output: FileHandle};
+	outputFd: number;
 }> {
-	const inputHandle = await open(ttyPath, 'r+');
-	let outputHandle: FileHandle;
+	const inputFd = await openFd(ttyPath, 'r+');
+	let outputFd: number;
 	try {
-		outputHandle = await open(ttyPath, 'r+');
+		outputFd = await openFd(ttyPath, 'r+');
 	} catch (error) {
-		await inputHandle.close();
+		closePopupFd(inputFd);
 		throw error;
 	}
 
-	const input = new tty.ReadStream(inputHandle.fd);
-	const output = new tty.WriteStream(outputHandle.fd);
+	const input = new tty.ReadStream(inputFd);
+	const output = new tty.WriteStream(outputFd);
 	// Writes can still be in flight when the popup closes under them.
 	input.on('error', () => {});
 	output.on('error', () => {});
-	return {input, output, handles: {input: inputHandle, output: outputHandle}};
+	return {input, output, outputFd};
+}
+
+export function closePopupFd(fd: number): void {
+	close(fd, () => {
+		// Nothing more to do with a terminal that is going away.
+	});
 }
 
 /**
@@ -271,9 +281,9 @@ export async function openPopupTerminal(
 		const shellPid = Number(pid);
 		let input: tty.ReadStream;
 		let output: tty.WriteStream;
-		let handles: {output: FileHandle};
+		let outputFd: number;
 		try {
-			({input, output, handles} = await openPopupTtyStreams(ttyPath));
+			({input, output, outputFd} = await openPopupTtyStreams(ttyPath));
 		} catch (error) {
 			log.warn(
 				'Could not open the popup terminal',
@@ -299,7 +309,7 @@ export async function openPopupTerminal(
 				// Bun's tty.WriteStream writes through a dup of the fd and destroy()
 				// closes only the dup. Left open, the popup's pty never sees EOF,
 				// so tmux keeps the blank popup up and it swallows the client's keys.
-				void handles.output.close();
+				closePopupFd(outputFd);
 				killPopupShell(shellPid);
 				// The input fd stays open too while Bun has a read pending on it,
 				// and only a hangup ends that read, so tmux has to close the popup.
