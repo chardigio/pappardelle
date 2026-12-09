@@ -4,6 +4,7 @@
 // doubled, so those are unwrapped, rewritten and wrapped again.
 
 import type {FileTransfers} from './pane-frame-file-transfer.ts';
+import {inOrder} from './in-order.ts';
 
 const ESC = '\u001B';
 const PASSTHROUGH = `${ESC}Ptmux;`;
@@ -27,7 +28,7 @@ export class GraphicsStream {
 	private scannedTo = 0;
 
 	// Each chunk goes on from where the one before it stopped.
-	private previous: Promise<unknown> = Promise.resolve();
+	private readonly oneAtATime = inOrder();
 
 	constructor(private readonly transfers: FileTransfers) {}
 
@@ -36,9 +37,7 @@ export class GraphicsStream {
 	 * waits. Calls resolve in the order they were made.
 	 */
 	async rewrite(chunk: string): Promise<string> {
-		const rewritten = this.previous.then(async () => this.rewriteNext(chunk));
-		this.previous = rewritten.catch(() => undefined);
-		return rewritten;
+		return this.oneAtATime(async () => this.rewriteNext(chunk));
 	}
 
 	private async rewriteNext(chunk: string): Promise<string> {

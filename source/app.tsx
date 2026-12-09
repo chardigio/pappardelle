@@ -631,16 +631,17 @@ export default function App({
 	// for the commit: restart prints the first marker it reads.
 	useEffect(() => {
 		if (!layout || !backgroundReady || commitSha === undefined) return;
-		void clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName);
-		void tuiMarker
-			.write({
-				pid: process.pid,
-				cliPath: cliFilePath(),
-				sha: commitSha,
-				paneId: layout.railRef,
-				startedAt: Date.now(),
-				backendEnv: backend.runtime.detachedEnv(),
-			})
+		void clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName)
+			.then(async () =>
+				tuiMarker.write({
+					pid: process.pid,
+					cliPath: cliFilePath(),
+					sha: commitSha,
+					paneId: layout.railRef,
+					startedAt: Date.now(),
+					backendEnv: backend.runtime.detachedEnv(),
+				}),
+			)
 			.catch((error: unknown) => {
 				log.warn(
 					'Failed to write the TUI ready marker',

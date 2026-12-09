@@ -13,6 +13,7 @@ import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
 import {loadPty, PtyProcess, setTerminalModes, windowSize} from './pty.ts';
 import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
+import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('graphics-proxy');
@@ -26,11 +27,11 @@ process.on('exit', () => files?.dispose());
 const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
-// The program's output written so far, in order.
-let output: Promise<unknown> = Promise.resolve();
+const inTurn = inOrder();
+let written: Promise<unknown> = Promise.resolve();
 
 async function finish(status: number): Promise<never> {
-	await output;
+	await written;
 	setTerminalModes('sane');
 	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
@@ -93,7 +94,7 @@ program = new PtyProcess(
 			return;
 		}
 
-		output = output.then(async () =>
+		written = inTurn(async () =>
 			process.stdout.write(await rewrite(stream, bytes)),
 		);
 	},

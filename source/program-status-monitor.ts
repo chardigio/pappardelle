@@ -13,6 +13,7 @@ import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
 import {pathExists} from './path-exists.ts';
 import {readProcess} from './subprocess.ts';
+import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('program-status');
@@ -448,7 +449,7 @@ export function monitorPane(
 	};
 	const publishing = new PublishWindow(publish);
 	// One append at a time, so the lines stay in the order they happened.
-	let tracing: Promise<void> = Promise.resolve();
+	const traced = inOrder();
 	const trace = (entry: object) => {
 		if (!traceDir) return;
 		let line: string;
@@ -464,12 +465,10 @@ export function monitorPane(
 			traceDir,
 			`${pathSegment(key)}--${pane.generation}.jsonl`,
 		);
-		tracing = tracing
-			.then(async () => {
-				await mkdir(traceDir, {recursive: true});
-				await appendFile(file, line);
-			})
-			.catch(() => undefined);
+		void traced(async () => {
+			await mkdir(traceDir, {recursive: true});
+			await appendFile(file, line);
+		}).catch(() => undefined);
 	};
 	const parser = new TerminalStatusParser(event => {
 		if (event.type === 'resume') {

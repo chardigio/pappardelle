@@ -582,9 +582,9 @@ async function isSpaceValue(
 	// Only the bare directory mktemp just made: nothing run beside it in
 	// the subshell.
 	const freshDir = /^\$\(\s*mktemp(?:\s+[^\s;&|$`()]+)*\s*\)$/.test(value);
-	// An unquoted $D splits on whitespace, so "/tmp/q-a /home" is two targets.
 	if (match[2]) return false;
 	if (freshDir) return true;
+	// An unquoted $D splits on whitespace, so "/tmp/q-a /home" is two targets.
 	return (
 		!/\s/.test(value) && value.startsWith('/') && approvedPlace(value, policy)
 	);

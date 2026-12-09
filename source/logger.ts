@@ -438,9 +438,8 @@ process.on('exit', () => {
 // handler that re-raises its own signal no longer dies by it.
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
 	process.once(signal, () => {
-		if (process.listenerCount(signal) > 0) return;
 		sink.flushSync();
-		process.kill(process.pid, signal);
+		if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
 	});
 }
 
