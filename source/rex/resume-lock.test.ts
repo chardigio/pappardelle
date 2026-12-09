@@ -49,6 +49,38 @@ test('a pane whose launch lock another process holds is not started, and the fai
 	expect(ran).toBe(false);
 });
 
+// A show whose selection moved on stops waiting, so the next show starts at
+// once instead of after the whole wait.
+test('a pane launch waiting for its lock stops once its show is cancelled', async () => {
+	const dir = tempDir('rex-pane-lock-');
+	const server = `unix://${path.join(dir, 'server.sock')}`;
+	await holdLockInParent(path.join(dir, 'rex-pane-r-K-1-agent'));
+	const controller = new AbortController();
+	setTimeout(() => {
+		controller.abort();
+	}, 50);
+	let ran = false;
+
+	const outcome = await withPaneLock(
+		{server, sessionId: null, blockId: null},
+		rexCliClient({server, env: process.env}),
+		space.repo,
+		space.key,
+		agent,
+		async () => {
+			ran = true;
+			return {kind: 'started'} as const;
+		},
+		controller.signal,
+	);
+
+	expect(outcome).toEqual({
+		kind: 'failed',
+		reason: `Cannot start K-1's agent pane: stopped waiting for ${path.join(dir, 'rex-pane-r-K-1-agent.lock')}`,
+	});
+	expect(ran).toBe(false);
+});
+
 realTest(
 	'a block whose metadata cannot be written is closed, and the pane keeps its record for the next launch',
 	async () => {

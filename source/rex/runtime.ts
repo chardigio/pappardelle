@@ -165,8 +165,9 @@ export function rexRuntime(deps: {
 	};
 
 	return {
-		async ensureAgent(space, start) {
+		async ensureAgent(space, start, signal) {
 			return ensureRexAgentSession(space, start, place, client, {
+				signal,
 				statusFilter,
 				resume,
 				// Only the daemon's report carries the launch wrapper's exit mark.
@@ -182,8 +183,11 @@ export function rexRuntime(deps: {
 			});
 		},
 
-		async ensureCompanion(space, start) {
-			return ensureRexCompanionSession(space, start, place, client, {resume});
+		async ensureCompanion(space, start, signal) {
+			return ensureRexCompanionSession(space, start, place, client, {
+				resume,
+				signal,
+			});
 		},
 
 		async kill(space) {

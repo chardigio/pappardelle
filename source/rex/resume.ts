@@ -162,6 +162,7 @@ export async function withPaneLock<T>(
 	key: string,
 	pane: ResumePane,
 	run: () => Promise<T>,
+	signal?: AbortSignal,
 ): Promise<T | Failed> {
 	if (!isRealRexClient(client)) return run();
 	const safe = (value: string) => value.replaceAll(/[^\w.-]/g, '_');
@@ -172,7 +173,7 @@ export async function withPaneLock<T>(
 			`rex-pane-${safe(repo)}-${safe(key)}-${safe(paneId)}`,
 		),
 		run,
-		{timeoutMs: REX_LOCK_TIMEOUT_MS},
+		{timeoutMs: REX_LOCK_TIMEOUT_MS, signal},
 	);
 	return locked.kind === 'acquired'
 		? locked.value
