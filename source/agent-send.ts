@@ -258,6 +258,21 @@ async function pasteAndSubmit(
 	if (!shown) return 'failed';
 	let current: AgentScreen | null = shown;
 	for (let attempt = 0; attempt < ENTER_ATTEMPTS; attempt++) {
+		// A slash command opens agy's completion popup, which consumes Escape
+		// before vim insert mode sees it (and Enter would select from the popup).
+		if (current?.agyComposer?.completionMenu) {
+			if (!(await pressed(agent, [named('Escape')]))) return 'failed';
+			current =
+				(await waitForScreen(
+					agent,
+					ENTER_TAKEN_POLLS,
+					screen => !screen.agyComposer?.completionMenu,
+				)) ?? (await readScreen(agent));
+			if (current?.agyComposer?.vimInsert) {
+				await agent.sleep(AGY_KEY_SETTLE_MS);
+			}
+		}
+
 		// In agy's vim insert mode Enter adds a line; it submits from normal mode.
 		if (current?.agyComposer?.vimInsert) {
 			if (!(await pressed(agent, [named('Escape')]))) return 'failed';

@@ -1036,6 +1036,49 @@ test('agy plan approval banner, vim insert, announcement banner and working sign
 		artifactReview: false,
 	});
 
+	const completionPopup = parseAgentScreen(
+		[
+			'────────────────────',
+			'\u001B[94m>\u001B[39m /sg:rebase-resolve-push',
+			'────────────────────',
+			'   No matches',
+			'',
+			'  ↑/↓ Navigate · enter Select · tab Complete',
+			'-- INSERT -- esc to cancel    Gemini 4 Neon · medium',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(completionPopup.agyComposer).toStrictEqual({
+		vimInsert: true,
+		announcementBanner: false,
+		working: false,
+		artifactReview: false,
+		completionMenu: true,
+	});
+
+	const completionWhileWorking = parseAgentScreen(
+		[
+			'⣾  Generating...',
+			'────────────────────',
+			'\u001B[94m>\u001B[39m /sg:rebase-resolve-push',
+			'────────────────────',
+			'   No matches',
+			'',
+			'  ↑/↓ Navigate · enter Select · tab Complete',
+			'-- INSERT -- esc to cancel    Gemini 4 Neon · medium',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(completionWhileWorking.agyComposer).toStrictEqual({
+		vimInsert: true,
+		announcementBanner: false,
+		working: true,
+		artifactReview: false,
+		completionMenu: true,
+	});
+
 	const workingNormal = parseAgentScreen(
 		[
 			'⣾  Running command... 2s',

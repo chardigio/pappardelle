@@ -138,6 +138,12 @@ export type AgyComposerState = {
 	 * composer, so OSC blocked must continue to block sends.
 	 */
 	inlineApproval?: true;
+	/**
+	 * True when agy's slash-command or mention completion popup (`↑/↓ Navigate ·
+	 * enter Select · tab Complete`) is open below the composer; Escape dismisses
+	 * it before leaving vim insert mode.
+	 */
+	completionMenu?: true;
 };
 
 export const UNKNOWN_COMPOSER = {kind: 'unknown'} as const;
@@ -279,6 +285,8 @@ const AGY_HEADER_QUESTIONS: Record<string, RegExp> = {
 };
 const AGY_EXPAND_HINT = /\s+\(ctrl\+o to expand\)\s*$/;
 const AGY_ANNOUNCEMENT_DISMISS = /^\s*┃\s+esc to dismiss\s*$/;
+const AGY_COMPLETION_FOOTER =
+	/^\s*↑\/↓\s+Navigate\s+·\s+enter\s+Select\s+·\s+tab\s+Complete\s*$/;
 const AGY_VIM_INSERT = /^\s*--\s+INSERT\s+--(?:\s|$)/;
 const AGY_ESC_TO_CANCEL =
 	/^\s*(?:--\s+INSERT\s+--\s+)?esc\s+to\s+cancel(?:\s{2,}|$)/;
@@ -2055,13 +2063,17 @@ function parseAgyComposer(
 		topRule,
 		AGY_SUBAGENT_BANNER_LOOKBACK,
 	).some(line => AGY_INLINE_APPROVAL_BANNER.test(line));
+	const completionMenu = footerLines.some(line =>
+		AGY_COMPLETION_FOOTER.test(line),
+	);
 	return {
 		vimInsert: footerLines.some(line => AGY_VIM_INSERT.test(line)),
 		announcementBanner: bannerZone.some(line =>
 			AGY_ANNOUNCEMENT_DISMISS.test(line),
 		),
 		working:
-			footerLines.some(line => AGY_ESC_TO_CANCEL.test(line)) ||
+			(!completionMenu &&
+				footerLines.some(line => AGY_ESC_TO_CANCEL.test(line))) ||
 			linesAbove(lines, topRule, AGY_SPINNER_LOOKBACK).some(line =>
 				AGY_BRAILLE_SPINNER.test(line),
 			),
@@ -2069,6 +2081,7 @@ function parseAgyComposer(
 			bannerZone.some(line => AGY_ARTIFACT_REVIEW_BANNER.test(line)) &&
 			!inlineApproval,
 		...(inlineApproval ? {inlineApproval: true as const} : {}),
+		...(completionMenu ? {completionMenu: true as const} : {}),
 	};
 }
 

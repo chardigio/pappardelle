@@ -470,6 +470,91 @@ test('a send to agy in vim insert mode leaves insert mode before Enter, since En
 	expect(enters(calls)).toBe(1);
 });
 
+test('a slash command sent to agy in vim insert mode dismisses the completion popup and leaves insert mode before Enter', async () => {
+	const agySlashPopup = [
+		'────────────────────',
+		'\u001B[94m>\u001B[39m /sg:rebase-resolve-push',
+		'────────────────────',
+		'   No matches',
+		'',
+		'  ↑/↓ Navigate · enter Select · tab Complete',
+		'-- INSERT -- esc to cancel    Gemini 4 Neon · medium',
+	].join('\n');
+	const agySlashInsert = [
+		'────────────────────',
+		'\u001B[94m>\u001B[39m /sg:rebase-resolve-push',
+		'────────────────────',
+		'-- INSERT --                  Gemini 4 Neon · medium',
+	].join('\n');
+	const agySlashNormal = [
+		'────────────────────',
+		'\u001B[94m>\u001B[39m /sg:rebase-resolve-push',
+		'────────────────────',
+		'                              Gemini 4 Neon · medium',
+	].join('\n');
+
+	// Track whether Enter arrived after both Escapes (normal mode); an Enter
+	// sent while still in insert mode adds a newline and leaves the draft.
+	let submitted = false;
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen({pasted, enters, escapes}) {
+			if (!pasted) return agentScreenFixture('agy-idle');
+			if (escapes === 0) return agySlashPopup;
+			if (escapes === 1) return agySlashInsert;
+			if (enters > 0) submitted = true;
+			return submitted ? agentScreenFixture('agy-idle') : agySlashNormal;
+		},
+	});
+	expect(
+		await sendToSpaceAgent('STA-1', '/sg:rebase-resolve-push', {
+			runner,
+			lockDir,
+			sleep,
+		}),
+	).toBe('sent');
+	const keySequence = calls
+		.filter(call => call.includes('send-keys'))
+		.map(call => call.at(-1));
+	expect(keySequence).toStrictEqual(['Escape', 'Escape', 'Enter']);
+});
+
+test('a slash command sent to agy outside vim insert mode dismisses the completion popup with one Escape before Enter', async () => {
+	const agySlashPopupNormal = [
+		'────────────────────',
+		'\u001B[94m>\u001B[39m /clear',
+		'────────────────────',
+		'> /clear  Clear conversation and start a new one',
+		'',
+		'  ↑/↓ Navigate · enter Select · tab Complete',
+		'esc to cancel                 Gemini 4 Neon · medium',
+	].join('\n');
+	const agySlashNormal = [
+		'────────────────────',
+		'\u001B[94m>\u001B[39m /clear',
+		'────────────────────',
+		'                              Gemini 4 Neon · medium',
+	].join('\n');
+
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen({pasted, enters, escapes}) {
+			if (!pasted) return agentScreenFixture('agy-idle-factory');
+			if (escapes === 0) return agySlashPopupNormal;
+			return enters === 0
+				? agySlashNormal
+				: agentScreenFixture('agy-idle-factory');
+		},
+	});
+	expect(
+		await sendToSpaceAgent('STA-1', '/clear', {runner, lockDir, sleep}),
+	).toBe('sent');
+	const keySequence = calls
+		.filter(call => call.includes('send-keys'))
+		.map(call => call.at(-1));
+	expect(keySequence).toStrictEqual(['Escape', 'Enter']);
+});
+
 test('a send whose text stays in the box after two Enters is unsubmitted', async () => {
 	const {runner, calls} = makeRunner({
 		sessions: ['agent-r-STA-1'],
