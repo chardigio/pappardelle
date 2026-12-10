@@ -237,17 +237,17 @@ test('buildAgentResumeCommand: no model/effort → byte-identical to master', ()
 	).toBe(expected);
 });
 
-test('buildAgentResumeCommand: a launch renames the agent and starts both branches on its prompt', () => {
+test('buildAgentResumeCommand: a launch prompt starts both branches', () => {
 	expect(
 		buildAgentResumeCommand(
-			'main',
+			'r-sous-chef',
 			false,
 			DEFAULT_RESOLVED_AGENT_PROFILE,
 			'sess-1',
-			{name: 'sous-chef', prompt: '/sous-chef', rules: false},
+			{sousChef: true, prompt: '/sous-chef', rules: false},
 		),
 	).toBe(
-		"claude --name sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || claude --name sous-chef '/sous-chef'",
+		"claude --name r-sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || claude --name r-sous-chef '/sous-chef'",
 	);
 });
 
@@ -506,7 +506,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 	const cases = [
 		{
 			agent: {command: 'agy', model: 'gemini-4-hydrogen-medium', mode: 'plan'},
-			launch: {name: 'sous-chef', prompt: '/sous-chef'},
+			launch: {sousChef: true as const, prompt: '/sous-chef'},
 			sessionId: undefined,
 			rules: true,
 			command:
@@ -514,7 +514,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 		},
 		{
 			agent: {command: 'agy', model: 'gemini-4-hydrogen-medium', mode: 'plan'},
-			launch: {name: 'sous-chef', prompt: '/sous-chef'},
+			launch: {sousChef: true as const, prompt: '/sous-chef'},
 			sessionId: 'conv-1',
 			rules: true,
 			command:
@@ -522,7 +522,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 		},
 		{
 			agent: {command: 'codex', args: '--yolo'},
-			launch: {name: 'sous-chef', prompt: '$sous-chef'},
+			launch: {sousChef: true as const, prompt: '$sous-chef'},
 			sessionId: 'sess-1',
 			rules: false,
 			command:
@@ -530,36 +530,36 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 		},
 		{
 			agent: undefined,
-			launch: {name: 'sous-chef', prompt: '/sous-chef'},
+			launch: {sousChef: true as const, prompt: '/sous-chef'},
 			sessionId: 'sess-1',
 			rules: true,
 			command:
-				"claude --name sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || claude --name sous-chef '/sous-chef'",
+				"claude --name r-sous-chef --resume sess-1 '/sous-chef' || { printf '\\033[A\\033[2K'; false; } || claude --name r-sous-chef '/sous-chef'",
 		},
 		{
 			agent: {command: 'custom-cli', prompt_args: '--prompt {prompt}'},
-			launch: {name: 'sous-chef', prompt: '/sous-chef'},
+			launch: {sousChef: true as const, prompt: '/sous-chef'},
 			sessionId: undefined,
 			rules: false,
 			command: "custom-cli --prompt '/sous-chef'",
 		},
 		{
 			agent: {command: 'pi'},
-			launch: {name: 'sous-chef'},
+			launch: {sousChef: true as const},
 			sessionId: undefined,
 			rules: false,
 			command: 'pi',
 		},
 		{
 			agent: {command: 'env FOO=1 agy'},
-			launch: {name: 'sous-chef', prompt: '/sous-chef'},
+			launch: {sousChef: true as const, prompt: '/sous-chef'},
 			sessionId: undefined,
 			rules: false,
 			command: "env FOO=1 agy -i '/sous-chef'",
 		},
 		{
 			agent: {command: 'env FOO=1 custom-cli'},
-			launch: {name: 'sous-chef'},
+			launch: {sousChef: true as const},
 			sessionId: undefined,
 			rules: false,
 			command: 'env FOO=1 custom-cli',
@@ -578,7 +578,7 @@ test('sousChefLaunch uses the resolved agent skillPrefix and wires through agy a
 		const launch = sousChefLaunch(config, profile);
 		expect(launch).toStrictEqual(c.launch);
 		expect(
-			buildAgentResumeCommand('main', false, profile, c.sessionId, {
+			buildAgentResumeCommand('r-sous-chef', false, profile, c.sessionId, {
 				rules: c.rules,
 				...launch,
 			}),

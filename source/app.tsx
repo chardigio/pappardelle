@@ -110,6 +110,7 @@ import {
 	readConfig,
 	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
+	SOUS_CHEF_NAME,
 	getStateColors,
 	getBeadsPrefixes,
 	readBeadsIssuePrefix,
@@ -507,7 +508,7 @@ export default function App({
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
-	const mainLabel = sousChefLaunch(configMemo)?.name;
+	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
 		(space: SpaceData) => (space.isMainWorktree ? mainLabel : undefined),

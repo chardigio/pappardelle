@@ -37,7 +37,7 @@ import {
 	getDangerouslySkipPermissions,
 	getMainRepoRoot,
 	resumeAgentProfile,
-	SOUS_CHEF_NAME,
+	mainSessionName,
 	sousChefLaunch,
 	workspaceAwareAgents,
 	type AgentLaunch,
@@ -220,8 +220,8 @@ export function launchArgv(
  * The ANSI escape clears the "No conversation found" error line on failure.
  *
  * Claude agent profiles (the default when `agentProfile` is omitted) get the
- * claude-specific injections: `--name <issueKey>` on both branches so the
- * session shows up under the issue key in `/resume` and the terminal title,
+ * claude-specific injections: `--name <sessionName>` on both branches so the
+ * session shows up under that name in `/resume`, ListAgents and the terminal title,
  * plus the skip-permissions flag. Model/effort/mode flags come from the agent
  * profile's templates, for any CLI that has them. Without `resumeArgs` there
  * is no resume attempt at all (a made-up resume flag would error confusingly
@@ -235,7 +235,7 @@ export function launchArgv(
  * and one created by idow are indistinguishable.
  */
 export function buildAgentResumeCommand(
-	issueKey: string,
+	sessionName: string,
 	skipPermissions = false,
 	agentProfile: ResolvedAgentProfile = DEFAULT_RESOLVED_AGENT_PROFILE,
 	sessionId?: string,
@@ -247,14 +247,14 @@ export function buildAgentResumeCommand(
 		: '';
 	const launchFlags = `${renderAgentLaunchFlags(agentProfile)}${launch?.rules ? agentRulesFlags(agentProfile.rulesArgs) : ''}`;
 	if (agentProfile.isClaude) {
-		const safeKey = quoteLaunchValue(launch?.name ?? issueKey);
+		const safeName = quoteLaunchValue(sessionName);
 		const withDsp = skipPermissions
 			? `${agentProfile.command} --dangerously-skip-permissions`
 			: agentProfile.command;
 		const withArgs = agentProfile.args
 			? `${withDsp} ${agentProfile.args}`
 			: withDsp;
-		base = `${withArgs}${launchFlags} --name ${safeKey}`;
+		base = `${withArgs}${launchFlags} --name ${safeName}`;
 	} else {
 		const withArgs = agentProfile.args
 			? `${agentProfile.command} ${agentProfile.args}`
@@ -527,6 +527,13 @@ export function spaceStartPolicies(
 	};
 }
 
+/** The Claude Code session name a space's agent launches under. */
+function agentSessionName(space: SpaceRef, launch?: AgentLaunch): string {
+	return space.key === MAIN_WORKTREE_KEY
+		? mainSessionName(space.repo, launch?.sousChef === true)
+		: space.key;
+}
+
 /**
  * Everything a space's agent needs before it starts: the folder trust, the
  * companion rules, the recorded profile, its command and its env.
@@ -552,7 +559,7 @@ export async function prepareAgentLaunch(
 			await installAgentRules(profile.command, cwd, {
 				space: space.key,
 				repo: space.repo,
-				role: launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
+				role: launch.sousChef ? 'sous-chef' : 'worker',
 			});
 		} catch (error) {
 			log.warn(
@@ -586,7 +593,7 @@ export async function prepareAgentLaunch(
 		kind: 'prepared',
 		launch: {
 			command: buildAgentResumeCommand(
-				space.key,
+				agentSessionName(space, launch),
 				inputs.skipPermissions,
 				profile,
 				inputs.sessionId,

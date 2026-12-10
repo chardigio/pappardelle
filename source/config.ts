@@ -1874,7 +1874,16 @@ export const SOUS_CHEF_NAME = 'sous-chef';
 /** The user's own instructions for the sous-chef, at the main checkout's root. */
 export const SOUS_CHEF_FILE = 'SOUS-CHEF.md';
 
-export type SousChefLaunch = {name: string; prompt?: string};
+export type SousChefLaunch = {sousChef: true; prompt?: string};
+
+/**
+ * The Claude Code session name of a repo's main checkout agent. Every repo
+ * on the machine has a main space, so the repo leads the name or SendMessage
+ * can't tell one repo's sous-chef from another's.
+ */
+export function mainSessionName(repo: string, sousChef: boolean): string {
+	return `${repo}-${sousChef ? SOUS_CHEF_NAME : MAIN_WORKTREE_KEY}`;
+}
 
 /** How the TUI launches a space's agent, beyond its agent profile. */
 export type AgentLaunch = Partial<SousChefLaunch> & {
@@ -1895,9 +1904,9 @@ export function workspaceAwareAgents(
 
 /**
  * How the main checkout's agent launches in sous-chef mode: under the
- * coordinator's name, which Claude agents address with SendMessage, and with
- * the skill as its first prompt for CLIs that accept it, so every launch opens
- * on the board.
+ * coordinator's session name, which Claude agents address with SendMessage,
+ * and with the skill as its first prompt for CLIs that accept it, so every
+ * launch opens on the board.
  */
 export function sousChefLaunch(
 	config: PappardelleConfig | null,
@@ -1908,10 +1917,10 @@ export function sousChefLaunch(
 ): SousChefLaunch | undefined {
 	if (config?.sous_chef?.enabled !== true) return undefined;
 	if (agentProfile && !supportsSousChefPrompt(agentProfile)) {
-		return {name: SOUS_CHEF_NAME};
+		return {sousChef: true};
 	}
 	const prefix = agentProfile?.skillPrefix ?? '/';
-	return {name: SOUS_CHEF_NAME, prompt: `${prefix}${SOUS_CHEF_NAME}`};
+	return {sousChef: true, prompt: `${prefix}${SOUS_CHEF_NAME}`};
 }
 
 /**
