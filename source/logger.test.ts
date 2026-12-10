@@ -831,11 +831,14 @@ process.exit(0);`);
 
 test('processes logging to one file lose and tear no line', async () => {
 	const home = tempDir('pappardelle-home-');
+	// About 750 KB from each child, under the logger's 1 MiB queue cap. On a
+	// loaded machine the day's file can take over 100 ms to open, and a child
+	// that logged past the cap meanwhile would drop lines by design.
 	const children = ['a', 'b', 'c'].map(writer =>
 		Bun.spawn(
 			childArgv(`console.log('ready');
 await Bun.stdin.text();
-for (let burst = 0; burst < 20; burst++) {
+for (let burst = 0; burst < 12; burst++) {
 	for (let i = 0; i < 400; i++) {
 		log.info('${writer}-' + (burst * 400 + i) + ' ' + 'x'.repeat(40 + (i % 150)));
 	}
@@ -862,13 +865,12 @@ for (let burst = 0; burst < 20; burst++) {
 		await Promise.all(children.map(async child => child.exited)),
 	).toStrictEqual([0, 0, 0]);
 
-	const written = readHomeLogs(home)
-		.split('\n')
-		.filter(Boolean)
-		.map(line => /^\S+ \[INFO ] \[child] ([abc])-(\d+) x+$/.exec(line));
-	expect(written.includes(null)).toBe(false);
-	expect(written.length).toBe(24_000);
-	expect(new Set(written.map(line => line?.[0])).size).toBe(24_000);
+	const lines = readHomeLogs(home).split('\n').filter(Boolean);
+	const childLine = /^\S+ \[INFO ] \[child] ([abc])-(\d+) x+$/;
+	expect(lines.filter(line => !childLine.test(line))).toStrictEqual([]);
+	const written = lines.map(line => childLine.exec(line));
+	expect(written.length).toBe(14_400);
+	expect(new Set(written.map(line => line?.[0])).size).toBe(14_400);
 	const turns = written.filter(
 		(line, index) => index > 0 && line?.[1] !== written[index - 1]?.[1],
 	).length;
