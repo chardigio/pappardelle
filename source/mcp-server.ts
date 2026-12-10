@@ -52,9 +52,9 @@ const claudeMessaging = (mainSession: string | undefined) =>
 	`\`@KEY\` names a space's agent (\`@main\`: the main checkout). Other agents message you as \`[from @<key>]\`: answer with \`space_message\` to that key when there is something to say, never only to acknowledge. Message them too: SendMessage with the key as \`to\` for a Claude space (${mainSession ? `\`${mainSession}\` for \`@main\`; ` : ''}ListAgents lists them), \`space_message\` with the key otherwise.`;
 
 const sendMessageSousChef = (mainSession: string) =>
-	`The sous-chef (\`@${SOUS_CHEF_NAME}\`, the main checkout) coordinates the spaces: update it with SendMessage to \`${mainSession}\` when you are blocked, finish, open a PR or change plan.`;
+	`Keep the sous-chef (\`@${SOUS_CHEF_NAME}\`) updated with SendMessage to \`${mainSession}\` when you are blocked, finish, open a PR or change plan.`;
 
-const SPACE_MESSAGE_SOUS_CHEF = `The sous-chef (\`@${SOUS_CHEF_NAME}\`, the main checkout) coordinates the spaces: update it with \`space_message\` to \`${SOUS_CHEF_NAME}\` when you are blocked, finish, open a PR or change plan.`;
+const SPACE_MESSAGE_SOUS_CHEF = `Keep the sous-chef (\`@${SOUS_CHEF_NAME}\`) updated with \`space_message\` to \`${SOUS_CHEF_NAME}\` when you are blocked, finish, open a PR or change plan.`;
 
 /** Which harness the calling agent runs, which decides how it messages. */
 export type CallerHarness = 'claude' | 'other';

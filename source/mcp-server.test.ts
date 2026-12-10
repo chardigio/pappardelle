@@ -127,7 +127,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 			caller: 'other',
 		});
 		expect(other).toMatch(/Message them too with `space_message` and the key/);
-		expect(other).toMatch(/update it with `space_message` to `sous-chef`/);
+		expect(other).toMatch(/updated with `space_message` to `sous-chef`/);
 		expect(other).not.toMatch(/SendMessage/);
 	}
 
@@ -298,12 +298,16 @@ test('inside a repo tools are annotated and instructions are sent', async () => 
 
 test('instructions fit before Claude Code truncates them', () => {
 	// Measured with Claude Code 2.1.318: text past roughly 3KB gets cut off.
+	// Main's session name carries the repo, so measure with real-length names.
+	const key = 'draft-machine-x9y8z7.12';
+	const repo = 'draft-machine';
 	expect(
-		workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo').length < 3000,
+		workspaceInstructions(key, repo, {mainTakesSendMessage: true}).length <
+			3000,
 	).toBe(true);
 	for (const caller of ['claude', 'other'] as const) {
 		expect(
-			workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo', {
+			workspaceInstructions(key, repo, {
 				sousChef: true,
 				mainTakesSendMessage: true,
 				caller,
@@ -342,7 +346,7 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 
 test('a space is told to reach a non-Claude sous-chef with space_message', () => {
 	const inSpace = workspaceInstructions('STA-1', 'repo', {sousChef: true});
-	expect(inSpace).toMatch(/update it with `space_message` to `sous-chef`/);
+	expect(inSpace).toMatch(/updated with `space_message` to `sous-chef`/);
 	expect(inSpace).not.toMatch(/SendMessage to `repo-sous-chef`/);
 });
 
