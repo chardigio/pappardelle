@@ -156,16 +156,15 @@ get_jira_base_url() {
     yq -r '.issue_tracker.base_url // ""' "$config_path" 2>/dev/null
 }
 
-JIRA_CREATE_LOOKUP_ATTEMPTS=${JIRA_CREATE_LOOKUP_ATTEMPTS:-3}
+JIRA_CREATE_LOOKUP_ATTEMPTS=3
 JIRA_CREATE_LOOKUP_DELAY_SECS=${JIRA_CREATE_LOOKUP_DELAY_SECS:-5}
 
-# find_recent_jira_issue <project> <summary>: prints the key of the newest issue
-# the user filed in <project> in the last 10 minutes whose summary is exactly
-# <summary>, or nothing. Jira's search index can trail a create by a few
-# seconds, so it searches more than once.
+# find_recent_jira_issue <project> <summary>: prints the matching issue's key,
+# or nothing. Jira's search index can trail a create by a few seconds, hence
+# the retries.
 find_recent_jira_issue() {
     local project="$1" summary="$2"
-    local jql="project = $project AND reporter = currentUser() AND created >= -10m ORDER BY created DESC"
+    local jql="project = \"$project\" AND reporter = currentUser() AND created >= -10m ORDER BY created DESC"
     local attempt key
     for ((attempt = 1; attempt <= JIRA_CREATE_LOOKUP_ATTEMPTS; attempt++)); do
         ((attempt > 1)) && sleep "$JIRA_CREATE_LOOKUP_DELAY_SECS"

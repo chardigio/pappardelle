@@ -25,10 +25,12 @@ FAKE_BIN="$TMPDIR_ROOT/bin"
 ACLI_ARGV="$TMPDIR_ROOT/acli-argv.txt"
 SEARCH_ARGV="$TMPDIR_ROOT/search-argv.txt"
 SEARCH_COUNT="$TMPDIR_ROOT/search-count.txt"
-# Present: create exits 1 the way acli did for STE-113. search prints its
-# contents as the result.
+# Present: create exits 1 the way acli did for STE-113.
 CREATE_FAILS="$TMPDIR_ROOT/create-fails"
+# What search prints, until search has run SEARCH_FINDS_FROM - 1 times; before
+# that it finds nothing, the way Jira's index trails a create.
 SEARCH_RESULT="$TMPDIR_ROOT/search-result.json"
+SEARCH_FINDS_FROM="$TMPDIR_ROOT/search-finds-from"
 mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/acli" <<EOF
 #!/bin/bash
@@ -44,7 +46,11 @@ create)
 search)
     printf '%s\n' "\$@" > "$SEARCH_ARGV"
     echo x >> "$SEARCH_COUNT"
-    cat "$SEARCH_RESULT"
+    if [[ -e "$SEARCH_FINDS_FROM" && \$(wc -l < "$SEARCH_COUNT") -lt \$(cat "$SEARCH_FINDS_FROM") ]]; then
+        echo "[]"
+    else
+        cat "$SEARCH_RESULT"
+    fi
     ;;
 esac
 EOF
@@ -129,9 +135,15 @@ search_returns "Add dark mode" "Add dark mode"
 assert_eq "the newest issue with the exact summary is used" \
     '{"issue_key":"ENG-77","issue_url":"https://example.atlassian.net/browse/ENG-77"}' "$(create 2>/dev/null)"
 search_jql=$(grep -A1 -x -e --jql "$SEARCH_ARGV" | tail -n 1)
-assert_contains "the search is scoped to the project" "project = ENG" "$search_jql"
+assert_contains "the search is scoped to the project" 'project = "ENG"' "$search_jql"
 assert_contains "the search is scoped to issues the user filed" "reporter = currentUser()" "$search_jql"
 assert_contains "the search looks back 10 minutes" "created >= -10m" "$search_jql"
+
+search_returns "Add dark mode"
+echo 3 > "$SEARCH_FINDS_FROM"
+assert_eq "an issue the search index only shows on the last try is still found" \
+    '{"issue_key":"ENG-77","issue_url":"https://example.atlassian.net/browse/ENG-77"}' "$(create 2>/dev/null)"
+rm -f "$SEARCH_FINDS_FROM"
 
 search_returns "Add dark mode later"
 if create >/dev/null 2>&1; then rc=0; else rc=$?; fi
@@ -142,7 +154,9 @@ if create >/dev/null 2>&1; then rc=0; else rc=$?; fi
 assert_eq "fails when Jira has no such issue" "1" "$rc"
 assert_eq "after searching 3 times" "3" "$(wc -l < "$SEARCH_COUNT" | tr -d ' ')"
 
-rm -f "$CREATE_FAILS"
+rm -f "$CREATE_FAILS" "$SEARCH_COUNT"
+create >/dev/null
+assert_file_not_exists "a create acli reports as done searches for nothing" "$SEARCH_COUNT"
 
 # ==========================================================================
 
