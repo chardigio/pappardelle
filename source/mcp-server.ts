@@ -73,8 +73,8 @@ export function workspaceInstructions(
 	repoName: string | undefined,
 	options: {
 		sousChef?: boolean;
-		/** The sous-chef runs Claude Code, which SendMessage reaches. */
-		sousChefTakesSendMessage?: boolean;
+		/** Main runs Claude Code, which SendMessage reaches. */
+		mainTakesSendMessage?: boolean;
 		/** Pappardelle sends this session a note when a space needs it. */
 		wakesSousChef?: boolean;
 		/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
@@ -84,12 +84,12 @@ export function workspaceInstructions(
 ): string {
 	const claude = (options.caller ?? 'claude') === 'claude';
 	const mainSession =
-		repoName === undefined
-			? undefined
-			: mainSessionName(repoName, options.sousChef === true);
+		repoName !== undefined && options.mainTakesSendMessage
+			? mainSessionName(repoName, options.sousChef === true)
+			: undefined;
 	// In sous-chef mode the sous-chef sentence names main's session instead.
 	const messaging = claude
-		? claudeMessaging(options.sousChef ? undefined : mainSession)
+		? claudeMessaging(space && !options.sousChef ? mainSession : undefined)
 		: messagingRules();
 	if (!space) {
 		return [
@@ -108,7 +108,7 @@ export function workspaceInstructions(
 
 	return `You are in Pappardelle space ${space}${repoName ? ` (repo ${repoName})` : ''}. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use this server's tools rather than tmux; they target your own space unless you pass \`space\`. The pappardelle-agent skill covers updating and restarting Pappardelle.
 
-${options.sousChef ? `${messaging} ${claude && options.sousChefTakesSendMessage && mainSession ? sendMessageSousChef(mainSession) : SPACE_MESSAGE_SOUS_CHEF}` : messaging}
+${options.sousChef ? `${messaging} ${claude && mainSession ? sendMessageSousChef(mainSession) : SPACE_MESSAGE_SOUS_CHEF}` : messaging}
 
 ${companionRules()}`;
 }
@@ -128,7 +128,7 @@ export function createMcpServer(options: {
 	sender?: string;
 	repoName?: string;
 	sousChef?: boolean;
-	sousChefTakesSendMessage?: boolean;
+	mainTakesSendMessage?: boolean;
 	wakesSousChef?: boolean;
 	sousChefFile?: string;
 	caller?: CallerHarness;
@@ -141,7 +141,7 @@ export function createMcpServer(options: {
 		space,
 		repoName,
 		sousChef,
-		sousChefTakesSendMessage,
+		mainTakesSendMessage,
 		wakesSousChef,
 		sousChefFile,
 		caller,
@@ -154,7 +154,7 @@ export function createMcpServer(options: {
 		case 'on': {
 			instructions = workspaceInstructions(space, repoName, {
 				sousChef,
-				sousChefTakesSendMessage,
+				mainTakesSendMessage,
 				wakesSousChef,
 				sousChefFile,
 				caller,
@@ -436,8 +436,7 @@ export async function runMcpServer(): Promise<void> {
 	const closed = new Promise(resolve => {
 		process.stdin.once('close', resolve);
 	});
-	const sousChefTakesSendMessage =
-		sousChef &&
+	const mainTakesSendMessage =
 		config !== null &&
 		getSpaceAgentProfile(
 			config,
@@ -461,7 +460,7 @@ export async function runMcpServer(): Promise<void> {
 		sender,
 		repoName,
 		sousChef,
-		sousChefTakesSendMessage,
+		mainTakesSendMessage,
 		wakesSousChef: wake !== null,
 		sousChefFile: sousChef && !space ? findSousChefFile() : undefined,
 		caller: harness,

@@ -147,7 +147,7 @@ Every companion pane, yours in the main space and each space's, is an open termi
 
 ## Talking to an Agent Yourself
 
-`space_send` types into the space's TUI as the chef would, so keep it for the chef's own words. When the message is yours, such as a heads-up about another space or a question back, use SendMessage with the full key as `to` (ListAgents lists them) when you and the target both run Claude Code, and `space_message` with the key otherwise: the agent sees it came from `main` and can reply. `space_message` goes through the agent's own channel where it has one, so it doesn't type over a Codex, OpenCode or working agy agent.
+`space_send` types into the space's TUI as the chef would, so keep it for the chef's own words. When the message is yours, such as a heads-up about another space or a question back, use SendMessage with the full key as `to` (ListAgents lists them) when you and the target both run Claude Code, and `space_message` with the key otherwise: the agent sees it came from `main` and can reply. Another repo's sous-chef is the Claude session `<repo>-sous-chef` (`fcc-app-sous-chef`): message it with SendMessage under that name. `space_message` goes through the agent's own channel where it has one, so it doesn't type over a Codex, OpenCode or working agy agent.
 
 ## Relaying a Space's Question
 

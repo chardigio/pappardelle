@@ -220,8 +220,8 @@ export function launchArgv(
  * The ANSI escape clears the "No conversation found" error line on failure.
  *
  * Claude agent profiles (the default when `agentProfile` is omitted) get the
- * claude-specific injections: `--name <issueKey>` on both branches so the
- * session shows up under the issue key in `/resume` and the terminal title,
+ * claude-specific injections: `--name <sessionName>` on both branches so the
+ * session shows up under that name in `/resume`, ListAgents and the terminal title,
  * plus the skip-permissions flag. Model/effort/mode flags come from the agent
  * profile's templates, for any CLI that has them. Without `resumeArgs` there
  * is no resume attempt at all (a made-up resume flag would error confusingly
@@ -235,7 +235,7 @@ export function launchArgv(
  * and one created by idow are indistinguishable.
  */
 export function buildAgentResumeCommand(
-	issueKey: string,
+	sessionName: string,
 	skipPermissions = false,
 	agentProfile: ResolvedAgentProfile = DEFAULT_RESOLVED_AGENT_PROFILE,
 	sessionId?: string,
@@ -247,7 +247,7 @@ export function buildAgentResumeCommand(
 		: '';
 	const launchFlags = `${renderAgentLaunchFlags(agentProfile)}${launch?.rules ? agentRulesFlags(agentProfile.rulesArgs) : ''}`;
 	if (agentProfile.isClaude) {
-		const safeKey = quoteLaunchValue(issueKey);
+		const safeKey = quoteLaunchValue(sessionName);
 		const withDsp = skipPermissions
 			? `${agentProfile.command} --dangerously-skip-permissions`
 			: agentProfile.command;

@@ -102,7 +102,7 @@ test('space_message sends as the calling space, main included, and a session in 
 test('a Claude caller is told SendMessage for Claude spaces and space_message for the rest; others never hear of SendMessage', () => {
 	const claude = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
-		sousChefTakesSendMessage: true,
+		mainTakesSendMessage: true,
 		caller: 'claude',
 	});
 	expect(claude).toMatch(/SendMessage with the key as `to` for a Claude space/);
@@ -111,7 +111,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 	for (const caller of ['claude', 'other'] as const) {
 		const told = workspaceInstructions('STA-1', 'repo', {
 			sousChef: true,
-			sousChefTakesSendMessage: caller === 'claude',
+			mainTakesSendMessage: caller === 'claude',
 			caller,
 		});
 		expect(told).toMatch(/Other agents message you as `\[from @<key>\]`/);
@@ -120,10 +120,10 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 		);
 	}
 
-	for (const sousChefTakesSendMessage of [true, false]) {
+	for (const mainTakesSendMessage of [true, false]) {
 		const other = workspaceInstructions('STA-1', 'repo', {
 			sousChef: true,
-			sousChefTakesSendMessage,
+			mainTakesSendMessage,
 			caller: 'other',
 		});
 		expect(other).toMatch(/Message them too with `space_message` and the key/);
@@ -131,9 +131,13 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 		expect(other).not.toMatch(/SendMessage/);
 	}
 
-	expect(workspaceInstructions('STA-1', 'repo')).toMatch(
-		/`repo-main` for `@main`/,
-	);
+	expect(
+		workspaceInstructions('STA-1', 'repo', {mainTakesSendMessage: true}),
+	).toMatch(/`repo-main` for `@main`/);
+	expect(workspaceInstructions('STA-1', 'repo')).not.toMatch(/repo-main/);
+	expect(
+		workspaceInstructions(undefined, 'repo', {mainTakesSendMessage: true}),
+	).not.toMatch(/repo-main/);
 
 	const noSousChef = workspaceInstructions('STA-1', 'repo', {caller: 'other'});
 	expect(noSousChef).not.toMatch(/`main`/);
@@ -301,7 +305,7 @@ test('instructions fit before Claude Code truncates them', () => {
 		expect(
 			workspaceInstructions('A-KEY-THAT-IS-LONG', 'repo', {
 				sousChef: true,
-				sousChefTakesSendMessage: true,
+				mainTakesSendMessage: true,
 				caller,
 			}).length < 3000,
 		).toBe(true);
@@ -329,7 +333,7 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 	);
 	const inSpace = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
-		sousChefTakesSendMessage: true,
+		mainTakesSendMessage: true,
 	});
 	expect(inSpace).not.toMatch(/Sous-chef mode/);
 	expect(inSpace).toMatch(/SendMessage to `repo-sous-chef`/);
