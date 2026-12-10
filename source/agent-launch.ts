@@ -247,14 +247,14 @@ export function buildAgentResumeCommand(
 		: '';
 	const launchFlags = `${renderAgentLaunchFlags(agentProfile)}${launch?.rules ? agentRulesFlags(agentProfile.rulesArgs) : ''}`;
 	if (agentProfile.isClaude) {
-		const safeKey = quoteLaunchValue(sessionName);
+		const safeName = quoteLaunchValue(sessionName);
 		const withDsp = skipPermissions
 			? `${agentProfile.command} --dangerously-skip-permissions`
 			: agentProfile.command;
 		const withArgs = agentProfile.args
 			? `${withDsp} ${agentProfile.args}`
 			: withDsp;
-		base = `${withArgs}${launchFlags} --name ${safeKey}`;
+		base = `${withArgs}${launchFlags} --name ${safeName}`;
 	} else {
 		const withArgs = agentProfile.args
 			? `${agentProfile.command} ${agentProfile.args}`
