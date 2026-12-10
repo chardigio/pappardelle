@@ -110,7 +110,6 @@ import {
 	readConfig,
 	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
-	mainSessionName,
 	SOUS_CHEF_NAME,
 	getStateColors,
 	getBeadsPrefixes,
@@ -509,23 +508,11 @@ export default function App({
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
-	const sousChef = sousChefLaunch(configMemo) !== undefined;
+	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
-		(space: SpaceData) =>
-			space.isMainWorktree && sousChef ? SOUS_CHEF_NAME : undefined,
-		[sousChef],
-	);
-	/**
-	 * What titles seen beside other repos' (frames, windows, status records)
-	 * call a space, if not its key: they name the repo's sous-chef.
-	 */
-	const titleLabel = useCallback(
-		(space: SpaceData) =>
-			space.isMainWorktree && sousChef
-				? mainSessionName(repoName, true)
-				: undefined,
-		[sousChef, repoName],
+		(space: SpaceData) => (space.isMainWorktree ? mainLabel : undefined),
+		[mainLabel],
 	);
 
 	// Install the user's issue-status color overrides before anything renders,
@@ -1354,7 +1341,7 @@ export default function App({
 					key: selectedSpaceName,
 					issueTitle: selectedIssueTitle,
 					worktreePath: selectedWorktreePath,
-					label: selectedSpace ? titleLabel(selectedSpace) : undefined,
+					label: selectedSpace ? railLabel(selectedSpace) : undefined,
 					signal,
 				});
 				const shown = await showSpace(layout, space, request);
@@ -1411,7 +1398,7 @@ export default function App({
 		selectedSpace?.isMainWorktree,
 		selectedSpace?.isPending,
 		selectedIssueTitle,
-		titleLabel,
+		railLabel,
 		layout,
 		repoName,
 		showRequest,
@@ -1466,7 +1453,7 @@ export default function App({
 					worktreePath: space.isMainWorktree
 						? (space.worktreePath ?? undefined)
 						: undefined,
-					label: titleLabel(space),
+					label: railLabel(space),
 					signal: new AbortController().signal,
 				});
 				log.info(`Starting ${space.name} again after its programs restarted`);
@@ -1504,7 +1491,7 @@ export default function App({
 		repoName,
 		restoredSpaces,
 		showRequest,
-		titleLabel,
+		railLabel,
 	]);
 
 	// Initialize panes with empty state message on first load
@@ -3072,10 +3059,10 @@ export default function App({
 		return spaceStatusReports(
 			rows.filter(row => isSpaceRow(row)).map(row => row.space),
 			unread.names,
-			space => titleLabel(space) ?? space.name,
+			space => railLabel(space) ?? space.name,
 			getStatusNotifications(configMemo),
 		);
-	}, [railGrouped, displaySpaces, railGroups, unread, titleLabel, configMemo]);
+	}, [railGrouped, displaySpaces, railGroups, unread, railLabel, configMemo]);
 	const statusReportsRef = useRef(statusReports);
 	statusReportsRef.current = statusReports;
 	useEffect(() => {
