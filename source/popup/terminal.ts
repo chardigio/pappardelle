@@ -224,17 +224,29 @@ export function closePopupFd(fd: number): void {
 	});
 }
 
+// tmux takes whichever popup is on the client off it when a -C arrives, so
+// one that arrives after the next popup opened would close that one instead.
+let closesOnClient = Promise.resolve();
+
 /**
  * Asks tmux to take the popup off the client, without waiting for it: the
  * TUI quits right after, and `PopupTerminal.closed` says when it is gone.
  */
 function closePopupOnClient(client: string[]): void {
-	void runProcess('tmux', tmuxArgv(['display-popup', ...client, '-C']), {
-		timeoutMs: 2000,
-	}).then(result => {
+	const closing = runProcess(
+		'tmux',
+		tmuxArgv(['display-popup', ...client, '-C']),
+		{timeoutMs: 2000},
+	).then(result => {
 		if (!succeeded(result))
 			log.warn(`display-popup -C failed: ${processFailure(result)}`);
 	});
+	closesOnClient = closesOnClient.then(async () => closing);
+}
+
+/** Resolves once every popup close sent so far has reached tmux. */
+export async function popupClosesLanded(): Promise<void> {
+	await closesOnClient;
 }
 
 export function killPopupShell(shellPid: number) {
@@ -255,6 +267,7 @@ export async function openPopupTerminal(
 	size: PopupSize,
 	client: string[] = [],
 ): Promise<PopupTerminal | undefined> {
+	await popupClosesLanded();
 	const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-popup-'));
 	const readyPath = path.join(dir, 'ready');
 	let isPopupOpen = true;

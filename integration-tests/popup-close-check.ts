@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, readdirSync, readlinkSync, rmSync} from 'node:fs';
+import {
+	mkdtempSync,
+	readdirSync,
+	readlinkSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {
 	openPopupTerminal,
 	type PopupTerminal,
 } from '../source/popup/terminal.ts';
+import {shellQuote} from '../source/shell-quote.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 import {until} from '../test/helpers/wait.ts';
 
@@ -17,6 +24,22 @@ requireTmuxGuard();
 // release its pty; a stuck one keeps every key the user types.
 const root = mkdtempSync(path.join(tmpdir(), 'pappa-popup-close-'));
 const socket = path.join(root, 'tmux.sock');
+// tmux closes whichever popup is on the client when a `display-popup -C`
+// arrives, and on a loaded machine one can arrive well after the close that
+// sent it. Every -C here arrives half a second late, so a popup opened right
+// after a close stays open only if the open waits for it.
+const realTmux = Bun.which('tmux');
+assert.ok(realTmux, 'tmux is not on PATH');
+writeFileSync(
+	path.join(root, 'tmux'),
+	[
+		'#!/bin/sh',
+		'case " $* " in *" display-popup "*"-C "*) sleep 0.5 ;; esac',
+		`exec ${shellQuote(realTmux)} "$@"`,
+	].join('\n'),
+	{mode: 0o755},
+);
+process.env['PATH'] = `${root}:${process.env['PATH'] ?? ''}`;
 const tmux = (args: string[]) =>
 	execFileSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
 
