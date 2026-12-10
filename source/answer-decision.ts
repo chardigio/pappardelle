@@ -213,12 +213,12 @@ function promptFile(
 	return {kind: 'file', file: matches[0]!};
 }
 
-export function decideAnswer(
+export async function decideAnswer(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
 	report: AgentStateReport,
 	{policy, hook, holds}: AnswerContext,
-): AnswerDecision {
+): Promise<AnswerDecision> {
 	const chosen = command.options[0];
 	if (report.state === 'dialog') {
 		// Codex's and agy's modal dialogs take keyboard focus (Escape on Codex
@@ -479,12 +479,12 @@ export function decideAnswer(
 	if (permission.files) {
 		if (permission.files.length === 0)
 			return held("the files this edit writes can't be read");
-		const outside = permission.files
-			.map(file => placeOf(file, policy))
-			.find(place => place.kind === 'hold');
-		return outside?.kind === 'hold'
-			? held(outside.reason)
-			: allowed('files inside the space');
+		for (const file of permission.files) {
+			const place = await placeOf(file, policy);
+			if (place.kind === 'hold') return held(place.reason);
+		}
+
+		return allowed('files inside the space');
 	}
 
 	if (file) {
@@ -492,7 +492,7 @@ export function decideAnswer(
 		const reading = permission.tool
 			? permission.tool === 'Read file'
 			: hook?.currentTool === 'Read';
-		const verdict = placeOf(file.file, policy, {reading});
+		const verdict = await placeOf(file.file, policy, {reading});
 		return verdict.kind === 'hold'
 			? held(verdict.reason)
 			: allowed('a file inside the space');
@@ -519,12 +519,16 @@ export function decideAnswer(
 			(permission.choose === 'shortcut' || isAgy) &&
 			permission.command.includes('\n') &&
 			!permission.command.includes('<<')
-				? checkApproval(permission.command.replaceAll('\n', ' '), policy, {
-						startDir: null,
-					})
+				? await checkApproval(
+						permission.command.replaceAll('\n', ' '),
+						policy,
+						{
+							startDir: null,
+						},
+					)
 				: null;
 		if (wrapped?.kind === 'hold') return held(wrapped.reason);
-		const verdict = checkApproval(permission.command, policy, {
+		const verdict = await checkApproval(permission.command, policy, {
 			// Claude's shell stays where the agent last cd'd, which only the hook
 			// knows.
 			startDir:

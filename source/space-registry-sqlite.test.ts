@@ -33,8 +33,8 @@ const ALIVE = 222;
 const DEAD = 333;
 
 /** A registry that believes it is process ME, beside one that is ALIVE. */
-function fixture() {
-	const {stateDir} = testState();
+async function fixture() {
+	const {stateDir} = await testState();
 	const dbPath = stateDbPath(stateDir);
 	const registry = (pid: number) =>
 		registryAs(dbPath, 'repo', pid, owner => owner !== DEAD);
@@ -79,7 +79,7 @@ const settle = (
 // ============================================================================
 
 test('a space being set up is not open, but it is there and its sessions are its own', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.add('OPEN-1');
 	await f.mine.reserveStart('NEW-1', ALIVE);
 	expect(f.mine.openSpaces()).toStrictEqual(['OPEN-1']);
@@ -91,14 +91,14 @@ test('a space being set up is not open, but it is there and its sessions are its
 });
 
 test('opening a space that was being set up lists it', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.reserveStart('NEW-1', ALIVE);
 	await f.mine.add('NEW-1');
 	expect(f.mine.openSpaces()).toStrictEqual(['NEW-1']);
 });
 
 test('setting up a space that is already open leaves it open', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.add('OPEN-1');
 	await f.mine.reserveStart('OPEN-1', ALIVE);
 	expect(f.states()).toStrictEqual({'OPEN-1': 'open'});
@@ -109,7 +109,7 @@ test('setting up a space that is already open leaves it open', async () => {
 // ============================================================================
 
 test('a space being closed leaves the list, and is still there', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.add('A');
 	await f.mine.add('B');
 	await f.mine.markClosing('A');
@@ -121,7 +121,7 @@ test('a space being closed leaves the list, and is still there', async () => {
 });
 
 test('a close whose kill failed puts the space back', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.add('A');
 	await f.mine.markClosing('A');
 	await f.mine.reopen('A');
@@ -133,7 +133,7 @@ test('a close whose kill failed puts the space back', async () => {
 // ============================================================================
 
 test('a start or close whose owner died follows its sessions: alive is open, gone is removed', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.reserveStart('STARTED', DEAD);
 	await f.mine.reserveStart('NEVER-STARTED', DEAD);
 	for (const key of ['KILLED', 'NOT-KILLED']) {
@@ -150,7 +150,7 @@ test('a start or close whose owner died follows its sessions: alive is open, gon
 });
 
 test("a live process's start or close is left to it", async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.reserveStart('STARTING', ALIVE);
 	await f.mine.add('CLOSING');
 	await f.theirs.markClosing('CLOSING');
@@ -164,7 +164,7 @@ test("a live process's start or close is left to it", async () => {
 });
 
 test('this process finishes its own close once it is no longer running it', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.add('A');
 	await f.mine.markClosing('A');
 	await f.mine.settle(settle([], ['A']));
@@ -176,7 +176,7 @@ test('this process finishes its own close once it is no longer running it', asyn
 // The rail refreshes while a close waits for tmux, and the space being closed
 // has already left the rail's list by then.
 test('a close this process is still running is left alone while its sessions are alive', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const closes = new WorkspaceCloseTasks();
 	await f.mine.add('A');
 	let marked = () => {};
@@ -205,7 +205,7 @@ test('a close this process is still running is left alone while its sessions are
 });
 
 test('settle opens a starting space whose stored session is live and drops one whose sessions are gone', async () => {
-	const state = testState();
+	const state = await testState();
 	const {registry, spaceIdentities} = state.daos;
 	for (const key of ['LIVE-1', 'GONE-1']) {
 		// eslint-disable-next-line no-await-in-loop -- One store, written in turn.
@@ -227,7 +227,8 @@ test('settle opens a starting space whose stored session is live and drops one w
 	const runtime = tmuxRuntime({
 		identities: spaceIdentities,
 		runners: {
-			inner: () => ({
+			inner: () => unreachable('the rail settles without blocking on tmux'),
+			send: async () => ({
 				status: 0,
 				stdout: 'hand-named-LIVE-1\nagent-repo-GONE-1\n',
 			}),
@@ -257,7 +258,7 @@ tmuxTest(
 		teardown(() => {
 			spawnSync('tmux', ['-S', socket, 'kill-server']);
 		});
-		const state = testTmuxState();
+		const state = await testTmuxState();
 		await recordIdentities(state, ['OLD-1']);
 		await state.daos.registry.reserveStart('OLD-1', 99_999_999);
 		spawnSync(
@@ -296,7 +297,7 @@ tmuxTest(
 );
 
 test('nothing is settled while a space being set up or torn down has no stored names', async () => {
-	const state = testState();
+	const state = await testState();
 	const {registry, spaceIdentities} = state.daos;
 	await spaceIdentities.record({
 		repo: 'repo',
@@ -326,7 +327,7 @@ test('nothing is settled while a space being set up or torn down has no stored n
 });
 
 test('nothing is settled when tmux cannot say which sessions are alive', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.reserveStart('STARTED', DEAD);
 	await f.mine.settle(settle(null));
 	expect(f.states()).toStrictEqual({STARTED: 'starting'});
@@ -336,8 +337,8 @@ test('nothing is settled when tmux cannot say which sessions are alive', async (
 // Watchlist reservations: rows, changed with the spaces they count against
 // ============================================================================
 
-function reservationFixture() {
-	const f = fixture();
+async function reservationFixture() {
+	const f = await fixture();
 	return {
 		...f,
 		reservations: () =>
@@ -356,7 +357,7 @@ function reservationFixture() {
 // Slots are counted against the spaces that exist. If a space could be added
 // between the count and the reservation, two instances could pass the cap.
 test('no other connection can change the registry while slots are being decided', async () => {
-	const f = reservationFixture();
+	const f = await reservationFixture();
 	await f.registry(DEAD).tryReserveWatchlistSlots('top-level', ['STE-1'], 1);
 	const other = new Database(f.dbPath);
 	teardown(() => {
@@ -389,7 +390,7 @@ test('no other connection can change the registry while slots are being decided'
 });
 
 test('a space settled away frees the watchlist slot it reserved', async () => {
-	const f = reservationFixture();
+	const f = await reservationFixture();
 	await f
 		.registry(ME)
 		.tryReserveWatchlistSlots('top-level', ['GONE', 'KEPT'], 2);
@@ -404,7 +405,7 @@ test('a space settled away frees the watchlist slot it reserved', async () => {
 });
 
 test('a space whose reservation cannot be released stays registered', async () => {
-	const f = reservationFixture();
+	const f = await reservationFixture();
 	await f.registry(ME).tryReserveWatchlistSlots('top-level', ['STE-1'], 1);
 	await f.mine.add('STE-1');
 	openStateDb(f.dbPath).db.run(
@@ -423,8 +424,8 @@ test('a space whose reservation cannot be released stays registered', async () =
 // When the database cannot be used
 // ============================================================================
 
-test('a database that cannot be opened is a failed read, never an empty registry', () => {
-	const {stateDir} = testState();
+test('a database that cannot be opened is a failed read, never an empty registry', async () => {
+	const {stateDir} = await testState();
 	const dbPath = path.join(stateDir, 'not-a-database.db');
 	fs.writeFileSync(dbPath, 'this is not a database');
 	const registry = new SqliteSpaceRegistryDao(
@@ -443,7 +444,7 @@ test('a database that cannot be opened is a failed read, never an empty registry
 });
 
 test('a removal that cannot be written leaves the space closing, and the next settle removes it', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.mine.add('A');
 	const other = new Database(f.dbPath);
 	const result = await tearDownSpace('A', {
@@ -470,7 +471,7 @@ test('a removal that cannot be written leaves the space closing, and the next se
 });
 
 test('a space that cannot be recorded fails the script that asked, before it starts sessions', async () => {
-	const f = fixture();
+	const f = await fixture();
 	f.mine.openSpaces();
 	const other = new Database(f.dbPath);
 	other.run('BEGIN IMMEDIATE');
@@ -506,7 +507,7 @@ test('a space that cannot be recorded fails the script that asked, before it sta
 });
 
 test('a watch hears the open spaces change, and nothing for a space still being set up', async () => {
-	const {stateDir} = testState();
+	const {stateDir} = await testState();
 	const dbPath = stateDbPath(stateDir);
 	const rail = registryAs(dbPath, 'repo', ME, () => true);
 	const cli = registryAs(dbPath, 'repo', ALIVE, () => true);

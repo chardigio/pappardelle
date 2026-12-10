@@ -6,7 +6,7 @@
 # - the shim, idow and the installed skill scripts run from a snapshot in
 #   ~/.pappardelle/local, so a later build in this checkout doesn't go live
 #   (pappardelle-c3k5)
-# - the snapshot's dist holds the executable and its source map, nothing else
+# - the snapshot's dist holds the executable and its pty library, nothing else
 # - the shim runs the executable with no Bun, nor anything else, on PATH
 #
 # Runs `bun install --frozen-lockfile` + `bun run build` in this checkout (LOCAL_MODE).
@@ -50,7 +50,7 @@ assert_eq "shim runs the snapshot's executable" "EXECUTABLE=\"$SNAPSHOT/dist/pap
     "$(grep '^EXECUTABLE=' "$SHIM")"
 assert_eq "idow links into the snapshot" "$SNAPSHOT/scripts/idow" \
     "$(readlink "$SANDBOX_HOME/.local/bin/idow")"
-assert_eq "snapshot's dist holds the executable and its source map" "pappardelle pappardelle.map" \
+assert_eq "snapshot's dist holds the executable and its pty library" "pappardelle pty-shim.so" \
     "$(cd "$SNAPSHOT/dist" && echo *)"
 assert_eq "install links nothing to this checkout" "" \
     "$(grep -rlF "$REPO_DIR" "$SANDBOX_HOME" --exclude-dir=logs --exclude=commit-sha 2>/dev/null || true)"

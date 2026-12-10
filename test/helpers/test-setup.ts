@@ -19,8 +19,8 @@ const directory = fs.mkdtempSync(stateDirPrefix());
 setDefaultStateDbPathForTests(path.join(directory, 'state.db'));
 // A preload's afterAll runs after the file's own, so nothing the file still
 // closes is removed under it.
-afterAll(() => {
-	closeStateDb(stateDbPath(directory));
+afterAll(async () => {
+	await closeStateDb(stateDbPath(directory));
 	fs.rmSync(directory, {recursive: true, force: true});
 });
 

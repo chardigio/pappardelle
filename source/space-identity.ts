@@ -2,8 +2,9 @@
 // sessions it runs in. Decided once, when the space is created, and looked
 // up by everything that runs after.
 
-import fs from 'node:fs';
+import {realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
+import {pathExists} from './path-exists.ts';
 import {statusSocket} from './program-status-monitor.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
@@ -34,7 +35,7 @@ export interface SpaceIdentityDao {
 	 * identity (`sameFile`). A path inside a checkout nested in that worktree
 	 * belongs to no space.
 	 */
-	atPath(path: string): SpaceIdentityLookup;
+	atPath(path: string): Promise<SpaceIdentityLookup>;
 	/**
 	 * Store a new space's identity. A key that has one keeps it: its sessions
 	 * may still run under those names.
@@ -193,28 +194,29 @@ export function defaultIdentity(
  * are compared by device and inode, as `sameFile` does, so a path reached
  * through a symlink belongs to the same space.
  */
-export function identityAt(
+export async function identityAt(
 	at: string,
 	identities: readonly SpaceIdentity[],
-): SpaceIdentity | undefined {
+): Promise<SpaceIdentity | undefined> {
 	const byFile = new Map<string, SpaceIdentity>();
-	for (const identity of identities) {
-		const id = fileId(identity.worktreePath);
-		if (id) byFile.set(id, identity);
-	}
+	const ids = await Promise.all(
+		identities.map(async identity => fileId(identity.worktreePath)),
+	);
+	for (const [index, id] of ids.entries())
+		if (id) byFile.set(id, identities[index]!);
 
 	let directory: string;
 	try {
-		directory = fs.realpathSync(at);
+		directory = await realpath(at);
 	} catch {
 		return undefined;
 	}
 
 	for (;;) {
-		const id = fileId(directory);
+		const id = await fileId(directory);
 		const found = id ? byFile.get(id) : undefined;
 		if (found) return found;
-		if (isCheckoutRoot(directory)) return undefined;
+		if (await isCheckoutRoot(directory)) return undefined;
 		const parent = path.dirname(directory);
 		if (parent === directory) return undefined;
 		directory = parent;
@@ -226,14 +228,14 @@ export function identityAt(
  * nested in a space's worktree (an agent's worktree under the main checkout)
  * is that checkout's, not the space's.
  */
-function isCheckoutRoot(directory: string): boolean {
-	return fs.existsSync(path.join(directory, '.git'));
+async function isCheckoutRoot(directory: string): Promise<boolean> {
+	return pathExists(path.join(directory, '.git'));
 }
 
-function fileId(file: string): string | undefined {
+async function fileId(file: string): Promise<string | undefined> {
 	try {
-		const stat = fs.statSync(file);
-		return `${stat.dev}:${stat.ino}`;
+		const {dev, ino} = await stat(file);
+		return `${dev}:${ino}`;
 	} catch {
 		return undefined;
 	}

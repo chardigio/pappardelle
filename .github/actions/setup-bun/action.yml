@@ -1,0 +1,12 @@
+name: Set up Bun
+description: Installs the Bun canary install.sh pins, the way install.sh downloads it for users.
+
+runs:
+  using: composite
+  steps:
+    - name: Install the pinned Bun
+      shell: bash
+      run: |
+        bun="$(HOME="$RUNNER_TEMP/bun-home" PAPPARDELLE_INSTALL_SOURCE_ONLY=1 bash -c 'source ./install.sh && install_private_bun')"
+        dirname "$bun" >> "$GITHUB_PATH"
+        "$bun" --revision

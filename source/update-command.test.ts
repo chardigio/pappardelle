@@ -20,7 +20,7 @@ type Harness = {
 	confirmCalls: string[];
 };
 
-function harness(
+async function harness(
 	options: {
 		installerStatus?: number;
 		sessions?: string[];
@@ -34,8 +34,8 @@ function harness(
 		/** What the config's `backend:` names, when it is no backend. */
 		invalidBackend?: string;
 	} = {},
-): Harness {
-	const {repoStateRoot, tuiMarker} = tuiStateRoot(options.repos ?? []);
+): Promise<Harness> {
+	const {repoStateRoot, tuiMarker} = await tuiStateRoot(options.repos ?? []);
 
 	const printed: string[] = [];
 	const confirmCalls: string[] = [];
@@ -74,11 +74,11 @@ function harness(
 			},
 			tmux,
 			repoStateRoot,
-			knownRepos: () => options.repos ?? [],
+			knownRepos: async () => options.repos ?? [],
 			tuiMarker,
-			launchCommand: () => SHIM,
+			launchCommand: async () => SHIM,
 			timing: FAST,
-			currentSession: () => options.currentSession ?? null,
+			currentSession: async () => options.currentSession ?? null,
 			isTTY: options.isTTY ?? false,
 			async confirm(question) {
 				confirmCalls.push(question);
@@ -105,7 +105,7 @@ function restartedTuis(h: Harness): string[] {
 }
 
 test('a failed install returns its status and leaves tmux alone', async () => {
-	const h = harness({
+	const h = await harness({
 		installerStatus: 3,
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
@@ -116,7 +116,7 @@ test('a failed install returns its status and leaves tmux alone', async () => {
 });
 
 test('only pappardelle sessions of a known repo count as running TUIs', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: [
 			'pappardelle-app',
 			'pappardelle-decoy',
@@ -135,7 +135,7 @@ test('only pappardelle sessions of a known repo count as running TUIs', async ()
 });
 
 test('--restart-tuis restarts the session running the command last', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web', 'pappardelle-api'],
 		repos: ['app', 'web', 'api'],
 		currentSession: 'pappardelle-app',
@@ -150,7 +150,7 @@ test('--restart-tuis restarts the session running the command last', async () =>
 });
 
 test('--no-restart-tuis leaves TUIs running and names them in a restart hint', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web'],
 		repos: ['app', 'web'],
 		isTTY: true,
@@ -165,7 +165,7 @@ test('--no-restart-tuis leaves TUIs running and names them in a restart hint', a
 });
 
 test('on a TTY with no flag, a yes to the prompt restarts the TUIs', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web'],
 		repos: ['app', 'web'],
 		isTTY: true,
@@ -185,7 +185,7 @@ test('on a TTY with no flag, a yes to the prompt restarts the TUIs', async () =>
 });
 
 test('on a TTY with no flag, a no to the prompt prints the hint instead', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		isTTY: true,
@@ -200,7 +200,7 @@ test('on a TTY with no flag, a no to the prompt prints the hint instead', async 
 });
 
 test('without a TTY or a flag, it never prompts and prints the hint', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		isTTY: false,
@@ -214,7 +214,7 @@ test('without a TTY or a flag, it never prompts and prints the hint', async () =
 });
 
 test('no running TUIs means no prompt and no hint', async () => {
-	const h = harness({sessions: ['claude-app-STA-1'], isTTY: true});
+	const h = await harness({sessions: ['claude-app-STA-1'], isTTY: true});
 
 	expect(await runUpdateCommand({}, h.deps)).toBe(0);
 	expect(h.confirmCalls).toStrictEqual([]);
@@ -222,25 +222,25 @@ test('no running TUIs means no prompt and no hint', async () => {
 });
 
 test('a tmux server that is not running is treated as no TUIs', async () => {
-	const h = harness({listFails: true, repos: ['app']});
+	const h = await harness({listFails: true, repos: ['app']});
 
 	expect(await runUpdateCommand({restartTuis: true}, h.deps)).toBe(0);
 	expect(restartedTuis(h)).toStrictEqual([]);
 });
 
 test('the opening line names the version being replaced when known', async () => {
-	const h = harness();
+	const h = await harness();
 	await runUpdateCommand({}, h.deps);
 	expect(h.printed[0]!.includes('v1.2.3')).toBe(true);
 
-	const unknown = harness();
+	const unknown = await harness();
 	unknown.deps.installedVersion = null;
 	await runUpdateCommand({}, unknown.deps);
 	expect(unknown.printed[0]!.includes('currently on')).toBe(false);
 });
 
 test('--restart-tuis reruns each TUI through the shim and reports its build', async () => {
-	const h = harness({sessions: ['pappardelle-app'], repos: ['app']});
+	const h = await harness({sessions: ['pappardelle-app'], repos: ['app']});
 
 	expect(await runUpdateCommand({restartTuis: true}, h.deps)).toBe(0);
 	expect(h.tmuxCalls.find(args => args[0] === 'kill-pane')!.at(-1)).toBe(SHIM);
@@ -250,7 +250,7 @@ test('--restart-tuis reruns each TUI through the shim and reports its build', as
 });
 
 test('a TUI that fails to restart or report ready fails the update and is named', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web', 'pappardelle-api'],
 		repos: ['app', 'web', 'api'],
 		behavior: {'pappardelle-app': 'refused', 'pappardelle-api': 'silent'},
@@ -271,13 +271,14 @@ test('a TUI that fails to restart or report ready fails the update and is named'
 });
 
 test('the restart command is chosen after the install, which is what creates the shim', async () => {
-	const h = harness({sessions: ['pappardelle-app'], repos: ['app']});
+	const h = await harness({sessions: ['pappardelle-app'], repos: ['app']});
 	let installed = false;
 	h.deps.runInstaller = () => {
 		installed = true;
 		return 0;
 	};
-	h.deps.launchCommand = () => (installed ? SHIM : "'/old/node' '/old/cli.js'");
+	h.deps.launchCommand = async () =>
+		installed ? SHIM : "'/old/node' '/old/cli.js'";
 
 	await runUpdateCommand({restartTuis: true}, h.deps);
 
@@ -285,7 +286,7 @@ test('the restart command is chosen after the install, which is what creates the
 });
 
 test('under a backend with no rail tools, an update installs and asks no TUI to restart', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		railTools: null,
@@ -301,7 +302,7 @@ test('under a backend with no rail tools, an update installs and asks no TUI to 
 });
 
 test('with no valid backend an update still installs, and only --restart-tuis says why it restarts nothing', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		isTTY: true,

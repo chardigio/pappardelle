@@ -8,15 +8,7 @@
  *   [--blink-ms 6000] [--output benchmark-results/rail-render.jsonl]
  *   [--checkout <other checkout>]
  */
-import {
-	copyFile,
-	mkdir,
-	mkdtemp,
-	rm,
-	unlink,
-	writeFile,
-} from 'node:fs/promises';
-import {existsSync, readFileSync} from 'node:fs';
+import {mkdir, mkdtemp, rm, unlink} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
@@ -714,15 +706,14 @@ function table(summaries: Summary[]): string {
 	return lines.join('\n');
 }
 
-function cpuModel(): string | undefined {
-	if (existsSync('/proc/cpuinfo')) {
-		const line = readFileSync('/proc/cpuinfo', 'utf8')
-			.split('\n')
-			.find(entry => entry.startsWith('model name'));
-		if (line) return line.split(':')[1]?.trim();
-	}
-
-	return os.cpus()[0]?.model;
+async function cpuModel(): Promise<string | undefined> {
+	const cpuinfo = await Bun.file('/proc/cpuinfo')
+		.text()
+		.catch(() => '');
+	const line = cpuinfo
+		.split('\n')
+		.find(entry => entry.startsWith('model name'));
+	return line?.split(':')[1]?.trim() ?? os.cpus()[0]?.model;
 }
 
 async function runParent() {
@@ -736,18 +727,21 @@ async function runParent() {
 		// that checkout's components and its React.
 		const checkout = path.resolve(options.checkout);
 		copied = path.join(checkout, 'scripts/benchmarks', FIXTURE_NAME);
-		if (existsSync(copied)) throw new Error(`${copied} already exists`);
+		if (await Bun.file(copied).exists())
+			throw new Error(`${copied} already exists`);
 		targets.push({commit: git(checkout, 'rev-parse', 'HEAD'), fixture: copied});
 	}
 
 	const home = await mkdtemp(path.join(os.tmpdir(), 'rail-render-'));
 	try {
-		if (copied) await copyFile(import.meta.path, copied);
+		if (copied) {
+			await Bun.write(copied, Bun.file(import.meta.path), {createPath: false});
+		}
 		const runs = Number(options.runs);
 		const environment = {
 			type: 'environment',
 			os: `${os.type()} ${os.release()}`,
-			cpu: cpuModel(),
+			cpu: await cpuModel(),
 			logicalCpus: os.cpus().length,
 			bun: Bun.version,
 			terminal: `PTY ${COLUMNS}x${ROWS} TERM=xterm-256color`,
@@ -774,11 +768,12 @@ async function runParent() {
 
 		const summaries = summarize(records);
 		await mkdir(path.dirname(path.resolve(options.output)), {recursive: true});
-		await writeFile(
+		await Bun.write(
 			options.output,
 			[environment, ...records, ...summaries]
 				.map(line => JSON.stringify(line))
 				.join('\n') + '\n',
+			{createPath: false},
 		);
 		console.log(table(summaries));
 		check(records);

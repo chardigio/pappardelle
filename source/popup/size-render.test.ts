@@ -100,7 +100,7 @@ for (const cols of [30, 80]) {
 	});
 }
 
-test('the help popup is wide enough for a custom command OpenTUI measures wider than widest-line', async () => {
+test('the help popup is wide enough for a custom command with soft hyphens, which OpenTUI draws a cell each', async () => {
 	const customKeybindings = [
 		{key: 'z', name: `Deploy­${'x'.repeat(60)}­­­end`, run: 'true'},
 	];

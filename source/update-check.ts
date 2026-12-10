@@ -1,9 +1,9 @@
 import {bunForChildren} from './runtime.ts';
-import {readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {execFileSync, spawnSync} from 'node:child_process';
 import path from 'node:path';
+import {readJsonFile} from './json-file.ts';
 import {createLogger} from './logger.ts';
+import {exitCode, runProcess, runProcessSync, succeeded} from './subprocess.ts';
 
 const log = createLogger('update-check');
 
@@ -54,17 +54,15 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
 // package.json + cache IO
 // ============================================================================
 
-export function readInstalledVersion(pkgJsonPath: string): string | null {
-	try {
-		const raw = readFileSync(pkgJsonPath, 'utf8');
-		const parsed = JSON.parse(raw) as {version?: unknown};
-		if (typeof parsed.version === 'string' && parsed.version.length > 0) {
-			return parsed.version;
-		}
-		return null;
-	} catch {
-		return null;
-	}
+export async function readInstalledVersion(
+	pkgJsonPath: string,
+): Promise<string | null> {
+	const parsed = (await readJsonFile(pkgJsonPath)) as
+		| {version?: unknown}
+		| null
+		| undefined;
+	const version = parsed?.version;
+	return typeof version === 'string' && version.length > 0 ? version : null;
 }
 
 // The installed version is whatever semver tag is reachable from HEAD in the
@@ -72,55 +70,56 @@ export function readInstalledVersion(pkgJsonPath: string): string | null {
 // `vX.Y.Z` tags (package.json is not bumped on release — see release.yml).
 // Returns null if not a git repo, git is missing, or HEAD has no reachable
 // semver tag (e.g. a fresh install before the first release has landed).
-export function readInstalledVersionFromGit(projectDir: string): string | null {
-	try {
-		const out = execFileSync(
-			'git',
-			[
-				'-C',
-				projectDir,
-				'describe',
-				'--tags',
-				'--abbrev=0',
-				'--match',
-				'v*.*.*',
-			],
-			{encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe']},
-		).trim();
-		return out || null;
-	} catch {
-		return null;
-	}
+export async function readInstalledVersionFromGit(
+	projectDir: string,
+): Promise<string | null> {
+	return (
+		(await gitOutput([
+			'-C',
+			projectDir,
+			'describe',
+			'--tags',
+			'--abbrev=0',
+			'--match',
+			'v*.*.*',
+		])) || null
+	);
+}
+
+async function gitOutput(
+	args: string[],
+	cwd?: string,
+): Promise<string | undefined> {
+	const result = await runProcess('git', args, {cwd});
+	return succeeded(result) ? result.stdout.trim() : undefined;
 }
 
 // Combined lookup used by the orchestrator: prefer the git tag (source of
 // truth) and fall back to package.json so that pre-release installs still
 // report something useful in the help overlay.
-export function resolveInstalledVersion(projectDir: string): string | null {
+export async function resolveInstalledVersion(
+	projectDir: string,
+): Promise<string | null> {
 	return (
-		readInstalledVersionFromGit(projectDir) ??
+		(await readInstalledVersionFromGit(projectDir)) ??
 		readInstalledVersion(path.join(projectDir, 'package.json'))
 	);
 }
 
 // A snapshot has no git history, so install.sh stamps the sha of the clone it
 // copied into commit-sha.
-export function readCommitSha(projectDir: string): string | undefined {
+export async function readCommitSha(
+	projectDir: string,
+): Promise<string | undefined> {
 	try {
-		return readFileSync(path.join(projectDir, 'commit-sha'), 'utf8').trim();
+		const stamped = await Bun.file(path.join(projectDir, 'commit-sha')).text();
+		return stamped.trim();
 	} catch {}
 
-	try {
-		return (
-			execFileSync('git', ['log', '-1', '--format=%h', '--', '.'], {
-				cwd: projectDir,
-				encoding: 'utf8',
-				stdio: ['pipe', 'pipe', 'pipe'],
-			}).trim() || undefined
-		);
-	} catch {
-		return undefined;
-	}
+	return (
+		(await gitOutput(['log', '-1', '--format=%h', '--', '.'], projectDir)) ||
+		undefined
+	);
 }
 
 export type DisplayVersion = {
@@ -149,14 +148,14 @@ export type DisplayVersion = {
 //
 // Note this deliberately does NOT fall back to package.json: release.yml never
 // bumps it, so its version is always a lie for display purposes.
-export function resolveDisplayVersion(
+export async function resolveDisplayVersion(
 	projectDir: string,
 	installedRoot: string = path.join(homedir(), '.pappardelle', 'repo'),
-): DisplayVersion {
-	const own = readInstalledVersionFromGit(projectDir);
+): Promise<DisplayVersion> {
+	const own = await readInstalledVersionFromGit(projectDir);
 	if (own) return {version: own, isDev: false};
 
-	const installed = readInstalledVersionFromGit(installedRoot);
+	const installed = await readInstalledVersionFromGit(installedRoot);
 	if (installed) return {version: installed, isDev: true};
 
 	return {version: null, isDev: false};
@@ -257,7 +256,7 @@ export async function checkForUpdate(
 		return null;
 	}
 
-	const installedVersion = resolveInstalledVersion(opts.projectDir);
+	const installedVersion = await resolveInstalledVersion(opts.projectDir);
 	if (!installedVersion) {
 		log.warn('Update check skipped: could not read installed version');
 		return null;
@@ -320,14 +319,15 @@ export function updateShellScript({
 
 // Runs the update script in the foreground and returns its exit status.
 export function runUpdateScript(options: {waitOnFailure: boolean}): number {
-	const result = spawnSync('bash', ['-c', updateShellScript(options)], {
-		stdio: 'inherit',
+	const result = runProcessSync('bash', ['-c', updateShellScript(options)], {
+		stdin: 'inherit',
+		output: 'inherit',
 		env: {
 			...process.env,
 			PAPPARDELLE_BUN: bunForChildren(),
 		},
 	});
-	return result.status ?? 1;
+	return exitCode(result) ?? 1;
 }
 
 // Exported only for tests — ensures the test file sees the cache dir constant.

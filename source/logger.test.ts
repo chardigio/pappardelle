@@ -5,21 +5,20 @@ import {
 	constants,
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	openSync,
 	readdirSync,
 	readFileSync,
 	readSync,
 	rmSync,
+	statSync,
 	utimesSync,
 	writeFileSync,
 } from 'node:fs';
-import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {pathToFileURL} from 'node:url';
 import {test, expect, beforeEach} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	createLogSink,
 	type LogEntry,
@@ -266,7 +265,7 @@ test('console.error reaches the log, except React reports of an error a boundary
 // ============================================================================
 
 function makeLogDir(): string {
-	return mkdtempSync(path.join(tmpdir(), 'pappardelle-logs-'));
+	return tempDir('pappardelle-logs-');
 }
 
 function entry(message: string, date = '2026-10-05'): LogEntry {
@@ -288,13 +287,10 @@ function messages(lines: string[]): string[] {
 	return lines.map(line => line.replace(/^.*?\[test\] /, ''));
 }
 
-test('log sink keeps the event loop free while storage is stalled', async () => {
+test('log sink keeps the event loop free while a pipe it writes to is full', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
-	// A FIFO nobody reads stands in for stalled storage: once its kernel buffer
-	// fills, every write to it blocks until the reader drains it.
+	// Once the kernel buffer of a FIFO nobody reads fills, a write to it has to
+	// wait until the reader drains it.
 	const fifo = path.join(dir, 'pappardelle-2026-10-05.log');
 	execFileSync('mkfifo', [fifo]);
 	// eslint-disable-next-line no-bitwise
@@ -344,9 +340,6 @@ test('log sink keeps the event loop free while storage is stalled', async () => 
 
 test('log sink keeps lines in order across batched writes', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const sink = createLogSink({dir});
 	const expected = Array.from({length: 2000}, (_, i) => `line ${i}`);
 
@@ -358,9 +351,6 @@ test('log sink keeps lines in order across batched writes', async () => {
 
 test('log sink drops lines past the queue cap and records how many', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const sink = createLogSink({dir, maxQueuedBytes: 200});
 
 	for (let i = 0; i < 50; i++) sink.write(entry(`line ${i}`));
@@ -381,9 +371,6 @@ test('log sink drops lines past the queue cap and records how many', async () =>
 
 test('log sink writes each entry to the file for its own date', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const sink = createLogSink({dir});
 
 	sink.write(entry('before midnight 1', '2026-10-05'));
@@ -404,9 +391,6 @@ test('log sink writes each entry to the file for its own date', async () => {
 
 test('log sink keeps writing asynchronously after a flush that is not the exit flush', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const sink = createLogSink({dir});
 
 	sink.write(entry('before flush'));
@@ -420,36 +404,20 @@ test('log sink keeps writing asynchronously after a flush that is not the exit f
 
 test('log sink flushSync writes queued lines before returning', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const sink = createLogSink({dir});
 
-	// The first write is dispatched to the threadpool immediately; the rest
-	// queue behind it and are what an exit-time flush must persist.
-	for (let i = 0; i < 5; i++) sink.write(entry(`line ${i}`));
+	const expected = Array.from({length: 5}, (_, i) => `line ${i}`);
+	for (const message of expected) sink.write(entry(message));
 	sink.flushSync();
+	expect(messages(readLogLines(dir))).toStrictEqual(expected);
 
-	const flushed = messages(readLogLines(dir)).filter(m => m !== 'line 0');
-	expect(flushed).toStrictEqual(['line 1', 'line 2', 'line 3', 'line 4']);
-
-	// Line 0 may land after the flushed lines; it must still appear exactly once.
+	// The pump scheduled for those lines finds nothing left to write.
 	await sink.settle();
-	const final = messages(readLogLines(dir));
-	expect(final.filter(m => m === 'line 0').length).toBe(1);
-	expect(final.filter(m => m !== 'line 0')).toStrictEqual([
-		'line 1',
-		'line 2',
-		'line 3',
-		'line 4',
-	]);
+	expect(messages(readLogLines(dir))).toStrictEqual(expected);
 });
 
 test('log sink survives a failed write and retries it on the next write', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const fifo = path.join(dir, 'pappardelle-2026-10-05.log');
 	execFileSync('mkfifo', [fifo]);
 	// eslint-disable-next-line no-bitwise
@@ -481,9 +449,6 @@ test('log sink survives a failed write and retries it on the next write', async 
 
 test('log sink drains a failed batch once storage recovers, even after the queue filled', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const fifo = path.join(dir, 'pappardelle-2026-10-05.log');
 	execFileSync('mkfifo', [fifo]);
 	// eslint-disable-next-line no-bitwise
@@ -526,11 +491,53 @@ test('log sink drains a failed batch once storage recovers, even after the queue
 	expect(recovered.some(line => /dropped \d+ messages/.test(line))).toBe(true);
 });
 
+test('log sink appends to the file an earlier run wrote', async () => {
+	const dir = makeLogDir();
+	const earlier = createLogSink({dir});
+	earlier.write(entry('earlier run'));
+	await earlier.settle();
+
+	const sink = createLogSink({dir});
+	sink.write(entry('this run'));
+	await sink.settle();
+
+	expect(messages(readLogLines(dir))).toStrictEqual([
+		'earlier run',
+		'this run',
+	]);
+});
+
+test('log sink writes a backlog a bounded piece per event-loop turn', async () => {
+	const dir = makeLogDir();
+	const sink = createLogSink({dir, maxWriteBytes: 1000});
+	const expected = Array.from({length: 200}, (_, i) => `line ${i}`);
+
+	for (const message of expected) sink.write(entry(message));
+	const file = path.join(dir, 'pappardelle-2026-10-05.log');
+	const growth: number[] = [];
+	let size = 0;
+	let settled = false;
+	const settling = sink.settle().then(() => {
+		settled = true;
+	});
+	for (;;) {
+		await new Promise(resolve => {
+			setImmediate(resolve);
+		});
+		const grown = existsSync(file) ? statSync(file).size : 0;
+		growth.push(grown - size);
+		size = grown;
+		if (settled) break;
+	}
+
+	await settling;
+	expect(growth.filter(grown => grown > 0).length).toBeGreaterThan(1);
+	expect(Math.max(...growth)).toBeLessThanOrEqual(1000);
+	expect(messages(readLogLines(dir))).toStrictEqual(expected);
+});
+
 test('log sink survives an unusable log dir and retries on the next date', async () => {
 	const root = makeLogDir();
-	teardown(() => {
-		rmSync(root, {recursive: true, force: true});
-	});
 	const dir = path.join(root, 'logs');
 	writeFileSync(dir, 'not a directory');
 	const sink = createLogSink({dir});
@@ -541,6 +548,9 @@ test('log sink survives an unusable log dir and retries on the next date', async
 	expect(() => {
 		sink.flushSync();
 	}).not.toThrow();
+	// The failed open's mkdir may still be in flight, and it would make the
+	// directory again once the file is gone.
+	await sink.settle();
 
 	rmSync(dir);
 	mkdirSync(dir);
@@ -554,11 +564,23 @@ test('log sink survives an unusable log dir and retries on the next date', async
 	]);
 });
 
+test('log sink drops what it queued for a file it could not open, and settles', async () => {
+	const root = makeLogDir();
+	const dir = path.join(root, 'logs');
+	writeFileSync(dir, 'not a directory');
+	const sink = createLogSink({dir});
+
+	sink.write(entry('lost 1'));
+	sink.write(entry('lost 2'));
+	await sink.settle();
+	sink.write(entry('lost 3'));
+	await sink.settle();
+
+	expect(readFileSync(dir, 'utf8')).toBe('not a directory');
+});
+
 test('log sink prunes all but the newest seven log files', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const now = Date.now() / 1000;
 	for (let day = 1; day <= 9; day++) {
 		const file = path.join(dir, `pappardelle-2026-09-0${day}.log`);
@@ -584,9 +606,6 @@ test('log sink prunes all but the newest seven log files', async () => {
 
 test('log sink never prunes the file it has open', async () => {
 	const dir = makeLogDir();
-	teardown(() => {
-		rmSync(dir, {recursive: true, force: true});
-	});
 	const future = Date.now() / 1000 + 86_400;
 	for (let day = 1; day <= 9; day++) {
 		const file = path.join(dir, `pappardelle-2026-11-0${day}.log`);
@@ -608,34 +627,41 @@ test('log sink never prunes the file it has open', async () => {
 // Exit paths
 // ============================================================================
 
-function runChild(script: string) {
-	const home = mkdtempSync(path.join(tmpdir(), 'pappardelle-home-'));
-	teardown(() => {
-		rmSync(home, {recursive: true, force: true});
-	});
-	const loggerUrl = pathToFileURL(path.resolve('source/logger.ts')).href;
-	const child = spawnSync(
+function childArgv(script: string): string[] {
+	const loggerUrl = Bun.pathToFileURL(path.resolve('source/logger.ts')).href;
+	return [
 		process.execPath,
-		[
-			'-e',
-			`const {createLogger, captureStderr} = await import(${JSON.stringify(loggerUrl)});
+		'-e',
+		`const {createLogger, createLogSink, captureStderr} = await import(${JSON.stringify(loggerUrl)});
 const log = createLogger('child');
 ${script}`,
-		],
-		{env: {...process.env, HOME: home}, encoding: 'utf8'},
-	);
+	];
+}
+
+function readHomeLogs(home: string): string {
 	const logDir = path.join(home, '.pappardelle', 'logs');
-	const text = existsSync(logDir)
+	return existsSync(logDir)
 		? readdirSync(logDir)
 				.map(file => readFileSync(path.join(logDir, file), 'utf8'))
 				.join('')
 		: '';
+}
+
+function runChild(script: string) {
+	const home = tempDir('pappardelle-home-');
+	const [command, ...args] = childArgv(script);
+	const child = spawnSync(command!, args, {
+		env: {...process.env, HOME: home},
+		encoding: 'utf8',
+	});
+	const text = readHomeLogs(home);
+	const lines: string[] = text.match(/\[child\] \S+/g) ?? [];
 	return {
 		status: child.status,
 		signal: child.signal,
 		stderr: child.stderr,
 		text,
-		lines: text.match(/\[child\] \S+/g) ?? [],
+		lines,
 		crashes: text.match(/\[crash\] .*/g) ?? [],
 	};
 }
@@ -645,13 +671,18 @@ test('lines logged right before process.exit land in the file', () => {
 		runChild(`for (let i = 0; i < 50; i++) log.info('line-' + i);
 process.exit(3);`);
 	expect(status).toBe(3);
-	// line-0 is already in fs.write when the process exits, so it may land after
-	// the flushed lines or not at all; everything queued behind it must land.
-	expect(lines.filter(line => line !== '[child] line-0')).toStrictEqual(
-		Array.from({length: 49}, (_, index) => `[child] line-${index + 1}`),
+	expect(lines).toStrictEqual(
+		Array.from({length: 50}, (_, index) => `[child] line-${index}`),
 	);
-	expect(lines.filter(line => line === '[child] line-0').length <= 1).toBe(
-		true,
+});
+
+test('lines queued when an uncaught error ends the process land in the file', () => {
+	const {status, lines} =
+		runChild(`for (let i = 0; i < 50; i++) log.info('line-' + i);
+throw new Error('boom');`);
+	expect(status).toBe(1);
+	expect(lines).toStrictEqual(
+		Array.from({length: 50}, (_, index) => `[child] line-${index}`),
 	);
 });
 
@@ -693,6 +724,15 @@ void Promise.reject(new Error('after-duplicates'));`);
 		'[crash] Error: after-duplicates',
 	]);
 	expect(text).toMatch(/\[crash\] Error: first-rejection\n\s+at /);
+});
+
+test('one error rejected through several promises is one crash entry', () => {
+	const {status, crashes} = runChild(`captureStderr();
+const error = new Error('shared-rejection');
+void Promise.reject(error);
+void Promise.reject(error);`);
+	expect(status).toBe(1);
+	expect(crashes).toStrictEqual(['[crash] Error: shared-rejection']);
 });
 
 test('a rejection raised after startup still crashes the process', () => {
@@ -750,12 +790,25 @@ void Promise.reject(new Error('handled-rejection'));`);
 test('a line logged by a later exit handler still lands in the file', () => {
 	const {lines} = runChild(`log.info('before-exit');
 process.on('exit', () => {
-	for (let i = 0; i < 500; i++) log.error('during-exit-' + i);
+	for (let i = 0; i < 500; i++) log.info('during-exit-' + i);
 });`);
 	expect(lines).toStrictEqual([
 		'[child] before-exit',
 		...Array.from({length: 500}, (_, index) => `[child] during-exit-${index}`),
 	]);
+});
+
+test('lines buffered when another handler takes a signal and raises it again land in the file', () => {
+	const {signal, lines} = runChild(`setInterval(() => {}, 1000);
+const reraise = () => {
+	process.off('SIGTERM', reraise);
+	process.kill(process.pid, 'SIGTERM');
+};
+process.on('SIGTERM', reraise);
+for (let i = 0; i < 5000; i++) log.info('line-' + i + ' ' + 'x'.repeat(40));
+process.kill(process.pid, 'SIGTERM');`);
+	expect(signal).toBe('SIGTERM');
+	expect(new Set(lines).size).toBe(5000);
 });
 
 test('lines buffered when a signal kills the process land in the file', () => {
@@ -775,3 +828,269 @@ process.exit(0);`);
 	expect(kept > 0).toBe(true);
 	expect(kept + dropped).toBe(100000);
 });
+
+test('processes logging to one file lose and tear no line', async () => {
+	const home = tempDir('pappardelle-home-');
+	// About 750 KB from each child, under the logger's 1 MiB queue cap. On a
+	// loaded machine the day's file can take over 100 ms to open, and a child
+	// that logged past the cap meanwhile would drop lines by design.
+	const children = ['a', 'b', 'c'].map(writer =>
+		Bun.spawn(
+			childArgv(`console.log('ready');
+await Bun.stdin.text();
+for (let burst = 0; burst < 12; burst++) {
+	for (let i = 0; i < 400; i++) {
+		log.info('${writer}-' + (burst * 400 + i) + ' ' + 'x'.repeat(40 + (i % 150)));
+	}
+	await Bun.sleep(5);
+}`),
+			{
+				env: {...process.env, HOME: home},
+				stdin: 'pipe',
+				stdout: 'pipe',
+				stderr: 'ignore',
+			},
+		),
+	);
+	teardown(() => {
+		for (const child of children) child.kill();
+	});
+	// Closing stdin starts every child once all of them are up, so they write
+	// at the same time however long each took to start.
+	await Promise.all(
+		children.map(async child => child.stdout.getReader().read()),
+	);
+	for (const child of children) void child.stdin.end();
+	expect(
+		await Promise.all(children.map(async child => child.exited)),
+	).toStrictEqual([0, 0, 0]);
+
+	const lines = readHomeLogs(home).split('\n').filter(Boolean);
+	const childLine = /^\S+ \[INFO ] \[child] ([abc])-(\d+) x+$/;
+	expect(lines.filter(line => !childLine.test(line))).toStrictEqual([]);
+	const written = lines.map(line => childLine.exec(line));
+	expect(written.length).toBe(14_400);
+	expect(new Set(written.map(line => line?.[0])).size).toBe(14_400);
+	const turns = written.filter(
+		(line, index) => index > 0 && line?.[1] !== written[index - 1]?.[1],
+	).length;
+	expect(turns).toBeGreaterThan(2);
+});
+
+// ============================================================================
+// Writes that fail on a regular file
+// ============================================================================
+
+const LINES_PER_WRITE = 10;
+
+function limitLine(index: number): string {
+	return `2026-10-05T12:00:00.000Z [INFO ] [test] line ${index} ${'x'.repeat(50)}`;
+}
+
+// Runs a sink in a child whose files cannot grow past a few KiB, which is how
+// a write to a real file is made to fail. `fill(room)` pads the file up to
+// `room` bytes short of the limit, whatever the limit comes to in this shell.
+// Linux writes up to the limit and fails the rest, so a write can land in
+// part. `makeRoom()` empties the file, as freed disk space would let it grow
+// again, and keeps what it held as `atLimit`.
+//
+// Linux only: macOS holds the limit against the descriptor's offset, not the
+// end of the file. The sink's append descriptor starts at 0, so its first
+// write lands past the limit, and every later one fails even once the file
+// is emptied.
+const limitTest = process.platform === 'linux' ? test : test.skip;
+
+function runAtFileSizeLimit(script: string): {atLimit: string; after: string} {
+	const dir = makeLogDir();
+	const child = spawnSync(
+		'sh',
+		[
+			'-c',
+			'ulimit -f 16 && trap "" XFSZ && exec "$@"',
+			'sh',
+			...childArgv(`const {closeSync, openSync, readFileSync, statSync, truncateSync, writeSync} = await import('node:fs');
+const file = ${JSON.stringify(path.join(dir, 'pappardelle-2026-10-05.log'))};
+const retries = [];
+const sink = createLogSink({
+	dir: ${JSON.stringify(dir)},
+	maxWriteBytes: ${LINES_PER_WRITE * (limitLine(0).length + 1)},
+	scheduleRetry: retry => retries.push(retry),
+});
+const entry = (message, level = 'info') => ({timestamp: '2026-10-05T12:00:00.000Z', level, component: 'test', message});
+const write = (from, to) => {
+	for (let i = from; i < to; i++) sink.write(entry('line ' + i + ' ' + 'x'.repeat(50)));
+};
+const fill = (room = 0) => {
+	const fd = openSync(file, 'a');
+	for (const padding of ['\\n'.repeat(512), '\\n']) {
+		for (;;) {
+			try { writeSync(fd, padding); } catch { break; }
+		}
+	}
+	closeSync(fd);
+	truncateSync(file, statSync(file).size - room);
+};
+let atLimit;
+const makeRoom = async () => {
+	await sink.settle();
+	atLimit = readFileSync(file, 'utf8');
+	truncateSync(file, 0);
+};
+const retry = () => retries.shift()();
+// Room for two lines and half of a third.
+const ROOM = ${Math.floor(2.5 * (limitLine(0).length + 1))};
+${script}
+await sink.settle();
+console.log(JSON.stringify({atLimit, after: readFileSync(file, 'utf8')}));`),
+		],
+		{encoding: 'utf8'},
+	);
+	expect(child.status, child.stderr).toBe(0);
+	return JSON.parse(child.stdout) as {atLimit: string; after: string};
+}
+
+function sortPieces(text: string) {
+	const whole: number[] = [];
+	const fragments: string[] = [];
+	let markers = 0;
+	let dropped = 0;
+	for (const piece of text.split('\n').filter(Boolean)) {
+		const line = /^\S+ \[INFO ] \[test] line (\d+) x{50}$/.exec(piece);
+		const marker = /\[logger] dropped (\d+) messages$/.exec(piece);
+		if (line) whole.push(Number(line[1]));
+		else if (marker) {
+			markers++;
+			dropped += Number(marker[1]);
+		} else fragments.push(piece);
+	}
+
+	return {whole, fragments, markers, dropped};
+}
+
+function expectNoLineTwiceOrJoined(
+	{whole, fragments}: ReturnType<typeof sortPieces>,
+	total: number,
+): number {
+	expect(whole).toStrictEqual([...new Set(whole)].sort((a, b) => a - b));
+	const missing = Array.from({length: total}, (_, i) => i).filter(
+		i => !whole.includes(i),
+	);
+	expect(fragments.length).toBeLessThanOrEqual(1);
+	for (const fragment of fragments) {
+		expect(missing.some(i => limitLine(i).startsWith(fragment))).toBe(true);
+	}
+
+	return missing.length;
+}
+
+function expectOnlyTheCutLineMissing(
+	{fragments}: ReturnType<typeof sortPieces>,
+	missing: number,
+): void {
+	expect(missing).toBe(1);
+	expect(fragments.length).toBe(1);
+}
+
+limitTest(
+	'a queued write that fails partway writes no line twice and counts the lines it may have lost',
+	() => {
+		const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
+write(0, 30);
+await makeRoom();
+retry();
+await sink.settle();
+write(30, 40);`);
+		const pieces = sortPieces(atLimit + after);
+		const missing = expectNoLineTwiceOrJoined(pieces, 40);
+
+		// The lines after the cut are written once there is room. The count takes
+		// in the lines before it too: nothing says they landed.
+		expectOnlyTheCutLineMissing(pieces, missing);
+		expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
+		expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
+		expect(pieces.markers).toBeLessThanOrEqual(1);
+	},
+);
+
+limitTest('a queued write cut between two lines loses none', () => {
+	const {atLimit, after} =
+		runAtFileSizeLimit(`fill(${2 * (limitLine(0).length + 1)});
+write(0, 30);
+await makeRoom();
+retry();`);
+	const pieces = sortPieces(atLimit + after);
+
+	expect(expectNoLineTwiceOrJoined(pieces, 30)).toBe(0);
+	expect(pieces.fragments).toStrictEqual([]);
+});
+
+limitTest(
+	'lines lost by the last queued write are reported once there is room, with nothing more logged',
+	() => {
+		const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
+write(0, 3);
+await sink.settle();
+retry();
+await makeRoom();
+retry();`);
+		const pieces = sortPieces(atLimit + after);
+		const missing = expectNoLineTwiceOrJoined(pieces, 3);
+
+		expectOnlyTheCutLineMissing(pieces, missing);
+		expect(pieces.dropped).toBeGreaterThanOrEqual(missing);
+		expect(pieces.dropped).toBeLessThanOrEqual(LINES_PER_WRITE);
+		expect(pieces.markers).toBeLessThanOrEqual(1);
+	},
+);
+
+limitTest(
+	'a flush that fails partway keeps the lines that did not land and counts the one cut short',
+	() => {
+		const {atLimit, after} = runAtFileSizeLimit(`fill(ROOM);
+write(0, 30);
+sink.flushSync();
+await makeRoom();
+sink.flushSync();
+write(30, 40);`);
+		const pieces = sortPieces(atLimit + after);
+		const missing = expectNoLineTwiceOrJoined(pieces, 40);
+
+		expectOnlyTheCutLineMissing(pieces, missing);
+		expect(pieces.dropped).toBe(missing);
+	},
+);
+
+limitTest(
+	'a write that fails with nothing landed is retried, not dropped',
+	() => {
+		const {after} = runAtFileSizeLimit(`fill();
+write(0, 5);
+await makeRoom();
+retry();`);
+
+		expect(sortPieces(after)).toStrictEqual({
+			whole: [0, 1, 2, 3, 4],
+			fragments: [],
+			markers: 0,
+			dropped: 0,
+		});
+	},
+);
+
+limitTest(
+	'an error line waits behind the lines queued before it and lands after them once there is room',
+	() => {
+		const {after} = runAtFileSizeLimit(`fill();
+write(0, 3);
+sink.write(entry('error-line', 'error'));
+await makeRoom();
+retry();`);
+
+		expect(sortPieces(after)).toStrictEqual({
+			whole: [0, 1, 2],
+			fragments: ['2026-10-05T12:00:00.000Z [ERROR] [test] error-line'],
+			markers: 0,
+			dropped: 0,
+		});
+	},
+);

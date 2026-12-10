@@ -35,7 +35,7 @@ export type RelayWatchDeps = {
 		action: 'answer' | 'send';
 		sent: string;
 		detail: string;
-	}) => void;
+	}) => Promise<void>;
 	now: () => Date;
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForChange: (ms: number) => Promise<void>;
@@ -76,7 +76,7 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 			const sent = await deps.sendToMain(note);
 			// A draft can hold the note for hours; one line per outcome.
 			if (sent !== dismissed.lastSent) {
-				deps.log({action: 'send', sent: note, detail: sent});
+				await deps.log({action: 'send', sent: note, detail: sent});
 				dismissed.lastSent = sent;
 			}
 			// The note is all that tells the sous-chef why its dialog went, so a
@@ -196,7 +196,7 @@ async function dismiss(
 	if (!main || relayDialog(relays, main) !== 'match') return null;
 	const pressed = await deps.pressEscapeOnMain();
 	const closed = pressed === 'sent' && (await dialogCloses(relays, deps));
-	deps.log({
+	await deps.log({
 		action: 'answer',
 		sent: 'Escape',
 		detail: `dismissed the relayed question: ${closed ? 'closed' : `still up (${pressed})`}`,

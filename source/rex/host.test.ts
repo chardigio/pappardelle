@@ -4,7 +4,12 @@
 // detection, Rex floating-layer popups, and end-to-end tests against a live
 // isolated Rex server.
 
+import path from 'node:path';
 import {expect, test} from 'bun:test';
+import {
+	holdLockInParent,
+	shortLockWaits,
+} from '../../test/helpers/held-lock.ts';
 import {fakeRex, type FakeRexClientInfo} from '../../test/helpers/fake-rex.ts';
 import {
 	hostContract,
@@ -24,7 +29,11 @@ import {createBackend, readBackendEnv} from '../backends.ts';
 import {layoutInputs} from '../layout-plan.ts';
 import {showSpace} from '../show-space.ts';
 import type {TuiMarker} from '../tui-marker.ts';
-import {dedicatedSessionLabel, REX_TERMINAL_FLAVOR} from './blocks.ts';
+import {
+	dedicatedSessionLabel,
+	listBlocks,
+	REX_TERMINAL_FLAVOR,
+} from './blocks.ts';
 import {rexArray, type RexClient} from './client.ts';
 import {rexLayoutHost} from './host.ts';
 import {
@@ -84,13 +93,13 @@ function agentOnlyRequest(): ShowRequest {
 	};
 }
 
-function rexBackendOn(
+async function rexBackendOn(
 	client: RexClient,
 	envOverrides: Record<string, string>,
 	marker: TuiMarker | null = null,
 ) {
 	return createBackend('rex', {
-		env: readBackendEnv(envOverrides),
+		env: await readBackendEnv(envOverrides),
 		identities: {
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
@@ -115,7 +124,7 @@ hostContract('rex', async (): Promise<HostHarness> => {
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -144,7 +153,7 @@ test('rex host lays out in the session holding REX_BLOCK when REX_SESSION is uns
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {REX_BLOCK: railBlockId});
+	const backend = await rexBackendOn(fake.client, {REX_BLOCK: railBlockId});
 	await readySession(backend.layout);
 	expect(
 		fake.calls.some(
@@ -153,9 +162,9 @@ test('rex host lays out in the session holding REX_BLOCK when REX_SESSION is uns
 	).toBe(true);
 });
 
-test('rex host advertises floating popups, prompt-in-popup, and native borders', () => {
+test('rex host advertises floating popups, prompt-in-popup, and native borders', async () => {
 	const fake = fakeRex();
-	const backend = rexBackendOn(fake.client, {});
+	const backend = await rexBackendOn(fake.client, {});
 	expect(backend.layout.popupAvailable()).toBe(true);
 	expect(backend.layout.promptInPopup).toBe(true);
 	expect(backend.layout.nativeBorders).toBe(true);
@@ -166,7 +175,7 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 		{client_id: 'client:app1', kind: 'app', allowPerform: true},
 	];
 	const fake = fakeRex({clients});
-	const backend = rexBackendOn(fake.client, {});
+	const backend = await rexBackendOn(fake.client, {});
 
 	expect(await backend.layout.enter(LAUNCH)).toEqual({
 		kind: 'delegated',
@@ -187,7 +196,7 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 
 	// Inside the dedicated session itself, enter returns inside.
 	const railBlockId = [...dedicated!.blocks.keys()][0]!;
-	const insideDedicated = rexBackendOn(fake.client, {
+	const insideDedicated = await rexBackendOn(fake.client, {
 		REX_SESSION: dedicated!.session_id,
 		REX_BLOCK: railBlockId,
 	});
@@ -196,7 +205,9 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 	// Rex releases that set only REX_BLOCK still count as inside, rather than
 	// opening another window that launches another TUI.
 	const windowsBefore = dedicated!.windows.length;
-	const insideByBlock = rexBackendOn(fake.client, {REX_BLOCK: railBlockId});
+	const insideByBlock = await rexBackendOn(fake.client, {
+		REX_BLOCK: railBlockId,
+	});
 	expect(await insideByBlock.layout.enter(LAUNCH)).toEqual({kind: 'inside'});
 	expect(dedicated!.windows).toHaveLength(windowsBefore);
 
@@ -205,9 +216,11 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 		clients: [{client_id: 'client:app1', kind: 'app', allowPerform: false}],
 	});
 	const printed: string[] = [];
+	const {rex: lockedPlace} = await readBackendEnv({});
+	const {runtime: lockedRuntime} = await rexBackendOn(lockedFake.client, {});
 	const host = rexLayoutHost({
-		place: readBackendEnv({}).rex,
-		runtime: rexBackendOn(lockedFake.client, {}).runtime,
+		place: lockedPlace,
+		runtime: lockedRuntime,
 		client: lockedFake.client,
 		tuiMarker: {read: () => null},
 		print: line => printed.push(line),
@@ -218,7 +231,7 @@ test('dedicated session: creates pappardelle-<repo>, focuses via Remote Control 
 
 test('a relaunch after a Rex restart closes the shell Rex restored in the old rail, instead of leaving a second rail window', async () => {
 	const fake = fakeRex();
-	const backend = rexBackendOn(fake.client, {});
+	const backend = await rexBackendOn(fake.client, {});
 	await backend.layout.enter(LAUNCH);
 	const dedicated = [...fake.sessions.values()].find(
 		s => s.label === 'pappardelle-rexrepo',
@@ -238,18 +251,22 @@ test('a relaunch after a Rex restart closes the shell Rex restored in the old ra
 test('the rail reports itself to Rex, and a launcher that hands over to it does not', async () => {
 	const fake = fakeRex();
 	const written: string[] = [];
-	const hostOn = (env: Record<string, string>) =>
-		rexLayoutHost({
-			place: readBackendEnv(env).rex,
-			runtime: rexBackendOn(fake.client, env).runtime,
+	const hostOn = async (env: Record<string, string>) => {
+		const {rex: place} = await readBackendEnv(env);
+		const {runtime} = await rexBackendOn(fake.client, env);
+		return rexLayoutHost({
+			place,
+			runtime,
 			client: fake.client,
 			tuiMarker: {read: () => null},
 			print() {},
 			write: sequence => written.push(sequence),
 		});
+	};
 	const launch = {...LAUNCH, resumeReport: '<report>'};
 
-	expect(await hostOn({}).enter(launch)).toEqual({
+	const launcher = await hostOn({});
+	expect(await launcher.enter(launch)).toEqual({
 		kind: 'delegated',
 		exitCode: 0,
 	});
@@ -259,12 +276,11 @@ test('the rail reports itself to Rex, and a launcher that hands over to it does 
 		s => s.label === 'pappardelle-rexrepo',
 	)!;
 	const [railBlockId] = dedicated.blocks.keys();
-	expect(
-		await hostOn({
-			REX_SESSION: dedicated.session_id,
-			REX_BLOCK: railBlockId!,
-		}).enter(launch),
-	).toEqual({kind: 'inside'});
+	const rail = await hostOn({
+		REX_SESSION: dedicated.session_id,
+		REX_BLOCK: railBlockId!,
+	});
+	expect(await rail.enter(launch)).toEqual({kind: 'inside'});
 	expect(written).toEqual(['<report>']);
 });
 
@@ -275,7 +291,7 @@ test('in-place space swap preserves rail width, skips request.start() for warm s
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -367,7 +383,7 @@ test('a space started as it is shown is titled from the config its start read', 
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -401,7 +417,7 @@ test('failing space and missing companion show message blocks and clean them up 
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -442,7 +458,7 @@ test('companion splits place side splits and grid panes, reconcile resizes and d
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -546,7 +562,7 @@ test('the Rex host never asks for a status resync, when a client connects or the
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -582,10 +598,14 @@ test('the Rex host follows the session again after its event stream ends, catchi
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const env = readBackendEnv({REX_SESSION: sessionId, REX_BLOCK: railBlockId});
+	const env = await readBackendEnv({
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const {runtime} = await rexBackendOn(fake.client, {});
 	const host = rexLayoutHost({
 		place: env.rex,
-		runtime: rexBackendOn(fake.client, {}).runtime,
+		runtime,
 		client: fake.client,
 		tuiMarker: {read: () => null},
 		resubscribeMs: 10,
@@ -653,7 +673,7 @@ test('reconcile ignores stale pre-split rail width and converges immediately onc
 			return res;
 		},
 	};
-	const backend = rexBackendOn(client, {
+	const backend = await rexBackendOn(client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -702,7 +722,7 @@ test('overlapping show and reconcile calls serialize cleanly with no stray panes
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -793,7 +813,7 @@ test('toggleFloatingSpace floats detached main block, restores previous focus on
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -902,7 +922,7 @@ test('toggleFloatingSpace focuses already-tiled space without floating, and show
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -968,7 +988,7 @@ test('close() and relaunch() detach floated space blocks without killing them', 
 	const closeRail = fakeClose.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backendClose = rexBackendOn(fakeClose.client, {
+	const backendClose = await rexBackendOn(fakeClose.client, {
 		REX_SESSION: closeRail.sessionId,
 		REX_BLOCK: closeRail.railBlockId,
 	});
@@ -1009,7 +1029,7 @@ test('close() and relaunch() detach floated space blocks without killing them', 
 	const relaunchRail = fakeRelaunch.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backendRelaunch = rexBackendOn(fakeRelaunch.client, {
+	const backendRelaunch = await rexBackendOn(fakeRelaunch.client, {
 		REX_SESSION: relaunchRail.sessionId,
 		REX_BLOCK: relaunchRail.railBlockId,
 	});
@@ -1077,7 +1097,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			return fake.client.call<T>(method, args, options);
 		},
 	};
-	const backend = rexBackendOn(client, {
+	const backend = await rexBackendOn(client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -1158,7 +1178,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		if (!createdWin.ok) return;
 		const railBlockId = createdWin.value.block_ids[0]!;
 
-		const backend = rexBackendOn(iso.client, {
+		const backend = await rexBackendOn(iso.client, {
 			REX_SERVER: iso.server,
 			REX_SESSION: sessionId,
 			REX_BLOCK: railBlockId,
@@ -1307,7 +1327,7 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		if (!createdWin.ok) return;
 		const railBlockId = createdWin.value.block_ids[0]!;
 
-		const backend = rexBackendOn(iso.client, {
+		const backend = await rexBackendOn(iso.client, {
 			REX_SERVER: iso.server,
 			REX_SESSION: sessionId,
 			REX_BLOCK: railBlockId,
@@ -1377,9 +1397,11 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		setTestEnv('SHELL', '/bin/sh');
 		const iso = await startIsolatedRex();
 		const env = {REX_SERVER: iso.server};
+		const {rex: place} = await readBackendEnv(env);
+		const {runtime} = await rexBackendOn(iso.client, env);
 		const host = rexLayoutHost({
-			place: readBackendEnv(env).rex,
-			runtime: rexBackendOn(iso.client, env).runtime,
+			place,
+			runtime,
 			client: iso.client,
 			tuiMarker: {read: () => null},
 			print() {},
@@ -1407,6 +1429,68 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 
 		expect(await railBlocks()).toBe(1);
 		await until(async () => (await railBlocks()) === 0, {timeoutMs: 5000});
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: a message block whose metadata cannot be written is closed and the message fails',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+		const createdSess = await iso.client.call<{session_id: string}>(
+			'session.create',
+			{label: dedicatedSessionLabel('msg-e2e')},
+		);
+		if (!createdSess.ok) throw new Error('no session created');
+		const sessionId = createdSess.value.session_id;
+		const createdWin = await iso.client.call<{
+			window_id: string;
+			block_ids: string[];
+		}>(
+			'session.new_window',
+			{
+				window_label: 'shell',
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: 'rail',
+						options: {
+							shell: 'none',
+							login: false,
+							cwd: iso.dir,
+							size: {columns: 180, rows: 50},
+							command: ['/bin/sh', '-c', 'sleep 60'],
+						},
+					},
+				},
+			},
+			{sessionId},
+		);
+		if (!createdWin.ok) throw new Error('no window created');
+		const railBlockId = createdWin.value.block_ids[0]!;
+		const backend = await rexBackendOn(iso.client, {
+			REX_SERVER: iso.server,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		expect(await backend.layout.enter({...LAUNCH, repo: 'msg-e2e'})).toEqual({
+			kind: 'inside',
+		});
+		const session = await readySession(backend.layout);
+		await holdLockInParent(path.join(iso.dir, 'pappardelle-blocks.json'));
+		shortLockWaits();
+
+		const shown = await session.showMessage('agent', 'hello');
+
+		expect(shown).toMatchObject({
+			kind: 'failed',
+			reason: expect.stringContaining('message block not recorded'),
+		});
+		const blocks = await listBlocks(sessionId, iso.client);
+		expect(blocks.ok && blocks.value.map(block => block.block_id)).toEqual([
+			railBlockId,
+		]);
 	},
 	30_000,
 );

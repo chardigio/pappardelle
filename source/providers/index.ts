@@ -187,11 +187,9 @@ export function createIssueTracker(
 		}
 
 		case 'beads': {
-			issueTrackerInstance = new BeadsProvider(
-				undefined,
-				undefined,
-				new StateColorCache(stateColors),
-			);
+			issueTrackerInstance = new BeadsProvider({
+				stateColorCache: new StateColorCache(stateColors),
+			});
 			break;
 		}
 

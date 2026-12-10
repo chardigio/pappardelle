@@ -3,11 +3,7 @@
 // Tools run the CLI as a subprocess instead of calling its handlers: those exit
 // the process and write to stdout, which here is the MCP protocol channel.
 
-import {spawn, type ChildProcessByStdio} from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
-import {createInterface} from 'node:readline';
-import type {Readable, Writable} from 'node:stream';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -33,6 +29,16 @@ import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
+import {
+	commandFailedMessage,
+	processFailure,
+	runProcess,
+	startProcess,
+	textChunks,
+	writeStdin,
+} from './subprocess.ts';
+import {LineReader} from './line-socket.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
@@ -41,6 +47,7 @@ import {
 	DEFAULT_REPO_STATE_ROOT,
 	sousChefWakeLockPath,
 	tryPidLock,
+	type HolderRuns,
 } from './tui-marker.ts';
 
 export type CliResult = {code: number | null; stdout: string; stderr: string};
@@ -232,32 +239,39 @@ const cliArgv = (args: readonly string[]) =>
 
 const spawnCli =
 	(space: string | undefined): RunCli =>
-	async ({args, stdin, cwd}, signal) =>
-		new Promise(resolve => {
-			const child = spawn(process.execPath, cliArgv(args), {
-				signal,
-				stdio: 'pipe',
-				cwd,
-				env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
-			});
-			let stdout = '';
-			let stderr = '';
-			child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-				stdout += chunk;
-			});
-			child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-				stderr += chunk;
-			});
-			child.on('error', error => {
-				stderr += error.message;
-			});
-			child.on('close', code => {
-				resolve({code, stdout, stderr});
-			});
-			// A command that fails before reading its text closes the pipe early.
-			child.stdin.on('error', () => {});
-			child.stdin.end(stdin);
+	async ({args, stdin, cwd}, signal) => {
+		const cliArgs = cliArgv(args);
+		const result = await runProcess(process.execPath, cliArgs, {
+			signal,
+			cwd,
+			env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
+			input: stdin ?? '',
 		});
+		switch (result.kind) {
+			case 'exited': {
+				return {
+					code: result.code,
+					stdout: result.stdout,
+					stderr: result.stderr,
+				};
+			}
+
+			case 'not-found':
+			case 'spawn-failed': {
+				return {
+					code: null,
+					stdout: '',
+					stderr: commandFailedMessage(process.execPath, cliArgs, result),
+				};
+			}
+
+			case 'signaled':
+			case 'timed-out':
+			case 'output-too-large': {
+				return {code: null, stdout: result.stdout, stderr: result.stderr};
+			}
+		}
+	};
 
 /**
  * Every Claude started in the main pane's environment passes the checks for
@@ -265,12 +279,15 @@ const spawnCli =
  * The first, the sous-chef itself, wakes it; the rest keep the background
  * watch, which still works.
  */
-export function claimSousChefWake(
+export async function claimSousChefWake(
 	repoStateRoot: string,
 	repo: string,
-	isAlive?: (pid: number) => boolean,
-): {release: () => void} | null {
-	const lock = tryPidLock(sousChefWakeLockPath(repoStateRoot, repo), isAlive);
+	runs?: HolderRuns,
+): Promise<{release: () => Promise<void>} | null> {
+	const lock = await tryPidLock(
+		sousChefWakeLockPath(repoStateRoot, repo),
+		runs,
+	);
 	if (lock.held) return lock;
 	if (lock.error)
 		log.warn(
@@ -282,57 +299,81 @@ export function claimSousChefWake(
 const WAKE_RESPAWN_MS = 5000;
 const WAKE_RESPAWN_MAX_MS = 60_000;
 
+type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
+
 /**
  * Runs `watch --sous-chef` for as long as this server, starting it again
  * when it ends: the sous-chef was told Pappardelle wakes it, so nothing else
  * would notice. Its stdin carries the sous-chef's `space_watch` results, and
  * closes with this process; each line it prints is its baseline, which the
- * next one takes up from so news it held isn't lost.
+ * next one takes up from so news it held isn't lost. A result a child
+ * refuses is not sent again: that child is exiting.
  */
-function startSousChefWake(lock: {release: () => void}): {
+function startSousChefWake(lock: {release: () => Promise<void>}): {
 	seen: (stdout: string) => void;
-	stop: () => void;
+	stop: () => Promise<void>;
 } {
-	let child: ChildProcessByStdio<Writable, Readable, null> | null = null;
+	let child: WakeChild | null = null;
 	let stopped = false;
 	let backoff = WAKE_RESPAWN_MS;
 	let baseline: string | null = null;
 	// Results while no child runs, for the next one.
 	let waiting: string[] = [];
+	const follow = async (output: ReadableStream<Uint8Array>) => {
+		const reader = new LineReader();
+		try {
+			for await (const chunk of textChunks(output)) {
+				for (const line of reader.feed(chunk)) {
+					// Only a cursor may go to --since: anything else would fail
+					// every restart.
+					if (decodeCursor(line.trim())) baseline = line.trim();
+				}
+			}
+		} catch {
+			// A read that fails as the child dies ends like a close: its exit
+			// still schedules the restart.
+		}
+	};
+
+	const startAgain = (started: number, why: string) => {
+		if (stopped) return;
+		const wait =
+			Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
+		backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
+		log.warn(
+			`Sous-chef wake-ups ${why}; starting them again in ${wait / 1000}s`,
+		);
+		setTimeout(() => {
+			if (!stopped) start();
+		}, wait).unref();
+	};
+
 	const start = () => {
 		const started = Date.now();
-		const next = spawn(
+		const launched = startProcess(
 			process.execPath,
 			cliArgv([
 				'watch',
 				'--sous-chef',
 				...(baseline ? ['--since', baseline] : []),
 			]),
-			{stdio: ['pipe', 'pipe', 'ignore']},
+			{stdin: 'pipe', stdout: 'pipe'},
 		);
+		if (launched.kind !== 'started') {
+			startAgain(started, `could not start: ${processFailure(launched)}`);
+			return;
+		}
+
+		const next = launched.process;
 		child = next;
-		next.stdin.on('error', () => {});
-		for (const line of waiting) next.stdin.write(line);
+		for (const line of waiting) void writeStdin(next.stdin, line);
 		waiting = [];
-		createInterface({input: next.stdout}).on('line', line => {
-			// A line cut short by the child's death would fail every restart.
-			if (decodeCursor(line.trim())) baseline = line.trim();
-		});
-		next.on('error', error => {
-			log.warn('Sous-chef wake-ups could not start', error);
-		});
-		next.on('close', (code, signal) => {
+		// Results that come once it has exited wait for the next one.
+		void next.exited.then(() => {
 			child = null;
-			if (stopped) return;
-			const wait =
-				Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
-			backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
-			log.warn(
-				`Sous-chef wake-ups exited (${signal ?? code}); starting them again in ${wait / 1000}s`,
-			);
-			setTimeout(() => {
-				if (!stopped) start();
-			}, wait).unref();
+		});
+		void Promise.all([next.exited, follow(next.stdout)]).then(() => {
+			startAgain(started, `exited (${next.signalCode ?? next.exitCode})`);
 		});
 	};
 
@@ -341,21 +382,21 @@ function startSousChefWake(lock: {release: () => void}): {
 		seen(stdout) {
 			const line = stdout.trim();
 			if (!line) return;
-			if (child?.stdin.writable) child.stdin.write(`${line}\n`);
+			if (child) void writeStdin(child.stdin, `${line}\n`);
 			else waiting.push(`${line}\n`);
 		},
-		stop() {
+		async stop() {
 			stopped = true;
 			child?.kill();
-			lock.release();
+			await lock.release();
 		},
 	};
 }
 
-function findSousChefFile(): string | undefined {
+async function findSousChefFile(): Promise<string | undefined> {
 	try {
 		const file = path.join(getMainRepoRoot(), SOUS_CHEF_FILE);
-		return fs.existsSync(file) ? file : undefined;
+		return (await Bun.file(file).exists()) ? file : undefined;
 	} catch {
 		return undefined;
 	}
@@ -393,6 +434,7 @@ export function callerHarness(options: {
 
 /** Resolves when the client closes the connection. */
 export async function runMcpServer(): Promise<void> {
+	await prepareStateDb();
 	const checkout = readCheckout({
 		repoName: getRepoName,
 		mainRoot: getMainRepoRoot,
@@ -401,7 +443,7 @@ export async function runMcpServer(): Promise<void> {
 		checkout.kind === 'checkout'
 			? createStateDaos({repo: checkout.checkout.repoName})
 			: null;
-	const caller = callerSpace({
+	const caller = await callerSpace({
 		env: process.env,
 		cwd: process.cwd(),
 		checkout,
@@ -420,7 +462,7 @@ export async function runMcpServer(): Promise<void> {
 			: caller.key;
 	const repoName =
 		checkout.kind === 'checkout' ? checkout.checkout.repoName : undefined;
-	const load = readConfig();
+	const load = await readConfig();
 	const config = load.kind === 'valid' ? load.config : null;
 	const awareness = workspaceAwareness(load);
 	if (awareness.kind === 'invalid-config')
@@ -451,7 +493,7 @@ export async function runMcpServer(): Promise<void> {
 		caller.kind !== 'none' &&
 		caller.key === MAIN_WORKTREE_KEY &&
 		callerFromEnv(process.env) === MAIN_WORKTREE_KEY
-			? claimSousChefWake(DEFAULT_REPO_STATE_ROOT, repoName)
+			? await claimSousChefWake(DEFAULT_REPO_STATE_ROOT, repoName)
 			: null;
 	const wake = wakeLock ? startSousChefWake(wakeLock) : null;
 	await createMcpServer({
@@ -462,11 +504,11 @@ export async function runMcpServer(): Promise<void> {
 		sousChef,
 		mainTakesSendMessage,
 		wakesSousChef: wake !== null,
-		sousChefFile: sousChef && !space ? findSousChefFile() : undefined,
+		sousChefFile: sousChef && !space ? await findSousChefFile() : undefined,
 		caller: harness,
 		runCli: spawnCli(space),
 		onWatchResult: wake?.seen,
 	}).connect(new StdioServerTransport());
 	await closed;
-	wake?.stop();
+	await wake?.stop();
 }

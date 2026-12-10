@@ -4,15 +4,16 @@
 // shown. With no terminal that reads the files, the output only goes through.
 
 import {Buffer} from 'node:buffer';
-import {spawnSync} from 'node:child_process';
 import {constants} from 'node:os';
 import process from 'node:process';
 import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
-import {PtyProcess, windowSize} from './pty.ts';
+import {loadPty, PtyProcess, setTerminalModes, windowSize} from './pty.ts';
+import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
+import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('graphics-proxy');
@@ -21,14 +22,17 @@ const STDIN = 0;
 const command = process.argv.slice(2);
 if (command[0] === '--') command.shift();
 
-const files = process.env[GRAPHICS_FILES] ? frameFileWriter() : undefined;
+const files = process.env[GRAPHICS_FILES] ? await frameFileWriter() : undefined;
+process.on('exit', () => files?.dispose());
 const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
+const inTurn = inOrder();
+let written: Promise<unknown> = Promise.resolve();
 
-function finish(status: number): never {
-	files?.dispose();
-	stty('sane');
+async function finish(status: number): Promise<never> {
+	await written;
+	setTerminalModes('sane');
 	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
 }
@@ -52,7 +56,7 @@ async function hangUp(
 	hangingUp = true;
 	log.debug(`${why}: passing ${signal} on to session ${program?.pid}`);
 	await program?.kill(signal);
-	finish(128 + constants.signals[signal]);
+	await finish(128 + constants.signals[signal]);
 }
 
 for (const signal of ['SIGHUP', 'SIGTERM'] as const)
@@ -78,30 +82,55 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 		void hangUp('SIGHUP', event);
 	});
 
-// The program's own pty does its echo and line editing.
-const stty = (...modes: string[]) =>
-	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
-stty('raw', '-echo');
+/** The pane closes with this process, so the reason stays on it until a key is pressed. */
+async function showFailure(error: unknown): Promise<never> {
+	log.error(
+		'Could not load the pty library',
+		error instanceof Error ? error : undefined,
+	);
+	setTerminalModes('raw', '-echo');
+	process.stdout.write(
+		`Pappardelle could not start this pane: ${error instanceof Error ? error.message : String(error)}\r\nPress a key to close it.\r\n`,
+	);
+	await new Promise(resolve => {
+		process.stdin.once('data', resolve);
+	});
+	return finish(1);
+}
+
+try {
+	await loadPty();
+} catch (error) {
+	await showFailure(error);
+}
+
+setTerminalModes('raw', '-echo');
 
 program = new PtyProcess(
 	command,
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-	bytes => process.stdout.write(rewrite(bytes)),
+	bytes => {
+		if (!stream) {
+			process.stdout.write(bytes);
+			return;
+		}
+
+		written = inTurn(async () =>
+			process.stdout.write(await rewrite(stream, bytes)),
+		);
+	},
 );
 if (process.env['TMUX_PANE'])
-	Bun.spawn(
-		[
-			'tmux',
-			...tmuxArgv([
-				'set-option',
-				'-p',
-				'-t',
-				process.env['TMUX_PANE'],
-				PROGRAM_TTY_OPTION,
-				program.ttyName,
-			]),
-		],
-		{stdio: ['ignore', 'ignore', 'ignore']},
+	void runProcess(
+		'tmux',
+		tmuxArgv([
+			'set-option',
+			'-p',
+			'-t',
+			process.env['TMUX_PANE'],
+			PROGRAM_TTY_OPTION,
+			program.ttyName,
+		]),
 	);
 program.pipeFrom(process.stdin);
 process.on('SIGWINCH', () => {
@@ -110,10 +139,12 @@ process.on('SIGWINCH', () => {
 });
 
 // The program's output goes on as it came rather than not at all.
-function rewrite(bytes: Buffer): Buffer {
-	if (!stream) return bytes;
+async function rewrite(stream: GraphicsStream, bytes: Buffer): Promise<Buffer> {
 	try {
-		return Buffer.from(stream.rewrite(bytes.toString('latin1')), 'latin1');
+		return Buffer.from(
+			await stream.rewrite(bytes.toString('latin1')),
+			'latin1',
+		);
 	} catch {
 		return bytes;
 	}
@@ -121,4 +152,4 @@ function rewrite(bytes: Buffer): Buffer {
 
 const status = await program.exited;
 // A hangup in progress finishes once what the program started is gone too.
-if (!hangingUp) finish(status);
+if (!hangingUp) await finish(status);

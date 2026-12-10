@@ -3,6 +3,7 @@ import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {
 	BULK_BATCH_SIZE,
+	createDefaultLinearGraphQLClient,
 	makeLinearGraphQLClient,
 	resolveApiKey,
 	type FetchLike,
@@ -314,6 +315,35 @@ test('alias with missing required fields parses to null', async () => {
 	expect(result!.get('STA-1')).toBe(null);
 });
 
+test('the default client reads its key once, on its first fetch, and fetches nothing without one', async () => {
+	let reads = 0;
+	let fetches = 0;
+	const client = createDefaultLinearGraphQLClient(
+		async () => {
+			reads++;
+			return null;
+		},
+		async () => {
+			fetches++;
+			return okJsonResponse({});
+		},
+	);
+	expect(reads).toBe(0);
+
+	expect(await client(['STA-1'])).toStrictEqual(new Map());
+	expect(await client(['STA-2'])).toStrictEqual(new Map());
+	expect({reads, fetches}).toStrictEqual({reads: 1, fetches: 0});
+});
+
+test('the default client fetches once it has read a key', async () => {
+	const client = createDefaultLinearGraphQLClient(
+		async () => 'k',
+		async () => okJsonResponse({i0: fakeIssuePayload('STA-1')}),
+	);
+	const result = await client(['STA-1']);
+	expect(result?.get('STA-1')?.identifier).toBe('STA-1');
+});
+
 // ============================================================================
 // resolveApiKey precedence — env var > disk
 // ============================================================================
@@ -324,33 +354,37 @@ function tmpAuthFile(contents: string): string {
 	return p;
 }
 
-test('resolveApiKey prefers LINCTL_API_KEY env var over disk', () => {
+test('resolveApiKey prefers LINCTL_API_KEY env var over disk', async () => {
 	const disk = tmpAuthFile(JSON.stringify({api_key: 'disk-key'}));
-	expect(resolveApiKey({LINCTL_API_KEY: 'env-key'}, disk)).toBe('env-key');
+	expect(await resolveApiKey({LINCTL_API_KEY: 'env-key'}, disk)).toBe(
+		'env-key',
+	);
 });
 
-test('resolveApiKey trims whitespace around env var', () => {
+test('resolveApiKey trims whitespace around env var', async () => {
 	const disk = tmpAuthFile(JSON.stringify({api_key: 'disk-key'}));
-	expect(resolveApiKey({LINCTL_API_KEY: '  env-key  '}, disk)).toBe('env-key');
+	expect(await resolveApiKey({LINCTL_API_KEY: '  env-key  '}, disk)).toBe(
+		'env-key',
+	);
 });
 
-test('resolveApiKey falls back to disk when env var is unset or empty', () => {
+test('resolveApiKey falls back to disk when env var is unset or empty', async () => {
 	const disk = tmpAuthFile(JSON.stringify({api_key: 'disk-key'}));
-	expect(resolveApiKey({}, disk)).toBe('disk-key');
-	expect(resolveApiKey({LINCTL_API_KEY: ''}, disk)).toBe('disk-key');
+	expect(await resolveApiKey({}, disk)).toBe('disk-key');
+	expect(await resolveApiKey({LINCTL_API_KEY: ''}, disk)).toBe('disk-key');
 });
 
-test('resolveApiKey returns null when neither env nor disk has a key', () => {
+test('resolveApiKey returns null when neither env nor disk has a key', async () => {
 	const missing = path.join(tempDir('pappardelle-test-auth-'), 'auth.json');
-	expect(resolveApiKey({}, missing)).toBe(null);
+	expect(await resolveApiKey({}, missing)).toBe(null);
 });
 
-test('resolveApiKey returns null on malformed disk file (and no env var)', () => {
+test('resolveApiKey returns null on malformed disk file (and no env var)', async () => {
 	const disk = tmpAuthFile('not json at all');
-	expect(resolveApiKey({}, disk)).toBe(null);
+	expect(await resolveApiKey({}, disk)).toBe(null);
 });
 
-test('resolveApiKey returns null when disk has no api_key field', () => {
+test('resolveApiKey returns null when disk has no api_key field', async () => {
 	const disk = tmpAuthFile(JSON.stringify({something: 'else'}));
-	expect(resolveApiKey({}, disk)).toBe(null);
+	expect(await resolveApiKey({}, disk)).toBe(null);
 });

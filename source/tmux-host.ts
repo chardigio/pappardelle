@@ -2,7 +2,6 @@
 // user's tmux server, with viewer panes split off it that attach to the
 // space's sessions on the inner server.
 
-import {spawnSync} from 'node:child_process';
 import type {
 	EnterOutcome,
 	LayoutHost,
@@ -18,6 +17,13 @@ import {getRepoName} from './config.ts';
 import type {LayoutInputs} from './layout-plan.ts';
 import {routeDrops} from './drop-routing.ts';
 import {createLogger} from './logger.ts';
+import {
+	commandFailedMessage,
+	exitCode,
+	neverStarted,
+	runProcessSync,
+	type ProcessOutcome,
+} from './subprocess.ts';
 import {startupSessionEnvArgs, startupTrace} from './startup-trace.ts';
 import {TUI_TMUX_DEPTH} from './status-report.ts';
 import {
@@ -96,13 +102,15 @@ export type TmuxSessionDeps = {
 	run?: AsyncTmuxRunner;
 };
 
-function exitCodeOf(result: ReturnType<typeof spawnSync>): number {
-	if (result.error) {
-		console.error(`Could not run tmux: ${result.error.message}`);
+function exitCodeOf(result: ProcessOutcome): number {
+	if (neverStarted(result)) {
+		console.error(
+			`Could not run tmux: ${commandFailedMessage('tmux', [], result)}`,
+		);
 		return 1;
 	}
 
-	return result.status ?? 0;
+	return exitCode(result) ?? 0;
 }
 
 /**
@@ -162,17 +170,18 @@ function enterSession(
 	return {
 		kind: 'delegated',
 		exitCode: exitCodeOf(
-			spawnSync('tmux', tmuxArgv(tmuxArgs), {
-				stdio: 'inherit',
-				env: process.env,
+			runProcessSync('tmux', tmuxArgv(tmuxArgs), {
+				stdin: 'inherit',
+				output: 'inherit',
 			}),
 		),
 	};
 }
 
 function waitForKey(): void {
-	spawnSync('bash', ['-c', 'read -rsn1 _ </dev/tty 2>/dev/null'], {
-		stdio: 'inherit',
+	runProcessSync('bash', ['-c', 'read -rsn1 _ </dev/tty 2>/dev/null'], {
+		stdin: 'inherit',
+		output: 'inherit',
 	});
 }
 
@@ -297,6 +306,7 @@ export function tmuxLayoutSession(
 				run: deps.run,
 				title: request.label ?? space.key,
 				start: request.start,
+				started: request.started,
 			});
 		},
 
@@ -394,7 +404,7 @@ export function tmuxLayoutSession(
 		close,
 
 		async relaunch(command) {
-			restartOwnTui(
+			await restartOwnTui(
 				{
 					repoName: deps.repo,
 					paneId: layout.listPaneId,

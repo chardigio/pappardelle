@@ -2,11 +2,11 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 import {inheritedResumeToken} from './resume-token.ts';
 import {startStartupTrace, startupTrace} from './startup-trace.ts';
-import {existsSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';
 import path from 'node:path';
 import {getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
+import {pathExists} from './path-exists.ts';
 import {
 	backendNameOrExit,
 	invalidBackendMessage,
@@ -43,7 +43,7 @@ import {
 	unknownAgentProfileMessage,
 	loadProviderConfigs,
 	getBeadsPrefixes,
-	readBeadsIssuePrefix,
+	loadBeadsIssuePrefix,
 	getTeamPrefix,
 	getProfileTeamPrefix,
 } from './config.ts';
@@ -68,17 +68,20 @@ import {cliSpaceKey} from './cli-space-key.ts';
 import {buildSpawnEnv} from './spawn-env.ts';
 import {
 	readCommitSha,
+	readInstalledVersion,
 	resolveDisplayVersion,
 	safeCheckForUpdate,
 } from './update-check.ts';
 import {linkPr} from './link-pr.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {
 	defaultCloseCommandDeps,
 	runCloseCommand,
 	runCloseTeardown,
 } from './close-command.ts';
 import {
+	CLI_HELP,
 	CliUsageError,
 	parseCli,
 	parseSendArgs,
@@ -95,6 +98,7 @@ import {
 import {waitForAgentStart} from './agent-start.ts';
 import {hookStatusKey} from './claude-status.ts';
 import {railResumeArgv, tuiLaunchCommand} from './tui-sessions.ts';
+import {readPipedStdin} from './piped-stdin.ts';
 import {buildResumeReport} from './program-resume.ts';
 import {SEND_LOCK_TIMEOUT_MS} from './send-lock.ts';
 import {defaultUpdateCommandDeps, runUpdateCommand} from './update-command.ts';
@@ -126,7 +130,7 @@ if (gate.action === 'reject') {
 if (process.argv[2] === 'mcp' && process.argv[3] === 'install') {
 	const {defaultMcpInstallDeps, installMcpServer} =
 		await import('./mcp-install.ts');
-	process.exit(installMcpServer(defaultMcpInstallDeps()));
+	process.exit(await installMcpServer(await defaultMcpInstallDeps()));
 }
 
 if (process.argv[2] === 'mcp') {
@@ -143,12 +147,12 @@ if (process.argv[2] === 'close') {
 	}
 }
 
-function resolveCliSpaceKey(rawKey: string): string {
-	const resolved = cliSpaceKey(
+async function resolveCliSpaceKey(rawKey: string): Promise<string> {
+	const resolved = await cliSpaceKey(
 		rawKey,
-		readConfig(),
+		await readConfig(),
 		createIssueTracker().name,
-		readBeadsIssuePrefix,
+		loadBeadsIssuePrefix,
 	);
 	if (resolved.kind === 'key') return resolved.key;
 	console.error(
@@ -157,59 +161,68 @@ function resolveCliSpaceKey(rawKey: string): string {
 	process.exit(1);
 }
 
-// Dispatched before meow so that `--field x` and `--field=x` both parse, and
+// Dispatched before parseCli so that `--field x` and `--field=x` both parse, and
 // so that a mistyped verb exits instead of being read as a prompt.
 if (process.argv[2] === 'space') {
 	const {runSpaceCommand, defaultSpaceCommandDeps} =
 		await import('./space-command.ts');
+	await prepareStateDb();
 	await exitAfterFlush(
 		await runSpaceCommand(
 			process.argv.slice(3),
 			defaultSpaceCommandDeps({
 				resolveKey: resolveCliSpaceKey,
-				backendName: () => backendNameOrExit(resolveBackend(process.env)),
+				backendName: async () =>
+					backendNameOrExit(await resolveBackend(process.env)),
 			}),
 		),
 	);
 }
 
-// Dispatched before meow for the same reasons as `space`.
+// Dispatched before parseCli for the same reasons as `space`.
 if (process.argv[2] === 'agent-profile') {
 	const {runAgentProfileCommand, defaultAgentProfileCommandDeps} =
 		await import('./agent-profile-command.ts');
 	await exitAfterFlush(
-		runAgentProfileCommand(
+		await runAgentProfileCommand(
 			process.argv.slice(3),
 			defaultAgentProfileCommandDeps(),
 		),
 	);
 }
 
-// Dispatched before meow, which would read the wrapped command's flags
+// Dispatched before parseCli, which would read the wrapped command's flags
 // (including --help) as Pappardelle's own.
 if (process.argv[2] === 'companion') {
 	const companionArgv = process.argv.slice(3);
 	const {runCompanionCommand} = await import('./companion-command.ts');
 	let companionDaos: StateDaos | undefined;
-	const bootstrap = () => {
-		companionDaos ??= bootstrapRepo().daos;
+	const bootstrap = async () => {
+		if (!companionDaos) {
+			const {daos} = await bootstrapRepo();
+			companionDaos = daos;
+		}
+
 		return companionDaos;
 	};
 
 	await exitAfterFlush(
 		await runCompanionCommand(companionArgv, {
-			resolveSpace(flag) {
-				checkConfig();
-				bootstrap();
+			async resolveSpace(flag) {
+				await checkConfig();
+				await bootstrap();
 				return resolveTargetSpace({
 					flag,
 					env: process.env,
 					resolve: resolveCliSpaceKey,
 				});
 			},
-			runtime() {
-				const name = backendNameOrExit(resolveBackend(process.env));
-				const backend = createBackend(name, processBackendDeps(bootstrap()));
+			async runtime() {
+				const name = backendNameOrExit(await resolveBackend(process.env));
+				const backend = createBackend(
+					name,
+					await processBackendDeps(await bootstrap()),
+				);
 				return {
 					repo: getRepoName(),
 					backend: name,
@@ -222,7 +235,7 @@ if (process.argv[2] === 'companion') {
 	);
 }
 
-const backendChoice = resolveBackend(process.env);
+const backendChoice = await resolveBackend(process.env);
 
 /** The backend this process drives; a verb that needs one exits on an invalid name. */
 function chosenBackendName(): TerminalBackendName {
@@ -230,18 +243,21 @@ function chosenBackendName(): TerminalBackendName {
 }
 
 /** The backend this process drives, reaching the spaces `daos` stores. */
-function terminalBackend(
+async function terminalBackend(
 	daos: StateDaos,
 	options: Parameters<typeof processBackendDeps>[1] = {},
-): TerminalBackend {
-	return createBackend(chosenBackendName(), processBackendDeps(daos, options));
+): Promise<TerminalBackend> {
+	return createBackend(
+		chosenBackendName(),
+		await processBackendDeps(daos, options),
+	);
 }
 
-// Dispatched before meow for the same reason as `companion`: their flags
+// Dispatched before parseCli for the same reason as `companion`: their flags
 // (--keys, --message) would otherwise be read as Pappardelle's own.
 if (isSuperviseVerb(process.argv[2])) {
-	checkConfig();
-	const {daos} = bootstrapRepo();
+	await checkConfig();
+	const {daos} = await bootstrapRepo();
 	const [{runSuperviseCommand}, {defaultSuperviseDeps}] = await Promise.all([
 		import('./supervise-command.ts'),
 		import('./supervise-runtime.ts'),
@@ -249,7 +265,7 @@ if (isSuperviseVerb(process.argv[2])) {
 	await exitAfterFlush(
 		await runSuperviseCommand(
 			process.argv.slice(2),
-			defaultSuperviseDeps(resolveCliSpaceKey, chosenBackendName(), daos),
+			await defaultSuperviseDeps(resolveCliSpaceKey, chosenBackendName(), daos),
 		),
 	);
 }
@@ -264,16 +280,23 @@ const cli = (() => {
 	}
 })();
 
-// meow only auto-prints help when --help is the sole argument, so
-// `pappardelle list --help`, `pappardelle --help list`, and `pappardelle STE-20 -h`
-// reach here. Handle them before config checks or TUI/idow dispatch.
-const rawFlags = cli.flags as Record<string, unknown>;
-if ((rawFlags['help'] || rawFlags['h']) && cli.input[0] !== 'send') {
-	cli.showHelp(0);
+if (cli.flags.version) {
+	console.log(
+		(await readInstalledVersion(path.join(installationRoot, 'package.json'))) ??
+			'',
+	);
+	process.exit(0);
+}
+
+// Before config checks or TUI/idow dispatch, so `pappardelle list --help`,
+// `pappardelle --help list` and `pappardelle STE-20 -h` print it too.
+if (cli.flags.help) {
+	console.log(CLI_HELP);
+	process.exit(0);
 }
 
 // Neither restart nor update takes positional arguments; reject extra words
-// here (after meow parses flags in any order) so `--yes restart extra` cannot
+// here (after parseCli reads flags in any order) so `--yes restart extra` cannot
 // fall through to the new-issue prompt branch.
 const unexpectedArgs = unexpectedSubcommandArgs(cli.input);
 if (unexpectedArgs !== null) {
@@ -316,7 +339,7 @@ if (cli.input.length === 1 && cli.input[0] === 'update') {
 	process.exit(
 		await runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
-			defaultUpdateCommandDeps(
+			await defaultUpdateCommandDeps(
 				pappardelleDir,
 				backendChoice.kind === 'chosen'
 					? {
@@ -338,11 +361,12 @@ const backendName = chosenBackendName();
 // is already resolved, and the worktree it was asked from may be gone.
 if (cli.input[0] === 'close' && cli.flags.teardownOnly) {
 	if (cli.input.length !== 2) process.exit(1);
-	const {daos} = bootstrapRepo();
+	const {daos} = await bootstrapRepo();
+	const {runtime} = await terminalBackend(daos);
 	process.exit(
 		await runCloseTeardown(
 			cli.input[1]!,
-			defaultCloseCommandDeps(daos, terminalBackend(daos).runtime),
+			defaultCloseCommandDeps(daos, runtime),
 		),
 	);
 }
@@ -350,7 +374,7 @@ if (cli.input[0] === 'close' && cli.flags.teardownOnly) {
 if (process.argv[2] === 'plugin') {
 	const {defaultPluginInstallDeps, installPlugin} =
 		await import('./plugin-install.ts');
-	process.exit(installPlugin(defaultPluginInstallDeps(pappardelleDir)));
+	process.exit(await installPlugin(defaultPluginInstallDeps(pappardelleDir)));
 }
 
 if (isRestart && cli.flags.hard) {
@@ -360,6 +384,7 @@ if (isRestart && cli.flags.hard) {
 		process.exit(1);
 	}
 
+	await prepareStateDb();
 	const res = await tools.hardRestart(cli.flags.yes ?? false);
 	if (res.kind === 'failed') {
 		console.error(res.reason);
@@ -370,7 +395,7 @@ if (isRestart && cli.flags.hard) {
 }
 
 // Check for .pappardelle.yml config file
-function checkConfig(): void {
+async function checkConfig(): Promise<void> {
 	let repoRoot: string;
 	try {
 		repoRoot = getRepoRoot();
@@ -385,7 +410,7 @@ function checkConfig(): void {
 	}
 
 	try {
-		if (!configExists()) {
+		if (!(await configExists())) {
 			console.error(
 				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
 			);
@@ -435,10 +460,11 @@ if (cli.input[0] === 'link-pr') {
 			throw new Error(
 				'Usage: pappardelle link-pr <url> [--workspace <workspace-root>]',
 			);
-		const providers = loadProviderConfigs();
+		const providers = await loadProviderConfigs();
 		// A GitLab host from a layer that failed to parse would link the wrong MR.
 		if (providers.layerErrors.length > 0)
 			throw new Error(formatConfigErrors(providers.layerErrors));
+		await prepareStateDb();
 		const result = await linkPr(
 			cli.input[1]!,
 			process.cwd(),
@@ -463,11 +489,11 @@ if (cli.input.length === 0) {
 	createLogger('cli').info('Pappardelle starting');
 }
 const configurationDone = startupTrace.current?.begin('configuration');
-checkConfig();
+await checkConfig();
 configurationDone?.();
 
 const bootstrapDone = startupTrace.current?.begin('repo-bootstrap');
-const {repoName, daos} = bootstrapRepo();
+const {repoName, daos} = await bootstrapRepo();
 bootstrapDone?.();
 
 // Logged once, so a bug report says which pane backend was in play.
@@ -477,7 +503,7 @@ if (backendName !== 'tmux') {
 
 if (isRestart) {
 	process.exit(
-		await restartRail(terminalBackend(daos), line => {
+		await restartRail(await terminalBackend(daos), line => {
 			console.log(line);
 		}),
 	);
@@ -512,9 +538,7 @@ if (cli.input[0] === 'send') {
 		process.exit(1);
 	}
 
-	if (!text && keys.length === 0 && !process.stdin.isTTY) {
-		text = readFileSync(0, 'utf8').replace(/\n$/, '');
-	}
+	if (!text && keys.length === 0) text = (await readPipedStdin()) ?? '';
 
 	if (!rawKey || (!text && keys.length === 0)) {
 		console.error(
@@ -529,8 +553,8 @@ if (cli.input[0] === 'send') {
 		process.exit(2);
 	}
 
-	const issueKey = resolveCliSpaceKey(rawKey);
-	const backend = terminalBackend(daos);
+	const issueKey = await resolveCliSpaceKey(rawKey);
+	const backend = await terminalBackend(daos);
 	const space = {repo: repoName, key: issueKey};
 	const pressed =
 		keys.length > 0
@@ -538,7 +562,7 @@ if (cli.input[0] === 'send') {
 			: null;
 	const result =
 		pressed ?? (await submitPrompt(backend.runtime, space, text, {force}));
-	recordSupervision(
+	await recordSupervision(
 		getRepoName(),
 		callerFromEnv(process.env),
 		{
@@ -568,17 +592,18 @@ if (cli.input[0] === 'close') {
 		process.exit(1);
 	}
 
-	const issueKey = resolveCliSpaceKey(rawKey);
+	const issueKey = await resolveCliSpaceKey(rawKey);
+	const {runtime} = await terminalBackend(daos);
 	process.exit(
 		await runCloseCommand(
 			{key: issueKey, yes: cli.flags.yes ?? false},
-			defaultCloseCommandDeps(daos, terminalBackend(daos).runtime),
+			defaultCloseCommandDeps(daos, runtime),
 		),
 	);
 }
 
-function readOptionalConfig() {
-	const load = readConfig();
+async function readOptionalConfig() {
+	const load = await readConfig();
 	if (load.kind === 'invalid') {
 		console.error(formatConfigErrors(load.errors));
 	}
@@ -588,7 +613,7 @@ function readOptionalConfig() {
 
 if (cli.input[0] === 'spaces') {
 	const {runSpacesCommand} = await import('./spaces-command.ts');
-	const {runtime, tmuxDetails} = terminalBackend(daos);
+	const {runtime, tmuxDetails} = await terminalBackend(daos);
 	await exitAfterFlush(
 		await runSpacesCommand({
 			repoName,
@@ -600,7 +625,7 @@ if (cli.input[0] === 'spaces') {
 			spaceState: daos.spaceState,
 			issueMeta: daos.issueMeta,
 			agentSessions: daos.agentSessions,
-			config: readOptionalConfig(),
+			config: await readOptionalConfig(),
 			home: homedir(),
 			json: cli.flags.json ?? false,
 			out: text => console.log(text),
@@ -615,15 +640,15 @@ if (cli.input[0] === 'read') {
 		process.exit(1);
 	}
 
-	const issueKey = resolveCliSpaceKey(rawKey);
+	const issueKey = await resolveCliSpaceKey(rawKey);
 	const {runReadCommand} = await import('./read-command.ts');
 	await exitAfterFlush(
 		await runReadCommand({
 			issueKey,
-			worktree: getWorktreePath(issueKey),
+			worktree: await getWorktreePath(issueKey),
 			spaceState: daos.spaceState,
 			agentSessions: daos.agentSessions,
-			config: readOptionalConfig(),
+			config: await readOptionalConfig(),
 			home: homedir(),
 			turns: cli.flags.turns,
 			json: cli.flags.json ?? false,
@@ -638,7 +663,7 @@ if (cli.input.length > 0) {
 	const prompt = cli.input.join(' ');
 
 	// Normalize issue identifiers (supports bare numbers like '400')
-	const load = readConfig();
+	const load = await readConfig();
 	if (load.kind === 'invalid') {
 		console.error(formatConfigErrors(load.errors));
 		process.exit(1);
@@ -670,7 +695,7 @@ if (cli.input.length > 0) {
 		prompt,
 		teamPrefix,
 		createIssueTracker().name,
-		config ? getBeadsPrefixes(config, readBeadsIssuePrefix()) : [],
+		config ? getBeadsPrefixes(config, await loadBeadsIssuePrefix()) : [],
 	);
 	const finalPrompt = normalizedIssueKey ?? prompt;
 
@@ -688,7 +713,7 @@ if (cli.input.length > 0) {
 
 	// A space reopened by key resumes its conversation. Its worktree may have
 	// no stored identity: it closed before identities were stored.
-	const worktreeOnDisk = (key: string | null) => {
+	const worktreeOnDisk = async (key: string | null) => {
 		if (!key) return false;
 		const found = spaceWorktreePath(
 			daos.spaceIdentities,
@@ -696,7 +721,7 @@ if (cli.input.length > 0) {
 			getRepoName(),
 			key,
 		);
-		return found.kind === 'path' && existsSync(found.path);
+		return found.kind === 'path' && pathExists(found.path);
 	};
 
 	const status = await runOpenSpaceCommand({
@@ -705,14 +730,14 @@ if (cli.input.length > 0) {
 		issueKey: normalizedIssueKey,
 		profileName: cli.flags.profile,
 		agentProfileName: agentProfile,
-		resume: cli.flags.resume ?? worktreeOnDisk(normalizedIssueKey),
+		resume: cli.flags.resume ?? (await worktreeOnDisk(normalizedIssueKey)),
 		cwd: getRepoRoot(),
 		env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendName),
 		registry: daos.registry,
 		waitForAgent: cli.flags.wait
 			? async (issueKey, since) => {
-					const worktree = getWorktreePath(issueKey);
-					const {runtime} = terminalBackend(daos);
+					const worktree = await getWorktreePath(issueKey);
+					const {runtime} = await terminalBackend(daos);
 					return (
 						worktree !== null &&
 						waitForAgentStart({
@@ -736,7 +761,7 @@ if (cli.input.length > 0) {
 }
 
 // The rail starts the status monitors of the agents it lists.
-const backend = terminalBackend(daos, {rail: true});
+const backend = await terminalBackend(daos, {rail: true});
 
 /**
  * Asks the terminal Pappardelle runs in (Rex, say) to start it again in this
@@ -745,14 +770,14 @@ const backend = terminalBackend(daos, {rail: true});
  * process that writes it stays until the client it hands the terminal to
  * exits, and Rex drops the record when it does, so it never sends `clear`.
  */
-function resumeReport(): string | null {
+async function resumeReport(): Promise<string | null> {
 	const token = inheritedResumeToken();
 	if (!token || !process.stdout.isTTY) return null;
 	return buildResumeReport(
 		{
 			pid: process.pid,
 			time: Math.floor(Date.now() / 1000),
-			argv: railResumeArgv(),
+			argv: await railResumeArgv(),
 			cwd: process.cwd(),
 		},
 		token,
@@ -762,7 +787,7 @@ function resumeReport(): string | null {
 // Outside the program that owns the panes, the rail is started or found there
 // and this process only waits on it.
 const entered = await backend.layout.enter({
-	command: tuiLaunchCommand({
+	command: await tuiLaunchCommand({
 		execPath: process.execPath,
 		cliPath: cliFilePath(),
 		args: process.argv.slice(2),
@@ -771,7 +796,7 @@ const entered = await backend.layout.enter({
 	cwd: process.cwd(),
 	repo: repoName,
 	laidOut: cli.flags.layout,
-	resumeReport: resumeReport(),
+	resumeReport: await resumeReport(),
 });
 if (entered.kind === 'delegated') process.exit(entered.exitCode);
 if (entered.kind === 'refused') {
@@ -885,6 +910,7 @@ function startWorkspaceReads() {
 }
 
 // From here this process renders the TUI. The CLI verbs above exit first.
+void loadBeadsIssuePrefix();
 daos.deferCheckpoints();
 daos.allowStatusDaemonStart();
 const initialWorkspaces = startWorkspaceReads();
@@ -893,7 +919,7 @@ const initialWorkspaces = startWorkspaceReads();
 let layoutSetup: Promise<SetupOutcome> | undefined;
 if (cli.flags.layout) {
 	await maintainSpaces(backend.runtime);
-	const load = readConfig();
+	const load = await readConfig();
 	layoutSetup = backend.layout.setup(
 		layoutInputs(
 			load.kind === 'valid' ? load.config : null,
@@ -902,9 +928,9 @@ if (cli.flags.layout) {
 	);
 }
 
-function readDisplayMetadata() {
+async function readDisplayMetadata() {
 	const commitDone = startupTrace.current?.begin('commit-metadata');
-	const sha = readCommitSha(pappardelleDir);
+	const sha = await readCommitSha(pappardelleDir);
 	commitDone?.(sha === undefined ? 'unavailable' : 'ok');
 	const commitSha = sha ?? 'unknown';
 
@@ -914,16 +940,16 @@ function readDisplayMetadata() {
 	// neither resolvable → null, and the help line degrades to sha-only (STA-1494).
 	const versionDone = startupTrace.current?.begin('version-metadata');
 	const {version: installedVersion, isDev: isDevBuild} =
-		resolveDisplayVersion(pappardelleDir);
+		await resolveDisplayVersion(pappardelleDir);
 	versionDone?.();
 
 	return {commitSha, installedVersion, isDevBuild};
 }
-let metadata = {
-	commitSha: 'unknown',
-	installedVersion: null as string | null,
-	isDevBuild: true,
-};
+let metadata: {
+	commitSha?: string;
+	installedVersion: string | null;
+	isDevBuild: boolean;
+} = {installedVersion: null, isDevBuild: true};
 let finishUpdate: (
 	info: Awaited<ReturnType<typeof safeCheckForUpdate>>,
 ) => void;
@@ -954,6 +980,13 @@ if (layoutSetup) {
 	}
 }
 
+// The rail's first frame already shows what the config sets, and an offer to
+// rewrite it comes before anything the user can open.
+const {planConfigMigrations} = await import('./config-migration.ts');
+// One read after the other: a config layer that is a FIFO answers one read.
+const startupConfig = await readConfig();
+const startupMigrationPlan = await planConfigMigrations();
+
 // OpenTUI owns terminal modes and restores them during renderer teardown.
 setStderrTerminalPassthrough(false);
 process.on('exit', () => {
@@ -971,8 +1004,11 @@ function finishStartup() {
 	railPainted = true;
 	railReady.resolve();
 	finishFirstRailPaint();
-	metadata = readDisplayMetadata();
-	rerender(app());
+	void readDisplayMetadata().then(read => {
+		metadata = read;
+		// The user can quit while git is still answering.
+		if (!renderer.isDestroyed) rerender(app());
+	});
 	void safeCheckForUpdate({
 		projectDir: pappardelleDir,
 		cache: daos.updateCheck,
@@ -1003,6 +1039,8 @@ const app = () => (
 		{...metadata}
 		updateCheckPromise={updateCheckPromise}
 		initialWorkspaces={initialWorkspaces}
+		startupConfig={startupConfig}
+		startupMigrationPlan={startupMigrationPlan}
 		firstRailPaint={firstRailPaint}
 		onFirstRailPaint={finishStartup}
 		statusReporter={statusReporter}

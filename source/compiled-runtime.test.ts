@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {PTY_SHIM_LIBRARY} from './pty-shim.ts';
 import {stripHostPappardelleEnv} from '../test/helpers/env.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
 import {until} from '../test/helpers/wait.ts';
@@ -26,6 +27,10 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 		fs.constants.COPYFILE_FICLONE,
 	);
 	fs.copyFileSync(
+		path.join(project, 'dist', PTY_SHIM_LIBRARY),
+		path.join(install, 'dist', PTY_SHIM_LIBRARY),
+	);
+	fs.copyFileSync(
 		path.join(project, 'package.json'),
 		path.join(install, 'package.json'),
 	);
@@ -33,6 +38,11 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 	const tmux = execFileSync('which', ['tmux'], {encoding: 'utf8'}).trim();
 	fs.symlinkSync(git, path.join(bin, 'git'));
 	fs.symlinkSync(tmux, path.join(bin, 'tmux'));
+	// The graphics proxy sets its terminal's modes with stty.
+	fs.symlinkSync(
+		execFileSync('which', ['stty'], {encoding: 'utf8'}).trim(),
+		path.join(bin, 'stty'),
+	);
 	execFileSync(git, ['init', '-q', '-b', 'main', repo]);
 	fs.writeFileSync(
 		path.join(repo, '.pappardelle.yml'),
@@ -102,6 +112,35 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 		'new-session',
 		'-d',
 		'-s',
+		'pty',
+		'-x',
+		'80',
+		'-y',
+		'24',
+		'-c',
+		repo,
+		executable,
+		'--internal-graphics-proxy',
+		'--',
+		'/bin/sh',
+		'-c',
+		'stty size; read line; echo "got $line"; read line',
+	);
+	const ptyFrame = () => runTmux('capture-pane', '-p', '-t', '=pty:');
+	await until(() => ptyFrame().includes('24 80'), {frame: ptyFrame});
+	runTmux('send-keys', '-t', '=pty:', 'typed', 'Enter');
+	await until(() => ptyFrame().includes('got typed'), {frame: ptyFrame});
+	runTmux('send-keys', '-t', '=pty:', 'Enter');
+	await until(
+		() =>
+			spawnSync(tmux, ['-S', socket, 'has-session', '-t', '=pty'], {env})
+				.status !== 0,
+		{frame: ptyFrame},
+	);
+	runTmux(
+		'new-session',
+		'-d',
+		'-s',
 		'test',
 		'-x',
 		'80',
@@ -126,5 +165,36 @@ test('relocated executable renders and exits without Bun, Node, or node_modules'
 				.status !== 0,
 		{frame},
 	);
-	expect().pass();
+	fs.rmSync(path.join(install, 'dist', PTY_SHIM_LIBRARY));
+	runTmux(
+		'new-session',
+		'-d',
+		'-s',
+		'noshim',
+		'-x',
+		'80',
+		'-y',
+		'24',
+		executable,
+		'--internal-graphics-proxy',
+		'--',
+		'/bin/sh',
+		'-c',
+		'echo started',
+	);
+	const failure = () => runTmux('capture-pane', '-p', '-J', '-t', '=noshim:');
+	await until(() => failure().includes('Press a key to close it.'), {
+		frame: failure,
+	});
+	expect(failure()).toContain(
+		'Pappardelle could not start this pane: Failed to open library',
+	);
+	expect(failure()).not.toContain('started');
+	runTmux('send-keys', '-t', '=noshim:', 'x');
+	await until(
+		() =>
+			spawnSync(tmux, ['-S', socket, 'has-session', '-t', '=noshim'], {env})
+				.status !== 0,
+		{frame: failure},
+	);
 });

@@ -93,7 +93,7 @@ function harness(options: {
 					return sends.length > 1 ? sends.shift()! : sends[0]!;
 				},
 				answerOf: async () => options.answer ?? null,
-				log(entry) {
+				async log(entry) {
 					logged.push(entry);
 				},
 				now: () => new Date(clock),

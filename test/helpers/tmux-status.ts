@@ -20,24 +20,10 @@ export const OUTSIDE_TMUX: TmuxPlace = {
 	onDefault: false,
 };
 
-/**
- * `status.run` over a test's inner-server fake: the socket flags dropped, and
- * a call tmux would refuse thrown with its exit code, as `execFile` throws it.
- */
+/** `status.run` over a test's inner-server fake, with the socket flags dropped. */
 export function asyncOver(runner: OuterTmuxRunner): StatusTmuxRunner {
-	return async args => {
-		const result = runner(
-			args[0] === '-L' || args[0] === '-S' ? args.slice(2) : args,
-		);
-		if (result.error) throw result.error;
-		if (result.status !== 0) {
-			throw Object.assign(new Error(result.stderr ?? 'tmux failed'), {
-				code: result.status,
-			});
-		}
-
-		return result.stdout;
-	};
+	return async args =>
+		runner(args[0] === '-L' || args[0] === '-S' ? args.slice(2) : args);
 }
 
 /**
@@ -68,13 +54,13 @@ export function readStatus(
  * A tmux backend whose inner server is `runner`, for a process other than the
  * rail, reading each agent's report from `read`.
  */
-export function tmuxBackendOver(
+export async function tmuxBackendOver(
 	identities: Pick<SpaceIdentityDao, 'get' | 'list'>,
 	runner: OuterTmuxRunner,
 	read?: ProgramStatusDao['read'],
-): TerminalBackend {
+): Promise<TerminalBackend> {
 	return createBackend('tmux', {
-		env: readBackendEnv({}),
+		env: await readBackendEnv({}),
 		identities,
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {

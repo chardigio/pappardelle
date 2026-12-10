@@ -17,9 +17,11 @@ import {
 	getRepoName,
 	getResolvedWatchlists,
 	loadConfig,
+	readConfig,
 } from '../source/config.ts';
 import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	createIssueTracker,
 	createVcsHost,
@@ -29,6 +31,7 @@ import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {initTmuxState} from '../source/tmux.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -44,14 +47,13 @@ try {
 		'version: 1\ndefault_profile: fixture\nstatus_notifications: all\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
 	);
 	assert.equal(
-		getResolvedWatchlists(loadConfig()).length,
+		getResolvedWatchlists(await loadConfig()).length,
 		0,
 		'Full app verification requires no automatic watchlists',
 	);
-	const daos = createStateDaos({
-		repo,
-		stateDir: path.join(harness.root, 'state'),
-	});
+	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
+	const daos = createStateDaos({repo, stateDir});
 	initTmuxState(daos);
 	// As idow records a space before it opens it.
 	await daos.spaceIdentities.record(
@@ -104,8 +106,10 @@ try {
 			.map(report => report.state);
 	view = await render(
 		React.createElement(App, {
+			startupConfig: await readConfig(),
+			startupMigrationPlan: await planConfigMigrations(),
 			daos,
-			backend: createBackend('tmux', processBackendDeps(daos)),
+			backend: createBackend('tmux', await processBackendDeps(daos)),
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',

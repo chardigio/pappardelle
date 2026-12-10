@@ -103,135 +103,146 @@ test('compareSemver: unparsable falls back to 0', () => {
 // readInstalledVersion
 // ============================================================================
 
-test('readInstalledVersion: reads from package.json', () => {
+test('readInstalledVersion: reads from package.json', async () => {
 	const dir = tempDir('pap-uc-');
 	const pkg = path.join(dir, 'package.json');
 	writeFileSync(pkg, JSON.stringify({name: 'pappardelle', version: '1.2.3'}));
-	expect(readInstalledVersion(pkg)).toBe('1.2.3');
+	expect(await readInstalledVersion(pkg)).toBe('1.2.3');
 });
 
-test('readInstalledVersion: returns null when file missing', () => {
-	expect(readInstalledVersion('/definitely/does/not/exist/package.json')).toBe(
-		null,
-	);
+test('readInstalledVersion: returns null when file missing', async () => {
+	expect(
+		await readInstalledVersion('/definitely/does/not/exist/package.json'),
+	).toBe(null);
 });
 
-test('readInstalledVersion: returns null when version missing', () => {
+test('readInstalledVersion: returns null when version missing or empty', async () => {
 	const dir = tempDir('pap-uc-');
 	const pkg = path.join(dir, 'package.json');
 	writeFileSync(pkg, JSON.stringify({name: 'pappardelle'}));
-	expect(readInstalledVersion(pkg)).toBe(null);
+	expect(await readInstalledVersion(pkg)).toBe(null);
+	writeFileSync(pkg, JSON.stringify({name: 'pappardelle', version: ''}));
+	expect(await readInstalledVersion(pkg)).toBe(null);
+});
+
+test('readInstalledVersion: returns null when package.json is not JSON or not an object', async () => {
+	const dir = tempDir('pap-uc-');
+	const pkg = path.join(dir, 'package.json');
+	writeFileSync(pkg, '{"version": "1.2.3"');
+	expect(await readInstalledVersion(pkg)).toBe(null);
+	writeFileSync(pkg, 'null');
+	expect(await readInstalledVersion(pkg)).toBe(null);
 });
 
 // ============================================================================
 // readInstalledVersionFromGit
 // ============================================================================
 
-test('readInstalledVersionFromGit: returns the latest semver tag reachable from HEAD', () => {
+test('readInstalledVersionFromGit: returns the latest semver tag reachable from HEAD', async () => {
 	const dir = tempDir('pap-uc-git-');
 	initRepoWithTag(dir, 'v1.2.3');
-	expect(readInstalledVersionFromGit(dir)).toBe('v1.2.3');
+	expect(await readInstalledVersionFromGit(dir)).toBe('v1.2.3');
 });
 
-test('readInstalledVersionFromGit: ignores non-semver tags', () => {
+test('readInstalledVersionFromGit: ignores non-semver tags', async () => {
 	const dir = tempDir('pap-uc-git-');
 	initRepoWithTag(dir, 'not-a-version');
-	expect(readInstalledVersionFromGit(dir)).toBe(null);
+	expect(await readInstalledVersionFromGit(dir)).toBe(null);
 });
 
-test('readInstalledVersionFromGit: returns null when no tags exist', () => {
+test('readInstalledVersionFromGit: returns null when no tags exist', async () => {
 	const dir = tempDir('pap-uc-git-');
 	initRepoWithTag(dir, null);
-	expect(readInstalledVersionFromGit(dir)).toBe(null);
+	expect(await readInstalledVersionFromGit(dir)).toBe(null);
 });
 
-test('readInstalledVersionFromGit: returns null when not a git repo', () => {
+test('readInstalledVersionFromGit: returns null when not a git repo', async () => {
 	const dir = tempDir('pap-uc-git-');
-	expect(readInstalledVersionFromGit(dir)).toBe(null);
+	expect(await readInstalledVersionFromGit(dir)).toBe(null);
 });
 
 // ============================================================================
 // resolveInstalledVersion (git tag preferred, package.json fallback)
 // ============================================================================
 
-test('resolveInstalledVersion: uses the git tag when present', () => {
+test('resolveInstalledVersion: uses the git tag when present', async () => {
 	const dir = tempDir('pap-uc-resolve-');
 	initRepoWithTag(dir, 'v2.0.0');
 	writeFileSync(
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
-	expect(resolveInstalledVersion(dir)).toBe('v2.0.0');
+	expect(await resolveInstalledVersion(dir)).toBe('v2.0.0');
 });
 
-test('resolveInstalledVersion: falls back to package.json when no tags', () => {
+test('resolveInstalledVersion: falls back to package.json when no tags', async () => {
 	const dir = tempDir('pap-uc-resolve-');
 	initRepoWithTag(dir, null);
 	writeFileSync(
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
-	expect(resolveInstalledVersion(dir)).toBe('0.1.0');
+	expect(await resolveInstalledVersion(dir)).toBe('0.1.0');
 });
 
-test('resolveInstalledVersion: returns null when neither source works', () => {
+test('resolveInstalledVersion: returns null when neither source works', async () => {
 	const dir = tempDir('pap-uc-resolve-');
-	expect(resolveInstalledVersion(dir)).toBe(null);
+	expect(await resolveInstalledVersion(dir)).toBe(null);
 });
 
 // ============================================================================
 // readCommitSha (help-overlay sha: stamped snapshot vs git checkout)
 // ============================================================================
 
-test('readCommitSha: a snapshot reports the sha install.sh stamped, not the git history around it', () => {
+test('readCommitSha: a snapshot reports the sha install.sh stamped, not the git history around it', async () => {
 	const dir = tempDir('pap-sha-');
 	initRepoWithTag(dir, null);
 	writeFileSync(path.join(dir, 'commit-sha'), 'abc1234-dirty\n');
-	expect(readCommitSha(dir)).toBe('abc1234-dirty');
+	expect(await readCommitSha(dir)).toBe('abc1234-dirty');
 });
 
-test('readCommitSha: a checkout without a stamp reports its last commit', () => {
+test('readCommitSha: a checkout without a stamp reports its last commit', async () => {
 	const dir = tempDir('pap-sha-');
 	initRepoWithTag(dir, null);
 	const head = execFileSync('git', ['-C', dir, 'log', '-1', '--format=%h'], {
 		encoding: 'utf8',
 	}).trim();
-	expect(readCommitSha(dir)).toBe(head);
+	expect(await readCommitSha(dir)).toBe(head);
 });
 
-test('readCommitSha: neither a stamp nor git reports no sha', () => {
+test('readCommitSha: neither a stamp nor git reports no sha', async () => {
 	const dir = tempDir('pap-sha-');
-	expect(readCommitSha(dir)).toBe(undefined);
+	expect(await readCommitSha(dir)).toBe(undefined);
 });
 
 // ============================================================================
 // resolveDisplayVersion (help-overlay version: real tag vs -dev build)
 // ============================================================================
 
-test('resolveDisplayVersion: real release checkout reports the tag, not dev', () => {
+test('resolveDisplayVersion: real release checkout reports the tag, not dev', async () => {
 	const proj = tempDir('pap-disp-proj-');
 	const install = tempDir('pap-disp-inst-');
 	initRepoWithTag(proj, 'v0.7.9');
 	initRepoWithTag(install, 'v0.7.9');
-	expect(resolveDisplayVersion(proj, install)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj, install)).toStrictEqual({
 		version: 'v0.7.9',
 		isDev: false,
 	});
 });
 
-test('resolveDisplayVersion: monorepo/worktree build reports the installed clone tag, flagged -dev', () => {
+test('resolveDisplayVersion: monorepo/worktree build reports the installed clone tag, flagged -dev', async () => {
 	// projectDir has no vX.Y.Z tag (mirrors the monorepo); installed clone does.
 	const proj = tempDir('pap-disp-proj-');
 	const install = tempDir('pap-disp-inst-');
 	initRepoWithTag(proj, null);
 	initRepoWithTag(install, 'v0.7.9');
-	expect(resolveDisplayVersion(proj, install)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj, install)).toStrictEqual({
 		version: 'v0.7.9',
 		isDev: true,
 	});
 });
 
-test('resolveDisplayVersion: NEVER reports the stale package.json 0.1.0 for a dev build', () => {
+test('resolveDisplayVersion: NEVER reports the stale package.json 0.1.0 for a dev build', async () => {
 	// Regression guard for STA-1494: a worktree build whose package.json says
 	// 0.1.0 must surface the installed clone's real tag (as -dev), not 0.1.0.
 	const proj = tempDir('pap-disp-proj-');
@@ -242,28 +253,28 @@ test('resolveDisplayVersion: NEVER reports the stale package.json 0.1.0 for a de
 		JSON.stringify({version: '0.1.0'}),
 	);
 	initRepoWithTag(install, 'v0.7.9');
-	const result = resolveDisplayVersion(proj, install);
+	const result = await resolveDisplayVersion(proj, install);
 	expect(result.version).not.toBe('0.1.0');
 	expect(result).toStrictEqual({version: 'v0.7.9', isDev: true});
 });
 
-test('resolveDisplayVersion: returns null version (sha-only) when nothing is resolvable', () => {
+test('resolveDisplayVersion: returns null version (sha-only) when nothing is resolvable', async () => {
 	const proj = tempDir('pap-disp-proj-');
 	const install = tempDir('pap-disp-inst-');
 	initRepoWithTag(proj, null);
 	initRepoWithTag(install, null);
-	expect(resolveDisplayVersion(proj, install)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj, install)).toStrictEqual({
 		version: null,
 		isDev: false,
 	});
 });
 
-test('resolveDisplayVersion: defaults installedRoot to ~/.pappardelle/repo', () => {
+test('resolveDisplayVersion: defaults installedRoot to ~/.pappardelle/repo', async () => {
 	// When projectDir itself carries the tag, the default installedRoot is never
 	// consulted, so this is safe to run without touching the real home dir.
 	const proj = tempDir('pap-disp-proj-');
 	initRepoWithTag(proj, 'v1.2.3');
-	expect(resolveDisplayVersion(proj)).toStrictEqual({
+	expect(await resolveDisplayVersion(proj)).toStrictEqual({
 		version: 'v1.2.3',
 		isDev: false,
 	});
@@ -317,10 +328,10 @@ test('isLocalMode: false for a subdir of the installed location', () => {
 // checkForUpdate orchestration (no network — uses a fresh cache to avoid it)
 // ============================================================================
 
-function setupFakeInstall(installed: string): {
+async function setupFakeInstall(installed: string): Promise<{
 	projectDir: string;
 	cache: UpdateCheckDao;
-} {
+}> {
 	// Build a fake installed tree under ~/.pappardelle/repo/ (in the run's
 	// throwaway HOME) so LOCAL_MODE detection passes. git-init the fake dir so it
 	// is its own git boundary: `git describe` finds this empty (untagged) repo
@@ -337,9 +348,10 @@ function setupFakeInstall(installed: string): {
 		path.join(dir, 'package.json'),
 		JSON.stringify({name: 'pappardelle', version: installed}),
 	);
+	const state = await testState();
 	return {
 		projectDir: dir,
-		cache: testState().daos.updateCheck,
+		cache: state.daos.updateCheck,
 	};
 }
 
@@ -349,15 +361,16 @@ test('checkForUpdate: returns null when LOCAL_MODE', async () => {
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
+	const state = await testState();
 	const result = await checkForUpdate({
 		projectDir: dir,
-		cache: testState().daos.updateCheck,
+		cache: state.daos.updateCheck,
 	});
 	expect(result).toBe(null);
 });
 
 test('checkForUpdate: returns null when cache says we are up to date', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	await fake.cache.write({
 		checkedAt: Date.now(),
 		latestVersion: '0.1.0',
@@ -370,7 +383,7 @@ test('checkForUpdate: returns null when cache says we are up to date', async () 
 });
 
 test('checkForUpdate: surfaces update when cache shows a newer version', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	await fake.cache.write({
 		checkedAt: Date.now(),
 		latestVersion: 'v0.2.0',
@@ -387,7 +400,7 @@ test('checkForUpdate: surfaces update when cache shows a newer version', async (
 
 test('checkForUpdate: returns null when installed version is newer than cached', async () => {
 	// Can happen if you manually bump package.json locally.
-	const fake = setupFakeInstall('0.3.0');
+	const fake = await setupFakeInstall('0.3.0');
 	await fake.cache.write({
 		checkedAt: Date.now(),
 		latestVersion: '0.2.0',
@@ -400,7 +413,7 @@ test('checkForUpdate: returns null when installed version is newer than cached',
 });
 
 test('checkForUpdate: bypasses stale cache, calls fetchLatest, and rewrites the cache', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	const now = 1_800_000_000_000;
 	const STALE_TTL_MS = 25 * 60 * 60 * 1000;
 	await fake.cache.write({
@@ -433,7 +446,7 @@ test('checkForUpdate: bypasses stale cache, calls fetchLatest, and rewrites the 
 });
 
 test('checkForUpdate: stale cache + fetchLatest returning null does not corrupt the cache', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	const now = 1_800_000_000_000;
 	const STALE_TTL_MS = 25 * 60 * 60 * 1000;
 	const staleEntry: CacheEntry = {
@@ -468,15 +481,16 @@ test('safeCheckForUpdate: resolves to null for LOCAL_MODE', async () => {
 		path.join(dir, 'package.json'),
 		JSON.stringify({version: '0.1.0'}),
 	);
+	const state = await testState();
 	const result = await safeCheckForUpdate({
 		projectDir: dir,
-		cache: testState().daos.updateCheck,
+		cache: state.daos.updateCheck,
 	});
 	expect(result).toBe(null);
 });
 
 test('safeCheckForUpdate: swallows a throwing fetchLatest and resolves to null', async () => {
-	const fake = setupFakeInstall('0.1.0');
+	const fake = await setupFakeInstall('0.1.0');
 	const now = 1_800_000_000_000;
 	// No cache written — orchestrator will go straight to fetchLatest.
 	const result = await safeCheckForUpdate({

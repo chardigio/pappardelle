@@ -11,7 +11,6 @@
 // reconciliation (including stacked <-> side-by-side rebuilds), user border
 // drag detection, and the full companion grid + side-split layout.
 
-import {setTimeout as delay} from 'node:timers/promises';
 import {ensuredRunning} from '../agent-launch.ts';
 import type {
 	CompanionListing,
@@ -192,9 +191,9 @@ async function ensureRexSpace(
 	const start = await request.start();
 	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
 	const [agent, companion] = await Promise.all([
-		runtime.ensureAgent(space, start.agent),
+		runtime.ensureAgent(space, start.agent, signal),
 		start.companion
-			? runtime.ensureCompanion(space, start.companion)
+			? runtime.ensureCompanion(space, start.companion, signal)
 			: Promise.resolve(null),
 	]);
 	if (signal?.aborted) return {kind: 'not-ready', outcome: {kind: 'cancelled'}};
@@ -209,6 +208,7 @@ async function ensureRexSpace(
 		};
 	}
 
+	await request.started?.();
 	return {
 		kind: 'ready',
 		companion: companion !== null && ensuredRunning(companion),
@@ -284,9 +284,11 @@ async function enterDedicatedSession(
 	}
 
 	if (resolved.value.kind !== 'session') {
+		const why =
+			resolved.value.kind === 'locked-out' ? `: ${resolved.value.reason}` : '';
 		return {
 			kind: 'refused',
-			message: `Error: could not create a Rex session for ${launch.repo}.`,
+			message: `Error: could not create a Rex session for ${launch.repo}${why}.`,
 		};
 	}
 
@@ -426,7 +428,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			// Clean up any Pappardelle blocks left in the rail's window from an
 			// earlier run: detach space blocks (keeping their programs alive) and
 			// close stale message blocks.
-			const metaMap = readBlockMetaMap(place, client);
+			const metaMap = await readBlockMetaMap(place, client);
 			for (const block of blocksInWindow(window)) {
 				if (block.block_id === railBlockId) continue;
 				const parsed = resolveBlockMeta(
@@ -436,7 +438,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				if (!parsed) continue;
 				if (parsed.kind === 'message') {
 					await closeBlock(sessionId, block.block_id, client);
-					deleteBlockMeta(place, client, block.block_id);
+					await deleteBlockMeta(place, client, block.block_id);
 				} else {
 					const detached = await client.call(
 						'session.detach_block',
@@ -493,7 +495,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			) {
 				const deadline = Date.now() + 600;
 				while (Date.now() < deadline) {
-					await delay(25);
+					await Bun.sleep(25);
 					const polled = await readBlockSize(sessionId, railBlockId, client);
 					if (!polled.ok) break;
 					railSize = polled;
@@ -569,7 +571,7 @@ async function listSessionRepoBlocks(
 ): Promise<RexResult<SpaceBlockEntry[]>> {
 	const blocks = await listBlocks(sessionId, client);
 	if (!blocks.ok) return blocks;
-	const metaMap = readBlockMetaMap(place, client);
+	const metaMap = await readBlockMetaMap(place, client);
 	const entries: SpaceBlockEntry[] = [];
 	for (const block of blocks.value) {
 		const parsed = resolveBlockMeta(block, metaMap);
@@ -863,7 +865,7 @@ function rexLayoutSession(init: {
 			// inside the visible window.
 			await detachBlock(id);
 			const closed = await closeBlock(sessionId, id, client);
-			deleteBlockMeta(place, client, id);
+			await deleteBlockMeta(place, client, id);
 			if (closed.kind !== 'killed') {
 				log.warn(`Could not close Rex message block ${id}: ${closed.reason}`);
 			}
@@ -939,26 +941,32 @@ function rexLayoutSession(init: {
 			},
 			{sessionId},
 		);
+		const notCreated = (message: string): RexResult<string> => ({
+			ok: false,
+			failure: {
+				kind: 'other',
+				transport: null,
+				call: 'session.new_block',
+				message,
+				hint: null,
+			},
+		});
 		if (!created.ok) return created;
-		if (!created.value.block_id) {
-			return {
-				ok: false,
-				failure: {
-					kind: 'other',
-					transport: null,
-					call: 'session.new_block',
-					message: 'message block returned no block_id',
-					hint: null,
-				},
-			};
-		}
+		if (!created.value.block_id)
+			return notCreated('message block returned no block_id');
 
-		setBlockMeta(place, client, created.value.block_id, {
+		const recorded = await setBlockMeta(place, client, created.value.block_id, {
 			kind: 'message',
 			railBlockId,
 			role,
 			seq,
 		});
+		if (recorded.kind === 'not-written') {
+			// Unrecorded, a rail started later would leave it in its window.
+			await closeBlock(sessionId, created.value.block_id, client);
+			return notCreated(`message block not recorded: ${recorded.reason}`);
+		}
+
 		return succeeded(created.value.block_id);
 	};
 
@@ -1505,7 +1513,7 @@ function rexLayoutSession(init: {
 				...messages.values(),
 				...floatingPreviousFocus.keys(),
 			]);
-			const metaMap = readBlockMetaMap(place, client);
+			const metaMap = await readBlockMetaMap(place, client);
 			for (const blockId of placed) {
 				if (keepIds.has(blockId)) continue;
 				if (blockId === prevAgent || blockId === prevCompanion) continue;

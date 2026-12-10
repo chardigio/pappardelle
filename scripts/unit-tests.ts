@@ -159,19 +159,23 @@ if (testsExit === 0 && leaks.length > 0) {
 	for (const leak of leaks) console.error(`  ${leak}`);
 }
 
+// A handle that answered exists() keeps the size it saw then, so the text is
+// read through a fresh one.
+async function refusalsIn(file: string): Promise<string> {
+	if (!(await Bun.file(file).exists())) return '';
+	const text = await Bun.file(file).text();
+	return text.trim();
+}
+
 // Like the tmux guard's, a refusal fails even a run that already failed.
-const hcRefusals = fs.existsSync(hcGuard.refusals)
-	? fs.readFileSync(hcGuard.refusals, 'utf8').trim()
-	: '';
+const hcRefusals = await refusalsIn(hcGuard.refusals);
 if (hcRefusals) {
 	console.error(
 		`The test hc guard refused hc, herdr or herdr-app calls outside the run tmpdir. Give each test an isolated core with HC_SOCKET under its tempDir():\n${hcRefusals}`,
 	);
 }
 
-const rexRefusals = fs.existsSync(rexGuard.refusals)
-	? fs.readFileSync(rexGuard.refusals, 'utf8').trim()
-	: '';
+const rexRefusals = await refusalsIn(rexGuard.refusals);
 if (rexRefusals) {
 	console.error(
 		`The test rex guard refused rex calls outside the run tmpdir. Give each test an isolated server with -S unix://<socket under tempDir()>:\n${rexRefusals}`,

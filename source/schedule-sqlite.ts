@@ -1,6 +1,6 @@
 // Scheduled jobs and queued messages as rows.
 
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {createLogger} from './logger.ts';
 import type {Job, ScheduleDao, SendOutcome} from './schedule.ts';
 import {GuardedReads, type StateDb} from './state-db.ts';

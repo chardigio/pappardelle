@@ -3,18 +3,10 @@
 // Prints one JSON sample. Compare loggers by alternating runs, e.g. against the
 // base branch's copy: git show <base>:source/logger.ts > /some/dir/logger.ts
 // Usage: bun scripts/benchmarks/logger-cost.ts <path/to/logger.ts>
-import {spawnSync} from 'node:child_process';
-import {
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-} from 'node:fs';
+import {mkdirSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
-import {setTimeout as sleep} from 'node:timers/promises';
 
 const BURSTS = 20;
 const LINES_PER_BURST = 250;
@@ -37,15 +29,19 @@ async function measure(loggerPath: string) {
 		}
 
 		burstMs.push(performance.now() - start);
-		await sleep(FRAME_MS);
+		await Bun.sleep(FRAME_MS);
 	}
 
 	delay.disable();
-	await sleep(500);
+	await Bun.sleep(500);
 
 	const logDir = path.join(homedir(), '.pappardelle', 'logs');
-	const written = readdirSync(logDir)
-		.map(file => readFileSync(path.join(logDir, file), 'utf8'))
+	const logs = await Promise.all(
+		readdirSync(logDir).map(async file =>
+			Bun.file(path.join(logDir, file)).text(),
+		),
+	);
+	const written = logs
 		.join('')
 		.split('\n')
 		.filter(line => line.includes('[bench]')).length;
@@ -75,12 +71,16 @@ function measureInScratchHome(loggerPath: string) {
 	mkdirSync(cacheDir, {recursive: true});
 	const home = mkdtempSync(path.join(cacheDir, 'pappardelle-logger-bench-'));
 	try {
-		const child = spawnSync(
-			process.execPath,
-			[import.meta.filename, loggerPath, '--measure'],
-			{env: {...process.env, HOME: home}, stdio: 'inherit'},
+		const child = Bun.spawnSync(
+			[process.execPath, import.meta.filename, loggerPath, '--measure'],
+			{
+				env: {...process.env, HOME: home},
+				stdin: 'inherit',
+				stdout: 'inherit',
+				stderr: 'inherit',
+			},
 		);
-		process.exitCode = child.status ?? 1;
+		process.exitCode = child.success ? 0 : child.exitCode || 1;
 	} finally {
 		rmSync(home, {recursive: true, force: true});
 	}

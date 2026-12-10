@@ -32,7 +32,7 @@ const restored = (launch: PaneLaunch) =>
 		: undefined;
 
 async function withRecords(...records: ResumeRecord[]) {
-	const s = testState();
+	const s = await testState();
 	const deps = {
 		dao: s.daos.resumeRecords,
 		repo: 'repo',
@@ -46,12 +46,12 @@ async function withRecords(...records: ResumeRecord[]) {
 
 test('a launch gets a fresh token in two private one-shot files, and the record it restores', async () => {
 	const {deps} = await withRecords(record());
-	const launch = preparePaneLaunch(
-		{...deps, exists: () => true},
+	const launch = (await preparePaneLaunch(
+		{...deps, exists: async () => true},
 		'k',
 		agent,
 		'/repo',
-	)!;
+	))!;
 	expect(launch.token).toMatch(/^[\w-]{43}$/);
 	for (const file of [
 		launch.tokenFile,
@@ -63,36 +63,40 @@ test('a launch gets a fresh token in two private one-shot files, and the record 
 		// eslint-disable-next-line no-bitwise -- Permission bits.
 		expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
 	}
-	expect(readOneShot(launch.tokenFile)).toBe(launch.token);
+	expect(await readOneShot(launch.tokenFile)).toBe(launch.token);
 	expect(existsSync(launch.tokenFile)).toBe(false);
 	expect(readFileSync(launch.restoreFile!, 'utf8')).toBe(
 		'/repo/sub\nclaude\n--resume\nx\n',
 	);
 	expect(
-		preparePaneLaunch({...deps, exists: () => true}, 'k', agent, '/repo')!
-			.token,
+		(await preparePaneLaunch(
+			{...deps, exists: async () => true},
+			'k',
+			agent,
+			'/repo',
+		))!.token,
 	).not.toBe(launch.token);
 });
 
 test('the records stay until the pane exists, and a launch that made none keeps them', async () => {
 	const {deps} = await withRecords(record());
-	const failed = preparePaneLaunch(
-		{...deps, exists: () => true},
+	const failed = (await preparePaneLaunch(
+		{...deps, exists: async () => true},
 		'k',
 		agent,
 		'/repo',
-	)!;
+	))!;
 	await finishPaneLaunch(deps, 'k', failed, false);
 	expect(existsSync(failed.tokenFile) || existsSync(failed.restoreFile!)).toBe(
 		false,
 	);
 	expect(deps.dao.read('k', agent).records).toHaveLength(1);
-	const made = preparePaneLaunch(
-		{...deps, exists: () => true},
+	const made = (await preparePaneLaunch(
+		{...deps, exists: async () => true},
 		'k',
 		agent,
 		'/repo',
-	)!;
+	))!;
 	expect(made.restoreFile).toBeDefined();
 	await finishPaneLaunch(deps, 'k', made, true);
 	expect(deps.dao.read('k', agent).records).toHaveLength(0);
@@ -107,18 +111,22 @@ test('the records stay until the pane exists, and a launch that made none keeps 
 test('a reported directory that is gone means no restore; one read from the process falls back', async () => {
 	const gone = await withRecords(record());
 	expect(
-		preparePaneLaunch({...gone.deps, exists: () => false}, 'k', agent, '/repo')!
-			.restoreFile,
+		(await preparePaneLaunch(
+			{...gone.deps, exists: async () => false},
+			'k',
+			agent,
+			'/repo',
+		))!.restoreFile,
 	).toBeUndefined();
 	const fromProcess = await withRecords(record({cwdSource: 'process'}));
 	expect(
 		restored(
-			preparePaneLaunch(
-				{...fromProcess.deps, exists: () => false},
+			(await preparePaneLaunch(
+				{...fromProcess.deps, exists: async () => false},
 				'k',
 				agent,
 				'/repo',
-			)!,
+			))!,
 		),
 	).toStrictEqual(['/repo', 'claude', '--resume', 'x']);
 	const none = await withRecords(
@@ -126,12 +134,12 @@ test('a reported directory that is gone means no restore; one read from the proc
 	);
 	expect(
 		restored(
-			preparePaneLaunch(
-				{...none.deps, exists: () => true},
+			(await preparePaneLaunch(
+				{...none.deps, exists: async () => true},
 				'k',
 				agent,
 				'/repo',
-			)!,
+			))!,
 		)?.[0],
 	).toBe('/repo');
 });
@@ -139,11 +147,15 @@ test('a reported directory that is gone means no restore; one read from the proc
 test("root gets no token and restores nothing, and another user's record never restores", async () => {
 	const {deps} = await withRecords(record({uid: 777}));
 	expect(
-		preparePaneLaunch({...deps, uid: 0}, 'k', agent, '/repo'),
+		await preparePaneLaunch({...deps, uid: 0}, 'k', agent, '/repo'),
 	).toBeUndefined();
 	expect(
-		preparePaneLaunch({...deps, exists: () => true}, 'k', agent, '/repo')!
-			.restoreFile,
+		(await preparePaneLaunch(
+			{...deps, exists: async () => true},
+			'k',
+			agent,
+			'/repo',
+		))!.restoreFile,
 	).toBeUndefined();
 });
 
@@ -155,12 +167,12 @@ test('a directory or argv with a control character is never restored', async () 
 	];
 	for (const [over, startDir] of cases) {
 		const {deps} = await withRecords(record(over));
-		const launch = preparePaneLaunch(
-			{...deps, exists: () => true},
+		const launch = (await preparePaneLaunch(
+			{...deps, exists: async () => true},
 			'k',
 			agent,
 			startDir,
-		)!;
+		))!;
 		expect(launch.restoreFile).toBeUndefined();
 	}
 });

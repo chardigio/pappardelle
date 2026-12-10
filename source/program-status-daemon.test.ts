@@ -3,7 +3,6 @@ import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
@@ -39,6 +38,7 @@ import type {ProgramReport, ProgramState} from './program-status.ts';
 import {statusSocketPath} from './state-db.ts';
 import {StatusClient, type SendResult} from './status-client.ts';
 import type {ClientMessage} from './status-protocol.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const execute = promisify(execFile);
 const pane = parseStatusPane('%1\t12\t0\t1\t12.owner', 'test-status')!;
@@ -146,9 +146,9 @@ test('with no daemon running a pane reads as unpublished, a remove revokes its l
 	);
 
 	expect(await store.read('STA-1', pane)).toBe(null);
-	expect(store.monitored('STA-1', pane.generation)).toBe(true);
+	expect(await store.monitored('STA-1', pane.generation)).toBe(true);
 	await store.remove('STA-1');
-	expect(store.monitored('STA-1', pane.generation)).toBe(false);
+	expect(await store.monitored('STA-1', pane.generation)).toBe(false);
 	expect(started).toStrictEqual([]);
 });
 
@@ -240,7 +240,7 @@ test('a monitor sends its latest snapshot again to a daemon that replaced the fi
 });
 
 test('a snapshot published after the lease was revoked is not sent', async () => {
-	const state = testState();
+	const state = await testState();
 	const socketPath = statusSocketPath(state.stateDir);
 	const rail = await subscribeRaw(socketPath, 'repo');
 	const h = testPublisher(socketPath);
@@ -262,7 +262,7 @@ test('a snapshot published after the lease was revoked is not sent', async () =>
 });
 
 test('a snapshot that reaches the daemon after its space was forgotten is dropped', async () => {
-	const state = testState();
+	const state = await testState();
 	const socketPath = statusSocketPath(state.stateDir);
 	const rail = await subscribeRaw(socketPath, 'repo');
 	let closed = false;
@@ -289,7 +289,7 @@ test('a snapshot that reaches the daemon after its space was forgotten is droppe
 // connections, so the daemon can take the forget first even when the monitor
 // checked its lease before the close.
 test('a snapshot that reaches the daemon on another connection after its space was forgotten is not kept', async () => {
-	const state = testState();
+	const state = await testState();
 	const socketPath = statusSocketPath(state.stateDir);
 	const rail = await subscribeRaw(socketPath, 'repo');
 	grantLease(state, target);
@@ -413,9 +413,47 @@ test('a monitor that is stopping gives up on a daemon that does not take its las
 	expect(h.held.closed()).toBe(true);
 });
 
-const monitorCli = fileURLToPath(
-	new URL('program-status-monitor-cli.ts', import.meta.url),
-);
+test('what is published while a send is in flight follows it, as the latest snapshot only', async () => {
+	const socketPath = testSocketPath();
+	const dir = path.dirname(socketPath);
+	writeFileSync(
+		`${programStatusPath(dir, target.key, pane.generation)}.lease`,
+		'',
+	);
+	const sent: string[] = [];
+	const settles: Array<(result: SendResult) => void> = [];
+	const publisher = daemonPublisher({
+		dir,
+		socketPath,
+		timers: manualTimers().timers,
+		connect: () => ({
+			async send(message) {
+				if (message.type === 'snapshot')
+					sent.push(message.snapshot.info.status);
+				return new Promise<SendResult>(resolve => {
+					settles.push(resolve);
+				});
+			},
+			onConnect: () => () => {},
+			close() {},
+		}),
+	});
+
+	publisher.publish(snapshotOf(target, report('working')));
+	await until(() => sent.length === 1, {what: 'the first send'});
+	publisher.publish(snapshotOf(target, report('blocked')));
+	publisher.publish(snapshotOf(target, report('idle')));
+	await delay(20);
+	expect(sent).toStrictEqual(['working']);
+
+	settles[0]!('sent');
+	await until(() => sent.length === 2, {what: 'the queued send'});
+	settles[1]!('sent');
+	await publisher.close();
+	expect(sent).toStrictEqual(['working', 'idle']);
+});
+
+const monitorCli = path.join(import.meta.dir, 'program-status-monitor-cli.ts');
 
 // start-agent-session.sh waits for `attach`, so an `attach` that stays up
 // holds every agent launch. Each part is its own process here, as it is for
@@ -510,7 +548,7 @@ tmuxTest(
 );
 
 test("an attach that starts no monitor deletes the monitor's token file", async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.programStatus;
 	expect(dao).toBeInstanceOf(DaemonProgramStatusDao);
 	const tokenFile = path.join(
@@ -524,7 +562,7 @@ test("an attach that starts no monitor deletes the monitor's token file", async 
 			'session',
 			located,
 			'test-status',
-			async () => '',
+			answering(async () => ''),
 			tokenFile,
 		);
 		expect(existsSync(tokenFile)).toBe(false);

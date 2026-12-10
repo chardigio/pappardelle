@@ -44,7 +44,7 @@ export function superviseDeps(
 		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
-		resolveKey: raw => raw,
+		resolveKey: async raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
 		readHookState: () => unreachable('readHookState is not stubbed'),
@@ -75,7 +75,7 @@ export function superviseDeps(
 		async sleep() {},
 		async waitForStatusChange() {},
 		send: async () => 'sent',
-		messageSender: key => key,
+		messageSender: async key => key,
 		messageChannel: async () => null,
 		sendKeys: async () => 'sent',
 		typeText: async () => 'sent',
@@ -94,12 +94,12 @@ export function superviseDeps(
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',
-		readStdin: () => undefined,
+		readStdin: async () => undefined,
 		followStdin: () => unreachable('followStdin is not stubbed'),
 		postToSession: null,
 		out: text => out.push(text),
 		err: text => err.push(text),
-		log(_repo, _caller, entry) {
+		async log(_repo, _caller, entry) {
 			logged.push(entry);
 		},
 		...overrides,

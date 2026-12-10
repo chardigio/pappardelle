@@ -2,16 +2,15 @@
 // timers and environment. Read once here, so the verbs stay testable.
 
 import {postToSession, sessionInboxFromEnv} from './session-inbox.ts';
-import {execFile, spawn, spawnSync} from 'node:child_process';
-import {readFileSync, realpathSync} from 'node:fs';
+import {realpath} from 'node:fs/promises';
 import {homedir, tmpdir, userInfo} from 'node:os';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {inferAgyModel, parseAgyQuota} from './agent-screen.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {classifyWithConfig} from './approve-classifier.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import {newHoldId} from './holds.ts';
+import {readPipedStdin} from './piped-stdin.ts';
 import {answerInTranscript, newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
@@ -26,6 +25,13 @@ import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {channelFor} from './space-message-channels.ts';
 import {systemProcesses} from './process-tree.ts';
 import {selfLaunchArgs} from './runtime.ts';
+import {
+	ProcessError,
+	runProcess,
+	runProcessSync,
+	startDetached,
+	succeeded,
+} from './subprocess.ts';
 import {rearmMissingTimers, type ScheduleDao} from './schedule.ts';
 import {
 	launchdBackend,
@@ -50,11 +56,7 @@ import {
 	SendLockTimeout,
 	withSendLock,
 } from './send-lock.ts';
-import {
-	defaultReadStdin,
-	type AgyQuotaResult,
-	type SuperviseDeps,
-} from './supervise-command.ts';
+import type {AgyQuotaResult, SuperviseDeps} from './supervise-command.ts';
 import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
@@ -62,7 +64,6 @@ import {getWorktreePath} from './tmux.ts';
 import {createInterface} from 'node:readline';
 
 const log = createLogger('supervise');
-const execFileAsync = promisify(execFile);
 
 export const AGY_QUOTA_TIMEOUT_MS = 10_000;
 
@@ -79,17 +80,13 @@ async function defaultQuotaRunner(
 	args: readonly string[],
 	{env, timeoutMs}: {env: NodeJS.ProcessEnv; timeoutMs: number},
 ): Promise<QuotaCommandResult> {
-	try {
-		const {stdout} = await execFileAsync(command, [...args], {
-			env,
-			timeout: timeoutMs,
-			encoding: 'utf8',
-		});
-		return {kind: 'ok', output: stdout};
-	} catch (error) {
-		log.warn(`agy quota check failed for ${command}`, error as Error);
-		return {kind: 'error'};
-	}
+	const result = await runProcess(command, args, {env, timeoutMs});
+	if (succeeded(result)) return {kind: 'ok', output: result.stdout};
+	log.warn(
+		`agy quota check failed for ${command}`,
+		new ProcessError(command, args, result),
+	);
+	return {kind: 'error'};
 }
 
 export async function readAgyQuota(
@@ -125,18 +122,18 @@ export async function readAgyQuota(
 	return parseAgyQuota(result.output, now(), model);
 }
 
-function agyQuotaTargetForSpace(
+async function agyQuotaTargetForSpace(
 	key: string,
 	report: AgentStateReport,
 	spaceState: Pick<SpaceStateDao, 'read'>,
-): {
+): Promise<{
 	command: string;
 	env: Record<string, string>;
 	unset: readonly string[];
 	model: string | undefined;
-} | null {
+} | null> {
 	if (report.app && report.app !== 'antigravity') return null;
-	const load = readConfig();
+	const load = await readConfig();
 	if (load.kind === 'valid') {
 		const profile = getSpaceAgentProfile(
 			load.config,
@@ -194,13 +191,7 @@ function timerBackend(backend: TerminalBackend): TimerBackend {
 		cwd: getMainRepoRoot(),
 		launch: [process.execPath, ...selfLaunchArgs()],
 		env,
-		run(command, args) {
-			const result = spawnSync(command, args, {encoding: 'utf8'});
-			return {
-				status: result.status,
-				stderr: result.stderr ?? result.error?.message ?? '',
-			};
-		},
+		run: runProcess,
 	};
 	if (process.platform === 'linux') return systemdBackend(context);
 	if (process.platform === 'darwin') {
@@ -217,22 +208,24 @@ function tempRoots(): string[] {
 }
 
 function defaultBranch(worktree: string): string | null {
-	const result = spawnSync(
-		'git',
-		['-C', worktree, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
-		{encoding: 'utf8'},
-	);
-	return result.status === 0
+	const result = runProcessSync('git', [
+		'-C',
+		worktree,
+		'symbolic-ref',
+		'--short',
+		'refs/remotes/origin/HEAD',
+	]);
+	return succeeded(result)
 		? result.stdout.trim().replace(/^origin\//, '') || null
 		: null;
 }
 
-const worktreeOf = (key: string) =>
+const worktreeOf = async (key: string) =>
 	key === MAIN_WORKTREE_KEY ? null : getWorktreePath(key);
 
 /** What is inside a space on this machine. */
-function approvalPolicy(key: string): ApprovalPolicy {
-	const worktree = worktreeOf(key);
+async function approvalPolicy(key: string): Promise<ApprovalPolicy> {
+	const worktree = await worktreeOf(key);
 	const claude = `claude-${userInfo().uid}`;
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
@@ -256,7 +249,7 @@ function approvalPolicy(key: string): ApprovalPolicy {
 		]),
 		scratchpad: (worktree ?? getMainRepoRoot()).replaceAll(/[^\w-]/g, '-'),
 		defaultBranch: worktree ? defaultBranch(worktree) : null,
-		realpath: target => realpathSync(target),
+		realpath: async target => realpath(target),
 	};
 }
 
@@ -272,7 +265,7 @@ export async function rearmSchedules(
 			new Date(),
 		);
 		for (const job of rearmed) {
-			recordSupervision(
+			await recordSupervision(
 				getRepoName(),
 				'tui',
 				{
@@ -315,8 +308,8 @@ export async function withAnswerLock<T>(
 	}
 }
 
-export function defaultSuperviseDeps(
-	resolveKey: (raw: string) => string,
+export async function defaultSuperviseDeps(
+	resolveKey: (raw: string) => Promise<string>,
 	backendName: TerminalBackendName,
 	{
 		agentSessions,
@@ -346,11 +339,11 @@ export function defaultSuperviseDeps(
 		| 'stateDir'
 		| 'dbPath'
 	>,
-): SuperviseDeps {
+): Promise<SuperviseDeps> {
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
-		processBackendDeps(
+		await processBackendDeps(
 			{
 				spaceIdentities,
 				tuiMarker,
@@ -376,7 +369,7 @@ export function defaultSuperviseDeps(
 		readHook: async hookKey => claudeStatus.read(hookKey),
 		readHookState: async hookKey => claudeStatus.readState(hookKey),
 		async readAgyQuota(key, report) {
-			const target = agyQuotaTargetForSpace(key, report, spaceState);
+			const target = await agyQuotaTargetForSpace(key, report, spaceState);
 			return target
 				? readAgyQuota(target.command, {
 						env: target.env,
@@ -390,11 +383,7 @@ export function defaultSuperviseDeps(
 		backend: backendName,
 		railTools: backend.railTools,
 		now,
-		async sleep(ms) {
-			await new Promise(resolve => {
-				setTimeout(resolve, ms);
-			});
-		},
+		sleep: Bun.sleep,
 		async waitForStatusChange(ms) {
 			await firstChange(listener => {
 				const stopHooks = claudeStatus.watch(listener);
@@ -413,8 +402,8 @@ export function defaultSuperviseDeps(
 
 			return resultName(result);
 		},
-		messageSender(key) {
-			const load = readConfig();
+		async messageSender(key) {
+			const load = await readConfig();
 			return key === MAIN_WORKTREE_KEY &&
 				load.kind === 'valid' &&
 				load.config.sous_chef?.enabled === true
@@ -422,7 +411,7 @@ export function defaultSuperviseDeps(
 				: key;
 		},
 		async messageChannel(key, sender) {
-			const load = readConfig();
+			const load = await readConfig();
 			if (load.kind !== 'valid') return null;
 			const profile = getSpaceAgentProfile(
 				load.config,
@@ -433,7 +422,8 @@ export function defaultSuperviseDeps(
 				profile,
 				session: agentSessions.sessionRecord(key, profile.name),
 				processes: () => systemProcesses.processes(),
-				cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
+				cwd:
+					(await agentCwd(key)) ?? (await worktreeOf(key)) ?? getMainRepoRoot(),
 				sender,
 			});
 		},
@@ -455,11 +445,11 @@ export function defaultSuperviseDeps(
 			return typeAnswerText(runtime, space(key), text);
 		},
 		async classify(key, request) {
-			const load = readConfig();
+			const load = await readConfig();
 			return classifyWithConfig(
 				{
 					...request,
-					worktree: worktreeOf(key),
+					worktree: await worktreeOf(key),
 					cwd: request.cwd ?? (await agentCwd(key)),
 					tempRoots: tempRoots(),
 				},
@@ -476,28 +466,27 @@ export function defaultSuperviseDeps(
 		relays: () => questionRelays,
 		newRelayGroup: newRelayGroupId,
 		spawnRelayWatch(group) {
-			spawn(
+			startDetached(
 				process.execPath,
 				[...selfLaunchArgs(), 'relay', '--watch', group],
-				{
-					detached: true,
-					stdio: 'ignore',
-					env: {...process.env, ...runtime.detachedEnv()},
-				},
-			).unref();
+				{env: {...process.env, ...runtime.detachedEnv()}},
+			);
 		},
 		async relayAnswer(relay) {
-			const load = readConfig();
+			const load = await readConfig();
 			const transcript = await findSpaceTranscript({
 				issueKey: relay.key,
-				worktreePath: worktreeOf(relay.key),
+				worktreePath: await worktreeOf(relay.key),
 				state: spaceState.read(relay.key),
 				agentSessions,
 				config: load.kind === 'valid' ? load.config : null,
 			});
 			if (transcript?.format !== 'claude') return null;
 			try {
-				return answerInTranscript(readFileSync(transcript.file, 'utf8'), relay);
+				return answerInTranscript(
+					await Bun.file(transcript.file).text(),
+					relay,
+				);
 			} catch (error) {
 				log.warn(`Could not read ${relay.key}'s transcript`, error as Error);
 				return null;
@@ -509,7 +498,7 @@ export function defaultSuperviseDeps(
 				leaseMs: answerLockLeaseMs(runtime.sendLeaseMs),
 			}),
 		caller: callerFromEnv(process.env),
-		readStdin: defaultReadStdin,
+		readStdin: readPipedStdin,
 		postToSession: inbox ? async text => postToSession(inbox, text) : null,
 		followStdin(onLine, closed) {
 			createInterface({input: process.stdin})

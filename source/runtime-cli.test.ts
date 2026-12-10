@@ -8,6 +8,7 @@ import {TEST_REAL_REX} from '../test/helpers/test-run-env.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {KIND_LABEL} from './herdr/terminals.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 
 const cli = path.resolve(import.meta.dirname, 'runtime-cli.ts');
 
@@ -240,10 +241,9 @@ async function homeWithRail(
 	backendEnv: Record<string, string>,
 ): Promise<string> {
 	const home = tempDir('rtc-home-');
-	await createStateDaos({
-		repo: 'repo',
-		stateDir: path.join(home, '.pappardelle'),
-	}).tuiMarker.write({
+	const stateDir = path.join(home, '.pappardelle');
+	await prepareStateDb({stateDir});
+	await createStateDaos({repo: 'repo', stateDir}).tuiMarker.write({
 		pid: process.pid,
 		cliPath: '/',
 		sha: 'x',

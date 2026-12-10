@@ -27,7 +27,7 @@ function setupTempDir(files: Record<string, string>): {
 // loadProviderConfigs — layered, validation-free provider lookup
 // ============================================================================
 
-test('loadProviderConfigs takes issue_tracker and vcs_host from the home layer', () => {
+test('loadProviderConfigs takes issue_tracker and vcs_host from the home layer', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 issue_tracker:
@@ -44,7 +44,7 @@ profiles:
 `,
 	});
 	try {
-		const cfg = loadProviderConfigs({
+		const cfg = await loadProviderConfigs({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -57,7 +57,7 @@ profiles:
 	}
 });
 
-test('loadProviderConfigs lets project and local layers override home key by key', () => {
+test('loadProviderConfigs lets project and local layers override home key by key', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 issue_tracker:
@@ -76,7 +76,7 @@ issue_tracker:
 `,
 	});
 	try {
-		const cfg = loadProviderConfigs({
+		const cfg = await loadProviderConfigs({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -89,7 +89,7 @@ issue_tracker:
 	}
 });
 
-test('loadProviderConfigs ignores validation errors elsewhere and skips an unparseable layer', () => {
+test('loadProviderConfigs ignores validation errors elsewhere and skips an unparseable layer', async () => {
 	const {dir, cleanup} = setupTempDir({
 		'home/.pappardelle.yml': `version: 1
 vcs_host:
@@ -107,7 +107,7 @@ profiles:
 `,
 	});
 	try {
-		const cfg = loadProviderConfigs({
+		const cfg = await loadProviderConfigs({
 			homeConfigDir: path.join(dir, 'home'),
 			projectDir: path.join(dir, 'project'),
 		});
@@ -120,11 +120,11 @@ profiles:
 	}
 });
 
-test('loadProviderConfigs returns empty when no layer exists', () => {
+test('loadProviderConfigs returns empty when no layer exists', async () => {
 	const {dir, cleanup} = setupTempDir({});
 	try {
 		expect(
-			loadProviderConfigs({
+			await loadProviderConfigs({
 				homeConfigDir: path.join(dir, 'home'),
 				projectDir: path.join(dir, 'project'),
 			}),

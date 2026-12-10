@@ -1,15 +1,14 @@
 // A process's connection to the status daemon: a copy of the daemon's state
 // kept current by its pushes, and the way to send it status.
 
-import {spawn} from 'node:child_process';
-import net from 'node:net';
 import type {ClaudeSessionState} from './claude-status.ts';
+import {connectLineSocket, type LineSocket} from './line-socket.ts';
 import {createLogger} from './logger.ts';
 import type {ProgramStatusSnapshot} from './program-status-monitor.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {SnapshotIndex} from './snapshot-index.ts';
+import {ProcessError, startDetached} from './subprocess.ts';
 import {
-	LineReader,
 	backgroundTimers,
 	encodeMessage,
 	parseDaemonMessage,
@@ -67,16 +66,14 @@ export function spawnStatusDaemon(
 		'--internal-status-daemon',
 		'status-daemon-cli',
 	);
-	const daemon = spawn(command!, [...args, socketPath], {
-		detached: true,
-		stdio: 'ignore',
-		env,
-	});
-	daemon.on('error', error => {
-		log.warn('Cannot start the status daemon', error);
-	});
-	daemon.unref();
-	return daemon.pid;
+	const daemonArgs = [...args, socketPath];
+	const daemon = startDetached(command!, daemonArgs, {env});
+	if (daemon.kind === 'started') return daemon.process.pid;
+	log.warn(
+		'Cannot start the status daemon',
+		new ProcessError(command!, daemonArgs, daemon),
+	);
+	return undefined;
 }
 
 /** Resolve at the first change `watch` reports, or after `ms`. */
@@ -95,9 +92,6 @@ export async function firstChange(
 	});
 }
 
-const nobodyListens = (error: NodeJS.ErrnoException) =>
-	error.code === 'ECONNREFUSED' || error.code === 'ENOENT';
-
 export class StatusClient {
 	private hooks = new Map<string, ClaudeSessionState>();
 	private snapshots = new SnapshotIndex();
@@ -109,7 +103,7 @@ export class StatusClient {
 	private link: 'unused' | 'connecting' | 'connected' | 'waiting' | 'closed' =
 		'unused';
 
-	private socket: net.Socket | undefined;
+	private socket: LineSocket | undefined;
 	/** Whether the attempt in progress connected. */
 	private connecting: Promise<boolean> = Promise.resolve(false);
 	private firstAttempt: Promise<void> | undefined;
@@ -195,11 +189,8 @@ export class StatusClient {
 			if (this.link === 'connecting') await this.connecting;
 			if (this.link !== 'connected') return 'unreachable';
 			const socket = this.socket!;
-			return await new Promise<SendResult>(resolve => {
-				socket.write(encodeMessage(message), error => {
-					resolve(error ? 'unreachable' : 'sent');
-				});
-			});
+			socket.write(encodeMessage(message));
+			return (await socket.written()) ? 'sent' : 'unreachable';
 		} finally {
 			this.release();
 		}
@@ -208,7 +199,7 @@ export class StatusClient {
 	close(): void {
 		this.link = 'closed';
 		this.cancelRetry?.();
-		this.socket?.destroy();
+		this.socket?.close();
 		this.changeListeners.clear();
 		this.connectListeners.clear();
 	}
@@ -245,10 +236,7 @@ export class StatusClient {
 	 * sent it in time, or the attempt failed.
 	 */
 	private async connect(): Promise<void> {
-		const socket = net.connect(this.socketPath);
-		this.socket = socket;
 		this.link = 'connecting';
-		const reader = new LineReader();
 		let connected = false;
 		let over = false;
 		let invalidLogged = false;
@@ -266,12 +254,13 @@ export class StatusClient {
 			resolveAttempt();
 		};
 
+		const clientClosed = () => this.link === 'closed';
 		const end = () => {
 			if (over) return;
 			over = true;
 			settleConnecting(false);
 			settleAttempt();
-			if (this.link === 'closed') return;
+			if (clientClosed()) return;
 			if (connected) {
 				this.failedAttempts = 0;
 				this.refusalsSinceConnected = 0;
@@ -282,43 +271,48 @@ export class StatusClient {
 			this.retryLater();
 		};
 
-		socket.setEncoding('utf8');
-		socket.on('connect', () => {
-			connected = true;
-			this.link = 'connected';
-			this.keepAliveWhileInProgress();
-			settleConnecting(true);
-			if (this.repo === undefined) {
-				settleAttempt();
+		const dialed = await connectLineSocket(this.socketPath, socket => {
+			// close() could not reach a socket that was still connecting.
+			if (clientClosed()) {
+				socket.close();
 			} else {
-				socket.write(encodeMessage({type: 'subscribe', repo: this.repo}));
-				cancelStateWait = this.timers.after(STATE_WAIT_MS, settleAttempt);
+				this.socket = socket;
+				connected = true;
+				this.link = 'connected';
+				this.keepAliveWhileInProgress();
+				settleConnecting(true);
+				if (this.repo === undefined) {
+					settleAttempt();
+				} else {
+					socket.write(encodeMessage({type: 'subscribe', repo: this.repo}));
+					cancelStateWait = this.timers.after(STATE_WAIT_MS, settleAttempt);
+				}
+
+				for (const listener of this.connectListeners) listener();
 			}
 
-			for (const listener of this.connectListeners) listener();
+			return {
+				line: line => {
+					const parsed = parseDaemonMessage(line);
+					if (parsed.kind === 'message') {
+						this.apply(parsed.message);
+						if (parsed.message.type === 'state') settleAttempt();
+					} else if (!invalidLogged) {
+						invalidLogged = true;
+						log.warn(
+							'Ignored a line from the status daemon that is not a message',
+						);
+					}
+				},
+				closed: end,
+			};
 		});
-		// Also what notices a daemon that went away: a socket nobody reads
-		// from is never told that its peer closed.
-		socket.on('data', (text: string) => {
-			for (const line of reader.feed(text)) {
-				const parsed = parseDaemonMessage(line);
-				if (parsed.kind === 'message') {
-					this.apply(parsed.message);
-					if (parsed.message.type === 'state') settleAttempt();
-				} else if (!invalidLogged) {
-					invalidLogged = true;
-					log.warn(
-						'Ignored a line from the status daemon that is not a message',
-					);
-				}
-			}
-		});
-		socket.on('error', (error: NodeJS.ErrnoException) => {
-			if (!connected && this.start && nobodyListens(error))
+		if (dialed.kind !== 'connected') {
+			if (!clientClosed() && this.start && dialed.kind === 'nobody-listening')
 				this.startDaemonIfDue();
 			end();
-		});
-		socket.on('close', end);
+		}
+
 		return attempt;
 	}
 

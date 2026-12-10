@@ -58,16 +58,16 @@ function makeTempConfigPath(): string {
 	return join(tempDir('pretrust-test-'), '.claude.json');
 }
 
-test('pretrustDirectoryForClaude creates config with trust entry when file does not exist', () => {
+test('pretrustDirectoryForClaude creates config with trust entry when file does not exist', async () => {
 	const configPath = makeTempConfigPath();
-	pretrustDirectoryForClaude('/tmp/worktree/STA-100', configPath);
+	await pretrustDirectoryForClaude('/tmp/worktree/STA-100', configPath);
 	const config = JSON.parse(readFileSync(configPath, 'utf-8'));
 	expect(config.projects['/tmp/worktree/STA-100']).toStrictEqual({
 		hasTrustDialogAccepted: true,
 	});
 });
 
-test('pretrustDirectoryForClaude adds trust entry without clobbering existing config', () => {
+test('pretrustDirectoryForClaude adds trust entry without clobbering existing config', async () => {
 	const configPath = makeTempConfigPath();
 	const existing = {
 		someOtherSetting: 'keep-me',
@@ -77,7 +77,7 @@ test('pretrustDirectoryForClaude adds trust entry without clobbering existing co
 	};
 	writeFileSync(configPath, JSON.stringify(existing));
 
-	pretrustDirectoryForClaude('/tmp/worktree/STA-200', configPath);
+	await pretrustDirectoryForClaude('/tmp/worktree/STA-200', configPath);
 
 	const config = JSON.parse(readFileSync(configPath, 'utf-8'));
 	expect(config.someOtherSetting).toBe('keep-me');
@@ -90,7 +90,7 @@ test('pretrustDirectoryForClaude adds trust entry without clobbering existing co
 	});
 });
 
-test('pretrustDirectoryForClaude is idempotent when path already trusted', () => {
+test('pretrustDirectoryForClaude is idempotent when path already trusted', async () => {
 	const configPath = makeTempConfigPath();
 	const existing = {
 		projects: {
@@ -99,7 +99,7 @@ test('pretrustDirectoryForClaude is idempotent when path already trusted', () =>
 	};
 	writeFileSync(configPath, JSON.stringify(existing));
 
-	pretrustDirectoryForClaude('/already/trusted', configPath);
+	await pretrustDirectoryForClaude('/already/trusted', configPath);
 
 	// File should not have been rewritten (content unchanged)
 	const config = JSON.parse(readFileSync(configPath, 'utf-8'));
@@ -108,14 +108,12 @@ test('pretrustDirectoryForClaude is idempotent when path already trusted', () =>
 	});
 });
 
-test('pretrustDirectoryForClaude handles corrupt JSON gracefully', () => {
+test('pretrustDirectoryForClaude handles corrupt JSON gracefully', async () => {
 	const configPath = makeTempConfigPath();
 	writeFileSync(configPath, 'this is not valid json{{{');
 
 	// Should not throw — falls back to fresh config
-	expect(() => {
-		pretrustDirectoryForClaude('/tmp/worktree/STA-300', configPath);
-	}).not.toThrow();
+	await pretrustDirectoryForClaude('/tmp/worktree/STA-300', configPath);
 
 	const config = JSON.parse(readFileSync(configPath, 'utf-8'));
 	expect(config.projects['/tmp/worktree/STA-300']).toStrictEqual({
@@ -125,20 +123,20 @@ test('pretrustDirectoryForClaude handles corrupt JSON gracefully', () => {
 
 // pretrustDirectoryForAgy: workspace trust management
 
-test('pretrustDirectoryForAgy creates missing parent dirs and appends trustedWorkspaces atomically', () => {
+test('pretrustDirectoryForAgy creates missing parent dirs and appends trustedWorkspaces atomically', async () => {
 	const settingsPath = join(
 		tempDir('pretrust-agy-'),
 		'.gemini',
 		'antigravity-cli',
 		'settings.json',
 	);
-	pretrustDirectoryForAgy('/tmp/worktree/STA-100', settingsPath);
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-100', settingsPath);
 	expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))).toStrictEqual({
 		trustedWorkspaces: ['/tmp/worktree/STA-100'],
 	});
 });
 
-test('pretrustDirectoryForAgy preserves existing settings and is idempotent', () => {
+test('pretrustDirectoryForAgy preserves existing settings and is idempotent', async () => {
 	const settingsPath = join(tempDir('pretrust-agy-'), 'settings.json');
 	writeFileSync(
 		settingsPath,
@@ -148,8 +146,8 @@ test('pretrustDirectoryForAgy preserves existing settings and is idempotent', ()
 		}),
 	);
 
-	pretrustDirectoryForAgy('/tmp/worktree/STA-200', settingsPath);
-	pretrustDirectoryForAgy('/tmp/worktree/STA-200', settingsPath);
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-200', settingsPath);
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-200', settingsPath);
 
 	expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))).toStrictEqual({
 		editorMode: 'vim',
@@ -157,22 +155,20 @@ test('pretrustDirectoryForAgy preserves existing settings and is idempotent', ()
 	});
 });
 
-test('pretrustDirectoryForAgy refuses to overwrite corrupt JSON', () => {
+test('pretrustDirectoryForAgy refuses to overwrite corrupt JSON', async () => {
 	const settingsPath = join(tempDir('pretrust-agy-'), 'settings.json');
 	const corrupt = 'not valid json{{{';
 	writeFileSync(settingsPath, corrupt);
 
-	expect(() => {
-		pretrustDirectoryForAgy('/tmp/worktree/STA-300', settingsPath);
-	}).not.toThrow();
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-300', settingsPath);
 	expect(readFileSync(settingsPath, 'utf-8')).toBe(corrupt);
 });
 
-test('pretrustDirectoryForAgy honors PAPPARDELLE_AGY_SETTINGS_PATH', () => {
+test('pretrustDirectoryForAgy honors PAPPARDELLE_AGY_SETTINGS_PATH', async () => {
 	const settingsPath = join(tempDir('pretrust-agy-env-'), 'settings.json');
 	setTestEnv('PAPPARDELLE_AGY_SETTINGS_PATH', settingsPath);
 
-	pretrustDirectoryForAgy('/tmp/worktree/STA-400');
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-400');
 	expect(existsSync(settingsPath)).toBe(true);
 	expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))).toStrictEqual({
 		trustedWorkspaces: ['/tmp/worktree/STA-400'],
@@ -180,7 +176,7 @@ test('pretrustDirectoryForAgy honors PAPPARDELLE_AGY_SETTINGS_PATH', () => {
 	expect(statSync(settingsPath).mode % 0o1000).toBe(0o600);
 });
 
-test('pretrustDirectoryForAgy preserves symlinks, file permissions, and refuses non-array trustedWorkspaces', () => {
+test('pretrustDirectoryForAgy preserves symlinks, file permissions, and refuses non-array trustedWorkspaces', async () => {
 	const dir = tempDir('pretrust-agy-hardening-');
 	const targetPath = join(dir, 'dotfiles-settings.json');
 	const linkPath = join(dir, 'settings.json');
@@ -190,7 +186,7 @@ test('pretrustDirectoryForAgy preserves symlinks, file permissions, and refuses 
 	chmodSync(targetPath, 0o600);
 	symlinkSync(targetPath, linkPath);
 
-	pretrustDirectoryForAgy('/tmp/worktree/STA-500', linkPath);
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-500', linkPath);
 
 	expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
 	expect(statSync(targetPath).mode % 0o1000).toBe(0o600);
@@ -202,7 +198,7 @@ test('pretrustDirectoryForAgy preserves symlinks, file permissions, and refuses 
 	const badFieldPath = join(dir, 'non-array.json');
 	const badContent = JSON.stringify({trustedWorkspaces: 'not-a-list'});
 	writeFileSync(badFieldPath, badContent);
-	pretrustDirectoryForAgy('/tmp/worktree/STA-600', badFieldPath);
+	await pretrustDirectoryForAgy('/tmp/worktree/STA-600', badFieldPath);
 	expect(readFileSync(badFieldPath, 'utf-8')).toBe(badContent);
 });
 

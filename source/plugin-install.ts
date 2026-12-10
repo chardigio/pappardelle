@@ -1,7 +1,15 @@
-import {spawnSync} from 'node:child_process';
-import fs from 'node:fs';
+import {
+	lstat,
+	mkdir,
+	readFile,
+	readlink,
+	rm,
+	symlink,
+	writeFile,
+} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
 
 // Claude Code and agy load the plugin in place from the install this runs
 // from, so a new install is live after /reload-plugins (Claude Code) or in new
@@ -37,37 +45,32 @@ const CODEX_SESSION_EVENTS: Array<[event: string, matcher?: string]> = [
 	['UserPromptSubmit'],
 ];
 
-export type RunResult = {
-	status: number | null;
-	error?: Error;
-};
-
 export type PluginInstallDeps = {
 	/** `quiet` hides the command's output from the user. */
-	run: (command: string, args: string[], quiet?: boolean) => RunResult;
+	run: (command: string, args: string[], quiet?: boolean) => ProcessOutcome;
 	repoDir: string;
 	settingsPath: string;
 	codexHooksPath: string;
 	agyConfigDir: string;
-	readFile: (file: string) => string | undefined;
-	writeFile: (file: string, content: string) => void;
+	readFile: (file: string) => Promise<string | undefined>;
+	writeFile: (file: string, content: string) => Promise<void>;
 	/** Whether anything, a dangling symlink included, is at the path. */
-	exists: (file: string) => boolean;
+	exists: (file: string) => Promise<boolean>;
 	/** The symlink's target, or undefined when the path is not a symlink. */
-	readLink: (file: string) => string | undefined;
+	readLink: (file: string) => Promise<string | undefined>;
 	/** Points `file` at `target`, replacing a symlink already there. */
-	link: (target: string, file: string) => void;
+	link: (target: string, file: string) => Promise<void>;
 	print: (line: string) => void;
 	isLinkedWorktree: () => boolean;
 };
 
 type Outcome = 'installed' | 'skipped' | 'failed';
 
-export function installPlugin(deps: PluginInstallDeps): number {
+export async function installPlugin(deps: PluginInstallDeps): Promise<number> {
 	const outcomes = new Set([
-		installForClaude(deps),
-		installForCodex(deps),
-		installForAgy(deps),
+		await installForClaude(deps),
+		await installForCodex(deps),
+		await installForAgy(deps),
 	]);
 	// Closing a workspace removes its worktree, and with it the plugin Claude
 	// Code and agy load in place and the script Codex's session hook runs.
@@ -79,9 +82,6 @@ export function installPlugin(deps: PluginInstallDeps): number {
 
 	return outcomes.has('failed') ? 1 : 0;
 }
-
-const isMissingCli = (result: RunResult) =>
-	(result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
 
 function skipMissing(
 	deps: PluginInstallDeps,
@@ -100,11 +100,11 @@ function runSteps(
 ): Outcome {
 	for (const args of steps) {
 		const result = deps.run(command, args);
-		if (result.status === 0) continue;
-		if (isMissingCli(result)) return skipMissing(deps, agent, command);
+		if (succeeded(result)) continue;
+		if (result.kind === 'not-found') return skipMissing(deps, agent, command);
 
 		deps.print(
-			`${command} ${args.join(' ')} failed${result.error ? `: ${result.error.message}` : ''}`,
+			`${command} ${args.join(' ')} failed${result.kind === 'spawn-failed' ? `: ${result.error.message}` : ''}`,
 		);
 		return 'failed';
 	}
@@ -112,17 +112,17 @@ function runSteps(
 	return 'installed';
 }
 
-function installForClaude(deps: PluginInstallDeps): Outcome {
+async function installForClaude(deps: PluginInstallDeps): Promise<Outcome> {
 	// `marketplace add` rewrites settings.json too, so the backup is taken
 	// before it runs to keep the file exactly as the user left it.
-	const original = deps.readFile(deps.settingsPath);
+	const original = await deps.readFile(deps.settingsPath);
 	const outcome = runSteps(deps, 'claude', 'Claude Code', [
 		['plugin', 'marketplace', 'add', deps.repoDir],
 		['plugin', 'install', PLUGIN_ID, '--scope', 'user'],
 	]);
 	if (outcome !== 'installed') return outcome;
 	if (original !== undefined) {
-		removeHooks(deps, deps.settingsPath, original, hook =>
+		await removeHooks(deps, deps.settingsPath, original, hook =>
 			hook.includes(LEGACY_HOOK_DIR),
 		);
 	}
@@ -133,7 +133,7 @@ function installForClaude(deps: PluginInstallDeps): Outcome {
 	return 'installed';
 }
 
-function installForCodex(deps: PluginInstallDeps): Outcome {
+async function installForCodex(deps: PluginInstallDeps): Promise<Outcome> {
 	// Codex refuses to add a marketplace under a name it already has from
 	// another source, such as the GitHub one or another checkout. Removing it
 	// keeps the plugin enabled and its hooks trusted. It fails when there is
@@ -143,18 +143,18 @@ function installForCodex(deps: PluginInstallDeps): Outcome {
 		['plugin', 'marketplace', 'remove', MARKETPLACE],
 		true,
 	);
-	if (isMissingCli(removed)) return skipMissing(deps, 'Codex', 'codex');
+	if (removed.kind === 'not-found') return skipMissing(deps, 'Codex', 'codex');
 	const outcome = runSteps(deps, 'codex', 'Codex', [
 		['plugin', 'marketplace', 'add', deps.repoDir],
 		['plugin', 'add', PLUGIN_ID],
 	]);
 	if (outcome !== 'installed') return outcome;
 	deps.print('Installed the Pappardelle plugin for Codex.');
-	installCodexSessionHook(deps);
+	await installCodexSessionHook(deps);
 	return 'installed';
 }
 
-function installCodexSessionHook(deps: PluginInstallDeps): void {
+async function installCodexSessionHook(deps: PluginInstallDeps): Promise<void> {
 	const file = deps.codexHooksPath;
 	const script = path.join(
 		deps.repoDir,
@@ -164,7 +164,7 @@ function installCodexSessionHook(deps: PluginInstallDeps): void {
 		CODEX_SESSION_HOOK,
 	);
 	const command = `python3 "${script}"`;
-	const original = deps.readFile(file);
+	const original = await deps.readFile(file);
 	let settings: HookSettings;
 	try {
 		settings = JSON.parse(original ?? '{}') as HookSettings;
@@ -197,10 +197,10 @@ function installCodexSessionHook(deps: PluginInstallDeps): void {
 	if (!removed && !added) return;
 	settings.hooks = hooks;
 	if (original !== undefined) {
-		deps.writeFile(`${file}.pappardelle.bak`, original);
+		await deps.writeFile(`${file}.pappardelle.bak`, original);
 	}
 
-	deps.writeFile(file, JSON.stringify(settings, null, 2) + '\n');
+	await deps.writeFile(file, JSON.stringify(settings, null, 2) + '\n');
 	deps.print(
 		`Pointed the Codex session hook in ${file} at this install${original === undefined ? '' : ` (backup: ${file}.pappardelle.bak)`}.`,
 	);
@@ -226,8 +226,8 @@ function installCodexSessionHook(deps: PluginInstallDeps): void {
 	}
 }
 
-function installForAgy(deps: PluginInstallDeps): Outcome {
-	if (!deps.exists(deps.agyConfigDir)) {
+async function installForAgy(deps: PluginInstallDeps): Promise<Outcome> {
+	if (!(await deps.exists(deps.agyConfigDir))) {
 		deps.print(
 			`agy is not set up (no ${deps.agyConfigDir}); skipped its plugin. Run pappardelle plugin install again after first using agy.`,
 		);
@@ -236,16 +236,17 @@ function installForAgy(deps: PluginInstallDeps): Outcome {
 
 	const target = path.join(deps.repoDir, 'plugins', 'pappardelle');
 	const link = path.join(deps.agyConfigDir, 'plugins', 'pappardelle');
-	if (deps.readLink(link) === undefined && deps.exists(link)) {
+	const linked = await deps.readLink(link);
+	if (linked === undefined && (await deps.exists(link))) {
 		deps.print(
 			`${link} is a copy installed by agy; run agy plugin uninstall pappardelle, then pappardelle plugin install again.`,
 		);
 		return 'failed';
 	}
 
-	if (deps.readLink(link) !== target) deps.link(target, link);
-	removeAgyLegacyHook(deps);
-	if (agyDisabledPlugin(deps)) {
+	if (linked !== target) await deps.link(target, link);
+	await removeAgyLegacyHook(deps);
+	if (await agyDisabledPlugin(deps)) {
 		deps.print(
 			`Linked the Pappardelle plugin into agy at ${link}, but agy has it disabled; run agy plugin enable pappardelle to load it.`,
 		);
@@ -263,9 +264,9 @@ function installForAgy(deps: PluginInstallDeps): Outcome {
 // every agy session a second time.
 const AGY_LEGACY_HOOK = 'pappardelle-session';
 
-function removeAgyLegacyHook(deps: PluginInstallDeps): void {
+async function removeAgyLegacyHook(deps: PluginInstallDeps): Promise<void> {
 	const file = path.join(deps.agyConfigDir, 'hooks.json');
-	const original = deps.readFile(file);
+	const original = await deps.readFile(file);
 	if (original === undefined) return;
 	let hooks: unknown;
 	try {
@@ -285,15 +286,17 @@ function removeAgyLegacyHook(deps: PluginInstallDeps): void {
 	const kept = Object.fromEntries(
 		Object.entries(hooks).filter(([name]) => name !== AGY_LEGACY_HOOK),
 	);
-	deps.writeFile(`${file}.pappardelle.bak`, original);
-	deps.writeFile(file, JSON.stringify(kept, null, 2) + '\n');
+	await deps.writeFile(`${file}.pappardelle.bak`, original);
+	await deps.writeFile(file, JSON.stringify(kept, null, 2) + '\n');
 	deps.print(
 		`Removed the old ${AGY_LEGACY_HOOK} hook from ${file} (backup: ${file}.pappardelle.bak).`,
 	);
 }
 
-function agyDisabledPlugin(deps: PluginInstallDeps): boolean {
-	const config = deps.readFile(path.join(deps.agyConfigDir, 'config.json'));
+async function agyDisabledPlugin(deps: PluginInstallDeps): Promise<boolean> {
+	const config = await deps.readFile(
+		path.join(deps.agyConfigDir, 'config.json'),
+	);
 	if (config === undefined) return false;
 	try {
 		const parsed = JSON.parse(config) as {
@@ -313,13 +316,13 @@ type HookSettings = {hooks?: Record<string, HookGroup[]>};
 
 type HookFilter = (command: string) => boolean;
 
-function removeHooks(
+async function removeHooks(
 	deps: PluginInstallDeps,
 	file: string,
 	original: string,
 	isOld: HookFilter,
-): void {
-	const current = deps.readFile(file) ?? original;
+): Promise<void> {
+	const current = (await deps.readFile(file)) ?? original;
 	let settings: HookSettings;
 	try {
 		settings = JSON.parse(current) as HookSettings;
@@ -331,8 +334,8 @@ function removeHooks(
 	}
 
 	if (!stripHooks(settings, isOld)) return;
-	deps.writeFile(`${file}.pappardelle.bak`, original);
-	deps.writeFile(file, JSON.stringify(settings, null, 2) + '\n');
+	await deps.writeFile(`${file}.pappardelle.bak`, original);
+	await deps.writeFile(file, JSON.stringify(settings, null, 2) + '\n');
 	deps.print(
 		`Removed the old Pappardelle hooks from ${file} (backup: ${file}.pappardelle.bak).`,
 	);
@@ -388,51 +391,53 @@ export function defaultPluginInstallDeps(
 		codexHooksPath: path.join(codexDir, 'hooks.json'),
 		agyConfigDir: path.join(homedir(), '.gemini', 'config'),
 		run(command, args, quiet) {
-			const result = spawnSync(command, args, {
-				stdio: quiet ? 'ignore' : 'inherit',
+			return runProcessSync(command, args, {
+				stdin: quiet ? 'ignore' : 'inherit',
+				output: quiet ? 'ignore' : 'inherit',
 			});
-			return {status: result.status, error: result.error};
 		},
-		readFile(file) {
+		async readFile(file) {
 			try {
-				return fs.readFileSync(file, 'utf8');
+				return await readFile(file, 'utf8');
 			} catch {
 				return undefined;
 			}
 		},
-		writeFile(file, content) {
-			fs.writeFileSync(file, content);
+		async writeFile(file, content) {
+			await writeFile(file, content);
 		},
-		exists(file) {
+		async exists(file) {
 			try {
-				fs.lstatSync(file);
+				await lstat(file);
 				return true;
 			} catch {
 				return false;
 			}
 		},
-		readLink(file) {
+		async readLink(file) {
 			try {
-				return fs.readlinkSync(file);
+				return await readlink(file);
 			} catch {
 				return undefined;
 			}
 		},
-		link(target, file) {
-			fs.mkdirSync(path.dirname(file), {recursive: true});
-			fs.rmSync(file, {force: true});
-			fs.symlinkSync(target, file);
+		async link(target, file) {
+			await mkdir(path.dirname(file), {recursive: true});
+			await rm(file, {force: true});
+			await symlink(target, file);
 		},
 		print(line) {
 			console.log(line);
 		},
 		isLinkedWorktree() {
-			const result = spawnSync(
-				'git',
-				['-C', pappardelleDir, 'rev-parse', '--git-dir', '--git-common-dir'],
-				{encoding: 'utf8'},
-			);
-			if (result.status !== 0) return false;
+			const result = runProcessSync('git', [
+				'-C',
+				pappardelleDir,
+				'rev-parse',
+				'--git-dir',
+				'--git-common-dir',
+			]);
+			if (!succeeded(result)) return false;
 			const [gitDir, commonDir] = result.stdout
 				.trim()
 				.split('\n')

@@ -9,7 +9,8 @@
 #   ./install.sh
 #
 # This script:
-# 1. Checks prerequisites (Bun >= 1.4.4, tmux, jq)
+# 1. Checks prerequisites (the pinned Bun canary, which it downloads when no
+#    Bun on the machine is that build, a C compiler, tmux, jq)
 # 2. Clones chardigio/pappardelle to ~/.pappardelle/repo/, or, run from a
 #    local clone, uses that clone
 # 3. Typechecks and builds it. A local clone's build is copied to
@@ -45,21 +46,30 @@ LOCAL_INSTALL_DIR="$PAPPARDELLE_DIR/local"
 LOCAL_BIN="$HOME/.local/bin"
 WORKTREES_DIR="$HOME/.worktrees"
 REPO_URL="https://github.com/chardigio/pappardelle.git"
-# Keep the build floor aligned with package.json.
-MIN_BUN_VERSION=1.4.4
-BUN_VERSION=1.4.4
+# The one Bun build that compiles Pappardelle: a canary, since no release can
+# compile ahead of time yet, and the executable only runs what that exact
+# build compiled. BUN_VERSION is its npm version, which is how it downloads;
+# BUN_REVISION is the commit it reports. package.json's engines.bun names the
+# same build; runtime-compat.test.ts checks they agree.
+BUN_VERSION=1.4.5-canary.20261208.1
+BUN_REVISION=2afc4958677ba25c014749ae4e06994062f2e11b
 PRIVATE_BUN_DIR="$PAPPARDELLE_DIR/bun"
-BUN_DIST_URL="${PAPPARDELLE_BUN_DIST_URL:-https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}}"
+BUN_REGISTRY_URL="${PAPPARDELLE_BUN_REGISTRY_URL:-https://registry.npmjs.org}"
 REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
 
-bun_supported() {
-    local version major minor patch min_major min_minor min_patch
-    version="$("$1" --version 2>/dev/null)" || return 1
-    [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
-    IFS=. read -r major minor patch <<<"$version"
-    IFS=. read -r min_major min_minor min_patch <<<"$MIN_BUN_VERSION"
-    (( major > min_major || (major == min_major && minor > min_minor) ||
-       (major == min_major && minor == min_minor && patch >= min_patch) ))
+# Kept here rather than read from the registry, so a registry that serves
+# another tarball under BUN_VERSION can't change what is installed.
+bun_package_sha256() {
+    case "$1" in
+        bun-darwin-aarch64) echo c027a8dcd96712964b57b5643aa0069d7538ba07373a3e52e3fcda6b8b192b35 ;;
+        bun-darwin-x64-baseline) echo ec9e124f4b712f5e5ebc5d78662086de37e9e4d54e15ff0df7e83e1e4d53064c ;;
+        bun-linux-aarch64) echo a1223b2462427ef275f97a5c966fb9950f0d06efa8ab81c7b41eddda1a8913fc ;;
+        bun-linux-x64-baseline) echo 08d05f5d9ae9f154cb2bdde694badeac91dcbd7c4d7d478ece28a2edd34e970b ;;
+    esac
+}
+
+bun_is_pinned() {
+    [[ "$("$1" --no-env-file --config=/dev/null -p 'Bun.revision' 2>/dev/null)" == "$BUN_REVISION" ]]
 }
 
 # Pin the updater's Bun first, then PATH, the standard user install, and our
@@ -69,7 +79,7 @@ find_bun() {
     for candidate in "${PAPPARDELLE_BUN:-}" "$(command -v bun 2>/dev/null || true)" \
         "$HOME/.bun/bin/bun" "$PRIVATE_BUN_DIR/current/bun"; do
         [[ -x "$candidate" ]] || continue
-        if bun_supported "$candidate"; then
+        if bun_is_pinned "$candidate"; then
             # Without Bun's .env and bunfig.toml: the TUI runs this from a
             # workspace, whose bunfig.toml preload would print into the captured path.
             "$candidate" --no-env-file --config=/dev/null -p 'process.execPath'
@@ -79,8 +89,9 @@ find_bun() {
     return 1
 }
 
-# Verify the official pinned release before changing the private runtime link.
-# x64 baseline builds also run on machines without AVX2.
+# Downloads BUN_VERSION from npm, where a canary keeps its version for good,
+# and checks it against its pinned digest before changing the private runtime
+# link. x64 baseline builds also run on machines without AVX2.
 install_private_bun() {
     local os arch
     case "$(uname -s)" in
@@ -93,53 +104,41 @@ install_private_bun() {
         x86_64 | amd64) arch=x64-baseline ;;
         *) print_error "No supported Bun build for $(uname -m)" >&2; return 1 ;;
     esac
-    if ! command -v unzip &>/dev/null; then
-        print_error "Install unzip to download Pappardelle's private Bun runtime" >&2
-        return 1
-    fi
-    local tmp sums expected actual archive name destination
-    name="bun-${os}-${arch}"
-    archive="$name.zip"
+    local tmp expected actual package url destination
+    package="bun-${os}-${arch}"
+    expected="$(bun_package_sha256 "$package")"
+    url="$BUN_REGISTRY_URL/@oven/$package/-/$package-$BUN_VERSION.tgz"
     tmp="$(mktemp -d)"
-    if ! sums="$(curl -fsSL "$BUN_DIST_URL/SHASUMS256.txt")"; then
-        print_error "Could not download Bun checksums from $BUN_DIST_URL" >&2
-        rm -rf "$tmp"; return 1
-    fi
-    expected="$(awk -v file="$archive" '$2 == file {print $1}' <<<"$sums")"
-    if [[ ! "$expected" =~ ^[a-fA-F0-9]{64}$ ]]; then
-        print_error "No checksum for $archive at $BUN_DIST_URL" >&2
-        rm -rf "$tmp"; return 1
-    fi
-    print_info "Downloading $archive for Pappardelle (your own Bun is not changed)" >&2
-    if ! curl -fsSL "$BUN_DIST_URL/$archive" -o "$tmp/$archive"; then
-        print_error "Could not download $BUN_DIST_URL/$archive" >&2
+    print_info "Pappardelle builds with Bun canary $BUN_VERSION (commit ${BUN_REVISION:0:9}), which no Bun here is; downloading it for Pappardelle (your own Bun is not changed)" >&2
+    if ! curl -fsSL "$url" -o "$tmp/bun.tgz"; then
+        print_error "Could not download $url" >&2
         rm -rf "$tmp"; return 1
     fi
     if command -v shasum &>/dev/null; then
-        actual="$(shasum -a 256 "$tmp/$archive" | cut -d' ' -f1)"
+        actual="$(shasum -a 256 "$tmp/bun.tgz" | cut -d' ' -f1)"
     else
-        actual="$(sha256sum "$tmp/$archive" | cut -d' ' -f1)"
+        actual="$(sha256sum "$tmp/bun.tgz" | cut -d' ' -f1)"
     fi
     if [[ "$actual" != "$expected" ]]; then
-        print_error "Checksum mismatch for $archive; not installing it" >&2
+        print_error "Checksum mismatch for $url; not installing it" >&2
         rm -rf "$tmp"; return 1
     fi
-    if ! unzip -q "$tmp/$archive" -d "$tmp" || ! bun_supported "$tmp/$name/bun"; then
+    if ! tar -xzf "$tmp/bun.tgz" -C "$tmp" || ! bun_is_pinned "$tmp/package/bin/bun"; then
         print_error "Downloaded Bun could not run on this machine" >&2
         rm -rf "$tmp"; return 1
     fi
     mkdir -p "$PRIVATE_BUN_DIR"
     destination="$(mktemp -d "$PRIVATE_BUN_DIR/release.XXXXXX")"
-    mv "$tmp/$name/bun" "$destination/bun"
+    mv "$tmp/package/bin/bun" "$destination/bun"
     rm -rf "$tmp"
     ln -sfn "$destination" "$PRIVATE_BUN_DIR/current"
-    # Each release is about 90 MB, and only the one `current` names is used.
+    # Each release is about 150 MB, and only the one `current` names is used.
     find "$PRIVATE_BUN_DIR" -mindepth 1 -maxdepth 1 -name 'release.*' ! -path "$destination" -exec rm -rf {} +
     printf '%s\n' "$PRIVATE_BUN_DIR/current/bun"
 }
 
-# `bun build` doesn't typecheck, so without the typecheck a tree that doesn't
-# compile still produces a dist/ that fails at runtime.
+# The build type checks only the code it compiles, which leaves out code that
+# nothing calls, so without the typecheck a type error there still builds.
 build_checkout() {
     print_info "Installing dependencies, typechecking and building..."
     if ! (cd "$1" && bun install --frozen-lockfile --silent && bun run typecheck && bun run build); then
@@ -311,17 +310,27 @@ MISSING=()
 # Use the same verified Bun for installation and building.
 BUN_BIN=""
 if BUN_BIN="$(find_bun)"; then
-    print_status "Bun $("$BUN_BIN" --version) at $BUN_BIN"
+    print_status "Bun $("$BUN_BIN" --revision) at $BUN_BIN"
 elif BUN_BIN="$(install_private_bun)"; then
     print_status "Bun installed for Pappardelle at $BUN_BIN"
 else
     BUN_BIN=""
-    print_error "No Bun >= $MIN_BUN_VERSION found, and the download failed"
-    MISSING+=("bun>=$MIN_BUN_VERSION")
+    print_error "Pappardelle builds with Bun canary $BUN_VERSION, and downloading it failed"
+    MISSING+=("bun $BUN_VERSION")
 fi
 if [[ -n "$BUN_BIN" ]]; then
     PATH="$(dirname "$BUN_BIN"):$PATH"
     export PATH
+fi
+
+# The build compiles Pappardelle's pty library (source/pty-shim.c).
+# macOS has a cc that only offers to install the Command Line Tools.
+if cc --version &>/dev/null; then
+    print_status "C compiler (cc) installed"
+else
+    print_error "cc not found (the build compiles a small C library)"
+    print_info "Install build-essential (Debian, Ubuntu) or the Xcode Command Line Tools (xcode-select --install)"
+    MISSING+=("cc")
 fi
 
 # Check tmux
@@ -411,7 +420,6 @@ fi
 if [[ ${#MISSING[@]} -gt 0 ]]; then
     echo ""
     print_error "Missing critical prerequisites: ${MISSING[*]}"
-    print_info "Install Bun: https://bun.sh"
     exit 1
 fi
 

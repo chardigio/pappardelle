@@ -2,7 +2,6 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
@@ -15,15 +14,16 @@ import {
 	type SpaceIdentity,
 } from './space-identity.ts';
 import {stateDbPath} from './state-db.ts';
+import {prepareStateDb} from './state-prepare.ts';
 
 const SOCKET = 'identity-test-socket';
 
 /** Stores with a home of their own, and the identities idow would give its spaces. */
-function fixture(repo?: string) {
+async function fixture(repo?: string) {
 	const home = tempDir('papp-identity-');
 	const mainRoot = path.join(home, 'workspace', 'repo');
 	fs.mkdirSync(path.join(mainRoot, 'src'), {recursive: true});
-	const state = testState({
+	const state = await testState({
 		...(repo === undefined ? {} : {repo}),
 		home,
 		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
@@ -54,7 +54,7 @@ function fixture(repo?: string) {
 }
 
 test('a space is found under the names it was opened with', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const key of ['a.b_c', 'bd-a3f8e9.1', 'main']) {
 		const opened = await f.open(key);
 		expect(f.state.daos.spaceIdentities.get(key)).toStrictEqual({
@@ -67,7 +67,7 @@ test('a space is found under the names it was opened with', async () => {
 });
 
 test('main is listed with the open spaces', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('main');
 	await f.open('STA-1');
 	const listed = f.state.daos.spaceIdentities.list();
@@ -80,7 +80,7 @@ test('main is listed with the open spaces', async () => {
 });
 
 test('a path is in the space whose worktree holds it, through a symlink too', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('main');
 	const opened = await f.open('STA-1');
 	const deep = path.join(opened.worktreePath, 'packages', 'app');
@@ -89,33 +89,33 @@ test('a path is in the space whose worktree holds it, through a symlink too', as
 	fs.symlinkSync(path.join(opened.worktreePath, 'packages'), link);
 	const {spaceIdentities} = f.state.daos;
 
-	expect(spaceIdentities.atPath(deep)).toStrictEqual({
+	expect(await spaceIdentities.atPath(deep)).toStrictEqual({
 		kind: 'identity',
 		identity: opened,
 	});
-	expect(spaceIdentities.atPath(path.join(link, 'app'))).toStrictEqual({
+	expect(await spaceIdentities.atPath(path.join(link, 'app'))).toStrictEqual({
 		kind: 'identity',
 		identity: opened,
 	});
 	expect(
 		(
-			spaceIdentities.atPath(path.join(f.mainRoot, 'src')) as {
+			(await spaceIdentities.atPath(path.join(f.mainRoot, 'src'))) as {
 				identity: SpaceIdentity;
 			}
 		).identity.key,
 	).toBe('main');
-	expect(spaceIdentities.atPath(f.home)).toStrictEqual({kind: 'unknown'});
+	expect(await spaceIdentities.atPath(f.home)).toStrictEqual({kind: 'unknown'});
 });
 
-test('a key never opened has no identity', () => {
-	const f = fixture();
+test('a key never opened has no identity', async () => {
+	const f = await fixture();
 	expect(f.state.daos.spaceIdentities.get('STA-9')).toStrictEqual({
 		kind: 'unknown',
 	});
 });
 
 test('a closed space keeps its identity', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('main');
 	const opened = await f.open('STA-1');
 	await f.state.daos.registry.remove('STA-1');
@@ -131,12 +131,12 @@ test('a closed space keeps its identity', async () => {
 });
 
 test('a space whose worktree is not where idow puts them is found where it is', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const custom = path.join(f.home, 'custom', 'path');
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			path.join(import.meta.dir, 'state-cli.ts'),
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -166,27 +166,31 @@ test('a space whose worktree is not where idow puts them is found where it is', 
 	});
 });
 
-test('a checkout with no Pappardelle config or stored identity belongs to no space', () => {
-	const f = fixture();
+test('a checkout with no Pappardelle config or stored identity belongs to no space', async () => {
+	const f = await fixture();
 	expect(
-		f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
+		await f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
 	).toStrictEqual({kind: 'unknown'});
 });
 
-test('a repo with .pappardelle.yml resolves main even before any spaces are opened', () => {
-	const f = fixture();
+test('a repo with .pappardelle.yml when the process starts resolves main even before any spaces are opened', async () => {
+	const f = await fixture();
 	fs.writeFileSync(path.join(f.mainRoot, '.pappardelle.yml'), 'version: 1\n');
+	await prepareStateDb({
+		stateDir: f.state.stateDir,
+		mainRoot: () => f.mainRoot,
+	});
 	expect(f.state.daos.spaceIdentities.get('main')).toStrictEqual({
 		kind: 'identity',
 		identity: f.identity('main'),
 	});
 	expect(
-		f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
+		await f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')),
 	).toStrictEqual({kind: 'identity', identity: f.identity('main')});
 });
 
 test('a repo with open spaces resolves main without .pappardelle.yml', async () => {
-	const f = fixture();
+	const f = await fixture();
 	expect(f.state.daos.spaceIdentities.get('main')).toStrictEqual({
 		kind: 'unknown',
 	});
@@ -207,7 +211,7 @@ test('open spaces of another repo do not make an unrelated checkout their main',
 	const otherRepo = path.join(home, 'workspace', 'other-repo');
 	fs.mkdirSync(otherRepo, {recursive: true});
 	fs.writeFileSync(path.join(otherRepo, '.pappardelle.yml'), 'version: 1\n');
-	const state = testState({
+	const state = await testState({
 		repo: 'target-repo',
 		home,
 		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
@@ -229,7 +233,7 @@ test('open spaces read outside a git checkout still seed main on a later read in
 	const mainRoot = path.join(home, 'workspace', 'repo');
 	fs.mkdirSync(mainRoot, {recursive: true});
 	let inCheckout = false;
-	const state = testState({
+	const state = await testState({
 		repo: 'repo',
 		home,
 		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
@@ -251,7 +255,7 @@ test('open spaces read outside a git checkout still seed main on a later read in
 });
 
 test('two keys cannot share an agent session', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('a.b');
 	const other = f.identity('other');
 	const clash = {
@@ -264,7 +268,7 @@ test('two keys cannot share an agent session', async () => {
 });
 
 test('the reaper keeps the stored names of main and every protected space', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('main');
 	await f.state.daos.spaceIdentities.record({
 		...f.identity('STA-1'),
@@ -290,7 +294,7 @@ test('the reaper keeps the stored names of main and every protected space', asyn
 });
 
 test('a protected space without stored names stops the reap', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('main');
 	await f.state.daos.registry.add('STA-1');
 	expect(
@@ -298,8 +302,8 @@ test('a protected space without stored names stops the reap', async () => {
 	).toStrictEqual({kind: 'missing', keys: ['STA-1']});
 });
 
-test('identities that cannot be read stop the reap', () => {
-	const f = fixture();
+test('identities that cannot be read stop the reap', async () => {
+	const f = await fixture();
 	const error = new Error('locked');
 	expect(
 		protectedSessionNames(f.state.daos.registry, {
@@ -309,7 +313,7 @@ test('identities that cannot be read stop the reap', () => {
 });
 
 test('a space keeps the names it was first given', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const first = await f.open('STA-1');
 	await f.state.daos.spaceIdentities.record({
 		...first,
@@ -323,7 +327,7 @@ test('a space keeps the names it was first given', async () => {
 });
 
 test('stored session names that tmux would expand as a format are respelled, and others are left as they are', async () => {
-	const f = fixture('pasta#S');
+	const f = await fixture('pasta#S');
 	const recorded = await f.open('STA-1');
 	const formatSpelled = {
 		...f.identity('STA-2'),
@@ -355,7 +359,7 @@ test('stored session names that tmux would expand as a format are respelled, and
 });
 
 test("a respelled name another repo's space already holds is left as it is, and the other names are still respelled", async () => {
-	const f = fixture('pasta#S');
+	const f = await fixture('pasta#S');
 	const held = await f.open('STA-1');
 	await f.state.daos.spaceIdentities.record({
 		...held,
@@ -390,7 +394,7 @@ test("a respelled name another repo's space already holds is left as it is, and 
 });
 
 test('main follows its checkout when a TUI starts there, not when a space is opened', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const first = await f.open('main');
 	const moved = {
 		...first,
@@ -410,19 +414,21 @@ test('main follows its checkout when a TUI starts there, not when a space is ope
 });
 
 test('a path in a checkout nested in a worktree belongs to no space', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.open('main');
 	const nested = path.join(f.mainRoot, '.claude', 'worktrees', 'agent-x');
 	fs.mkdirSync(path.join(nested, 'src'), {recursive: true});
 	fs.writeFileSync(path.join(nested, '.git'), 'gitdir: elsewhere\n');
 	expect(
-		f.state.daos.spaceIdentities.atPath(path.join(nested, 'src')),
+		await f.state.daos.spaceIdentities.atPath(path.join(nested, 'src')),
 	).toStrictEqual({
 		kind: 'unknown',
 	});
 	expect(
 		(
-			f.state.daos.spaceIdentities.atPath(path.join(f.mainRoot, 'src')) as {
+			(await f.state.daos.spaceIdentities.atPath(
+				path.join(f.mainRoot, 'src'),
+			)) as {
 				identity: SpaceIdentity;
 			}
 		).identity.key,
@@ -430,11 +436,11 @@ test('a path in a checkout nested in a worktree belongs to no space', async () =
 });
 
 test('a closed space holds no path', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const opened = await f.open('STA-1');
 	await f.state.daos.registry.remove('STA-1');
 	expect(
-		f.state.daos.spaceIdentities.atPath(opened.worktreePath),
+		await f.state.daos.spaceIdentities.atPath(opened.worktreePath),
 	).toStrictEqual({
 		kind: 'unknown',
 	});

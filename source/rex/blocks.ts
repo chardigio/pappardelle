@@ -17,6 +17,7 @@ import {launchArgv} from '../agent-launch.ts';
 import type {PaneLaunchFiles} from '../resume-launch.ts';
 import type {KillOutcome, PreparedLaunch} from '../backend-port.ts';
 import {isSplitDirection, type SplitDirection} from '../companion-splits.ts';
+import {describeLockNotTaken, withFileLock} from '../file-lock.ts';
 import {parsePaneWidth, type PaneWidth} from '../layout-sizing.ts';
 import {
 	statusPriority,
@@ -25,7 +26,12 @@ import {
 	type ProgramStatusInfo,
 } from '../program-status.ts';
 import {createLogger} from '../logger.ts';
-import {isRealRexClient, rexArray, type RexClient} from './client.ts';
+import {
+	isRealRexClient,
+	REX_LOCK_TIMEOUT_MS,
+	rexArray,
+	type RexClient,
+} from './client.ts';
 import {
 	describeFailure,
 	isAbsent,
@@ -33,7 +39,6 @@ import {
 	succeeded,
 	type RexResult,
 } from './failure.ts';
-import {withFileLock} from './file-lock.ts';
 import {batchRexKeys} from './keys.ts';
 import {recallRepoSession, rememberRepoSession} from './repo-sessions.ts';
 
@@ -334,9 +339,14 @@ export async function placeSessionId(
 	);
 }
 
+/**
+ * `locked-out`: another process held the lock on creating the repo's session,
+ * and creating one beside it could split the repo's blocks across two.
+ */
 export type ResolvedSession =
 	| {kind: 'session'; sessionId: string; label: string}
-	| {kind: 'none'};
+	| {kind: 'none'}
+	| {kind: 'locked-out'; reason: string};
 
 const repoSessionCache = new WeakMap<RexClient, Map<string, string>>();
 
@@ -438,10 +448,14 @@ export async function resolveRepoSession(
 
 	const lockBase = rexLockDir(place);
 	const safeRepo = repo.replaceAll(/[^a-zA-Z0-9._-]/g, '_');
-	return withFileLock(
+	const locked = await withFileLock(
 		path.join(lockBase, `rex-session-${safeRepo}`),
 		createSession,
+		{timeoutMs: REX_LOCK_TIMEOUT_MS},
 	);
+	return locked.kind === 'acquired'
+		? locked.value
+		: succeeded({kind: 'locked-out', reason: describeLockNotTaken(locked)});
 }
 
 // ---- Running and managing terminal blocks ----

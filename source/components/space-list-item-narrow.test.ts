@@ -2,7 +2,6 @@ import {test, expect} from 'bun:test';
 import React from 'react';
 import {TextAttributes} from '@opentui/core';
 import {render} from '../../test/helpers/render.ts';
-import stringWidth from 'string-width';
 import SpaceListItem from './SpaceListItem.tsx';
 import type {RailStatus, SpaceData} from '../types.ts';
 import type {ListLayout} from '../config.ts';
@@ -77,9 +76,10 @@ test('rows stay within the pane and retain their layout height', async () => {
 					layout === 'two_line' ? 2 : 1,
 				);
 				for (const line of lines) {
-					expect(stringWidth(line) <= renderWidth, `Rendered row: ${row}`).toBe(
-						true,
-					);
+					expect(
+						Bun.stringWidth(line) <= renderWidth,
+						`Rendered row: ${row}`,
+					).toBe(true);
 				}
 			}
 		}
@@ -233,7 +233,9 @@ test('a wide title clipped mid-glyph stays inside the row and the bar', async ()
 			isSelected: true,
 		});
 		const line = spans!.map(span => span.text).join('');
-		expect(stringWidth(line) <= boxWidth, `Rendered row: ${line}`).toBe(true);
+		expect(Bun.stringWidth(line) <= boxWidth, `Rendered row: ${line}`).toBe(
+			true,
+		);
 		expect(inverseCells(spans!), `Rendered row: ${line}`).toBe(boxWidth);
 	}
 });
@@ -286,7 +288,7 @@ test('a row too narrow for its emoji keeps its status icon and rail icons', asyn
 				});
 				const line = spans!.map(span => span.text).join('');
 				const label = `${kind} ${width} selected=${isSelected}: ${line}`;
-				expect(stringWidth(line), label).toBe(width);
+				expect(Bun.stringWidth(line), label).toBe(width);
 				expect(line.includes(icon), label).toBe(true);
 				expect(line.endsWith(`${icons} `), label).toBe(true);
 			}
@@ -312,8 +314,10 @@ test('a two-line row too narrow for its emoji starts its title under the key', a
 	const keyLine = keySpans!.map(span => span.text).join('');
 	const titleLine = titleSpans!.map(span => span.text).join('');
 	const label = `${keyLine} / ${titleLine}`;
-	const keyStart = stringWidth(keyLine.slice(0, keyLine.indexOf('!'))) + 2;
+	const keyStart = Bun.stringWidth(keyLine.slice(0, keyLine.indexOf('!'))) + 2;
 	const title = titleLine.trimStart();
-	expect(stringWidth(titleLine) - stringWidth(title), label).toBe(keyStart);
-	expect(stringWidth(title.trimEnd()), label).toBe(14 - 1 - keyStart);
+	expect(Bun.stringWidth(titleLine) - Bun.stringWidth(title), label).toBe(
+		keyStart,
+	);
+	expect(Bun.stringWidth(title.trimEnd()), label).toBe(14 - 1 - keyStart);
 });

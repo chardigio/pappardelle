@@ -58,7 +58,7 @@ test('runCloseHooks passes the space key and repo context to the hooks', async (
 	const result = await runCloseHooks(
 		{name: 'STA-1', worktreePath: '/wt/STA-1', trackerIssue: null},
 		{
-			readConfig: () => ({kind: 'valid', config}),
+			readConfig: async () => ({kind: 'valid', config}),
 			async runDeinit(commands, worktreePath, context) {
 				calls.push({commands: names(commands), worktreePath, context});
 				return {success: false, failedCommand: 'global'};

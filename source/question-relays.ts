@@ -4,7 +4,6 @@
 // once every question in it was resolved there and tells the sous-chef what
 // happened (question-relay-watch.ts).
 
-import {randomUUID} from 'node:crypto';
 import type {AgentStateReport} from './agent-state.ts';
 import type {QuestionDialog} from './agent-screen.ts';
 
@@ -81,7 +80,7 @@ export const RELAY_LIFETIME_MS = 12 * 60 * 60_000;
 export const ANSWERING_STALE_MS = 30_000;
 
 export function newRelayGroupId(): string {
-	return `r${randomUUID().slice(0, 7)}`;
+	return `r${crypto.randomUUID().slice(0, 7)}`;
 }
 
 /** The space's short number, as the sous-chef names it: 696 for STA-696, dq9 for pappardelle-dq9. */

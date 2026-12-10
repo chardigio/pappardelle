@@ -4,6 +4,7 @@
 // doubled, so those are unwrapped, rewritten and wrapped again.
 
 import type {FileTransfers} from './pane-frame-file-transfer.ts';
+import {inOrder} from './in-order.ts';
 
 const ESC = '\u001B';
 const PASSTHROUGH = `${ESC}Ptmux;`;
@@ -26,10 +27,20 @@ export class GraphicsStream {
 	// Where to go on looking for the end of the held sequence.
 	private scannedTo = 0;
 
+	// Each chunk goes on from where the one before it stopped.
+	private readonly oneAtATime = inOrder();
+
 	constructor(private readonly transfers: FileTransfers) {}
 
-	/** What to write for this output; the start of an unfinished sequence waits. */
-	rewrite(chunk: string): string {
+	/**
+	 * What to write for this output; the start of an unfinished sequence
+	 * waits. Calls resolve in the order they were made.
+	 */
+	async rewrite(chunk: string): Promise<string> {
+		return this.oneAtATime(async () => this.rewriteNext(chunk));
+	}
+
+	private async rewriteNext(chunk: string): Promise<string> {
 		let input = this.held + chunk;
 		this.held = '';
 		let out = '';
@@ -64,8 +75,8 @@ export class GraphicsStream {
 
 			this.scannedTo = 0;
 			out += isWrapped
-				? this.rewriteWrapped(input.slice(body, end))
-				: this.transfers.rewrite(input.slice(start, end + 2)).join('');
+				? await this.rewriteWrapped(input.slice(body, end))
+				: await this.rewriteCommand(input.slice(start, end + 2));
 			input = input.slice(end + 2);
 		}
 	}
@@ -78,7 +89,12 @@ export class GraphicsStream {
 		return Math.min(wrapped, bare);
 	}
 
-	private rewriteWrapped(body: string): string {
+	private async rewriteCommand(command: string): Promise<string> {
+		const commands = await this.transfers.rewrite(command);
+		return commands.join('');
+	}
+
+	private async rewriteWrapped(body: string): Promise<string> {
 		let rest = body.replaceAll(`${ESC}${ESC}`, ESC);
 		let inner = '';
 		for (;;) {
@@ -91,7 +107,7 @@ export class GraphicsStream {
 
 			inner +=
 				rest.slice(0, start) +
-				this.transfers.rewrite(rest.slice(start, end + 2)).join('');
+				(await this.rewriteCommand(rest.slice(start, end + 2)));
 			rest = rest.slice(end + 2);
 		}
 

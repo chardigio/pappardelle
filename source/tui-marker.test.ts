@@ -9,6 +9,7 @@ import {
 	clearDeadRestartLock,
 	isTuiDead,
 	restartLockPath,
+	tryPidLock,
 	tryRestartLock,
 } from './tui-marker.ts';
 import {createStateDaos} from './state-daos.ts';
@@ -69,7 +70,7 @@ storeTest("one repo's marker is not another's", async state => {
 // `pappardelle restart` waits in one process for the marker the TUI writes
 // in another.
 test('a marker written by another process is read here', async () => {
-	const state = testState();
+	const state = await testState();
 	await exec(
 		process.execPath,
 		[
@@ -77,6 +78,8 @@ test('a marker written by another process is read here', async () => {
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(state.stateDir)}});
 await createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}}).tuiMarker.write(${JSON.stringify(marker)});
 `,
 		],
@@ -85,61 +88,111 @@ await createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}
 	expect(state.daos.tuiMarker.read()).toStrictEqual(marker);
 });
 
-test('the restart lock is exclusive until released', () => {
+test('the restart lock is exclusive until released', async () => {
 	const dir = tempDir('tui-marker-test-');
-	const first = tryRestartLock(dir, 'app');
+	const first = await tryRestartLock(dir, 'app');
 	expect(first.held).toBe(true);
 
-	const second = tryRestartLock(dir, 'app');
+	const second = await tryRestartLock(dir, 'app');
 	expect(second).toStrictEqual({held: false, holder: process.pid});
 
-	if (first.held) first.release();
-	expect(tryRestartLock(dir, 'app').held).toBe(true);
+	if (first.held) await first.release();
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
 });
 
-test('locks are per repo', () => {
+test('locks are per repo', async () => {
 	const dir = tempDir('tui-marker-test-');
-	expect(tryRestartLock(dir, 'app').held).toBe(true);
-	expect(tryRestartLock(dir, 'web').held).toBe(true);
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
+	expect(await tryRestartLock(dir, 'web')).toMatchObject({held: true});
 });
 
-test('a lock held by a dead process, or unreadable, is taken over', () => {
+test('a lock held by a dead process, or unreadable, is taken over', async () => {
 	const dir = tempDir('tui-marker-test-');
 	fs.mkdirSync(path.join(dir, 'app'));
 
 	fs.writeFileSync(restartLockPath(dir, 'app'), '777\n');
-	expect(tryRestartLock(dir, 'app', () => false).held).toBe(true);
-	expect(fs.readFileSync(restartLockPath(dir, 'app'), 'utf8')).toBe(
-		`${process.pid}\n`,
-	);
+	expect(await tryRestartLock(dir, 'app', async () => false)).toMatchObject({
+		held: true,
+	});
+	expect(
+		fs.readFileSync(restartLockPath(dir, 'app'), 'utf8').split('\n')[0],
+	).toBe(String(process.pid));
 
 	fs.writeFileSync(restartLockPath(dir, 'app'), 'garbage');
-	expect(tryRestartLock(dir, 'app', () => true).held).toBe(true);
+	expect(await tryRestartLock(dir, 'app', async () => true)).toMatchObject({
+		held: true,
+	});
 });
 
-test('a lock that cannot be created says why instead of throwing', () => {
+// A reboot gives pids out again, so the one a lock names may be some other
+// process by now.
+test('a lock whose pid now belongs to a process started later is taken over', async () => {
+	const dir = tempDir('tui-marker-test-');
+	fs.mkdirSync(path.join(dir, 'app'));
+	const file = restartLockPath(dir, 'app');
+	const beforeReboot = `${process.pid}\nMon Jan  1 00:00:00 2024\n`;
+
+	fs.writeFileSync(file, beforeReboot);
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
+
+	fs.writeFileSync(file, beforeReboot);
+	await clearDeadRestartLock(dir, 'app');
+	expect(fs.existsSync(file)).toBe(false);
+});
+
+test('a starting TUI leaves the lock of a restart still running', async () => {
+	const dir = tempDir('tui-marker-test-');
+	expect(await tryRestartLock(dir, 'app')).toMatchObject({held: true});
+
+	await clearDeadRestartLock(dir, 'app');
+	expect(fs.existsSync(restartLockPath(dir, 'app'))).toBe(true);
+});
+
+test('a lock that cannot be created says why instead of throwing', async () => {
 	const dir = tempDir('tui-marker-test-');
 	fs.writeFileSync(path.join(dir, 'app'), 'not a directory');
 
-	const lock = tryRestartLock(dir, 'app');
+	const lock = await tryRestartLock(dir, 'app');
 
 	expect(lock.held).toBe(false);
 	expect(lock.held ? '' : (lock.error ?? '')).toMatch(/^E(EXIST|NOTDIR)/);
 });
 
-test("a starting TUI clears its predecessor's lock but not a live restart's", () => {
+test("a starting TUI clears its predecessor's lock but not a live restart's", async () => {
 	const dir = tempDir('tui-marker-test-');
 	fs.mkdirSync(path.join(dir, 'app'));
 	const file = restartLockPath(dir, 'app');
 
 	fs.writeFileSync(file, '777\n');
-	clearDeadRestartLock(dir, 'app', () => true);
+	await clearDeadRestartLock(dir, 'app', async () => true);
 	expect(fs.existsSync(file)).toBe(true);
 
-	clearDeadRestartLock(dir, 'app', () => false);
+	await clearDeadRestartLock(dir, 'app', async () => false);
 	expect(fs.existsSync(file)).toBe(false);
 
-	expect(() => {
-		clearDeadRestartLock(dir, 'app');
-	}).not.toThrow();
+	expect(await clearDeadRestartLock(dir, 'app')).toBeUndefined();
+});
+
+test('a lock being taken is never there without its holder', async () => {
+	const file = path.join(tempDir('tui-marker-test-'), 'x.lock');
+	for (let run = 0; run < 50; run++) {
+		let taken = false;
+		const taking = tryPidLock(file).then(lock => {
+			taken = true;
+			return lock;
+		});
+		for (;;) {
+			// eslint-disable-next-line no-await-in-loop -- Polls while the lock is taken.
+			const text = await fs.promises
+				.readFile(file, 'utf8')
+				.catch(() => undefined);
+			expect(text).not.toBe('');
+			if (taken) break;
+		}
+
+		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
+		const lock = await taking;
+		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
+		if (lock.held) await lock.release();
+	}
 });

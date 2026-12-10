@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {execFileSync} from 'node:child_process';
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {
@@ -17,7 +17,14 @@ import {
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {listOpenSpaces} from '../source/space-registry.ts';
 import {createStateDaos} from '../source/state-daos.ts';
-import {cleanupOrphanedInnerSessions, initTmuxState} from '../source/tmux.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
+import {
+	cleanupOrphanedInnerSessions,
+	defaultInnerTmuxRunner,
+	initTmuxState,
+} from '../source/tmux.ts';
+import {runProcessSync} from '../source/subprocess.ts';
+import {tmuxResult} from '../source/tmux-result.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
 const harness = new StatusHarness();
@@ -26,10 +33,9 @@ const originalPath = process.env['PATH'];
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
-	const daos = createStateDaos({
-		repo: getRepoName(),
-		stateDir: path.join(harness.root, 'state'),
-	});
+	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
+	const daos = createStateDaos({repo: getRepoName(), stateDir});
 	initTmuxState(daos);
 	const bin = path.join(harness.root, 'bin');
 	mkdirSync(bin);
@@ -96,7 +102,7 @@ try {
 		assert.ok(await published(key));
 		if (mode === 'orphan') {
 			assert.equal(
-				cleanupOrphanedInnerSessions(nothing, repo, undefined, []),
+				cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
 				1,
 			);
 		} else {
@@ -104,7 +110,7 @@ try {
 			const deps = {
 				...defaultCloseCommandDeps(
 					daos,
-					createBackend('tmux', processBackendDeps(daos)).runtime,
+					createBackend('tmux', await processBackendDeps(daos)).runtime,
 				),
 				async getIssue() {
 					return null;
@@ -112,7 +118,7 @@ try {
 				async runHooks() {
 					return {kind: 'ran' as const};
 				},
-				worktreePath: () => harness.root,
+				worktreePath: async () => harness.root,
 				currentInnerSession: () => null,
 			};
 			assert.equal(
@@ -123,8 +129,13 @@ try {
 			);
 			assert.ok(!listOpenSpaces(daos.registry).includes(key));
 		}
-		// Revocation is synchronous, and the daemon forgets the snapshot after.
-		assert.ok(!existsSync(lease), `${mode} revokes the lease`);
+		// The reaper revokes the lease after it returns, and the daemon forgets
+		// the snapshot after that.
+		await untilSeen(
+			async () => existsSync(lease),
+			exists => !exists,
+			`${mode} revokes the lease`,
+		);
 		await untilSeen(
 			async () => harness.heldSnapshots(repo, key),
 			held => held === 0,
@@ -173,15 +184,7 @@ try {
 					args.includes(`=${sessions.companion}:`)
 				)
 					return {status: 1, stdout: '', stderr: 'injected kill failure'};
-				const result = spawnSync('tmux', statusTmuxArgs([...args]), {
-					encoding: 'utf8',
-				});
-				return {
-					status: result.status,
-					stdout: result.stdout,
-					stderr: result.stderr,
-					error: result.error,
-				};
+				return tmuxResult(runProcessSync('tmux', statusTmuxArgs([...args])));
 			},
 			[],
 		),
@@ -189,8 +192,15 @@ try {
 	);
 	assert.ok(await published(key));
 	assert.ok(existsSync(lease));
-	assert.equal(cleanupOrphanedInnerSessions(nothing, repo, undefined, []), 1);
-	assert.ok(!existsSync(lease));
+	assert.equal(
+		cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
+		1,
+	);
+	await untilSeen(
+		async () => existsSync(lease),
+		exists => !exists,
+		'retried orphan cleanup revokes the lease',
+	);
 	await untilSeen(
 		async () => harness.heldSnapshots(repo, key),
 		held => held === 0,

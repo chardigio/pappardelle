@@ -3,10 +3,9 @@
 // the shape of the sous-chef's old gather-spaces.sh, which the board reads,
 // and adds title, prUrl and git.
 
-import {execFile} from 'node:child_process';
-import fs from 'node:fs';
+import {readdir} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
+import {pathExists} from './path-exists.ts';
 import {
 	statusInfo,
 	type ClaudeStatus,
@@ -25,10 +24,10 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import {readJsonFile} from './json-file.ts';
 import {getIssues} from './tracker.ts';
+import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
-
-const execFileAsync = promisify(execFile);
 
 export interface GitSummary {
 	base: string;
@@ -95,10 +94,6 @@ export interface SpacesDeps {
 	titleTimeoutMs?: number;
 }
 
-function readJson(file: string): unknown {
-	return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -112,27 +107,24 @@ function roundTenth(value: number): number {
  * space. A session in a subdirectory counts for the space whose worktree is
  * its nearest ancestor.
  */
-function sessionsBySpace(
+async function sessionsBySpace(
 	home: string,
 	worktrees: ReadonlyMap<string, string>,
-): Map<string, Record<string, unknown>> {
+): Promise<Map<string, Record<string, unknown>>> {
 	const map = new Map<string, Record<string, unknown>>();
 	const dir = path.join(home, '.claude', 'sessions');
 	let files: string[];
 	try {
-		files = fs.readdirSync(dir).filter(file => file.endsWith('.json'));
+		const entries = await readdir(dir);
+		files = entries.filter(file => file.endsWith('.json'));
 	} catch {
 		return map;
 	}
 
-	for (const file of files) {
-		let session: unknown;
-		try {
-			session = readJson(path.join(dir, file));
-		} catch {
-			continue;
-		}
-
+	const sessions = await Promise.all(
+		files.map(async file => readJsonFile(path.join(dir, file))),
+	);
+	for (const session of sessions) {
 		if (!isRecord(session) || typeof session['cwd'] !== 'string') continue;
 		const key = spaceHolding(session['cwd'], worktrees);
 		if (!key) continue;
@@ -261,7 +253,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 		if (lookup.kind === 'identity') identities.set(key, lookup.identity);
 	}
 
-	const sessions = sessionsBySpace(
+	const sessions = await sessionsBySpace(
 		home,
 		new Map(
 			[...identities].map(([key, identity]) => [key, identity.worktreePath]),
@@ -347,7 +339,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 				null;
 			entry.prUrl = prUrl;
 			entry.git =
-				worktree && fs.existsSync(worktree)
+				worktree && (await pathExists(worktree))
 					? await deps.gitSummary(worktree).catch(() => null)
 					: null;
 			const titleMap = await titles;
@@ -368,11 +360,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-	const {stdout} = await execFileAsync('git', args, {
-		cwd,
-		timeout: 5000,
-		encoding: 'utf8',
-	});
+	const stdout = await readProcess('git', args, {cwd, timeoutMs: 5000});
 	return stdout.trim();
 }
 

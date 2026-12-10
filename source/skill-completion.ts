@@ -1,14 +1,12 @@
 import {Buffer} from 'node:buffer';
-import {execFile} from 'node:child_process';
 import os from 'node:os';
 import type {Dirent} from 'node:fs';
 import fs, {type FileHandle} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {getRepoRoot} from './config.ts';
+import {readJsonFile} from './json-file.ts';
 import {typedText, type KeyPress} from './key-press.ts';
-
-const run = promisify(execFile);
+import {runProcess, succeeded} from './subprocess.ts';
 
 /**
  * Slash-command autocomplete for the "+ New Session" prompt.
@@ -462,14 +460,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-async function readJson(file: string): Promise<unknown> {
-	try {
-		return JSON.parse(await fs.readFile(file, 'utf8')) as unknown;
-	} catch {
-		return undefined;
-	}
-}
-
 /**
  * Plugin keys (`name@marketplace`) switched on for this repo. Claude layers
  * `enabledPlugins` from the user settings, then the repo's shared settings,
@@ -481,7 +471,7 @@ async function enabledPluginKeys(roots: SkillRoots): Promise<Set<string>> {
 			path.join(roots.homeDir, '.claude', 'settings.json'),
 			path.join(roots.repoRoot, '.claude', 'settings.json'),
 			path.join(roots.repoRoot, '.claude', 'settings.local.json'),
-		].map(async file => readJson(file)),
+		].map(async file => readJsonFile(file)),
 	);
 	const merged: Record<string, unknown> = {};
 	for (const layer of layers) {
@@ -524,18 +514,14 @@ async function gitCommonDir(dir: string): Promise<string | undefined> {
 		}
 	}
 
-	try {
-		const {stdout} = await run('git', [
-			'-C',
-			existing,
-			'rev-parse',
-			'--path-format=absolute',
-			'--git-common-dir',
-		]);
-		return stdout.trim() || undefined;
-	} catch {
-		return undefined;
-	}
+	const result = await runProcess('git', [
+		'-C',
+		existing,
+		'rev-parse',
+		'--path-format=absolute',
+		'--git-common-dir',
+	]);
+	return (succeeded(result) && result.stdout.trim()) || undefined;
 }
 
 /**
@@ -549,7 +535,7 @@ async function enabledPlugins(
 	limit: Limit,
 ): Promise<Plugin[]> {
 	const [installed, enabled] = await Promise.all([
-		readJson(
+		readJsonFile(
 			path.join(roots.homeDir, '.claude', 'plugins', 'installed_plugins.json'),
 		),
 		enabledPluginKeys(roots),
@@ -622,7 +608,7 @@ async function pluginCandidates(
 	plugin: Plugin,
 	limit: Limit,
 ): Promise<Candidate[]> {
-	const manifest = await readJson(
+	const manifest = await readJsonFile(
 		path.join(plugin.installPath, '.claude-plugin', 'plugin.json'),
 	);
 	const name =

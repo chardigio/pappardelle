@@ -2,7 +2,6 @@
 // `screen`, `state`, `wait`, `answer`, `queue`, the schedule verbs and the
 // `tui` diagnostics. See supervise-args.ts for their flags.
 
-import {readFileSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {
 	isEndedAgentState,
@@ -126,7 +125,7 @@ export type AgyQuotaResult =
 
 export type SuperviseDeps = {
 	repo: () => string;
-	resolveKey: (raw: string) => string;
+	resolveKey: (raw: string) => Promise<string>;
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
 	readHook: AgentStateDeps['readHook'];
@@ -152,7 +151,7 @@ export type SuperviseDeps = {
 		options?: {force: boolean},
 	) => Promise<SendOutcome>;
 	/** What a message from `key` is signed as: main is the sous-chef in sous-chef mode. */
-	messageSender: (key: string) => string;
+	messageSender: (key: string) => Promise<string>;
 	/** The receiving space's own channel for a message from `sender`, if any. */
 	messageChannel: (
 		key: string,
@@ -173,7 +172,7 @@ export type SuperviseDeps = {
 	/** The model check a call passes after the hard stops. */
 	classify: (key: string, request: CheckRequest) => Promise<ClassifierVerdict>;
 	/** What is inside a space, read for each answer. */
-	policy: (key: string) => ApprovalPolicy;
+	policy: (key: string) => Promise<ApprovalPolicy>;
 	store: () => ScheduleDao;
 	holds: () => HoldDao;
 	newHoldId: () => string;
@@ -193,7 +192,7 @@ export type SuperviseDeps = {
 		task: () => Promise<T>,
 	) => Promise<T | 'busy'>;
 	caller: string;
-	readStdin: () => string | undefined;
+	readStdin: () => Promise<string | undefined>;
 	/** Each line on stdin as it comes; `closed` once it ends. */
 	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
 	/** Posts to the inbox of the Claude Code session this runs under, when there is one. */
@@ -524,18 +523,18 @@ function describeChanges(
  * the sous-chef in the main checkout do, or one space could approve its way
  * past another's hold.
  */
-function refusedCaller(deps: SuperviseDeps): string | null {
-	const own = ownSpace(deps);
+async function refusedCaller(deps: SuperviseDeps): Promise<string | null> {
+	const own = await ownSpace(deps);
 	return own && own !== MAIN_WORKTREE_KEY
 		? `${own} is a space; only the chef or the sous-chef answers prompts and resolves holds`
 		: null;
 }
 
 /** The caller's own space, which watching every space leaves out. */
-function ownSpace(deps: SuperviseDeps): string | null {
+async function ownSpace(deps: SuperviseDeps): Promise<string | null> {
 	if (deps.caller === 'user' || deps.caller.startsWith('timer:')) return null;
 	try {
-		return deps.resolveKey(deps.caller);
+		return await deps.resolveKey(deps.caller);
 	} catch {
 		return deps.caller;
 	}
@@ -587,8 +586,10 @@ async function watchSpaces(
 	deps: SuperviseDeps,
 ): Promise<WatchResult | NotAsked> {
 	const deadline = deps.now().getTime() + command.timeoutSeconds * 1000;
-	const named = command.keys.map(raw => deps.resolveKey(raw));
-	const own = ownSpace(deps);
+	const named = await Promise.all(
+		command.keys.map(async raw => deps.resolveKey(raw)),
+	);
+	const own = await ownSpace(deps);
 
 	// Once a space reported closed, watching every space forgets it.
 	const toCursor = (seen: WatchCursor) =>
@@ -1122,13 +1123,13 @@ async function holdPrompt(
 	before: AgentStateReport,
 	plan: HoldPlan,
 	deps: SuperviseDeps,
-	log: (entry: SuperviseEntry) => void,
+	log: (entry: SuperviseEntry) => Promise<void>,
 ): Promise<number> {
 	const {reason, prompt, entry} = plan;
 	const now = await readReport(key, deps);
 	if (isNotAsked(now)) return reportNotAsked(now, deps);
 	if (promptShown(now) !== promptShown(before)) {
-		log({...entry, detail: 'the prompt changed before it could be held'});
+		await log({...entry, detail: 'the prompt changed before it could be held'});
 		deps.err(
 			`${key}'s prompt changed before it could be held; nothing was pressed`,
 		);
@@ -1152,7 +1153,7 @@ async function holdPrompt(
 	);
 	if (!outcome.ok) {
 		if (outcome.detail)
-			log({...entry, sent: outcome.sent, detail: outcome.detail});
+			await log({...entry, sent: outcome.sent, detail: outcome.detail});
 		deps.err(outcome.message);
 		return 1;
 	}
@@ -1177,7 +1178,7 @@ async function holdPrompt(
 	// the sous-chef to send the message over once the space is free.
 	const sent = await deps.send(key, message);
 	await store.save(hold);
-	log({
+	await log({
 		action: 'hold',
 		key,
 		hold: hold.id,
@@ -1352,9 +1353,11 @@ async function releaseRelay(
 async function relayQuestions(
 	raw: readonly string[],
 	deps: SuperviseDeps,
-	log: (entry: SuperviseEntry) => void,
+	log: (entry: SuperviseEntry) => Promise<void>,
 ): Promise<number> {
-	const keys = [...new Set(raw.map(key => deps.resolveKey(key)))];
+	const keys = [
+		...new Set(await Promise.all(raw.map(async key => deps.resolveKey(key)))),
+	];
 	const group = deps.newRelayGroup();
 	const createdAt = deps.now().toISOString();
 	const relays: QuestionRelay[] = [];
@@ -1395,7 +1398,7 @@ async function relayQuestions(
 	await store.save(relays);
 	deps.spawnRelayWatch(group);
 	for (const relay of relays) {
-		log({
+		await log({
 			action: 'relay',
 			key: relay.key,
 			detail: `${group}: ${relay.question}`,
@@ -1426,8 +1429,8 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 			deps.sendKeys(MAIN_WORKTREE_KEY, [named('Escape')]),
 		sendToMain: async text => deps.send(MAIN_WORKTREE_KEY, text),
 		answerOf: async relay => deps.relayAnswer(relay),
-		log(entry) {
-			(deps.log ?? recordSupervision)(
+		async log(entry) {
+			await (deps.log ?? recordSupervision)(
 				deps.repo(),
 				`relay:${group}`,
 				{...entry, key: MAIN_WORKTREE_KEY},
@@ -1505,7 +1508,7 @@ async function answerSpace(
 	key: string,
 	before: AgentStateReport,
 	deps: SuperviseDeps,
-	log: (entry: SuperviseEntry) => void,
+	log: (entry: SuperviseEntry) => Promise<void>,
 ): Promise<number> {
 	const {question} = before;
 	if (
@@ -1533,7 +1536,7 @@ async function answerSpace(
 
 		const stuck = await runSteps(key, plan.steps, deps);
 		if (isNotAsked(stuck)) {
-			log({
+			await log({
 				...entry,
 				detail: `${question.question}; unavailable: ${stuck.reason}`,
 			});
@@ -1541,14 +1544,14 @@ async function answerSpace(
 		}
 
 		if (stuck) {
-			log({...entry, detail: `${question.question}; stuck: ${stuck}`});
+			await log({...entry, detail: `${question.question}; stuck: ${stuck}`});
 			deps.err(
 				`Answering ${key} stopped: ${stuck}. Check it with \`pappardelle screen ${key}\``,
 			);
 			return 1;
 		}
 
-		log(entry);
+		await log(entry);
 		deps.out(`Answered ${key}: ${plan.sent}`);
 		return 0;
 	}
@@ -1566,13 +1569,13 @@ async function answerSpace(
 	}
 
 	const holds = deps.holds();
-	const decision = decideAnswer(command, key, before, {
-		policy: deps.policy(key),
+	const decision = await decideAnswer(command, key, before, {
+		policy: await deps.policy(key),
 		hook: await promptHook(key, before, command, deps),
 		holds: holds.list(),
 	});
 	if (decision.kind === 'error') {
-		if (decision.entry) log(decision.entry);
+		if (decision.entry) await log(decision.entry);
 		deps.err(decision.message);
 		return decision.exit;
 	}
@@ -1585,7 +1588,7 @@ async function answerSpace(
 	if (decision.kind === 'check') {
 		const verdict = await deps.classify(key, decision.request);
 		if (verdict.kind === 'unavailable') {
-			log({...entry, verdict: `unavailable: ${verdict.reason}`});
+			await log({...entry, verdict: `unavailable: ${verdict.reason}`});
 			deps.err(
 				`${verdict.reason}; nothing was pressed in ${key}. Try again shortly`,
 			);
@@ -1607,7 +1610,7 @@ async function answerSpace(
 		const judged = await readReport(key, deps);
 		if (isNotAsked(judged)) return reportNotAsked(judged, deps);
 		if (promptShown(judged) !== promptShown(before)) {
-			log({...entry, detail: 'the prompt changed during the check'});
+			await log({...entry, detail: 'the prompt changed during the check'});
 			deps.err(
 				`${key}'s prompt changed while its command was being checked; nothing was pressed`,
 			);
@@ -1664,17 +1667,17 @@ async function answerSpace(
 		deps,
 	);
 	if (!outcome.ok) {
-		if (outcome.detail) log({...entry, detail: outcome.detail});
+		if (outcome.detail) await log({...entry, detail: outcome.detail});
 		deps.err(outcome.message);
 		return 1;
 	}
 
-	log(entry);
+	await log(entry);
 	const used = decision.kind === 'press' ? decision.hold : undefined;
 	if (used) {
 		// Only once the press is taken, so a failed one keeps the approval.
 		await holds.save(resolveHold(used, 'used', deps.now()));
-		log({action: 'hold_use', key, hold: used.id, command: used.command});
+		await log({action: 'hold_use', key, hold: used.id, command: used.command});
 	}
 
 	deps.out(
@@ -1705,11 +1708,11 @@ async function execute(
 	command: Exclude<SuperviseCommand, {verb: 'help'}>,
 	deps: SuperviseDeps,
 ): Promise<number> {
-	const log = (entry: SuperviseEntry, caller = deps.caller) =>
+	const log = async (entry: SuperviseEntry, caller = deps.caller) =>
 		(deps.log ?? recordSupervision)(deps.repo(), caller, entry, deps.now());
 	switch (command.verb) {
 		case 'screen': {
-			const key = deps.resolveKey(command.key);
+			const key = await deps.resolveKey(command.key);
 			const lines = command.companion
 				? companionLines(
 						await readCompanionPane(
@@ -1735,7 +1738,7 @@ async function execute(
 		}
 
 		case 'state': {
-			const key = deps.resolveKey(command.key);
+			const key = await deps.resolveKey(command.key);
 			const run = async (): Promise<number> => {
 				const read = await readReport(key, deps);
 				if (isNotAsked(read)) return reportNotAsked(read, deps);
@@ -1760,7 +1763,7 @@ async function execute(
 		}
 
 		case 'wait': {
-			const key = deps.resolveKey(command.key);
+			const key = await deps.resolveKey(command.key);
 			const report = await waitFor(command, key, deps);
 			if (isNotAsked(report)) return reportNotAsked(report, deps);
 			deps.out(
@@ -1775,7 +1778,7 @@ async function execute(
 			const result = await watchSpaces(command, deps);
 			if (isNotAsked(result)) return reportNotAsked(result, deps);
 			for (const change of result.changes) {
-				log({
+				await log({
 					action: 'watch',
 					key: change.key,
 					detail: `${change.from ?? 'new'} -> ${change.to}`,
@@ -1796,13 +1799,13 @@ async function execute(
 		}
 
 		case 'answer': {
-			const refused = refusedCaller(deps);
+			const refused = await refusedCaller(deps);
 			if (refused) {
 				deps.err(refused);
 				return POLICY_REFUSED_EXIT;
 			}
 
-			const key = deps.resolveKey(command.key);
+			const key = await deps.resolveKey(command.key);
 			return runLocked(key, deps, async () => {
 				const before = await readReport(key, deps);
 				if (isNotAsked(before)) return reportNotAsked(before, deps);
@@ -1817,7 +1820,7 @@ async function execute(
 		}
 
 		case 'relay': {
-			const refused = refusedCaller(deps);
+			const refused = await refusedCaller(deps);
 			if (refused) {
 				deps.err(refused);
 				return POLICY_REFUSED_EXIT;
@@ -1837,8 +1840,8 @@ async function execute(
 		}
 
 		case 'queue': {
-			const key = deps.resolveKey(command.key);
-			const text = command.text ?? deps.readStdin();
+			const key = await deps.resolveKey(command.key);
+			const text = command.text ?? (await deps.readStdin());
 			if (!text)
 				throw new SuperviseUsageError(
 					'queue needs text, as an argument or on stdin',
@@ -1848,14 +1851,14 @@ async function execute(
 			if (read.kind === 'unavailable')
 				return reportNotAsked(notAsked(key, read), deps);
 			await deps.store().queue(key, text);
-			log({action: 'queue', key, sent: text});
+			await log({action: 'queue', key, sent: text});
 			deps.out(`Queued for ${key}'s next scheduled send`);
 			return 0;
 		}
 
 		case 'message': {
-			const key = deps.resolveKey(command.key);
-			const text = command.text ?? deps.readStdin();
+			const key = await deps.resolveKey(command.key);
+			const text = command.text ?? (await deps.readStdin());
 			if (!text)
 				throw new SuperviseUsageError(
 					'message needs text, as an argument or on stdin',
@@ -1863,8 +1866,8 @@ async function execute(
 			const read = await readState(key, deps, {quota: 'never'});
 			if (read.kind === 'unavailable')
 				return reportNotAsked(notAsked(key, read), deps);
-			const from = deps.resolveKey(command.from);
-			const sender = deps.messageSender(from);
+			const from = await deps.resolveKey(command.from);
+			const sender = await deps.messageSender(from);
 			const body = formatSpaceMessage(sender, text);
 			const outcome = await deliverSpaceMessage(read.report, body, {
 				channel: await deps.messageChannel(key, sender),
@@ -1872,7 +1875,7 @@ async function execute(
 			});
 			// A Codex caller's environment names no space, so the log takes the
 			// sender the message is tagged with.
-			log(
+			await log(
 				{
 					action: 'message',
 					key,
@@ -1896,18 +1899,18 @@ async function execute(
 		}
 
 		case 'schedule': {
-			const key = deps.resolveKey(command.key);
+			const key = await deps.resolveKey(command.key);
 			const job = await newJob(key, command.request, deps);
 			if (isNotAsked(job)) return reportNotAsked(job, deps);
 			await deps.store().save(job);
 			try {
-				deps.timers().create(job, timerWhen(job));
+				await deps.timers().create(job, timerWhen(job));
 			} catch (error) {
 				await deps.store().delete(job.id);
 				throw error;
 			}
 
-			log({action: 'schedule', key, detail: describeJob(job)});
+			await log({action: 'schedule', key, detail: describeJob(job)});
 			deps.out(`Scheduled ${describeJob(job)}`);
 			return 0;
 		}
@@ -1936,7 +1939,7 @@ async function execute(
 				},
 				async send(key, text) {
 					const outcome = await deps.send(key, text);
-					log({action: 'send', key, sent: text, detail: outcome}, caller);
+					await log({action: 'send', key, sent: text, detail: outcome}, caller);
 					return outcome;
 				},
 				async dismissDialog(key, report) {
@@ -1945,7 +1948,7 @@ async function execute(
 						report.agyDialog === 'quota_panel'
 							? 'closed Models & Quota panel'
 							: 'kept the current model';
-					log(
+					await log(
 						{
 							action: 'answer',
 							key,
@@ -1956,10 +1959,10 @@ async function execute(
 					);
 					await deps.sleep(MODEL_SWITCH_SETTLE_MS);
 				},
-				createTimer(next) {
-					deps.timers().create(next, timerWhen(next));
+				async createTimer(next) {
+					await deps.timers().create(next, timerWhen(next));
 				},
-				removeTimer(done) {
+				async removeTimer(done) {
 					retired.push(done);
 				},
 			});
@@ -1970,7 +1973,7 @@ async function execute(
 						? `${result} (${next.deferReason}, state: ${lastState ?? 'unknown'}), next at ${next.at}`
 						: `${result}, next at ${next.at}`
 					: result;
-			log(
+			await log(
 				{
 					action: 'fire',
 					key: job.key,
@@ -1978,13 +1981,13 @@ async function execute(
 				},
 				caller,
 			);
-			for (const done of retired) deps.timers().remove(done);
+			for (const done of retired) await deps.timers().remove(done);
 			deps.out(`${job.id}: ${result}`);
 			return 0;
 		}
 
 		case 'schedules': {
-			const key = command.key ? deps.resolveKey(command.key) : undefined;
+			const key = command.key ? await deps.resolveKey(command.key) : undefined;
 			const jobs = deps
 				.store()
 				.list()
@@ -2004,15 +2007,15 @@ async function execute(
 				return 1;
 			}
 
-			deps.timers().remove(job);
+			await deps.timers().remove(job);
 			await deps.store().delete(job.id);
-			log({action: 'unschedule', key: job.key, detail: describeJob(job)});
+			await log({action: 'unschedule', key: job.key, detail: describeJob(job)});
 			deps.out(`Cancelled ${describeJob(job)}`);
 			return 0;
 		}
 
 		case 'holds': {
-			const key = command.key ? deps.resolveKey(command.key) : undefined;
+			const key = command.key ? await deps.resolveKey(command.key) : undefined;
 			const holds = deps
 				.holds()
 				.list()
@@ -2034,7 +2037,7 @@ async function execute(
 		}
 
 		case 'hold-resolve': {
-			const refused = refusedCaller(deps);
+			const refused = await refusedCaller(deps);
 			if (refused) {
 				deps.err(refused);
 				return POLICY_REFUSED_EXIT;
@@ -2052,7 +2055,10 @@ async function execute(
 				return 1;
 			}
 
-			if (command.resolution === 'approve' && ownSpace(deps) === hold.key) {
+			if (
+				command.resolution === 'approve' &&
+				(await ownSpace(deps)) === hold.key
+			) {
 				deps.err(
 					`${hold.key} can't approve its own hold; the chef decides ${hold.id}`,
 				);
@@ -2068,7 +2074,7 @@ async function execute(
 
 			const state = command.resolution === 'approve' ? 'approved' : 'dismissed';
 			await store.save(resolveHold(hold, state, deps.now()));
-			log({
+			await log({
 				action:
 					command.resolution === 'approve' ? 'hold_approve' : 'hold_dismiss',
 				key: hold.key,
@@ -2121,11 +2127,6 @@ export async function runSuperviseCommand(
 		deps.err((error as Error).message);
 		return error instanceof SuperviseUsageError ? 2 : 1;
 	}
-}
-
-export function defaultReadStdin(): string | undefined {
-	if (process.stdin.isTTY) return undefined;
-	return readFileSync(0, 'utf8').replace(/\n$/, '');
 }
 
 function messageDetail(outcome: SpaceMessageOutcome): string {

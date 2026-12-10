@@ -169,7 +169,7 @@ function parseWidth(value: string | undefined): PaneWidth | 'reset' {
 }
 
 /**
- * Parse the arguments after `companion`. Runs before meow, which would
+ * Parse the arguments after `companion`. Runs before parseCli, which would
  * otherwise read the wrapped command's own flags as Pappardelle's.
  */
 export function parseCompanionArgs(argv: readonly string[]): CompanionCommand {

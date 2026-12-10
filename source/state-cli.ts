@@ -15,7 +15,6 @@ import {
 import {
 	checkAgentProfile,
 	getDefaultHomeConfigDir,
-	getMainRepoRoot,
 	loadConfigFromPaths,
 	readConfig,
 	resolveBackend,
@@ -26,12 +25,17 @@ import {
 import {backendNameOrExit} from './backend.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {lastRunAgentProfile} from './space-state.ts';
-import {createStateDaos} from './state-daos.ts';
+import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
-import {DEFAULT_STATE_DIR, stateDbPath} from './state-db.ts';
-import {openImportedStateDb} from './state-import.ts';
+import {stateDbPath} from './state-db.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
+
+async function preparedDaos(repo: string): Promise<StateDaos> {
+	await prepareStateDb();
+	return createStateDaos({repo});
+}
 
 function usage(message: string): number {
 	console.error(`pappardelle --internal-state: ${message}`);
@@ -110,7 +114,7 @@ const verbs: Record<string, Verb> = {
 		const owner = Number(values.owner);
 		if (values.register && (!Number.isInteger(owner) || owner <= 0))
 			return usage('prepare-space: --register needs --owner <pid>');
-		const daos = createStateDaos({repo});
+		const daos = await preparedDaos(repo);
 		// A registered key must always have an identity, so it is written first.
 		await daos.spaceIdentities.record(
 			newSpaceIdentity({
@@ -164,7 +168,8 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'launch-agent needs --repo <name>, --agent-profile <name> and one space key',
 			);
-		await createStateDaos({repo}).spaceState.write(key, {
+		const daos = await preparedDaos(repo);
+		await daos.spaceState.write(key, {
 			agentProfile: {name, isClaude: values.claude === true},
 		});
 		return 0;
@@ -174,7 +179,7 @@ const verbs: Record<string, Verb> = {
 	 * Where the space's worktree is: the one stored for it, else where a new
 	 * space's goes. idow creates it there.
 	 */
-	'worktree-path'(args) {
+	async 'worktree-path'(args) {
 		const {values, positionals} = parseArgs({
 			args,
 			allowPositionals: true,
@@ -184,12 +189,8 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !key || positionals.length !== 1)
 			return usage('worktree-path needs --repo <name> and one space key');
-		const lookup = spaceWorktreePath(
-			createStateDaos({repo}).spaceIdentities,
-			homedir(),
-			repo,
-			key,
-		);
+		const {spaceIdentities} = await preparedDaos(repo);
+		const lookup = spaceWorktreePath(spaceIdentities, homedir(), repo, key);
 		if (lookup.kind === 'unreadable') throw lookup.error;
 		console.log(lookup.path);
 		return 0;
@@ -219,12 +220,14 @@ const verbs: Record<string, Verb> = {
 		);
 		const {defaultSpaceCommandDeps, runSpaceCommand} =
 			await import('./space-command.ts');
+		await prepareStateDb();
 		return runSpaceCommand(
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
 				repo,
-				resolveKey: key => key,
-				backendName: () => backendNameOrExit(resolveBackend(process.env)),
+				resolveKey: async key => key,
+				backendName: async () =>
+					backendNameOrExit(await resolveBackend(process.env)),
 			}),
 		);
 	},
@@ -234,14 +237,14 @@ const verbs: Record<string, Verb> = {
 	 * config layers idow reads: `--project-root <dir>` is the checkout idow
 	 * runs for and `--main-root <dir>` the main checkout it falls back to.
 	 */
-	'check-agent-profile'(args) {
+	async 'check-agent-profile'(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		const [name] = positionals;
 		if (!paths || !name || positionals.length !== 1)
 			return usage(
 				'check-agent-profile needs --project-root <dir>, --main-root <dir> and one agent profile name',
 			);
-		const config = loadConfigFromPaths(paths);
+		const config = await loadConfigFromPaths(paths);
 		const check = checkAgentProfile(config, name);
 		if (check.kind === 'known') return 0;
 		console.error(unknownAgentProfileMessage(name, check.names));
@@ -255,7 +258,7 @@ const verbs: Record<string, Verb> = {
 	 * workspace profile idow selected. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
-	'resume-agent-profile'(args) {
+	async 'resume-agent-profile'(args) {
 		const {paths, positionals, values} = idowConfigPaths(args, [
 			'repo',
 			'profile',
@@ -266,8 +269,8 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
 			);
-		const config = loadConfigFromPaths(paths);
-		const lastRun = lastRunAgentProfile(key, createStateDaos({repo}));
+		const config = await loadConfigFromPaths(paths);
+		const lastRun = lastRunAgentProfile(key, await preparedDaos(repo));
 		if (lastRun.kind === 'unreadable') throw lastRun.error;
 		const resume = resumeAgentProfile(config, key, {
 			lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
@@ -283,13 +286,13 @@ const verbs: Record<string, Verb> = {
 	 * TUI runs, so idow refuses the same configs. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
-	'check-config'(args) {
+	async 'check-config'(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage(
 				'check-config needs --project-root <dir> and --main-root <dir>',
 			);
-		const load = readConfig(paths);
+		const load = await readConfig(paths);
 		if (load.kind !== 'invalid') return 0;
 		console.error(`Error: ${formatConfigErrors(load.errors)}`);
 		return 1;
@@ -300,11 +303,11 @@ const verbs: Record<string, Verb> = {
 	 * the layers `check-config` reads. A layer that fails to parse is left out,
 	 * so the home layer's choice still holds.
 	 */
-	backend(args) {
+	async backend(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		console.log(backendNameOrExit(resolveBackend(process.env, paths)));
+		console.log(backendNameOrExit(await resolveBackend(process.env, paths)));
 		return 0;
 	},
 
@@ -318,7 +321,8 @@ const verbs: Record<string, Verb> = {
 		const [issueKey] = positionals;
 		if (!values.repo || !issueKey || positionals.length !== 1)
 			return usage('highlight needs --repo <name> and one issue key');
-		await createStateDaos({repo: values.repo}).highlight.request({
+		const {highlight} = await preparedDaos(values.repo);
+		await highlight.request({
 			issueKey,
 			focus: values.focus === true,
 		});
@@ -330,18 +334,14 @@ const verbs: Record<string, Verb> = {
 	 * importing the JSON state beside the default one the first time. For
 	 * install.sh and the hooks' tests.
 	 */
-	migrate(args) {
+	async migrate(args) {
 		const {positionals} = parseArgs({args, allowPositionals: true});
 		if (positionals.length > 1)
 			return usage('migrate takes at most one database path');
 		const dbPath = positionals[0] ?? stateDbPath();
-		try {
-			openImportedStateDb(dbPath, DEFAULT_STATE_DIR, {
-				home: homedir(),
-				socket: statusSocket(),
-				mainRoot: getMainRepoRoot,
-			});
-		} catch (error) {
+		const preparation = await prepareStateDb({dbPath});
+		if (preparation.kind === 'failed') {
+			const {error} = preparation;
 			// SQLite's errors leave out the path, and install.sh no longer knows it.
 			throw new Error(
 				`${dbPath}: ${error instanceof Error ? error.message : String(error)}`,

@@ -1,8 +1,7 @@
 // Jira issue tracker provider — wraps acli (Atlassian CLI)
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
@@ -10,8 +9,6 @@ import type {
 	TrackerIssue,
 	TrackerProviderName,
 } from './types.ts';
-
-const execFileAsync = promisify(execFile);
 
 const log = createLogger('jira-provider');
 const CACHE_TTL_MS = 60_000;
@@ -26,20 +23,6 @@ const ACLI_TIMEOUT_MS = 60_000;
 const ACLI_VIEW_FIELDS = 'summary,status,project,labels';
 const ACLI_SEARCH_FIELDS =
 	'issuetype,key,assignee,priority,status,summary,labels';
-
-export function isEnoent(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		'code' in err &&
-		(err as NodeJS.ErrnoException).code === 'ENOENT'
-	);
-}
-
-async function defaultSleep(ms: number): Promise<void> {
-	return new Promise(resolve => {
-		setTimeout(resolve, ms);
-	});
-}
 
 interface CacheEntry {
 	issue: TrackerIssue | null;
@@ -141,11 +124,24 @@ export function mapJiraIssue(raw: Record<string, unknown>): TrackerIssue {
 	};
 }
 
+function searchArgs(jql: string): string[] {
+	return [
+		'jira',
+		'workitem',
+		'search',
+		'--jql',
+		jql,
+		'--fields',
+		ACLI_SEARCH_FIELDS,
+		'--json',
+	];
+}
+
 export type CliExecutor = (
 	command: string,
 	args: string[],
-	options: {encoding: BufferEncoding; timeout: number},
-) => Promise<string>;
+	options: {timeoutMs: number},
+) => Promise<ProcessOutcome>;
 
 export type SleepFn = (ms: number) => Promise<void>;
 
@@ -169,13 +165,8 @@ export class JiraProvider implements IssueTrackerProvider {
 	) {
 		// Strip trailing slash
 		this.baseUrl = baseUrl.replace(/\/+$/, '');
-		this.execCli =
-			execCli ??
-			(async (cmd, args, opts) => {
-				const {stdout} = await execFileAsync(cmd, args, opts);
-				return stdout;
-			});
-		this.sleepFn = sleepFn ?? defaultSleep;
+		this.execCli = execCli ?? runProcess;
+		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 	}
 
@@ -192,6 +183,48 @@ export class JiraProvider implements IssueTrackerProvider {
 			`Issue ${requestedKey} has moved to ${issue.identifier}; aliasing back to requested key`,
 		);
 		return {...issue, identifier: requestedKey};
+	}
+
+	/**
+	 * Resolves undefined when acli isn't installed, once `missingWarning` is
+	 * logged and acli calls are disabled.
+	 */
+	private async acli(
+		args: string[],
+		missingWarning: string,
+	): Promise<Exclude<ProcessOutcome, {kind: 'not-found'}> | undefined> {
+		const outcome = await this.execCli('acli', args, {
+			timeoutMs: ACLI_TIMEOUT_MS,
+		});
+		if (outcome.kind === 'not-found') {
+			this.acliMissing = true;
+			log.warn(missingWarning);
+			return undefined;
+		}
+
+		return outcome;
+	}
+
+	/**
+	 * Undefined when acli isn't installed; any other failure throws a
+	 * ProcessError.
+	 */
+	private async runAcli(
+		args: string[],
+		missingWarning: string,
+	): Promise<string | undefined> {
+		const outcome = await this.acli(args, missingWarning);
+		return outcome && stdoutOf('acli', args, outcome);
+	}
+
+	private cacheFetched(
+		raw: Record<string, unknown>,
+		issueKey: string,
+	): TrackerIssue {
+		const issue = this.aliasToRequestedKey(mapJiraIssue(raw), issueKey);
+		this.issueCache.set(issueKey, {issue, timestamp: Date.now()});
+		this.stateColors.update(issue.state.name, issue.state.color);
+		return issue;
 	}
 
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
@@ -211,61 +244,57 @@ export class JiraProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
+		const args = [
+			'jira',
+			'workitem',
+			'view',
+			issueKey,
+			'--fields',
+			ACLI_VIEW_FIELDS,
+			'--json',
+		];
 		let lastError: unknown;
 		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 			try {
-				const output = await this.execCli(
-					'acli',
-					[
-						'jira',
-						'workitem',
-						'view',
-						issueKey,
-						'--fields',
-						ACLI_VIEW_FIELDS,
-						'--json',
-					],
-					{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+				const outcome = await this.acli(
+					args,
+					'acli binary not found on PATH — Jira issue fetching disabled. Install acli or check your PATH.',
 				);
-				const raw = JSON.parse(output) as Record<string, unknown>;
-				const issue = this.aliasToRequestedKey(mapJiraIssue(raw), issueKey);
-				this.issueCache.set(issueKey, {issue, timestamp: Date.now()});
-				this.stateColors.update(issue.state.name, issue.state.color);
-				log.debug(`Fetched Jira issue ${issueKey}: ${issue.title}`);
-				return issue;
-			} catch (err) {
-				if (isEnoent(err)) {
-					this.acliMissing = true;
-					log.warn(
-						'acli binary not found on PATH — Jira issue fetching disabled. Install acli or check your PATH.',
-					);
+				if (!outcome) {
 					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
 					return null;
 				}
 
-				// execFile rejects on non-zero exit codes, but acli may still
-				// have written valid JSON to stdout (it exits 1 even on success).
-				if (err && typeof err === 'object' && 'stdout' in err) {
-					const {stdout} = err as {stdout: unknown};
-					if (typeof stdout === 'string' && stdout.trim().startsWith('{')) {
-						try {
-							const raw = JSON.parse(stdout) as Record<string, unknown>;
-							const issue = this.aliasToRequestedKey(
-								mapJiraIssue(raw),
-								issueKey,
-							);
-							this.issueCache.set(issueKey, {issue, timestamp: Date.now()});
-							this.stateColors.update(issue.state.name, issue.state.color);
-							log.debug(
-								`Fetched Jira issue ${issueKey} (from non-zero exit): ${issue.title}`,
-							);
-							return issue;
-						} catch {
-							/* stdout wasn't valid JSON after all */
-						}
+				// acli may exit 1 having written the issue's JSON to stdout.
+				if (
+					outcome.kind === 'exited' &&
+					outcome.code !== 0 &&
+					outcome.stdout.trim().startsWith('{')
+				) {
+					try {
+						const issue = this.cacheFetched(
+							JSON.parse(outcome.stdout) as Record<string, unknown>,
+							issueKey,
+						);
+						log.debug(
+							`Fetched Jira issue ${issueKey} (from non-zero exit): ${issue.title}`,
+						);
+						return issue;
+					} catch {
+						/* stdout wasn't valid JSON after all */
 					}
 				}
 
+				const issue = this.cacheFetched(
+					JSON.parse(stdoutOf('acli', args, outcome)) as Record<
+						string,
+						unknown
+					>,
+					issueKey,
+				);
+				log.debug(`Fetched Jira issue ${issueKey}: ${issue.title}`);
+				return issue;
+			} catch (err) {
 				lastError = err;
 				if (attempt < MAX_RETRIES) {
 					log.debug(
@@ -289,32 +318,17 @@ export class JiraProvider implements IssueTrackerProvider {
 	): Promise<Map<string, TrackerIssue | null>> {
 		const results = new Map<string, TrackerIssue | null>();
 		if (issueKeys.length === 0) return results;
-
-		if (this.acliMissing) {
-			for (const key of issueKeys) {
-				results.set(key, this.issueCache.get(key)?.issue ?? null);
-			}
-
-			return results;
-		}
+		if (this.acliMissing) return this.cachedIssues(issueKeys);
 
 		// Try batch JQL search first
 		const jql = `key in (${issueKeys.join(', ')})`;
 		try {
-			const output = await this.execCli(
-				'acli',
-				[
-					'jira',
-					'workitem',
-					'search',
-					'--jql',
-					jql,
-					'--fields',
-					ACLI_SEARCH_FIELDS,
-					'--json',
-				],
-				{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+			const output = await this.runAcli(
+				searchArgs(jql),
+				'acli binary not found on PATH — Jira issue fetching disabled.',
 			);
+			if (output === undefined) return this.cachedIssues(issueKeys);
+
 			const rawList = JSON.parse(output) as Array<Record<string, unknown>>;
 			const requested = new Set(issueKeys);
 			const found = new Set<string>();
@@ -354,19 +368,7 @@ export class JiraProvider implements IssueTrackerProvider {
 			}
 
 			return results;
-		} catch (err) {
-			if (isEnoent(err)) {
-				this.acliMissing = true;
-				log.warn(
-					'acli binary not found on PATH — Jira issue fetching disabled.',
-				);
-				for (const key of issueKeys) {
-					results.set(key, this.issueCache.get(key)?.issue ?? null);
-				}
-
-				return results;
-			}
-
+		} catch {
 			log.debug('Batch JQL search failed, falling back to individual fetches');
 		}
 
@@ -387,6 +389,10 @@ export class JiraProvider implements IssueTrackerProvider {
 
 	getIssueCached(issueKey: string): TrackerIssue | null {
 		return this.issueCache.get(issueKey)?.issue ?? null;
+	}
+
+	private cachedIssues(issueKeys: string[]): Map<string, TrackerIssue | null> {
+		return new Map(issueKeys.map(key => [key, this.getIssueCached(key)]));
 	}
 
 	getWorkflowStateColor(stateName: string): string | null {
@@ -432,20 +438,12 @@ export class JiraProvider implements IssueTrackerProvider {
 		log.info(`Watchlist query: ${jql}`);
 
 		try {
-			const output = await this.execCli(
-				'acli',
-				[
-					'jira',
-					'workitem',
-					'search',
-					'--jql',
-					jql,
-					'--fields',
-					ACLI_SEARCH_FIELDS,
-					'--json',
-				],
-				{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+			const output = await this.runAcli(
+				searchArgs(jql),
+				'acli binary not found on PATH — Jira issue search disabled.',
 			);
+			if (output === undefined) return [];
+
 			const rawList = JSON.parse(output) as Array<Record<string, unknown>>;
 			const results: TrackerIssue[] = [];
 
@@ -473,12 +471,6 @@ export class JiraProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.acliMissing = true;
-				log.warn('acli binary not found on PATH — Jira issue search disabled.');
-				return [];
-			}
-
 			log.warn('Failed to search Jira issues', sanitizeSubprocessError(err));
 			return [];
 		}
@@ -492,8 +484,7 @@ export class JiraProvider implements IssueTrackerProvider {
 		let lastError: unknown;
 		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 			try {
-				await this.execCli(
-					'acli',
+				const posted = await this.runAcli(
 					[
 						'jira',
 						'workitem',
@@ -504,18 +495,10 @@ export class JiraProvider implements IssueTrackerProvider {
 						'--body',
 						body,
 					],
-					{encoding: 'utf-8', timeout: ACLI_TIMEOUT_MS},
+					'acli binary not found on PATH — Jira comment posting disabled.',
 				);
-				return true;
+				return posted !== undefined;
 			} catch (err) {
-				if (isEnoent(err)) {
-					this.acliMissing = true;
-					log.warn(
-						'acli binary not found on PATH — Jira comment posting disabled.',
-					);
-					return false;
-				}
-
 				lastError = err;
 				if (attempt < MAX_RETRIES) {
 					log.debug(

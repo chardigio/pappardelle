@@ -67,7 +67,7 @@ storeTest('concurrent writers to different spaces all land', async state => {
 
 // The CLI stores a width while the TUI stores another space's after a drag.
 test('two processes storing widths both keep theirs', async () => {
-	const state = testState();
+	const state = await testState();
 	const worker = async (prefix: string) =>
 		exec(
 			process.execPath,
@@ -76,6 +76,8 @@ test('two processes storing widths both keep theirs', async () => {
 				'-e',
 				`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(state.stateDir)}});
 const {companionWidths} = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}});
 for (let i = 0; i < 15; i++) await companionWidths.set(${JSON.stringify(prefix)} + i, 30 + i);
 `,
@@ -322,7 +324,7 @@ storeTest(
 
 // The TUI and the CLI are different processes.
 test('a request made by another process reaches the watcher, and its answer the other process', async () => {
-	const state = testState();
+	const state = await testState();
 	const seen = fakeTui(state, () => ({result: 'applied', columns: 51}));
 	const {stdout} = await exec(
 		process.execPath,
@@ -331,7 +333,9 @@ test('a request made by another process reaches the watcher, and its answer the 
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
 import {requestCompanionWidth} from ${JSON.stringify(new URL('companion-width.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(state.stateDir)}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}});
 console.log(JSON.stringify(await requestCompanionWidth({
 	widths: daos.companionWidths, requests: daos.companionRequests,

@@ -1,9 +1,8 @@
 import {bunIsolationArgs, cliFilePath} from './runtime.ts';
-import {existsSync} from 'node:fs';
+import {pathExists} from './path-exists.ts';
 import {homedir} from 'node:os';
 import {sameFile} from './same-file.ts';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {
 	clearRailPassthroughArgs,
 	clearSousChefKeyArgs,
@@ -12,11 +11,10 @@ import {
 	OUTER_SESSION_PREFIX,
 	outerDetachOnDestroyArgs,
 	outerSessionName,
-	tmuxFailure,
 	type OuterTmuxRunner,
 	type PaneLayout,
 } from './tmux.ts';
-import {sleepSync} from './tmux-send.ts';
+import {tmuxFailure} from './tmux-result.ts';
 import {shellQuote} from './shell-quote.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
@@ -63,7 +61,7 @@ export function listRunningTuis(
 // An unreachable server (none running, or tmux missing) has no sessions.
 export function listSessionNames(tmux: OuterTmuxRunner): string[] {
 	const result = tmux(['list-sessions', '-F', '#{session_name}']);
-	if (result.error || result.status !== 0) return [];
+	if (result.status !== 0) return [];
 	return result.stdout
 		.split('\n')
 		.map(name => name.trim())
@@ -95,7 +93,7 @@ export function tuiListPane(
 		'-F',
 		'#{pane_id}',
 	]);
-	if (result.error || result.status !== 0) {
+	if (result.status !== 0) {
 		return {ok: false, reason: tmuxFailure(result)};
 	}
 
@@ -148,7 +146,7 @@ function restartPane(
 	start: {cwd?: string; envArgs?: readonly string[]} = {},
 ): PaneOutcome {
 	const result = tmux(restartTuiArgs(paneId, command, start));
-	return result.error || result.status !== 0
+	return result.status !== 0
 		? {ok: false, reason: tmuxFailure(result)}
 		: {ok: true, paneId};
 }
@@ -242,12 +240,12 @@ async function waitForTuiMarker(
 			paneId,
 			'#{pane_dead}',
 		]);
-		if (pane.error || pane.status !== 0 || pane.stdout.trim() === '1') {
+		if (pane.status !== 0 || pane.stdout.trim() === '1') {
 			return {status: 'exited'};
 		}
 
 		if (Date.now() >= deadline) return {status: 'timeout'};
-		await delay(timing.pollMs);
+		await Bun.sleep(timing.pollMs);
 	}
 }
 
@@ -261,15 +259,15 @@ export async function restartAndVerifyTui(
 ): Promise<boolean> {
 	const timing = {...DEFAULT_RESTART_TIMING, ...deps.timing};
 	const lockDeadline = Date.now() + timing.lockTimeoutMs;
-	let lock = tryRestartLock(deps.repoStateRoot, tui.repo);
+	let lock = await tryRestartLock(deps.repoStateRoot, tui.repo);
 	while (!lock.held) {
 		if (lock.error !== undefined || Date.now() >= lockDeadline) {
 			deps.print(`Couldn't restart ${tui.session}: ${lockRefusal(lock)}`);
 			return false;
 		}
 
-		await delay(timing.pollMs);
-		lock = tryRestartLock(deps.repoStateRoot, tui.repo);
+		await Bun.sleep(timing.pollMs);
+		lock = await tryRestartLock(deps.repoStateRoot, tui.repo);
 	}
 
 	try {
@@ -310,7 +308,10 @@ export async function restartAndVerifyTui(
 		}
 
 		const {cliPath, sha} = ready.marker;
-		if (expectedCliPath !== null && !sameFile(cliPath, expectedCliPath)) {
+		if (
+			expectedCliPath !== null &&
+			!(await sameFile(cliPath, expectedCliPath))
+		) {
 			deps.print(
 				`${tui.session} is running ${cliPath}, not ${expectedCliPath}`,
 			);
@@ -320,7 +321,7 @@ export async function restartAndVerifyTui(
 		deps.print(`${tui.session} is running ${cliPath} (${sha})`);
 		return true;
 	} finally {
-		lock.release();
+		await lock.release();
 	}
 }
 
@@ -328,9 +329,9 @@ export async function restartAndVerifyTui(
 export async function restartTuis(
 	tuis: RunningTui[],
 	command: string,
-	deps: RestartTuiDeps & {currentSession: () => string | null},
+	deps: RestartTuiDeps & {currentSession: () => Promise<string | null>},
 ): Promise<string[]> {
-	const current = deps.currentSession();
+	const current = await deps.currentSession();
 	const failed: string[] = [];
 	for (const tui of orderCurrentLast(tuis, tui => tui.session === current)) {
 		// One at a time: restarting the current session may end this process.
@@ -348,26 +349,24 @@ export async function restartTuis(
 // a later local install instead of staying on the release. Other builds (e.g. a
 // dev build at ~/.local/bin/pappardelle-sta862, or a source run) keep their own
 // command so they don't fall back to the release.
-export function tuiLaunchCommand(options: {
+export async function tuiLaunchCommand(options: {
 	execPath: string;
 	cliPath: string;
 	args: string[];
 	home: string;
-	exists?: (file: string) => boolean;
-}): string {
-	return [
-		...tuiLaunchArgv(options).map(arg => shellQuote(arg)),
-		...options.args,
-	].join(' ');
+	exists?: (file: string) => Promise<boolean>;
+}): Promise<string> {
+	const argv = await tuiLaunchArgv(options);
+	return [...argv.map(arg => shellQuote(arg)), ...options.args].join(' ');
 }
 
-export function tuiLaunchArgv(options: {
+export async function tuiLaunchArgv(options: {
 	execPath: string;
 	cliPath: string;
 	home: string;
-	exists?: (file: string) => boolean;
-}): string[] {
-	const exists = options.exists ?? existsSync;
+	exists?: (file: string) => Promise<boolean>;
+}): Promise<string[]> {
+	const exists = options.exists ?? pathExists;
 	// The curl install's release and a local install's snapshot, which the
 	// shim runs.
 	const installedExecutables = ['repo', 'local'].map(install =>
@@ -376,7 +375,7 @@ export function tuiLaunchArgv(options: {
 	const shim = path.join(options.home, '.local', 'bin', 'pappardelle');
 	if (
 		installedExecutables.includes(path.resolve(options.cliPath)) &&
-		exists(shim)
+		(await exists(shim))
 	)
 		return [shim];
 	return options.execPath === options.cliPath
@@ -385,7 +384,7 @@ export function tuiLaunchArgv(options: {
 }
 
 /** What the rail reports to the terminal it runs in, to be started again. */
-export function railResumeArgv(): string[] {
+export async function railResumeArgv(): Promise<string[]> {
 	return tuiLaunchArgv({
 		execPath: process.execPath,
 		cliPath: cliFilePath(),
@@ -395,15 +394,15 @@ export function railResumeArgv(): string[] {
 
 // What a restart runs after an install: the shim the installer just rewrote,
 // or this build when there is no shim.
-export function installedLaunchCommand(options: {
+export async function installedLaunchCommand(options: {
 	execPath: string;
 	cliPath: string;
 	home: string;
-	exists?: (file: string) => boolean;
-}): string {
-	const exists = options.exists ?? existsSync;
+	exists?: (file: string) => Promise<boolean>;
+}): Promise<string> {
+	const exists = options.exists ?? pathExists;
 	const shim = path.join(options.home, '.local', 'bin', 'pappardelle');
-	return exists(shim)
+	return (await exists(shim))
 		? shellQuote(shim)
 		: tuiLaunchCommand({...options, args: []});
 }
@@ -422,7 +421,7 @@ export type CloseLayoutDeps = {
 export type RestartOwnTuiDeps = Omit<RestartTuiDeps, 'tuiMarker'> &
 	CloseLayoutDeps & {
 		waitForKey: () => void;
-		sleep?: (ms: number) => void;
+		sleep?: (ms: number) => Promise<void>;
 	};
 
 function isOwnTuiSession(
@@ -479,10 +478,9 @@ export function paneRespawned(
 	tmux: OuterTmuxRunner,
 ): boolean {
 	const result = tmux(['display-message', '-p', '-t', paneId, '#{pane_pid}']);
+	if (result.status !== 0) return false;
 	const pid = result.stdout.trim();
-	return (
-		!result.error && result.status === 0 && pid !== '' && pid !== startedPid
-	);
+	return pid !== '' && pid !== startedPid;
 }
 
 // The TUI restarting itself after U's install. A successful restart ends this
@@ -494,7 +492,7 @@ export function paneRespawned(
 // When the restart is refused, the session is closed once the user has read
 // why: left open it would hold only the viewers, and the next `pappardelle`
 // would attach to it instead of starting a TUI.
-export function restartOwnTui(
+export async function restartOwnTui(
 	options: {
 		repoName: string;
 		paneId: string;
@@ -502,7 +500,7 @@ export function restartOwnTui(
 		paneLayout: PaneLayout | null;
 	},
 	deps: RestartOwnTuiDeps,
-): void {
+): Promise<void> {
 	const current = deps.currentSession();
 	if (!isOwnTuiSession(options.repoName, current)) {
 		if (options.paneLayout) closeViewerPanes(options.paneLayout, deps);
@@ -510,19 +508,19 @@ export function restartOwnTui(
 	}
 
 	const timing = {...DEFAULT_RESTART_TIMING, ...deps.timing};
-	const sleep = deps.sleep ?? sleepSync;
+	const sleep = deps.sleep ?? Bun.sleep;
 	const deadline = Date.now() + timing.lockTimeoutMs;
-	let lock = tryRestartLock(deps.repoStateRoot, options.repoName);
+	let lock = await tryRestartLock(deps.repoStateRoot, options.repoName);
 	while (!lock.held && lock.error === undefined && Date.now() < deadline) {
-		sleep(timing.pollMs);
-		lock = tryRestartLock(deps.repoStateRoot, options.repoName);
+		await sleep(timing.pollMs);
+		lock = await tryRestartLock(deps.repoStateRoot, options.repoName);
 	}
 
 	const result: PaneOutcome = lock.held
 		? restartPane(options.paneId, options.command, deps.tmux)
 		: {ok: false, reason: lockRefusal(lock)};
 	if (result.ok) return;
-	if (lock.held) lock.release();
+	if (lock.held) await lock.release();
 	deps.print(
 		`Couldn't restart: ${result.reason}. Relaunch with pappardelle.\nPress any key to close.`,
 	);

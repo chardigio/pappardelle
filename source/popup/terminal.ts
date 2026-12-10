@@ -1,19 +1,19 @@
-import {execFile, execFileSync, spawn} from 'node:child_process';
-import {
-	closeSync,
-	existsSync,
-	mkdtempSync,
-	openSync,
-	readFileSync,
-	rmSync,
-	watch,
-} from 'node:fs';
+import {close, open, watch} from 'node:fs';
+import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import tty from 'node:tty';
+import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
+import {
+	neverStarted,
+	ProcessError,
+	processFailure,
+	runProcess,
+	succeeded,
+} from '../subprocess.ts';
 import type {ClientSize, PopupSize} from './size.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
@@ -84,28 +84,24 @@ export async function findPopupClient(): Promise<PopupClient> {
 	};
 	const pane = process.env['TMUX_PANE'];
 	if (!pane) return {args: [], size: fallback};
-	return new Promise(resolve => {
-		execFile(
-			'tmux',
-			tmuxArgv([
-				'display-message',
-				'-p',
-				'#{client_control_mode}\t#{client_width}\t#{client_height}',
-				';',
-				'list-clients',
-				'-t',
-				pane,
-				'-F',
-				'#{client_control_mode}\t#{client_activity}\t#{client_tty}\t#{client_width}\t#{client_height}',
-			]),
-			{encoding: 'utf8', timeout: 2000},
-			(error, stdout) => {
-				resolve(
-					error ? {args: [], size: fallback} : popupClient(stdout, fallback),
-				);
-			},
-		);
-	});
+	const listed = await runProcess(
+		'tmux',
+		tmuxArgv([
+			'display-message',
+			'-p',
+			'#{client_control_mode}\t#{client_width}\t#{client_height}',
+			';',
+			'list-clients',
+			'-t',
+			pane,
+			'-F',
+			'#{client_control_mode}\t#{client_activity}\t#{client_tty}\t#{client_width}\t#{client_height}',
+		]),
+		{timeoutMs: 2000},
+	);
+	return succeeded(listed)
+		? popupClient(listed.stdout, fallback)
+		: {args: [], size: fallback};
 }
 
 export function buildPopupReadyScript(
@@ -164,14 +160,20 @@ export async function waitForPopupReady(
 	const timeout = new AbortController();
 	try {
 		const reported = new Promise<string>(resolve => {
-			const check = () => {
-				if (existsSync(readyPath)) {
-					resolve(readFileSync(readyPath, 'utf8').trim());
+			// The shell renames the file into place, so it is absent or whole.
+			const check = async () => {
+				try {
+					const ready = await Bun.file(readyPath).text();
+					resolve(ready.trim());
+				} catch {
+					// Not reported yet.
 				}
 			};
 
-			watcher.on('change', check);
-			check();
+			watcher.on('change', () => {
+				void check();
+			});
+			void check();
 		});
 		return await Promise.race([
 			reported,
@@ -190,13 +192,25 @@ export async function waitForPopupReady(
 	}
 }
 
-export function openPopupTtyStreams(ttyPath: string): {
+const openFd = promisify(open);
+
+// Plain descriptors, not FileHandles: Bun raises an uncaught error when it
+// collects a FileHandle that was never closed, and the input one never is.
+export async function openPopupTtyStreams(ttyPath: string): Promise<{
 	input: tty.ReadStream;
 	output: tty.WriteStream;
 	outputFd: number;
-} {
-	const input = new tty.ReadStream(openSync(ttyPath, 'r+'));
-	const outputFd = openSync(ttyPath, 'r+');
+}> {
+	const inputFd = await openFd(ttyPath, 'r+');
+	let outputFd: number;
+	try {
+		outputFd = await openFd(ttyPath, 'r+');
+	} catch (error) {
+		closePopupFd(inputFd);
+		throw error;
+	}
+
+	const input = new tty.ReadStream(inputFd);
 	const output = new tty.WriteStream(outputFd);
 	// Writes can still be in flight when the popup closes under them.
 	input.on('error', () => {});
@@ -204,18 +218,35 @@ export function openPopupTtyStreams(ttyPath: string): {
 	return {input, output, outputFd};
 }
 
-function closePopupOnClient(client: string[]) {
-	try {
-		execFileSync('tmux', tmuxArgv(['display-popup', ...client, '-C']), {
-			stdio: 'ignore',
-			timeout: 2000,
-		});
-	} catch (error) {
-		log.warn(
-			'display-popup -C failed',
-			error instanceof Error ? error : undefined,
-		);
-	}
+export function closePopupFd(fd: number): void {
+	close(fd, () => {
+		// Nothing more to do with a terminal that is going away.
+	});
+}
+
+// tmux takes whichever popup is on the client off it when a -C arrives, so
+// one that arrives after the next popup opened would close that one instead.
+let closesOnClient = Promise.resolve();
+
+/**
+ * Asks tmux to take the popup off the client, without waiting for it: the
+ * TUI quits right after, and `PopupTerminal.closed` says when it is gone.
+ */
+function closePopupOnClient(client: string[]): void {
+	const closing = runProcess(
+		'tmux',
+		tmuxArgv(['display-popup', ...client, '-C']),
+		{timeoutMs: 2000},
+	).then(result => {
+		if (!succeeded(result))
+			log.warn(`display-popup -C failed: ${processFailure(result)}`);
+	});
+	closesOnClient = closesOnClient.then(async () => closing);
+}
+
+/** Resolves once every popup close sent so far has reached tmux. */
+export async function popupClosesLanded(): Promise<void> {
+	await closesOnClient;
 }
 
 export function killPopupShell(shellPid: number) {
@@ -236,31 +267,27 @@ export async function openPopupTerminal(
 	size: PopupSize,
 	client: string[] = [],
 ): Promise<PopupTerminal | undefined> {
-	const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-popup-'));
+	await popupClosesLanded();
+	const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-popup-'));
 	const readyPath = path.join(dir, 'ready');
 	let isPopupOpen = true;
-	const closed = new Promise<void>(resolve => {
-		const popup = spawn(
-			'tmux',
-			tmuxArgv(
-				buildDisplayPopupArgs({readyPath, size, ownerPid: process.pid, client}),
-			),
-			{stdio: 'ignore'},
-		);
-		popup.on('error', error => {
-			log.warn('display-popup failed', error);
-			isPopupOpen = false;
-			resolve();
-		});
-		popup.on('exit', () => {
-			isPopupOpen = false;
-			resolve();
-		});
+	const args = buildDisplayPopupArgs({
+		readyPath,
+		size,
+		ownerPid: process.pid,
+		client,
 	});
+	const closed = runProcess('tmux', tmuxArgv(args), {output: 'ignore'}).then(
+		popup => {
+			if (neverStarted(popup))
+				log.warn('display-popup failed', new ProcessError('tmux', args, popup));
+			isPopupOpen = false;
+		},
+	);
 
 	try {
 		const ready = await waitForPopupReady(dir, readyPath, closed, () => {
-			execFile('tmux', tmuxArgv(['display-popup', ...client, '-C']));
+			closePopupOnClient(client);
 		});
 		if (!ready) return undefined;
 		const [pid, ttyPath = ''] = ready.split(' ');
@@ -269,7 +296,7 @@ export async function openPopupTerminal(
 		let output: tty.WriteStream;
 		let outputFd: number;
 		try {
-			({input, output, outputFd} = openPopupTtyStreams(ttyPath));
+			({input, output, outputFd} = await openPopupTtyStreams(ttyPath));
 		} catch (error) {
 			log.warn(
 				'Could not open the popup terminal',
@@ -285,12 +312,7 @@ export async function openPopupTerminal(
 			output,
 			closed,
 			dismiss() {
-				if (isPopupOpen)
-					execFile(
-						'tmux',
-						tmuxArgv(['display-popup', ...client, '-C']),
-						() => {},
-					);
+				if (isPopupOpen) closePopupOnClient(client);
 			},
 			close() {
 				if (isClosing) return;
@@ -300,7 +322,7 @@ export async function openPopupTerminal(
 				// Bun's tty.WriteStream writes through a dup of the fd and destroy()
 				// closes only the dup. Left open, the popup's pty never sees EOF,
 				// so tmux keeps the blank popup up and it swallows the client's keys.
-				closeSync(outputFd);
+				closePopupFd(outputFd);
 				killPopupShell(shellPid);
 				// The input fd stays open too while Bun has a read pending on it,
 				// and only a hangup ends that read, so tmux has to close the popup.
@@ -308,6 +330,6 @@ export async function openPopupTerminal(
 			},
 		};
 	} finally {
-		rmSync(dir, {recursive: true, force: true});
+		await rm(dir, {recursive: true, force: true});
 	}
 }

@@ -1,8 +1,8 @@
 import {useKeyboard} from '@opentui/react';
 import {textAttributes, terminalColor, dimText} from '../tui-style.ts';
-import {execFile} from 'node:child_process';
 import {useEffect, useMemo, useState} from 'react';
 
+import {commandFailedMessage, runProcess, succeeded} from '../subprocess.ts';
 import {handleTextViewerKey} from './text-viewer-keys.ts';
 import {toViewerLines} from './text-viewer-lines.ts';
 
@@ -43,12 +43,14 @@ export default function TextViewer({
 			return;
 		}
 
-		execFile(
-			command,
-			args,
-			{encoding: 'utf8', maxBuffer: 16 * 1024 * 1024},
-			(error, stdout, stderr) => {
-				setOutput(error ? stderr || error.message : stdout);
+		void runProcess(command, args, {maxOutputBytes: 16 * 1024 * 1024}).then(
+			result => {
+				setOutput(
+					succeeded(result)
+						? result.stdout
+						: ('stderr' in result && result.stderr) ||
+								commandFailedMessage(command, args, result),
+				);
 			},
 		);
 	}, [argv]);

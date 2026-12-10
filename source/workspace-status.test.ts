@@ -3,7 +3,6 @@ import {Buffer} from 'node:buffer';
 import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
@@ -36,6 +35,7 @@ import {
 } from './claude-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {SpaceData} from './types.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 /**
  * The rail's statuses over tmux: agent sessions named by `session`, of which
@@ -79,10 +79,10 @@ function railStatuses(
 	return new WorkspaceStatuses('repo', runtime, claudeStatus);
 }
 
-function setup() {
+async function setup() {
 	const oldSocket = process.env['PAPPARDELLE_TMUX_SOCKET'];
 	process.env['PAPPARDELLE_TMUX_SOCKET'] = 'test-status';
-	const state = testState();
+	const state = await testState();
 	const {claudeStatus, programStatus} = state.daos;
 	teardown(() => {
 		if (oldSocket === undefined)
@@ -94,12 +94,12 @@ function setup() {
 	const status = railStatuses(programStatus, claudeStatus, {
 		session: key => `claude-repo-${key}`,
 		listed: ['TASK-1', 'main'],
-		async run() {
+		run: answering(async () => {
 			queries++;
 			return ['claude-repo-TASK-1', 'claude-repo-main']
 				.map(session => `${session}\t1\t%1\t${paneOutput}`)
 				.join('\n');
-		},
+		}),
 	});
 	const writeHook = async (
 		status: ClaudeStatus,
@@ -180,7 +180,7 @@ test('hook mapping preserves question and compaction semantics without implying 
 
 for (const exit of ['exitPane', 'exitPaneWithoutPid'] as const) {
 	test(`dead panes remove active records immediately while retaining done and error (${exit})`, async () => {
-		const h = setup();
+		const h = await setup();
 		await h.writeHook('waiting_for_input');
 		await h.writeOsc({status: 'working', app: 'fixture'});
 		h[exit]();
@@ -199,7 +199,7 @@ for (const exit of ['exitPane', 'exitPaneWithoutPid'] as const) {
 }
 
 test('persisted status cannot inject invalid fields or contradict its records', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.writeHook('waiting_for_input');
 	for (const change of [
 		(snapshot: ProgramStatusSnapshot) => {
@@ -221,7 +221,7 @@ test('persisted status cannot inject invalid fields or contradict its records', 
 });
 
 test('native records remain authoritative past ten minutes and through conflicting hook writes and clear', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.writeHook('processing');
 	expect(await readField(h.status, 'TASK-1', 'source')).toBe('hook');
 	await h.writeOsc(
@@ -243,7 +243,7 @@ test('native records remain authoritative past ten minutes and through conflicti
 });
 
 test('query alone leaves hooks active and matching hook details do not cross app, record or state', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.writeHook('running_tool', 'Bash');
 	await h.writeOsc({status: 'unknown'}, {authoritative: false});
 	expect(await h.status.read('TASK-1')).toMatchObject({
@@ -264,7 +264,7 @@ test('query alone leaves hooks active and matching hook details do not cross app
 });
 
 test('new pane identities reject late old snapshots and same keys in other repositories', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.writeHook('waiting_for_input');
 	await h.writeOsc({status: 'error'});
 	h.replacePane();
@@ -277,7 +277,7 @@ test('new pane identities reject late old snapshots and same keys in other repos
 });
 
 test('main workspace OSC uses its session key while the hook uses its status key', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.writeHook('waiting_for_input', undefined, Date.now(), 'repo-main');
 	await h.writeOsc({status: 'working', app: 'claude-code'}, {key: 'main'});
 	expect(await h.status.read('repo-main', 'main')).toMatchObject({
@@ -287,7 +287,7 @@ test('main workspace OSC uses its session key while the hook uses its status key
 });
 
 test('both status sources trigger resolved updates and closing cancels queued publications', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.status.read('TASK-1');
 	const batches: Array<ReadonlyMap<string, ProgramStatusInfo>> = [];
 	let published: () => void = () => {};
@@ -321,7 +321,7 @@ test('both status sources trigger resolved updates and closing cancels queued pu
 }, 5000);
 
 test('known native updates avoid discovery while full reads reconcile generations', async () => {
-	const h = setup();
+	const h = await setup();
 	await h.writeOsc({status: 'working', app: 'fixture'});
 	await h.status.read('TASK-1');
 	const latest = new Map<string, ProgramStatusInfo>();
@@ -355,7 +355,7 @@ test('known native updates avoid discovery while full reads reconcile generation
 });
 
 test('hook bursts reach only relevant workspaces and preserve the final question tool', async () => {
-	const h = setup();
+	const h = await setup();
 	const latest = new Map<string, ProgramStatusInfo>();
 	const stop = h.status.watch(
 		updates => {
@@ -396,7 +396,7 @@ test('hook bursts reach only relevant workspaces and preserve the final question
 });
 
 test('main snapshot events retain their UI alias and revoked leases trigger discovery', async () => {
-	const h = setup();
+	const h = await setup();
 	const file = await h.writeOsc({status: 'working'}, {key: 'main'});
 	await h.status.read('repo-main', 'main');
 	const latest = new Map<string, ProgramStatusInfo>();
@@ -421,7 +421,7 @@ test('main snapshot events retain their UI alias and revoked leases trigger disc
 });
 
 test('a refresh locates every space with one tmux call and pipes only unmonitored live panes', async () => {
-	const {state} = setup();
+	const {state} = await setup();
 	const keys = Array.from({length: 11}, (_, i) => `TASK-${i + 1}`);
 	const piped = new Set([...keys.slice(1), 'main']);
 	const calls: string[][] = [];
@@ -442,10 +442,10 @@ test('a refresh locates every space with one tmux call and pipes only unmonitore
 		{
 			session: key => `agent-${key}`,
 			listed: [...keys, 'main'],
-			async run(args) {
+			run: answering(async args => {
 				calls.push(args);
 				return args.includes('list-panes') ? listing() : '';
-			},
+			}),
 		},
 	);
 	let spaces: SpaceData[] = [];
@@ -502,7 +502,7 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 	const programStatus: ProgramStatusDao = {
 		attach,
 		monitor: attach,
-		monitored: () => true,
+		monitored: async () => true,
 		async read(key, pane) {
 			if (holdNextRead) {
 				holdNextRead = false;
@@ -531,7 +531,7 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 		{
 			session: key => key,
 			listed: ['TASK-1'],
-			run: async () => 'TASK-1\t1\t\t%1\t12\t0\t1\t12.first',
+			run: answering(async () => 'TASK-1\t1\t\t%1\t12\t0\t1\t12.first'),
 		},
 	);
 	await statuses.read('TASK-1');
@@ -554,13 +554,11 @@ test('a watched read that a newer attach overtook reads the newer pane, and atta
 	expect(attached).toStrictEqual([first, second]);
 });
 
-const monitorCli = fileURLToPath(
-	new URL('program-status-monitor-cli.ts', import.meta.url),
-);
+const monitorCli = path.join(import.meta.dir, 'program-status-monitor-cli.ts');
 
 // A pane's monitor is another process than the rail that shows its status.
 test("a status published by a pane's monitor reaches a watching rail", async () => {
-	const h = setup();
+	const h = await setup();
 	const pane = h.pane();
 	const file = snapshotFile(h.state, {repo: 'repo', key: 'TASK-1', pane});
 	mkdirSync(path.dirname(file), {recursive: true});

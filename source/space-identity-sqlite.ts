@@ -1,7 +1,6 @@
 // Space identities as rows. A row outlives its space, so a key opened again
 // keeps its names, and a closed space can still be named.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import {
 	defaultIdentity,
@@ -26,6 +25,23 @@ type IdentityRow = {
 
 const COLUMNS =
 	'key, worktree_path, tmux_socket, agent_session, companion_session';
+
+// The main checkouts that had .pappardelle.yml when prepareStateDb looked.
+const configuredMains = new Set<string>();
+
+/** Look for main's .pappardelle.yml, which seeding main's identity asks about. */
+export async function findMainConfig(mainRoot: () => string): Promise<void> {
+	let root: string;
+	try {
+		root = mainRoot();
+	} catch {
+		return;
+	}
+
+	if (await Bun.file(path.join(root, '.pappardelle.yml')).exists())
+		configuredMains.add(root);
+	else configuredMains.delete(root);
+}
 
 export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 	constructor(
@@ -57,7 +73,7 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 		}
 	}
 
-	atPath(at: string): SpaceIdentityLookup {
+	async atPath(at: string): Promise<SpaceIdentityLookup> {
 		let identities: SpaceIdentity[];
 		try {
 			// Closed rows are kept forever, and a closed space holds no caller.
@@ -73,7 +89,7 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 			return {kind: 'unreadable', error};
 		}
 
-		const identity = identityAt(at, identities);
+		const identity = await identityAt(at, identities);
 		return identity ? {kind: 'identity', identity} : {kind: 'unknown'};
 	}
 
@@ -151,7 +167,8 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 
 	/**
 	 * Seed main's identity on the first read that finds none, when this
-	 * checkout belongs to the repo and has Pappardelle config or open spaces.
+	 * checkout belongs to the repo and had Pappardelle config when the process
+	 * prepared the database, or has open spaces.
 	 */
 	private ensureMain(state: StateDb): void {
 		const existing = state.db
@@ -170,8 +187,7 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 		}
 
 		if (path.basename(mainRoot) !== this.defaults.repo) return;
-		const hasConfig = fs.existsSync(path.join(mainRoot, '.pappardelle.yml'));
-		if (!hasConfig) {
+		if (!configuredMains.has(mainRoot)) {
 			const hasSpaces = state.db
 				.query<
 					{found: number},

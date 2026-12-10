@@ -1,12 +1,14 @@
+import {createHash} from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {idowIdentities} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
+import type {AgentStateReport} from './agent-state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import type {Job, ScheduleDao} from './schedule.ts';
-import {decodeCursor, encodeCursor} from './space-watch.ts';
+import {decodeCursor, encodeCursor, snapshot} from './space-watch.ts';
 import {parseSuperviseArgs, SuperviseUsageError} from './supervise-args.ts';
 import {runSuperviseCommand, type WatchResult} from './supervise-command.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
@@ -105,7 +107,7 @@ function spaces(
 			'repo',
 			() => identified ?? Object.keys(screens),
 		),
-		resolveKey: raw => (/^\d+$/.test(raw) ? `STA-${raw}` : raw),
+		resolveKey: async raw => (/^\d+$/.test(raw) ? `STA-${raw}` : raw),
 		readHook: async key => hooks[key] ?? {status: 'unknown'},
 		readSnapshot: async () => null,
 		runner,
@@ -245,6 +247,28 @@ test('named spaces only, and a space in the cursor that closed reports no_sessio
 	h.screens['STA-3'] = question;
 	const named = await h.watch('STA-1', '--until', 'question', '--timeout', '1');
 	expect(named.result).toBe('timed_out');
+});
+
+// A cursor handed out before an update comes back to the install after it.
+test('a prompt is fingerprinted by the first 8 hex of the sha256 of its JSON', () => {
+	const report: AgentStateReport = {
+		key: 'STA-1',
+		state: 'dialog',
+		app: null,
+		status: null,
+		permission: null,
+		question: null,
+		usageLimit: null,
+		codexDialog: null,
+		agyDialog: 'trust',
+		composer: null,
+		screen: '',
+	};
+	const fingerprint = createHash('sha256')
+		.update(JSON.stringify(['trust']))
+		.digest('hex')
+		.slice(0, 8);
+	expect(snapshot([report])).toStrictEqual({'STA-1': `dialog:${fingerprint}`});
 });
 
 test('the cursor survives a round trip and junk is refused', () => {

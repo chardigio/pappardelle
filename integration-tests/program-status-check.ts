@@ -3,9 +3,9 @@ import {Buffer} from 'node:buffer';
 import {execFileSync} from 'node:child_process';
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {DEFAULT_RESOLVED_AGENT_PROFILE, getRepoName} from '../source/config.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	agentStartPolicy,
 	ensureAgentSession,
@@ -32,6 +32,7 @@ const key = 'STATUS-TS';
 const session = sessionNamesFor(key, repo).agent;
 const launchMarker = path.join(harness.root, 'launch-marker');
 // The launch names the space's agent-sessions file, which the stores place.
+await prepareStateDb({stateDir: harness.stateDir});
 const daos = createStateDaos({repo, stateDir: harness.stateDir});
 initTmuxState(daos);
 // As idow records the space before it starts the space's sessions.
@@ -59,7 +60,7 @@ try {
 				fixtureArgs[fixtureArgs.indexOf(';') - 4] =
 					`printf '%s' launched > ${shellQuoteStatus(launchMarker)}`;
 			}
-			return harness.tmux(fixtureArgs);
+			return harness.tmuxCall(fixtureArgs);
 		},
 	);
 	assert.deepEqual(launched, {kind: 'started'});
@@ -114,7 +115,7 @@ try {
 		'?',
 	);
 	await harness.writeHook(key, 'error');
-	await delay(150);
+	await Bun.sleep(150);
 	await harness.expect(
 		'blocked',
 		'conflicting hook cannot replace native child',
@@ -141,7 +142,7 @@ try {
 	await harness.emit(session, 'state=error:app=fixture');
 	await harness.expect('error', 'error renders red error indicator', {}, '✗');
 	await harness.raw(session, Buffer.from('\x1b[!p\x1b[?1049h\x1b[?1049l'));
-	await delay(100);
+	await Bun.sleep(100);
 	await harness.expect(
 		'error',
 		'DECSTR and alternate screen retain status',
@@ -171,7 +172,7 @@ try {
 		'33',
 	]);
 	const sizeFile = path.join(harness.root, 'size.json');
-	await delay(100);
+	await Bun.sleep(100);
 	await harness.type(session, JSON.stringify({size: sizeFile}));
 	await untilSeen(
 		() => {
@@ -265,7 +266,7 @@ try {
 	);
 	await harness.programStatus(shellRepo).remove(shellKey);
 	await harness.tmux(['kill-session', '-t', `=${shellSession}`]);
-	await delay(500);
+	await Bun.sleep(500);
 	assert.equal(
 		readdirSync(harness.statusDir(shellRepo)).length,
 		0,

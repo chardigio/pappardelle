@@ -2,10 +2,16 @@
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
 import {dlopen, FFIType} from 'bun:ffi';
-import {spawnSync} from 'node:child_process';
-import {readlinkSync} from 'node:fs';
+import {readlink} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
+import {
+	processFailure,
+	runProcess,
+	runProcessSync,
+	succeeded,
+	type ProcessOutcome,
+} from './subprocess.ts';
 
 const log = createLogger('program-resume');
 
@@ -20,7 +26,7 @@ export type ProcessInfo = {
 export interface ProcessInspector {
 	processes(): Map<number, ProcessInfo>;
 	/** A process's working directory, or undefined when the OS won't say. */
-	cwd(pid: number): string | undefined;
+	cwd(pid: number): Promise<string | undefined>;
 	/** The id of a process's session, or undefined once it has exited. */
 	session(pid: number): number | undefined;
 }
@@ -46,6 +52,9 @@ function loadGetsid(): ((pid: number) => number) | null {
 }
 
 const PS_ATTEMPTS = 3;
+const PS_COLUMNS = 'pid=,ppid=,uid=,lstart=';
+const PS_EVERY_PROCESS = ['-A', '-o', PS_COLUMNS];
+const psEnv = () => ({...process.env, LC_ALL: 'C'});
 const PS_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+?)\s*$/;
 
 export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
@@ -64,39 +73,56 @@ export function parsePsListing(stdout: string): Map<number, ProcessInfo> {
 	return processes;
 }
 
-function lsofCwd(pid: number): string | undefined {
-	const result = spawnSync(
-		'lsof',
-		['-a', '-p', String(pid), '-d', 'cwd', '-Fn'],
-		{
-			encoding: 'utf8',
-		},
-	);
-	if (result.status !== 0) return undefined;
+async function lsofCwd(pid: number): Promise<string | undefined> {
+	const result = await runProcess('lsof', [
+		'-a',
+		'-p',
+		String(pid),
+		'-d',
+		'cwd',
+		'-Fn',
+	]);
+	if (!succeeded(result)) return undefined;
 	const name = result.stdout.split('\n').find(line => line.startsWith('n'));
 	return name?.slice(1) || undefined;
 }
 
+// On Linux CI a listing taken while a pane's terminal was torn down came back
+// empty now and then, which left a hung-up program running, so a failed one
+// is taken again. Undefined means try again.
+function listingAfter(
+	result: ProcessOutcome,
+	attempt: number,
+): Map<number, ProcessInfo> | undefined {
+	if (succeeded(result)) return parsePsListing(result.stdout);
+	log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
+	return attempt === PS_ATTEMPTS ? new Map() : undefined;
+}
+
+async function listProcesses(): Promise<Map<number, ProcessInfo>> {
+	for (let attempt = 1; ; attempt++) {
+		const listing = listingAfter(
+			await runProcess('ps', PS_EVERY_PROCESS, {env: psEnv()}),
+			attempt,
+		);
+		if (listing) return listing;
+	}
+}
+
 export const systemProcesses: ProcessInspector = {
 	processes() {
-		// On Linux CI a listing taken while a pane's terminal was torn down
-		// came back empty now and then, which left a hung-up program running.
 		for (let attempt = 1; ; attempt++) {
-			const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,uid=,lstart='], {
-				encoding: 'utf8',
-				env: {...process.env, LC_ALL: 'C'},
-			});
-			if (result.status === 0) return parsePsListing(result.stdout);
-			log.warn(
-				`ps failed (attempt ${attempt}): status ${result.status}, signal ${result.signal}, ${String(result.error ?? result.stderr.trim())}`,
+			const listing = listingAfter(
+				runProcessSync('ps', PS_EVERY_PROCESS, {env: psEnv()}),
+				attempt,
 			);
-			if (attempt === PS_ATTEMPTS) return new Map();
+			if (listing) return listing;
 		}
 	},
-	cwd(pid) {
+	async cwd(pid) {
 		if (process.platform === 'linux') {
 			try {
-				return readlinkSync(`/proc/${pid}/cwd`);
+				return await readlink(`/proc/${pid}/cwd`);
 			} catch {
 				return undefined;
 			}
@@ -110,6 +136,16 @@ export const systemProcesses: ProcessInspector = {
 	},
 };
 
+/** When `pid` started, as ProcessInfo has it, or undefined when ps did not list it. */
+export async function processStarted(pid: number): Promise<string | undefined> {
+	const result = await runProcess('ps', ['-o', PS_COLUMNS, '-p', String(pid)], {
+		env: psEnv(),
+	});
+	return succeeded(result)
+		? parsePsListing(result.stdout).get(pid)?.started
+		: undefined;
+}
+
 /**
  * Signals every process left in a session, as a closing terminal would. A
  * hangup from the terminal reaches only its foreground job, so an interactive
@@ -120,12 +156,48 @@ export function signalSession(
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
 ): number {
-	const processes = inspector.processes();
+	return signalListed(sessionId, signal, inspector.processes(), {inspector});
+}
+
+/** signalSession's hangup for the TUI, which a blocking ps would freeze. */
+export async function hangUpSession(
+	sessionId: number,
+	send: SendSignal = sendSignal,
+): Promise<number> {
+	return signalListed(sessionId, 'SIGHUP', await listProcesses(), {
+		inspector: systemProcesses,
+		send,
+	});
+}
+
+type SendSignal = (pid: number, signal: NodeJS.Signals) => void;
+
+const sendSignal: SendSignal = (pid, signal) => {
+	process.kill(pid, signal);
+};
+
+function signalListed(
+	sessionId: number,
+	signal: NodeJS.Signals,
+	processes: Map<number, ProcessInfo>,
+	{
+		inspector,
+		send = sendSignal,
+	}: {inspector: ProcessInspector; send?: SendSignal},
+): number {
+	// The terminal hangs up its foreground job when the session's leader exits,
+	// and a shell above that job that has no hangup of its own yet runs what
+	// comes after it: `agent --continue || agent` starts a fresh agent. So
+	// every process is signalled before its children, and the leader last.
+	const order = (pid: number) =>
+		pid === sessionId ? Infinity : (depthBelow(processes, pid, sessionId) ?? 0);
+	const members = [...processes.keys()]
+		.filter(pid => pid !== process.pid && inspector.session(pid) === sessionId)
+		.sort((a, b) => order(a) - order(b));
 	const signalled: number[] = [];
-	for (const pid of processes.keys()) {
-		if (pid === process.pid || inspector.session(pid) !== sessionId) continue;
+	for (const pid of members) {
 		try {
-			process.kill(pid, signal);
+			send(pid, signal);
 			signalled.push(pid);
 		} catch {}
 	}
@@ -215,12 +287,12 @@ export function parseChildForeground(
 	return front ? path.basename(front.comm) : undefined;
 }
 
-export function childForeground(parent: number): string | undefined {
-	const result = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,tpgid=,comm='], {
-		encoding: 'utf8',
-		env: {...process.env, LC_ALL: 'C'},
-	});
-	return result.status === 0
-		? parseChildForeground(result.stdout, parent)
-		: undefined;
+/** The listing parseChildForeground reads, or undefined when ps failed. */
+export async function foregroundListing(): Promise<string | undefined> {
+	const result = await runProcess(
+		'ps',
+		['-A', '-o', 'pid=,ppid=,tpgid=,comm='],
+		{env: {...process.env, LC_ALL: 'C'}},
+	);
+	return succeeded(result) ? result.stdout : undefined;
 }

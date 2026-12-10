@@ -81,7 +81,7 @@ async function main() {
 
 		// Try to load config and match by project
 		try {
-			const config = loadConfig();
+			const config = await loadConfig();
 			const match = matchProfileByProject(config, issue.project.name);
 			if (match) {
 				pass(

@@ -31,17 +31,12 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {getAgentProfile, loadConfigFromPaths} from '../source/config.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 
 requireTmuxGuard();
 
-const scriptsDir = path.resolve(
-	path.dirname(fileURLToPath(import.meta.url)),
-	'..',
-	'scripts',
-);
+const scriptsDir = path.resolve(import.meta.dir, '..', 'scripts');
 const live = !process.argv.includes('--no-live');
 
 let failed = false;
@@ -160,7 +155,7 @@ function resolveViaBash(profile?: string): Resolved {
 	) as Resolved;
 }
 
-function main() {
+async function main() {
 	console.log('claude.model / claude.effort — end-to-end verification');
 	console.log(`Fixture: ${tmpRoot}`);
 
@@ -196,7 +191,10 @@ function main() {
 
 	header('2. getAgentProfile (the resolver the TUI calls)');
 
-	const config = loadConfigFromPaths({homeConfigDir: homeDir, projectDir});
+	const config = await loadConfigFromPaths({
+		homeConfigDir: homeDir,
+		projectDir,
+	});
 	pass('3-layer config loaded and validated by the TS loader');
 
 	// The TS side matches a profile from the issue title rather than by name,
@@ -283,7 +281,7 @@ function main() {
 		);
 
 		// The session starts claude asynchronously; give it a moment to run the shim.
-		execFileSync('sleep', ['1.5']);
+		Bun.sleepSync(1500);
 		const argv = fs.existsSync(argvLog)
 			? (fs.readFileSync(argvLog, 'utf-8').split('\n')[0] ?? '')
 			: '';
@@ -400,7 +398,7 @@ function main() {
 				env: shimEnv,
 			},
 		);
-		execFileSync('sleep', ['4']);
+		Bun.sleepSync(4000);
 
 		const argv = fs.existsSync(argvLog)
 			? (fs.readFileSync(argvLog, 'utf-8').split('\n')[0] ?? '')
@@ -471,7 +469,7 @@ function main() {
 }
 
 try {
-	main();
+	await main();
 } catch (error) {
 	cleanup();
 	throw error;
