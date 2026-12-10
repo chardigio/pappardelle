@@ -2,10 +2,9 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {test, expect} from 'bun:test';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+const here = import.meta.dir;
 // The popup child is a fresh Bun process. This runs one the same way, in a
 // repo configured for beads, and asks which tracker it ended up with.
 function trackerInFreshProcess(bootstrap: boolean): string {
@@ -19,7 +18,7 @@ function trackerInFreshProcess(bootstrap: boolean): string {
 		);
 		const script = [
 			bootstrap
-				? `const {bootstrapRepo} = await import(${JSON.stringify(path.join(here, 'repo-bootstrap.ts'))}); bootstrapRepo();`
+				? `const {bootstrapRepo} = await import(${JSON.stringify(path.join(here, 'repo-bootstrap.ts'))}); await bootstrapRepo();`
 				: '',
 			`const {createIssueTracker} = await import(${JSON.stringify(path.join(here, 'providers', 'index.ts'))});`,
 			'console.log(createIssueTracker().name);',

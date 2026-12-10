@@ -2,8 +2,15 @@ import {expect, test} from 'bun:test';
 import {keyName} from './agent-keys.ts';
 import {memoryRelays} from '../test/helpers/memory-relays.ts';
 import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
+import {idowIdentities, testState} from '../test/helpers/state.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
-import {relayedPrompt, type QuestionRelay} from './question-relays.ts';
+import {
+	relayedPrompt,
+	relayHeader,
+	type QuestionRelay,
+} from './question-relays.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import type {Caller} from './station.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 
@@ -24,6 +31,7 @@ function relay(fields: Partial<QuestionRelay> = {}): QuestionRelay {
 		key: 'STA-1',
 		group: 'r0',
 		header: '1',
+		relayer: 'main',
 		state: {kind: 'open'},
 		createdAt: '2026-11-09T11:59:00.000Z',
 		dialogEndedAt: null,
@@ -157,4 +165,257 @@ test('a relay whose sous-chef dialog closed long ago is no longer guarded', asyn
 		]),
 	);
 	expect(await space.run('answer', 'STA-1', '--option', '1')).toBe(0);
+});
+
+const IDLE = '● Done\n\n❯ ';
+const ASKED = 'Which toppings do you want?';
+const MAIN: Caller = {kind: 'space', key: 'main'};
+const EPIC: Caller = {kind: 'space', key: 'EPIC-7'};
+
+/** The dialog a relayer's agent asks the chef for the space it relayed. */
+const mirror = (key: string, question: string) =>
+	questionScreen({
+		tabs: [relayHeader(key)],
+		question: `${key} asks: ${question}`,
+		options: ['Cheese', 'Olives'],
+	});
+
+const dismissed = (ending: string) =>
+	`[from pappardelle] ${ending}. Your question was dismissed; don't answer it again`;
+
+/**
+ * A repo whose open spaces each show their screen, with `links` recorded from
+ * child to parent, over the real registry, links and relays. Each verb runs
+ * as the caller given, and a group's watcher as the space that relayed it. A
+ * key pressed outside its space's answer lock is recorded as such.
+ */
+async function station(
+	initial: Record<string, string>,
+	links: Record<string, string>,
+) {
+	const screens = {...initial};
+	const {daos} = await testState({
+		spaces: Object.keys(screens).filter(key => key !== 'main'),
+	});
+	for (const [key, parent] of Object.entries(links))
+		await daos.spaceParents.record({key, parent, baseBranch: parent});
+	const pressed: string[][] = [];
+	const notes: string[][] = [];
+	const locked = new Set<string>();
+	let groups = 0;
+	let clock = new Date(2026, 10, 9, 12, 0).getTime();
+	const runner: OuterTmuxRunner = args => {
+		if (args[0] === 'list-sessions') {
+			return {
+				status: 0,
+				stdout: Object.keys(screens)
+					.map(key => `agent-repo-${key}\n`)
+					.join(''),
+			};
+		}
+
+		if (args[0] === 'capture-pane') {
+			const key = /^=agent-repo-(.*):$/.exec(args.at(-1)!)?.[1] ?? '';
+			const screen = screens[key];
+			return screen === undefined
+				? {status: 1, stdout: ''}
+				: {status: 0, stdout: screen};
+		}
+
+		return {status: 1, stdout: ''};
+	};
+
+	const {deps, err} = superviseDeps({
+		identities: idowIdentities('repo', () => Object.keys(screens)),
+		runner,
+		readSnapshot: async () => null,
+		readHookState: async () => ({kind: 'none'}),
+		now: () => new Date(clock),
+		async sleep(ms) {
+			clock += ms;
+		},
+		async waitForStatusChange(ms) {
+			clock += ms;
+		},
+		async withAnswerLock(key, task) {
+			locked.add(key);
+			try {
+				return await task();
+			} finally {
+				locked.delete(key);
+			}
+		},
+		async sendKeys(key, keys) {
+			pressed.push([
+				locked.has(key) ? key : `${key}, outside its answer lock`,
+				...keys.map(name => keyName(name)),
+			]);
+			// The agent takes the key: its prompt is gone.
+			screens[key] = IDLE;
+			return 'sent';
+		},
+		async send(key, text) {
+			notes.push([key, text]);
+			return 'sent';
+		},
+		relays: () => daos.questionRelays,
+		newRelayGroup: () => `r${++groups}`,
+		spawnRelayWatch() {},
+		stations: () => readStations(daos),
+	});
+	const run = async (caller: Caller, ...argv: string[]) =>
+		runSuperviseCommand(argv, {...deps, caller});
+	return {
+		screens,
+		pressed,
+		notes,
+		err,
+		relays: daos.questionRelays,
+		async opens(key: string, screen: string) {
+			await daos.registry.add(key);
+			screens[key] = screen;
+		},
+		run,
+		/** The detached watcher of `group`, started by `relayer`'s relay. */
+		watch: async (relayer: Caller, group: string) =>
+			run(relayer, 'relay', '--watch', group),
+	};
+}
+
+/**
+ * KID-8 asks; its parent EPIC-7 relays it (r1) and asks in its own dialog;
+ * main relays EPIC-7 (r2) and asks the chef.
+ */
+async function chain() {
+	const s = await station(
+		{main: IDLE, 'EPIC-7': IDLE, 'KID-8': toppings},
+		{'KID-8': 'EPIC-7'},
+	);
+	expect(await s.run(EPIC, 'relay', 'KID-8')).toBe(0);
+	s.screens['EPIC-7'] = mirror('KID-8', ASKED);
+	expect(await s.run(MAIN, 'relay', 'EPIC-7')).toBe(0);
+	s.screens['main'] = mirror('EPIC-7', `KID-8 asks: ${ASKED}`);
+	return s;
+}
+
+test("a child's prompt the chef answered in the child dismisses the parent's dialog, then main's, each told by its own watcher", async () => {
+	const s = await chain();
+	s.screens['KID-8'] = IDLE;
+	await s.watch(EPIC, 'r1');
+	expect(s.pressed).toStrictEqual([['EPIC-7', 'Escape']]);
+	expect(s.notes).toStrictEqual([
+		['EPIC-7', dismissed('KID-8 closed in the space')],
+	]);
+
+	await s.watch(MAIN, 'r2');
+	expect(s.pressed).toStrictEqual([
+		['EPIC-7', 'Escape'],
+		['main', 'Escape'],
+	]);
+	expect(s.notes.at(-1)).toStrictEqual([
+		'main',
+		dismissed('EPIC-7 closed in the space'),
+	]);
+	expect(s.relays.list()).toStrictEqual([]);
+});
+
+test("a child answered in its own space refuses its parent's later answer, and the parent's dialog answered there refuses main's", async () => {
+	const s = await chain();
+	s.screens['KID-8'] = IDLE;
+	// The chef also picks in the parent's dialog before its watcher got to it.
+	s.screens['EPIC-7'] = IDLE;
+	expect(await s.run(EPIC, 'answer', 'KID-8', '--option', '1')).toBe(1);
+	expect(s.err.at(-1)).toBe(
+		'The prompt you relayed from KID-8 closed in the space; nothing was pressed. Drop that relay',
+	);
+	s.screens['main'] = IDLE;
+	expect(await s.run(MAIN, 'answer', 'EPIC-7', '--option', '1')).toBe(1);
+	expect(s.err.at(-1)).toBe(
+		'The prompt you relayed from EPIC-7 closed in the space; nothing was pressed. Drop that relay',
+	);
+
+	// Each relayer was told by its refusal: its watcher adds no note or key.
+	await s.watch(EPIC, 'r1');
+	await s.watch(MAIN, 'r2');
+	expect(s.pressed).toStrictEqual([]);
+	expect(s.notes).toStrictEqual([]);
+});
+
+test("the chef's answer in main's dialog goes down the chain, one press in each space", async () => {
+	const s = await chain();
+	s.screens['main'] = IDLE;
+	expect(await s.run(MAIN, 'answer', 'EPIC-7', '--option', '1')).toBe(0);
+	expect(await s.run(EPIC, 'answer', 'KID-8', '--option', '1')).toBe(0);
+	await s.watch(EPIC, 'r1');
+	await s.watch(MAIN, 'r2');
+	expect(s.pressed).toStrictEqual([
+		['EPIC-7', '1'],
+		['KID-8', '1'],
+	]);
+	expect(s.notes).toStrictEqual([]);
+});
+
+/**
+ * KID-8 asks while its parent EPIC-7 is closed; main relays it (r1) and asks
+ * the chef; then EPIC-7 reopens and supervises KID-8 again.
+ */
+async function orphaned() {
+	const s = await station({main: IDLE, 'KID-8': toppings}, {'KID-8': 'EPIC-7'});
+	expect(await s.run(MAIN, 'relay', 'KID-8')).toBe(0);
+	s.screens['main'] = mirror('KID-8', ASKED);
+	await s.opens('EPIC-7', IDLE);
+	return s;
+}
+
+test("a relay main recorded while the child's parent was closed stays main's once the parent reopens", async () => {
+	const answered = await orphaned();
+	answered.screens['main'] = IDLE;
+	expect(await answered.run(MAIN, 'answer', 'KID-8', '--option', '1')).toBe(0);
+	expect(answered.pressed).toStrictEqual([['KID-8', '1']]);
+
+	// Answered in the child instead: the dialog to dismiss is main's, not one
+	// of the parent that now supervises the child.
+	const dismissedInMain = await orphaned();
+	dismissedInMain.screens['KID-8'] = IDLE;
+	await dismissedInMain.watch(MAIN, 'r1');
+	expect(dismissedInMain.pressed).toStrictEqual([['main', 'Escape']]);
+	expect(dismissedInMain.notes).toStrictEqual([
+		['main', dismissed('KID-8 closed in the space')],
+	]);
+});
+
+test("the reopened parent's answer to a child main relayed leaves the relay to main's watcher, which dismisses main's dialog", async () => {
+	const s = await orphaned();
+	expect(await s.run(EPIC, 'answer', 'KID-8', '--option', '1')).toBe(0);
+	expect(s.relays.get('KID-8')?.state).toStrictEqual({kind: 'open'});
+	await s.watch(MAIN, 'r1');
+	expect(s.pressed).toStrictEqual([
+		['KID-8', '1'],
+		['main', 'Escape'],
+	]);
+	expect(s.notes).toStrictEqual([
+		['main', dismissed('KID-8 closed in the space')],
+	]);
+});
+
+test("main's answer to a relay that ended after the reopened parent answered says the prompt closed, once", async () => {
+	const s = await orphaned();
+	expect(await s.run(EPIC, 'answer', 'KID-8', '--option', '1')).toBe(0);
+	// Main's watcher saw the prompt end in KID-8; its note hasn't reached main.
+	await s.relays.transition(s.relays.get('KID-8')!, {
+		kind: 'resolved',
+		outcome: 'closed',
+		told: false,
+	});
+	expect(await s.run(MAIN, 'answer', 'KID-8', '--option', '1')).toBe(1);
+	expect(s.err.at(-1)).toBe(
+		'The prompt you relayed from KID-8 closed in the space; nothing was pressed. Drop that relay',
+	);
+	expect(s.relays.get('KID-8')?.state).toStrictEqual({
+		kind: 'resolved',
+		outcome: 'closed',
+		told: true,
+	});
+	// Told once: KID-8's prompts are its parent's again.
+	expect(await s.run(MAIN, 'answer', 'KID-8', '--option', '1')).toBe(3);
 });

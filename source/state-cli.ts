@@ -15,7 +15,6 @@ import {
 import {
 	checkAgentProfile,
 	getDefaultHomeConfigDir,
-	getMainRepoRoot,
 	loadConfigFromPaths,
 	readConfig,
 	resolveBackend,
@@ -26,12 +25,17 @@ import {
 import {backendNameOrExit} from './backend.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {lastRunAgentProfile} from './space-state.ts';
-import {createStateDaos} from './state-daos.ts';
+import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
-import {DEFAULT_STATE_DIR, stateDbPath} from './state-db.ts';
-import {openImportedStateDb} from './state-import.ts';
+import {stateDbPath} from './state-db.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
+
+async function preparedDaos(repo: string): Promise<StateDaos> {
+	await prepareStateDb();
+	return createStateDaos({repo});
+}
 
 function usage(message: string): number {
 	console.error(`pappardelle --internal-state: ${message}`);
@@ -39,13 +43,14 @@ function usage(message: string): number {
 }
 
 /** The config layers idow reads: `--project-root` is the checkout it runs for, `--main-root` the main checkout it falls back to. */
-function idowConfigPaths<Extra extends string>(
+function idowConfigPaths<Extra extends string, Flag extends string = never>(
 	args: string[],
 	extra: readonly Extra[] = [],
+	flags: readonly Flag[] = [],
 ): {
 	paths: ConfigPaths | undefined;
 	positionals: string[];
-	values: Partial<Record<Extra, string>>;
+	values: Partial<Record<Extra, string> & Record<Flag, boolean>>;
 } {
 	const {values, positionals} = parseArgs({
 		args,
@@ -54,6 +59,7 @@ function idowConfigPaths<Extra extends string>(
 			'project-root': {type: 'string'},
 			'main-root': {type: 'string'},
 			...Object.fromEntries(extra.map(name => [name, {type: 'string'}])),
+			...Object.fromEntries(flags.map(name => [name, {type: 'boolean'}])),
 		},
 	});
 	const projectDir = values['project-root'];
@@ -68,7 +74,7 @@ function idowConfigPaths<Extra extends string>(
 					}
 				: undefined,
 		positionals,
-		values: values as Partial<Record<Extra, string>>,
+		values: values as Partial<Record<Extra, string> & Record<Flag, boolean>>,
 	};
 }
 
@@ -82,7 +88,8 @@ const verbs: Record<string, Verb> = {
 	 * `--created-issue` says this run created the space's issue,
 	 * `--profile <name>` is the profile the space was created or reopened with,
 	 * `--title=<title>` is the issue's title as idow read it from the tracker,
-	 * and `--fresh` says the space's key has no earlier conversation to resume.
+	 * `--fresh` says the space's key has no earlier conversation to resume,
+	 * and `--line-cook` marks the space a line cook.
 	 */
 	async 'prepare-space'(args) {
 		const {values, positionals} = parseArgs({
@@ -99,6 +106,7 @@ const verbs: Record<string, Verb> = {
 				profile: {type: 'string'},
 				title: {type: 'string'},
 				fresh: {type: 'boolean'},
+				'line-cook': {type: 'boolean'},
 			},
 		});
 		const [key] = positionals;
@@ -110,7 +118,7 @@ const verbs: Record<string, Verb> = {
 		const owner = Number(values.owner);
 		if (values.register && (!Number.isInteger(owner) || owner <= 0))
 			return usage('prepare-space: --register needs --owner <pid>');
-		const daos = createStateDaos({repo});
+		const daos = await preparedDaos(repo);
 		// A registered key must always have an identity, so it is written first.
 		await daos.spaceIdentities.record(
 			newSpaceIdentity({
@@ -137,6 +145,7 @@ const verbs: Record<string, Verb> = {
 		const patch = {
 			...(values.profile === undefined ? {} : {profile: values.profile}),
 			...(values.title === undefined ? {} : {issueTitle: values.title}),
+			...(values['line-cook'] ? {lineCook: true} : {}),
 		};
 		if (Object.keys(patch).length > 0) await daos.spaceState.write(key, patch);
 
@@ -164,7 +173,8 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'launch-agent needs --repo <name>, --agent-profile <name> and one space key',
 			);
-		await createStateDaos({repo}).spaceState.write(key, {
+		const daos = await preparedDaos(repo);
+		await daos.spaceState.write(key, {
 			agentProfile: {name, isClaude: values.claude === true},
 		});
 		return 0;
@@ -174,7 +184,7 @@ const verbs: Record<string, Verb> = {
 	 * Where the space's worktree is: the one stored for it, else where a new
 	 * space's goes. idow creates it there.
 	 */
-	'worktree-path'(args) {
+	async 'worktree-path'(args) {
 		const {values, positionals} = parseArgs({
 			args,
 			allowPositionals: true,
@@ -184,12 +194,8 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !key || positionals.length !== 1)
 			return usage('worktree-path needs --repo <name> and one space key');
-		const lookup = spaceWorktreePath(
-			createStateDaos({repo}).spaceIdentities,
-			homedir(),
-			repo,
-			key,
-		);
+		const {spaceIdentities} = await preparedDaos(repo);
+		const lookup = spaceWorktreePath(spaceIdentities, homedir(), repo, key);
 		if (lookup.kind === 'unreadable') throw lookup.error;
 		console.log(lookup.path);
 		return 0;
@@ -219,12 +225,14 @@ const verbs: Record<string, Verb> = {
 		);
 		const {defaultSpaceCommandDeps, runSpaceCommand} =
 			await import('./space-command.ts');
+		await prepareStateDb();
 		return runSpaceCommand(
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
 				repo,
-				resolveKey: key => key,
-				backendName: () => backendNameOrExit(resolveBackend(process.env)),
+				resolveKey: async key => key,
+				backendName: async () =>
+					backendNameOrExit(await resolveBackend(process.env)),
 			}),
 		);
 	},
@@ -234,14 +242,14 @@ const verbs: Record<string, Verb> = {
 	 * config layers idow reads: `--project-root <dir>` is the checkout idow
 	 * runs for and `--main-root <dir>` the main checkout it falls back to.
 	 */
-	'check-agent-profile'(args) {
+	async 'check-agent-profile'(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		const [name] = positionals;
 		if (!paths || !name || positionals.length !== 1)
 			return usage(
 				'check-agent-profile needs --project-root <dir>, --main-root <dir> and one agent profile name',
 			);
-		const config = loadConfigFromPaths(paths);
+		const config = await loadConfigFromPaths(paths);
 		const check = checkAgentProfile(config, name);
 		if (check.kind === 'known') return 0;
 		console.error(unknownAgentProfileMessage(name, check.names));
@@ -249,29 +257,39 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * The agent profile idow relaunches an existing space's agent on, as JSON:
-	 * the ResumeAgentProfile `kind` and its fields, with `name` the agent
-	 * profile to launch. `--profile` is the
-	 * workspace profile idow selected. Takes the same roots as
-	 * `check-agent-profile`.
+	 * The agent profile idow launches a space's agent on, as JSON: the
+	 * ResumeAgentProfile `kind` and its fields, with `name` the agent profile
+	 * to launch. `--profile` is the workspace profile idow selected.
+	 * `--line-cook` says this open marks the space a line cook, which idow
+	 * records only later, and `--created-issue` that this run created the
+	 * space's issue, so nothing its key last ran is the space's. Takes the same
+	 * roots as `check-agent-profile`.
 	 */
-	'resume-agent-profile'(args) {
-		const {paths, positionals, values} = idowConfigPaths(args, [
-			'repo',
-			'profile',
-		]);
+	async 'resume-agent-profile'(args) {
+		const {paths, positionals, values} = idowConfigPaths(
+			args,
+			['repo', 'profile'],
+			['line-cook', 'created-issue'],
+		);
 		const [key] = positionals;
 		const {repo, profile} = values;
 		if (!paths || !repo || !profile || !key || positionals.length !== 1)
 			return usage(
 				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
 			);
-		const config = loadConfigFromPaths(paths);
-		const lastRun = lastRunAgentProfile(key, createStateDaos({repo}));
+		const config = await loadConfigFromPaths(paths);
+		const daos = await preparedDaos(repo);
+		const lastRun = lastRunAgentProfile(key, daos);
 		if (lastRun.kind === 'unreadable') throw lastRun.error;
 		const resume = resumeAgentProfile(config, key, {
-			lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
+			lastRun:
+				lastRun.kind === 'last-run' && !values['created-issue']
+					? lastRun.name
+					: undefined,
 			profile,
+			lineCook:
+				values['line-cook'] === true ||
+				daos.spaceState.read(key)?.lineCook === true,
 		});
 		const {profile: launched, ...facts} = resume;
 		console.log(JSON.stringify({...facts, name: launched.name}));
@@ -283,13 +301,13 @@ const verbs: Record<string, Verb> = {
 	 * TUI runs, so idow refuses the same configs. Takes the same roots as
 	 * `check-agent-profile`.
 	 */
-	'check-config'(args) {
+	async 'check-config'(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage(
 				'check-config needs --project-root <dir> and --main-root <dir>',
 			);
-		const load = readConfig(paths);
+		const load = await readConfig(paths);
 		if (load.kind !== 'invalid') return 0;
 		console.error(`Error: ${formatConfigErrors(load.errors)}`);
 		return 1;
@@ -300,11 +318,11 @@ const verbs: Record<string, Verb> = {
 	 * the layers `check-config` reads. A layer that fails to parse is left out,
 	 * so the home layer's choice still holds.
 	 */
-	backend(args) {
+	async backend(args) {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		console.log(backendNameOrExit(resolveBackend(process.env, paths)));
+		console.log(backendNameOrExit(await resolveBackend(process.env, paths)));
 		return 0;
 	},
 
@@ -318,7 +336,8 @@ const verbs: Record<string, Verb> = {
 		const [issueKey] = positionals;
 		if (!values.repo || !issueKey || positionals.length !== 1)
 			return usage('highlight needs --repo <name> and one issue key');
-		await createStateDaos({repo: values.repo}).highlight.request({
+		const {highlight} = await preparedDaos(values.repo);
+		await highlight.request({
 			issueKey,
 			focus: values.focus === true,
 		});
@@ -330,18 +349,14 @@ const verbs: Record<string, Verb> = {
 	 * importing the JSON state beside the default one the first time. For
 	 * install.sh and the hooks' tests.
 	 */
-	migrate(args) {
+	async migrate(args) {
 		const {positionals} = parseArgs({args, allowPositionals: true});
 		if (positionals.length > 1)
 			return usage('migrate takes at most one database path');
 		const dbPath = positionals[0] ?? stateDbPath();
-		try {
-			openImportedStateDb(dbPath, DEFAULT_STATE_DIR, {
-				home: homedir(),
-				socket: statusSocket(),
-				mainRoot: getMainRepoRoot,
-			});
-		} catch (error) {
+		const preparation = await prepareStateDb({dbPath});
+		if (preparation.kind === 'failed') {
+			const {error} = preparation;
 			// SQLite's errors leave out the path, and install.sh no longer knows it.
 			throw new Error(
 				`${dbPath}: ${error instanceof Error ? error.message : String(error)}`,

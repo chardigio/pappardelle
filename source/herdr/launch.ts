@@ -6,8 +6,8 @@
 // handed to a herdr client showing it. A second `pappardelle` in the same repo
 // finds the workspace by its label instead of stacking a duplicate beside it.
 
-import {spawn, spawnSync} from 'node:child_process';
 import type {Failed} from '../backend-port.ts';
+import {processFailure, runProcessSync, startDetached} from '../subprocess.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	describeFailure,
@@ -228,10 +228,7 @@ export function herdrServerStarter({
 	rpc,
 	env,
 	now = Date.now,
-	sleep = async ms =>
-		new Promise(resolve => {
-			setTimeout(resolve, ms);
-		}),
+	sleep = Bun.sleep,
 }: {
 	session: string | null;
 	rpc: HerdrRpc;
@@ -242,31 +239,22 @@ export function herdrServerStarter({
 }): () => Promise<ServerStart> {
 	return async () => {
 		const sessionArgs = session ? ['--session', session] : [];
-		const spawned = await new Promise<ServerStart>(resolve => {
-			const server = spawn('herdr', [...sessionArgs, 'server'], {
-				detached: true,
-				stdio: 'ignore',
-				env: serverEnv(env),
-			});
-			server.once('error', (error: NodeJS.ErrnoException) => {
-				resolve(
-					error.code === 'ENOENT'
-						? {kind: 'not-installed'}
-						: {kind: 'failed', reason: `herdr server: ${error.message}`},
-				);
-			});
-			server.once('spawn', () => {
-				server.unref();
-				resolve({kind: 'started'});
-			});
+		const server = startDetached('herdr', [...sessionArgs, 'server'], {
+			env: serverEnv(env),
 		});
-		if (spawned.kind !== 'started') return spawned;
+		if (server.kind === 'not-found') return {kind: 'not-installed'};
+		if (server.kind === 'spawn-failed') {
+			return {
+				kind: 'failed',
+				reason: `herdr server: ${server.error.message}`,
+			};
+		}
 
 		const deadline = now() + SERVER_START_WAIT_MS;
 		while (now() < deadline) {
 			const answered = await rpc('workspace.list', {});
 			if (answered.ok || answered.failure.kind !== 'server_not_running')
-				return spawned;
+				return {kind: 'started'};
 			await sleep(SERVER_START_POLL_MS);
 		}
 
@@ -283,18 +271,29 @@ export function herdrClient(
 	env: NodeJS.ProcessEnv,
 ): () => ClientExit {
 	return () => {
-		const client = spawnSync('herdr', [], {
-			stdio: 'inherit',
+		const client = runProcessSync('herdr', [], {
+			stdin: 'inherit',
+			output: 'inherit',
 			env: {...env, HERDR_SOCKET_PATH: socket},
 		});
-		if (client.error) {
-			return (client.error as NodeJS.ErrnoException).code === 'ENOENT'
-				? {kind: 'not-installed'}
-				: {kind: 'failed', reason: `herdr: ${client.error.message}`};
-		}
+		switch (client.kind) {
+			case 'exited': {
+				return {kind: 'exited', code: client.code};
+			}
 
-		return client.status === null
-			? {kind: 'failed', reason: `herdr ended by ${client.signal}`}
-			: {kind: 'exited', code: client.status};
+			case 'not-found': {
+				return {kind: 'not-installed'};
+			}
+
+			case 'spawn-failed': {
+				return {kind: 'failed', reason: `herdr: ${client.error.message}`};
+			}
+
+			case 'signaled':
+			case 'timed-out':
+			case 'output-too-large': {
+				return {kind: 'failed', reason: `herdr ${processFailure(client)}`};
+			}
+		}
 	};
 }

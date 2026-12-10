@@ -2,7 +2,6 @@
 // in under a lock, never over a dialog that would take them as an answer, and
 // never over a draft a person is writing. The runtime only types and reads.
 
-import {setTimeout as delay} from 'node:timers/promises';
 import {
 	char,
 	ctrl,
@@ -352,7 +351,7 @@ export async function submitPrompt(
 	const agent: Agent = {
 		runtime,
 		space,
-		sleep: options.sleep ?? delay,
+		sleep: options.sleep ?? Bun.sleep,
 		now: options.now ?? (() => new Date()),
 	};
 	try {
@@ -504,7 +503,7 @@ export async function pressAgentKeys(
 	const agent: Agent = {
 		runtime,
 		space,
-		sleep: options.sleep ?? delay,
+		sleep: options.sleep ?? Bun.sleep,
 		now: options.now ?? (() => new Date()),
 	};
 	let typed: readonly AgentKey[] = keys;

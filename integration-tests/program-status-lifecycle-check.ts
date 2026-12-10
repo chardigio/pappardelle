@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawn, type ChildProcess} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -200,6 +199,7 @@ try {
 		},
 		candidate => candidate === key,
 	);
+	// A full event-loop turn: Bun.sleep(0) resumes before pending timers and I/O.
 	await delay(0);
 	const before = queries;
 	for (let i = 0; i < 3; i++) {
@@ -213,7 +213,7 @@ try {
 	console.log('PASS native watcher updates avoid tmux discovery');
 
 	const callsBefore = readFileSync(calls, 'utf8').length;
-	await delay(LIVENESS_CHECK_MS + 1000);
+	await Bun.sleep(LIVENESS_CHECK_MS + 1000);
 	assert.equal(readFileSync(calls, 'utf8').slice(callsBefore), '');
 	const afterInterval = await programStatus.read(key, pane);
 	assert.equal(afterInterval?.exited, false);
@@ -247,7 +247,7 @@ try {
 	console.log('PASS the exit mark is kept until the next report');
 
 	const racePane = parseStatusPane(
-		`${pane.id}\t${pane.pid}\t0\t1\t${randomUUID()}`,
+		`${pane.id}\t${pane.pid}\t0\t1\t${crypto.randomUUID()}`,
 		harness.socket,
 	)!;
 	const lease = `${programStatusPath(harness.statusDir(repo), 'race', racePane.generation)}.lease`;
@@ -280,7 +280,7 @@ fs.writeFileSync(${JSON.stringify(ready)}, '');
 	);
 	await programStatus.remove('race');
 	publisher.stdin?.write('\x1b]7501;state=working:app=fixture\x07');
-	await delay(500);
+	await Bun.sleep(500);
 
 	assert.equal(existsSync(lease), false);
 	assert.equal(await harness.heldSnapshots(repo, 'race'), 0);

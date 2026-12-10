@@ -3,10 +3,9 @@
 // the shape of the sous-chef's old gather-spaces.sh, which the board reads,
 // and adds title, prUrl and git.
 
-import {execFile} from 'node:child_process';
-import fs from 'node:fs';
+import {readdir} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
+import {pathExists} from './path-exists.ts';
 import {
 	statusInfo,
 	type ClaudeStatus,
@@ -17,6 +16,8 @@ import type {PappardelleConfig} from './config.ts';
 import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
+import type {SpaceParentDao} from './space-parents.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {
 	findSpaceTranscript,
@@ -25,10 +26,11 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import {readJsonFile} from './json-file.ts';
+import {parentOf} from './station.ts';
 import {getIssues} from './tracker.ts';
+import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
-
-const execFileAsync = promisify(execFile);
 
 export interface GitSummary {
 	base: string;
@@ -59,6 +61,8 @@ export type SpaceEntry = {
 	logModified?: number;
 	logMinutesAgo?: number;
 	tmuxSession: string | null;
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
 	title: string | null;
 	prUrl: string | null;
 	git: GitSummary | null;
@@ -79,7 +83,8 @@ export type SpacesReport =
 
 export interface SpacesDeps {
 	repoName: string;
-	registry: Pick<SpaceRegistryDao, 'openSpaces'>;
+	registry: Pick<SpaceRegistryDao, 'openSpaces' | 'protectedSpaces' | 'phase'>;
+	spaceParents: Pick<SpaceParentDao, 'list'>;
 	spaceIdentities: Pick<SpaceIdentityDao, 'get'>;
 	claudeStatus: Pick<ClaudeStatusDao, 'readableKey' | 'readState'>;
 	runtime: Pick<TerminalRuntime, 'agents'>;
@@ -91,12 +96,12 @@ export interface SpacesDeps {
 	home: string;
 	now?: number;
 	fetchTitles: (keys: string[]) => Promise<Map<string, string | null>>;
-	gitSummary: (worktreePath: string) => Promise<GitSummary | null>;
+	/** `base` is the branch to compare against, in place of the default branch. */
+	gitSummary: (
+		worktreePath: string,
+		base?: string,
+	) => Promise<GitSummary | null>;
 	titleTimeoutMs?: number;
-}
-
-function readJson(file: string): unknown {
-	return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -112,27 +117,24 @@ function roundTenth(value: number): number {
  * space. A session in a subdirectory counts for the space whose worktree is
  * its nearest ancestor.
  */
-function sessionsBySpace(
+async function sessionsBySpace(
 	home: string,
 	worktrees: ReadonlyMap<string, string>,
-): Map<string, Record<string, unknown>> {
+): Promise<Map<string, Record<string, unknown>>> {
 	const map = new Map<string, Record<string, unknown>>();
 	const dir = path.join(home, '.claude', 'sessions');
 	let files: string[];
 	try {
-		files = fs.readdirSync(dir).filter(file => file.endsWith('.json'));
+		const entries = await readdir(dir);
+		files = entries.filter(file => file.endsWith('.json'));
 	} catch {
 		return map;
 	}
 
-	for (const file of files) {
-		let session: unknown;
-		try {
-			session = readJson(path.join(dir, file));
-		} catch {
-			continue;
-		}
-
+	const sessions = await Promise.all(
+		files.map(async file => readJsonFile(path.join(dir, file))),
+	);
+	for (const session of sessions) {
 		if (!isRecord(session) || typeof session['cwd'] !== 'string') continue;
 		const key = spaceHolding(session['cwd'], worktrees);
 		if (!key) continue;
@@ -243,17 +245,22 @@ async function withTimeout<T>(
 export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	const {repoName, home} = deps;
 	const now = deps.now ?? Date.now();
+	// An agent reads this as the list of spaces. A registry that could not
+	// be read must not tell it there are none.
+	const unreadable = (error: unknown): SpacesReport => ({
+		error: `Could not read the open spaces: ${error instanceof Error ? error.message : String(error)}`,
+		spaces: [],
+	});
 	let keys: string[];
 	try {
 		keys = deps.registry.openSpaces();
 	} catch (error) {
-		// An agent reads this as the list of spaces. A registry that could not
-		// be read must not tell it there are none.
-		return {
-			error: `Could not read the open spaces: ${error instanceof Error ? error.message : String(error)}`,
-			spaces: [],
-		};
+		return unreadable(error);
 	}
+
+	const read = readStations(deps);
+	if (read.kind === 'unreadable') return unreadable(read.error);
+	const {stations} = read;
 
 	const identities = new Map<string, SpaceIdentity>();
 	for (const key of keys) {
@@ -261,7 +268,7 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 		if (lookup.kind === 'identity') identities.set(key, lookup.identity);
 	}
 
-	const sessions = sessionsBySpace(
+	const sessions = await sessionsBySpace(
 		home,
 		new Map(
 			[...identities].map(([key, identity]) => [key, identity.worktreePath]),
@@ -345,10 +352,14 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 			entry.tmuxSession =
 				deps.tmuxDetails?.sessions({repo: repoName, key: name})?.agentSession ??
 				null;
+			entry.parent = parentOf(stations, name);
 			entry.prUrl = prUrl;
+			// A child's branch started from its parent's, so against the default
+			// branch the parent's commits would count as the child's.
+			const base = stations.parents.get(name)?.baseBranch;
 			entry.git =
-				worktree && fs.existsSync(worktree)
-					? await deps.gitSummary(worktree).catch(() => null)
+				worktree && (await pathExists(worktree))
+					? await deps.gitSummary(worktree, base).catch(() => null)
 					: null;
 			const titleMap = await titles;
 			entry.title = titleMap.get(name) ?? null;
@@ -368,25 +379,35 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-	const {stdout} = await execFileAsync('git', args, {
-		cwd,
-		timeout: 5000,
-		encoding: 'utf8',
-	});
+	const stdout = await readProcess('git', args, {cwd, timeoutMs: 5000});
 	return stdout.trim();
 }
 
-async function resolveBase(cwd: string): Promise<string | null> {
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+	try {
+		await git(cwd, ['rev-parse', '--verify', '--quiet', ref]);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * The branch to compare against: `recorded` while it exists, else the repo's
+ * default branch. A child's recorded base is its parent's branch, which is
+ * deleted once the parent merges.
+ */
+async function resolveBase(
+	cwd: string,
+	recorded?: string,
+): Promise<string | null> {
+	if (recorded !== undefined && (await refExists(cwd, recorded)))
+		return recorded;
 	try {
 		return await git(cwd, ['rev-parse', '--abbrev-ref', 'origin/HEAD']);
 	} catch {
 		for (const branch of ['main', 'master']) {
-			try {
-				await git(cwd, ['rev-parse', '--verify', '--quiet', branch]);
-				return branch;
-			} catch {
-				// Try the next name
-			}
+			if (await refExists(cwd, branch)) return branch;
 		}
 
 		return null;
@@ -407,23 +428,25 @@ export function parseShortstat(
 /**
  * Commits ahead of the base branch, and the diff from where the branch left
  * it to the working tree, so uncommitted work counts and upstream changes
- * since then don't.
+ * since then don't. The base is `base` while that branch exists, else the
+ * repo's default branch.
  */
 export async function worktreeGitSummary(
 	cwd: string,
+	base?: string,
 ): Promise<GitSummary | null> {
-	const base = await resolveBase(cwd);
-	if (!base) return null;
+	const against = await resolveBase(cwd, base);
+	if (!against) return null;
 	const [ahead, mergeBase] = await Promise.all([
-		git(cwd, ['rev-list', '--count', `${base}..HEAD`]),
-		git(cwd, ['merge-base', base, 'HEAD']),
+		git(cwd, ['rev-list', '--count', `${against}..HEAD`]),
+		git(cwd, ['merge-base', against, 'HEAD']),
 	]);
 	const [stat, untracked] = await Promise.all([
 		git(cwd, ['diff', '--shortstat', mergeBase]),
 		git(cwd, ['ls-files', '--others', '--exclude-standard']),
 	]);
 	return {
-		base,
+		base: against,
 		ahead: Number(ahead),
 		...parseShortstat(stat),
 		untracked: untracked ? untracked.split('\n').length : 0,

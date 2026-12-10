@@ -3,8 +3,10 @@ import {
 	AGENT_PICKER_NAME_MAX_WIDTH,
 	agentPickerHeight,
 	agentPopupList,
+	agentProfileRequest,
 	cutAgentProfileName,
 	filterAgentProfiles,
+	withAgentProfilePick,
 } from './agent-profile-picker.ts';
 import {displayWidth} from './text-measure.ts';
 
@@ -31,6 +33,39 @@ test('a popup shorter than its list scrolls instead of overflowing', () => {
 
 test('a popup with room for one option drops the scroll markers', () => {
 	expect(agentPopupList(12, 8)).toStrictEqual({rows: 1, scrollMarkers: false});
+});
+
+// A space can launch on another agent profile than its profile's own: the one
+// it last ran, or a line cook's. The dialog knows neither, so a pick of the
+// profile's own is still what moves the space onto it.
+test("a pick is kept whatever it names, the profile's own agent profile too, and the no-pick row takes it back", () => {
+	const picked = withAgentProfilePick({other: 'codex'}, 'dev', 'claude');
+	expect(picked).toStrictEqual({other: 'codex', dev: 'claude'});
+	expect(withAgentProfilePick(picked, 'dev', 'codex')).toStrictEqual({
+		other: 'codex',
+		dev: 'codex',
+	});
+	expect(withAgentProfilePick(picked, 'dev', '')).toStrictEqual({
+		other: 'codex',
+	});
+});
+
+test('every row of the profile list offers the no-pick row first, preselected until a pick is made', () => {
+	const profiles = [
+		{name: 'claude', source: 'built-in'},
+		{name: 'codex', source: '.pappardelle.yml'},
+	];
+	expect(agentProfileRequest(profiles, 'claude', undefined)).toStrictEqual({
+		options: [{name: '', source: "no pick, the space's own"}, ...profiles],
+		selected: '',
+		profileDefault: 'claude',
+	});
+	expect(agentProfileRequest(profiles, 'claude', 'claude').selected).toBe(
+		'claude',
+	);
+	expect(agentProfileRequest(profiles, '', undefined).options[0]).toStrictEqual(
+		{name: '', source: "whichever the issue's profile uses"},
+	);
 });
 
 const choices = [

@@ -119,6 +119,12 @@ team_prefix: ENG
 #   agent_profile: claude   # Default: the top-level agent_profile
 #   key: M-s                # Jumps to the sous-chef. false or '' turns it off
 
+# The agent profile a line cook (a space whose agent coordinates an epic
+# through child spaces) launches with. An agent profile picked for one open
+# wins over it, and a space that already ran keeps the one it last ran.
+# line_cook:
+#   agent_profile: claude   # Default: the space's usual agent profile
+
 # How spaces show in the terminal Pappardelle runs in (OSC 7501 program
 # status, e.g. Rex's tab and session picker), and which can make it notify.
 # sous_chef (default): every space shows, only the sous-chef rings on done,

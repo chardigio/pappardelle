@@ -26,10 +26,11 @@ import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import {stateDbPath} from './state-db.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 
 type Runtimes = {
 	backend: TerminalBackendName;
-	runtime(repo: string): TerminalRuntime;
+	runtime(repo: string): Promise<TerminalRuntime>;
 };
 type Verb = (args: string[], runtimes: Runtimes) => Promise<number>;
 
@@ -62,7 +63,8 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !key || positionals.length !== 1)
 			return usage('agent-live needs --repo <name> and one space key');
-		const lookup = await runtime(repo).agentFacts({repo, key});
+		const spaceRuntime = await runtime(repo);
+		const lookup = await spaceRuntime.agentFacts({repo, key});
 		switch (lookup.kind) {
 			case 'agent': {
 				return agentRuns(lookup.facts) ? 0 : 1;
@@ -95,7 +97,8 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !key || positionals.length !== 1)
 			return usage('agent-pid needs --repo <name> and one space key');
-		const lookup = await runtime(repo).agentFacts({repo, key});
+		const spaceRuntime = await runtime(repo);
+		const lookup = await spaceRuntime.agentFacts({repo, key});
 		switch (lookup.kind) {
 			case 'agent': {
 				const {exited, pid} = lookup.facts;
@@ -124,7 +127,8 @@ const verbs: Record<string, Verb> = {
 		const {repo} = values;
 		if (!repo || !values.json)
 			return usage('current-space needs --repo <name> and --json');
-		const current = await runtime(repo).currentSpace(repo);
+		const spaceRuntime = await runtime(repo);
+		const current = await spaceRuntime.currentSpace(repo);
 		if (current.kind === 'unavailable') {
 			console.error(current.reason);
 			return 3;
@@ -178,7 +182,7 @@ const verbs: Record<string, Verb> = {
 		const context: LaunchContext = {
 			backend,
 			mainRepoRoot: mainRepoRootIfKnown,
-			worktreePath: () => worktree,
+			worktreePath: async () => worktree,
 		};
 		const agent: StartPolicy = {
 			kind: 'start',
@@ -215,7 +219,7 @@ const verbs: Record<string, Verb> = {
 		};
 
 		// The agent first, as tmux does: a companion failure must not cost it.
-		const spaceRuntime = runtime(repo);
+		const spaceRuntime = await runtime(repo);
 		const agentOutcome = await spaceRuntime.ensureAgent(space, agent);
 		const companionOutcome = await spaceRuntime.ensureCompanion(
 			space,
@@ -236,12 +240,16 @@ const verbs: Record<string, Verb> = {
 const [name, ...args] = process.argv.slice(2);
 const verb = name ? verbs[name] : undefined;
 if (verb) {
-	const backend = backendNameOrExit(resolveBackend(process.env));
+	const backend = backendNameOrExit(await resolveBackend(process.env));
 	process.exitCode = await verb(args, {
 		backend,
-		runtime: repo =>
-			createBackend(backend, processBackendDeps(createStateDaos({repo})))
-				.runtime,
+		async runtime(repo) {
+			await prepareStateDb();
+			return createBackend(
+				backend,
+				await processBackendDeps(createStateDaos({repo})),
+			).runtime;
+		},
 	}).catch((error: unknown) => {
 		if (isParseArgsError(error)) return usage(`${name}: ${error.message}`);
 		console.error(

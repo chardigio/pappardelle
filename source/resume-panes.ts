@@ -37,14 +37,14 @@ export class ResumePanes {
 	 * The launch of one of a space's resumable panes. A launch that can't be
 	 * prepared still starts the pane, with no token and nothing restored.
 	 */
-	prepare(
+	async prepare(
 		identity: SpaceIdentity,
 		pane: ResumePane,
 		startDir: string,
 		restore = true,
-	): PaneLaunch | undefined {
+	): Promise<PaneLaunch | undefined> {
 		try {
-			return preparePaneLaunch(
+			return await preparePaneLaunch(
 				{
 					dao: this.daos.resumeRecords,
 					repo: identity.repo,
@@ -87,14 +87,14 @@ export class ResumePanes {
 	}
 
 	/** `prepare` for a terminal that gives the token itself: Rex. */
-	prepareRestore(
+	async prepareRestore(
 		identity: Pick<SpaceIdentity, 'repo' | 'key'>,
 		pane: ResumePane,
 		startDir: string,
 		restore = true,
-	): RestoreLaunch | undefined {
+	): Promise<RestoreLaunch | undefined> {
 		try {
-			return prepareRestoreLaunch(
+			return await prepareRestoreLaunch(
 				{
 					dao: this.daos.resumeRecords,
 					repo: identity.repo,

@@ -2,7 +2,12 @@
 // programs alive in terminals of its own: run, send, keys, read, kill, labels.
 // One message per line, JSON-RPC 2.0, generation 1.
 
-import {connect, type Socket} from 'node:net';
+import {
+	connectLineSocket,
+	type LineConnect,
+	type LineEvents,
+	type LineSocket,
+} from '../line-socket.ts';
 import {runJsonCli} from './cli.ts';
 import {serverEnv} from './launch.ts';
 import {
@@ -56,10 +61,6 @@ type Pending = {
 	timer: ReturnType<typeof setTimeout>;
 };
 
-type Dialed =
-	| {kind: 'connected'; socket: Socket}
-	| {kind: 'refused'; code: string | undefined; message: string};
-
 // Calls that wait on the program rather than only on the core.
 const SLOW_METHODS = new Set(['terminal.send']);
 
@@ -69,9 +70,8 @@ const SLOW_METHODS = new Set(['terminal.send']);
  * again: a restarted core is picked up without restarting the rail.
  */
 export class CoreConnection {
-	private socket: Socket | null = null;
-	private dialing: Promise<HerdrResult<Socket>> | null = null;
-	private buffer = '';
+	private socket: LineSocket | null = null;
+	private dialing: Promise<HerdrResult<LineSocket>> | null = null;
 	private nextId = 1;
 	private readonly pending = new Map<string, Pending>();
 	private readonly notificationListeners = new Set<
@@ -142,10 +142,10 @@ export class CoreConnection {
 	close(): void {
 		const {socket} = this;
 		if (socket) this.drop(socket, 'closed by the caller');
-		socket?.destroy();
+		socket?.close();
 	}
 
-	private async connected(method: string): Promise<HerdrResult<Socket>> {
+	private async connected(method: string): Promise<HerdrResult<LineSocket>> {
 		if (this.socket) return succeeded(this.socket);
 		this.dialing ??= this.dialOrStart(method).finally(() => {
 			this.dialing = null;
@@ -153,19 +153,18 @@ export class CoreConnection {
 		return this.dialing;
 	}
 
-	private async dialOrStart(method: string): Promise<HerdrResult<Socket>> {
-		const first = await dial(this.options.socket);
-		if (first.kind === 'connected') return succeeded(this.adopt(first.socket));
-		if (first.code !== 'ENOENT' && first.code !== 'ECONNREFUSED') {
+	private async dialOrStart(method: string): Promise<HerdrResult<LineSocket>> {
+		const first = await this.dial();
+		if (first.kind === 'connected') return succeeded(first.socket);
+		if (first.kind === 'failed') {
 			return failed(transportFailure('core', method, 'connect', first.message));
 		}
 
 		const started = await this.options.start();
 		if (!started.ok) return started;
 
-		const second = await dial(this.options.socket);
-		if (second.kind === 'connected')
-			return succeeded(this.adopt(second.socket));
+		const second = await this.dial();
+		if (second.kind === 'connected') return succeeded(second.socket);
 		return failed(
 			reportedFailure({
 				source: 'core',
@@ -176,28 +175,28 @@ export class CoreConnection {
 		);
 	}
 
-	private adopt(socket: Socket): Socket {
+	private async dial(): Promise<LineConnect> {
+		return connectLineSocket(this.options.socket, socket => this.adopt(socket));
+	}
+
+	private adopt(socket: LineSocket): LineEvents {
 		this.socket = socket;
-		this.buffer = '';
 		// A CLI verb that read the core ends when its work does; a call in
 		// flight is held open by its timer.
 		socket.unref();
-		socket.setEncoding('utf8');
-		socket.on('data', (chunk: string) => {
-			this.receive(chunk);
-		});
-		// `close` follows every `error`, and is where the connection is dropped.
-		socket.on('error', () => undefined);
-		socket.on('close', () => {
-			this.drop(socket, `${this.options.socket} closed`);
-		});
-		return socket;
+		return {
+			line: line => {
+				if (line.trim()) this.dispatch(line);
+			},
+			closed: () => {
+				this.drop(socket, `${this.options.socket} closed`);
+			},
+		};
 	}
 
-	private drop(socket: Socket, message: string): void {
+	private drop(socket: LineSocket, message: string): void {
 		if (this.socket !== socket) return;
 		this.socket = null;
-		this.buffer = '';
 		for (const [, pending] of this.pending) {
 			clearTimeout(pending.timer);
 			pending.resolve(
@@ -207,17 +206,6 @@ export class CoreConnection {
 
 		this.pending.clear();
 		for (const listener of this.dropListeners) listener();
-	}
-
-	private receive(chunk: string): void {
-		this.buffer += chunk;
-		for (;;) {
-			const index = this.buffer.indexOf('\n');
-			if (index === -1) return;
-			const line = this.buffer.slice(0, index);
-			this.buffer = this.buffer.slice(index + 1);
-			if (line.trim()) this.dispatch(line);
-		}
 	}
 
 	private dispatch(line: string): void {
@@ -270,23 +258,4 @@ export class CoreConnection {
 
 		pending.resolve(succeeded(message.result));
 	}
-}
-
-async function dial(path: string): Promise<Dialed> {
-	return new Promise(resolve => {
-		const socket = connect(path);
-		const onError = (error: NodeJS.ErrnoException) => {
-			socket.off('connect', onConnect);
-			socket.destroy();
-			resolve({kind: 'refused', code: error.code, message: error.message});
-		};
-
-		const onConnect = () => {
-			socket.off('error', onError);
-			resolve({kind: 'connected', socket});
-		};
-
-		socket.once('connect', onConnect);
-		socket.once('error', onError);
-	});
 }

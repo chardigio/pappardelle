@@ -60,7 +60,7 @@ storeTest('a focus request reaches a listener as one', async s => {
 // TUI's: HOME and PAPPARDELLE_STATE_DB there name another database.
 test('the shell form of a request reaches a watching listener', async () => {
 	const home = tempDir('papp-highlight-home-');
-	const s = testState({stateDir: path.join(home, '.pappardelle')});
+	const s = await testState({stateDir: path.join(home, '.pappardelle')});
 	const elsewhere = tempDir('papp-highlight-other-');
 	const requests: HighlightRequest[] = [];
 	teardown(s.daos.highlight.watch(request => requests.push(request)));
@@ -124,7 +124,7 @@ storeTest(
 
 test('a request is one row per repo, stamped by the clock', async () => {
 	const clock = {now: 1000};
-	const s = testState({clock: () => new Date(clock.now)});
+	const s = await testState({clock: () => new Date(clock.now)});
 	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
 	clock.now = 5000;
 	await s.daos.highlight.request({issueKey: 'STA-2', focus: false});
@@ -133,7 +133,7 @@ test('a request is one row per repo, stamped by the clock', async () => {
 
 test('a request is newer than the one it replaces when the clock has not moved', async () => {
 	const clock = {now: 1000};
-	const s = testState({clock: () => new Date(clock.now)});
+	const s = await testState({clock: () => new Date(clock.now)});
 	const selected = await watching(s);
 	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
 	await until(() => selected.length === 1, {what: 'a highlight request'});
@@ -177,7 +177,7 @@ storeTest('a listener that stopped watching is not told', async s => {
 
 // `pappardelle highlight KEY` runs in another terminal than the TUI.
 test('a request from another process reaches a watching listener', async () => {
-	const s = testState();
+	const s = await testState();
 	const selected = await watching(s);
 	await exec(
 		process.execPath,
@@ -186,6 +186,8 @@ test('a request from another process reaches a watching listener', async () => {
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(s.stateDir)}});
 const {highlight} = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(s.stateDir)}});
 await highlight.request({issueKey: 'STA-700', focus: false});
 `,
@@ -293,13 +295,17 @@ const blockedSpace = (name: string, kind?: 'question') =>
 
 test('findNextFireSpaceKey walks grouped rows and wraps around', () => {
 	const rows: RailRow[] = [
-		{kind: 'space', space: spaceData('main', {isMainWorktree: true})},
+		{
+			kind: 'space',
+			space: spaceData('main', {isMainWorktree: true}),
+			nested: false,
+		},
 		headerRow(3),
 		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
-		{kind: 'space', space: blockedSpace('STA-1')},
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: blockedSpace('STA-1'), nested: false},
+		{kind: 'space', space: spaceData('STA-2'), nested: false},
 		headerRow(1),
-		{kind: 'space', space: blockedSpace('STA-3', 'question')},
+		{kind: 'space', space: blockedSpace('STA-3', 'question'), nested: false},
 	];
 
 	// From main (0) -> STA-1
@@ -313,8 +319,8 @@ test('findNextFireSpaceKey walks grouped rows and wraps around', () => {
 test('findNextFireSpaceKey returns current space when it is the only fire space', () => {
 	const rows: RailRow[] = [
 		headerRow(2),
-		{kind: 'space', space: blockedSpace('STA-1')},
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: blockedSpace('STA-1'), nested: false},
+		{kind: 'space', space: spaceData('STA-2'), nested: false},
 	];
 	expect(findNextFireSpaceKey(rows, 1)).toBe('STA-1');
 });
@@ -322,8 +328,8 @@ test('findNextFireSpaceKey returns current space when it is the only fire space'
 test('findNextFireSpaceKey returns null when no spaces need attention', () => {
 	const rows: RailRow[] = [
 		headerRow(2),
-		{kind: 'space', space: spaceData('STA-1')},
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: spaceData('STA-1'), nested: false},
+		{kind: 'space', space: spaceData('STA-2'), nested: false},
 	];
 	expect(findNextFireSpaceKey(rows, 1)).toBeNull();
 	expect(findNextFireSpaceKey([], 0)).toBeNull();
@@ -331,12 +337,16 @@ test('findNextFireSpaceKey returns null when no spaces need attention', () => {
 
 test('findAdjacentSpaceKey skips headers and pending rows and wraps in both directions', () => {
 	const rows: RailRow[] = [
-		{kind: 'space', space: spaceData('main', {isMainWorktree: true})},
+		{
+			kind: 'space',
+			space: spaceData('main', {isMainWorktree: true}),
+			nested: false,
+		},
 		headerRow(2),
 		{kind: 'pending', space: spaceData('STA-0', {isPending: true})},
-		{kind: 'space', space: spaceData('STA-1')},
+		{kind: 'space', space: spaceData('STA-1'), nested: false},
 		headerRow(1),
-		{kind: 'space', space: spaceData('STA-2')},
+		{kind: 'space', space: spaceData('STA-2'), nested: false},
 	];
 
 	// Forward (+1)
@@ -366,7 +376,7 @@ test('findAdjacentSpaceKey returns null when there are no selectable space rows'
 
 test('a delayed clear does not delete a newer request written after the last observed one', async () => {
 	const clock = {now: 1000};
-	const s = testState({clock: () => new Date(clock.now)});
+	const s = await testState({clock: () => new Date(clock.now)});
 	const seen: HighlightRequest[] = [];
 	const unwatch = s.daos.highlight.watch(request => seen.push(request));
 	teardown(unwatch);

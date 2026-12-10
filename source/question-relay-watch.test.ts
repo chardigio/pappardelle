@@ -25,13 +25,14 @@ function relayOf(key: string): QuestionRelay {
 		key,
 		group: 'r1',
 		header: relayHeader(key),
+		relayer: 'main',
 		state: {kind: 'open'},
 		createdAt: '2026-12-02T12:00:00.000Z',
 		dialogEndedAt: null,
 	};
 }
 
-/** The sous-chef's dialog relaying these spaces. */
+/** The relayer's dialog relaying these spaces. */
 const mirror = (keys: string[], extra: {cursor?: number; text?: string} = {}) =>
 	reportOf(
 		'main',
@@ -44,19 +45,23 @@ const mirror = (keys: string[], extra: {cursor?: number; text?: string} = {}) =>
 	);
 
 /**
- * A watcher over scripted screens: `spaces` and `main` give what each agent
- * shows at each poll, the last one repeating.
+ * A watcher over scripted screens: `spaces` and `relayer` give what each
+ * agent shows at each poll, the last one repeating.
  */
 function harness(options: {
 	keys: string[];
 	spaces: Record<string, Array<AgentStateReport | null>>;
-	main: Array<AgentStateReport | null>;
+	relayer: Array<AgentStateReport | null>;
 	sends?: SendOutcome[];
 	answer?: string | null;
-	/** Reads of main that still show the dialog after Escape. */
+	/** Reads of the relayer that still show the dialog after Escape. */
 	closesAfter?: number;
 	/** How long each wait lasts, as when status events wake the watcher. */
 	wakeMs?: number;
+	/** How many polls find the relayer's answer lock held by another call. */
+	busyLocks?: number;
+	/** What the relayer shows by the time the watcher holds its lock. */
+	underLock?: AgentStateReport;
 }) {
 	const relays = memoryRelays(options.keys.map(key => relayOf(key)));
 	let tick = 0;
@@ -66,6 +71,8 @@ function harness(options: {
 	const logged: Array<{action: string}> = [];
 	const sends = [...(options.sends ?? ['sent'])];
 	let escapedReads: number | null = null;
+	let busyLocks = options.busyLocks ?? 0;
+	let locked = false;
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	return {
 		relays,
@@ -77,23 +84,37 @@ function harness(options: {
 				group: 'r1',
 				relays,
 				read: async key => at(options.spaces[key]!),
-				async readMain() {
-					if (escapedReads === null) return at(options.main);
+				async readRelayer() {
+					if (locked && options.underLock) return options.underLock;
+					if (escapedReads === null) return at(options.relayer);
 					return escapedReads++ < (options.closesAfter ?? 0)
-						? at(options.main)
+						? at(options.relayer)
 						: idle('main');
 				},
-				async pressEscapeOnMain() {
-					pressed.push('Escape');
+				async pressEscapeOnRelayer() {
+					pressed.push(locked ? 'Escape' : 'Escape outside the lock');
 					escapedReads ??= 0;
 					return 'sent';
 				},
-				async sendToMain(text) {
+				async lockRelayer(task) {
+					if (busyLocks > 0) {
+						busyLocks--;
+						return 'busy';
+					}
+
+					locked = true;
+					try {
+						return await task();
+					} finally {
+						locked = false;
+					}
+				},
+				async sendToRelayer(text) {
 					sent.push(text);
 					return sends.length > 1 ? sends.shift()! : sends[0]!;
 				},
 				answerOf: async () => options.answer ?? null,
-				log(entry) {
+				async log(entry) {
 					logged.push(entry);
 				},
 				now: () => new Date(clock),
@@ -105,7 +126,7 @@ function harness(options: {
 	};
 }
 
-test('once every relayed question was answered in its space, the dialog is dismissed and the sous-chef told', async () => {
+test('once every relayed question was answered in its space, the dialog is dismissed and the relayer told', async () => {
 	const keys = ['STA-696', 'STA-699'];
 	const watch = harness({
 		keys,
@@ -117,7 +138,7 @@ test('once every relayed question was answered in its space, the dialog is dismi
 				idle('STA-699'),
 			],
 		},
-		main: [mirror(keys)],
+		relayer: [mirror(keys)],
 		answer: 'Cheese',
 	});
 	await watch.run();
@@ -136,8 +157,8 @@ test('while one relayed question is still up, nothing is pressed, and the ending
 			'STA-696': [idle('STA-696')],
 			'STA-699': [reportOf('STA-699', toppings('STA-699'))],
 		},
-		// The chef answers the sous-chef's dialog after a while.
-		main: [...Array.from({length: 5}, () => mirror(keys)), idle('main')],
+		// The chef answers the relayer's dialog after a while.
+		relayer: [...Array.from({length: 5}, () => mirror(keys)), idle('main')],
 	});
 	await watch.run();
 	expect(watch.pressed).toStrictEqual([]);
@@ -158,7 +179,7 @@ test('a single read without the prompt, or one the backend could not make, resol
 	const watch = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696'), shows, null, shows]},
-		main: [
+		relayer: [
 			mirror(keys),
 			mirror(keys),
 			mirror(keys),
@@ -184,19 +205,19 @@ test('a dialog that is not the relay is never dismissed', async () => {
 	const watch = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696')]},
-		main: [other],
+		relayer: [other],
 	});
 	await watch.run();
 	expect(watch.pressed).toStrictEqual([]);
 });
 
-test('the chef typing an answer in the sous-chef dialog is left alone until done', async () => {
+test("the chef typing an answer in the relayer's dialog is left alone until done", async () => {
 	const keys = ['STA-696'];
 	const typing = mirror(keys, {cursor: 3, text: 'mushr'});
 	const watch = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696')]},
-		main: [typing, typing, typing, mirror(keys)],
+		relayer: [typing, typing, typing, mirror(keys)],
 	});
 	await watch.run();
 	expect(watch.pressed).toStrictEqual(['Escape']);
@@ -207,7 +228,7 @@ test('a dialog that closes slowly after Escape still gets the note', async () =>
 	const watch = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696')]},
-		main: [mirror(keys)],
+		relayer: [mirror(keys)],
 		closesAfter: 40,
 	});
 	await watch.run();
@@ -225,7 +246,7 @@ test('a dialog missing from reads that come close together is not taken as close
 		keys,
 		spaces: {'STA-696': [shows, shows, shows, idle('STA-696')]},
 		// One redraw spans two early wakes.
-		main: [mirror(keys), idle('main'), idle('main'), mirror(keys)],
+		relayer: [mirror(keys), idle('main'), idle('main'), mirror(keys)],
 		wakeMs: 500,
 	});
 	await watch.run();
@@ -237,7 +258,7 @@ test('the note is sent again until it goes in, and kept for space_answer when it
 	const retried = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696')]},
-		main: [mirror(keys)],
+		relayer: [mirror(keys)],
 		sends: ['busy', 'draft', 'draft', 'draft', 'sent'],
 	});
 	await retried.run();
@@ -250,7 +271,7 @@ test('the note is sent again until it goes in, and kept for space_answer when it
 	const refused = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696')]},
-		main: [mirror(keys)],
+		relayer: [mirror(keys)],
 		sends: ['unsubmitted'],
 	});
 	await refused.run();
@@ -259,12 +280,12 @@ test('the note is sent again until it goes in, and kept for space_answer when it
 	expect(refused.relays.get('STA-696')?.dialogEndedAt).not.toBe(null);
 });
 
-test('a relay the sous-chef answered keeps the dialog up: the chef answered it there', async () => {
+test('a relay the relayer answered keeps the dialog up: the chef answered it there', async () => {
 	const keys = ['STA-696', 'STA-699'];
 	const watch = harness({
 		keys,
 		spaces: {'STA-696': [idle('STA-696')], 'STA-699': [idle('STA-699')]},
-		main: [...Array.from({length: 4}, () => mirror(keys)), idle('main')],
+		relayer: [...Array.from({length: 4}, () => mirror(keys)), idle('main')],
 	});
 	await watch.relays.save([{...relayOf('STA-699'), state: {kind: 'answered'}}]);
 	await watch.run();
@@ -275,8 +296,50 @@ test('a dialog that never shows up ends the watch', async () => {
 	const watch = harness({
 		keys: ['STA-696'],
 		spaces: {'STA-696': [reportOf('STA-696', toppings('STA-696'))]},
-		main: [idle('main')],
+		relayer: [idle('main')],
 	});
 	await watch.run();
 	expect(watch.relays.list()).toStrictEqual([]);
+});
+
+test("while the relayer's answer lock is held nothing is pressed, and the dismissal is tried again on the next poll", async () => {
+	const keys = ['STA-696'];
+	const held = harness({
+		keys,
+		spaces: {'STA-696': [idle('STA-696')]},
+		// The call holding the lock answers the relayer's dialog.
+		relayer: [...Array.from({length: 5}, () => mirror(keys)), idle('main')],
+		busyLocks: Number.POSITIVE_INFINITY,
+	});
+	await held.run();
+	expect(held.pressed).toStrictEqual([]);
+	expect(held.sent).toStrictEqual([]);
+	expect(held.relays.get('STA-696')?.state).toStrictEqual({
+		kind: 'resolved',
+		outcome: 'closed',
+		told: false,
+	});
+
+	const freed = harness({
+		keys,
+		spaces: {'STA-696': [idle('STA-696')]},
+		relayer: [mirror(keys)],
+		busyLocks: 2,
+	});
+	await freed.run();
+	expect(freed.pressed).toStrictEqual(['Escape']);
+	expect(freed.sent).toHaveLength(1);
+});
+
+test("a dialog the relayer's supervisor answered before the watcher got the lock is not pressed", async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {'STA-696': [idle('STA-696')]},
+		relayer: [mirror(keys), mirror(keys), idle('main')],
+		underLock: idle('main'),
+	});
+	await watch.run();
+	expect(watch.pressed).toStrictEqual([]);
+	expect(watch.sent).toStrictEqual([]);
 });

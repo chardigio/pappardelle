@@ -1,139 +1,150 @@
-import meow from 'meow';
-import {packageJsonUrl} from './runtime.ts';
+export const CLI_HELP = `
+  Usage
+    $ pappardelle [--profile <name>] [--yes] [prompt]
+    $ pappardelle --resume <prompt or issue-key>
+    $ pappardelle --parent <space-key> <issue-key>
+    $ pappardelle highlight <issue-key> [--focus]
+    $ pappardelle send <issue-key> [text]
+    $ pappardelle close <issue-key> [--yes]
+    $ pappardelle line-cook [issue-key]
+    $ pappardelle send <issue-key> --keys <key>...
+    $ pappardelle spaces [--json]
+    $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
+    $ pappardelle space list [--json]
+    $ pappardelle agent-profile list [--json]
+    $ pappardelle read <issue-key> [--turns N] [--json]
+    $ pappardelle companion <command...>
+    $ pappardelle update [--restart-tuis | --no-restart-tuis]
+    $ pappardelle restart [--hard [--yes]]
+    $ pappardelle plugin install
 
-const helpText = `
-	Usage
-	  $ pappardelle [--profile <name>] [--yes] [prompt]
-	  $ pappardelle --resume <prompt or issue-key>
-	  $ pappardelle highlight <issue-key> [--focus]
-	  $ pappardelle send <issue-key> [text]
-	  $ pappardelle close <issue-key> [--yes]
-	  $ pappardelle send <issue-key> --keys <key>...
-	  $ pappardelle spaces [--json]
-	  $ pappardelle space get [issue-key] [--json] [--field <name>]...
-	  $ pappardelle space list [--json]
-	  $ pappardelle agent-profile list [--json]
-	  $ pappardelle read <issue-key> [--turns N] [--json]
-	  $ pappardelle companion <command...>
-	  $ pappardelle update [--restart-tuis | --no-restart-tuis]
-	  $ pappardelle restart [--hard [--yes]]
-	  $ pappardelle plugin install
+  Description
+    Interactive TUI for managing pappardelle workspaces.
+    Displays worktree spaces in an fzf-style list with agent and
+    companion panes for the selected space.
 
-	Description
-	  Interactive TUI for managing pappardelle workspaces.
-	  Displays worktree spaces in an fzf-style list with agent and
-	  companion panes for the selected space.
+    If a prompt is provided, creates a new session directly without
+    entering the interactive TUI. Prompts that are not an issue key or
+    Linear URL ask before filing a new issue (pass --yes non-interactively).
+    Existing workspaces resume automatically when opened by issue key.
 
-	  If a prompt is provided, creates a new session directly without
-	  entering the interactive TUI. Prompts that are not an issue key or
-	  Linear URL ask before filing a new issue (pass --yes non-interactively).
-	  Existing workspaces resume automatically when opened by issue key.
+  Commands
+    highlight <key>  Select a row in the running TUI by issue key. With
+                     --focus, also focus that space's agent pane
+    link-pr <url>    Record a verified PR/MR for the current workspace
+    send <key> [text]
+                     Submit text as a prompt to the space's agent session.
+                     Everything after the key is sent as is, flags
+                     included. Reads stdin when no text is given
+    close <key>      Close a space, same as x in the TUI
+    line-cook [key]  Mark a space a line cook; with no key, the space this
+                     runs in. See pappardelle line-cook --help
+    send <key> --keys <key>
+                     Press keys (tmux key names such as Escape, S-Tab, C-c,
+                     M-Enter, C-Left, F5, PageUp, or one character) in the
+                     space's agent, in order, without submitting anything.
+                     Repeat --keys for several
+    spaces           List open spaces with status, title, PR and branch
+                     summary (--json for the full record)
+    space get [key]  What a space is: its phase, title, worktree, branch,
+                     profile, tmux sessions and panes, PR and status. With
+                     no key, the space this runs in. See pappardelle space --help
+    space list       The main space and every open space, as space get
+    agent-profile list
+                     The agent profiles a space can be opened on with
+                     --agent-profile (--json with the files defining each)
+    read <key>       Print the last turns of a space's conversation
+                     (--turns N, default 5; --json)
+    screen|state|wait|answer <key>
+                     Watch another space's agent and answer its prompts.
+                     See pappardelle state --help
+    queue|schedule|schedules|unschedule
+                     Wake another space's agent later with an OS timer
+    tui panes|focus-log
+                     Diagnostics for the running TUIs' panes
+    companion        Run, type into, read, resize and close panes in a
+                     space's companion. See pappardelle companion --help
+    mcp              Serve these commands as MCP tools over stdio. Agents
+                     start this
+    mcp install      Add that server to Codex, OpenCode, Antigravity and Pi.
+                     install.sh runs this
+    update           Update Pappardelle to the latest release (same as U)
+    restart          Restart this repo's TUI in place
+    restart --hard   End every agent session, then restart every TUI
+    plugin install   Install the plugin (skills, hooks and MCP tools) from this
+                     install into Claude Code, Codex and agy. install.sh runs this
 
-	Commands
-	  highlight <key>  Select a row in the running TUI by issue key. With
-	                   --focus, also focus that space's agent pane
-	  link-pr <url>    Record a verified PR/MR for the current workspace
-	  send <key> [text]
-	                   Submit text as a prompt to the space's agent session.
-	                   Everything after the key is sent as is, flags
-	                   included. Reads stdin when no text is given
-	  close <key>      Close a space, same as x in the TUI
-	  send <key> --keys <key>
-	                   Press keys (tmux key names such as Escape, S-Tab, C-c,
-	                   M-Enter, C-Left, F5, PageUp, or one character) in the
-	                   space's agent, in order, without submitting anything.
-	                   Repeat --keys for several
-	  spaces           List open spaces with status, title, PR and branch
-	                   summary (--json for the full record)
-	  space get [key]  What a space is: its phase, title, worktree, branch,
-	                   profile, tmux sessions and panes, PR and status. With
-	                   no key, the space this runs in. See pappardelle space --help
-	  space list       The main space and every open space, as space get
-	  agent-profile list
-	                   The agent profiles a space can be opened on with
-	                   --agent-profile (--json with the files defining each)
-	  read <key>       Print the last turns of a space's conversation
-	                   (--turns N, default 5; --json)
-	  screen|state|wait|answer <key>
-	                   Watch another space's agent and answer its prompts.
-	                   See pappardelle state --help
-	  queue|schedule|schedules|unschedule
-	                   Wake another space's agent later with an OS timer
-	  tui panes|focus-log
-	                   Diagnostics for the running TUIs' panes
-	  companion        Run, type into, read, resize and close panes in a
-	                   space's companion. See pappardelle companion --help
-	  mcp              Serve these commands as MCP tools over stdio. Agents
-	                   start this
-	  mcp install      Add that server to Codex, OpenCode, Antigravity and Pi.
-	                   install.sh runs this
-	  update           Update Pappardelle to the latest release (same as U)
-	  restart          Restart this repo's TUI in place
-	  restart --hard   End every agent session, then restart every TUI
-	  plugin install   Install the plugin (skills, hooks and MCP tools) from this
-	                   install into Claude Code, Codex and agy. install.sh runs this
+  Controls
+    j/k or arrows  Navigate between spaces
+    Enter          Focus the agent pane
+    s / Option+s   Jump to the sous-chef (main space's agent)
+    n              New space (create worktree + issue)
+    x / Del        Close space
+    o              Open workspace (apps, links, etc.)
+    d              Open IDE
+    /              Search spaces
+    U              Update Pappardelle to the latest release
+    ?              All keys
+    q/Ctrl+C       Quit
 
-	Controls
-	  j/k or arrows  Navigate between spaces
-	  Enter          Focus the agent pane
-	  s / Option+s   Jump to the sous-chef (main space's agent)
-	  n              New space (create worktree + issue)
-	  x / Del        Close space
-	  o              Open workspace (apps, links, etc.)
-	  d              Open IDE
-	  /              Search spaces
-	  U              Update Pappardelle to the latest release
-	  ?              All keys
-	  q/Ctrl+C       Quit
+  Options
+    --profile <name>    Use a configured profile instead of automatic selection
+    --agent-profile <name>
+                        Launch the space's agent on this agent profile,
+                        which the space keeps. Not applied to an agent
+                        already running
+    --parent <key>      Open the issue as a child space of this space: its
+                        branch starts from the parent's, and the parent alone
+                        answers its prompts. The issue must be a child of the
+                        parent's issue in the tracker. A space names only
+                        itself
+    --line-cook         Mark the space a line cook, whose agent coordinates
+                        its issue through child spaces. An epic first opened
+                        in sous-chef mode is one without it
+    --resume            Skip the initialization prompt when opening a space
+    --no-resume         Enable the initialization prompt for an existing space
+    --wait              After opening a space, wait up to 60s for its agent to
+                        start; exit 3 if it isn't confirmed
+    --no-layout         Don't set up tmux pane layout (run standalone)
+    --workspace         Outer workspace root when linking a nested repository
+    --restart-tuis      After update, restart running TUIs without asking
+    --no-restart-tuis   After update, leave running TUIs alone and print a hint
+    --yes               Skip the confirmation for close, restart --hard, or
+                        filing a new issue from a description
 
-	Options
-	  --profile <name>    Use a configured profile instead of automatic selection
-	  --agent-profile <name>
-	                      Launch the space's agent on this agent profile,
-	                      which the space keeps. Not applied to an agent
-	                      already running
-	  --resume            Skip the initialization prompt when opening a space
-	  --no-resume         Enable the initialization prompt for an existing space
-	  --wait              After opening a space, wait up to 60s for its agent to
-	                      start; exit 3 if it isn't confirmed
-	  --no-layout         Don't set up tmux pane layout (run standalone)
-	  --workspace         Outer workspace root when linking a nested repository
-	  --restart-tuis      After update, restart running TUIs without asking
-	  --no-restart-tuis   After update, leave running TUIs alone and print a hint
-	  --yes               Skip the confirmation for close, restart --hard, or
-	                      filing a new issue from a description
-
-	Examples
-	  $ pappardelle              # Run with tmux layout
-	  $ pappardelle --no-layout  # Run standalone (list only)
-	  $ pappardelle "fix auth bug"  # Confirm, then file a new issue and open a space
-	  $ pappardelle --yes "fix auth bug"  # File a new issue without asking
-	  $ pappardelle --profile mobile "fix auth bug"  # Select the mobile profile
-	  $ pappardelle --resume STA-313  # Reopen without an initialization prompt
-	  $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
-	  $ pappardelle --resume --wait STA-313  # Reopen, then wait for its agent
-	  $ pappardelle highlight STA-313  # Highlight row in running TUI
-	  $ pappardelle highlight main --focus  # Jump to the sous-chef's agent pane
-	  $ pappardelle send 313 "fix the failing tests"  # Prompt STA-313's agent
-	  $ pappardelle send 313 --keys Escape  # Interrupt STA-313's agent
-	  $ pappardelle close STA-313 --yes  # Close STA-313 without asking
-	  $ pappardelle companion hunk diff --watch  # Show a diff in this space's companion
-	  $ pappardelle update       # Update, then ask before restarting running TUIs
-	  $ pappardelle restart      # Restart this repo's TUI in place
-	  $ pappardelle restart --hard  # End agent sessions, restart every TUI
+  Examples
+    $ pappardelle              # Run with tmux layout
+    $ pappardelle --no-layout  # Run standalone (list only)
+    $ pappardelle "fix auth bug"  # Confirm, then file a new issue and open a space
+    $ pappardelle --yes "fix auth bug"  # File a new issue without asking
+    $ pappardelle --profile mobile "fix auth bug"  # Select the mobile profile
+    $ pappardelle --resume STA-313  # Reopen without an initialization prompt
+    $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
+    $ pappardelle --resume --wait STA-313  # Reopen, then wait for its agent
+    $ pappardelle --parent STA-313 STA-314  # Open STA-314 as a child space of STA-313
+    $ pappardelle highlight STA-313  # Highlight row in running TUI
+    $ pappardelle highlight main --focus  # Jump to the sous-chef's agent pane
+    $ pappardelle send 313 "fix the failing tests"  # Prompt STA-313's agent
+    $ pappardelle send 313 --keys Escape  # Interrupt STA-313's agent
+    $ pappardelle close STA-313 --yes  # Close STA-313 without asking
+    $ pappardelle companion hunk diff --watch  # Show a diff in this space's companion
+    $ pappardelle update       # Update, then ask before restarting running TUIs
+    $ pappardelle restart      # Restart this repo's TUI in place
+    $ pappardelle restart --hard  # End agent sessions, restart every TUI
 `;
 
-export const SPACE_USAGE = `Usage: pappardelle space get [issue-key] [--json] [--field <name>]...
+export const SPACE_USAGE = `Usage: pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
        pappardelle space list [--json]`;
 
 export const SPACE_HELP = `
 	Usage
-	  $ pappardelle space get [issue-key] [--json] [--field <name>]...
+	  $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
 	  $ pappardelle space list [--json]
 
 	space get prints what Pappardelle knows about a space, from its stores:
-	repo, key, phase (starting, open, closing or closed), title, worktreePath,
-	branch, profile, agentSessions, tmux (socket, socketFlag, agentSession,
+	repo, key, phase (starting, open, closing or closed), parent, role (sous-chef,
+	line-cook, child or worker), launchPrompt, title, worktreePath, branch,
+	profile, agentSessions, tmux (socket, socketFlag, agentSession,
 	companionSession, agentTarget, companionTarget), panes (agent, companion),
 	prNumber, prLinks, pipeline, unresolvedCommentCount, status and
 	runtimeUnavailable (why the runtime could not be asked, else null). With no
@@ -147,6 +158,9 @@ export const SPACE_HELP = `
 	  --field <name>  Print one field, such as profile or tmux.agentTarget: a
 	                  string bare, an object as JSON, nothing for null. Repeat
 	                  for several, printed as one JSON object keyed by name
+	  --agent-profile <name>
+	                  Write launchPrompt for this agent profile, the one an
+	                  open is about to launch, instead of the space's own
 
 	Exit codes
 	  0  Printed
@@ -183,123 +197,204 @@ export const AGENT_PROFILE_HELP = `
 	  3  The config could not be read
 `;
 
-const flags = {
-	profile: {type: 'string'},
-	agentProfile: {type: 'string'},
-	resume: {type: 'boolean'},
-	wait: {type: 'boolean'},
-	workspace: {type: 'string'},
-	layout: {
-		type: 'boolean',
-		default: true,
-	},
-	restartTuis: {
-		type: 'boolean',
-	},
-	hard: {
-		type: 'boolean',
-	},
-	yes: {
-		type: 'boolean',
-	},
-	teardownOnly: {
-		type: 'boolean',
-	},
-	focus: {
-		type: 'boolean',
-	},
-	keys: {
-		type: 'string',
-		isMultiple: true,
-	},
-	json: {
-		type: 'boolean',
-	},
-	turns: {
-		type: 'number',
-	},
-	// Declared so they can't take the `--` before the input as a value.
-	help: {type: 'boolean'},
-	version: {type: 'boolean'},
-} as const;
+const flagTypes = {
+	profile: 'string',
+	'agent-profile': 'string',
+	parent: 'string',
+	'line-cook': 'boolean',
+	resume: 'boolean',
+	wait: 'boolean',
+	workspace: 'string',
+	layout: 'boolean',
+	// Unset unless passed: `update` asks on a TTY only when neither
+	// --restart-tuis nor --no-restart-tuis was.
+	'restart-tuis': 'boolean',
+	hard: 'boolean',
+	yes: 'boolean',
+	'teardown-only': 'boolean',
+	focus: 'boolean',
+	json: 'boolean',
+	turns: 'number',
+	help: 'boolean',
+	version: 'boolean',
+	// Only `send` uses keys, and it reads them from its raw argv. Anywhere
+	// else the flag is accepted and does nothing.
+	keys: 'strings',
+} as const satisfies Record<
+	string,
+	'string' | 'strings' | 'boolean' | 'number'
+>;
+
+type Flag = keyof typeof flagTypes;
+type CamelCase<S extends string> = S extends `${infer Head}-${infer Tail}`
+	? `${Head}${Capitalize<CamelCase<Tail>>}`
+	: S;
+type FlagValues = {
+	string: string;
+	strings: string[];
+	boolean: boolean;
+	number: number;
+};
+
+export type CliFlags = {
+	[F in Flag as CamelCase<F>]?: FlagValues[(typeof flagTypes)[F]];
+} & {layout: boolean; help: boolean; version: boolean};
+
+export type Cli = {input: string[]; flags: CliFlags};
 
 /** A command line Pappardelle can't run: print the message and exit 2. */
-export class CliUsageError extends Error {}
-
-const kebab = (name: string) =>
-	name.replaceAll(/[A-Z]/g, letter => `-${letter.toLowerCase()}`);
-
-/**
- * Pappardelle's own flags are flags wherever they appear. Any other
- * flag-shaped word is a typo before the first word of the input, and text
- * after it: a prompt such as `fix the -x flag` is the user's words. A word
- * with whitespace in it was quoted as text, so it is never a flag.
- */
-function splitArgv(argv: readonly string[]): {
-	options: string[];
-	input: string[];
-} {
-	const known = new Set(['-h']);
-	const takesValue = new Set<string>();
-	for (const [name, spec] of Object.entries(flags)) {
-		known.add(`--${kebab(name)}`);
-		if (spec.type === 'boolean') known.add(`--no-${kebab(name)}`);
-		else takesValue.add(`--${kebab(name)}`);
+export class CliUsageError extends Error {
+	constructor(problem: string) {
+		super(`${problem}\nRun pappardelle --help for usage`);
 	}
+}
 
-	const options: string[] = [];
+const negativeNumber = /^-(\d+(\.\d+)?|\.\d+)$/;
+
+const unquoted = (value: string) =>
+	value.length > 1 &&
+	(value.startsWith('"') || value.startsWith("'")) &&
+	value.endsWith(value[0]!)
+		? value.slice(1, -1)
+		: value;
+
+const camelCase = (flag: string) =>
+	flag.replaceAll(/-(\w)/g, (_, letter: string) => letter.toUpperCase());
+
+function flagSpelled(
+	spelling: string,
+): {flag: Flag; negated: boolean} | undefined {
+	if (spelling === '-h') return {flag: 'help', negated: false};
+	if (!spelling.startsWith('--')) return undefined;
+	const name = spelling.slice(2);
+	if (Object.hasOwn(flagTypes, name))
+		return {flag: name as Flag, negated: false};
+	const positive = name.slice('no-'.length);
+	return name.startsWith('no-') &&
+		Object.hasOwn(flagTypes, positive) &&
+		flagTypes[positive as Flag] === 'boolean'
+		? {flag: positive as Flag, negated: true}
+		: undefined;
+}
+
+// Pappardelle's flags are the spellings --help shows, wherever they appear
+// among the words. Any other flag-shaped word is a typo before the first word
+// of the input, and text after it: a prompt such as `fix the -x flag` is the
+// user's words. A boolean flag takes no value, so `--yes false` leaves
+// `false` to the prompt.
+export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
+	// `send` reads its key and text from raw argv (parseSendArgs).
+	const args = argv[0] === 'send' ? ['send'] : [...argv];
 	const input: string[] = [];
-	for (let index = 0; index < argv.length; index++) {
-		const arg = argv[index]!;
+	const flags: Record<string, unknown> = {};
+	const repeated = new Set<Flag>();
+
+	const set = (flag: Flag, value: unknown) => {
+		const key = camelCase(flag);
+		const previous = flags[key];
+		// yargs-parser reads a number flag given again as 1 as a count, so
+		// `--turns 5 --turns 1` is 6 turns.
+		if (value === 1 && typeof previous === 'number') {
+			flags[key] = previous + 1;
+			return;
+		}
+
+		if (flagTypes[flag] !== 'boolean' && previous !== undefined)
+			repeated.add(flag);
+		flags[key] = value;
+	};
+
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index]!;
 		if (arg === '--') {
-			input.push(...argv.slice(index + 1));
+			input.push(...args.slice(index + 1));
 			break;
 		}
 
+		// A word with whitespace in it was quoted as text.
 		if (!arg.startsWith('-') || arg === '-' || /\s/.test(arg)) {
 			input.push(arg);
 			continue;
 		}
 
-		const name = arg.split('=', 1)[0]!;
-		if (known.has(name)) {
-			options.push(arg === '-h' ? '--help' : arg);
-			if (takesValue.has(arg) && index + 1 < argv.length) {
-				options.push(argv[++index]!);
-			}
-		} else if (input.length > 0) {
+		const spelling = arg.split('=', 1)[0]!;
+		// `-h` takes no value, so `-h=` is no spelling of it.
+		const spelled =
+			arg.startsWith('--') || spelling === arg
+				? flagSpelled(spelling)
+				: undefined;
+		if (!spelled) {
+			if (input.length === 0)
+				throw new CliUsageError(
+					`Unknown flag ${flagSpelled(spelling) ? arg : spelling}`,
+				);
 			input.push(arg);
-		} else {
-			throw new CliUsageError(
-				`Unknown flag ${name}\nRun pappardelle --help for usage`,
-			);
+			continue;
 		}
-	}
 
-	return {options, input};
-}
+		const inline =
+			spelling === arg ? undefined : arg.slice(spelling.length + 1);
+		const type = flagTypes[spelled.flag];
+		if (type === 'boolean') {
+			set(
+				spelled.flag,
+				!spelled.negated && (inline === undefined || inline === 'true'),
+			);
+			continue;
+		}
 
-export function parseCli(argv: readonly string[] = process.argv.slice(2)) {
-	// `send` reads its key and text from raw argv (parseSendArgs).
-	const {options, input} =
-		argv[0] === 'send' ? {options: [], input: ['send']} : splitArgv(argv);
-	try {
-		return meow(helpText, {
-			importMeta: {...import.meta, url: packageJsonUrl},
-			argv: input.length > 0 ? [...options, '--', ...input] : options,
-			// `update` asks on a TTY only when neither --restart-tuis nor
-			// --no-restart-tuis was passed, which meow's default of false would make
-			// indistinguishable.
-			booleanDefault: undefined,
-			flags,
-		});
-	} catch (error) {
-		// A flag given twice.
-		throw new CliUsageError(
-			`${error instanceof Error ? error.message : String(error)}\nRun pappardelle --help for usage`,
+		let raw = inline === undefined ? undefined : unquoted(inline);
+		const next = args[index + 1];
+		if (
+			raw === undefined &&
+			next !== undefined &&
+			(!next.startsWith('-') || negativeNumber.test(next))
+		) {
+			raw = next;
+			index++;
+		}
+
+		if (type === 'strings') {
+			const key = camelCase(spelled.flag);
+			flags[key] = [
+				...((flags[key] as string[] | undefined) ?? []),
+				...(raw === undefined ? [] : [raw]),
+			];
+			continue;
+		}
+
+		set(
+			spelled.flag,
+			type === 'number'
+				? raw === undefined
+					? undefined
+					: Number(raw)
+				: (raw ?? ''),
 		);
 	}
+
+	const once = (Object.keys(flagTypes) as Flag[]).find(flag =>
+		repeated.has(flag),
+	);
+	if (once !== undefined) {
+		throw new CliUsageError(
+			`The flag --${camelCase(once)} can only be set once.`,
+		);
+	}
+
+	return {
+		input,
+		flags: {
+			...(flags as Partial<CliFlags>),
+			layout: (flags['layout'] as boolean | undefined) ?? true,
+			// A --help after `send` is text for the agent.
+			help: input[0] !== 'send' && flags['help'] === true,
+			version: args.length === 1 && args[0] === '--version',
+		},
+	};
 }
+
+export const LINE_COOK_USAGE = 'pappardelle line-cook [issue-key]';
 
 const subcommands = {
 	close: {
@@ -318,6 +413,20 @@ const subcommands = {
 
 	Options
 	  --yes  Skip the confirmation. Required when not run from a terminal
+`,
+	},
+	'line-cook': {
+		usage: LINE_COOK_USAGE,
+		flags: [],
+		help: `
+	Usage
+	  $ ${LINE_COOK_USAGE}
+
+	Marks a space a line cook, whose agent coordinates its issue through child
+	spaces: from then on its agent opens on the line-cook skill at every
+	launch. With no key it marks the space it runs in. A space marks only
+	itself; the chef and the sous-chef mark any. The main checkout and a child
+	space can't be one.
 `,
 	},
 	restart: {
@@ -391,7 +500,7 @@ const subcommands = {
 	},
 } as const;
 
-// The prompt is read from raw argv because meow would pull anything
+// The prompt is read from raw argv because parseCli would pull anything
 // flag-shaped out of it.
 // Only --keys and --force right after the key are flags, so a prompt that
 // mentions them later on is still sent as text.
@@ -448,8 +557,8 @@ export type SubcommandGate =
 
 // `close`, `restart` and `update` act on live spaces or TUIs and `plugin
 // install` rewrites Claude Code settings, so a flag they don't know must stop
-// them. meow only answers --help when it is the sole argument and otherwise
-// ignores unknown flags.
+// them. parseCli ignores flags it doesn't know and answers --help with the
+// top-level help.
 export function subcommandGate(argv: readonly string[]): SubcommandGate {
 	// Any other `plugin ...` is a typo, not a prompt, and as a prompt it would
 	// create a workspace.

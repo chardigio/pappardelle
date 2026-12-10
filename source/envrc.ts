@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 
@@ -51,14 +50,14 @@ export function parseEnvrc(content: string): Record<string, string> {
  * the on-disk file. This matches direnv's general behavior of layering on top
  * of the inherited environment for the duration of the shell.
  */
-export function loadEnvrcIntoProcessEnv(
+export async function loadEnvrcIntoProcessEnv(
 	repoRoot: string,
 	env: NodeJS.ProcessEnv = process.env,
-): void {
+): Promise<void> {
 	const envrcPath = path.join(repoRoot, '.envrc');
 	let content: string;
 	try {
-		content = fs.readFileSync(envrcPath, 'utf-8');
+		content = await Bun.file(envrcPath).text();
 	} catch (e: unknown) {
 		// ENOENT is the expected no-.envrc case — silent. Anything else (EACCES
 		// after a chmod, EISDIR, EMFILE, etc.) gets logged so a stuck-Loading

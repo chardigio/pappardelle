@@ -5,7 +5,8 @@
 // fs.watch.
 
 import {Database, type Statement} from 'bun:sqlite';
-import {mkdirSync, watch, writeFileSync, type FSWatcher} from 'node:fs';
+import {watch, writeFileSync, type FSWatcher} from 'node:fs';
+import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 // A watch can drop an event (a full inotify queue, a filesystem without
@@ -19,13 +20,47 @@ export function stateBellPath(dbPath: string): string {
 	return `${dbPath}.bell`;
 }
 
+// The bells being written, and whether a commit came after the write began:
+// a watcher may read data_version as soon as the write lands, before it.
+const ringing = new Map<string, {again: boolean}>();
+
 export function ringStateBell(dbPath: string): void {
-	try {
-		writeFileSync(stateBellPath(dbPath), `${Date.now()}\n`);
-	} catch {
-		// The slow poll still finds the change.
+	const bell = stateBellPath(dbPath);
+	const pending = ringing.get(bell);
+	if (pending) {
+		pending.again = true;
+		return;
 	}
+
+	const state = {again: false};
+	ringing.set(bell, state);
+	void (async () => {
+		do {
+			state.again = false;
+			try {
+				await writeFile(bell, bellContent());
+			} catch {
+				// The slow poll still finds the change.
+			}
+		} while (state.again);
+
+		ringing.delete(bell);
+	})();
 }
+
+function bellContent(): string {
+	return `${Date.now()}\n`;
+}
+
+// A CLI verb that commits and exits at once would otherwise leave the rail to
+// find its change on the slow poll.
+process.on('exit', () => {
+	for (const bell of ringing.keys()) {
+		try {
+			writeFileSync(bell, bellContent());
+		} catch {}
+	}
+});
 
 type Watch = {
 	listeners: Set<() => void>;
@@ -93,15 +128,22 @@ function startWatch(dbPath: string): Watch {
 		else trailing = setTimeout(check, wait);
 	};
 
-	mkdirSync(path.dirname(dbPath), {recursive: true});
+	// A watch never makes the database's directory: one started as the
+	// directory is removed would make it again. A directory not there yet is
+	// watched once the poll finds the database.
 	let watcher: FSWatcher | undefined;
-	try {
-		// Any change next to the database, not only the bell's: macOS does not
-		// always report the bell's name, and the check is one cheap read.
-		watcher = watch(path.dirname(dbPath), rung);
-	} catch {
-		// Without a watch the poll below is the only signal.
-	}
+	const watchDirectory = () => {
+		if (watcher) return;
+		try {
+			// Any change next to the database, not only the bell's: macOS does not
+			// always report the bell's name, and the check is one cheap read.
+			watcher = watch(path.dirname(dbPath), rung);
+		} catch {
+			// Without a watch the poll below is the only signal.
+		}
+	};
+
+	watchDirectory();
 
 	const poll = setInterval(() => {
 		if (source) {
@@ -110,9 +152,11 @@ function startWatch(dbPath: string): Watch {
 		}
 
 		source = openSource(dbPath);
+		if (!source) return;
+		watchDirectory();
 		// Nothing was seen of the commits made while the database could not be
 		// opened, so what the listeners last read may be out of date.
-		if (source) notify();
+		notify();
 	}, FALLBACK_POLL_MS);
 	poll.unref();
 

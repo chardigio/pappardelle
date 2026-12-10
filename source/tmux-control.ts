@@ -1,4 +1,5 @@
-import {spawn, type ChildProcess} from 'node:child_process';
+import {startProcess, textChunks, writeStdin} from './subprocess.ts';
+import type {TmuxResult} from './tmux-result.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 // A tmux command sent over a long-lived control-mode client costs tens of
@@ -6,9 +7,8 @@ import {tmuxArgv} from './tmux-argv.ts';
 // milliseconds, and the attach path chains a dozen of them.
 
 type Pending = {
-	resolve: (stdout: string) => void;
+	resolve: (result: TmuxResult) => void;
 	reject: (error: Error) => void;
-	command: string;
 	output: string[];
 };
 
@@ -64,25 +64,17 @@ export function controlCommandLine(
 		.join(' ');
 }
 
-/** The failure a `tmux` process would have reported for the same command. */
-function commandError(command: string, stdout: string, stderr: string): Error {
-	return Object.assign(
-		new Error(`Command failed: tmux ${command}\n${stderr}`),
-		{
-			code: 1,
-			killed: false,
-			signal: null,
-			stdout,
-			stderr: `${stderr}\n`,
-		},
-	);
-}
-
 /**
  * A command was queued on a client that never came up, so tmux has not run
  * it and it is safe to run another way.
  */
 export class ControlClientNeverStarted extends Error {}
+
+/**
+ * A client stopped for not answering in time. tmux may still have run the
+ * commands queued on it.
+ */
+export class ControlClientTimedOut extends Error {}
 
 export class TmuxControlClient {
 	private readonly pending: Pending[] = [];
@@ -93,58 +85,73 @@ export class TmuxControlClient {
 	// reply for each command in it.
 	private startReplies: number;
 	private closed = false;
-	private readonly child: ChildProcess;
+	private readonly child: Bun.Subprocess<'pipe', 'pipe', 'ignore'> | undefined;
 
 	constructor(tmuxArgs: string[], options: {cwd: string}) {
 		this.startReplies = 1 + tmuxArgs.filter(arg => arg === ';').length;
-		this.child = spawn('tmux', tmuxArgv(tmuxArgs), {
+		const started = startProcess('tmux', tmuxArgv(tmuxArgs), {
 			cwd: options.cwd,
-			stdio: ['pipe', 'pipe', 'ignore'],
+			stdin: 'pipe',
+			stdout: 'pipe',
 		});
-		this.child.stdout!.setEncoding('utf8').on('data', (chunk: string) => {
-			this.read(chunk);
-		});
-		const close = () => {
-			this.close(new Error('tmux control client closed'));
-		};
+		if (started.kind !== 'started') {
+			this.closed = true;
+			return;
+		}
 
-		this.child.on('error', close);
-		this.child.on('exit', close);
-		this.child.stdin!.on('error', close);
+		this.child = started.process;
+		void this.child.exited.then(this.lost);
+		// Bun keeps the process alive for a read that began while the child
+		// was held, even once it is let go.
 		this.hold(false);
+		void this.follow(this.child.stdout);
+	}
+
+	private readonly lost = () => {
+		this.close(new Error('tmux control client closed'));
+	};
+
+	private async follow(replies: ReadableStream<Uint8Array>): Promise<void> {
+		try {
+			for await (const chunk of textChunks(replies)) this.read(chunk);
+		} catch {
+			this.lost();
+		}
 	}
 
 	// An idle client is never the reason the process stays alive; one with a
 	// reply outstanding is.
 	private hold(busy: boolean): void {
-		const handles = [this.child, this.child.stdout, this.child.stdin] as Array<{
-			ref?: () => void;
-			unref?: () => void;
-		} | null>;
-		for (const handle of handles) {
-			if (busy) handle?.ref?.();
-			else handle?.unref?.();
-		}
+		if (busy) this.child?.ref();
+		else this.child?.unref();
 	}
 
 	get usable(): boolean {
 		return !this.closed;
 	}
 
-	async run(command: string): Promise<string> {
-		if (this.closed) throw new Error('tmux control client closed');
+	/**
+	 * tmux's answer to a command list, with the status a `tmux` process would
+	 * exit with. Rejects when the client closes before the answer.
+	 */
+	async run(command: string): Promise<TmuxResult> {
+		const {child} = this;
+		if (this.closed || !child) throw new Error('tmux control client closed');
 		return new Promise((resolve, reject) => {
-			this.pending.push({resolve, reject, command, output: []});
+			this.pending.push({resolve, reject, output: []});
 			this.hold(true);
-			this.child.stdin!.write(
+			void writeStdin(
+				child.stdin,
 				`${command} ; display-message -p ${quoteTmuxArgument(REPLY_END)}\n`,
-			);
+			).then(written => {
+				if (written.kind === 'closed') this.lost();
+			});
 		});
 	}
 
-	stop(): void {
-		this.close(new Error('tmux control client stopped'));
-		this.child.kill();
+	stop(reason = new Error('tmux control client stopped')): void {
+		this.close(reason);
+		this.child?.kill();
 	}
 
 	private close(reason: Error): void {
@@ -209,8 +216,10 @@ export class TmuxControlClient {
 		if (this.pending.length === 0) this.hold(false);
 		const stdout =
 			reply.output.length > 0 ? `${reply.output.join('\n')}\n` : '';
-		if (failed)
-			reply.reject(commandError(reply.command, stdout, output.join('\n')));
-		else reply.resolve(stdout);
+		reply.resolve(
+			failed
+				? {status: 1, stdout, stderr: `${output.join('\n')}\n`}
+				: {status: 0, stdout},
+		);
 	}
 }

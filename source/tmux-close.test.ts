@@ -3,6 +3,12 @@ import {unreachable} from '../test/helpers/unreachable.ts';
 import {tearDownSpace} from './space-utils.ts';
 import {innerKillSession, killSpaceSessions, innerTmuxArgs} from './tmux.ts';
 import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {tmuxResult} from './tmux-result.ts';
+import {
+	answering,
+	NOT_FOUND,
+	tmuxRefused,
+} from '../test/helpers/process-outcome.ts';
 
 // tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
@@ -16,10 +22,13 @@ afterAll(async () => {
 test('kill targets exact inner sessions without probing first', async () => {
 	const calls: string[][] = [];
 	expect(
-		await innerKillSession('claude-repo-A', async args => {
-			calls.push(args);
-			return '';
-		}),
+		await innerKillSession(
+			'claude-repo-A',
+			answering(async args => {
+				calls.push(args);
+				return '';
+			}),
+		),
 	).toEqual({kind: 'killed'});
 	expect(calls).toStrictEqual([
 		innerTmuxArgs(['kill-session', '-t', '=claude-repo-A:']),
@@ -35,36 +44,31 @@ for (const stderr of [
 ]) {
 	test(`already absent sessions close successfully: ${stderr}`, async () => {
 		expect(
-			await innerKillSession('claude-repo-A', async () => {
-				throw Object.assign(new Error(stderr), {code: 1, stderr});
-			}),
+			await innerKillSession('claude-repo-A', async () => tmuxRefused(stderr)),
 		).toEqual({kind: 'killed'});
 	});
 }
 
-for (const [error, kind] of [
-	[Object.assign(new Error('missing tmux'), {code: 'ENOENT'}), 'unavailable'],
+for (const [name, result, kind] of [
+	['missing tmux', tmuxResult(NOT_FOUND), 'unavailable'],
 	[
-		Object.assign(new Error('permission denied'), {
-			code: 1,
-			stderr: 'error connecting to /tmp/socket (Permission denied)',
-		}),
+		'permission denied',
+		tmuxRefused('error connecting to /tmp/socket (Permission denied)'),
 		'failed',
 	],
 	[
-		Object.assign(new Error('timed out'), {
-			code: 1,
+		'timed out',
+		tmuxResult({
+			kind: 'timed-out',
+			timeoutMs: 5000,
+			stdout: '',
 			stderr: "can't find session: A",
-			killed: true,
-			signal: 'SIGTERM',
 		}),
 		'unavailable',
 	],
 ] as const) {
-	test(`real kill failures are reported: ${error.message}`, async () => {
-		const killed = await innerKillSession('claude-repo-A', async () => {
-			throw error;
-		});
+	test(`real kill failures are reported: ${name}`, async () => {
+		const killed = await innerKillSession('claude-repo-A', async () => result);
 		expect(killed.kind).toBe(kind);
 	});
 }
@@ -76,12 +80,12 @@ test('a failed session kill does not schedule simulator cleanup', async () => {
 		async reopen() {},
 		async killSpaceSessions(key) {
 			return killSpaceSessions(key, {
-				async run(args) {
+				run: answering(async args => {
 					calls.push(args);
 					if (args.includes('=companion-fixture-A:'))
-						throw new Error('kill failed');
+						return tmuxRefused('kill failed');
 					return '';
-				},
+				}),
 			});
 		},
 		removeSpace() {

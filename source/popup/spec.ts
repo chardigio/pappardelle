@@ -1,6 +1,10 @@
 import type {AgentProfileRequest} from '../agent-profile-picker.ts';
-import type {KeybindingConfig, PappardelleConfig} from '../config.ts';
-import type {StateChoice} from '../close-state-choice.ts';
+import type {
+	ConfigLoad,
+	KeybindingConfig,
+	PappardelleConfig,
+} from '../config.ts';
+import type {ChildSpace, StateChoice} from '../close-state-choice.ts';
 import type {LogEntry} from '../logger.ts';
 import type {HelpRow} from '../components/help-rows.ts';
 import type {TrackerIssue} from '../providers/types.ts';
@@ -16,6 +20,8 @@ export type ConfirmPopupProps = {
 export type CloseSpacePopupProps = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
+	/** Its open child spaces, which close with it. */
+	childSpaces: ChildSpace[];
 };
 
 export type HelpPopupProps = {
@@ -31,6 +37,8 @@ export type ErrorsPopupProps = {errors: LogEntry[]};
 export type IssuePopupProps = {argv: string[]; title: string};
 
 export type PromptPopupProps = {
+	/** The config read when the dialog was asked for. */
+	configLoad: ConfigLoad;
 	savedProfileFor?: (
 		input: string,
 		config: PappardelleConfig | null,

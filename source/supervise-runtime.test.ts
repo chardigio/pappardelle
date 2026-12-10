@@ -1,16 +1,25 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
+import fs from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {connection, terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {publishSnapshot, snapshotOf} from '../test/helpers/program-status.ts';
-import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
-import {setTestEnv} from '../test/helpers/teardown.ts';
+import {
+	recordIdentities,
+	testState,
+	testTmuxState,
+	writeClaudeStatus,
+} from '../test/helpers/state.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {createBackend, readBackendEnv} from './backends.ts';
 import {parseStatusPane} from './program-status-monitor.ts';
+import type {QuestionRelay} from './question-relays.ts';
+import {worktreePathFor} from './space-identity.ts';
+import {claudeProjectDir} from './space-state.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import {
 	defaultSuperviseDeps,
@@ -20,8 +29,8 @@ import {
 import {sanitizedSideEnv} from './side-command.ts';
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
-	const state = testState();
-	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
 		const waiting = deps.waitForStatusChange(ms);
@@ -61,12 +70,12 @@ test('a supervised wait ends early when a hook status or a native status changes
 });
 
 test("a wait under herdr wakes on the agent's own report, not the next screen poll", async () => {
-	const state = testState();
+	const state = await testState();
 	const fake = await terminalCore();
 	setTestEnv('HC_SOCKET', fake.socket);
 	const out: string[] = [];
 	const deps = {
-		...defaultSuperviseDeps(raw => raw, 'herdr', state.daos),
+		...(await defaultSuperviseDeps(async raw => raw, 'herdr', state.daos)),
 		out(text: string) {
 			out.push(text);
 		},
@@ -201,10 +210,10 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 	});
 });
 
-test('a timer started under herdr reaches the same backend and core', () => {
+test('a timer started under herdr reaches the same backend and core', async () => {
 	const socket = path.join(tempDir('timer-core-'), 'core.sock');
 	const backend = createBackend('herdr', {
-		env: readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
+		env: await readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
 		identities: {
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
@@ -230,9 +239,9 @@ test('a timer started under herdr reaches the same backend and core', () => {
 	});
 });
 
-test('a timer started under tmux reaches the tmux servers this process reaches', () => {
+test('a timer started under tmux reaches the tmux servers this process reaches', async () => {
 	const backend = createBackend('tmux', {
-		env: readBackendEnv({
+		env: await readBackendEnv({
 			TMUX_TMPDIR: '/run/tmux-dir',
 			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
 		}),
@@ -266,8 +275,8 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 });
 
 test('defaultSuperviseDeps refuses concurrent answers on one space and allows different spaces', async () => {
-	const state = testState();
-	const deps = defaultSuperviseDeps(raw => raw, 'tmux', state.daos);
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
 	let entered!: () => void;
 	let release!: () => void;
 	const inside = new Promise<void>(resolve => {
@@ -290,4 +299,44 @@ test('defaultSuperviseDeps refuses concurrent answers on one space and allows di
 	release();
 	expect(await first).toBe('ok');
 	expect(await deps.withAnswerLock('STA-1', async () => 'after')).toBe('after');
+});
+
+test("a relay's answer is the one the chef gave in the space's Claude transcript", async () => {
+	const state = await testTmuxState();
+	const home = tempDir('papp-relay-home-');
+	await recordIdentities(state, ['STA-1'], home);
+	await state.daos.spaceState.write('STA-1', {
+		agentProfile: {name: 'claude', isClaude: true},
+	});
+	const worktree = worktreePathFor(home, state.repo, 'STA-1');
+	fs.mkdirSync(worktree, {recursive: true});
+	const project = claudeProjectDir(worktree);
+	teardown(() => {
+		fs.rmSync(project, {recursive: true, force: true});
+	});
+	fs.mkdirSync(project, {recursive: true});
+	const transcript = path.join(project, 'session.jsonl');
+	fs.writeFileSync(
+		transcript,
+		`${JSON.stringify({
+			timestamp: '2026-12-02T12:06:00.000Z',
+			toolUseResult: {answers: {'Which toppings do you want?': 'Cheese'}},
+		})}\n`,
+	);
+	const relay: QuestionRelay = {
+		key: 'STA-1',
+		group: 'group',
+		header: '1',
+		relayer: 'main',
+		fingerprint: 'fingerprint',
+		question: 'Which toppings do you want?',
+		state: {kind: 'resolved', outcome: 'closed', told: false},
+		createdAt: '2026-12-02T12:00:00.000Z',
+		dialogEndedAt: null,
+	};
+	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
+
+	expect(await deps.relayAnswer(relay)).toBe('Cheese');
+	fs.writeFileSync(transcript, '');
+	expect(await deps.relayAnswer(relay)).toBe(null);
 });

@@ -1618,7 +1618,7 @@ const withSousChef = (
 	...extra,
 });
 
-function sousChefError(raw: Record<string, unknown>): string | undefined {
+function validationError(raw: Record<string, unknown>): string | undefined {
 	return thrownBy(() => validateConfig(raw), ConfigValidationError)?.message;
 }
 
@@ -1636,7 +1636,7 @@ test('validateConfig accepts the sous_chef map', () => {
 
 for (const value of [true, false, 'on', ['enabled']]) {
 	test(`validateConfig rejects sous_chef ${JSON.stringify(value)}`, () => {
-		expect(sousChefError(withSousChef(value))).toContain(
+		expect(validationError(withSousChef(value))).toContain(
 			'sous_chef: must be a map (enabled, agent_profile, key)',
 		);
 	});
@@ -1644,7 +1644,7 @@ for (const value of [true, false, 'on', ['enabled']]) {
 
 test('validateConfig rejects sous_chef.enabled without workspace_aware_agents', () => {
 	expect(
-		sousChefError(
+		validationError(
 			withSousChef({enabled: true}, {workspace_aware_agents: false}),
 		),
 	).toContain('sous_chef.enabled: needs workspace_aware_agents: true');
@@ -1661,15 +1661,49 @@ test('validateConfig accepts each status_notifications mode and rejects anything
 			validateConfig(withSousChef({}, {status_notifications: mode})),
 		).not.toThrow();
 	expect(
-		sousChefError(withSousChef({}, {status_notifications: 'main'})),
+		validationError(withSousChef({}, {status_notifications: 'main'})),
 	).toContain('status_notifications: must be one of sous_chef, all, off');
 });
 
 test('validateConfig rejects a non-boolean sous_chef.enabled', () => {
-	expect(sousChefError(withSousChef({enabled: 'yes'}))).toContain(
+	expect(validationError(withSousChef({enabled: 'yes'}))).toContain(
 		'sous_chef.enabled: must be a boolean',
 	);
 });
+
+const withLineCook = (lineCook: unknown) => ({
+	version: 1,
+	profiles: {test: {display_name: 'Test'}},
+	agent_profiles: {neon: {command: 'agy'}},
+	line_cook: lineCook,
+});
+
+test('validateConfig accepts a line_cook.agent_profile that names an agent profile, claude or none', () => {
+	for (const lineCook of [
+		{agent_profile: 'neon'},
+		{agent_profile: 'claude'},
+		{agent_profile: ''},
+		{},
+	])
+		expect(() => validateConfig(withLineCook(lineCook))).not.toThrow();
+});
+
+test('validateConfig rejects a line_cook.agent_profile that agent_profiles does not define', () => {
+	expect(validationError(withLineCook({agent_profile: 'opus'}))).toContain(
+		'line_cook.agent_profile: agent profile "opus" not found in agent_profiles',
+	);
+	expect(validationError(withLineCook({agent_profile: 7}))).toContain(
+		'line_cook.agent_profile: must be a string',
+	);
+});
+
+for (const value of [true, 'neon', ['neon']]) {
+	test(`validateConfig rejects line_cook ${JSON.stringify(value)}`, () => {
+		expect(validationError(withLineCook(value))).toContain(
+			'line_cook: must be a map (agent_profile)',
+		);
+	});
+}
 
 // ============================================================================
 // backend
@@ -1711,10 +1745,10 @@ for (const value of [
 }
 
 test('validateConfig rejects a sous_chef.agent_profile that names no agent profile', () => {
-	expect(sousChefError(withSousChef({agent_profile: 'nope'}))).toContain(
+	expect(validationError(withSousChef({agent_profile: 'nope'}))).toContain(
 		'sous_chef.agent_profile: agent profile "nope" not found in agent_profiles',
 	);
-	expect(sousChefError(withSousChef({agent_profile: 3}))).toContain(
+	expect(validationError(withSousChef({agent_profile: 3}))).toContain(
 		'sous_chef.agent_profile: must be a string',
 	);
 });
@@ -2798,7 +2832,7 @@ test("validateConfig accepts a sous_chef.key name, false or ''", () => {
 
 for (const key of ['  ', true, 3]) {
 	test(`validateConfig rejects sous_chef.key ${JSON.stringify(key)}`, () => {
-		expect(sousChefError(withSousChef({key}))).toContain(
+		expect(validationError(withSousChef({key}))).toContain(
 			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
 		);
 	});

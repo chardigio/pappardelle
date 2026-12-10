@@ -1,11 +1,12 @@
 import {test, expect} from 'bun:test';
-import stringWidth from 'string-width';
 import {
 	buildHelpLines,
 	buildHelpRows,
 	headingText,
 } from '../components/help-rows.ts';
-import {popupSize} from './size.ts';
+import {closeSpaceContent} from '../close-state-choice.ts';
+import {wrappedLineCount, POPUP_WIDTH_METHOD} from '../text-measure.ts';
+import {closeSpaceLayout, popupSize} from './size.ts';
 
 const client = {cols: 200, rows: 50};
 
@@ -105,7 +106,7 @@ test('help is wide enough for every heading, the status legend included', () => 
 	const borderAndPadding = 6;
 	for (const heading of headings) {
 		expect(
-			stringWidth(heading) <= size.width - borderAndPadding,
+			Bun.stringWidth(heading) <= size.width - borderAndPadding,
 			`fits: ${heading}`,
 		).toBe(true);
 	}
@@ -119,12 +120,119 @@ test('scrolling views take 80% of the client', () => {
 
 test('a close-space popup leaves room for the state row', () => {
 	const size = popupSize(
-		{kind: 'close-space', props: {spaceName: 'bd-a1b2', currentIssue: null}},
+		{
+			kind: 'close-space',
+			props: {spaceName: 'bd-a1b2', currentIssue: null, childSpaces: []},
+		},
 		client,
 	);
 
 	// The confirm above, plus the state row and its margin.
 	expect(size).toStrictEqual({width: 72, height: 13});
+});
+
+// A child's row never wraps, so a title longer than the popup adds no row.
+test('a close-space popup grows a row for each child, whatever its title, and one margin for them all', () => {
+	const size = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'bd-a1b2',
+				currentIssue: null,
+				childSpaces: [
+					{key: 'bd-c3d4', title: 'Export invoices '.repeat(12)},
+					{key: 'bd-e5f6', title: null},
+				],
+			},
+		},
+		client,
+	);
+
+	expect(size).toStrictEqual({width: 72, height: 16});
+});
+
+test("a parent's disk note fits on one row wherever a lone space's does", () => {
+	const lone = closeSpaceContent('bd-a1b2', []).detail;
+	const parent = closeSpaceContent('bd-a1b2', [
+		{key: 'bd-c3d4', title: null},
+	]).detail;
+	const narrowest = Bun.stringWidth(lone);
+	expect(wrappedLineCount(lone, narrowest, POPUP_WIDTH_METHOD)).toBe(1);
+	expect(wrappedLineCount(parent, narrowest, POPUP_WIDTH_METHOD)).toBe(1);
+});
+
+const twelveChildren = closeSpaceContent(
+	'qa-big',
+	Array.from({length: 12}, (_, i) => ({key: `qa-m${i + 1}`, title: null})),
+);
+
+// Measured in QA: the popup at 100x25 and 100x27, and the rail's inline
+// dialog at 100x28 and 100x30, are 23, 25, 22 and 24 rows. Each keeps every
+// blank row and lists fewer children.
+test('a Close Space dialog too short for every child keeps its blank rows and lists fewer children', () => {
+	const layout = (height: number) =>
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height});
+	expect([22, 23, 24, 25].map(height => layout(height))).toStrictEqual(
+		[7, 8, 9, 10].map(shown => ({
+			children: {kind: 'some', shown, more: 12 - shown},
+			gaps: true,
+		})),
+	);
+	const full = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'qa-big',
+				currentIssue: null,
+				childSpaces: Array.from({length: 12}, (_, i) => ({
+					key: `qa-m${i + 1}`,
+					title: null,
+				})),
+			},
+		},
+		client,
+	);
+	expect(layout(full.height)).toStrictEqual({
+		children: {kind: 'all'},
+		gaps: true,
+	});
+});
+
+test('a Close Space dialog with no room for a child row besides its blank rows gives them all up, but the one under the list, and one with no list is spaced as without children', () => {
+	expect(
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 14}),
+	).toStrictEqual({children: {kind: 'some', shown: 3, more: 9}, gaps: false});
+	expect(
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 10}),
+	).toStrictEqual({children: {kind: 'none'}, gaps: true});
+	const lone = closeSpaceContent('qa-big', []);
+	expect(closeSpaceLayout(lone, 0, {width: 72, height: 13})).toStrictEqual({
+		children: {kind: 'all'},
+		gaps: true,
+	});
+	expect(closeSpaceLayout(lone, 0, {width: 72, height: 12})).toStrictEqual({
+		children: {kind: 'all'},
+		gaps: true,
+	});
+});
+
+// Measured in QA: on a 100x14 window, a parent with one child had no room
+// for its blank rows, and a popup sized for them left one row over.
+test('a Close Space popup too short for its blank rows is as tall as the rows it draws without them', () => {
+	const size = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'qa-solo',
+				currentIssue: null,
+				childSpaces: [{key: 'qa-s1', title: 'Child one'}],
+			},
+		},
+		{cols: 100, rows: 14},
+	);
+	// Border and padding 4, title, question, the child and the blank row
+	// under it, issue state, note, hint.
+	expect(size).toStrictEqual({width: 72, height: 11});
 });
 
 const agentProfiles = (count: number) => ({

@@ -12,7 +12,7 @@ SHELL_FIXTURES_ROOT=''
 test_tmpdir() {
 	if [[ -z "$SHELL_FIXTURES_ROOT" ]]; then
 		SHELL_FIXTURES_ROOT=$(mktemp -d)
-		trap 'rm -rf "$SHELL_FIXTURES_ROOT"' EXIT
+		trap 'stop_fixture_processes; rm -rf "$SHELL_FIXTURES_ROOT"' EXIT
 		# bash skips the EXIT trap when a signal kills it.
 		trap 'exit 130' INT
 		trap 'exit 143' TERM
@@ -20,6 +20,34 @@ test_tmpdir() {
 	local dir
 	dir=$(mktemp -d "$SHELL_FIXTURES_ROOT/XXXXXX")
 	printf -v "$1" '%s' "$dir"
+}
+
+# stop_fixture_processes: ends every process whose command line names the
+# fixtures root, such as a status daemon or a pane monitor the binary started
+# detached, which outlive tmux and would keep writing while the exit trap
+# removes the root. TERM first, KILL after 5 s.
+stop_fixture_processes() {
+	[[ -n "$SHELL_FIXTURES_ROOT" ]] || return 0
+	local listing line pid pids='' alive _
+	listing=$(ps -axo pid=,args=)
+	while IFS= read -r line; do
+		[[ "$line" == *"$SHELL_FIXTURES_ROOT"* ]] || continue
+		read -r pid _ <<<"$line"
+		[[ "$pid" != "$" ]] && pids="$pids $pid"
+	done <<<"$listing"
+	[[ -n "$pids" ]] || return 0
+	# shellcheck disable=SC2086 # one pid per word
+	kill $pids 2>/dev/null || true
+	for _ in $(seq 1 50); do
+		alive=''
+		for pid in $pids; do
+			kill -0 "$pid" 2>/dev/null && alive="$alive $pid"
+		done
+		[[ -n "$alive" ]] || return 0
+		sleep 0.1
+	done
+	# shellcheck disable=SC2086 # one pid per word
+	kill -9 $alive 2>/dev/null || true
 }
 
 # write_config_layers <project yaml> [local yaml] [home yaml]: writes the three

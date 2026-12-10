@@ -1,13 +1,18 @@
 import {execFile} from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {Database} from 'bun:sqlite';
 import {test, expect} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
+import {openBareStateDb} from '../test/helpers/state-db.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {testState, type TestState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 import {draftIn, parseAgentScreen, parseAgyQuota} from './agent-screen.ts';
 import {
 	classifyAgent,
@@ -25,13 +30,14 @@ import {
 } from './schedule.ts';
 import {SqliteScheduleDao} from './schedule-sqlite.ts';
 import {
+	launchdBackend,
 	launchdPlist,
 	onCalendar,
 	systemdBackend,
 	systemdUnitName,
 	type TimerContext,
 } from './schedule-timers.ts';
-import {closeStateDb, openStateDb} from './state-db.ts';
+import {closeStateDb} from './state-db.ts';
 
 const NOW = new Date(2026, 10, 9, 12, 0);
 
@@ -66,12 +72,14 @@ function harness(
 	const dismissed: string[] = [];
 	const timers: Job[] = [];
 	const removed: string[] = [];
+	const timerCalls: string[] = [];
 	return {
 		store,
 		sent,
 		dismissed,
 		timers,
 		removed,
+		timerCalls,
 		async fire(job: Job, now = NOW) {
 			return fireJob(store.load(job.id) ?? job, {
 				store,
@@ -87,11 +95,14 @@ function harness(
 				async dismissDialog(key) {
 					dismissed.push(key);
 				},
-				createTimer(next) {
+				async createTimer(next) {
+					await delay(1);
 					timers.push(next);
+					timerCalls.push(`create ${next.id}`);
 				},
-				removeTimer(done) {
+				async removeTimer(done) {
 					removed.push(done.id);
+					timerCalls.push(`remove ${done.id}`);
 				},
 			});
 		},
@@ -238,6 +249,9 @@ storeTest(
 		]);
 		expect(h.timers[0]).toMatchObject({id: 'al', arm: 1});
 		expect(h.removed).toStrictEqual(['al']);
+		// launchd ends the fire's own process when its timer is removed, so
+		// the next timer has to exist by then.
+		expect(h.timerCalls).toStrictEqual(['create al', 'remove al']);
 	},
 );
 
@@ -417,6 +431,11 @@ test('a schedules table from before the defer columns keeps its jobs and stores 
 		pane_id TEXT NOT NULL,
 		started_at INTEGER NOT NULL
 	) STRICT`);
+	raw.run(`CREATE TABLE space_state (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		PRIMARY KEY (repo, key)
+	) STRICT`);
 	raw.run(
 		`INSERT INTO schedules (repo, id, kind, key, at, message, arm)
 		VALUES ('repo', 'old1', 'at', 'STA-1', ?, 'ping', 0)`,
@@ -425,9 +444,9 @@ test('a schedules table from before the defer columns keeps its jobs and stores 
 	raw.run('PRAGMA user_version = 7');
 	raw.close();
 
-	const stateDb = openStateDb(dbPath);
-	teardown(() => {
-		closeStateDb(dbPath);
+	const stateDb = await openBareStateDb(dbPath);
+	teardown(async () => {
+		await closeStateDb(dbPath);
 	});
 	expect(
 		stateDb.db
@@ -497,8 +516,9 @@ storeTest(
 		const rearmed = await rearmMissingTimers(
 			store,
 			{
-				exists: job => job.id === 'loaded',
-				create(job, when) {
+				exists: async job => job.id === 'loaded',
+				async create(job, when) {
+					await delay(1);
 					created.push([job, when]);
 				},
 			},
@@ -521,9 +541,7 @@ test('--at takes a time of day as its next occurrence', () => {
 	expect(parseWhen('09:00', NOW)).toStrictEqual(new Date(2026, 10, 10, 9, 0));
 });
 
-const context = (
-	run: TimerContext['run'] = () => ({status: 0, stderr: ''}),
-) => ({
+const context = (run: TimerContext['run'] = async () => exited(0)) => ({
 	repo: 'my repo',
 	cwd: '/src/repo',
 	launch: ['/opt/pappardelle/dist/pappardelle'],
@@ -531,12 +549,12 @@ const context = (
 	run,
 });
 
-test('a systemd one-shot fires at local time and unloads once it has', () => {
+test('a systemd one-shot fires at local time and unloads once it has', async () => {
 	const calls: string[][] = [];
 	const backend = systemdBackend(
-		context((command, args) => {
+		context(async (command, args) => {
 			calls.push([command, ...args]);
-			return {status: 0, stderr: ''};
+			return exited(0);
 		}),
 	);
 	const job: Job = {
@@ -547,7 +565,7 @@ test('a systemd one-shot fires at local time and unloads once it has', () => {
 		message: 'hi',
 		arm: 0,
 	};
-	backend.create(job, {at: new Date(2026, 10, 9, 23, 59, 5)});
+	await backend.create(job, {at: new Date(2026, 10, 9, 23, 59, 5)});
 	expect(calls[0]).toStrictEqual([
 		'systemd-run',
 		'--user',
@@ -569,6 +587,94 @@ test('a systemd one-shot fires at local time and unloads once it has', () => {
 		'pappardelle-a.b-ab12-2',
 	);
 	expect(onCalendar(new Date(2026, 0, 2, 3, 4, 5))).toBe('2026-01-02 03:04:05');
+});
+
+test('a timer command that fails says why: its stderr, or how it ended', async () => {
+	const job: Job = {
+		kind: 'at',
+		id: 'ab12',
+		key: 'STA-1',
+		at: '',
+		message: 'hi',
+		arm: 0,
+	};
+	const when = {at: new Date(2026, 10, 9, 23, 59, 5)};
+	const refused = systemdBackend(
+		context(async () => exited(1, 'Unit already loaded\n')),
+	);
+	const refusal = await rejectionOf(refused.create(job, when));
+	expect(refusal.message).toBe('systemd-run failed: Unit already loaded');
+	expect(await refused.exists(job)).toBe(false);
+
+	const hung = systemdBackend(
+		context(async () => ({
+			kind: 'timed-out',
+			timeoutMs: 10_000,
+			stdout: '',
+			stderr: '',
+		})),
+	);
+	const timeout = await rejectionOf(hung.create(job, when));
+	expect(timeout.message).toBe('systemd-run failed: timed out');
+});
+
+const launchdJob: Job = {
+	kind: 'at',
+	id: 'ab12',
+	key: 'STA-1',
+	at: '',
+	message: 'hi',
+	arm: 0,
+};
+const launchdPlistName = 'dev.pappardelle.my_repo.ab12.plist';
+
+test('a launchd agent is bootstrapped from the plist written for it, in place of the one a re-arm left', async () => {
+	const home = tempDir('papp-launchd-');
+	const when = {at: new Date(2026, 10, 14, 7, 51)};
+	const file = path.join(home, 'Library', 'LaunchAgents', launchdPlistName);
+	const plist = launchdPlist(context(), launchdJob, when);
+	const bootstrapped: string[] = [];
+	const backend = launchdBackend({
+		...context(async (command, args) => {
+			expect([command, ...args]).toStrictEqual([
+				'launchctl',
+				'bootstrap',
+				'gui/501',
+				file,
+			]);
+			bootstrapped.push(fs.readFileSync(file, 'utf8'));
+			return exited(0);
+		}),
+		home,
+		uid: 501,
+	});
+
+	await backend.create(launchdJob, when);
+	fs.writeFileSync(file, `${plist}<!-- stale -->`);
+	await backend.create(launchdJob, when);
+	expect(bootstrapped).toStrictEqual([plist, plist]);
+});
+
+test('a launchd agent whose plist cannot be written is not bootstrapped', async () => {
+	const home = tempDir('papp-launchd-');
+	fs.mkdirSync(path.join(home, 'Library', 'LaunchAgents', launchdPlistName), {
+		recursive: true,
+	});
+	let ran = false;
+	const backend = launchdBackend({
+		...context(async () => {
+			ran = true;
+			return exited(0);
+		}),
+		home,
+		uid: 501,
+	});
+
+	const error = await rejectionOf<NodeJS.ErrnoException>(
+		backend.create(launchdJob, {at: new Date(2026, 10, 14, 7, 51)}),
+	);
+	expect(error.code).toBe('EISDIR');
+	expect(ran).toBe(false);
 });
 
 test('a launchd agent runs the same command on the calendar date', () => {
@@ -668,7 +774,7 @@ storeTest(
 
 // `schedule fire` runs from a timer service, a process of its own.
 test('a job saved by one process is read, re-armed and removed by another', async () => {
-	const state = testState();
+	const state = await testState();
 	const store = state.daos.schedules;
 	await store.save(atJob);
 	await store.save(keepGoing());
@@ -680,6 +786,8 @@ test('a job saved by one process is read, re-armed and removed by another', asyn
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(state.stateDir)}});
 const {schedules} = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(state.stateDir)}});
 const job = schedules.load('at1');
 const queued = schedules.queued(job.key);

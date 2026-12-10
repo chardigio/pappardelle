@@ -16,7 +16,6 @@ import {
 	closeSync,
 } from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {ensuredRunning} from '../source/agent-launch.ts';
 import {
 	closeCompanionPane,
@@ -33,6 +32,7 @@ import {statusSocket} from '../source/program-status-monitor.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {forgetClosedSpace} from '../source/space-cleanup.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {resumeDir} from '../source/resume-launch.ts';
 import {buildResumeReport} from '../source/program-resume.ts';
 import {
@@ -65,6 +65,7 @@ try {
 	execFileSync('git', ['init', '--quiet', worktree]);
 	process.chdir(worktree);
 	const repo = getRepoName();
+	await prepareStateDb({stateDir: harness.stateDir});
 	const daos = createStateDaos({repo, stateDir: harness.stateDir});
 	initTmuxState(daos);
 	const key = 'qa-resume';
@@ -132,7 +133,6 @@ try {
 	const panes = tmuxCompanionPanes({
 		identities: daos.spaceIdentities,
 		run: inner,
-		inner,
 	});
 	const startAgent = async (command: string) =>
 		ensuredRunning(
@@ -234,16 +234,16 @@ try {
 	// `restart --hard` ends the server; the records outlive it.
 	assert.equal(
 		await hardRestart(true, {
-			...defaultRestartCommandDeps(),
+			...(await defaultRestartCommandDeps()),
 			tmux: inner,
 			innerTmux: inner,
-			knownRepos: () => [],
+			knownRepos: async () => [],
 			onInnerServer: false,
 			print() {},
 		}),
 		0,
 	);
-	await delay(1000);
+	await Bun.sleep(1000);
 	for (const pane of [agent, main, logs]) assert.equal(records(pane).length, 1);
 	for (const name of ['agent', 'main', 'logs'])
 		rmSync(path.join(out, `${name}.argv`));
@@ -280,7 +280,7 @@ try {
 	);
 	assert.ok(await startCompanion(run('main', 'fallback')));
 	await started('main', ['one'], 'the companion main pane restores its record');
-	await seedCompanionSplits(panes, space, () => []);
+	await seedCompanionSplits(panes, space, async () => []);
 	await started(
 		'logs',
 		['one'],
@@ -362,7 +362,7 @@ try {
 	);
 	send(now, ['older'], token);
 	send(now + 2, ['forged'], 'not-the-token');
-	await delay(1500);
+	await Bun.sleep(1500);
 	assert.deepEqual(records(agent)[0]!.argv.slice(3), ['newer']);
 	const traced = readdirSync(path.join(harness.root, 'trace'))
 		.flatMap(name =>
@@ -419,7 +419,7 @@ try {
 	});
 	await recorded(notes, ['one'], "the notes split's report is recorded");
 	await harness.tmux(['kill-server']);
-	await delay(1000);
+	await Bun.sleep(1000);
 	assert.equal(records(notes).length, 1);
 	assert.ok(await startCompanion(run('main', 'fallback')));
 	await runInCompanion(panes, space, {

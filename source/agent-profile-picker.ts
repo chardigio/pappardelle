@@ -7,7 +7,7 @@ export type AgentProfileChoice = {name: string; source: string};
 /** What the popup shows, resolved by the TUI, which holds the current override. */
 export type AgentProfileRequest = {
 	options: AgentProfileChoice[];
-	/** Preselected row: the current override, else the profile's own agent profile. */
+	/** Preselected row: the current pick, else the no-pick row. */
 	selected: string;
 	/** The profile's own agent profile, marked "(default)" in the list. */
 	profileDefault: string;
@@ -15,8 +15,48 @@ export type AgentProfileRequest = {
 
 export const AGENT_POPUP_MAX_VISIBLE = 16;
 
-/** The row named '' stands for "no override" where the profile is unknown. */
+/** The row named '' stands for "no pick": the space launches on its own. */
 export const PROFILE_AGENT_LABEL = "profile's agent";
+
+/**
+ * What `a` shows on a row of the profile list: the no-pick row, then every
+ * agent profile. `profileDefault` is '' on the deferred row, whose profile
+ * isn't known until idow fetches the issue.
+ */
+export function agentProfileRequest(
+	agentProfiles: AgentProfileChoice[],
+	profileDefault: string,
+	picked: string | undefined,
+): AgentProfileRequest {
+	return {
+		options: [
+			{
+				name: '',
+				source:
+					profileDefault === ''
+						? "whichever the issue's profile uses"
+						: "no pick, the space's own",
+			},
+			...agentProfiles,
+		],
+		selected: picked ?? '',
+		profileDefault,
+	};
+}
+
+/**
+ * The picks after `name` was chosen on the row `key`. A name is kept even
+ * when it is the profile's own agent profile: the space may launch on another
+ * by itself (the one it last ran, a line cook's), and a pick is what moves it.
+ */
+export function withAgentProfilePick(
+	picks: Record<string, string>,
+	key: string,
+	name: string,
+): Record<string, string> {
+	const {[key]: _previous, ...rest} = picks;
+	return name === '' ? rest : {...rest, [key]: name};
+}
 
 /**
  * Rows of the picker besides the options: border, title and its margin, hint

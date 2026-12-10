@@ -84,7 +84,9 @@ export type BackendEnv = {
 	inherited: NodeJS.ProcessEnv;
 };
 
-export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
+export async function readBackendEnv(
+	env: NodeJS.ProcessEnv,
+): Promise<BackendEnv> {
 	const value = (name: string) => env[name] || null;
 	const home = env['HOME'] || homedir();
 	const stateHome = env['XDG_STATE_HOME'] || path.join(home, '.local', 'state');
@@ -103,8 +105,8 @@ export function readBackendEnv(env: NodeJS.ProcessEnv): BackendEnv {
 			pane: value('TMUX_PANE'),
 			innerSocket: statusSocket(env),
 			tmpdir: value('TMUX_TMPDIR'),
-			onInner: isOnInnerServer(env),
-			onDefault: isOnDefaultServer(env),
+			onInner: await isOnInnerServer(env),
+			onDefault: await isOnDefaultServer(env),
 		},
 		core: {
 			socket:
@@ -167,14 +169,11 @@ export function railToolsFor(
 			return tmuxRailTools({
 				server,
 				restart: async () =>
-					restartRepo(getRepoName(), defaultRestartCommandDeps()),
-				hardRestart: async yes => hardRestart(yes, defaultRestartCommandDeps()),
+					restartRepo(getRepoName(), await defaultRestartCommandDeps()),
+				hardRestart: async yes =>
+					hardRestart(yes, await defaultRestartCommandDeps()),
 				now: () => new Date(),
-				async sleep(ms) {
-					await new Promise(resolve => {
-						setTimeout(resolve, ms);
-					});
-				},
+				sleep: Bun.sleep,
 			});
 		}
 
@@ -195,23 +194,20 @@ export function railToolsFor(
 				repo: () => getRepoName(),
 				tuiMarker: repo => daosFor(repo).tuiMarker,
 				restoredSpaces: repo => daosFor(repo).restoredSpaces,
-				launchCommand: tuiLaunchCommand({
-					execPath: process.execPath,
-					cliPath,
-					args: [],
-					home: homedir(),
-				}),
+				launchCommand: async () =>
+					tuiLaunchCommand({
+						execPath: process.execPath,
+						cliPath,
+						args: [],
+						home: homedir(),
+					}),
 				isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 				confirm,
 				print(line) {
 					console.log(line);
 				},
 				now: () => new Date(),
-				async sleep(ms) {
-					await new Promise(resolve => {
-						setTimeout(resolve, ms);
-					});
-				},
+				sleep: Bun.sleep,
 			});
 		}
 
@@ -359,7 +355,7 @@ function spacesRexServer(
  * passes `supervised`: it reads and types into other spaces but never ends a
  * server, so its runners refuse to.
  */
-export function processBackendDeps(
+export async function processBackendDeps(
 	daos: Pick<
 		StateDaos,
 		| 'spaceIdentities'
@@ -373,8 +369,8 @@ export function processBackendDeps(
 		supervised?: boolean;
 		rail?: boolean;
 	} = {},
-): BackendDeps {
-	const own = readBackendEnv(process.env);
+): Promise<BackendDeps> {
+	const own = await readBackendEnv(process.env);
 	const rexServer = options.rail
 		? {kind: 'known' as const, server: own.rex.server}
 		: spacesRexServer(own.rex.server, daos.tuiMarker.read());

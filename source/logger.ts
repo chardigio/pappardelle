@@ -1,11 +1,11 @@
 // Logging system for Pappardelle
 import {Buffer} from 'node:buffer';
-import {mkdirSync, openSync, writeSync} from 'node:fs';
-import {readdir, stat, unlink} from 'node:fs/promises';
+import {close, fstat, mkdirSync, open, openSync, writeSync} from 'node:fs';
+import {mkdir, readdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {format, stripVTControlCharacters} from 'node:util';
-import sonicBoom from 'sonic-boom';
+import {format, promisify, stripVTControlCharacters} from 'node:util';
+import type {FileSink} from 'bun';
 
 /** `notice`: something the person should read that is not a fault. */
 export type LogLevel = 'debug' | 'info' | 'notice' | 'warn' | 'error';
@@ -24,11 +24,8 @@ const MAX_LOG_FILES = 7; // Keep last 7 days of logs
 const MAX_RECENT_ERRORS = 10; // Keep last 10 errors in memory for TUI display
 const ERROR_TTL_MS = 5 * 60 * 1000; // Auto-clear errors from UI after 5 minutes
 const MAX_QUEUED_LOG_BYTES = 1024 * 1024;
+const MAX_WRITE_BYTES = 64 * 1024;
 const RETRY_AFTER_ERROR_MS = 1000;
-
-// sonic-boom is CommonJS; its types describe the default import as the module
-// object, which carries the class as a property.
-const {SonicBoom} = sonicBoom;
 
 // In-memory error buffer for TUI display
 const recentErrors: LogEntry[] = [];
@@ -56,7 +53,7 @@ async function pruneOldLogs(dir: string, openFile: string): Promise<void> {
 				.map(name => path.join(dir, name))
 				.filter(filePath => filePath !== openFile)
 				.map(async filePath => {
-					const {mtimeMs} = await stat(filePath);
+					const {mtimeMs} = await Bun.file(filePath).stat();
 					return {path: filePath, mtime: mtimeMs};
 				}),
 		);
@@ -65,7 +62,7 @@ async function pruneOldLogs(dir: string, openFile: string): Promise<void> {
 		await Promise.all(
 			files.slice(MAX_LOG_FILES - 1).map(async file => {
 				try {
-					await unlink(file.path);
+					await Bun.file(file.path).unlink();
 				} catch {
 					// Ignore deletion errors
 				}
@@ -76,36 +73,47 @@ async function pruneOldLogs(dir: string, openFile: string): Promise<void> {
 	}
 }
 
-// In utf8 mode sonic-boom re-measures the whole pending buffer on every
-// write; buffer mode tracks lengths. Its typings only declare string writes.
-function writeLine(writer: InstanceType<typeof SonicBoom>, line: string): void {
-	writer.write(Buffer.from(line) as unknown as string);
-}
+const openAsync = promisify(open);
+const fstatAsync = promisify(fstat);
 
 type LogStream = {
-	fd: number;
-	writer: InstanceType<typeof SonicBoom>;
+	file: string;
+	/** Undefined when the file could not be opened. */
+	opened: Promise<{fd: number; writer: FileSink} | undefined>;
+	fd?: number;
+	failed: boolean;
+	/** The descriptor an exit path opened while `opened` was still pending. */
+	exitFd?: number;
+	/** Lines not known to be in the file, oldest first. */
+	queue: string[];
+	queuedBytes: number;
+	/** Lines at the head of the queue that the writer holds and has not confirmed. */
+	inFlight: number;
+	/** A write failed after part of it may have landed, so the file may end mid-line. */
+	tornTail: boolean;
+	pumpScheduled: boolean;
+	pumping: boolean;
+	ended: boolean;
 	idle: boolean;
 	idleWaiters: Array<() => void>;
 };
 
-// Persists log entries without blocking the TUI's event loop: sonic-boom keeps one
-// async write in flight and batches whatever arrives meanwhile. The only sync
-// filesystem calls are opening the day's file, once at startup and once per
-// day after. Opening the fd ourselves means sonic-boom never has an async-open
-// window during which flushSync() at exit would throw.
+// Persists log entries through a Bun FileSink over the day's append-opened
+// descriptor.
 //
 // Failures are never reported through stderr or the logger: captureStderr
 // routes stderr back into the logger, which would loop.
 export function createLogSink({
 	dir,
 	maxQueuedBytes = MAX_QUEUED_LOG_BYTES,
+	maxWriteBytes = MAX_WRITE_BYTES,
 	scheduleRetry = retry => {
 		setTimeout(retry, RETRY_AFTER_ERROR_MS).unref();
 	},
 }: {
 	dir: string;
 	maxQueuedBytes?: number;
+	maxWriteBytes?: number;
 	scheduleRetry?: (retry: () => void) => void;
 }) {
 	const openStreams = new Set<LogStream>();
@@ -114,16 +122,15 @@ export function createLogSink({
 	let dropped = 0;
 	let prune: Promise<void> | undefined;
 	let flushed = false;
+	let retryPending = false;
 
-	function takeDroppedMarker(): string {
-		const message = `dropped ${dropped} messages`;
-		dropped = 0;
+	function droppedMarker(count: number): string {
 		return (
 			formatLogEntry({
 				timestamp: new Date().toISOString(),
 				level: 'warn',
 				component: 'logger',
-				message,
+				message: `dropped ${count} messages`,
 			}) + '\n'
 		);
 	}
@@ -133,80 +140,232 @@ export function createLogSink({
 		for (const resolve of stream.idleWaiters.splice(0)) resolve();
 	}
 
-	function openStream(date: string): LogStream | undefined {
-		const filePath = path.join(dir, `pappardelle-${date}.log`);
-		let fd: number;
+	function remove(stream: LogStream, start: number, count: number): void {
+		for (const line of stream.queue.splice(start, count)) {
+			stream.queuedBytes -= Buffer.byteLength(line);
+		}
+	}
+
+	function schedulePump(stream: LogStream): void {
+		stream.idle = false;
+		if (stream.pumpScheduled) return;
+		stream.pumpScheduled = true;
+		setImmediate(() => {
+			stream.pumpScheduled = false;
+			void pump(stream);
+		});
+	}
+
+	// Storage that failed is tried again without waiting for the next line, so
+	// logging resumes when it recovers (a full disk, say) even if the queue
+	// filled meanwhile and every later line is dropped.
+	function retryLater(): void {
+		if (retryPending) return;
+		retryPending = true;
+		scheduleRetry(() => {
+			retryPending = false;
+			for (const stream of openStreams) schedulePump(stream);
+		});
+	}
+
+	async function pump(stream: LogStream): Promise<void> {
+		if (stream.pumping) return;
+		stream.pumping = true;
 		try {
-			mkdirSync(dir, {recursive: true});
-			fd = openSync(filePath, 'a');
-		} catch {
-			return undefined;
+			await pumpOnce(stream);
+		} finally {
+			stream.pumping = false;
+		}
+	}
+
+	async function pumpOnce(stream: LogStream): Promise<void> {
+		const opened = await stream.opened;
+		if (!opened) {
+			remove(stream, 0, stream.queue.length);
+			openStreams.delete(stream);
+			markIdle(stream);
+			return;
 		}
 
-		const writer = new SonicBoom({
-			fd,
-			minLength: 0,
-			maxLength: maxQueuedBytes,
-			contentMode: 'buffer',
-		});
-		const stream: LogStream = {fd, writer, idle: true, idleWaiters: []};
-		// Unhandled, an error event would crash the app. sonic-boom keeps a failed
-		// batch but retries it only on the next write, and once the queue is full
-		// every later line is dropped before that write happens. An empty write
-		// retries it, so logging resumes when storage recovers (a full disk, say)
-		// instead of staying dead all day.
-		let retryPending = false;
-		writer.on('error', () => {
-			markIdle(stream);
-			if (retryPending) return;
-			retryPending = true;
-			scheduleRetry(() => {
-				retryPending = false;
-				if (!openStreams.has(stream)) return;
-				stream.idle = false;
-				writer.write(Buffer.alloc(0) as unknown as string);
-			});
-		});
-		writer.on('drop', () => {
-			dropped++;
-		});
-		writer.on('drain', () => {
-			if (dropped > 0 && stream === current) {
-				writeLine(writer, takeDroppedMarker());
+		const {fd, writer} = opened;
+		if (stream.queue.length === 0) {
+			if (stream === current && dropped > 0) {
+				const marker = droppedMarker(dropped);
+				dropped = 0;
+				stream.queue.push(marker);
+				stream.queuedBytes += Buffer.byteLength(marker);
+				schedulePump(stream);
 				return;
 			}
 
+			if (stream.ended) {
+				openStreams.delete(stream);
+				close(fd, () => {
+					// Every line already landed; close only reports an error late
+				});
+			}
+
 			markIdle(stream);
-		});
-		writer.on('close', () => {
-			openStreams.delete(stream);
+			return;
+		}
+
+		const {size: sizeBefore} = await fstatAsync(fd);
+		// The write runs on the event loop, so a backlog goes out a bounded piece
+		// per turn instead of holding up a frame.
+		let lines = 0;
+		let bytes = 0;
+		while (lines < stream.queue.length) {
+			const next = Buffer.byteLength(stream.queue[lines]!);
+			if (lines > 0 && bytes + next > maxWriteBytes) break;
+			bytes += next;
+			lines++;
+		}
+
+		const prefix = stream.tornTail ? '\n' : '';
+		const text = prefix + stream.queue.slice(0, lines).join('');
+		stream.inFlight = lines;
+		try {
+			await writer.write(text);
+			await writer.flush();
+		} catch {
+			stream.inFlight = 0;
+			// A FileSink does not say how much of a failed write reached the file.
+			// No more of it did than the file grew by, so the lines that start
+			// beyond that stay queued. Writing the ones before it again could
+			// write a line twice, so they count as dropped, and the file may end
+			// in half a line.
+			const {size: sizeAfter} = await fstatAsync(fd);
+			const grown = sizeAfter - sizeBefore;
+			let unknown = 0;
+			let start = prefix.length;
+			while (unknown < lines && start < grown) {
+				start += Buffer.byteLength(stream.queue[unknown]!);
+				unknown++;
+			}
+
+			remove(stream, 0, unknown);
+			dropped += unknown;
+			if (grown > 0) stream.tornTail = true;
+
 			markIdle(stream);
-		});
+			retryLater();
+			return;
+		}
+
+		remove(stream, 0, lines);
+		stream.inFlight = 0;
+		stream.tornTail = false;
+		schedulePump(stream);
+	}
+
+	// Only the exit paths write synchronously, and the process ends after
+	// them, so a descriptor opened here is never closed.
+	function exitFd(stream: LogStream): number | undefined {
+		if (stream.fd !== undefined) return stream.fd;
+		if (stream.failed) return undefined;
+		try {
+			mkdirSync(dir, {recursive: true});
+			stream.exitFd ??= openSync(stream.file, 'a');
+		} catch {
+			stream.failed = true;
+		}
+
+		return stream.exitFd;
+	}
+
+	// writeSync says how many bytes landed, so the lines that did not land can
+	// stay queued. Returns how many lines landed whole, and whether the one
+	// after them was cut short.
+	function writeNow(
+		stream: LogStream,
+		lines: string[],
+	): {landed: number; cut: boolean} {
+		const fd = exitFd(stream);
+		if (fd === undefined) return {landed: 0, cut: false};
+		const prefix = stream.tornTail ? '\n' : '';
+		const bytes = Buffer.from(prefix + lines.join(''));
+		let written = 0;
+		try {
+			while (written < bytes.length) {
+				written += writeSync(fd, bytes, written);
+			}
+		} catch {
+			// The caller hears of it as lines that did not land
+		}
+
+		if (written === 0) return {landed: 0, cut: false};
+		let landed = 0;
+		let end = prefix.length;
+		for (const line of lines) {
+			const next = end + Buffer.byteLength(line);
+			if (next > written) break;
+			end = next;
+			landed++;
+		}
+
+		stream.tornTail = written > end;
+		return {landed, cut: stream.tornTail};
+	}
+
+	function reportDroppedNow(): void {
+		if (dropped === 0 || !current) return;
+		const count = dropped;
+		dropped = 0;
+		if (writeNow(current, [droppedMarker(count)]).landed === 0)
+			dropped += count;
+	}
+
+	function openStream(date: string): LogStream {
+		const file = path.join(dir, `pappardelle-${date}.log`);
+		const stream: LogStream = {
+			file,
+			opened: Promise.resolve(undefined),
+			failed: false,
+			queue: [],
+			queuedBytes: 0,
+			inFlight: 0,
+			tornTail: false,
+			pumpScheduled: false,
+			pumping: false,
+			ended: false,
+			idle: true,
+			idleWaiters: [],
+		};
+		stream.opened = (async () => {
+			try {
+				await mkdir(dir, {recursive: true});
+				const fd = await openAsync(file, 'a');
+				stream.fd = fd;
+				prune ??= pruneOldLogs(dir, file);
+				// A FileSink writes a regular file on the calling thread, so the
+				// day's log is written on the TUI's event loop and a stalled disk
+				// stalls the TUI: the trade-off accepted for writing the log with
+				// Bun's own writer (pappardelle-3yf4.2).
+				return {fd, writer: Bun.file(fd).writer()};
+			} catch {
+				stream.failed = true;
+				return undefined;
+			}
+		})();
 		openStreams.add(stream);
-		prune ??= pruneOldLogs(dir, filePath);
 		return stream;
 	}
 
-	// A batch sonic-boom already handed to fs.write is not included: it may land
+	// Lines the writer is still waiting to write are not included: they may land
 	// after these lines or be lost.
 	function flushSync(): void {
 		for (const stream of openStreams) {
-			try {
-				stream.writer.flushSync();
-			} catch {
-				// Nothing more can be done at exit
-			}
+			const {landed, cut} = writeNow(
+				stream,
+				stream.queue.slice(stream.inFlight),
+			);
+			remove(stream, stream.inFlight, landed + (cut ? 1 : 0));
+			if (cut) dropped++;
 		}
 
-		// The marker is otherwise written on the next drain, which never comes
-		// if the process is exiting.
-		if (dropped > 0 && current) {
-			try {
-				writeSync(current.fd, takeDroppedMarker());
-			} catch {
-				// Nothing more can be done at exit
-			}
-		}
+		// The pump otherwise reports drops once the queue is empty, on a loop
+		// turn that never comes if the process is exiting.
+		reportDroppedNow();
 	}
 
 	return {
@@ -214,36 +373,39 @@ export function createLogSink({
 			const date = entry.timestamp.slice(0, 10);
 			if (date !== currentDate) {
 				// A failed open isn't retried until the date changes, so a broken
-				// log directory can't cost a sync open on every message.
+				// log directory can't cost an open on every message.
 				currentDate = date;
-				current?.writer.end();
+				if (current) {
+					current.ended = true;
+					schedulePump(current);
+				}
+
 				current = openStream(date);
 			}
 
-			if (!current) return;
+			if (!current || current.failed) return;
 			const line = formatLogEntry(entry) + '\n';
-			// An error is often the last line before a crash, and a line still in
-			// sonic-boom's hands when the process dies can be lost.
-			if (flushed || entry.level === 'error') {
-				if (!flushed) flushSync();
-				try {
-					writeSync(current.fd, line);
-				} catch {
-					// Nothing more can be done at exit
-				}
-
+			if (flushed) {
+				if (writeNow(current, [line]).landed === 0) dropped++;
 				return;
 			}
 
-			current.idle = false;
-			writeLine(current.writer, line);
+			const bytes = Buffer.byteLength(line);
+			if (current.queuedBytes + bytes > maxQueuedBytes) {
+				dropped++;
+				return;
+			}
+
+			current.queue.push(line);
+			current.queuedBytes += bytes;
+			schedulePump(current);
 		},
 
 		flushSync,
 
 		// Exit listeners registered after ours, such as OpenTUI's terminal
-		// restore, can still log once this has run, and nothing would flush
-		// sonic-boom again, so later lines are written synchronously.
+		// restore, can still log once this has run, and no loop turn comes to
+		// write the queue, so later lines are written synchronously.
 		flushForExit(): void {
 			flushSync();
 			flushed = true;
@@ -251,6 +413,7 @@ export function createLogSink({
 
 		// Lets tests wait for disk state; production code never needs to.
 		async settle(): Promise<void> {
+			await Promise.all([...openStreams].map(async stream => stream.opened));
 			await prune;
 			await Promise.all(
 				[...openStreams].map(async stream => {
@@ -521,7 +684,15 @@ export function captureStderr(): void {
 	const crashes: unknown[] = [];
 	let exiting = false;
 	const crashLog = createLogger('crash');
+	// A failed OpenTUI session rejects each of its pending waits with the same
+	// error, and none of them is awaited once the renderer is gone.
+	const recorded = new WeakSet<object>();
 	const recordCrash = (crash: unknown) => {
+		if (typeof crash === 'object' && crash !== null) {
+			if (recorded.has(crash)) return;
+			recorded.add(crash);
+		}
+
 		if (exiting) crashLog.error(format(crash));
 		else crashes.push(crash);
 	};

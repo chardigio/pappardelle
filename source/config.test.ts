@@ -48,6 +48,7 @@ import {
 	getBeadsPrefixes,
 	parseBdIssuePrefix,
 	exampleIssueKeys,
+	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	clearBeadsIssuePrefixCache,
 	matchProfilesByKeyPrefix,
@@ -64,6 +65,7 @@ import {
 } from './config.ts';
 import {ConfigValidationError} from './config-errors.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {setTestEnv} from '../test/helpers/teardown.ts';
 import {
 	CODE_IDE_COMMAND,
 	testConfig,
@@ -2882,37 +2884,33 @@ test('getBeadsPrefixes lowercases and dedupes the database issue-prefix', () => 
 	).toStrictEqual(['pap']);
 });
 
-test('readBeadsIssuePrefix reads issue-prefix from .beads/config.yaml', () => {
+/** A `bd` first on PATH that runs `script` and records each call. */
+function stubBd(script: string): string {
+	const bin = tempDir('beads-prefix-bin-');
+	const calls = path.join(bin, 'calls');
+	fs.writeFileSync(
+		path.join(bin, 'bd'),
+		`#!/bin/sh\necho "$PWD $BD_JSON_ENVELOPE $*" >> ${calls}\n${script}\n`,
+		{mode: 0o755},
+	);
+	setTestEnv('PATH', `${bin}:${process.env['PATH']}`);
+	return calls;
+}
+
+test('loadBeadsIssuePrefix reads issue-prefix from .beads/config.yaml', async () => {
 	const dir = tempDir('beads-prefix-');
 	fs.mkdirSync(path.join(dir, '.beads'));
 	fs.writeFileSync(
 		path.join(dir, '.beads', 'config.yaml'),
 		'issue-prefix: vendor-sdk\n',
 	);
-	expect(readBeadsIssuePrefix(dir)).toBe('vendor-sdk');
+	expect(await loadBeadsIssuePrefix(dir)).toBe('vendor-sdk');
 });
 
-test('readBeadsIssuePrefix is undefined when the file or key is absent', () => {
-	const noDatabasePrefix = () => undefined;
-	const dir = tempDir('beads-prefix-');
-	expect(readBeadsIssuePrefix(dir, noDatabasePrefix)).toBe(undefined);
-
-	fs.mkdirSync(path.join(dir, '.beads'));
-	fs.writeFileSync(path.join(dir, '.beads', 'config.yaml'), 'other: value\n');
-	clearBeadsIssuePrefixCache();
-	expect(readBeadsIssuePrefix(dir, noDatabasePrefix)).toBe(undefined);
-});
-
-test('readBeadsIssuePrefix falls back to the bd database without a config.yaml prefix', () => {
-	const dir = tempDir('beads-prefix-');
-	fs.mkdirSync(path.join(dir, '.beads'));
-	fs.writeFileSync(
-		path.join(dir, '.beads', 'config.yaml'),
-		'# issue-prefix: ""\n',
-	);
-	expect(
-		readBeadsIssuePrefix(dir, root => (root === dir ? 'qa' : undefined)),
-	).toBe('qa');
+test('loadBeadsIssuePrefix has no prefix and asks no bd outside a beads repo', async () => {
+	const calls = stubBd(`echo '{"key":"issue_prefix","value":"qa"}'`);
+	expect(await loadBeadsIssuePrefix(tempDir('beads-prefix-'))).toBe(undefined);
+	expect(fs.existsSync(calls)).toBe(false);
 });
 
 test('parseBdIssuePrefix reads plain and enveloped bd config output', () => {
@@ -2929,26 +2927,71 @@ test('parseBdIssuePrefix reads plain and enveloped bd config output', () => {
 	);
 });
 
-test('readBeadsIssuePrefix asks bd only in a beads repo', () => {
+test('loadBeadsIssuePrefix asks bd once without a config.yaml prefix, and readers get its answer after', async () => {
 	const dir = tempDir('beads-prefix-');
-	expect(readBeadsIssuePrefix(dir, () => 'qa')).toBe(undefined);
+	fs.mkdirSync(path.join(dir, '.beads'));
+	fs.writeFileSync(
+		path.join(dir, '.beads', 'config.yaml'),
+		'# issue-prefix: ""\n',
+	);
+	const calls = stubBd(
+		`sleep 0.3\necho '{"schema_version":1,"data":{"key":"issue_prefix","value":"qa"}}'`,
+	);
+
+	const load = loadBeadsIssuePrefix(dir);
+	expect(readBeadsIssuePrefix(dir)).toBe(undefined);
+	expect(await Promise.all([load, loadBeadsIssuePrefix(dir)])).toStrictEqual([
+		'qa',
+		'qa',
+	]);
+	expect(readBeadsIssuePrefix(dir)).toBe('qa');
+	expect(await loadBeadsIssuePrefix(dir)).toBe('qa');
+	expect(fs.readFileSync(calls, 'utf8')).toBe(
+		`${dir} 1 config get issue_prefix --json\n`,
+	);
 });
 
-// determineProfileForInput runs on every keystroke in the new-session prompt,
-// so this has to stay a cache hit — an uncached read puts a blocking
-// readFileSync and a YAML parse on the TUI's render path per character.
-test('readBeadsIssuePrefix parses .beads/config.yaml at most once per root', () => {
+test('readBeadsIssuePrefix knows a config.yaml prefix only once its load has settled, and never asks bd', async () => {
+	const dir = tempDir('beads-prefix-');
+	fs.mkdirSync(path.join(dir, '.beads'));
+	fs.writeFileSync(
+		path.join(dir, '.beads', 'config.yaml'),
+		'issue-prefix: vendor-sdk\n',
+	);
+	const calls = stubBd('exit 1');
+	expect(readBeadsIssuePrefix(dir)).toBe(undefined);
+	const load = loadBeadsIssuePrefix(dir);
+	expect(readBeadsIssuePrefix(dir)).toBe(undefined);
+	expect(await load).toBe('vendor-sdk');
+	expect(readBeadsIssuePrefix(dir)).toBe('vendor-sdk');
+	expect(fs.existsSync(calls)).toBe(false);
+});
+
+test('loadBeadsIssuePrefix has no prefix when bd fails or answers nothing readable', async () => {
+	for (const script of ['exit 1', 'echo not-json']) {
+		stubBd(script);
+		const dir = tempDir('beads-prefix-');
+		fs.mkdirSync(path.join(dir, '.beads'));
+		expect(await loadBeadsIssuePrefix(dir)).toBe(undefined);
+		expect(readBeadsIssuePrefix(dir)).toBe(undefined);
+	}
+});
+
+// determineProfileForInput reads the prefix on every keystroke in the
+// new-session prompt, so a root's prefix is read once and kept.
+test('loadBeadsIssuePrefix reads .beads/config.yaml at most once per root', async () => {
 	const dir = tempDir('beads-prefix-');
 	fs.mkdirSync(path.join(dir, '.beads'));
 	const configPath = path.join(dir, '.beads', 'config.yaml');
 	fs.writeFileSync(configPath, 'issue-prefix: first\n');
 
 	clearBeadsIssuePrefixCache();
-	expect(readBeadsIssuePrefix(dir)).toBe('first');
+	expect(await loadBeadsIssuePrefix(dir)).toBe('first');
 
-	// Rewriting on disk must not be observable: a second call that re-reads
+	// Rewriting on disk must not be observable: a second load that re-reads
 	// would return 'second' and fail here.
 	fs.writeFileSync(configPath, 'issue-prefix: second\n');
+	expect(await loadBeadsIssuePrefix(dir)).toBe('first');
 	expect(readBeadsIssuePrefix(dir)).toBe('first');
 
 	// The cache is keyed per root, so a different repo still resolves on its own.
@@ -2958,24 +3001,22 @@ test('readBeadsIssuePrefix parses .beads/config.yaml at most once per root', () 
 		path.join(other, '.beads', 'config.yaml'),
 		'issue-prefix: elsewhere\n',
 	);
-	expect(readBeadsIssuePrefix(other)).toBe('elsewhere');
+	expect(await loadBeadsIssuePrefix(other)).toBe('elsewhere');
 	expect(readBeadsIssuePrefix(dir)).toBe('first');
 });
 
-// A repo with no beads config is the case that would otherwise re-stat a
-// missing file on every keystroke, so the negative result has to cache too.
-test('readBeadsIssuePrefix caches a missing .beads/config.yaml', () => {
+test('loadBeadsIssuePrefix keeps a repo with no beads config without a prefix', async () => {
 	const dir = tempDir('beads-prefix-');
 
 	clearBeadsIssuePrefixCache();
-	expect(readBeadsIssuePrefix(dir)).toBe(undefined);
+	expect(await loadBeadsIssuePrefix(dir)).toBe(undefined);
 
 	fs.mkdirSync(path.join(dir, '.beads'));
 	fs.writeFileSync(
 		path.join(dir, '.beads', 'config.yaml'),
 		'issue-prefix: x\n',
 	);
-	expect(readBeadsIssuePrefix(dir)).toBe(undefined);
+	expect(await loadBeadsIssuePrefix(dir)).toBe(undefined);
 });
 
 test('determineProfileForInput defers a lowercase issue key like an uppercase one', () => {
@@ -3413,7 +3454,7 @@ test('listAgentProfiles keeps a shadowing claude where it was declared', () => {
 	]);
 });
 
-test('loadAgentProfileSources names every layer that defines an agent profile, the winning one first', () => {
+test('loadAgentProfileSources names every layer that defines an agent profile, the winning one first', async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-sources-'));
 	const write = (file: string, content: string) => {
 		fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true});
@@ -3434,7 +3475,7 @@ test('loadAgentProfileSources names every layer that defines an agent profile, t
 	);
 	try {
 		expect(
-			loadAgentProfileSources({
+			await loadAgentProfileSources({
 				homeConfigDir: path.join(dir, 'home'),
 				projectDir: path.join(dir, 'project'),
 			}),
@@ -3467,28 +3508,28 @@ const layerPaths = (dir: string) => ({
 	projectDir: path.join(dir, 'repo'),
 });
 
-test('configExists is true when the repo has its own .pappardelle.yml', () => {
+test('configExists is true when the repo has its own .pappardelle.yml', async () => {
 	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\n'});
-	expect(configExists(layerPaths(dir))).toBe(true);
+	expect(await configExists(layerPaths(dir))).toBe(true);
 });
 
 // The bug this covers: a repo with no config of its own refused to start even
 // though the machine-wide home layer was valid and would have been used.
-test('configExists is true from the home layer alone', () => {
+test('configExists is true from the home layer alone', async () => {
 	const dir = existsDir({
 		'home/.pappardelle.yml': 'version: 1\nbackend: tmux\n',
 	});
-	expect(configExists(layerPaths(dir))).toBe(true);
+	expect(await configExists(layerPaths(dir))).toBe(true);
 });
 
-test('configExists counts a `.pappardelle.local.yml` alone', () => {
+test('configExists counts a `.pappardelle.local.yml` alone', async () => {
 	const dir = existsDir({'repo/.pappardelle.local.yml': 'version: 1\n'});
-	expect(configExists(layerPaths(dir))).toBe(true);
+	expect(await configExists(layerPaths(dir))).toBe(true);
 });
 
-test('configExists is false when neither layer has a config', () => {
+test('configExists is false when neither layer has a config', async () => {
 	const dir = existsDir({'home/.keep': '', 'repo/.keep': ''});
-	expect(configExists(layerPaths(dir))).toBe(false);
+	expect(await configExists(layerPaths(dir))).toBe(false);
 });
 
 // ============================================================================
@@ -3497,7 +3538,7 @@ test('configExists is false when neither layer has a config', () => {
 
 // The bug this covers: with `backend: herdr-app` in the home layer and an
 // invalid repo config, the backend was lost and a tmux layout started.
-test("loadBackendSetting keeps the home layer's backend when the repo layer is invalid", () => {
+test("loadBackendSetting keeps the home layer's backend when the repo layer is invalid", async () => {
 	for (const repoConfig of [
 		'version: 1\nprofiles: 3\n',
 		'version: 1\nprofiles: [\n',
@@ -3506,20 +3547,20 @@ test("loadBackendSetting keeps the home layer's backend when the repo layer is i
 			'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
 			'repo/.pappardelle.yml': repoConfig,
 		});
-		expect(loadBackendSetting(layerPaths(dir))).toEqual({
+		expect(await loadBackendSetting(layerPaths(dir))).toEqual({
 			kind: 'named',
 			value: 'herdr-app',
 		});
 	}
 });
 
-test("a local layer overrides the project layer's backend", () => {
+test("a local layer overrides the project layer's backend", async () => {
 	const dir = existsDir({
 		'home/.pappardelle.yml': 'version: 1\nbackend: herdr-app\n',
 		'repo/.pappardelle.yml': 'version: 1\nbackend: herdr\n',
 		'repo/.pappardelle.local.yml': 'version: 1\nbackend: tmux\n',
 	});
-	expect(loadBackendSetting(layerPaths(dir))).toEqual({
+	expect(await loadBackendSetting(layerPaths(dir))).toEqual({
 		kind: 'named',
 		value: 'tmux',
 	});
@@ -3527,23 +3568,23 @@ test("a local layer overrides the project layer's backend", () => {
 
 // A file that could not be read may be the one naming the backend: tmux
 // would then start a layout the user never asked for.
-test('the backend is unknown, not tmux, when a layer cannot be parsed and none names one', () => {
+test('the backend is unknown, not tmux, when a layer cannot be parsed and none names one', async () => {
 	const dir = existsDir({
 		'home/.pappardelle.yml': 'version: 1\n',
 		'repo/.pappardelle.yml': 'version: 1\nbackend: [\n',
 	});
 
-	const choice = resolveBackend({}, layerPaths(dir));
+	const choice = await resolveBackend({}, layerPaths(dir));
 	expect(choice.kind).toBe('unreadable-config');
 	expect(choice.kind === 'unreadable-config' && choice.path).toBe(
 		path.join(dir, 'repo/.pappardelle.yml'),
 	);
 });
 
-test('the environment still picks the backend when a layer cannot be parsed', () => {
+test('the environment still picks the backend when a layer cannot be parsed', async () => {
 	const dir = existsDir({'repo/.pappardelle.yml': 'version: 1\nbackend: [\n'});
 	expect(
-		resolveBackend({PAPPARDELLE_BACKEND: 'herdr'}, layerPaths(dir)),
+		await resolveBackend({PAPPARDELLE_BACKEND: 'herdr'}, layerPaths(dir)),
 	).toEqual({kind: 'chosen', name: 'herdr'});
 });
 
@@ -3919,7 +3960,7 @@ test('the main space launches on sous_chef.agent_profile while sous-chef mode is
 
 test('worker spaces keep their own agent profile when the sous-chef names one', () => {
 	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
-	expect(spaceAgentProfileName(config, 'STA-1', undefined, 'plain')).toBe(
+	expect(spaceAgentProfileName(config, 'STA-1', {profile: 'plain'})).toBe(
 		'claude',
 	);
 	expect(spaceAgentProfileName(config, 'STA-2')).toBe('codex');
@@ -3967,6 +4008,74 @@ test('a relaunch resumes the last-run agent profile, and says when config names 
 	expect(resume('main', 'codex')).toStrictEqual({
 		kind: 'configured',
 		profile: 'neon',
+	});
+});
+
+function lineCookTestConfig(
+	lineCook: PappardelleConfig['line_cook'],
+): PappardelleConfig {
+	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
+	return {
+		...config,
+		agent_profiles: {
+			...config.agent_profiles,
+			sol: {command: 'codex', model: 'gpt-6.2-sol'},
+		},
+		line_cook: lineCook,
+	};
+}
+
+test('a line cook launches on line_cook.agent_profile, and every other space on its own', () => {
+	const config = lineCookTestConfig({agent_profile: 'sol'});
+	expect(
+		spaceAgentProfileName(config, 'STA-1', {profile: 'plain', lineCook: true}),
+	).toBe('sol');
+	expect(getSpaceAgentProfile(config, 'STA-1', {lineCook: true})).toMatchObject(
+		{name: 'sol', command: 'codex', model: 'gpt-6.2-sol'},
+	);
+	expect(spaceAgentProfileName(config, 'STA-2', {profile: 'plain'})).toBe(
+		'claude',
+	);
+	expect(spaceAgentProfileName(config, 'STA-3')).toBe('codex');
+	expect(spaceAgentProfileName(config, 'main')).toBe('neon');
+});
+
+test("a line cook launches on its workspace profile's agent profile when line_cook names none", () => {
+	for (const lineCook of [undefined, {}, {agent_profile: ''}]) {
+		const config = lineCookTestConfig(lineCook);
+		expect(
+			spaceAgentProfileName(config, 'STA-1', {
+				profile: 'plain',
+				lineCook: true,
+			}),
+		).toBe('claude');
+		expect(spaceAgentProfileName(config, 'STA-2', {lineCook: true})).toBe(
+			'codex',
+		);
+	}
+});
+
+// A space marked a line cook after it ran keeps its conversation.
+test('a line cook relaunches on its last-run agent profile, with line_cook.agent_profile as the configured one', () => {
+	const config = lineCookTestConfig({agent_profile: 'sol'});
+	const resume = (lastRun?: string) => {
+		const result = resumeAgentProfile(config, 'STA-1', {
+			lastRun,
+			lineCook: true,
+		});
+		return {...result, profile: result.profile.name};
+	};
+
+	expect(resume()).toStrictEqual({kind: 'configured', profile: 'sol'});
+	expect(resume('codex')).toStrictEqual({
+		kind: 'last-run',
+		profile: 'codex',
+		configured: 'sol',
+	});
+	expect(resume('opus')).toStrictEqual({
+		kind: 'last-run-undefined',
+		lastRun: 'opus',
+		profile: 'sol',
 	});
 });
 

@@ -1,7 +1,6 @@
 import {test, expect} from 'bun:test';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
-import stringWidth from 'string-width';
 import {resolveEmojiSlot} from '../emoji-rail-width.ts';
 
 const BOX_WIDTH = 40;
@@ -77,7 +76,7 @@ async function renderPickerRow(
 test('a picker row never renders wider than its frame', async () => {
 	for (const emoji of RAIL_EMOJI) {
 		expect(
-			stringWidth(await renderPickerRow(emoji, 'Fanx AI')),
+			Bun.stringWidth(await renderPickerRow(emoji, 'Fanx AI')),
 			`${emoji || '(blank slot)'} row overflowed its frame`,
 		).toBe(BOX_WIDTH);
 	}
@@ -88,7 +87,7 @@ test('the label lands in the same column for every emoji', async () => {
 	for (const emoji of RAIL_EMOJI) {
 		const line = await renderPickerRow(emoji, 'Fanx AI');
 		expect(line).toContain('Fanx AI');
-		columns.add(stringWidth(line.slice(0, line.indexOf('Fanx AI'))));
+		columns.add(Bun.stringWidth(line.slice(0, line.indexOf('Fanx AI'))));
 	}
 
 	expect(columns.size, `labels drifted across columns: ${[...columns]}`).toBe(
@@ -100,6 +99,6 @@ test('a row with no emoji configured at all is untouched', async () => {
 	// `undefined` means nobody in the config set an emoji — there is no slot, and
 	// the row must render exactly as it did before emoji existed.
 	const line = await renderPickerRow(undefined, 'Fanx AI');
-	expect(stringWidth(line)).toBe(BOX_WIDTH);
+	expect(Bun.stringWidth(line)).toBe(BOX_WIDTH);
 	expect(line.startsWith('│❯ Fanx AI')).toBe(true);
 });

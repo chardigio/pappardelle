@@ -1,10 +1,9 @@
-// Question relays: a space's question or permission prompt the sous-chef
-// mirrored to the chef in its own dialog. The chef may answer it in the space
-// instead; then the sous-chef's mirror is moot, and Pappardelle dismisses it
-// once every question in it was resolved there and tells the sous-chef what
+// Question relays: a space's question or permission prompt its supervisor,
+// the relayer, mirrored in its own dialog. The chef may answer it in the
+// space instead; then the relayer's mirror is moot, and Pappardelle dismisses
+// it once every question in it was resolved there and tells the relayer what
 // happened (question-relay-watch.ts).
 
-import {randomUUID} from 'node:crypto';
 import type {AgentStateReport} from './agent-state.ts';
 import type {QuestionDialog} from './agent-screen.ts';
 
@@ -20,14 +19,14 @@ export function relayOutcome(status: 'gone' | 'exited'): RelayOutcome {
 
 export type RelayState =
 	| {kind: 'open'}
-	/** The sous-chef's `space_answer` is pressing in the space since `since`. */
+	/** The relayer's `space_answer` is pressing in the space since `since`. */
 	| {kind: 'answering'; since: string}
-	/** The sous-chef's `space_answer` took it. */
+	/** The relayer's `space_answer` took it. */
 	| {kind: 'answered'}
 	/** It ended in the space; `told` once `space_answer` said so. */
 	| {kind: 'resolved'; outcome: RelayOutcome; told: boolean};
 
-/** What a relayed prompt showed, as the sous-chef copied it. */
+/** What a relayed prompt showed, as the relayer copied it. */
 export type RelayedPrompt = {
 	/** Stays the same while the prompt is up, however it is redrawn or navigated. */
 	fingerprint: string;
@@ -37,11 +36,13 @@ export type RelayedPrompt = {
 export type QuestionRelay = RelayedPrompt & {
 	key: string;
 	group: string;
-	/** The tab header the sous-chef gives this space's question. */
+	/** The tab header the relayer gives this space's question. */
 	header: string;
+	/** The space that recorded the relay and asks it in its own dialog. */
+	relayer: string;
 	state: RelayState;
 	createdAt: string;
-	/** When the sous-chef's dialog holding it was seen to close. */
+	/** When the relayer's dialog holding it was seen to close. */
 	dialogEndedAt: string | null;
 };
 
@@ -69,8 +70,8 @@ export interface QuestionRelayDao {
 }
 
 /**
- * A relay whose sous-chef dialog closed this long ago no longer stands for
- * anything the sous-chef is about to do.
+ * A relay whose relayer's dialog closed this long ago no longer stands for
+ * anything the relayer is about to do.
  */
 export const RELAY_EXPIRY_MS = 10 * 60_000;
 
@@ -81,10 +82,10 @@ export const RELAY_LIFETIME_MS = 12 * 60 * 60_000;
 export const ANSWERING_STALE_MS = 30_000;
 
 export function newRelayGroupId(): string {
-	return `r${randomUUID().slice(0, 7)}`;
+	return `r${crypto.randomUUID().slice(0, 7)}`;
 }
 
-/** The space's short number, as the sous-chef names it: 696 for STA-696, dq9 for pappardelle-dq9. */
+/** The space's short number, as the relayer names it: 696 for STA-696, dq9 for pappardelle-dq9. */
 export function relayHeader(key: string): string {
 	return key.slice(key.lastIndexOf('-') + 1);
 }
@@ -94,7 +95,7 @@ const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
 /** No whitespace: a pane's width moves wraps, and text across fields. */
 export const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
 
-/** How every note Pappardelle types into the sous-chef starts. */
+/** How every note Pappardelle types into a supervisor starts. */
 export const FROM_PAPPARDELLE = '[from pappardelle]';
 
 /**
@@ -108,7 +109,7 @@ function choices(question: QuestionDialog): string[] {
 }
 
 /**
- * What a space shows that the sous-chef can relay, or null. A permission
+ * What a space shows that its supervisor can relay, or null. A permission
  * prompt cut off at the top can't be told from the next one.
  */
 export function relayedPrompt(report: AgentStateReport): RelayedPrompt | null {
@@ -167,17 +168,17 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 	new Set(a).size === new Set(b).size && a.every(item => b.includes(item));
 
 /**
- * Whether main's agent shows the sous-chef's dialog for this group. A
+ * Whether the relayer's agent shows its dialog for this group. A
  * dialog of several questions is told by its tab headers, which `relay`
  * handed out; a dialog of one by its header and its question. `typing`: the
  * chef is writing in its free-text row.
  */
 export function relayDialog(
 	relays: readonly QuestionRelay[],
-	main: AgentStateReport,
+	relayer: AgentStateReport,
 ): DialogMatch {
-	const {question} = main;
-	if (main.state !== 'question' || !question || relays.length === 0)
+	const {question} = relayer;
+	if (relayer.state !== 'question' || !question || relays.length === 0)
 		return 'none';
 	const tabs = question.tabs.map(tab => flat(tab));
 	const headers = relays.map(relay => relay.header);
@@ -195,7 +196,7 @@ export function relayDialog(
 	return row && (row.open || row.text !== '') ? 'typing' : 'match';
 }
 
-/** How one relay ended, for the sous-chef. */
+/** How one relay ended, for the relayer. */
 export function relayEnding(
 	relay: QuestionRelay,
 	outcome: RelayOutcome,
@@ -207,7 +208,7 @@ export function relayEnding(
 		: `${relay.key} answered in the space: ${answer}`;
 }
 
-/** The message main's agent gets once its dialog was dismissed. */
+/** The message the relayer's agent gets once its dialog was dismissed. */
 export function relayNote(endings: readonly string[]): string {
 	return `${FROM_PAPPARDELLE} ${endings.join('. ')}. Your question was dismissed; don't answer ${endings.length === 1 ? 'it' : 'them'} again`;
 }
@@ -256,12 +257,36 @@ export function answerInTranscript(
 	return found;
 }
 
-/** Whether a relay no longer stands for anything the sous-chef is about to do. */
+/** Whether a relay no longer stands for anything the relayer is about to do. */
 export function relayExpired(relay: QuestionRelay, now: Date): boolean {
 	return (
 		now.getTime() - Date.parse(relay.createdAt) >= RELAY_LIFETIME_MS ||
 		(relay.dialogEndedAt !== null &&
 			now.getTime() - Date.parse(relay.dialogEndedAt) >= RELAY_EXPIRY_MS)
+	);
+}
+
+/**
+ * Whether a relay is still open: neither answered nor ended in its space, and
+ * not expired. An `answering` mark is an open relay mid-press.
+ */
+export function isOpenRelay(relay: QuestionRelay, now: Date): boolean {
+	return (
+		(relay.state.kind === 'open' || relay.state.kind === 'answering') &&
+		!relayExpired(relay, now)
+	);
+}
+
+/**
+ * Whether a relay is still its relayer's to answer: open, or ended in its
+ * space before the relayer's answer heard so.
+ */
+export function isUnfinishedRelay(relay: QuestionRelay, now: Date): boolean {
+	return (
+		isOpenRelay(relay, now) ||
+		(relay.state.kind === 'resolved' &&
+			!relay.state.told &&
+			!relayExpired(relay, now))
 	);
 }
 

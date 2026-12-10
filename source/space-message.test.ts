@@ -72,8 +72,12 @@ const ok = (stdout = ''): ChannelRunResult => ({
 });
 
 /** The space's agent session, as the agent's hook recorded it. */
-function recorded(session?: {sessionId: string; pid: number; started: string}) {
-	const state = testState({spaces: ['STA-1']});
+async function recorded(session?: {
+	sessionId: string;
+	pid: number;
+	started: string;
+}) {
+	const state = await testState({spaces: ['STA-1']});
 	if (session) {
 		recordAgentSessions(stateDbPath(state.stateDir), state.repo, 'STA-1', {
 			agent: session,
@@ -101,7 +105,7 @@ async function message(options: {
 			args: options.args ?? '',
 			env: options.env ?? {},
 		},
-		session: recorded(options.session),
+		session: await recorded(options.session),
 		processes: () => LIVE,
 		cwd: options.cwd ?? '/work/STA-1',
 		sender: 'main',

@@ -1,9 +1,8 @@
 import {test, expect} from 'bun:test';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {MAX_CHARS, sanitizeSubprocessError} from './sanitize-error.ts';
+import {ProcessError} from './subprocess.ts';
 
-// Mimics what `promisify(execFile)` produces on rejection: an Error with
-// `message = "Command failed: <full cmd>\n<stderr>"` plus `stdout`/`stderr`
-// properties on the error object.
 function makeExecFileError({
 	command,
 	stderr,
@@ -11,15 +10,7 @@ function makeExecFileError({
 	command: string;
 	stderr: string;
 }): Error {
-	const err = new Error(`Command failed: ${command}\n${stderr}`) as Error & {
-		stdout: string;
-		stderr: string;
-		code: number;
-	};
-	err.stdout = '';
-	err.stderr = stderr;
-	err.code = 1;
-	return err;
+	return new ProcessError(command, [], exited(1, stderr));
 }
 
 test('prefers err.stderr when present', () => {
@@ -51,6 +42,20 @@ test('drops the embedded GraphQL query when err.stderr is non-empty', () => {
 	expect(sanitized.message.includes('HTTP 502')).toBe(true);
 });
 
+test('a timeout says the command timed out and after how long, whatever it wrote', () => {
+	const sanitized = sanitizeSubprocessError(
+		new ProcessError('bd', ['show', '--id=QA-1', '--json'], {
+			kind: 'timed-out',
+			timeoutMs: 10_000,
+			stdout: '',
+			stderr: 'Starting dolt server...\n',
+		}),
+	);
+	expect(sanitized.message).toBe(
+		'bd show --id=QA-1 --json timed out after 10 s',
+	);
+});
+
 test('falls back to err.message when stderr is missing', () => {
 	const err = new Error('Connection timed out');
 	const sanitized = sanitizeSubprocessError(err);
@@ -58,10 +63,10 @@ test('falls back to err.message when stderr is missing', () => {
 });
 
 test('falls back to err.message when stderr is empty/whitespace', () => {
-	const err = new Error('something broke') as Error & {stderr: string};
-	err.stderr = '   \n  ';
-	const sanitized = sanitizeSubprocessError(err);
-	expect(sanitized.message).toBe('something broke');
+	const sanitized = sanitizeSubprocessError(
+		makeExecFileError({command: 'gh api graphql', stderr: '   \n  '}),
+	);
+	expect(sanitized.message).toBe('Command failed: gh api graphql');
 });
 
 test('strips the "Command failed: <cmd>" prefix line on fallback', () => {

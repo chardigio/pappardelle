@@ -3,8 +3,6 @@
 // don't fire native Rex notifications and bypass `status_notifications`) while
 // forwarding the parsed status snapshots to Pappardelle's status daemon.
 
-import {randomBytes} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
 import {constants} from 'node:os';
 import process from 'node:process';
 import {ProgramStatusStore, TerminalStatusParser} from '../program-status.ts';
@@ -13,7 +11,7 @@ import {
 	type ProgramStatusSnapshot,
 } from '../program-status-monitor.ts';
 import {systemProcesses} from '../process-tree.ts';
-import {PtyProcess, windowSize} from '../pty.ts';
+import {loadPty, PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
 import {inheritedResumeToken} from '../resume-token.ts';
 import {statusSocketPath} from '../state-db.ts';
 import {StatusClient} from '../status-client.ts';
@@ -108,13 +106,15 @@ const parser = new TerminalStatusParser(event => {
 let relay: ResumeRelay | undefined;
 const filter = new Osc7501Filter(undefined, body => relay?.report(body) ?? '');
 
-// The agent's own PTY handles echo and line editing.
-const stty = (...modes: string[]) =>
-	spawnSync('stty', modes, {stdio: ['inherit', 'ignore', 'ignore']});
-stty('raw', '-echo');
+await loadPty();
+setTerminalModes('raw', '-echo');
 
 const rexToken = inheritedResumeToken();
-const agentToken = rexToken && randomBytes(24).toString('base64url');
+const agentToken =
+	rexToken &&
+	crypto
+		.getRandomValues(new Uint8Array(24))
+		.toBase64({alphabet: 'base64url', omitPadding: true});
 const program = new PtyProcess(
 	command,
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
@@ -169,12 +169,10 @@ async function finish(status: number): Promise<never> {
 		.then(() => {});
 	await Promise.race([
 		Promise.all([lastSend, drop]),
-		new Promise<void>(resolve => {
-			setTimeout(resolve, LAST_SEND_WAIT_MS);
-		}),
+		Bun.sleep(LAST_SEND_WAIT_MS),
 	]);
 	client.close();
-	stty('sane');
+	setTerminalModes('sane');
 	// eslint-disable-next-line unicorn/no-process-exit
 	process.exit(status);
 }

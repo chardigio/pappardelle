@@ -2,6 +2,7 @@ import {tokenHash} from './resume-records-sqlite.ts';
 import fs from 'node:fs';
 import {test, expect} from 'bun:test';
 import {testState} from '../test/helpers/state.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {ResumeRecord, ResumeState} from './program-resume.ts';
 import {stateDbPath} from './state-db.ts';
 
@@ -23,7 +24,7 @@ const agent = {kind: 'agent'} as const;
 const split = (name: string) => ({kind: 'split', name}) as const;
 
 test("a save lands only while its token is the pane's current one", async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.resumeRecords;
 	expect(await dao.save('k', agent, tokenHash('old'), state(record(1)))).toBe(
 		false,
@@ -45,7 +46,7 @@ test("a save lands only while its token is the pane's current one", async () => 
 });
 
 test('times of pids without a record are kept', async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.resumeRecords;
 	await dao.commitLaunch('k', agent, tokenHash('t'));
 	await dao.save('k', agent, tokenHash('t'), {
@@ -56,7 +57,7 @@ test('times of pids without a record are kept', async () => {
 });
 
 test('a split named agent is its own pane, and every split carries its arrangement and command, records or not', async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.resumeRecords;
 	await dao.commitLaunch('k', agent, tokenHash('a'));
 	await dao.commitLaunch('k', split('agent'), tokenHash('s'), {
@@ -120,7 +121,7 @@ test('a split named agent is its own pane, and every split carries its arrangeme
 });
 
 test("a launch's rows are removed only while it is the pane's current one", async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.resumeRecords;
 	const logs = split('logs');
 	const launch = {
@@ -141,7 +142,7 @@ test("a launch's rows are removed only while it is the pane's current one", asyn
 });
 
 test('remove clears one pane or the whole space, records and times with it', async () => {
-	const {daos} = testState();
+	const {daos} = await testState();
 	const dao = daos.resumeRecords;
 	for (const pane of [agent, split('x')]) {
 		await dao.commitLaunch('k', pane, tokenHash('t'));
@@ -161,8 +162,9 @@ test('remove clears one pane or the whole space, records and times with it', asy
 });
 
 test('the state database and its directory are private to the user', async () => {
-	const {daos, stateDir} = testState();
+	const stateDir = tempDir('resume-private-');
 	fs.chmodSync(stateDir, 0o755);
+	const {daos} = await testState({stateDir});
 	await daos.resumeRecords.commitLaunch('k', agent, tokenHash('t'));
 	const dbPath = stateDbPath(stateDir);
 	for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`])

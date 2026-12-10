@@ -3,11 +3,7 @@
 // Tools run the CLI as a subprocess instead of calling its handlers: those exit
 // the process and write to stdout, which here is the MCP protocol channel.
 
-import {spawn, type ChildProcessByStdio} from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
-import {createInterface} from 'node:readline';
-import type {Readable, Writable} from 'node:stream';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -27,20 +23,40 @@ import {inlineConfigErrors} from './config-errors.ts';
 import {createLogger} from './logger.ts';
 
 const log = createLogger('mcp');
-import {companionRules, messagingRules} from './companion-rules.ts';
+import {
+	companionRules,
+	lineCookRules,
+	messagingRules,
+	reportToRules,
+} from './companion-rules.ts';
 import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
+import {readStations} from './space-parents-sqlite.ts';
+import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceStateDao} from './space-state.ts';
-import {createStateDaos} from './state-daos.ts';
+import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {onStateDbChange} from './state-db-watch.ts';
+import {childrenOf, parentOf} from './station.ts';
+import {prepareStateDb} from './state-prepare.ts';
+import {
+	commandFailedMessage,
+	processFailure,
+	runProcess,
+	startProcess,
+	textChunks,
+	writeStdin,
+} from './subprocess.ts';
+import {LineReader} from './line-socket.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
 import {decodeCursor} from './space-watch.ts';
 import {
 	DEFAULT_REPO_STATE_ROOT,
-	sousChefWakeLockPath,
 	tryPidLock,
+	type HolderRuns,
+	wakeLockPath,
 } from './tui-marker.ts';
 
 export type CliResult = {code: number | null; stdout: string; stderr: string};
@@ -51,43 +67,94 @@ export type RunCli = (call: CliCall, signal: AbortSignal) => Promise<CliResult>;
 const claudeMessaging = (mainSession: string | undefined) =>
 	`\`@KEY\` names a space's agent (\`@main\`: the main checkout). Other agents message you as \`[from @<key>]\`: answer with \`space_message\` to that key when there is something to say, never only to acknowledge. Message them too: SendMessage with the key as \`to\` for a Claude space (${mainSession ? `\`${mainSession}\` for \`@main\`; ` : ''}ListAgents lists them), \`space_message\` with the key otherwise.`;
 
-const sendMessageSousChef = (mainSession: string) =>
-	`Keep the sous-chef (\`@${SOUS_CHEF_NAME}\`) updated with SendMessage to \`${mainSession}\` when you are blocked, finish, open a PR or change plan.`;
-
-const SPACE_MESSAGE_SOUS_CHEF = `Keep the sous-chef (\`@${SOUS_CHEF_NAME}\`) updated with \`space_message\` to \`${SOUS_CHEF_NAME}\` when you are blocked, finish, open a PR or change plan.`;
+const SEND_MESSAGE = 'SendMessage';
+const SPACE_MESSAGE = '`space_message`';
 
 /** Which harness the calling agent runs, which decides how it messages. */
 export type CallerHarness = 'claude' | 'other';
 
 const sousChefRoutine = (wakes: boolean, claude: boolean) =>
-	"Sous-chef mode is on: this session coordinates the repo's spaces. Keep the other agents moving: `spaces_list` for the board, `space_watch` with `until: [blocked, idle]` in a loop to catch every space waiting on a person or stopped, `space_state` and `space_question_tabs` to read what it asks, and `space_answer` to answer. Bring each question and each plan-approval prompt (`permission.kind === 'plan_approval'`) to the user, calling `space_relay` with the spaces right before you ask, and answer it with `space_answer` only on their word. Approve every other permission prompt with `space_answer` without asking: it holds what leaves the space for the user, so call out each hold, list them with `space_holds` when the user asks, and approve one with `space_hold_resolve` only on their word. Nudge an idle agent that stopped with work it can carry on alone, such as waiting on CI or a background task after a restart." +
+	"Sous-chef mode is on: this session coordinates the repo's spaces. Keep the other agents moving: `spaces_list` for the board, `space_watch` with `until: [blocked, idle]` in a loop to catch every space waiting on a person or stopped, `space_state` and `space_question_tabs` to read what it asks, and `space_answer` to answer. Bring each question and each plan-approval prompt (`permission.kind === 'plan_approval'`) to the user, calling `space_relay` with the spaces right before you ask, and answer it with `space_answer` only on their word. Approve every other permission prompt with `space_answer` without asking: it holds what leaves the space for the user, so call out each hold, list them with `space_holds` when the user asks, and approve one with `space_hold_resolve` only on their word. Nudge an idle agent that stopped with work it can carry on alone, such as waiting on CI or a background task after a restart. A child space is its parent's to answer: deal with it only through its parent." +
 	(wakes
-		? ` Between turns run nothing in the background: Pappardelle wakes you with a \`${FROM_PAPPARDELLE}\` note when a space blocks, goes idle or closes.`
+		? ` Between turns run nothing in the background: Pappardelle wakes you with a \`${FROM_PAPPARDELLE}\` note when a space blocks, goes idle or closes. Pass what a note says of a space it marks \`(child of KEY)\` on to KEY with \`space_message\` instead of answering it.`
 		: claude
 			? ' When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you.'
 			: ' Nothing wakes you between turns: start each turn by calling `space_watch` with the cursor from your last one and a `timeout_seconds` of 1.') +
 	' Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. The /sous-chef skill has the full kitchen routine.';
 
+// One short sentence either way, for every harness: a space's instructions sit
+// just under the length Claude Code truncates at, and the /line-cook skill has
+// the rest of the routine, running nothing in the background when Pappardelle
+// wakes it.
+const lineCookTurns = (wakes: boolean) =>
+	wakes
+		? 'Pappardelle wakes you for a child.'
+		: 'Start each turn with `space_watch`.';
+
+// The full report-to sentence does not fit under that length once a line
+// cook's own sentences are in.
+const lineCookReport = (target: string, channel: string) =>
+	`Update \`${target}\` with ${channel}.`;
+
+export type InstructionOptions = {
+	sousChef?: boolean;
+	/** What the calling space is: a worker when absent. */
+	role?: SpaceRole;
+	/** The space a child reports to. */
+	parent?: string;
+	/** Main runs Claude Code, which SendMessage reaches. */
+	mainTakesSendMessage?: boolean;
+	/** Pappardelle sends this session a note when a space it supervises needs it. */
+	wakes?: boolean;
+	/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
+	sousChefFile?: string;
+	caller?: CallerHarness;
+};
+
+/**
+ * What a space is told about the space it answers to: a child reports to its
+ * parent and never hears of the sous-chef, a line cook is given its routine,
+ * and it and any other space report to the sous-chef while there is one.
+ */
+function stationRules(
+	options: InstructionOptions,
+	claude: boolean,
+	mainSession: string | undefined,
+): string | undefined {
+	// SendMessage reaches the sous-chef under main's session name.
+	const sousChef =
+		claude && mainSession !== undefined
+			? {target: mainSession, channel: SEND_MESSAGE}
+			: {target: SOUS_CHEF_NAME, channel: SPACE_MESSAGE};
+	if (options.role === 'line-cook')
+		return [
+			lineCookRules(),
+			...(options.sousChef
+				? [lineCookReport(sousChef.target, sousChef.channel)]
+				: []),
+			lineCookTurns(options.wakes ?? false),
+		].join(' ');
+	// A child's sentence names its parent's key, which may be long; the
+	// messaging rules already say how to reach it.
+	if (options.role === 'child' && options.parent !== undefined)
+		return reportToRules(options.parent, null);
+	return options.sousChef
+		? reportToRules(sousChef.target, sousChef.channel)
+		: undefined;
+}
+
 export function workspaceInstructions(
 	space: string | undefined,
 	repoName: string | undefined,
-	options: {
-		sousChef?: boolean;
-		/** Main runs Claude Code, which SendMessage reaches. */
-		mainTakesSendMessage?: boolean;
-		/** Pappardelle sends this session a note when a space needs it. */
-		wakesSousChef?: boolean;
-		/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
-		sousChefFile?: string;
-		caller?: CallerHarness;
-	} = {},
+	options: InstructionOptions = {},
 ): string {
 	const claude = (options.caller ?? 'claude') === 'claude';
 	const mainSession =
 		repoName !== undefined && options.mainTakesSendMessage
 			? mainSessionName(repoName, options.sousChef === true)
 			: undefined;
-	// In sous-chef mode the sous-chef sentence names main's session instead.
+	// In sous-chef mode the station rules name main's session instead, to the
+	// spaces that report to it.
 	const messaging = claude
 		? claudeMessaging(space && !options.sousChef ? mainSession : undefined)
 		: messagingRules();
@@ -95,7 +162,7 @@ export function workspaceInstructions(
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
 			...(options.sousChef
-				? [sousChefRoutine(options.wakesSousChef ?? false, claude)]
+				? [sousChefRoutine(options.wakes ?? false, claude)]
 				: []),
 			...(options.sousChef && options.sousChefFile
 				? [
@@ -108,7 +175,7 @@ export function workspaceInstructions(
 
 	return `You are in Pappardelle space ${space}${repoName ? ` (repo ${repoName})` : ''}. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use this server's tools rather than tmux; they target your own space unless you pass \`space\`. The pappardelle-agent skill covers updating and restarting Pappardelle.
 
-${options.sousChef ? `${messaging} ${claude && mainSession ? sendMessageSousChef(mainSession) : SPACE_MESSAGE_SOUS_CHEF}` : messaging}
+${[messaging, stationRules(options, claude, mainSession)].filter(Boolean).join(' ')}
 
 ${companionRules()}`;
 }
@@ -122,43 +189,23 @@ function invalidConfigInstructions(errors: string[]): string {
 	return `Pappardelle's workspace tools are off because .pappardelle.yml is invalid: ${inlineConfigErrors(errors)}. Tell the user; once it's fixed, restart this session.`;
 }
 
-export function createMcpServer(options: {
-	awareness: WorkspaceAwareness;
-	space?: string;
-	sender?: string;
-	repoName?: string;
-	sousChef?: boolean;
-	mainTakesSendMessage?: boolean;
-	wakesSousChef?: boolean;
-	sousChefFile?: string;
-	caller?: CallerHarness;
-	runCli: RunCli;
-	/** Each `space_watch` result this session got, as the CLI printed it. */
-	onWatchResult?: (stdout: string) => void;
-}): McpServer {
-	const {
-		awareness,
-		space,
-		repoName,
-		sousChef,
-		mainTakesSendMessage,
-		wakesSousChef,
-		sousChefFile,
-		caller,
-		runCli,
-		onWatchResult,
-	} = options;
+export function createMcpServer(
+	options: InstructionOptions & {
+		awareness: WorkspaceAwareness;
+		space?: string;
+		sender?: string;
+		repoName?: string;
+		runCli: RunCli;
+		/** Each `space_watch` result this session got, as the CLI printed it. */
+		onWatchResult?: (stdout: string) => void;
+	},
+): McpServer {
+	const {awareness, space, repoName, runCli, onWatchResult} = options;
 	const sender = options.sender ?? space;
 	let instructions: string | undefined;
 	switch (awareness.kind) {
 		case 'on': {
-			instructions = workspaceInstructions(space, repoName, {
-				sousChef,
-				mainTakesSendMessage,
-				wakesSousChef,
-				sousChefFile,
-				caller,
-			});
+			instructions = workspaceInstructions(space, repoName, options);
 			break;
 		}
 
@@ -232,107 +279,136 @@ const cliArgv = (args: readonly string[]) =>
 
 const spawnCli =
 	(space: string | undefined): RunCli =>
-	async ({args, stdin, cwd}, signal) =>
-		new Promise(resolve => {
-			const child = spawn(process.execPath, cliArgv(args), {
-				signal,
-				stdio: 'pipe',
-				cwd,
-				env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
-			});
-			let stdout = '';
-			let stderr = '';
-			child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-				stdout += chunk;
-			});
-			child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-				stderr += chunk;
-			});
-			child.on('error', error => {
-				stderr += error.message;
-			});
-			child.on('close', code => {
-				resolve({code, stdout, stderr});
-			});
-			// A command that fails before reading its text closes the pipe early.
-			child.stdin.on('error', () => {});
-			child.stdin.end(stdin);
+	async ({args, stdin, cwd}, signal) => {
+		const cliArgs = cliArgv(args);
+		const result = await runProcess(process.execPath, cliArgs, {
+			signal,
+			cwd,
+			env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
+			input: stdin ?? '',
 		});
+		switch (result.kind) {
+			case 'exited': {
+				return {
+					code: result.code,
+					stdout: result.stdout,
+					stderr: result.stderr,
+				};
+			}
+
+			case 'not-found':
+			case 'spawn-failed': {
+				return {
+					code: null,
+					stdout: '',
+					stderr: commandFailedMessage(process.execPath, cliArgs, result),
+				};
+			}
+
+			case 'signaled':
+			case 'timed-out':
+			case 'output-too-large': {
+				return {code: null, stdout: result.stdout, stderr: result.stderr};
+			}
+		}
+	};
 
 /**
- * Every Claude started in the main pane's environment passes the checks for
- * the sous-chef: a `claude` in main's companion, or one the sous-chef starts.
- * The first, the sous-chef itself, wakes it; the rest keep the background
+ * Every Claude started in a supervisor's pane environment passes the checks
+ * for the supervisor: a `claude` in its companion, or one it starts. The
+ * first, the supervisor itself, wakes it; the rest keep the background
  * watch, which still works.
  */
-export function claimSousChefWake(
+export async function claimWake(
 	repoStateRoot: string,
 	repo: string,
-	isAlive?: (pid: number) => boolean,
-): {release: () => void} | null {
-	const lock = tryPidLock(sousChefWakeLockPath(repoStateRoot, repo), isAlive);
+	supervisor: string,
+	runs?: HolderRuns,
+): Promise<{release: () => Promise<void>} | null> {
+	const lock = await tryPidLock(
+		wakeLockPath(repoStateRoot, repo, supervisor),
+		runs,
+	);
 	if (lock.held) return lock;
-	if (lock.error)
-		log.warn(
-			`Sous-chef wake-ups are off: ${lock.error}; the sous-chef keeps a background watch`,
-		);
+	if (lock.error) log.warn(`Wake-ups for ${supervisor} are off: ${lock.error}`);
 	return null;
 }
+
+/** A supervisor's wake loop: `seen` takes each of its `space_watch` results. */
+export type WakeLoop = {
+	seen: (stdout: string) => void;
+	stop: () => Promise<void>;
+};
 
 const WAKE_RESPAWN_MS = 5000;
 const WAKE_RESPAWN_MAX_MS = 60_000;
 
+type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
+
 /**
- * Runs `watch --sous-chef` for as long as this server, starting it again
- * when it ends: the sous-chef was told Pappardelle wakes it, so nothing else
- * would notice. Its stdin carries the sous-chef's `space_watch` results, and
+ * Runs `watch --wake` for as long as this server, starting it again when it
+ * ends: the supervisor was told Pappardelle wakes it, so nothing else would
+ * notice. Its stdin carries the supervisor's `space_watch` results, and
  * closes with this process; each line it prints is its baseline, which the
- * next one takes up from so news it held isn't lost.
+ * next one takes up from so news it held isn't lost. A result a child
+ * refuses is not sent again: that child is exiting.
  */
-function startSousChefWake(lock: {release: () => void}): {
-	seen: (stdout: string) => void;
-	stop: () => void;
-} {
-	let child: ChildProcessByStdio<Writable, Readable, null> | null = null;
+function startWake(): WakeLoop {
+	let child: WakeChild | null = null;
 	let stopped = false;
 	let backoff = WAKE_RESPAWN_MS;
 	let baseline: string | null = null;
 	// Results while no child runs, for the next one.
 	let waiting: string[] = [];
+	const follow = async (output: ReadableStream<Uint8Array>) => {
+		const reader = new LineReader();
+		try {
+			for await (const chunk of textChunks(output)) {
+				for (const line of reader.feed(chunk)) {
+					// Only a cursor may go to --since: anything else would fail
+					// every restart.
+					if (decodeCursor(line.trim())) baseline = line.trim();
+				}
+			}
+		} catch {
+			// A read that fails as the child dies ends like a close: its exit
+			// still schedules the restart.
+		}
+	};
+
+	const startAgain = (started: number, why: string) => {
+		if (stopped) return;
+		const wait =
+			Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
+		backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
+		log.warn(`Wake-ups ${why}; starting them again in ${wait / 1000}s`);
+		setTimeout(() => {
+			if (!stopped) start();
+		}, wait).unref();
+	};
+
 	const start = () => {
 		const started = Date.now();
-		const next = spawn(
+		const launched = startProcess(
 			process.execPath,
-			cliArgv([
-				'watch',
-				'--sous-chef',
-				...(baseline ? ['--since', baseline] : []),
-			]),
-			{stdio: ['pipe', 'pipe', 'ignore']},
+			cliArgv(['watch', '--wake', ...(baseline ? ['--since', baseline] : [])]),
+			{stdin: 'pipe', stdout: 'pipe'},
 		);
+		if (launched.kind !== 'started') {
+			startAgain(started, `could not start: ${processFailure(launched)}`);
+			return;
+		}
+
+		const next = launched.process;
 		child = next;
-		next.stdin.on('error', () => {});
-		for (const line of waiting) next.stdin.write(line);
+		for (const line of waiting) void writeStdin(next.stdin, line);
 		waiting = [];
-		createInterface({input: next.stdout}).on('line', line => {
-			// A line cut short by the child's death would fail every restart.
-			if (decodeCursor(line.trim())) baseline = line.trim();
-		});
-		next.on('error', error => {
-			log.warn('Sous-chef wake-ups could not start', error);
-		});
-		next.on('close', (code, signal) => {
+		// Results that come once it has exited wait for the next one.
+		void next.exited.then(() => {
 			child = null;
-			if (stopped) return;
-			const wait =
-				Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
-			backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
-			log.warn(
-				`Sous-chef wake-ups exited (${signal ?? code}); starting them again in ${wait / 1000}s`,
-			);
-			setTimeout(() => {
-				if (!stopped) start();
-			}, wait).unref();
+		});
+		void Promise.all([next.exited, follow(next.stdout)]).then(() => {
+			startAgain(started, `exited (${next.signalCode ?? next.exitCode})`);
 		});
 	};
 
@@ -341,21 +417,94 @@ function startSousChefWake(lock: {release: () => void}): {
 		seen(stdout) {
 			const line = stdout.trim();
 			if (!line) return;
-			if (child?.stdin.writable) child.stdin.write(`${line}\n`);
+			if (child) void writeStdin(child.stdin, `${line}\n`);
 			else waiting.push(`${line}\n`);
 		},
-		stop() {
+		async stop() {
 			stopped = true;
 			child?.kill();
-			lock.release();
 		},
 	};
 }
 
-function findSousChefFile(): string | undefined {
+/**
+ * A space's loop, started with its first child: until then it has no
+ * station, and most spaces never get one.
+ */
+export function wakeOnFirstChild(options: {
+	space: string;
+	daos: Pick<StateDaos, 'registry' | 'spaceParents'>;
+	/** Calls `listener` after each change to the state database, until the function it returns is called. */
+	onStateChange: (listener: () => void) => () => void;
+	start: () => WakeLoop;
+}): WakeLoop {
+	let loop: WakeLoop | null = null;
+	const check = () => {
+		if (loop) return;
+		// Every space's server runs this on every commit, so one that no link
+		// names as parent stops here, before the registry is read.
+		const links = options.daos.spaceParents.list();
+		if (
+			links.kind !== 'parents' ||
+			!links.parents.some(link => link.parent === options.space)
+		)
+			return;
+		const lookup = readStations(options.daos);
+		if (
+			lookup.kind === 'stations' &&
+			childrenOf(lookup.stations, options.space).length > 0
+		)
+			loop = options.start();
+	};
+
+	const unwatch = options.onStateChange(check);
+	check();
+	return {
+		seen(stdout) {
+			loop?.seen(stdout);
+		},
+		async stop() {
+			unwatch();
+			await loop?.stop();
+		},
+	};
+}
+
+/**
+ * The wake loop of the supervisor this server runs under, or null when
+ * another session holds its lock. Main supervises from the start; a space
+ * only once it is a parent, whatever its role: a parent alone may answer its
+ * children.
+ */
+async function superviseStation(
+	supervisor: string,
+	repo: string,
+	daos: Pick<StateDaos, 'registry' | 'spaceParents' | 'dbPath'>,
+): Promise<WakeLoop | null> {
+	const lock = await claimWake(DEFAULT_REPO_STATE_ROOT, repo, supervisor);
+	if (!lock) return null;
+	const loop =
+		supervisor === MAIN_WORKTREE_KEY
+			? startWake()
+			: wakeOnFirstChild({
+					space: supervisor,
+					daos,
+					onStateChange: listener => onStateDbChange(daos.dbPath, listener),
+					start: startWake,
+				});
+	return {
+		seen: loop.seen,
+		async stop() {
+			await loop.stop();
+			await lock.release();
+		},
+	};
+}
+
+async function findSousChefFile(): Promise<string | undefined> {
 	try {
 		const file = path.join(getMainRepoRoot(), SOUS_CHEF_FILE);
-		return fs.existsSync(file) ? file : undefined;
+		return (await Bun.file(file).exists()) ? file : undefined;
 	} catch {
 		return undefined;
 	}
@@ -393,6 +542,7 @@ export function callerHarness(options: {
 
 /** Resolves when the client closes the connection. */
 export async function runMcpServer(): Promise<void> {
+	await prepareStateDb();
 	const checkout = readCheckout({
 		repoName: getRepoName,
 		mainRoot: getMainRepoRoot,
@@ -401,7 +551,7 @@ export async function runMcpServer(): Promise<void> {
 		checkout.kind === 'checkout'
 			? createStateDaos({repo: checkout.checkout.repoName})
 			: null;
-	const caller = callerSpace({
+	const caller = await callerSpace({
 		env: process.env,
 		cwd: process.cwd(),
 		checkout,
@@ -420,7 +570,7 @@ export async function runMcpServer(): Promise<void> {
 			: caller.key;
 	const repoName =
 		checkout.kind === 'checkout' ? checkout.checkout.repoName : undefined;
-	const load = readConfig();
+	const load = await readConfig();
 	const config = load.kind === 'valid' ? load.config : null;
 	const awareness = workspaceAwareness(load);
 	if (awareness.kind === 'invalid-config')
@@ -436,6 +586,23 @@ export async function runMcpServer(): Promise<void> {
 	const closed = new Promise(resolve => {
 		process.stdin.once('close', resolve);
 	});
+	const stations = space !== undefined && daos ? readStations(daos) : undefined;
+	if (stations?.kind === 'unreadable')
+		log.warn(
+			`Could not read whether ${space} has a parent, so its instructions name none`,
+			stations.error instanceof Error ? stations.error : undefined,
+		);
+	const parent =
+		space !== undefined && stations?.kind === 'stations'
+			? parentOf(stations.stations, space)
+			: null;
+	const role =
+		space === undefined
+			? undefined
+			: spaceRole(space, sousChef, {
+					lineCook: daos?.spaceState.read(space)?.lineCook === true,
+					parent,
+				});
 	const mainTakesSendMessage =
 		config !== null &&
 		getSpaceAgentProfile(
@@ -443,30 +610,34 @@ export async function runMcpServer(): Promise<void> {
 			MAIN_WORKTREE_KEY,
 			daos?.spaceState.read(MAIN_WORKTREE_KEY),
 		).isClaude;
-	// Only the agent in Pappardelle's main pane, the sous-chef itself; a
-	// session started by hand in the main checkout lacks its environment.
-	const wakeLock =
-		sousChef &&
+	// Only the agent Pappardelle launched in the space's own pane, the
+	// supervisor itself; a session started by hand in its checkout lacks that
+	// environment, and so does one whose harness filters it (Codex, OpenCode).
+	const launchedAs = callerFromEnv(process.env);
+	const wake =
+		daos !== null &&
 		repoName !== undefined &&
 		caller.kind !== 'none' &&
-		caller.key === MAIN_WORKTREE_KEY &&
-		callerFromEnv(process.env) === MAIN_WORKTREE_KEY
-			? claimSousChefWake(DEFAULT_REPO_STATE_ROOT, repoName)
+		launchedAs.kind === 'space' &&
+		launchedAs.key === caller.key &&
+		(caller.key === MAIN_WORKTREE_KEY ? sousChef : awareness.kind === 'on')
+			? await superviseStation(caller.key, repoName, daos)
 			: null;
-	const wake = wakeLock ? startSousChefWake(wakeLock) : null;
 	await createMcpServer({
 		awareness,
 		space,
 		sender,
 		repoName,
 		sousChef,
+		role,
+		...(parent === null ? {} : {parent}),
 		mainTakesSendMessage,
-		wakesSousChef: wake !== null,
-		sousChefFile: sousChef && !space ? findSousChefFile() : undefined,
+		wakes: wake !== null,
+		sousChefFile: sousChef && !space ? await findSousChefFile() : undefined,
 		caller: harness,
 		runCli: spawnCli(space),
 		onWatchResult: wake?.seen,
 	}).connect(new StdioServerTransport());
 	await closed;
-	wake?.stop();
+	await wake?.stop();
 }

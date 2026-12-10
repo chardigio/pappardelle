@@ -1,14 +1,18 @@
 // Git working tree status utilities
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {runProcess, succeeded} from './subprocess.ts';
 
-const execFileAsync = promisify(execFile);
+/** Reads the branch checked out in a working tree. git exits 1 when HEAD is detached. */
+export const CURRENT_BRANCH_ARGS = [
+	'symbolic-ref',
+	'--quiet',
+	'--short',
+	'HEAD',
+] as const;
 
-/** The branch checked out in a working tree. git exits 1 when HEAD is detached. */
 export async function readCurrentBranch(
 	git: (args: string[]) => Promise<string>,
 ): Promise<string> {
-	return git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+	return git([...CURRENT_BRANCH_ARGS]);
 }
 
 /**
@@ -18,16 +22,11 @@ export async function readCurrentBranch(
 export async function isWorktreeDirty(
 	worktreePath: string,
 ): Promise<boolean | null> {
-	try {
-		const {stdout} = await execFileAsync('git', ['status', '--porcelain'], {
-			cwd: worktreePath,
-			encoding: 'utf-8',
-			timeout: 5000,
-		});
-		return stdout.trim().length > 0;
-	} catch {
-		return null;
-	}
+	const result = await runProcess('git', ['status', '--porcelain'], {
+		cwd: worktreePath,
+		timeoutMs: 5000,
+	});
+	return succeeded(result) ? result.stdout.trim().length > 0 : null;
 }
 
 /**

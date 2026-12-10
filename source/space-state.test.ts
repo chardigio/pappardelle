@@ -47,7 +47,7 @@ storeTest(
 );
 
 test('a write records its fields with the time of the write', async () => {
-	const s = testState({
+	const s = await testState({
 		clock: () => new Date('2026-01-02T03:04:05.678Z'),
 	});
 	await s.daos.spaceState.write('STA-200', {
@@ -112,6 +112,20 @@ storeTest(
 		expect(spaceState.read('STA-330')?.agentProfile).toStrictEqual(
 			agentProfile,
 		);
+	},
+);
+
+storeTest(
+	'the line-cook mark is read back, and kept through a rail poll',
+	async s => {
+		const {spaceState} = s.daos;
+		await spaceState.write('STA-340', {lineCook: true});
+		await spaceState.writeMany([
+			{key: 'STA-340', patch: {pipeline: 'passing'}},
+		]);
+		expect(spaceState.read('STA-340')?.lineCook).toBe(true);
+		await spaceState.write('STA-340', {lineCook: false});
+		expect(spaceState.read('STA-340')?.lineCook).toBe(false);
 	},
 );
 

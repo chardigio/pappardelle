@@ -3,16 +3,14 @@ import {Database} from 'bun:sqlite';
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {testState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import type {HighlightRequest} from './highlight.ts';
 
-const helper = fileURLToPath(
-	new URL('../scripts/state-cli.sh', import.meta.url),
-);
+const helper = path.join(import.meta.dir, '../scripts/state-cli.sh');
+const stateCli = path.join(import.meta.dir, 'state-cli.ts');
 
 function pappardelleState(
 	args: string[],
@@ -157,13 +155,13 @@ test('check-agent-profile reads the layers idow reads, from the roots it is give
 	);
 });
 
-test('prepare-space stores an issue title that starts with a dash', () => {
+test('prepare-space stores an issue title that starts with a dash', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -184,18 +182,20 @@ test('prepare-space stores an issue title that starts with a dash', () => {
 		},
 	);
 	expect(result.status, `stderr: ${result.stderr}`).toBe(0);
-	const {spaceState} = testState({stateDir}).daos;
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
 	expect(spaceState.read('STA-1')?.issueTitle).toBe('-x');
 });
 
-test('prepare-space --open lists the space as open, with the worktree it was given', () => {
+test('prepare-space --open lists the space as open, with the worktree it was given', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const worktree = path.join(home, 'elsewhere');
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -216,25 +216,31 @@ test('prepare-space --open lists the space as open, with the worktree it was giv
 		},
 	);
 	expect(result.status, `stderr: ${result.stderr}`).toBe(0);
-	const {registry, spaceIdentities} = testState({stateDir}).daos;
+	const {
+		daos: {registry, spaceIdentities},
+	} = await testState({stateDir});
 	expect(registry.openSpaces()).toStrictEqual(['STA-1']);
 	expect(spaceIdentities.get('STA-1')).toMatchObject({
 		identity: {worktreePath: worktree},
 	});
 });
 
-test("launch-agent records the agent profile a space's agent session starts with", () => {
+test('prepare-space --line-cook marks the space a line cook, and a later run without it leaves the mark', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
-	const launch = (...args: string[]) =>
+	const prepare = (...flags: string[]) =>
 		spawnSync(
 			process.execPath,
 			[
-				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-				'launch-agent',
+				stateCli,
+				'prepare-space',
 				'--repo',
 				'repo',
-				...args,
+				'--worktree',
+				path.join(home, '.worktrees', 'repo', 'STA-1'),
+				'--main-root',
+				path.join(home, 'repo'),
+				...flags,
 				'STA-1',
 			],
 			{
@@ -246,7 +252,38 @@ test("launch-agent records the agent profile a space's agent session starts with
 				},
 			},
 		);
-	const {spaceState} = testState({stateDir}).daos;
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
+	const unmarked = prepare('--title=Epic');
+	expect(unmarked.status, `stderr: ${unmarked.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.lineCook).toBeUndefined();
+	const marked = prepare('--line-cook');
+	expect(marked.status, `stderr: ${marked.stderr}`).toBe(0);
+	expect(spaceState.read('STA-1')?.lineCook).toBe(true);
+	expect(prepare('--title=Epic').status).toBe(0);
+	expect(spaceState.read('STA-1')?.lineCook).toBe(true);
+});
+
+test("launch-agent records the agent profile a space's agent session starts with", async () => {
+	const home = tempDir('papp-state-cli-');
+	const stateDir = path.join(home, '.pappardelle');
+	const launch = (...args: string[]) =>
+		spawnSync(
+			process.execPath,
+			[stateCli, 'launch-agent', '--repo', 'repo', ...args, 'STA-1'],
+			{
+				encoding: 'utf8',
+				env: {
+					...process.env,
+					HOME: home,
+					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+				},
+			},
+		);
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
 	expect(launch('--agent-profile', 'opus', '--claude').status).toBe(0);
 	expect(spaceState.read('STA-1')?.agentProfile).toStrictEqual({
 		name: 'opus',
@@ -325,15 +362,10 @@ test('backend names the configured backend, the environment winning, and exits 2
 test('migrate takes at most one database path', () => {
 	const dir = tempDir('papp-state-cli-');
 	const migrate = (...args: string[]) =>
-		spawnSync(
-			process.execPath,
-			[
-				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-				'migrate',
-				...args,
-			],
-			{encoding: 'utf8', cwd: dir},
-		);
+		spawnSync(process.execPath, [stateCli, 'migrate', ...args], {
+			encoding: 'utf8',
+			cwd: dir,
+		});
 
 	const flag = migrate('--bogus');
 	expect(flag.status, `stderr: ${flag.stderr}`).toBe(2);
@@ -346,13 +378,13 @@ test('migrate takes at most one database path', () => {
 
 // idow takes a recorded identity as the space's: a registration that is
 // refused must not leave one behind.
-test('prepare-space --register without an owner records nothing', () => {
+test('prepare-space --register without an owner records nothing', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',
@@ -377,28 +409,22 @@ test('prepare-space --register without an owner records nothing', () => {
 		'pappardelle --internal-state: prepare-space: --register needs --owner <pid>',
 	);
 	expect(fs.existsSync(stateDir)).toBe(false);
-	expect(testState({stateDir}).daos.spaceIdentities.get('STA-1').kind).toBe(
-		'unknown',
-	);
+	const state = await testState({stateDir});
+	expect(state.daos.spaceIdentities.get('STA-1').kind).toBe('unknown');
 });
 
 test('a highlight request made through the highlight verb reaches the TUI watching that repo', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
-	const {highlight} = testState({stateDir}).daos;
+	const {
+		daos: {highlight},
+	} = await testState({stateDir});
 	const seen: HighlightRequest[] = [];
 	teardown(highlight.watch(request => seen.push(request)));
 
 	const result = spawnSync(
 		process.execPath,
-		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-			'highlight',
-			'--repo',
-			'repo',
-			'STA-1',
-			'--focus',
-		],
+		[stateCli, 'highlight', '--repo', 'repo', 'STA-1', '--focus'],
 		{
 			encoding: 'utf8',
 			env: {
@@ -413,46 +439,56 @@ test('a highlight request made through the highlight verb reaches the TUI watchi
 	expect(seen).toStrictEqual([{issueKey: 'STA-1', focus: true}]);
 });
 
-test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+/** `resume-agent-profile` for the `dev` workspace profile, under `config`. */
+async function resumeAgentProfileCli(config: string) {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const project = path.join(home, 'linked');
 	const main = path.join(home, 'main');
 	fs.mkdirSync(project);
 	fs.mkdirSync(main);
-	fs.writeFileSync(
-		path.join(project, '.pappardelle.yml'),
-		'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n',
-	);
-	const resume = (key: string) => {
-		const result = spawnSync(
-			process.execPath,
-			[
-				fileURLToPath(new URL('state-cli.ts', import.meta.url)),
-				'resume-agent-profile',
-				'--project-root',
-				project,
-				'--main-root',
-				main,
-				'--repo',
-				'repo',
-				'--profile',
-				'dev',
-				key,
-			],
-			{
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					HOME: home,
-					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+	fs.writeFileSync(path.join(project, '.pappardelle.yml'), config);
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
+	return {
+		spaceState,
+		resume(...args: string[]): unknown {
+			const result = spawnSync(
+				process.execPath,
+				[
+					stateCli,
+					'resume-agent-profile',
+					'--project-root',
+					project,
+					'--main-root',
+					main,
+					'--repo',
+					'repo',
+					'--profile',
+					'dev',
+					...args,
+				],
+				{
+					encoding: 'utf8',
+					env: {
+						...process.env,
+						HOME: home,
+						PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
+					},
 				},
-			},
-		);
-		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
-		return JSON.parse(result.stdout) as unknown;
+			);
+			expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+			return JSON.parse(result.stdout);
+		},
 	};
-	const {spaceState} = testState({stateDir}).daos;
+}
+
+const RESUME_CONFIG =
+	'version: 1\nissue_tracker:\n  provider: beads\nagent_profile: codex\nagent_profiles:\n  codex:\n    command: codex\n  opus:\n    command: claude\nprofiles:\n  dev:\n    display_name: Dev\n';
+
+test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(RESUME_CONFIG);
 	await spaceState.write('STA-1', {
 		agentProfile: {name: 'opus', isClaude: true},
 	});
@@ -473,6 +509,43 @@ test('resume-agent-profile names the agent profile an existing space relaunches 
 	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
 });
 
+test('resume-agent-profile names line_cook.agent_profile for a line cook, marked in the store or by this open', async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(
+		`${RESUME_CONFIG}line_cook:\n  agent_profile: opus\n`,
+	);
+	await spaceState.write('STA-1', {lineCook: true});
+	await spaceState.write('STA-2', {
+		lineCook: true,
+		agentProfile: {name: 'codex', isClaude: false},
+	});
+
+	expect(resume('STA-1')).toStrictEqual({kind: 'configured', name: 'opus'});
+	expect(resume('STA-2')).toStrictEqual({
+		kind: 'last-run',
+		configured: 'opus',
+		name: 'codex',
+	});
+	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
+	expect(resume('--line-cook', 'STA-3')).toStrictEqual({
+		kind: 'configured',
+		name: 'opus',
+	});
+});
+
+// A new issue's key can't own a conversation, so what was run under it
+// belonged to an earlier issue with the same key.
+test("resume-agent-profile --created-issue leaves out what the key's earlier issue ran", async () => {
+	const {spaceState, resume} = await resumeAgentProfileCli(RESUME_CONFIG);
+	await spaceState.write('STA-1', {
+		agentProfile: {name: 'opus', isClaude: true},
+	});
+
+	expect(resume('--created-issue', 'STA-1')).toStrictEqual({
+		kind: 'configured',
+		name: 'codex',
+	});
+});
+
 test("resume-agent-profile fails on a store it can't read rather than report no last run", () => {
 	const home = tempDir('papp-state-cli-');
 	const project = path.join(home, 'linked');
@@ -486,7 +559,7 @@ test("resume-agent-profile fails on a store it can't read rather than report no 
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'resume-agent-profile',
 			'--project-root',
 			project,
@@ -510,14 +583,16 @@ test("resume-agent-profile fails on a store it can't read rather than report no 
 test("prepare-space --fresh forgets the agent profile the key's earlier issue ran", async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
-	const {spaceState} = testState({stateDir}).daos;
+	const {
+		daos: {spaceState},
+	} = await testState({stateDir});
 	await spaceState.write('STA-1', {
 		agentProfile: {name: 'opus', isClaude: true},
 	});
 	const result = spawnSync(
 		process.execPath,
 		[
-			fileURLToPath(new URL('state-cli.ts', import.meta.url)),
+			stateCli,
 			'prepare-space',
 			'--repo',
 			'repo',

@@ -6,7 +6,7 @@
 # Other agents get their rules from agentRulesFlags() in source/companion-rules.ts
 # or from the MCP server instructions.
 #
-# Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|worker]
+# Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|line-cook|child|worker] [--parent KEY]
 
 set -euo pipefail
 
@@ -15,7 +15,7 @@ rules_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$rules_dir/agent-helpers.sh"
 
 [[ $# -ge 1 ]] || {
-    echo "Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|worker]" >&2
+    echo "Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|line-cook|child|worker] [--parent KEY]" >&2
     exit 2
 }
 
@@ -32,9 +32,10 @@ shift 2
 space=""
 repo=""
 role="worker"
+parent=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --space|--repo|--role)
+        --space|--repo|--role|--parent)
             [[ $# -ge 2 ]] || {
                 echo "install-agent-rules.sh: $1 requires a value" >&2
                 exit 2
@@ -43,12 +44,15 @@ while [[ $# -gt 0 ]]; do
                 --space) space="$2" ;;
                 --repo) repo="$2" ;;
                 --role)
-                    if [[ "$2" != "sous-chef" && "$2" != "worker" ]]; then
-                        echo "install-agent-rules.sh: invalid --role: $2" >&2
-                        exit 2
-                    fi
-                    role="$2"
+                    case "$2" in
+                        sous-chef|line-cook|child|worker) role="$2" ;;
+                        *)
+                            echo "install-agent-rules.sh: invalid --role: $2" >&2
+                            exit 2
+                            ;;
+                    esac
                     ;;
+                --parent) parent="$2" ;;
             esac
             shift 2
             ;;
@@ -66,8 +70,32 @@ if [[ -n "$repo" ]]; then
 fi
 skill_note="The pappardelle-agent skill covers updating and restarting Pappardelle."
 send_rule="$(cat "$rules_dir/messaging-rules.txt")"
+
+# agy has no SendMessage, so it reaches every space with space_message.
 # shellcheck disable=SC2016 # markdown backticks, not command substitution
-sous_chef_rule='When sous-chef mode is on, the sous-chef (`@sous-chef`, the main checkout) coordinates the spaces: update it with `space_message` to `sous-chef` when you are blocked, finish, open a PR or change plan.'
+channel='`space_message`'
+
+# report_to <target> [channel]: the shared sentence about reporting to
+# <target>, over <channel> when one is named.
+report_to() {
+    local text via=""
+    text="$(cat "$rules_dir/report-to-rules.txt")"
+    text="${text//\{target\}/$1}"
+    if [[ -n "${2:-}" ]]; then
+        via=" with $2"
+    fi
+    printf '%s' "${text//\{channel\}/$via}"
+}
+
+# This script isn't told whether sous-chef mode is on, so the sentence about
+# the sous-chef says when it applies. A child reports to its parent in either
+# mode.
+sous_chef_rule="When sous-chef mode is on: $(report_to sous-chef "$channel")"
+case "$role" in
+    child) report_rule="$(report_to "$parent")" ;;
+    line-cook) report_rule="$(cat "$rules_dir/line-cook-rules.txt") $sous_chef_rule" ;;
+    *) report_rule="$sous_chef_rule" ;;
+esac
 
 mkdir -p "$worktree/.agents/rules"
 # shellcheck disable=SC2016 # markdown backticks, not command substitution
@@ -83,9 +111,9 @@ mkdir -p "$worktree/.agents/rules"
         printf '%s\n\n' "$send_rule"
     elif [[ -n "$space" ]]; then
         printf 'You are in Pappardelle space %s%s. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use the pappardelle MCP tools rather than tmux; they target your own space unless you pass `space`. %s\n\n' "$space" "$repo_note" "$skill_note"
-        printf '%s %s\n\n' "$send_rule" "$sous_chef_rule"
+        printf '%s %s\n\n' "$send_rule" "$report_rule"
     else
-        printf 'You are in a Pappardelle-managed repo%s. Use the pappardelle MCP tools rather than tmux. %s %s\n\n' "$repo_note" "$send_rule" "$sous_chef_rule"
+        printf 'You are in a Pappardelle-managed repo%s. Use the pappardelle MCP tools rather than tmux. %s %s\n\n' "$repo_note" "$send_rule" "$report_rule"
     fi
     cat "$rules_dir/companion-rules.txt"
 } > "$worktree/$rule"

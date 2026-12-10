@@ -46,6 +46,8 @@ async function setup(tracker: IssueTrackerProvider | null, issue = ISSUE) {
 		React.createElement(CloseSpaceDialog, {
 			spaceName: 'bd-1',
 			currentIssue: issue,
+			childSpaces: [],
+			area: {width: 80, height: 24},
 			tracker,
 			onConfirm(choice) {
 				calls++;
@@ -134,4 +136,62 @@ test('a tracker that cannot set states gets the plain dialog', async () => {
 	await dialog.view.stdin.write('y');
 	await until(() => dialog.calls() > 0);
 	expect(dialog.confirmed).toStrictEqual([undefined]);
+});
+
+const CONTROLS = [
+	'Close Space',
+	'Issue state: ‹ Closed ›',
+	'remain on disk.',
+	'n/Esc cancel',
+];
+
+/** The rows a dialog with `children` child spaces draws in a rail `width` by `height`. */
+async function shortDialog(children: number, width: number, height: number) {
+	const {tracker} = trackerWithStates();
+	const childSpaces = Array.from({length: children}, (_, i) => ({
+		key: `kid-${i + 1}`,
+		title: `Step ${i + 1}`,
+	}));
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			spaceName: 'bd-1',
+			currentIssue: null,
+			childSpaces,
+			area: {width, height},
+			tracker,
+			onConfirm() {},
+			onCancel() {},
+		}),
+		{width, height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+	await until(() => view.lastFrame().includes('Close Space'), {
+		frame: view.lastFrame,
+	});
+	return view.lastFrame();
+}
+
+test('a rail with no row for a child space still shows every control', async () => {
+	const frame = await shortDialog(2, 120, 8);
+	for (const control of CONTROLS) expect(frame).toContain(control);
+	expect(frame).toContain('Close space bd-1 and its 2 child spaces?');
+	expect(frame).not.toContain('kid-');
+	expect(frame).not.toContain('more');
+});
+
+test('child spaces that do not fit the rail collapse into a count under the ones that do', async () => {
+	const frame = await shortDialog(9, 200, 14);
+	for (const control of CONTROLS) expect(frame).toContain(control);
+	const rows = frame.split('\n').map(row => row.replaceAll('║', '').trim());
+	const first = rows.indexOf('kid-1 Step 1');
+	expect(rows.slice(first, first + 5)).toStrictEqual([
+		'kid-1 Step 1',
+		'kid-2 Step 2',
+		'kid-3 Step 3',
+		'+6 more',
+		'',
+	]);
+	expect(frame).not.toContain('kid-4');
 });

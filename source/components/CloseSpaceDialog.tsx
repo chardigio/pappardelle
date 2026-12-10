@@ -7,20 +7,29 @@ import {
 	buildStateChoices,
 	choiceKey,
 	choiceLabel,
+	closeChildRow,
 	closeSpaceContent,
 	cycleChoice,
 	defaultChoiceKey,
 	STATE_ROW_ONE_LINE_COLS,
+	type ChildSpace,
 	type StateChoice,
 } from '../close-state-choice.ts';
+import {
+	closeSpaceLayout,
+	dialogRowWidth,
+	type PopupSize,
+} from '../popup/size.ts';
 import {createIssueTracker} from '../providers/index.ts';
 import type {
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerState,
 } from '../providers/types.ts';
+import {maybeStripSkinTones, useTmuxSkinToneWide} from '../tmux-skin-tone.ts';
 import ConfirmDialog from './ConfirmDialog.tsx';
 import Gap from './Gap.tsx';
+import {useWidthMethod} from './use-width-method.ts';
 
 export function canPickCloseState(
 	tracker: IssueTrackerProvider | null,
@@ -75,6 +84,13 @@ function defaultTracker(): IssueTrackerProvider | null {
 type Props = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
+	/** Its open child spaces, which close with it. */
+	childSpaces: ChildSpace[];
+	/**
+	 * The cells the dialog may fill. Child spaces it has no row for collapse
+	 * into one row counting them.
+	 */
+	area: PopupSize;
 	/** `choice` is undefined when the tracker can't set states. */
 	onConfirm: (choice?: StateChoice) => void | PromiseLike<void>;
 	onCancel: () => void;
@@ -85,6 +101,8 @@ type Props = {
 export default function CloseSpaceDialog({
 	spaceName,
 	currentIssue,
+	childSpaces,
+	area,
 	onConfirm,
 	onCancel,
 	isFullHeight,
@@ -129,7 +147,42 @@ export default function CloseSpaceDialog({
 		});
 	});
 
-	const content = closeSpaceContent(spaceName);
+	const content = closeSpaceContent(spaceName, childSpaces);
+	const layout = closeSpaceLayout(content, childSpaces.length, area);
+	const rows = layout.children;
+	const widthMethod = useWidthMethod();
+	const skinToneWide = useTmuxSkinToneWide();
+	const listed =
+		rows.kind === 'all'
+			? childSpaces
+			: childSpaces.slice(0, rows.kind === 'some' ? rows.shown : 0);
+	const childLines = [
+		...listed.map(child =>
+			closeChildRow(
+				{...child, title: maybeStripSkinTones(child.title ?? '', skinToneWide)},
+				dialogRowWidth(area),
+				widthMethod,
+			),
+		),
+		...(rows.kind === 'some' ? [`+${rows.more} more`] : []),
+	];
+	const childRows =
+		childLines.length > 0 ? (
+			<>
+				{childLines.map(line => (
+					<text
+						key={line}
+						{...dimText()}
+						flexShrink={0}
+						wrapMode="none"
+						height={1}
+					>
+						{line}
+					</text>
+				))}
+				<Gap />
+			</>
+		) : null;
 	const stateRow = useRef<BoxRenderable>(null);
 	const [rowWidth, setRowWidth] = useState<number | undefined>(undefined);
 	const isNarrow = rowWidth !== undefined && rowWidth < STATE_ROW_ONE_LINE_COLS;
@@ -139,9 +192,12 @@ export default function CloseSpaceDialog({
 			<ConfirmDialog
 				{...content}
 				isFullHeight={isFullHeight}
+				hasGaps={layout.gaps}
 				onConfirm={async () => onConfirm()}
 				onCancel={onCancel}
-			/>
+			>
+				{childRows}
+			</ConfirmDialog>
 		);
 	}
 
@@ -149,6 +205,7 @@ export default function CloseSpaceDialog({
 		<ConfirmDialog
 			{...content}
 			isFullHeight={isFullHeight}
+			hasGaps={layout.gaps}
 			hint={
 				<text {...dimText()}>
 					<span fg={terminalColor('cyan')}>←/→</span> change state ·{' '}
@@ -161,6 +218,7 @@ export default function CloseSpaceDialog({
 			}}
 			onCancel={onCancel}
 		>
+			{childRows}
 			<box
 				ref={stateRow}
 				flexDirection={isNarrow ? 'column' : 'row'}
@@ -181,7 +239,7 @@ export default function CloseSpaceDialog({
 					‹ {choiceLabel(selected)} ›
 				</text>
 			</box>
-			<Gap />
+			{layout.gaps && <Gap />}
 		</ConfirmDialog>
 	);
 }

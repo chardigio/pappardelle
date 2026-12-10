@@ -243,7 +243,7 @@ export function rexCompanionPanes(deps: {
 				client,
 			);
 			if (closed.kind !== 'killed') return closed;
-			deleteBlockMeta(place, client, existing.block.block_id);
+			await deleteBlockMeta(place, client, existing.block.block_id);
 		}
 
 		const started = companionLaunch(space, cwd, spec.command, launch);
@@ -268,7 +268,7 @@ export function rexCompanionPanes(deps: {
 						: undefined,
 			},
 		);
-		if (!created.ok) return outcomeOf(created.failure);
+		if (created.kind !== 'created') return created;
 		return existingLive
 			? {kind: 'restarted', replaced: true}
 			: {kind: 'created'};
@@ -434,10 +434,12 @@ export function rexCompanionPanes(deps: {
 			const pane = await findPane(space, name);
 			if (pane.kind !== 'pane') return pane;
 			if (pane.parsed.kind !== 'split') return {kind: 'no-pane'};
-			setBlockMeta(place, client, pane.block.block_id, {
+			const recorded = await setBlockMeta(place, client, pane.block.block_id, {
 				...pane.parsed,
 				size,
 			});
+			if (recorded.kind === 'not-written')
+				return {kind: 'failed', reason: recorded.reason};
 			resume?.keepArrangement(space.key, {...pane.parsed, size});
 			return {kind: 'done'};
 		},
@@ -452,7 +454,7 @@ export function rexCompanionPanes(deps: {
 				client,
 			);
 			if (killed.kind === 'killed') {
-				deleteBlockMeta(place, client, pane.block.block_id);
+				await deleteBlockMeta(place, client, pane.block.block_id);
 				// A split closed on purpose stays closed after a restart.
 				resume?.forget(space.key, {kind: 'split', name});
 				return {kind: 'done'};
@@ -468,13 +470,15 @@ export function rexCompanionPanes(deps: {
 				return {kind: 'done'};
 			}
 
-			setBlockMeta(place, client, pane.block.block_id, {
+			const recorded = await setBlockMeta(place, client, pane.block.block_id, {
 				kind: 'companion',
 				repo: space.repo,
 				key: space.key,
 				seeded: true,
 			});
-			return {kind: 'done'};
+			return recorded.kind === 'written'
+				? {kind: 'done'}
+				: {kind: 'failed', reason: recorded.reason};
 		},
 
 		async storedSplits(space) {

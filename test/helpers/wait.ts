@@ -1,5 +1,3 @@
-import {setTimeout as delay} from 'node:timers/promises';
-
 /** How long a wait on a real tmux server may take on a loaded CI runner. */
 export const REAL_TMUX_TIMEOUT_MS = 30_000;
 
@@ -39,7 +37,7 @@ export async function untilValue<T>(
 			);
 		}
 
-		await delay(intervalMs);
+		await Bun.sleep(intervalMs);
 	}
 }
 
@@ -59,5 +57,5 @@ export async function until(
  * right after it is created; a watcher created at startup never meets that.
  */
 export async function watcherReady(): Promise<void> {
-	await delay(100);
+	await Bun.sleep(100);
 }

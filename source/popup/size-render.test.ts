@@ -68,16 +68,26 @@ const pickingTracker = {
 	closeIssue: async () => true,
 } as unknown as IssueTrackerProvider;
 
-for (const cols of [30, 80]) {
-	test(`a ${cols}-column Close Space popup fits its rows and shows the whole state choice`, async () => {
+const closePopups = [30, 80].flatMap(cols =>
+	[[], ['bd-2'], ['bd-2', 'bd-3', 'bd-4']].map(keys => ({
+		cols,
+		childSpaces: keys.map(key => ({
+			key,
+			title: `Rework the importer for ${key} so a retried batch is not billed twice`,
+		})),
+	})),
+);
+for (const {cols, childSpaces} of closePopups) {
+	test(`a ${cols}-column Close Space popup with ${childSpaces.length} child spaces fits its rows and shows the whole state choice`, async () => {
 		const spec = {
 			kind: 'close-space',
-			props: {spaceName: 'bd-1', currentIssue: null},
+			props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
 		} as const;
 		const size = popupSize(spec, {cols, rows: 80});
 		const view = await render(
 			React.createElement(CloseSpaceDialog, {
 				...spec.props,
+				area: size,
 				tracker: pickingTracker,
 				isFullHeight: true,
 				onConfirm: noop,
@@ -94,13 +104,261 @@ for (const cols of [30, 80]) {
 		});
 		const rows = view.lastFrame().split('\n');
 		expect(rows.length).toBe(size.height);
+		for (const child of childSpaces)
+			expect(
+				rows.filter(row => row.includes(child.key)).length,
+				`${child.key} has one row`,
+			).toBe(1);
 		expect(rows.at(-3)!.includes('cancel'), 'the hint is the last row').toBe(
 			true,
 		);
 	});
 }
 
-test('the help popup is wide enough for a custom command OpenTUI measures wider than widest-line', async () => {
+test('a Close Space popup for a parent with one child on a 100x14 window has no blank row over', async () => {
+	const childSpaces = [{key: 'qa-s1', title: 'Child one'}];
+	const spec = {
+		kind: 'close-space',
+		props: {spaceName: 'qa-solo', currentIssue: null, childSpaces},
+	} as const;
+	const size = popupSize(spec, {cols: 100, rows: 14});
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			...spec.props,
+			area: size,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		{width: size.width, height: size.height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+	expect(rows.slice(1, -1)).toStrictEqual([
+		'',
+		'CloseSpace',
+		'Closespaceqa-soloandits1childspace?',
+		'qa-s1Childone',
+		'',
+		'Issuestate:‹Closed›',
+		'Theworktreesandbrancheswillremainondisk.',
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+		'',
+	]);
+});
+
+test('a Close Space popup a short client cuts down keeps its controls and counts the child spaces it has no row for', async () => {
+	const childSpaces = Array.from({length: 9}, (_, i) => ({
+		key: `bd-${i + 2}`,
+		title: `Step ${i + 2}`,
+	}));
+	const spec = {
+		kind: 'close-space',
+		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+	} as const;
+	const size = popupSize(spec, {cols: 120, rows: 16});
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			...spec.props,
+			area: size,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		{width: size.width, height: size.height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+	expect(rows.length).toBe(14);
+	expect(rows.slice(2, 12)).toStrictEqual([
+		'CloseSpace',
+		'Closespacebd-1andits9childspaces?',
+		'bd-2Step2',
+		'bd-3Step3',
+		'bd-4Step4',
+		'+6more',
+		'',
+		'Issuestate:‹Closed›',
+		'Theworktreesandbrancheswillremainondisk.',
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+	]);
+});
+
+/** The rows a Close Space popup of `area` draws, its border and spaces taken out. */
+async function closeRows(
+	childSpaces: Array<{key: string; title: string | null}>,
+	area: {width: number; height: number},
+): Promise<string[]> {
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			spaceName: 'qa-o1',
+			currentIssue: null,
+			childSpaces,
+			area,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		area,
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	return view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+}
+
+// What 48599b22, before child spaces, drew in a 100x12 window's popup: the
+// blank rows give way one by one, the one under the question last.
+test('a Close Space popup with no children, or none it has room to list, is spaced as before child spaces', async () => {
+	const area = {width: 72, height: 10};
+	const spaced = (question: string, note: string) => [
+		'',
+		'CloseSpace',
+		question,
+		'',
+		'Issuestate:‹Closed›',
+		note,
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+		'',
+	];
+	const lone = await closeRows([], area);
+	expect(lone.slice(1, 9)).toStrictEqual(
+		spaced('Closespaceqa-o1?', 'Theworktreeandgitbranchwillremainondisk.'),
+	);
+	const children = Array.from({length: 12}, (_, i) => ({
+		key: `qa-m${i + 1}`,
+		title: null,
+	}));
+	const parent = await closeRows(children, area);
+	expect(parent.slice(1, 9)).toStrictEqual(
+		spaced(
+			'Closespaceqa-o1andits12childspaces?',
+			'Theworktreesandbrancheswillremainondisk.',
+		),
+	);
+});
+
+test('a Close Space popup too short for every child keeps a blank row between each of its sections', async () => {
+	const childSpaces = Array.from({length: 12}, (_, i) => ({
+		key: `bd-${i + 2}`,
+		title: null,
+	}));
+	const area = {width: 72, height: 23};
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			spaceName: 'bd-1',
+			currentIssue: null,
+			childSpaces,
+			area,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		area,
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll(/[║ ]/g, ''));
+	expect(rows.slice(2, 21)).toStrictEqual([
+		'CloseSpace',
+		'',
+		'Closespacebd-1andits12childspaces?',
+		'',
+		...childSpaces.slice(0, 8).map(child => child.key),
+		'+4more',
+		'',
+		'Issuestate:‹Closed›',
+		'',
+		'Theworktreesandbrancheswillremainondisk.',
+		'',
+		'←/→changestate·y/Enterconfirm·n/Esccancel',
+	]);
+});
+
+test("a Close Space popup writes each child's key and title on one row, a long title cut at the popup's width", async () => {
+	const childSpaces = [
+		{key: 'bd-2', title: 'Export invoices'},
+		{
+			key: 'bd-3',
+			title:
+				'Rework the importer so a retried batch is not billed twice by the ledger',
+		},
+		{key: 'bd-4', title: null},
+	];
+	const spec = {
+		kind: 'close-space',
+		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+	} as const;
+	const size = popupSize(spec, {cols: 120, rows: 80});
+	const view = await render(
+		React.createElement(CloseSpaceDialog, {
+			...spec.props,
+			area: size,
+			tracker: pickingTracker,
+			isFullHeight: true,
+			onConfirm: noop,
+			onCancel: noop,
+		}),
+		{width: size.width, height: size.height},
+	);
+	teardown(async () => {
+		await view.unmount();
+	});
+
+	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+		frame: () => view.lastFrame(),
+	});
+	const rows = view
+		.lastFrame()
+		.split('\n')
+		.map(row => row.replaceAll('║', '').trim());
+	expect(rows.length).toBe(size.height);
+	const first = rows.indexOf('bd-2 Export invoices');
+	expect(rows.slice(first, first + 4)).toStrictEqual([
+		'bd-2 Export invoices',
+		'bd-3 Rework the importer so a retried batch is not billed twice b…',
+		'bd-4',
+		'',
+	]);
+});
+
+test('the help popup is wide enough for a custom command with soft hyphens, which OpenTUI draws a cell each', async () => {
 	const customKeybindings = [
 		{key: 'z', name: `Deploy­${'x'.repeat(60)}­­­end`, run: 'true'},
 	];

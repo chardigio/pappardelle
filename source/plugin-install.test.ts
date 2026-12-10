@@ -1,9 +1,6 @@
 import {test, expect} from 'bun:test';
-import {
-	installPlugin,
-	type PluginInstallDeps,
-	type RunResult,
-} from './plugin-install.ts';
+import {installPlugin, type PluginInstallDeps} from './plugin-install.ts';
+import type {ProcessOutcome} from './subprocess.ts';
 
 const REPO = '/home/me/.pappardelle/repo';
 const SETTINGS = '/home/me/.claude/settings.json';
@@ -11,9 +8,11 @@ const CODEX_HOOKS = '/home/me/.codex/hooks.json';
 const AGY = '/home/me/.gemini/config';
 const AGY_LINK = `${AGY}/plugins/pappardelle`;
 const PLUGIN_DIR = `${REPO}/plugins/pappardelle`;
-const enoent = (command: string): RunResult => ({
-	status: null,
-	error: Object.assign(new Error(`spawn ${command} ENOENT`), {code: 'ENOENT'}),
+const exited = (code: number): ProcessOutcome => ({
+	kind: 'exited',
+	code,
+	stdout: '',
+	stderr: '',
 });
 
 const legacy = (script: string) => ({
@@ -27,7 +26,7 @@ function fakeDeps(
 		settings?: string;
 		codexHooks?: string;
 		agy?: boolean;
-		respond?: (command: string, args: string[]) => RunResult | undefined;
+		respond?: (command: string, args: string[]) => ProcessOutcome | undefined;
 		worktree?: boolean;
 	} = {},
 ) {
@@ -48,15 +47,15 @@ function fakeDeps(
 		agyConfigDir: AGY,
 		run(command, args, quiet) {
 			calls.push([command, ...args, ...(quiet ? ['(quiet)'] : [])].join(' '));
-			return options.respond?.(command, args) ?? {status: 0};
+			return options.respond?.(command, args) ?? exited(0);
 		},
-		readFile: file => files.get(file),
-		writeFile(file, content) {
+		readFile: async file => files.get(file),
+		async writeFile(file, content) {
 			files.set(file, content);
 		},
-		exists: file => files.has(file) || links.has(file) || dirs.has(file),
-		readLink: file => links.get(file),
-		link(target, file) {
+		exists: async file => files.has(file) || links.has(file) || dirs.has(file),
+		readLink: async file => links.get(file),
+		async link(target, file) {
 			links.set(file, target);
 		},
 		print(line) {
@@ -67,9 +66,9 @@ function fakeDeps(
 	return {deps, calls, files, links, dirs, printed};
 }
 
-test('points the Claude Code and Codex marketplaces at the checkout, then installs the plugin', () => {
+test('points the Claude Code and Codex marketplaces at the checkout, then installs the plugin', async () => {
 	const {deps, calls} = fakeDeps();
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(calls).toStrictEqual([
 		`claude plugin marketplace add ${REPO}`,
 		'claude plugin install pappardelle@pappardelle-marketplace --scope user',
@@ -79,13 +78,14 @@ test('points the Claude Code and Codex marketplaces at the checkout, then instal
 	]);
 });
 
-test('skips an agent whose CLI is missing, leaving its old hooks running', () => {
+test('skips an agent whose CLI is missing, leaving its old hooks running', async () => {
 	const settings = JSON.stringify({hooks: {Stop: [{hooks: [legacy('x.py')]}]}});
 	const {deps, calls, files, printed} = fakeDeps({
 		settings,
-		respond: command => (command === 'claude' ? enoent(command) : undefined),
+		respond: command =>
+			command === 'claude' ? {kind: 'not-found'} : undefined,
 	});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(printed[0]!.includes('not on PATH')).toBe(true);
 	expect(files.get(SETTINGS)).toBe(settings);
 	expect(
@@ -93,15 +93,13 @@ test('skips an agent whose CLI is missing, leaving its old hooks running', () =>
 	).toBe(true);
 });
 
-test("a failed marketplace add skips that agent's install and hook cleanup but not the others", () => {
+test("a failed marketplace add skips that agent's install and hook cleanup but not the others", async () => {
 	const {deps, calls, files} = fakeDeps({
 		settings: JSON.stringify({hooks: {Stop: [{hooks: [legacy('x.py')]}]}}),
 		respond: (command, args) =>
-			command === 'claude' && args[1] === 'marketplace'
-				? {status: 1}
-				: undefined,
+			command === 'claude' && args[1] === 'marketplace' ? exited(1) : undefined,
 	});
-	expect(installPlugin(deps)).toBe(1);
+	expect(await installPlugin(deps)).toBe(1);
 	expect(calls.some(call => call.startsWith('claude plugin install'))).toBe(
 		false,
 	);
@@ -111,12 +109,12 @@ test("a failed marketplace add skips that agent's install and hook cleanup but n
 	).toBe(true);
 });
 
-test('a Codex marketplace that is not there to remove does not stop the install', () => {
+test('a Codex marketplace that is not there to remove does not stop the install', async () => {
 	const {deps, calls} = fakeDeps({
 		respond: (command, args) =>
-			command === 'codex' && args[2] === 'remove' ? {status: 1} : undefined,
+			command === 'codex' && args[2] === 'remove' ? exited(1) : undefined,
 	});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(
 		calls.includes('codex plugin add pappardelle@pappardelle-marketplace'),
 	).toBe(true);
@@ -137,9 +135,9 @@ const codexSessionHooks = {
 	UserPromptSubmit: [{hooks: [{type: 'command', command: CODEX_COMMAND}]}],
 };
 
-test('adds the Codex session hook to hooks.json, pointing at the checkout', () => {
+test('adds the Codex session hook to hooks.json, pointing at the checkout', async () => {
 	const {deps, files, printed} = fakeDeps();
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(JSON.parse(files.get(CODEX_HOOKS)!)).toStrictEqual({
 		hooks: codexSessionHooks,
 	});
@@ -149,7 +147,7 @@ test('adds the Codex session hook to hooks.json, pointing at the checkout', () =
 	);
 });
 
-test("replaces session hooks from older installs, keeping the user's hooks and a backup", () => {
+test("replaces session hooks from older installs, keeping the user's hooks and a backup", async () => {
 	const original = JSON.stringify({
 		hooks: {
 			SessionStart: [
@@ -167,7 +165,7 @@ test("replaces session hooks from older installs, keeping the user's hooks and a
 		},
 	});
 	const {deps, files, printed} = fakeDeps({codexHooks: original});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(JSON.parse(files.get(CODEX_HOOKS)!)).toStrictEqual({
 		hooks: {
 			SessionStart: [{hooks: [mine]}, ...codexSessionHooks.SessionStart],
@@ -180,37 +178,37 @@ test("replaces session hooks from older installs, keeping the user's hooks and a
 	);
 });
 
-test('leaves a Codex hooks.json that already has the session hook untouched, so its trust holds', () => {
+test('leaves a Codex hooks.json that already has the session hook untouched, so its trust holds', async () => {
 	const original = JSON.stringify({
 		hooks: {...codexSessionHooks, Stop: [{hooks: [mine]}]},
 	});
 	const {deps, files, printed} = fakeDeps({codexHooks: original});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(files.get(CODEX_HOOKS)).toBe(original);
 	expect(printed.some(line => line.includes('trust'))).toBe(false);
 });
 
-test('leaves an unparseable Codex hooks.json alone and says what to add', () => {
+test('leaves an unparseable Codex hooks.json alone and says what to add', async () => {
 	const {deps, files, printed} = fakeDeps({codexHooks: '{'});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(files.get(CODEX_HOOKS)).toBe('{');
 	expect(printed.some(line => line.includes(CODEX_COMMAND))).toBe(true);
 });
 
-test('links the plugin into agy in place', () => {
+test('links the plugin into agy in place', async () => {
 	const {deps, links} = fakeDeps({agy: true});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(links.get(AGY_LINK)).toBe(PLUGIN_DIR);
 });
 
-test('repoints an agy link left by another checkout', () => {
+test('repoints an agy link left by another checkout', async () => {
 	const {deps, links} = fakeDeps({agy: true});
 	links.set(AGY_LINK, '/old/checkout/plugins/pappardelle');
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(links.get(AGY_LINK)).toBe(PLUGIN_DIR);
 });
 
-test('removes the session hook install-agy-hooks.sh merged into agy hooks.json, keeping a backup', () => {
+test('removes the session hook install-agy-hooks.sh merged into agy hooks.json, keeping a backup', async () => {
 	const lint = {PostToolUse: [{type: 'command', command: 'lint.sh'}]};
 	const original = JSON.stringify({
 		'pappardelle-session': {
@@ -225,41 +223,41 @@ test('removes the session hook install-agy-hooks.sh merged into agy hooks.json, 
 	});
 	const {deps, files} = fakeDeps({agy: true});
 	files.set(`${AGY}/hooks.json`, original);
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(JSON.parse(files.get(`${AGY}/hooks.json`)!)).toStrictEqual({lint});
 	expect(files.get(`${AGY}/hooks.json.pappardelle.bak`)).toBe(original);
 });
 
-test('warns when agy has the plugin disabled', () => {
+test('warns when agy has the plugin disabled', async () => {
 	const {deps, files, printed} = fakeDeps({agy: true});
 	files.set(
 		`${AGY}/config.json`,
 		JSON.stringify({plugins: {pappardelle: {enabled: false}}}),
 	);
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(
 		printed.some(line => line.includes('agy plugin enable pappardelle')),
 	).toBe(true);
 });
 
-test('skips agy until it has been set up', () => {
+test('skips agy until it has been set up', async () => {
 	const {deps, links, printed} = fakeDeps();
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(links.size).toBe(0);
 	expect(printed.some(line => line.includes('agy is not set up'))).toBe(true);
 });
 
-test('leaves a copy agy installed itself and fails with how to replace it', () => {
+test('leaves a copy agy installed itself and fails with how to replace it', async () => {
 	const {deps, links, dirs, printed} = fakeDeps({agy: true});
 	dirs.add(AGY_LINK);
-	expect(installPlugin(deps)).toBe(1);
+	expect(await installPlugin(deps)).toBe(1);
 	expect(links.has(AGY_LINK)).toBe(false);
 	expect(printed.some(line => line.includes('agy plugin uninstall'))).toBe(
 		true,
 	);
 });
 
-test('removes only the old Pappardelle hooks from settings, keeping a backup', () => {
+test('removes only the old Pappardelle hooks from settings, keeping a backup', async () => {
 	const original = JSON.stringify({
 		model: 'opus',
 		hooks: {
@@ -272,7 +270,7 @@ test('removes only the old Pappardelle hooks from settings, keeping a backup', (
 		},
 	});
 	const {deps, files} = fakeDeps({settings: original});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(JSON.parse(files.get(SETTINGS)!)).toStrictEqual({
 		model: 'opus',
 		hooks: {
@@ -283,7 +281,7 @@ test('removes only the old Pappardelle hooks from settings, keeping a backup', (
 	expect(files.get(`${SETTINGS}.pappardelle.bak`)).toBe(original);
 });
 
-test('backs up settings as they were before claude rewrote them', () => {
+test('backs up settings as they were before claude rewrote them', async () => {
 	const original = JSON.stringify({hooks: {Stop: [{hooks: [legacy('x.py')]}]}});
 	const {deps, files} = fakeDeps({settings: original});
 	const {run} = deps;
@@ -299,60 +297,60 @@ test('backs up settings as they were before claude rewrote them', () => {
 		return run(command, args);
 	};
 
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(files.get(`${SETTINGS}.pappardelle.bak`)).toBe(original);
 	expect(JSON.parse(files.get(SETTINGS)!)).toStrictEqual({
 		extraKnownMarketplaces: {},
 	});
 });
 
-test('drops the hooks key when only Pappardelle hooks were configured', () => {
+test('drops the hooks key when only Pappardelle hooks were configured', async () => {
 	const {deps, files} = fakeDeps({
 		settings: JSON.stringify({
 			model: 'opus',
 			hooks: {Stop: [{hooks: [legacy('update-status.py')]}]},
 		}),
 	});
-	installPlugin(deps);
+	await installPlugin(deps);
 	expect(JSON.parse(files.get(SETTINGS)!)).toStrictEqual({model: 'opus'});
 });
 
-test('leaves settings without old hooks untouched', () => {
+test('leaves settings without old hooks untouched', async () => {
 	const settings = JSON.stringify({hooks: {SessionStart: [{hooks: [mine]}]}});
 	const {deps, files} = fakeDeps({settings});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(files.get(SETTINGS)).toBe(settings);
 	expect(files.has(`${SETTINGS}.pappardelle.bak`)).toBe(false);
 });
 
-test('keeps hook groups it does not recognise', () => {
+test('keeps hook groups it does not recognise', async () => {
 	const {deps, files} = fakeDeps({
 		settings: JSON.stringify({
 			hooks: {Stop: [null, {hooks: [legacy('update-status.py')]}]},
 		}),
 	});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(JSON.parse(files.get(SETTINGS)!)).toStrictEqual({
 		hooks: {Stop: [null]},
 	});
 });
 
-test('leaves unparseable settings alone and still succeeds', () => {
+test('leaves unparseable settings alone and still succeeds', async () => {
 	const {deps, files, printed} = fakeDeps({settings: '{not json'});
-	expect(installPlugin(deps)).toBe(0);
+	expect(await installPlugin(deps)).toBe(0);
 	expect(files.get(SETTINGS)).toBe('{not json');
 	expect(printed.some(line => line.includes('by hand'))).toBe(true);
 });
 
-test('warns that removing the worktree it installed from drops the plugin', () => {
+test('warns that removing the worktree it installed from drops the plugin', async () => {
 	const fromWorktree = fakeDeps({worktree: true});
-	installPlugin(fromWorktree.deps);
+	await installPlugin(fromWorktree.deps);
 	expect(fromWorktree.printed.some(line => line.includes('git worktree'))).toBe(
 		true,
 	);
 
 	const fromMain = fakeDeps();
-	installPlugin(fromMain.deps);
+	await installPlugin(fromMain.deps);
 	expect(fromMain.printed.some(line => line.includes('git worktree'))).toBe(
 		false,
 	);

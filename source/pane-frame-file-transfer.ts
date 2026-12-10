@@ -5,16 +5,12 @@
 // frame writes each upload to one and sends the terminal its path.
 
 import {Buffer} from 'node:buffer';
-import {
-	mkdirSync,
-	mkdtempSync,
-	renameSync,
-	rmSync,
-	writeFileSync,
-} from 'node:fs';
+import {rmSync} from 'node:fs';
+import {mkdir, mkdtemp, rename} from 'node:fs/promises';
 import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
+import {inOrder} from './in-order.ts';
 
 const ESC = '\u001B';
 // eslint-disable-next-line no-control-regex
@@ -50,29 +46,38 @@ function isInlineUpload(control: Control): boolean {
 	return (action === 'T' || action === 't') && medium === 'd';
 }
 
-export type FileWriter = (index: number, bytes: Uint8Array) => string;
+export type FileWriter = (index: number, bytes: Uint8Array) => Promise<string>;
 
 const RING_DIR = 'pappardelle-frames';
 
 /** Removes the file rings of processes that are gone. */
-export function removeAbandonedFrameFiles(dir = tmpdir()): void {
-	removeAbandonedTempDirs(RING_DIR, dir);
+export async function removeAbandonedFrameFiles(dir = tmpdir()): Promise<void> {
+	await removeAbandonedTempDirs(RING_DIR, dir);
 }
 
-export function frameFileWriter(): {write: FileWriter; dispose(): void} {
-	removeAbandonedFrameFiles();
-	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(RING_DIR)));
+/** `dispose` is for an exit handler. */
+export async function frameFileWriter(): Promise<{
+	write: FileWriter;
+	dispose(): void;
+}> {
+	void removeAbandonedFrameFiles();
+	const dir = await mkdtemp(path.join(tmpdir(), ownedPrefix(RING_DIR)));
+	// One write at a time: two uploads a ring apart share a file, and the
+	// later one must be what it holds.
+	const oneAtATime = inOrder();
 	return {
-		write(index, bytes) {
+		async write(index, bytes) {
 			const file = path.join(dir, String(index));
-			// The system's temp cleaning, or another process's sweep, may have
-			// removed the directory under a long-running pane.
-			mkdirSync(dir, {recursive: true});
-			// A terminal still behind on this file's last upload reads that one
-			// whole, rather than this one half written.
-			writeFileSync(`${file}.next`, bytes);
-			renameSync(`${file}.next`, file);
-			return file;
+			return oneAtATime(async () => {
+				// The system's temp cleaning, or another process's sweep, may have
+				// removed the directory under a long-running pane.
+				await mkdir(dir, {recursive: true});
+				// A terminal still behind on this file's last upload reads that one
+				// whole, rather than this one half written.
+				await Bun.write(`${file}.next`, bytes);
+				await rename(`${file}.next`, file);
+				return file;
+			});
 		},
 		dispose() {
 			rmSync(dir, {recursive: true, force: true});
@@ -94,7 +99,7 @@ export class FileTransfers {
 	 * chunks are still coming, one file upload once its last chunk has, or the
 	 * upload's own chunks when its file could not be written.
 	 */
-	rewrite(command: string): string[] {
+	async rewrite(command: string): Promise<string[]> {
 		const match = COMMAND.exec(command);
 		if (!match) return [command];
 		const control = parseControl(match[1] ?? '');
@@ -113,7 +118,7 @@ export class FileTransfers {
 		return this.finish();
 	}
 
-	private finish(): string[] {
+	private async finish(): Promise<string[]> {
 		const {control, payload, commands} = this.upload!;
 		this.upload = undefined;
 		const bytes = Buffer.concat(
@@ -121,7 +126,7 @@ export class FileTransfers {
 		);
 		let file: string;
 		try {
-			file = this.write(this.written++ % FILE_RING, bytes);
+			file = await this.write(this.written++ % FILE_RING, bytes);
 		} catch {
 			return commands;
 		}

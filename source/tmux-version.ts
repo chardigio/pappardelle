@@ -1,5 +1,4 @@
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
+import {runProcess, succeeded} from './subprocess.ts';
 
 // A tmux 3.3a server built against ncurses 6.4-20230424 or later crashes when
 // any pane sets the cursor colour (OSC 12), which every visible OpenTUI cursor
@@ -9,8 +8,6 @@ import {promisify} from 'node:util';
 // status reports reach the terminal while its pane is hidden.
 export const MIN_TMUX_VERSION = {major: 3, minor: 4};
 
-const execFileAsync = promisify(execFile);
-
 /**
  * Where a version came from. A running server keeps the binary it started
  * with, so after an upgrade `tmux -V` can be newer than the server
@@ -19,16 +16,8 @@ const execFileAsync = promisify(execFile);
 export type TmuxVersion = {version: string; source: 'server' | 'binary'};
 
 async function runTmux(args: string[]): Promise<string | null> {
-	try {
-		const {stdout} = await execFileAsync('tmux', args, {
-			encoding: 'utf-8',
-			timeout: 5000,
-		});
-		const output = stdout.trim();
-		return output === '' ? null : output;
-	} catch {
-		return null;
-	}
+	const result = await runProcess('tmux', args, {timeoutMs: 5000});
+	return (succeeded(result) && result.stdout.trim()) || null;
 }
 
 /**

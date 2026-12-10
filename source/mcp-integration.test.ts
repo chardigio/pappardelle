@@ -16,6 +16,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 
 const entry = path.join(import.meta.dirname, 'mcp-cli.ts');
@@ -93,17 +94,18 @@ function prepareSpace(
 }
 
 /** The children's state, as this process reads and writes it. */
-function stateDaos(f: ReturnType<typeof fixture>) {
-	const stateDir = path.join(f.home, '.pappardelle');
-	const daos = createStateDaos({
-		repo: 'project',
-		stateDir,
+async function stateDaos(f: ReturnType<typeof fixture>) {
+	const place = {
+		stateDir: path.join(f.home, '.pappardelle'),
 		home: f.home,
 		env: f.env,
-	});
-	teardown(() => {
+	};
+	const {stateDir} = place;
+	await prepareStateDb(place);
+	const daos = createStateDaos({repo: 'project', ...place});
+	teardown(async () => {
 		daos.disconnectStatusDaemon();
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 	});
 	return daos;
 }
@@ -146,7 +148,8 @@ test('a repo that leaves workspace_aware_agents off gets no tools or instruction
 test('spaces_list answers from the CLI in a configured repo', async () => {
 	const f = fixture();
 	prepareSpace(f, 'STE-1');
-	await stateDaos(f).registry.add('STE-1');
+	const daos = await stateDaos(f);
+	daos.registry.add('STE-1');
 	const client = await connect(f);
 	expect(client.getInstructions() ?? '').toMatch(/isn't in a space/);
 	const result = await client.callTool({name: 'spaces_list', arguments: {}});
@@ -156,6 +159,65 @@ test('spaces_list answers from the CLI in a configured repo', async () => {
 	expect(
 		report.spaces.map(space => [space.name, space.tmuxSession]),
 	).toStrictEqual([['STE-1', 'agent-project-STE-1']]);
+});
+
+test('a space that marks itself a line cook is told so by its next session', async () => {
+	const f = fixture();
+	prepareSpace(f, 'KEY-1');
+	const space = {PAPPARDELLE_SPACE: 'KEY-1'};
+
+	const first = await connect(f, space);
+	expect(first.getInstructions() ?? '').not.toMatch(/line cook/);
+	const marked = await first.callTool({name: 'space_line_cook', arguments: {}});
+	expect(marked.isError, text(marked)).toBeFalsy();
+	expect(text(marked)).toBe('KEY-1 is now a line cook');
+	const again = await first.callTool({
+		name: 'space_line_cook',
+		arguments: {key: 'KEY-1'},
+	});
+	expect(text(again)).toBe('KEY-1 is already a line cook');
+	await first.close();
+
+	// Its session carries the space's environment, so this server wakes it.
+	const next = await connect(f, space);
+	expect(next.getInstructions()).toContain(
+		'You are a line cook: follow /line-cook.',
+	);
+	expect(next.getInstructions()).toContain('Pappardelle wakes you');
+});
+
+test('a child space is told to report to its parent, and can never be a line cook', async () => {
+	const f = fixture();
+	prepareSpace(f, 'KEY-1');
+	prepareSpace(f, 'KEY-2');
+	const daos = await stateDaos(f);
+	await daos.registry.add('KEY-1');
+	await daos.spaceParents.record({
+		key: 'KEY-2',
+		parent: 'KEY-1',
+		baseBranch: 'KEY-1',
+	});
+
+	const child = await connect(f, {PAPPARDELLE_SPACE: 'KEY-2'});
+	const instructions = child.getInstructions() ?? '';
+	expect(instructions).toContain('Update `KEY-1` when blocked');
+	expect(instructions).not.toContain('sous-chef');
+
+	const refused = await child.callTool({
+		name: 'space_line_cook',
+		arguments: {},
+	});
+	expect(refused.isError).toBe(true);
+	expect(text(refused)).toMatch(
+		/KEY-2 is a child space, and a child space can't be a line cook/,
+	);
+	const other = await child.callTool({
+		name: 'space_line_cook',
+		arguments: {key: 'KEY-1'},
+	});
+	expect(other.isError).toBe(true);
+	expect(text(other)).toMatch(/A space marks only itself a line cook/);
+	expect(daos.spaceState.read('KEY-1')?.lineCook).toBe(undefined);
 });
 
 test('with no PAPPARDELLE_SPACE, the worktree path names the space for the server and the CLI', async () => {
@@ -219,7 +281,8 @@ echo '{"state":"open","number":7,"head":{"repo":{"full_name":"o/child"},"ref":"s
 	});
 
 	expect(result.isError, text(result)).toBeFalsy();
-	expect(stateDaos(f).spaceState.read('KEY-5')?.prLinks?.[0]).toMatchObject({
+	const daos = await stateDaos(f);
+	expect(daos.spaceState.read('KEY-5')?.prLinks?.[0]).toMatchObject({
 		project: 'o/child',
 		localBranch: 'nested',
 		remoteBranch: 'sd-child',

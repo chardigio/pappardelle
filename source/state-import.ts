@@ -1,7 +1,7 @@
 // The one-time import of the JSON files Pappardelle kept its state in before
 // the database held all of it. This is the only module that knows those files.
 
-import fs from 'node:fs';
+import {type FileHandle, open, readdir, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {SqliteAgentSessionsDao} from './agent-sessions-sqlite.ts';
 import {SqliteCompanionWidthDao} from './companion-width-sqlite.ts';
@@ -27,7 +27,7 @@ import type {
 	SpaceState,
 } from './space-state.ts';
 import {SqliteSpaceStateDao} from './space-state-sqlite.ts';
-import {openStateDb, type StateDb} from './state-db.ts';
+import type {StateDb} from './state-db.ts';
 import type {TuiMarker} from './tui-marker.ts';
 import {SqliteTuiMarkerDao} from './tui-marker-sqlite.ts';
 import type {CacheEntry} from './update-check.ts';
@@ -52,59 +52,53 @@ type LegacyFile = {
 	required?: boolean;
 };
 
-// A connection closed and opened again is a new StateDb, which checks again.
-const imported = new WeakSet<StateDb>();
-
-/** Open the database at `dbPath`, importing the JSON state in `stateDir` the first time. */
-export function openImportedStateDb(
-	dbPath: string,
-	stateDir: string,
-	defaults: Omit<IdentityDefaults, 'repo'>,
-): StateDb {
-	const state = openStateDb(dbPath);
-	if (!imported.has(state)) {
-		importJsonState(state, stateDir, defaults);
-		imported.add(state);
-	}
-
-	return state;
-}
-
 /**
  * Import the JSON files every repo under `stateDir` kept, once, and delete
  * them. Another process that opens the database meanwhile waits for the
  * import, and finds it done. A database moved away from `stateDir` is not
  * the one those files belong to, so it imports none of them.
  */
-function importJsonState(
+export async function importJsonState(
 	state: StateDb,
 	stateDir: string,
 	defaults: Omit<IdentityDefaults, 'repo'>,
-): void {
+): Promise<void> {
 	if (!hasJsonToImport(state)) return;
 	const ownsFiles =
 		path.resolve(state.path) === path.join(path.resolve(stateDir), 'state.db');
+	// Read before the transaction, which can't wait on the disk. A process
+	// that imports meanwhile leaves this one's transaction nothing to do.
+	const legacy = ownsFiles
+		? await legacyFiles(state, stateDir, defaults)
+		: {files: [], dropped: []};
+	const reads = await Promise.all(
+		legacy.files.map(async file => readWithSignature(file.file)),
+	);
 	const files = state.writeOnOpen(() => {
 		if (!hasJsonToImport(state)) return [];
-		const done = ownsFiles ? importFiles(state, stateDir, defaults) : [];
+		const done = legacy.files
+			.filter((file, index) => importFile(state, file, reads[index]!))
+			.map(file => file.file);
 		state.db.run('DELETE FROM json_sync');
 		state.db
 			.query('INSERT INTO json_import (imported_at) VALUES (?)')
 			.run(Date.now());
-		return done;
+		return [...done, ...legacy.dropped];
 	});
 	if (!ownsFiles) return;
-	recordFlagForOlderMonitors(state.path, stateDir);
-	for (const file of [...files, ...obsoleteFiles(stateDir)]) {
-		try {
-			fs.rmSync(file, {force: true, recursive: true});
-		} catch (error) {
-			log.warn(
-				`Could not delete ${file} after importing it`,
-				error instanceof Error ? error : undefined,
-			);
-		}
-	}
+	await recordFlagForOlderMonitors(state.path, stateDir);
+	await Promise.all(
+		[...files, ...(await obsoleteFiles(stateDir))].map(async file => {
+			try {
+				await rm(file, {force: true, recursive: true});
+			} catch (error) {
+				log.warn(
+					`Could not delete ${file} after importing it`,
+					error instanceof Error ? error : undefined,
+				);
+			}
+		}),
+	);
 }
 
 function hasJsonToImport(state: StateDb): boolean {
@@ -115,27 +109,26 @@ function hasJsonToImport(state: StateDb): boolean {
 	);
 }
 
-/** Import every file into its rows, and return the files to delete. */
-function importFiles(
+/**
+ * Every file to import, in the order they are imported, and those deleted
+ * once the import is done whatever they hold.
+ */
+async function legacyFiles(
 	state: StateDb,
 	stateDir: string,
 	defaults: Omit<IdentityDefaults, 'repo'>,
-): string[] {
-	const done: string[] = [];
-	const importAll = (files: LegacyFile[]) => {
-		for (const file of files) if (importFile(state, file)) done.push(file.file);
-	};
-
-	importAll([updateCheckFile(state, stateDir)]);
-	for (const repo of reposToImport(state, stateDir)) {
+): Promise<{files: LegacyFile[]; dropped: string[]}> {
+	const files = [updateCheckFile(state, stateDir)];
+	const dropped: string[] = [];
+	for (const repo of await reposToImport(state, stateDir)) {
 		const repoDir = path.join(stateDir, 'repos', repo);
-		importAll(repoFiles(state, repoDir, repo, defaults));
+		files.push(...(await repoFiles(state, repoDir, repo, defaults)));
 		// A request left in the file was meant for a TUI that has since
 		// stopped, so it is dropped rather than shown on the next start.
-		done.push(path.join(repoDir, 'highlight-target'));
+		dropped.push(path.join(repoDir, 'highlight-target'));
 	}
 
-	return done;
+	return {files, dropped};
 }
 
 /**
@@ -143,23 +136,28 @@ function importFiles(
  * pr-link stamp's file, and the snapshot files status monitors wrote before
  * the status daemon held them. A pane's lease beside them is still in use.
  */
-function obsoleteFiles(stateDir: string): string[] {
+async function obsoleteFiles(stateDir: string): Promise<string[]> {
 	const statusDir = path.join(stateDir, 'program-status');
+	const repos = await namesIn(statusDir);
+	const snapshots = await Promise.all(
+		repos.map(async repo => {
+			const files = await namesIn(path.join(statusDir, repo));
+			return files
+				.filter(file => !file.endsWith('.lease'))
+				.map(file => path.join(statusDir, repo, file));
+		}),
+	);
 	return [
 		...['claude-status', 'pr-link.stamp'].map(name =>
 			path.join(stateDir, name),
 		),
-		...namesIn(statusDir).flatMap(repo =>
-			namesIn(path.join(statusDir, repo))
-				.filter(file => !file.endsWith('.lease'))
-				.map(file => path.join(statusDir, repo, file)),
-		),
+		...snapshots.flat(),
 	];
 }
 
-function namesIn(dir: string): string[] {
+async function namesIn(dir: string): Promise<string[]> {
 	try {
-		return fs.readdirSync(dir);
+		return await readdir(dir);
 	} catch {
 		return [];
 	}
@@ -177,12 +175,12 @@ function updateCheckFile(state: StateDb, stateDir: string): LegacyFile {
 }
 
 /** One repo's files, in the order they are imported. */
-function repoFiles(
+async function repoFiles(
 	state: StateDb,
 	repoDir: string,
 	repo: string,
 	defaults: Omit<IdentityDefaults, 'repo'>,
-): LegacyFile[] {
+): Promise<LegacyFile[]> {
 	const openDb = () => state;
 	const clock = () => new Date();
 	const identities = new SqliteSpaceIdentityDao(openDb, {...defaults, repo});
@@ -215,7 +213,7 @@ function repoFiles(
 					registry.replaceReservations(parseWatchlistReservations(content));
 			},
 		},
-		...keyed(
+		...(await keyed(
 			state,
 			spaceStateDir,
 			'.json',
@@ -225,16 +223,16 @@ function repoFiles(
 				remove: key => spaceState.replace(key, null),
 			},
 			['.agent-sessions.json'],
-		),
-		...keyed(state, spaceStateDir, '.agent-sessions.json', {
+		)),
+		...(await keyed(state, spaceStateDir, '.agent-sessions.json', {
 			put: (key, content) =>
 				agentSessions.replace(key, parseAgentSessions(content)),
 			remove: key => agentSessions.replace(key, new Map()),
-		}),
-		...keyed(state, path.join(repoDir, 'issue-meta'), '.json', {
+		})),
+		...(await keyed(state, path.join(repoDir, 'issue-meta'), '.json', {
 			put: (key, content) => issueMeta.put(key, parseIssueMeta(content)),
 			remove: key => issueMeta.deleteRow(key),
-		}),
+		})),
 		{
 			file: path.join(repoDir, 'state-colors.json'),
 			importRows(content) {
@@ -249,21 +247,21 @@ function repoFiles(
 			},
 		},
 		// A finished or cancelled job's file is removed, so its row goes with it.
-		...keyed(state, path.join(repoDir, 'schedules'), '.json', {
+		...(await keyed(state, path.join(repoDir, 'schedules'), '.json', {
 			put: (_id, content) => schedules.put(parseJob(content)),
 			remove: id => schedules.deleteRow(id),
-		}),
+		})),
 		// Named by the space key, URI-encoded. The file is removed once its
 		// message is sent.
-		...keyed(state, path.join(repoDir, 'queued'), '.txt', {
+		...(await keyed(state, path.join(repoDir, 'queued'), '.txt', {
 			put: (name, content) =>
 				schedules.putQueued(decodeURIComponent(name), content),
 			remove: name => schedules.deleteQueued(decodeURIComponent(name)),
-		}),
-		...keyed(state, path.join(repoDir, 'holds'), '.json', {
+		})),
+		...(await keyed(state, path.join(repoDir, 'holds'), '.json', {
 			put: (_id, content) => holds.put(parseHold(content)),
 			remove: id => holds.deleteRow(id),
-		}),
+		})),
 		{
 			file: path.join(repoDir, 'tui.json'),
 			importRows(content) {
@@ -275,7 +273,7 @@ function repoFiles(
 }
 
 /** The `<key><suffix>` files in `dir`, one per key. */
-function keyed(
+async function keyed(
 	state: StateDb,
 	dir: string,
 	suffix: string,
@@ -284,8 +282,9 @@ function keyed(
 		remove(key: string): void;
 	},
 	except: string[] = [],
-): LegacyFile[] {
-	return jsonKeysIn(state, dir, suffix, except).map(key => ({
+): Promise<LegacyFile[]> {
+	const keys = await jsonKeysIn(state, dir, suffix, except);
+	return keys.map(key => ({
 		file: path.join(dir, `${key}${suffix}`),
 		importRows(content) {
 			if (content === null) rows.remove(key);
@@ -299,17 +298,13 @@ function keyed(
  * write through the database recorded whose file a process without the
  * database has since removed.
  */
-function jsonKeysIn(
+async function jsonKeysIn(
 	state: StateDb,
 	dir: string,
 	suffix: string,
 	except: string[],
-): string[] {
-	let names: string[] = [];
-	try {
-		names = fs.readdirSync(dir);
-	} catch {}
-
+): Promise<string[]> {
+	const names = await namesIn(dir);
 	const recorded = state.db
 		.query<{path: string}, [string]>(
 			"SELECT path FROM json_sync WHERE path LIKE ? ESCAPE '\\'",
@@ -332,11 +327,14 @@ function jsonKeysIn(
  * a write through the database recorded, even if a process without the
  * database has since removed them.
  */
-function reposToImport(state: StateDb, stateDir: string): string[] {
+async function reposToImport(
+	state: StateDb,
+	stateDir: string,
+): Promise<string[]> {
 	const reposDir = path.join(stateDir, 'repos');
 	const repos = new Set<string>();
 	try {
-		for (const entry of fs.readdirSync(reposDir, {withFileTypes: true}))
+		for (const entry of await readdir(reposDir, {withFileTypes: true}))
 			if (entry.isDirectory()) repos.add(entry.name);
 	} catch {}
 
@@ -368,14 +366,13 @@ type SyncRow = {
  * through the database, so a file that still matches is already in its rows.
  * One that doesn't was written by a process without the database.
  */
-function importFile(state: StateDb, legacy: LegacyFile): boolean {
-	let read: ReturnType<typeof readWithSignature>;
-	try {
-		read = readWithSignature(legacy.file);
-	} catch (error) {
-		return notImported(legacy, error);
-	}
-
+function importFile(
+	state: StateDb,
+	legacy: LegacyFile,
+	reading: LegacyRead,
+): boolean {
+	if (reading.kind === 'unreadable') return notImported(legacy, reading.error);
+	const read = reading.kind === 'read' ? reading : null;
 	const row = state.db
 		.query<
 			SyncRow,
@@ -419,30 +416,38 @@ function notImported(legacy: LegacyFile, error: unknown): false {
 	return false;
 }
 
+/** What a legacy file held when the import read it. */
+type LegacyRead =
+	| {kind: 'gone'}
+	| {kind: 'read'; content: string; signature: FileSignature}
+	| {kind: 'unreadable'; error: unknown};
+
 /** The file's content with the signature of the bytes that were read. */
-function readWithSignature(
-	file: string,
-): {content: string; signature: FileSignature} | null {
-	let descriptor: number;
+async function readWithSignature(file: string): Promise<LegacyRead> {
+	let handle: FileHandle;
 	try {
-		descriptor = fs.openSync(file, 'r');
+		handle = await open(file, 'r');
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-		throw error;
+		if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+			return {kind: 'gone'};
+		return {kind: 'unreadable', error};
 	}
 
 	try {
-		const stat = fs.fstatSync(descriptor, {bigint: true});
+		const stat = await handle.stat({bigint: true});
 		return {
-			content: fs.readFileSync(descriptor, 'utf8'),
+			kind: 'read',
+			content: await handle.readFile('utf8'),
 			signature: {
 				ino: String(stat.ino),
 				size: Number(stat.size),
 				mtimeNs: String(stat.mtimeNs),
 			},
 		};
+	} catch (error) {
+		return {kind: 'unreadable', error};
 	} finally {
-		fs.closeSync(descriptor);
+		await handle.close();
 	}
 }
 
@@ -452,9 +457,12 @@ function readWithSignature(
  * says the flag is on. Without it, such a pane would show no program status
  * until its agent relaunches.
  */
-function recordFlagForOlderMonitors(dbPath: string, stateDir: string): void {
+async function recordFlagForOlderMonitors(
+	dbPath: string,
+	stateDir: string,
+): Promise<void> {
 	try {
-		fs.writeFileSync(
+		await writeFile(
 			path.join(stateDir, 'state-flag.json'),
 			`${JSON.stringify({sqliteState: true, db: dbPath})}\n`,
 		);

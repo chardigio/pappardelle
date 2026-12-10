@@ -2,29 +2,48 @@
 // every route to the model: the MCP server's instructions, the launch flags
 // below, and agy's rule file. resolve-agent-config.sh renders the same flags
 // for sessions idow starts. The messaging rule for agents other than Claude
-// Code is kept the same way, for the MCP server and agy's rule file.
+// Code is kept the same way, for the MCP server and agy's rule file, and so
+// are the sentences that tell a space whom it reports to and a line cook what
+// it is.
 
-import {execFile} from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
-import {promisify} from 'node:util';
+import companionRulesText from '../scripts/companion-rules.txt';
+import lineCookRulesText from '../scripts/line-cook-rules.txt';
+import messagingRulesText from '../scripts/messaging-rules.txt';
+import reportToRulesText from '../scripts/report-to-rules.txt';
 import {isAgyCommand, quoteLaunchValue} from './config-launch-flags.ts';
 import {scriptsDir} from './runtime.ts';
+import {readProcess} from './subprocess.ts';
+import type {SpaceRole} from './space-role.ts';
 
-const execFileAsync = promisify(execFile);
 const SCRIPTS_DIR = scriptsDir;
 const RULES_PLACEHOLDER = '{rules}';
-
-function readRules(file: string): string {
-	return fs.readFileSync(path.join(SCRIPTS_DIR, file), 'utf8').trim();
-}
+const TARGET_PLACEHOLDER = '{target}';
+const CHANNEL_PLACEHOLDER = '{channel}';
 
 export function companionRules(): string {
-	return readRules('companion-rules.txt');
+	return companionRulesText.trim();
 }
 
 export function messagingRules(): string {
-	return readRules('messaging-rules.txt');
+	return messagingRulesText.trim();
+}
+
+/**
+ * Whom a space keeps up to date, and when: `target`, the name its messages
+ * go to, over `channel`, or over whichever the messaging rules give for it.
+ */
+export function reportToRules(target: string, channel: string | null): string {
+	return reportToRulesText
+		.trim()
+		.replaceAll(TARGET_PLACEHOLDER, () => target)
+		.replaceAll(CHANNEL_PLACEHOLDER, () =>
+			channel === null ? '' : ` with ${channel}`,
+		);
+}
+
+export function lineCookRules(): string {
+	return lineCookRulesText.trim();
 }
 
 /**
@@ -49,15 +68,18 @@ export async function installAgentRules(
 	options: {
 		space?: string;
 		repo?: string;
-		role?: 'sous-chef' | 'worker';
+		role?: SpaceRole;
+		/** The space a child reports to. */
+		parent?: string;
 	} = {},
 ): Promise<void> {
 	if (!isAgyCommand(command)) return;
-	await execFileAsync(path.join(SCRIPTS_DIR, 'install-agent-rules.sh'), [
+	await readProcess(path.join(SCRIPTS_DIR, 'install-agent-rules.sh'), [
 		command,
 		worktreePath,
 		...(options.space ? ['--space', options.space] : []),
 		...(options.repo ? ['--repo', options.repo] : []),
 		...(options.role ? ['--role', options.role] : []),
+		...(options.parent ? ['--parent', options.parent] : []),
 	]);
 }

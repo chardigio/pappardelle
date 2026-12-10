@@ -61,6 +61,7 @@ export async function ensureSpace(
 		};
 	}
 
+	await request.started?.();
 	return {
 		kind: 'ready',
 		companion: companion !== null && ensuredRunning(companion),
@@ -99,9 +100,7 @@ export async function showAndDraw(
 			cells.value.cols === HEADLESS.cols &&
 			cells.value.rows === HEADLESS.rows;
 		if (focused.value === pane && !headless) return succeeded(undefined);
-		await new Promise(resolve => {
-			setTimeout(resolve, SHOW_RETRY_MS);
-		});
+		await Bun.sleep(SHOW_RETRY_MS);
 	}
 
 	return failed(

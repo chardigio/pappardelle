@@ -13,11 +13,11 @@ export class NoTargetSpaceError extends Error {
  * the exact key and is used as is. The main space has no PAPPARDELLE_SPACE,
  * so it is only reachable with --space main.
  */
-export function resolveTargetSpace(options: {
+export async function resolveTargetSpace(options: {
 	flag?: string;
 	env: NodeJS.ProcessEnv;
-	resolve: (raw: string) => string;
-}): string {
+	resolve: (raw: string) => Promise<string>;
+}): Promise<string> {
 	if (options.flag?.trim()) return options.resolve(options.flag);
 	const own = options.env['PAPPARDELLE_SPACE']?.trim();
 	if (!own) throw new NoTargetSpaceError();
@@ -59,18 +59,18 @@ export type CallerSpace =
  * the space's directory. Outside a git checkout only PAPPARDELLE_SPACE names
  * a space.
  */
-export function callerSpace(options: {
+export async function callerSpace(options: {
 	env: NodeJS.ProcessEnv;
 	cwd: string;
 	checkout: CheckoutLookup;
 	/** The identities of a repo's spaces. */
 	identities: (repo: string) => Pick<SpaceIdentityDao, 'atPath'>;
-}): CallerSpace {
+}): Promise<CallerSpace> {
 	const own = options.env['PAPPARDELLE_SPACE']?.trim();
 	if (own) return {kind: 'env', key: own};
 	if (options.checkout.kind === 'not-in-a-repo') return {kind: 'none'};
 	const {checkout} = options.checkout;
-	const found = options.identities(checkout.repoName).atPath(options.cwd);
+	const found = await options.identities(checkout.repoName).atPath(options.cwd);
 	return found.kind === 'identity'
 		? {kind: 'cwd', key: found.identity.key, checkout}
 		: {kind: 'none'};

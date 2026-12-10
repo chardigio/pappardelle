@@ -1,5 +1,4 @@
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {isShellCommand} from './agent-state.ts';
 import type {AgentFactsLookup} from './backend-port.ts';
 import type {ClaudeStatusDao} from './claude-status.ts';
@@ -88,6 +87,6 @@ export async function waitForAgentStart(options: {
 		)
 			return true;
 		if (Date.now() >= deadline) return false;
-		await delay(options.pollMs ?? 500);
+		await Bun.sleep(options.pollMs ?? 500);
 	}
 }

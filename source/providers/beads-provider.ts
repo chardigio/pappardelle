@@ -1,29 +1,37 @@
-import {execFile} from 'node:child_process';
-import fs from 'node:fs';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {getMainRepoRoot} from '../config.ts';
 import {issueKeyPrefix} from '../issue-utils.ts';
-import {createLogger} from '../logger.ts';
+import {createLogger, dismissRecentErrors} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {
+	ProcessError,
+	runProcess,
+	stdoutOf,
+	succeeded,
+	type ProcessOutcome,
+} from '../subprocess.ts';
 import {viewIssue} from '../popup/issue-viewer.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
+	IssueLineage,
+	IssueLineageLookup,
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerState,
 	TrackerProviderName,
 } from './types.ts';
 
-const execFileAsync = promisify(execFile);
-
 const log = createLogger('beads-provider');
 const CACHE_TTL_MS = 60_000;
 export const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
+// Long enough that a missing bd isn't spawned on every rail poll.
+const BD_MISSING_RETRY_MS = 30_000;
+const BD_MISSING_WARNING = `bd binary not found on PATH — beads is unavailable until it is, checked every ${BD_MISSING_RETRY_MS / 1000} s. Install beads or check your PATH.`;
 
 // `bd list`/`bd ready` cap results (50 and 100 respectively) unless told not to.
 // The rail and the watchlist both want the complete set.
@@ -33,20 +41,6 @@ const NON_WORK_TYPES = [
 	'--exclude-type',
 	'epic,convoy,molecule,event,merge-request',
 ];
-
-export function isEnoent(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		'code' in err &&
-		(err as NodeJS.ErrnoException).code === 'ENOENT'
-	);
-}
-
-async function defaultSleep(ms: number): Promise<void> {
-	return new Promise(resolve => {
-		setTimeout(resolve, ms);
-	});
-}
 
 interface CacheEntry {
 	issue: TrackerIssue | null;
@@ -70,10 +64,10 @@ const BEADS_STATUS_COLORS: Record<string, string> = {
 const FALLBACK_STATUS_COLOR = 'gray';
 
 /** Best effort — a temp directory that outlives us is harmless, a throw is not. */
-function removeQuietly(dir: string | undefined): void {
+async function removeQuietly(dir: string | undefined): Promise<void> {
 	if (!dir) return;
 	try {
-		fs.rmSync(dir, {recursive: true, force: true});
+		await rm(dir, {recursive: true, force: true});
 	} catch {
 		// Nothing useful to do about a temp directory we cannot remove.
 	}
@@ -183,6 +177,35 @@ export function mapBeadsIssue(raw: Record<string, unknown>): TrackerIssue {
 	};
 }
 
+const EPIC_ISSUE_TYPE = 'epic';
+
+// The error `bd show` puts in its JSON on stdout for an ID it has no issue
+// for; stderr only has a note for people.
+const NO_SUCH_ISSUE = 'no issues found matching the provided IDs';
+
+function bdFoundNoIssue(err: unknown): boolean {
+	if (!(err instanceof ProcessError) || err.outcome.kind !== 'exited')
+		return false;
+	try {
+		return unwrapBeadsJson(err.outcome.stdout).some(
+			row => row['error'] === NO_SUCH_ISSUE,
+		);
+	} catch {
+		return false;
+	}
+}
+
+export function beadsLineage(
+	raw: Record<string, unknown>,
+): IssueLineage | null {
+	const issueType = stringField(raw, 'issue_type');
+	if (!issueType) return null;
+	return {
+		kind: issueType === EPIC_ISSUE_TYPE ? 'epic' : 'issue',
+		parent: stringField(raw, 'parent') || null,
+	};
+}
+
 export function buildIssuePopupArgv(
 	mainRoot: string,
 	issueKey: string,
@@ -193,15 +216,23 @@ export function buildIssuePopupArgv(
 export type CliExecutor = (
 	command: string,
 	args: string[],
-	options: {
-		encoding: BufferEncoding;
-		timeout: number;
-		cwd: string;
-		env: NodeJS.ProcessEnv;
-	},
-) => Promise<string>;
+	options: {timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv},
+) => Promise<ProcessOutcome>;
 
 export type SleepFn = (ms: number) => Promise<void>;
+
+export type BeadsProviderOptions = {
+	execCli?: CliExecutor;
+	sleepFn?: SleepFn;
+	stateColorCache?: StateColorCache;
+	resolveCwd?: () => string;
+	now?: () => number;
+};
+
+type ShownIssue =
+	| {kind: 'row'; row: Record<string, unknown>}
+	| {kind: 'no-row'}
+	| {kind: 'bd-missing'};
 
 export class BeadsProvider implements IssueTrackerProvider {
 	get name(): TrackerProviderName {
@@ -214,27 +245,26 @@ export class BeadsProvider implements IssueTrackerProvider {
 	private readonly execCli: CliExecutor;
 	private readonly sleepFn: SleepFn;
 	private readonly resolveCwd: () => string;
-	private bdMissing = false;
+	private readonly now: () => number;
+	/** When bd was last found missing, during an outage. */
+	private bdMissingAt: number | undefined;
 	// A registry entry whose bead was deleted fails on every refresh, so only
 	// its first failure in a run reaches the rail's error list.
 	private readonly failingIssues = new Set<string>();
 	private currentUserCache?: Promise<string | undefined>;
 
-	constructor(
-		execCli?: CliExecutor,
-		sleepFn?: SleepFn,
-		stateColorCache?: StateColorCache,
-		resolveCwd?: () => string,
-	) {
-		this.execCli =
-			execCli ??
-			(async (cmd, args, opts) => {
-				const {stdout} = await execFileAsync(cmd, args, opts);
-				return stdout;
-			});
-		this.sleepFn = sleepFn ?? defaultSleep;
-		this.stateColors = stateColorCache ?? new StateColorCache();
-		this.resolveCwd = resolveCwd ?? getMainRepoRoot;
+	constructor({
+		execCli = runProcess,
+		sleepFn = Bun.sleep,
+		stateColorCache = new StateColorCache(),
+		resolveCwd = getMainRepoRoot,
+		now = Date.now,
+	}: BeadsProviderOptions = {}) {
+		this.execCli = execCli;
+		this.sleepFn = sleepFn;
+		this.stateColors = stateColorCache;
+		this.resolveCwd = resolveCwd;
+		this.now = now;
 	}
 
 	/**
@@ -244,18 +274,40 @@ export class BeadsProvider implements IssueTrackerProvider {
 	 * enveloped JSON so the shape stays stable across the 2.0 default flip.
 	 * Only stdout is parsed: pre-2.0 releases put a deprecation notice for
 	 * bare `--json` on stderr.
+	 *
+	 * Resolves undefined when bd isn't installed. Any other failure throws a
+	 * ProcessError.
 	 */
-	private async runBd(args: string[], timeout: number): Promise<string> {
-		return this.execCli('bd', args, {
-			encoding: 'utf-8',
-			timeout,
+	private async runBd(
+		args: string[],
+		timeout: number,
+	): Promise<string | undefined> {
+		const outcome = await this.execCli('bd', args, {
+			timeoutMs: timeout,
 			cwd: this.resolveCwd(),
 			env: {...process.env, BD_JSON_ENVELOPE: '1'},
 		});
+		if (outcome.kind === 'not-found') {
+			if (this.bdMissingAt === undefined) log.warn(BD_MISSING_WARNING);
+			this.bdMissingAt = this.now();
+			return undefined;
+		}
+
+		if (this.bdMissingAt !== undefined) {
+			this.bdMissingAt = undefined;
+			dismissRecentErrors(entry => entry.message === BD_MISSING_WARNING);
+			log.info('bd binary found on PATH again — beads is available');
+		}
+
+		return stdoutOf('bd', args, outcome);
+	}
+
+	private cachedIssues(issueKeys: string[]): Map<string, TrackerIssue | null> {
+		return new Map(issueKeys.map(key => [key, this.getIssueCached(key)]));
 	}
 
 	private cache(issue: TrackerIssue, requestedKey?: string): void {
-		const entry = {issue, timestamp: Date.now()};
+		const entry = {issue, timestamp: this.now()};
 		this.issueCache.set(issue.identifier, entry);
 		if (requestedKey && requestedKey !== issue.identifier) {
 			this.issueCache.set(requestedKey, entry);
@@ -264,20 +316,44 @@ export class BeadsProvider implements IssueTrackerProvider {
 		this.stateColors.update(issue.state.name, issue.state.color);
 	}
 
-	private noteMissing(action: string): void {
-		this.bdMissing = true;
-		log.warn(
-			`bd binary not found on PATH — beads ${action} disabled. Install beads or check your PATH.`,
+	private bdStillMissing(): boolean {
+		return (
+			this.bdMissingAt !== undefined &&
+			this.now() - this.bdMissingAt < BD_MISSING_RETRY_MS
 		);
 	}
 
-	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
-		if (this.bdMissing) {
-			return this.issueCache.get(issueKey)?.issue ?? null;
+	/** What `bd show` gave for one issue. Throws once the retries are spent. */
+	private async showIssue(issueKey: string): Promise<ShownIssue> {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				// `--id=` rather than a positional: an ID whose prefix starts with
+				// a dash reaches bd's flag parser as a flag ("unknown shorthand
+				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
+				// instead; see closeIssue.
+				const output = await this.runBd(
+					['show', `--id=${issueKey}`, '--json'],
+					20_000,
+				);
+				if (output === undefined) return {kind: 'bd-missing'};
+				const rows = unwrapBeadsJson(output);
+				const row = rows.find(r => r['id'] === issueKey) ?? rows[0];
+				return row ? {kind: 'row', row} : {kind: 'no-row'};
+			} catch (err) {
+				if (bdFoundNoIssue(err) || attempt === MAX_RETRIES) throw err;
+				log.debug(
+					`bd show ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
+				);
+				await this.sleepFn(RETRY_DELAY_MS);
+			}
 		}
+	}
+
+	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
+		if (this.bdStillMissing()) return this.getIssueCached(issueKey);
 
 		const cached = this.issueCache.get(issueKey);
-		if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+		if (cached && this.now() - cached.timestamp < CACHE_TTL_MS) {
 			if (cached.issue) {
 				this.stateColors.update(
 					cached.issue.state.name,
@@ -288,57 +364,48 @@ export class BeadsProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				// `--id=` rather than a positional: an ID whose prefix starts with
-				// a dash reaches bd's flag parser as a flag ("unknown shorthand
-				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
-				// instead; see closeIssue.
-				const output = await this.runBd(
-					['show', `--id=${issueKey}`, '--json'],
-					20_000,
-				);
-				const rows = unwrapBeadsJson(output);
-				const row =
-					rows.find(r => r['id'] === issueKey) ?? rows[0] ?? undefined;
-				if (!row) {
-					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
-					return null;
-				}
-
-				const issue = mapBeadsIssue(row);
+		try {
+			const shown = await this.showIssue(issueKey);
+			if (shown.kind === 'bd-missing') return this.getIssueCached(issueKey);
+			if (shown.kind === 'row') {
+				const issue = mapBeadsIssue(shown.row);
 				this.failingIssues.delete(issueKey);
 				this.cache(issue, issueKey);
 				log.debug(`Fetched beads issue ${issueKey}: ${issue.title}`);
 				return issue;
-			} catch (err) {
-				if (isEnoent(err)) {
-					this.noteMissing('issue fetching');
-					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
-					return null;
-				}
-
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Fetch beads issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
+			}
+		} catch (err) {
+			const message = `Failed to fetch beads issue ${issueKey} after ${MAX_RETRIES} attempts`;
+			const error = sanitizeSubprocessError(err);
+			if (this.failingIssues.has(issueKey)) {
+				log.info(`${message}: ${error.message}`);
+			} else {
+				this.failingIssues.add(issueKey);
+				log.warn(message, error);
 			}
 		}
 
-		const message = `Failed to fetch beads issue ${issueKey} after ${MAX_RETRIES} attempts`;
-		const error = sanitizeSubprocessError(lastError);
-		if (this.failingIssues.has(issueKey)) {
-			log.info(`${message}: ${error.message}`);
-		} else {
-			this.failingIssues.add(issueKey);
-			log.warn(message, error);
-		}
-		this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
+		this.issueCache.set(issueKey, {issue: null, timestamp: this.now()});
 		return null;
+	}
+
+	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
+		if (this.bdStillMissing()) return {kind: 'unavailable'};
+		try {
+			const shown = await this.showIssue(issueKey);
+			if (shown.kind === 'bd-missing') return {kind: 'unavailable'};
+			const lineage = shown.kind === 'row' ? beadsLineage(shown.row) : null;
+			if (lineage) return {kind: 'lineage', lineage};
+			log.warn(`bd show gave no issue type for ${issueKey}`);
+		} catch (err) {
+			if (bdFoundNoIssue(err)) return {kind: 'not-found'};
+			log.warn(
+				`Failed to read the lineage of beads issue ${issueKey}`,
+				sanitizeSubprocessError(err),
+			);
+		}
+
+		return {kind: 'unavailable'};
 	}
 
 	async getIssues(
@@ -346,20 +413,15 @@ export class BeadsProvider implements IssueTrackerProvider {
 	): Promise<Map<string, TrackerIssue | null>> {
 		const results = new Map<string, TrackerIssue | null>();
 		if (issueKeys.length === 0) return results;
-
-		if (this.bdMissing) {
-			for (const key of issueKeys) {
-				results.set(key, this.issueCache.get(key)?.issue ?? null);
-			}
-
-			return results;
-		}
+		if (this.bdStillMissing()) return this.cachedIssues(issueKeys);
 
 		try {
 			const output = await this.runBd(
 				['list', `--id=${issueKeys.join(',')}`, '--json', ...NO_LIMIT],
 				30_000,
 			);
+			if (output === undefined) return this.cachedIssues(issueKeys);
+
 			const found = new Set<string>();
 
 			for (const row of unwrapBeadsJson(output)) {
@@ -387,16 +449,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			}
 
 			return results;
-		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('issue fetching');
-				for (const key of issueKeys) {
-					results.set(key, this.issueCache.get(key)?.issue ?? null);
-				}
-
-				return results;
-			}
-
+		} catch {
 			log.debug('Batch bd list failed, falling back to individual fetches');
 		}
 
@@ -450,7 +503,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 		assignee: string | undefined,
 		statuses: string[],
 	): Promise<TrackerIssue[]> {
-		if (this.bdMissing) return [];
+		if (this.bdStillMissing()) return [];
 
 		const args = ['ready', '--json', ...NO_LIMIT, ...NON_WORK_TYPES];
 		const who = assignee === 'me' ? await this.currentUser() : assignee;
@@ -472,6 +525,8 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 		try {
 			const output = await this.runBd(args, 30_000);
+			if (output === undefined) return [];
+
 			const results: TrackerIssue[] = [];
 
 			for (const row of unwrapBeadsJson(output)) {
@@ -499,21 +554,18 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('issue search');
-				return [];
-			}
-
 			log.warn('Failed to search beads issues', sanitizeSubprocessError(err));
 			return [];
 		}
 	}
 
 	async listReadyIssues(): Promise<TrackerIssue[]> {
-		if (this.bdMissing) return [];
+		if (this.bdStillMissing()) return [];
 
 		try {
 			const output = await this.runBd(['ready', '--json', ...NO_LIMIT], 10_000);
+			if (output === undefined) return [];
+
 			const results: TrackerIssue[] = [];
 
 			for (const row of unwrapBeadsJson(output)) {
@@ -525,11 +577,6 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 			return results;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('ready issue listing');
-				return [];
-			}
-
 			log.warn(
 				'Failed to list ready beads issues',
 				sanitizeSubprocessError(err),
@@ -539,21 +586,17 @@ export class BeadsProvider implements IssueTrackerProvider {
 	}
 
 	async closeIssue(issueKey: string): Promise<boolean> {
-		if (this.bdMissing) return false;
+		if (this.bdStillMissing()) return false;
 
 		try {
 			// `close`, `update` and `comments add` take the ID positionally and
 			// offer no --id escape, so `--` is what stops a dash-led prefix from
 			// being parsed as a flag. Same hazard getIssue guards with `--id=`.
-			await this.runBd(['close', '--', issueKey], 30_000);
+			const closed = await this.runBd(['close', '--', issueKey], 30_000);
+			if (closed === undefined) return false;
 			this.issueCache.delete(issueKey);
 			return true;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('issue closing');
-				return false;
-			}
-
 			log.warn(
 				`Failed to close beads ${issueKey}`,
 				sanitizeSubprocessError(err),
@@ -563,18 +606,17 @@ export class BeadsProvider implements IssueTrackerProvider {
 	}
 
 	async claimIssue(issueKey: string): Promise<boolean> {
-		if (this.bdMissing) return false;
+		if (this.bdStillMissing()) return false;
 
 		try {
-			await this.runBd(['update', '--claim', '--', issueKey], 30_000);
+			const claimed = await this.runBd(
+				['update', '--claim', '--', issueKey],
+				30_000,
+			);
+			if (claimed === undefined) return false;
 			this.issueCache.delete(issueKey);
 			return true;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('issue claiming');
-				return false;
-			}
-
 			log.warn(
 				`Failed to claim beads ${issueKey}`,
 				sanitizeSubprocessError(err),
@@ -585,21 +627,17 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 	async listStates(): Promise<TrackerState[]> {
 		if (this.states) return this.states;
-		if (this.bdMissing) return [];
+		if (this.bdStillMissing()) return [];
 
 		try {
 			const output = await this.runBd(['statuses', '--json'], 10_000);
+			if (output === undefined) return [];
 			const [payload] = unwrapBeadsJson(output);
 			const states = parseBeadsStatuses(payload);
 			// Statuses only change through `bd config`, so one read per session.
 			if (states.length > 0) this.states = states;
 			return states;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('status listing');
-				return [];
-			}
-
 			log.warn('Failed to list beads statuses', sanitizeSubprocessError(err));
 			return [];
 		}
@@ -609,21 +647,17 @@ export class BeadsProvider implements IssueTrackerProvider {
 		// `bd update --status=closed` skips what `bd close` enforces, such as
 		// refusing while a blocker is still open.
 		if (stateId === 'closed') return this.closeIssue(issueKey);
-		if (this.bdMissing) return false;
+		if (this.bdStillMissing()) return false;
 
 		try {
-			await this.runBd(
+			const updated = await this.runBd(
 				['update', `--status=${stateId}`, '--', issueKey],
 				30_000,
 			);
+			if (updated === undefined) return false;
 			this.issueCache.delete(issueKey);
 			return true;
 		} catch (err) {
-			if (isEnoent(err)) {
-				this.noteMissing('issue updating');
-				return false;
-			}
-
 			log.warn(
 				`Failed to set beads ${issueKey} to ${stateId}`,
 				sanitizeSubprocessError(err),
@@ -633,7 +667,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 	}
 
 	async createComment(issueKey: string, body: string): Promise<boolean> {
-		if (this.bdMissing) return false;
+		if (this.bdStillMissing()) return false;
 
 		// Via a file rather than an argv entry: comment bodies are whole Q&A
 		// transcripts, well past a comfortable argument length.
@@ -644,9 +678,9 @@ export class BeadsProvider implements IssueTrackerProvider {
 		let bodyDir: string | undefined;
 		let bodyPath: string | undefined;
 		try {
-			bodyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pappardelle-beads-'));
+			bodyDir = await mkdtemp(path.join(os.tmpdir(), 'pappardelle-beads-'));
 			bodyPath = path.join(bodyDir, 'comment.md');
-			fs.writeFileSync(bodyPath, body, {mode: 0o600});
+			await writeFile(bodyPath, body, {mode: 0o600});
 		} catch (err) {
 			log.warn(
 				'Failed to stage beads comment body',
@@ -655,7 +689,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			// mkdtemp can succeed and the write still fail (ENOSPC, a restrictive
 			// umask). The finally below belongs to the *next* try, so without this
 			// the private directory is orphaned on every failed AskUserQuestion.
-			removeQuietly(bodyDir);
+			await removeQuietly(bodyDir);
 			return false;
 		}
 
@@ -663,17 +697,12 @@ export class BeadsProvider implements IssueTrackerProvider {
 			let lastError: unknown;
 			for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 				try {
-					await this.runBd(
+					const posted = await this.runBd(
 						['comments', 'add', '-f', bodyPath, '--', issueKey],
 						30_000,
 					);
-					return true;
+					return posted !== undefined;
 				} catch (err) {
-					if (isEnoent(err)) {
-						this.noteMissing('comment posting');
-						return false;
-					}
-
 					lastError = err;
 					if (attempt < MAX_RETRIES) {
 						log.debug(
@@ -690,7 +719,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 			);
 			return false;
 		} finally {
-			removeQuietly(bodyDir);
+			await removeQuietly(bodyDir);
 		}
 	}
 
@@ -703,18 +732,13 @@ export class BeadsProvider implements IssueTrackerProvider {
 		const fromEnv = process.env['BEADS_ACTOR']?.trim();
 		if (fromEnv) return fromEnv;
 
-		try {
-			const gitName = await this.execCli('git', ['config', 'user.name'], {
-				encoding: 'utf-8',
-				timeout: 5000,
-				cwd: this.resolveCwd(),
-				env: process.env,
-			});
-			const name = gitName.trim();
-			if (name) return name;
-		} catch {
-			// No git identity configured, or git is unavailable — fall through.
-		}
+		const gitName = await this.execCli('git', ['config', 'user.name'], {
+			timeoutMs: 5000,
+			cwd: this.resolveCwd(),
+			env: process.env,
+		});
+		const name = succeeded(gitName) ? gitName.stdout.trim() : '';
+		if (name) return name;
 
 		return process.env['USER'] ?? process.env['LOGNAME'] ?? undefined;
 	}

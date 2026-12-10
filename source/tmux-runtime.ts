@@ -1,7 +1,6 @@
 // The tmux runtime: a space's agent and companion as sessions on the inner
 // tmux server, answering through the port's outcomes.
 
-import {setTimeout as delay} from 'node:timers/promises';
 import {named} from './agent-keys.ts';
 import type {
 	AgentFacts,
@@ -31,6 +30,7 @@ import {
 	type SpaceIdentity,
 	type SpaceIdentityDao,
 } from './space-identity.ts';
+import {listKnownRepos} from './state-db.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	cleanupOrphanedInnerSessions,
@@ -42,16 +42,12 @@ import {
 	liveInnerSessions,
 	migrateLegacyAgentSessions,
 	sharedSessionListingRunner,
-	tmuxFailure,
 	type AsyncTmuxRunner,
 	type OuterTmuxRunner,
-} from './tmux.ts';
-import {
-	pasteIntoPane,
-	pressInPane,
-	failureOnTarget,
 	type SendTmuxRunner,
-} from './tmux-send.ts';
+} from './tmux.ts';
+import {tmuxFailure} from './tmux-result.ts';
+import {pasteIntoPane, pressInPane, failureOnTarget} from './tmux-send.ts';
 
 export type TmuxRunners = {
 	/** The inner server, where every space's sessions run. */
@@ -243,7 +239,7 @@ async function readAgentWindow(
 		';',
 		...captureArgs(target, lines),
 	]);
-	if (read.error || read.status !== 0) return captureFailure(read);
+	if (read.status !== 0) return captureFailure(read);
 	const newline = read.stdout.indexOf('\n');
 	const [attached, columns, rows] = read.stdout
 		.slice(0, newline)
@@ -276,13 +272,13 @@ async function readAgentWindow(
 		target,
 		'window-size',
 	]);
-	if (resized.error || resized.status !== 0) {
+	if (resized.status !== 0) {
 		return {kind: 'screen', text: screen, styled: true};
 	}
 
 	await sleep(REDRAW_MS);
 	const grown = await send(captureArgs(target, lines));
-	return grown.error || grown.status !== 0
+	return grown.status !== 0
 		? captureFailure(grown)
 		: {kind: 'screen', text: grown.stdout, styled: true};
 }
@@ -318,11 +314,11 @@ export function liveSpaceKeys(
 
 export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	const {identities, runners, place, status} = deps;
-	const sleep = deps.sleep ?? delay;
+	const sleep = deps.sleep ?? Bun.sleep;
 	const send: SendTmuxRunner = runners.send ?? runners.inner;
 	// The rail's last look at each space's status pane, by space key.
 	const seen = new Map<string, SeenPane>();
-	let migrated = false;
+	let migration: Promise<unknown> | undefined;
 	// Startup migrates, then reaps; a listing the migration left unchanged
 	// serves the reap too.
 	let startupListing: OuterTmuxRunner | undefined;
@@ -330,14 +326,15 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	// A legacy `claude-` session is renamed before anything addresses the
 	// agent by its `agent-` name, so a send from a CLI verb run before the TUI
 	// restarted still finds it.
-	const migrateOnce = (repo: string) => {
-		if (migrated) return;
-		migrated = true;
-		migrateLegacyAgentSessions(repo, runners.inner);
+	const migrateOnce = async (repo: string) => {
+		migration ??= listKnownRepos().then(known =>
+			migrateLegacyAgentSessions(repo, runners.inner, known),
+		);
+		await migration;
 	};
 
-	const agentSession = (space: SpaceRef): string | null => {
-		migrateOnce(space.repo);
+	const agentSession = async (space: SpaceRef): Promise<string | null> => {
+		await migrateOnce(space.repo);
 		const lookup = identities.get(space.key);
 		return lookup.kind === 'identity'
 			? lookup.identity.tmux.agentSession
@@ -345,36 +342,31 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	};
 
 	/** The agent's exact target, which tmux fails to find once the session is gone. */
-	const typingTarget = (space: SpaceRef): string | null => {
-		const session = agentSession(space);
+	const typingTarget = async (space: SpaceRef): Promise<string | null> => {
+		const session = await agentSession(space);
 		return session && exactSessionTarget(session);
 	};
 
 	const listAgentPanes = async (
 		session?: string,
 	): Promise<Map<string, AgentPane> | Unavailable> => {
-		try {
-			return parseAgentPanes(
-				await status.run(
-					statusTmuxArgs(
-						[
-							'list-panes',
-							...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
-							'-F',
-							AGENT_LISTING_FORMAT,
-						],
-						place.innerSocket,
-					),
-				),
+		const listed = await status.run(
+			statusTmuxArgs(
+				[
+					'list-panes',
+					...(session ? ['-s', '-t', exactSessionTarget(session)] : ['-a']),
+					'-F',
+					AGENT_LISTING_FORMAT,
+				],
 				place.innerSocket,
-			);
-		} catch (error) {
-			// tmux exits with a code when the session or the server is not there.
-			const {code} = error as {code?: unknown};
-			return typeof code === 'number'
-				? new Map()
-				: {kind: 'unavailable', reason: String(error)};
-		}
+			),
+		);
+		if (listed.status === null)
+			return {kind: 'unavailable', reason: tmuxFailure(listed)};
+		// tmux exits with a code when the session or the server is not there.
+		return listed.status === 0
+			? parseAgentPanes(listed.stdout, place.innerSocket)
+			: new Map();
 	};
 
 	const statusPane = async (
@@ -427,9 +419,10 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		if (
 			!snapshot ||
 			snapshot.exited ||
-			!status.snapshots.monitored(key, found.pane.generation)
+			!(await status.snapshots.monitored(key, found.pane.generation))
 		)
 			return 'stale';
+		if (seen.get(key) !== entry) return 'overtaken';
 		return factsOf(found.agent, found.pane, snapshot);
 	};
 
@@ -471,7 +464,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		async liveSpaces(): Promise<LiveSpaces> {
-			const live = liveInnerSessions(runners.inner);
+			const live = await liveInnerSessions(send);
 			if (!live) {
 				return {kind: 'unavailable', reason: 'tmux did not list its sessions'};
 			}
@@ -489,10 +482,13 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			// pre-inner-socket run left on the default server is dropped and
 			// started again on the inner one.
 			const cleared = cleanupOrphanedOuterSessions(repo, runners.outer);
-			migrated = true;
-			startupListing = sharedSessionListingRunner(runners.inner);
-			const renamed = migrateLegacyAgentSessions(repo, startupListing);
-			return {kind: 'done', changed: cleared + renamed};
+			const listing = sharedSessionListingRunner(runners.inner);
+			startupListing = listing;
+			const renaming = listKnownRepos().then(known =>
+				migrateLegacyAgentSessions(repo, listing, known),
+			);
+			migration = renaming;
+			return {kind: 'done', changed: cleared + (await renaming)};
 		},
 
 		async reap(repo, keep): Promise<MaintenanceOutcome> {
@@ -527,12 +523,13 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 					{names, keys: keep},
 					repo,
 					runner,
+					await listKnownRepos(),
 				),
 			};
 		},
 
 		async capture(space, lines): Promise<Capture> {
-			const target = typingTarget(space);
+			const target = await typingTarget(space);
 			if (!target) return {kind: 'no-session'};
 			return readAgentWindow(send, target, lines, sleep);
 		},
@@ -584,7 +581,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 				place.pane,
 				'#{session_name}',
 			]);
-			if (shown.error) {
+			if (shown.status === null) {
 				return {kind: 'unavailable', reason: tmuxFailure(shown)};
 			}
 
@@ -614,7 +611,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		textEntry: {
 			mode: 'paste',
 			async paste(space, text) {
-				const target = typingTarget(space);
+				const target = await typingTarget(space);
 				return target
 					? pasteIntoPane(send, target, text)
 					: {kind: 'no-session'};
@@ -622,7 +619,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		async submitText(space, text) {
-			const target = typingTarget(space);
+			const target = await typingTarget(space);
 			if (!target) return {kind: 'no-session'};
 			const pasted = await pasteIntoPane(send, target, text);
 			if (pasted.kind !== 'pasted') return pasted;
@@ -630,7 +627,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		},
 
 		async press(space, keys) {
-			const target = typingTarget(space);
+			const target = await typingTarget(space);
 			return target ? pressInPane(send, target, keys) : {kind: 'no-session'};
 		},
 
@@ -638,10 +635,6 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 
 		sendLeaseMs: TMUX_SEND_LEASE_MS,
 
-		companionPanes: tmuxCompanionPanes({
-			identities,
-			run: send,
-			inner: runners.inner,
-		}),
+		companionPanes: tmuxCompanionPanes({identities, run: send}),
 	};
 }

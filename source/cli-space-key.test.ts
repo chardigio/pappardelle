@@ -12,40 +12,44 @@ const invalid: ConfigLoad = {
 	kind: 'invalid',
 	errors: ['agent_profiles.opus.model: must be a string'],
 };
-const noBeadsPrefix = () => undefined;
+const noBeadsPrefix = async () => undefined;
 
-test('a bare number takes the configured team prefix', () => {
-	expect(cliSpaceKey('42', valid, 'linear', noBeadsPrefix)).toStrictEqual({
-		kind: 'key',
-		key: 'ABC-42',
-	});
+test('a bare number takes the configured team prefix', async () => {
+	expect(await cliSpaceKey('42', valid, 'linear', noBeadsPrefix)).toStrictEqual(
+		{
+			kind: 'key',
+			key: 'ABC-42',
+		},
+	);
 });
 
-test('a bare number is refused while the config is invalid', () => {
-	expect(cliSpaceKey('42', invalid, 'linear', noBeadsPrefix)).toStrictEqual({
+test('a bare number is refused while the config is invalid', async () => {
+	expect(
+		await cliSpaceKey('42', invalid, 'linear', noBeadsPrefix),
+	).toStrictEqual({
 		kind: 'invalid-config',
 		errors: ['agent_profiles.opus.model: must be a string'],
 	});
 });
 
-test('a full key still resolves while the config is invalid', () => {
-	expect(cliSpaceKey('abc-12', invalid, 'linear', noBeadsPrefix)).toStrictEqual(
-		{
-			kind: 'key',
-			key: 'ABC-12',
-		},
-	);
+test('a full key still resolves while the config is invalid', async () => {
 	expect(
-		cliSpaceKey('pap-a1b2', invalid, 'beads', noBeadsPrefix),
+		await cliSpaceKey('abc-12', invalid, 'linear', noBeadsPrefix),
+	).toStrictEqual({
+		kind: 'key',
+		key: 'ABC-12',
+	});
+	expect(
+		await cliSpaceKey('pap-a1b2', invalid, 'beads', noBeadsPrefix),
 	).toStrictEqual({
 		kind: 'key',
 		key: 'pap-a1b2',
 	});
 });
 
-test('without a config a bare number takes the built-in prefix', () => {
+test('without a config a bare number takes the built-in prefix', async () => {
 	expect(
-		cliSpaceKey('42', {kind: 'missing'}, 'linear', noBeadsPrefix),
+		await cliSpaceKey('42', {kind: 'missing'}, 'linear', noBeadsPrefix),
 	).toStrictEqual({
 		kind: 'key',
 		key: 'STA-42',

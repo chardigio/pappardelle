@@ -84,8 +84,11 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
  * agent changes its companion constantly to show its work, the supervision
  * tools because watching other spaces means calling them in a loop,
  * space_message because agents coordinate through it and every message
- * arrives tagged with its sender, and agent_profiles_list because it only
- * reads the config. companion_run,
+ * arrives tagged with its sender, agent_profiles_list because it only
+ * reads the config, and space_open and space_close because a space that runs
+ * a station opens and closes its child spaces as the work goes, with nobody
+ * at its prompt, and space_line_cook because it changes only how the space's
+ * own agent launches. companion_run,
  * companion_type and companion_press_keys can run any shell line in a pane,
  * so this gives an agent Bash's power without a Bash prompt; the companion
  * workflow was judged worth that. space_answer stays safe unprompted because
@@ -120,7 +123,10 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_schedule',
 	'space_schedules',
 	'space_unschedule',
+	'space_open',
+	'space_line_cook',
 	'agent_profiles_list',
+	'space_close',
 	'tui_panes',
 	'tui_focus_log',
 ] as const;
@@ -466,7 +472,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.array(z.string())
 				.optional()
 				.describe(
-					'Spaces to watch. Defaults to every space with an agent except your own',
+					'Spaces to watch. Defaults to your station: your open child spaces, or for the main checkout every space with no open parent',
 				),
 			until: z
 				.array(z.enum(WATCH_TARGETS as [WatchTarget, ...WatchTarget[]]))
@@ -642,7 +648,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_open',
 		description:
-			'Open a space, or reopen one whose session is gone, and save it on the board. An issue key opens or resumes that issue. A description files a new issue, and the output names its key: never rerun one, since a rerun files a duplicate. A failure means setup or registration failed; if setup finished, the worktree may exist without showing on the board',
+			"Open a space, or reopen one whose session is gone, and save it on the board. An issue key opens or resumes that issue. A description files a new issue, and the output names its key: never rerun one, since a rerun files a duplicate. With parent, the issue opens as a child space: its branch starts from the parent's, and the parent alone answers its prompts. A failure means the open was refused, or setup or registration failed; if setup finished, the worktree may exist without showing on the board",
 		inputSchema: {
 			input: z
 				.string()
@@ -665,7 +671,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.string()
 				.optional()
 				.describe(
-					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran. Not applied when the space's agent is already running",
+					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran, and a new line cook opens on line_cook.agent_profile. Not applied when the space's agent is already running",
 				),
 			wait: z
 				.boolean()
@@ -673,10 +679,35 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.describe(
 					"Wait up to 60s for the space's agent to start, and fail if it isn't confirmed. Set it before space_send to a space you just reopened: a failed launch leaves a shell in the pane, which would run the text as a command. Confirmations come from Claude hooks or native OSC program status (Codex, OpenCode, agy, Pi); agents without either never confirm",
 				),
+			parent: z
+				.string()
+				.optional()
+				.describe(
+					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker",
+				),
+			line_cook: z
+				.boolean()
+				.optional()
+				.describe(
+					'Mark the space a line cook, whose agent coordinates its issue through child spaces. An epic first opened in sous-chef mode is one without it',
+				),
 		},
-		toCli: ({input, resume, profile, agent_profile, wait}) => ({
+		toCli: ({
+			input,
+			resume,
+			profile,
+			agent_profile,
+			wait,
+			parent,
+			line_cook,
+		}) => ({
 			args: [
-				...flags({profile, 'agent-profile': agent_profile}),
+				...flags({
+					profile,
+					'agent-profile': agent_profile,
+					parent: parent?.trim() || undefined,
+				}),
+				...(line_cook ? ['--line-cook'] : []),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),
 				...(wait ? ['--wait'] : []),
 				'--yes',
@@ -684,6 +715,13 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				input,
 			],
 		}),
+	}),
+	defineTool({
+		name: 'space_line_cook',
+		description:
+			"Mark a space a line cook, whose agent coordinates its issue through child spaces: from then on its agent opens on the /line-cook flow at every launch. Marks your own space unless key names another, which only the sous-chef may. The main checkout and a child space can't be one",
+		inputSchema: {key: key.optional()},
+		toCli: ({key}) => ({args: ['line-cook', ...(key ? [key] : [])]}),
 	}),
 	defineTool({
 		name: 'agent_profiles_list',

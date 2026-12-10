@@ -37,6 +37,11 @@ interface Props {
 	/** Replaces the y/n hint, for a dialog that adds keys of its own. */
 	hint?: ReactNode;
 	/**
+	 * Draw the blank rows between sections; a dialog that knows it has no room
+	 * for them all leaves them out together. On by default.
+	 */
+	hasGaps?: boolean;
+	/**
 	 * The confirmed action removes something: closing or deleting a space, or
 	 * discarding work. Only these get the red frame, so it keeps meaning
 	 * "careful" instead of marking every question.
@@ -54,6 +59,7 @@ export default function ConfirmDialog({
 	isFullHeight,
 	children,
 	hint,
+	hasGaps = true,
 	isDestructive,
 }: Props) {
 	// Snapshot the dialog's text when entering processing state. The parent's
@@ -147,14 +153,14 @@ export default function ConfirmDialog({
 					{shown.title}
 				</text>
 			</box>
-			<Gap />
+			{hasGaps && <Gap />}
 
 			<box flexDirection="row" flexShrink={0}>
 				<text fg={terminalColor()} flexShrink={1}>
 					{shown.message}
 				</text>
 			</box>
-			<Gap />
+			{hasGaps && <Gap />}
 
 			{children}
 
@@ -163,7 +169,7 @@ export default function ConfirmDialog({
 					<box flexDirection="row" flexShrink={0}>
 						<text {...dimText()}>{shown.detail}</text>
 					</box>
-					<Gap />
+					{hasGaps && <Gap />}
 				</>
 			)}
 

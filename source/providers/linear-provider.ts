@@ -1,16 +1,15 @@
 // Linear issue tracker provider — wraps linctl CLI
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import type {
+	IssueLineage,
+	IssueLineageLookup,
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerProviderName,
 } from './types.ts';
-
-const execFileAsync = promisify(execFile);
 
 const log = createLogger('linear-provider');
 const CACHE_TTL_MS = 60_000; // 60 seconds
@@ -48,28 +47,33 @@ function parseLinearIssue(raw: Record<string, unknown>): TrackerIssue {
 
 	return issue;
 }
+
+/**
+ * Linear has no epic type: an issue with sub-issues is the epic. JSON with no
+ * `children` list can't say either way, so it has no answer.
+ */
+export function linearLineage(
+	raw: Record<string, unknown>,
+): IssueLineage | null {
+	const children = (raw['children'] as {nodes?: unknown} | null | undefined)
+		?.nodes;
+	if (!Array.isArray(children)) return null;
+	const parent = (raw['parent'] as {identifier?: unknown} | null | undefined)
+		?.identifier;
+	return {
+		kind: children.length > 0 ? 'epic' : 'issue',
+		parent: typeof parent === 'string' ? parent : null,
+	};
+}
+
 export const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 500;
-
-export function isEnoent(err: unknown): boolean {
-	return (
-		err instanceof Error &&
-		'code' in err &&
-		(err as NodeJS.ErrnoException).code === 'ENOENT'
-	);
-}
-
-async function defaultSleep(ms: number): Promise<void> {
-	return new Promise(resolve => {
-		setTimeout(resolve, ms);
-	});
-}
 
 export type CliExecutor = (
 	command: string,
 	args: string[],
-	options: {encoding: BufferEncoding; timeout: number},
-) => Promise<string>;
+	options: {timeoutMs: number},
+) => Promise<ProcessOutcome>;
 
 export type SleepFn = (ms: number) => Promise<void>;
 
@@ -111,15 +115,57 @@ export class LinearProvider implements IssueTrackerProvider {
 		stateColorCache?: StateColorCache,
 		graphql?: LinearGraphQLClient,
 	) {
-		this.execCli =
-			execCli ??
-			(async (cmd, args, opts) => {
-				const {stdout} = await execFileAsync(cmd, args, opts);
-				return stdout;
-			});
-		this.sleepFn = sleepFn ?? defaultSleep;
+		this.execCli = execCli ?? runProcess;
+		this.sleepFn = sleepFn ?? Bun.sleep;
 		this.stateColors = stateColorCache ?? new StateColorCache();
 		this.graphql = graphql;
+	}
+
+	/**
+	 * Undefined when linctl isn't installed, once `missingWarning` is logged
+	 * and linctl calls are disabled. Any other failure throws a ProcessError.
+	 */
+	private async runLinctl(
+		args: string[],
+		timeoutMs: number,
+		missingWarning: string,
+	): Promise<string | undefined> {
+		const outcome = await this.execCli('linctl', args, {timeoutMs});
+		if (outcome.kind === 'not-found') {
+			this.linctlMissing = true;
+			log.warn(missingWarning);
+			return undefined;
+		}
+
+		return stdoutOf('linctl', args, outcome);
+	}
+
+	/**
+	 * One issue as `linctl issue get` prints it, or undefined when linctl
+	 * isn't installed. Throws once the retries are spent.
+	 */
+	private async readIssue(
+		issueKey: string,
+		missingWarning: string,
+	): Promise<Record<string, unknown> | undefined> {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				const output = await this.runLinctl(
+					['issue', 'get', issueKey, '--json'],
+					10_000,
+					missingWarning,
+				);
+				return output === undefined
+					? undefined
+					: (JSON.parse(output) as Record<string, unknown>);
+			} catch (err) {
+				if (attempt === MAX_RETRIES) throw err;
+				log.debug(
+					`linctl issue get ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
+				);
+				await this.sleepFn(RETRY_DELAY_MS);
+			}
+		}
 	}
 
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
@@ -139,46 +185,47 @@ export class LinearProvider implements IssueTrackerProvider {
 			return cached.issue;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				const output = await this.execCli(
-					'linctl',
-					['issue', 'get', issueKey, '--json'],
-					{encoding: 'utf-8', timeout: 10_000},
-				);
-				const raw = JSON.parse(output) as Record<string, unknown>;
+		try {
+			const raw = await this.readIssue(
+				issueKey,
+				'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
+			);
+			if (raw) {
 				const issue = parseLinearIssue(raw);
 				this.issueCache.set(issueKey, {issue, timestamp: Date.now()});
 				this.stateColors.update(issue.state.name, issue.state.color);
 				log.debug(`Fetched issue ${issueKey}: ${issue.title}`);
 				return issue;
-			} catch (err) {
-				if (isEnoent(err)) {
-					this.linctlMissing = true;
-					log.warn(
-						'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
-					);
-					this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
-					return null;
-				}
-
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Fetch issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
 			}
+		} catch (err) {
+			log.warn(
+				`Failed to fetch issue ${issueKey} after ${MAX_RETRIES} attempts`,
+				sanitizeSubprocessError(err),
+			);
 		}
 
-		log.warn(
-			`Failed to fetch issue ${issueKey} after ${MAX_RETRIES} attempts`,
-			sanitizeSubprocessError(lastError),
-		);
 		this.issueCache.set(issueKey, {issue: null, timestamp: Date.now()});
 		return null;
+	}
+
+	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
+		try {
+			const raw = await this.readIssue(
+				issueKey,
+				'linctl binary not found on PATH — Linear lineage reading disabled. Install linctl or check your PATH.',
+			);
+			if (!raw) return {kind: 'unavailable'};
+			const lineage = linearLineage(raw);
+			if (lineage) return {kind: 'lineage', lineage};
+			log.warn(`linctl listed no children for ${issueKey}`);
+		} catch (err) {
+			log.warn(
+				`Failed to read the lineage of issue ${issueKey}`,
+				sanitizeSubprocessError(err),
+			);
+		}
+
+		return {kind: 'unavailable'};
 	}
 
 	async getIssues(
@@ -284,11 +331,13 @@ export class LinearProvider implements IssueTrackerProvider {
 				`Watchlist query: linctl issue list${assignee ? ` --assignee ${assignee}` : ''} --state "${status}"`,
 			);
 			try {
-				const output = await this.execCli(
-					'linctl',
+				const output = await this.runLinctl(
 					['issue', 'list', ...assigneeArgs, '--state', status, '--json'],
-					{encoding: 'utf-8', timeout: 15_000},
+					15_000,
+					'linctl binary not found on PATH — Linear issue listing disabled.',
 				);
+				if (output === undefined) return [];
+
 				const parsed = JSON.parse(output) as unknown;
 				const rawList = Array.isArray(parsed)
 					? (parsed as Array<Record<string, unknown>>)
@@ -307,14 +356,6 @@ export class LinearProvider implements IssueTrackerProvider {
 					}
 				}
 			} catch (err) {
-				if (isEnoent(err)) {
-					this.linctlMissing = true;
-					log.warn(
-						'linctl binary not found on PATH — Linear issue listing disabled.',
-					);
-					return [];
-				}
-
 				log.warn(
 					`Failed to list issues for status "${status}"`,
 					sanitizeSubprocessError(err),
@@ -341,21 +382,13 @@ export class LinearProvider implements IssueTrackerProvider {
 		let lastError: unknown;
 		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
 			try {
-				await this.execCli(
-					'linctl',
+				const posted = await this.runLinctl(
 					['comment', 'create', issueKey, '--body', body],
-					{encoding: 'utf-8', timeout: 30_000},
+					30_000,
+					'linctl binary not found on PATH — Linear comment posting disabled.',
 				);
-				return true;
+				return posted !== undefined;
 			} catch (err) {
-				if (isEnoent(err)) {
-					this.linctlMissing = true;
-					log.warn(
-						'linctl binary not found on PATH — Linear comment posting disabled.',
-					);
-					return false;
-				}
-
 				lastError = err;
 				if (attempt < MAX_RETRIES) {
 					log.debug(

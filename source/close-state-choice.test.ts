@@ -5,6 +5,9 @@ import {
 	buildStateChoices,
 	choiceKey,
 	choiceLabel,
+	closeChildRow,
+	closeChildRows,
+	closeSpaceContent,
 	cycleChoice,
 	defaultChoiceKey,
 	type StateChoice,
@@ -138,4 +141,70 @@ test('the current status is offered only as Leave', () => {
 		'Deferred',
 		'Leave as In Progress',
 	]);
+});
+
+test('closing a space with no children asks about it alone', () => {
+	expect(closeSpaceContent('STA-1', [])).toMatchObject({
+		message: 'Close space STA-1?',
+		detail: 'The worktree and git branch will remain on disk.',
+		processingMessage: 'Closing space STA-1…',
+	});
+});
+
+test('closing a parent says how many child spaces close with it', () => {
+	const child = (key: string) => ({key, title: 'Export the invoices'});
+	expect(closeSpaceContent('STA-1', [child('STA-2')])).toMatchObject({
+		message: 'Close space STA-1 and its 1 child space?',
+		detail: 'The worktrees and branches will remain on disk.',
+		processingMessage: 'Closing space STA-1 and its 1 child space…',
+	});
+	expect(
+		closeSpaceContent(
+			'STA-1',
+			['STA-2', 'STA-3', 'STA-4'].map(key => child(key)),
+		),
+	).toMatchObject({
+		message: 'Close space STA-1 and its 3 child spaces?',
+		processingMessage: 'Closing space STA-1 and its 3 child spaces…',
+	});
+});
+
+test("a child space's row is its key and title, the title cut to the row as the rail cuts one", () => {
+	expect(
+		closeChildRow({key: 'STA-2', title: 'Export the invoices'}, 40, 'unicode'),
+	).toBe('STA-2 Export the invoices');
+	expect(
+		closeChildRow({key: 'STA-2', title: 'Export the invoices'}, 16, 'unicode'),
+	).toBe('STA-2 Export th…');
+	// ✨ is two cells wide, so one fewer fits than its length says.
+	expect(
+		closeChildRow({key: 'STA-2', title: '✨✨✨✨✨✨'}, 16, 'unicode'),
+	).toBe('STA-2 ✨✨✨✨…');
+});
+
+test('a child space with no title, or no room for one, has its key alone', () => {
+	expect(closeChildRow({key: 'STA-2', title: null}, 40, 'unicode')).toBe(
+		'STA-2',
+	);
+	expect(closeChildRow({key: 'STA-2', title: ''}, 40, 'unicode')).toBe('STA-2');
+	expect(
+		closeChildRow({key: 'STA-2', title: 'Export the invoices'}, 6, 'unicode'),
+	).toBe('STA-2');
+});
+
+test('every child space has a row when the rows are there', () => {
+	expect(closeChildRows(3, 3)).toStrictEqual({kind: 'all'});
+	expect(closeChildRows(8, 3)).toStrictEqual({kind: 'all'});
+	expect(closeChildRows(0, 0)).toStrictEqual({kind: 'all'});
+});
+
+test('child spaces that do not fit give their last row to a count of the rest', () => {
+	expect(closeChildRows(5, 9)).toStrictEqual({kind: 'some', shown: 4, more: 5});
+	expect(closeChildRows(2, 3)).toStrictEqual({kind: 'some', shown: 1, more: 2});
+	expect(closeChildRows(1, 2)).toStrictEqual({kind: 'some', shown: 0, more: 2});
+});
+
+test('with no row to spare no child space is listed', () => {
+	expect(closeChildRows(0, 2)).toStrictEqual({kind: 'none'});
+	expect(closeChildRows(-1, 2)).toStrictEqual({kind: 'none'});
 });

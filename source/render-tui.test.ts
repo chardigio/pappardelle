@@ -8,7 +8,6 @@ import {
 	getLogDir,
 	isCaughtBoundaryReport,
 } from './logger.ts';
-import {pathToFileURL} from 'node:url';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import React from 'react';
@@ -261,8 +260,10 @@ test('Ctrl+C runs the quit handler instead of only destroying the renderer', asy
 });
 
 test('the first of SIGINT, SIGTERM or SIGHUP quits once, and a later one cannot end teardown early', () => {
-	const loggerUrl = pathToFileURL(path.resolve('source/logger.ts')).href;
-	const moduleUrl = pathToFileURL(path.resolve('source/render-tui.ts')).href;
+	const loggerUrl = Bun.pathToFileURL(path.resolve('source/logger.ts')).href;
+	const moduleUrl = Bun.pathToFileURL(
+		path.resolve('source/render-tui.ts'),
+	).href;
 	const home = mkdtempSync(path.join(tmpdir(), 'pappardelle-home-'));
 	teardown(() => {
 		rmSync(home, {recursive: true, force: true});

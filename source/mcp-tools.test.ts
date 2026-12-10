@@ -15,7 +15,7 @@ import {AUTO_APPROVED_TOOLS, MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {runSpaceCommand} from './space-command.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {encodeCursor} from './space-watch.ts';
-import {parseSuperviseArgs} from './supervise-args.ts';
+import {parseSuperviseArgs, superviseHelp} from './supervise-args.ts';
 
 function call(
 	name: string,
@@ -155,7 +155,7 @@ test('spaces_list and space_read ask for JSON', () => {
 test('space_get maps onto space get, and all onto space list', async () => {
 	const outputs: string[] = [];
 	const errors: string[] = [];
-	const state = testState();
+	const state = await testState();
 	await state.daos.spaceIdentities.record(
 		newSpaceIdentity({
 			repo: state.repo,
@@ -176,13 +176,14 @@ test('space_get maps onto space get, and all onto space list', async () => {
 			daos: () => state.daos,
 			env: {PAPPARDELLE_SPACE: 'STA-1'},
 			cwd: '/',
-			backend: () =>
+			backend: async () =>
 				tmuxBackendOver(state.daos.spaceIdentities, () => ({
 					status: 1,
 					stdout: '',
 				})),
 			gitBranch: async () => null,
-			resolveKey: raw => raw,
+			resolveKey: async raw => raw,
+			config: async () => ({kind: 'missing'}),
 			out: text => outputs.push(text),
 			err: text => errors.push(text),
 		});
@@ -216,17 +217,41 @@ test('space_open passes agent_profile to the CLI as --agent-profile', () => {
 	);
 });
 
-test('agent_profiles_list maps onto agent-profile list as JSON', () => {
+test('space_open passes parent and line_cook to the CLI as --parent and --line-cook', () => {
+	const child = cli('space_open', {input: 'STA-2', parent: 'STA-1'});
+	expect(child.positional).toStrictEqual(['STA-2']);
+	expect(child.flags.parent).toBe('STA-1');
+	expect(child.flags.lineCook).toBe(undefined);
+	const lineCook = cli('space_open', {input: 'STA-1', line_cook: true});
+	expect(lineCook.positional).toStrictEqual(['STA-1']);
+	expect(lineCook.flags.parent).toBe(undefined);
+	expect(lineCook.flags.lineCook).toBe(true);
+	// Agents send "" for an optional string they mean to leave out.
+	for (const parent of ['', '  '])
+		expect(cli('space_open', {input: 'STA-2', parent}).flags.parent).toBe(
+			undefined,
+		);
+});
+
+test('space_line_cook marks the named space, or the calling one when none is named', () => {
+	expect(cli('space_line_cook', {key: 'STA-1'}).positional).toStrictEqual([
+		'line-cook',
+		'STA-1',
+	]);
+	expect(cli('space_line_cook', {}).positional).toStrictEqual(['line-cook']);
+});
+
+test('agent_profiles_list maps onto agent-profile list as JSON', async () => {
 	const [verb, ...argv] = call('agent_profiles_list', {}).args;
 	expect(verb).toBe('agent-profile');
 	const out: string[] = [];
 	const errors: string[] = [];
-	const code = runAgentProfileCommand(argv, {
-		loadConfig: () =>
+	const code = await runAgentProfileCommand(argv, {
+		loadConfig: async () =>
 			({
 				agent_profiles: {codex: {command: 'codex'}},
 			}) as unknown as PappardelleConfig,
-		loadSources: () => ({codex: ['.pappardelle.yml']}),
+		loadSources: async () => ({codex: ['.pappardelle.yml']}),
 		out: text => out.push(text),
 		err: text => errors.push(text),
 	});
@@ -301,6 +326,17 @@ test('space_press_keys and space_answer refuse a name that is no key, naming the
 	}
 });
 
+test("a watch with no keys is described as covering the caller's station, to an agent and in the CLI help", () => {
+	const tool = MCP_TOOLS.find(candidate => candidate.name === 'space_watch')!;
+	const keys = (tool.inputSchema as {keys: z.ZodType}).keys.description ?? '';
+	const help = superviseHelp.replaceAll(/\s+/g, ' ');
+	for (const text of [keys, help]) {
+		expect(text).toContain('open child spaces');
+		expect(text).toContain('every space with no open parent');
+		expect(text).not.toContain('every space with an agent');
+	}
+});
+
 test('space_open keeps a description that starts with a dash as the input', () => {
 	const {positional, flags} = cli('space_open', {
 		input: '-fix the login',
@@ -370,8 +406,6 @@ const ASKS_FIRST = new Set([
 	'space_read',
 	'space_highlight',
 	'space_press_keys',
-	'space_open',
-	'space_close',
 	'link_pr',
 	'tui_restart',
 	// Approving a hold is the chef's word, so its prompt is where they give it.

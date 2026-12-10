@@ -4,12 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {readStatus, tmuxBackendOver} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	testState,
 	writeClaudeStatus,
@@ -17,6 +19,7 @@ import {
 	recordAgentSessions,
 } from '../test/helpers/state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
+import type {ConfigLoad} from './config.ts';
 import {createBackend, readBackendEnv} from './backends.ts';
 import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {
@@ -100,7 +103,9 @@ function fakeTmux(panes: Pane[] = []) {
 }
 
 /** Stores whose spaces live where idow puts them under HOME. */
-function stateOf(options: Parameters<typeof testState>[0] = {}): TestState {
+async function stateOf(
+	options: Parameters<typeof testState>[0] = {},
+): Promise<TestState> {
 	return testState({home: HOME, mainRoot: () => MAIN_ROOT, ...options});
 }
 
@@ -146,11 +151,12 @@ function deps(
 		daos: () => state.daos,
 		env: {},
 		cwd: '/',
-		backend: () =>
+		backend: async () =>
 			tmuxBackendOver(state.daos.spaceIdentities, runner, readSnapshot),
 		gitBranch: async directory =>
 			directory === MAIN_ROOT ? 'master' : path.basename(directory),
-		resolveKey: raw => raw,
+		resolveKey: async raw => raw,
+		config: async () => ({kind: 'missing'}),
 		out: text => out.push(text),
 		err: text => err.push(text),
 		...rest,
@@ -238,7 +244,7 @@ async function history(state: TestState): Promise<void> {
 }
 
 test('get and list report one history as the stores hold it', async () => {
-	const state = stateOf({clock: CLOCK});
+	const state = await stateOf({clock: CLOCK});
 	await history(state);
 	const tmux = fakeTmux([
 		{session: 'agent-repo-STA-2', id: '%3', current: true},
@@ -277,7 +283,7 @@ test('get and list report one history as the stores hold it', async () => {
 
 test('list reads the panes of every space in the same tmux calls as one space', async () => {
 	const listPanes = async (keys: string[]) => {
-		const state = stateOf();
+		const state = await stateOf();
 		for (const key of ['main', ...keys]) await openSpace(state, key);
 		const tmux = fakeTmux(
 			keys.flatMap((key, index) => [
@@ -312,7 +318,7 @@ test('list reads the panes of every space in the same tmux calls as one space', 
 });
 
 test('session names and targets encode dots and underscores, and name main', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	for (const key of ['a.b_c', 'bd-a3f8e9.1']) await openSpace(state, key);
 	const tmuxOf = async (key: string) => {
 		const {stdout} = await run(['get', key, '--field', 'tmux'], deps(state));
@@ -337,7 +343,9 @@ test('session names and targets encode dots and underscores, and name main', asy
 });
 
 test('a socket path is passed with -S', async () => {
-	const state = stateOf({env: {PAPPARDELLE_TMUX_SOCKET: '/tmp/inner.sock'}});
+	const state = await stateOf({
+		env: {PAPPARDELLE_TMUX_SOCKET: '/tmp/inner.sock'},
+	});
 	await openSpace(state, 'STA-1', {socket: '/tmp/inner.sock'});
 	const result = await run(
 		['get', 'STA-1', '--field', 'tmux.socketFlag', '--field', 'tmux.socket'],
@@ -348,6 +356,213 @@ test('a socket path is passed with -S', async () => {
 		'tmux.socket': '/tmp/inner.sock',
 	});
 });
+
+storeTest(
+	'a child names its parent while the parent is open, and nothing once it closes',
+	async state => {
+		await openSpace(state, 'STA-1');
+		await openSpace(state, 'STA-2');
+		await state.daos.spaceParents.record({
+			key: 'STA-2',
+			parent: 'STA-1',
+			baseBranch: 'STA-1',
+		});
+		const parent = async (key: string) => {
+			const result = await run(['get', key, '--field', 'parent'], deps(state));
+			return result.stdout;
+		};
+
+		expect(await parent('STA-2')).toBe('STA-1');
+		expect(await parent('STA-1')).toBe('');
+		await state.daos.registry.remove('STA-1');
+		expect(await parent('STA-2')).toBe('');
+	},
+);
+
+storeTest(
+	"space list names each child's parent from one reading of the stations",
+	async state => {
+		for (const key of ['STA-1', 'STA-2', 'STA-3']) await openSpace(state, key);
+		for (const key of ['STA-2', 'STA-3'])
+			await state.daos.spaceParents.record({
+				key,
+				parent: 'STA-1',
+				baseBranch: 'STA-1',
+			});
+		const {spaceParents} = state.daos;
+		let reads = 0;
+		const daos = (): SpaceDaos => ({
+			...state.daos,
+			spaceParents: Object.assign(
+				Object.create(spaceParents) as typeof spaceParents,
+				{
+					list() {
+						reads++;
+						return spaceParents.list();
+					},
+				},
+			),
+		});
+
+		const list = await run(['list', '--json'], deps(state, {daos}));
+		expect(
+			(
+				JSON.parse(list.stdout) as Array<{key: string; parent: string | null}>
+			).map(({key, parent}) => [key, parent]),
+		).toStrictEqual([
+			['main', null],
+			['STA-3', 'STA-1'],
+			['STA-2', 'STA-1'],
+			['STA-1', null],
+		]);
+		expect(reads).toBe(1);
+	},
+);
+
+const NO_CONFIG: ConfigLoad = {kind: 'missing'};
+
+/** `key`'s role and launch prompt, as `space get` prints them under `load`. */
+async function launchFields(
+	state: TestState,
+	key: string,
+	load = NO_CONFIG,
+): Promise<unknown> {
+	const result = await run(
+		['get', key, '--field', 'role', '--field', 'launchPrompt'],
+		deps(state, {config: async () => load}),
+	);
+	return JSON.parse(result.stdout);
+}
+
+const valid = (config: Parameters<typeof testConfig>[0]): ConfigLoad => ({
+	kind: 'valid',
+	config: testConfig(config),
+});
+
+storeTest(
+	'a space says what it is and the prompt that launches it: only the sous-chef and a line cook open on a skill',
+	async state => {
+		for (const key of ['main', 'STA-1', 'STA-2', 'STA-3'])
+			await openSpace(state, key);
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		await state.daos.spaceParents.record({
+			key: 'STA-2',
+			parent: 'STA-1',
+			baseBranch: 'STA-1',
+		});
+		const sousChefMode = valid({sous_chef: {enabled: true}});
+
+		expect(await launchFields(state, 'main', sousChefMode)).toStrictEqual({
+			role: 'sous-chef',
+			launchPrompt: '/sous-chef',
+		});
+		expect(await launchFields(state, 'main')).toStrictEqual({
+			role: 'worker',
+			launchPrompt: null,
+		});
+		expect(await launchFields(state, 'STA-1', sousChefMode)).toStrictEqual({
+			role: 'line-cook',
+			launchPrompt: '/line-cook',
+		});
+		expect(await launchFields(state, 'STA-2', sousChefMode)).toStrictEqual({
+			role: 'child',
+			launchPrompt: null,
+		});
+		expect(await launchFields(state, 'STA-3', sousChefMode)).toStrictEqual({
+			role: 'worker',
+			launchPrompt: null,
+		});
+	},
+);
+
+storeTest(
+	"a line cook's launch prompt is written the way its agent takes a skill, and an agent that takes no first prompt has none",
+	async state => {
+		await openSpace(state, 'STA-1');
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		const on = (command: string) =>
+			launchFields(
+				state,
+				'STA-1',
+				valid({agent_profile: 'a', agent_profiles: {a: {command}}}),
+			);
+
+		expect(await on('codex')).toStrictEqual({
+			role: 'line-cook',
+			launchPrompt: '$line-cook',
+		});
+		expect(await on('pi')).toStrictEqual({
+			role: 'line-cook',
+			launchPrompt: null,
+		});
+	},
+);
+
+// idow asks before it records the agent profile an open picked, so the
+// space's own would be the one the open replaces.
+storeTest(
+	"--agent-profile writes a line cook's launch prompt for the agent profile about to launch, and refuses a name config lacks",
+	async state => {
+		await openSpace(state, 'STA-1');
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		const promptOn = async (own: string, launched: string) =>
+			run(
+				[
+					'get',
+					'STA-1',
+					'--agent-profile',
+					launched,
+					'--field',
+					'launchPrompt',
+				],
+				deps(state, {
+					config: async () =>
+						valid({
+							agent_profile: own,
+							agent_profiles: {codex: {command: 'codex'}},
+						}),
+				}),
+			);
+
+		expect(await promptOn('codex', 'claude')).toMatchObject({
+			code: 0,
+			stdout: '/line-cook',
+		});
+		expect(await promptOn('claude', 'codex')).toMatchObject({
+			code: 0,
+			stdout: '$line-cook',
+		});
+		const unknown = await promptOn('claude', 'codx');
+		expect(unknown.code).toBe(2);
+		expect(unknown.stdout).toBe('');
+		expect(unknown.stderr).toContain(
+			'Unknown agent profile "codx". Agent profiles: claude, codex',
+		);
+	},
+);
+
+storeTest(
+	'an invalid config holds a launch prompt back, and a space whose role no config decides never reads it',
+	async state => {
+		await openSpace(state, 'STA-1');
+		await openSpace(state, 'STA-2');
+		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		expect(
+			await launchFields(state, 'STA-1', {kind: 'invalid', errors: ['bad']}),
+		).toStrictEqual({role: 'line-cook', launchPrompt: null});
+
+		expect(
+			await run(
+				['get', 'STA-2', '--field', 'role'],
+				deps(state, {
+					config() {
+						throw new Error('read the config');
+					},
+				}),
+			),
+		).toStrictEqual({code: 0, stdout: 'worker', stderr: ''});
+	},
+);
 
 storeTest(
 	'an unregistered key with a live agent session is starting',
@@ -364,7 +579,7 @@ storeTest(
 );
 
 test('an unregistered key with a live agent under herdr-core is starting, with no tmux fields', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	const session = sessionNamesFor('STA-5', state.repo).agent;
 	const {core} = await terminalCore([
 		{
@@ -375,7 +590,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 		},
 	]);
 	const backend = createBackend('herdr', {
-		env: readBackendEnv({}),
+		env: await readBackendEnv({}),
 		identities: state.daos.spaceIdentities,
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {
@@ -389,7 +604,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 	});
 	const result = await run(
 		['get', 'STA-5', '--field', 'phase', '--field', 'tmux', '--field', 'panes'],
-		deps(state, {backend: () => backend}),
+		deps(state, {backend: async () => backend}),
 	);
 	expect(JSON.parse(result.stdout)).toStrictEqual({
 		phase: 'starting',
@@ -399,10 +614,13 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 });
 
 test('a runtime that cannot be asked is said, and exits 4: the status is the hook record alone, and a key the registry lacks may be starting', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const unreachableBackend = deps(state, {
-		backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+		backend: async () => ({
+			runtime: unreachableHerdrRuntime(),
+			tmuxDetails: null,
+		}),
 	});
 
 	const got = await run(['get', 'STA-1', '--json'], unreachableBackend);
@@ -419,7 +637,10 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 	const unregistered = await run(
 		['get', 'STA-9'],
 		deps(state, {
-			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+			backend: async () => ({
+				runtime: unreachableHerdrRuntime(),
+				tmuxDetails: null,
+			}),
 		}),
 	);
 	expect(unregistered.code).toBe(4);
@@ -431,7 +652,10 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 	const listed = await run(
 		['list'],
 		deps(state, {
-			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+			backend: async () => ({
+				runtime: unreachableHerdrRuntime(),
+				tmuxDetails: null,
+			}),
 		}),
 	);
 	expect(listed.code).toBe(4);
@@ -442,7 +666,7 @@ test('a runtime that cannot be asked is said, and exits 4: the status is the hoo
 });
 
 test('a key that is not open but has stored state is closed, and one with neither is unknown', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceState.write('STA-7', {profile: 'dev'});
 	expect(
 		await run(['get', 'STA-7', '--field', 'phase'], deps(state)),
@@ -458,34 +682,35 @@ test('a key that is not open but has stored state is closed, and one with neithe
 });
 
 test('a typed key the stores lack is looked up again as Pappardelle resolves it', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-8');
 	const result = await run(
 		['get', '8', '--field', 'key'],
-		deps(state, {resolveKey: raw => `STA-${raw}`}),
+		deps(state, {resolveKey: async raw => `STA-${raw}`}),
 	);
 	expect(result).toStrictEqual({code: 0, stdout: 'STA-8', stderr: ''});
 });
 
 test('a typed key is resolved also when the runtime cannot say whether it as typed is starting', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-8');
 	const result = await run(
 		['get', '8', '--field', 'key'],
 		deps(state, {
-			resolveKey: raw => `STA-${raw}`,
-			backend: () => ({runtime: unreachableHerdrRuntime(), tmuxDetails: null}),
+			resolveKey: async raw => `STA-${raw}`,
+			backend: async () => ({
+				runtime: unreachableHerdrRuntime(),
+				tmuxDetails: null,
+			}),
 		}),
 	);
 	expect(result).toStrictEqual({code: 0, stdout: 'STA-8', stderr: ''});
 });
 
 test('a registry or state store that cannot be read exits 3, never 1', async () => {
-	const unreadableRegistry = stateOf();
-	fs.writeFileSync(
-		stateDbPath(unreadableRegistry.stateDir),
-		'not a database '.repeat(600),
-	);
+	const unreadableDir = tempDir('space-unreadable-');
+	fs.writeFileSync(stateDbPath(unreadableDir), 'not a database '.repeat(600));
+	const unreadableRegistry = await stateOf({stateDir: unreadableDir});
 	const get = await run(
 		['get', 'STA-1', '--field', 'profile'],
 		deps(unreadableRegistry),
@@ -494,7 +719,7 @@ test('a registry or state store that cannot be read exits 3, never 1', async () 
 	const list = await run(['list'], deps(unreadableRegistry));
 	expect(list.code).toBe(3);
 
-	const unreadableState = stateOf();
+	const unreadableState = await stateOf();
 	await openSpace(unreadableState, 'STA-1');
 	const result = await run(
 		['get', 'STA-1', '--field', 'profile'],
@@ -551,8 +776,8 @@ storeTest(
 );
 
 test('a space named by PAPPARDELLE_SPACE belongs to PAPPARDELLE_REPO, not the nested checkout', async () => {
-	const outer = stateOf({repo: 'repo'});
-	const nested = stateOf({repo: 'nested'});
+	const outer = await stateOf({repo: 'repo'});
+	const nested = await stateOf({repo: 'nested'});
 	await openSpace(outer, 'STA-1');
 	await outer.daos.spaceState.write('STA-1', {profile: 'dev'});
 	const result = await run(
@@ -578,7 +803,7 @@ test('with no key and no PAPPARDELLE_SPACE, the space is the worktree the caller
 		fs.mkdtempSync(path.join(os.tmpdir(), 'space-home-')),
 	);
 	teardown(() => fs.rmSync(home, {recursive: true, force: true}));
-	const state = stateOf({home});
+	const state = await stateOf({home});
 	const inside = path.join(home, '.worktrees', 'repo', 'STA-1', 'src');
 	fs.mkdirSync(inside, {recursive: true});
 	await openSpace(state, 'STA-1', {home});
@@ -596,7 +821,7 @@ test('with no key and no PAPPARDELLE_SPACE, the space is the worktree the caller
 });
 
 test('a space is reported under the names stored for it', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceIdentities.record({
 		repo: 'repo',
 		key: 'STA-1',
@@ -630,7 +855,7 @@ test('with no key, a worktree outside ~/.worktrees is found by its stored path',
 	teardown(() => fs.rmSync(root, {recursive: true, force: true}));
 	const worktree = path.join(root, 'checkouts', 'login');
 	fs.mkdirSync(path.join(worktree, 'src'), {recursive: true});
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceIdentities.record(
 		newSpaceIdentity({
 			repo: 'repo',
@@ -649,7 +874,7 @@ test('with no key, a worktree outside ~/.worktrees is found by its stored path',
 });
 
 test('a space closed before identities were stored has no names', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await state.daos.spaceState.write('STA-7', {profile: 'dev'});
 	const result = await run(['get', 'STA-7', '--json'], deps(state));
 	expect(JSON.parse(result.stdout)).toMatchObject({
@@ -661,7 +886,7 @@ test('a space closed before identities were stored has no names', async () => {
 });
 
 test('outside a git checkout, get with a key or PAPPARDELLE_SPACE and list exit 1 with one line', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const outside = {checkout: () => ({kind: 'not-in-a-repo'}) as const};
 	const expected = {
@@ -683,7 +908,7 @@ test('outside a git checkout, get with a key or PAPPARDELLE_SPACE and list exit 
 });
 
 test('--field prints strings bare, objects as JSON and null as an empty line', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	await state.daos.spaceState.write('STA-1', {profile: 'dev'});
 	recordSessions(state, 'STA-1', {claude: 'c-1'});
@@ -712,7 +937,7 @@ test('--field prints strings bare, objects as JSON and null as an empty line', a
 });
 
 test('--field outside the record is a usage error', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	for (const field of [
 		'bogus',
@@ -726,7 +951,7 @@ test('--field outside the record is a usage error', async () => {
 });
 
 test('a stored or tmux field starts no process', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const tmux = fakeTmux([{session: 'agent-repo-STA-1', id: '%1'}]);
 	let gitCalls = 0;
@@ -778,7 +1003,7 @@ function workingSnapshots(snapshotPanes: string[]): ProgramStatusDao['read'] {
 }
 
 test("status merges the hook's record with the snapshot of the session's pinned pane", async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const snapshotPanes: string[] = [];
 	const tmux = fakeTmux([
@@ -810,7 +1035,7 @@ test("status merges the hook's record with the snapshot of the session's pinned 
 });
 
 test('without a session there are no panes and only the hook status', async () => {
-	const state = stateOf();
+	const state = await stateOf();
 	await openSpace(state, 'STA-1');
 	const snapshotPanes: string[] = [];
 	const result = await run(
@@ -828,7 +1053,7 @@ test('without a session there are no panes and only the hook status', async () =
 });
 
 test("main's status is read under its key, without asking git for its branch", async () => {
-	const state = stateOf({repo: 'repo'});
+	const state = await stateOf({repo: 'repo'});
 	await openSpace(state, 'main');
 	await writeClaudeStatus(state, {
 		sessionId: 's',
@@ -862,10 +1087,18 @@ function cli() {
 	fs.mkdirSync(repo);
 	fs.mkdirSync(home);
 	fs.mkdirSync(path.join(install, 'scripts'), {recursive: true});
-	fs.copyFileSync(
-		path.join(projectRoot, 'scripts', 'builtin-agents.json'),
-		path.join(install, 'scripts', 'builtin-agents.json'),
-	);
+	// What source/ imports from scripts/, which a compiled build carries itself.
+	for (const imported of [
+		'builtin-agents.json',
+		'companion-rules.txt',
+		'messaging-rules.txt',
+		'report-to-rules.txt',
+		'line-cook-rules.txt',
+	])
+		fs.copyFileSync(
+			path.join(projectRoot, 'scripts', imported),
+			path.join(install, 'scripts', imported),
+		);
 	fs.cpSync(path.join(projectRoot, 'source'), path.join(install, 'source'), {
 		recursive: true,
 		filter: file => !file.endsWith('.test.ts') && !file.endsWith('.test.tsx'),

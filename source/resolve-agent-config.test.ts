@@ -600,7 +600,7 @@ profiles:
 	}
 });
 
-maybeMacro('renders the same rule flags as the TUI launcher', () => {
+maybeMacro('renders the same rule flags as the TUI launcher', async () => {
 	for (const command of ['codex', '/opt/bin/pi', 'claude', 'agy', 'opencode']) {
 		const {configPath, localConfigPath, cleanup} = setupConfigFiles(
 			`version: 1
@@ -616,7 +616,7 @@ profiles:
 		);
 		try {
 			const agentProfile = getAgentProfile(
-				loadConfigFromPaths({projectDir: path.dirname(configPath)}),
+				await loadConfigFromPaths({projectDir: path.dirname(configPath)}),
 			);
 			expect(runResolver(configPath, localConfigPath).agent_rules_flags).toBe(
 				agentRulesFlags(agentProfile.rulesArgs).trim(),
@@ -1028,27 +1028,30 @@ for (const [profile, expected] of [
 	],
 	['cleared', " --model 'claude-opus-5[1m]' --effort xhigh"],
 ] as const) {
-	maybeMacro(`launch flags for the ${profile} profile match the TUI`, () => {
-		const fixture = setupConfigFiles(LAUNCH_PARITY_CONFIG);
-		teardown(fixture.cleanup);
-		const config = loadConfigFromPaths({
-			projectDir: path.dirname(fixture.configPath),
-		});
-		const tsFlags = renderAgentLaunchFlags(
-			getAgentProfile(config, undefined, profile),
-		);
-		const result = runResolver(
-			fixture.configPath,
-			fixture.localConfigPath,
-			undefined,
-			profile,
-		);
-		const bashFlags = result.agent_launch_flags
-			? ` ${result.agent_launch_flags}`
-			: '';
-		expect(tsFlags).toBe(expected);
-		expect(bashFlags).toBe(expected);
-	});
+	maybeMacro(
+		`launch flags for the ${profile} profile match the TUI`,
+		async () => {
+			const fixture = setupConfigFiles(LAUNCH_PARITY_CONFIG);
+			teardown(fixture.cleanup);
+			const config = await loadConfigFromPaths({
+				projectDir: path.dirname(fixture.configPath),
+			});
+			const tsFlags = renderAgentLaunchFlags(
+				getAgentProfile(config, undefined, profile),
+			);
+			const result = runResolver(
+				fixture.configPath,
+				fixture.localConfigPath,
+				undefined,
+				profile,
+			);
+			const bashFlags = result.agent_launch_flags
+				? ` ${result.agent_launch_flags}`
+				: '';
+			expect(tsFlags).toBe(expected);
+			expect(bashFlags).toBe(expected);
+		},
+	);
 }
 
 maybeMacro('the deprecated claude.model and claude.effort are flagged', () => {
@@ -1163,7 +1166,7 @@ const AGENT_DEFAULTS_CASES: Record<string, AgentDefaultsCase> = {
 for (const [name, expected] of Object.entries(AGENT_DEFAULTS_CASES)) {
 	maybeMacro(
 		`built-in agent defaults: ${name} resolves the same in TS and bash`,
-		() => {
+		async () => {
 			const fixture = setupConfigFiles(
 				stringify({
 					version: 1,
@@ -1174,7 +1177,9 @@ for (const [name, expected] of Object.entries(AGENT_DEFAULTS_CASES)) {
 			);
 			teardown(fixture.cleanup);
 			const agentProfile = getAgentProfile(
-				loadConfigFromPaths({projectDir: path.dirname(fixture.configPath)}),
+				await loadConfigFromPaths({
+					projectDir: path.dirname(fixture.configPath),
+				}),
 			);
 			const result = runResolver(fixture.configPath, fixture.localConfigPath);
 
@@ -1195,7 +1200,7 @@ for (const [name, expected] of Object.entries(AGENT_DEFAULTS_CASES)) {
 
 maybeMacro(
 	'agy mode passes --mode only when set on the agent profile in both TS and bash',
-	() => {
+	async () => {
 		const fixture = setupConfigFiles(
 			`version: 1
 claude:
@@ -1227,7 +1232,7 @@ profiles:
 `,
 		);
 		teardown(fixture.cleanup);
-		const config = loadConfigFromPaths({
+		const config = await loadConfigFromPaths({
 			projectDir: path.dirname(fixture.configPath),
 		});
 
@@ -1322,7 +1327,7 @@ for (const [label, local] of [
 ] as const) {
 	maybeMacro(
 		`a merge key after explicit keys resolves per the YAML spec in ${label}`,
-		() => {
+		async () => {
 			const {configPath, localConfigPath, cleanup} = setupConfigFiles(
 				MERGE_KEY_AFTER_EXPLICIT,
 				local,
@@ -1331,7 +1336,7 @@ for (const [label, local] of [
 				const expected = {SHARED: 's', OVER: 'mine'};
 				expect(
 					getAgentProfile(
-						loadConfigFromPaths({projectDir: path.dirname(configPath)}),
+						await loadConfigFromPaths({projectDir: path.dirname(configPath)}),
 					).env,
 				).toStrictEqual(expected);
 				expect(

@@ -11,6 +11,7 @@ import {
 } from './providers/index.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {initTmuxState} from './tmux.ts';
 import {createLogger} from './logger.ts';
 
@@ -21,7 +22,10 @@ const log = createLogger('repo-bootstrap');
  * a fresh Bun process, so anything the TUI set up at startup is missing
  * there until this runs again.
  */
-export function bootstrapRepo(): {repoName: string; daos: StateDaos} {
+export async function bootstrapRepo(): Promise<{
+	repoName: string;
+	daos: StateDaos;
+}> {
 	// Load $REPO_ROOT/.envrc (plain `export KEY=VAL` lines) into process.env so
 	// per-repo Linear credentials and similar reach the providers even when
 	// pappardelle was launched from a shell or tmux server that didn't have
@@ -29,11 +33,12 @@ export function bootstrapRepo(): {repoName: string; daos: StateDaos} {
 	// bulk GraphQL fetch — which reads LINCTL_API_KEY from process.env — uses
 	// the right workspace's key instead of falling back to ~/.linctl-auth.json.
 	// Existing process.env values win; .envrc only fills gaps.
-	loadEnvrcIntoProcessEnv(getRepoRoot());
+	await loadEnvrcIntoProcessEnv(getRepoRoot());
 
 	// Initialize per-repo state directories so state is kept separate
 	// from other repos that may also use pappardelle.
 	const repoName = getRepoName();
+	await prepareStateDb();
 	const daosByRepo = stateDaosByRepo();
 	const daos = daosByRepo(repoName);
 	initTmuxState(daos);
@@ -54,7 +59,7 @@ export function bootstrapRepo(): {repoName: string; daos: StateDaos} {
 	// initialization succeeds even when unrelated config sections (e.g.
 	// profiles) have validation errors.
 	try {
-		const providerCfg = loadProviderConfigs();
+		const providerCfg = await loadProviderConfigs();
 		if (providerCfg.layerErrors.length > 0)
 			log.error(
 				`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(providerCfg.layerErrors)}`,

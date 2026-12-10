@@ -1,8 +1,9 @@
-import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {leaveStaleSocket} from '../test/helpers/stale-socket.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
 import {
@@ -23,6 +24,7 @@ import {
 	serveStatusDaemon,
 } from './status-daemon.ts';
 import {encodeMessage, type DaemonMessage} from './status-protocol.ts';
+import {readProcess} from './subprocess.ts';
 
 const isHook = (workspaceName: string) => (message: DaemonMessage) =>
 	message.type === 'hook' && message.state.workspaceName === workspaceName;
@@ -64,6 +66,32 @@ test('a line from a socket that closes without reading reaches a subscriber as a
 			},
 		);
 	});
+
+	await rail.received(isHook('repo-A'), 'the hook record');
+	expect(rail.messages.at(-1)).toStrictEqual({
+		type: 'hook',
+		state: hookState('repo-A'),
+	});
+});
+
+test('a hook event from the hooks’ Python sender reaches a subscriber', async () => {
+	const socketPath = testSocketPath();
+	await serveTestDaemon(socketPath);
+	const rail = await subscribeRaw(socketPath, 'repo');
+
+	const printed = await readProcess('python3', [
+		'-c',
+		[
+			'import json, sys',
+			'sys.path.insert(0, sys.argv[1])',
+			'from status_socket import send_status',
+			'print(send_status(sys.argv[2], json.loads(sys.argv[3])))',
+		].join('\n'),
+		path.join(import.meta.dir, '../plugins/pappardelle/hooks'),
+		socketPath,
+		JSON.stringify(hookState('repo-A')),
+	]);
+	expect(printed.trim()).toBe('True');
 
 	await rail.received(isHook('repo-A'), 'the hook record');
 	expect(rail.messages.at(-1)).toStrictEqual({
@@ -142,22 +170,7 @@ test('a second daemon started while the first is about to listen waits, then lea
 
 test('a socket file that a killed daemon left is replaced', async () => {
 	const socketPath = testSocketPath();
-	const killed = spawn(
-		process.execPath,
-		[
-			'-e',
-			`require('node:net').createServer().listen(process.argv[1], () => console.log('listening'))`,
-			socketPath,
-		],
-		{stdio: ['ignore', 'pipe', 'inherit']},
-	);
-	await new Promise(resolve => {
-		killed.stdout.once('data', resolve);
-	});
-	killed.kill('SIGKILL');
-	await new Promise(resolve => {
-		killed.once('exit', resolve);
-	});
+	await leaveStaleSocket(socketPath);
 	expect(fs.existsSync(socketPath)).toBe(true);
 	expect(await refused(socketPath)).toBe(true);
 
@@ -213,6 +226,37 @@ test('a daemon that nothing connects to stops once the idle wait from its start 
 	expect(fs.existsSync(socketPath)).toBe(false);
 });
 
+test('a daemon that stops when idle but cannot release the lock afterwards says so instead of rejecting', async () => {
+	const socketPath = testSocketPath();
+	const directory = path.dirname(socketPath);
+	const clock = manualTimers();
+	const daemon = await serveTestDaemon(socketPath, {timers: clock.timers});
+	const unhandled: unknown[] = [];
+	const onUnhandled = (reason: unknown) => {
+		unhandled.push(reason);
+	};
+
+	process.on('unhandledRejection', onUnhandled);
+	teardown(() => {
+		process.off('unhandledRejection', onUnhandled);
+		fs.chmodSync(directory, 0o700);
+	});
+	// Runs between the daemon stopping under the lock and the lock's release.
+	void daemon.closed.then(() => {
+		fs.chmodSync(directory, 0o500);
+	});
+
+	clock.fire();
+	await daemon.closed;
+	await until(() => fs.readdirSync(`${socketPath}.lock`).length === 0, {
+		what: 'the daemon to let go of the lock',
+	});
+	await delay(50);
+
+	expect(unhandled).toStrictEqual([]);
+	expect(clock.delays()).toStrictEqual([]);
+});
+
 test('a daemon about to stop stays for a connection that arrives before it has the lock', async () => {
 	const socketPath = testSocketPath();
 	const clock = manualTimers();
@@ -228,8 +272,10 @@ test('a daemon about to stop stays for a connection that arrives before it has t
 	clock.fire();
 	const rail = await subscribeRaw(socketPath, 'repo');
 	release();
-	await candidate;
-	await withFileLock(socketPath, () => {});
+	expect(await candidate).toMatchObject({kind: 'acquired'});
+	expect(await withFileLock(socketPath, () => {})).toMatchObject({
+		kind: 'acquired',
+	});
 
 	const sender = await connectRaw(socketPath);
 	sender.send({type: 'hook', state: hookState('repo-A')});
@@ -255,8 +301,10 @@ test('a daemon about to stop starts the idle wait again after a connection that 
 		what: 'the daemon to see that connection close',
 	});
 	release();
-	await candidate;
-	await withFileLock(socketPath, () => {});
+	expect(await candidate).toMatchObject({kind: 'acquired'});
+	expect(await withFileLock(socketPath, () => {})).toMatchObject({
+		kind: 'acquired',
+	});
 
 	expect(clock.delays()).toStrictEqual([IDLE_EXIT_MS]);
 	const rail = await subscribeRaw(socketPath, 'repo');
@@ -315,6 +363,47 @@ test('a state larger than the backlog cap reaches the subscriber, which stays su
 	sender.send({type: 'hook', state: hookState('repo-late')});
 	await rail.received(isHook('repo-late'), 'a push after the large state');
 	expect(closed).toBe(false);
+});
+
+test('a subscriber that stops reading for less than the backlog cap gets every push, in order, once it reads again', async () => {
+	const socketPath = testSocketPath();
+	await serveTestDaemon(socketPath);
+	const slow = await subscribeRaw(socketPath, 'repo');
+	const reading = await subscribeRaw(socketPath, 'repo');
+	slow.socket.pause();
+
+	const monitor = await connectRaw(socketPath);
+	const padding = 'x'.repeat(256 * 1024);
+	const sent = MAX_SUBSCRIBER_BACKLOG_BYTES / 2 / padding.length;
+	for (let index = 0; index < sent; index++) {
+		monitor.send({
+			type: 'snapshot',
+			snapshot: snapshotOf(
+				{repo: 'repo', key: 'A', pane: {...testPane('g1'), marker: padding}},
+				[],
+				{updatedAt: index},
+			),
+		});
+	}
+
+	const pushed = (messages: DaemonMessage[]) =>
+		messages.flatMap(message =>
+			message.type === 'snapshot' ? [message.snapshot.updatedAt] : [],
+		);
+	await until(() => pushed(reading.messages).length === sent, {
+		what: 'the daemon to have pushed every snapshot',
+		timeoutMs: 20_000,
+	});
+	expect(pushed(slow.messages).length < sent).toBe(true);
+
+	slow.socket.resume();
+	await until(() => pushed(slow.messages).length === sent, {
+		what: 'the slow subscriber to get what was kept for it',
+		timeoutMs: 20_000,
+	});
+	expect(pushed(slow.messages)).toStrictEqual(
+		Array.from({length: sent}, (_, index) => index),
+	);
 });
 
 test('a subscriber that stops reading is disconnected at the backlog cap, and the others are not', async () => {

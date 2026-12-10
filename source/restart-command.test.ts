@@ -17,6 +17,7 @@ import {
 import {idowIdentities} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 
 type Harness = {
@@ -31,7 +32,7 @@ type Harness = {
 	taken: (repo: string) => Promise<string[]>;
 };
 
-function harness(
+async function harness(
 	options: {
 		sessions?: string[];
 		behavior?: Record<string, FakeTuiBehavior>;
@@ -45,8 +46,8 @@ function harness(
 		/** Each repo's open spaces, by repo. */
 		spaces?: Record<string, string[]>;
 	} = {},
-): Harness {
-	const {repoStateRoot, tuiMarker} = tuiStateRoot(options.repos ?? []);
+): Promise<Harness> {
+	const {repoStateRoot, tuiMarker} = await tuiStateRoot(options.repos ?? []);
 
 	const h: Harness = {
 		calls: [],
@@ -81,13 +82,15 @@ function harness(
 		return {status: options.innerSessions === null ? 1 : 0, stdout: ''};
 	};
 
-	const daosFor = stateDaosByRepo({stateDir: tempDir('restart-state-')});
+	const stateDir = tempDir('restart-state-');
+	await prepareStateDb({stateDir});
+	const daosFor = stateDaosByRepo({stateDir});
 	h.taken = async repo => daosFor(repo).restoredSpaces.take();
 	h.deps = {
 		tmux,
 		innerTmux,
 		repoStateRoot,
-		knownRepos: () => options.repos ?? [],
+		knownRepos: async () => options.repos ?? [],
 		tuiMarker,
 		identities: repo =>
 			idowIdentities(repo, () => options.spaces?.[repo] ?? []),
@@ -100,7 +103,7 @@ function harness(
 		launchCommand: COMMAND,
 		cliPath: FAKE_CLI_PATH,
 		timing: FAST,
-		currentSession: () => options.currentSession ?? null,
+		currentSession: async () => options.currentSession ?? null,
 		onInnerServer: options.onInnerServer ?? false,
 		inTmux: options.inTmux ?? true,
 		attach(sessionName) {
@@ -137,7 +140,7 @@ function mutations(h: Harness): string[] {
 // ============================================================================
 
 test("restart reruns only this repo's TUI, on the build that ran the command", async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web'],
 		repos: ['app', 'web'],
 	});
@@ -151,7 +154,7 @@ test("restart reruns only this repo's TUI, on the build that ran the command", a
 });
 
 test('restart never talks to the inner server', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		onInnerServer: true,
@@ -163,7 +166,7 @@ test('restart never talks to the inner server', async () => {
 });
 
 test('restart from a plain terminal attaches to the restarted TUI', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		inTmux: false,
@@ -176,7 +179,7 @@ test('restart from a plain terminal attaches to the restarted TUI', async () => 
 });
 
 test('restart without a terminal confirms the TUI and skips attaching', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		inTmux: false,
@@ -188,7 +191,7 @@ test('restart without a terminal confirms the TUI and skips attaching', async ()
 });
 
 test('restart with no TUI running launches nothing', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-web'],
 		repos: ['app', 'web'],
 		inTmux: false,
@@ -221,7 +224,7 @@ for (const [name, behavior, message] of [
 	],
 ] as const) {
 	test(`restart fails and says why when ${name}`, async () => {
-		const h = harness({
+		const h = await harness({
 			sessions: ['pappardelle-app'],
 			repos: ['app'],
 			behavior: {'pappardelle-app': behavior},
@@ -239,7 +242,7 @@ for (const [name, behavior, message] of [
 // ============================================================================
 
 test('--hard --yes kills the inner server before restarting every TUI', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web'],
 		repos: ['app', 'web'],
 		innerSessions: ['claude-app-STA-1'],
@@ -260,7 +263,7 @@ test("--hard records the spaces whose sessions it ends, for each repo's next TUI
 		if (listed.kind !== 'identities') throw new Error('unreadable');
 		return listed.identities[0]!.tmux;
 	};
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app', 'web'],
 		spaces: {app: ['STA-1', 'STA-2'], web: ['WEB-1']},
@@ -283,7 +286,7 @@ test("--hard records the spaces whose sessions it ends, for each repo's next TUI
 });
 
 test('--hard fails when a TUI is not confirmed running afterwards', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web'],
 		repos: ['app', 'web'],
 		behavior: {'pappardelle-web': 'silent'},
@@ -296,7 +299,7 @@ test('--hard fails when a TUI is not confirmed running afterwards', async () => 
 });
 
 test('--hard asks on a TTY and does nothing when declined', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		innerSessions: ['claude-app-STA-1', 'companion-app-STA-1'],
@@ -313,7 +316,7 @@ test('--hard asks on a TTY and does nothing when declined', async () => {
 });
 
 test('--hard with no TUIs running only mentions the agent sessions', async () => {
-	const h = harness({innerSessions: ['claude-app-STA-1'], isTTY: true});
+	const h = await harness({innerSessions: ['claude-app-STA-1'], isTTY: true});
 
 	await hardRestart(false, h.deps);
 
@@ -323,7 +326,7 @@ test('--hard with no TUIs running only mentions the agent sessions', async () =>
 });
 
 test('--hard without a TTY or --yes refuses', async () => {
-	const h = harness({sessions: ['pappardelle-app'], repos: ['app']});
+	const h = await harness({sessions: ['pappardelle-app'], repos: ['app']});
 
 	expect(await hardRestart(false, h.deps)).toBe(1);
 	expect(h.confirmCalls).toStrictEqual([]);
@@ -331,7 +334,7 @@ test('--hard without a TTY or --yes refuses', async () => {
 });
 
 test('--hard from a claude pane hands the kill and restarts to a detached child, kill first', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app', 'pappardelle-web'],
 		repos: ['app', 'web'],
 		onInnerServer: true,
@@ -359,7 +362,7 @@ test('--hard from a claude pane hands the kill and restarts to a detached child,
 });
 
 test('--hard with no inner server still restarts the TUIs', async () => {
-	const h = harness({
+	const h = await harness({
 		sessions: ['pappardelle-app'],
 		repos: ['app'],
 		innerSessions: null,

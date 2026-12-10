@@ -1,19 +1,18 @@
 import {test, expect} from 'bun:test';
+import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
+import type {ProcessOutcome} from './subprocess.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
 	JiraProvider,
 	MAX_RETRIES,
+	jiraLineage,
 	mapJiraIssue,
 	type CliExecutor,
 	type SleepFn,
 } from './providers/jira-provider.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
 
-function makeEnoentError(): Error & {code: string} {
-	const err = new Error('spawn acli ENOENT') as Error & {code: string};
-	err.code = 'ENOENT';
-	return err;
-}
+const ok = (stdout: string): ProcessOutcome => exited(0, '', stdout);
 
 // No-op sleep so tests don't wait
 const noopSleep: SleepFn = async () => {};
@@ -24,8 +23,8 @@ function tempCache(): StateColorCache {
 }
 
 /** A color store on a temp directory. */
-function colorStore() {
-	const {daos} = testState();
+async function colorStore() {
+	const {daos} = await testState();
 	return {dao: daos.stateColors};
 }
 
@@ -175,7 +174,7 @@ test('getIssue populates cache and getIssueCached returns issue', async () => {
 	const json = makeJiraResponse('CHEX-100', 'Add feature X');
 	const provider = new JiraProvider(
 		'https://example.com',
-		async () => json,
+		async () => ok(json),
 		undefined,
 		tempCache(),
 	);
@@ -195,13 +194,7 @@ test('getIssue extracts issue when CLI exits non-zero but stdout has valid JSON'
 	const provider = new JiraProvider(
 		'https://example.com',
 		async () => {
-			const err = new Error('Command failed: exit code 1') as Error & {
-				stdout: string;
-				status: number;
-			};
-			err.stdout = json;
-			err.status = 1;
-			throw err;
+			return exited(1, '', json);
 		},
 		undefined,
 		tempCache(),
@@ -220,7 +213,7 @@ test('getIssue returns null when CLI truly fails (no stdout)', async () => {
 	const provider = new JiraProvider(
 		'https://example.com',
 		async () => {
-			throw new Error('Connection refused');
+			return exited(1, 'Connection refused');
 		},
 		noopSleep,
 		tempCache(),
@@ -348,7 +341,7 @@ test('getIssue succeeds on first attempt — no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		return makeJiraResponse('CHEX-100', 'First try');
+		return ok(makeJiraResponse('CHEX-100', 'First try'));
 	};
 
 	const provider = new JiraProvider(
@@ -370,10 +363,10 @@ test('getIssue fails once then succeeds on retry', async () => {
 	const exec: CliExecutor = async () => {
 		callCount++;
 		if (callCount === 1) {
-			throw new Error('Connection timed out');
+			return exited(1, 'Connection timed out');
 		}
 
-		return makeJiraResponse('CHEX-200', 'Retry success');
+		return ok(makeJiraResponse('CHEX-200', 'Retry success'));
 	};
 
 	const provider = new JiraProvider(
@@ -393,7 +386,7 @@ test('getIssue fails all retries — returns null and caches null', async () => 
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw new Error('Network unreachable');
+		return exited(1, 'Network unreachable');
 	};
 
 	const provider = new JiraProvider(
@@ -413,7 +406,7 @@ test('getIssue with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		return NOT_FOUND;
 	};
 
 	const provider = new JiraProvider(
@@ -432,7 +425,7 @@ test('getIssue with ENOENT — subsequent calls return cached without CLI call',
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		return NOT_FOUND;
 	};
 
 	const provider = new JiraProvider(
@@ -457,7 +450,7 @@ test('getIssue sleep is called between retries, not after final attempt', async 
 	};
 
 	const exec: CliExecutor = async () => {
-		throw new Error('Timeout');
+		return exited(1, 'Timeout');
 	};
 
 	const provider = new JiraProvider(
@@ -481,13 +474,7 @@ test('getIssue extracts issue from non-zero exit stdout without retrying', async
 	const json = makeJiraResponse('CHEX-600', 'Stdout extraction');
 	const exec: CliExecutor = async () => {
 		callCount++;
-		const err = new Error('Command failed: exit code 1') as Error & {
-			stdout: string;
-			status: number;
-		};
-		err.stdout = json;
-		err.status = 1;
-		throw err;
+		return exited(1, '', json);
 	};
 
 	const provider = new JiraProvider(
@@ -503,11 +490,29 @@ test('getIssue extracts issue from non-zero exit stdout without retrying', async
 	expect(issue!.title).toBe('Stdout extraction');
 });
 
+test('getIssue retries a non-zero exit whose stdout is not JSON after all', async () => {
+	let callCount = 0;
+	const exec: CliExecutor = async () => {
+		callCount++;
+		return exited(1, 'boom', '{not json');
+	};
+
+	const provider = new JiraProvider(
+		'https://example.com',
+		exec,
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssue('CHEX-650')).toBe(null);
+	expect(callCount).toBe(MAX_RETRIES);
+});
+
 test('getIssue returns cached result within TTL without calling CLI', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		return makeJiraResponse('CHEX-700', 'Cached');
+		return ok(makeJiraResponse('CHEX-700', 'Cached'));
 	};
 
 	const provider = new JiraProvider(
@@ -534,7 +539,7 @@ test('createComment succeeds on first attempt', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		return '';
+		return ok('');
 	};
 
 	const provider = new JiraProvider(
@@ -554,10 +559,10 @@ test('createComment fails once then succeeds on retry', async () => {
 	const exec: CliExecutor = async () => {
 		callCount++;
 		if (callCount === 1) {
-			throw new Error('Timeout');
+			return exited(1, 'Timeout');
 		}
 
-		return '';
+		return ok('');
 	};
 
 	const provider = new JiraProvider(
@@ -576,7 +581,7 @@ test('createComment fails all retries — returns false', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw new Error('Network error');
+		return exited(1, 'Network error');
 	};
 
 	const provider = new JiraProvider(
@@ -595,7 +600,7 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		return NOT_FOUND;
 	};
 
 	const provider = new JiraProvider(
@@ -615,9 +620,16 @@ test('createComment with ENOENT — fails immediately, no retry', async () => {
 // ============================================================================
 
 test('getIssue stores the state colors it reads', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	const exec: CliExecutor = async () =>
-		makeJiraResponse('CHEX-800', 'Persist test', 'In Progress', 'In Progress');
+		ok(
+			makeJiraResponse(
+				'CHEX-800',
+				'Persist test',
+				'In Progress',
+				'In Progress',
+			),
+		);
 
 	const provider = new JiraProvider(
 		'https://example.com',
@@ -637,7 +649,7 @@ test('getIssue stores the state colors it reads', async () => {
 test('getIssues returns empty map for empty keys array', async () => {
 	const provider = new JiraProvider(
 		'https://example.com',
-		async () => '[]',
+		async () => ok('[]'),
 		noopSleep,
 		tempCache(),
 	);
@@ -651,25 +663,27 @@ test('getIssues fetches multiple issues via single JQL search', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		callCount++;
 		lastArgs = args;
-		return JSON.stringify([
-			{
-				key: 'CHEX-1',
-				fields: {
-					summary: 'First',
-					status: {name: 'Done', statusCategory: {name: 'Done'}},
-				},
-			},
-			{
-				key: 'CHEX-2',
-				fields: {
-					summary: 'Second',
-					status: {
-						name: 'In Progress',
-						statusCategory: {name: 'In Progress'},
+		return ok(
+			JSON.stringify([
+				{
+					key: 'CHEX-1',
+					fields: {
+						summary: 'First',
+						status: {name: 'Done', statusCategory: {name: 'Done'}},
 					},
 				},
-			},
-		]);
+				{
+					key: 'CHEX-2',
+					fields: {
+						summary: 'Second',
+						status: {
+							name: 'In Progress',
+							statusCategory: {name: 'In Progress'},
+						},
+					},
+				},
+			]),
+		);
 	};
 
 	const provider = new JiraProvider(
@@ -689,15 +703,17 @@ test('getIssues fetches multiple issues via single JQL search', async () => {
 
 test('getIssues populates cache and stateColors', async () => {
 	const exec: CliExecutor = async () =>
-		JSON.stringify([
-			{
-				key: 'CHEX-10',
-				fields: {
-					summary: 'Cache test',
-					status: {name: 'Done', statusCategory: {name: 'Done'}},
+		ok(
+			JSON.stringify([
+				{
+					key: 'CHEX-10',
+					fields: {
+						summary: 'Cache test',
+						status: {name: 'Done', statusCategory: {name: 'Done'}},
+					},
 				},
-			},
-		]);
+			]),
+		);
 
 	const provider = new JiraProvider(
 		'https://example.com',
@@ -714,20 +730,22 @@ test('getIssues populates cache and stateColors', async () => {
 test('getIssues caches null for keys not found in results', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		if (args.includes('search')) {
-			return JSON.stringify([
-				{
-					key: 'CHEX-20',
-					fields: {
-						summary: 'Found',
-						status: {name: 'Done', statusCategory: {name: 'Done'}},
+			return ok(
+				JSON.stringify([
+					{
+						key: 'CHEX-20',
+						fields: {
+							summary: 'Found',
+							status: {name: 'Done', statusCategory: {name: 'Done'}},
+						},
 					},
-				},
-			]);
+				]),
+			);
 		}
 
 		// Unmatched keys fall back to an individual `view`. A genuinely-missing
 		// key fails with no stdout, so getIssue() resolves it to null.
-		throw new Error('Issue does not exist');
+		return exited(1, 'Issue does not exist');
 	};
 
 	const provider = new JiraProvider(
@@ -758,7 +776,7 @@ test('getIssue aliases a moved issue back to the requested key', async () => {
 	const json = makeJiraResponse('FXAI-54', 'Moved issue title');
 	const provider = new JiraProvider(
 		'https://example.com',
-		async () => json,
+		async () => ok(json),
 		noopSleep,
 		tempCache(),
 	);
@@ -782,13 +800,7 @@ test('getIssue aliases a moved issue from non-zero exit stdout', async () => {
 	const provider = new JiraProvider(
 		'https://example.com',
 		async () => {
-			const err = new Error('Command failed: exit code 1') as Error & {
-				stdout: string;
-				status: number;
-			};
-			err.stdout = json;
-			err.status = 1;
-			throw err;
+			return exited(1, '', json);
 		},
 		noopSleep,
 		tempCache(),
@@ -804,26 +816,30 @@ test('getIssues resolves a moved issue back to the requested key', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		if (args.includes('search')) {
 			// JQL `key in (CHAZ-7)` follows the move → destination key FXAI-54.
-			return JSON.stringify([
-				{
-					key: 'FXAI-54',
-					fields: {
-						summary: 'Moved batch issue',
-						status: {
-							name: 'In Review',
-							statusCategory: {name: 'In Progress'},
+			return ok(
+				JSON.stringify([
+					{
+						key: 'FXAI-54',
+						fields: {
+							summary: 'Moved batch issue',
+							status: {
+								name: 'In Review',
+								statusCategory: {name: 'In Progress'},
+							},
 						},
 					},
-				},
-			]);
+				]),
+			);
 		}
 
 		// Per-key `view` fallback for the unmatched requested key.
-		return makeJiraResponse(
-			'FXAI-54',
-			'Moved batch issue',
-			'In Review',
-			'In Progress',
+		return ok(
+			makeJiraResponse(
+				'FXAI-54',
+				'Moved batch issue',
+				'In Review',
+				'In Progress',
+			),
 		);
 	};
 
@@ -851,26 +867,28 @@ test('getIssues resolves a moved issue back to the requested key', async () => {
 test('getIssues resolves mixed direct and moved issues', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		if (args.includes('search')) {
-			return JSON.stringify([
-				{
-					key: 'CHEX-1',
-					fields: {
-						summary: 'Direct',
-						status: {name: 'Done', statusCategory: {name: 'Done'}},
+			return ok(
+				JSON.stringify([
+					{
+						key: 'CHEX-1',
+						fields: {
+							summary: 'Direct',
+							status: {name: 'Done', statusCategory: {name: 'Done'}},
+						},
 					},
-				},
-				{
-					key: 'FXAI-54',
-					fields: {
-						summary: 'Moved',
-						status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+					{
+						key: 'FXAI-54',
+						fields: {
+							summary: 'Moved',
+							status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+						},
 					},
-				},
-			]);
+				]),
+			);
 		}
 
 		// `view` fallback for the unmatched requested key (CHAZ-7).
-		return makeJiraResponse('FXAI-54', 'Moved');
+		return ok(makeJiraResponse('FXAI-54', 'Moved'));
 	};
 
 	const provider = new JiraProvider(
@@ -892,12 +910,12 @@ test('getIssues falls back to individual calls when search fails', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		callCount++;
 		if (args.includes('search')) {
-			throw new Error('Search command not supported');
+			return exited(1, 'Search command not supported');
 		}
 
 		// Individual view calls
 		const key = args[3]!;
-		return makeJiraResponse(key, `Issue ${key}`);
+		return ok(makeJiraResponse(key, `Issue ${key}`));
 	};
 
 	const provider = new JiraProvider(
@@ -917,7 +935,7 @@ test('getIssues returns cached values when acliMissing', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		return NOT_FOUND;
 	};
 
 	const provider = new JiraProvider(
@@ -941,7 +959,7 @@ test('getIssues sets acliMissing on ENOENT during batch search', async () => {
 	let callCount = 0;
 	const exec: CliExecutor = async () => {
 		callCount++;
-		throw makeEnoentError();
+		return NOT_FOUND;
 	};
 
 	const provider = new JiraProvider(
@@ -968,15 +986,17 @@ test('searchAssignedIssues calls acli with JQL for assignee and statuses', async
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return JSON.stringify([
-			{
-				key: 'CHEX-100',
-				fields: {
-					summary: 'My todo',
-					status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+		return ok(
+			JSON.stringify([
+				{
+					key: 'CHEX-100',
+					fields: {
+						summary: 'My todo',
+						status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+					},
 				},
-			},
-		]);
+			]),
+		);
 	};
 
 	const provider = new JiraProvider(
@@ -1006,7 +1026,7 @@ test('searchAssignedIssues uses currentUser() for "me" in JQL', async () => {
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return '[]';
+		return ok('[]');
 	};
 
 	const provider = new JiraProvider(
@@ -1028,7 +1048,7 @@ test('searchAssignedIssues omits assignee clause when assignee is undefined', as
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return '[]';
+		return ok('[]');
 	};
 
 	const provider = new JiraProvider(
@@ -1053,7 +1073,7 @@ test('searchAssignedIssues uses quoted assignee for explicit usernames', async (
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return '[]';
+		return ok('[]');
 	};
 
 	const provider = new JiraProvider(
@@ -1076,7 +1096,7 @@ for (const assignee of ['me', undefined]) {
 		const calls: string[][] = [];
 		const exec: CliExecutor = async (_cmd, args) => {
 			calls.push(args);
-			return '[]';
+			return ok('[]');
 		};
 
 		const provider = new JiraProvider(
@@ -1097,14 +1117,16 @@ for (const assignee of ['me', undefined]) {
 
 test('searchAssignedIssues returns the newest-first page oldest first', async () => {
 	const exec: CliExecutor = async () =>
-		JSON.stringify(
-			['STE-30', 'STE-20', 'STE-10'].map(key => ({
-				key,
-				fields: {
-					summary: key,
-					status: {name: 'To Do', statusCategory: {key: 'new'}},
-				},
-			})),
+		ok(
+			JSON.stringify(
+				['STE-30', 'STE-20', 'STE-10'].map(key => ({
+					key,
+					fields: {
+						summary: key,
+						status: {name: 'To Do', statusCategory: {key: 'new'}},
+					},
+				})),
+			),
 		);
 
 	const provider = new JiraProvider(
@@ -1124,7 +1146,7 @@ test('searchAssignedIssues returns the newest-first page oldest first', async ()
 
 test('searchAssignedIssues returns empty array when acliMissing', async () => {
 	const exec: CliExecutor = async () => {
-		throw makeEnoentError();
+		return NOT_FOUND;
 	};
 
 	const provider = new JiraProvider(
@@ -1141,7 +1163,7 @@ test('searchAssignedIssues returns empty array when acliMissing', async () => {
 });
 
 test('searchAssignedIssues returns empty array for empty statuses', async () => {
-	const exec: CliExecutor = async () => '[]';
+	const exec: CliExecutor = async () => ok('[]');
 
 	const provider = new JiraProvider(
 		'https://example.com',
@@ -1155,25 +1177,27 @@ test('searchAssignedIssues returns empty array for empty statuses', async () => 
 
 test('searchAssignedIssues skips malformed issues without discarding valid ones', async () => {
 	const exec: CliExecutor = async () => {
-		return JSON.stringify([
-			{
-				key: 'CHEX-1',
-				fields: {
-					summary: 'Good issue',
-					status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+		return ok(
+			JSON.stringify([
+				{
+					key: 'CHEX-1',
+					fields: {
+						summary: 'Good issue',
+						status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+					},
 				},
-			},
-			// Malformed: key is a number instead of string, which will cause mapJiraIssue
-			// to set identifier to a non-string. We simulate a throw by using a getter.
-			null,
-			{
-				key: 'CHEX-3',
-				fields: {
-					summary: 'Another good issue',
-					status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+				// Malformed: key is a number instead of string, which will cause mapJiraIssue
+				// to set identifier to a non-string. We simulate a throw by using a getter.
+				null,
+				{
+					key: 'CHEX-3',
+					fields: {
+						summary: 'Another good issue',
+						status: {name: 'To Do', statusCategory: {name: 'To Do'}},
+					},
 				},
-			},
-		]);
+			]),
+		);
 	};
 
 	const provider = new JiraProvider(
@@ -1195,7 +1219,7 @@ test('searchAssignedIssues escapes double quotes in assignee', async () => {
 	const calls: string[][] = [];
 	const exec: CliExecutor = async (_cmd, args) => {
 		calls.push(args);
-		return '[]';
+		return ok('[]');
 	};
 
 	const provider = new JiraProvider(
@@ -1216,10 +1240,10 @@ test('searchAssignedIssues escapes double quotes in assignee', async () => {
 test('searchAssignedIssues returns empty array on CLI error', async () => {
 	const exec: CliExecutor = async (_cmd, args) => {
 		if (args.includes('search')) {
-			throw new Error('API error');
+			return exited(1, 'API error');
 		}
 
-		return makeJiraResponse('CHEX-1', 'Test');
+		return ok(makeJiraResponse('CHEX-1', 'Test'));
 	};
 
 	const provider = new JiraProvider(
@@ -1233,7 +1257,7 @@ test('searchAssignedIssues returns empty array on CLI error', async () => {
 });
 
 test('a new Jira provider starts with the stored state colors', async () => {
-	const {dao} = colorStore();
+	const {dao} = await colorStore();
 	await dao.set('Done', '#custom00');
 	await dao.set('In Progress', '#custom11');
 
@@ -1334,4 +1358,130 @@ test('mapJiraIssue falls back to "unstarted" for an unknown category', () => {
 test('mapJiraIssue defaults to "unstarted" when status is missing', () => {
 	const raw = {key: 'CHEX-506', fields: {summary: 'No status at all'}};
 	expect(mapJiraIssue(raw).state.type).toBe('unstarted');
+});
+
+// ============================================================================
+// Issue lineage — an issue's kind and tracker parent
+// ============================================================================
+
+const JIRA_EPIC = {
+	key: 'KAN-1',
+	fields: {issuetype: {name: 'Epic', subtask: false, hierarchyLevel: 1}},
+};
+const JIRA_EPIC_CHILD = {
+	key: 'KAN-2',
+	fields: {
+		issuetype: {name: 'Story', subtask: false, hierarchyLevel: 0},
+		parent: {
+			key: 'KAN-1',
+			fields: {summary: 'Child spaces', issuetype: {name: 'Epic'}},
+		},
+	},
+};
+
+test('jiraLineage reads an epic with no parent', () => {
+	expect(jiraLineage(JIRA_EPIC)).toStrictEqual({kind: 'epic', parent: null});
+});
+
+test("jiraLineage reads an epic's child as an issue under it", () => {
+	expect(jiraLineage(JIRA_EPIC_CHILD)).toStrictEqual({
+		kind: 'issue',
+		parent: 'KAN-1',
+	});
+});
+
+test('jiraLineage has no answer for a response without an issue type', () => {
+	expect(jiraLineage({key: 'KAN-2', fields: {summary: 'Trackers'}})).toBe(null);
+});
+
+test('getIssueLineage asks acli for the issue type and parent only', async () => {
+	const calls: string[][] = [];
+	const provider = new JiraProvider(
+		'https://example.com',
+		async (_cmd, args) => {
+			calls.push(args);
+			return ok(JSON.stringify(JIRA_EPIC_CHILD));
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-2')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'issue', parent: 'KAN-1'},
+	});
+	expect(calls).toStrictEqual([
+		[
+			'jira',
+			'workitem',
+			'view',
+			'KAN-2',
+			'--fields',
+			'issuetype,parent',
+			'--json',
+		],
+	]);
+});
+
+test('getIssueLineage reads the JSON acli printed before exiting non-zero', async () => {
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => exited(1, '', JSON.stringify(JIRA_EPIC)),
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'lineage',
+		lineage: {kind: 'epic', parent: null},
+	});
+});
+
+test('getIssueLineage is unavailable when acli keeps failing', async () => {
+	let callCount = 0;
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => {
+			callCount++;
+			return exited(1, 'Connection refused');
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(MAX_RETRIES);
+});
+
+test('getIssueLineage is unavailable without acli, after one attempt', async () => {
+	let callCount = 0;
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => {
+			callCount++;
+			return NOT_FOUND;
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(1);
+});
+
+test('getIssueLineage is unavailable when the response carries no issue type', async () => {
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => ok(JSON.stringify({key: 'KAN-2', fields: {}})),
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-2')).toStrictEqual({
+		kind: 'unavailable',
+	});
 });

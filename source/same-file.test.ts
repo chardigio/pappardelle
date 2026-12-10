@@ -24,6 +24,6 @@ test('a tmux-style socket matches itself through a symlinked directory', async (
 	});
 	teardown(() => otherServer.close());
 
-	expect(sameFile(join(dir, 'link', 'default'), socket)).toBe(true);
-	expect(sameFile(join(dir, 'link', 'default'), other)).toBe(false);
+	expect(await sameFile(join(dir, 'link', 'default'), socket)).toBe(true);
+	expect(await sameFile(join(dir, 'link', 'default'), other)).toBe(false);
 });

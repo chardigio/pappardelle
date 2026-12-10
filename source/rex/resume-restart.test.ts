@@ -64,7 +64,7 @@ realTest(
 		};
 
 		const rex = await startIsolatedRex({restore: true});
-		const {daos} = testState();
+		const {daos} = await testState();
 		const runtime = rexRuntime({
 			client: rex.client,
 			place: {server: rex.server, sessionId: null, blockId: null},
@@ -155,10 +155,12 @@ realTest(
 		expect(await runtime.ensureCompanion(space, policy('main'))).toEqual({
 			kind: 'started',
 		});
-		expect(await seedCompanionSplits(companion, space, () => [])).toEqual({
-			kind: 'seeded',
-			started: true,
-		});
+		expect(await seedCompanionSplits(companion, space, async () => [])).toEqual(
+			{
+				kind: 'seeded',
+				started: true,
+			},
+		);
 
 		for (const [name] of panes)
 			await until(() => runs(name).length === 2, {

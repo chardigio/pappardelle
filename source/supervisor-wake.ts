@@ -1,10 +1,11 @@
-// Sous-chef wake-ups: between its turns the sous-chef runs nothing, so
-// Pappardelle sends it a note when a space blocks, goes idle or closes, the
-// changes `watch --until blocked --until idle` reports. The note goes through
-// the sous-chef's own channel where it has one (Claude Code's inbox, Codex's
-// queue), and is typed into its input box only where that can't take it. The sous-chef's
-// own `space_watch` results acknowledge what it has seen, so a change it
-// already read during its turn doesn't wake it again.
+// Wake-ups: between its turns a supervisor (the sous-chef, or a parent
+// space) runs nothing, so Pappardelle sends it a note when a space of its
+// station blocks, goes idle or closes, the changes `watch --until blocked
+// --until idle` reports. The note goes through the supervisor's own channel
+// where it has one (Claude Code's inbox, Codex's queue), and is typed into its
+// input box only where that can't take it. The supervisor's own `space_watch`
+// results acknowledge what it has seen, so a change it already read during its
+// turn doesn't wake it again.
 
 import {
 	BLOCKED,
@@ -23,17 +24,19 @@ import {
 import {FROM_PAPPARDELLE, unwrapped} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
 import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
+import {stationOf, supervisorOf, type Stations} from './station.ts';
 
 const TARGETS = targetStates(['blocked', 'idle'])!;
+const WAITS_ON_A_PERSON = targetStates(['blocked'])!;
 
 const POLL_MS = 2000;
 /** A burst of changes goes out as one note. */
 export const COALESCE_MS = 3000;
 
-/** What one of the sous-chef's `space_watch` calls showed it. */
+/** What one of the supervisor's `space_watch` calls showed it. */
 export type WatchAck = {keys: string[]; cursor: WatchCursor};
 
-/** A `watch --json` result as the sous-chef got it, or null. */
+/** A `watch --json` result as the supervisor got it, or null. */
 export function parseWatchAck(line: string): WatchAck | null {
 	let value: {changes?: unknown; cursor?: unknown};
 	try {
@@ -53,15 +56,63 @@ export function parseWatchAck(line: string): WatchAck | null {
 
 const said = (state: AgentState) => (state === 'no_session' ? 'closed' : state);
 
+/** How a supervisor's loop treats a space. */
+type Cover =
+	| {kind: 'own'}
+	/**
+	 * In the station of `parent`, which runs no loop of its own (a Codex or
+	 * OpenCode parent can't): its supervisor hears the news and passes it on.
+	 */
+	| {kind: 'for-parent'; parent: string}
+	| {kind: 'none'};
+
+const coverOf =
+	(
+		stations: Stations,
+		supervisor: string,
+		/** The parents whose own loop runs. */
+		looping: ReadonlySet<string>,
+	) =>
+	(key: string): Cover => {
+		if (key === supervisor) return {kind: 'none'};
+		const over = supervisorOf(stations, key);
+		if (over === supervisor) return {kind: 'own'};
+		return supervisorOf(stations, over) === supervisor && !looping.has(over)
+			? {kind: 'for-parent', parent: over}
+			: {kind: 'none'};
+	};
+
+function newsSince(
+	baseline: WatchCursor,
+	reports: readonly AgentStateReport[],
+	/** The spaces whose idle is no news, only what they wait on a person for. */
+	idleIsNoNews: (key: string) => boolean,
+): AgentStateReport[] {
+	return reports.filter(
+		report =>
+			changesSince(
+				baseline,
+				[report],
+				idleIsNoNews(report.key) ? WAITS_ON_A_PERSON : TARGETS,
+			).length > 0,
+	);
+}
+
+export type WakeChange = Pick<
+	AgentStateReport,
+	'key' | 'state' | 'deferredSchedules'
+> & {
+	/** The parent the supervisor passes this on to, when the space is not its own. */
+	parent?: string;
+};
+
 /**
  * The note for `changes`, measured against `baseline`. Only a space waiting on
  * a person, or with a deferred wake-up, needs its details read; the note gives
- * a cursor for just those, so the sous-chef's context gets nothing else.
+ * a cursor for just those, so the supervisor's context gets nothing else.
  */
 export function wakeNote(
-	changes: ReadonlyArray<
-		Pick<AgentStateReport, 'key' | 'state' | 'deferredSchedules'>
-	>,
+	changes: readonly WakeChange[],
 	baseline: WatchCursor,
 ): string {
 	const needsDetails = (change: (typeof changes)[number]) =>
@@ -72,7 +123,10 @@ export function wakeNote(
 		...changes.filter(change => !needsDetails(change)),
 	];
 	const list = ordered
-		.map(({key, state}) => `${key} ${said(state)}`)
+		.map(
+			({key, state, parent}) =>
+				`${key} ${said(state)}${parent === undefined ? '' : ` (child of ${parent})`}`,
+		)
 		.join(', ');
 	const detailed = ordered
 		.filter(change => needsDetails(change))
@@ -88,25 +142,36 @@ export function wakeNote(
 	return `${FROM_PAPPARDELLE} ${list}. Call space_watch with keys ${JSON.stringify(detailed)}, since "${cursor}" and timeout_seconds 1 for the details`;
 }
 
-export type SousChefWakeDeps = {
+export type SupervisorWakeDeps = {
+	/** Who supervises whom, or null when the state database could not be read. */
+	stations: () => Stations | null;
+	/** Whether a space's own loop runs: a running process holds its wake lock. */
+	wakeLockHeld: (key: string) => Promise<boolean>;
 	/**
-	 * Every space but main, and those of `also` that are gone, or null when
-	 * the runtime could not be asked.
+	 * The spaces with an agent, and those of `also` that are gone, that
+	 * `covered` takes, or null when the runtime could not be asked.
 	 */
-	readSpaces: (also: readonly string[]) => Promise<AgentStateReport[] | null>;
-	readMain: () => Promise<AgentStateReport | null>;
+	readSpaces: (
+		covered: (key: string) => boolean,
+		also: readonly string[],
+	) => Promise<AgentStateReport[] | null>;
+	readSupervisor: () => Promise<AgentStateReport | null>;
 	/**
-	 * Types into main's input box. `force` replaces a note of ours left there.
+	 * Types into the supervisor's input box. `force` replaces a note of ours
+	 * left there.
 	 */
-	sendToMain: (text: string, options: {force: boolean}) => Promise<SendOutcome>;
+	sendToSupervisor: (
+		text: string,
+		options: {force: boolean},
+	) => Promise<SendOutcome>;
 	/**
-	 * Posts to the sous-chef's Claude Code inbox; false when it couldn't.
+	 * Posts to the supervisor's Claude Code inbox; false when it couldn't.
 	 * Absent outside a Claude Code session.
 	 */
-	postToMain?: (text: string) => Promise<boolean>;
-	/** The sous-chef harness's own message channel, if it has one. */
-	mainChannel?: () => Promise<NativeChannel | null>;
-	/** The sous-chef's `space_watch` results since the last call. */
+	postToSupervisor?: (text: string) => Promise<boolean>;
+	/** The supervisor harness's own message channel, if it has one. */
+	supervisorChannel?: () => Promise<NativeChannel | null>;
+	/** The supervisor's `space_watch` results since the last call. */
 	takeAcks: () => WatchAck[];
 	log: (entry: {
 		sent: string;
@@ -126,26 +191,26 @@ export type SousChefWakeDeps = {
 };
 
 /**
- * Whether main can take a note: idle, or holding exactly the note it last
- * failed to submit. Anything a person added makes it their draft.
+ * Whether the supervisor can take a note: idle, or holding exactly the note
+ * it last failed to submit. Anything a person added makes it their draft.
  */
 function deliverable(
-	main: AgentStateReport,
+	supervisor: AgentStateReport,
 	unsent: string | null,
 ): {force: boolean} | null {
-	if (main.state === 'idle') return {force: false};
+	if (supervisor.state === 'idle') return {force: false};
 	if (
-		main.state === 'draft' &&
+		supervisor.state === 'draft' &&
 		unsent !== null &&
-		main.composer !== null &&
-		unwrapped(main.composer) === unwrapped(unsent)
+		supervisor.composer !== null &&
+		unwrapped(supervisor.composer) === unwrapped(unsent)
 	)
 		return {force: true};
 	return null;
 }
 
 /**
- * The cursor of what the sous-chef has seen: each space as it last showed,
+ * The cursor of what the supervisor has seen: each space as it last showed,
  * except one with news, which keeps what it showed before it.
  */
 function advance(
@@ -185,24 +250,25 @@ const TURN_STARTS_MS = 10_000;
 const TURN_POLL_MS = 500;
 
 /**
- * Whether the sous-chef started a turn: the inbox gives no reply, and a post
+ * Whether the supervisor started a turn: the inbox gives no reply, and a post
  * it took but dropped would otherwise be lost.
  */
-async function startsTurn(deps: SousChefWakeDeps): Promise<boolean> {
+async function startsTurn(deps: SupervisorWakeDeps): Promise<boolean> {
 	const until = deps.now().getTime() + TURN_STARTS_MS;
 	do {
 		await deps.waitForChange(TURN_POLL_MS);
-		const main = await deps.readMain();
-		if (main && main.state !== 'idle' && main.state !== 'draft') return true;
+		const report = await deps.readSupervisor();
+		if (report && report.state !== 'idle' && report.state !== 'draft')
+			return true;
 	} while (deps.now().getTime() < until);
 
 	return false;
 }
 
-async function mainChannel(
-	deps: SousChefWakeDeps,
+async function supervisorChannel(
+	deps: SupervisorWakeDeps,
 ): Promise<NativeChannel | null> {
-	const post = deps.postToMain;
+	const post = deps.postToSupervisor;
 	if (post) {
 		return {
 			name: 'claude-inbox',
@@ -216,18 +282,23 @@ async function mainChannel(
 		};
 	}
 
-	return (await deps.mainChannel?.()) ?? null;
+	return (await deps.supervisorChannel?.()) ?? null;
 }
 
-export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
+export async function wakeSupervisor(
+	supervisor: string,
+	deps: SupervisorWakeDeps,
+): Promise<void> {
 	let baseline: WatchCursor | null = deps.since ?? null;
 	let reported: string | null = null;
 	let pendingSince: number | null = null;
 	let lastOutcome: SendOutcome | undefined;
-	/** The last note typed into main that it didn't take. */
+	/** The last note typed into the supervisor that it didn't take. */
 	let unsent: string | null = null;
 	/** A note a channel may have taken: never sent again, typed or otherwise. */
 	let held: string | null = null;
+	/** The open spaces the last pass left to another loop. */
+	let uncovered: ReadonlySet<string> = new Set();
 	const settle = async (next: WatchCursor) => {
 		baseline = next;
 		const cursor = encodeCursor(next);
@@ -240,9 +311,24 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		// Taken before the read, so the read is never older than what they say.
 		const acks = deps.takeAcks();
 		if (baseline !== null) baseline = acknowledge(baseline, acks);
+		const stations = deps.stations();
+		if (stations === null) {
+			await deps.waitForChange(POLL_MS);
+			continue;
+		}
+
+		const parents = [...stations.open].filter(
+			key => stationOf(stations, key).length > 0,
+		);
+		const locked = await Promise.all(
+			parents.map(async key => deps.wakeLockHeld(key)),
+		);
+		const looping = new Set(parents.filter((_, index) => locked[index]));
+		const cover = coverOf(stations, supervisor, looping);
 		// A closed space is asked after no more, so it is forgotten once the
 		// runtime stops listing it.
 		const reports = await deps.readSpaces(
+			key => cover(key).kind !== 'none',
 			Object.entries(baseline ?? {})
 				.filter(([, seen]) => stateOf(seen) !== 'no_session')
 				.map(([key]) => key),
@@ -253,9 +339,22 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		}
 
 		const seen = snapshot(reports);
-		// What a new sous-chef finds is its On Invocation routine's to read.
+		// What a new supervisor finds is its On Invocation routine's to read.
 		baseline ??= advance({}, seen, new Set());
-		const news = changesSince(baseline, reports, TARGETS);
+		// A parent whose own loop runs goes idle after every note about a
+		// child, so its idle tells its supervisor nothing. And an open space
+		// this loop starts to cover, a child whose parent's loop stopped, is
+		// found as a new supervisor finds its station: only one waiting on a
+		// person, which its parent is no longer woken for, is news.
+		const takenOver = uncovered;
+		const news = newsSince(
+			baseline,
+			reports,
+			key => takenOver.has(key) || looping.has(key),
+		);
+		uncovered = new Set(
+			[...stations.open].filter(key => cover(key).kind === 'none'),
+		);
 		if (news.length === 0) {
 			pendingSince = null;
 			await settle(advance(baseline, seen, new Set()));
@@ -266,31 +365,39 @@ export async function wakeSousChef(deps: SousChefWakeDeps): Promise<void> {
 		pendingSince ??= now;
 		const newsKeys = new Set(news.map(report => report.key));
 		if (now - pendingSince >= COALESCE_MS) {
-			const main = await deps.readMain();
+			const shown = await deps.readSupervisor();
 			const late = deps.takeAcks();
 			if (late.length > 0) {
-				// What the sous-chef just read may be this news; read again first.
+				// What the supervisor just read may be this news; read again first.
 				baseline = acknowledge(baseline, late);
 				continue;
 			}
 
-			const note = wakeNote(news, baseline);
+			const note = wakeNote(
+				news.map(report => {
+					const covered = cover(report.key);
+					return covered.kind === 'for-parent'
+						? {...report, parent: covered.parent}
+						: report;
+				}),
+				baseline,
+			);
 			let delivered = false;
 			// Typed only into an idle input box, or over our own unsent note.
-			const typing = main && deliverable(main, unsent);
+			const typing = shown && deliverable(shown, unsent);
 			// A channel leaves a draft, which is the person's, where it is.
 			const channel =
-				main && (main.state === 'idle' || main.state === 'draft')
-					? await mainChannel(deps)
+				shown && (shown.state === 'idle' || shown.state === 'draft')
+					? await supervisorChannel(deps)
 					: null;
-			if (main && note !== held && (channel ?? typing)) {
+			if (shown && note !== held && (channel ?? typing)) {
 				let typed = false;
-				const outcome = await deliverSpaceMessage(main, note, {
+				const outcome = await deliverSpaceMessage(shown, note, {
 					channel,
 					async send(body) {
-						if (!typing) return main.state === 'draft' ? 'draft' : 'busy';
+						if (!typing) return shown.state === 'draft' ? 'draft' : 'busy';
 						typed = true;
-						return deps.sendToMain(body, typing);
+						return deps.sendToSupervisor(body, typing);
 					},
 				});
 				switch (outcome.kind) {

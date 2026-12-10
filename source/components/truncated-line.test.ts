@@ -1,7 +1,6 @@
 import {test, expect} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
 import React from 'react';
-import stringWidth from 'string-width';
 import {render} from '../../test/helpers/render.ts';
 import {until} from '../../test/helpers/wait.ts';
 import HelpOverlay from './HelpOverlay.tsx';
@@ -53,5 +52,5 @@ test('the help legend is cut with an ellipsis inside a narrow overlay', async ()
 			.split('\n')
 			.find(line => line.includes('Program status:'));
 	await until(() => /… +│$/.test(legend() ?? ''), {frame: view.lastFrame});
-	expect(stringWidth(legend()!)).toBe(width);
+	expect(Bun.stringWidth(legend()!)).toBe(width);
 });

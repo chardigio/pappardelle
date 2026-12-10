@@ -8,7 +8,9 @@ import {testState} from '../test/helpers/state.ts';
 
 test('an agent that is not confirmed exits 3 and leaves the space registered', async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-wait-'));
-	const {registry} = testState().daos;
+	const {
+		daos: {registry},
+	} = await testState();
 	teardown(() => {
 		fs.rmSync(dir, {recursive: true, force: true});
 	});

@@ -4,7 +4,6 @@
 // each job.
 
 import type {SendResultName} from './agent-send.ts';
-import {randomUUID} from 'node:crypto';
 import {
 	isEndedAgentState,
 	type AgentStateRead,
@@ -79,7 +78,7 @@ export interface ScheduleDao {
 }
 
 export function newJobId(): string {
-	return randomUUID().slice(0, 8);
+	return crypto.randomUUID().slice(0, 8);
 }
 
 const DURATION = /^(\d+)([smh])$/;
@@ -121,9 +120,9 @@ export type FireDeps = {
 	 * Models & Quota panel) before sending a scheduled wake-up.
 	 */
 	dismissDialog: (key: string, report: AgentStateReport) => Promise<void>;
-	createTimer: (job: Job) => void;
+	createTimer: (job: Job) => Promise<void>;
 	/** Removes the job's timer once the job is done. */
-	removeTimer: (job: Job) => void;
+	removeTimer: (job: Job) => Promise<void>;
 };
 
 /** Dialogs that a scheduled wake-up can safely close with Escape before sending. */
@@ -157,7 +156,7 @@ async function sendNext(
 
 async function finish(job: Job, deps: FireDeps): Promise<void> {
 	await deps.store.delete(job.id);
-	deps.removeTimer(job);
+	await deps.removeTimer(job);
 }
 
 async function rearm(
@@ -174,8 +173,8 @@ async function rearm(
 		...(deferReason ? {deferReason, deferCount: (prevCount ?? 0) + 1} : {}),
 	};
 	await deps.store.save(next);
-	deps.createTimer(next);
-	deps.removeTimer(job);
+	await deps.createTimer(next);
+	await deps.removeTimer(job);
 }
 
 /** The state under a dismissable dialog that a wake-up closes before sending. */
@@ -314,12 +313,15 @@ const LATE_FIRE_MS = 60_000;
  */
 export async function rearmMissingTimers(
 	store: ScheduleDao,
-	timers: {exists(job: Job): boolean; create(job: Job, when: TimerWhen): void},
+	timers: {
+		exists(job: Job): Promise<boolean>;
+		create(job: Job, when: TimerWhen): Promise<void>;
+	},
 	now: Date,
 ): Promise<Job[]> {
 	const rearmed: Job[] = [];
 	for (const job of store.list()) {
-		if (timers.exists(job)) continue;
+		if (await timers.exists(job)) continue;
 		let next = job;
 		if (job.kind !== 'keep_going') {
 			const soonest = now.getTime() + LATE_FIRE_MS;
@@ -328,7 +330,7 @@ export async function rearmMissingTimers(
 			await store.save(next);
 		}
 
-		timers.create(next, timerWhen(next));
+		await timers.create(next, timerWhen(next));
 		rearmed.push(next);
 	}
 

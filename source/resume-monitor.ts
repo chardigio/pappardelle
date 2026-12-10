@@ -2,8 +2,6 @@
 // the pane runs, and decides what happens to them when the monitor stops.
 
 import type {Buffer} from 'node:buffer';
-import {spawnSync} from 'node:child_process';
-import {existsSync} from 'node:fs';
 import {createLogger} from './logger.ts';
 import {
 	signalSession,
@@ -27,6 +25,8 @@ import {
 } from './resume-records-sqlite.ts';
 import {internalEntryCommand} from './runtime.ts';
 import {openStateDb} from './state-db.ts';
+import {prepareStateDb} from './state-prepare.ts';
+import {runProcessSync, succeeded} from './subprocess.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
 	LIVENESS_CHECK_MS,
@@ -162,11 +162,11 @@ function tmuxPaneState(socket: string, paneId: string) {
 	return (): PaneState => {
 		const flag = socket.startsWith('/') ? '-S' : '-L';
 		const tmux = (...args: string[]) =>
-			spawnSync('tmux', tmuxArgv([flag, socket, ...args]), {encoding: 'utf8'});
-		if (tmux('list-sessions', '-F', '#{session_id}').status !== 0)
+			runProcessSync('tmux', tmuxArgv([flag, socket, ...args]));
+		if (!succeeded(tmux('list-sessions', '-F', '#{session_id}')))
 			return 'server-gone';
 		const pane = tmux('display-message', '-p', '-t', paneId, '#{pane_id}');
-		return pane.status === 0 && pane.stdout.trim() === paneId
+		return succeeded(pane) && pane.stdout.trim() === paneId
 			? 'present'
 			: 'pane-gone';
 	};
@@ -178,20 +178,24 @@ const inertWatcher: ResumeWatcher = {
 	stop() {},
 };
 
-export function watchResume(
+export async function watchResume(
 	args: ResumeWatchArgs,
 	deps: ResumeWatchDeps = {},
-): ResumeWatcher {
+): Promise<ResumeWatcher> {
 	const label = `${args.key} ${resumePaneId(args.pane)}`;
 	// A launch commits its token to the database before the monitor reads, so
 	// without one there is nothing to restore and nowhere to save, and opening
 	// it would make the database of a space that is gone.
-	if (!deps.dao && !existsSync(args.dbPath)) return inertWatcher;
+	if (!deps.dao) {
+		if (!(await Bun.file(args.dbPath).exists())) return inertWatcher;
+		await prepareStateDb({dbPath: args.dbPath});
+	}
+
 	// A monitor attached again after its launch finds no token: it records
 	// nothing new until the next launch, but still keeps the pane's stored
 	// records, dropping them as their owners exit or the pane closes.
 	const token = args.monitorTokenFile
-		? readOneShot(args.monitorTokenFile)
+		? await readOneShot(args.monitorTokenFile)
 		: undefined;
 	const dao =
 		deps.dao ??

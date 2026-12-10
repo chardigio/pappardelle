@@ -2,7 +2,6 @@
 // A turn is one prompt the user typed plus the assistant text that answered
 // it. Tool results and injected metadata/system entries are skipped.
 
-import {readFileSync} from 'node:fs';
 import type {PappardelleConfig} from './config.ts';
 import {
 	extractAgyUserText,
@@ -80,13 +79,6 @@ export function parseTurns(
 	return turns;
 }
 
-export function readTurns(
-	jsonlPath: string,
-	format: TranscriptFormat = 'claude',
-): Turn[] {
-	return parseTurns(readFileSync(jsonlPath, 'utf8'), format);
-}
-
 function clock(ts: string | undefined): string {
 	if (!ts) return '';
 	const date = new Date(ts);
@@ -161,7 +153,10 @@ export async function runReadCommand(options: {
 		return 1;
 	}
 
-	const turns = readTurns(transcript.file, transcript.format);
+	const turns = parseTurns(
+		await Bun.file(transcript.file).text(),
+		transcript.format,
+	);
 	options.out(
 		options.json
 			? JSON.stringify(turnsJson(options.issueKey, turns, count), null, 2)

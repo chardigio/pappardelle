@@ -4,8 +4,8 @@ import type {
 	LiveSpaces,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {spawn} from 'node:child_process';
 import {selfLaunchArgs} from './runtime.ts';
+import {startDetached} from './subprocess.ts';
 import {getMainRepoRoot, getRepoName} from './config.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
 import {formatConfigErrors} from './config-errors.ts';
@@ -18,9 +18,11 @@ import {
 } from './close-space.ts';
 import {createLogger} from './logger.ts';
 import type {TrackerIssue} from './providers/types.ts';
+import {readStations, type StationsLookup} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY, tearDownSpace} from './space-utils.ts';
+import {childrenOf} from './station.ts';
 import {deleteQaSimulator, getWorktreePath} from './tmux.ts';
 import {getIssue} from './tracker.ts';
 
@@ -36,8 +38,9 @@ export type CloseCommandDeps = {
 		'phase' | 'settle' | 'markClosing' | 'reopen' | 'remove'
 	>;
 	liveSpaces: () => Promise<LiveSpaces>;
+	stations: () => StationsLookup;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
-	worktreePath: (key: string) => string | null;
+	worktreePath: (key: string) => Promise<string | null>;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
 	killSpaceSessions: (key: string) => Promise<KillOutcome>;
 	cleanup: (key: string) => Promise<boolean>;
@@ -87,7 +90,7 @@ export async function runCloseCommand(
 	deps.print('Running pre_workspace_deinit hooks...');
 	const deinit = await deps.runHooks({
 		name: key,
-		worktreePath: deps.worktreePath(key),
+		worktreePath: await deps.worktreePath(key),
 		trackerIssue,
 	});
 	switch (deinit.kind) {
@@ -153,6 +156,15 @@ async function closeRefusal(
 	// now would not stick.
 	if (lookup.phase === 'starting')
 		return `${key} is still being set up; close it once it has opened`;
+	const read = deps.stations();
+	if (read.kind === 'unreadable')
+		return `Could not read the space registry: ${String(read.error)}`;
+	// A child's work lands on its parent's branch and its prompts are the
+	// parent's to answer, so the parent outlives it. A child idow is still
+	// setting up counts: it opens when setup finishes.
+	const children = childrenOf(read.stations, key);
+	if (children.length > 0)
+		return `${key} still has child spaces: ${children.join(', ')}; close them first`;
 	// A space left closing by an interrupted close counts, so closing it
 	// again finishes the job.
 	return null;
@@ -211,14 +223,15 @@ export function defaultCloseCommandDeps(
 			return deleteQaSimulator(key);
 		},
 		liveSpaces: async () => runtime.liveSpaces(repo),
+		stations: () => readStations(daos),
 		currentSpace: async () => runtime.currentSpace(repo),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {
-			spawn(
+			startDetached(
 				process.execPath,
 				[...selfLaunchArgs(), 'close', key, '--yes', '--teardown-only'],
-				{cwd, detached: true, stdio: 'ignore'},
-			).unref();
+				{cwd},
+			);
 		},
 		isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 		async confirm(question) {

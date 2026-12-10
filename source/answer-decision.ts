@@ -164,8 +164,9 @@ const FILE_HEADER =
 	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;
 // What a file prompt asks when its header is off the screen.
 const FILE_QUESTION = /^Do you want to (?:create|make this edit to|overwrite) /;
-// Answering prompts is the chef's: a call to these from a space would let
-// one agent approve another's, or its own.
+// Answering a space's prompts is its supervisor's, and resolving a hold the
+// chef's: a call to these that an agent approved would let it approve
+// another's prompt, or its own.
 const ANSWERS_PROMPTS =
 	/\b(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
@@ -213,12 +214,12 @@ function promptFile(
 	return {kind: 'file', file: matches[0]!};
 }
 
-export function decideAnswer(
+export async function decideAnswer(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
 	report: AgentStateReport,
 	{policy, hook, holds}: AnswerContext,
-): AnswerDecision {
+): Promise<AnswerDecision> {
 	const chosen = command.options[0];
 	if (report.state === 'dialog') {
 		// Codex's and agy's modal dialogs take keyboard focus (Escape on Codex
@@ -479,12 +480,12 @@ export function decideAnswer(
 	if (permission.files) {
 		if (permission.files.length === 0)
 			return held("the files this edit writes can't be read");
-		const outside = permission.files
-			.map(file => placeOf(file, policy))
-			.find(place => place.kind === 'hold');
-		return outside?.kind === 'hold'
-			? held(outside.reason)
-			: allowed('files inside the space');
+		for (const file of permission.files) {
+			const place = await placeOf(file, policy);
+			if (place.kind === 'hold') return held(place.reason);
+		}
+
+		return allowed('files inside the space');
 	}
 
 	if (file) {
@@ -492,7 +493,7 @@ export function decideAnswer(
 		const reading = permission.tool
 			? permission.tool === 'Read file'
 			: hook?.currentTool === 'Read';
-		const verdict = placeOf(file.file, policy, {reading});
+		const verdict = await placeOf(file.file, policy, {reading});
 		return verdict.kind === 'hold'
 			? held(verdict.reason)
 			: allowed('a file inside the space');
@@ -510,7 +511,9 @@ export function decideAnswer(
 		tool !== 'Bash command' &&
 		ANSWERS_PROMPTS.test(`${tool}\n${permission.command}`)
 	)
-		return held('it answers prompts for agents, which only the chef does');
+		return held(
+			"it answers prompts for agents, which only the chef or a space's supervisor does",
+		);
 	if (tool === 'Bash command') {
 		// Codex and agy can wrap a long command onto more lines with no mark, so
 		// its lines are also checked as one.
@@ -519,12 +522,16 @@ export function decideAnswer(
 			(permission.choose === 'shortcut' || isAgy) &&
 			permission.command.includes('\n') &&
 			!permission.command.includes('<<')
-				? checkApproval(permission.command.replaceAll('\n', ' '), policy, {
-						startDir: null,
-					})
+				? await checkApproval(
+						permission.command.replaceAll('\n', ' '),
+						policy,
+						{
+							startDir: null,
+						},
+					)
 				: null;
 		if (wrapped?.kind === 'hold') return held(wrapped.reason);
-		const verdict = checkApproval(permission.command, policy, {
+		const verdict = await checkApproval(permission.command, policy, {
 			// Claude's shell stays where the agent last cd'd, which only the hook
 			// knows.
 			startDir:

@@ -8,8 +8,10 @@ import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testState} from '../test/helpers/state.ts';
 import {until, untilValue, watcherReady} from '../test/helpers/wait.ts';
-import {installSousChefKey} from './tmux.ts';
+import {installSousChefKey, type AsyncTmuxRunner} from './tmux.ts';
 import {highlightShellCommand, type HighlightRequest} from './highlight.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 
@@ -21,13 +23,15 @@ async function fixture() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-sous-chef-'));
 	const socket = path.join(dir, 'outer');
 	const env = {...process.env, TMUX: '', HOME: dir};
-	const run = async (args: string[]) => {
-		const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-			env,
-			timeout: 5000,
-		});
-		return stdout.trim();
-	};
+	const tmuxRun: AsyncTmuxRunner = async args =>
+		tmuxResult(
+			await runProcess('tmux', ['-S', socket, ...args], {
+				env,
+				timeoutMs: 5000,
+			}),
+		);
+	const run = async (args: string[]) =>
+		tmuxStdout(args, await tmuxRun(args)).trim();
 
 	// Two windows, each echoing what it receives: window 0 is Pappardelle's,
 	// window 1 belongs to the user.
@@ -88,7 +92,7 @@ async function fixture() {
 
 	const repoName = 'fixture-repo';
 	const request = {issueKey: 'main', focus: true};
-	const state = testState({
+	const state = await testState({
 		repo: repoName,
 		stateDir: path.join(dir, '.pappardelle'),
 	});
@@ -113,7 +117,7 @@ async function fixture() {
 	};
 
 	const install = async (key: string | null) =>
-		installSousChefKey(pappardellePane, key, command, run);
+		installSousChefKey(pappardellePane, key, command, tmuxRun);
 
 	return {
 		run,

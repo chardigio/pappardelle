@@ -2,7 +2,6 @@ import {test, expect} from 'bun:test';
 import React from 'react';
 import {TextAttributes} from '@opentui/core';
 import {render} from '../../test/helpers/render.ts';
-import stringWidth from 'string-width';
 import SpaceListItem from './SpaceListItem.tsx';
 import type {RailStatus, SpaceData} from '../types.ts';
 import type {ListLayout} from '../config.ts';
@@ -77,9 +76,10 @@ test('rows stay within the pane and retain their layout height', async () => {
 					layout === 'two_line' ? 2 : 1,
 				);
 				for (const line of lines) {
-					expect(stringWidth(line) <= renderWidth, `Rendered row: ${row}`).toBe(
-						true,
-					);
+					expect(
+						Bun.stringWidth(line) <= renderWidth,
+						`Rendered row: ${row}`,
+					).toBe(true);
 				}
 			}
 		}
@@ -98,12 +98,14 @@ async function rowSpans({
 	boxWidth = width,
 	layout = 'single_line',
 	isSelected = false,
+	isNested = false,
 }: {
 	row: SpaceData;
 	width: number;
 	boxWidth?: number;
 	layout?: ListLayout;
 	isSelected?: boolean;
+	isNested?: boolean;
 }) {
 	const view = await render(
 		React.createElement(
@@ -114,6 +116,7 @@ async function rowSpans({
 				isSelected,
 				width,
 				layout,
+				isNested,
 			}),
 		),
 		{width: boxWidth, height: 2},
@@ -194,6 +197,38 @@ test('a row fills its width exactly and ends in its rail icons', async () => {
 	}
 });
 
+test('a nested row starts two cells in and still fills its width and ends in its rail icons', async () => {
+	const text = (spans: Array<{text: string}>) =>
+		spans.map(span => span.text).join('');
+	const indent = (line: string) => line.length - line.trimStart().length;
+	const cases = (['single_line', 'two_line'] as const).flatMap(layout =>
+		[24, 40, 60].flatMap(width =>
+			[false, true].map(isSelected => ({
+				row: space,
+				width,
+				layout,
+				isSelected,
+			})),
+		),
+	);
+	for (const options of cases) {
+		const flat = await rowSpans(options);
+		const nested = await rowSpans({...options, isNested: true});
+		const {width, layout, isSelected} = options;
+		const label = `${width} ${layout} selected=${isSelected}`;
+		for (const [index, spans] of nested.entries()) {
+			const line = text(spans);
+			expect(Bun.stringWidth(line), `${label}: ${line}`).toBe(width);
+			expect(indent(line), `${label}: ${line}`).toBe(
+				indent(text(flat[index]!)) + 2,
+			);
+			expect(inverseCells(spans), label).toBe(isSelected ? width : 0);
+		}
+
+		expect(text(nested[0]!).endsWith(' (3) ✓ '), label).toBe(true);
+	}
+});
+
 // The fixed left part (edge pad, 🍝, icon and the 15-cell key: 22 cells) and
 // the icons (" (3) ✓" and the edge pad: 7 cells) need 29 cells, more than
 // these boxes give a row laid out for a wider rail.
@@ -233,7 +268,9 @@ test('a wide title clipped mid-glyph stays inside the row and the bar', async ()
 			isSelected: true,
 		});
 		const line = spans!.map(span => span.text).join('');
-		expect(stringWidth(line) <= boxWidth, `Rendered row: ${line}`).toBe(true);
+		expect(Bun.stringWidth(line) <= boxWidth, `Rendered row: ${line}`).toBe(
+			true,
+		);
 		expect(inverseCells(spans!), `Rendered row: ${line}`).toBe(boxWidth);
 	}
 });
@@ -286,7 +323,7 @@ test('a row too narrow for its emoji keeps its status icon and rail icons', asyn
 				});
 				const line = spans!.map(span => span.text).join('');
 				const label = `${kind} ${width} selected=${isSelected}: ${line}`;
-				expect(stringWidth(line), label).toBe(width);
+				expect(Bun.stringWidth(line), label).toBe(width);
 				expect(line.includes(icon), label).toBe(true);
 				expect(line.endsWith(`${icons} `), label).toBe(true);
 			}
@@ -312,8 +349,10 @@ test('a two-line row too narrow for its emoji starts its title under the key', a
 	const keyLine = keySpans!.map(span => span.text).join('');
 	const titleLine = titleSpans!.map(span => span.text).join('');
 	const label = `${keyLine} / ${titleLine}`;
-	const keyStart = stringWidth(keyLine.slice(0, keyLine.indexOf('!'))) + 2;
+	const keyStart = Bun.stringWidth(keyLine.slice(0, keyLine.indexOf('!'))) + 2;
 	const title = titleLine.trimStart();
-	expect(stringWidth(titleLine) - stringWidth(title), label).toBe(keyStart);
-	expect(stringWidth(title.trimEnd()), label).toBe(14 - 1 - keyStart);
+	expect(Bun.stringWidth(titleLine) - Bun.stringWidth(title), label).toBe(
+		keyStart,
+	);
+	expect(Bun.stringWidth(title.trimEnd()), label).toBe(14 - 1 - keyStart);
 });

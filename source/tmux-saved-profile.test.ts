@@ -12,7 +12,7 @@ import {
 const KEY = 'no-such-space-r29';
 
 test('a space runs the agent profile of the profile saved for it', async () => {
-	const {daos} = testTmuxState();
+	const {daos} = await testTmuxState();
 	const config: PappardelleConfig = {
 		version: 1,
 		agent_profiles: {codex: {command: 'codex'}},
@@ -24,7 +24,7 @@ test('a space runs the agent profile of the profile saved for it', async () => {
 });
 
 test('a space runs the agent profile its agent session was last started with', async () => {
-	const {daos} = testTmuxState();
+	const {daos} = await testTmuxState();
 	const config: PappardelleConfig = {
 		version: 1,
 		agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
@@ -43,7 +43,7 @@ test('a space runs the agent profile its agent session was last started with', a
 });
 
 test('an agent launched before its space stored the agent profile gets the one that started last', async () => {
-	const {daos, repo, stateDir} = testTmuxState();
+	const {daos, repo, stateDir} = await testTmuxState();
 	const config: PappardelleConfig = {
 		version: 1,
 		agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
@@ -88,7 +88,7 @@ test('an agent launched before its space stored the agent profile gets the one t
 });
 
 test('the agent frame names the agent a space runs, claude without a config, and agent with an invalid one', async () => {
-	const {daos} = testTmuxState();
+	const {daos} = await testTmuxState();
 	const config: PappardelleConfig = {
 		version: 1,
 		agent_profiles: {custom: {command: 'env X=1 my-agent'}},
