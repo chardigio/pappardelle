@@ -6,6 +6,7 @@ import type {PopupSize} from './size.ts';
 import {
 	openPopupTerminal,
 	findPopupClient,
+	popupClosesLanded,
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
@@ -134,6 +135,7 @@ export async function runCommandPopup(
 		`PATH=${process.env['PATH'] ?? ''}`,
 		command,
 	];
+	await popupClosesLanded();
 	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
 	if (neverStarted(popup)) {
 		log.warn(

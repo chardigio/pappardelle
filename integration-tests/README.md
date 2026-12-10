@@ -46,7 +46,7 @@ Mounts the real `App` over a `state.db` that is not a database, under a throwawa
 bun run test:integration popup-close
 ```
 
-Attaches a real tmux client in a pty to a throwaway server, opens popups through `openPopupTerminal`, and checks that `close()` makes each one go away even after a renderer-style read on its input, that the process keeps no fd on the closed popup's pty (Linux only), and that a popup opened right after a close stays open. Runs in CI.
+Attaches a real tmux client in a pty to a throwaway server, opens popups through `openPopupTerminal`, and checks that `close()` makes each one go away even after a renderer-style read on its input, that the process keeps no fd on the closed popup's pty (Linux only), and that a popup opened right after a close stays open even when the close's `display-popup -C` reaches tmux half a second late. Runs in CI.
 
 ## Status reports
 
