@@ -37,7 +37,7 @@ import {
 	getDangerouslySkipPermissions,
 	getMainRepoRoot,
 	resumeAgentProfile,
-	SOUS_CHEF_NAME,
+	mainSessionName,
 	sousChefLaunch,
 	workspaceAwareAgents,
 	type AgentLaunch,
@@ -247,7 +247,7 @@ export function buildAgentResumeCommand(
 		: '';
 	const launchFlags = `${renderAgentLaunchFlags(agentProfile)}${launch?.rules ? agentRulesFlags(agentProfile.rulesArgs) : ''}`;
 	if (agentProfile.isClaude) {
-		const safeKey = quoteLaunchValue(launch?.name ?? issueKey);
+		const safeKey = quoteLaunchValue(issueKey);
 		const withDsp = skipPermissions
 			? `${agentProfile.command} --dangerously-skip-permissions`
 			: agentProfile.command;
@@ -527,6 +527,13 @@ export function spaceStartPolicies(
 	};
 }
 
+/** The Claude Code session name a space's agent launches under. */
+function agentSessionName(space: SpaceRef, launch?: AgentLaunch): string {
+	return space.key === MAIN_WORKTREE_KEY
+		? mainSessionName(space.repo, launch?.sousChef === true)
+		: space.key;
+}
+
 /**
  * Everything a space's agent needs before it starts: the folder trust, the
  * companion rules, the recorded profile, its command and its env.
@@ -552,7 +559,7 @@ export async function prepareAgentLaunch(
 			await installAgentRules(profile.command, cwd, {
 				space: space.key,
 				repo: space.repo,
-				role: launch.name === SOUS_CHEF_NAME ? 'sous-chef' : 'worker',
+				role: launch.sousChef ? 'sous-chef' : 'worker',
 			});
 		} catch (error) {
 			log.warn(
@@ -586,7 +593,7 @@ export async function prepareAgentLaunch(
 		kind: 'prepared',
 		launch: {
 			command: buildAgentResumeCommand(
-				space.key,
+				agentSessionName(space, launch),
 				inputs.skipPermissions,
 				profile,
 				inputs.sessionId,

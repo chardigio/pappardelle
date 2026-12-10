@@ -307,6 +307,30 @@ test("the main space's programs name no space, whatever the server they run in i
 	}
 });
 
+test("Claude in main launches under the repo's name, so ListAgents tells repos apart", async () => {
+	const {deps} = launchDeps({backend: 'herdr'});
+	const worktreePath = tempDir('wt-');
+	const main = {repo: 'r', key: MAIN_WORKTREE_KEY};
+	const name = async (space: SpaceRef, sousChef?: true) => {
+		const prepared = await prepareAgentLaunch(
+			space,
+			{
+				worktreePath,
+				skipPermissions: false,
+				profile: DEFAULT_RESOLVED_AGENT_PROFILE,
+				launch: {rules: false, ...(sousChef ? {sousChef} : {})},
+			},
+			deps,
+		);
+		if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
+		return /--name (\S+)/.exec(prepared.launch.command)?.[1];
+	};
+
+	expect(await name(main, true)).toBe('r-sous-chef');
+	expect(await name(main)).toBe('r-main');
+	expect(await name(SPACE)).toBe('K-1');
+});
+
 /** What a tmux `new-session` for an agent starts. */
 function tmuxStart(args: readonly string[]) {
 	const env: Record<string, string> = {};

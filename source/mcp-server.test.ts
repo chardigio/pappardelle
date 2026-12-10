@@ -107,7 +107,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 	});
 	expect(claude).toMatch(/SendMessage with the key as `to` for a Claude space/);
 	expect(claude).toMatch(/`space_message` with the key otherwise/);
-	expect(claude).toMatch(/SendMessage to `sous-chef`/);
+	expect(claude).toMatch(/SendMessage to `repo-sous-chef`/);
 	for (const caller of ['claude', 'other'] as const) {
 		const told = workspaceInstructions('STA-1', 'repo', {
 			sousChef: true,
@@ -130,6 +130,10 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 		expect(other).toMatch(/update it with `space_message` to `sous-chef`/);
 		expect(other).not.toMatch(/SendMessage/);
 	}
+
+	expect(workspaceInstructions('STA-1', 'repo')).toMatch(
+		/`repo-main` for `@main`/,
+	);
 
 	const noSousChef = workspaceInstructions('STA-1', 'repo', {caller: 'other'});
 	expect(noSousChef).not.toMatch(/`main`/);
@@ -328,14 +332,14 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 		sousChefTakesSendMessage: true,
 	});
 	expect(inSpace).not.toMatch(/Sous-chef mode/);
-	expect(inSpace).toMatch(/SendMessage to `sous-chef`/);
+	expect(inSpace).toMatch(/SendMessage to `repo-sous-chef`/);
 	expect(workspaceInstructions('STA-1', 'repo')).not.toMatch(/sous-chef/);
 });
 
 test('a space is told to reach a non-Claude sous-chef with space_message', () => {
 	const inSpace = workspaceInstructions('STA-1', 'repo', {sousChef: true});
 	expect(inSpace).toMatch(/update it with `space_message` to `sous-chef`/);
-	expect(inSpace).not.toMatch(/SendMessage to `sous-chef`/);
+	expect(inSpace).not.toMatch(/SendMessage to `repo-sous-chef`/);
 });
 
 test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => {
