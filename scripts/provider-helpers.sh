@@ -156,6 +156,27 @@ get_jira_base_url() {
     yq -r '.issue_tracker.base_url // ""' "$config_path" 2>/dev/null
 }
 
+JIRA_CREATE_LOOKUP_ATTEMPTS=3
+JIRA_CREATE_LOOKUP_DELAY_SECS=${JIRA_CREATE_LOOKUP_DELAY_SECS:-5}
+
+# find_recent_jira_issue <project> <summary>: prints the matching issue's key,
+# or nothing. Jira's search index can trail a create by a few seconds, hence
+# the retries.
+find_recent_jira_issue() {
+    local project="$1" summary="$2"
+    local jql="project = \"$project\" AND reporter = currentUser() AND created >= -10m ORDER BY created DESC"
+    local attempt key
+    for ((attempt = 1; attempt <= JIRA_CREATE_LOOKUP_ATTEMPTS; attempt++)); do
+        ((attempt > 1)) && sleep "$JIRA_CREATE_LOOKUP_DELAY_SECS"
+        key=$(acli jira workitem search --jql "$jql" --fields key,summary --json 2>/dev/null |
+            jq -r --arg s "$summary" 'first(.[] | select(.fields.summary == $s) | .key) // empty' 2>/dev/null)
+        if [[ -n "$key" ]]; then
+            echo "$key"
+            return 0
+        fi
+    done
+}
+
 # Get the GitLab host from .pappardelle.yml
 # Returns: host string or empty (defaults to gitlab.com)
 get_gitlab_host() {
@@ -412,13 +433,20 @@ $quoted_prompt"
             output=$(acli jira workitem create --project "$team" --type "$issue_type" --summary "$title" --description-file "$adf_tmp" 2>&1)
             local exit_code=$?
             rm -f "$adf_tmp"
-            if [[ $exit_code -ne 0 ]]; then
-                echo "Error: Failed to create Jira issue: $output" >&2
-                return 1
-            fi
-            # Parse issue key from acli output
             local issue_key
-            issue_key=$(echo "$output" | grep -oE '[A-Z][A-Z0-9]*-[0-9]+' | head -1)
+            if [[ $exit_code -ne 0 ]]; then
+                # acli can report a failure for an issue Jira did create
+                # (STE-113), and failing here would have the rerun file a
+                # duplicate.
+                issue_key=$(find_recent_jira_issue "$team" "$title")
+                if [[ -z "$issue_key" ]]; then
+                    echo "Error: Failed to create Jira issue: $output" >&2
+                    return 1
+                fi
+                echo "acli reported a failure creating the issue, but Jira has $issue_key; using it" >&2
+            else
+                issue_key=$(echo "$output" | grep -oE '[A-Z][A-Z0-9]*-[0-9]+' | head -1)
+            fi
             if [[ -z "$issue_key" ]]; then
                 echo "Error: Could not extract issue key from output: $output" >&2
                 return 1
