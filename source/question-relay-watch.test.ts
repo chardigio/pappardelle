@@ -431,3 +431,20 @@ test('the note says the chef declined, without waiting for an answer that never 
 	]);
 	expect(watch.answerReads()).toBe(1);
 });
+
+test("the note doesn't wait for an answer no transcript will hold, as for a permission prompt", async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {
+			'STA-696': [reportOf('STA-696', toppings('STA-696')), idle('STA-696')],
+		},
+		main: [mirror(keys)],
+		answer: {kind: 'untracked'},
+	});
+	await watch.run();
+	expect(watch.sent).toStrictEqual([
+		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+	]);
+	expect(watch.answerReads()).toBe(1);
+});

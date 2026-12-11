@@ -6,6 +6,7 @@ import {storeTest} from '../test/helpers/store-test.ts';
 import {
 	answerInTranscript,
 	askedInTranscript,
+	askedPrompt,
 	pagesOf,
 	relayDialog,
 	relayedPrompt,
@@ -274,6 +275,48 @@ test("a multi-question relay made before the transcript held its call isn't ende
 		expect(relayStatus(relay, reportOf('STA-1', fixture(shown)))).toBe('shows');
 });
 
+test('an AskUserQuestion call that already has its result is not the dialog a space shows', () => {
+	const [first] = transcript.split('\n');
+	const answered = JSON.stringify({
+		timestamp: '2026-12-10T21:22:30.000Z',
+		message: {
+			content: [
+				{
+					type: 'tool_result',
+					tool_use_id: (
+						JSON.parse(first!) as {message: {content: Array<{id: string}>}}
+					).message.content.find(part => part.id)!.id,
+					content: 'User has answered your questions',
+				},
+			],
+		},
+	});
+	const shown = reportOf('STA-1', fixture('claude-341-ask-multi')).question!;
+	expect(askedInTranscript(first!, shown)).not.toBe(null);
+	// Asked again under the same headers, before the new call is written.
+	expect(askedInTranscript([first, answered].join('\n'), shown)).toBe(null);
+});
+
+test('a relay records the question its pages show, however a narrow pane broke its words', () => {
+	const asked = [
+		{header: 'Name', question: 'Which name?', options: []},
+		{
+			header: 'File',
+			question: 'Create notes-written-by-the-qa-agent-for-testing.txt?',
+			options: [],
+		},
+	];
+	expect(
+		askedPrompt(
+			{
+				fingerprint: '',
+				question: 'Create notes-written-by -the-qa-agent-for-testing.txt?',
+			},
+			asked,
+		).question,
+	).toBe('Create notes-written-by-the-qa-agent-for-testing.txt?');
+});
+
 test("the chef's answer is read from the transcript entry after the relay that holds its question", () => {
 	const relay = {
 		question: 'Which toppings do you want?',
@@ -294,8 +337,34 @@ test("the chef's answer is read from the transcript entry after the relay that h
 		kind: 'answered',
 		text: 'Cheese',
 	});
+	const call = JSON.stringify({
+		timestamp: '2026-12-02T11:59:00.000Z',
+		message: {
+			content: [
+				{
+					type: 'tool_use',
+					id: 'toolu_1',
+					name: 'AskUserQuestion',
+					input: {
+						questions: [
+							{
+								header: 'Toppings',
+								question: 'Which toppings do you want?',
+								options: [],
+							},
+						],
+					},
+				},
+			],
+		},
+	});
+	// The call is there, its answer not yet.
+	expect(
+		answerInTranscript([jsonl.split('\n')[0]!, call].join('\n'), relay),
+	).toStrictEqual({kind: 'unrecorded'});
+	// No call asks it, as for a permission prompt: no answer will come.
 	expect(answerInTranscript(jsonl.split('\n')[0]!, relay)).toStrictEqual({
-		kind: 'unrecorded',
+		kind: 'untracked',
 	});
 	expect(
 		answerInTranscript(
@@ -357,7 +426,11 @@ test('a relayed question the chef declined reads as declined, not as an answer s
 	// Another question declined says nothing of this one.
 	expect(
 		answerInTranscript(
-			[call('toolu_2', 'Which crust?'), rejected('toolu_2')].join('\n'),
+			[
+				call('toolu_1', 'Which toppings do you want?'),
+				call('toolu_2', 'Which crust?'),
+				rejected('toolu_2'),
+			].join('\n'),
 			relay,
 		),
 	).toStrictEqual({kind: 'unrecorded'});

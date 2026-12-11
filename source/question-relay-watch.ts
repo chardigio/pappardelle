@@ -173,7 +173,6 @@ async function resolveEnded(
 		const report = await deps.read(relay.key);
 		const status = report ? relayStatus(relay, report) : 'unknown';
 		if (status === 'shows') endedReads.delete(relay.key);
-
 		if (status !== 'gone' && status !== 'exited') continue;
 		const seen = endedReads.get(relay.key);
 		const reads = {

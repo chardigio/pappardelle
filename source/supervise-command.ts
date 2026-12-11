@@ -1364,7 +1364,7 @@ async function relayAnswer(
 ): Promise<RelayAnswer> {
 	const transcript = await deps.claudeTranscript(relay.key);
 	return transcript === null
-		? {kind: 'unrecorded'}
+		? {kind: 'untracked'}
 		: answerInTranscript(transcript, relay);
 }
 
@@ -1382,8 +1382,9 @@ async function dialogAsked(
 	if (!question || question.tabs.length < 2) return null;
 	for (let waited = 0; ; waited += ANSWER_POLL_MS) {
 		const transcript = await deps.claudeTranscript(key);
-		const asked =
-			transcript === null ? null : askedInTranscript(transcript, question);
+		// Not a Claude space: there is no call to wait for.
+		if (transcript === null) return null;
+		const asked = askedInTranscript(transcript, question);
 		if (asked || waited >= ASKED_WAIT_MS) return asked;
 		await deps.sleep(ANSWER_POLL_MS);
 	}
