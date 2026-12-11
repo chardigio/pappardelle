@@ -3,6 +3,8 @@
 import type {AgentEndpoint} from './agent-endpoint.ts';
 import type {AgentPrompts} from './agent-prompts.ts';
 import {claudePrompts} from './claude-prompts.ts';
+import {codexControlSocket} from './codex-app-server.ts';
+import {codexPrompts} from './codex-prompts.ts';
 import {opencodePrompts} from './opencode-prompts.ts';
 import {opencodeService} from './opencode-service.ts';
 import type {PendingCallsDao} from './pending-calls.ts';
@@ -40,7 +42,13 @@ export function promptsFor(
 			});
 		}
 
-		case 'codex':
+		case 'codex': {
+			return codexPrompts({
+				socket: codexControlSocket(endpoint.command.env),
+				threadId: endpoint.threadId,
+			});
+		}
+
 		case 'agy':
 		case 'other': {
 			return screenOnly('its agent keeps no record of its prompts');

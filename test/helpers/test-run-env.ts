@@ -23,3 +23,8 @@ export const TEST_REX_REFUSALS = 'PAPPARDELLE_TEST_REX_REFUSALS';
  * real Rex server gate on this, not on `Bun.which('rex')`, which finds the guard.
  */
 export const TEST_REAL_REX = 'PAPPARDELLE_TEST_REAL_REX';
+/**
+ * A real `codex` to run its app-server against, set by the developer: a run
+ * doesn't look for one, since Codex may update itself as it starts.
+ */
+export const TEST_REAL_CODEX = 'PAPPARDELLE_TEST_REAL_CODEX';
