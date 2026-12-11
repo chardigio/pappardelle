@@ -72,7 +72,8 @@ const FILE_QUESTION = /^Do you want to (?:create|make this edit to|overwrite) /;
 // agy's mark for the lines it folds out of a tall command.
 const AGY_HIDDEN_LINES = /^⋯ \(\d+ lines? hidden\)$/;
 
-function screenAction(permission: PermissionPrompt): ApprovalAction {
+/** What the screen shows a permission prompt asks to do. */
+export function screenAction(permission: PermissionPrompt): ApprovalAction {
 	const isAgy = permission.source === 'agy';
 	if (permission.cutOff)
 		return {
@@ -167,6 +168,9 @@ const escaped = (text: string) =>
 	text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 function showsFile(permission: PermissionPrompt, file: string): boolean {
+	const listed =
+		permission.files ?? (permission.filePath ? [permission.filePath] : null);
+	if (listed) return listed.includes(file);
 	// A long path wraps onto the next line of the prompt.
 	const shown = [
 		permission.description,
@@ -174,9 +178,45 @@ function showsFile(permission: PermissionPrompt, file: string): boolean {
 		permission.command,
 	].map(text => text.replaceAll(/\n\s*/g, ''));
 	const named = new RegExp(
-		`(?:^|[\\s/(])${escaped(path.posix.basename(file))}(?=$|[\\s:,)'"?]|\\.(?:$|\\s))`,
+		`(?:^|[\\s(])((?:[^\\s()'"]*/)?${escaped(path.posix.basename(file))})(?=$|[\\s:,)'"?]|\\.(?:$|\\s))`,
+		'g',
 	);
-	return shown.some(text => named.test(text));
+	return shown.some(text =>
+		[...text.matchAll(named)].some(([, named]) => namesFile(named!, file)),
+	);
+}
+
+/** Whether a path as a prompt prints it, whole or from the cwd, is `file`. */
+function namesFile(named: string, file: string): boolean {
+	if (named.startsWith('/')) return named === file;
+	if (named.startsWith('~/')) return file.endsWith(named.slice(1));
+	return !named.includes('/') || file.endsWith(`/${named}`);
+}
+
+/** A tool's name and its MCP server's, as the agent's record names them. */
+function toolNames(tool: string): string[] {
+	const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
+	if (mcp) return [mcp[1]!, mcp[2]!];
+	const split = /^([^./]+)[./](.+)$/.exec(tool);
+	return split ? [split[1]!, split[2]!] : [tool];
+}
+
+// A record names a tool's server as Claude does, its other characters
+// replaced with `_`.
+const asNamed = (word: string) => word.replaceAll(/[^\w-]/g, '_');
+
+function showsTool(permission: PermissionPrompt, tool: string): boolean {
+	const words = new Set(
+		[
+			permission.tool,
+			permission.description,
+			permission.command,
+			permission.question,
+		]
+			.flatMap(text => text.split(/[\s/()"'`,]+/))
+			.map(word => asNamed(word)),
+	);
+	return toolNames(tool).every(name => words.has(name));
 }
 
 function showsCommand(permission: PermissionPrompt, command: string): boolean {
@@ -192,7 +232,7 @@ function showsCommand(permission: PermissionPrompt, command: string): boolean {
 
 function showsApproval(
 	permission: PermissionPrompt,
-	action: ApprovalAction,
+	{tool, action}: Extract<PendingPrompt, {kind: 'approval'}>,
 ): boolean {
 	switch (action.kind) {
 		case 'command': {
@@ -208,7 +248,11 @@ function showsApproval(
 		}
 
 		case 'call': {
-			return !permission.cutOff && screenAction(permission).kind === 'call';
+			return (
+				!permission.cutOff &&
+				screenAction(permission).kind === 'call' &&
+				showsTool(permission, tool)
+			);
 		}
 
 		case 'unreadable': {
@@ -252,7 +296,7 @@ export function fitsScreen(prompt: PendingPrompt, shown: ShownPrompt): boolean {
 			return (
 				permission !== null &&
 				permission.kind !== 'plan_approval' &&
-				showsApproval(permission, prompt.action)
+				showsApproval(permission, prompt)
 			);
 		}
 	}
@@ -313,9 +357,28 @@ export function answersByApi(prompt: PendingPrompt): boolean {
 	);
 }
 
+/** What tells one pending call from another, whatever its id. */
+function asks(prompt: PendingPrompt): string {
+	switch (prompt.kind) {
+		case 'approval': {
+			return JSON.stringify([prompt.kind, prompt.tool, prompt.action]);
+		}
+
+		case 'question': {
+			return JSON.stringify([prompt.kind, prompt.questions]);
+		}
+
+		case 'plan_approval': {
+			return JSON.stringify([prompt.kind, prompt.planPath]);
+		}
+	}
+}
+
 /**
  * Of the prompts an agent has pending, the one on screen. A call declined at
- * its prompt can stay on record until the next turn, so the newest wins.
+ * its prompt can stay on record until the next turn, so the newest wins among
+ * calls that ask the same; when calls that ask differently all fit the screen,
+ * the screen can't say which is up.
  */
 export function newestShown(
 	pending: ReadonlyArray<{prompt: PendingPrompt; at: number}>,
@@ -325,6 +388,11 @@ export function newestShown(
 	const fitting = pending.filter(({prompt}) => fitsScreen(prompt, shown));
 	if (fitting.length === 0)
 		return {kind: 'unmatched', reason: 'no pending call is the one on screen'};
+	if (new Set(fitting.map(({prompt}) => asks(prompt))).size > 1)
+		return {
+			kind: 'unmatched',
+			reason: 'more than one pending call fits the prompt on screen',
+		};
 	let newest = fitting[0]!;
 	for (const next of fitting) if (next.at > newest.at) newest = next;
 	return {kind: 'prompt', prompt: newest.prompt};

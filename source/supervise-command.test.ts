@@ -448,13 +448,13 @@ test('an edit inside the worktree is approved by its path, without the model che
 	});
 });
 
-test('of two pending edits to files of the name the prompt shows, the newest is its', async () => {
+test("two pending edits to files of the name the prompt shows are held, since the screen can't tell which is up", async () => {
 	const h = harness([fixture('claude-permission-edit')]);
-	h.called('Edit', {file_path: `${worktree}/greet.js`});
 	h.called('Edit', {file_path: '/home/u/greet.js'});
+	h.called('Edit', {file_path: `${worktree}/greet.js`});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['3']]);
-	expect(h.holds.load('h1')!.reason).toMatch(/outside the space/);
+	expect(h.holds.load('h1')!.reason).toMatch(/isn't known/);
 });
 
 test('an edit outside the worktree, to agent config, or of a file the prompt does not show is held', async () => {
@@ -479,11 +479,25 @@ test('a long Write whose top is off the screen is still placed by its file', asy
 	expect(h.holds.list()).toStrictEqual([]);
 });
 
-test('a Read of a file outside the space is held', async () => {
-	const h = harness([fixture('claude-permission-read')]);
-	h.called('Read', {file_path: '/home/u/outside.txt'});
-	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
-	expect(h.holds.load('h1')?.reason ?? '').toMatch(/outside the space/);
+test('a Read of a file outside the space is held, and so is a recorded Read of another path than the prompt shows', async () => {
+	const shownPath =
+		'/tmp/claude-1000/-home-sddamico--worktrees-pappardelle-pappardelle-l4cy/3faba3cb-b7e7-44c2-b91f-6d5aef97dce5/scratchpad/capture/outside.txt';
+	const outside = harness([
+		fixture('claude-permission-read').replaceAll(
+			shownPath,
+			'/home/u/outside.txt',
+		),
+	]);
+	outside.called('Read', {file_path: '/home/u/outside.txt'});
+	expect(await outside.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(outside.holds.load('h1')?.reason ?? '').toMatch(/outside the space/);
+
+	// The same name in the worktree would be approved, were the record believed.
+	const elsewhere = harness([fixture('claude-permission-read')]);
+	elsewhere.called('Read', {file_path: `${worktree}/outside.txt`});
+	expect(await elsewhere.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(elsewhere.pressed).toStrictEqual([['3']]);
+	expect(elsewhere.holds.load('h1')?.reason ?? '').toMatch(/isn't known/);
 });
 
 test('a Read of agent configuration in the worktree is approved', async () => {
@@ -701,6 +715,57 @@ test('a prompt that changed before its reply is reported, and nothing pressed in
 		expect(h.pressed).toStrictEqual([]);
 		expect(h.err.at(-1)).toMatch(/nothing was answered/);
 	}
+});
+
+test("a recorded call is checked with what the screen shows too, so the screen's riskier reading holds it", async () => {
+	const patch = fixture('codex-permission-patch')
+		.replaceAll(
+			/\/tmp\/claude-1000\/[^\s]*\/capture\/repo\/README/g,
+			`${worktree}/README`,
+		)
+		.replace(
+			/\/tmp\/claude-1000\/[^\s]*\/capture\/repo\/greet/,
+			'/home/u/elsewhere/greet',
+		);
+	const edit = agentWithPrompt({
+		kind: 'approval',
+		source: {kind: 'structured', from: 'codex-daemon', id: 'patch-1'},
+		tool: 'Codex edits',
+		subagent: null,
+		description: '',
+		action: {kind: 'files', files: [`${worktree}/README.md`], reading: false},
+	});
+	const h = harness([patch], {prompts: edit.prompts});
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(edit.replies).toStrictEqual([]);
+	expect(h.holds.load('h1')?.reason).toMatch(/outside the space/);
+
+	// agy's hook keeps the call as it was asked; the screen shows another.
+	const call = agentWithPrompt({
+		kind: 'approval',
+		source: {kind: 'structured', from: 'agy-hook', id: 'step-3-0'},
+		tool: 'qastub/qa_echo',
+		subagent: null,
+		description: '',
+		action: {kind: 'call', input: '{"text":"hi"}'},
+	});
+	const answers = harness(
+		[fixture('agy-permission-mcp').replace('"hi"', '"space_answer STA-2"')],
+		{prompts: call.prompts},
+	);
+	expect(await answers.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(answers.classified).toStrictEqual([]);
+	expect(answers.holds.load('h1')?.reason).toMatch(
+		/answers prompts for agents/,
+	);
+
+	const checked = harness([fixture('agy-permission-mcp')], {
+		prompts: call.prompts,
+	});
+	await checked.run('answer', 'STA-1', '--option', '1');
+	expect(checked.classified).toStrictEqual([
+		'{"text":"hi"}\n\nShown on screen:\nqastub/qa_echo({"text":"hi"})',
+	]);
 });
 
 const colorAndPets: PendingPrompt = {

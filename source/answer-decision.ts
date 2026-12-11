@@ -18,7 +18,11 @@ import type {
 import type {AgentStateReport} from './agent-state.ts';
 import {checkApproval, placeOf, type ApprovalPolicy} from './approve-policy.ts';
 import {holdFor, type HeldPrompt, type Hold} from './holds.ts';
-import type {ApprovalAction} from './pending-prompt.ts';
+import {
+	screenAction,
+	unwrapped,
+	type ApprovalAction,
+} from './pending-prompt.ts';
 import type {SuperviseCommand} from './supervise-args.ts';
 import type {ActionEntry} from './supervise-log.ts';
 
@@ -418,6 +422,25 @@ export function decideAnswer(
 		return {...allowed(`the chef approved ${approved.id}`), hold: approved};
 	}
 
+	// A record is checked with what the screen shows, so one matched to the
+	// wrong prompt can't make it look safer than it is.
+	const onScreen = structured ? screenAction(permission) : null;
+	if (onScreen?.kind === 'command')
+		for (const command of [onScreen.joined, onScreen.command]) {
+			if (command === null) continue;
+			const verdict = checkApproval(command, policy, {
+				startDir: action.kind === 'command' ? action.cwd : null,
+			});
+			if (verdict.kind === 'hold') return hold(verdict.reason);
+		}
+
+	if (onScreen?.kind === 'files') {
+		const outside = onScreen.files
+			.map(file => placeOf(file, policy, {reading: onScreen.reading}))
+			.find(place => place.kind === 'hold');
+		if (outside?.kind === 'hold') return hold(outside.reason);
+	}
+
 	switch (action.kind) {
 		case 'unreadable': {
 			return hold(action.reason);
@@ -446,7 +469,17 @@ export function decideAnswer(
 		}
 
 		case 'call': {
-			if (ANSWERS_PROMPTS.test(`${prompt.tool}\n${action.input}`))
+			if (
+				ANSWERS_PROMPTS.test(
+					[
+						prompt.tool,
+						action.input,
+						permission.tool,
+						permission.description,
+						permission.command,
+					].join('\n'),
+				)
+			)
 				return hold('it answers prompts for agents, which only the chef does');
 			break;
 		}
@@ -460,7 +493,10 @@ export function decideAnswer(
 		request: {
 			tool: prompt.tool,
 			description: prompt.description,
-			command: held.command,
+			command:
+				structured && unwrapped(permission.command) !== unwrapped(held.command)
+					? `${held.command}\n\nShown on screen:\n${permission.command}`
+					: held.command,
 			cwd: held.cwd,
 		},
 	};

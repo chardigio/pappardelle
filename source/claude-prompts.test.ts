@@ -100,19 +100,21 @@ test("a call Claude's hook kept is the prompt, with the call's cwd", async () =>
 });
 
 test('each kind of Claude call becomes its prompt', async () => {
-	const dir = tempDir('claude-prompts-');
-	record(dir, payload('claude-pre-edit'), 1000);
-	record(dir, payload('claude-pre-exit-plan'), 2000);
-	record(dir, payload('claude-pre-ask-user-question'), 3000);
-	const prompts = claudePrompts({
-		statusKey: KEY,
-		calls: fileCallsDao(dir),
-		transcript: noTranscript,
-	});
+	const alone = (fixture: string) => {
+		const dir = tempDir('claude-prompts-');
+		record(dir, payload(fixture), 1000);
+		return claudePrompts({
+			statusKey: KEY,
+			calls: fileCallsDao(dir),
+			transcript: noTranscript,
+		});
+	};
 
 	const nothingShown = {permission: null, question: null};
-	// With nothing on screen to choose by, the newest stands.
-	expect(await prompts.read(nothingShown)).toEqual({
+	// Nothing on screen contradicts a call that is alone on record.
+	expect(
+		await alone('claude-pre-ask-user-question').read(nothingShown),
+	).toEqual({
 		kind: 'prompt',
 		prompt: {
 			kind: 'question',
@@ -145,7 +147,9 @@ test('each kind of Claude call becomes its prompt', async () => {
 			],
 		},
 	});
-	expect(await prompts.read(shown('claude-341-plan-approval'))).toEqual({
+	expect(
+		await alone('claude-pre-exit-plan').read(shown('claude-341-plan-approval')),
+	).toEqual({
 		kind: 'prompt',
 		prompt: {
 			kind: 'plan_approval',
@@ -160,12 +164,12 @@ test('each kind of Claude call becomes its prompt', async () => {
 	});
 });
 
-test('of the calls that fit the screen, the newest wins, and none fitting is unmatched', async () => {
+test('of the calls that fit the screen the one it shows is read, and none fitting is unmatched', async () => {
 	const dir = tempDir('claude-prompts-');
 	const edit = payload('claude-pre-edit');
 	record(
 		dir,
-		{...edit, tool_use_id: 'toolu_old', tool_input: {file_path: 'greet.js'}},
+		{...edit, tool_use_id: 'toolu_old', tool_input: {file_path: 'notes.md'}},
 		1000,
 	);
 	record(
@@ -202,6 +206,39 @@ test('of the calls that fit the screen, the newest wins, and none fitting is unm
 	expect(await prompts.read(shown('claude-permission-write'))).toEqual({
 		kind: 'unmatched',
 		reason: 'no pending call is the one on screen',
+	});
+});
+
+test('a call declined and retried is read as its newest record, but two calls the screen shows alike are unmatched', async () => {
+	const edit = payload('claude-pre-edit');
+	const pending = (files: string[]) => {
+		const dir = tempDir('claude-prompts-');
+		for (const [n, file] of files.entries())
+			record(
+				dir,
+				{...edit, tool_use_id: `toolu_${n}`, tool_input: {file_path: file}},
+				1000 * (n + 1),
+			);
+		return claudePrompts({
+			statusKey: KEY,
+			calls: fileCallsDao(dir),
+			transcript: noTranscript,
+		});
+	};
+
+	expect(
+		await pending(['greet.js', 'greet.js']).read(
+			shown('claude-permission-edit'),
+		),
+	).toMatchObject({kind: 'prompt', prompt: {source: {id: 'toolu_1'}}});
+	// The prompt shows only the file's name.
+	expect(
+		await pending(['greet.js', 'lib/greet.js']).read(
+			shown('claude-permission-edit'),
+		),
+	).toEqual({
+		kind: 'unmatched',
+		reason: 'more than one pending call fits the prompt on screen',
 	});
 });
 

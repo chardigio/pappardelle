@@ -6,6 +6,7 @@ import {
 	answersByApi,
 	fitsScreen,
 	mergePrompt,
+	newestShown,
 	promptFromScreen,
 	type AskedQuestion,
 	type PendingPrompt,
@@ -305,6 +306,105 @@ test('a recorded file call fits the prompt that names its file', () => {
 	).toBe(false);
 });
 
+test('a recorded file call fits a prompt that shows a whole path only when it is that path', () => {
+	const capture =
+		'/tmp/claude-1000/-home-sddamico--worktrees-pappardelle-pappardelle-l4cy/3faba3cb-b7e7-44c2-b91f-6d5aef97dce5/scratchpad/capture';
+	const read = (file: string) => ({...edit(file), tool: 'Read'});
+	expect(
+		fitsScreen(
+			read('/Users/someone/project/outside.txt'),
+			shown('claude-permission-read'),
+		),
+	).toBe(false);
+	expect(
+		fitsScreen(
+			read(`${capture}/repo/outside.txt`),
+			shown('claude-permission-read'),
+		),
+	).toBe(false);
+	const agyEdit = shown('agy-permission-edit');
+	expect(
+		fitsScreen(
+			edit('/tmp/q-agy-d/home/.worktrees/qagy-d/qa-b2/x.txt'),
+			agyEdit,
+		),
+	).toBe(true);
+	expect(fitsScreen(edit('/Users/someone/project/x.txt'), agyEdit)).toBe(false);
+	// A path from the cwd: a file of that name elsewhere isn't it.
+	const relative: ShownPrompt = {
+		...shown('claude-permission-edit'),
+		permission: {
+			...shown('claude-permission-edit').permission!,
+			description: 'src/greet.js',
+			question: 'Do you want to make this edit to src/greet.js?',
+		},
+	};
+	expect(
+		fitsScreen(edit('/Users/someone/project/src/greet.js'), relative),
+	).toBe(true);
+	expect(
+		fitsScreen(edit('/Users/someone/project/lib/greet.js'), relative),
+	).toBe(false);
+});
+
+test("a recorded tool call fits only a prompt that names its tool and its tool's server", () => {
+	const mcp = (tool: string): Approval => ({
+		kind: 'approval',
+		source: hook('toolu_mcp'),
+		tool,
+		subagent: null,
+		description: '',
+		action: {kind: 'call', input: '{"text":"hi"}'},
+	});
+	const agy = shown('agy-permission-mcp');
+	expect(fitsScreen(mcp('mcp__qastub__qa_echo'), agy)).toBe(true);
+	expect(fitsScreen(mcp('mcp__qastub__qa_delete'), agy)).toBe(false);
+	expect(fitsScreen(mcp('mcp__other__qa_echo'), agy)).toBe(false);
+	const codex = shown('codex-mcp-approval');
+	expect(fitsScreen(mcp('qaecho.echo_text'), codex)).toBe(true);
+	expect(fitsScreen(mcp('qaecho.echo'), codex)).toBe(false);
+	expect(fitsScreen(mcp('WebFetch'), codex)).toBe(false);
+});
+
+test('of the pending calls that fit the screen, the newest stands only when they all ask the same', () => {
+	const greet = shown('claude-permission-edit');
+	const at = (prompt: Approval, id: string, time: number) => ({
+		prompt: {...prompt, source: hook(id)},
+		at: time,
+	});
+	// Declined, then retried.
+	expect(
+		newestShown(
+			[
+				at(edit('/Users/someone/project/greet.js'), 'toolu_1', 2),
+				at(edit('/Users/someone/project/greet.js'), 'toolu_2', 1),
+			],
+			greet,
+		),
+	).toMatchObject({kind: 'prompt', prompt: {source: {id: 'toolu_1'}}});
+	expect(
+		newestShown(
+			[
+				at(edit('/Users/someone/project/greet.js'), 'toolu_1', 1),
+				at(edit('/Users/someone/project/lib/greet.js'), 'toolu_2', 2),
+			],
+			greet,
+		),
+	).toEqual({
+		kind: 'unmatched',
+		reason: 'more than one pending call fits the prompt on screen',
+	});
+	expect(
+		newestShown(
+			[
+				at(edit('/Users/someone/project/greet.js'), 'toolu_1', 1),
+				at(edit('/Users/someone/project/notes.md'), 'toolu_2', 2),
+			],
+			greet,
+		),
+	).toMatchObject({kind: 'prompt', prompt: {source: {id: 'toolu_1'}}});
+});
+
 test('a recorded tool call fits only a prompt the screen reads as a call', () => {
 	const call: PendingPrompt = {
 		kind: 'approval',
@@ -313,7 +413,7 @@ test('a recorded tool call fits only a prompt the screen reads as a call', () =>
 			from: 'codex-daemon',
 			id: 'turn/qaecho/echo_text',
 		},
-		tool: 'qaecho/echo_text',
+		tool: 'qaecho.echo_text',
 		subagent: null,
 		description: '',
 		action: {kind: 'call', input: '{"text":"hello pappardelle"}'},
