@@ -9,10 +9,7 @@
 		"mode": "form",
 		"_meta": {
 			"codex_approval_kind": "mcp_tool_call",
-			"persist": [
-				"session",
-				"always"
-			],
+			"persist": ["session", "always"],
 			"tool_name": "shout",
 			"tool_description": "Shouts text back",
 			"tool_params": {

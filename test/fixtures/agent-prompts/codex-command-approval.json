@@ -17,18 +17,12 @@
 				"command": "touch b.txt"
 			}
 		],
-		"proposedExecpolicyAmendment": [
-			"touch",
-			"b.txt"
-		],
+		"proposedExecpolicyAmendment": ["touch", "b.txt"],
 		"availableDecisions": [
 			"accept",
 			{
 				"acceptWithExecpolicyAmendment": {
-					"execpolicy_amendment": [
-						"touch",
-						"b.txt"
-					]
+					"execpolicy_amendment": ["touch", "b.txt"]
 				}
 			},
 			"cancel"

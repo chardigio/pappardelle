@@ -14,18 +14,12 @@
 			"questions": [
 				{
 					"is_multi_select": false,
-					"options": [
-						"Red",
-						"Blue"
-					],
+					"options": ["Red", "Blue"],
 					"question": "Favorite color?"
 				},
 				{
 					"is_multi_select": true,
-					"options": [
-						"Cat",
-						"Dog"
-					],
+					"options": ["Cat", "Dog"],
 					"question": "Pets?"
 				}
 			]
@@ -34,7 +28,5 @@
 		"name": "ask_question"
 	},
 	"transcriptPath": "/Users/someone/.gemini/antigravity-cli/brain/3eb7323e-e232-407b-a1f4-ccf2342e8b24/.system_generated/logs/transcript_full.jsonl",
-	"workspacePaths": [
-		"/Users/someone/project"
-	]
+	"workspacePaths": ["/Users/someone/project"]
 }

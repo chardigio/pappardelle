@@ -26,10 +26,7 @@
 				"oldLines": 1,
 				"newStart": 1,
 				"newLines": 1,
-				"lines": [
-					"-hello",
-					"+bye"
-				]
+				"lines": ["-hello", "+bye"]
 			}
 		],
 		"userModified": false,

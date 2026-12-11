@@ -4,12 +4,8 @@
 			"id": "per_267147ae3001bAKQNUduNKKdtS",
 			"sessionID": "ses_d98ecad78ffembf1UhcgFS3zOE",
 			"action": "edit",
-			"resources": [
-				"a.txt"
-			],
-			"save": [
-				"*"
-			],
+			"resources": ["a.txt"],
+			"save": ["*"],
 			"metadata": {
 				"files": [
 					{

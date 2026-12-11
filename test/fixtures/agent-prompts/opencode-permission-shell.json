@@ -4,12 +4,8 @@
 			"id": "per_26713eb81001Q3W1uF1s2ag8KM",
 			"sessionID": "ses_d98ecad78ffembf1UhcgFS3zOE",
 			"action": "shell",
-			"resources": [
-				"touch d.txt"
-			],
-			"save": [
-				"touch *"
-			],
+			"resources": ["touch d.txt"],
+			"save": ["touch *"],
 			"source": {
 				"type": "tool",
 				"messageID": "msg_26713e5ee0011ykwYL6dwW2LRV",
