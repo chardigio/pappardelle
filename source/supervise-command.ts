@@ -45,13 +45,23 @@ import {
 	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
+	type AnswerDecision,
 	type CheckRequest,
 	type HoldPlan,
 } from './answer-decision.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 
 import type {ClassifierVerdict} from './approve-classifier.ts';
-import type {AgentPrompts} from './agent-prompts.ts';
+import type {
+	AgentPrompts,
+	PromptReply,
+	QuestionAnswer,
+} from './agent-prompts.ts';
+import {
+	answersByApi,
+	sourceName,
+	type PendingPrompt,
+} from './pending-prompt.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
 	answerInTranscript,
@@ -93,7 +103,11 @@ import {
 	type ScheduleRequest,
 	type SuperviseCommand,
 } from './supervise-args.ts';
-import {recordSupervision, type SuperviseEntry} from './supervise-log.ts';
+import {
+	recordSupervision,
+	type ActionEntry,
+	type SuperviseEntry,
+} from './supervise-log.ts';
 import {
 	describeHold,
 	describeJob,
@@ -1484,6 +1498,153 @@ function sousChefWakeDeps(
 	};
 }
 
+/** Sends a reply through the agent's own API, and says how it went. */
+async function replyThroughAgent(
+	key: string,
+	prompt: PendingPrompt,
+	reply: PromptReply,
+	entry: ActionEntry,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => void,
+): Promise<boolean> {
+	const prompts = await deps.prompts(key);
+	const through =
+		prompt.source.kind === 'structured' ? prompt.source.from : undefined;
+	const outcome = prompts.reply
+		? await prompts.reply(prompt, reply)
+		: ({
+				kind: 'refused',
+				reason: 'its agent takes answers only as keys',
+			} as const);
+	switch (outcome.kind) {
+		case 'replied': {
+			log({...entry, ...(through ? {through} : {})});
+			return true;
+		}
+
+		case 'changed': {
+			log({...entry, detail: 'the prompt changed before it was answered'});
+			deps.err(
+				`${key}'s prompt changed before it was answered; nothing was answered`,
+			);
+			return false;
+		}
+
+		case 'refused': {
+			deps.err(`${key}: ${outcome.reason}; nothing was answered`);
+			return false;
+		}
+
+		case 'unavailable': {
+			log({...entry, detail: `unavailable: ${outcome.reason}`});
+			deps.err(
+				`${outcome.reason}; nothing was answered in ${key}. Try again shortly`,
+			);
+			return false;
+		}
+	}
+}
+
+const throughName = (prompt: PendingPrompt) =>
+	prompt.source.kind === 'structured'
+		? sourceName(prompt.source.from)
+		: 'its agent';
+
+/**
+ * Every question of a prompt its agent takes answers to by API, answered at
+ * once: options by their number in each question's list.
+ */
+async function answerQuestionsByApi(
+	command: Extract<SuperviseCommand, {verb: 'answer'}>,
+	key: string,
+	before: AgentStateReport,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => void,
+): Promise<number> {
+	const {prompt} = before;
+	if (prompt?.kind !== 'question' || !answersByApi(prompt)) {
+		deps.err(
+			`--answers answers a question Codex or OpenCode keeps pending; ${key} is ${before.state}${prompt?.source.kind === 'screen' ? `, read from the screen (${prompt.source.because})` : ''}. Answer one question at a time with --option or --text`,
+		);
+		return 1;
+	}
+
+	const picks = command.answers ?? [
+		{options: command.options, text: command.text ?? null},
+	];
+	if (picks.length !== prompt.questions.length) {
+		deps.err(
+			`${key} asks ${prompt.questions.length} questions; answer them all at once with --answers`,
+		);
+		return 1;
+	}
+
+	const answers: QuestionAnswer[] = [];
+	for (const [index, pick] of picks.entries()) {
+		const asked = prompt.questions[index]!;
+		const which = `Question ${index + 1} of ${key} (${asked.question})`;
+		const labels: string[] = [];
+		for (const number of pick.options) {
+			const option = asked.options[number - 1];
+			if (!option) {
+				deps.err(`${which} has no option ${number}`);
+				return 1;
+			}
+
+			labels.push(option.label);
+		}
+
+		if (pick.text !== null && !asked.other) {
+			deps.err(`${which} takes no typed answer`);
+			return 1;
+		}
+
+		if (
+			!asked.multiSelect &&
+			labels.length + (pick.text === null ? 0 : 1) > 1
+		) {
+			deps.err(`${which} takes one answer`);
+			return 1;
+		}
+
+		answers.push({picks: labels, text: pick.text});
+	}
+
+	const sent = answers
+		.map(({picks: chosen, text}) =>
+			[...chosen, ...(text === null ? [] : [text])].join(', '),
+		)
+		.join(' | ');
+	const answered = await replyThroughAgent(
+		key,
+		prompt,
+		{kind: 'question', answers},
+		{
+			action: 'answer',
+			key,
+			sent,
+			detail: prompt.questions.map(asked => asked.question).join(' | '),
+		},
+		deps,
+		log,
+	);
+	if (!answered) return 1;
+	deps.out(`Answered ${key} through ${throughName(prompt)}: ${sent}`);
+	return 0;
+}
+
+/** The grant an approval's chosen option makes, when its agent takes it by API. */
+function grantByApi(
+	before: AgentStateReport,
+	option: number | undefined,
+): 'once' | 'deny' | null {
+	const {prompt, permission} = before;
+	if (prompt?.kind !== 'approval' || !answersByApi(prompt) || !permission)
+		return null;
+	const kind = permission.options.find(each => each.number === option)?.kind;
+	return kind === 'approve_once' ? 'once' : kind === 'deny' ? 'deny' : null;
+}
+
 async function answerSpace(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
@@ -1491,7 +1652,15 @@ async function answerSpace(
 	deps: SuperviseDeps,
 	log: (entry: SuperviseEntry) => void,
 ): Promise<number> {
-	const {question} = before;
+	const {question, prompt} = before;
+	if (
+		command.answers ||
+		(before.state === 'question' &&
+			prompt?.kind === 'question' &&
+			answersByApi(prompt) &&
+			(command.text !== undefined || command.options.length > 0))
+	)
+		return answerQuestionsByApi(command, key, before, deps, log);
 	if (
 		before.state === 'question' &&
 		question &&
@@ -1629,6 +1798,25 @@ async function answerSpace(
 		}
 	}
 
+	const grant = grantByApi(before, command.options[0]);
+	if (grant) {
+		const sent = grant === 'once' ? 'allow once' : 'deny';
+		const answered = await replyThroughAgent(
+			key,
+			before.prompt!,
+			{kind: 'approval', grant},
+			{...entry, sent},
+			deps,
+			log,
+		);
+		if (!answered) return 1;
+		await applyHold(decision, key, deps, holds, log);
+		deps.out(
+			`Answered ${key} through ${throughName(before.prompt!)}: ${sent}${allowed === undefined ? '' : ` (${entry.verdict})`}`,
+		);
+		return 0;
+	}
+
 	const denyingSubagent =
 		before.permission?.subagentBanner !== undefined &&
 		command.options[0] !== undefined &&
@@ -1653,19 +1841,27 @@ async function answerSpace(
 	}
 
 	log(entry);
-	const used = decision.kind === 'press' ? decision.hold : undefined;
-	if (used) {
-		// Only once the press is taken, so a failed one keeps the approval.
-		await holds.save(resolveHold(used, 'used', deps.now()));
-		log({action: 'hold_use', key, hold: used.id, command: used.command});
-	}
-
+	await applyHold(decision, key, deps, holds, log);
 	deps.out(
 		allowed === undefined
 			? `Pressed ${shown} in ${key}`
 			: `Pressed ${shown} in ${key} (${entry.verdict})`,
 	);
 	return 0;
+}
+
+/** Only once the answer is taken, so a failed one keeps the approval. */
+async function applyHold(
+	decision: AnswerDecision,
+	key: string,
+	deps: SuperviseDeps,
+	holds: ReturnType<SuperviseDeps['holds']>,
+	log: (entry: SuperviseEntry) => void,
+): Promise<void> {
+	const used = decision.kind === 'press' ? decision.hold : undefined;
+	if (!used) return;
+	await holds.save(resolveHold(used, 'used', deps.now()));
+	log({action: 'hold_use', key, hold: used.id, command: used.command});
 }
 
 async function runLocked(

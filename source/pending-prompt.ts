@@ -258,7 +258,8 @@ export function fitsScreen(prompt: PendingPrompt, shown: ShownPrompt): boolean {
 	}
 }
 
-const sourceName = (from: StructuredFrom) =>
+/** The agent's own record a prompt was read from, as a person names it. */
+export const sourceName = (from: StructuredFrom) =>
 	({
 		'claude-hook': "Claude's hook",
 		'claude-transcript': "Claude's transcript",

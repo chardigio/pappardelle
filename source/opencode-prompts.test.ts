@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect, test} from 'bun:test';
+import {promptsContract} from '../test/helpers/prompts-contract.ts';
 import type {ChannelRun, ChannelRunResult} from './agent-endpoint.ts';
 import {opencodePrompts} from './opencode-prompts.ts';
 import {opencodeService} from './opencode-service.ts';
@@ -272,4 +273,24 @@ test('a reply to a request that is no longer pending answers nothing and says it
 	).toEqual({
 		kind: 'changed',
 	});
+});
+
+promptsContract('OpenCode', {
+	from: 'opencode-api',
+	byApi: true,
+	command: 'touch d.txt',
+	async pendingCommand() {
+		return service({
+			[`GET ${SESSION}/permission`]: ok(
+				recorded('opencode-permission-shell.json'),
+			),
+			[`GET ${SESSION}/form`]: NONE,
+		}).prompts;
+	},
+	async nothingPending() {
+		return service({
+			[`GET ${SESSION}/permission`]: NONE,
+			[`GET ${SESSION}/form`]: NONE,
+		}).prompts;
+	},
 });

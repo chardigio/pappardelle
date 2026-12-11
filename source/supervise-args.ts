@@ -76,6 +76,8 @@ export type SuperviseCommand =
 			/** More than one only on a multi-select question. */
 			options: number[];
 			text?: string;
+			/** Every question's answer at once, for an agent that takes them by API. */
+			answers?: QuestionPicks[];
 			keys: AgentKey[];
 			force: boolean;
 	  }
@@ -94,6 +96,9 @@ export type SuperviseCommand =
 	| {verb: 'focus-log'; seconds: number}
 	| {verb: 'help'; text: string};
 
+/** One question's answer: options by number in the question's order, and typed text. */
+export type QuestionPicks = {options: number[]; text: string | null};
+
 export class SuperviseUsageError extends Error {}
 
 export const superviseHelp = `
@@ -102,7 +107,7 @@ export const superviseHelp = `
 	  $ pappardelle state KEY [--json] [--tabs]
 	  $ pappardelle wait KEY --until working|idle|blocked|ready|changed [--timeout SECONDS] [--json]
 	  $ pappardelle watch [KEY...] [--until STATE...] [--since CURSOR] [--timeout SECONDS] [--json]
-	  $ pappardelle answer KEY (--option N... | --text TEXT | --keys KEY...) [--force]
+	  $ pappardelle answer KEY (--option N... | --text TEXT | --answers JSON | --keys KEY...) [--force]
 	  $ pappardelle queue KEY [text]
 	  $ pappardelle relay KEY...
 	  $ pappardelle message KEY --from SENDER [text]
@@ -148,7 +153,11 @@ export const superviseHelp = `
 	              publishes, sudo, deletes outside the space, pushes to main)
 	              or a no from the check is held: the prompt is declined, the
 	              agent is told to carry on, and the hold waits for the chef.
-	              Choosing "don't ask again" exits 3. --force skips the checks
+	              Choosing "don't ask again" exits 3. --force skips the checks.
+	              Codex and OpenCode take answers through their own API, so a
+	              dialog of several questions is answered all at once:
+	              --answers '[{"options":[1]},{"options":[1,2]},{"text":"x"}]',
+	              one entry per question, options numbered as each lists them
 	  queue       Hold a message for the next scheduled send to that space
 	  relay       Record the prompts these spaces show as relayed in one question
 	              of yours, and print the header each gets. If the chef ends
@@ -181,6 +190,35 @@ function positiveInt(value: string | undefined, flag: string): number {
 	}
 
 	return number;
+}
+
+function parseAnswers(json: string): QuestionPicks[] {
+	const usage = new SuperviseUsageError(
+		'--answers takes a JSON list with one {"options": [N...], "text": "..."} per question',
+	);
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(json);
+	} catch {
+		throw usage;
+	}
+
+	if (!Array.isArray(parsed) || parsed.length === 0) throw usage;
+	return parsed.map((raw: unknown) => {
+		const {options = [], text} = (raw ?? {}) as Record<string, unknown>;
+		if (
+			!Array.isArray(options) ||
+			!options.every(each => Number.isInteger(each) && (each as number) > 0) ||
+			(text !== undefined &&
+				(typeof text !== 'string' || text.trim() === '')) ||
+			(options.length === 0 && text === undefined)
+		)
+			throw usage;
+		return {
+			options: options as number[],
+			text: (text as string | undefined) ?? null,
+		};
+	});
 }
 
 function timeoutSeconds(value: string | undefined): number {
@@ -394,6 +432,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 			const {values, positionals} = parse(rest, {
 				option: {type: 'string', multiple: true},
 				text: {type: 'string'},
+				answers: {type: 'string'},
 				keys: {type: 'string', multiple: true},
 				force: {type: 'boolean'},
 			});
@@ -402,10 +441,19 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				value => positiveInt(value, '--option'),
 			);
 			const text = values.text as string | undefined;
-			const given = [options.length > 0, keys.length > 0, text !== undefined];
+			const answers =
+				values.answers === undefined
+					? undefined
+					: parseAnswers(values.answers as string);
+			const given = [
+				options.length > 0,
+				keys.length > 0,
+				text !== undefined,
+				answers !== undefined,
+			];
 			if (given.filter(Boolean).length !== 1) {
 				throw new SuperviseUsageError(
-					'answer takes one of --option N (repeat it on a multi-select question), --text or --keys',
+					'answer takes one of --option N (repeat it on a multi-select question), --text, --answers or --keys',
 				);
 			}
 
@@ -425,6 +473,7 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				key: oneKey(positionals, verb),
 				options,
 				...(text === undefined ? {} : {text}),
+				...(answers === undefined ? {} : {answers}),
 				keys: parsedKeys.keys,
 				force: Boolean(values.force),
 			};

@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
+import {promptsContract} from '../test/helpers/prompts-contract.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
 import {parseAgentScreen} from './agent-screen.ts';
@@ -230,4 +231,24 @@ test('a call whose result follows it in the transcript is finished', () => {
 			`${ASKING}\n${step({step_index: 2, type: 'GENERIC', status: 'DONE'})}\n`,
 		),
 	).toEqual([]);
+});
+
+promptsContract('agy', {
+	from: 'agy-hook',
+	byApi: false,
+	command: 'touch o.txt',
+	async pendingCommand() {
+		return agyPrompts({
+			statusKey: KEY,
+			calls: hooked(tempDir('agy-prompts-'), payload('agy-pre-run-command')),
+			transcript: noTranscript,
+		});
+	},
+	async nothingPending() {
+		return agyPrompts({
+			statusKey: KEY,
+			calls: hooked(tempDir('agy-prompts-')),
+			transcript: noTranscript,
+		});
+	},
 });

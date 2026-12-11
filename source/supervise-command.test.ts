@@ -12,7 +12,9 @@ import {
 } from './supervise-command.ts';
 import {formatChange, type SpaceChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
+import type {AgentPrompts} from './agent-prompts.ts';
 import type {AgentStateReport} from './agent-state.ts';
+import type {PendingPrompt} from './pending-prompt.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import type {ClassifierVerdict} from './approve-classifier.ts';
 import {claudePrompts} from './claude-prompts.ts';
@@ -23,7 +25,10 @@ import type {OuterTmuxRunner} from './tmux.ts';
 import type {ProgramStatusDao} from './program-status-monitor.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testState} from '../test/helpers/state.ts';
-import {superviseDeps} from '../test/helpers/supervise-deps.ts';
+import {
+	agentWithPrompt,
+	superviseDeps,
+} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 
@@ -79,7 +84,10 @@ function harness(
 		messageChannel,
 		messageSender,
 		resolveKey,
+		prompts,
 	}: {
+		/** The agent's own record of its prompts, where it isn't Claude's hook. */
+		prompts?: AgentPrompts;
 		messageChannel?: SuperviseDeps['messageChannel'];
 		messageSender?: SuperviseDeps['messageSender'];
 		resolveKey?: SuperviseDeps['resolveKey'];
@@ -137,6 +145,7 @@ function harness(
 		readHook: async () => hookStatus,
 		readSnapshot: readSnapshot ?? (async () => null),
 		prompts: async () =>
+			prompts ??
 			claudePrompts({
 				statusKey: 'STA-1',
 				calls: {list: async () => calls},
@@ -634,6 +643,162 @@ test('a Codex command is approved with its y key, wherever the highlight is, and
 	expect(await absolute.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(absolute.pressed).toStrictEqual([['y']]);
 	expect(absolute.classified.length).toBe(1);
+});
+
+const codexDelete = (id = 'exec-1'): PendingPrompt => ({
+	kind: 'approval',
+	source: {kind: 'structured', from: 'codex-daemon', id},
+	tool: 'Bash command',
+	subagent: null,
+	description: '',
+	action: {
+		kind: 'command',
+		command: 'rm -rf node_modules',
+		cwd: worktree,
+		joined: null,
+	},
+});
+
+test('a Codex command its daemon places in the space is approved through the daemon, not keys', async () => {
+	const agent = agentWithPrompt(codexDelete());
+	const h = harness([fixture('codex-permission-command')], {
+		prompts: agent.prompts,
+	});
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.pressed).toStrictEqual([]);
+	expect(agent.replies).toStrictEqual([{kind: 'approval', grant: 'once'}]);
+	expect(h.classified).toStrictEqual(['rm -rf node_modules']);
+	expect(h.logged.at(-1)).toMatchObject({
+		action: 'answer',
+		sent: 'allow once',
+		through: 'codex-daemon',
+		verdict: 'allowed: local cleanup',
+	});
+	expect(h.out.at(-1)).toBe(
+		'Answered STA-1 through the Codex daemon: allow once (allowed: local cleanup)',
+	);
+});
+
+test("a Codex prompt's No is sent through the daemon as a denial", async () => {
+	const agent = agentWithPrompt(codexDelete());
+	const h = harness([fixture('codex-permission-command')], {
+		prompts: agent.prompts,
+	});
+	expect(await h.run('answer', 'STA-1', '--option', '3')).toBe(0);
+	expect(h.pressed).toStrictEqual([]);
+	expect(agent.replies).toStrictEqual([{kind: 'approval', grant: 'deny'}]);
+});
+
+test('a prompt that changed before its reply is reported, and nothing pressed instead', async () => {
+	for (const outcome of [
+		{kind: 'changed'},
+		{kind: 'unavailable', reason: 'the Codex daemon took too long'},
+	] as const) {
+		const h = harness([fixture('codex-permission-command')], {
+			prompts: agentWithPrompt(codexDelete(), outcome).prompts,
+		});
+		expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(1);
+		expect(h.pressed).toStrictEqual([]);
+		expect(h.err.at(-1)).toMatch(/nothing was answered/);
+	}
+});
+
+const colorAndPets: PendingPrompt = {
+	kind: 'question',
+	source: {kind: 'structured', from: 'opencode-api', id: 'que_1'},
+	questions: [
+		{
+			header: '',
+			question: 'Which color do you choose?',
+			options: [{label: 'red'}, {label: 'green'}, {label: 'blue'}],
+			multiSelect: false,
+			other: true,
+		},
+		{
+			header: '',
+			question: 'Pets?',
+			options: [{label: 'Cat'}, {label: 'Dog'}],
+			multiSelect: true,
+			other: false,
+		},
+	],
+};
+
+test("every question of an OpenCode dialog is answered at once through its API, by each question's numbering", async () => {
+	const agent = agentWithPrompt(colorAndPets);
+	const h = harness([fixture('agy-question')], {prompts: agent.prompts});
+	expect(
+		await h.run(
+			'answer',
+			'STA-1',
+			'--answers',
+			'[{"options":[3]},{"options":[1,2]}]',
+		),
+	).toBe(0);
+	expect(h.pressed).toStrictEqual([]);
+	expect(agent.replies).toStrictEqual([
+		{
+			kind: 'question',
+			answers: [
+				{picks: ['blue'], text: null},
+				{picks: ['Cat', 'Dog'], text: null},
+			],
+		},
+	]);
+	expect(h.out.at(-1)).toBe(
+		"Answered STA-1 through OpenCode's server: blue | Cat, Dog",
+	);
+});
+
+test('a dialog of several questions answered through its API refuses one answer, or one that names no option', async () => {
+	const one = harness([fixture('agy-question')], {
+		prompts: agentWithPrompt(colorAndPets).prompts,
+	});
+	expect(await one.run('answer', 'STA-1', '--option', '1')).toBe(1);
+	expect(one.err.at(-1)).toBe(
+		'STA-1 asks 2 questions; answer them all at once with --answers',
+	);
+
+	const unknown = harness([fixture('agy-question')], {
+		prompts: agentWithPrompt(colorAndPets).prompts,
+	});
+	expect(
+		await unknown.run(
+			'answer',
+			'STA-1',
+			'--answers',
+			'[{"options":[4]},{"options":[1]}]',
+		),
+	).toBe(1);
+	expect(unknown.err.at(-1)).toBe(
+		'Question 1 of STA-1 (Which color do you choose?) has no option 4',
+	);
+
+	const several = harness([fixture('agy-question')], {
+		prompts: agentWithPrompt(colorAndPets).prompts,
+	});
+	expect(
+		await several.run(
+			'answer',
+			'STA-1',
+			'--answers',
+			'[{"options":[1, 2]},{"options":[1]}]',
+		),
+	).toBe(1);
+	expect(several.err.at(-1)).toBe(
+		'Question 1 of STA-1 (Which color do you choose?) takes one answer',
+	);
+});
+
+test('--answers needs a prompt its agent answers by API', async () => {
+	const h = harness([fixture('claude-question-one')]);
+	expect(await h.run('answer', 'STA-1', '--answers', '[{"options":[1]}]')).toBe(
+		1,
+	);
+	expect(h.err.at(-1)).toMatch(
+		/^--answers answers a question Codex or OpenCode keeps pending; STA-1 is question, read from the screen/,
+	);
+	expect(h.pressed).toStrictEqual([]);
 });
 
 test('a held Codex prompt is declined with its own key, Escape', async () => {

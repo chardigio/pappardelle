@@ -1,3 +1,9 @@
+import type {
+	AgentPrompts,
+	PromptReply,
+	ReplyOutcome,
+} from '../../source/agent-prompts.ts';
+import type {PendingPrompt} from '../../source/pending-prompt.ts';
 import type {SuperviseDeps} from '../../source/supervise-command.ts';
 import {tmuxRailTools} from '../../source/tmux-rail-tools.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
@@ -106,4 +112,25 @@ export function superviseDeps(
 		...overrides,
 	};
 	return {deps, logged, out, err};
+}
+
+/**
+ * An agent that has `prompt` pending and takes replies to it, answering each
+ * with `outcome`; `replies` are what it was sent.
+ */
+export function agentWithPrompt(
+	prompt: PendingPrompt,
+	outcome?: ReplyOutcome,
+): {prompts: AgentPrompts; replies: PromptReply[]} {
+	const replies: PromptReply[] = [];
+	return {
+		prompts: {
+			read: async () => ({kind: 'prompt', prompt}),
+			async reply(_prompt, reply) {
+				replies.push(reply);
+				return outcome ?? {kind: 'replied'};
+			},
+		},
+		replies,
+	};
 }

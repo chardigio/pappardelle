@@ -2,6 +2,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
+import {promptsContract} from '../test/helpers/prompts-contract.ts';
 import {TEST_REAL_CODEX} from '../test/helpers/test-run-env.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -403,3 +404,15 @@ test.skipIf(!process.env[TEST_REAL_CODEX])(
 	},
 	30_000,
 );
+
+promptsContract('Codex', {
+	from: 'codex-daemon',
+	byApi: true,
+	command: 'touch b.txt',
+	async pendingCommand() {
+		return daemon({pending: [recorded('codex-command-approval')]}).prompts;
+	},
+	async nothingPending() {
+		return daemon().prompts;
+	},
+});

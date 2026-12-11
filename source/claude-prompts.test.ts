@@ -3,6 +3,7 @@ import {chmodSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
+import {promptsContract} from '../test/helpers/prompts-contract.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
 import {parseAgentScreen} from './agent-screen.ts';
@@ -294,4 +295,26 @@ test('no calls kept and no transcript is none', async () => {
 	expect(await prompts.read(shown('claude-341-permission-bash-80'))).toEqual({
 		kind: 'none',
 	});
+});
+
+promptsContract('Claude', {
+	from: 'claude-hook',
+	byApi: false,
+	command: 'touch f.txt',
+	async pendingCommand() {
+		const dir = tempDir('claude-prompts-');
+		record(dir, payload('claude-pre-bash'), 1000);
+		return claudePrompts({
+			statusKey: KEY,
+			calls: fileCallsDao(dir),
+			transcript: noTranscript,
+		});
+	},
+	async nothingPending() {
+		return claudePrompts({
+			statusKey: KEY,
+			calls: fileCallsDao(tempDir('claude-prompts-')),
+			transcript: noTranscript,
+		});
+	},
 });
