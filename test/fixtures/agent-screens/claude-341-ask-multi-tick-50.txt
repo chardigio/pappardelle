@@ -1,0 +1,40 @@
+[100m  [97moptions "Refresh" (desc "Fetch again first") [39m   
+  [97mand "Keep" (desc "Use cache"). Do nothing else.[39m 
+
+[37m[49m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· When the cached lookup returns a stale 
+[39m     [37mmatch for a ticket whose fields changed since
+[39m     [37mthe last sync, should the relay refresh it 
+[39m     [37mbefore answering or keep the cached copy? 
+[39m     [37m(Refresh / Keep)
+
+[100m❯ [97mUse the AskUserQuestion tool exactly once with [39m 
+  [97mTHREE questions in one call: (1) header [39m        
+  [97m"Reviewers", multiSelect true, question "Which [39m 
+  [97mreviewers should look at the change before it [39m  
+  [97mmerges, given that the relay code touches both [39m 
+  [97mthe watcher and the sqlite store?", options [39m    
+  [97m"Alice","Bob","Carol"; (2) header "Effort", [39m    
+  [97mquestion "How much effort?", options [39m           
+  [97m"Low","High"; (3) header "Deploy", question [39m    
+  [97m"Deploy now?", options "Yes","No". Do nothing [39m  
+  [97melse.[39m                                           
+
+[49m──────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Reviewers ✔ [0m  Effort   Deploy   Submit
+
+  [2m│[0m Which reviewers should look at the change
+  [2m│[0m before it merges, given that the relay code
+  [2m│[0m touches both the watcher and the sqlite
+  [2m│[0m store?
+    [2m[37m1.[0m [92m[✔][39m Alice
+           [37mAlice reviews
+[39m    [2m[37m2.[0m [ ] Bob
+           [37mBob reviews
+[39m  [94m❯[39m [2m[37m3.[0m [92m[✔][39m [94mCarol
+[39m           [37mCarol reviews
+[39m    [2m[37m4. [0m[ ] [37mType something else
+[39m       [1mNext
+
+[0m  [2m[37mspace to toggle · esc to cancel
+

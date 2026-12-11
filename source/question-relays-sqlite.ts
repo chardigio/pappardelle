@@ -4,6 +4,7 @@ import type {
 	QuestionRelay,
 	QuestionRelayDao,
 	RelayOutcome,
+	RelayPages,
 	RelayState,
 } from './question-relays.ts';
 import {createLogger} from './logger.ts';
@@ -23,10 +24,11 @@ type RelayRow = {
 	told: number | null;
 	created_at: string;
 	dialog_ended_at: string | null;
+	pages: string;
 };
 
 const COLUMNS =
-	'key, group_id, header, fingerprint, question, state, since, outcome, told, created_at, dialog_ended_at';
+	'key, group_id, header, fingerprint, question, state, since, outcome, told, created_at, dialog_ended_at, pages';
 
 function toRelay(row: RelayRow): QuestionRelay {
 	return {
@@ -35,6 +37,7 @@ function toRelay(row: RelayRow): QuestionRelay {
 		header: row.header,
 		fingerprint: row.fingerprint,
 		question: row.question,
+		pages: JSON.parse(row.pages) as RelayPages,
 		state:
 			row.state === 'answering'
 				? {kind: 'answering', since: row.since!}
@@ -153,7 +156,7 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 		this.openDb()
 			.db.query(
 				`INSERT OR REPLACE INTO question_relays (repo, ${COLUMNS})
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
 				this.repo,
@@ -165,6 +168,7 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 				...stateColumns(relay.state),
 				relay.createdAt,
 				relay.dialogEndedAt,
+				JSON.stringify(relay.pages),
 			);
 	}
 }

@@ -54,6 +54,11 @@ import type {ClassifierVerdict} from './approve-classifier.ts';
 import type {ClaudeSessionState, StoredClaudeStatus} from './claude-status.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
+	answerInTranscript,
+	askedInTranscript,
+	askedPrompt,
+	type RelayAnswer,
+	type AskedQuestion,
 	relayedPrompt,
 	relayEnding,
 	relayExpired,
@@ -181,8 +186,8 @@ export type SuperviseDeps = {
 	newRelayGroup: () => string;
 	/** Starts the detached process that follows a relay group. */
 	spawnRelayWatch: (group: string) => void;
-	/** What the chef chose in a relayed space, when its transcript shows it. */
-	relayAnswer: (relay: QuestionRelay) => Promise<string | null>;
+	/** A space's Claude transcript, or null when it has none to read. */
+	claudeTranscript: (key: string) => Promise<string | null>;
 	timers: () => TimerBackend;
 	/**
 	 * Per-space lock around `answer` and `state --tabs`, so concurrent calls to
@@ -1310,7 +1315,10 @@ async function claimRelay(
 		const told: RelayState = {kind: 'resolved', outcome: ended, told: true};
 		if (!(await store.transition(relay, told)))
 			return claimRelay(key, before, deps);
-		const answer = ended === 'closed' ? await deps.relayAnswer(relay) : null;
+		const answer: RelayAnswer =
+			ended === 'closed'
+				? await relayAnswer(relay, deps)
+				: {kind: 'unrecorded'};
 		const another = relayedPrompt(before)
 			? `. ${key} now shows another prompt: read it with space_state and relay it anew`
 			: '';
@@ -1349,6 +1357,38 @@ async function releaseRelay(
 		);
 }
 
+/** What the chef chose in a relayed space, when its transcript shows it. */
+async function relayAnswer(
+	relay: QuestionRelay,
+	deps: SuperviseDeps,
+): Promise<RelayAnswer> {
+	const transcript = await deps.claudeTranscript(relay.key);
+	return transcript === null
+		? {kind: 'unrecorded'}
+		: answerInTranscript(transcript, relay);
+}
+
+// Claude writes the AskUserQuestion call to its transcript a moment after
+// drawing the dialog.
+const ASKED_WAIT_MS = 2000;
+
+/** The AskUserQuestion call behind a multi-question dialog a space shows. */
+async function dialogAsked(
+	key: string,
+	report: AgentStateReport,
+	deps: SuperviseDeps,
+): Promise<AskedQuestion[] | null> {
+	const {question} = report;
+	if (!question || question.tabs.length < 2) return null;
+	for (let waited = 0; ; waited += ANSWER_POLL_MS) {
+		const transcript = await deps.claudeTranscript(key);
+		const asked =
+			transcript === null ? null : askedInTranscript(transcript, question);
+		if (asked || waited >= ASKED_WAIT_MS) return asked;
+		await deps.sleep(ANSWER_POLL_MS);
+	}
+}
+
 async function relayQuestions(
 	raw: readonly string[],
 	deps: SuperviseDeps,
@@ -1368,8 +1408,9 @@ async function relayQuestions(
 			);
 		}
 
+		const asked = await dialogAsked(key, report, deps);
 		relays.push({
-			...prompt,
+			...(asked ? askedPrompt(prompt, asked) : {...prompt, pages: {}}),
 			key,
 			group,
 			header: relayHeader(key),
@@ -1387,11 +1428,16 @@ async function relayQuestions(
 	}
 
 	const store = deps.relays();
-	const expired = store
+	// An older group under one of these headers would take the new dialog
+	// for its own.
+	const replaced = store
 		.list()
-		.filter(relay => relayExpired(relay, deps.now()))
+		.filter(
+			relay =>
+				relayExpired(relay, deps.now()) || headers.includes(relay.header),
+		)
 		.map(relay => relay.group);
-	await store.deleteGroups([...new Set(expired)]);
+	await store.deleteGroups([...new Set(replaced)]);
 	await store.save(relays);
 	deps.spawnRelayWatch(group);
 	for (const relay of relays) {
@@ -1425,7 +1471,7 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 		pressEscapeOnMain: async () =>
 			deps.sendKeys(MAIN_WORKTREE_KEY, [named('Escape')]),
 		sendToMain: async text => deps.send(MAIN_WORKTREE_KEY, text),
-		answerOf: async relay => deps.relayAnswer(relay),
+		answerOf: async relay => relayAnswer(relay, deps),
 		log(entry) {
 			(deps.log ?? recordSupervision)(
 				deps.repo(),

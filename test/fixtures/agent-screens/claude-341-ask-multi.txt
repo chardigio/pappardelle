@@ -1,0 +1,40 @@
+
+[91m ▐[40m▛███▛█[39m[49m   [1mClaude Code[0m [2m[37mv2.1.341[0m
+
+
+
+
+[37m[100m❯ [97mCall AskUserQuestion once with exactly two questions. Q1 header "Reviewers", [39m
+  [97mquestion "The STE-114 commit (03002f7e, shown in Hunk: provider-helpers.sh + [39m
+  [97mits test) is ready for /bulk-review against upstream/main. Which reviewers [39m
+  [97mshould run?", multiSelect true, options "Claude", "Codex", "Standards". Q2 [39m
+  [97mheader "Effort", question "Effort level for /code-review on this ~100-line [39m
+  [97mchange?", options "medium", "high", "xhigh". Do nothing else.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Reviewers [0m  Effort   Submit
+
+  [2m│[0m The STE-114 commit (03002f7e, shown in Hunk: provider-helpers.sh + its
+  [2m│[0m test) is ready for /bulk-review against upstream/main. Which reviewers
+  [2m│[0m should run?
+  [94m❯[39m [2m[37m1.[0m [ ] [94mClaude[39m
+           [37mClaude Code's /code-review[39m
+    [2m[37m2.[0m [ ] Codex
+           [37mCodex's native review[39m
+    [2m[37m3.[0m [ ] Standards
+           [37mTwo-axis standards + spec review[39m
+    [2m[37m4. [0m[ ] [37mType something else[39m
+       [1mNext[0m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel[0m

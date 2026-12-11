@@ -1,0 +1,40 @@
+  [2;3m[37mbefore most edits or commands. Start a new session without bypass [0m
+  [2;3m[37mpermissions for prompts in plan mode.[0m
+
+[37m[100m❯ [97mPlan a hello-world script. Before writing any plan, call AskUserQuestion once[39m
+  [97mwith exactly two questions. Q1 header "Lookup JQL", a three-sentence [39m
+  [97mquestion about which language to use, options "Python" and "Bash" with [39m
+  [97mone-sentence descriptions. Q2 header "Window", question "Print once or [39m
+  [97mloop?", options "Once" and "Loop".[39m
+[49m
+  [2m[37mThought for [0;1m[37m2s[0;2m[37m [0m
+
+[37m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· The hello-world script can be written in either Python or Bash. Both are
+[39m     [37mavailable on this machine and need no extra dependencies. Which language [39m
+     [37mshould the script use? (Python / Bash)[39m
+     [37m· Print once or loop? (Once / Loop)[39m
+
+[37m[100m❯ [97mCall AskUserQuestion once with one question, header "Stale match", question: [39m
+  [97m"/code-review (important): when [94macli jira workitem create[97m fails for real (bad[39m
+  [97m--type, auth, validation), [94mfind_recent_jira_issue[97m still adopts any issue you[39m
+  [97mfiled in the project in the last 10 minutes with the identical title. Fix it[39m
+  [97mnow?", options "Keep as is" and "Snapshot before create" with one-sentence [39m
+  [97mdescriptions. Do nothing else.[39m
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0;2m[37m · [0mStale match
+
+  [2m│[0m /code-review (important): when `acli jira workitem create` fails for real
+  [2m│[0m (bad --type, auth, validation), `find_recent_jira_issue` still adopts any
+  [2m│[0m issue you filed in the project in the last 10 minutes with the identical
+  [2m│[0m title. Fix it now?
+    [2m[37m1.[0m Keep as is
+       [2m[37mLeave the fallback lookup unchanged and accept the rare wrong-issue [0m
+       [2m[37madoption.[0m
+    [2m[37m2.[0m Snapshot before create
+       [2m[37mRecord matching issue keys before the create call and only adopt an [0m
+       [2m[37missue that wasn't already there.[0m
+  [94m❯[39m [2m[37m3. [0mlater
+
+  [2m[37m-- INSERT -- ·[0m [2m[37m↑/↓ to navigate · enter to submit · ctrl+g to edit in Nvim[0m

@@ -16,6 +16,7 @@ import {
 	type DialogMatch,
 	type QuestionRelay,
 	type QuestionRelayDao,
+	type RelayAnswer,
 	type ResolvedRelay,
 } from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
@@ -30,7 +31,7 @@ export type RelayWatchDeps = {
 	pressEscapeOnMain: () => Promise<'sent' | 'no-session' | 'failed'>;
 	sendToMain: (text: string) => Promise<SendOutcome>;
 	/** What the chef chose in the space, when its transcript shows it. */
-	answerOf: (relay: QuestionRelay) => Promise<string | null>;
+	answerOf: (relay: QuestionRelay) => Promise<RelayAnswer>;
 	log: (entry: {
 		action: 'answer' | 'send';
 		sent: string;
@@ -49,6 +50,9 @@ const CLOSED_READS = 2;
 const DIALOG_APPEAR_MS = 10 * 60_000;
 const DISMISS_SETTLE_MS = 3000;
 const DISMISS_POLL_MS = 250;
+// Claude writes the chef's answer to its transcript a moment after the
+// dialog leaves the screen.
+const ANSWER_WAIT_MS = 5000;
 
 type Dismissed = {endings: string[]; lastSent?: SendOutcome};
 
@@ -169,6 +173,7 @@ async function resolveEnded(
 		const report = await deps.read(relay.key);
 		const status = report ? relayStatus(relay, report) : 'unknown';
 		if (status === 'shows') endedReads.delete(relay.key);
+
 		if (status !== 'gone' && status !== 'exited') continue;
 		const seen = endedReads.get(relay.key);
 		const reads = {
@@ -194,6 +199,9 @@ async function dismiss(
 	// whatever main shows by then.
 	const main = await deps.readMain();
 	if (!main || relayDialog(relays, main) !== 'match') return null;
+	// A newer relay of the same space takes its row, and its dialog the same
+	// header, while main was read.
+	if (!sameRelays(relays, deps.relays.group(deps.group))) return null;
 	const pressed = await deps.pressEscapeOnMain();
 	const closed = pressed === 'sent' && (await dialogCloses(relays, deps));
 	deps.log({
@@ -207,11 +215,37 @@ async function dismiss(
 			relayEnding(
 				relay,
 				relay.state.outcome,
-				relay.state.outcome === 'closed' ? await deps.answerOf(relay) : null,
+				relay.state.outcome === 'closed'
+					? await answerOnceWritten(relay, deps)
+					: {kind: 'unrecorded'},
 			),
 		),
 	);
 	return {endings, closed};
+}
+
+async function answerOnceWritten(
+	relay: QuestionRelay,
+	deps: RelayWatchDeps,
+): Promise<RelayAnswer> {
+	const deadline = deps.now().getTime() + ANSWER_WAIT_MS;
+	for (;;) {
+		const answer = await deps.answerOf(relay);
+		if (answer.kind !== 'unrecorded' || deps.now().getTime() >= deadline)
+			return answer;
+		await deps.waitForChange(DISMISS_POLL_MS);
+	}
+}
+
+function sameRelays(
+	read: readonly QuestionRelay[],
+	now: readonly QuestionRelay[],
+): boolean {
+	return (
+		read.length === now.length &&
+		now.every(relay => isResolved(relay)) &&
+		read.every(relay => now.some(row => row.key === relay.key))
+	);
 }
 
 async function dialogCloses(

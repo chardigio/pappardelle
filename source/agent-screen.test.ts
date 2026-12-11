@@ -1647,3 +1647,269 @@ test("Claude 2.1.340's free-text row shows what's typed in it, and multi-select 
 	]);
 	expect(multi.textOption).toStrictEqual({number: 4, text: 'kiwi', open: true});
 });
+
+// Captured from a real Claude Code 2.1.341 session.
+const STALE_MATCH =
+	'/code-review (important): when `acli jira workitem create` fails for real (bad --type, auth, validation), `find_recent_jira_issue` still adopts any issue you filed in the project in the last 10 minutes with the identical title. Fix it now?';
+
+test("Claude 2.1.341's question dialog in plan mode is read under its Planning block", () => {
+	expect(screen('claude-341-ask-plan').question).toMatchObject({
+		tabs: ['Lookup JQL', 'Window'],
+		question:
+			'The hello-world script can be written in either Python or Bash. Both are available on this machine and need no extra dependencies. Which language should the script use?',
+		options: [
+			{number: 1, label: 'Python', selected: true},
+			{number: 2, label: 'Bash', selected: false},
+		],
+		textOption: {number: 3, text: '', open: false},
+	});
+});
+
+test("Claude 2.1.341's wrapped question is read without the dialog's left border", () => {
+	expect(screen('claude-341-ask-one-80').question).toMatchObject({
+		tabs: ['Stale match'],
+		question: STALE_MATCH,
+	});
+	expect(screen('claude-341-ask-one-120').question!.question).toBe(STALE_MATCH);
+	expect(screen('claude-341-ask-multi').question).toMatchObject({
+		tabs: ['Reviewers', 'Effort'],
+		question:
+			'The STE-114 commit (03002f7e, shown in Hunk: provider-helpers.sh + its test) is ready for /bulk-review against upstream/main. Which reviewers should run?',
+	});
+});
+
+test("an Ask line that is not the dialog's header doesn't hide or fake a dialog", () => {
+	const askOne = agentScreenFixture('claude-ask-one');
+	const described = askOne.replace('Large size', 'Ask · the team first');
+	expect(described).not.toBe(askOne);
+	expect(
+		parseAgentScreen(described, NOW, {styled: true}).question,
+	).toMatchObject({tabs: ['Size'], question: 'What size?'});
+
+	// The dialog quoted in a reply, above an idle input box.
+	const quoted = [
+		'● Claude 2.1.341 draws it like this:',
+		'  Ask · Size',
+		'  What size?',
+		'  ❯ 1. Small',
+		'    2. Large',
+		'  ↑/↓ to navigate · Enter to select · Esc to cancel',
+		'',
+		'────────────────────',
+		'❯ ',
+		'────────────────────',
+	].join('\n');
+	const idle = parseAgentScreen(quoted, NOW, {styled: true});
+	expect(idle.question).toBe(null);
+	expect(idle.composer).toBe('');
+});
+
+test("Claude 2.1.341's second tab, review step and free-text row", () => {
+	expect(screen('claude-341-ask-tab2').question).toMatchObject({
+		tabs: ['Reviewers', 'Effort'],
+		question: 'Effort level for /code-review on this ~100-line change?',
+		options: [
+			{number: 1, label: 'medium', selected: true},
+			{number: 2, label: 'high', selected: false},
+			{number: 3, label: 'xhigh', selected: false},
+		],
+		multiSelect: false,
+		textOption: {number: 4, text: '', open: false},
+	});
+	expect(screen('claude-341-ask-review').question).toMatchObject({
+		tabs: ['Reviewers', 'Effort'],
+		question: 'Reviewers: Claude Effort: medium',
+		options: [
+			{number: 1, label: 'Submit answers', selected: true},
+			{number: 2, label: 'Cancel', selected: false},
+		],
+		textOption: null,
+	});
+	const multi = screen('claude-341-ask-multi').question!;
+	expect(multi.multiSelect).toBe(true);
+	expect(multi.options.map(option => option.checked)).toStrictEqual([
+		false,
+		false,
+		false,
+	]);
+	expect(multi.textOption).toStrictEqual({number: 4, text: '', open: false});
+	expect(
+		screen('claude-341-ask-one-typing').question!.textOption,
+	).toStrictEqual({number: 3, text: 'later', open: true});
+});
+
+test("Claude 2.1.341's ExitPlanMode dialog parses as plan_approval", () => {
+	const parsed = screen('claude-341-plan-approval');
+	expect(parsed.question).toBe(null);
+	expect(parsed.permission).toMatchObject({
+		kind: 'plan_approval',
+		tool: 'Plan approval',
+		question: 'Would you like to proceed?',
+		options: [
+			{
+				number: 1,
+				label:
+					'Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session',
+				kind: 'approve_always',
+			},
+			{number: 2, label: 'Yes, manually approve edits', kind: 'approve_once'},
+			{number: 3, label: 'Tell Claude what to change', kind: 'other'},
+		],
+	});
+	// The footer cuts the path short, so it can't be opened.
+	expect(parsed.permission!.planPath).toBeUndefined();
+});
+
+test("Claude 2.1.341's question dialog is read in a pane too narrow for the full footer", () => {
+	expect(screen('claude-341-ask-one-50').question).toMatchObject({
+		tabs: ['Stale match'],
+		question:
+			'When the cached lookup returns a stale match for a ticket whose fields changed since the last sync, should the relay refresh it before answering or keep the cached copy?',
+	});
+	for (const name of ['claude-341-ask-multi-50', 'claude-341-ask-multi-60'])
+		expect(screen(name).question).toMatchObject({
+			tabs: ['Alpha', 'Beta', 'Gamma', 'Delta'],
+			question: 'Pick one for Alpha?',
+		});
+	expect(screen('claude-341-ask-multi-tick-50').question).toMatchObject({
+		tabs: ['Reviewers', 'Effort', 'Deploy'],
+		question:
+			'Which reviewers should look at the change before it merges, given that the relay code touches both the watcher and the sqlite store?',
+	});
+	expect(screen('claude-341-ask-review-50').question).toMatchObject({
+		tabs: ['Reviewers', 'Effort', 'Deploy'],
+	});
+	expect(screen('claude-341-ask-plan-50').question).toMatchObject({
+		tabs: ['Lookup JQL', 'Window'],
+		question:
+			'Should the contributing guide describe the lookup JQL used by the triage bot, including how stale matches are refreshed before answering?',
+	});
+});
+
+test("Claude 2.1.341's ExitPlanMode footer that elides the middle of the path gives no planPath", () => {
+	const parsed = screen('claude-341-plan-approval-elided');
+	expect(parsed.permission).toMatchObject({kind: 'plan_approval'});
+	expect(parsed.permission!.planPath).toBeUndefined();
+});
+
+test("Claude 2.1.341's free-text row is read under a narrow pane's short or wrapped footer", () => {
+	for (const name of [
+		'claude-341-ask-typing-72',
+		'claude-341-ask-typing-50',
+		'claude-341-ask-typing-40',
+	])
+		expect(screen(name).question?.textOption).toStrictEqual({
+			number: 3,
+			text: 'later',
+			open: true,
+		});
+	// Vim's normal mode: the row keeps its text but isn't being typed into.
+	for (const name of [
+		'claude-341-ask-typing-normal-60',
+		'claude-341-ask-typing-normal-46',
+	])
+		expect(screen(name).question?.textOption).toStrictEqual({
+			number: 3,
+			text: 'later',
+			open: false,
+		});
+});
+
+test("Claude 2.1.341's permission footer isn't read into the last option", () => {
+	expect(screen('claude-341-permission-bash-80').permission).toMatchObject({
+		tool: 'Bash command',
+		options: [
+			{number: 1, label: 'Yes'},
+			{
+				number: 2,
+				label:
+					'Yes, and always allow access to /private/tmp/project/repo from this project',
+			},
+			{
+				number: 3,
+				label:
+					'Yes, and switch to auto mode · auto mode handles these prompts for you',
+			},
+			{number: 4, label: 'No', kind: 'deny'},
+		],
+	});
+});
+
+test('a typed free-text answer that wraps is read whole', () => {
+	expect(
+		screen('claude-341-ask-typing-long').question?.textOption,
+	).toStrictEqual({
+		number: 3,
+		text: 'later than the rest of the team because the relay watcher needs a second pass over the sqlite store first',
+		open: true,
+	});
+});
+
+test("Claude 2.1.341's multi-select free-text row is read under a narrow pane's `ctrl+g` footer", () => {
+	const typed =
+		'later than the rest of the team because the relay watcher needs a second pass over the sqlite store first';
+	for (const [name, open] of [
+		['claude-341-ask-multi-typing-48', true],
+		['claude-341-ask-multi-typing-normal-48', false],
+	] as const)
+		expect(screen(name).question).toMatchObject({
+			tabs: ['Reviewers', 'Effort'],
+			question: 'Which reviewers?',
+			textOption: {number: 4, text: typed, open},
+		});
+});
+
+test("Claude 2.1.341's permission question that a narrow pane wraps is read whole", () => {
+	expect(screen('claude-341-permission-edit-40').permission).toMatchObject({
+		tool: 'Edit file',
+		question: 'Do you want to make this edit to README.md?',
+		options: [
+			{number: 1, label: 'Yes'},
+			{
+				number: 2,
+				label:
+					'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)',
+			},
+			{number: 3, label: 'No', kind: 'deny'},
+		],
+	});
+});
+
+test('a word Claude breaks across lines of a permission option is joined without a space', () => {
+	expect(
+		screen('claude-341-permission-bash-48').permission!.options[1]!.label,
+	).toBe(
+		'Yes, and always allow access to /private/tmp/claude-502/s/103782385355/scratchpad/qa1/repo from this project',
+	);
+	// The path fills its line exactly, but Claude moved it down whole: a word it
+	// broke would have started on the line above.
+	expect(
+		screen('claude-341-permission-bash-112').permission!.options[1]!.label,
+	).toBe(
+		'Yes, and always allow access to /private/tmp/claude-502/s/103782385355/scratchpad/qa1/repo/qa-dir-alpha-with-a-medium-name/inner-folder-b from this project',
+	);
+});
+
+test('a 2.1.341 tab the chef went back to reads its options without the tick on their pick', () => {
+	for (const tab of ['tab0', 'tab1'])
+		expect(
+			screen(`claude-341-ask-revisit-${tab}`).question!.options,
+		).toStrictEqual(
+			screen(`claude-341-ask-revisit-${tab}-fresh`).question!.options,
+		);
+});
+
+test('a word that ends at the edge of a permission line keeps its space, while one Claude broke is joined', () => {
+	const accept =
+		'Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)';
+	expect(screen('claude-341-permission-edit-52').permission).toMatchObject({
+		question:
+			'Do you want to make this edit to settings-for-the-relay-watcher.md?',
+		options: [{label: 'Yes'}, {label: accept}, {label: 'No'}],
+	});
+	expect(screen('claude-341-permission-write-40').permission).toMatchObject({
+		question:
+			'Do you want to create notes-written-by-the-qa-agent-for-testing.txt?',
+		options: [{label: 'Yes'}, {label: accept}, {label: 'No'}],
+	});
+});

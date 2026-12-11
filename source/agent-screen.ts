@@ -192,6 +192,11 @@ const INPUT_RULE = /^\s*[─━]{8,}/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
 const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) .+\?\s*$/;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
+// Claude 2.1.341 heads ExitPlanMode with `Ready to code?` over the plan, and
+// asks `Would you like to proceed?` under the rule below it.
+const PLAN_APPROVAL_READY = /^\s*Ready to code\?\s*$/;
+const PLAN_APPROVAL_PROCEED = /^\s*Would you like to proceed\?\s*$/;
+const PLAN_APPROVAL_ESC = /\s*·\s*esc to cancel\s*$/;
 const PLAN_APPROVAL_QUESTION =
 	/^Claude has written up a plan and is ready to execute\.\s+Would you like to proceed\?$/;
 const PLAN_APPROVAL_OPTION = /^Yes,\s+(?:and\b|clear context\b|auto-accept\b)/i;
@@ -218,9 +223,15 @@ const CODEX_OPTION = /^\s*(›\s*)?(\d+)\.\s/;
 const QUESTION_FOOTER = /^\s*(?:-- INSERT -- · )?Enter to select · /;
 // Claude Code 2.1.340 heads a question dialog with `Ask · <header>`, or with
 // every question's header and Submit when it asks several
-// (`Ask  Cold start ✔   mise.toml   Submit`), right under a rule.
+// (`Ask  Cold start ✔   mise.toml   Submit`), drawing the shown one inverse.
+// 2.1.341 puts a `Planning:` block between the rule and the header in plan
+// mode, so the dialog is found from its footer at the bottom of the screen.
 const ASK_HEADER = /^\s*Ask(?: · (.+)|\s{2,}(\S.*))$/;
-const ASK_FOOTER = /^\s*(?:-- INSERT -- · )?↑\/↓ to navigate · /;
+// A narrow pane drops the footer's first hints, down to `enter to select ·
+// esc to cancel`, or `ctrl+g to edit in <editor>` while a multi-select's
+// free-text row is open, and wraps the rest of it onto the lines below.
+const ASK_FOOTER =
+	/^\s*(?:-- INSERT -- · )?(?:↑\/↓ to navigate|←\/→ to switch|enter to (?:select|submit)|space to toggle|ctrl\+g to edit\b.*?)(?: · |\s*$)/;
 const AGY_QUESTION_FOOTER =
 	/^\s*↑\/↓ Navigate · enter (?:Select|Write-in) · esc Skip\s*$/;
 const AGY_WRITE_IN_FOOTER = /^\s*enter Submit · esc Back\s*$/;
@@ -335,7 +346,9 @@ function isOptionStop(line: string): boolean {
 		AGY_QUESTION_FOOTER.test(line) ||
 		AGY_WRITE_IN_FOOTER.test(line) ||
 		AGY_YOUR_ANSWER.test(line) ||
-		/^\s*Esc to cancel/.test(line)
+		// Claude's permission footer: `Esc to cancel · Tab to amend`, and from
+		// 2.1.341 `tab to amend · … · esc to cancel`.
+		/^\s*(?:esc to cancel|tab to amend)\b/i.test(line)
 	);
 }
 
@@ -345,12 +358,17 @@ function readOptions(
 	{
 		joinWrapped,
 		optionPattern = OPTION,
+		width,
 	}: {
 		joinWrapped: boolean;
 		optionPattern?: RegExp;
+		/** The pane's width, which tells a word Claude broke from a wrap. */
+		width?: number;
 	},
 ): PromptOption[] {
 	const options: PromptOption[] = [];
+	let previous = '';
+	let abovePrevious: string | undefined;
 	for (const line of lines.slice(from)) {
 		if (isOptionStop(line)) break;
 		const match = optionPattern.exec(line);
@@ -359,16 +377,21 @@ function readOptions(
 			// A permission option's label wraps onto the lines under it. A
 			// question's options have descriptions there instead.
 			if (last && line.trim() && !RULE.test(line)) {
-				if (joinWrapped) last.label = `${last.label} ${line.trim()}`;
+				if (joinWrapped)
+					last.label = `${last.label}${wrapGap(previous, line, width, abovePrevious)}${line.trim()}`;
 				else
 					last.description = [last.description, line.trim()]
 						.filter(Boolean)
 						.join(' ');
 			}
 
+			abovePrevious = previous;
+			previous = line;
 			continue;
 		}
 
+		abovePrevious = undefined;
+		previous = line;
 		const label = match[3]!;
 		options.push({
 			number: Number(match[2]),
@@ -936,7 +959,29 @@ export function permissionIdentity(
  * quoted plan text in scrollback or a Bash command box can never shadow a live
  * tool permission prompt or question dialog.
  */
-function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
+/** Where ExitPlanMode's question ends, and the question, by either layout. */
+function planApprovalQuestion(
+	lines: readonly string[],
+): {questionEnd: number; question: string} | null {
+	const nextLine = (from: number) =>
+		lines.slice(from).findIndex(line => line.trim() !== '') + from;
+	const readyAt = lastIndex(lines, line => PLAN_APPROVAL_READY.test(line));
+	if (readyAt !== -1) {
+		const ruleOffset = lines.slice(readyAt).findIndex(line => RULE.test(line));
+		if (ruleOffset === -1) return null;
+		const questionAt = nextLine(readyAt + ruleOffset + 1);
+		return questionAt > readyAt + ruleOffset &&
+			PLAN_APPROVAL_PROCEED.test(lines[questionAt]!)
+			? {questionEnd: questionAt, question: lines[questionAt]!.trim()}
+			: null;
+	}
+
+	return legacyPlanApprovalQuestion(lines);
+}
+
+function legacyPlanApprovalQuestion(
+	lines: readonly string[],
+): {questionEnd: number; question: string} | null {
 	const leadAt = lastIndex(lines, line => PLAN_APPROVAL_LEAD.test(line));
 	if (leadAt === -1) return null;
 	// A real ExitPlanMode dialog sits directly under its top divider rule.
@@ -972,8 +1017,13 @@ function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 
 	if (questionEnd === -1) return null;
 	const question = questionParts.join(' ');
-	if (!PLAN_APPROVAL_QUESTION.test(question)) return null;
+	return PLAN_APPROVAL_QUESTION.test(question) ? {questionEnd, question} : null;
+}
 
+function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
+	const found = planApprovalQuestion(lines);
+	if (!found) return null;
+	const {questionEnd, question} = found;
 	const firstOptionRel = lines
 		.slice(questionEnd + 1)
 		.findIndex(line => line.trim() !== '');
@@ -1045,7 +1095,11 @@ function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 		const firstPart = footerLines[sepIndex]!.slice(
 			footerLines[sepIndex]!.indexOf('·') + 1,
 		).trim();
-		planPath = [firstPart, ...footerLines.slice(sepIndex + 1)].join('');
+		planPath = [firstPart, ...footerLines.slice(sepIndex + 1)]
+			.join('')
+			.replace(PLAN_APPROVAL_ESC, '');
+		// A narrow footer elides part of the path.
+		if (planPath.includes('…')) planPath = '';
 	}
 
 	const optionLines: string[] = [];
@@ -1099,6 +1153,82 @@ function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 	};
 }
 
+/** The pane's width, as Claude's session rule spans it, when one does. */
+function paneWidth(lines: readonly string[]): number | undefined {
+	const widths = lines.map(line => line.trimEnd().length);
+	const rule = Math.max(
+		0,
+		...lines
+			.filter(line => /^─+$/.test(line.trim()))
+			.map(line => line.trimEnd().length),
+	);
+	return rule > 0 && widths.every(width => width <= rule) ? rule : undefined;
+}
+
+/**
+ * What goes back between two lines Claude wrapped: nothing where it broke a
+ * word. It breaks only a word too long for a line of its own, filling the
+ * line to the pane's last column, and starts it on a fresh line only when
+ * that saves a break. A word that ends at the edge by chance reads the same,
+ * unless it is short enough to have moved down whole, or sits alone on a line
+ * it would otherwise have started on the line above.
+ */
+function wrapGap(
+	line: string,
+	next: string,
+	width: number | undefined,
+	above?: string,
+): '' | ' ' {
+	const end = line.trimEnd();
+	if (width === undefined || end.length < width - 1) return ' ';
+	const indent = next.length - next.trimStart().length;
+	const room = width - 1 - indent;
+	const tail = /\S*$/.exec(end)![0];
+	const word = tail.length + /^\s*(\S*)/.exec(next)![1]!.length;
+	if (word <= room) return ' ';
+	const alone = end.length - tail.length === indent;
+	if (alone && above !== undefined && above.trimEnd().length < width - 1) {
+		const remaining = room - (above.trimEnd().length - indent + 1);
+		const startsHere = 1 + Math.floor((word - remaining - 1) / room);
+		const startsBelow = Math.floor((word - 1) / room);
+		if (startsBelow >= startsHere) return ' ';
+	}
+
+	return '';
+}
+
+const PROMPT_QUESTION_START = /^\s*(?:Do you want to|Would you like to) /;
+
+/**
+ * Claude's permission question, which a narrow pane wraps before its `?`
+ * (`Do you want to make this edit to` over `README.md?`).
+ */
+function promptQuestion(
+	lines: readonly string[],
+	width: number | undefined,
+): {at: number; end: number; question: string} | null {
+	const at = lastIndex(lines, line => PROMPT_QUESTION_START.test(line));
+	if (at === -1) return null;
+	for (let end = at; end < Math.min(lines.length, at + 3); end++) {
+		if (end > at && (lines[end]!.trim() === '' || OPTION.test(lines[end]!)))
+			return null;
+		if (/\?\s*$/.test(lines[end]!))
+			return {
+				at,
+				end,
+				question: lines
+					.slice(at, end + 1)
+					.map(
+						(line, index) =>
+							`${index === 0 ? '' : wrapGap(lines[at + index - 1]!, line, width, index > 1 ? lines[at + index - 2] : undefined)}${line.trim()}`,
+					)
+					.join(''),
+			};
+	}
+
+	return null;
+}
+
 function parsePermission(
 	lines: string[],
 	raw: string[],
@@ -1111,9 +1241,14 @@ function parsePermission(
 	if (agySubagent) return agySubagent;
 	const planApproval = parseClaudePlanApproval(lines);
 	if (planApproval) return planApproval;
-	const questionAt = lastIndex(lines, line => PROMPT_QUESTION.test(line));
-	if (questionAt === -1) return null;
-	const options = readOptions(lines, questionAt + 1, {joinWrapped: true});
+	const width = paneWidth(lines);
+	const prompt = promptQuestion(lines, width);
+	if (!prompt) return null;
+	const {at: questionAt, question} = prompt;
+	const options = readOptions(lines, prompt.end + 1, {
+		joinWrapped: true,
+		width,
+	});
 	if (options.length === 0) return null;
 	const ruleAt = lastIndex(lines.slice(0, questionAt), line => RULE.test(line));
 	const body = lines.slice(ruleAt + 1, questionAt);
@@ -1134,7 +1269,7 @@ function parsePermission(
 			boxed &&
 			shown.some(line => line !== '') &&
 			shown.every(line => line === '' || /^│(?: |$)/.test(line));
-		return (barred ? shown.map(line => line.replace(/^│ ?/, '')) : shown)
+		return (barred ? shown.map(line => withoutBar(line)) : shown)
 			.join('\n')
 			.replace(/^\n+|\n+$/g, '');
 	};
@@ -1153,7 +1288,7 @@ function parsePermission(
 					: lines.slice(0, ruleAt + 1 + boxEnd),
 				{boxed: true},
 			),
-			question: lines[questionAt]!.trim(),
+			question,
 			options,
 			choose: 'digit',
 			cutOff: true,
@@ -1172,7 +1307,7 @@ function parsePermission(
 		command: hasBox
 			? text(body.slice(boxStart + 1, boxEnd), {boxed: true})
 			: text(body.slice(headerAt + 1)),
-		question: lines[questionAt]!.trim(),
+		question,
 		options,
 		choose: 'digit',
 		cutOff: false,
@@ -1254,6 +1389,9 @@ function parseAgyDialogKind(lines: string[]): AgyDialogKind | null {
 	return null;
 }
 
+/** Claude draws a bar down the left of a wrapped question or command. */
+const withoutBar = (line: string) => line.replace(/^\s*│ ?/, '');
+
 function questionBlock(
 	lines: readonly string[],
 	before: number,
@@ -1326,30 +1464,60 @@ function parseAgyQuestion(lines: string[]): QuestionDialog | null {
 	};
 }
 
+const FIRST_OPTION = /^\s*(❯\s*)?1\.\s/;
+
+/** The `Ask` header's tab titles, Submit included. */
+const askTabs = (several: string) =>
+	several
+		.split(/\s{2,}/)
+		.map(tab => tab.replace(/\s*✔$/, '').trim())
+		.filter(tab => tab !== '');
+
+/** A multi-question dialog's last step, which lists the answers to submit. */
+export const onReviewStep = (options: ReadonlyArray<{label: string}>) =>
+	options[0]?.label === 'Submit answers' && options.at(-1)?.label === 'Cancel';
+
+/**
+ * The footer's line when nothing but its wrapped rest, blanks and the session
+ * rule follow it.
+ */
+function askFooterAt(lines: readonly string[]): number {
+	let at = lastIndex(lines, line => ASK_FOOTER.test(line));
+	if (at === -1) return -1;
+	// Its wrapped rest can start like a footer of its own.
+	while (at > 0 && ASK_FOOTER.test(lines[at - 1]!)) at--;
+	let end = at + 1;
+	while (
+		end < lines.length &&
+		lines[end]!.trim() !== '' &&
+		!INPUT_RULE.test(lines[end]!)
+	)
+		end++;
+	const after = lines.slice(end).filter(line => line.trim() !== '');
+	return after.length === 0 ||
+		(after.length === 1 && INPUT_RULE.test(after[0]!))
+		? at
+		: -1;
+}
+
 function parseAskQuestion(lines: string[]): QuestionDialog | null {
+	const footerAt = askFooterAt(lines);
+	if (footerAt === -1) return null;
+	// A description that starts `Ask · …` is no header: no option follows it.
 	const headerAt = lastIndex(
-		lines,
-		(line, index) => ASK_HEADER.test(line) && RULE.test(lines[index - 1] ?? ''),
+		lines.slice(0, footerAt),
+		(line, index) =>
+			ASK_HEADER.test(line) &&
+			lines.slice(index + 1, footerAt).some(row => FIRST_OPTION.test(row)),
 	);
 	if (headerAt === -1) return null;
-	const footerOffset = lines
-		.slice(headerAt)
-		.findIndex(line => ASK_FOOTER.test(line));
-	if (footerOffset === -1) return null;
-	const footerAt = headerAt + footerOffset;
 	const firstOptionAt = lines
 		.slice(0, footerAt)
-		.findIndex(
-			(line, index) => index > headerAt && /^\s*(❯\s*)?1\.\s/.test(line),
-		);
-	if (firstOptionAt === -1) return null;
+		.findIndex((line, index) => index > headerAt && FIRST_OPTION.test(line));
 	const [, one, several] = ASK_HEADER.exec(lines[headerAt]!)!;
 	const tabs = one
 		? [one.trim()]
-		: several!
-				.split(/\s{2,}/)
-				.map(tab => tab.replace(/\s*✔$/, '').trim())
-				.filter(tab => tab !== '' && tab !== 'Submit');
+		: askTabs(several!).filter(tab => tab !== 'Submit');
 	// The review step lists the answers where a question would be.
 	const block = questionBlock(
 		lines,
@@ -1357,13 +1525,13 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 		line => line.trim() === '' || ASK_HEADER.test(line),
 	);
 	const question = (block?.lines ?? [])
-		.map(line => line.trim().replaceAll(/\s+/g, ' '))
+		.map(line => withoutBar(line).trim().replaceAll(/\s+/g, ' '))
 		.join(' ');
+	// A tab the chef went back to ticks the option they chose.
 	const rows = withCheckboxes(
 		readOptions(lines, firstOptionAt, {joinWrapped: false}),
-	);
-	const review =
-		rows[0]?.label === 'Submit answers' && rows.at(-1)?.label === 'Cancel';
+	).map(option => ({...option, label: option.label.replace(/\s*✔$/, '')}));
+	const review = onReviewStep(rows);
 	// Every question ends on its free-text row, which shows what's typed in it
 	// in place of its label.
 	const text = review ? undefined : rows.at(-1);
@@ -1376,12 +1544,21 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 		textOption: text
 			? {
 					number: text.number,
-					text: TYPE_SOMETHING.test(text.label) ? '' : text.label,
+					text: TYPE_SOMETHING.test(text.label) ? '' : typedText(text),
 					open: lines[footerAt]!.includes('-- INSERT --') && text.selected,
 				}
 			: null,
 	};
 }
+
+/**
+ * What's typed in the free-text row, which wraps onto the lines under it
+ * where another row has its description. A multi-select draws `Next` there.
+ */
+const typedText = (row: PromptOption) =>
+	[row.label, row.description?.replace(/\s*\bNext$/, '')]
+		.filter(Boolean)
+		.join(' ');
 
 function parseQuestion(lines: string[]): QuestionDialog | null {
 	const ask = parseAskQuestion(lines);
@@ -1407,7 +1584,7 @@ function parseQuestion(lines: string[]): QuestionDialog | null {
 	);
 	const questionAt = block?.at ?? 0;
 	const question = (block?.lines ?? [])
-		.map(line => line.replace(/^│ ?/, '').trim())
+		.map(line => withoutBar(line).trim())
 		.join(' ');
 	// The Submit step lists the answers between the tab bar and its question.
 	const barAt = lastIndex(lines.slice(0, questionAt), line =>
