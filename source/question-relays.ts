@@ -7,6 +7,7 @@
 import {randomUUID} from 'node:crypto';
 import type {AgentStateReport} from './agent-state.ts';
 import {onReviewStep, type QuestionDialog} from './agent-screen.ts';
+import {unwrapped} from './pending-prompt.ts';
 
 /**
  * How a relayed prompt ended in its space: `closed` by the chef there (the
@@ -112,9 +113,6 @@ export function relayHeader(key: string): string {
 }
 
 const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
-
-/** No whitespace: a pane's width moves wraps, and text across fields. */
-export const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
 
 /** How every note Pappardelle types into the sous-chef starts. */
 export const FROM_PAPPARDELLE = '[from pappardelle]';
