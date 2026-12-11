@@ -1,0 +1,35 @@
+{
+	"method": "mcpServer/elicitation/request",
+	"id": 0,
+	"params": {
+		"threadId": "01a26710-4d16-71b0-abda-589420c49b81",
+		"turnId": "01a26710-7ea5-7393-9d20-1a3ce2c2ce10",
+		"serverName": "echo",
+		"environmentId": null,
+		"mode": "form",
+		"_meta": {
+			"codex_approval_kind": "mcp_tool_call",
+			"persist": [
+				"session",
+				"always"
+			],
+			"tool_name": "shout",
+			"tool_description": "Shouts text back",
+			"tool_params": {
+				"text": "hi"
+			},
+			"tool_params_display": [
+				{
+					"name": "text",
+					"value": "hi",
+					"display_name": "text"
+				}
+			]
+		},
+		"message": "Allow the echo MCP server to run tool \"shout\"?",
+		"requestedSchema": {
+			"type": "object",
+			"properties": {}
+		}
+	}
+}

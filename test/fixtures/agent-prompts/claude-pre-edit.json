@@ -1,0 +1,19 @@
+{
+	"session_id": "02ff2e2b-f295-4341-8a19-6ef3ebeaab1a",
+	"transcript_path": "/Users/someone/.claude/projects/-Users-someone-project/02ff2e2b-f295-4341-8a19-6ef3ebeaab1a.jsonl",
+	"cwd": "/Users/someone/project",
+	"prompt_id": "dba2e107-8cdf-47df-a6cd-e12a26bdfd7e",
+	"model": "claude-haiku-5-5",
+	"context_window": {
+		"context_window_size": 1000000
+	},
+	"hook_event_name": "PreToolUse",
+	"tool_name": "Edit",
+	"tool_input": {
+		"file_path": "/Users/someone/project/a.txt",
+		"old_string": "hello",
+		"new_string": "bye",
+		"replace_all": false
+	},
+	"tool_use_id": "toolu_015GPTuS9WiyVQmp2okjLeRx"
+}

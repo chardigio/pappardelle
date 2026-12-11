@@ -1,0 +1,40 @@
+{
+	"artifactDirectoryPath": "/Users/someone/.gemini/antigravity-cli/brain/3eb7323e-e232-407b-a1f4-ccf2342e8b24",
+	"conversationId": "3eb7323e-e232-407b-a1f4-ccf2342e8b24",
+	"cwd": "/Users/someone/project",
+	"error": "",
+	"hookEventName": "PostToolUse",
+	"lastUserInput": "Use your ask_question tool to ask me two questions at once: \"Favorite color?\" with options Red and Blue, and \"Pets?\" with options Cat and Dog as multi-select.",
+	"modelName": "gemini-3.8-flash-high",
+	"result": "Duration: 38s\nA1: User Skipped\nA2: User Skipped",
+	"rootConversationId": "3eb7323e-e232-407b-a1f4-ccf2342e8b24",
+	"stepIdx": 9,
+	"toolCall": {
+		"args": {
+			"questions": [
+				{
+					"is_multi_select": false,
+					"options": [
+						"Red",
+						"Blue"
+					],
+					"question": "Favorite color?"
+				},
+				{
+					"is_multi_select": true,
+					"options": [
+						"Cat",
+						"Dog"
+					],
+					"question": "Pets?"
+				}
+			]
+		},
+		"id": "call_16894293056479828485",
+		"name": "ask_question"
+	},
+	"transcriptPath": "/Users/someone/.gemini/antigravity-cli/brain/3eb7323e-e232-407b-a1f4-ccf2342e8b24/.system_generated/logs/transcript_full.jsonl",
+	"workspacePaths": [
+		"/Users/someone/project"
+	]
+}

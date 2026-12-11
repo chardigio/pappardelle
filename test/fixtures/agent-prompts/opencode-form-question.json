@@ -1,0 +1,56 @@
+{
+	"data": [
+		{
+			"id": "frm_267150933001W604W5r2VMnMzW",
+			"sessionID": "ses_d98ecad78ffembf1UhcgFS3zOE",
+			"title": "Questions",
+			"metadata": {
+				"kind": "question",
+				"tool": {
+					"messageID": "msg_267150498001wsujR4XlIjASwb",
+					"id": "toolu_01XG1eB7adhD9LKNkfyt2ntu"
+				}
+			},
+			"fields": [
+				{
+					"key": "q0",
+					"title": "Favorite color",
+					"description": "Favorite color?",
+					"type": "string",
+					"options": [
+						{
+							"value": "Red",
+							"label": "Red",
+							"description": "Choose red"
+						},
+						{
+							"value": "Blue",
+							"label": "Blue",
+							"description": "Choose blue"
+						}
+					],
+					"custom": true
+				},
+				{
+					"key": "q1",
+					"title": "Pet",
+					"description": "Pet?",
+					"type": "multiselect",
+					"options": [
+						{
+							"value": "Cat",
+							"label": "Cat",
+							"description": "Choose cat"
+						},
+						{
+							"value": "Dog",
+							"label": "Dog",
+							"description": "Choose dog"
+						}
+					],
+					"custom": true
+				}
+			]
+		}
+	]
+}

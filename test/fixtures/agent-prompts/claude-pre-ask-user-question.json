@@ -1,0 +1,47 @@
+{
+	"session_id": "02ff2e2b-f295-4341-8a19-6ef3ebeaab1a",
+	"transcript_path": "/Users/someone/.claude/projects/-Users-someone-project/02ff2e2b-f295-4341-8a19-6ef3ebeaab1a.jsonl",
+	"cwd": "/Users/someone/project",
+	"prompt_id": "dba2e107-8cdf-47df-a6cd-e12a26bdfd7e",
+	"model": "claude-haiku-5-5",
+	"context_window": {
+		"context_window_size": 1000000
+	},
+	"hook_event_name": "PreToolUse",
+	"tool_name": "AskUserQuestion",
+	"tool_input": {
+		"questions": [
+			{
+				"question": "Favorite color?",
+				"header": "Color",
+				"options": [
+					{
+						"label": "Red",
+						"description": "Red"
+					},
+					{
+						"label": "Blue",
+						"description": "Blue"
+					}
+				],
+				"multiSelect": false
+			},
+			{
+				"question": "Pet?",
+				"header": "Pet",
+				"options": [
+					{
+						"label": "Cat",
+						"description": "Cat"
+					},
+					{
+						"label": "Dog",
+						"description": "Dog"
+					}
+				],
+				"multiSelect": true
+			}
+		]
+	},
+	"tool_use_id": "toolu_0148sfobkiwYqcLtwpMUNjRx"
+}

@@ -1,0 +1,31 @@
+{
+	"data": [
+		{
+			"id": "per_267147ae3001bAKQNUduNKKdtS",
+			"sessionID": "ses_d98ecad78ffembf1UhcgFS3zOE",
+			"action": "edit",
+			"resources": [
+				"a.txt"
+			],
+			"save": [
+				"*"
+			],
+			"metadata": {
+				"files": [
+					{
+						"file": "a.txt",
+						"patch": "Index: a.txt\n===================================================================\n--- a.txt\n+++ a.txt\n@@ -1,1 +1,1 @@\n-hello\n+bye\n",
+						"status": "modified",
+						"additions": 1,
+						"deletions": 1
+					}
+				]
+			},
+			"source": {
+				"type": "tool",
+				"messageID": "msg_26714775e001VH1QmfybMC0zt6",
+				"id": "toolu_01HjzXimUgdN8TtcKhtxitwL"
+			}
+		}
+	]
+}

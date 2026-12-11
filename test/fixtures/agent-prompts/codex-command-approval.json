@@ -1,0 +1,37 @@
+{
+	"method": "item/commandExecution/requestApproval",
+	"id": 0,
+	"params": {
+		"kind": "command",
+		"threadId": "01a2670b-1967-7db1-bf07-019967747651",
+		"turnId": "01a2670b-501e-73c2-a4af-5d241f235605",
+		"itemId": "exec-c2e9e5a8-0508-4a71-b084-661062905d68",
+		"startedAtMs": 1797025127289,
+		"environmentId": "local",
+		"reason": "May I run the requested command to create or update b.txt?",
+		"command": "/bin/zsh -lc 'touch b.txt'",
+		"cwd": "/Users/someone/project",
+		"commandActions": [
+			{
+				"type": "unknown",
+				"command": "touch b.txt"
+			}
+		],
+		"proposedExecpolicyAmendment": [
+			"touch",
+			"b.txt"
+		],
+		"availableDecisions": [
+			"accept",
+			{
+				"acceptWithExecpolicyAmendment": {
+					"execpolicy_amendment": [
+						"touch",
+						"b.txt"
+					]
+				}
+			},
+			"cancel"
+		]
+	}
+}

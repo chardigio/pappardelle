@@ -1,0 +1,17 @@
+{
+	"id": 3,
+	"result": {
+		"thread": {
+			"id": "01a2670b-1967-7db1-bf07-019967747651",
+			"status": {
+				"type": "active",
+				"activeFlags": [
+					"waitingOnApproval"
+				]
+			},
+			"cwd": "/Users/someone/project",
+			"turns": []
+		},
+		"cwd": "/Users/someone/project"
+	}
+}

@@ -1,0 +1,23 @@
+{
+	"artifactDirectoryPath": "/Users/someone/.gemini/antigravity-cli/brain/3eb7323e-e232-407b-a1f4-ccf2342e8b24",
+	"conversationId": "3eb7323e-e232-407b-a1f4-ccf2342e8b24",
+	"cwd": "/Users/someone/project",
+	"hookEventName": "PreToolUse",
+	"lastUserInput": "Use your file edit tool to replace the word bye with hi in a.txt. Do nothing else.",
+	"modelName": "gemini-3.8-flash-high",
+	"rootConversationId": "3eb7323e-e232-407b-a1f4-ccf2342e8b24",
+	"stepIdx": 5,
+	"toolCall": {
+		"args": {
+			"Path": "/Users/someone/project/a.txt",
+			"Replacement": "hi",
+			"Target": "bye"
+		},
+		"id": "call_8618219694957147475",
+		"name": "edit_file"
+	},
+	"transcriptPath": "/Users/someone/.gemini/antigravity-cli/brain/3eb7323e-e232-407b-a1f4-ccf2342e8b24/.system_generated/logs/transcript_full.jsonl",
+	"workspacePaths": [
+		"/Users/someone/project"
+	]
+}
