@@ -374,7 +374,15 @@ test('a plan approval fits only a plan approval dialog', () => {
 test("the agent's record wins when it fits the screen, else the screen says why", () => {
 	const view = shown('claude-341-permission-bash-80');
 	const recorded = bash('touch x');
-	expect(mergePrompt(view, {kind: 'prompt', prompt: recorded})).toBe(recorded);
+	expect(mergePrompt(view, {kind: 'prompt', prompt: recorded})).toEqual(
+		recorded,
+	);
+	expect(
+		mergePrompt(shown('claude-permission-subagent'), {
+			kind: 'prompt',
+			prompt: bash('cksum greet.js'),
+		}),
+	).toMatchObject({subagent: 'general-purpose', source: hook('toolu_bash')});
 	expect(
 		mergePrompt(view, {kind: 'prompt', prompt: bash('touch y')}),
 	).toMatchObject({

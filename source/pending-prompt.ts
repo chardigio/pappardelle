@@ -275,7 +275,11 @@ export function mergePrompt(
 	switch (lookup.kind) {
 		case 'prompt': {
 			const {prompt} = lookup;
-			if (fitsScreen(prompt, shown)) return prompt;
+			// Only the screen says which subagent asked.
+			if (fitsScreen(prompt, shown))
+				return prompt.kind === 'approval' && shown.permission
+					? {...prompt, subagent: shown.permission.subagent}
+					: prompt;
 			return promptFromScreen(
 				shown,
 				prompt.source.kind === 'structured'
@@ -302,4 +306,21 @@ export function answersByApi(prompt: PendingPrompt): boolean {
 		(prompt.source.from === 'codex-daemon' ||
 			prompt.source.from === 'opencode-api')
 	);
+}
+
+/**
+ * Of the prompts an agent has pending, the one on screen. A call declined at
+ * its prompt can stay on record until the next turn, so the newest wins.
+ */
+export function newestShown(
+	pending: ReadonlyArray<{prompt: PendingPrompt; at: number}>,
+	shown: ShownPrompt,
+): PromptLookup {
+	if (pending.length === 0) return {kind: 'none'};
+	const fitting = pending.filter(({prompt}) => fitsScreen(prompt, shown));
+	if (fitting.length === 0)
+		return {kind: 'unmatched', reason: 'no pending call is the one on screen'};
+	let newest = fitting[0]!;
+	for (const next of fitting) if (next.at > newest.at) newest = next;
+	return {kind: 'prompt', prompt: newest.prompt};
 }
