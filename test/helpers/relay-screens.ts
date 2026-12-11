@@ -1,4 +1,5 @@
 import {parseAgentScreen} from '../../source/agent-screen.ts';
+import {promptFromScreen} from '../../source/pending-prompt.ts';
 import type {AgentState, AgentStateReport} from '../../source/agent-state.ts';
 
 /** A Claude AskUserQuestion dialog as Claude draws it. */
@@ -63,6 +64,7 @@ export function reportOf(
 		status: null,
 		permission: parsed.permission,
 		question: parsed.question,
+		prompt: promptFromScreen(parsed, 'no agent on record'),
 		usageLimit: null,
 		codexDialog: null,
 		agyDialog: null,

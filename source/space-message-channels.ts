@@ -16,17 +16,9 @@ import {randomUUID} from 'node:crypto';
 import {existsSync, realpathSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {mkdir, rename, writeFile} from 'node:fs/promises';
-import {homedir} from 'node:os';
 import path from 'node:path';
-import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
+import type {AgentEndpoint, ChannelCommand} from './agent-endpoint.ts';
 import type {AgentStateReport} from './agent-state.ts';
-import {
-	isAgyCommand,
-	isCodexCommand,
-	isOpencodeCommand,
-} from './config-launch-flags.ts';
-import type {ResolvedAgentProfile} from './config.ts';
-import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import type {ChannelResult, NativeChannel} from './space-message.ts';
 
 export const CHANNEL_TIMEOUT_MS = 15_000;
@@ -72,13 +64,6 @@ export const runChannelCommand: ChannelRun = async (
 			},
 		);
 	});
-
-/** How a side command is spawned: its executable, environment and directory. */
-export type ChannelCommand = {
-	executable: string;
-	env: NodeJS.ProcessEnv;
-	cwd: string;
-};
 
 // Codex pauses its queue after an interrupted turn until someone types, so a
 // message queued then would sit unseen.
@@ -159,7 +144,6 @@ export function codexQueueChannel(
 const OPENCODE_HOME_SCREEN = '█▀▀█ █▀▀█ █▀▀█ █▀▀▄';
 const HTTP_CLIENT_ERROR = /^HTTP 4\d\d /m;
 // Flags that keep an OpenCode TUI off the shared background service.
-const OPENCODE_OWN_SERVER = /(?:^|\s)--(?:standalone|server)(?:[\s=]|$)/;
 
 type OpencodeSession = {
 	id?: unknown;
@@ -289,11 +273,6 @@ function apiErrorMessage(output: string): string | undefined {
 	return undefined;
 }
 
-/** Where agy keeps its conversations' state under a HOME. */
-export function agyBrainDir(home: string): string {
-	return path.join(home, '.gemini', 'antigravity-cli', 'brain');
-}
-
 export function agyInboxChannel(options: {
 	brainDir: string;
 	conversationId: string;
@@ -356,57 +335,40 @@ export function agyInboxChannel(options: {
 	};
 }
 
-/**
- * The receiving space's own channel, or null where it has none and a message
- * is typed. Codex and agy need the session their running agent recorded: a
- * record from an earlier agent process names a conversation nobody is
- * looking at.
- */
-export function channelFor(target: {
-	profile: Pick<ResolvedAgentProfile, 'command' | 'args' | 'env'>;
-	session: AgentSession | undefined;
-	processes: () => ReadonlyMap<number, {started: string}>;
-	/** The receiving agent's directory, where its side commands run. */
-	cwd: string;
-	sender: string;
-	baseEnv?: NodeJS.ProcessEnv;
-	run?: ChannelRun;
-}): NativeChannel | null {
-	const side = profileSideCommand(target.profile);
-	if (!side) return null;
-	const {executable, env} = sideCommandSpawn(side, target.baseEnv);
-	const command = {executable, env, cwd: target.cwd};
-	const ownedSession = () =>
-		target.session && isOwnerAlive(target.session, target.processes())
-			? target.session
-			: undefined;
-	if (isOpencodeCommand(target.profile.command)) {
-		return OPENCODE_OWN_SERVER.test(
-			`${target.profile.command} ${target.profile.args}`,
-		)
-			? null
-			: opencodeApiChannel(command, target.sender, target.run);
-	}
+/** The receiving space's own channel, or null where it has none and a message is typed. */
+export function channelFor(
+	endpoint: AgentEndpoint,
+	sender: string,
+	run?: ChannelRun,
+): NativeChannel | null {
+	switch (endpoint.kind) {
+		case 'opencode': {
+			return endpoint.ownServer
+				? null
+				: opencodeApiChannel(endpoint.command, sender, run);
+		}
 
-	if (isCodexCommand(target.profile.command)) {
-		const session = ownedSession();
-		return session
-			? codexQueueChannel(command, session.sessionId, target.run)
-			: null;
-	}
+		case 'codex': {
+			return endpoint.threadId
+				? codexQueueChannel(endpoint.command, endpoint.threadId, run)
+				: null;
+		}
 
-	if (isAgyCommand(target.profile.command)) {
-		const session = ownedSession();
-		return session
-			? agyInboxChannel({
-					brainDir: agyBrainDir(env['HOME'] || homedir()),
-					conversationId: session.sessionId,
-					sender: target.sender,
-				})
-			: null;
-	}
+		case 'agy': {
+			return endpoint.conversationId
+				? agyInboxChannel({
+						brainDir: endpoint.brainDir,
+						conversationId: endpoint.conversationId,
+						sender,
+					})
+				: null;
+		}
 
-	return null;
+		case 'claude':
+		case 'other': {
+			return null;
+		}
+	}
 }
 
 function canonical(directory: string): string {

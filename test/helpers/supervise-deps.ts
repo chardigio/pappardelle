@@ -47,7 +47,8 @@ export function superviseDeps(
 		resolveKey: raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
-		readHookState: () => unreachable('readHookState is not stubbed'),
+		// No agent on record: prompts are read from the screen.
+		prompts: async () => ({read: async () => ({kind: 'none'}), reply: null}),
 		// The agent's screen is read through the runtime, over the same tmux.
 		runtime: tmuxRuntime({
 			identities,

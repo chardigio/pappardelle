@@ -295,11 +295,13 @@ test('a recorded file call fits the prompt that names its file', () => {
 			shown('claude-permission-read'),
 		),
 	).toBe(true);
+	// A command naming the file is still a command's prompt.
+	const bash = shown('claude-341-permission-bash-80');
 	expect(
-		fitsScreen(
-			edit('/Users/someone/project/greet.js'),
-			shown('claude-341-permission-bash-80'),
-		),
+		fitsScreen(edit('/Users/someone/project/greet.js'), {
+			...bash,
+			permission: {...bash.permission!, command: 'cat greet.js'},
+		}),
 	).toBe(false);
 });
 

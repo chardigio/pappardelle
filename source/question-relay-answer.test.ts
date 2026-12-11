@@ -55,7 +55,6 @@ function harness(
 
 	const {deps, out, err, logged} = superviseDeps({
 		runner,
-		readHookState: async () => ({kind: 'none'}),
 		relays: () => relays,
 		spawnRelayWatch: group => spawned.push(group),
 		claudeTranscript: async () =>

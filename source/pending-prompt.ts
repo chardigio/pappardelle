@@ -200,7 +200,11 @@ function showsApproval(
 		}
 
 		case 'files': {
-			return action.files.some(file => showsFile(permission, file));
+			// A command can name a file too.
+			return (
+				screenAction(permission).kind !== 'command' &&
+				action.files.some(file => showsFile(permission, file))
+			);
 		}
 
 		case 'call': {

@@ -12,7 +12,10 @@ import {
 	readAgentState,
 	WAIT_TARGETS,
 } from './agent-state.ts';
+import type {AgentPrompts} from './agent-prompts.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
+import type {PendingPrompt} from './pending-prompt.ts';
+import {unreachable} from '../test/helpers/unreachable.ts';
 import {
 	parseStatusPane,
 	statusSocket,
@@ -63,6 +66,7 @@ const state = async (
 	options: {
 		paneListing?: string;
 		snapshot?: ProgramStatusSnapshot;
+		prompts?: AgentPrompts;
 	} = {},
 ) => {
 	const read = await readAgentState('STA-1', {
@@ -71,6 +75,10 @@ const state = async (
 		now: () => new Date(2026, 10, 9, 12, 0),
 		hookKey: 'STA-1',
 		readHook: async () => ({status: 'unknown', ...hook}),
+		prompts: options.prompts ?? {
+			read: async () => ({kind: 'none'}),
+			reply: null,
+		},
 	});
 	if (read.kind === 'unavailable') throw new Error(read.reason);
 	return read.report;
@@ -98,6 +106,77 @@ test("a blocked hook is a prompt even when the screen doesn't parse one", async 
 	});
 	expect(await stateOf('❯ ', blocked('Write'))).toBe('permission');
 	expect(await stateOf('❯ ', blocked('AskUserQuestion'))).toBe('question');
+});
+
+test("the agent's record of a prompt says what it asks, and the screen's view stays", async () => {
+	const recorded: PendingPrompt = {
+		kind: 'approval',
+		source: {kind: 'structured', from: 'claude-hook', id: 'toolu_1'},
+		tool: 'Bash',
+		subagent: null,
+		description: 'Compute checksum of greet.js',
+		action: {
+			kind: 'command',
+			command: 'cksum greet.js',
+			cwd: '/work/STA-1',
+			joined: null,
+		},
+	};
+	const report = await state(
+		fixture('claude-permission-bash'),
+		{},
+		{
+			prompts: {
+				read: async () => ({kind: 'prompt', prompt: recorded}),
+				reply: null,
+			},
+		},
+	);
+	expect(report.state).toBe('permission');
+	expect(report.prompt).toEqual(recorded);
+	expect(report.permission?.options.map(option => option.number)).toEqual([
+		1, 2, 3, 4,
+	]);
+});
+
+test("a blocked agent's record names the prompt its screen doesn't parse", async () => {
+	const form: PendingPrompt = {
+		kind: 'question',
+		source: {kind: 'structured', from: 'opencode-api', id: 'frm_1'},
+		questions: [
+			{
+				header: 'Favorite color',
+				question: 'Favorite color?',
+				options: [{label: 'Green'}],
+				multiSelect: false,
+				other: true,
+			},
+		],
+	};
+	const report = await state(
+		'❯ ',
+		{status: 'waiting_for_approval', tool: 'question'},
+		{
+			prompts: {
+				read: async () => ({kind: 'prompt', prompt: form}),
+				reply: null,
+			},
+		},
+	);
+	expect(report.state).toBe('question');
+	expect(report.prompt).toEqual(form);
+});
+
+test('an agent that is not blocked is not asked for its prompt', async () => {
+	const report = await state(
+		fixture('claude-idle'),
+		{},
+		{
+			prompts: {read: async () => unreachable('read'), reply: null},
+		},
+	);
+	expect(report.state).toBe('idle');
+	expect(report.prompt).toBe(null);
 });
 
 test('the screen alone shows a Codex usage limit, a draft and a spinner', async () => {

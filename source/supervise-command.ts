@@ -51,7 +51,7 @@ import {
 import type {ApprovalPolicy} from './approve-policy.ts';
 
 import type {ClassifierVerdict} from './approve-classifier.ts';
-import type {ClaudeSessionState, StoredClaudeStatus} from './claude-status.ts';
+import type {AgentPrompts} from './agent-prompts.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
 	answerInTranscript,
@@ -135,8 +135,8 @@ export type SuperviseDeps = {
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
 	readHook: AgentStateDeps['readHook'];
-	/** The whole record the hook last wrote, with the prompt's file and cwd. */
-	readHookState: (hookKey: string) => Promise<StoredClaudeStatus>;
+	/** Where a space's agent answers for the prompt it is blocked on. */
+	prompts: (key: string) => Promise<AgentPrompts>;
 	/** On-demand `agy -p /quota` lookup, called only for `state` on a limit notice without reset time, `--after-limit`, or `fire` of an `after_limit` job. */
 	readAgyQuota?: (
 		key: string,
@@ -283,6 +283,7 @@ async function readState(
 		now: deps.now,
 		hookKey: await deps.hookKey(key),
 		readHook: deps.readHook,
+		prompts: await deps.prompts(key),
 	};
 	const read = await readAgentState(key, stateDeps);
 	if (read.kind === 'unavailable') return read;
@@ -491,6 +492,7 @@ function describeChange(report: AgentStateReport, from: AgentState | null) {
 	const change: SpaceChange = {key: report.key, from, to: report.state};
 	if (report.permission)
 		change.permission = watchedPermission(report.permission);
+	if (report.prompt) change.prompt = report.prompt;
 	if (report.question) {
 		const {tabs, question, multiSelect, options, textOption} = report.question;
 		change.question = {
@@ -939,48 +941,6 @@ async function settlesOn(
 	}
 
 	return null;
-}
-
-// Claude reports a permission prompt several seconds after drawing it.
-const HOOK_REPORT_MS = 10_000;
-
-/**
- * The hook's record of the prompt that is up, or null when Claude hasn't
- * reported it. Only a Claude prompt being approved is waited for: Codex and
- * agy have no hook, and a No or a forced press doesn't read it.
- */
-async function promptHook(
-	key: string,
-	report: AgentStateReport,
-	command: Extract<SuperviseCommand, {verb: 'answer'}>,
-	deps: SuperviseDeps,
-): Promise<ClaudeSessionState | null> {
-	if (
-		report.permission?.source === 'agy' ||
-		report.permission?.kind === 'plan_approval' ||
-		report.app === 'antigravity'
-	) {
-		return null;
-	}
-
-	const approving =
-		report.permission?.choose === 'digit' &&
-		!command.force &&
-		command.keys.length === 0 &&
-		report.permission.options.find(
-			option => option.number === command.options[0],
-		)?.kind === 'approve_once';
-	for (let waited = 0; ; waited += ANSWER_POLL_MS) {
-		const stored = await deps.readHookState(await deps.hookKey(key));
-		if (
-			stored.kind === 'state' &&
-			stored.state.status === 'waiting_for_approval' &&
-			stored.state.event === 'Notification'
-		)
-			return stored.state;
-		if (!approving || waited >= HOOK_REPORT_MS) return null;
-		await deps.sleep(ANSWER_POLL_MS);
-	}
 }
 
 /**
@@ -1618,7 +1578,6 @@ async function answerSpace(
 	const holds = deps.holds();
 	const decision = decideAnswer(command, key, before, {
 		policy: deps.policy(key),
-		hook: await promptHook(key, before, command, deps),
 		holds: holds.list(),
 	});
 	if (decision.kind === 'error') {
