@@ -40,5 +40,8 @@ export function memoryRelays(
 				if (groups.includes(relay.group)) rows.delete(key);
 			}
 		},
+		async deleteRelays(keys) {
+			for (const key of keys) rows.delete(key);
+		},
 	};
 }

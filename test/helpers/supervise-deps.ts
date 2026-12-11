@@ -90,7 +90,7 @@ export function superviseDeps(
 		})(),
 		newRelayGroup: () => 'r1',
 		spawnRelayWatch: () => unreachable('spawnRelayWatch is not stubbed'),
-		relayAnswer: async () => null,
+		claudeTranscript: async () => null,
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',

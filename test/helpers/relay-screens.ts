@@ -46,8 +46,9 @@ export function reportOf(
 	screen: string,
 	state?: AgentState,
 ): AgentStateReport {
+	// A fixture captured with its styles tells which tab is shown.
 	const parsed = parseAgentScreen(screen, new Date(2026, 11, 2, 12), {
-		styled: false,
+		styled: screen.includes('\u001B['),
 	});
 	return {
 		key,

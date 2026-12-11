@@ -1,0 +1,45 @@
+
+[91m ▐[40m▛███▛█[39m[49m   [1mClaude Code[0m [2m[37mv2.1.341[0m
+
+
+
+
+[37m[100m❯ [97mCall AskUserQuestion once with one question, header "Stale match", question: [39m
+  [97m"/code-review (important): when [94macli jira workitem create[97m fails for real (bad[39m
+  [97m--type, auth, validation), [94mfind_recent_jira_issue[97m still adopts any issue you[39m
+  [97mfiled in the project in the last 10 minutes with the identical title. Fix it[39m
+  [97mnow?", options "Keep as is" and "Snapshot before create" with one-sentence [39m
+  [97mdescriptions. Do nothing else.[39m
+
+[37m[49m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· /code-review (important): when `acli jira workitem create` fails for real
+[39m     [37m(bad --type, auth, validation), `find_recent_jira_issue` still adopts any [39m
+     [37missue you filed in the project in the last 10 minutes with the identical [39m
+     [37mtitle. Fix it now? (Keep as is / Snapshot before create)[39m
+
+[37m[100m❯ [97mNew, unrelated request. Call AskUserQuestion once with exactly two questions.[39m
+  [97mQ1 header "Reviewers", question "Which reviewers should look at the [39m
+  [97mfollow-up docs change?", multiSelect true, options "Docs team", "Release [39m
+  [97mmanager", "Nobody". Q2 header "Effort", question "How deep should the docs [39m
+  [97mreview go?", options "skim", "careful". Do nothing else.[39m
+
+[49m  [2m[37mThought for [0;1m[37m2s[0;2m[37m [0m
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Reviewers [0m  Effort   Submit
+
+  Which reviewers should look at the follow-up docs change?
+  [94m❯[39m [2m[37m1.[0m [ ] [94mDocs team
+[39m           [37mHave the docs team review the follow-up docs change.[39m
+    [2m[37m2.[0m [ ] Release manager
+           [37mHave the release manager review the follow-up docs change.[39m
+    [2m[37m3.[0m [ ] Nobody
+           [37mSkip review for the follow-up docs change.[39m
+    [2m[37m4. [0m[ ] [37mType something else[39m
+       [1mNext[0m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel[0m

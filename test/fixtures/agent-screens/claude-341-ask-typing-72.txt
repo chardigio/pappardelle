@@ -1,0 +1,40 @@
+
+
+
+
+
+
+[37m[100m❯ [97mUse AskUserQuestion exactly once with ONE question, header "Stale [39m    
+  [97mmatch", question "When the cached lookup returns a stale match, [39m      
+  [97mshould the relay refresh it before answering or keep the cached [39m      
+  [97mcopy?", options "Refresh","Keep". Do nothing else.[39m                    
+
+[49m  [2m[37mThought for [0;1m[37m4s[0;2m[37m 
+
+[0m[37m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· When the cached lookup returns a stale match, should the relay 
+[39m     [37mrefresh it before answering or keep the cached copy? (Refresh / 
+[39m     [37mKeep)
+
+[100m❯ [97mUse AskUserQuestion exactly once with THREE questions: (1) header [39m    
+  [97m"Reviewers", multiSelect true, question "Which reviewers should look [39m 
+  [97mat the change before it merges?", options "Alice","Bob","Carol"; (2) [39m 
+  [97mheader "Effort", question "How much effort?", options "Low","High"; [39m  
+  [97m(3) header "Deploy", question "Deploy now?", options "Yes","No". Do [39m  
+  [97mnothing else.[39m                                                         
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m  Reviewers ✔  [1;7m Effort [0m  Deploy   Submit
+
+  How much effort?
+    [2m[37m1.[0m Low
+       [2m[37mLow effort
+[0m    [2m[37m2.[0m High
+       [2m[37mHigh effort
+[0m  [94m❯[39m [2m[37m3. [0mlater
+
+  [2m[37m-- INSERT -- ·[0m [2m[37menter to submit · ctrl+g to edit in Nvim

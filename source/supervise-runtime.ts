@@ -12,7 +12,7 @@ import type {AgentStateReport} from './agent-state.ts';
 import {classifyWithConfig} from './approve-classifier.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import {newHoldId} from './holds.ts';
-import {answerInTranscript, newRelayGroupId} from './question-relays.ts';
+import {newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
 	getMainRepoRoot,
@@ -486,20 +486,20 @@ export function defaultSuperviseDeps(
 				},
 			).unref();
 		},
-		async relayAnswer(relay) {
+		async claudeTranscript(key) {
 			const load = readConfig();
 			const transcript = await findSpaceTranscript({
-				issueKey: relay.key,
-				worktreePath: worktreeOf(relay.key),
-				state: spaceState.read(relay.key),
+				issueKey: key,
+				worktreePath: worktreeOf(key),
+				state: spaceState.read(key),
 				agentSessions,
 				config: load.kind === 'valid' ? load.config : null,
 			});
 			if (transcript?.format !== 'claude') return null;
 			try {
-				return answerInTranscript(readFileSync(transcript.file, 'utf8'), relay);
+				return readFileSync(transcript.file, 'utf8');
 			} catch (error) {
-				log.warn(`Could not read ${relay.key}'s transcript`, error as Error);
+				log.warn(`Could not read ${key}'s transcript`, error as Error);
 				return null;
 			}
 		},

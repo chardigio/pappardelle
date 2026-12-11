@@ -1,11 +1,15 @@
+import {readFileSync} from 'node:fs';
 import {expect, test} from 'bun:test';
 import type {AgentStateReport} from './agent-state.ts';
 import {memoryRelays} from '../test/helpers/memory-relays.ts';
 import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
 import {
+	askedInTranscript,
+	pagesOf,
 	relayedPrompt,
 	relayHeader,
 	type QuestionRelay,
+	type RelayAnswer,
 } from './question-relays.ts';
 import {watchRelayGroup} from './question-relay-watch.ts';
 import type {SendOutcome} from './schedule.ts';
@@ -22,6 +26,7 @@ const idle = (key: string) => reportOf(key, '● Done\n\n❯ ');
 function relayOf(key: string): QuestionRelay {
 	return {
 		...relayedPrompt(reportOf(key, toppings(key)))!,
+		pages: {},
 		key,
 		group: 'r1',
 		header: relayHeader(key),
@@ -52,13 +57,21 @@ function harness(options: {
 	spaces: Record<string, Array<AgentStateReport | null>>;
 	main: Array<AgentStateReport | null>;
 	sends?: SendOutcome[];
-	answer?: string | null;
+	answer?: RelayAnswer;
+	/** Transcript reads that find no answer yet, before `answer` lands. */
+	answerLagReads?: number;
 	/** Reads of main that still show the dialog after Escape. */
 	closesAfter?: number;
 	/** How long each wait lasts, as when status events wake the watcher. */
 	wakeMs?: number;
+	/** The relays, when not each key's toppings question. */
+	relays?: QuestionRelay[];
+	/** Runs on every read of main, before it answers. */
+	onReadMain?: (relays: ReturnType<typeof memoryRelays>) => void;
 }) {
-	const relays = memoryRelays(options.keys.map(key => relayOf(key)));
+	const relays = memoryRelays(
+		options.relays ?? options.keys.map(key => relayOf(key)),
+	);
 	let tick = 0;
 	let clock = Date.parse('2026-12-02T12:00:00.000Z');
 	const pressed: string[] = [];
@@ -66,18 +79,21 @@ function harness(options: {
 	const logged: Array<{action: string}> = [];
 	const sends = [...(options.sends ?? ['sent'])];
 	let escapedReads: number | null = null;
+	let answerReads = 0;
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	return {
 		relays,
 		pressed,
 		sent,
 		logged,
+		answerReads: () => answerReads,
 		run: async () =>
 			watchRelayGroup({
 				group: 'r1',
 				relays,
 				read: async key => at(options.spaces[key]!),
 				async readMain() {
+					options.onReadMain?.(relays);
 					if (escapedReads === null) return at(options.main);
 					return escapedReads++ < (options.closesAfter ?? 0)
 						? at(options.main)
@@ -92,7 +108,12 @@ function harness(options: {
 					sent.push(text);
 					return sends.length > 1 ? sends.shift()! : sends[0]!;
 				},
-				answerOf: async () => options.answer ?? null,
+				async answerOf() {
+					answerReads++;
+					return answerReads > (options.answerLagReads ?? 0)
+						? (options.answer ?? {kind: 'unrecorded'})
+						: {kind: 'unrecorded'};
+				},
 				log(entry) {
 					logged.push(entry);
 				},
@@ -118,7 +139,7 @@ test('once every relayed question was answered in its space, the dialog is dismi
 			],
 		},
 		main: [mirror(keys)],
-		answer: 'Cheese',
+		answer: {kind: 'answered', text: 'Cheese'},
 	});
 	await watch.run();
 	expect(watch.pressed).toStrictEqual(['Escape']);
@@ -279,4 +300,151 @@ test('a dialog that never shows up ends the watch', async () => {
 	});
 	await watch.run();
 	expect(watch.relays.list()).toStrictEqual([]);
+});
+
+const fixture = (name: string) =>
+	readFileSync(`test/fixtures/agent-screens/${name}.txt`, 'utf8');
+
+test('a relayed question the sous-chef reworded is dismissed once the next question replaces it in the space', async () => {
+	const keys = ['STA-696'];
+	const next = reportOf(
+		'STA-696',
+		questionScreen({
+			tabs: ['Crust'],
+			question: 'And the crust?',
+			options: ['Thin', 'Thick'],
+		}),
+	);
+	const reworded = reportOf(
+		'main',
+		questionScreen({
+			tabs: ['696'],
+			question: '696, pizza: cheese, olives or both?',
+			options: ['Cheese', 'Olives'],
+		}),
+	);
+	const watch = harness({
+		keys,
+		spaces: {'STA-696': [reportOf('STA-696', toppings('STA-696')), next]},
+		main: [reworded],
+	});
+	await watch.run();
+	expect(watch.pressed).toStrictEqual(['Escape']);
+	expect(watch.sent).toStrictEqual([
+		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+	]);
+});
+
+test('a watcher whose relay a newer relay replaced while it read main presses nothing', async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {'STA-696': [idle('STA-696')]},
+		main: [mirror(keys)],
+		onReadMain(relays) {
+			const row = relays.get('STA-696');
+			// The sous-chef relays 696's next question under the same header.
+			if (row?.group === 'r1' && row.state.kind === 'resolved')
+				void relays.save([{...relayOf('STA-696'), group: 'r2'}]);
+		},
+	});
+	await watch.run();
+	expect(watch.pressed).toStrictEqual([]);
+	expect(watch.sent).toStrictEqual([]);
+	expect(watch.relays.get('STA-696')?.group).toBe('r2');
+});
+
+test('a multi-question relay made on its second tab ends when the space asks other questions under the same headers', async () => {
+	const shown = reportOf('STA-1', fixture('claude-341-ask-tab2'));
+	const relay: QuestionRelay = {
+		...relayedPrompt(shown)!,
+		pages: pagesOf(
+			askedInTranscript(
+				readFileSync(
+					'test/fixtures/agent-screens/claude-341-ask-multi.transcript.jsonl',
+					'utf8',
+				),
+				shown.question!,
+			)!,
+		),
+		key: 'STA-1',
+		group: 'r1',
+		header: relayHeader('STA-1'),
+		state: {kind: 'open'},
+		createdAt: '2026-12-02T12:00:00.000Z',
+		dialogEndedAt: null,
+	};
+	const watch = harness({
+		keys: ['STA-1'],
+		relays: [relay],
+		spaces: {
+			'STA-1': [
+				reportOf('STA-1', fixture('claude-341-ask-multi')),
+				reportOf('STA-1', fixture('claude-341-ask-multi-other')),
+			],
+		},
+		main: [
+			reportOf(
+				'main',
+				questionScreen({
+					tabs: ['1'],
+					question: '1, reviews: who reviews?',
+					options: ['Claude', 'Codex', 'Standards'],
+				}),
+			),
+		],
+	});
+	await watch.run();
+	expect(watch.pressed).toStrictEqual(['Escape']);
+});
+
+test("the note names the chef's pick when the space's transcript records it a moment after the dialog closed", async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {
+			'STA-696': [reportOf('STA-696', toppings('STA-696')), idle('STA-696')],
+		},
+		main: [mirror(keys)],
+		answer: {kind: 'answered', text: 'Cheese'},
+		answerLagReads: 3,
+	});
+	await watch.run();
+	expect(watch.sent).toStrictEqual([
+		"[from pappardelle] STA-696 answered in the space: Cheese. Your question was dismissed; don't answer it again",
+	]);
+});
+
+test('the note says the chef declined, without waiting for an answer that never comes', async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {
+			'STA-696': [reportOf('STA-696', toppings('STA-696')), idle('STA-696')],
+		},
+		main: [mirror(keys)],
+		answer: {kind: 'declined'},
+	});
+	await watch.run();
+	expect(watch.sent).toStrictEqual([
+		"[from pappardelle] STA-696 declined in the space. Your question was dismissed; don't answer it again",
+	]);
+	expect(watch.answerReads()).toBe(1);
+});
+
+test("the note doesn't wait for an answer no transcript will hold, as for a permission prompt", async () => {
+	const keys = ['STA-696'];
+	const watch = harness({
+		keys,
+		spaces: {
+			'STA-696': [reportOf('STA-696', toppings('STA-696')), idle('STA-696')],
+		},
+		main: [mirror(keys)],
+		answer: {kind: 'untracked'},
+	});
+	await watch.run();
+	expect(watch.sent).toStrictEqual([
+		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+	]);
+	expect(watch.answerReads()).toBe(1);
 });
