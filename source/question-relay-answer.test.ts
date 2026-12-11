@@ -145,7 +145,7 @@ test('relaying a multi-question dialog from its review step records the call it 
 	expect(relay.question).toContain('Which reviewers should run?');
 });
 
-test("relaying a header another space's relay holds drops that relay's group", async () => {
+test("relaying a header another space's relay holds drops that relay and keeps its siblings", async () => {
 	const space = harness(
 		[toppings],
 		memoryRelays([
@@ -156,6 +156,7 @@ test("relaying a header another space's relay holds drops that relay's group", a
 	);
 	expect(await space.run('relay', 'STA-1')).toBe(0);
 	expect(space.relays.list().map(row => [row.key, row.group])).toStrictEqual([
+		['STB-2', 'r0'],
 		['STC-7', 'r9'],
 		['STA-1', 'r1'],
 	]);

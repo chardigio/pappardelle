@@ -1429,16 +1429,19 @@ async function relayQuestions(
 	}
 
 	const store = deps.relays();
-	// An older group under one of these headers would take the new dialog
-	// for its own.
-	const replaced = store
-		.list()
-		.filter(
-			relay =>
-				relayExpired(relay, deps.now()) || headers.includes(relay.header),
-		)
+	const stored = store.list();
+	const expired = stored
+		.filter(relay => relayExpired(relay, deps.now()))
 		.map(relay => relay.group);
-	await store.deleteGroups([...new Set(replaced)]);
+	await store.deleteGroups([...new Set(expired)]);
+	// An older relay under one of these headers would take the new dialog for
+	// its group's own. Its siblings stay, so a late answer to them is still
+	// refused.
+	await store.deleteRelays(
+		stored
+			.filter(relay => headers.includes(relay.header))
+			.map(relay => relay.key),
+	);
 	await store.save(relays);
 	deps.spawnRelayWatch(group);
 	for (const relay of relays) {

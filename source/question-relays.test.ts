@@ -489,6 +489,8 @@ storeTest(
 			'STA-1',
 			'STA-3',
 		]);
+		await store.deleteRelays(['STA-3']);
+		expect(store.group('r2').map(row => row.key)).toStrictEqual(['STA-1']);
 		await store.deleteGroups(['r2']);
 		expect(store.list().map(row => row.key)).toStrictEqual(['STA-2']);
 		expect(store.get('STA-2')).toStrictEqual({

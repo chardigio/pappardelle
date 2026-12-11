@@ -86,6 +86,8 @@ export interface QuestionRelayDao {
 	list(): QuestionRelay[];
 	/** Deletes every relay of these groups. */
 	deleteGroups(groups: readonly string[]): Promise<void>;
+	/** Deletes the relays of these spaces. */
+	deleteRelays(keys: readonly string[]): Promise<void>;
 }
 
 /**

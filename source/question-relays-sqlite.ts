@@ -152,6 +152,16 @@ export class SqliteQuestionRelayDao implements QuestionRelayDao {
 		});
 	}
 
+	async deleteRelays(keys: readonly string[]): Promise<void> {
+		if (keys.length === 0) return;
+		await this.openDb().write(() => {
+			const query = this.openDb().db.query(
+				'DELETE FROM question_relays WHERE repo = ? AND key = ?',
+			);
+			for (const key of keys) query.run(this.repo, key);
+		});
+	}
+
 	private put(relay: QuestionRelay): void {
 		this.openDb()
 			.db.query(
