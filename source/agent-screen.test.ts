@@ -1913,3 +1913,49 @@ test('a word that ends at the edge of a permission line keeps its space, while o
 		options: [{label: 'Yes'}, {label: accept}, {label: 'No'}],
 	});
 });
+
+test("a Claude question that asks `Would you like to …?` is the chef's question, not a tool's permission", () => {
+	const parsed = parseAgentScreen(
+		[
+			'────────────────────────────────────────────────────────────',
+			'  Ask  Cache   Window   Submit',
+			'',
+			'  Would you like to keep the cached copy for tickets whose',
+			'  fields changed since the last sync?',
+			'  ❯ 1. Yes',
+			'       Keep it',
+			'    2. No',
+			'       Refresh',
+			'    3. Type something else',
+			'',
+			'  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel',
+		].join('\n'),
+		NOW,
+		{styled: false},
+	);
+	expect(parsed.permission).toBe(null);
+	expect(parsed.question).toMatchObject({
+		tabs: ['Cache', 'Window'],
+		question:
+			'Would you like to keep the cached copy for tickets whose fields changed since the last sync?',
+	});
+});
+
+test("ExitPlanMode's plan path leaves out a footer that wraps inside `esc to cancel`", () => {
+	const capture = agentScreenFixture('claude-341-plan-approval').replace(
+		/· …he-bash-command-mighty-walrus\.md · esc to cancel/,
+		'· ~/.claude/plans/a.md · esc to\n   cancel',
+	);
+	expect(
+		parseAgentScreen(capture, NOW, {styled: true}).permission?.planPath,
+	).toBe('~/.claude/plans/a.md');
+});
+
+test("an agent's own `Ready to code?` in scrollback doesn't hide an older Claude's plan approval", () => {
+	const parsed = parseAgentScreen(
+		`Ready to code?\n\n${agentScreenFixture('claude-plan-approval')}`,
+		NOW,
+		{styled: true},
+	);
+	expect(parsed.permission?.kind).toBe('plan_approval');
+});

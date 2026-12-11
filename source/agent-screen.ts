@@ -190,13 +190,14 @@ const RULE = /^\s*[─━]{8,}\s*$/;
 // `──────── pappardelle-061n ─`.
 const INPUT_RULE = /^\s*[─━]{8,}/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
-const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) .+\?\s*$/;
+const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) /;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
 // Claude 2.1.341 heads ExitPlanMode with `Ready to code?` over the plan, and
 // asks `Would you like to proceed?` under the rule below it.
 const PLAN_APPROVAL_READY = /^\s*Ready to code\?\s*$/;
 const PLAN_APPROVAL_PROCEED = /^\s*Would you like to proceed\?\s*$/;
-const PLAN_APPROVAL_ESC = /\s*·\s*esc to cancel\s*$/;
+// Joined across a wrap, the footer's end can lose its spaces.
+const PLAN_APPROVAL_ESC = /\s*·\s*esc\s*to\s*cancel\s*$/;
 const PLAN_APPROVAL_QUESTION =
 	/^Claude has written up a plan and is ready to execute\.\s+Would you like to proceed\?$/;
 const PLAN_APPROVAL_OPTION = /^Yes,\s+(?:and\b|clear context\b|auto-accept\b)/i;
@@ -954,11 +955,6 @@ export function permissionIdentity(
 	];
 }
 
-/**
- * Claude Code's ExitPlanMode dialog: anchored at the bottom of the screen so
- * quoted plan text in scrollback or a Bash command box can never shadow a live
- * tool permission prompt or question dialog.
- */
 /** Where ExitPlanMode's question ends, and the question, by either layout. */
 function planApprovalQuestion(
 	lines: readonly string[],
@@ -966,16 +962,15 @@ function planApprovalQuestion(
 	const nextLine = (from: number) =>
 		lines.slice(from).findIndex(line => line.trim() !== '') + from;
 	const readyAt = lastIndex(lines, line => PLAN_APPROVAL_READY.test(line));
-	if (readyAt !== -1) {
-		const ruleOffset = lines.slice(readyAt).findIndex(line => RULE.test(line));
-		if (ruleOffset === -1) return null;
-		const questionAt = nextLine(readyAt + ruleOffset + 1);
-		return questionAt > readyAt + ruleOffset &&
-			PLAN_APPROVAL_PROCEED.test(lines[questionAt]!)
-			? {questionEnd: questionAt, question: lines[questionAt]!.trim()}
-			: null;
-	}
+	const ruleAt =
+		readyAt === -1
+			? -1
+			: lines.findIndex((line, index) => index > readyAt && RULE.test(line));
+	const questionAt = ruleAt === -1 ? -1 : nextLine(ruleAt + 1);
+	if (questionAt > ruleAt && PLAN_APPROVAL_PROCEED.test(lines[questionAt]!))
+		return {questionEnd: questionAt, question: lines[questionAt]!.trim()};
 
+	// `Ready to code?` can be the agent's own text in scrollback.
 	return legacyPlanApprovalQuestion(lines);
 }
 
@@ -1020,6 +1015,11 @@ function legacyPlanApprovalQuestion(
 	return PLAN_APPROVAL_QUESTION.test(question) ? {questionEnd, question} : null;
 }
 
+/**
+ * Claude Code's ExitPlanMode dialog: anchored at the bottom of the screen so
+ * quoted plan text in scrollback or a Bash command box can never shadow a live
+ * tool permission prompt or question dialog.
+ */
 function parseClaudePlanApproval(lines: string[]): PermissionPrompt | null {
 	const found = planApprovalQuestion(lines);
 	if (!found) return null;
@@ -1158,9 +1158,7 @@ function paneWidth(lines: readonly string[]): number | undefined {
 	const widths = lines.map(line => line.trimEnd().length);
 	const rule = Math.max(
 		0,
-		...lines
-			.filter(line => /^─+$/.test(line.trim()))
-			.map(line => line.trimEnd().length),
+		...lines.filter(line => RULE.test(line)).map(line => line.trimEnd().length),
 	);
 	return rule > 0 && widths.every(width => width <= rule) ? rule : undefined;
 }
@@ -1180,14 +1178,17 @@ function wrapGap(
 	above?: string,
 ): '' | ' ' {
 	const end = line.trimEnd();
-	if (width === undefined || end.length < width - 1) return ' ';
+	if (width === undefined) return ' ';
+	// Claude leaves the pane's last column empty.
+	const edge = width - 1;
+	if (end.length < edge) return ' ';
 	const indent = next.length - next.trimStart().length;
-	const room = width - 1 - indent;
+	const room = edge - indent;
 	const tail = /\S*$/.exec(end)![0];
 	const word = tail.length + /^\s*(\S*)/.exec(next)![1]!.length;
 	if (word <= room) return ' ';
 	const alone = end.length - tail.length === indent;
-	if (alone && above !== undefined && above.trimEnd().length < width - 1) {
+	if (alone && above !== undefined && above.trimEnd().length < edge) {
 		const remaining = room - (above.trimEnd().length - indent + 1);
 		const startsHere = 1 + Math.floor((word - remaining - 1) / room);
 		const startsBelow = Math.floor((word - 1) / room);
@@ -1197,19 +1198,24 @@ function wrapGap(
 	return '';
 }
 
-const PROMPT_QUESTION_START = /^\s*(?:Do you want to|Would you like to) /;
-
 /**
  * Claude's permission question, which a narrow pane wraps before its `?`
  * (`Do you want to make this edit to` over `README.md?`).
  */
+// The longest a permission question wraps, in the narrowest pane Claude draws.
+const PROMPT_QUESTION_LINES = 3;
+
 function promptQuestion(
 	lines: readonly string[],
 	width: number | undefined,
 ): {at: number; end: number; question: string} | null {
-	const at = lastIndex(lines, line => PROMPT_QUESTION_START.test(line));
+	const at = lastIndex(lines, line => PROMPT_QUESTION.test(line));
 	if (at === -1) return null;
-	for (let end = at; end < Math.min(lines.length, at + 3); end++) {
+	for (
+		let end = at;
+		end < Math.min(lines.length, at + PROMPT_QUESTION_LINES);
+		end++
+	) {
 		if (end > at && (lines[end]!.trim() === '' || OPTION.test(lines[end]!)))
 			return null;
 		if (/\?\s*$/.test(lines[end]!))
@@ -1466,11 +1472,14 @@ function parseAgyQuestion(lines: string[]): QuestionDialog | null {
 
 const FIRST_OPTION = /^\s*(❯\s*)?1\.\s/;
 
+/** Claude ticks a tab the chef answered, and the option they picked. */
+const withoutTick = (text: string) => text.replace(/\s*✔$/, '');
+
 /** The `Ask` header's tab titles, Submit included. */
 const askTabs = (several: string) =>
 	several
 		.split(/\s{2,}/)
-		.map(tab => tab.replace(/\s*✔$/, '').trim())
+		.map(tab => withoutTick(tab).trim())
 		.filter(tab => tab !== '');
 
 /** A multi-question dialog's last step, which lists the answers to submit. */
@@ -1530,7 +1539,7 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 	// A tab the chef went back to ticks the option they chose.
 	const rows = withCheckboxes(
 		readOptions(lines, firstOptionAt, {joinWrapped: false}),
-	).map(option => ({...option, label: option.label.replace(/\s*✔$/, '')}));
+	).map(option => ({...option, label: withoutTick(option.label)}));
 	const review = onReviewStep(rows);
 	// Every question ends on its free-text row, which shows what's typed in it
 	// in place of its label.
@@ -2272,9 +2281,13 @@ export function parseAgentScreen(
 	const lines = raw.map(line => stripVTControlCharacters(line));
 	const codexDialog = parseCodexDialog(raw, lines);
 	const agyDialog = codexDialog ? null : parseAgyDialogKind(lines);
-	const permission =
-		codexDialog || agyDialog ? null : parsePermission(lines, raw);
 	const question = parseQuestion(lines);
+	// A Claude question can ask `Do you want to …?` itself; under its tabs it
+	// is the chef's to answer, not a tool's permission.
+	const permission =
+		codexDialog || agyDialog || question?.tabs.length
+			? null
+			: parsePermission(lines, raw);
 	// A dialog takes the keyboard and hides Claude's input box, and its own
 	// rows can look like one: a highlighted `❯ 4. Chat about this` under a rule,
 	// a `›` message echo left in the transcript, or Codex's highlighted `›`
