@@ -2,10 +2,12 @@ import {readFileSync} from 'node:fs';
 import {expect, test} from 'bun:test';
 import type {AgentStateReport} from './agent-state.ts';
 import {memoryRelays} from '../test/helpers/memory-relays.ts';
-import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
 import {
-	askedInTranscript,
-	pagesOf,
+	questionScreen,
+	recordedReportOf,
+	reportOf,
+} from '../test/helpers/relay-screens.ts';
+import {
 	relayedPrompt,
 	relayHeader,
 	type QuestionRelay,
@@ -26,7 +28,6 @@ const idle = (key: string) => reportOf(key, '● Done\n\n❯ ');
 function relayOf(key: string): QuestionRelay {
 	return {
 		...relayedPrompt(reportOf(key, toppings(key)))!,
-		pages: {},
 		key,
 		group: 'r1',
 		header: relayHeader(key),
@@ -355,18 +356,15 @@ test('a watcher whose relay a newer relay replaced while it read main presses no
 });
 
 test('a multi-question relay made on its second tab ends when the space asks other questions under the same headers', async () => {
-	const shown = reportOf('STA-1', fixture('claude-341-ask-tab2'));
+	const transcript = readFileSync(
+		'test/fixtures/agent-screens/claude-341-ask-multi.transcript.jsonl',
+		'utf8',
+	);
+	const [firstCall] = transcript.split('\n');
+	const recorded = (name: string, jsonl: string) =>
+		recordedReportOf('STA-1', fixture(name), jsonl);
 	const relay: QuestionRelay = {
-		...relayedPrompt(shown)!,
-		pages: pagesOf(
-			askedInTranscript(
-				readFileSync(
-					'test/fixtures/agent-screens/claude-341-ask-multi.transcript.jsonl',
-					'utf8',
-				),
-				shown.question!,
-			)!,
-		),
+		...relayedPrompt(recorded('claude-341-ask-tab2', firstCall!))!,
 		key: 'STA-1',
 		group: 'r1',
 		header: relayHeader('STA-1'),
@@ -379,8 +377,8 @@ test('a multi-question relay made on its second tab ends when the space asks oth
 		relays: [relay],
 		spaces: {
 			'STA-1': [
-				reportOf('STA-1', fixture('claude-341-ask-multi')),
-				reportOf('STA-1', fixture('claude-341-ask-multi-other')),
+				recorded('claude-341-ask-multi', firstCall!),
+				recorded('claude-341-ask-multi-other', transcript),
 			],
 		},
 		main: [

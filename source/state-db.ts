@@ -289,8 +289,6 @@ const MIGRATIONS: string[] = [
 		key TEXT NOT NULL,
 		PRIMARY KEY (repo, key)
 	) STRICT`,
-	// What each tab of a relayed multi-question dialog showed, as JSON.
-	`ALTER TABLE question_relays ADD COLUMN pages TEXT NOT NULL DEFAULT '{}'`,
 ];
 
 let defaultPathForTests: string | undefined;

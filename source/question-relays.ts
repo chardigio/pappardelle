@@ -6,8 +6,8 @@
 
 import {randomUUID} from 'node:crypto';
 import type {AgentStateReport} from './agent-state.ts';
-import {onReviewStep, type QuestionDialog} from './agent-screen.ts';
-import {unwrapped} from './pending-prompt.ts';
+import type {QuestionDialog} from './agent-screen.ts';
+import {unwrapped, type PendingPrompt} from './pending-prompt.ts';
 
 /**
  * How a relayed prompt ended in its space: `closed` by the chef there (the
@@ -28,20 +28,6 @@ export type RelayState =
 	/** It ended in the space; `told` once `space_answer` said so. */
 	| {kind: 'resolved'; outcome: RelayOutcome; told: boolean};
 
-/**
- * A dialog of several questions shows one at a time, so each one's question
- * and choices are kept by tab, from the space's transcript, to tell the
- * dialog from the next one under the same headers.
- */
-export type RelayPages = Record<number, string>;
-
-/** One question of an AskUserQuestion call, as the transcript records it. */
-export type AskedQuestion = {
-	header: string;
-	question: string;
-	options: Array<{label: string; description?: string}>;
-};
-
 /** What a relayed prompt showed, as the sous-chef copied it. */
 export type RelayedPrompt = {
 	/** Stays the same while the prompt is up, however it is redrawn or navigated. */
@@ -50,12 +36,6 @@ export type RelayedPrompt = {
 };
 
 export type QuestionRelay = RelayedPrompt & {
-	/**
-	 * Every tab's page of a multi-question dialog, from the space's transcript,
-	 * so a replacement under the same headers reads as gone. Empty when the
-	 * transcript didn't hold the call.
-	 */
-	pages: RelayPages;
 	key: string;
 	group: string;
 	/** The tab header the sous-chef gives this space's question. */
@@ -137,41 +117,6 @@ function shownChoices(question: QuestionDialog): string[] {
 	);
 }
 
-const pageOf = (question: string, rows: string[]) =>
-	JSON.stringify([unwrapped(question), rows]);
-
-/** The page a question dialog shows, or null on its review step, which asks nothing. */
-const shownPage = (question: QuestionDialog) =>
-	onReviewStep(question.options)
-		? null
-		: pageOf(question.question, shownChoices(question));
-
-/** Every tab's page of a dialog, from the questions its call asked. */
-export function pagesOf(asked: readonly AskedQuestion[]): RelayPages {
-	return Object.fromEntries(
-		asked.map((question, tab) => [
-			tab,
-			pageOf(question.question, choices(question.options)),
-		]),
-	);
-}
-
-/**
- * A relayed prompt as its transcript call asked it: every tab's page, and a
- * question the chef's answer names even when the relay was made on the
- * review step.
- */
-export function askedPrompt(
-	prompt: RelayedPrompt,
-	asked: readonly AskedQuestion[],
-): RelayedPrompt & Pick<QuestionRelay, 'pages'> {
-	const shown =
-		asked.find(
-			question => unwrapped(question.question) === unwrapped(prompt.question),
-		) ?? asked[0]!;
-	return {...prompt, question: flat(shown.question), pages: pagesOf(asked)};
-}
-
 type TranscriptPart = {
 	type?: unknown;
 	id?: unknown;
@@ -220,59 +165,60 @@ function* askEntries(jsonl: string): Generator<TranscriptEntry> {
 /** An AskUserQuestion call's id and questions, or null for any other part. */
 function askCall(
 	part: TranscriptPart,
-): {id: string; questions: AskedQuestion[]} | null {
+): {id: string; questions: Array<{question: string}>} | null {
 	return part.type === 'tool_use' &&
 		part.name === 'AskUserQuestion' &&
 		typeof part.id === 'string' &&
 		Array.isArray(part.input?.questions)
-		? {id: part.id, questions: part.input.questions as AskedQuestion[]}
+		? {
+				id: part.id,
+				questions: part.input.questions as Array<{question: string}>,
+			}
 		: null;
 }
 
-/**
- * The questions of the AskUserQuestion call a space's dialog shows, from its
- * Claude transcript: the last call still waiting for its result under the
- * dialog's headers that asks the question on screen, or on the review step,
- * which shows none, the last such call under them. Null when none does, as
- * before Claude has written the call.
- */
-export function askedInTranscript(
-	jsonl: string,
-	dialog: QuestionDialog,
-): AskedQuestion[] | null {
-	const tabs = dialog.tabs.map(tab => flat(tab));
-	const shown = unwrapped(dialog.question);
-	const review = onReviewStep(dialog.options);
-	const waiting = new Map<string, AskedQuestion[]>();
-	for (const {parts} of askEntries(jsonl)) {
-		for (const part of parts) {
-			const call = askCall(part);
-			if (call) waiting.set(call.id, call.questions);
-			else if (
-				part.type === 'tool_result' &&
-				typeof part.tool_use_id === 'string'
-			)
-				waiting.delete(part.tool_use_id);
+/** The question a relay asks the chef for a prompt its agent recorded. */
+function recordedQuestion(
+	prompt: PendingPrompt,
+	report: AgentStateReport,
+): string {
+	switch (prompt.kind) {
+		case 'question': {
+			const shown = report.question
+				? unwrapped(report.question.question)
+				: null;
+			const asked =
+				prompt.questions.find(
+					question => unwrapped(question.question) === shown,
+				) ?? prompt.questions[0];
+			return flat(asked?.question ?? '');
+		}
+
+		case 'plan_approval': {
+			return flat(report.permission?.question ?? 'Approve the plan?');
+		}
+
+		case 'approval': {
+			return flat(report.permission?.question ?? `Allow ${prompt.tool}?`);
 		}
 	}
-
-	return (
-		[...waiting.values()].findLast(
-			asked =>
-				asked.length === tabs.length &&
-				asked.every((question, tab) => flat(question.header) === tabs[tab]) &&
-				(review ||
-					asked.some(question => unwrapped(question.question) === shown)),
-		) ?? null
-	);
 }
 
 /**
- * What a space shows that the sous-chef can relay, or null. A permission
- * prompt cut off at the top can't be told from the next one.
+ * What a space shows that the sous-chef can relay, or null. A prompt its
+ * agent recorded is known by its id, so another under the same headers reads
+ * as gone. A permission prompt cut off at the top can't be told from the
+ * next one.
  */
 export function relayedPrompt(report: AgentStateReport): RelayedPrompt | null {
-	const {question, permission} = report;
+	const {question, permission, prompt} = report;
+	if (report.state !== 'question' && report.state !== 'permission') return null;
+	if (prompt?.source.kind === 'structured')
+		return {
+			fingerprint: JSON.stringify(['call', prompt.source.id]),
+			question: recordedQuestion(prompt, report),
+		};
+
 	if (report.state === 'question' && question) {
 		const tabs = question.tabs.map(tab => flat(tab));
 		const several = tabs.length > 1;
@@ -310,23 +256,23 @@ export function relayedPrompt(report: AgentStateReport): RelayedPrompt | null {
 
 export type PromptStatus = 'shows' | 'gone' | 'exited' | 'unknown';
 
+const byCall = (fingerprint: string) => fingerprint.startsWith('["call",');
+
 /** Whether a space still shows the prompt that was relayed. */
 export function relayStatus(
-	relay: Pick<QuestionRelay, 'fingerprint' | 'pages'>,
+	relay: Pick<QuestionRelay, 'fingerprint'>,
 	report: AgentStateReport,
 ): PromptStatus {
 	if (report.state === 'exited' || report.state === 'no_session')
 		return 'exited';
 	const shown = relayedPrompt(report);
 	if (shown) {
-		const page = report.question ? shownPage(report.question) : null;
-		const pages = Object.values(relay.pages);
-		// Any tab may be on screen, and an unstyled capture can't say which.
-		const samePage =
-			page === null || pages.length === 0 || pages.includes(page);
-		return shown.fingerprint === relay.fingerprint && samePage
-			? 'shows'
-			: 'gone';
+		if (shown.fingerprint === relay.fingerprint) return 'shows';
+		// One read from the agent's record and one from the screen can't be
+		// compared.
+		return byCall(shown.fingerprint) === byCall(relay.fingerprint)
+			? 'gone'
+			: 'unknown';
 	}
 
 	// Blocked on a prompt the screen didn't parse, or one cut off at the top.

@@ -4,6 +4,7 @@ import {keyName} from './agent-keys.ts';
 import {memoryRelays} from '../test/helpers/memory-relays.ts';
 import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
+import {claudePrompts} from './claude-prompts.ts';
 import {relayedPrompt, type QuestionRelay} from './question-relays.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
@@ -22,7 +23,6 @@ const crust = questionScreen({
 function relay(fields: Partial<QuestionRelay> = {}): QuestionRelay {
 	return {
 		...relayedPrompt(reportOf('STA-1', toppings))!,
-		pages: {},
 		key: 'STA-1',
 		group: 'r0',
 		header: '1',
@@ -38,11 +38,17 @@ function harness(
 	screens: string[],
 	relays = memoryRelays(),
 	transcript?: string,
-	/** Reads of the transcript before it holds anything. */
-	transcriptLagReads = 0,
 ) {
-	let transcriptReads = 0;
 	let shown = 0;
+	const transcriptText =
+		transcript ??
+		JSON.stringify({
+			timestamp: '2099-01-01T00:00:00.000Z',
+			toolUseResult: {
+				questions: [],
+				answers: {'Which toppings do you want?': 'Olives'},
+			},
+		});
 	const pressed: string[] = [];
 	const spawned: string[] = [];
 	const runner: OuterTmuxRunner = args => {
@@ -57,17 +63,13 @@ function harness(
 		runner,
 		relays: () => relays,
 		spawnRelayWatch: group => spawned.push(group),
-		claudeTranscript: async () =>
-			++transcriptReads <= transcriptLagReads
-				? ''
-				: (transcript ??
-					JSON.stringify({
-						timestamp: '2099-01-01T00:00:00.000Z',
-						toolUseResult: {
-							questions: [],
-							answers: {'Which toppings do you want?': 'Olives'},
-						},
-					})),
+		claudeTranscript: async () => transcriptText,
+		prompts: async () =>
+			claudePrompts({
+				statusKey: 'STA-1',
+				calls: {list: async () => []},
+				transcript: async () => transcriptText,
+			}),
 		async sendKeys(_key, keys) {
 			pressed.push(...keys.map(key => keyName(key)));
 			shown++;
@@ -98,7 +100,7 @@ test('relay records what the space shows, hands out its header and starts the wa
 	});
 });
 
-test('relaying a multi-question dialog from its second tab records every tab it asks, from the transcript', async () => {
+test('relaying a dialog its agent recorded keeps the call it shows and the question on screen', async () => {
 	const fixtures = 'test/fixtures/agent-screens';
 	const space = harness(
 		[readFileSync(`${fixtures}/claude-341-ask-tab2.txt`, 'utf8')],
@@ -106,27 +108,13 @@ test('relaying a multi-question dialog from its second tab records every tab it 
 		readFileSync(`${fixtures}/claude-341-ask-multi.transcript.jsonl`, 'utf8'),
 	);
 	expect(await space.run('relay', 'STA-1')).toBe(0);
-	const {pages} = space.relays.get('STA-1')!;
-	expect(Object.keys(pages)).toStrictEqual(['0', '1']);
-	expect(pages[0]).toContain('TheSTE-114commit');
+	expect(space.relays.get('STA-1')).toMatchObject({
+		fingerprint: JSON.stringify(['call', 'toolu_014nezg6k5qCSqMLQFxtxGfC']),
+		question: 'Effort level for /code-review on this ~100-line change?',
+	});
 });
 
-test('relaying a multi-question dialog waits a moment for its call to reach the transcript', async () => {
-	const fixtures = 'test/fixtures/agent-screens';
-	const space = harness(
-		[readFileSync(`${fixtures}/claude-341-ask-multi.txt`, 'utf8')],
-		memoryRelays(),
-		readFileSync(`${fixtures}/claude-341-ask-multi.transcript.jsonl`, 'utf8'),
-		3,
-	);
-	expect(await space.run('relay', 'STA-1')).toBe(0);
-	expect(Object.keys(space.relays.get('STA-1')!.pages)).toStrictEqual([
-		'0',
-		'1',
-	]);
-});
-
-test('relaying a multi-question dialog from its review step records the call it submits, from the transcript', async () => {
+test('relaying a multi-question dialog from its review step keeps a question the chef will answer', async () => {
 	const fixtures = 'test/fixtures/agent-screens';
 	const transcript = readFileSync(
 		`${fixtures}/claude-341-ask-multi.transcript.jsonl`,
@@ -138,10 +126,10 @@ test('relaying a multi-question dialog from its review step records the call it 
 		transcript,
 	);
 	expect(await space.run('relay', 'STA-1')).toBe(0);
-	const relay = space.relays.get('STA-1')!;
-	expect(Object.keys(relay.pages)).toStrictEqual(['0', '1']);
 	// A question the chef's answer will name, not the summary of answers.
-	expect(relay.question).toContain('Which reviewers should run?');
+	expect(space.relays.get('STA-1')!.question).toContain(
+		'Which reviewers should run?',
+	);
 });
 
 test("relaying a header another space's relay holds drops that relay and keeps its siblings", async () => {

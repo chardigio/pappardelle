@@ -55,10 +55,7 @@ import type {AgentPrompts} from './agent-prompts.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
 	answerInTranscript,
-	askedInTranscript,
-	askedPrompt,
 	type RelayAnswer,
-	type AskedQuestion,
 	relayedPrompt,
 	relayEnding,
 	relayExpired,
@@ -1328,28 +1325,6 @@ async function relayAnswer(
 		: answerInTranscript(transcript, relay);
 }
 
-// Claude writes the AskUserQuestion call to its transcript a moment after
-// drawing the dialog.
-const ASKED_WAIT_MS = 2000;
-
-/** The AskUserQuestion call behind a multi-question dialog a space shows. */
-async function dialogAsked(
-	key: string,
-	report: AgentStateReport,
-	deps: SuperviseDeps,
-): Promise<AskedQuestion[] | null> {
-	const {question} = report;
-	if (!question || question.tabs.length < 2) return null;
-	for (let waited = 0; ; waited += ANSWER_POLL_MS) {
-		const transcript = await deps.claudeTranscript(key);
-		// Not a Claude space: there is no call to wait for.
-		if (transcript === null) return null;
-		const asked = askedInTranscript(transcript, question);
-		if (asked || waited >= ASKED_WAIT_MS) return asked;
-		await deps.sleep(ANSWER_POLL_MS);
-	}
-}
-
 async function relayQuestions(
 	raw: readonly string[],
 	deps: SuperviseDeps,
@@ -1369,9 +1344,8 @@ async function relayQuestions(
 			);
 		}
 
-		const asked = await dialogAsked(key, report, deps);
 		relays.push({
-			...(asked ? askedPrompt(prompt, asked) : {...prompt, pages: {}}),
+			...prompt,
 			key,
 			group,
 			header: relayHeader(key),

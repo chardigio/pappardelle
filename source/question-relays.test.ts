@@ -1,13 +1,16 @@
 import {readFileSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {expect, test} from 'bun:test';
-import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
+import {
+	questionScreen,
+	recordedReportOf,
+	reportOf,
+} from '../test/helpers/relay-screens.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
+import type {AgentStateReport} from './agent-state.ts';
+import {mergePrompt} from './pending-prompt.ts';
 import {
 	answerInTranscript,
-	askedInTranscript,
-	askedPrompt,
-	pagesOf,
 	relayDialog,
 	relayedPrompt,
 	relayHeader,
@@ -37,7 +40,6 @@ function relayOf(
 		group: 'r1',
 		header: relayHeader(key),
 		state: {kind: 'open'},
-		pages: {},
 		createdAt: '2026-12-02T12:00:00.000Z',
 		dialogEndedAt: null,
 		...fields,
@@ -174,78 +176,64 @@ const transcript = readFileSync(
 	'test/fixtures/agent-screens/claude-341-ask-multi.transcript.jsonl',
 	'utf8',
 );
+const [firstCall] = transcript.split('\n');
 
-test("a multi-question dialog's call is found in the transcript from any of its tabs", () => {
-	const asked = (name: string) =>
-		askedInTranscript(transcript, reportOf('STA-1', fixture(name)).question!);
-	const first = asked('claude-341-ask-multi')!;
-	expect(first.map(question => question.question)).toStrictEqual([
-		expect.stringContaining('STE-114 commit'),
-		'Effort level for /code-review on this ~100-line change?',
-	]);
-	expect(asked('claude-341-ask-tab2')).toStrictEqual(first);
-	expect(asked('claude-341-ask-multi-other')![0]!.question).toBe(
-		'Which reviewers should look at the follow-up docs change?',
-	);
-	// The review step asks nothing, so it's the last call under its headers:
-	// the one still waiting.
-	const review = reportOf('STA-1', fixture('claude-341-ask-review')).question!;
-	expect(askedInTranscript(transcript.split('\n')[0]!, review)).toStrictEqual(
-		first,
-	);
-	expect(askedInTranscript(transcript, review)![0]!.question).toBe(
-		'Which reviewers should look at the follow-up docs change?',
-	);
-});
+const recordedReport = (screen: string, jsonl: string) =>
+	recordedReportOf('STA-1', screen, jsonl);
 
-test('a multi-question relay reads as gone once the space asks other questions under the same headers, whichever step it was made on', () => {
-	const pages = pagesOf(
-		askedInTranscript(
-			transcript,
-			reportOf('STA-1', fixture('claude-341-ask-tab2')).question!,
-		)!,
-	);
-	for (const shown of [
+function recordedRelay(screen: string, jsonl: string): QuestionRelay {
+	return {
+		...relayOf('STA-1', screen),
+		...relayedPrompt(recordedReport(screen, jsonl))!,
+	};
+}
+
+test('a relay of a recorded prompt is known by its call, on any step of its dialog', () => {
+	const steps = [
 		'claude-341-ask-multi',
 		'claude-341-ask-tab2',
 		'claude-341-ask-review',
-	]) {
-		const relay = relayOf('STA-1', fixture(shown), {pages});
-		for (const same of [
-			'claude-341-ask-multi',
-			'claude-341-ask-tab2',
-			'claude-341-ask-review',
-		])
-			expect(relayStatus(relay, reportOf('STA-1', fixture(same)))).toBe(
-				'shows',
-			);
+	];
+	for (const made of steps) {
+		const relay = recordedRelay(fixture(made), firstCall!);
+		expect(relay.fingerprint).toBe(
+			JSON.stringify(['call', 'toolu_014nezg6k5qCSqMLQFxtxGfC']),
+		);
+		for (const same of steps)
+			expect(
+				relayStatus(relay, recordedReport(fixture(same), firstCall!)),
+			).toBe('shows');
+		// Asked again under the same headers.
 		expect(
 			relayStatus(
 				relay,
-				reportOf('STA-1', fixture('claude-341-ask-multi-other')),
+				recordedReport(fixture('claude-341-ask-multi-other'), transcript),
 			),
 		).toBe('gone');
 	}
 });
 
-test('a multi-question relay is told from its replacement on an unstyled capture, which marks no tab', () => {
-	const plain = (name: string) =>
-		reportOf('STA-1', stripVTControlCharacters(fixture(name)));
-	const pages = pagesOf(
-		askedInTranscript(transcript, plain('claude-341-ask-tab2').question!)!,
-	);
-	const relay = relayOf('STA-1', fixture('claude-341-ask-tab2'), {pages});
+test('a relay of a recorded prompt is told from its replacement on an unstyled capture, which marks no tab', () => {
+	const plain = (name: string) => stripVTControlCharacters(fixture(name));
+	const relay = recordedRelay(plain('claude-341-ask-tab2'), firstCall!);
 	for (const same of [
 		'claude-341-ask-multi',
 		'claude-341-ask-tab2',
 		'claude-341-ask-review',
 	])
-		expect(relayStatus(relay, plain(same))).toBe('shows');
-	expect(relayStatus(relay, plain('claude-341-ask-multi-other'))).toBe('gone');
+		expect(relayStatus(relay, recordedReport(plain(same), firstCall!))).toBe(
+			'shows',
+		);
+	expect(
+		relayStatus(
+			relay,
+			recordedReport(plain('claude-341-ask-multi-other'), transcript),
+		),
+	).toBe('gone');
 });
 
-test('a multi-question relay still shows when the chef goes back to a tab they answered, which ticks their pick', () => {
-	const asked = (['tab0', 'tab1'] as const).map((tab, index) => {
+test('a relay of a recorded prompt still shows when the chef goes back to a tab they answered, which ticks their pick', () => {
+	const questions = (['tab0', 'tab1'] as const).map((tab, index) => {
 		const {question, options} = reportOf(
 			'STA-1',
 			fixture(`claude-341-ask-revisit-${tab}-fresh`),
@@ -253,68 +241,64 @@ test('a multi-question relay still shows when the chef goes back to a tab they a
 		return {
 			header: ['Reviewers', 'Effort'][index]!,
 			question,
-			options: options.map(({label, description}) => ({label, description})),
+			options: options.map(({label}) => ({label})),
+			multiSelect: false,
+			other: true,
 		};
 	});
-	const relay = relayOf('STA-1', fixture('claude-341-ask-revisit-tab0-fresh'), {
-		pages: pagesOf(asked),
-	});
+	const recorded = (screen: string): AgentStateReport => {
+		const report = reportOf('STA-1', screen);
+		return {
+			...report,
+			prompt: mergePrompt(report, {
+				kind: 'prompt',
+				prompt: {
+					kind: 'question',
+					source: {kind: 'structured', from: 'claude-hook', id: 'toolu_1'},
+					questions,
+				},
+			}),
+		};
+	};
+
+	const relay = {
+		...relayOf('STA-1', fixture('claude-341-ask-revisit-tab0-fresh')),
+		...relayedPrompt(recorded(fixture('claude-341-ask-revisit-tab0-fresh')))!,
+	};
 	for (const revisited of ['tab0', 'tab1'])
 		expect(
 			relayStatus(
 				relay,
-				reportOf('STA-1', fixture(`claude-341-ask-revisit-${revisited}`)),
+				recorded(fixture(`claude-341-ask-revisit-${revisited}`)),
 			),
 		).toBe('shows');
 });
 
-test("a multi-question relay made before the transcript held its call isn't ended by the chef moving between tabs", () => {
+test("a multi-question relay made from the screen alone isn't ended by the chef moving between tabs", () => {
 	const relay = relayOf('STA-1', fixture('claude-341-ask-multi'));
-	expect(relay.pages).toStrictEqual({});
 	for (const shown of ['claude-341-ask-tab2', 'claude-341-ask-review'])
 		expect(relayStatus(relay, reportOf('STA-1', fixture(shown)))).toBe('shows');
 });
 
-test('an AskUserQuestion call that already has its result is not the dialog a space shows', () => {
-	const [first] = transcript.split('\n');
-	const answered = JSON.stringify({
-		timestamp: '2026-12-10T21:22:30.000Z',
-		message: {
-			content: [
-				{
-					type: 'tool_result',
-					tool_use_id: (
-						JSON.parse(first!) as {message: {content: Array<{id: string}>}}
-					).message.content.find(part => part.id)!.id,
-					content: 'User has answered your questions',
-				},
-			],
-		},
-	});
-	const shown = reportOf('STA-1', fixture('claude-341-ask-multi')).question!;
-	expect(askedInTranscript(first!, shown)).not.toBe(null);
-	// Asked again under the same headers, before the new call is written.
-	expect(askedInTranscript([first, answered].join('\n'), shown)).toBe(null);
+test("a relay made from the screen can't be compared with a prompt later read from the agent's record", () => {
+	const relay = relayOf('STA-1', fixture('claude-341-ask-multi'));
+	expect(
+		relayStatus(
+			relay,
+			recordedReport(fixture('claude-341-ask-multi'), firstCall!),
+		),
+	).toBe('unknown');
 });
 
-test('a relay records the question its pages show, however a narrow pane broke its words', () => {
-	const asked = [
-		{header: 'Name', question: 'Which name?', options: []},
-		{
-			header: 'File',
-			question: 'Create notes-written-by-the-qa-agent-for-testing.txt?',
-			options: [],
-		},
-	];
+test('a relay of a recorded question asks the question on screen as its agent worded it, or the first on the review step', () => {
 	expect(
-		askedPrompt(
-			{
-				fingerprint: '',
-				question: 'Create notes-written-by -the-qa-agent-for-testing.txt?',
-			},
-			asked,
-		).question,
-	).toBe('Create notes-written-by-the-qa-agent-for-testing.txt?');
+		relayedPrompt(recordedReport(fixture('claude-341-ask-tab2'), firstCall!))!
+			.question,
+	).toBe('Effort level for /code-review on this ~100-line change?');
+	expect(
+		relayedPrompt(recordedReport(fixture('claude-341-ask-review'), firstCall!))!
+			.question,
+	).toMatch(/^The STE-114 commit/);
 });
 
 test("the chef's answer is read from the transcript entry after the relay that holds its question", () => {
@@ -535,13 +519,4 @@ storeTest('a relay moves only from the state it was read in', async state => {
 			{kind: 'open'},
 		),
 	).toBe(false);
-});
-
-storeTest("a relay's pages are kept", async state => {
-	const store = state.daos.questionRelays;
-	const pages = {0: 'first', 1: 'second'};
-	await store.save([
-		relayOf('STA-1', fixture('claude-341-ask-multi'), {pages}),
-	]);
-	expect(store.get('STA-1')!.pages).toStrictEqual(pages);
 });
