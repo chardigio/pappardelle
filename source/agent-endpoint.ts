@@ -2,6 +2,7 @@
 // it recorded, and the command its side tools run as. Space messages and
 // prompt lookups both start here.
 
+import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
@@ -20,6 +21,57 @@ export type ChannelCommand = {
 	env: NodeJS.ProcessEnv;
 	cwd: string;
 };
+
+/** How long a side command may take before it counts as failed. */
+export const CHANNEL_TIMEOUT_MS = 15_000;
+
+export type ChannelRunResult =
+	| {kind: 'exited'; code: number; stdout: string; stderr: string}
+	| {kind: 'spawn-error'; message: string}
+	| {kind: 'timed-out'};
+
+export type ChannelRun = (
+	executable: string,
+	args: readonly string[],
+	options: {env: NodeJS.ProcessEnv; cwd: string; timeoutMs: number},
+) => Promise<ChannelRunResult>;
+
+export const runChannelCommand: ChannelRun = async (
+	executable,
+	args,
+	{env, cwd, timeoutMs},
+) =>
+	new Promise(resolve => {
+		execFile(
+			executable,
+			[...args],
+			{env, cwd, timeout: timeoutMs, encoding: 'utf8'},
+			(error, stdout, stderr) => {
+				if (!error) {
+					resolve({kind: 'exited', code: 0, stdout, stderr});
+					return;
+				}
+
+				if (error.killed) {
+					resolve({kind: 'timed-out'});
+					return;
+				}
+
+				if (typeof error.code === 'number') {
+					resolve({kind: 'exited', code: error.code, stdout, stderr});
+					return;
+				}
+
+				resolve({kind: 'spawn-error', message: error.message});
+			},
+		);
+	});
+
+/** The last line a side command printed, which says what went wrong. */
+export function lastLine(text: string): string {
+	const lines = text.trim().split('\n');
+	return lines.at(-1) ?? '';
+}
 
 // A TUI started with its own server keeps it to itself.
 const OPENCODE_OWN_SERVER = /(?:^|\s)--(?:standalone|server)(?:[\s=]|$)/;

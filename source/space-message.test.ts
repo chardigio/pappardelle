@@ -7,14 +7,15 @@ import {test, expect} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {recordAgentSessions, testState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {agentEndpoint, agyBrainDir} from './agent-endpoint.ts';
-import {parseAgentScreen} from './agent-screen.ts';
-import type {AgentState, AgentStateReport} from './agent-state.ts';
 import {
-	channelFor,
+	agentEndpoint,
+	agyBrainDir,
 	type ChannelRun,
 	type ChannelRunResult,
-} from './space-message-channels.ts';
+} from './agent-endpoint.ts';
+import {parseAgentScreen} from './agent-screen.ts';
+import type {AgentState, AgentStateReport} from './agent-state.ts';
+import {channelFor} from './space-message-channels.ts';
 import {deliverSpaceMessage, formatSpaceMessage} from './space-message.ts';
 import type {SendOutcome} from './schedule.ts';
 import {stateDbPath} from './state-db.ts';

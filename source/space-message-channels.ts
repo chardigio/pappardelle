@@ -11,59 +11,22 @@
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
 
-import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {existsSync, realpathSync} from 'node:fs';
+import {existsSync} from 'node:fs';
 import {stripVTControlCharacters} from 'node:util';
 import {mkdir, rename, writeFile} from 'node:fs/promises';
 import path from 'node:path';
-import type {AgentEndpoint, ChannelCommand} from './agent-endpoint.ts';
+import {
+	CHANNEL_TIMEOUT_MS,
+	lastLine,
+	runChannelCommand,
+	type AgentEndpoint,
+	type ChannelCommand,
+	type ChannelRun,
+} from './agent-endpoint.ts';
+import {opencodeService} from './opencode-service.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import type {ChannelResult, NativeChannel} from './space-message.ts';
-
-export const CHANNEL_TIMEOUT_MS = 15_000;
-
-export type ChannelRunResult =
-	| {kind: 'exited'; code: number; stdout: string; stderr: string}
-	| {kind: 'spawn-error'; message: string}
-	| {kind: 'timed-out'};
-
-export type ChannelRun = (
-	executable: string,
-	args: readonly string[],
-	options: {env: NodeJS.ProcessEnv; cwd: string; timeoutMs: number},
-) => Promise<ChannelRunResult>;
-
-export const runChannelCommand: ChannelRun = async (
-	executable,
-	args,
-	{env, cwd, timeoutMs},
-) =>
-	new Promise(resolve => {
-		execFile(
-			executable,
-			[...args],
-			{env, cwd, timeout: timeoutMs, encoding: 'utf8'},
-			(error, stdout, stderr) => {
-				if (!error) {
-					resolve({kind: 'exited', code: 0, stdout, stderr});
-					return;
-				}
-
-				if (error.killed) {
-					resolve({kind: 'timed-out'});
-					return;
-				}
-
-				if (typeof error.code === 'number') {
-					resolve({kind: 'exited', code: error.code, stdout, stderr});
-					return;
-				}
-
-				resolve({kind: 'spawn-error', message: error.message});
-			},
-		);
-	});
 
 // Codex pauses its queue after an interrupted turn until someone types, so a
 // message queued then would sit unseen.
@@ -142,57 +105,13 @@ export function codexQueueChannel(
 
 // The OpenCode logo shows only on the home screen, above an empty box.
 const OPENCODE_HOME_SCREEN = '█▀▀█ █▀▀█ █▀▀█ █▀▀▄';
-const HTTP_CLIENT_ERROR = /^HTTP 4\d\d /m;
-// Flags that keep an OpenCode TUI off the shared background service.
-
-type OpencodeSession = {
-	id?: unknown;
-	location?: {directory?: unknown};
-	time?: {viewed?: unknown; updated?: unknown};
-};
-
-/**
- * The space's session among every session the service holds: the one in the
- * agent's directory that was viewed last, which is the one its TUI shows.
- */
-export function opencodeSessionFor(
-	listing: string,
-	directory: string,
-): string | undefined {
-	let sessions: OpencodeSession[];
-	try {
-		const parsed = JSON.parse(listing) as {data?: unknown};
-		sessions = Array.isArray(parsed.data)
-			? (parsed.data as OpencodeSession[])
-			: [];
-	} catch {
-		return undefined;
-	}
-
-	const here = canonical(directory);
-	let best: {id: string; at: number} | undefined;
-	for (const session of sessions) {
-		const dir = session.location?.directory;
-		if (typeof session.id !== 'string' || typeof dir !== 'string') continue;
-		if (canonical(dir) !== here) continue;
-		const at = Number(session.time?.viewed ?? session.time?.updated ?? 0);
-		if (!best || at > best.at) best = {id: session.id, at};
-	}
-
-	return best?.id;
-}
 
 export function opencodeApiChannel(
 	command: ChannelCommand,
 	sender: string,
 	run: ChannelRun = runChannelCommand,
 ): NativeChannel {
-	const opencode = async (...args: string[]) =>
-		run(command.executable, args, {
-			env: command.env,
-			cwd: command.cwd,
-			timeoutMs: CHANNEL_TIMEOUT_MS,
-		});
+	const service = opencodeService(command, run);
 	return {
 		name: 'opencode-api',
 		async deliver(body, report) {
@@ -204,73 +123,29 @@ export function opencodeApiChannel(
 				return {kind: 'unavailable', reason: 'OpenCode is on its home screen'};
 			}
 
-			// `opencode api` starts the service when none runs, and then the
-			// space's TUI isn't on it; `service status` only looks.
-			const status = await opencode('service', 'status');
-			if (
-				status.kind !== 'exited' ||
-				status.code !== 0 ||
-				!status.stdout.trim().startsWith('http')
-			) {
-				return {kind: 'unavailable', reason: 'no OpenCode service is running'};
-			}
-
-			const listing = await opencode('api', 'GET', '/api/session');
-			if (listing.kind !== 'exited' || listing.code !== 0) {
-				return {
-					kind: 'unavailable',
-					reason: 'the OpenCode service did not answer',
-				};
-			}
-
-			const session = opencodeSessionFor(listing.stdout, command.cwd);
-			if (!session) {
-				return {
-					kind: 'unavailable',
-					reason: `no OpenCode session in ${command.cwd}`,
-				};
-			}
-
-			const sent = await opencode(
-				'api',
+			const session = await service.session();
+			if (session.kind === 'unavailable') return session;
+			const sent = await service.call(
 				'POST',
-				`/api/session/${session}/prompt`,
-				'--data',
-				JSON.stringify({
-					text: body,
-					delivery: 'queue',
-					metadata: {pappardelleFrom: sender},
-				}),
+				`/api/session/${session.id}/prompt`,
+				{text: body, delivery: 'queue', metadata: {pappardelleFrom: sender}},
 			);
-			if (sent.kind === 'exited' && sent.code === 0) return {kind: 'delivered'};
-			if (sent.kind !== 'exited') {
-				return {
-					kind: 'failed',
-					detail:
-						sent.kind === 'timed-out' ? 'opencode api timed out' : sent.message,
-				};
-			}
+			switch (sent.kind) {
+				case 'ok': {
+					return {kind: 'delivered'};
+				}
 
-			const output = `${sent.stdout}\n${sent.stderr}`;
-			const detail = apiErrorMessage(output) ?? lastLine(output);
-			// A request the service turned down queued nothing.
-			return HTTP_CLIENT_ERROR.test(output)
-				? {kind: 'unavailable', reason: detail}
-				: {kind: 'failed', detail};
+				// A request the service turned down queued nothing.
+				case 'rejected': {
+					return {kind: 'unavailable', reason: sent.detail};
+				}
+
+				case 'failed': {
+					return {kind: 'failed', detail: sent.detail};
+				}
+			}
 		},
 	};
-}
-
-/** The `message` of the JSON error `opencode api` prints above its HTTP status. */
-function apiErrorMessage(output: string): string | undefined {
-	for (const line of output.split('\n')) {
-		try {
-			const parsed = JSON.parse(line) as {message?: unknown};
-			if (typeof parsed.message === 'string') return parsed.message;
-		} catch {}
-	}
-
-	return undefined;
 }
 
 export function agyInboxChannel(options: {
@@ -369,17 +244,4 @@ export function channelFor(
 			return null;
 		}
 	}
-}
-
-function canonical(directory: string): string {
-	try {
-		return realpathSync(directory);
-	} catch {
-		return path.resolve(directory);
-	}
-}
-
-function lastLine(text: string): string {
-	const lines = text.trim().split('\n');
-	return lines.at(-1) ?? '';
 }
