@@ -107,6 +107,8 @@ To add a backend:
 
 `scripts/builtin-agents.json` holds the defaults each known agent CLI gets (model, effort and prompt flag templates, resume args, skill prefix, and `rules_args`, the flag that hands it the companion rules at launch), keyed by the command's basename. An entry holds only what its CLI has, so pi's has just `rules_args`. The claude entry follows Claude gating (`is_claude`). Both the TUI (`source/builtin-agents.ts`) and `idow` (`scripts/resolve-agent-config.sh`) read it, so supporting a new CLI is one entry there. If the CLI has hooks, `plugins/pappardelle/hooks/record-agent-session.py` can record its session id for `{session_id}`; register it from `source/plugin-install.ts`, in the plugin the way `.antigravity-plugin/` does for agy, or in the CLI's own hooks file the way Codex gets it when the CLI trusts plugin hooks by the whole plugin's contents.
 
+For `space_state` and `space_answer` to read a CLI's pending prompt from its own record rather than the screen, write an `AgentPrompts` adapter (`source/agent-prompts.ts`), add its case to `promptsFor` (`source/prompts-for.ts`) and run `promptsContract` (`test/helpers/prompts-contract.ts`) against it. An adapter whose agent takes answers by API returns a `reply`; one read from hooks or a transcript returns `reply: null` and the answer is pressed as keys.
+
 ## Questions?
 
 Open an issue if you have questions or want to discuss a change before implementing it.
