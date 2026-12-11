@@ -4,13 +4,13 @@
 
 import path from 'node:path';
 import type {AgentPrompts} from './agent-prompts.ts';
+import {hookedPrompts} from './hooked-prompts.ts';
 import type {PendingCall, PendingCallsDao} from './pending-calls.ts';
-import {
-	newestShown,
-	type AskedQuestion,
-	type PendingPrompt,
-	type PromptSource,
-	type StructuredFrom,
+import type {
+	AskedQuestion,
+	PendingPrompt,
+	PromptSource,
+	StructuredFrom,
 } from './pending-prompt.ts';
 
 const FILE_TOOLS = new Set([
@@ -148,28 +148,13 @@ export function claudePrompts({
 	calls: PendingCallsDao;
 	transcript: () => Promise<string | null>;
 }): AgentPrompts {
-	return {
-		async read(shown) {
-			const kept = await calls.list(statusKey);
-			if (Array.isArray(kept) && kept.length > 0)
-				return newestShown(
-					kept.map(call => ({
-						prompt: claudeCallPrompt(call, 'claude-hook'),
-						at: call.at,
-					})),
-					shown,
-				);
-			const jsonl = await transcript();
-			const unfinished = jsonl === null ? [] : unfinishedCalls(jsonl);
-			if (unfinished.length === 0 && !Array.isArray(kept)) return kept;
-			return newestShown(
-				unfinished.map(call => ({
-					prompt: claudeCallPrompt(call, 'claude-transcript'),
-					at: call.at,
-				})),
-				shown,
-			);
-		},
-		reply: null,
-	};
+	return hookedPrompts({
+		statusKey,
+		calls,
+		transcript,
+		unfinished: unfinishedCalls,
+		promptOf: claudeCallPrompt,
+		hook: 'claude-hook',
+		backup: 'claude-transcript',
+	});
 }

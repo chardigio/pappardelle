@@ -1,7 +1,10 @@
 // The prompt source for a space's agent, by which agent it runs.
 
+import {readFile} from 'node:fs/promises';
+import path from 'node:path';
 import type {AgentEndpoint} from './agent-endpoint.ts';
 import type {AgentPrompts} from './agent-prompts.ts';
+import {agyPrompts} from './agy-prompts.ts';
 import {claudePrompts} from './claude-prompts.ts';
 import {codexControlSocket} from './codex-app-server.ts';
 import {codexPrompts} from './codex-prompts.ts';
@@ -49,7 +52,27 @@ export function promptsFor(
 			});
 		}
 
-		case 'agy':
+		case 'agy': {
+			const {brainDir, conversationId} = endpoint;
+			return agyPrompts({
+				statusKey,
+				calls,
+				transcript: async () =>
+					conversationId === null
+						? null
+						: readFile(
+								path.join(
+									brainDir,
+									conversationId,
+									'.system_generated',
+									'logs',
+									'transcript_full.jsonl',
+								),
+								'utf8',
+							).catch(() => null),
+			});
+		}
+
 		case 'other': {
 			return screenOnly('its agent keeps no record of its prompts');
 		}
