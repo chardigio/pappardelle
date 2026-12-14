@@ -1204,6 +1204,28 @@ function rexLayoutSession(init: {
 		};
 	};
 
+	const replaceSplits = async (
+		ops: ReturnType<typeof companionSplitOperations>,
+		wanted: WantedCompanionSplit[],
+		shape: string | null,
+	): Promise<RexResult<void>> => {
+		const detached = await detachSplits();
+		if (!detached.ok) return detached;
+		for (const move of ops.moves) {
+			const moved = await moveBlock(move);
+			if (!moved.ok) return moved;
+		}
+
+		const movedIds = new Set(ops.moves.map(move => move.blockId));
+		shownSplits = wanted
+			.filter(item => movedIds.has(item.blockId))
+			.map(item => ({name: item.name, blockId: item.blockId}));
+		shownSplitShape = shape;
+		shownGridColumns = ops.plan.grid[0]?.widths.length;
+		lastWantedSplits = wanted;
+		return succeeded(undefined);
+	};
+
 	/** Place or resize `space`'s companion splits beside `shownCompanion`. */
 	const placeSplits = async (
 		space: SpaceRef,
@@ -1263,6 +1285,10 @@ function rexLayoutSession(init: {
 			}
 
 			const viewRes = await fetchView();
+			const layout =
+				viewRes.ok && viewRes.value.window
+					? tiledLayer(viewRes.value.window)?.layout
+					: null;
 			const windowBlockIds = new Set(
 				viewRes.ok && viewRes.value.window
 					? blocksInWindow(viewRes.value.window).map(b => b.block_id)
@@ -1275,18 +1301,31 @@ function rexLayoutSession(init: {
 			if (samePlaced) {
 				if (wanted.length === 0) return succeeded('applied');
 				const area = await measureCompanionArea();
-				const ops = companionSplitOperations(
-					shownCompanion,
-					wanted,
-					area,
-					shownGridColumns,
-				);
-				for (const resize of ops.resizes) {
-					const resized = await resizeBorder(resize);
-					if (!resized.ok && !isAbsent(resized.failure)) return resized;
+				const ops = companionSplitOperations(shownCompanion, wanted, area);
+				const gridCols = ops.plan.grid[0]?.widths.length;
+				const canResizeInPlace =
+					gridCols === shownGridColumns &&
+					ops.moves.length === shownSplits.length &&
+					ops.resizes.every(
+						resize =>
+							findSeparatingSplit(
+								layout,
+								resize.direction,
+								resize.beforeBlockId,
+								resize.afterBlockId,
+							) !== null,
+					);
+				if (canResizeInPlace) {
+					for (const resize of ops.resizes) {
+						const resized = await resizeBorder(resize);
+						if (!resized.ok && !isAbsent(resized.failure)) return resized;
+					}
+
+					return succeeded('applied');
 				}
 
-				return succeeded('applied');
+				const replaced = await replaceSplits(ops, wanted, shape);
+				return replaced.ok ? succeeded('applied') : replaced;
 			}
 
 			const detached = await detachSplits();
@@ -1298,18 +1337,8 @@ function rexLayoutSession(init: {
 
 			const area = await measureCompanionArea();
 			const ops = companionSplitOperations(shownCompanion, wanted, area);
-			for (const move of ops.moves) {
-				const moved = await moveBlock(move);
-				if (!moved.ok) return moved;
-			}
-
-			shownSplits = wanted.map(item => ({
-				name: item.name,
-				blockId: item.blockId,
-			}));
-			shownSplitShape = shape;
-			shownGridColumns = ops.plan.grid[0]?.widths.length;
-			lastWantedSplits = wanted;
+			const replaced = await replaceSplits(ops, wanted, shape);
+			if (!replaced.ok) return replaced;
 
 			// Companion splits divide leaves inside the companion subtree only, so
 			// top-level rail/agent/companion ratios stay untouched.
@@ -2168,30 +2197,48 @@ function rexLayoutSession(init: {
 								shownCompanion,
 								lastWantedSplits,
 								area,
-								shownGridColumns,
 							);
-							const neededResizes = ops.resizes.filter(resize => {
-								const split = findSeparatingSplit(
-									layout,
-									resize.direction,
-									resize.beforeBlockId,
-									resize.afterBlockId,
-								);
-								return (
-									!split || Math.abs(split.ratio - resize.ratio) > RATIO_EPSILON
-								);
-							});
-							if (neededResizes.length > 0) {
+							const gridCols = ops.plan.grid[0]?.widths.length;
+							const allSplitsPlaced = shownSplits.every(split =>
+								placedIds.has(split.blockId),
+							);
+							if (
+								allSplitsPlaced &&
+								(gridCols !== shownGridColumns ||
+									ops.moves.length !== shownSplits.length)
+							) {
 								mutated = true;
-								const splitRes = await withMutation(async () => {
-									for (const resize of neededResizes) {
-										const res = await resizeBorder(resize);
-										if (!res.ok && !isAbsent(res.failure)) return res;
-									}
-
-									return succeeded(undefined);
+								const wanted = lastWantedSplits;
+								const shape = shownSplitShape;
+								const replaced = await withMutation(async () =>
+									replaceSplits(ops, wanted, shape),
+								);
+								if (!replaced.ok) return outcomeOf(replaced.failure);
+							} else {
+								const neededResizes = ops.resizes.filter(resize => {
+									const split = findSeparatingSplit(
+										layout,
+										resize.direction,
+										resize.beforeBlockId,
+										resize.afterBlockId,
+									);
+									return (
+										split !== null &&
+										Math.abs(split.ratio - resize.ratio) > RATIO_EPSILON
+									);
 								});
-								if (!splitRes.ok) return outcomeOf(splitRes.failure);
+								if (neededResizes.length > 0) {
+									mutated = true;
+									const splitRes = await withMutation(async () => {
+										for (const resize of neededResizes) {
+											const res = await resizeBorder(resize);
+											if (!res.ok && !isAbsent(res.failure)) return res;
+										}
+
+										return succeeded(undefined);
+									});
+									if (!splitRes.ok) return outcomeOf(splitRes.failure);
+								}
 							}
 						}
 

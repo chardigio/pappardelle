@@ -499,7 +499,6 @@ export function companionSplitOperations(
 	mainBlockId: string,
 	wanted: readonly WantedCompanionSplit[],
 	columnArea: {width: number; height: number},
-	_keptGridColumns?: number,
 ): {
 	plan: CompanionLayout;
 	moves: RexSplitMove[];
