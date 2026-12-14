@@ -1,0 +1,18 @@
+{
+	"data": [
+		{
+			"id": "ses_d98ecad78ffembf1UhcgFS3zOE",
+			"projectID": "79b42fa2e37c544dba731b1e168880aebe3e1a3a",
+			"agent": "build",
+			"time": {
+				"created": 1797025649305,
+				"updated": 1797025652051,
+				"viewed": 1797025652055
+			},
+			"title": "Create c.txt file",
+			"location": {
+				"directory": "/Users/someone/project"
+			}
+		}
+	]
+}

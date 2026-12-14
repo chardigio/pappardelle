@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startFakeCore} from '../test/helpers/fake-hc.ts';
@@ -393,4 +393,66 @@ test('tmux and herdr start the same prepared launch, and only tmux hands it a re
 		cwd: launch.cwd,
 		env: launch.env,
 	});
+});
+
+/** A `codex` first on PATH that logs each call and starts no daemon. */
+function stubCodexOnPath(exitCode: number) {
+	const dir = tempDir('alc-codex-');
+	const log = path.join(dir, 'calls.log');
+	writeFileSync(
+		path.join(dir, 'codex'),
+		`#!/bin/sh\necho "$*" >> '${log}'\nexit ${exitCode}\n`,
+		{mode: 0o755},
+	);
+	setTestEnv('PATH', `${dir}:${process.env['PATH']}`);
+	setTestEnv('CODEX_HOME', '/codex-home');
+	return () => (existsSync(log) ? readFileSync(log, 'utf8') : '');
+}
+
+async function launchedCommand(profile: ResolvedAgentProfile) {
+	const {deps} = launchDeps();
+	const prepared = await prepareAgentLaunch(
+		SPACE,
+		{
+			worktreePath: tempDir('wt-'),
+			skipPermissions: false,
+			profile,
+			sessionId: 'abc',
+		},
+		deps,
+	);
+	if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
+	return prepared.launch.command;
+}
+
+test('a Codex agent starts its daemon and attaches to it ahead of its args and resume', async () => {
+	const calls = stubCodexOnPath(0);
+
+	const command = await launchedCommand({
+		...CODEX,
+		args: '--yolo',
+		resumeArgs: 'resume {session_id}',
+	});
+
+	expect(calls()).toBe('app-server daemon start\n');
+	expect(command).toStartWith(
+		"codex --remote 'unix:///codex-home/app-server-control/app-server-control.sock' --yolo resume abc",
+	);
+});
+
+test('a Codex agent whose daemon fails to start launches as it did without one', async () => {
+	stubCodexOnPath(1);
+
+	expect(
+		await launchedCommand({...CODEX, args: '--yolo', resumeArgs: undefined}),
+	).toBe('codex --yolo');
+});
+
+test('other agents start no Codex daemon', async () => {
+	const calls = stubCodexOnPath(0);
+
+	expect(await launchedCommand(DEFAULT_RESOLVED_AGENT_PROFILE)).not.toContain(
+		'--remote',
+	);
+	expect(calls()).toBe('');
 });

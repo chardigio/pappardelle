@@ -1,0 +1,12 @@
+{
+	"method": "item/fileChange/requestApproval",
+	"id": 1,
+	"params": {
+		"threadId": "01a2670b-1967-7db1-bf07-019967747651",
+		"turnId": "01a2670c-5b04-7180-b111-183171213d56",
+		"itemId": "exec-0bf4bbf7-64a9-4c35-b359-b3956932ed6a",
+		"startedAtMs": 1797025199297,
+		"reason": null,
+		"grantRoot": null
+	}
+}

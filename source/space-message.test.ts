@@ -7,14 +7,15 @@ import {test, expect} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {recordAgentSessions, testState} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {parseAgentScreen} from './agent-screen.ts';
-import type {AgentState, AgentStateReport} from './agent-state.ts';
 import {
+	agentEndpoint,
 	agyBrainDir,
-	channelFor,
 	type ChannelRun,
 	type ChannelRunResult,
-} from './space-message-channels.ts';
+} from './agent-endpoint.ts';
+import {parseAgentScreen} from './agent-screen.ts';
+import type {AgentState, AgentStateReport} from './agent-state.ts';
+import {channelFor} from './space-message-channels.ts';
 import {deliverSpaceMessage, formatSpaceMessage} from './space-message.ts';
 import type {SendOutcome} from './schedule.ts';
 import {stateDbPath} from './state-db.ts';
@@ -31,6 +32,7 @@ function report(state: AgentState, screen = ''): AgentStateReport {
 		status: null,
 		permission: null,
 		question: null,
+		prompt: null,
 		usageLimit: null,
 		codexDialog: null,
 		agyDialog: null,
@@ -95,19 +97,21 @@ async function message(options: {
 	baseEnv?: NodeJS.ProcessEnv;
 }) {
 	const typed: string[] = [];
-	const channel = channelFor({
-		profile: {
-			command: options.command,
-			args: options.args ?? '',
-			env: options.env ?? {},
-		},
-		session: recorded(options.session),
-		processes: () => LIVE,
-		cwd: options.cwd ?? '/work/STA-1',
-		sender: 'main',
-		baseEnv: options.baseEnv ?? {PATH: '/usr/bin', HOME: '/home/me'},
-		run: options.run,
-	});
+	const channel = channelFor(
+		agentEndpoint({
+			profile: {
+				command: options.command,
+				args: options.args ?? '',
+				env: options.env ?? {},
+			},
+			session: recorded(options.session),
+			processes: () => LIVE,
+			cwd: options.cwd ?? '/work/STA-1',
+			baseEnv: options.baseEnv ?? {PATH: '/usr/bin', HOME: '/home/me'},
+		}),
+		'main',
+		options.run,
+	);
 	const outcome = await deliverSpaceMessage(
 		report(options.state ?? 'working', options.screen),
 		formatSpaceMessage('main', 'please rebase'),

@@ -1,8 +1,10 @@
+import {readFileSync} from 'node:fs';
 import {expect, test} from 'bun:test';
 import {keyName} from './agent-keys.ts';
 import {memoryRelays} from '../test/helpers/memory-relays.ts';
 import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
 import {superviseDeps} from '../test/helpers/supervise-deps.ts';
+import {claudePrompts} from './claude-prompts.ts';
 import {relayedPrompt, type QuestionRelay} from './question-relays.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
@@ -32,8 +34,21 @@ function relay(fields: Partial<QuestionRelay> = {}): QuestionRelay {
 }
 
 /** STA-1 showing `screens[0]`, moving to the next screen on each key pressed. */
-function harness(screens: string[], relays = memoryRelays()) {
+function harness(
+	screens: string[],
+	relays = memoryRelays(),
+	transcript?: string,
+) {
 	let shown = 0;
+	const transcriptText =
+		transcript ??
+		JSON.stringify({
+			timestamp: '2099-01-01T00:00:00.000Z',
+			toolUseResult: {
+				questions: [],
+				answers: {'Which toppings do you want?': 'Olives'},
+			},
+		});
 	const pressed: string[] = [];
 	const spawned: string[] = [];
 	const runner: OuterTmuxRunner = args => {
@@ -46,10 +61,14 @@ function harness(screens: string[], relays = memoryRelays()) {
 
 	const {deps, out, err, logged} = superviseDeps({
 		runner,
-		readHookState: async () => ({kind: 'none'}),
 		relays: () => relays,
 		spawnRelayWatch: group => spawned.push(group),
-		relayAnswer: async () => 'Olives',
+		prompts: async () =>
+			claudePrompts({
+				statusKey: 'STA-1',
+				calls: {list: async () => []},
+				transcript: async () => transcriptText,
+			}),
 		async sendKeys(_key, keys) {
 			pressed.push(...keys.map(key => keyName(key)));
 			shown++;
@@ -78,6 +97,55 @@ test('relay records what the space shows, hands out its header and starts the wa
 		question: 'Which toppings do you want?',
 		state: {kind: 'open'},
 	});
+});
+
+test('relaying a dialog its agent recorded keeps the call it shows and the question on screen', async () => {
+	const fixtures = 'test/fixtures/agent-screens';
+	const space = harness(
+		[readFileSync(`${fixtures}/claude-341-ask-tab2.txt`, 'utf8')],
+		memoryRelays(),
+		readFileSync(`${fixtures}/claude-341-ask-multi.transcript.jsonl`, 'utf8'),
+	);
+	expect(await space.run('relay', 'STA-1')).toBe(0);
+	expect(space.relays.get('STA-1')).toMatchObject({
+		fingerprint: JSON.stringify(['call', 'toolu_014nezg6k5qCSqMLQFxtxGfC']),
+		question: 'Effort level for /code-review on this ~100-line change?',
+	});
+});
+
+test('relaying a multi-question dialog from its review step keeps a question the chef will answer', async () => {
+	const fixtures = 'test/fixtures/agent-screens';
+	const transcript = readFileSync(
+		`${fixtures}/claude-341-ask-multi.transcript.jsonl`,
+		'utf8',
+	).split('\n')[0]!;
+	const space = harness(
+		[readFileSync(`${fixtures}/claude-341-ask-review.txt`, 'utf8')],
+		memoryRelays(),
+		transcript,
+	);
+	expect(await space.run('relay', 'STA-1')).toBe(0);
+	// A question the chef's answer will name, not the summary of answers.
+	expect(space.relays.get('STA-1')!.question).toContain(
+		'Which reviewers should run?',
+	);
+});
+
+test("relaying a header another space's relay holds drops that relay and keeps its siblings", async () => {
+	const space = harness(
+		[toppings],
+		memoryRelays([
+			relay({key: 'STB-1', group: 'r0'}),
+			relay({key: 'STB-2', group: 'r0', header: '2'}),
+			relay({key: 'STC-7', group: 'r9', header: '7'}),
+		]),
+	);
+	expect(await space.run('relay', 'STA-1')).toBe(0);
+	expect(space.relays.list().map(row => [row.key, row.group])).toStrictEqual([
+		['STB-2', 'r0'],
+		['STC-7', 'r9'],
+		['STA-1', 'r1'],
+	]);
 });
 
 test('relay refuses a space with nothing to relay and records nothing', async () => {

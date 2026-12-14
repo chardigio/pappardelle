@@ -1,9 +1,16 @@
 import {readFileSync} from 'node:fs';
+import {stripVTControlCharacters} from 'node:util';
 import {expect, test} from 'bun:test';
-import {questionScreen, reportOf} from '../test/helpers/relay-screens.ts';
-import {storeTest} from '../test/helpers/store-test.ts';
 import {
-	answerInTranscript,
+	questionScreen,
+	recordedReportOf,
+	reportOf,
+} from '../test/helpers/relay-screens.ts';
+import {storeTest} from '../test/helpers/store-test.ts';
+import type {AgentStateReport} from './agent-state.ts';
+import {answerInClaudeTranscript} from './claude-prompts.ts';
+import {mergePrompt} from './pending-prompt.ts';
+import {
 	relayDialog,
 	relayedPrompt,
 	relayHeader,
@@ -122,45 +129,194 @@ test("main's dialog of several questions is the relay's when its tabs are the gr
 	expect(dialog(['696', '699'], {cursor: 3, text: 'mushr'})).toBe('typing');
 });
 
-test("main's single question is the relay's when it carries the space's question and options", () => {
+test("main's dialog is the relay's when its tabs are the relays' headers, however the sous-chef words it", () => {
 	const relays = [relayOf('STA-696', questionScreen(toppings))];
-	const main = (question: string, options = ['Cheese', 'Olives']) =>
+	const main = (tab: string, question: string) =>
 		relayDialog(
 			relays,
-			reportOf('main', questionScreen({tabs: ['696'], question, options})),
+			reportOf(
+				'main',
+				questionScreen({tabs: [tab], question, options: ['Cheese', 'Olives']}),
+			),
 		);
-	expect(main('696, pizza: Which toppings do you want?')).toBe('match');
-	expect(main('696, pizza: Which crust do you want?')).toBe('none');
+	expect(main('696', '696, pizza: Which toppings do you want?')).toBe('match');
+	expect(main('696', '696, pizza: cheese, olives or both on top?')).toBe(
+		'match',
+	);
+	expect(main('Deploy', '696, pizza: Which toppings do you want?')).toBe(
+		'none',
+	);
 	expect(relayDialog(relays, reportOf('main', '❯ '))).toBe('none');
 });
 
-test("the chef's answer is read from the transcript entry after the relay that holds its question", () => {
-	const relay = {
-		question: 'Which toppings do you want?',
-		createdAt: '2026-12-02T12:00:00.000Z',
-	};
-	const entry = (timestamp: string, answers: Record<string, string>) =>
-		JSON.stringify({timestamp, toolUseResult: {questions: [], answers}});
-	const jsonl = [
-		entry('2026-12-02T11:00:00.000Z', {
-			'Which toppings do you want?': 'Olives',
-		}),
-		entry('2026-12-02T12:05:00.000Z', {'Which crust?': 'Thin'}),
-		entry('2026-12-02T12:06:00.000Z', {
-			'Which toppings do you want?': 'Cheese',
-		}),
-	].join('\n');
-	expect(answerInTranscript(jsonl, relay)).toBe('Cheese');
-	expect(answerInTranscript(jsonl.split('\n')[0]!, relay)).toBe(null);
-	expect(
-		answerInTranscript(
-			entry('2026-12-02T12:06:00.000Z', {
-				'Which toppings do you want?': 'Cheese',
-				'Which crust?': 'Thin',
-			}),
-			relay,
+test("an agy sous-chef's dialog, which has no tabs, is the relay's when it carries the space's question", () => {
+	const relays = [
+		relayOf(
+			'STA-696',
+			questionScreen({...toppings, question: 'Which color do you choose?'}),
 		),
-	).toBe('"Which toppings do you want?"="Cheese", "Which crust?"="Thin"');
+	];
+	expect(relayDialog(relays, reportOf('main', fixture('agy-question')))).toBe(
+		'match',
+	);
+	const other = [relayOf('STA-696', questionScreen(toppings))];
+	expect(relayDialog(other, reportOf('main', fixture('agy-question')))).toBe(
+		'none',
+	);
+});
+
+test('a relayed 2.1.341 question keeps its fingerprint across pane widths', () => {
+	const at = (name: string) => relayedPrompt(reportOf('STA-1', fixture(name)))!;
+	const narrow = at('claude-341-ask-one-80');
+	expect(narrow.fingerprint).toBe(at('claude-341-ask-one-120').fingerprint);
+	expect(narrow.question).not.toContain('│');
+});
+
+const transcript = readFileSync(
+	'test/fixtures/agent-screens/claude-341-ask-multi.transcript.jsonl',
+	'utf8',
+);
+const [firstCall] = transcript.split('\n');
+
+const recordedReport = (screen: string, jsonl: string) =>
+	recordedReportOf('STA-1', screen, jsonl);
+
+function recordedRelay(screen: string, jsonl: string): QuestionRelay {
+	return {
+		...relayOf('STA-1', screen),
+		...relayedPrompt(recordedReport(screen, jsonl))!,
+	};
+}
+
+test('a relay of a recorded prompt is known by its call, on any step of its dialog', () => {
+	const steps = [
+		'claude-341-ask-multi',
+		'claude-341-ask-tab2',
+		'claude-341-ask-review',
+	];
+	for (const made of steps) {
+		const relay = recordedRelay(fixture(made), firstCall!);
+		expect(relay.fingerprint).toBe(
+			JSON.stringify(['call', 'toolu_014nezg6k5qCSqMLQFxtxGfC']),
+		);
+		for (const same of steps)
+			expect(
+				relayStatus(relay, recordedReport(fixture(same), firstCall!)),
+			).toBe('shows');
+		// Asked again under the same headers.
+		expect(
+			relayStatus(
+				relay,
+				recordedReport(fixture('claude-341-ask-multi-other'), transcript),
+			),
+		).toBe('gone');
+	}
+});
+
+test('a relay of a recorded prompt is told from its replacement on an unstyled capture, which marks no tab', () => {
+	const plain = (name: string) => stripVTControlCharacters(fixture(name));
+	const relay = recordedRelay(plain('claude-341-ask-tab2'), firstCall!);
+	for (const same of [
+		'claude-341-ask-multi',
+		'claude-341-ask-tab2',
+		'claude-341-ask-review',
+	])
+		expect(relayStatus(relay, recordedReport(plain(same), firstCall!))).toBe(
+			'shows',
+		);
+	expect(
+		relayStatus(
+			relay,
+			recordedReport(plain('claude-341-ask-multi-other'), transcript),
+		),
+	).toBe('gone');
+});
+
+test('a relay of a recorded prompt still shows when the chef goes back to a tab they answered, which ticks their pick', () => {
+	const questions = (['tab0', 'tab1'] as const).map((tab, index) => {
+		const {question, options} = reportOf(
+			'STA-1',
+			fixture(`claude-341-ask-revisit-${tab}-fresh`),
+		).question!;
+		return {
+			header: ['Reviewers', 'Effort'][index]!,
+			question,
+			options: options.map(({label}) => ({label})),
+			multiSelect: false,
+			other: true,
+		};
+	});
+	const recorded = (screen: string): AgentStateReport => {
+		const report = reportOf('STA-1', screen);
+		return {
+			...report,
+			prompt: mergePrompt(report, {
+				kind: 'prompt',
+				prompt: {
+					kind: 'question',
+					source: {kind: 'structured', from: 'claude-hook', id: 'toolu_1'},
+					questions,
+				},
+			}),
+		};
+	};
+
+	const relay = {
+		...relayOf('STA-1', fixture('claude-341-ask-revisit-tab0-fresh')),
+		...relayedPrompt(recorded(fixture('claude-341-ask-revisit-tab0-fresh')))!,
+	};
+	for (const revisited of ['tab0', 'tab1'])
+		expect(
+			relayStatus(
+				relay,
+				recorded(fixture(`claude-341-ask-revisit-${revisited}`)),
+			),
+		).toBe('shows');
+});
+
+test("a multi-question relay made from the screen alone isn't ended by the chef moving between tabs", () => {
+	const relay = relayOf('STA-1', fixture('claude-341-ask-multi'));
+	for (const shown of ['claude-341-ask-tab2', 'claude-341-ask-review'])
+		expect(relayStatus(relay, reportOf('STA-1', fixture(shown)))).toBe('shows');
+});
+
+test("a relay made from the screen can't be compared with a prompt later read from the agent's record", () => {
+	const relay = relayOf('STA-1', fixture('claude-341-ask-multi'));
+	expect(
+		relayStatus(
+			relay,
+			recordedReport(fixture('claude-341-ask-multi'), firstCall!),
+		),
+	).toBe('unknown');
+});
+
+test('a relay of a recorded question asks the question on screen as its agent worded it, or the first on the review step', () => {
+	expect(
+		relayedPrompt(recordedReport(fixture('claude-341-ask-tab2'), firstCall!))!
+			.question,
+	).toBe('Effort level for /code-review on this ~100-line change?');
+	expect(
+		relayedPrompt(recordedReport(fixture('claude-341-ask-review'), firstCall!))!
+			.question,
+	).toMatch(/^The STE-114 commit/);
+});
+
+test("the chef's answer to a 2.1.341 question is found in the transcript", () => {
+	const relay = relayOf('STA-1', fixture('claude-341-ask-one-80'));
+	const jsonl = JSON.stringify({
+		timestamp: '2026-12-02T12:01:00.000Z',
+		toolUseResult: {
+			questions: [],
+			answers: {
+				'/code-review (important): when `acli jira workitem create` fails for real (bad --type, auth, validation), `find_recent_jira_issue` still adopts any issue you filed in the project in the last 10 minutes with the identical title. Fix it now?':
+					'Keep as is',
+			},
+		},
+	});
+	expect(answerInClaudeTranscript(jsonl, relay)).toStrictEqual({
+		kind: 'answered',
+		text: 'Keep as is',
+	});
 });
 
 storeTest(
@@ -198,6 +354,8 @@ storeTest(
 			'STA-1',
 			'STA-3',
 		]);
+		await store.deleteRelays(['STA-3']);
+		expect(store.group('r2').map(row => row.key)).toStrictEqual(['STA-1']);
 		await store.deleteGroups(['r2']);
 		expect(store.list().map(row => row.key)).toStrictEqual(['STA-2']);
 		expect(store.get('STA-2')).toStrictEqual({

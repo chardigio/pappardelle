@@ -571,6 +571,7 @@ mkdir -p "$WORKTREE_PATH9" "$CODEX_HOME"
 touch "$CODEX_HOME/.zshrc"
 cat > "$SHIM_DIR/codex" <<SHIM
 #!/bin/bash
+[[ "\$1" == app-server ]] && exit 1
 printf '%s\n' "\$*" >> "$ARGV_LOG9"
 exit 0
 SHIM
@@ -609,6 +610,7 @@ ARGV_LOG10="$TMPDIR_ROOT/codex-argv-10.log"
 mkdir -p "$WORKTREE_PATH10"
 cat > "$SHIM_DIR/codex" <<SHIM
 #!/bin/bash
+[[ "\$1" == app-server ]] && exit 1
 printf '%s\n' "\$*" >> "$ARGV_LOG10"
 exit 0
 SHIM
@@ -630,6 +632,60 @@ tmux -L "$SHIM_SOCKET10" kill-server 2>/dev/null || true
 
 # ==========================================================================
 
+# A Codex agent is attached to its app-server daemon, started first in the
+# agent's CODEX_HOME, ahead of every other flag and the resume subcommand. The
+# cases above, whose daemon fails to start, launch Codex as before.
+section "codex agent attaches to the daemon it started"
+ISSUE_KEY_DAEMON="${TEST_PREFIX}-1060"
+WORKTREE_PATH_DAEMON="$TMPDIR_ROOT/worktree-daemon"
+ARGV_LOG_DAEMON="$TMPDIR_ROOT/codex-argv-daemon.log"
+DAEMON_LOG="$TMPDIR_ROOT/codex-daemon.log"
+mkdir -p "$WORKTREE_PATH_DAEMON"
+cat > "$SHIM_DIR/codex" <<SHIM
+#!/bin/bash
+if [[ "\$1" == app-server ]]; then
+    printf '%s home=%s\n' "\$*" "\$CODEX_HOME" >> "$DAEMON_LOG"
+    exit 0
+fi
+printf '<%s>' "\$@" >> "$ARGV_LOG_DAEMON"
+printf '\n' >> "$ARGV_LOG_DAEMON"
+exit 0
+SHIM
+chmod +x "$SHIM_DIR/codex"
+
+SHIM_SOCKET_DAEMON="pappardelle_inner_shim_daemon_$$"
+PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET_DAEMON" \
+    start_session \
+    --issue-key "$ISSUE_KEY_DAEMON" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH_DAEMON" \
+    --agent-command codex --agent-args "--yolo" --agent-resume-args "resume abc" --agent-is-claude false \
+    --agent-env "CODEX_HOME=$TMPDIR_ROOT/space-codex-home" \
+    2>/dev/null
+
+wait_until test -s "$ARGV_LOG_DAEMON" || true
+assert_eq "the daemon starts in the agent's CODEX_HOME" \
+    "app-server daemon start home=$TMPDIR_ROOT/space-codex-home" \
+    "$(cat "$DAEMON_LOG" 2>/dev/null)"
+assert_eq "codex attaches to the daemon's socket before its args and resume" \
+    "<--remote><unix://$TMPDIR_ROOT/space-codex-home/app-server-control/app-server-control.sock><--yolo><resume><abc>" \
+    "$(head -1 "$ARGV_LOG_DAEMON" 2>/dev/null || echo "")"
+tmux -L "$SHIM_SOCKET_DAEMON" kill-server 2>/dev/null || true
+
+section "other agents start no codex daemon"
+ISSUE_KEY_NO_DAEMON="${TEST_PREFIX}-1070"
+WORKTREE_PATH_NO_DAEMON="$TMPDIR_ROOT/worktree-no-daemon"
+mkdir -p "$WORKTREE_PATH_NO_DAEMON"
+: > "$DAEMON_LOG"
+SHIM_SOCKET_NO_DAEMON="pappardelle_inner_shim_no_daemon_$$"
+PATH="$SHIM_DIR:$PATH" HOME="$CODEX_HOME" PAPPARDELLE_TMUX_SOCKET="$SHIM_SOCKET_NO_DAEMON" \
+    start_session \
+    --issue-key "$ISSUE_KEY_NO_DAEMON" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH_NO_DAEMON" \
+    2>/dev/null
+wait_until grep -qF -- "$ISSUE_KEY_NO_DAEMON" "$CLAUDE_SHIM_LOG" || true
+assert_eq "a claude launch leaves codex alone" "" "$(cat "$DAEMON_LOG")"
+tmux -L "$SHIM_SOCKET_NO_DAEMON" kill-server 2>/dev/null || true
+
+# ==========================================================================
+
 # The agent profile's model/effort flags arrive rendered and quoted by
 # resolve-agent-config.sh. They must reach the agent as separate literal
 # arguments, ahead of codex's `resume` subcommand.
@@ -640,6 +696,7 @@ ARGV_LOG_LF="$TMPDIR_ROOT/codex-argv-launch-flags.log"
 mkdir -p "$WORKTREE_PATH_LF"
 cat > "$SHIM_DIR/codex" <<SHIM
 #!/bin/bash
+[[ "\$1" == app-server ]] && exit 1
 printf '<%s>' "\$@" >> "$ARGV_LOG_LF"
 printf '\n' >> "$ARGV_LOG_LF"
 exit 0
@@ -836,6 +893,7 @@ ARGV_LOG15="$TMPDIR_ROOT/codex-argv-15.log"
 mkdir -p "$WORKTREE_PATH15"
 cat > "$SHIM_DIR/codex" <<SHIM
 #!/bin/bash
+[[ "\$1" == app-server ]] && exit 1
 printf '%s\n' "\$*" >> "$ARGV_LOG15"
 exit 0
 SHIM
@@ -887,11 +945,13 @@ tmux -L "$SHIM_SOCKET16" kill-server 2>/dev/null || true
 # ==========================================================================
 
 # Each run of a shim agent logs its argv as one line; a run whose args hold
-# RESUME_FAIL exits 1, so the chain falls through to the fresh launch.
+# RESUME_FAIL exits 1, so the chain falls through to the fresh launch. A codex
+# daemon start fails, so codex launches without one.
 make_argv_shim() {
     local name="$1" log="$2"
     cat > "$SHIM_DIR/$name" <<SHIM
 #!/bin/bash
+[[ "\$1" == app-server ]] && exit 1
 [[ \$# -gt 0 ]] && printf '<%s>' "\$@" >> "$log"
 printf '\n' >> "$log"
 [[ "\$*" == *RESUME_FAIL* ]] && exit 1

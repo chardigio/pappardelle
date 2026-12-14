@@ -1,0 +1,45 @@
+
+[91m ▐[40m▛███▛█[39m[49m   [1mClaude Code[0m [2m[37mv2.1.341[0m
+
+
+
+
+[37m[100m❯ [97mCall AskUserQuestion once with one question, header "Stale match", question: "/code-review (important): when [94macli [39m
+  [94mjira workitem create[97m fails for real (bad --type, auth, validation), [94mfind_recent_jira_issue[97m still adopts any issue you[39m
+  [97mfiled in the project in the last 10 minutes with the identical title. Fix it now?", options "Keep as is" and [39m
+  [97m"Snapshot before create" with one-sentence descriptions. Do nothing else.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0;2m[37m · [0mStale match
+
+  [2m│[0m /code-review (important): when `acli jira workitem create` fails for real (bad --type, auth, validation),
+  [2m│[0m `find_recent_jira_issue` still adopts any issue you filed in the project in the last 10 minutes with the identical
+  [2m│[0m title. Fix it now?
+  [94m❯[39m [2m[37m1.[0m [94mKeep as is[39m
+       [2m[37mLeave the 10-minute title match in place and accept that a real create failure can adopt an older issue with [0m
+       [2m[37mthe same title.[0m
+    [2m[37m2.[0m Snapshot before create
+       [2m[37mRecord the matching issue keys before calling create, and only adopt an issue that wasn't in that snapshot.[0m
+    [2m[37m3. [0m[37mType something else[39m
+
+  [2m[37m↑/↓ to navigate · enter to select · esc to cancel[0m

@@ -39,6 +39,13 @@ if _agent_session_spec and _agent_session_spec.loader:
 else:
     raise ImportError("Could not load agent_session")
 
+_pending_calls_spec = importlib.util.spec_from_file_location("pending_calls", Path(__file__).parent / "pending_calls.py")
+if _pending_calls_spec and _pending_calls_spec.loader:
+    pending_calls = importlib.util.module_from_spec(_pending_calls_spec)
+    _pending_calls_spec.loader.exec_module(pending_calls)
+else:
+    raise ImportError("Could not load pending_calls")
+
 
 def send_status(path: str, state: dict[str, Any]) -> bool:
     """Send one hook event to the status daemon. True when it was sent."""
@@ -114,7 +121,6 @@ def update_status(
     session_id: Optional[str] = None,
     event: Optional[str] = None,
     cwd: Optional[str] = None,
-    pending_files: Optional[list[str]] = None,
     workspace: Optional[str] = None,
 ) -> None:
     workspace = workspace or get_workspace_name(cwd)
@@ -134,46 +140,30 @@ def update_status(
         state["event"] = event
     if cwd:
         state["cwd"] = cwd
-    if pending_files:
-        state["pendingFiles"] = pending_files
 
     send_status(status_socket_path(), state)
 
 
-FILE_TOOLS = {"Edit", "MultiEdit", "Write", "Read", "NotebookEdit"}
-
-
-def pending_dir(workspace: str) -> Path:
-    return hook_scratch_dir() / "pending-files" / workspace
-
-
-def track_pending_file(input_data: dict[str, Any], workspace: str) -> Optional[list[str]]:
-    """Keep the files of the file-tool calls that haven't finished yet.
-
-    A permission prompt's Notification doesn't say which file it is for, so
-    the supervisor that answers it matches the file name on screen against
-    these. One entry per call, so parallel calls never write the same file.
-    """
+def track_pending_call(input_data: dict[str, Any], workspace: str) -> None:
+    """Keep the calls that haven't finished, for the supervisor to tell which
+    one a permission prompt is for."""
     event = input_data.get("hook_event_name")
-    directory = pending_dir(workspace)
+    directory = pending_calls.pending_calls_dir(hook_scratch_dir(), workspace)
     call = str(input_data.get("tool_use_id") or "")
-    if event == "PreToolUse" and input_data.get("tool_name") in FILE_TOOLS and call:
-        tool_input = input_data.get("tool_input")
-        target = None
-        if isinstance(tool_input, dict):
-            target = tool_input.get("file_path") or tool_input.get("notebook_path")
-        if isinstance(target, str) and target:
-            directory.mkdir(parents=True, exist_ok=True)
-            (directory / call).write_text(os.path.normpath(os.path.join(input_data.get("cwd") or "/", target)))
+    if event == "PreToolUse" and call:
+        pending_calls.record_call(
+            directory,
+            call,
+            str(input_data.get("tool_name") or ""),
+            input_data.get("tool_input"),
+            input_data.get("cwd"),
+            int(datetime.now().timestamp() * 1000),
+        )
     elif event in ("PostToolUse", "PostToolUseFailure") and call:
-        (directory / call).unlink(missing_ok=True)
+        pending_calls.finish_call(directory, call)
     # Not on Stop: background subagents keep calling tools after the main turn ends.
-    elif event in ("UserPromptSubmit", "SessionStart", "SessionEnd") and directory.exists():
-        for entry in directory.iterdir():
-            entry.unlink(missing_ok=True)
-    elif event == "Notification" and input_data.get("notification_type") == "permission_prompt" and directory.exists():
-        return sorted({entry.read_text() for entry in directory.iterdir()})
-    return None
+    elif event in ("UserPromptSubmit", "SessionStart", "SessionEnd"):
+        pending_calls.clear_calls(directory)
 
 
 PERMISSION_PROMPT_TOOL = re.compile(r"permission to use (\S+)")
@@ -231,7 +221,7 @@ def main() -> None:
         elif hook_event == "SubagentStop":
             # Claude's own helper agents stop with no agent_type, often while
             # a permission prompt is up; reporting that would replace the
-            # prompt's record, which the supervisor reads its file from.
+            # prompt's record.
             if not input_data.get("agent_type"):
                 sys.exit(0)
             status = "waiting_for_input"
@@ -260,16 +250,15 @@ def main() -> None:
     session_id = input_data.get("session_id", os.environ.get("CLAUDE_SESSION_ID"))
     event_name = input_data.get("hook_event_name")
     cwd = input_data.get("cwd")
-    pending_files = None
     workspace = get_workspace_name(cwd)
     if workspace is not None:
         try:
-            pending_files = track_pending_file(input_data, workspace)
+            track_pending_call(input_data, workspace)
         except OSError as e:
-            log_debug(f"Tracking pending files failed: {e}")
+            log_debug(f"Tracking pending calls failed: {e}")
     log_debug(f"Setting status to: {status} (tool={tool_name})")
     if workspace is not None:
-        update_status(status, tool_name, session_id, event_name, cwd, pending_files, workspace)
+        update_status(status, tool_name, session_id, event_name, cwd, workspace)
 
     # Exit successfully
     sys.exit(0)

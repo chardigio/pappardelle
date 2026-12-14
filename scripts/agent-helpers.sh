@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Shared shell helpers for agent command detection.
 
-# Match unwrappedCommandWord / isAgyCommand in source/config-launch-flags.ts:
-# strip leading VAR=VAL assignments and `env` wrappers so profiles such as
-# `env FOO=1 agy` are recognized alongside bare `agy`.
-is_agy_command() {
+# Match commandName in source/config-launch-flags.ts: strip leading VAR=VAL
+# assignments and `env` wrappers so profiles such as `env FOO=1 agy` are
+# recognized alongside bare `agy`. Prints the command's basename.
+agent_command_name() {
     local -a tokens
     local i=0 in_env=0 token base
     read -ra tokens <<< "$1"
@@ -27,8 +27,15 @@ is_agy_command() {
             i=$((i + 1))
             continue
         fi
-        [[ "$base" == "agy" ]]
+        printf '%s\n' "$base"
         return
     done
-    return 1
+}
+
+is_agy_command() {
+    [[ "$(agent_command_name "$1")" == "agy" ]]
+}
+
+is_codex_command() {
+    [[ "$(agent_command_name "$1")" == "codex" ]]
 }

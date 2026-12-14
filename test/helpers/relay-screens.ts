@@ -1,4 +1,13 @@
 import {parseAgentScreen} from '../../source/agent-screen.ts';
+import {
+	claudeCallPrompt,
+	unfinishedCalls,
+} from '../../source/claude-prompts.ts';
+import {
+	mergePrompt,
+	newestShown,
+	promptFromScreen,
+} from '../../source/pending-prompt.ts';
 import type {AgentState, AgentStateReport} from '../../source/agent-state.ts';
 
 /** A Claude AskUserQuestion dialog as Claude draws it. */
@@ -46,8 +55,9 @@ export function reportOf(
 	screen: string,
 	state?: AgentState,
 ): AgentStateReport {
+	// A fixture captured with its styles tells which tab is shown.
 	const parsed = parseAgentScreen(screen, new Date(2026, 11, 2, 12), {
-		styled: false,
+		styled: screen.includes('\u001B['),
 	});
 	return {
 		key,
@@ -62,10 +72,32 @@ export function reportOf(
 		status: null,
 		permission: parsed.permission,
 		question: parsed.question,
+		prompt: promptFromScreen(parsed, 'no agent on record'),
 		usageLimit: null,
 		codexDialog: null,
 		agyDialog: null,
 		composer: null,
 		screen,
 	};
+}
+
+/**
+ * What `state` reports for a Claude space showing `screen`, with the calls
+ * its transcript `jsonl` holds unanswered on record.
+ */
+export function recordedReportOf(
+	key: string,
+	screen: string,
+	jsonl: string,
+): AgentStateReport {
+	const report = reportOf(key, screen);
+	const shown = {permission: report.permission, question: report.question};
+	const lookup = newestShown(
+		unfinishedCalls(jsonl).map(call => ({
+			prompt: claudeCallPrompt(call, 'claude-transcript'),
+			at: call.at,
+		})),
+		shown,
+	);
+	return {...report, prompt: mergePrompt(shown, lookup)};
 }

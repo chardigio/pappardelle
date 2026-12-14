@@ -1,0 +1,17 @@
+{
+	"session_id": "02ff2e2b-f295-4341-8a19-6ef3ebeaab1a",
+	"transcript_path": "/Users/someone/.claude/projects/-Users-someone-project/02ff2e2b-f295-4341-8a19-6ef3ebeaab1a.jsonl",
+	"cwd": "/Users/someone/project",
+	"prompt_id": "3023265a-7652-452d-b613-623b02ad361c",
+	"model": "claude-sonnet-5-5",
+	"context_window": {
+		"context_window_size": 1000000
+	},
+	"hook_event_name": "PreToolUse",
+	"tool_name": "ExitPlanMode",
+	"tool_input": {
+		"plan": "# Plan\n\n## Context\nUser wants an empty `g.txt` in the repo root.\n\n## Steps\n1. Run `touch g.txt`\n\n## Verification\n`ls g.txt`\n",
+		"planFilePath": "/Users/someone/.claude/plans/plan-run-touch-g-txt-inherited-hoare.md"
+	},
+	"tool_use_id": "toolu_01WYizSQUKT2rAEso3J92vcM"
+}

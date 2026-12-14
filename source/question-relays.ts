@@ -7,6 +7,8 @@
 import {randomUUID} from 'node:crypto';
 import type {AgentStateReport} from './agent-state.ts';
 import type {QuestionDialog} from './agent-screen.ts';
+import type {RelayAnswer} from './agent-prompts.ts';
+import {flat, unwrapped, type PendingPrompt} from './pending-prompt.ts';
 
 /**
  * How a relayed prompt ended in its space: `closed` by the chef there (the
@@ -66,6 +68,8 @@ export interface QuestionRelayDao {
 	list(): QuestionRelay[];
 	/** Deletes every relay of these groups. */
 	deleteGroups(groups: readonly string[]): Promise<void>;
+	/** Deletes the relays of these spaces. */
+	deleteRelays(keys: readonly string[]): Promise<void>;
 }
 
 /**
@@ -89,11 +93,6 @@ export function relayHeader(key: string): string {
 	return key.slice(key.lastIndexOf('-') + 1);
 }
 
-const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
-
-/** No whitespace: a pane's width moves wraps, and text across fields. */
-export const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
-
 /** How every note Pappardelle types into the sous-chef starts. */
 export const FROM_PAPPARDELLE = '[from pappardelle]';
 
@@ -101,28 +100,78 @@ export const FROM_PAPPARDELLE = '[from pappardelle]';
  * Each row a person picks, label and description together: where a long
  * label wraps into the description depends on the pane's width.
  */
-function choices(question: QuestionDialog): string[] {
-	return question.options
-		.filter(option => option.number !== question.textOption?.number)
-		.map(option => unwrapped(`${option.label}${option.description ?? ''}`));
+function choices(
+	options: ReadonlyArray<{label: string; description?: string}>,
+): string[] {
+	return options.map(option =>
+		unwrapped(`${option.label}${option.description ?? ''}`),
+	);
+}
+
+function shownChoices(question: QuestionDialog): string[] {
+	return choices(
+		question.options.filter(
+			option => option.number !== question.textOption?.number,
+		),
+	);
+}
+
+/** The question a relay asks the chef for a prompt its agent recorded. */
+function recordedQuestion(
+	prompt: PendingPrompt,
+	report: AgentStateReport,
+): string {
+	switch (prompt.kind) {
+		case 'question': {
+			const shown = report.question
+				? unwrapped(report.question.question)
+				: null;
+			const asked =
+				prompt.questions.find(
+					question => unwrapped(question.question) === shown,
+				) ?? prompt.questions[0];
+			return flat(asked?.question ?? '');
+		}
+
+		case 'plan_approval': {
+			return flat(report.permission?.question ?? 'Approve the plan?');
+		}
+
+		case 'approval': {
+			return flat(report.permission?.question ?? `Allow ${prompt.tool}?`);
+		}
+	}
 }
 
 /**
- * What a space shows that the sous-chef can relay, or null. A permission
- * prompt cut off at the top can't be told from the next one.
+ * What a space shows that the sous-chef can relay, or null. A prompt its
+ * agent recorded is known by its id, so another under the same headers reads
+ * as gone. A permission prompt cut off at the top can't be told from the
+ * next one.
  */
 export function relayedPrompt(report: AgentStateReport): RelayedPrompt | null {
-	const {question, permission} = report;
+	const {question, permission, prompt} = report;
+	if (report.state !== 'question' && report.state !== 'permission') return null;
+	if (prompt?.source.kind === 'structured')
+		return {
+			fingerprint: JSON.stringify(['call', prompt.source.id]),
+			question: recordedQuestion(prompt, report),
+		};
+
 	if (report.state === 'question' && question) {
 		const tabs = question.tabs.map(tab => flat(tab));
+		const several = tabs.length > 1;
 		return {
 			// The current question of a multi-question dialog changes as the
 			// chef moves between its tabs; the tabs don't.
-			fingerprint: JSON.stringify(
-				tabs.length > 1
-					? ['question', tabs]
-					: ['question', tabs, unwrapped(question.question), choices(question)],
-			),
+			fingerprint: several
+				? JSON.stringify(['question', tabs])
+				: JSON.stringify([
+						'question',
+						tabs,
+						unwrapped(question.question),
+						shownChoices(question),
+					]),
 			question: flat(question.question),
 		};
 	}
@@ -146,15 +195,25 @@ export function relayedPrompt(report: AgentStateReport): RelayedPrompt | null {
 
 export type PromptStatus = 'shows' | 'gone' | 'exited' | 'unknown';
 
+const byCall = (fingerprint: string) => fingerprint.startsWith('["call",');
+
 /** Whether a space still shows the prompt that was relayed. */
 export function relayStatus(
-	relay: RelayedPrompt,
+	relay: Pick<QuestionRelay, 'fingerprint'>,
 	report: AgentStateReport,
 ): PromptStatus {
 	if (report.state === 'exited' || report.state === 'no_session')
 		return 'exited';
 	const shown = relayedPrompt(report);
-	if (shown) return shown.fingerprint === relay.fingerprint ? 'shows' : 'gone';
+	if (shown) {
+		if (shown.fingerprint === relay.fingerprint) return 'shows';
+		// One read from the agent's record and one from the screen can't be
+		// compared.
+		return byCall(shown.fingerprint) === byCall(relay.fingerprint)
+			? 'gone'
+			: 'unknown';
+	}
+
 	// Blocked on a prompt the screen didn't parse, or one cut off at the top.
 	if (report.state === 'question' || report.state === 'permission')
 		return 'unknown';
@@ -167,10 +226,10 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
 	new Set(a).size === new Set(b).size && a.every(item => b.includes(item));
 
 /**
- * Whether main's agent shows the sous-chef's dialog for this group. A
- * dialog of several questions is told by its tab headers, which `relay`
- * handed out; a dialog of one by its header and its question. `typing`: the
- * chef is writing in its free-text row.
+ * Whether main's agent shows the sous-chef's dialog for this group, told by
+ * its tab headers, which `relay` handed out: the sous-chef words its
+ * questions its own way. An agy dialog draws no tabs, so it is told by the
+ * space's question. `typing`: the chef is writing in its free-text row.
  */
 export function relayDialog(
 	relays: readonly QuestionRelay[],
@@ -183,12 +242,9 @@ export function relayDialog(
 	const headers = relays.map(relay => relay.header);
 	const [only] = relays;
 	const matches =
-		tabs.length > 1
-			? // A space asking several questions is relayed as several, each
-				// under its header.
-				sameSet(tabs, headers)
+		tabs.length > 0
+			? sameSet(tabs, headers)
 			: relays.length === 1 &&
-				tabs.every(tab => tab === only!.header) &&
 				unwrapped(question.question).includes(unwrapped(only!.question));
 	if (!matches) return 'none';
 	const row = question.textOption;
@@ -199,61 +255,19 @@ export function relayDialog(
 export function relayEnding(
 	relay: QuestionRelay,
 	outcome: RelayOutcome,
-	answer: string | null,
+	answer: RelayAnswer,
 ): string {
 	if (outcome === 'exited') return `${relay.key}'s agent exited`;
-	return answer === null
-		? `${relay.key} closed in the space`
-		: `${relay.key} answered in the space: ${answer}`;
+	if (answer.kind === 'answered')
+		return `${relay.key} answered in the space: ${answer.text}`;
+	return answer.kind === 'declined'
+		? `${relay.key} declined in the space`
+		: `${relay.key}'s prompt ended in the space`;
 }
 
 /** The message main's agent gets once its dialog was dismissed. */
 export function relayNote(endings: readonly string[]): string {
 	return `${FROM_PAPPARDELLE} ${endings.join('. ')}. Your question was dismissed; don't answer ${endings.length === 1 ? 'it' : 'them'} again`;
-}
-
-/**
- * What the chef chose in a relayed Claude question, from the space's
- * transcript: the last AskUserQuestion answers given after the relay that
- * include its question. Several questions read as `"question"="answer"`
- * pairs, as Claude reports them.
- */
-export function answerInTranscript(
-	jsonl: string,
-	relay: Pick<QuestionRelay, 'question' | 'createdAt'>,
-): string | null {
-	const after = Date.parse(relay.createdAt);
-	let found: string | null = null;
-	for (const line of jsonl.split('\n')) {
-		if (!line.includes('"answers"')) continue;
-		let entry: {timestamp?: unknown; toolUseResult?: {answers?: unknown}};
-		try {
-			entry = JSON.parse(line) as typeof entry;
-		} catch {
-			continue;
-		}
-
-		const answers = entry.toolUseResult?.answers;
-		if (
-			typeof entry.timestamp !== 'string' ||
-			Date.parse(entry.timestamp) < after ||
-			!answers ||
-			typeof answers !== 'object'
-		)
-			continue;
-		const pairs = Object.entries(answers as Record<string, unknown>).map(
-			([question, answer]) => [flat(question), String(answer)] as const,
-		);
-		if (!pairs.some(([question]) => question === relay.question)) continue;
-		found =
-			pairs.length === 1
-				? pairs[0]![1]
-				: pairs
-						.map(([question, answer]) => `"${question}"="${answer}"`)
-						.join(', ');
-	}
-
-	return found;
 }
 
 /** Whether a relay no longer stands for anything the sous-chef is about to do. */

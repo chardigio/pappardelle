@@ -4,12 +4,42 @@
 			{
 				"type": "command",
 				"command": "python3 hooks/record-agent-session.py"
+			},
+			{
+				"type": "command",
+				"command": "python3 hooks/record-pending-call.py"
 			}
 		],
 		"PreInvocation": [
 			{
 				"type": "command",
 				"command": "python3 hooks/record-agent-session.py"
+			},
+			{
+				"type": "command",
+				"command": "python3 hooks/record-pending-call.py"
+			}
+		],
+		"PreToolUse": [
+			{
+				"matcher": "*",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 hooks/record-pending-call.py"
+					}
+				]
+			}
+		],
+		"PostToolUse": [
+			{
+				"matcher": "*",
+				"hooks": [
+					{
+						"type": "command",
+						"command": "python3 hooks/record-pending-call.py"
+					}
+				]
 			}
 		]
 	}

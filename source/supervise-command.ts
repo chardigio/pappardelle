@@ -45,13 +45,24 @@ import {
 	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
+	type AnswerDecision,
 	type CheckRequest,
 	type HoldPlan,
 } from './answer-decision.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 
 import type {ClassifierVerdict} from './approve-classifier.ts';
-import type {ClaudeSessionState, StoredClaudeStatus} from './claude-status.ts';
+import type {
+	AgentPrompts,
+	PromptReply,
+	QuestionAnswer,
+	RelayAnswer,
+} from './agent-prompts.ts';
+import {
+	answersByApi,
+	sourceName,
+	type PendingPrompt,
+} from './pending-prompt.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
 	relayedPrompt,
@@ -91,7 +102,11 @@ import {
 	type ScheduleRequest,
 	type SuperviseCommand,
 } from './supervise-args.ts';
-import {recordSupervision, type SuperviseEntry} from './supervise-log.ts';
+import {
+	recordSupervision,
+	type ActionEntry,
+	type SuperviseEntry,
+} from './supervise-log.ts';
 import {
 	describeHold,
 	describeJob,
@@ -130,8 +145,8 @@ export type SuperviseDeps = {
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
 	readHook: AgentStateDeps['readHook'];
-	/** The whole record the hook last wrote, with the prompt's file and cwd. */
-	readHookState: (hookKey: string) => Promise<StoredClaudeStatus>;
+	/** Where a space's agent answers for the prompt it is blocked on. */
+	prompts: (key: string) => Promise<AgentPrompts>;
 	/** On-demand `agy -p /quota` lookup, called only for `state` on a limit notice without reset time, `--after-limit`, or `fire` of an `after_limit` job. */
 	readAgyQuota?: (
 		key: string,
@@ -181,8 +196,6 @@ export type SuperviseDeps = {
 	newRelayGroup: () => string;
 	/** Starts the detached process that follows a relay group. */
 	spawnRelayWatch: (group: string) => void;
-	/** What the chef chose in a relayed space, when its transcript shows it. */
-	relayAnswer: (relay: QuestionRelay) => Promise<string | null>;
 	timers: () => TimerBackend;
 	/**
 	 * Per-space lock around `answer` and `state --tabs`, so concurrent calls to
@@ -278,6 +291,7 @@ async function readState(
 		now: deps.now,
 		hookKey: await deps.hookKey(key),
 		readHook: deps.readHook,
+		prompts: await deps.prompts(key),
 	};
 	const read = await readAgentState(key, stateDeps);
 	if (read.kind === 'unavailable') return read;
@@ -486,6 +500,7 @@ function describeChange(report: AgentStateReport, from: AgentState | null) {
 	const change: SpaceChange = {key: report.key, from, to: report.state};
 	if (report.permission)
 		change.permission = watchedPermission(report.permission);
+	if (report.prompt) change.prompt = report.prompt;
 	if (report.question) {
 		const {tabs, question, multiSelect, options, textOption} = report.question;
 		change.question = {
@@ -936,48 +951,6 @@ async function settlesOn(
 	return null;
 }
 
-// Claude reports a permission prompt several seconds after drawing it.
-const HOOK_REPORT_MS = 10_000;
-
-/**
- * The hook's record of the prompt that is up, or null when Claude hasn't
- * reported it. Only a Claude prompt being approved is waited for: Codex and
- * agy have no hook, and a No or a forced press doesn't read it.
- */
-async function promptHook(
-	key: string,
-	report: AgentStateReport,
-	command: Extract<SuperviseCommand, {verb: 'answer'}>,
-	deps: SuperviseDeps,
-): Promise<ClaudeSessionState | null> {
-	if (
-		report.permission?.source === 'agy' ||
-		report.permission?.kind === 'plan_approval' ||
-		report.app === 'antigravity'
-	) {
-		return null;
-	}
-
-	const approving =
-		report.permission?.choose === 'digit' &&
-		!command.force &&
-		command.keys.length === 0 &&
-		report.permission.options.find(
-			option => option.number === command.options[0],
-		)?.kind === 'approve_once';
-	for (let waited = 0; ; waited += ANSWER_POLL_MS) {
-		const stored = await deps.readHookState(await deps.hookKey(key));
-		if (
-			stored.kind === 'state' &&
-			stored.state.status === 'waiting_for_approval' &&
-			stored.state.event === 'Notification'
-		)
-			return stored.state;
-		if (!approving || waited >= HOOK_REPORT_MS) return null;
-		await deps.sleep(ANSWER_POLL_MS);
-	}
-}
-
 /**
  * Agy's inline subagent banner offers `ctrl+k approve · alt+j manage` with no
  * direct deny key. Denying opens the manage view (`openKeys`), verifies both
@@ -1310,7 +1283,10 @@ async function claimRelay(
 		const told: RelayState = {kind: 'resolved', outcome: ended, told: true};
 		if (!(await store.transition(relay, told)))
 			return claimRelay(key, before, deps);
-		const answer = ended === 'closed' ? await deps.relayAnswer(relay) : null;
+		const answer: RelayAnswer =
+			ended === 'closed'
+				? await relayAnswer(relay, deps)
+				: {kind: 'unrecorded'};
 		const another = relayedPrompt(before)
 			? `. ${key} now shows another prompt: read it with space_state and relay it anew`
 			: '';
@@ -1347,6 +1323,15 @@ async function releaseRelay(
 				? {kind: 'open'}
 				: {kind: 'answered'},
 		);
+}
+
+/** What the chef chose in a relayed space, when its agent recorded it. */
+async function relayAnswer(
+	relay: QuestionRelay,
+	deps: SuperviseDeps,
+): Promise<RelayAnswer> {
+	const prompts = await deps.prompts(relay.key);
+	return prompts.answer(relay);
 }
 
 async function relayQuestions(
@@ -1387,11 +1372,19 @@ async function relayQuestions(
 	}
 
 	const store = deps.relays();
-	const expired = store
-		.list()
+	const stored = store.list();
+	const expired = stored
 		.filter(relay => relayExpired(relay, deps.now()))
 		.map(relay => relay.group);
 	await store.deleteGroups([...new Set(expired)]);
+	// An older relay under one of these headers would take the new dialog for
+	// its group's own. Its siblings stay, so a late answer to them is still
+	// refused.
+	await store.deleteRelays(
+		stored
+			.filter(relay => headers.includes(relay.header))
+			.map(relay => relay.key),
+	);
 	await store.save(relays);
 	deps.spawnRelayWatch(group);
 	for (const relay of relays) {
@@ -1425,7 +1418,7 @@ function relayWatchDeps(group: string, deps: SuperviseDeps): RelayWatchDeps {
 		pressEscapeOnMain: async () =>
 			deps.sendKeys(MAIN_WORKTREE_KEY, [named('Escape')]),
 		sendToMain: async text => deps.send(MAIN_WORKTREE_KEY, text),
-		answerOf: async relay => deps.relayAnswer(relay),
+		answerOf: async relay => relayAnswer(relay, deps),
 		log(entry) {
 			(deps.log ?? recordSupervision)(
 				deps.repo(),
@@ -1500,6 +1493,153 @@ function sousChefWakeDeps(
 	};
 }
 
+/** Sends a reply through the agent's own API, and says how it went. */
+async function replyThroughAgent(
+	key: string,
+	prompt: PendingPrompt,
+	reply: PromptReply,
+	entry: ActionEntry,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => void,
+): Promise<boolean> {
+	const prompts = await deps.prompts(key);
+	const through =
+		prompt.source.kind === 'structured' ? prompt.source.from : undefined;
+	const outcome = prompts.reply
+		? await prompts.reply(prompt, reply)
+		: ({
+				kind: 'refused',
+				reason: 'its agent takes answers only as keys',
+			} as const);
+	switch (outcome.kind) {
+		case 'replied': {
+			log({...entry, ...(through ? {through} : {})});
+			return true;
+		}
+
+		case 'changed': {
+			log({...entry, detail: 'the prompt changed before it was answered'});
+			deps.err(
+				`${key}'s prompt changed before it was answered; nothing was answered`,
+			);
+			return false;
+		}
+
+		case 'refused': {
+			deps.err(`${key}: ${outcome.reason}; nothing was answered`);
+			return false;
+		}
+
+		case 'unavailable': {
+			log({...entry, detail: `unavailable: ${outcome.reason}`});
+			deps.err(
+				`${outcome.reason}; nothing was answered in ${key}. Try again shortly`,
+			);
+			return false;
+		}
+	}
+}
+
+const throughName = (prompt: PendingPrompt) =>
+	prompt.source.kind === 'structured'
+		? sourceName(prompt.source.from)
+		: 'its agent';
+
+/**
+ * Every question of a prompt its agent takes answers to by API, answered at
+ * once: options by their number in each question's list.
+ */
+async function answerQuestionsByApi(
+	command: Extract<SuperviseCommand, {verb: 'answer'}>,
+	key: string,
+	before: AgentStateReport,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => void,
+): Promise<number> {
+	const {prompt} = before;
+	if (prompt?.kind !== 'question' || !answersByApi(prompt)) {
+		deps.err(
+			`--answers answers a question Codex or OpenCode keeps pending; ${key} is ${before.state}${prompt?.source.kind === 'screen' ? `, read from the screen (${prompt.source.because})` : ''}. Answer one question at a time with --option or --text`,
+		);
+		return 1;
+	}
+
+	const picks = command.answers ?? [
+		{options: command.options, text: command.text ?? null},
+	];
+	if (picks.length !== prompt.questions.length) {
+		deps.err(
+			`${key} asks ${prompt.questions.length} questions; answer them all at once with --answers`,
+		);
+		return 1;
+	}
+
+	const answers: QuestionAnswer[] = [];
+	for (const [index, pick] of picks.entries()) {
+		const asked = prompt.questions[index]!;
+		const which = `Question ${index + 1} of ${key} (${asked.question})`;
+		const labels: string[] = [];
+		for (const number of pick.options) {
+			const option = asked.options[number - 1];
+			if (!option) {
+				deps.err(`${which} has no option ${number}`);
+				return 1;
+			}
+
+			labels.push(option.label);
+		}
+
+		if (pick.text !== null && !asked.other) {
+			deps.err(`${which} takes no typed answer`);
+			return 1;
+		}
+
+		if (
+			!asked.multiSelect &&
+			labels.length + (pick.text === null ? 0 : 1) > 1
+		) {
+			deps.err(`${which} takes one answer`);
+			return 1;
+		}
+
+		answers.push({picks: labels, text: pick.text});
+	}
+
+	const sent = answers
+		.map(({picks: chosen, text}) =>
+			[...chosen, ...(text === null ? [] : [text])].join(', '),
+		)
+		.join(' | ');
+	const answered = await replyThroughAgent(
+		key,
+		prompt,
+		{kind: 'question', answers},
+		{
+			action: 'answer',
+			key,
+			sent,
+			detail: prompt.questions.map(asked => asked.question).join(' | '),
+		},
+		deps,
+		log,
+	);
+	if (!answered) return 1;
+	deps.out(`Answered ${key} through ${throughName(prompt)}: ${sent}`);
+	return 0;
+}
+
+/** The grant an approval's chosen option makes, when its agent takes it by API. */
+function grantByApi(
+	before: AgentStateReport,
+	option: number | undefined,
+): 'once' | 'deny' | null {
+	const {prompt, permission} = before;
+	if (prompt?.kind !== 'approval' || !answersByApi(prompt) || !permission)
+		return null;
+	const kind = permission.options.find(each => each.number === option)?.kind;
+	return kind === 'approve_once' ? 'once' : kind === 'deny' ? 'deny' : null;
+}
+
 async function answerSpace(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
@@ -1507,7 +1647,15 @@ async function answerSpace(
 	deps: SuperviseDeps,
 	log: (entry: SuperviseEntry) => void,
 ): Promise<number> {
-	const {question} = before;
+	const {question, prompt} = before;
+	if (
+		command.answers ||
+		(before.state === 'question' &&
+			prompt?.kind === 'question' &&
+			answersByApi(prompt) &&
+			(command.text !== undefined || command.options.length > 0))
+	)
+		return answerQuestionsByApi(command, key, before, deps, log);
 	if (
 		before.state === 'question' &&
 		question &&
@@ -1568,7 +1716,6 @@ async function answerSpace(
 	const holds = deps.holds();
 	const decision = decideAnswer(command, key, before, {
 		policy: deps.policy(key),
-		hook: await promptHook(key, before, command, deps),
 		holds: holds.list(),
 	});
 	if (decision.kind === 'error') {
@@ -1646,6 +1793,25 @@ async function answerSpace(
 		}
 	}
 
+	const grant = grantByApi(before, command.options[0]);
+	if (grant) {
+		const sent = grant === 'once' ? 'allow once' : 'deny';
+		const answered = await replyThroughAgent(
+			key,
+			before.prompt!,
+			{kind: 'approval', grant},
+			{...entry, sent},
+			deps,
+			log,
+		);
+		if (!answered) return 1;
+		await applyHold(decision, key, deps, holds, log);
+		deps.out(
+			`Answered ${key} through ${throughName(before.prompt!)}: ${sent}${allowed === undefined ? '' : ` (${entry.verdict})`}`,
+		);
+		return 0;
+	}
+
 	const denyingSubagent =
 		before.permission?.subagentBanner !== undefined &&
 		command.options[0] !== undefined &&
@@ -1670,19 +1836,27 @@ async function answerSpace(
 	}
 
 	log(entry);
-	const used = decision.kind === 'press' ? decision.hold : undefined;
-	if (used) {
-		// Only once the press is taken, so a failed one keeps the approval.
-		await holds.save(resolveHold(used, 'used', deps.now()));
-		log({action: 'hold_use', key, hold: used.id, command: used.command});
-	}
-
+	await applyHold(decision, key, deps, holds, log);
 	deps.out(
 		allowed === undefined
 			? `Pressed ${shown} in ${key}`
 			: `Pressed ${shown} in ${key} (${entry.verdict})`,
 	);
 	return 0;
+}
+
+/** Only once the answer is taken, so a failed one keeps the approval. */
+async function applyHold(
+	decision: AnswerDecision,
+	key: string,
+	deps: SuperviseDeps,
+	holds: ReturnType<SuperviseDeps['holds']>,
+	log: (entry: SuperviseEntry) => void,
+): Promise<void> {
+	const used = decision.kind === 'press' ? decision.hold : undefined;
+	if (!used) return;
+	await holds.save(resolveHold(used, 'used', deps.now()));
+	log({action: 'hold_use', key, hold: used.id, command: used.command});
 }
 
 async function runLocked(

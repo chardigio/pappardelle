@@ -1,0 +1,40 @@
+     [37mticket whose fields changed since the last sync, should
+[39m     [37mthe relay refresh it before answering or keep the 
+[39m     [37mcached copy? (Refresh / Keep)
+
+[100m❯ [97mUse the AskUserQuestion tool exactly once with THREE [39m     
+  [97mquestions in one call: (1) header "Reviewers", [39m           
+  [97mmultiSelect true, question "Which reviewers should look [39m  
+  [97mat the change before it merges, given that the relay code[39m 
+  [97mtouches both the watcher and the sqlite store?", options[39m  
+  [97m"Alice","Bob","Carol"; (2) header "Effort", question [39m     
+  [97m"How much effort?", options "Low","High"; (3) header [39m     
+  [97m"Deploy", question "Deploy now?", options "Yes","No". Do [39m 
+  [97mnothing else.[39m                                             
+
+[37m[49m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· Which reviewers should look at the change before it 
+[39m     [37mmerges, given that the relay code touches both the 
+[39m     [37mwatcher and the sqlite store? (Alice / Bob / Carol)
+[39m     [37m· How much effort? (Low / High)
+[39m     [37m· Deploy now? (Yes / No)
+
+[100m❯ [97mlater pleaseUse AskUserQuestion once with FOUR questions:[39m 
+  [97mheaders "Alpha","Beta","Gamma","Delta"; each question [39m    
+  [97m"Pick one for <header>?" with options "One","Two". Do [39m    
+  [97mnothing else.[39m                                             
+
+[49m  [2m[37mThought for [0;1m[37m2s[0;2m[37m 
+
+[0m────────────────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Alpha [0m  Beta   Gamma   Delta   Submit
+
+  Pick one for Alpha?
+  [94m❯[39m [2m[37m1.[0m [94mOne
+[39m       [2m[37mOption one
+[0m    [2m[37m2.[0m Two
+       [2m[37mOption two
+[0m    [2m[37m3. [0m[37mType something else
+
+[39m  [2m[37m←/→ to switch · enter to select · esc to cancel
+

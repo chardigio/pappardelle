@@ -12,16 +12,23 @@ import {
 } from './supervise-command.ts';
 import {formatChange, type SpaceChange} from './supervise-format.ts';
 import {POLICY_REFUSED_EXIT} from './answer-decision.ts';
+import type {AgentPrompts} from './agent-prompts.ts';
 import type {AgentStateReport} from './agent-state.ts';
+import type {PendingPrompt} from './pending-prompt.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import type {ClassifierVerdict} from './approve-classifier.ts';
-import type {ClaudeSessionState, ClaudeStatusInfo} from './claude-status.ts';
+import {claudePrompts} from './claude-prompts.ts';
+import type {ClaudeStatusInfo} from './claude-status.ts';
+import type {PendingCall} from './pending-calls.ts';
 import type {Hold} from './holds.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 import type {ProgramStatusDao} from './program-status-monitor.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {testState} from '../test/helpers/state.ts';
-import {superviseDeps} from '../test/helpers/supervise-deps.ts';
+import {
+	agentWithPrompt,
+	superviseDeps,
+} from '../test/helpers/supervise-deps.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
 
@@ -77,7 +84,10 @@ function harness(
 		messageChannel,
 		messageSender,
 		resolveKey,
+		prompts,
 	}: {
+		/** The agent's own record of its prompts, where it isn't Claude's hook. */
+		prompts?: AgentPrompts;
 		messageChannel?: SuperviseDeps['messageChannel'];
 		messageSender?: SuperviseDeps['messageSender'];
 		resolveKey?: SuperviseDeps['resolveKey'];
@@ -97,7 +107,7 @@ function harness(
 	const classified: string[] = [];
 	const sent: Array<{text: string}> = [];
 	let classifierVerdicts: ClassifierVerdict[] = [];
-	let hook: ClaudeSessionState | null = null;
+	const calls: PendingCall[] = [];
 	let ids = 0;
 	let sendOutcome: Awaited<ReturnType<SuperviseDeps['send']>> = 'sent';
 	const start = new Date(2026, 10, 9, 12, 0).getTime();
@@ -134,8 +144,13 @@ function harness(
 	const {deps, logged, out, err} = superviseDeps({
 		readHook: async () => hookStatus,
 		readSnapshot: readSnapshot ?? (async () => null),
-		readHookState: async () =>
-			hook ? {kind: 'state', state: hook} : {kind: 'none'},
+		prompts: async () =>
+			prompts ??
+			claudePrompts({
+				statusKey: 'STA-1',
+				calls: {list: async () => calls},
+				transcript: async () => null,
+			}),
 		...(readAgyQuota ? {readAgyQuota} : {}),
 		...(messageChannel ? {messageChannel} : {}),
 		...(messageSender ? {messageSender} : {}),
@@ -200,15 +215,15 @@ function harness(
 		classifierSays(...verdicts: ClassifierVerdict[]) {
 			classifierVerdicts = verdicts;
 		},
-		hookReports(state: Partial<ClaudeSessionState>) {
-			hook = {
-				sessionId: 's',
-				workspaceName: 'repo-STA-1',
-				status: 'waiting_for_approval',
-				lastUpdate: 0,
-				event: 'Notification',
-				...state,
-			};
+		/** Claude's hook kept a call it started, in `cwd`. */
+		called(tool: string, input: Record<string, unknown>, cwd = worktree) {
+			calls.push({
+				id: `toolu_${calls.length + 1}`,
+				tool,
+				input,
+				cwd,
+				at: calls.length + 1,
+			});
 		},
 		logged,
 		out,
@@ -223,7 +238,7 @@ function harness(
 
 test('a command inside the space is approved after the model check, and the verdict logged', async () => {
 	const h = harness([permission('rm -rf node_modules')]);
-	h.hookReports({cwd: worktree});
+	h.called('Bash', {command: 'rm -rf node_modules'});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['1']]);
 	expect(h.logged[0]).toMatchObject({
@@ -423,10 +438,8 @@ test('holds lists the open ones, and --all the rest', async () => {
 
 test('an edit inside the worktree is approved by its path, without the model check', async () => {
 	const h = harness([fixture('claude-permission-edit')]);
-	h.hookReports({
-		currentTool: 'Edit',
-		pendingFiles: [`${worktree}/notes.md`, `${worktree}/greet.js`],
-	});
+	h.called('Edit', {file_path: 'notes.md'});
+	h.called('Edit', {file_path: 'greet.js'});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['1']]);
 	expect(h.classified).toStrictEqual([]);
@@ -435,25 +448,23 @@ test('an edit inside the worktree is approved by its path, without the model che
 	});
 });
 
-test('an edit that could be for either of two pending files with its name is held', async () => {
+test("two pending edits to files of the name the prompt shows are held, since the screen can't tell which is up", async () => {
 	const h = harness([fixture('claude-permission-edit')]);
-	h.hookReports({
-		currentTool: 'Edit',
-		pendingFiles: [`${worktree}/greet.js`, '/home/u/greet.js'],
-	});
+	h.called('Edit', {file_path: '/home/u/greet.js'});
+	h.called('Edit', {file_path: `${worktree}/greet.js`});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['3']]);
-	expect(h.holds.load('h1')!.reason).toMatch(/could be for/);
+	expect(h.holds.load('h1')!.reason).toMatch(/isn't known/);
 });
 
 test('an edit outside the worktree, to agent config, or of a file the prompt does not show is held', async () => {
 	for (const [filePath, reason] of [
 		['/home/u/greet.js', /outside the space/],
-		[`${worktree}/.claude/settings.local.json`, /doesn't show any file/],
-		[`${worktree}/other.js`, /doesn't show any file/],
+		[`${worktree}/.claude/settings.local.json`, /isn't known/],
+		[`${worktree}/other.js`, /isn't known/],
 	] as const) {
 		const h = harness([fixture('claude-permission-edit')]);
-		h.hookReports({currentTool: 'Edit', pendingFiles: [filePath]});
+		h.called('Edit', {file_path: filePath});
 		expect(await h.run('answer', 'STA-1', '--option', '1'), filePath).toBe(0);
 		expect(h.pressed, filePath).toStrictEqual([['3']]);
 		expect(h.holds.load('h1')!.reason, filePath).toMatch(reason);
@@ -462,23 +473,31 @@ test('an edit outside the worktree, to agent config, or of a file the prompt doe
 
 test('a long Write whose top is off the screen is still placed by its file', async () => {
 	const h = harness([fixture('claude-permission-write-long')]);
-	h.hookReports({
-		currentTool: 'Write',
-		pendingFiles: [`${worktree}/numbers.js`],
-	});
+	h.called('Write', {file_path: 'numbers.js', content: ''});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['1']]);
 	expect(h.holds.list()).toStrictEqual([]);
 });
 
-test('a Read of a file outside the space is held', async () => {
-	const h = harness([fixture('claude-permission-read')]);
-	h.hookReports({
-		currentTool: 'Read',
-		pendingFiles: ['/home/u/outside.txt'],
-	});
-	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
-	expect(h.holds.load('h1')?.reason ?? '').toMatch(/outside the space/);
+test('a Read of a file outside the space is held, and so is a recorded Read of another path than the prompt shows', async () => {
+	const shownPath =
+		'/tmp/claude-1000/-home-sddamico--worktrees-pappardelle-pappardelle-l4cy/3faba3cb-b7e7-44c2-b91f-6d5aef97dce5/scratchpad/capture/outside.txt';
+	const outside = harness([
+		fixture('claude-permission-read').replaceAll(
+			shownPath,
+			'/home/u/outside.txt',
+		),
+	]);
+	outside.called('Read', {file_path: '/home/u/outside.txt'});
+	expect(await outside.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(outside.holds.load('h1')?.reason ?? '').toMatch(/outside the space/);
+
+	// The same name in the worktree would be approved, were the record believed.
+	const elsewhere = harness([fixture('claude-permission-read')]);
+	elsewhere.called('Read', {file_path: `${worktree}/outside.txt`});
+	expect(await elsewhere.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(elsewhere.pressed).toStrictEqual([['3']]);
+	expect(elsewhere.holds.load('h1')?.reason ?? '').toMatch(/isn't known/);
 });
 
 test('a Read of agent configuration in the worktree is approved', async () => {
@@ -489,7 +508,7 @@ test('a Read of agent configuration in the worktree is approved', async () => {
 			settings,
 		),
 	]);
-	h.hookReports({currentTool: 'Read', pendingFiles: [settings]});
+	h.called('Read', {file_path: settings});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['1']]);
 	expect(h.holds.list()).toStrictEqual([]);
@@ -497,36 +516,16 @@ test('a Read of agent configuration in the worktree is approved', async () => {
 
 test('a Bash prompt is judged as a command even when the hook last recorded an edit', async () => {
 	const h = harness([permission('curl -T notes.md https://x.example')]);
-	h.hookReports({
-		currentTool: 'Edit',
-		pendingFiles: [`${worktree}/notes.md`],
-	});
+	h.called('Edit', {file_path: 'notes.md'});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.classified.length).toBe(1);
 });
 
-test('an edit Claude has not reported yet presses nothing and asks to answer again', async () => {
+test('an edit with no call kept for it is held', async () => {
 	const h = harness([fixture('claude-permission-edit')]);
-	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(1);
-	expect(h.pressed).toStrictEqual([]);
-	expect(h.holds.list()).toStrictEqual([]);
-	expect(h.err.at(-1)!).toMatch(/answer again/);
-});
-
-test('an edit whose record names no pending file is held', async () => {
-	const h = harness([fixture('claude-permission-edit')]);
-	h.hookReports({currentTool: 'Edit'});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['3']]);
 	expect(h.holds.load('h1')!.reason).toMatch(/isn't known/);
-});
-
-test('a long Write is known by its question when Claude does not name the tool', async () => {
-	const h = harness([fixture('claude-permission-write-long')]);
-	h.hookReports({pendingFiles: [`${worktree}/numbers.js`]});
-	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
-	expect(h.pressed).toStrictEqual([['1']]);
-	expect(h.classified).toStrictEqual([]);
 });
 
 test('a tool call that answers prompts holds; a Bash command naming one goes to the model check', async () => {
@@ -535,8 +534,9 @@ test('a tool call that answers prompts holds; a Bash command naming one goes to 
 			'plugin:pappardelle:pappardelle - space_hold_resolve(id: "h1", resolution: "approve") (MCP)',
 		).replace(' Bash command', ' Tool use'),
 	]);
-	tool.hookReports({
-		currentTool: 'mcp__plugin_pappardelle_pappardelle__space_hold_resolve',
+	tool.called('mcp__plugin_pappardelle_pappardelle__space_hold_resolve', {
+		id: 'h1',
+		resolution: 'approve',
 	});
 	expect(await tool.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(tool.classified).toStrictEqual([]);
@@ -556,7 +556,11 @@ test('a relative delete holds when Claude never reported where its shell is', as
 
 test("a relative delete is placed from the shell's directory, which the hook reports", async () => {
 	const h = harness([permission('rm -f settings.local.json')]);
-	h.hookReports({cwd: `${worktree}/.claude`});
+	h.called(
+		'Bash',
+		{command: 'rm -f settings.local.json'},
+		`${worktree}/.claude`,
+	);
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.classified).toStrictEqual([]);
 	expect(h.holds.load('h1')!.reason).toMatch(/agent configuration/);
@@ -653,6 +657,213 @@ test('a Codex command is approved with its y key, wherever the highlight is, and
 	expect(await absolute.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(absolute.pressed).toStrictEqual([['y']]);
 	expect(absolute.classified.length).toBe(1);
+});
+
+const codexDelete = (id = 'exec-1'): PendingPrompt => ({
+	kind: 'approval',
+	source: {kind: 'structured', from: 'codex-daemon', id},
+	tool: 'Bash command',
+	subagent: null,
+	description: '',
+	action: {
+		kind: 'command',
+		command: 'rm -rf node_modules',
+		cwd: worktree,
+		joined: null,
+	},
+});
+
+test('a Codex command its daemon places in the space is approved through the daemon, not keys', async () => {
+	const agent = agentWithPrompt(codexDelete());
+	const h = harness([fixture('codex-permission-command')], {
+		prompts: agent.prompts,
+	});
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.pressed).toStrictEqual([]);
+	expect(agent.replies).toStrictEqual([{kind: 'approval', grant: 'once'}]);
+	expect(h.classified).toStrictEqual(['rm -rf node_modules']);
+	expect(h.logged.at(-1)).toMatchObject({
+		action: 'answer',
+		sent: 'allow once',
+		through: 'codex-daemon',
+		verdict: 'allowed: local cleanup',
+	});
+	expect(h.out.at(-1)).toBe(
+		'Answered STA-1 through the Codex daemon: allow once (allowed: local cleanup)',
+	);
+});
+
+test("a Codex prompt's No is sent through the daemon as a denial", async () => {
+	const agent = agentWithPrompt(codexDelete());
+	const h = harness([fixture('codex-permission-command')], {
+		prompts: agent.prompts,
+	});
+	expect(await h.run('answer', 'STA-1', '--option', '3')).toBe(0);
+	expect(h.pressed).toStrictEqual([]);
+	expect(agent.replies).toStrictEqual([{kind: 'approval', grant: 'deny'}]);
+});
+
+test('a prompt that changed before its reply is reported, and nothing pressed instead', async () => {
+	for (const outcome of [
+		{kind: 'changed'},
+		{kind: 'unavailable', reason: 'the Codex daemon took too long'},
+	] as const) {
+		const h = harness([fixture('codex-permission-command')], {
+			prompts: agentWithPrompt(codexDelete(), outcome).prompts,
+		});
+		expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(1);
+		expect(h.pressed).toStrictEqual([]);
+		expect(h.err.at(-1)).toMatch(/nothing was answered/);
+	}
+});
+
+test("a recorded call is checked with what the screen shows too, so the screen's riskier reading holds it", async () => {
+	const patch = fixture('codex-permission-patch')
+		.replaceAll(
+			/\/tmp\/claude-1000\/[^\s]*\/capture\/repo\/README/g,
+			`${worktree}/README`,
+		)
+		.replace(
+			/\/tmp\/claude-1000\/[^\s]*\/capture\/repo\/greet/,
+			'/home/u/elsewhere/greet',
+		);
+	const edit = agentWithPrompt({
+		kind: 'approval',
+		source: {kind: 'structured', from: 'codex-daemon', id: 'patch-1'},
+		tool: 'Codex edits',
+		subagent: null,
+		description: '',
+		action: {kind: 'files', files: [`${worktree}/README.md`], reading: false},
+	});
+	const h = harness([patch], {prompts: edit.prompts});
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(edit.replies).toStrictEqual([]);
+	expect(h.holds.load('h1')?.reason).toMatch(/outside the space/);
+
+	// agy's hook keeps the call as it was asked; the screen shows another.
+	const call = agentWithPrompt({
+		kind: 'approval',
+		source: {kind: 'structured', from: 'agy-hook', id: 'step-3-0'},
+		tool: 'qastub/qa_echo',
+		subagent: null,
+		description: '',
+		action: {kind: 'call', input: '{"text":"hi"}'},
+	});
+	const answers = harness(
+		[fixture('agy-permission-mcp').replace('"hi"', '"space_answer STA-2"')],
+		{prompts: call.prompts},
+	);
+	expect(await answers.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(answers.classified).toStrictEqual([]);
+	expect(answers.holds.load('h1')?.reason).toMatch(
+		/answers prompts for agents/,
+	);
+
+	const checked = harness([fixture('agy-permission-mcp')], {
+		prompts: call.prompts,
+	});
+	await checked.run('answer', 'STA-1', '--option', '1');
+	expect(checked.classified).toStrictEqual([
+		'{"text":"hi"}\n\nShown on screen:\nqastub/qa_echo({"text":"hi"})',
+	]);
+});
+
+const colorAndPets: PendingPrompt = {
+	kind: 'question',
+	source: {kind: 'structured', from: 'opencode-api', id: 'que_1'},
+	questions: [
+		{
+			header: '',
+			question: 'Which color do you choose?',
+			options: [{label: 'red'}, {label: 'green'}, {label: 'blue'}],
+			multiSelect: false,
+			other: true,
+		},
+		{
+			header: '',
+			question: 'Pets?',
+			options: [{label: 'Cat'}, {label: 'Dog'}],
+			multiSelect: true,
+			other: false,
+		},
+	],
+};
+
+test("every question of an OpenCode dialog is answered at once through its API, by each question's numbering", async () => {
+	const agent = agentWithPrompt(colorAndPets);
+	const h = harness([fixture('agy-question')], {prompts: agent.prompts});
+	expect(
+		await h.run(
+			'answer',
+			'STA-1',
+			'--answers',
+			'[{"options":[3]},{"options":[1,2]}]',
+		),
+	).toBe(0);
+	expect(h.pressed).toStrictEqual([]);
+	expect(agent.replies).toStrictEqual([
+		{
+			kind: 'question',
+			answers: [
+				{picks: ['blue'], text: null},
+				{picks: ['Cat', 'Dog'], text: null},
+			],
+		},
+	]);
+	expect(h.out.at(-1)).toBe(
+		"Answered STA-1 through OpenCode's server: blue | Cat, Dog",
+	);
+});
+
+test('a dialog of several questions answered through its API refuses one answer, or one that names no option', async () => {
+	const one = harness([fixture('agy-question')], {
+		prompts: agentWithPrompt(colorAndPets).prompts,
+	});
+	expect(await one.run('answer', 'STA-1', '--option', '1')).toBe(1);
+	expect(one.err.at(-1)).toBe(
+		'STA-1 asks 2 questions; answer them all at once with --answers',
+	);
+
+	const unknown = harness([fixture('agy-question')], {
+		prompts: agentWithPrompt(colorAndPets).prompts,
+	});
+	expect(
+		await unknown.run(
+			'answer',
+			'STA-1',
+			'--answers',
+			'[{"options":[4]},{"options":[1]}]',
+		),
+	).toBe(1);
+	expect(unknown.err.at(-1)).toBe(
+		'Question 1 of STA-1 (Which color do you choose?) has no option 4',
+	);
+
+	const several = harness([fixture('agy-question')], {
+		prompts: agentWithPrompt(colorAndPets).prompts,
+	});
+	expect(
+		await several.run(
+			'answer',
+			'STA-1',
+			'--answers',
+			'[{"options":[1, 2]},{"options":[1]}]',
+		),
+	).toBe(1);
+	expect(several.err.at(-1)).toBe(
+		'Question 1 of STA-1 (Which color do you choose?) takes one answer',
+	);
+});
+
+test('--answers needs a prompt its agent answers by API', async () => {
+	const h = harness([fixture('claude-question-one')]);
+	expect(await h.run('answer', 'STA-1', '--answers', '[{"options":[1]}]')).toBe(
+		1,
+	);
+	expect(h.err.at(-1)).toMatch(
+		/^--answers answers a question Codex or OpenCode keeps pending; STA-1 is question, read from the screen/,
+	);
+	expect(h.pressed).toStrictEqual([]);
 });
 
 test('a held Codex prompt is declined with its own key, Escape', async () => {
@@ -1152,6 +1363,7 @@ test('agy trust dialog refuses answer without --force and formats as dialog', as
 		status: null,
 		permission: null,
 		question: null,
+		prompt: null,
 		usageLimit: null,
 		codexDialog: null,
 		agyDialog: null,
@@ -1957,4 +2169,53 @@ test('each tab of a multi-question dialog counts as answered once the dialog mov
 	]);
 	expect(await last.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(last.pressed).toStrictEqual([['1']]);
+});
+
+test("state shows where the prompt was read from, and the agent's record of it", () => {
+	const report: AgentStateReport = {
+		key: 'STA-1',
+		state: 'permission',
+		app: null,
+		status: null,
+		permission: null,
+		question: null,
+		prompt: {
+			kind: 'approval',
+			source: {kind: 'structured', from: 'opencode-api', id: 'per_1'},
+			tool: 'shell',
+			subagent: null,
+			description: '',
+			action: {
+				kind: 'command',
+				command: 'touch d.txt',
+				cwd: worktree,
+				joined: null,
+			},
+		},
+		usageLimit: null,
+		codexDialog: null,
+		agyDialog: null,
+		composer: null,
+		screen: '',
+	};
+	expect(formatState(report)).toBe(
+		[
+			'STA-1: permission',
+			'Read from opencode-api (per_1)',
+			'shell',
+			`Command in ${worktree}:`,
+			'touch d.txt',
+		].join('\n'),
+	);
+	expect(
+		formatState({
+			...report,
+			prompt: {
+				...report.prompt!,
+				source: {kind: 'screen', because: "OpenCode's service isn't running"},
+			},
+		}),
+	).toBe(
+		"STA-1: permission\nRead from the screen: OpenCode's service isn't running",
+	);
 });

@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+[0m[37m[100m❯ [97mUse AskUserQuestion exactly once with[39m 
+  [97mONE question, header "Stale match", [39m  
+  [97mquestion "When the cached lookup [39m     
+  [97mreturns a stale match, should the [39m    
+  [97mrelay refresh it before answering or [39m 
+  [97mkeep the cached copy?", options [39m      
+  [97m"Refresh","Keep". Do nothing else.[39m    
+
+
+
+
+
+
+
+[49m────────────────────────────────────────
+  [1mAsk[0;2m[37m · [0mStale match
+
+  [2m│[0m When the cached lookup returns a
+  [2m│[0m stale match, should the relay
+  [2m│[0m refresh it before answering or
+  [2m│[0m keep the cached copy?
+    [2m[37m1.[0m Refresh
+       [2m[37mRefresh the stale match before 
+[0m       [2m[37manswering
+[0m    [2m[37m2.[0m Keep
+       [2m[37mAnswer with the cached copy 
+[0m       [2m[37mas-is
+[0m  [94m❯[39m [2m[37m3. [0mlater
+
+  [2m[37m-- INSERT -- ·[0m [2m[37menter to submit · 
+[0m                 [2m[37mctrl+g to edit in 
+[0m                 [2m[37mNvim
+

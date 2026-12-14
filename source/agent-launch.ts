@@ -47,11 +47,13 @@ import {
 import {
 	bindResumeArgs,
 	isAgyCommand,
+	isCodexCommand,
 	quoteLaunchValue,
 	renderAgentLaunchFlags,
 	renderAgentPrompt,
 } from './config-launch-flags.ts';
 import {reportWhileInvalid} from './config-report.ts';
+import {codexRemoteArgs} from './codex-daemon.ts';
 import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
@@ -589,25 +591,32 @@ export async function prepareAgentLaunch(
 			);
 		});
 
+	const env = {
+		...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
+		...agentSessionEnv(profile.env, {
+			stateDb: stateDbPath(),
+			userHome: homedir(),
+		}),
+	};
+	const remote = isCodexCommand(profile.command)
+		? await codexRemoteArgs(profile.command, cwd, {...process.env, ...env})
+		: '';
+	const launched = remote
+		? {...profile, args: profile.args ? `${remote} ${profile.args}` : remote}
+		: profile;
 	return {
 		kind: 'prepared',
 		launch: {
 			command: buildAgentResumeCommand(
 				agentSessionName(space, launch),
 				inputs.skipPermissions,
-				profile,
+				launched,
 				inputs.sessionId,
 				launch,
 			),
 			reportExit: true,
 			cwd,
-			env: {
-				...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
-				...agentSessionEnv(profile.env, {
-					stateDb: stateDbPath(),
-					userHome: homedir(),
-				}),
-			},
+			env,
 		},
 	};
 }

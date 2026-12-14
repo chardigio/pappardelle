@@ -33,6 +33,7 @@ get_workspace_name = update_status_module.get_workspace_name
 update_status = update_status_module.update_status
 
 SPACE_999 = "/Users/charlie/.worktrees/stardust-labs/STA-999"
+FIXTURES = Path(__file__).resolve().parents[3] / "test" / "fixtures" / "agent-prompts"
 STATUS_999 = "stardust-labs-STA-999"
 
 
@@ -284,7 +285,6 @@ class TestStatusDetermination:
 
         assert result is not None
         assert result["status"] == "waiting_for_approval"
-        assert result["pendingFiles"] == ["/x/a.ts"]
 
     # =========================================================================
     # Compaction Tests
@@ -351,54 +351,68 @@ class TestStatusDetermination:
         assert result is not None
         assert result.get("cwd") == "/Users/charlie/.worktrees/stardust-labs/STA-999"
 
-    def test_permission_prompt_reports_the_files_of_unfinished_file_calls(self):
-        """The prompt doesn't name its file, so the supervisor gets every pending one, resolved against cwd."""
-        self._run_hook_with_input(self._file_call("PreToolUse", "t1", "a.ts"))
-        self._run_hook_with_input(self._file_call("PreToolUse", "t2", "/tmp/b.ts", "Read"))
+    def _recorded(self, name: str, **fields: Any) -> dict[str, Any]:
+        """A payload Claude sent, moved into STA-999."""
+        data = json.loads((FIXTURES / name).read_text())
+        return {**data, "cwd": SPACE_999, **fields}
 
-        result = self._run_hook_with_input(self._permission_prompt())
+    def _pending(self) -> dict[str, Any]:
+        directory = update_status_module.hook_scratch_dir() / "pending-calls" / STATUS_999
+        if not directory.exists():
+            return {}
+        return {entry.name: json.loads(entry.read_text()) for entry in directory.iterdir()}
 
-        assert result is not None
-        assert result["pendingFiles"] == ["/Users/charlie/.worktrees/stardust-labs/STA-999/a.ts", "/tmp/b.ts"]
+    def test_a_started_call_is_kept_whole_under_its_id(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
 
-    def test_a_finished_file_call_is_no_longer_pending(self):
-        """A file from a call that already ran never stands in for the prompt's."""
-        self._run_hook_with_input(self._file_call("PreToolUse", "t1", "/tmp/a.ts"))
-        self._run_hook_with_input(self._file_call("PostToolUse", "t1", "/tmp/a.ts"))
+        pending = self._pending()
 
-        result = self._run_hook_with_input(self._permission_prompt())
+        assert sorted(pending) == ["toolu_015GPTuS9WiyVQmp2okjLeRx.json", "toolu_01DVtABBtqjz3uV1NEYzQVfM.json"]
+        bash = pending["toolu_01DVtABBtqjz3uV1NEYzQVfM.json"]
+        assert bash["tool"] == "Bash"
+        assert bash["input"] == {"command": "touch f.txt", "description": "Create empty file f.txt"}
+        assert bash["cwd"] == SPACE_999
+        assert isinstance(bash["at"], int)
 
-        assert result is not None
-        assert "pendingFiles" not in result
+    def test_a_finished_call_is_no_longer_pending(self):
+        self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
 
-    def test_a_failed_file_call_is_no_longer_pending(self):
+        self._run_hook_with_input(self._recorded("claude-post-edit.json"))
+
+        assert list(self._pending()) == ["toolu_01DVtABBtqjz3uV1NEYzQVfM.json"]
+
+    def test_a_failed_call_is_no_longer_pending(self):
         """A call that errored never reaches PostToolUse, only PostToolUseFailure."""
-        self._run_hook_with_input(self._file_call("PreToolUse", "t1", "/tmp/a.ts"))
-        self._run_hook_with_input(self._file_call("PostToolUseFailure", "t1", "/tmp/a.ts"))
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
 
-        result = self._run_hook_with_input(self._permission_prompt())
+        self._run_hook_with_input(self._recorded("claude-post-edit.json", hook_event_name="PostToolUseFailure", tool_use_id="toolu_01DVtABBtqjz3uV1NEYzQVfM"))
 
-        assert result is not None
-        assert "pendingFiles" not in result
+        assert self._pending() == {}
 
-    def test_the_main_agent_stopping_keeps_a_background_subagent_s_file(self):
-        self._run_hook_with_input(self._file_call("PreToolUse", "t1", "/tmp/a.ts"))
+    def test_the_main_agent_stopping_keeps_a_background_subagent_s_call(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+
         self._run_hook_with_input(self._create_hook_input(hook_event="Stop"))
 
-        result = self._run_hook_with_input(self._permission_prompt())
+        assert list(self._pending()) == ["toolu_01DVtABBtqjz3uV1NEYzQVfM.json"]
 
-        assert result is not None
-        assert result["pendingFiles"] == ["/tmp/a.ts"]
+    @pytest.mark.parametrize("event", ["UserPromptSubmit", "SessionStart", "SessionEnd"])
+    def test_a_declined_call_goes_with_the_next_turn(self, event: str):
+        """A call declined at its prompt fires no Post event."""
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json"))
 
-    def test_a_new_prompt_from_the_user_clears_pending_files(self):
-        """A call declined at its prompt never finishes, so its file goes with the next prompt."""
-        self._run_hook_with_input(self._file_call("PreToolUse", "t1", "/tmp/a.ts"))
-        self._run_hook_with_input(self._create_hook_input(hook_event="UserPromptSubmit"))
+        self._run_hook_with_input(self._create_hook_input(hook_event=event))
 
-        result = self._run_hook_with_input(self._permission_prompt())
+        assert self._pending() == {}
 
-        assert result is not None
-        assert "pendingFiles" not in result
+    def test_an_id_that_could_leave_the_directory_is_not_kept(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_use_id="../../escape"))
+
+        assert self._pending() == {}
+        assert not (update_status_module.hook_scratch_dir() / "escape.json").exists()
 
     # =========================================================================
     # Edge Cases

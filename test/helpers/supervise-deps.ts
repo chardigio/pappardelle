@@ -1,3 +1,9 @@
+import type {
+	AgentPrompts,
+	PromptReply,
+	ReplyOutcome,
+} from '../../source/agent-prompts.ts';
+import type {PendingPrompt} from '../../source/pending-prompt.ts';
 import type {SuperviseDeps} from '../../source/supervise-command.ts';
 import {tmuxRailTools} from '../../source/tmux-rail-tools.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
@@ -47,7 +53,12 @@ export function superviseDeps(
 		resolveKey: raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
-		readHookState: () => unreachable('readHookState is not stubbed'),
+		// No agent on record: prompts are read from the screen.
+		prompts: async () => ({
+			read: async () => ({kind: 'none'}),
+			answer: async () => ({kind: 'untracked'}),
+			reply: null,
+		}),
 		// The agent's screen is read through the runtime, over the same tmux.
 		runtime: tmuxRuntime({
 			identities,
@@ -90,7 +101,6 @@ export function superviseDeps(
 		})(),
 		newRelayGroup: () => 'r1',
 		spawnRelayWatch: () => unreachable('spawnRelayWatch is not stubbed'),
-		relayAnswer: async () => null,
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',
@@ -105,4 +115,26 @@ export function superviseDeps(
 		...overrides,
 	};
 	return {deps, logged, out, err};
+}
+
+/**
+ * An agent that has `prompt` pending and takes replies to it, answering each
+ * with `outcome`; `replies` are what it was sent.
+ */
+export function agentWithPrompt(
+	prompt: PendingPrompt,
+	outcome?: ReplyOutcome,
+): {prompts: AgentPrompts; replies: PromptReply[]} {
+	const replies: PromptReply[] = [];
+	return {
+		prompts: {
+			read: async () => ({kind: 'prompt', prompt}),
+			answer: async () => ({kind: 'untracked'}),
+			async reply(_prompt, reply) {
+				replies.push(reply);
+				return outcome ?? {kind: 'replied'};
+			},
+		},
+		replies,
+	};
 }

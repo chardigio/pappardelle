@@ -2,7 +2,6 @@
 // is pressed: the keys, a model check still to run, a hold for the chef, or
 // an error.
 
-import path from 'node:path';
 import {
 	char,
 	isNamed,
@@ -18,8 +17,12 @@ import type {
 } from './agent-screen.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {checkApproval, placeOf, type ApprovalPolicy} from './approve-policy.ts';
-import type {ClaudeSessionState} from './claude-status.ts';
 import {holdFor, type HeldPrompt, type Hold} from './holds.ts';
+import {
+	screenAction,
+	unwrapped,
+	type ApprovalAction,
+} from './pending-prompt.ts';
 import type {SuperviseCommand} from './supervise-args.ts';
 import type {ActionEntry} from './supervise-log.ts';
 
@@ -58,8 +61,6 @@ export type AnswerDecision =
 
 export type AnswerContext = {
 	policy: ApprovalPolicy;
-	/** The hook's record of the prompt that is up, when the agent has one. */
-	hook: ClaudeSessionState | null;
 	holds: Hold[];
 };
 
@@ -153,71 +154,16 @@ export function optionKeys(
 		: parsed.keys;
 }
 
-const FILE_TOOLS = new Set([
-	'Edit',
-	'MultiEdit',
-	'Write',
-	'Read',
-	'NotebookEdit',
-]);
-const FILE_HEADER =
-	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;
-// What a file prompt asks when its header is off the screen.
-const FILE_QUESTION = /^Do you want to (?:create|make this edit to|overwrite) /;
 // Answering prompts is the chef's: a call to these from a space would let
 // one agent approve another's, or its own.
 const ANSWERS_PROMPTS =
-	/\b(?:space_hold_resolve|space_answer|space_press_keys)\b/;
-
-/**
- * The file a file tool's prompt is for: the one pending call whose file name
- * the prompt shows. The hook only knows which calls are pending, not which
- * one asked.
- */
-function promptFile(
-	permission: PermissionPrompt,
-	hook: ClaudeSessionState | null,
-): {kind: 'file'; file: string} | {kind: 'hold'; reason: string} {
-	if (permission.source === 'agy') {
-		return permission.filePath
-			? {kind: 'file', file: permission.filePath}
-			: {kind: 'hold', reason: "the file this prompt is for isn't known"};
-	}
-
-	const pending = hook?.pendingFiles ?? [];
-	if (pending.length === 0)
-		return {kind: 'hold', reason: "the file this prompt is for isn't known"};
-	// A long path wraps onto the next line of the prompt.
-	const shown = [
-		permission.description,
-		permission.question,
-		permission.command,
-	].map(text => text.replaceAll(/\n\s*/g, ''));
-	const matches = [...new Set(pending)].filter(file => {
-		const name = path.posix.basename(file);
-		const named = new RegExp(
-			`(?:^|[\\s/])${name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(?=$|[\\s:,)'"?]|\\.(?:$|\\s))`,
-		);
-		return shown.some(text => named.test(text));
-	});
-	if (matches.length === 0)
-		return {
-			kind: 'hold',
-			reason: "the prompt doesn't show any file its agent is working on",
-		};
-	if (matches.length > 1)
-		return {
-			kind: 'hold',
-			reason: `the prompt could be for ${matches.join(' or ')}`,
-		};
-	return {kind: 'file', file: matches[0]!};
-}
+	/(?:\b|__)(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
 export function decideAnswer(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
 	report: AgentStateReport,
-	{policy, hook, holds}: AnswerContext,
+	{policy, holds}: AnswerContext,
 ): AnswerDecision {
 	const chosen = command.options[0];
 	if (report.state === 'dialog') {
@@ -432,33 +378,35 @@ export function decideAnswer(
 		};
 	}
 
-	const tool = permission.tool || hook?.currentTool || '';
-	// The hook's tool stands in only for a header cut off the screen: it can
-	// be a record of a different call queued behind this one.
-	const fileTool = permission.tool
-		? FILE_HEADER.test(permission.tool)
-		: FILE_TOOLS.has(hook?.currentTool ?? '') ||
-			FILE_QUESTION.test(permission.question);
-	const isAgy = permission.source === 'agy';
-	if (fileTool && !hook && !isAgy)
+	const {prompt} = report;
+	if (prompt?.kind !== 'approval') {
 		return {
 			kind: 'error',
-			exit: 1,
-			message:
-				"Claude hasn't reported which file this prompt is for yet; answer again in a few seconds",
+			exit: POLICY_REFUSED_EXIT,
+			message: `Can't read what ${key}'s prompt asks; check it with \`pappardelle screen ${key}\``,
 		};
-	const file = fileTool ? promptFile(permission, hook) : null;
-	const prompt: HeldPrompt = {
+	}
+
+	const {action} = prompt;
+	const structured = prompt.source.kind === 'structured';
+	const held: HeldPrompt = {
 		key,
-		tool,
-		command: permission.command,
-		filePath: file?.kind === 'file' ? file.file : null,
-		cwd: hook?.cwd ?? null,
-		approvable: !permission.cutOff && !permission.files,
+		tool: prompt.tool,
+		command: heldCommand(action, permission),
+		filePath:
+			action.kind === 'files' && action.files.length === 1
+				? action.files[0]!
+				: null,
+		cwd: action.kind === 'command' ? action.cwd : null,
+		// A Codex edit read from the screen shows only its paths, so a retry
+		// can't be told from another edit to them.
+		approvable:
+			structured ||
+			(action.kind !== 'unreadable' && permission.files === undefined),
 	};
-	const held = (reason: string): AnswerDecision => ({
+	const hold = (reason: string): AnswerDecision => ({
 		kind: 'hold',
-		...holdPlan(prompt, entry, reason),
+		...holdPlan(held, entry, reason),
 	});
 	const allowed = (
 		reason: string,
@@ -469,80 +417,111 @@ export function decideAnswer(
 		entry: {...entry, verdict: `allowed: ${reason}`},
 	});
 
-	const approved = prompt.approvable
-		? holdFor(holds, prompt, 'approved')
-		: null;
+	const approved = held.approvable ? holdFor(holds, held, 'approved') : null;
 	if (approved) {
 		return {...allowed(`the chef approved ${approved.id}`), hold: approved};
 	}
 
-	if (permission.files) {
-		if (permission.files.length === 0)
-			return held("the files this edit writes can't be read");
-		const outside = permission.files
-			.map(file => placeOf(file, policy))
+	// A record is checked with what the screen shows, so one matched to the
+	// wrong prompt can't make it look safer than it is.
+	const onScreen = structured ? screenAction(permission) : null;
+	if (onScreen?.kind === 'command')
+		for (const command of [onScreen.joined, onScreen.command]) {
+			if (command === null) continue;
+			const verdict = checkApproval(command, policy, {
+				startDir: action.kind === 'command' ? action.cwd : null,
+			});
+			if (verdict.kind === 'hold') return hold(verdict.reason);
+		}
+
+	if (onScreen?.kind === 'files') {
+		const outside = onScreen.files
+			.map(file => placeOf(file, policy, {reading: onScreen.reading}))
 			.find(place => place.kind === 'hold');
-		return outside?.kind === 'hold'
-			? held(outside.reason)
-			: allowed('files inside the space');
+		if (outside?.kind === 'hold') return hold(outside.reason);
 	}
 
-	if (file) {
-		if (file.kind === 'hold') return held(file.reason);
-		const reading = permission.tool
-			? permission.tool === 'Read file'
-			: hook?.currentTool === 'Read';
-		const verdict = placeOf(file.file, policy, {reading});
-		return verdict.kind === 'hold'
-			? held(verdict.reason)
-			: allowed('a file inside the space');
-	}
+	switch (action.kind) {
+		case 'unreadable': {
+			return hold(action.reason);
+		}
 
-	if (permission.cutOff)
-		return held(
-			isAgy
-				? "part of the command is hidden on screen, so the call can't be read"
-				: "the top of the prompt is off the screen, so the call can't be read",
-		);
-	// A Bash command naming these is only text; pappardelle answer and holds
-	// are hard stops in the rules.
-	if (
-		tool !== 'Bash command' &&
-		ANSWERS_PROMPTS.test(`${tool}\n${permission.command}`)
-	)
-		return held('it answers prompts for agents, which only the chef does');
-	if (tool === 'Bash command') {
-		// Codex and agy can wrap a long command onto more lines with no mark, so
-		// its lines are also checked as one.
-		const wrapped =
-			// A heredoc's end must stay on a line of its own.
-			(permission.choose === 'shortcut' || isAgy) &&
-			permission.command.includes('\n') &&
-			!permission.command.includes('<<')
-				? checkApproval(permission.command.replaceAll('\n', ' '), policy, {
-						startDir: null,
-					})
-				: null;
-		if (wrapped?.kind === 'hold') return held(wrapped.reason);
-		const verdict = checkApproval(permission.command, policy, {
-			// Claude's shell stays where the agent last cd'd, which only the hook
-			// knows.
-			startDir:
-				permission.choose === 'shortcut' || isAgy ? null : (hook?.cwd ?? null),
-		});
-		if (verdict.kind === 'hold') return held(verdict.reason);
+		case 'files': {
+			const outside = action.files
+				.map(file => placeOf(file, policy, {reading: action.reading}))
+				.find(place => place.kind === 'hold');
+			if (outside?.kind === 'hold') return hold(outside.reason);
+			return allowed(
+				action.files.length === 1
+					? 'a file inside the space'
+					: 'files inside the space',
+			);
+		}
+
+		case 'command': {
+			for (const command of [action.joined, action.command]) {
+				if (command === null) continue;
+				const verdict = checkApproval(command, policy, {startDir: action.cwd});
+				if (verdict.kind === 'hold') return hold(verdict.reason);
+			}
+
+			break;
+		}
+
+		case 'call': {
+			if (
+				ANSWERS_PROMPTS.test(
+					[
+						prompt.tool,
+						action.input,
+						permission.tool,
+						permission.description,
+						permission.command,
+					].join('\n'),
+				)
+			)
+				return hold('it answers prompts for agents, which only the chef does');
+			break;
+		}
 	}
 
 	return {
 		kind: 'check',
 		pressed: keys,
 		entry,
-		prompt,
+		prompt: held,
 		request: {
-			tool,
-			description: permission.description,
-			command: permission.command,
-			cwd: hook?.cwd ?? null,
+			tool: prompt.tool,
+			description: prompt.description,
+			command:
+				structured && unwrapped(permission.command) !== unwrapped(held.command)
+					? `${held.command}\n\nShown on screen:\n${permission.command}`
+					: held.command,
+			cwd: held.cwd,
 		},
 	};
+}
+
+/** What tells this call from another of its tool, for a hold. */
+function heldCommand(
+	action: ApprovalAction,
+	permission: PermissionPrompt,
+): string {
+	switch (action.kind) {
+		case 'command': {
+			return action.command;
+		}
+
+		case 'call': {
+			return action.input;
+		}
+
+		case 'files': {
+			return action.files.join('\n');
+		}
+
+		case 'unreadable': {
+			return permission.command;
+		}
+	}
 }

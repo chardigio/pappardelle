@@ -59,7 +59,6 @@ function agyHarness(
 	};
 
 	const {deps, logged, out, err} = superviseDeps({
-		readHookState: async () => ({kind: 'none'}),
 		readSnapshot: async () => null,
 		...(readAgyQuota ? {readAgyQuota} : {}),
 		runner,

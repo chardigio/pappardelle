@@ -1,0 +1,40 @@
+[91m ▝▝   ▝▝ [39m  [2m[37m/…/103782385355/scratchpad/qa1/repo
+
+
+[0m[37m[100m❯ [97mUse AskUserQuestion exactly once with ONE [39m      
+  [97mquestion, header "Stale match", question "When [39m 
+  [97mthe cached lookup returns a stale match, should[39m 
+  [97mthe relay refresh it before answering or keep [39m  
+  [97mthe cached copy?", options "Refresh","Keep". Do[39m 
+  [97mnothing else.[39m                                   
+
+[49m  [2m[37mThought for [0;1m[37m4s[0;2m[37m 
+
+[0m[37m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· When the cached lookup returns a stale 
+[39m     [37mmatch, should the relay refresh it before 
+[39m     [37manswering or keep the cached copy? (Refresh /
+[39m     [37mKeep)
+
+[100m❯ [97mUse AskUserQuestion exactly once with THREE [39m    
+  [97mquestions: (1) header "Reviewers", multiSelect [39m 
+  [97mtrue, question "Which reviewers should look at [39m 
+  [97mthe change before it merges?", options [39m         
+  [97m"Alice","Bob","Carol"; (2) header "Effort", [39m    
+  [97mquestion "How much effort?", options [39m           
+  [97m"Low","High"; (3) header "Deploy", question [39m    
+  [97m"Deploy now?", options "Yes","No". Do nothing [39m  
+  [97melse.[39m                                           
+
+[49m──────────────────────────────────────────────────
+  [1mAsk[0m  Reviewers ✔  [1;7m Effort [0m  Deploy   Submit
+
+  How much effort?
+    [2m[37m1.[0m Low
+       [2m[37mLow effort
+[0m    [2m[37m2.[0m High
+       [2m[37mHigh effort
+[0m  [94m❯[39m [2m[37m3. [0mlater
+
+  [2m[37m-- INSERT -- ·[0m [2m[37menter to submit · ctrl+g to 
+[0m                 [2m[37medit in Nvim

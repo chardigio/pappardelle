@@ -1,0 +1,40 @@
+
+[2m[37m  ⎿  /plan to preview
+[0m[94m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m   [1m[94mReady to code?
+[0m   [2m[37mHere is Claude's plan:
+
+[0m  [37m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m   [1;3;4mAdd CONTRIBUTING.md
+
+[0m   [1mContext
+
+[0m   The repo ([94mdemo[39m) has only a one-line [94mREADME.md[39m and no contributor guidance. The guide should
+   also cover the triage bot's lookup JQL and how stale matches are refreshed before answering,
+   but that bot doesn't exist in this repo yet, so that section starts as a placeholder. Keep the
+   whole file short, a screen or two.
+
+   [1mChanges
+
+[0m   1. New [94mCONTRIBUTING.md[39m at the repo root with these sections:
+      - [1mGetting started[0m: clone, branch off [94mmain[39m with kebab-case names
+      - [1mMaking changes[0m: small focused commits, run the build and tests locally before pushing
+      - [1mPull requests[0m: description has What changed / Why / Proof / Mergeability
+      - [1mTriage bot lookup JQL[0m: placeholder with TODOs for
+        - the JQL the bot runs
+        - how a stale cached match (ticket fields changed since the last sync) is refreshed
+          before the bot answers
+   2. [94mREADME.md[39m: add one line linking to [94mCONTRIBUTING.md
+
+[39m   No other files touched.
+
+   [1mVerification[0m                                                                                    [2m[37m↓
+[0m  [94m────────────────────────────────────────────────────────────────────────────────────────────────
+[39m   Would you like to proceed?
+
+   [94m❯[39m [2m[37m1. [0m[94mYes, and switch to [1mBYPASS PERMISSIONS (no further prompts)[0m[94m for this session
+[39m     [2m[37m2. [0mYes, manually approve edits
+     [2m[37m3. [0m[37mTell Claude what to change
+[39m        [2m[37mshift+tab to approve with this feedback
+
+[0m   [2m[37mctrl+g to edit in Nvim · ~/.clau…/plan-adding-a-contributing-md-spicy-cocoa.md · esc to cancel

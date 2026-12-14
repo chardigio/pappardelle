@@ -15,7 +15,7 @@ import {AUTO_APPROVED_TOOLS, MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {runSpaceCommand} from './space-command.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {encodeCursor} from './space-watch.ts';
-import {parseSuperviseArgs} from './supervise-args.ts';
+import {parseSuperviseArgs, SuperviseUsageError} from './supervise-args.ts';
 
 function call(
 	name: string,
@@ -474,4 +474,44 @@ test('space_answer passes several options and typed text to answer', () => {
 			call('space_answer', {key: 'STA-1', text: '-- no, the other one'}).args,
 		),
 	).toMatchObject({verb: 'answer', options: [], text: '-- no, the other one'});
+});
+
+test("space_answer passes every question's answers at once, and a malformed one is a usage error", () => {
+	expect(
+		parseSuperviseArgs(
+			call('space_answer', {
+				key: 'STA-1',
+				answers: [{options: [2]}, {options: [1, 3]}, {text: 'tabs'}],
+			}).args,
+		),
+	).toMatchObject({
+		verb: 'answer',
+		answers: [
+			{options: [2], text: null},
+			{options: [1, 3], text: null},
+			{options: [], text: 'tabs'},
+		],
+	});
+	for (const answers of [
+		'[]',
+		'[{}]',
+		'[{"options":[0]}]',
+		'[{"text":" "}]',
+		'x',
+	]) {
+		expect(() =>
+			parseSuperviseArgs(['answer', 'STA-1', '--answers', answers]),
+		).toThrow(SuperviseUsageError);
+	}
+
+	expect(() =>
+		parseSuperviseArgs([
+			'answer',
+			'STA-1',
+			'--option',
+			'1',
+			'--answers',
+			'[{"options":[1]}]',
+		]),
+	).toThrow('answer takes one of');
 });

@@ -1,0 +1,40 @@
+[2m[37m  ⎿  [0m[37m· Pick one for Lookup JQLxx? (One / Two)
+[39m     [37m· Pick one for Window sizes? (One / Two)
+[39m     [37m· Pick one for Reviewer set? (One / Two)
+[39m     [37m· Pick one for Deploy waves? (One / Two)
+
+∷[39m [2;3m[37mSession was started with bypass 
+[0m  [2;3m[37mpermissions, so plan mode won't ask 
+[0m  [2;3m[37mbefore most edits or commands. Start a 
+[0m  [2;3m[37mnew session without bypass permissions 
+[0m  [2;3m[37mfor prompts in plan mode.
+
+[0m[37m[100m❯ [97mPlan adding a CONTRIBUTING.md file. Before [39m     
+  [97mplanning, use AskUserQuestion once with TWO [39m    
+  [97mquestions: header "Lookup JQL", question [39m       
+  [97m"Should the contributing guide describe the [39m    
+  [97mlookup JQL used by the triage bot, including [39m   
+  [97mhow stale matches are refreshed before [39m         
+  [97manswering?", options "Yes","No"; header [39m        
+  [97m"Window", question "Window?", options [39m          
+  [97m"Short","Long". Do not do anything else until [39m  
+  [97manswered.[39m                                       
+
+[49m──────────────────────────────────────────────────
+  [37mPlanning: /Users/someone/.claude/plans/plan-ad
+[39m  [37mding-a-contributing-md-spicy-cocoa.md
+
+[39m  [1mAsk[0m [1;7m Lookup JQL [0m  Window   Submit
+
+  [2m│[0m Should the contributing guide describe the
+  [2m│[0m lookup JQL used by the triage bot, including
+  [2m│[0m how stale matches are refreshed before
+  [2m│[0m answering?
+  [94m❯[39m [2m[37m1.[0m [94mYes
+[39m       [2m[37mDescribe the lookup JQL
+[0m    [2m[37m2.[0m No
+       [2m[37mLeave it out
+[0m    [2m[37m3. [0m[37mType something else
+
+[39m  [2m[37menter to select · esc to cancel
+

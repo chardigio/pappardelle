@@ -141,6 +141,34 @@ test('other agents get no rule file', async () => {
 	expect(fs.existsSync(path.join(tree, '.agents'))).toBe(false);
 });
 
+test("Codex's project config carries the same rules as its launch flag, and the worktree stays clean of it", async () => {
+	const {main, tree, git} = worktree();
+	await installAgentRules('codex', tree);
+	await installAgentRules('env FOO=1 codex', tree);
+
+	const config = Bun.TOML.parse(
+		fs.readFileSync(path.join(tree, '.codex', 'config.toml'), 'utf8'),
+	) as {developer_instructions: string};
+	expect(config.developer_instructions.trim()).toBe(companionRules());
+	expect(git(tree, 'status', '--porcelain').stdout).toBe('');
+	const exclude = fs.readFileSync(
+		path.join(main, '.git', 'info', 'exclude'),
+		'utf8',
+	);
+	expect(exclude.split('.codex/config.toml').length - 1).toBe(1);
+});
+
+test("a Codex project config of the repo's own is left as it is", async () => {
+	const {tree} = worktree();
+	const file = path.join(tree, '.codex', 'config.toml');
+	fs.mkdirSync(path.dirname(file));
+	fs.writeFileSync(file, 'model = "gpt"\n');
+
+	await installAgentRules('codex', tree);
+
+	expect(fs.readFileSync(file, 'utf8')).toBe('model = "gpt"\n');
+});
+
 test('wrapper commands still detect agy and write space identity and role-appropriate messaging rules', async () => {
 	const {tree: workerTree} = worktree();
 	await installAgentRules('env FOO=1 agy --flag', workerTree, {

@@ -1,0 +1,40 @@
+                                                  
+[37m[100m❯ [97mUse the AskUserQuestion tool exactly once with [39m 
+  [97mTHREE questions in one call: (1) header [39m        
+  [97m"Reviewers", multiSelect true, question "Which [39m 
+  [97mreviewers should look at the change before it [39m  
+  [97mmerges, given that the relay code touches both [39m 
+  [97mthe watcher and the sqlite store?", options [39m    
+  [97m"Alice","Bob","Carol"; (2) header "Effort", [39m    
+  [97mquestion "How much effort?", options [39m           
+  [97m"Low","High"; (3) header "Deploy", question [39m    
+  [97m"Deploy now?", options "Yes","No". Do nothing [39m  
+  [97melse.[39m                                           
+
+[37m[49m⏺[39m Declined to answer Claude's questions:          
+[2m[37m  ⎿  [0m[37m· Which reviewers should look at the change [39m 
+     [37mbefore it merges, given that the relay code [39m 
+     [37mtouches both the watcher and the sqlite [39m     
+     [37mstore? (Alice / Bob / Carol)[39m                
+     [37m· How much effort? (Low / High)[39m         
+     [37m· Deploy now? (Yes / No)[39m                     
+                                                  
+[37m[100m❯ [97mlater pleaseUse AskUserQuestion once with FOUR [39m 
+  [97mquestions: headers [39m                             
+  [97m"Alpha","Beta","Gamma","Delta"; each question [39m  
+  [97m"Pick one for <header>?" with options [39m          
+  [97m"One","Two". Do nothing else.[39m                   
+
+[49m  [2m[37mThought for [0;1m[37m2s[0;2m[37m [0m                                 
+                                                  
+──────────────────────────────────────────────────
+  [1mAsk[0m [1;7m Alpha [0m  Beta   Gamma   Delta   Submit      
+
+  Pick one for Alpha?                        
+  [94m❯[39m [2m[37m1.[0m [94mOne[39m                                     
+       [2m[37mOption one[0m                                 
+    [2m[37m2.[0m Two                     
+       [2m[37mOption two[0m                                 
+    [2m[37m3. [0m[37mType something else[39m                  
+                                             
+  [2m[37menter to select · esc to cancel[0m      

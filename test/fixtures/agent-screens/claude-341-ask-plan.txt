@@ -1,0 +1,40 @@
+[100m  [97mits test) is ready for /bulk-review against upstream/main. Which reviewers [39m
+  [97mshould run?", multiSelect true, options "Claude", "Codex", "Standards". Q2 [39m
+  [97mheader "Effort", question "Effort level for /code-review on this ~100-line [39m
+  [97mchange?", options "medium", "high", "xhigh". Do nothing else.[39m
+
+[37m[49m⏺[39m Declined to answer Claude's questions:
+[2m[37m  ⎿  [0m[37m· The STE-114 commit (03002f7e, shown in Hunk: provider-helpers.sh + its [39m
+     [37mtest) is ready for /bulk-review against upstream/main. Which reviewers [39m
+     [37mshould run? (Claude / Codex / Standards)[39m
+     [37m· Effort level for /code-review on this ~100-line change? (medium / high /
+[39m     [37mxhigh)[39m
+
+[37m∷[39m [2;3m[37mSession was started with bypass permissions, so plan mode won't ask [0m
+  [2;3m[37mbefore most edits or commands. Start a new session without bypass [0m
+  [2;3m[37mpermissions for prompts in plan mode.[0m
+
+[37m[100m❯ [97mPlan a hello-world script. Before writing any plan, call AskUserQuestion once[39m
+  [97mwith exactly two questions. Q1 header "Lookup JQL", a three-sentence [39m
+  [97mquestion about which language to use, options "Python" and "Bash" with [39m
+  [97mone-sentence descriptions. Q2 header "Window", question "Print once or [39m
+  [97mloop?", options "Once" and "Loop".[39m
+
+[49m  [2m[37mThought for [0;1m[37m2s[0;2m[37m [0m
+
+────────────────────────────────────────────────────────────────────────────────
+  [37mPlanning: [39m
+  [37m/Users/someone/.claude/plans/plan-a-hello-world-script-async-flask.md[39m
+
+  [1mAsk[0m [1;7m Lookup JQL [0m  Window   Submit
+
+  [2m│[0m The hello-world script can be written in either Python or Bash. Both are
+  [2m│[0m available on this machine and need no extra dependencies. Which language
+  [2m│[0m should the script use?
+  [94m❯[39m [2m[37m1.[0m [94mPython[39m
+       [2m[37mA single .py file run with python3.[0m
+    [2m[37m2.[0m Bash
+       [2m[37mA single .sh file run directly from the shell.[0m
+    [2m[37m3. [0m[37mType something else[39m
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[0m

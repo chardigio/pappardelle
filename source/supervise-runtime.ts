@@ -12,7 +12,7 @@ import type {AgentStateReport} from './agent-state.ts';
 import {classifyWithConfig} from './approve-classifier.ts';
 import type {ApprovalPolicy} from './approve-policy.ts';
 import {newHoldId} from './holds.ts';
-import {answerInTranscript, newRelayGroupId} from './question-relays.ts';
+import {newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
 	getMainRepoRoot,
@@ -20,9 +20,13 @@ import {
 	getSpaceAgentProfile,
 	readConfig,
 	SOUS_CHEF_NAME,
+	type PappardelleConfig,
 } from './config.ts';
 import {isAgyCommand} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
+import {agentEndpoint} from './agent-endpoint.ts';
+import {fileCallsDao} from './pending-calls.ts';
+import {promptsFor, screenOnly} from './prompts-for.ts';
 import {channelFor} from './space-message-channels.ts';
 import {systemProcesses} from './process-tree.ts';
 import {selfLaunchArgs} from './runtime.ts';
@@ -288,7 +292,8 @@ export async function rearmSchedules(
 	}
 }
 
-// Hook wait (10s) + classifier (up to 60s with retry) + screen settles (~15s).
+// A prompt lookup or reply through the agent (up to 15s) + classifier (up to
+// 60s with retry) + screen settles (~15s).
 const ANSWER_LOCK_HEADROOM_MS = 90_000;
 
 const answerLockLeaseMs = (sendLeaseMs: number): number =>
@@ -369,12 +374,50 @@ export function defaultSuperviseDeps(
 		return lookup.kind === 'agent' ? lookup.facts.cwd : null;
 	};
 	const inbox = sessionInboxFromEnv(process.env);
+	const claudeTranscriptOf = async (key: string) => {
+		const load = readConfig();
+		const transcript = await findSpaceTranscript({
+			issueKey: key,
+			worktreePath: worktreeOf(key),
+			state: spaceState.read(key),
+			agentSessions,
+			config: load.kind === 'valid' ? load.config : null,
+		});
+		if (transcript?.format !== 'claude') return null;
+		try {
+			return readFileSync(transcript.file, 'utf8');
+		} catch (error) {
+			log.warn(`Could not read ${key}'s transcript`, error as Error);
+			return null;
+		}
+	};
+	const endpointOf = async (config: PappardelleConfig, key: string) => {
+		const profile = getSpaceAgentProfile(config, key, spaceState.read(key));
+		return agentEndpoint({
+			profile,
+			session: agentSessions.sessionRecord(key, profile.name),
+			processes: () => systemProcesses.processes(),
+			cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
+		});
+	};
+	const pendingCalls = fileCallsDao();
 	return {
 		repo: getRepoName,
 		resolveKey,
 		hookKey: async key => claudeStatus.readableKey(getRepoName(), key),
 		readHook: async hookKey => claudeStatus.read(hookKey),
-		readHookState: async hookKey => claudeStatus.readState(hookKey),
+		async prompts(key) {
+			const load = readConfig();
+			if (load.kind !== 'valid')
+				return screenOnly(
+					`the config is invalid, so ${key}'s agent isn't known`,
+				);
+			return promptsFor(await endpointOf(load.config, key), {
+				statusKey: await claudeStatus.readableKey(getRepoName(), key),
+				calls: pendingCalls,
+				claudeTranscript: async () => claudeTranscriptOf(key),
+			});
+		},
 		async readAgyQuota(key, report) {
 			const target = agyQuotaTargetForSpace(key, report, spaceState);
 			return target
@@ -424,18 +467,7 @@ export function defaultSuperviseDeps(
 		async messageChannel(key, sender) {
 			const load = readConfig();
 			if (load.kind !== 'valid') return null;
-			const profile = getSpaceAgentProfile(
-				load.config,
-				key,
-				spaceState.read(key),
-			);
-			return channelFor({
-				profile,
-				session: agentSessions.sessionRecord(key, profile.name),
-				processes: () => systemProcesses.processes(),
-				cwd: (await agentCwd(key)) ?? worktreeOf(key) ?? getMainRepoRoot(),
-				sender,
-			});
+			return channelFor(await endpointOf(load.config, key), sender);
 		},
 		async sendKeys(key, keys) {
 			const result = await pressAgentKeys(runtime, space(key), keys, {
@@ -485,23 +517,6 @@ export function defaultSuperviseDeps(
 					env: {...process.env, ...runtime.detachedEnv()},
 				},
 			).unref();
-		},
-		async relayAnswer(relay) {
-			const load = readConfig();
-			const transcript = await findSpaceTranscript({
-				issueKey: relay.key,
-				worktreePath: worktreeOf(relay.key),
-				state: spaceState.read(relay.key),
-				agentSessions,
-				config: load.kind === 'valid' ? load.config : null,
-			});
-			if (transcript?.format !== 'claude') return null;
-			try {
-				return answerInTranscript(readFileSync(transcript.file, 'utf8'), relay);
-			} catch (error) {
-				log.warn(`Could not read ${relay.key}'s transcript`, error as Error);
-				return null;
-			}
 		},
 		timers: () => timerBackend(backend),
 		withAnswerLock: async (key, task) =>

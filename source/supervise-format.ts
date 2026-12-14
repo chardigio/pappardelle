@@ -12,6 +12,11 @@ import type {
 	AgentStateReport,
 	DeferredSchedule,
 } from './agent-state.ts';
+import type {
+	ApprovalAction,
+	PendingPrompt,
+	PromptSource,
+} from './pending-prompt.ts';
 import type {Hold} from './holds.ts';
 import type {Job, SendOutcome} from './schedule.ts';
 
@@ -51,6 +56,7 @@ export type SpaceChange = {
 	to: AgentState;
 	permission?: WatchedPermission;
 	question?: WatchedQuestion;
+	prompt?: PendingPrompt;
 } & Partial<
 	Pick<
 		AgentStateReport,
@@ -128,6 +134,78 @@ export function formatQuestion(question: QuestionTab): string {
 	return lines.join('\n');
 }
 
+function sourceLine(source: PromptSource): string {
+	return source.kind === 'structured'
+		? `Read from ${source.from} (${source.id})`
+		: `Read from the screen: ${source.because}`;
+}
+
+function actionLines(action: ApprovalAction): string[] {
+	switch (action.kind) {
+		case 'command': {
+			return [
+				`Command${action.cwd ? ` in ${action.cwd}` : ''}:`,
+				action.command,
+			];
+		}
+
+		case 'files': {
+			return [action.reading ? 'Reads:' : 'Writes:', ...action.files];
+		}
+
+		case 'call': {
+			return ['Input:', action.input];
+		}
+
+		case 'unreadable': {
+			return [`Unreadable: ${action.reason}`];
+		}
+	}
+}
+
+/**
+ * What the agent's own record says its prompt asks. The screen's reading is
+ * already shown above it, so of that only where it came from.
+ */
+export function formatPrompt(prompt: PendingPrompt): string[] {
+	const lines = [sourceLine(prompt.source)];
+	if (prompt.source.kind === 'screen') return lines;
+	switch (prompt.kind) {
+		case 'approval': {
+			lines.push(
+				`${prompt.tool}${prompt.subagent ? ` from ${prompt.subagent}` : ''}${prompt.description ? `: ${prompt.description}` : ''}`,
+				...actionLines(prompt.action),
+			);
+			break;
+		}
+
+		case 'question': {
+			for (const asked of prompt.questions) {
+				lines.push(
+					`${asked.header ? `[${asked.header}] ` : ''}${asked.question}${asked.multiSelect ? ' (pick several)' : ''}`,
+					formatOptions(
+						asked.options.map((option, index) => ({
+							number: index + 1,
+							...option,
+						})),
+					),
+				);
+			}
+
+			break;
+		}
+
+		case 'plan_approval': {
+			lines.push(
+				`Plan approval${prompt.planPath ? `: ${prompt.planPath}` : ''}`,
+			);
+			break;
+		}
+	}
+
+	return lines;
+}
+
 export function formatState(report: AgentStateReport): string {
 	const lines = [
 		`${report.key}: ${report.state}${report.app ? ` (${report.app})` : ''}`,
@@ -142,6 +220,7 @@ export function formatState(report: AgentStateReport): string {
 	}
 
 	if (report.question) lines.push(formatQuestion(report.question));
+	if (report.prompt) lines.push(...formatPrompt(report.prompt));
 
 	if (report.usageLimit) {
 		lines.push(
@@ -181,6 +260,9 @@ export function formatChange(change: SpaceChange): string {
 		);
 		if (change.question.typed) lines.push(`  Typed: ${change.question.typed}`);
 	}
+
+	if (change.prompt)
+		lines.push(...formatPrompt(change.prompt).map(line => `  ${line}`));
 
 	if (change.codexDialog)
 		lines.push(`  Codex dialog: ${change.codexDialog.title}`);

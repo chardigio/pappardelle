@@ -20,7 +20,8 @@ import {
 	targetStates,
 	type WatchCursor,
 } from './space-watch.ts';
-import {FROM_PAPPARDELLE, unwrapped} from './question-relays.ts';
+import {unwrapped} from './pending-prompt.ts';
+import {FROM_PAPPARDELLE} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
 import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
 

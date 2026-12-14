@@ -4,6 +4,7 @@
 // shows: a Codex usage limit and a draft in its composer.
 
 import path from 'node:path';
+import type {AgentPrompts} from './agent-prompts.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import {
 	draftIn,
@@ -23,6 +24,7 @@ import type {
 	TerminalRuntime,
 	Unavailable,
 } from './backend-port.ts';
+import {mergePrompt, type PendingPrompt} from './pending-prompt.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 export const AGENT_STATES = [
@@ -84,6 +86,12 @@ export type AgentStateReport = {
 	status: ProgramStatusInfo | null;
 	permission: PermissionPrompt | null;
 	question: QuestionDialog | null;
+	/**
+	 * What the prompt the agent is blocked on asks, set in the permission and
+	 * question states. `permission` and `question` stay the screen's view of
+	 * it: options as drawn, the cursor, the tabs.
+	 */
+	prompt: PendingPrompt | null;
 	usageLimit: UsageLimit | null;
 	codexDialog: CodexDialog | null;
 	agyDialog: AgyDialogKind | null;
@@ -212,6 +220,7 @@ export type AgentStateDeps = {
 	/** The hook's status key: the space key, or `{repo}-{branch}` for main. */
 	hookKey: string;
 	readHook: (key: string) => Promise<ClaudeStatusInfo>;
+	prompts: AgentPrompts;
 };
 
 const SCREEN_TAIL_LINES = 40;
@@ -276,20 +285,39 @@ export async function readAgentState(
 		hook?.lastUpdate !== undefined && typeof facts?.startedAtMs === 'number'
 			? hook.lastUpdate >= facts.startedAtMs
 			: true;
-	const state = classifyAgent(status, screen, {
+	const classified = classifyAgent(status, screen, {
 		dead: facts?.exited,
 		currentCommand: facts?.currentCommand,
 		hookFresh,
 		atShell: facts?.reported?.atShell,
 	});
+	const shown = {
+		permission: screen?.permission ?? null,
+		question: screen?.question ?? null,
+	};
+	// Only a prompt that is up is asked about, so polling an idle space costs
+	// no lookup.
+	const prompt =
+		classified === 'permission' || classified === 'question'
+			? mergePrompt(shown, await deps.prompts.read(shown))
+			: null;
+	// The status says blocked; only the agent's record can say on what when
+	// the screen didn't parse it.
+	const state =
+		prompt && !shown.permission && !shown.question
+			? prompt.kind === 'question'
+				? 'question'
+				: 'permission'
+			: classified;
 	const live = state !== 'exited';
 	const report: AgentStateReport = {
 		key,
 		state,
 		app: status?.app ?? null,
 		status,
-		permission: live ? (screen?.permission ?? null) : null,
-		question: live ? (screen?.question ?? null) : null,
+		permission: live ? shown.permission : null,
+		question: live ? shown.question : null,
+		prompt,
 		usageLimit: live ? (screen?.usageLimit ?? null) : null,
 		codexDialog: live ? (screen?.codexDialog ?? null) : null,
 		agyDialog: live ? (screen?.agyDialog ?? null) : null,

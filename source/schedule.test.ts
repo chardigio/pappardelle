@@ -46,6 +46,7 @@ function report(
 		status: null,
 		permission: null,
 		question: null,
+		prompt: null,
 		usageLimit: resetAt
 			? {resetText: '', resetAt, passed: resetAt <= NOW}
 			: null,

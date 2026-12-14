@@ -4,6 +4,7 @@
 
 import {appendFileSync, mkdirSync} from 'node:fs';
 import path from 'node:path';
+import type {StructuredFrom} from './pending-prompt.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {DEFAULT_REPO_STATE_ROOT} from './tui-marker.ts';
 
@@ -28,6 +29,8 @@ export type ActionEntry = {
 	command?: string;
 	verdict?: string;
 	detail?: string;
+	/** The agent's own channel an answer went through instead of keys. */
+	through?: StructuredFrom;
 };
 
 /** A prompt declined for the chef, and the message the agent was sent. */

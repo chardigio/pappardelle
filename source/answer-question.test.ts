@@ -121,7 +121,6 @@ function harness(
 	const {deps, logged, out, err} = superviseDeps({
 		identities: idowIdentities('repo', () => [spaceKey]),
 		runner,
-		readHookState: async () => ({kind: 'none'}),
 		store: () => ({
 			load: () => null,
 			list: () => [],
