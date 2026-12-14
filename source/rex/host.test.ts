@@ -821,15 +821,13 @@ test('restarted Rex rail with stale 80x24 size in a narrow slot uses settled lea
 				method === 'com.superlogical.terminal.size' &&
 				args?.['block_id'] === newRailBlockId
 			) {
-				return {
-					ok: true,
-					value: {
-						...(res.value as Record<string, unknown>),
-						columns: 80,
-						rows: 24,
-						owner: 'client:gui',
-					} as T,
+				const patched = {
+					...(res.value as Record<string, unknown>),
+					columns: 80,
+					rows: 24,
+					owner: 'client:gui',
 				};
+				return {ok: true, value: patched as T};
 			}
 
 			return res;
