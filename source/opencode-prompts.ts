@@ -167,6 +167,8 @@ export function opencodePrompts({
 	};
 
 	return {
+		// Replies to questions aren't read back yet.
+		answer: async () => ({kind: 'untracked'}),
 		async read(shown) {
 			if (ownServer)
 				return {

@@ -56,6 +56,7 @@ import type {
 	AgentPrompts,
 	PromptReply,
 	QuestionAnswer,
+	RelayAnswer,
 } from './agent-prompts.ts';
 import {
 	answersByApi,
@@ -64,8 +65,6 @@ import {
 } from './pending-prompt.ts';
 import {holdFor, resolveHold, type Hold, type HoldDao} from './holds.ts';
 import {
-	answerInTranscript,
-	type RelayAnswer,
 	relayedPrompt,
 	relayEnding,
 	relayExpired,
@@ -197,8 +196,6 @@ export type SuperviseDeps = {
 	newRelayGroup: () => string;
 	/** Starts the detached process that follows a relay group. */
 	spawnRelayWatch: (group: string) => void;
-	/** A space's Claude transcript, or null when it has none to read. */
-	claudeTranscript: (key: string) => Promise<string | null>;
 	timers: () => TimerBackend;
 	/**
 	 * Per-space lock around `answer` and `state --tabs`, so concurrent calls to
@@ -1328,15 +1325,13 @@ async function releaseRelay(
 		);
 }
 
-/** What the chef chose in a relayed space, when its transcript shows it. */
+/** What the chef chose in a relayed space, when its agent recorded it. */
 async function relayAnswer(
 	relay: QuestionRelay,
 	deps: SuperviseDeps,
 ): Promise<RelayAnswer> {
-	const transcript = await deps.claudeTranscript(relay.key);
-	return transcript === null
-		? {kind: 'untracked'}
-		: answerInTranscript(transcript, relay);
+	const prompts = await deps.prompts(relay.key);
+	return prompts.answer(relay);
 }
 
 async function relayQuestions(

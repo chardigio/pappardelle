@@ -518,7 +518,6 @@ export function defaultSuperviseDeps(
 				},
 			).unref();
 		},
-		claudeTranscript: claudeTranscriptOf,
 		timers: () => timerBackend(backend),
 		withAnswerLock: async (key, task) =>
 			withAnswerLock(space(key), task, {

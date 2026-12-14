@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect, test} from 'bun:test';
+import type {RelayAnswer} from './agent-prompts.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {memoryRelays} from '../test/helpers/memory-relays.ts';
 import {
@@ -11,7 +12,6 @@ import {
 	relayedPrompt,
 	relayHeader,
 	type QuestionRelay,
-	type RelayAnswer,
 } from './question-relays.ts';
 import {watchRelayGroup} from './question-relay-watch.ts';
 import type {SendOutcome} from './schedule.ts';
@@ -235,7 +235,7 @@ test('a dialog that closes slowly after Escape still gets the note', async () =>
 	await watch.run();
 	expect(watch.pressed).toStrictEqual(['Escape']);
 	expect(watch.sent).toStrictEqual([
-		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+		"[from pappardelle] STA-696's prompt ended in the space. Your question was dismissed; don't answer it again",
 	]);
 	expect(watch.relays.list()).toStrictEqual([]);
 });
@@ -332,7 +332,7 @@ test('a relayed question the sous-chef reworded is dismissed once the next quest
 	await watch.run();
 	expect(watch.pressed).toStrictEqual(['Escape']);
 	expect(watch.sent).toStrictEqual([
-		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+		"[from pappardelle] STA-696's prompt ended in the space. Your question was dismissed; don't answer it again",
 	]);
 });
 
@@ -442,7 +442,7 @@ test("the note doesn't wait for an answer no transcript will hold, as for a perm
 	});
 	await watch.run();
 	expect(watch.sent).toStrictEqual([
-		"[from pappardelle] STA-696 closed in the space. Your question was dismissed; don't answer it again",
+		"[from pappardelle] STA-696's prompt ended in the space. Your question was dismissed; don't answer it again",
 	]);
 	expect(watch.answerReads()).toBe(1);
 });

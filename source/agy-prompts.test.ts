@@ -7,7 +7,11 @@ import {promptsContract} from '../test/helpers/prompts-contract.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
 import {parseAgentScreen} from './agent-screen.ts';
-import {agyPrompts, unfinishedAgyCalls} from './agy-prompts.ts';
+import {
+	agyPrompts,
+	answerInAgyTranscript,
+	unfinishedAgyCalls,
+} from './agy-prompts.ts';
 import {fileCallsDao} from './pending-calls.ts';
 
 const HOOK = path.resolve('plugins/pappardelle/hooks/record-pending-call.py');
@@ -231,6 +235,83 @@ test('a call whose result follows it in the transcript is finished', () => {
 			`${ASKING}\n${step({step_index: 2, type: 'GENERIC', status: 'DONE'})}\n`,
 		),
 	).toEqual([]);
+});
+
+const ANSWERED = readFileSync(
+	'test/fixtures/agent-prompts/agy-transcript-answered.jsonl',
+	'utf8',
+);
+// The answered question was asked at 17:05:01 and answered at 17:05:59.
+const relayed = {
+	question: 'Favorite color?',
+	createdAt: '2026-12-14T17:05:20Z',
+};
+
+test("the chef's answer to a relayed question is the result of the call that asks it", async () => {
+	const prompts = agyPrompts({
+		statusKey: KEY,
+		calls: hooked(tempDir('agy-prompts-')),
+		transcript: async () => ANSWERED,
+	});
+	expect(await prompts.answer(relayed)).toEqual({
+		kind: 'answered',
+		text: 'Blue',
+	});
+	const [asking] = ANSWERED.split('\n');
+	expect(answerInAgyTranscript(asking!, relayed)).toEqual({
+		kind: 'unrecorded',
+	});
+	expect(
+		answerInAgyTranscript(ANSWERED, {...relayed, question: 'Pets?'}),
+	).toEqual({kind: 'untracked'});
+	// An answer completed before the relay answered an earlier asking.
+	expect(
+		answerInAgyTranscript(ANSWERED, {
+			...relayed,
+			createdAt: '2026-12-14T17:06:30Z',
+		}),
+	).toEqual({kind: 'unrecorded'});
+});
+
+const askedTwo = (result: string) =>
+	[
+		step({
+			step_index: 3,
+			type: 'PLANNER_RESPONSE',
+			tool_calls: [
+				{name: 'update_steps', args: {}},
+				{
+					name: 'ask_question',
+					args: payload('agy-pre-ask-question').toolCall.args,
+				},
+			],
+		}),
+		step({
+			step_index: 4,
+			type: 'GENERIC',
+			content:
+				'Created At: 2026-12-14T12:00:00-05:00\nCompleted At: 2026-12-14T12:00:01-05:00\nOK',
+		}),
+		step({
+			step_index: 5,
+			type: 'GENERIC',
+			content: `Created At: 2026-12-14T12:00:00-05:00\nCompleted At: 2026-12-14T12:06:00-05:00\nDuration: 6m\n${result}`,
+		}),
+	].join('\n');
+
+test('an answer to a dialog of several questions names each, and a dialog the chef skipped is declined', () => {
+	expect(
+		answerInAgyTranscript(askedTwo('A1: Blue\nA2: Cat, Dog'), relayed),
+	).toEqual({
+		kind: 'answered',
+		text: '"Favorite color?"="Blue", "Pets?"="Cat, Dog"',
+	});
+	expect(
+		answerInAgyTranscript(
+			askedTwo('A1: User Skipped\nA2: User Skipped'),
+			relayed,
+		),
+	).toEqual({kind: 'declined'});
 });
 
 promptsContract('agy', {

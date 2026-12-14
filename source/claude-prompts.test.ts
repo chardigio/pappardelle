@@ -7,7 +7,11 @@ import {promptsContract} from '../test/helpers/prompts-contract.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
 import {parseAgentScreen} from './agent-screen.ts';
-import {claudePrompts, unfinishedCalls} from './claude-prompts.ts';
+import {
+	answerInClaudeTranscript,
+	claudePrompts,
+	unfinishedCalls,
+} from './claude-prompts.ts';
 import {fileCallsDao, type PendingCallsDao} from './pending-calls.ts';
 
 const HOOKS = path.resolve('plugins/pappardelle/hooks');
@@ -354,4 +358,123 @@ promptsContract('Claude', {
 			transcript: noTranscript,
 		});
 	},
+});
+
+test("the chef's answer is read from the transcript entry after the relay that holds its question", () => {
+	const relay = {
+		question: 'Which toppings do you want?',
+		createdAt: '2026-12-02T12:00:00.000Z',
+	};
+	const entry = (timestamp: string, answers: Record<string, string>) =>
+		JSON.stringify({timestamp, toolUseResult: {questions: [], answers}});
+	const jsonl = [
+		entry('2026-12-02T11:00:00.000Z', {
+			'Which toppings do you want?': 'Olives',
+		}),
+		entry('2026-12-02T12:05:00.000Z', {'Which crust?': 'Thin'}),
+		entry('2026-12-02T12:06:00.000Z', {
+			'Which toppings do you want?': 'Cheese',
+		}),
+	].join('\n');
+	expect(answerInClaudeTranscript(jsonl, relay)).toStrictEqual({
+		kind: 'answered',
+		text: 'Cheese',
+	});
+	const call = JSON.stringify({
+		timestamp: '2026-12-02T11:59:00.000Z',
+		message: {
+			content: [
+				{
+					type: 'tool_use',
+					id: 'toolu_1',
+					name: 'AskUserQuestion',
+					input: {
+						questions: [
+							{
+								header: 'Toppings',
+								question: 'Which toppings do you want?',
+								options: [],
+							},
+						],
+					},
+				},
+			],
+		},
+	});
+	// The call is there, its answer not yet.
+	expect(
+		answerInClaudeTranscript([jsonl.split('\n')[0]!, call].join('\n'), relay),
+	).toStrictEqual({kind: 'unrecorded'});
+	// No call asks it, as for a permission prompt: no answer will come.
+	expect(answerInClaudeTranscript(jsonl.split('\n')[0]!, relay)).toStrictEqual({
+		kind: 'untracked',
+	});
+	expect(
+		answerInClaudeTranscript(
+			entry('2026-12-02T12:06:00.000Z', {
+				'Which toppings do you want?': 'Cheese',
+				'Which crust?': 'Thin',
+			}),
+			relay,
+		),
+	).toStrictEqual({
+		kind: 'answered',
+		text: '"Which toppings do you want?"="Cheese", "Which crust?"="Thin"',
+	});
+});
+
+test('a relayed question the chef declined reads as declined, not as an answer still to come', () => {
+	const relay = {
+		question: 'Which toppings do you want?',
+		createdAt: '2026-12-02T12:00:00.000Z',
+	};
+	const call = (id: string, question: string) =>
+		JSON.stringify({
+			timestamp: '2026-12-02T11:59:00.000Z',
+			message: {
+				content: [
+					{
+						type: 'tool_use',
+						id,
+						name: 'AskUserQuestion',
+						input: {questions: [{header: 'Toppings', question, options: []}]},
+					},
+				],
+			},
+		});
+	const rejected = (id: string) =>
+		JSON.stringify({
+			timestamp: '2026-12-02T12:01:00.000Z',
+			message: {
+				content: [
+					{
+						type: 'tool_result',
+						tool_use_id: id,
+						is_error: true,
+						content: "The user doesn't want to proceed with this tool use.",
+					},
+				],
+			},
+			toolUseResult: 'User rejected tool use',
+		});
+	expect(
+		answerInClaudeTranscript(
+			[
+				call('toolu_1', 'Which toppings do you want?'),
+				rejected('toolu_1'),
+			].join('\n'),
+			relay,
+		),
+	).toStrictEqual({kind: 'declined'});
+	// Another question declined says nothing of this one.
+	expect(
+		answerInClaudeTranscript(
+			[
+				call('toolu_1', 'Which toppings do you want?'),
+				call('toolu_2', 'Which crust?'),
+				rejected('toolu_2'),
+			].join('\n'),
+			relay,
+		),
+	).toStrictEqual({kind: 'unrecorded'});
 });

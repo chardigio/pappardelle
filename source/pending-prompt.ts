@@ -63,7 +63,7 @@ export type PendingPrompt =
 /** No whitespace: a pane's width moves wraps, and text across fields. */
 export const unwrapped = (text: string) => text.replaceAll(/\s+/g, '');
 
-const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
+export const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
 
 const FILE_HEADER =
 	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;

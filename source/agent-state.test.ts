@@ -77,6 +77,7 @@ const state = async (
 		readHook: async () => ({status: 'unknown', ...hook}),
 		prompts: options.prompts ?? {
 			read: async () => ({kind: 'none'}),
+			answer: async () => unreachable('answer'),
 			reply: null,
 		},
 	});
@@ -128,6 +129,7 @@ test("the agent's record of a prompt says what it asks, and the screen's view st
 		{
 			prompts: {
 				read: async () => ({kind: 'prompt', prompt: recorded}),
+				answer: async () => unreachable('answer'),
 				reply: null,
 			},
 		},
@@ -159,6 +161,7 @@ test("a blocked agent's record names the prompt its screen doesn't parse", async
 		{
 			prompts: {
 				read: async () => ({kind: 'prompt', prompt: form}),
+				answer: async () => unreachable('answer'),
 				reply: null,
 			},
 		},
@@ -172,7 +175,11 @@ test('an agent that is not blocked is not asked for its prompt', async () => {
 		fixture('claude-idle'),
 		{},
 		{
-			prompts: {read: async () => unreachable('read'), reply: null},
+			prompts: {
+				read: async () => unreachable('read'),
+				answer: async () => unreachable('answer'),
+				reply: null,
+			},
 		},
 	);
 	expect(report.state).toBe('idle');

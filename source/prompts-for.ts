@@ -16,6 +16,7 @@ import type {PendingCallsDao} from './pending-calls.ts';
 export function screenOnly(reason: string): AgentPrompts {
 	return {
 		read: async () => ({kind: 'unavailable', reason}),
+		answer: async () => ({kind: 'untracked'}),
 		reply: null,
 	};
 }

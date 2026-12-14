@@ -63,7 +63,6 @@ function harness(
 		runner,
 		relays: () => relays,
 		spawnRelayWatch: group => spawned.push(group),
-		claudeTranscript: async () => transcriptText,
 		prompts: async () =>
 			claudePrompts({
 				statusKey: 'STA-1',

@@ -1,6 +1,7 @@
 // Live check of agy's prompt source: a real agy with this checkout's
 // pending-call hook asks to run commands and a question, and each prompt is
-// read from what the hook kept, and from the transcript alone.
+// read from what the hook kept, and from the transcript alone. The question
+// is answered, and the answer read back from the transcript.
 //
 //   bun integration-tests/verify-prompts-agy.ts --live
 //
@@ -249,7 +250,24 @@ try {
 		'Favorite color?',
 	);
 	console.log('Question read from the hook');
-	tmux('send-keys', '-t', 'ag', 'Escape');
+	const relayed = {
+		question: 'Favorite color?',
+		createdAt: new Date().toISOString(),
+	};
+	assert.deepEqual(await fromTranscript.answer(relayed), {kind: 'unrecorded'});
+	tmux('send-keys', '-t', 'ag', 'Down');
+	await delay(300);
+	tmux('send-keys', '-t', 'ag', 'Enter');
+	const answer = await until(
+		'the answer in the transcript',
+		async () => {
+			const read = await fromTranscript.answer(relayed);
+			return read.kind === 'unrecorded' ? undefined : read;
+		},
+		30_000,
+	);
+	assert.deepEqual(answer, {kind: 'answered', text: 'Blue'});
+	console.log('The answer to the question read from the transcript');
 } finally {
 	let agy = 0;
 	try {

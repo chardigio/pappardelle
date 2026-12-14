@@ -7,7 +7,8 @@
 import {randomUUID} from 'node:crypto';
 import type {AgentStateReport} from './agent-state.ts';
 import type {QuestionDialog} from './agent-screen.ts';
-import {unwrapped, type PendingPrompt} from './pending-prompt.ts';
+import type {RelayAnswer} from './agent-prompts.ts';
+import {flat, unwrapped, type PendingPrompt} from './pending-prompt.ts';
 
 /**
  * How a relayed prompt ended in its space: `closed` by the chef there (the
@@ -92,8 +93,6 @@ export function relayHeader(key: string): string {
 	return key.slice(key.lastIndexOf('-') + 1);
 }
 
-const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
-
 /** How every note Pappardelle types into the sous-chef starts. */
 export const FROM_PAPPARDELLE = '[from pappardelle]';
 
@@ -115,66 +114,6 @@ function shownChoices(question: QuestionDialog): string[] {
 			option => option.number !== question.textOption?.number,
 		),
 	);
-}
-
-type TranscriptPart = {
-	type?: unknown;
-	id?: unknown;
-	name?: unknown;
-	tool_use_id?: unknown;
-	is_error?: unknown;
-	input?: {questions?: unknown};
-};
-
-type TranscriptEntry = {
-	timestamp?: unknown;
-	parts: TranscriptPart[];
-	answers?: unknown;
-};
-
-/** The entries of a Claude transcript that can hold AskUserQuestion calls or their results. */
-function* askEntries(jsonl: string): Generator<TranscriptEntry> {
-	for (const line of jsonl.split('\n')) {
-		if (
-			!line.includes('AskUserQuestion') &&
-			!line.includes('"tool_result"') &&
-			!line.includes('"answers"')
-		)
-			continue;
-		let entry: {
-			timestamp?: unknown;
-			message?: {content?: unknown};
-			toolUseResult?: {answers?: unknown};
-		};
-		try {
-			entry = JSON.parse(line) as typeof entry;
-		} catch {
-			continue;
-		}
-
-		yield {
-			timestamp: entry.timestamp,
-			parts: Array.isArray(entry.message?.content)
-				? (entry.message.content as TranscriptPart[])
-				: [],
-			answers: entry.toolUseResult?.answers,
-		};
-	}
-}
-
-/** An AskUserQuestion call's id and questions, or null for any other part. */
-function askCall(
-	part: TranscriptPart,
-): {id: string; questions: Array<{question: string}>} | null {
-	return part.type === 'tool_use' &&
-		part.name === 'AskUserQuestion' &&
-		typeof part.id === 'string' &&
-		Array.isArray(part.input?.questions)
-		? {
-				id: part.id,
-				questions: part.input.questions as Array<{question: string}>,
-			}
-		: null;
 }
 
 /** The question a relay asks the chef for a prompt its agent recorded. */
@@ -323,80 +262,12 @@ export function relayEnding(
 		return `${relay.key} answered in the space: ${answer.text}`;
 	return answer.kind === 'declined'
 		? `${relay.key} declined in the space`
-		: `${relay.key} closed in the space`;
+		: `${relay.key}'s prompt ended in the space`;
 }
 
 /** The message main's agent gets once its dialog was dismissed. */
 export function relayNote(endings: readonly string[]): string {
 	return `${FROM_PAPPARDELLE} ${endings.join('. ')}. Your question was dismissed; don't answer ${endings.length === 1 ? 'it' : 'them'} again`;
-}
-
-/** What a space's transcript records of the chef's reply to a relayed question. */
-export type RelayAnswer =
-	| {kind: 'answered'; text: string}
-	| {kind: 'declined'}
-	// The call is there but its result isn't yet.
-	| {kind: 'unrecorded'}
-	// No transcript holds a call for it, so none will hold its answer.
-	| {kind: 'untracked'};
-
-/**
- * The chef's reply to a relayed question, from the space's transcript: the
- * latest result after the relay of an AskUserQuestion call that asks its
- * question. Answers name it among their pairs, several reading as
- * `"question"="answer"` pairs as Claude reports them; a declined call is an
- * error result for the call's id. Untracked when no call asks it, as for a
- * permission prompt.
- */
-export function answerInTranscript(
-	jsonl: string,
-	relay: Pick<QuestionRelay, 'question' | 'createdAt'>,
-): RelayAnswer {
-	const after = Date.parse(relay.createdAt);
-	const calls = new Set<string>();
-	let found: RelayAnswer = {kind: 'unrecorded'};
-	for (const {timestamp, parts, answers} of askEntries(jsonl)) {
-		for (const part of parts) {
-			const call = askCall(part);
-			if (
-				call?.questions.some(
-					question => flat(question.question) === relay.question,
-				)
-			)
-				calls.add(call.id);
-		}
-
-		if (typeof timestamp !== 'string' || Date.parse(timestamp) < after)
-			continue;
-		if (answers && typeof answers === 'object') {
-			const pairs = Object.entries(answers as Record<string, unknown>).map(
-				([question, answer]) => [flat(question), String(answer)] as const,
-			);
-			if (!pairs.some(([question]) => question === relay.question)) continue;
-			found = {
-				kind: 'answered',
-				text:
-					pairs.length === 1
-						? pairs[0]![1]
-						: pairs
-								.map(([question, answer]) => `"${question}"="${answer}"`)
-								.join(', '),
-			};
-		} else if (
-			parts.some(
-				part =>
-					part.type === 'tool_result' &&
-					part.is_error === true &&
-					typeof part.tool_use_id === 'string' &&
-					calls.has(part.tool_use_id),
-			)
-		)
-			found = {kind: 'declined'};
-	}
-
-	return found.kind === 'unrecorded' && calls.size === 0
-		? {kind: 'untracked'}
-		: found;
 }
 
 /** Whether a relay no longer stands for anything the sous-chef is about to do. */

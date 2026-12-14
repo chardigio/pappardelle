@@ -3,6 +3,7 @@
 // is moot: it presses Escape on it and tells the sous-chef what happened.
 // The sous-chef's turn is held by that dialog, so nothing else can.
 
+import type {RelayAnswer} from './agent-prompts.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {
 	isResolved,
@@ -16,7 +17,6 @@ import {
 	type DialogMatch,
 	type QuestionRelay,
 	type QuestionRelayDao,
-	type RelayAnswer,
 	type ResolvedRelay,
 } from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';

@@ -54,7 +54,11 @@ export function superviseDeps(
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),
 		// No agent on record: prompts are read from the screen.
-		prompts: async () => ({read: async () => ({kind: 'none'}), reply: null}),
+		prompts: async () => ({
+			read: async () => ({kind: 'none'}),
+			answer: async () => ({kind: 'untracked'}),
+			reply: null,
+		}),
 		// The agent's screen is read through the runtime, over the same tmux.
 		runtime: tmuxRuntime({
 			identities,
@@ -97,7 +101,6 @@ export function superviseDeps(
 		})(),
 		newRelayGroup: () => 'r1',
 		spawnRelayWatch: () => unreachable('spawnRelayWatch is not stubbed'),
-		claudeTranscript: async () => null,
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
 		caller: 'main',
@@ -126,6 +129,7 @@ export function agentWithPrompt(
 	return {
 		prompts: {
 			read: async () => ({kind: 'prompt', prompt}),
+			answer: async () => ({kind: 'untracked'}),
 			async reply(_prompt, reply) {
 				replies.push(reply);
 				return outcome ?? {kind: 'replied'};

@@ -219,6 +219,8 @@ export function codexPrompts({
 				});
 
 	return {
+		// Replies to questions aren't read back yet.
+		answer: async () => ({kind: 'untracked'}),
 		async read(shown) {
 			const thread = await open();
 			if ('kind' in thread) return thread;

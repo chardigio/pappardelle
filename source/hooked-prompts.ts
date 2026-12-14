@@ -2,7 +2,11 @@
 // kept, or, when the hook kept none, a call its transcript holds unfinished.
 // Such agents take answers only as keys.
 
-import type {AgentPrompts} from './agent-prompts.ts';
+import type {
+	AgentPrompts,
+	RelayAnswer,
+	RelayedQuestion,
+} from './agent-prompts.ts';
 import type {PendingCall, PendingCallsDao} from './pending-calls.ts';
 import {
 	newestShown,
@@ -15,6 +19,7 @@ export function hookedPrompts({
 	calls,
 	transcript,
 	unfinished,
+	answerIn,
 	promptOf,
 	hook,
 	backup,
@@ -24,6 +29,8 @@ export function hookedPrompts({
 	transcript: () => Promise<string | null>;
 	/** The calls a transcript holds with no result after them. */
 	unfinished: (transcript: string) => PendingCall[];
+	/** The chef's reply to a relayed question, as a transcript holds it. */
+	answerIn: (transcript: string, asked: RelayedQuestion) => RelayAnswer;
 	promptOf: (call: PendingCall, from: StructuredFrom) => PendingPrompt;
 	hook: StructuredFrom;
 	backup: StructuredFrom;
@@ -43,6 +50,10 @@ export function hookedPrompts({
 				left.map(call => ({prompt: promptOf(call, backup), at: call.at})),
 				shown,
 			);
+		},
+		async answer(asked) {
+			const text = await transcript();
+			return text === null ? {kind: 'untracked'} : answerIn(text, asked);
 		},
 		reply: null,
 	};
