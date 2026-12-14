@@ -45,13 +45,14 @@ function approval(
 	id: string,
 	tool: string,
 	action: ApprovalAction,
+	description = '',
 ): PendingPrompt {
 	return {
 		kind: 'approval',
 		source: sourceOf(id),
 		tool,
 		subagent: null,
-		description: '',
+		description,
 		action,
 	};
 }
@@ -76,12 +77,17 @@ function requestPrompt(
 	const {params} = request;
 	switch (request.method) {
 		case 'item/commandExecution/requestApproval': {
-			return approval(text(params['itemId']), 'Bash command', {
-				kind: 'command',
-				command: bareCommand(text(params['command'])),
-				cwd: text(params['cwd']) || null,
-				joined: null,
-			});
+			return approval(
+				text(params['itemId']),
+				'Bash command',
+				{
+					kind: 'command',
+					command: bareCommand(text(params['command'])),
+					cwd: text(params['cwd']) || null,
+					joined: null,
+				},
+				text(params['reason']),
+			);
 		}
 
 		case 'item/fileChange/requestApproval': {
@@ -97,6 +103,7 @@ function requestPrompt(
 							reason:
 								"Codex doesn't say which files this change writes, and the screen doesn't show them",
 						},
+				text(params['reason']),
 			);
 		}
 

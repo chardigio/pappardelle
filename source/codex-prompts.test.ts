@@ -152,7 +152,7 @@ function daemon({
 	};
 }
 
-test('a command approval is the bare command in its cwd', async () => {
+test("a command approval is the bare command in its cwd, described by Codex's reason", async () => {
 	const {prompts} = daemon({pending: [recorded('codex-command-approval')]});
 	expect(await prompts.read(nothingShown)).toEqual({
 		kind: 'prompt',
@@ -165,7 +165,7 @@ test('a command approval is the bare command in its cwd', async () => {
 			},
 			tool: 'Bash command',
 			subagent: null,
-			description: '',
+			description: 'May I run the requested command to create or update b.txt?',
 			action: {
 				kind: 'command',
 				command: 'touch b.txt',
