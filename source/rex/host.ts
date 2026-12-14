@@ -84,7 +84,6 @@ import {
 	measureDraggedCompanionCols,
 	planRatios,
 	tiledLayer,
-	windowGeometryFrom,
 	windowGeometryFromBlocks,
 	type RexLayoutNode,
 	type RexRect,
@@ -427,6 +426,39 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			// earlier run: detach space blocks (keeping their programs alive) and
 			// close stale message blocks.
 			const metaMap = readBlockMetaMap(place, client);
+			// Measure the window from existing settled leaves before detaching
+			// them: right after detach, the restarted rail block still reports
+			// its narrow pre-detach PTY width until the Rex GUI resizes it.
+			const preDetachLayout = tiledLayer(window)?.layout;
+			const preDetachLeaves = layoutLeaves(preDetachLayout);
+			let preDetachGeometry: Geometry | undefined;
+			if (preDetachLeaves.length > 1) {
+				const preSizes = new Map<string, MeasuredBlockSize>();
+				const measured = await Promise.all(
+					preDetachLeaves.map(async leaf => ({
+						id: leaf.blockId,
+						res: await readBlockSize(sessionId, leaf.blockId, client),
+					})),
+				);
+				for (const {id, res} of measured) {
+					if (res.ok && res.value.columns > 0 && res.value.rows > 0) {
+						preSizes.set(id, {
+							columns: res.value.columns,
+							rows: res.value.rows,
+							owner: res.value.owner,
+						});
+					}
+				}
+
+				if (preSizes.size > 0) {
+					preDetachGeometry = windowGeometryFromBlocks(
+						preDetachLayout,
+						preSizes,
+						railBlockId,
+					);
+				}
+			}
+
 			for (const block of blocksInWindow(window)) {
 				if (block.block_id === railBlockId) continue;
 				const parsed = resolveBlockMeta(
@@ -504,11 +536,57 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			const activeWindow = freshView.ok
 				? findWindowOfBlock(freshView.value, railBlockId)
 				: window;
-			const geometry = windowGeometryFrom(
-				activeWindow ? tiledLayer(activeWindow)?.layout : null,
+			const activeLayout = activeWindow
+				? tiledLayer(activeWindow)?.layout
+				: null;
+			const otherLeafIds = layoutLeaves(activeLayout)
+				.map(leaf => leaf.blockId)
+				.filter(id => id !== railBlockId);
+			const initialSizes = new Map<string, MeasuredBlockSize>();
+			if (
+				railSize.ok &&
+				railSize.value.columns > 0 &&
+				railSize.value.rows > 0
+			) {
+				initialSizes.set(railBlockId, {
+					columns: railSize.value.columns,
+					rows: railSize.value.rows,
+					owner: railSize.value.owner,
+				});
+			}
+
+			if (otherLeafIds.length > 0) {
+				const otherSizes = await Promise.all(
+					otherLeafIds.map(async id => ({
+						id,
+						res: await readBlockSize(sessionId, id, client),
+					})),
+				);
+				for (const {id, res} of otherSizes) {
+					if (res.ok && res.value.columns > 0 && res.value.rows > 0) {
+						initialSizes.set(id, {
+							columns: res.value.columns,
+							rows: res.value.rows,
+							owner: res.value.owner,
+						});
+					}
+				}
+			}
+
+			const measuredPostDetach = windowGeometryFromBlocks(
+				activeLayout,
+				initialSizes,
 				railBlockId,
-				railSize.ok ? railSize.value : null,
+				preDetachGeometry,
 			);
+			// If the rail is now alone in the window but still reports its narrow
+			// pre-detach PTY size, keep the pre-detach window geometry.
+			const geometry =
+				preDetachGeometry &&
+				otherLeafIds.length === 0 &&
+				measuredPostDetach.cols < preDetachGeometry.cols * 0.75
+					? preDetachGeometry
+					: measuredPostDetach;
 			const initialPlan = planLayout(geometry, inputs, REX_STACKING);
 			const initialRevision = freshView.ok
 				? freshView.value.revision
@@ -1367,7 +1445,9 @@ function rexLayoutSession(init: {
 			}
 
 			const ratios = planRatios(plan);
-			let needsTopRatios = false;
+			// Adopting panes already in the window on startup/restart still needs
+			// top ratios applied so a stored companion width set before show() takes effect.
+			let needsTopRatios = shownAgent === null;
 			let focusAfter = false;
 
 			// 1. Place or swap the agent slot.
@@ -2246,6 +2326,7 @@ function rexLayoutSession(init: {
 					void fetchView().then(res => {
 						if (res.ok) reportFocus(res.value.window);
 					});
+					events.relayout?.();
 					return;
 				}
 

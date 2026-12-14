@@ -2076,7 +2076,8 @@ function planWindow(
 			companion: companionWidthOverride ?? inputs.paneWidths.companion,
 			claude: dragged ? null : inputs.paneWidths.claude,
 		},
-		spaceCompanionWidth: spaceCompanionWidth?.width ?? null,
+		spaceCompanionWidth:
+			spaceCompanionWidth?.width ?? inputs.spaceCompanionWidth ?? null,
 	});
 }
 

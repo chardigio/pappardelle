@@ -380,7 +380,10 @@ export function tmuxLayoutSession(
 
 		watch(events) {
 			const stopFocus = watchTerminalFocus(layout.listPaneId, events.focus);
-			const stopResync = watchStatusResync(layout.listPaneId, events.resync);
+			const stopResync = watchStatusResync(layout.listPaneId, () => {
+				events.resync();
+				events.relayout?.();
+			});
 			setSpaceCompanionDragHandler(events.drag ?? null);
 			return () => {
 				stopFocus();
