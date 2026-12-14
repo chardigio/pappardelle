@@ -290,6 +290,19 @@ except Exception:
 ' "$WORKTREE_PATH" 2>/dev/null || true
 fi
 
+# Codex is attached to its app-server daemon, so its prompts are read and
+# answered there (source/codex-daemon.ts). Without the daemon it launches
+# in-process as before.
+if [[ "$NO_AGENT" != true ]] && is_codex_command "$AGENT_COMMAND"; then
+    # shellcheck source=scripts/state-cli.sh
+    source "$SCRIPT_DIR/state-cli.sh"
+    CODEX_REMOTE_ARGS="$(_pappardelle_internal --internal-codex-daemon codex-daemon-cli.ts \
+        "$WORKTREE_PATH" "$AGENT_COMMAND" "${RUNTIME_ENV_ARGS[@]}" 2>/dev/null)" || CODEX_REMOTE_ARGS=""
+    if [[ -n "$CODEX_REMOTE_ARGS" ]]; then
+        AGENT_ARGS="${CODEX_REMOTE_ARGS}${AGENT_ARGS:+ $AGENT_ARGS}"
+    fi
+fi
+
 # Claude agents get --dangerously-skip-permissions and --name set to the issue key so the session is findable via /resume
 # and shows up in the terminal title. Other agents run `{command} {args}`
 # plus their rendered launch flags. Flag order matches

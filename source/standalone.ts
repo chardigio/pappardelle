@@ -11,6 +11,7 @@ const internalEntries: Record<string, () => Promise<unknown>> = {
 	'--internal-status-filter': async () => import('./rex/status-filter-cli.ts'),
 	'--internal-state': async () => import('./state-cli.ts'),
 	'--internal-runtime': async () => import('./runtime-cli.ts'),
+	'--internal-codex-daemon': async () => import('./codex-daemon-cli.ts'),
 };
 const internalEntry = internalEntries[process.argv[2] ?? ''];
 if (internalEntry) {

@@ -1,6 +1,7 @@
-// Live check of Codex's prompt source: a real TUI on a daemon of its own
-// asks to run two commands, which are read from the daemon and answered
-// there, one approved and one denied.
+// Live check of Codex's prompt source: a real TUI, launched the way
+// Pappardelle launches one (its `-c` overrides, the companion rules, the
+// daemon started first and `--remote`), asks to run two commands, which are
+// read from the daemon and answered there, one approved and one denied.
 //
 //   bun integration-tests/verify-prompts-codex.ts --live
 //
@@ -14,6 +15,7 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	readlinkSync,
 	realpathSync,
@@ -26,7 +28,14 @@ import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import type {ShownPrompt} from '../source/agent-prompts.ts';
 import {parseAgentScreen} from '../source/agent-screen.ts';
+import {BUILTIN_AGENTS} from '../source/builtin-agents.ts';
 import {codexControlSocket} from '../source/codex-app-server.ts';
+import {codexRemoteArgs} from '../source/codex-daemon.ts';
+import {
+	agentRulesFlags,
+	companionRules,
+	installAgentRules,
+} from '../source/companion-rules.ts';
 import {codexPrompts} from '../source/codex-prompts.ts';
 import type {PendingPrompt} from '../source/pending-prompt.ts';
 
@@ -132,6 +141,11 @@ try {
 	}).trim();
 	console.log(`${version} in ${root}`);
 
+	execFileSync('git', ['init', '--quiet', project]);
+	await installAgentRules('codex', project);
+	const remote = await codexRemoteArgs(binary, project, env);
+	assert.ok(remote, "the daemon didn't start");
+	const rulesFlags = agentRulesFlags(BUILTIN_AGENTS['codex']!.rules_args!);
 	tmux(
 		'new-session',
 		'-d',
@@ -145,12 +159,7 @@ try {
 		project,
 		'-e',
 		`CODEX_HOME=${codexHome}`,
-		binary,
-		'--sandbox',
-		'read-only',
-		'--ask-for-approval',
-		'on-request',
-		'--no-alt-screen',
+		`${binary} ${remote} --sandbox read-only --ask-for-approval on-request --no-alt-screen -c model_reasoning_effort=low${rulesFlags}`,
 	);
 	await until('the TUI', () => (screen().includes('›') ? true : undefined));
 
@@ -167,6 +176,22 @@ try {
 	const first = await prompts.read(shown());
 	assert.equal(first.kind, 'prompt', JSON.stringify(first));
 	const approval = (first as {prompt: PendingPrompt}).prompt;
+	assert.equal(
+		approval.source.kind === 'structured' && approval.source.from,
+		'codex-daemon',
+		JSON.stringify(approval.source),
+	);
+	const rollout = (
+		readdirSync(path.join(codexHome, 'sessions'), {recursive: true}) as string[]
+	).find(file => file.includes(thread));
+	assert.ok(rollout, 'no rollout for the thread');
+	assert.ok(
+		readFileSync(path.join(codexHome, 'sessions', rollout), 'utf8').includes(
+			JSON.stringify(companionRules().split('\n')[0]).slice(1, -1),
+		),
+		"the companion rules didn't reach the thread",
+	);
+	console.log('Launched on the daemon, with the companion rules');
 	assert.deepEqual(
 		approval.kind === 'approval' && approval.action,
 		{

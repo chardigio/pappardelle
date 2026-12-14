@@ -3,6 +3,9 @@
 # reads .agents/rules/ from the directory where it starts. Writing the rule in
 # the worktree isolates per-space identity and messaging rules to this space
 # rather than sharing one global rule across every agy session on the machine.
+# Codex takes its rules as a launch flag, which its app-server daemon drops for
+# a TUI attached with --remote (source/codex-daemon.ts), so they also go in the
+# worktree's project config, which the daemon reads for the thread's cwd.
 # Other agents get their rules from agentRulesFlags() in source/companion-rules.ts
 # or from the MCP server instructions.
 #
@@ -19,7 +22,8 @@ source "$rules_dir/agent-helpers.sh"
     exit 2
 }
 
-is_agy_command "$1" || exit 0
+agent="$1"
+is_agy_command "$agent" || is_codex_command "$agent" || exit 0
 
 [[ $# -ge 2 ]] || {
     echo "install-agent-rules.sh: missing <worktree> argument" >&2
@@ -59,6 +63,36 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Excluded rather than ignored in the worktree, so the rule never shows up as
+# a change of the space's own.
+exclude_from_git() {
+    local exclude
+    exclude="$(git -C "$worktree" rev-parse --path-format=absolute --git-path info/exclude)"
+    if ! grep -qxF "$1" "$exclude" 2>/dev/null; then
+        mkdir -p "$(dirname "$exclude")"
+        printf '%s\n' "$1" >> "$exclude"
+    fi
+}
+
+if is_codex_command "$agent"; then
+    config=".codex/config.toml"
+    # Mirrors CODEX_RULES_MARKER in source/codex-daemon.ts, which launches
+    # Codex in-process when a project config of the repo's own is in the way.
+    marker="# Pappardelle's companion rules for this space's Codex, rewritten at each launch."
+    if [[ -e "$worktree/$config" && "$(head -n 1 "$worktree/$config")" != "$marker" ]]; then
+        exit 0
+    fi
+    mkdir -p "$worktree/.codex"
+    {
+        printf '%s\n' "$marker"
+        printf "developer_instructions = '''\n"
+        cat "$rules_dir/companion-rules.txt"
+        printf "'''\n"
+    } > "$worktree/$config"
+    exclude_from_git "$config"
+    exit 0
+fi
+
 rule=".agents/rules/pappardelle.md"
 repo_note=""
 if [[ -n "$repo" ]]; then
@@ -90,8 +124,4 @@ mkdir -p "$worktree/.agents/rules"
     cat "$rules_dir/companion-rules.txt"
 } > "$worktree/$rule"
 
-exclude="$(git -C "$worktree" rev-parse --path-format=absolute --git-path info/exclude)"
-if ! grep -qxF "$rule" "$exclude" 2>/dev/null; then
-    mkdir -p "$(dirname "$exclude")"
-    printf '%s\n' "$rule" >> "$exclude"
-fi
+exclude_from_git "$rule"

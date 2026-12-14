@@ -1,14 +1,18 @@
 // The rules that keep the companion showing an agent's work, in one file for
 // every route to the model: the MCP server's instructions, the launch flags
-// below, and agy's rule file. resolve-agent-config.sh renders the same flags
-// for sessions idow starts. The messaging rule for agents other than Claude
+// below, agy's rule file and Codex's project config. resolve-agent-config.sh
+// renders the same flags for sessions idow starts. The messaging rule for agents other than Claude
 // Code is kept the same way, for the MCP server and agy's rule file.
 
 import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
-import {isAgyCommand, quoteLaunchValue} from './config-launch-flags.ts';
+import {
+	isAgyCommand,
+	isCodexCommand,
+	quoteLaunchValue,
+} from './config-launch-flags.ts';
 import {scriptsDir} from './runtime.ts';
 
 const execFileAsync = promisify(execFile);
@@ -52,7 +56,7 @@ export async function installAgentRules(
 		role?: 'sous-chef' | 'worker';
 	} = {},
 ): Promise<void> {
-	if (!isAgyCommand(command)) return;
+	if (!isAgyCommand(command) && !isCodexCommand(command)) return;
 	await execFileAsync(path.join(SCRIPTS_DIR, 'install-agent-rules.sh'), [
 		command,
 		worktreePath,

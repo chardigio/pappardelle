@@ -28,3 +28,9 @@ export const TEST_REAL_REX = 'PAPPARDELLE_TEST_REAL_REX';
  * doesn't look for one, since Codex may update itself as it starts.
  */
 export const TEST_REAL_CODEX = 'PAPPARDELLE_TEST_REAL_CODEX';
+/**
+ * The dir whose `bin/codex`, first on PATH, fails every call: a Codex launch
+ * starts the app-server daemon, which mustn't be the user's. A test that wants
+ * a daemon puts a stub of its own ahead of it.
+ */
+export const TEST_CODEX_STANDIN = 'PAPPARDELLE_TEST_CODEX_STANDIN';

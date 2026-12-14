@@ -8,6 +8,7 @@ import {herdrHostEnv, isHostPappardelleEnv, rexHostEnv} from './env.ts';
 import {tmuxGuardProblems} from './tmux-guard-check.ts';
 import {
 	HC_GUARDED_BINARIES,
+	TEST_CODEX_STANDIN,
 	TEST_HC_GUARD,
 	TEST_HOME,
 	TEST_REX_GUARD,
@@ -51,6 +52,9 @@ const problems = [
 	// The rex guard keeps rex off the user's own Rex server.
 	Bun.which('rex') !== path.join(env[TEST_REX_GUARD] ?? '', 'bin', 'rex') &&
 		'rex on PATH is not the test rex guard',
+	Bun.which('codex') !==
+		path.join(env[TEST_CODEX_STANDIN] ?? '', 'bin', 'codex') &&
+		'codex on PATH is not the test codex stand-in',
 ].filter(problem => typeof problem === 'string');
 
 if (problems.length > 0) {

@@ -12,6 +12,7 @@ import {
 	TEST_HC_GUARD,
 	TEST_HC_REFUSALS,
 	TEST_HOME,
+	TEST_CODEX_STANDIN,
 	TEST_REAL_CODEX,
 	TEST_REAL_HC,
 	TEST_REAL_REX,
@@ -63,11 +64,13 @@ const throwawayHome = makeThrowawayHome();
 
 const hcGuard = setUpHcGuard();
 const rexGuard = setUpRexGuard();
+const codexStandin = setUpCodexStandin();
 
 const env: Record<string, string | undefined> = {
 	...testRunEnv(throwawayHome),
 	...guardExports,
 	PATH: [
+		path.join(codexStandin, 'bin'),
 		path.join(rexGuard.dir, 'bin'),
 		path.join(hcGuard.dir, 'bin'),
 		guardExports['PATH'] ?? testRunEnv(throwawayHome)['PATH'],
@@ -79,6 +82,7 @@ const env: Record<string, string | undefined> = {
 	[TEST_REX_REFUSALS]: rexGuard.refusals,
 	[TEST_REAL_REX]: rexGuard.realRex,
 	[TEST_REAL_CODEX]: process.env[TEST_REAL_CODEX],
+	[TEST_CODEX_STANDIN]: codexStandin,
 	TMPDIR: runTmpdir,
 	TMUX_TMPDIR: runTmuxTmpdir,
 	[TEST_HOME]: throwawayHome,
@@ -257,6 +261,17 @@ function setUpRexGuard(): {dir: string; refusals: string; realRex: string} {
 		{mode: 0o755},
 	);
 	return {dir, refusals: path.join(dir, 'refusals.log'), realRex};
+}
+
+function setUpCodexStandin(): string {
+	const dir = path.join(runRoot, 'codex-standin');
+	fs.mkdirSync(path.join(dir, 'bin'), {recursive: true});
+	fs.writeFileSync(
+		path.join(dir, 'bin', 'codex'),
+		"#!/bin/sh\necho 'codex stand-in: no codex in unit tests' >&2\nexit 1\n",
+		{mode: 0o755},
+	);
+	return dir;
 }
 
 /**

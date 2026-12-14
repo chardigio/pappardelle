@@ -769,12 +769,14 @@ In Claude Code the approval is a plugin hook, and it also applies in plan mode. 
 
 An agent in a space is told to keep the companion showing its work, from `scripts/companion-rules.txt`. How that reaches the model depends on the agent:
 
-| Agent                 | How the rules reach it                                                                         |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| Claude Code, OpenCode | The MCP server's instructions                                                                  |
-| Codex                 | `-c developer_instructions=...` at launch, which replaces any you set in your own Codex config |
-| Pi                    | `--append-system-prompt` at launch                                                             |
-| Antigravity           | `.agents/rules/pappardelle.md`, written into the worktree at launch and git-excluded           |
+| Agent                 | How the rules reach it                                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code, OpenCode | The MCP server's instructions                                                                                                                                                   |
+| Codex                 | `.codex/config.toml`, written into the worktree at launch and git-excluded, and `-c developer_instructions=...` at launch. Either replaces any you set in your own Codex config |
+| Pi                    | `--append-system-prompt` at launch                                                                                                                                              |
+| Antigravity           | `.agents/rules/pappardelle.md`, written into the worktree at launch and git-excluded                                                                                            |
+
+Before it launches a Codex agent, Pappardelle starts Codex's app-server daemon (`codex app-server daemon start`, in the agent's `CODEX_HOME`) and attaches the TUI to it with `--remote`, so `space_state` and `space_answer` read and answer its prompts through the daemon. Without `--remote`, a Codex TUI given any `-c` override, as every Pappardelle launch is, runs in-process even with the daemon up. A TUI on the daemon loses its `-c developer_instructions`, so the rules also go in the worktree's project config, which Codex reads only in a trusted project. When the daemon doesn't start within 15 seconds, or the worktree has a `.codex/config.toml` of the repo's own, Codex launches in-process with the rules flag as before, and its prompts are read from the screen and answered with keys.
 
 How to message other spaces comes with them. Agents name a space `@KEY` (`@main` for the main checkout, also `@sous-chef`), are told to expect messages from other spaces and to keep the sous-chef up to date when they are blocked, finish, open a PR or change plan, messages arrive tagged `[from @KEY]`, and every tool and command that takes a space key also takes `@KEY`. Claude Code is told to use SendMessage for a Claude space and `space_message` for any other. Every other agent gets `scripts/messaging-rules.txt`, which says to use `space_message` for all of them, through the MCP server's instructions and, for Antigravity, the same rule file.
 
