@@ -697,6 +697,176 @@ test('reconcile ignores stale pre-split rail width and converges immediately onc
 	expect(ratioAfterChrome).toBeGreaterThan(ratioAfterStale + 0.01);
 });
 
+test('reconcile before show applies stored companion width when agent and companion stayed in the window across a TUI restart', async () => {
+	const fake = fakeRex({windowCols: 240, windowRows: 60});
+	const {sessionId, railBlockId: oldRailBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const oldBackend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: oldRailBlockId,
+	});
+	const oldSession = await readySession(oldBackend.layout);
+	await oldSession.show(space, startingRequest());
+
+	// Put the agent/companion border at a narrow companion ratio (~24 cols).
+	const s = fake.sessions.get(sessionId)!;
+	const agentBlk = [...s.blocks.values()].find(
+		b => b.label === 'agent · REX-1',
+	)!;
+	const compBlk = [...s.blocks.values()].find(b => b.label === 'companion')!;
+	fake.dragBorder(
+		sessionId,
+		'horizontal',
+		agentBlk.block_id,
+		compBlk.block_id,
+		0.88,
+	);
+
+	// Simulate a Rex TUI restart: a new rail block replaces the old one while
+	// agent and companion remain placed in the window.
+	const newRail = await fake.client.call<{block_id: string}>(
+		'session.new_block',
+		{flavor: 'terminal', label: 'rail'},
+		{sessionId},
+	);
+	if (!newRail.ok) throw new Error('new_block failed');
+	const newRailBlockId = newRail.value.block_id;
+	await fake.client.call(
+		'session.move_block',
+		{
+			block_id: newRailBlockId,
+			anchor_block_id: oldRailBlockId,
+			direction: 'horizontal',
+			ratio: 0.5,
+		},
+		{sessionId},
+	);
+	await fake.client.call(
+		'block.close',
+		{block_id: oldRailBlockId},
+		{sessionId},
+	);
+
+	const newBackend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: newRailBlockId,
+	});
+	const newSession = await readySession(newBackend.layout);
+
+	// App startup order: reconcile runs with stored width 138 before show().
+	await newSession.reconcile(false, layoutInputs(null, 1, 138));
+	await newSession.show(space, startingRequest());
+
+	const view = await fake.client.call<RexSessionView>(
+		'session.view',
+		undefined,
+		{sessionId},
+	);
+	expect(view.ok).toBe(true);
+	if (!view.ok) return;
+	const win = findWindowOfBlock(view.value, newRailBlockId)!;
+	const tiled = win.layers?.find(l => l.kind === 'tiled')?.layout;
+	// Right side is ~200 cols; companion width 138 gives agent/right ≈ 60/198 ≈ 0.30,
+	// so companion takes ~70% of the right side (~138 cols), not ~24 cols.
+	const compRect = tiled?.split?.after?.split?.after?.rect;
+	expect(compRect).toBeDefined();
+	const compCols = Math.round((compRect?.[2] ?? 0) * 240);
+	expect(compCols).toBeGreaterThanOrEqual(130);
+	expect(compCols).toBeLessThanOrEqual(146);
+});
+
+test('restarted Rex rail with stale 80x24 size in a narrow slot uses settled leaves, and client_connected triggers relayout', async () => {
+	const fake = fakeRex({windowCols: 240, windowRows: 60});
+	const {sessionId, railBlockId: oldRailBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const oldBackend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: oldRailBlockId,
+	});
+	const oldSession = await readySession(oldBackend.layout);
+	await oldSession.show(space, startingRequest());
+
+	// Create a restarted rail block next to oldRail (narrow ~0.08 slot) before
+	// oldRail closes, and simulate it still reporting stale 80x24 with an owner.
+	const newRail = await fake.client.call<{block_id: string}>(
+		'session.new_block',
+		{flavor: 'terminal', label: 'rail'},
+		{sessionId},
+	);
+	if (!newRail.ok) throw new Error('new_block failed');
+	const newRailBlockId = newRail.value.block_id;
+	await fake.client.call(
+		'session.move_block',
+		{
+			block_id: newRailBlockId,
+			anchor_block_id: oldRailBlockId,
+			direction: 'horizontal',
+			ratio: 0.5,
+		},
+		{sessionId},
+	);
+
+	const staleRailClient: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			options?: {sessionId?: string; timeoutMs?: number},
+		) {
+			const res = await fake.client.call<T>(method, args, options);
+			if (
+				res.ok &&
+				method === 'com.superlogical.terminal.size' &&
+				args?.['block_id'] === newRailBlockId
+			) {
+				const patched = {
+					...(res.value as Record<string, unknown>),
+					columns: 80,
+					rows: 24,
+					owner: 'client:gui',
+				};
+				return {ok: true, value: patched as T};
+			}
+
+			return res;
+		},
+	};
+
+	const newBackend = rexBackendOn(staleRailClient, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: newRailBlockId,
+	});
+	const newSession = await readySession(newBackend.layout);
+
+	// Reconcile with stored companion width 138 must not compute cols=1000 from
+	// stale 80/0.08 rail size and squish companion down to ~25 cols.
+	const rec = await newSession.reconcile(false, layoutInputs(null, 1, 138));
+	expect(rec.kind).toBe('reconciled');
+	if (rec.kind === 'reconciled') {
+		expect(rec.plan.stacked).toBe(false);
+		if (!rec.plan.stacked) {
+			// In a 240-col window with list=40 and companion=138, agent is ~60 (not ~820!).
+			expect(rec.plan.agentWidth).toBeLessThan(120);
+		}
+	}
+
+	// client_connected should trigger relayout so a session started detached
+	// re-applies its stored width once a real-sized client attaches.
+	let relayouts = 0;
+	const stop = newSession.watch({
+		focus() {},
+		resync() {},
+		relayout() {
+			relayouts++;
+		},
+	});
+	fake.emitSessionEvent(sessionId, 'client_connected', {});
+	await until(() => relayouts > 0);
+	stop();
+});
+
 test('overlapping show and reconcile calls serialize cleanly with no stray panes', async () => {
 	const fake = fakeRex({windowCols: 240, windowRows: 60});
 	const {sessionId, railBlockId} = fake.createRailSession(

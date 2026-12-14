@@ -95,3 +95,35 @@ tmuxTest(
 		});
 	},
 );
+
+tmuxTest(
+	'reconcile applies a stored spaceCompanionWidth before show() and restores it after the window grows',
+	async () => {
+		const {run, session} = await wideSession();
+		const stored = {...INPUTS, spaceCompanionWidth: 138};
+
+		// Before show() has run (the startup order in App), reconcile must still
+		// honor inputs.spaceCompanionWidth rather than dropping it.
+		const initial = await session.reconcile(false, stored);
+		expect(initial).toMatchObject({
+			kind: 'reconciled',
+			companionColumns: 138,
+		});
+
+		// Narrowing the window clamps the stored width to fit.
+		await run(['resize-window', '-x', '100', '-y', '40']);
+		const clamped = await session.reconcile(false, stored);
+		expect(clamped.kind).toBe('reconciled');
+		if (clamped.kind === 'reconciled') {
+			expect(clamped.companionColumns).toBeLessThan(138);
+		}
+
+		// Growing the window back restores the full stored width.
+		await run(['resize-window', '-x', '220', '-y', '50']);
+		const restored = await session.reconcile(false, stored);
+		expect(restored).toMatchObject({
+			kind: 'reconciled',
+			companionColumns: 138,
+		});
+	},
+);

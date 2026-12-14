@@ -226,6 +226,12 @@ export function isUnownedPlaceholderSize(
 	);
 }
 
+function median(values: number[]): number | null {
+	if (values.length === 0) return null;
+	const sorted = [...values].sort((a, b) => a - b);
+	return sorted[Math.floor(sorted.length / 2)]!;
+}
+
 export function windowGeometryFromBlocks(
 	layout: RexLayoutNode | null | undefined,
 	blockSizes: ReadonlyMap<
@@ -236,30 +242,51 @@ export function windowGeometryFromBlocks(
 	previous?: Geometry,
 ): Geometry {
 	const leaves = layoutLeaves(layout);
-	const railLeaf = fallbackBlockId
-		? leaves.find(leaf => leaf.blockId === fallbackBlockId)
-		: undefined;
 	const railSize = fallbackBlockId
 		? blockSizes.get(fallbackBlockId)
 		: undefined;
-	if (isUnownedPlaceholderSize(railSize)) {
+
+	const measured = leaves.flatMap(leaf => {
+		const size = blockSizes.get(leaf.blockId);
+		return size &&
+			size.columns > 0 &&
+			size.rows > 0 &&
+			!isUnownedPlaceholderSize(size)
+			? [{...leaf, size}]
+			: [];
+	});
+
+	if (measured.length === 0) {
+		if (
+			railSize &&
+			railSize.columns > 0 &&
+			railSize.rows > 0 &&
+			!isUnownedPlaceholderSize(railSize)
+		) {
+			return {cols: railSize.columns, rows: railSize.rows};
+		}
+
 		return previous ? {...previous} : {...DEFAULT_GEOMETRY};
 	}
 
-	const estWindowRows =
-		railLeaf && railSize && railSize.rows > 0 && railLeaf.rect[3] > 0
-			? railSize.rows / railLeaf.rect[3]
-			: null;
-	const estWindowCols =
-		railLeaf && railSize && railSize.columns > 0 && railLeaf.rect[2] > 0
-			? railSize.columns / railLeaf.rect[2]
-			: null;
+	// Median across leaves keeps one newly-created 80x24 leaf (including a
+	// restarted rail) from poisoning the scale reference for the settled leaves.
+	const estWindowRows = median(
+		measured.flatMap(item =>
+			item.rect[3] > 0 ? [item.size.rows / item.rect[3]] : [],
+		),
+	);
+	const estWindowCols = median(
+		measured.flatMap(item =>
+			item.rect[2] > 0 ? [item.size.columns / item.rect[2]] : [],
+		),
+	);
 
 	const isLeafSettledForCols = (leaf: {blockId: string; rect: RexRect}) => {
 		const size = blockSizes.get(leaf.blockId);
 		if (!size || size.columns <= 0 || size.rows <= 0) return false;
 		if (isUnownedPlaceholderSize(size)) return false;
-		if (leaf.blockId === fallbackBlockId || estWindowRows === null) return true;
+		if (measured.length <= 1 || estWindowRows === null) return true;
 		const expectedRows = leaf.rect[3] * estWindowRows;
 		return Math.abs(size.rows - expectedRows) <= 4;
 	};
@@ -268,23 +295,10 @@ export function windowGeometryFromBlocks(
 		const size = blockSizes.get(leaf.blockId);
 		if (!size || size.columns <= 0 || size.rows <= 0) return false;
 		if (isUnownedPlaceholderSize(size)) return false;
-		if (leaf.blockId === fallbackBlockId || estWindowCols === null) return true;
+		if (measured.length <= 1 || estWindowCols === null) return true;
 		const expectedCols = leaf.rect[2] * estWindowCols;
 		return Math.abs(size.columns - expectedCols) <= 6;
 	};
-
-	const measured = leaves.flatMap(leaf => {
-		const size = blockSizes.get(leaf.blockId);
-		return size && size.columns > 0 && size.rows > 0 ? [{...leaf, size}] : [];
-	});
-
-	if (measured.length === 0) {
-		if (railSize && railSize.columns > 0 && railSize.rows > 0) {
-			return {cols: railSize.columns, rows: railSize.rows};
-		}
-
-		return previous ? {...previous} : {...DEFAULT_GEOMETRY};
-	}
 
 	const topRow = leaves.filter(leaf => leaf.rect[1] <= 0.001);
 	const topRowSpan = topRow.reduce((sum, leaf) => sum + leaf.rect[2], 0);
