@@ -262,6 +262,7 @@ test('a prompt is fingerprinted by the first 8 hex of the sha256 of its JSON', (
 		codexDialog: null,
 		agyDialog: 'trust',
 		composer: null,
+		prompt: null,
 		screen: '',
 	};
 	const fingerprint = createHash('sha256')

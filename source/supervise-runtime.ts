@@ -390,7 +390,8 @@ export async function defaultSuperviseDeps(
 			profile,
 			session: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
-			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? getMainRepoRoot(),
+			cwd:
+				(await agentCwd(key)) ?? (await worktreeOf(key)) ?? getMainRepoRoot(),
 		});
 	};
 	const pendingCalls = fileCallsDao();

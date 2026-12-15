@@ -1,5 +1,5 @@
 import {expect, test} from 'bun:test';
-import {runChannelCommand} from './space-message-channels.ts';
+import {runChannelCommand} from './agent-endpoint.ts';
 
 const run = async (executable: string, args: string[], timeoutMs = 5000) =>
 	runChannelCommand(executable, args, {

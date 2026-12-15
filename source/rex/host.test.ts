@@ -808,7 +808,7 @@ test('reconcile before show applies stored companion width when agent and compan
 	const {sessionId, railBlockId: oldRailBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const oldBackend = rexBackendOn(fake.client, {
+	const oldBackend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: oldRailBlockId,
 	});
@@ -854,7 +854,7 @@ test('reconcile before show applies stored companion width when agent and compan
 		{sessionId},
 	);
 
-	const newBackend = rexBackendOn(fake.client, {
+	const newBackend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: newRailBlockId,
 	});
@@ -887,7 +887,7 @@ test('restarted Rex rail with stale 80x24 size in a narrow slot uses settled lea
 	const {sessionId, railBlockId: oldRailBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const oldBackend = rexBackendOn(fake.client, {
+	const oldBackend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: oldRailBlockId,
 	});
@@ -940,7 +940,7 @@ test('restarted Rex rail with stale 80x24 size in a narrow slot uses settled lea
 		},
 	};
 
-	const newBackend = rexBackendOn(staleRailClient, {
+	const newBackend = await rexBackendOn(staleRailClient, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: newRailBlockId,
 	});
