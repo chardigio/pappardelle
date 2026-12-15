@@ -30,6 +30,7 @@ import {rexLayoutHost} from './host.ts';
 import {
 	blockRectIn,
 	blocksInWindow,
+	findSeparatingSplit,
 	findWindowOfBlock,
 	tiledLayer,
 	type RexSessionView,
@@ -539,6 +540,91 @@ test('companion splits place side splits and grid panes, reconcile resizes and d
 		expect(narrow.plan.stacked).toBe(false);
 		expect(narrow.companionColumns).toBeNull();
 	}
+});
+
+test('reconcile and syncSplits re-place companion splits when the grid flips between vertical and horizontal', async () => {
+	// 220x45 window: default companion width (~70) is < 2*45 (90), so 2 grid
+	// panes stack vertically; widening companion to 120 (> 90) flips to 2x1
+	// horizontal. Reconcile must re-place instead of calling resize_pane with a
+	// horizontal split on vertically-split blocks (which Rex rejects with 400).
+	const fake = fakeRex({windowCols: 260, windowRows: 45});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	expect(await session.show(space, startingRequest())).toEqual({kind: 'shown'});
+	expect(
+		await session.reconcile(false, layoutInputs(null, 2, 70)),
+	).toMatchObject({kind: 'reconciled'});
+
+	const added = await backend.runtime.companionPanes.run(space, 'browser', {
+		command: 'sleep 60',
+		split: 'down',
+		origin: 'request',
+	});
+	expect(added.kind).toBe('created');
+	const listing = await backend.runtime.companionPanes.list(space);
+	expect(await session.syncSplits(space, listing)).toEqual({kind: 'applied'});
+
+	const s = fake.sessions.get(sessionId)!;
+	const compBlk = [...s.blocks.values()].find(b => b.label === 'companion')!;
+	const splitBlk = [...s.blocks.values()].find(b => b.label === 'browser')!;
+	const currentLayout = async () => {
+		const v = await fake.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		return v.ok
+			? tiledLayer(findWindowOfBlock(v.value, railBlockId)!)?.layout
+			: null;
+	};
+
+	// Initially vertical (70 < 2*45).
+	expect(
+		findSeparatingSplit(
+			await currentLayout(),
+			'vertical',
+			compBlk.block_id,
+			splitBlk.block_id,
+		),
+	).not.toBeNull();
+
+	// Widen companion to 120 -> grid flips 1x2 vertical -> 2x1 horizontal.
+	const widened = await session.reconcile(false, layoutInputs(null, 2, 120));
+	expect(widened).toMatchObject({kind: 'reconciled'});
+	if (widened.kind === 'reconciled') {
+		expect(widened.companionColumns).toBeGreaterThanOrEqual(115);
+	}
+
+	expect(
+		findSeparatingSplit(
+			await currentLayout(),
+			'horizontal',
+			compBlk.block_id,
+			splitBlk.block_id,
+		),
+	).not.toBeNull();
+
+	// Narrow window so companion area drops back below 2*height without
+	// reconciling first -> syncSplits on the samePlaced path must also re-place
+	// cleanly instead of calling resize_pane in the wrong direction.
+	fake.resizeWindow(140, 50);
+	expect(await session.syncSplits(space, listing)).toEqual({kind: 'applied'});
+	expect(
+		findSeparatingSplit(
+			await currentLayout(),
+			'vertical',
+			compBlk.block_id,
+			splitBlk.block_id,
+		),
+	).not.toBeNull();
+	const narrowed = await session.reconcile(false, layoutInputs(null, 2, 70));
+	expect(narrowed).toMatchObject({kind: 'reconciled'});
 });
 
 test('the Rex host never asks for a status resync, when a client connects or the rail resizes', async () => {
@@ -1577,6 +1663,84 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 
 		expect(await railBlocks()).toBe(1);
 		await until(async () => (await railBlocks()) === 0, {timeoutMs: 5000});
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: widening companion across the grid flip threshold re-places splits without bad_request',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+
+		const createdSess = await iso.client.call<{session_id: string}>(
+			'session.create',
+			{label: dedicatedSessionLabel('grid-flip-e2e')},
+		);
+		expect(createdSess.ok).toBe(true);
+		if (!createdSess.ok) return;
+		const sessionId = createdSess.value.session_id;
+
+		const createdWin = await iso.client.call<{
+			window_id: string;
+			block_ids: string[];
+		}>(
+			'session.new_window',
+			{
+				window_label: 'shell',
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: 'rail',
+						options: {
+							shell: 'none',
+							login: false,
+							cwd: iso.dir,
+							size: {columns: 260, rows: 45},
+							command: ['/bin/sh', '-c', 'sleep 60'],
+						},
+					},
+				},
+			},
+			{sessionId},
+		);
+		expect(createdWin.ok).toBe(true);
+		if (!createdWin.ok) return;
+		const railBlockId = createdWin.value.block_ids[0]!;
+
+		const backend = rexBackendOn(iso.client, {
+			REX_SERVER: iso.server,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		const session = await readySession(backend.layout);
+
+		const s1: SpaceRef = {repo: 'grid-flip-e2e', key: 'GF-1'};
+		expect(await session.show(s1, startingRequest())).toEqual({kind: 'shown'});
+		expect(
+			await session.reconcile(false, layoutInputs(null, 2, 70)),
+		).toMatchObject({kind: 'reconciled'});
+
+		const added = await backend.runtime.companionPanes.run(s1, 'browser', {
+			command: 'sleep 60',
+			split: 'down',
+			origin: 'request',
+		});
+		expect(added.kind).toBe('created');
+		const listing = await backend.runtime.companionPanes.list(s1);
+		expect(await session.syncSplits(s1, listing)).toEqual({kind: 'applied'});
+
+		// Widen companion to 120 (> 2*45=90) -> flips 1x2 vertical to 2x1 horizontal.
+		const widened = await session.reconcile(false, layoutInputs(null, 2, 120));
+		expect(widened.kind).toBe('reconciled');
+		if (widened.kind === 'reconciled') {
+			expect(widened.companionColumns).toBeGreaterThanOrEqual(115);
+		}
+
+		// Narrow back to 70 -> flips 2x1 horizontal back to 1x2 vertical.
+		const narrowed = await session.reconcile(false, layoutInputs(null, 2, 70));
+		expect(narrowed.kind).toBe('reconciled');
+		expect(await session.close()).toEqual({kind: 'done'});
 	},
 	30_000,
 );
