@@ -567,7 +567,7 @@ test('reconcile and syncSplits re-place companion splits when the grid flips bet
 	const {sessionId, railBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const backend = rexBackendOn(fake.client, {
+	const backend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -1006,7 +1006,7 @@ test('session_view_changed overlapping with reconcile does not emit a false drag
 		},
 	};
 
-	const backend = rexBackendOn(racingClient, {
+	const backend = await rexBackendOn(racingClient, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: railBlockId,
 	});
@@ -1075,7 +1075,7 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 	const {sessionId, railBlockId: oldRailBlockId} = fake.createRailSession(
 		dedicatedSessionLabel(space.repo),
 	);
-	const oldBackend = rexBackendOn(fake.client, {
+	const oldBackend = await rexBackendOn(fake.client, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: oldRailBlockId,
 	});
@@ -1136,7 +1136,7 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 		},
 	};
 
-	const newBackend = rexBackendOn(unownedRailClient, {
+	const newBackend = await rexBackendOn(unownedRailClient, {
 		REX_SESSION: sessionId,
 		REX_BLOCK: newRailBlockId,
 	});
