@@ -82,9 +82,9 @@ import {
 	isUnownedPlaceholderSize,
 	layoutLeaves,
 	measureDraggedCompanionCols,
+	measureWindowGeometryFromBlocks,
 	planRatios,
 	tiledLayer,
-	windowGeometryFromBlocks,
 	type RexLayoutNode,
 	type RexRect,
 	type RexSessionView,
@@ -451,11 +451,14 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				}
 
 				if (preSizes.size > 0) {
-					preDetachGeometry = windowGeometryFromBlocks(
+					const preMeasured = measureWindowGeometryFromBlocks(
 						preDetachLayout,
 						preSizes,
 						railBlockId,
 					);
+					if (preMeasured.hasMeasuredLeaf) {
+						preDetachGeometry = preMeasured.geometry;
+					}
 				}
 			}
 
@@ -573,7 +576,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				}
 			}
 
-			const measuredPostDetach = windowGeometryFromBlocks(
+			const measuredPostDetach = measureWindowGeometryFromBlocks(
 				activeLayout,
 				initialSizes,
 				railBlockId,
@@ -584,9 +587,11 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			const geometry =
 				preDetachGeometry &&
 				otherLeafIds.length === 0 &&
-				measuredPostDetach.cols < preDetachGeometry.cols * 0.75
+				measuredPostDetach.geometry.cols < preDetachGeometry.cols * 0.75
 					? preDetachGeometry
-					: measuredPostDetach;
+					: measuredPostDetach.geometry;
+			const initialGeometryMeasured =
+				Boolean(preDetachGeometry) || measuredPostDetach.hasMeasuredLeaf;
 			const initialPlan = planLayout(geometry, inputs, REX_STACKING);
 			const initialRevision = freshView.ok
 				? freshView.value.revision
@@ -599,6 +604,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				railTitle: windowTitle,
 				initialPlan,
 				initialGeometry: geometry,
+				initialGeometryMeasured,
 				initialRevision,
 				place: {...place, sessionId},
 				runtime: deps.runtime,
@@ -778,6 +784,7 @@ function rexLayoutSession(init: {
 	railTitle: string;
 	initialPlan: PlannedLayout;
 	initialGeometry: Geometry;
+	initialGeometryMeasured: boolean;
 	initialRevision: number;
 	place: RexPlace;
 	runtime: TerminalRuntime;
@@ -789,10 +796,13 @@ function rexLayoutSession(init: {
 
 	let plan = init.initialPlan;
 	let geometry = init.initialGeometry;
+	let geometryMeasured = init.initialGeometryMeasured;
 	let lastRevision = init.initialRevision;
 	// Suppresses external view-change inspections while Pappardelle itself is
-	// mid-mutation so our own swap/detach/resize never triggers a relayout loop.
+	// mid-mutation so our own swap/detach/resize never triggers a relayout loop
+	// or a false drag report across async awaits.
 	let mutationDepth = 0;
+	let mutationEpoch = 0;
 	let sessionKeysTouched = false;
 	let latestShowSeq = 0;
 
@@ -858,9 +868,11 @@ function rexLayoutSession(init: {
 
 	const withMutation = async <T>(fn: () => Promise<T>): Promise<T> => {
 		mutationDepth++;
+		mutationEpoch++;
 		try {
 			return await fn();
 		} finally {
+			mutationEpoch++;
 			mutationDepth--;
 		}
 	};
@@ -1046,6 +1058,7 @@ function rexLayoutSession(init: {
 	): Promise<{
 		geometry: Geometry;
 		railSize: MeasuredBlockSize | null;
+		hasMeasuredLeaf: boolean;
 	}> => {
 		const leafIds = new Set(layoutLeaves(layout).map(leaf => leaf.blockId));
 		leafIds.add(railBlockId);
@@ -1067,13 +1080,17 @@ function rexLayoutSession(init: {
 			}
 		}
 
-		const measured = windowGeometryFromBlocks(
+		const measured = measureWindowGeometryFromBlocks(
 			layout,
 			sizes,
 			railBlockId,
-			geometry,
+			geometryMeasured ? geometry : undefined,
 		);
-		return {geometry: measured, railSize: sizes.get(railBlockId) ?? null};
+		return {
+			geometry: measured.geometry,
+			railSize: sizes.get(railBlockId) ?? null,
+			hasMeasuredLeaf: measured.hasMeasuredLeaf,
+		};
 	};
 
 	/**
@@ -1166,7 +1183,9 @@ function rexLayoutSession(init: {
 					return resizedComp;
 				}
 
-				lastAgentCompanionRatio = ratios.agentCompanionRatio;
+				lastAgentCompanionRatio = resizedComp.ok
+					? ratios.agentCompanionRatio
+					: null;
 			} else {
 				lastAgentCompanionRatio = null;
 			}
@@ -1187,6 +1206,7 @@ function rexLayoutSession(init: {
 			const layout = tiledLayer(viewRes.value.window)?.layout;
 			const measured = await measureWindowGeometry(layout);
 			geometry = measured.geometry;
+			if (measured.hasMeasuredLeaf) geometryMeasured = true;
 			const groupIds = [
 				...(shownCompanion ? [shownCompanion] : []),
 				...shownSplits.map(split => split.blockId),
@@ -1573,12 +1593,6 @@ function rexLayoutSession(init: {
 					}
 
 					shownCompanion = companionId;
-					if (
-						lastAgentCompanionRatio === null &&
-						ratios.agentCompanionRatio !== null
-					) {
-						lastAgentCompanionRatio = ratios.agentCompanionRatio;
-					}
 				} else {
 					const messaged = await showMessageIn(
 						'companion',
@@ -1737,6 +1751,7 @@ function rexLayoutSession(init: {
 			const layout = tiledLayer(viewRes.value.window)?.layout;
 			const measured = await measureWindowGeometry(layout);
 			geometry = measured.geometry;
+			if (measured.hasMeasuredLeaf) geometryMeasured = true;
 		}
 
 		return {cols: geometry.cols, rows: geometry.rows};
@@ -1749,12 +1764,14 @@ function rexLayoutSession(init: {
 		getWindowSize,
 		onMutationStart() {
 			mutationDepth++;
+			mutationEpoch++;
 		},
 		onMutationEnd(revision) {
 			if (typeof revision === 'number') {
 				lastRevision = Math.max(lastRevision, revision);
 			}
 
+			mutationEpoch++;
 			mutationDepth = Math.max(0, mutationDepth - 1);
 		},
 		subscribeLayer,
@@ -1990,6 +2007,7 @@ function rexLayoutSession(init: {
 				lastAgentCompanionRatio = null;
 				lastAppliedLayoutKey = null;
 				lastRailResizeAttemptKey = null;
+				mutationEpoch++;
 			}
 		},
 
@@ -2079,6 +2097,7 @@ function rexLayoutSession(init: {
 				const layout = tiledLayer(window)?.layout;
 				const measuredWindow = await measureWindowGeometry(layout);
 				geometry = measuredWindow.geometry;
+				if (measuredWindow.hasMeasuredLeaf) geometryMeasured = true;
 				const {railSize} = measuredWindow;
 				const next = planLayout(geometry, inputs, REX_STACKING);
 				const isZoomed = zoomed || Boolean(window.zoomed_block_id);
@@ -2184,6 +2203,24 @@ function rexLayoutSession(init: {
 							if (!resized.ok) return outcomeOf(resized.failure);
 							lastRailResizeAttemptKey = railAttemptKey;
 							mutated = true;
+						} else if (
+							lastAgentCompanionRatio === null &&
+							!next.stacked &&
+							next.hasCompanion &&
+							agentSlot &&
+							compSlot
+						) {
+							const compSplit = findSeparatingSplitAnyOrder(
+								layout,
+								'horizontal',
+								agentSlot,
+								compSlot,
+							);
+							if (compSplit) {
+								lastAgentCompanionRatio = compSplit.reversed
+									? 1 - compSplit.split.ratio
+									: compSplit.split.ratio;
+							}
 						}
 
 						if (
@@ -2305,10 +2342,12 @@ function rexLayoutSession(init: {
 
 			const inspectExternalViewChange = async () => {
 				if (stopped || mutationDepth > 0) return;
+				const startEpoch = mutationEpoch;
 				const viewRes = await fetchView();
 				if (
 					stopped ||
 					mutationDepth > 0 ||
+					mutationEpoch !== startEpoch ||
 					!viewRes.ok ||
 					!viewRes.value.window
 				)
@@ -2328,26 +2367,49 @@ function rexLayoutSession(init: {
 					shownSpace &&
 					shownAgent &&
 					shownCompanion &&
+					lastAgentCompanionRatio !== null &&
 					placedIds.has(shownAgent) &&
 					placedIds.has(shownCompanion)
 				) {
-					const measured = await measureWindowGeometry(layout);
-					if (stopped || mutationDepth > 0) return;
+					const spaceKey = shownSpace.key;
+					const agentId = shownAgent;
+					const companionId = shownCompanion;
+					const expectedRatio = lastAgentCompanionRatio;
 					const groupIds = [
-						shownCompanion,
+						companionId,
 						...shownSplits.map(split => split.blockId),
 					];
+					const measured = await measureWindowGeometry(layout);
+					if (
+						stopped ||
+						mutationDepth > 0 ||
+						mutationEpoch !== startEpoch ||
+						(!geometryMeasured && !measured.hasMeasuredLeaf)
+					)
+						return;
 					const dragged = measureDraggedCompanionCols(
 						layout,
-						shownAgent,
-						shownCompanion,
+						agentId,
+						companionId,
 						groupIds,
 						measured.geometry,
-						lastAgentCompanionRatio,
+						expectedRatio,
 					);
 					if (dragged !== null) {
+						const found = findSeparatingSplitAnyOrder(
+							layout,
+							'horizontal',
+							agentId,
+							companionId,
+						);
+						if (found) {
+							lastAgentCompanionRatio = found.reversed
+								? 1 - found.split.ratio
+								: found.split.ratio;
+						}
+
 						lastAppliedLayoutKey = null;
-						events.drag(shownSpace.key, dragged);
+						events.drag(spaceKey, dragged);
 					}
 				}
 

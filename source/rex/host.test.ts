@@ -953,6 +953,198 @@ test('restarted Rex rail with stale 80x24 size in a narrow slot uses settled lea
 	stop();
 });
 
+test('session_view_changed overlapping with reconcile does not emit a false drag', async () => {
+	const fake = fakeRex({windowCols: 240, windowRows: 60});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+
+	let pauseNextSizeRead = false;
+	let releaseSizeRead!: () => void;
+	let sizeReadPaused!: () => void;
+	const paused = new Promise<void>(resolve => {
+		sizeReadPaused = resolve;
+	});
+	const gate = new Promise<void>(resolve => {
+		releaseSizeRead = resolve;
+	});
+
+	const racingClient: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			options?: {sessionId?: string; timeoutMs?: number},
+		) {
+			if (pauseNextSizeRead && method === 'com.superlogical.terminal.size') {
+				pauseNextSizeRead = false;
+				sizeReadPaused();
+				await gate;
+			}
+
+			return fake.client.call<T>(method, args, options);
+		},
+	};
+
+	const backend = rexBackendOn(racingClient, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+
+	const drags: Array<{key: string; cols: number}> = [];
+	const stop = session.watch({
+		focus() {},
+		resync() {},
+		drag(key, cols) {
+			drags.push({key, cols});
+		},
+	});
+
+	// Trigger an external session_view_changed and pause inspectExternalViewChange
+	// while it measures the pre-reconcile layout.
+	const s = fake.sessions.get(sessionId)!;
+	pauseNextSizeRead = true;
+	s.revision++;
+	fake.emitSessionEvent(sessionId, 'session_view_changed', {
+		revision: s.revision,
+	});
+	await paused;
+
+	// While inspectExternalViewChange is awaiting measureWindowGeometry on the
+	// old layout, reconcile applies the stored width 138 and updates
+	// lastAgentCompanionRatio.
+	const rec = await session.reconcile(false, layoutInputs(null, 1, 138));
+	expect(rec.kind).toBe('reconciled');
+
+	// Resume inspectExternalViewChange: mutationDepth is 0 again, but
+	// mutationEpoch changed so the stale layout must not trigger a false drag.
+	releaseSizeRead();
+	await Bun.sleep(25);
+	expect(drags).toEqual([]);
+
+	// A genuine user border drag after reconcile must still be reported once,
+	// and a subsequent unrelated view change must not re-emit it.
+	const agentBlk = [...s.blocks.values()].find(
+		b => b.label === 'agent · REX-1',
+	)!;
+	const compBlk = [...s.blocks.values()].find(b => b.label === 'companion')!;
+	fake.dragBorder(
+		sessionId,
+		'horizontal',
+		agentBlk.block_id,
+		compBlk.block_id,
+		0.45,
+	);
+	await until(() => drags.length > 0);
+	expect(drags).toHaveLength(1);
+	expect(drags[0]!.key).toBe(space.key);
+
+	s.revision++;
+	fake.emitSessionEvent(sessionId, 'session_view_changed', {
+		revision: s.revision,
+	});
+	await Bun.sleep(25);
+	expect(drags).toHaveLength(1);
+	stop();
+});
+
+test('restarted rail starting unowned after old rail detached panes restores stored width without dragging', async () => {
+	const fake = fakeRex({windowCols: 210, windowRows: 55});
+	const {sessionId, railBlockId: oldRailBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const oldBackend = rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: oldRailBlockId,
+	});
+	const oldSession = await readySession(oldBackend.layout);
+	await oldSession.show(space, startingRequest());
+
+	// Simulate the old rail exiting on SIGHUP and detaching space panes before
+	// the restarted rail runs setup().
+	await oldSession.close();
+	const newRail = await fake.client.call<{block_id: string}>(
+		'session.new_block',
+		{flavor: 'terminal', label: 'rail'},
+		{sessionId},
+	);
+	if (!newRail.ok) throw new Error('new_block failed');
+	const newRailBlockId = newRail.value.block_id;
+	await fake.client.call(
+		'session.move_block',
+		{
+			block_id: newRailBlockId,
+			anchor_block_id: oldRailBlockId,
+			direction: 'horizontal',
+			ratio: 0.5,
+		},
+		{sessionId},
+	);
+	await fake.client.call(
+		'block.close',
+		{block_id: oldRailBlockId},
+		{sessionId},
+	);
+
+	// The restarted rail block is still an unowned 80x24 placeholder (no GUI
+	// viewing this session yet), while agent and companion retain real owned sizes.
+	const unownedRailClient: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			options?: {sessionId?: string; timeoutMs?: number},
+		) {
+			const res = await fake.client.call<T>(method, args, options);
+			if (
+				res.ok &&
+				method === 'com.superlogical.terminal.size' &&
+				args?.['block_id'] === newRailBlockId
+			) {
+				const patched = {
+					...(res.value as Record<string, unknown>),
+					columns: 80,
+					rows: 24,
+					owner: null,
+				};
+				return {ok: true, value: patched as T};
+			}
+
+			return res;
+		},
+	};
+
+	const newBackend = rexBackendOn(unownedRailClient, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: newRailBlockId,
+	});
+	const newSession = await readySession(newBackend.layout);
+
+	const drags: Array<{key: string; cols: number}> = [];
+	const stop = newSession.watch({
+		focus() {},
+		resync() {},
+		drag(key, cols) {
+			drags.push({key, cols});
+		},
+	});
+
+	// App startup order: show() runs with initialPlan, then reconcile() applies
+	// stored companion width 138.
+	await newSession.show(space, startingRequest());
+	const rec = await newSession.reconcile(false, layoutInputs(null, 1, 138));
+	expect(rec.kind).toBe('reconciled');
+	if (rec.kind === 'reconciled' && !rec.plan.stacked) {
+		expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
+	}
+
+	await Bun.sleep(25);
+	expect(drags).toEqual([]);
+	stop();
+});
+
 test('overlapping show and reconcile calls serialize cleanly with no stray panes', async () => {
 	const fake = fakeRex({windowCols: 240, windowRows: 60});
 	const {sessionId, railBlockId} = fake.createRailSession(

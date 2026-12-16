@@ -232,7 +232,12 @@ function median(values: number[]): number | null {
 	return sorted[Math.floor(sorted.length / 2)]!;
 }
 
-export function windowGeometryFromBlocks(
+export type MeasuredWindowGeometry = {
+	geometry: Geometry;
+	hasMeasuredLeaf: boolean;
+};
+
+export function measureWindowGeometryFromBlocks(
 	layout: RexLayoutNode | null | undefined,
 	blockSizes: ReadonlyMap<
 		string,
@@ -240,7 +245,7 @@ export function windowGeometryFromBlocks(
 	>,
 	fallbackBlockId?: string,
 	previous?: Geometry,
-): Geometry {
+): MeasuredWindowGeometry {
 	const leaves = layoutLeaves(layout);
 	const railSize = fallbackBlockId
 		? blockSizes.get(fallbackBlockId)
@@ -263,10 +268,16 @@ export function windowGeometryFromBlocks(
 			railSize.rows > 0 &&
 			!isUnownedPlaceholderSize(railSize)
 		) {
-			return {cols: railSize.columns, rows: railSize.rows};
+			return {
+				geometry: {cols: railSize.columns, rows: railSize.rows},
+				hasMeasuredLeaf: true,
+			};
 		}
 
-		return previous ? {...previous} : {...DEFAULT_GEOMETRY};
+		return {
+			geometry: previous ? {...previous} : {...DEFAULT_GEOMETRY},
+			hasMeasuredLeaf: false,
+		};
 	}
 
 	// Median across leaves keeps one newly-created 80x24 leaf (including a
@@ -318,27 +329,47 @@ export function windowGeometryFromBlocks(
 	})();
 	const topRowSettled =
 		topRow.every(leaf => isLeafSettledForCols(leaf)) && topRowConsistent;
+	const settledTopRow = topRow.filter(leaf => isLeafSettledForCols(leaf));
+	const settledTopCols = settledTopRow.reduce(
+		(sum, leaf) => sum + blockSizes.get(leaf.blockId)!.columns,
+		0,
+	);
+	const previousIsDefaultPlaceholder =
+		previous !== undefined && previous.cols === 80 && previous.rows === 24;
 	let cols: number;
 	if (topRow.length > 0 && topRowSettled && topRowSpan >= 0.98) {
 		cols = topRow.reduce(
 			(sum, leaf) => sum + blockSizes.get(leaf.blockId)!.columns,
 			0,
 		);
-	} else if (previous && topRow.length > 1 && !topRowSettled) {
+	} else if (
+		previous &&
+		!previousIsDefaultPlaceholder &&
+		topRow.length > 1 &&
+		!topRowSettled
+	) {
 		// A newly placed or freshly split leaf still reports a stale PTY size.
 		cols = previous.cols;
 	} else {
-		const settled = measured.filter(leaf => isLeafSettledForCols(leaf));
-		const pool = settled.length > 0 ? settled : measured;
-		let widest = pool[0]!;
-		for (const item of pool) {
-			if (item.rect[2] > widest.rect[2]) widest = item;
-		}
+		const settledTopSpan = settledTopRow.reduce(
+			(sum, leaf) => sum + leaf.rect[2],
+			0,
+		);
+		if (settledTopRow.length > 1 && settledTopSpan > 0) {
+			cols = Math.round(settledTopCols / settledTopSpan);
+		} else {
+			const settled = measured.filter(leaf => isLeafSettledForCols(leaf));
+			const pool = settled.length > 0 ? settled : measured;
+			let widest = pool[0]!;
+			for (const item of pool) {
+				if (item.rect[2] > widest.rect[2]) widest = item;
+			}
 
-		cols =
-			widest.rect[2] > 0
-				? Math.round(widest.size.columns / widest.rect[2])
-				: widest.size.columns;
+			cols =
+				widest.rect[2] > 0
+					? Math.round(widest.size.columns / widest.rect[2])
+					: widest.size.columns;
+		}
 	}
 
 	const leftCol = leaves.filter(leaf => leaf.rect[0] <= 0.001);
@@ -365,7 +396,12 @@ export function windowGeometryFromBlocks(
 			(sum, leaf) => sum + blockSizes.get(leaf.blockId)!.rows,
 			0,
 		);
-	} else if (previous && leftCol.length > 1 && !leftColSettled) {
+	} else if (
+		previous &&
+		!previousIsDefaultPlaceholder &&
+		leftCol.length > 1 &&
+		!leftColSettled
+	) {
 		rows = previous.rows;
 	} else {
 		const settled = measured.filter(leaf => isLeafSettledForRows(leaf));
@@ -381,7 +417,27 @@ export function windowGeometryFromBlocks(
 				: tallest.size.rows;
 	}
 
-	return {cols: Math.max(1, cols), rows: Math.max(1, rows)};
+	return {
+		geometry: {cols: Math.max(1, cols), rows: Math.max(1, rows)},
+		hasMeasuredLeaf: true,
+	};
+}
+
+export function windowGeometryFromBlocks(
+	layout: RexLayoutNode | null | undefined,
+	blockSizes: ReadonlyMap<
+		string,
+		{columns: number; rows: number; owner?: string | null}
+	>,
+	fallbackBlockId?: string,
+	previous?: Geometry,
+): Geometry {
+	return measureWindowGeometryFromBlocks(
+		layout,
+		blockSizes,
+		fallbackBlockId,
+		previous,
+	).geometry;
 }
 
 /**
