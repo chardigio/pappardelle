@@ -1,6 +1,5 @@
 // The prompt source for a space's agent, by which agent it runs.
 
-import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import type {AgentEndpoint} from './agent-endpoint.ts';
 import type {AgentPrompts} from './agent-prompts.ts';
@@ -61,7 +60,7 @@ export function promptsFor(
 				transcript: async () =>
 					conversationId === null
 						? null
-						: readFile(
+						: Bun.file(
 								path.join(
 									brainDir,
 									conversationId,
@@ -69,8 +68,9 @@ export function promptsFor(
 									'logs',
 									'transcript_full.jsonl',
 								),
-								'utf8',
-							).catch(() => null),
+							)
+								.text()
+								.catch(() => null),
 			});
 		}
 

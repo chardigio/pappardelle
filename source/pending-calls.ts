@@ -2,7 +2,7 @@
 // (plugins/pappardelle/hooks/pending_calls.py): one JSON file per call under
 // the space's status key.
 
-import {readdir, readFile} from 'node:fs/promises';
+import {readdir} from 'node:fs/promises';
 import path from 'node:path';
 import type {Unavailable} from './backend-port.ts';
 import {DEFAULT_STATE_DIR} from './state-db.ts';
@@ -62,7 +62,7 @@ export function fileCallsDao(dir = PENDING_CALLS_DIR): PendingCallsDao {
 						try {
 							return callOf(
 								name.slice(0, -'.json'.length),
-								await readFile(path.join(directory, name), 'utf8'),
+								await Bun.file(path.join(directory, name)).text(),
 							);
 						} catch {
 							// Finished and deleted between the listing and the read.
