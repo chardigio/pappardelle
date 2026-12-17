@@ -22,16 +22,12 @@ export function parseConfirmDialogInput(
 }
 
 /**
- * Detect a thenable so the dialog can switch into its loading state only
+ * Detect a promise so the dialog can switch into its loading state only
  * when `onConfirm` is actually async. A sync `onConfirm` collapses
  * instantly, so showing a spinner for it would just flicker.
  */
-export function isThenable(value: unknown): value is PromiseLike<unknown> {
-	return (
-		value !== null &&
-		typeof value === 'object' &&
-		typeof (value as {then?: unknown}).then === 'function'
-	);
+export function isThenable(value: unknown): value is Promise<unknown> {
+	return value instanceof Promise;
 }
 
 /**

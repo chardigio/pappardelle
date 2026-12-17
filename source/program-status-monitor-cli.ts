@@ -1,6 +1,5 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
-// eslint-disable-next-line import-x/no-unassigned-import
-import './resume-token.ts';
+import './resume-token/register.ts';
 import {Buffer} from 'node:buffer';
 import {
 	createProgramStatusDao,

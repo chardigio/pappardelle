@@ -12,7 +12,7 @@ import {
 } from '../program-status-monitor.ts';
 import {systemProcesses} from '../process-tree.ts';
 import {loadPty, PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
-import {inheritedResumeToken} from '../resume-token.ts';
+import {inheritedResumeToken} from '../resume-token/register.ts';
 import {statusSocketPath} from '../state-db.ts';
 import {StatusClient} from '../status-client.ts';
 import {resumeRelay, type ResumeRelay} from './resume-relay.ts';

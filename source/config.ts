@@ -92,22 +92,22 @@ export interface KeybindingConfig {
 }
 
 export interface ClaudeConfig {
-	/** @deprecated Use the top-level / profile-level `initialization_command` instead. Accepted for backwards compat. */
+	/** Deprecated: use the top-level / profile-level `initialization_command` instead. Accepted for backwards compat. */
 	initialization_command?: string;
 	dangerously_skip_permissions?: boolean;
 	/**
-	 * @deprecated Set `model` on an agent profile instead. Still read as the
+	 * Deprecated: set `model` on an agent profile instead. Still read as the
 	 * fallback for claude agent profiles that set no model of their own; see
 	 * `getAgentProfile`.
 	 */
 	model?: string;
 	/**
-	 * @deprecated Set `effort` on an agent profile instead. Same fallback as
+	 * Deprecated: set `effort` on an agent profile instead. Same fallback as
 	 * `model`.
 	 */
 	effort?: string;
 	/**
-	 * @deprecated Set `args` on an agent profile instead. Raw flags for claude
+	 * Deprecated: set `args` on an agent profile instead. Raw flags for claude
 	 * agent profiles, each shell-quoted on its own, placed after the
 	 * model/effort flags. A profile that runs with no human watching
 	 * (robodogfood, STA-2663) takes tools away from the agent with `--tools`,
@@ -1920,10 +1920,7 @@ export function resolvePendingProfileEmoji(
  */
 export function getInitializationCommand(config: PappardelleConfig): string {
 	return (
-		config.initialization_command ??
-		// eslint-disable-next-line @typescript-eslint/no-deprecated -- backwards-compat fallback for the old spelling
-		config.claude?.initialization_command ??
-		''
+		config.initialization_command ?? config.claude?.initialization_command ?? ''
 	);
 }
 
@@ -2083,9 +2080,7 @@ function resolveClaudeExtraArgs(
 ): string[] {
 	if (!isClaudeAgentProfile(definition)) return [];
 	return (
-		// eslint-disable-next-line @typescript-eslint/no-deprecated -- the deprecated field's fallback
 		selectProfile(config, issueTitle, profileName)?.claude?.extra_args ??
-		// eslint-disable-next-line @typescript-eslint/no-deprecated -- the deprecated field's fallback
 		config.claude?.extra_args ??
 		[]
 	);

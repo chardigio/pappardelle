@@ -196,6 +196,10 @@ const config: FlatXoConfig = [
 			'react/react-in-jsx-scope': 'off',
 			'react/no-unknown-property': 'off',
 			'no-bitwise': 'off',
+			'@typescript-eslint/prefer-promise-reject-errors': [
+				'error',
+				{allowThrowingUnknown: true},
+			],
 			'no-control-regex': 'off',
 			'no-template-curly-in-string': 'off',
 		},

@@ -7,7 +7,8 @@ export async function sleep(ms: number, signal: AbortSignal): Promise<void> {
 	return new Promise((resolve, reject) => {
 		const abort = () => {
 			clearTimeout(timer);
-			reject(signal.reason as Error);
+			const {reason}: {reason: unknown} = signal;
+			reject(reason);
 		};
 
 		const timer = setTimeout(() => {

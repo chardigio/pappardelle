@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process';
 import {test, expect} from 'bun:test';
 
-const entry = new URL('resume-token.ts', import.meta.url).pathname;
+const entry = new URL('register.ts', import.meta.url).pathname;
 
 test('an inherited token is kept for the report and reaches nothing Pappardelle starts', () => {
 	const script = `const {inheritedResumeToken} = await import(${JSON.stringify(entry)});

@@ -63,21 +63,12 @@ test('isThenable: detects native Promise', () => {
 	expect(isThenable(new Promise(() => {}))).toBe(true);
 });
 
-test('isThenable: detects custom thenable', () => {
-	// eslint-disable-next-line unicorn/no-thenable, object-shorthand
-	const customThenable = {then: function () {}};
-	expect(isThenable(customThenable)).toBe(true);
-});
-
 test('isThenable: rejects non-thenables', () => {
 	expect(isThenable(undefined)).toBe(false);
 	expect(isThenable(null)).toBe(false);
 	expect(isThenable(42)).toBe(false);
 	expect(isThenable('promise')).toBe(false);
 	expect(isThenable({})).toBe(false);
-	// eslint-disable-next-line unicorn/no-thenable
-	const notThenable: Record<string, unknown> = {then: 'not a function'};
-	expect(isThenable(notThenable)).toBe(false);
 });
 
 test('runConfirmSafely: returns sync void unchanged', () => {

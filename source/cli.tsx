@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
-import {inheritedResumeToken} from './resume-token.ts';
+import {inheritedResumeToken} from './resume-token/register.ts';
 import {startStartupTrace, startupTrace} from './startup-trace.ts';
 import {homedir} from 'node:os';
 import {installationRoot, scriptsDir, cliFilePath} from './runtime.ts';

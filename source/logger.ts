@@ -714,13 +714,11 @@ export function captureStderr(): void {
 		if (process.listenerCount('unhandledRejection') > 1) return;
 		if (reRejections.has(promise)) {
 			process.off('unhandledRejection', onUnhandledRejection);
-			// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
 			void Promise.reject(reason);
 			return;
 		}
 
 		recordCrash(reason);
-		// eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
 		reRejections.add(Promise.reject(reason));
 	};
 

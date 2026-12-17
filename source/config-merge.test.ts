@@ -504,7 +504,6 @@ test('profiles from home config work with all profile features', () => {
 	expect(profile.display_name).toBe('Music');
 	expect(profile.keywords).toStrictEqual(['music', 'jams']);
 	expect(profile.team_prefix).toBe('MUS');
-	// eslint-disable-next-line @typescript-eslint/no-deprecated -- pins the deprecated spelling still merging correctly
 	expect(profile.claude!.initialization_command).toBe('/idow');
 	expect(profile.vars!['APP_DIR']).toBe('_ios/stardust-jams');
 	expect(profile.vcs!.label).toBe('stardust_jams');
@@ -1110,7 +1109,6 @@ profiles:
 		});
 		expect(getInitializationCommand(config)).toBe('/new');
 		// Each layer's deprecated key is renamed before the merge.
-		// eslint-disable-next-line @typescript-eslint/no-deprecated -- pins the rename of the deprecated spelling
 		expect(config.claude?.initialization_command).toBe(undefined);
 	} finally {
 		cleanup();
@@ -1139,7 +1137,6 @@ profiles:
 			projectDir: path.join(dir, 'project'),
 		});
 		expect(config.profiles['t']!.initialization_command).toBe('/new');
-		// eslint-disable-next-line @typescript-eslint/no-deprecated -- pins the rename of the deprecated spelling
 		expect(config.profiles['t']!.claude?.initialization_command).toBe(
 			undefined,
 		);
