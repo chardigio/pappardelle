@@ -99,6 +99,13 @@ const READ_FILE_CALLS = {
 	message: READ_FILE_MESSAGE,
 };
 
+// unicorn/no-process-exit lets a file with a hashbang exit.
+const PROCESS_EXIT = {
+	object: 'process',
+	property: 'exit',
+	message: 'Set process.exitCode and close what keeps the process running.',
+};
+
 const BUN_SPAWN = ['spawn', 'spawnSync'].map(property => ({
 	object: 'Bun',
 	property,
@@ -196,6 +203,8 @@ const config: FlatXoConfig = [
 			'react/react-in-jsx-scope': 'off',
 			'react/no-unknown-property': 'off',
 			'no-bitwise': 'off',
+			'no-restricted-properties': ['error', PROCESS_EXIT],
+			'@eslint-community/eslint-comments/no-use': 'error',
 			'@typescript-eslint/prefer-promise-reject-errors': [
 				'error',
 				{allowThrowingUnknown: true},
@@ -215,13 +224,13 @@ const config: FlatXoConfig = [
 		files: ['source/**/*.{ts,tsx}', 'scripts/**/*.{ts,tsx}'],
 		rules: {
 			...runtimeBans({syncFs: true}),
-			'no-restricted-properties': ['error', ...BUN_SPAWN],
+			'no-restricted-properties': ['error', PROCESS_EXIT, ...BUN_SPAWN],
 		},
 	},
 	{
 		// The one module that starts child processes.
 		files: ['source/subprocess.ts'],
-		rules: {'no-restricted-properties': 'off'},
+		rules: {'no-restricted-properties': ['error', PROCESS_EXIT]},
 	},
 	{
 		// Exit listeners, which can't await: the logger's last lines and the
@@ -235,7 +244,7 @@ const config: FlatXoConfig = [
 			'@typescript-eslint/no-restricted-imports':
 				restrictedImports(PACKAGE_BANS),
 			'no-restricted-syntax': 'off',
-			'no-restricted-properties': 'off',
+			'no-restricted-properties': ['error', PROCESS_EXIT],
 		},
 	},
 	{
