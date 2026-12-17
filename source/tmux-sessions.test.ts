@@ -108,16 +108,27 @@ test('pretrustDirectoryForClaude is idempotent when path already trusted', async
 	});
 });
 
-test('pretrustDirectoryForClaude handles corrupt JSON gracefully', async () => {
+test('pretrustDirectoryForClaude refuses to overwrite corrupt JSON', async () => {
 	const configPath = makeTempConfigPath();
 	writeFileSync(configPath, 'this is not valid json{{{');
-
-	// Should not throw — falls back to fresh config
 	await pretrustDirectoryForClaude('/tmp/worktree/STA-300', configPath);
+	expect(readFileSync(configPath, 'utf-8')).toBe('this is not valid json{{{');
+});
 
-	const config = JSON.parse(readFileSync(configPath, 'utf-8'));
-	expect(config.projects['/tmp/worktree/STA-300']).toStrictEqual({
-		hasTrustDialogAccepted: true,
+test('pretrustDirectoryForClaude refuses to overwrite a config that is not an object', async () => {
+	const configPath = makeTempConfigPath();
+	writeFileSync(configPath, '[1]');
+	await pretrustDirectoryForClaude('/tmp/worktree/STA-310', configPath);
+	expect(readFileSync(configPath, 'utf-8')).toBe('[1]');
+});
+
+test('pretrustDirectoryForClaude keeps the rest of a config with a byte order mark', async () => {
+	const configPath = makeTempConfigPath();
+	writeFileSync(configPath, '\uFEFF' + JSON.stringify({keep: 'me'}));
+	await pretrustDirectoryForClaude('/tmp/worktree/STA-320', configPath);
+	expect(JSON.parse(readFileSync(configPath, 'utf-8'))).toStrictEqual({
+		keep: 'me',
+		projects: {'/tmp/worktree/STA-320': {hasTrustDialogAccepted: true}},
 	});
 });
 

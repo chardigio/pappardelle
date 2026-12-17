@@ -285,6 +285,7 @@ async function oneAtATime(write: () => Promise<void>): Promise<void> {
  *
  * This trust dialog was introduced in Claude Code v2.1.53 for directories
  * with risky project settings (e.g. .claude/commands/ with Bash tool access).
+ * Never overwrites an existing file whose JSON cannot be parsed.
  */
 export async function pretrustDirectoryForClaude(
 	worktreePath: string,
@@ -297,10 +298,23 @@ export async function pretrustDirectoryForClaude(
 	await oneAtATime(async () => {
 		try {
 			let config: Record<string, unknown> = {};
+			let raw: string | undefined;
 			try {
-				config = await Bun.file(resolvedConfigPath).json();
-			} catch {
-				// File doesn't exist or is invalid JSON - start fresh
+				raw = await Bun.file(resolvedConfigPath).text();
+			} catch (err) {
+				if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+					log.warn(
+						`Failed to read Claude config (${resolvedConfigPath})`,
+						err instanceof Error ? err : undefined,
+					);
+					return;
+				}
+			}
+
+			if (raw !== undefined) {
+				const parsed = settingsObject(raw, resolvedConfigPath, 'Claude config');
+				if (!parsed) return;
+				config = parsed;
 			}
 
 			const projects = (config['projects'] ?? {}) as Record<
@@ -327,6 +341,35 @@ export async function pretrustDirectoryForClaude(
 			);
 		}
 	});
+}
+
+/**
+ * The top-level object of an agent's settings file, or undefined, with a
+ * warning, when it isn't one. Such a file is never written over: the rest of
+ * it is the user's own settings.
+ */
+function settingsObject(
+	raw: string,
+	file: string,
+	what: string,
+): Record<string, unknown> | undefined {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch (err) {
+		log.warn(
+			`Refusing to overwrite invalid JSON in ${what} (${file})`,
+			err instanceof Error ? err : undefined,
+		);
+		return undefined;
+	}
+
+	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+		log.warn(`Refusing to overwrite non-object ${what} (${file})`);
+		return undefined;
+	}
+
+	return parsed as Record<string, unknown>;
 }
 
 /**
@@ -364,25 +407,9 @@ export async function pretrustDirectoryForAgy(
 
 			let settings: Record<string, unknown> = {};
 			if (raw !== undefined) {
-				let parsed: unknown;
-				try {
-					parsed = JSON.parse(raw);
-				} catch (err) {
-					log.warn(
-						`Refusing to overwrite invalid JSON in agy settings (${targetPath})`,
-						err instanceof Error ? err : undefined,
-					);
-					return;
-				}
-
-				if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-					log.warn(
-						`Refusing to overwrite non-object agy settings (${targetPath})`,
-					);
-					return;
-				}
-
-				settings = parsed as Record<string, unknown>;
+				const parsed = settingsObject(raw, targetPath, 'agy settings');
+				if (!parsed) return;
+				settings = parsed;
 			}
 
 			const existing = settings['trustedWorkspaces'] ?? [];

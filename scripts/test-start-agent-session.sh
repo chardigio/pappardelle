@@ -1135,10 +1135,43 @@ PAPPARDELLE_AGY_SETTINGS_PATH="$AGY_CORRUPT" \
     --agent-command agy --agent-is-claude false --no-agent --companion-command '' 2>/dev/null
 assert_eq "corrupt agy settings.json is preserved" "not valid json{{{" "$(cat "$AGY_CORRUPT")"
 
-for k in agy1 agy2 agy3 agy4; do
+# A settings.json with a byte order mark is read like the TUI reads it.
+AGY_BOM="$TMPDIR_ROOT/agy-bom.json"
+printf '\xef\xbb\xbf{"editorMode": "vim"}' > "$AGY_BOM"
+PAPPARDELLE_AGY_SETTINGS_PATH="$AGY_BOM" \
+    start_session --issue-key "${TEST_PREFIX}-agy5" --repo-name "$TEST_REPO" --worktree "$AGY_WT3" \
+    --agent-command agy --agent-is-claude false --no-agent --companion-command '' 2>/dev/null
+assert_eq "agy settings.json with a byte order mark is trusted and kept" "vim|$AGY_WT3" \
+    "$(read_agy_settings "$AGY_BOM" with-mode)"
+
+for k in agy1 agy2 agy3 agy4 agy5; do
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=agent-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
 done
+
+# ==========================================================================
+
+section "claude launch pre-trusts ~/.claude.json without clobbering one it can't parse"
+CLAUDE_TRUST_WT="$TMPDIR_ROOT/claude-trust-wt"
+mkdir -p "$CLAUDE_TRUST_WT"
+claude_pretrust() {
+    PAPPARDELLE_CLAUDE_CONFIG_PATH="$1" \
+        start_session --issue-key "${TEST_PREFIX}-$2" --repo-name "$TEST_REPO" --worktree "$CLAUDE_TRUST_WT" \
+        --agent-is-claude true --no-agent --companion-command '' 2>/dev/null
+    tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=agent-$TEST_REPO-${TEST_PREFIX}-$2:" 2>/dev/null || true
+    tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-$TEST_REPO-${TEST_PREFIX}-$2:" 2>/dev/null || true
+}
+
+CLAUDE_CORRUPT="$TMPDIR_ROOT/claude-corrupt.json"
+printf 'not valid json{{{' > "$CLAUDE_CORRUPT"
+claude_pretrust "$CLAUDE_CORRUPT" cl1
+assert_eq "a corrupt .claude.json is preserved" "not valid json{{{" "$(cat "$CLAUDE_CORRUPT")"
+
+CLAUDE_BOM="$TMPDIR_ROOT/claude-bom.json"
+printf '\xef\xbb\xbf{"keep": "me"}' > "$CLAUDE_BOM"
+claude_pretrust "$CLAUDE_BOM" cl2
+assert_eq "a .claude.json with a byte order mark keeps its settings and gains the trust" "me|True" \
+    "$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("keep", "") + "|" + str(d["projects"][sys.argv[2]]["hasTrustDialogAccepted"]))' "$CLAUDE_BOM" "$CLAUDE_TRUST_WT" 2>/dev/null)"
 
 # ==========================================================================
 

@@ -207,7 +207,8 @@ elif [[ "$AGENT_IS_CLAUDE" != "true" && "$AGENT_IS_CLAUDE" != "false" ]]; then
 fi
 
 # Pre-trust the worktree directory for Claude Code (skipped for other agents:
-# the trust dialog is a Claude Code behavior).
+# the trust dialog is a Claude Code behavior). A config that can't be parsed
+# is left alone: the rest of it is the user's own settings.
 # Claude Code stores workspace trust in ~/.claude.json under projects.<path>.hasTrustDialogAccepted
 # Without this, every new worktree triggers a "do you trust this folder?" prompt
 # This trust dialog was introduced in Claude Code v2.1.53 for directories with risky project settings
@@ -217,10 +218,14 @@ if [[ "$AGENT_IS_CLAUDE" == "true" ]]; then
 import json, os, sys
 config_path = os.environ.get('PAPPARDELLE_CLAUDE_CONFIG_PATH', os.path.expanduser('~/.claude.json'))
 try:
-    with open(config_path) as f:
+    with open(config_path, encoding='utf-8-sig') as f:
         config = json.load(f)
-except (FileNotFoundError, json.JSONDecodeError):
+except FileNotFoundError:
     config = {}
+except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    sys.exit(0)
+if not isinstance(config, dict):
+    sys.exit(0)
 projects = config.setdefault('projects', {})
 path = sys.argv[1]
 if path not in projects:
@@ -254,7 +259,7 @@ if os.path.exists(settings_path) or os.path.islink(settings_path):
 if os.path.exists(target_path):
     try:
         file_mode = stat.S_IMODE(os.stat(target_path).st_mode)
-        with open(target_path, "r", encoding="utf-8") as f:
+        with open(target_path, "r", encoding="utf-8-sig") as f:
             loaded = json.load(f)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         sys.exit(0)
