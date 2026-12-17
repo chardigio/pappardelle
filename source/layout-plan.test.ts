@@ -6,6 +6,7 @@ import {
 	type PlannedLayout,
 } from './layout-plan.ts';
 import {planWeights} from './herdr/layout-setup.ts';
+import {TMUX_PANE_HOST} from './layout-sizing.ts';
 import {viewerSplits} from './tmux.ts';
 
 const inputs = (overrides: Partial<LayoutInputs> = {}): LayoutInputs => ({
@@ -183,7 +184,10 @@ test('a stacked rail grows a row per open space, after the pinned main row', () 
 test('a host that never stacks keeps a narrow screen side by side', () => {
 	const phone = {cols: 40, rows: 60};
 	expect(planLayout(phone, inputs()).stacked).toBe(true);
-	const plan = planLayout(phone, inputs(), 'never');
+	const plan = planLayout(phone, inputs(), {
+		...TMUX_PANE_HOST,
+		stacking: 'never',
+	});
 	expect(plan.stacked).toBe(false);
 	expect(plan.listWidth).toBeGreaterThan(0);
 	expect(plan.agentWidth).toBeGreaterThan(0);

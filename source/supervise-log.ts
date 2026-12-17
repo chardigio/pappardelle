@@ -25,7 +25,9 @@ export type ActionEntry = {
 	key: string;
 	/** What was typed or pressed, or the scheduled message. */
 	sent?: string;
-	/** The command on the permission prompt that was answered. */
+	/** The tool of the permission prompt that was answered. */
+	tool?: string;
+	/** What that prompt's call runs, or the files it reads or writes. */
 	command?: string;
 	verdict?: string;
 	detail?: string;
@@ -38,6 +40,7 @@ export type HoldEntry = {
 	action: 'hold';
 	key: string;
 	hold: string;
+	tool: string;
 	command: string;
 	reason: string;
 	sent: string;

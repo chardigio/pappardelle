@@ -212,7 +212,7 @@ import {
 } from './agent-launch.ts';
 import {agentFrameTitle} from './config-launch-flags.ts';
 import {layoutInputs, type PlannedLayout} from './layout-plan.ts';
-import type {PaneWidth} from './layout-sizing.ts';
+import {SelectedCompanionWidth} from './selected-companion-width.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
@@ -365,6 +365,7 @@ export default function App({
 		selectedIndex,
 		moveSelection,
 		selectSpace,
+		selectWhenListed,
 		current: currentSelection,
 		unread,
 		setViewed,
@@ -859,6 +860,7 @@ export default function App({
 
 				case 'space': {
 					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
+					else if (action.untilListed) selectWhenListed(action.issueKey);
 					// Not a key, so nothing else commits it before the rail's next key.
 					else
 						flushSync(() => {
@@ -869,7 +871,15 @@ export default function App({
 		});
 
 		return unwatch;
-	}, [highlight, selectSpace, layout, repoName, railNow, currentSelection]);
+	}, [
+		highlight,
+		selectSpace,
+		selectWhenListed,
+		layout,
+		repoName,
+		railNow,
+		currentSelection,
+	]);
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
@@ -1026,8 +1036,7 @@ export default function App({
 	// The plan of the most recent pane layout that went through.
 	const laidOut = useRef<PlannedLayout | null>(null);
 	const companionColumns = useRef<number | null>(null);
-	// The selected space's own companion width, or null when it has none.
-	const spaceWidth = useRef<{key: string; width: PaneWidth} | null>(null);
+	const spaceWidth = useRef(new SelectedCompanionWidth());
 	const layoutTasks = useMemo(
 		() =>
 			new PaneLayoutTask({
@@ -1040,7 +1049,7 @@ export default function App({
 						layoutInputs(
 							configMemo,
 							listOpenSpaces(registry).length,
-							spaceWidth.current?.width ?? null,
+							spaceWidth.current.width,
 						),
 					);
 					if (reconciled.kind !== 'reconciled')
@@ -1154,15 +1163,15 @@ export default function App({
 		selectedSpace?.trackerIssue?.title ?? selectedSpace?.linearIssue?.title;
 
 	// A space's own companion width applies only while that space is selected.
-	const appliedSpaceWidth = useRef<string | null>(null);
 	useEffect(() => {
 		if (!selectedSpaceName) return;
-		const width = companionWidths.get(selectedSpaceName);
-		const signature = width === null ? null : `${selectedSpaceName}=${width}`;
-		spaceWidth.current =
-			width === null ? null : {key: selectedSpaceName, width};
-		if (signature === appliedSpaceWidth.current) return;
-		appliedSpaceWidth.current = signature;
+		if (
+			!spaceWidth.current.select(
+				selectedSpaceName,
+				companionWidths.get(selectedSpaceName),
+			)
+		)
+			return;
 		if (layout)
 			void layoutTasks.request(
 				dialogOpenRef.current,
@@ -1214,10 +1223,10 @@ export default function App({
 
 			// Set even when nothing can show it yet, so the next layout of this
 			// space (a wider window, a closed dialog) uses the new width.
-			const width = companionWidths.get(request.space);
-			spaceWidth.current = width === null ? null : {key: request.space, width};
-			appliedSpaceWidth.current =
-				width === null ? null : `${request.space}=${width}`;
+			spaceWidth.current.store(
+				request.space,
+				companionWidths.get(request.space),
+			);
 			const noCompanion = () =>
 				!layout || laidOut.current?.hasCompanion === false;
 			if (noCompanion()) {
@@ -2279,7 +2288,14 @@ export default function App({
 	});
 
 	const spawnSession = useCallback(
-		(pending: PendingSession, options?: {queued: boolean}) => {
+		(
+			pending: PendingSession,
+			options?: {
+				queued: boolean;
+				/** Select the space once the rail lists it. */
+				select?: boolean;
+			},
+		) => {
 			// Show the pending row now, not when a queue slot frees up, so the
 			// user sees the start at once (as on main).
 			setPendingSession(pending);
@@ -2325,8 +2341,9 @@ export default function App({
 					}
 
 					await loadSpaces();
+					if (spaceKey && options?.select) selectWhenListed(spaceKey);
 				},
-				options ?? {queued: false},
+				{queued: options?.queued ?? false},
 			)
 				.finally(async () => {
 					if (!pending.watchlistSource) return;
@@ -2348,7 +2365,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[startupQueue, loadSpaces, setHeaderWithTimeout],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, selectWhenListed],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues
@@ -2920,7 +2937,7 @@ export default function App({
 			agentProfileName,
 			profileEmoji: resolvePendingProfileEmoji(config, profileName),
 		};
-		spawnSession(pending);
+		spawnSession(pending, {queued: false, select: true});
 	};
 
 	const writeIssueState = async (space: SpaceData, choice: StateChoice) => {
@@ -3135,10 +3152,11 @@ export default function App({
 					);
 				},
 				drag(key, columns) {
-					if (key === selectedSpaceNameRef.current)
-						appliedSpaceWidth.current = `${key}=${columns}`;
-					if (spaceWidth.current?.key === key)
-						spaceWidth.current = {key, width: columns};
+					spaceWidth.current.dragged(
+						key,
+						columns,
+						selectedSpaceNameRef.current,
+					);
 					companionWidths
 						.set(key, columns)
 						.catch((error: unknown) =>

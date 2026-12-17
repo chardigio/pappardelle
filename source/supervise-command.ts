@@ -1155,6 +1155,7 @@ async function holdPrompt(
 		action: 'hold',
 		key,
 		hold: hold.id,
+		tool: prompt.tool,
 		command: prompt.command,
 		reason,
 		sent: message,

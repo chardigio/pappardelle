@@ -11,6 +11,8 @@ export type Selection = {
 	viewed: string | undefined;
 	/** Whether some client of the outer session has terminal focus. */
 	terminalFocused: boolean;
+	/** A space to select once the rail lists it. */
+	awaited?: string;
 };
 
 export const INITIAL_SELECTION: Selection = {
@@ -43,6 +45,14 @@ export function settleSelection(prev: Selection, next: Selection): Selection {
 	return unread === withViewed.unread ? withViewed : {...withViewed, unread};
 }
 
+/** `selection` with `name` selected, or as it is when no row is `name`. */
+function withSelected(selection: Selection, name: string): Selection {
+	const selectedIndex = findSpaceIndexByIssueKey(selection.spaces, name);
+	return selectedIndex < 0 || selectedIndex === selection.selectedIndex
+		? selection
+		: {...selection, selectedIndex};
+}
+
 export function useSpaceSelection() {
 	const [state, setState] = useState<Selection>(INITIAL_SELECTION);
 	// For callbacks that outlive the render they were made in.
@@ -67,6 +77,17 @@ export function useSpaceSelection() {
 				const spaces =
 					typeof change === 'function' ? change(prev.spaces) : change;
 				if (spaces === prev.spaces) return prev;
+				const awaitedIndex =
+					prev.awaited === undefined
+						? -1
+						: findSpaceIndexByIssueKey(spaces, prev.awaited);
+				if (awaitedIndex !== -1)
+					return {
+						...prev,
+						spaces,
+						selectedIndex: awaitedIndex,
+						awaited: undefined,
+					};
 				const selectedName = prev.spaces[prev.selectedIndex]?.name;
 				const preservedIndex = spaces.findIndex(
 					space => space.name === selectedName,
@@ -100,12 +121,19 @@ export function useSpaceSelection() {
 
 	const selectSpace = useCallback(
 		(name: string) => {
-			update(prev => {
-				const selectedIndex = findSpaceIndexByIssueKey(prev.spaces, name);
-				return selectedIndex < 0 || selectedIndex === prev.selectedIndex
-					? prev
-					: {...prev, selectedIndex};
-			});
+			update(prev => withSelected(prev, name));
+		},
+		[update],
+	);
+
+	/** Selects `name` now, or once a refresh lists it. */
+	const selectWhenListed = useCallback(
+		(name: string) => {
+			update(prev =>
+				findSpaceIndexByIssueKey(prev.spaces, name) === -1
+					? {...prev, awaited: name}
+					: withSelected({...prev, awaited: undefined}, name),
+			);
 		},
 		[update],
 	);
@@ -134,6 +162,7 @@ export function useSpaceSelection() {
 		setSpaces,
 		moveSelection,
 		selectSpace,
+		selectWhenListed,
 		setViewed,
 		setTerminalFocused,
 	};

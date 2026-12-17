@@ -20,7 +20,8 @@ const quits = new WeakMap<CliRenderer, Promise<void>>();
  * `done` record after this process exits, so the TUI's records are cleared
  * first, and the clear has to go out before the layout closes: that can kill
  * the session that owns this pty. The renderer resets the terminal next, for
- * the same reason. Quitting runs once however many ways it is asked for.
+ * the same reason, and finishes that only after `destroy` returns. Quitting
+ * runs once however many ways it is asked for.
  */
 export async function quitTui(
 	renderer: CliRenderer,
@@ -41,6 +42,12 @@ export async function quitTui(
 			});
 		}
 		if (!renderer.isDestroyed) renderer.destroy();
+		await renderer.closed.catch((error: unknown) => {
+			log.warn(
+				'The renderer closed with an error',
+				error instanceof Error ? error : undefined,
+			);
+		});
 		if (!layout) return;
 		const timer = new AbortController();
 		const closed = await Promise.race([

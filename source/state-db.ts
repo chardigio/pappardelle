@@ -288,6 +288,8 @@ const MIGRATIONS: string[] = [
 		key TEXT NOT NULL,
 		PRIMARY KEY (repo, key)
 	) STRICT`,
+	`ALTER TABLE highlight_targets ADD COLUMN until_listed INTEGER NOT NULL
+		DEFAULT 0 CHECK (until_listed IN (0, 1))`,
 ];
 
 let defaultPathForTests: string | undefined;

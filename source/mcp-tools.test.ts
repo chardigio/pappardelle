@@ -324,6 +324,16 @@ test('space_open maps resume both ways and wait', () => {
 	});
 });
 
+test('space_open selects the space only when asked to', () => {
+	expect(cli('space_open', {input: 'STA-1', select: true}).flags.select).toBe(
+		true,
+	);
+	expect(cli('space_open', {input: 'STA-1'}).flags.select).toBe(undefined);
+	expect(cli('space_open', {input: 'STA-1', select: false}).flags.select).toBe(
+		undefined,
+	);
+});
+
 test('space_close confirms for the agent, which has no terminal', () => {
 	expect(cli('space_close', {key: 'STA-1'})).toMatchObject({
 		positional: ['close', 'STA-1'],

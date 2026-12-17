@@ -248,6 +248,35 @@ test('CLI saves a normalized issue from a non-TTY sous-chef invocation', async (
 	).toStrictEqual(['STE-20']);
 });
 
+test('CLI --select asks the running TUI to select the space once it lists it, and a plain open does not', async () => {
+	const f = await fixture();
+	const highlightRows = () => {
+		const db = new Database(stateDbPath(path.join(f.home, '.pappardelle')), {
+			readonly: true,
+		});
+		try {
+			return db
+				.query<
+					{key: string; focus: number; until_listed: number},
+					[]
+				>("SELECT key, focus, until_listed FROM highlight_targets WHERE repo = 'project'")
+				.all();
+		} finally {
+			db.close();
+		}
+	};
+
+	const plain = await f.run(['--yes', '20']);
+	expect(plain.code, plain.stderr).toBe(0);
+	expect(highlightRows()).toStrictEqual([]);
+
+	const selected = await f.run(['--select', '--yes', '21']);
+	expect(selected.code, selected.stderr).toBe(0);
+	expect(highlightRows()).toStrictEqual([
+		{key: 'STE-21', focus: 0, until_listed: 1},
+	]);
+});
+
 // A CLI verb never starts the daemon. The agent's pane monitor does, which
 // can be after `open --wait` has begun to wait.
 test('CLI --wait begun before any status daemon runs succeeds once one starts and the agent reports to it', async () => {

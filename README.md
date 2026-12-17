@@ -229,6 +229,7 @@ pappardelle "fix auth bug"
 pappardelle --yes "fix auth bug"
 pappardelle --profile mobile "fix auth bug"
 pappardelle --resume STE-20
+pappardelle --select STE-20
 ```
 
 Successful command-line setup saves the space in the TUI's list. Inputs that are
@@ -236,8 +237,9 @@ not an issue key or Linear URL ask for confirmation on a terminal before filing
 a new issue, and require `--yes` when not run from a terminal. Opening an
 existing workspace by issue key resumes it automatically without sending the
 configured initialization prompt again. Use `--resume` to skip the prompt for
-any input, or `--no-resume` to enable it when the agent session starts. These
-commands also work from a sous-chef session. A setup or registration failure
+any input, or `--no-resume` to enable it when the agent session starts. The
+space opens without changing the running TUI's selection; `--select` selects it
+once the TUI lists it. These commands also work from a sous-chef session. A setup or registration failure
 returns a nonzero exit status.
 
 Use `--profile <name>` to select a profile configured in `.pappardelle.yml`
@@ -294,6 +296,8 @@ so a later relaunch goes back to the profile's own agent. A bare issue number
 or a key no profile claims normally starts on the first `Enter`; when you have
 agent profiles to choose from, it gets a one-row picker instead, so `a` has a
 row to act on.
+
+Once the new space is listed, the rail selects it.
 
 ### Slash-command autocomplete
 

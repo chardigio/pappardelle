@@ -278,6 +278,8 @@ test('a hard stop is held: declined, the agent told to carry on, and the hold st
 	expect(h.logged.at(-1)).toMatchObject({
 		action: 'hold',
 		hold: 'h1',
+		tool: 'Bash command',
+		command: 'doctl account get',
 		detail: 'sent',
 	});
 });
@@ -450,6 +452,8 @@ test('an edit inside the worktree is approved by its path, without the model che
 	expect(h.pressed).toStrictEqual([['1']]);
 	expect(h.classified).toStrictEqual([]);
 	expect(h.logged[0]).toMatchObject({
+		tool: 'Edit',
+		command: `${worktree}/greet.js`,
 		verdict: 'allowed: a file inside the space',
 	});
 });
