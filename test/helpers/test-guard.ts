@@ -59,6 +59,9 @@ const problems = [
 
 if (problems.length > 0) {
 	// A preload that throws stops every test file before its imports run.
+	// Bun repeats the refusal for every file; without a stack it is one line
+	// each rather than a source excerpt.
+	Error.stackTraceLimit = 0;
 	throw new Error(
 		`Refusing to run tests outside the environment scripts/unit-tests.ts sets up (${problems.join('; ')}). Run them with bun run test:unit.`,
 	);
