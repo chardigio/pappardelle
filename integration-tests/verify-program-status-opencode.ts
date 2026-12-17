@@ -8,7 +8,6 @@ import {
 	writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
@@ -151,7 +150,7 @@ try {
 		120000,
 	);
 	await harness.writeHook(key, 'error');
-	await delay(250);
+	await Bun.sleep(250);
 	await harness.expect(
 		'idle',
 		'native completion overrides conflicting hook',
@@ -171,7 +170,7 @@ try {
 		label: 'native root/child working and child clear reports were captured',
 	});
 	await harness.tmux(['send-keys', '-t', `=${session}:`, '-l', '/exit']);
-	await delay(250);
+	await Bun.sleep(250);
 	await harness.tmux(['send-keys', '-t', `=${session}:`, 'Enter']);
 	await untilSeen(
 		async () => harness.screen(session),

@@ -2,8 +2,7 @@
 // the stores, so agents, hooks and scripts stop deriving session names,
 // worktree paths and state file locations from the issue key themselves.
 
-import {execFile} from 'node:child_process';
-import {parseArgs, promisify} from 'node:util';
+import {parseArgs} from 'node:util';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	AgentFactsLookup,
@@ -28,6 +27,7 @@ import {
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
+import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
 const STATUS_FIELDS = [
@@ -114,11 +114,11 @@ export type SpaceCommandDeps = {
 	daos: (repo: string) => SpaceDaos;
 	env: NodeJS.ProcessEnv;
 	cwd: string;
-	backend: (repo: string) => SpaceBackend;
+	backend: (repo: string) => Promise<SpaceBackend>;
 	/** The branch checked out in a directory; null when detached or missing. */
 	gitBranch: (directory: string) => Promise<string | null>;
 	/** A typed issue key as Pappardelle normalizes it. */
-	resolveKey: (raw: string) => string;
+	resolveKey: (raw: string) => Promise<string>;
 	out: (text: string) => void;
 	err: (text: string) => void;
 };
@@ -172,8 +172,11 @@ type RunningReads = {
 	panes: ((space: SpaceAt) => SpacePanes) | null;
 };
 
-function oneSpaceReads(deps: SpaceCommandDeps, repo: string): RunningReads {
-	const backend = deps.backend(repo);
+async function oneSpaceReads(
+	deps: SpaceCommandDeps,
+	repo: string,
+): Promise<RunningReads> {
+	const backend = await deps.backend(repo);
 	return {
 		facts: async space => backend.runtime.agentFacts(space),
 		panes: backend.tmuxDetails?.panes() ?? null,
@@ -184,10 +187,11 @@ export async function spaceRecord(
 	{key, repo}: SpaceAt,
 	deps: SpaceCommandDeps,
 	groups: ReadonlySet<SpaceGroup>,
-	reads: RunningReads = oneSpaceReads(deps, repo),
+	given?: RunningReads,
 ): Promise<SpaceLookup> {
+	const reads = given ?? (await oneSpaceReads(deps, repo));
 	const daos = deps.daos(repo);
-	const backend = deps.backend(repo);
+	const backend = await deps.backend(repo);
 	const space = {key, repo};
 	const stateLookup = daos.spaceState.lookup(key);
 	if (stateLookup.kind === 'unreadable') return stateLookup;
@@ -389,7 +393,10 @@ type Target =
 	| {kind: 'not-in-a-repo'};
 
 /** The space to answer for, and the repo it belongs to. */
-function target(raw: string | undefined, deps: SpaceCommandDeps): Target {
+async function target(
+	raw: string | undefined,
+	deps: SpaceCommandDeps,
+): Promise<Target> {
 	const checkout = deps.checkout();
 	if (raw !== undefined)
 		return checkout.kind === 'checkout'
@@ -400,7 +407,7 @@ function target(raw: string | undefined, deps: SpaceCommandDeps): Target {
 					typed: true,
 				}
 			: {kind: 'not-in-a-repo'};
-	const caller = callerSpace({
+	const caller = await callerSpace({
 		env: deps.env,
 		cwd: deps.cwd,
 		checkout,
@@ -450,7 +457,7 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 	}
 
 	const wanted = fields.length > 0 ? groups : ALL_GROUPS;
-	const space = target(positionals[0], deps);
+	const space = await target(positionals[0], deps);
 	if (space.kind === 'not-in-a-repo') {
 		deps.err(NOT_IN_A_REPO);
 		return 1;
@@ -468,7 +475,7 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		(lookup.kind === 'unknown' || lookup.kind === 'unavailable') &&
 		space.typed
 	) {
-		const resolved = deps.resolveKey(space.key);
+		const resolved = await deps.resolveKey(space.key);
 		if (resolved !== space.key) {
 			const again = await spaceRecord({...space, key: resolved}, deps, wanted);
 			if (again.kind !== 'unknown' || lookup.kind === 'unknown') lookup = again;
@@ -543,7 +550,7 @@ async function runList(
 	}
 
 	const keys = [MAIN_WORKTREE_KEY, ...open.sort(compareSpaceNames)];
-	const backend = deps.backend(repo);
+	const backend = await deps.backend(repo);
 	const listing = backend.runtime.agents(repo);
 	const reads: RunningReads = {
 		async facts({key}) {
@@ -597,15 +604,12 @@ export async function runSpaceCommand(
 	return usage(deps);
 }
 
-const exec = promisify(execFile);
-
 export async function gitBranch(directory: string): Promise<string | null> {
 	try {
 		return await readCurrentBranch(async args => {
-			const {stdout} = await exec('git', args, {
+			const stdout = await readProcess('git', args, {
 				cwd: directory,
-				encoding: 'utf8',
-				timeout: 5000,
+				timeoutMs: 5000,
 			});
 			return stdout.trim();
 		});
@@ -617,13 +621,13 @@ export async function gitBranch(directory: string): Promise<string | null> {
 export function defaultSpaceCommandDeps(options: {
 	/** The repo to answer for, in place of the one the checkout names. */
 	repo?: string;
-	resolveKey: (raw: string) => string;
+	resolveKey: (raw: string) => Promise<string>;
 	/** The configured backend, read only when a record needs it. */
-	backendName: () => TerminalBackendName;
+	backendName: () => Promise<TerminalBackendName>;
 }): SpaceCommandDeps {
 	const {repo, resolveKey, backendName} = options;
 	const daos = stateDaosByRepo();
-	const backends = new Map<string, SpaceBackend>();
+	const backends = new Map<string, Promise<SpaceBackend>>();
 	return {
 		checkout: () =>
 			readCheckout({
@@ -631,13 +635,14 @@ export function defaultSpaceCommandDeps(options: {
 				mainRoot: getMainRepoRoot,
 			}),
 		daos,
-		backend(forRepo) {
+		async backend(forRepo) {
 			const known = backends.get(forRepo);
 			if (known) return known;
-			const backend = createBackend(
-				backendName(),
-				processBackendDeps(daos(forRepo)),
-			);
+			const backend = (async () =>
+				createBackend(
+					await backendName(),
+					await processBackendDeps(daos(forRepo)),
+				))();
 			backends.set(forRepo, backend);
 			return backend;
 		},

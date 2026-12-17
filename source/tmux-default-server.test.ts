@@ -28,7 +28,7 @@ test('outer tmux calls drop TMUX so an inner pane still reaches the default serv
 	expect(env['HOME']).toBe('/home/me');
 });
 
-test('inner identity uses the selected named or absolute socket from its supplied environment', () => {
+test('inner identity uses the selected named or absolute socket from its supplied environment', async () => {
 	const root = tempDir('tmux-default-server-test-');
 	const socketDir = path.join(root, `tmux-${process.getuid?.() ?? 0}`);
 	fs.mkdirSync(socketDir);
@@ -43,20 +43,20 @@ test('inner identity uses the selected named or absolute socket from its supplie
 			TMUX_TMPDIR: root,
 			PAPPARDELLE_TMUX_SOCKET: selected,
 		};
-		expect(isOnInnerServer(env)).toBe(true);
+		expect(await isOnInnerServer(env)).toBe(true);
 		expect(
-			currentInnerServerSession(env, () => ({
+			await currentInnerServerSession(env, () => ({
 				status: 0,
 				stdout: 'agent-repo-TEST-1\n',
 			})),
 		).toBe('agent-repo-TEST-1');
-		expect(isOnInnerServer({...env, PAPPARDELLE_TMUX_SOCKET: 'another'})).toBe(
-			false,
-		);
+		expect(
+			await isOnInnerServer({...env, PAPPARDELLE_TMUX_SOCKET: 'another'}),
+		).toBe(false);
 	}
 });
 
-test('the current outer session is unknown when TMUX names a non-default socket', () => {
+test('the current outer session is unknown when TMUX names a non-default socket', async () => {
 	const tmuxTmpdir = tempDir('tmux-default-server-test-');
 	const uid = process.getuid?.() ?? 0;
 	const socketDir = path.join(tmuxTmpdir, `tmux-${uid}`);
@@ -71,7 +71,7 @@ test('the current outer session is unknown when TMUX names a non-default socket'
 	};
 
 	expect(
-		currentDefaultServerSession(
+		await currentDefaultServerSession(
 			{
 				TMUX: `${path.join(socketDir, 'pappardelle_inner')},1,0`,
 				TMUX_TMPDIR: tmuxTmpdir,
@@ -82,7 +82,7 @@ test('the current outer session is unknown when TMUX names a non-default socket'
 	expect(queried).toStrictEqual([]);
 
 	expect(
-		currentDefaultServerSession(
+		await currentDefaultServerSession(
 			{
 				TMUX: `${path.join(socketDir, 'default')},1,0`,
 				TMUX_PANE: '%3',
@@ -94,7 +94,7 @@ test('the current outer session is unknown when TMUX names a non-default socket'
 	expect(queried).toStrictEqual([
 		['display-message', '-p', '-t', '%3', '#{session_name}'],
 	]);
-	expect(currentDefaultServerSession({TMUX_TMPDIR: tmuxTmpdir}, tmux)).toBe(
-		null,
-	);
+	expect(
+		await currentDefaultServerSession({TMUX_TMPDIR: tmuxTmpdir}, tmux),
+	).toBe(null);
 });

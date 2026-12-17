@@ -3,6 +3,6 @@
 	"compilerOptions": {
 		"noEmit": true
 	},
-	"include": ["source", "test", "scripts", "integration-tests"],
+	"include": ["source", "test", "scripts", "integration-tests", "xo.config.ts"],
 	"exclude": []
 }

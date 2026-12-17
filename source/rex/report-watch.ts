@@ -145,7 +145,7 @@ export function watchRexReports(
 	const refreshMap = async (sessionId: string, notifyAll: boolean) => {
 		const listed = await listBlocks(sessionId, client);
 		if (stopped || !listed.ok) return;
-		const metaMap = readBlockMetaMap(place, client);
+		const metaMap = await readBlockMetaMap(place, client);
 		const seen = new Set<string>();
 		for (const block of listed.value) {
 			const parsed = resolveBlockMeta(block, metaMap);
@@ -177,7 +177,7 @@ export function watchRexReports(
 				const listed = await listBlocks(sessionId, client);
 				if (!listed.ok) return false;
 				blockToSpace.clear();
-				const metaMap = readBlockMetaMap(place, client);
+				const metaMap = await readBlockMetaMap(place, client);
 				for (const block of listed.value) {
 					const parsed = resolveBlockMeta(block, metaMap);
 					if (blockOwnsRepo(parsed, repo) && parsed.kind === 'agent') {

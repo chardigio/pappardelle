@@ -9,7 +9,12 @@ import {onStateDbChange} from './state-db-watch.ts';
 
 const log = createLogger('highlight');
 
-type TargetRow = {key: string; focus: number; requested_at: number};
+type TargetRow = {
+	key: string;
+	focus: number;
+	until_listed: number;
+	requested_at: number;
+};
 
 export class SqliteHighlightDao implements HighlightDao {
 	private readonly reads = new GuardedReads(log, 'highlight requests');
@@ -54,7 +59,17 @@ export class SqliteHighlightDao implements HighlightDao {
 				);
 			}
 
-			if (isNew) listener({issueKey: target.key, focus: target.focus === 1});
+			if (isNew) {
+				listener({
+					issueKey: target.key,
+					mode:
+						target.focus === 1
+							? 'focus'
+							: target.until_listed === 1
+								? 'select-when-listed'
+								: 'select',
+				});
+			}
 		};
 
 		return onStateDbChange(this.dbPath, check);
@@ -72,7 +87,7 @@ export class SqliteHighlightDao implements HighlightDao {
 			.db.query<
 				TargetRow,
 				[string]
-			>('SELECT key, focus, requested_at FROM highlight_targets WHERE repo = ?')
+			>('SELECT key, focus, until_listed, requested_at FROM highlight_targets WHERE repo = ?')
 			.get(this.repo);
 	}
 
@@ -81,19 +96,26 @@ export class SqliteHighlightDao implements HighlightDao {
 	 * asking again within the clock's resolution, or after the clock was set
 	 * back, is still a new request to whoever is watching.
 	 */
-	private put({issueKey, focus}: HighlightRequest): void {
+	private put({issueKey, mode}: HighlightRequest): void {
 		const previous = this.row()?.requested_at;
 		const now = this.clock().getTime();
 		const requestedAt =
 			previous !== undefined && now <= previous ? previous + 1 : now;
 		this.openDb()
 			.db.query(
-				`INSERT INTO highlight_targets (repo, key, focus, requested_at)
-				VALUES (?, ?, ?, ?)
+				`INSERT INTO highlight_targets (repo, key, focus, until_listed, requested_at)
+				VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT (repo) DO UPDATE SET key = excluded.key,
-					focus = excluded.focus, requested_at = excluded.requested_at`,
+					focus = excluded.focus, until_listed = excluded.until_listed,
+					requested_at = excluded.requested_at`,
 			)
-			.run(this.repo, issueKey, focus ? 1 : 0, requestedAt);
+			.run(
+				this.repo,
+				issueKey,
+				mode === 'focus' ? 1 : 0,
+				mode === 'select-when-listed' ? 1 : 0,
+				requestedAt,
+			);
 	}
 
 	private delete(upTo: number | null): void {

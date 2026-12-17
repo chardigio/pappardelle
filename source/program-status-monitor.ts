@@ -1,15 +1,7 @@
 import {Buffer} from 'node:buffer';
-import {execFile} from 'node:child_process';
-import {createHash, randomUUID} from 'node:crypto';
-import {
-	existsSync,
-	appendFileSync,
-	mkdirSync,
-	readdirSync,
-	rmSync,
-} from 'node:fs';
+import {appendFile, mkdir, readdir, rm} from 'node:fs/promises';
 import path from 'node:path';
-import {isDeepStrictEqual, promisify} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {
 	ProgramStatusStore,
 	TerminalStatusParser,
@@ -19,20 +11,23 @@ import {
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
+import {pathExists} from './path-exists.ts';
+import {runProcess} from './subprocess.ts';
+import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
+import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
-const execute = promisify(execFile);
 const log = createLogger('program-status');
 export const STATUS_MONITOR_OPTION = '@pappardelle_status_generation';
 export const STATUS_PANE_OPTION = '@pappardelle_status_pane';
-export type StatusTmuxRunner = (args: string[]) => Promise<string>;
-export const runStatusTmux: StatusTmuxRunner = async args => {
-	const result = await execute('tmux', tmuxArgv(args), {
-		timeout: 5000,
-		maxBuffer: 1024 * 1024,
-	});
-	return result.stdout;
-};
+export type StatusTmuxRunner = (args: string[]) => Promise<TmuxResult>;
+export const runStatusTmux: StatusTmuxRunner = async args =>
+	tmuxResult(
+		await runProcess('tmux', tmuxArgv(args), {
+			timeoutMs: 5000,
+			maxOutputBytes: 1024 * 1024,
+		}),
+	);
 
 export function statusSocket(env: NodeJS.ProcessEnv = process.env): string {
 	return env['PAPPARDELLE_TMUX_SOCKET'] ?? 'pappardelle_inner';
@@ -75,12 +70,12 @@ export function programStatusPath(
 	return path.join(dir, `${pathSegment(key)}--${generation}.json`);
 }
 /** Whether the pane may publish. Closing its space deletes the lease. */
-export function programStatusLeased(
+export async function programStatusLeased(
 	dir: string,
 	key: string,
 	generation: string,
-): boolean {
-	return existsSync(`${programStatusPath(dir, key, generation)}.lease`);
+): Promise<boolean> {
+	return pathExists(`${programStatusPath(dir, key, generation)}.lease`);
 }
 /** The space key and pane generation a lease is named after. */
 function leaseOf(
@@ -105,7 +100,7 @@ export interface StatusPane {
 }
 /** What a monitor marks its pane with: the pane's pid, then a fresh id. */
 export function statusMarker(pid: string): string {
-	return `${pid}.${randomUUID()}`;
+	return `${pid}.${crypto.randomUUID()}`;
 }
 
 /** The pid a pane had when its monitor marked it. */
@@ -129,7 +124,7 @@ export function parseStatusPane(
 		dead: dead === '1',
 		piped: piped === '1',
 		marker,
-		generation: createHash('sha256')
+		generation: new Bun.CryptoHasher('sha256')
 			.update(`${socket}:${id}:${pid}:${marker}`)
 			.digest('hex')
 			.slice(0, 32),
@@ -283,20 +278,15 @@ export async function listStatusPanes(
 	socket = statusSocket(),
 	run: StatusTmuxRunner = runStatusTmux,
 ): Promise<Map<string, LocatedStatusPane>> {
-	try {
-		return parseStatusListing(
-			await run(
-				statusTmuxArgs(
-					['list-panes', '-a', '-F', STATUS_LISTING_FORMAT],
-					socket,
-				),
-			),
-			socket,
-		);
-	} catch (error) {
-		log.debug(`Cannot list status panes: ${String(error)}`);
+	const listed = await run(
+		statusTmuxArgs(['list-panes', '-a', '-F', STATUS_LISTING_FORMAT], socket),
+	);
+	if (listed.status !== 0) {
+		log.debug(`Cannot list status panes: ${tmuxFailure(listed)}`);
 		return new Map();
 	}
+
+	return parseStatusListing(listed.stdout, socket);
 }
 
 /** The status snapshots of one repo's agent panes. */
@@ -326,11 +316,11 @@ export interface ProgramStatusDao {
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null>;
 	/** Whether the monitor of this pane generation may still publish. */
-	monitored(key: string, generation: string): boolean;
+	monitored(key: string, generation: string): Promise<boolean>;
 	read(key: string, pane: StatusPane): Promise<ProgramStatusSnapshot | null>;
 	/**
 	 * Revoke and delete the snapshots of a space, except `keepGeneration`'s.
-	 * The leases are gone when this returns, before it resolves.
+	 * The leases are gone before the daemon is told to forget the rest.
 	 */
 	remove(key: string, keepGeneration?: string): Promise<void>;
 	/** Call `listener` with the space key of each snapshot that changes. */
@@ -343,17 +333,17 @@ export interface ProgramStatusDao {
  * Revoke a space's leases except `keepGeneration`'s. Returns the pane
  * generations whose leases it removed.
  */
-export function removeProgramStatusLeases(
+export async function removeProgramStatusLeases(
 	dir: string,
 	key: string,
 	keepGeneration?: string,
-): string[] {
+): Promise<string[]> {
 	const removed: string[] = [];
 	try {
-		for (const file of readdirSync(dir)) {
+		for (const file of await readdir(dir)) {
 			const lease = leaseOf(file);
 			if (lease?.key !== key || lease.generation === keepGeneration) continue;
-			rmSync(path.join(dir, file), {force: true});
+			await rm(path.join(dir, file), {force: true});
 			removed.push(lease.generation);
 		}
 	} catch (error) {
@@ -456,18 +446,27 @@ export function monitorPane(
 		});
 	};
 	const publishing = new PublishWindow(publish);
+	// One append at a time, so the lines stay in the order they happened.
+	const traced = inOrder();
 	const trace = (entry: object) => {
 		if (!traceDir) return;
+		let line: string;
 		try {
-			mkdirSync(traceDir, {recursive: true});
-			const file = path.join(
-				traceDir,
-				`${pathSegment(key)}--${pane.generation}.jsonl`,
-			);
-			const line = `${JSON.stringify({at: Date.now(), ...entry})}\n`;
-			traceBytes += Buffer.byteLength(line);
-			if (traceBytes <= 1024 * 1024) appendFileSync(file, line);
-		} catch {}
+			line = `${JSON.stringify({at: Date.now(), ...entry})}\n`;
+		} catch {
+			return;
+		}
+
+		traceBytes += Buffer.byteLength(line);
+		if (traceBytes > 1024 * 1024) return;
+		const file = path.join(
+			traceDir,
+			`${pathSegment(key)}--${pane.generation}.jsonl`,
+		);
+		void traced(async () => {
+			await mkdir(traceDir, {recursive: true});
+			await appendFile(file, line);
+		}).catch(() => undefined);
 	};
 	const parser = new TerminalStatusParser(event => {
 		if (event.type === 'resume') {

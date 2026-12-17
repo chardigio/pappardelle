@@ -1,5 +1,6 @@
 import {test, expect} from 'bun:test';
 import {
+	CLI_HELP,
 	CliUsageError,
 	parseCli,
 	parseSendArgs,
@@ -232,7 +233,7 @@ test('close --help documents --yes but not the internal --teardown-only', () => 
 		expect(gate.text.includes('--teardown-only')).toBe(false);
 	}
 
-	expect(parseCli([]).help.includes('--teardown-only')).toBe(false);
+	expect(CLI_HELP.includes('--teardown-only')).toBe(false);
 	expect(
 		parseCli(['close', 'STA-1', '--teardown-only']).flags.teardownOnly,
 	).toBe(true);
@@ -288,9 +289,174 @@ test('a prompt keeps its flag-shaped words after its first word, and a quoted on
 
 test('an unknown flag before the input and a flag given twice are usage errors', () => {
 	expect(() => parseCli(['--cwd=/does/not/exist', 'fix it'])).toThrow(
-		new CliUsageError('Unknown flag --cwd\nRun pappardelle --help for usage'),
+		new CliUsageError('Unknown flag --cwd'),
 	);
 	expect(() => parseCli(['--turns', '1', '--turns', '2', 'x'])).toThrow(
 		CliUsageError,
 	);
+});
+
+test('a flag Pappardelle does not know is a usage error before the input, and text after it', () => {
+	for (const argv of [
+		['--verbose', 'fix', 'bug'],
+		['-x', 'STA-1', 'more'],
+		['-abc', 'STA-1', 'more'],
+		['--verbose=1', 'fix'],
+		['-x=v', 'fix'],
+		['-n5', 'fix'],
+		['--no-verbose', 'fix'],
+		['-xh'],
+	]) {
+		expect(() => parseCli(argv)).toThrow(CliUsageError);
+	}
+
+	const cli = parseCli(['fix', '--verbose', 'flag', '-x', '--yes']);
+	expect(cli.input).toStrictEqual(['fix', '--verbose', 'flag', '-x']);
+	expect(cli.flags.yes).toBe(true);
+});
+
+test('a prompt keeps its dashes when quoted, after --, or after its first word', () => {
+	expect(parseCli(['--yes', 'fix the --verbose flag']).input).toStrictEqual([
+		'fix the --verbose flag',
+	]);
+	expect(parseCli(['--yes', '--', '--yes', 'fix']).input).toStrictEqual([
+		'--yes',
+		'fix',
+	]);
+	expect(parseCli(['--yes', 'offset', '-5', '-.5', '---']).input).toStrictEqual(
+		['offset', '-5', '-.5', '---'],
+	);
+});
+
+test('a boolean flag takes no value: --flag=false or --no-flag turns it off, and the word after it is input', () => {
+	for (const [argv, yes, input] of [
+		[['--yes', 'STA-1'], true, ['STA-1']],
+		[['--yes', 'false', 'STA-1'], true, ['false', 'STA-1']],
+		[['--yes', 'true', 'STA-1'], true, ['true', 'STA-1']],
+		[['--yes=false', 'STA-1'], false, ['STA-1']],
+		[['--yes=no', 'STA-1'], false, ['STA-1']],
+		[['--no-yes', 'STA-1'], false, ['STA-1']],
+	] as const) {
+		const cli = parseCli(argv);
+		expect(cli.flags.yes).toBe(yes);
+		expect(cli.input).toStrictEqual([...input]);
+	}
+
+	expect(parseCli(['--layout', 'false'])).toMatchObject({
+		input: ['false'],
+		flags: {layout: true},
+	});
+});
+
+test('a value flag followed by another flag is empty, so its usage check fires', () => {
+	const cli = parseCli(['--profile', '--yes', 'STA-1']);
+	expect(cli.flags.profile).toBe('');
+	expect(cli.flags.yes).toBe(true);
+	expect(cli.input).toStrictEqual(['STA-1']);
+	expect(parseCli(['--agent-profile=', 'STA-1']).flags.agentProfile).toBe('');
+});
+
+test('--keys is accepted anywhere, as often as given, and leaves the input alone', () => {
+	expect(parseCli(['--keys', 'x'])).toMatchObject({
+		input: [],
+		flags: {keys: ['x']},
+	});
+	expect(parseCli(['qa-aaa', '--keys', 'x', '--keys=y'])).toMatchObject({
+		input: ['qa-aaa'],
+		flags: {keys: ['x', 'y']},
+	});
+	expect(parseCli(['x', '--keys']).flags.keys).toStrictEqual([]);
+});
+
+test('only the spellings --help shows are flags, so any other before the input is a usage error', () => {
+	for (const argv of [
+		['-5', 'fix'],
+		['---', 'fix'],
+		['-.5', 'fix'],
+		['--h'],
+		['-hh'],
+		['-h=', 'fix'],
+		['--agentProfile', 'codex', 'STA-1'],
+		['--teardownOnly'],
+		['--no-profile', 'fix'],
+	]) {
+		expect(() => parseCli(argv)).toThrow(CliUsageError);
+	}
+
+	expect(parseCli(['fix', '--agentProfile', '-hh']).input).toStrictEqual([
+		'fix',
+		'--agentProfile',
+		'-hh',
+	]);
+});
+
+test('--turns is a number', () => {
+	expect(parseCli(['read', 'STA-1', '--turns', '3']).flags.turns).toBe(3);
+	expect(parseCli(['read', 'STA-1', '--turns=3']).flags.turns).toBe(3);
+	expect(parseCli(['read', 'STA-1', '--turns']).flags.turns).toBe(undefined);
+	expect(
+		parseCli(['read', 'STA-1', '--turns', '5', '--turns', '1']).flags.turns,
+	).toBe(6);
+});
+
+test('a value flag given twice is an error', () => {
+	expect(() => parseCli(['--profile', 'a', '--profile', 'b', 'STA-1'])).toThrow(
+		'The flag --profile can only be set once.',
+	);
+	expect(() => parseCli(['--agent-profile=a', '--agent-profile=b'])).toThrow(
+		'The flag --agentProfile can only be set once.',
+	);
+	expect(parseCli(['--yes', '--yes', 'STA-1']).flags.yes).toBe(true);
+});
+
+test('--help and -h ask for help anywhere, unless --help= gives another value than true', () => {
+	for (const argv of [['--help'], ['-h'], ['STA-1', '-h'], ['--help=true']]) {
+		expect(parseCli(argv).flags.help).toBe(true);
+	}
+
+	expect(parseCli(['--help', 'list'])).toMatchObject({
+		input: ['list'],
+		flags: {help: true},
+	});
+
+	for (const argv of [
+		['--help='],
+		['--help=1'],
+		['--help', '--help='],
+		['--no-help'],
+		['send', 'STA-1', '--help'],
+	]) {
+		expect(parseCli(argv).flags.help).toBe(false);
+	}
+});
+
+test('--version asks for the version only on its own', () => {
+	expect(parseCli(['--version']).flags.version).toBe(true);
+	expect(parseCli(['--version', 'STA-1']).flags.version).toBe(false);
+	expect(parseCli(['--version=true']).flags.version).toBe(false);
+});
+
+test('--help after send is text for the agent, wherever send starts', () => {
+	expect(parseCli(['--yes', 'send', 'STA-1', '--help']).flags.help).toBe(false);
+	expect(parseCli(['--no-layout', 'send', 'STA-1', '-h']).flags.help).toBe(
+		false,
+	);
+});
+
+test('an --flag=value loses one pair of quotes around the value', () => {
+	expect(parseCli(['--profile="mobile"', 'STA-1']).flags.profile).toBe(
+		'mobile',
+	);
+	expect(parseCli(["--profile='mobile'", 'STA-1']).flags.profile).toBe(
+		'mobile',
+	);
+	expect(parseCli(['--profile', '"mobile"', 'STA-1']).flags.profile).toBe(
+		'"mobile"',
+	);
+});
+
+test('-- ends flags even right after a short flag', () => {
+	const cli = parseCli(['-h', '--', '--yes', 'fix']);
+	expect(cli.flags.yes).toBe(undefined);
+	expect(cli.input).toStrictEqual(['--yes', 'fix']);
 });

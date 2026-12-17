@@ -55,6 +55,26 @@ test('the TUI counts as closed only once the layout has closed', async () => {
 	expect(await settled(closed)).toBe(true);
 });
 
+test('the layout closes only once the renderer has given the terminal back', async () => {
+	const renderer = await testRenderer();
+	let terminalRestored = false;
+	void renderer.closed.then(() => {
+		terminalRestored = true;
+	});
+	let restoredAtClose: boolean | undefined;
+	await quitTui(
+		renderer,
+		{
+			async close() {
+				restoredAtClose = terminalRestored;
+				return {kind: 'done'};
+			},
+		},
+		new StatusReporter(() => true),
+	);
+	expect(restoredAtClose).toBe(true);
+});
+
 test('quitting again while the layout closes closes it once', async () => {
 	const renderer = await testRenderer();
 	const slow = slowLayout();

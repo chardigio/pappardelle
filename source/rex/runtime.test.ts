@@ -34,13 +34,13 @@ import {REX_INSTALL_HINT} from './failure.ts';
 import {watchRexReports} from './report-watch.ts';
 import {listRepoBlocks} from './sessions.ts';
 
-function rexRuntimeOn(
+async function rexRuntimeOn(
 	client: RexClient,
 	envOverrides: Record<string, string> = {},
 	programStatus?: RexProgramStatusSource,
 ) {
 	return createBackend('rex', {
-		env: readBackendEnv(envOverrides),
+		env: await readBackendEnv(envOverrides),
 		identities: {
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
@@ -59,7 +59,7 @@ function rexRuntimeOn(
 	}).runtime;
 }
 
-function downRexRuntime() {
+async function downRexRuntime() {
 	const missingSocket = path.join(tempDir('rexdown-'), 'missing.sock');
 	const server = `unix://${missingSocket}`;
 	return rexRuntimeOn(rexCliClient({server, env: process.env}), {
@@ -67,7 +67,10 @@ function downRexRuntime() {
 	});
 }
 
-function harness(client: RexClient, envOverrides: Record<string, string> = {}) {
+async function harness(
+	client: RexClient,
+	envOverrides: Record<string, string> = {},
+) {
 	const cwd = tempDir('rexrt-');
 	const start: StartPolicy = {
 		kind: 'start',
@@ -76,10 +79,10 @@ function harness(client: RexClient, envOverrides: Record<string, string> = {}) {
 			launch: {command: 'sleep 600', reportExit: false, cwd, env: {}},
 		}),
 	};
-	const place = readBackendEnv(envOverrides).rex;
+	const {rex: place} = await readBackendEnv(envOverrides);
 	return {
-		runtime: rexRuntimeOn(client, envOverrides),
-		down: downRexRuntime(),
+		runtime: await rexRuntimeOn(client, envOverrides),
+		down: await downRexRuntime(),
 		space: {repo: 'r', key: 'K-1'},
 		start,
 		cwd,
@@ -162,7 +165,7 @@ runtimeContract(
 companionPanesContract('rex (fake)', async () => {
 	splitShell();
 	const fake = fakeRex();
-	return {...harness(fake.client), replaces: true, timeoutMs: 2000};
+	return {...(await harness(fake.client)), replaces: true, timeoutMs: 2000};
 });
 
 companionPanesContract(
@@ -171,7 +174,7 @@ companionPanesContract(
 		splitShell();
 		const iso = await startIsolatedRex();
 		return {
-			...harness(iso.client, {REX_SERVER: iso.server}),
+			...(await harness(iso.client, {REX_SERVER: iso.server})),
 			replaces: true,
 			timeoutMs: 15_000,
 		};
@@ -183,7 +186,7 @@ companionPanesContract(
 
 test('rex supports paste mode, typing without Enter, and styled capture', async () => {
 	const fake = fakeRex();
-	const {runtime, space, start} = harness(fake.client);
+	const {runtime, space, start} = await harness(fake.client);
 	expect(runtime.textEntry.mode).toBe('paste');
 
 	await runtime.ensureAgent(space, start);
@@ -208,7 +211,7 @@ test('rex supports paste mode, typing without Enter, and styled capture', async 
 
 test('rex reports OSC 7501 status and refuses submitText when blocked', async () => {
 	const fake = fakeRex();
-	const {runtime, space, start} = harness(fake.client);
+	const {runtime, space, start} = await harness(fake.client);
 	await runtime.ensureAgent(space, start);
 
 	const [session] = [...fake.sessions.values()];
@@ -235,7 +238,7 @@ test('rex reports OSC 7501 status and refuses submitText when blocked', async ()
 
 test('watchReports delivers live OSC 7501 updates and reconnects after drop', async () => {
 	const fake = fakeRex();
-	const {runtime, space, start} = harness(fake.client);
+	const {runtime, space, start} = await harness(fake.client);
 	await runtime.ensureAgent(space, start);
 
 	const statuses = new WorkspaceStatuses(space.repo, runtime, {
@@ -264,9 +267,10 @@ test('watchReports delivers live OSC 7501 updates and reconnects after drop', as
 
 	// Reconnect test
 	const heard: string[] = [];
+	const {rex: place} = await readBackendEnv({});
 	const stopWatch = watchRexReports(
 		space.repo,
-		readBackendEnv({}).rex,
+		place,
 		fake.client,
 		key => heard.push(key),
 		10,
@@ -279,9 +283,9 @@ test('watchReports delivers live OSC 7501 updates and reconnects after drop', as
 
 test('an explicit start replaces an agent block back at its shell, and only that', async () => {
 	const fake = fakeRex();
-	const h = harness(fake.client);
+	const h = await harness(fake.client);
 	// The launch wrapper's exit mark reached the daemon.
-	const runtime = rexRuntimeOn(
+	const runtime = await rexRuntimeOn(
 		fake.client,
 		{},
 		{
@@ -293,12 +297,9 @@ test('an explicit start replaces an agent block back at its shell, and only that
 	expect(await runtime.ensureAgent(h.space, h.start)).toEqual({
 		kind: 'started',
 	});
+	const {rex: place} = await readBackendEnv({});
 	const agentBlocks = async () => {
-		const listed = await listRepoBlocks(
-			h.space.repo,
-			readBackendEnv({}).rex,
-			fake.client,
-		);
+		const listed = await listRepoBlocks(h.space.repo, place, fake.client);
 		if (!listed.ok || listed.value.kind !== 'blocks') return [];
 		const session = fake.sessions.get(listed.value.sessionId);
 		return listed.value.entries
@@ -329,7 +330,7 @@ test('an explicit start replaces an agent block back at its shell, and only that
 
 test('reap sweeps orphaned space blocks while keeping registered spaces and main', async () => {
 	const fake = fakeRex();
-	const {runtime, start} = harness(fake.client);
+	const {runtime, start} = await harness(fake.client);
 	const repo = 'r';
 	await runtime.ensureAgent({repo, key: 'main'}, start);
 	await runtime.ensureAgent({repo, key: 'KEEP-1'}, start);
@@ -348,7 +349,7 @@ test('reap sweeps orphaned space blocks while keeping registered spaces and main
 
 test('restarted main companion preserves seeded flag', async () => {
 	const fake = fakeRex();
-	const {runtime, space, start} = harness(fake.client);
+	const {runtime, space, start} = await harness(fake.client);
 	await runtime.ensureCompanion(space, start);
 	expect(await runtime.companionPanes.markSeeded(space)).toEqual({
 		kind: 'done',
@@ -370,7 +371,7 @@ test('missing rex binary reports unavailable with install hint', async () => {
 		server: null,
 		env: {...process.env, PATH: missingPath},
 	});
-	const runtime = rexRuntimeOn(client);
+	const runtime = await rexRuntimeOn(client);
 	const res = await runtime.ensureAgent(
 		{repo: 'r', key: 'K-1'},
 		{
@@ -390,7 +391,7 @@ test('rex expands CSI n C cursor-forward gaps in vt capture so multi-tab questio
 	).toBe('← ☐ Base branch  ☐ Turn end ☐ Where');
 
 	const fake = fakeRex();
-	const {runtime, space} = harness(fake.client);
+	const {runtime, space} = await harness(fake.client);
 	await runtime.ensureAgent(space, {
 		kind: 'start',
 		prepare: async () => ({
@@ -445,12 +446,15 @@ test('rex expands CSI n C cursor-forward gaps in vt capture so multi-tab questio
 	async () => {
 		splitShell();
 		const iso = await startIsolatedRex();
-		const {runtime, space} = harness(iso.client, {REX_SERVER: iso.server});
+		const {runtime, space} = await harness(iso.client, {
+			REX_SERVER: iso.server,
+		});
 		const cwd = tempDir('rexosc-');
 		const heard: string[] = [];
+		const {rex: place} = await readBackendEnv({REX_SERVER: iso.server});
 		const stop = watchRexReports(
 			space.repo,
-			readBackendEnv({REX_SERVER: iso.server}).rex,
+			place,
 			iso.client,
 			key => heard.push(key),
 			50,
@@ -530,7 +534,9 @@ test("a Rex capture's blank cells read as spaces, so a draft and a dialog option
 	'isolated Rex vt capture of a dim+inverse Claude placeholder reads as an empty composer',
 	async () => {
 		const iso = await startIsolatedRex();
-		const {runtime, space} = harness(iso.client, {REX_SERVER: iso.server});
+		const {runtime, space} = await harness(iso.client, {
+			REX_SERVER: iso.server,
+		});
 		const cwd = tempDir('rexdim-');
 		await runtime.ensureAgent(space, {
 			kind: 'start',

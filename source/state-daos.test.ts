@@ -17,19 +17,17 @@ const autoCheckpointPages = (dbPath: string) =>
 		.db.query<{wal_autocheckpoint: number}, []>('PRAGMA wal_autocheckpoint')
 		.get()?.wal_autocheckpoint;
 
-test('deferring checkpoints waits for a store to open the database, then applies to that connection', async () => {
-	const state = testState();
+test('deferring checkpoints applies to the connection the stores open', async () => {
+	const state = await testState();
 	const dbPath = stateDbPath(state.stateDir);
 
 	state.daos.deferCheckpoints();
-	expect(fs.existsSync(dbPath)).toBe(false);
-
 	await state.daos.prLinkStamp.touch();
 	expect(autoCheckpointPages(dbPath)).toBe(0);
 });
 
 test('stores that were not asked to defer checkpoints keep SQLite’s own', async () => {
-	const state = testState();
+	const state = await testState();
 	await state.daos.prLinkStamp.touch();
 	expect(autoCheckpointPages(stateDbPath(state.stateDir))).toBe(1000);
 });
@@ -44,10 +42,10 @@ test('the stores start no status daemon until they are told this process may', a
 	process.env['HOME'] = stateDir;
 	const daos = createStateDaos({repo: 'repo', stateDir});
 	const daemons = () => processesNaming('status-daemon-cli', socketPath);
-	teardown(() => {
+	teardown(async () => {
 		process.env['HOME'] = home;
 		daos.disconnectStatusDaemon();
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 		killProcessesNaming(socketPath);
 	});
 

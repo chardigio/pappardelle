@@ -20,6 +20,8 @@
 //   rex         Rex terminal blocks (`com.superlogical.terminal.shell`);
 //               detached blocks are moved into and out of the rail's window
 
+import {CliExit} from './cli-exit.ts';
+
 export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app', 'rex'] as const;
 
 /** The environment variable that picks the backend for one run, and tells programs which one holds them. */
@@ -113,10 +115,8 @@ export function invalidBackendMessage(
 	}
 }
 
-/** The chosen backend's name; otherwise says why there is none and exits 2. */
-export function backendNameOrExit(choice: BackendChoice): TerminalBackendName {
+/** The chosen backend's name; an invalid choice ends the CLI with 2. */
+export function chosenBackendName(choice: BackendChoice): TerminalBackendName {
 	if (choice.kind === 'chosen') return choice.name;
-	console.error(invalidBackendMessage(choice));
-	// eslint-disable-next-line unicorn/no-process-exit
-	process.exit(2);
+	throw new CliExit(invalidBackendMessage(choice), 2);
 }

@@ -58,24 +58,24 @@ function issueRow(issue: TrackerIssue) {
 	);
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('Watchlist Pipeline — End-to-End Verification');
 
 	// ── Step 1: Load config ───────────────────────────────────
 	header('Step 1: Load config + get watchlist');
 	let watchlist: IssueWatchlistConfig | undefined;
 	try {
-		const config = loadConfig();
+		const config = await loadConfig();
 		pass('Config loaded successfully');
 		watchlist = getIssueWatchlist(config);
 	} catch (err) {
 		fail(`Config load failed: ${err instanceof Error ? err.message : err}`);
-		process.exit(1);
+		return 1;
 	}
 
 	if (!watchlist) {
 		fail('No issue_watchlist configured in .pappardelle.yml');
-		process.exit(1);
+		return 1;
 	}
 
 	pass('issue_watchlist found');
@@ -91,12 +91,12 @@ async function main() {
 	// Detect which provider is configured
 	try {
 		const {loadProviderConfigs} = await import('../source/config.ts');
-		const providerConfigs = loadProviderConfigs();
+		const providerConfigs = await loadProviderConfigs();
 		if (providerConfigs.issue_tracker?.provider === 'jira') {
 			const baseUrl = providerConfigs.issue_tracker.base_url;
 			if (!baseUrl) {
 				fail('Jira configured but no base_url found');
-				process.exit(1);
+				return 1;
 			}
 
 			provider = new JiraProvider(baseUrl as string);
@@ -111,7 +111,7 @@ async function main() {
 		fail(
 			`Provider initialization failed: ${err instanceof Error ? err.message : err}`,
 		);
-		process.exit(1);
+		return 1;
 	}
 
 	// ── Step 3: Fetch assigned issues ─────────────────────────
@@ -205,15 +205,16 @@ async function main() {
 
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('Full pipeline verified');
+		return 1;
 	}
+	pass('Full pipeline verified');
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	console.error('Unhandled error:', error);
-	process.exit(1);
+	process.exitCode = 1;
 }

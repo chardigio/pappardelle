@@ -5,8 +5,9 @@
 //
 // Usage: bun scripts/integration-tests.ts [name...] [--flag...]. No names runs
 // every check; flags such as --keep pass to each one.
-import fs from 'node:fs';
+import {rm} from 'node:fs/promises';
 import path from 'node:path';
+import {requireStarted, startProcess} from '../source/subprocess.ts';
 import {makeThrowawayHome, testRunEnv} from '../test/helpers/env.ts';
 
 const CHECKS = [
@@ -36,22 +37,27 @@ const failed: string[] = [];
 for (const name of names.length > 0 ? names : CHECKS) {
 	const home = makeThrowawayHome();
 	try {
-		const check = Bun.spawnSync(
-			[
+		const check = requireStarted(
+			startProcess(
 				path.join(repoRoot, 'test/helpers/tmux-guard-run.sh'),
-				process.execPath,
-				path.join(repoRoot, 'integration-tests', `${name}-check.ts`),
-				...flags,
-			],
-			{
-				cwd: repoRoot,
-				env: testRunEnv(home),
-				stdio: ['inherit', 'inherit', 'inherit'],
-			},
+				[
+					process.execPath,
+					path.join(repoRoot, 'integration-tests', `${name}-check.ts`),
+					...flags,
+				],
+				{
+					cwd: repoRoot,
+					env: testRunEnv(home),
+					stdin: 'inherit',
+					stdout: 'inherit',
+					stderr: 'inherit',
+				},
+			),
 		);
-		if (!check.success) failed.push(name);
+		await check.exited;
+		if (check.exitCode !== 0) failed.push(name);
 	} finally {
-		fs.rmSync(home, {recursive: true, force: true});
+		await rm(home, {recursive: true, force: true});
 	}
 }
 

@@ -47,7 +47,7 @@ import type {RexClient} from './client.ts';
 import {rexCompanionPanes, type RexSplitLaunch} from './companion-panes.ts';
 import {describeFailure, isAbsent, outcomeOf} from './failure.ts';
 import {rexKeyStep} from './keys.ts';
-import {childForeground} from '../process-tree.ts';
+import {foregroundListing, parseChildForeground} from '../process-tree.ts';
 import {watchRexReports} from './report-watch.ts';
 import {mirrorRexResumeRecords} from './resume-mirror.ts';
 import {rexStatusPane} from './status-filter-stream.ts';
@@ -114,10 +114,17 @@ export function rexRuntime(deps: {
 
 	// The status filter holds the block's terminal, so the agent or its launch
 	// shell is in front on the filter's own terminal instead.
-	const withProgramForeground = (proc: RexProcessResult): RexProcessResult => {
+	const programListing = async (procs: readonly RexProcessResult[]) =>
+		statusFilter && procs.some(proc => proc.foreground)
+			? foregroundListing()
+			: undefined;
+	const withProgramForeground = (
+		proc: RexProcessResult,
+		listing: string | undefined,
+	): RexProcessResult => {
 		const filter = proc.foreground;
-		if (!statusFilter || !filter) return proc;
-		const name = childForeground(filter.pid);
+		if (listing === undefined || !filter) return proc;
+		const name = parseChildForeground(listing, filter.pid);
 		return name ? {...proc, foreground: {...filter, name}} : proc;
 	};
 
@@ -158,8 +165,9 @@ export function rexRuntime(deps: {
 	};
 
 	return {
-		async ensureAgent(space, start) {
+		async ensureAgent(space, start, signal) {
 			return ensureRexAgentSession(space, start, place, client, {
+				signal,
 				statusFilter,
 				resume,
 				// Only the daemon's report carries the launch wrapper's exit mark.
@@ -167,7 +175,7 @@ export function rexRuntime(deps: {
 					!agentRuns(
 						agentFactsOf(
 							block,
-							withProgramForeground(process),
+							withProgramForeground(process, await programListing([process])),
 							[],
 							await readDaemonReport(space.key, block.block_id, process),
 						),
@@ -175,8 +183,11 @@ export function rexRuntime(deps: {
 			});
 		},
 
-		async ensureCompanion(space, start) {
-			return ensureRexCompanionSession(space, start, place, client, {resume});
+		async ensureCompanion(space, start, signal) {
+			return ensureRexCompanionSession(space, start, place, client, {
+				resume,
+				signal,
+			});
 		},
 
 		async kill(space) {
@@ -233,7 +244,7 @@ export function rexRuntime(deps: {
 			return cleanupOrphanedRexBlocks(repo, keep, place, client);
 		},
 
-		takeRestoredSpaces(repo) {
+		async takeRestoredSpaces(repo) {
 			return takeRestoredSpaces(place, client, repo);
 		},
 
@@ -289,7 +300,10 @@ export function rexRuntime(deps: {
 						kind: 'agent',
 						facts: agentFactsOf(
 							lookup.block,
-							withProgramForeground(lookup.process),
+							withProgramForeground(
+								lookup.process,
+								await programListing([lookup.process]),
+							),
 							status.value,
 							daemonReport,
 						),
@@ -338,6 +352,9 @@ export function rexRuntime(deps: {
 				}),
 			);
 
+			const listing = await programListing(
+				results.flatMap(({proc}) => (proc.ok ? [proc.value] : [])),
+			);
 			for (const {entry, proc, status, daemonReport} of results) {
 				if (!proc.ok) {
 					if (isAbsent(proc.failure)) continue;
@@ -354,7 +371,7 @@ export function rexRuntime(deps: {
 					entry.parsed.key,
 					agentFactsOf(
 						entry.block,
-						withProgramForeground(proc.value),
+						withProgramForeground(proc.value, listing),
 						status.value,
 						daemonReport,
 					),
@@ -407,7 +424,10 @@ export function rexRuntime(deps: {
 
 			const {block} = described.value;
 			if (!block) return {kind: 'none'};
-			const parsed = resolveBlockMeta(block, readBlockMetaMap(place, client));
+			const parsed = resolveBlockMeta(
+				block,
+				await readBlockMetaMap(place, client),
+			);
 			return blockOwnsRepo(parsed, repo)
 				? {kind: 'space', key: parsed.key, role: parsed.kind}
 				: {kind: 'none'};

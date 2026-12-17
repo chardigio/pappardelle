@@ -1,8 +1,7 @@
 // `--internal-codex-daemon <worktree> <agent command> [--env K=V]...`: prints
 // the args start-agent-session.sh adds to a Codex launch, or nothing.
 
-// eslint-disable-next-line import-x/no-unassigned-import
-import './resume-token.ts';
+import './resume-token/register.ts';
 import {parseArgs} from 'node:util';
 import {codexRemoteArgs} from './codex-daemon.ts';
 

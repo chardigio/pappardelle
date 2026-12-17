@@ -2,7 +2,6 @@ import {execFile} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
@@ -16,8 +15,9 @@ import {newSpaceIdentity} from './space-identity.ts';
 import {openStateDb, stateDbPath} from './state-db.ts';
 
 const run = promisify(execFile);
-const HOOK_MODULE = fileURLToPath(
-	new URL('../plugins/pappardelle/hooks/agent_session.py', import.meta.url),
+const HOOK_MODULE = path.join(
+	import.meta.dir,
+	'../plugins/pappardelle/hooks/agent_session.py',
 );
 
 const STARTED = 'Mon Nov  2 10:00:00 2026';
@@ -191,7 +191,7 @@ test('a session recorded by the hook and a profile renamed by another process bo
 	teardown(() => {
 		fs.rmSync(home, {recursive: true, force: true});
 	});
-	const state = testState({stateDir: path.join(home, '.pappardelle')});
+	const state = await testState({stateDir: path.join(home, '.pappardelle')});
 	const f = fixture(state);
 	const dbPath = stateDbPath(state.stateDir);
 	// The hook only writes to a database that Pappardelle has already created.

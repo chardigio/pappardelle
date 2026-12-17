@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {readRemoteUrls, remoteProjects} from './git-remotes.ts';
 
 test('a malformed remote URL is skipped instead of hiding the other remotes', () => {
@@ -23,10 +24,5 @@ test('a remote URL with a trailing slash names the same project', () => {
 });
 
 test('a repository with no remotes reads as no remote URLs', async () => {
-	const noMatch = Object.assign(new Error('Command failed'), {code: 1});
-	expect(
-		await readRemoteUrls(async () => {
-			throw noMatch;
-		}),
-	).toBe('');
+	expect(await readRemoteUrls(async () => exited(1))).toBe('');
 });

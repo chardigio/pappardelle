@@ -41,7 +41,7 @@ function info(label: string, value: unknown) {
 	console.log(`  ${label}: ${JSON.stringify(value)}`);
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('Comment Posting — Local Verification');
 	console.log(`Timestamp: ${TIMESTAMP}`);
 
@@ -109,16 +109,17 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All comment checks passed');
-		console.log('\n  Remember to clean up test comments on the issues above.');
+		return 1;
 	}
+	pass('All comment checks passed');
+	console.log('\n  Remember to clean up test comments on the issues above.');
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	console.error('Unhandled error:', error);
-	process.exit(1);
+	process.exitCode = 1;
 }

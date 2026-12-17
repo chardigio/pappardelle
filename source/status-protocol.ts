@@ -222,16 +222,6 @@ export function encodeMessage(message: ClientMessage | DaemonMessage): string {
 	return `${JSON.stringify(message)}\n`;
 }
 
-export class LineReader {
-	private partial = '';
-
-	feed(text: string): string[] {
-		const lines = (this.partial + text).split('\n');
-		this.partial = lines.pop()!;
-		return lines;
-	}
-}
-
 /**
  * The delays of the daemon and its clients, injected so their tests do not
  * wait on real time.

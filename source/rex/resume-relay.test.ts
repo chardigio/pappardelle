@@ -36,7 +36,7 @@ function setup() {
 		uid,
 		inspector: {
 			processes: () => processes,
-			cwd: () => undefined,
+			cwd: async () => '/from-os',
 			session: () => undefined,
 		},
 		timers: {
@@ -100,5 +100,26 @@ test('what the filter reported is cleared at Rex once the agent exits', () => {
 	timers[0]!.run();
 	expect(written.map(sequence => toRex(sequence))).toEqual([
 		{type: 'clear', pid: FILTER, time: SECONDS},
+	]);
+});
+
+test("an agent's report without a directory reaches Rex once the OS has said where the agent is", async () => {
+	const {written, relay} = setup();
+	const withoutDirectory = body(
+		buildResumeReport(
+			{pid: AGENT, time: SECONDS, argv: ['claude']},
+			AGENT_TOKEN,
+		),
+	);
+	expect(relay.report(withoutDirectory)).toBe('');
+	await Bun.sleep(0);
+	expect(written.map(sequence => toRex(sequence))).toEqual([
+		{
+			type: 'set',
+			pid: FILTER,
+			time: SECONDS,
+			argv: ['claude'],
+			cwd: '/from-os',
+		},
 	]);
 });

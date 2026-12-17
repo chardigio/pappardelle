@@ -23,14 +23,14 @@ test('a child process is found with its parent, user, start time and directory',
 		uid: process.getuid!(),
 	});
 	expect(info!.started).toMatch(/\d{2}:\d{2}:\d{2}/);
-	expect(systemProcesses.cwd(child.pid!)).toBe(dir);
+	expect(await systemProcesses.cwd(child.pid!)).toBe(dir);
 	expect(depthBelow(systemProcesses.processes(), child.pid!, process.pid)).toBe(
 		1,
 	);
 });
 
-test('a process that is gone has no directory', () => {
-	expect(systemProcesses.cwd(2 ** 22 + 7)).toBeUndefined();
+test('a process that is gone has no directory', async () => {
+	expect(await systemProcesses.cwd(2 ** 22 + 7)).toBeUndefined();
 });
 
 test('ps lines parse with the start time kept whole', () => {

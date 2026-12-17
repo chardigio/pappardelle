@@ -2,6 +2,7 @@
 // to seed and read between runs.
 import path from 'node:path';
 import {createStateDaos, type StateDaos} from '../../source/state-daos.ts';
+import {prepareStateDb} from '../../source/state-prepare.ts';
 import {
 	closeStateDb,
 	openStateDb,
@@ -24,18 +25,18 @@ export type IdowState = {
 	recordSessions(key: string, sessions: Record<string, string>): void;
 };
 
-export function idowState(fixture: {home: string; main: string}): IdowState {
+export async function idowState(fixture: {
+	home: string;
+	main: string;
+}): Promise<IdowState> {
 	const stateDir = path.join(fixture.home, '.pappardelle');
 	const dbPath = stateDbPath(stateDir);
-	const daos = createStateDaos({
-		repo: IDOW_REPO,
-		stateDir,
-		home: fixture.home,
-		mainRoot: () => fixture.main,
-	});
-	teardown(() => {
+	const place = {stateDir, home: fixture.home, mainRoot: () => fixture.main};
+	await prepareStateDb(place);
+	const daos = createStateDaos({repo: IDOW_REPO, ...place});
+	teardown(async () => {
 		daos.disconnectStatusDaemon();
-		closeStateDb(dbPath);
+		await closeStateDb(dbPath);
 	});
 	const db = () => openStateDb(dbPath).db;
 	return {

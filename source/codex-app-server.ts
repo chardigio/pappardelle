@@ -3,10 +3,10 @@
 // resumes a thread is sent the requests still pending on it, and may answer
 // them in place of the TUI.
 
-import {existsSync} from 'node:fs';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import type {Unavailable} from './backend-port.ts';
+import {pathExists} from './path-exists.ts';
 
 /** A request the daemon is waiting on an answer to, as sent to this client. */
 export type ServerRequest = {
@@ -160,7 +160,7 @@ export async function openThread(
 	threadId: string,
 	{timeoutMs, replayMs}: {timeoutMs: number; replayMs: number},
 ): Promise<ThreadConnection | Unavailable> {
-	if (!existsSync(socketPath))
+	if (!(await pathExists(socketPath)))
 		return {
 			kind: 'unavailable',
 			reason: 'Codex runs without its app-server daemon',

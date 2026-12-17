@@ -31,7 +31,7 @@ export function tmuxDetails(deps: {
 			`#{session_name}\t#{pane_id}\t#{@pappa_pane}\t${AGENT_PANE_FORMAT}`,
 		]);
 		const bySession = new Map<string, PaneRow[]>();
-		if (result.error || result.status !== 0) return bySession;
+		if (result.status !== 0) return bySession;
 		for (const line of result.stdout.split('\n').filter(Boolean)) {
 			const [session = '', paneId = '', name = '', ...rest] = line.split('\t');
 			const rows = bySession.get(session) ?? [];

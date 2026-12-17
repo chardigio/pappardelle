@@ -1,13 +1,11 @@
-import {execFile} from 'node:child_process';
 import {readdir} from 'node:fs/promises';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {readRemoteUrls, remoteProjects} from '../git-remotes.ts';
 import {readCurrentBranch} from '../git-status.ts';
 import {workspaceIdentity} from '../link-pr.ts';
 import type {SpaceStateDao} from '../space-state.ts';
+import {exitCode, runProcess, stdoutOf} from '../subprocess.ts';
 
-const execFileAsync = promisify(execFile);
 export interface WorkspaceRepository {
 	project: string;
 	branch: string;
@@ -43,13 +41,9 @@ export async function discoverWorkspaceRepositories(
 ): Promise<WorkspaceRepository[]> {
 	const repositories: Array<WorkspaceRepository & {remotes: Set<string>}> = [];
 	let visited = 0;
-	const git = async (cwd: string, args: string[]) => {
-		const {stdout} = await execFileAsync('git', ['-C', cwd, ...args], {
-			encoding: 'utf-8',
-			timeout: 5000,
-		});
-		return stdout.trim();
-	};
+	const gitArgs = (cwd: string, args: string[]) => ['-C', cwd, ...args];
+	const git = async (cwd: string, args: string[]) =>
+		runProcess('git', gitArgs(cwd, args), {timeoutMs: 5000});
 	async function visit(current: string, depth: number): Promise<void> {
 		if (++visited > 4096)
 			throw new Error(
@@ -65,11 +59,10 @@ export async function discoverWorkspaceRepositories(
 			);
 			const project = remotes.get('origin');
 			if (project) {
-				const branch = await readCurrentBranch(async args =>
-					git(current, args),
-				).catch((error: unknown) => {
-					if ((error as {code?: number}).code === 1) return '';
-					throw error;
+				const branch = await readCurrentBranch(async args => {
+					const outcome = await git(current, args);
+					if (exitCode(outcome) === 1) return '';
+					return stdoutOf('git', gitArgs(current, args), outcome).trim();
 				});
 				if (branch)
 					repositories.push({

@@ -1,18 +1,18 @@
 import {test, expect} from 'bun:test';
-import React from 'react';
 import {render} from '../../test/helpers/render.ts';
 import TitledBox from './TitledBox.tsx';
 
-const box = (borderStyle: 'double' | 'round') =>
-	// eslint-disable-next-line react/no-children-prop -- createElement's types take a required children prop only in the props object
-	React.createElement(TitledBox, {
-		title: 'Profile',
-		borderColor: 'cyan',
-		titleColor: 'yellow',
-		borderStyle,
-		paddingY: 0,
-		children: React.createElement('text', null, 'row one'),
-	});
+const box = (borderStyle: 'double' | 'round') => (
+	<TitledBox
+		title="Profile"
+		borderColor="cyan"
+		titleColor="yellow"
+		borderStyle={borderStyle}
+		paddingY={0}
+	>
+		<text>row one</text>
+	</TitledBox>
+);
 
 test('changing focus borders preserves the content directly below the title', async () => {
 	const view = await render(box('round'));

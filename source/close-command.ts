@@ -4,8 +4,8 @@ import type {
 	LiveSpaces,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {spawn} from 'node:child_process';
 import {selfLaunchArgs} from './runtime.ts';
+import {startDetached} from './subprocess.ts';
 import {getMainRepoRoot, getRepoName} from './config.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
 import {formatConfigErrors} from './config-errors.ts';
@@ -37,7 +37,7 @@ export type CloseCommandDeps = {
 	>;
 	liveSpaces: () => Promise<LiveSpaces>;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
-	worktreePath: (key: string) => string | null;
+	worktreePath: (key: string) => Promise<string | null>;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
 	killSpaceSessions: (key: string) => Promise<KillOutcome>;
 	cleanup: (key: string) => Promise<boolean>;
@@ -87,7 +87,7 @@ export async function runCloseCommand(
 	deps.print('Running pre_workspace_deinit hooks...');
 	const deinit = await deps.runHooks({
 		name: key,
-		worktreePath: deps.worktreePath(key),
+		worktreePath: await deps.worktreePath(key),
 		trackerIssue,
 	});
 	switch (deinit.kind) {
@@ -214,11 +214,11 @@ export function defaultCloseCommandDeps(
 		currentSpace: async () => runtime.currentSpace(repo),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {
-			spawn(
+			startDetached(
 				process.execPath,
 				[...selfLaunchArgs(), 'close', key, '--yes', '--teardown-only'],
-				{cwd, detached: true, stdio: 'ignore'},
-			).unref();
+				{cwd},
+			);
 		},
 		isTTY: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 		async confirm(question) {

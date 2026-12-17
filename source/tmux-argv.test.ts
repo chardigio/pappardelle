@@ -22,6 +22,8 @@ tmuxTest(
 			),
 		);
 
-		expect(listing.trim().split('\t')).toEqual(['agent', '$0']);
+		expect(
+			listing.status !== null && listing.stdout.trim().split('\t'),
+		).toEqual(['agent', '$0']);
 	},
 );

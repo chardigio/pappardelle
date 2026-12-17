@@ -2,7 +2,7 @@
 // it schedules there, is recorded here, so the user can see afterwards who
 // approved what and why.
 
-import {appendFileSync, mkdirSync} from 'node:fs';
+import {appendFile, mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import type {StructuredFrom} from './pending-prompt.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -25,7 +25,9 @@ export type ActionEntry = {
 	key: string;
 	/** What was typed or pressed, or the scheduled message. */
 	sent?: string;
-	/** The command on the permission prompt that was answered. */
+	/** The tool of the permission prompt that was answered. */
+	tool?: string;
+	/** What that prompt's call runs, or the files it reads or writes. */
 	command?: string;
 	verdict?: string;
 	detail?: string;
@@ -38,6 +40,7 @@ export type HoldEntry = {
 	action: 'hold';
 	key: string;
 	hold: string;
+	tool: string;
 	command: string;
 	reason: string;
 	sent: string;
@@ -75,16 +78,16 @@ export function superviseLogPath(
 	return path.join(root, repo, 'supervise.jsonl');
 }
 
-export function recordSupervision(
+export async function recordSupervision(
 	repo: string,
 	caller: Caller,
 	entry: SuperviseEntry,
 	now: Date,
 	root = DEFAULT_REPO_STATE_ROOT,
-): void {
+): Promise<void> {
 	const file = superviseLogPath(repo, root);
-	mkdirSync(path.dirname(file), {recursive: true});
-	appendFileSync(
+	await mkdir(path.dirname(file), {recursive: true});
+	await appendFile(
 		file,
 		JSON.stringify({time: now.toISOString(), caller, ...entry}) + '\n',
 	);

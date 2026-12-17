@@ -12,7 +12,7 @@
 // reports to Rex in its stead.
 
 import {Buffer} from 'node:buffer';
-import {createHash} from 'node:crypto';
+import {sha256} from '../program-resume.ts';
 import type {StatusPane} from '../program-status-monitor.ts';
 
 const ESC = 0x1b;
@@ -29,7 +29,7 @@ type Mode = 'text' | 'esc' | 'osc_prefix' | 'osc_body' | 'osc_body_esc';
 
 /** Deterministic 32-hex generation id for a Rex block's status snapshots. */
 export function rexBlockGeneration(blockId: string): string {
-	return createHash('sha256').update(blockId).digest('hex').slice(0, 32);
+	return sha256(blockId).slice(0, 32);
 }
 
 /** Build the `StatusPane` identity shared by `status-filter-cli` and `rexRuntime`. */

@@ -213,7 +213,9 @@ for (const config of [
 // must not rewrite the space's state.
 test('a title read from the tracker is stored when it changed, and a failed read stores nothing', async () => {
 	let now = 0;
-	const {spaceState} = testState({clock: () => new Date(now)}).daos;
+	const {
+		daos: {spaceState},
+	} = await testState({clock: () => new Date(now)});
 	setIssueTitles(spaceState);
 
 	await recordIssueTitles([

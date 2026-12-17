@@ -6,7 +6,11 @@ import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
+import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
+import {until} from '../test/helpers/wait.ts';
 import {
 	ControlClientNeverStarted,
 	TmuxControlClient,
@@ -74,7 +78,9 @@ tmuxTest(
 
 			fs.rmSync(dir, {recursive: true, force: true});
 		});
-		const run = async (args: string[]) => client.run(controlCommandLine(args)!);
+		const answer = async (args: string[]) =>
+			client.run(controlCommandLine(args)!);
+		const run = async (args: string[]) => tmuxStdout(args, await answer(args));
 
 		const awkward = String.raw`it's "quoted" $HOME #{pane_id} ; 'x' \ end`;
 		expect(await run(['set-option', '-g', '@probe', awkward])).toBe('');
@@ -103,13 +109,12 @@ tmuxTest(
 			]),
 		).toBe(`${paneId}${awkward}\n`);
 
-		const failure = await rejectionOf(
-			run(['has-session', '-t', '=no-such-session:']),
-		);
-		expect(failure).toMatchObject({code: 1, killed: false, signal: null});
-		expect((failure as unknown as {stderr: string}).stderr).toMatch(
-			/^can't find session:/m,
-		);
+		// A failed command answers with the status a `tmux` process exits with.
+		const failure = await answer(['has-session', '-t', '=no-such-session:']);
+		expect(failure).toMatchObject({
+			status: 1,
+			stderr: expect.stringMatching(/^can't find session:/m),
+		});
 		// A conditional's own commands answer as part of the list that ran it.
 		expect(
 			await run([
@@ -125,18 +130,16 @@ tmuxTest(
 			]),
 		).toBe('from the branch\ntaken\n');
 		// A list that stops part-way has still printed what came before.
-		const partial = await rejectionOf(
-			run([
-				'display-message',
-				'-p',
-				'before',
-				';',
-				'has-session',
-				'-t',
-				'=no-such-session:',
-			]),
-		);
-		expect((partial as unknown as {stdout: string}).stdout).toBe('before\n');
+		const partial = await answer([
+			'display-message',
+			'-p',
+			'before',
+			';',
+			'has-session',
+			'-t',
+			'=no-such-session:',
+		]);
+		expect(partial).toMatchObject({status: 1, stdout: 'before\n'});
 		// The queue keeps answering after a failure.
 		expect(await run(['show-option', '-gqv', '@probe'])).toBe(`${awkward}\n`);
 	},
@@ -179,14 +182,87 @@ tmuxTest(
 		});
 		expect(
 			await client.run(controlCommandLine(['display-message', '-p', 'first'])!),
-		).toBe('first\n');
+		).toStrictEqual({status: 0, stdout: 'first\n'});
 		expect(
 			await client.run(
 				controlCommandLine(['display-message', '-p', 'second'])!,
 			),
-		).toBe('second\n');
+		).toStrictEqual({status: 0, stdout: 'second\n'});
 	},
 );
+
+test('an idle client does not keep its process alive', async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-control-'));
+	teardown(() => {
+		fs.rmSync(dir, {recursive: true, force: true});
+	});
+	// Stands in for a control client that connected and has nothing to say.
+	fs.writeFileSync(path.join(dir, 'tmux'), '#!/bin/sh\nexec cat\n', {
+		mode: 0o755,
+	});
+	const script = path.join(dir, 'idle.ts');
+	fs.writeFileSync(
+		script,
+		[
+			`import {TmuxControlClient} from ${JSON.stringify(path.join(import.meta.dir, 'tmux-control.ts'))};`,
+			`new TmuxControlClient(['-C'], {cwd: ${JSON.stringify(dir)}});`,
+		].join('\n'),
+	);
+
+	expect(
+		await runProcess(process.execPath, [script], {
+			env: {...process.env, PATH: `${dir}:${process.env['PATH']}`},
+			timeoutMs: 4000,
+		}),
+	).toMatchObject({kind: 'exited', code: 0});
+});
+
+test('a command waiting on a client that another command timed out answers timed-out too, since tmux may have run it', async () => {
+	const dir = tempDir('papp-control-');
+	// Stands in for a server whose control client came up and then stopped
+	// answering.
+	fs.writeFileSync(
+		path.join(dir, 'tmux'),
+		[
+			'#!/bin/sh',
+			'for arg do [ "$arg" = -C ] && break; done',
+			'[ "$arg" = -C ] || exit 1',
+			String.raw`printf '%%begin 1 1 0\n%%end 1 1 0\n%%begin 1 2 0\n%%end 1 2 0\n'`,
+			'exec cat >/dev/null',
+		].join('\n'),
+		{mode: 0o755},
+	);
+	const script = path.join(dir, 'kill.ts');
+	fs.writeFileSync(
+		script,
+		[
+			`import {enableTmuxControlClients, innerKillSession} from ${JSON.stringify(path.join(import.meta.dir, 'tmux.ts'))};`,
+			'enableTmuxControlClients();',
+			"const first = innerKillSession('first');",
+			'await Bun.sleep(500);',
+			"const second = innerKillSession('second');",
+			'console.log(JSON.stringify(await Promise.all([first, second])));',
+			'process.exit(0);',
+		].join('\n'),
+	);
+
+	const ran = await runProcess(process.execPath, [script], {
+		env: {...process.env, PATH: `${dir}:${process.env['PATH']}`},
+		timeoutMs: 15_000,
+	});
+
+	expect(ran).toMatchObject({kind: 'exited', code: 0});
+	expect(ran.kind === 'exited' && JSON.parse(ran.stdout)).toStrictEqual([
+		{
+			kind: 'unavailable',
+			reason: 'tmux kill-session first: tmux timed out after 5 s',
+		},
+		{
+			kind: 'unavailable',
+			reason: 'tmux kill-session second: tmux timed out after 5 s',
+		},
+	]);
+}, 20_000);
 
 tmuxTest(
 	'commands queued on a client that never starts say tmux has not run them',
@@ -213,3 +289,37 @@ tmuxTest(
 		expect(client.usable).toBe(false);
 	},
 );
+
+test('commands sent to a client that closed its stdin fail at once', async () => {
+	const dir = tempDir('papp-control-');
+	const marker = path.join(dir, 'closed');
+	fs.writeFileSync(
+		path.join(dir, 'tmux'),
+		`#!/bin/sh\nexec 0<&-\n: > '${marker}'\nexec sleep 30\n`,
+		{mode: 0o755},
+	);
+	const {PATH} = process.env;
+	process.env['PATH'] = `${dir}:${PATH}`;
+	let client: TmuxControlClient;
+	try {
+		client = new TmuxControlClient(['-C'], {cwd: dir});
+	} finally {
+		process.env['PATH'] = PATH;
+	}
+
+	teardown(() => {
+		client.stop();
+	});
+	await until(() => fs.existsSync(marker), {what: 'the client to close stdin'});
+	// The fake exits only when its sleep ends, which would also fail the
+	// command, so a failure has to come well before that.
+	const failure = await Promise.race([
+		client
+			.run(controlCommandLine(['display-message', '-p', 'x'])!)
+			.then(() => 'answered')
+			.catch((error: unknown) => error),
+		Bun.sleep(5000).then(() => 'still waiting'),
+	]);
+	expect(failure).toBeInstanceOf(ControlClientNeverStarted);
+	expect(client.usable).toBe(false);
+});

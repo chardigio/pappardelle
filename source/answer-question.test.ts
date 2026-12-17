@@ -131,14 +131,14 @@ function harness(
 			clearQueued: async () => undefined,
 			takeQueued: async () => null,
 		}),
-		policy: () => ({
+		policy: async () => ({
 			worktree: null,
 			roots: [],
 			reserved: [],
 			shared: [],
 			scratchpad: '-repo',
 			defaultBranch: null,
-			realpath: target => target,
+			realpath: async target => target,
 		}),
 		holds: () => ({
 			save: async () => undefined,

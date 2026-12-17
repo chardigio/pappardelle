@@ -1,4 +1,3 @@
-/* eslint-disable no-bitwise */
 import {test, expect, describe} from 'bun:test';
 import {ImageIds} from './pane-frame-image-ids.ts';
 

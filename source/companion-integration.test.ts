@@ -22,6 +22,8 @@ import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcessSync} from './subprocess.ts';
 
 const dir = realpathSync(mkdtempSync(`${tmpdir()}/pc-`));
 const socket = `${dir}/s`;
@@ -30,19 +32,13 @@ const env = {...process.env, SHELL: '/bin/sh'};
 // The launch wrapper starts $SHELL -ic; keep it from sourcing the user's zshrc.
 process.env['SHELL'] = '/bin/sh';
 
-const runner: OuterTmuxRunner = args => {
-	const r = spawnSync('tmux', ['-S', socket, ...args], {
-		encoding: 'utf8',
-		env,
-		timeout: 5000,
-	});
-	return {error: r.error, status: r.status, stdout: r.stdout, stderr: r.stderr};
-};
+const runner: OuterTmuxRunner = args =>
+	tmuxResult(
+		runProcessSync('tmux', ['-S', socket, ...args], {env, timeoutMs: 5000}),
+	);
 
 function tmux(...args: string[]): string {
-	const r = runner(args);
-	if (r.status !== 0) throw new Error(`tmux ${args.join(' ')}: ${r.stderr}`);
-	return r.stdout.trim();
+	return tmuxStdout(args, runner(args)).trim();
 }
 
 const SPACE = {repo: 'itest', key: 'KEY-1'};
@@ -76,8 +72,8 @@ beforeAll(() => {
 // it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
 let panes: CompanionPanes;
-beforeAll(() => {
-	const state = testTmuxState({
+beforeAll(async () => {
+	const state = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: 'itest',
 		spaces: ['KEY-1'],
@@ -85,7 +81,6 @@ beforeAll(() => {
 	panes = tmuxCompanionPanes({
 		identities: state.daos.spaceIdentities,
 		run: runner,
-		inner: runner,
 	});
 });
 afterAll(async () => {

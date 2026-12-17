@@ -1,4 +1,3 @@
-import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -26,16 +25,18 @@ import {
 	restartTuis,
 	tuiLaunchCommand,
 } from './tui-sessions.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcessSync} from './subprocess.ts';
 
 const COMMAND =
 	"'/node' '--no-env-file' '--config=/dev/null' '/build/dist/cli.js'";
 
-function setup(
+async function setup(
 	sessions: string[],
 	behavior: Parameters<typeof fakeTuiTmux>[0]['behavior'] = {},
 	tuiPane: Record<string, string> = {},
 ) {
-	const {repoStateRoot: root, tuiMarker} = tuiStateRoot(
+	const {repoStateRoot: root, tuiMarker} = await tuiStateRoot(
 		sessions.map(name => name.replace(/^pappardelle-/, '')),
 	);
 	const printed: string[] = [];
@@ -63,8 +64,8 @@ function setup(
 
 const app = {session: 'pappardelle-app', repo: 'app'};
 
-test('only pappardelle sessions of a known repo count as TUIs', () => {
-	const {tuiMarker} = tuiStateRoot(['app', 'web']);
+test('only pappardelle sessions of a known repo count as TUIs', async () => {
+	const {tuiMarker} = await tuiStateRoot(['app', 'web']);
 	const {tmux} = fakeTuiTmux({
 		tuiMarker,
 		sessions: [
@@ -81,8 +82,8 @@ test('only pappardelle sessions of a known repo count as TUIs', () => {
 	]);
 });
 
-test('a dotted repo name matches with or without tmux rewriting the dot', () => {
-	const {tuiMarker} = tuiStateRoot(['my.repo', 'next.js']);
+test('a dotted repo name matches with or without tmux rewriting the dot', async () => {
+	const {tuiMarker} = await tuiStateRoot(['my.repo', 'next.js']);
 	const {tmux} = fakeTuiTmux({
 		tuiMarker,
 		sessions: ['pappardelle-my_repo', 'pappardelle-next.js'],
@@ -94,12 +95,12 @@ test('a dotted repo name matches with or without tmux rewriting the dot', () => 
 	]);
 });
 
-test('when two repos could own a session, the one named exactly like it does', () => {
+test('when two repos could own a session, the one named exactly like it does', async () => {
 	for (const repos of [
 		['my.app', 'my_app'],
 		['my_app', 'my.app'],
 	]) {
-		const {tuiMarker} = tuiStateRoot(repos);
+		const {tuiMarker} = await tuiStateRoot(repos);
 		const {tmux} = fakeTuiTmux({
 			tuiMarker,
 			sessions: ['pappardelle-my_app'],
@@ -112,7 +113,7 @@ test('when two repos could own a session, the one named exactly like it does', (
 });
 
 test("a restart closes the viewers and reruns the command in the TUI's own pane", async () => {
-	const h = setup(['pappardelle-web', 'pappardelle-app']);
+	const h = await setup(['pappardelle-web', 'pappardelle-app']);
 
 	expect(await restartAndVerifyTui(app, COMMAND, FAKE_CLI_PATH, h.deps)).toBe(
 		true,
@@ -142,7 +143,7 @@ test("a restart closes the viewers and reruns the command in the TUI's own pane"
 });
 
 test("a refused restart reports tmux's own error", async () => {
-	const h = setup(['pappardelle-app'], {'pappardelle-app': 'refused'});
+	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'refused'});
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
 	expect(h.printed.at(-1)).toBe(`Couldn't restart pappardelle-app: ${REFUSAL}`);
@@ -150,7 +151,7 @@ test("a refused restart reports tmux's own error", async () => {
 });
 
 test('a TUI that comes up on another cli.js fails, naming both', async () => {
-	const h = setup(['pappardelle-app'], {
+	const h = await setup(['pappardelle-app'], {
 		'pappardelle-app': {cliPath: '/old/dist/cli.js'},
 	});
 
@@ -163,7 +164,7 @@ test('a TUI that comes up on another cli.js fails, naming both', async () => {
 });
 
 test('with no expected cli.js, whichever build comes up is reported', async () => {
-	const h = setup(['pappardelle-app'], {
+	const h = await setup(['pappardelle-app'], {
 		'pappardelle-app': {cliPath: '/old/dist/cli.js'},
 	});
 
@@ -172,7 +173,7 @@ test('with no expected cli.js, whichever build comes up is reported', async () =
 });
 
 test('a TUI that exits during startup fails without waiting out the timeout', async () => {
-	const h = setup(['pappardelle-app'], {'pappardelle-app': 'exits'});
+	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'exits'});
 	h.deps.timing = {...FAST, readyTimeoutMs: 60_000};
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
@@ -182,7 +183,7 @@ test('a TUI that exits during startup fails without waiting out the timeout', as
 });
 
 test('a TUI that never reports ready times out', async () => {
-	const h = setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
+	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
 	expect(
@@ -191,7 +192,7 @@ test('a TUI that never reports ready times out', async () => {
 });
 
 test('a marker left by the previous TUI does not count as ready', async () => {
-	const h = setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
+	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
 	await h.deps.tuiMarker('app').write({
 		pid: 1,
 		cliPath: FAKE_CLI_PATH,
@@ -205,7 +206,7 @@ test('a marker left by the previous TUI does not count as ready', async () => {
 });
 
 test("a marker written from another pane does not count as this TUI's", async () => {
-	const h = setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
+	const h = await setup(['pappardelle-app'], {'pappardelle-app': 'silent'});
 	setTimeout(() => {
 		void h.deps.tuiMarker('app').write({
 			pid: 1,
@@ -224,7 +225,7 @@ test("a marker written from another pane does not count as this TUI's", async ()
 });
 
 test('a TUI whose panes were rearranged is restarted in the pane its marker names', async () => {
-	const h = setup(['pappardelle-app'], {}, {'pappardelle-app': '%5'});
+	const h = await setup(['pappardelle-app'], {}, {'pappardelle-app': '%5'});
 	await h.deps.tuiMarker('app').write({
 		pid: 1,
 		cliPath: FAKE_CLI_PATH,
@@ -241,7 +242,7 @@ test('a TUI whose panes were rearranged is restarted in the pane its marker name
 });
 
 test('a marker naming a pane that left the window falls back to the first pane', async () => {
-	const h = setup(['pappardelle-app']);
+	const h = await setup(['pappardelle-app']);
 	await h.deps.tuiMarker('app').write({
 		pid: 1,
 		cliPath: FAKE_CLI_PATH,
@@ -258,7 +259,7 @@ test('a marker naming a pane that left the window falls back to the first pane',
 });
 
 test('a state dir the lock cannot be created in fails at once with the reason', async () => {
-	const h = setup(['pappardelle-app']);
+	const h = await setup(['pappardelle-app']);
 	fs.rmSync(path.join(h.root, 'app'), {recursive: true});
 	fs.writeFileSync(path.join(h.root, 'app'), 'not a directory');
 	h.deps.timing = {...FAST, lockTimeoutMs: 60_000};
@@ -271,7 +272,7 @@ test('a state dir the lock cannot be created in fails at once with the reason', 
 });
 
 test('a second restart waits for the first instead of overlapping it', async () => {
-	const h = setup(['pappardelle-app']);
+	const h = await setup(['pappardelle-app']);
 	// The release below can run late when the suite is busy.
 	h.deps.timing = {...FAST, lockTimeoutMs: 60_000};
 	fs.writeFileSync(restartLockPath(h.root, 'app'), `${process.pid}\n`);
@@ -287,7 +288,7 @@ test('a second restart waits for the first instead of overlapping it', async () 
 });
 
 test('a restart that stays locked gives up and leaves the TUI alone', async () => {
-	const h = setup(['pappardelle-app']);
+	const h = await setup(['pappardelle-app']);
 	fs.writeFileSync(restartLockPath(h.root, 'app'), `${process.pid}\n`);
 
 	expect(await restartAndVerifyTui(app, COMMAND, null, h.deps)).toBe(false);
@@ -298,7 +299,7 @@ test('a restart that stays locked gives up and leaves the TUI alone', async () =
 });
 
 test('a lock left by a dead process is taken over', async () => {
-	const h = setup(['pappardelle-app']);
+	const h = await setup(['pappardelle-app']);
 	// Pids are capped far below this on every supported platform.
 	fs.writeFileSync(restartLockPath(h.root, 'app'), '2147483646\n');
 
@@ -307,7 +308,7 @@ test('a lock left by a dead process is taken over', async () => {
 
 test('several TUIs restart one at a time, the current session last', async () => {
 	const sessions = ['pappardelle-app', 'pappardelle-web', 'pappardelle-api'];
-	const h = setup(sessions, {'pappardelle-web': 'refused'});
+	const h = await setup(sessions, {'pappardelle-web': 'refused'});
 
 	const failed = await restartTuis(
 		sessions.map(session => ({
@@ -315,7 +316,7 @@ test('several TUIs restart one at a time, the current session last', async () =>
 			repo: session.replace('pappardelle-', ''),
 		})),
 		COMMAND,
-		{...h.deps, currentSession: () => 'pappardelle-app'},
+		{...h.deps, currentSession: async () => 'pappardelle-app'},
 	);
 
 	expect(failed).toStrictEqual(['pappardelle-web']);
@@ -330,7 +331,7 @@ test('several TUIs restart one at a time, the current session last', async () =>
 // The TUI restarting itself (U)
 // ============================================================================
 
-function ownHarness(
+async function ownHarness(
 	options: {
 		current?: string | null;
 		behavior?: Parameters<typeof fakeTuiTmux>[0]['behavior'];
@@ -338,7 +339,7 @@ function ownHarness(
 		splitPanes?: string[];
 	} = {},
 ) {
-	const h = setup(['pappardelle-app'], options.behavior, {
+	const h = await setup(['pappardelle-app'], options.behavior, {
 		'pappardelle-app': '%3',
 	});
 	// Key waits and session kills, in the order they happened.
@@ -367,7 +368,7 @@ function ownHarness(
 			waitForKey() {
 				events.push('wait for key');
 			},
-			sleep() {},
+			async sleep() {},
 		},
 	};
 }
@@ -433,7 +434,7 @@ const own = {
 
 /** Quit (q) through the rail's tmux session laid out as `viewers`. */
 async function quit(
-	deps: ReturnType<typeof ownHarness>['deps'],
+	deps: Awaited<ReturnType<typeof ownHarness>>['deps'],
 	viewers: PaneLayout = layout,
 ) {
 	await tmuxLayoutSession(viewers, {
@@ -445,10 +446,10 @@ async function quit(
 	}).close();
 }
 
-test('U reruns its own pane and leaves the lock for the next restart to clear', () => {
-	const h = ownHarness();
+test('U reruns its own pane and leaves the lock for the next restart to clear', async () => {
+	const h = await ownHarness();
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.calls).toStrictEqual([
 		[
@@ -470,10 +471,10 @@ test('U reruns its own pane and leaves the lock for the next restart to clear', 
 	expect(fs.existsSync(restartLockPath(h.root, 'app'))).toBe(true);
 });
 
-test('U shows why tmux refused, waits for a key, then closes the TUI-less session', () => {
-	const h = ownHarness({behavior: {'pappardelle-app': 'refused'}});
+test('U shows why tmux refused, waits for a key, then closes the TUI-less session', async () => {
+	const h = await ownHarness({behavior: {'pappardelle-app': 'refused'}});
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.printed.at(-1)!.startsWith(`Couldn't restart: ${REFUSAL}.`)).toBe(
 		true,
@@ -482,22 +483,22 @@ test('U shows why tmux refused, waits for a key, then closes the TUI-less sessio
 	expect(fs.existsSync(restartLockPath(h.root, 'app'))).toBe(false);
 });
 
-test('U that cannot create its lock reports that and restarts nothing', () => {
-	const h = ownHarness();
+test('U that cannot create its lock reports that and restarts nothing', async () => {
+	const h = await ownHarness();
 	fs.rmSync(path.join(h.root, 'app'), {recursive: true});
 	fs.writeFileSync(path.join(h.root, 'app'), 'not a directory');
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.printed.at(-1)!).toMatch(/^Couldn't restart: E(EXIST|NOTDIR)/);
 	expect(h.calls).toStrictEqual([]);
 	expect(h.events).toStrictEqual(['wait for key', 'kill pappardelle-app']);
 });
 
-test("U inside the user's own tmux session closes only the viewer panes and restarts nothing", () => {
-	const h = ownHarness({current: 'work'});
+test("U inside the user's own tmux session closes only the viewer panes and restarts nothing", async () => {
+	const h = await ownHarness({current: 'work'});
 
-	restartOwnTui(own, h.deps);
+	await restartOwnTui(own, h.deps);
 
 	expect(h.events).toStrictEqual([]);
 	expect(h.calls).toStrictEqual([]);
@@ -509,10 +510,10 @@ test("U inside the user's own tmux session closes only the viewer panes and rest
 	]);
 });
 
-test('U without a pane layout leaves tmux alone', () => {
-	const h = ownHarness({current: null});
+test('U without a pane layout leaves tmux alone', async () => {
+	const h = await ownHarness({current: null});
 
-	restartOwnTui({...own, paneLayout: null}, h.deps);
+	await restartOwnTui({...own, paneLayout: null}, h.deps);
 
 	expect(h.events).toStrictEqual([]);
 	expect(h.calls).toStrictEqual([]);
@@ -524,7 +525,7 @@ test('U without a pane layout leaves tmux alone', () => {
 // ============================================================================
 
 test('q in its own session closes the whole session', async () => {
-	const h = ownHarness();
+	const h = await ownHarness();
 
 	await quit(h.deps);
 
@@ -538,7 +539,7 @@ test('q in its own session closes the whole session', async () => {
 // Left behind, the viewers make the rail pane narrow enough that the next
 // pappardelle run in it splits the rail into a second layout.
 test("q inside the user's own tmux session closes only the viewer panes", async () => {
-	const h = ownHarness({current: 'work'});
+	const h = await ownHarness({current: 'work'});
 
 	await quit(h.deps);
 
@@ -553,7 +554,7 @@ test("q inside the user's own tmux session closes only the viewer panes", async 
 });
 
 test("q inside the user's own tmux session also closes the companion split panes", async () => {
-	const h = ownHarness({current: 'work', splitPanes: ['%8', '%9']});
+	const h = await ownHarness({current: 'work', splitPanes: ['%8', '%9']});
 
 	await quit(h.deps);
 
@@ -569,7 +570,7 @@ test("q inside the user's own tmux session also closes the companion split panes
 });
 
 test('q still closes the companion viewer when the agent viewer was closed by hand', async () => {
-	const h = ownHarness({current: 'work', gonePane: '%4'});
+	const h = await ownHarness({current: 'work', gonePane: '%4'});
 
 	await quit(h.deps);
 
@@ -577,7 +578,7 @@ test('q still closes the companion viewer when the agent viewer was closed by ha
 });
 
 test('q in a vertical layout closes its one viewer pane', async () => {
-	const h = ownHarness({current: 'work'});
+	const h = await ownHarness({current: 'work'});
 
 	await quit(h.deps, {...layout, companionViewerPaneId: ''});
 
@@ -593,77 +594,79 @@ test('q in a vertical layout closes its one viewer pane', async () => {
 // Launch commands
 // ============================================================================
 
-test('after an install, restarts go through the shim when there is one', () => {
+test('after an install, restarts go through the shim when there is one', async () => {
 	const options = {
 		execPath: '/bun',
 		cliPath: '/work/pappardelle/source/cli.tsx',
 		home: '/home/me',
 	};
 
-	expect(installedLaunchCommand({...options, exists: () => true})).toBe(
-		"'/home/me/.local/bin/pappardelle'",
-	);
-	expect(installedLaunchCommand({...options, exists: () => false})).toBe(
+	expect(
+		await installedLaunchCommand({...options, exists: async () => true}),
+	).toBe("'/home/me/.local/bin/pappardelle'");
+	expect(
+		await installedLaunchCommand({...options, exists: async () => false}),
+	).toBe(
 		"'/bun' '--no-env-file' '--config=/dev/null' '/work/pappardelle/source/cli.tsx'",
 	);
 });
 
-test('a source run keeps its own Bun and entry file', () => {
+test('a source run keeps its own Bun and entry file', async () => {
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: '/old/bun',
 			cliPath: '/work/pappardelle/source/cli.tsx',
 			args: ['--foo'],
 			home: '/home/me',
-			exists: () => true,
+			exists: async () => true,
 		}),
 	).toBe(
 		"'/old/bun' '--no-env-file' '--config=/dev/null' '/work/pappardelle/source/cli.tsx' --foo",
 	);
 });
 
-test('the release runs its executable itself when the shim is missing', () => {
+test('the release runs its executable itself when the shim is missing', async () => {
 	const release = '/home/me/.pappardelle/repo/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: release,
 			cliPath: release,
 			args: [],
 			home: '/home/me',
-			exists: () => false,
+			exists: async () => false,
 		}),
 	).toBe(`'${release}'`);
 });
 
-test('a standalone restart invokes the executable once and installed releases use the shim', () => {
+test('a standalone restart invokes the executable once and installed releases use the shim', async () => {
 	const binary = '/work/pappardelle/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: binary,
 			cliPath: binary,
 			args: ['--no-layout'],
 			home: '/home/me',
-			exists: () => false,
+			exists: async () => false,
 		}),
 	).toBe("'/work/pappardelle/dist/pappardelle' --no-layout");
 	const installed = '/home/me/.pappardelle/repo/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: installed,
 			cliPath: installed,
 			args: [],
 			home: '/home/me',
-			exists: () => true,
+			exists: async () => true,
 		}),
 	).toBe("'/home/me/.local/bin/pappardelle'");
 	const snapshot = '/home/me/.pappardelle/local/dist/pappardelle';
 	expect(
-		tuiLaunchCommand({
+		await tuiLaunchCommand({
 			execPath: snapshot,
 			cliPath: snapshot,
 			args: [],
 			home: '/home/me',
-			exists: () => true,
+			exists: async () => true,
 		}),
 	).toBe("'/home/me/.local/bin/pappardelle'");
 });
@@ -676,26 +679,24 @@ tmuxTest(
 	'a pane counts as respawned only while another process runs in it',
 	() => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-respawn-'));
-		const tmux = (args: readonly string[]) => {
-			const result = spawnSync(
-				'tmux',
-				['-S', path.join(dir, 'outer'), '-f', '/dev/null', ...args],
-				{encoding: 'utf8', env: {...process.env, TMUX: ''}, timeout: 5000},
+		const tmux = (args: readonly string[]) =>
+			tmuxResult(
+				runProcessSync(
+					'tmux',
+					['-S', path.join(dir, 'outer'), '-f', '/dev/null', ...args],
+					{env: {...process.env, TMUX: ''}, timeoutMs: 5000},
+				),
 			);
-			return {
-				error: result.error,
-				status: result.status,
-				stdout: result.stdout ?? '',
-			};
-		};
 
 		teardown(() => {
 			tmux(['kill-server']);
 			fs.rmSync(dir, {recursive: true, force: true});
 		});
 		tmux(['new-session', '-d', '-s', 'fixture', 'sleep 60']);
-		const read = (format: string) =>
-			tmux(['display-message', '-p', '-t', '=fixture:', format]).stdout.trim();
+		const read = (format: string) => {
+			const args = ['display-message', '-p', '-t', '=fixture:', format];
+			return tmuxStdout(args, tmux(args)).trim();
+		};
 		const paneId = read('#{pane_id}');
 		const startedPid = read('#{pane_pid}');
 

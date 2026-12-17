@@ -2,15 +2,7 @@
 // restores. Nothing here is committed until the pane exists, so a launch
 // that fails or loses a race leaves the records for the next one.
 
-import {randomBytes} from 'node:crypto';
-import {
-	chmodSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from 'node:fs';
+import {chmod, mkdir, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {
@@ -24,6 +16,7 @@ import {
 	type SplitLaunch,
 } from './resume-records-sqlite.ts';
 import {hasControlCharacter} from './program-status.ts';
+import {pathExists} from './path-exists.ts';
 import {DEFAULT_STATE_DIR} from './state-db.ts';
 
 const log = createLogger('resume-launch');
@@ -61,7 +54,7 @@ export type LaunchDeps = {
 	repo: string;
 	stateDir?: string;
 	uid?: number;
-	exists?: (dir: string) => boolean;
+	exists?: (dir: string) => Promise<boolean>;
 };
 
 export function resumeDir(stateDir: string, repo: string, key: string): string {
@@ -73,27 +66,27 @@ export function resumeDir(stateDir: string, repo: string, key: string): string {
 	);
 }
 
-function privateDir(dir: string, stateDir: string): void {
-	mkdirSync(dir, {recursive: true, mode: 0o700});
+async function privateDir(dir: string, stateDir: string): Promise<void> {
+	await mkdir(dir, {recursive: true, mode: 0o700});
 	for (
 		let current = dir;
 		current.startsWith(stateDir) && current !== stateDir;
 		current = path.dirname(current)
 	)
-		chmodSync(current, 0o700);
+		await chmod(current, 0o700);
 }
 
-function writePrivate(file: string, content: string): void {
-	writeFileSync(file, content, {mode: 0o600, flag: 'wx'});
+async function writePrivate(file: string, content: string): Promise<void> {
+	await writeFile(file, content, {mode: 0o600, flag: 'wx'});
 }
 
-export function readOneShot(file: string): string | undefined {
+export async function readOneShot(file: string): Promise<string | undefined> {
 	try {
-		return readFileSync(file, 'utf8');
+		return await Bun.file(file).text();
 	} catch {
 		return undefined;
 	} finally {
-		rmSync(file, {force: true});
+		await rm(file, {force: true});
 	}
 }
 
@@ -106,36 +99,36 @@ export type RestoreLaunch = {pane: ResumePane; restoreFile?: string};
 
 type LaunchPlace = {uid: number; dir: string; id: string};
 
-function launchPlace(
+async function launchPlace(
 	deps: LaunchDeps,
 	key: string,
 	pane: ResumePane,
-): LaunchPlace | undefined {
+): Promise<LaunchPlace | undefined> {
 	const uid = deps.uid ?? process.getuid?.();
 	if (uid === undefined || uid === 0) return undefined;
 	const stateDir = deps.stateDir ?? DEFAULT_STATE_DIR;
 	const dir = resumeDir(stateDir, deps.repo, key);
-	privateDir(dir, stateDir);
-	const id = `${resumePaneId(pane).replace(':', '-')}.${randomBytes(6).toString('hex')}`;
+	await privateDir(dir, stateDir);
+	const id = `${resumePaneId(pane).replace(':', '-')}.${crypto.getRandomValues(new Uint8Array(6)).toHex()}`;
 	return {uid, dir, id};
 }
 
 /** The restore file of the pane's record, or none when it has none to restore. */
-function writeRestoreFile(
+async function writeRestoreFile(
 	deps: LaunchDeps,
 	key: string,
 	pane: ResumePane,
 	startDir: string,
 	place: LaunchPlace,
-): string | undefined {
-	const exists = deps.exists ?? existsSync;
+): Promise<string | undefined> {
+	const exists = deps.exists ?? pathExists;
 	const record = chooseResumeRecord(
 		deps.dao.read(key, pane).records,
 		place.uid,
 	);
 	if (!record) return undefined;
 	let cwd = startDir;
-	if (record.cwd && exists(record.cwd)) cwd = record.cwd;
+	if (record.cwd && (await exists(record.cwd))) cwd = record.cwd;
 	else if (record.cwdSource === 'report') {
 		log.info(
 			`Not restoring ${key} ${resumePaneId(pane)}: its directory is gone`,
@@ -150,7 +143,7 @@ function writeRestoreFile(
 		return undefined;
 	}
 	const restoreFile = path.join(place.dir, `${place.id}.restore`);
-	writePrivate(
+	await writePrivate(
 		restoreFile,
 		[cwd, ...record.argv].map(line => `${line}\n`).join(''),
 	);
@@ -165,42 +158,44 @@ function writeRestoreFile(
  * record it restores, if any. Nothing when Pappardelle runs as root, which
  * neither records nor restores.
  */
-export function preparePaneLaunch(
+export async function preparePaneLaunch(
 	deps: LaunchDeps,
 	key: string,
 	pane: ResumePane,
 	startDir: string,
 	options: {restore?: boolean} = {},
-): PaneLaunch | undefined {
-	const place = launchPlace(deps, key, pane);
+): Promise<PaneLaunch | undefined> {
+	const place = await launchPlace(deps, key, pane);
 	if (!place) return undefined;
-	const token = randomBytes(32).toString('base64url');
+	const token = crypto
+		.getRandomValues(new Uint8Array(32))
+		.toBase64({alphabet: 'base64url', omitPadding: true});
 	const launch: PaneLaunch = {
 		pane,
 		token,
 		tokenFile: path.join(place.dir, `${place.id}.token`),
 		monitorTokenFile: path.join(place.dir, `${place.id}.monitor-token`),
 	};
-	writePrivate(launch.tokenFile, token);
-	writePrivate(launch.monitorTokenFile, token);
+	await writePrivate(launch.tokenFile, token);
+	await writePrivate(launch.monitorTokenFile, token);
 	if (options.restore === false) return launch;
-	const restoreFile = writeRestoreFile(deps, key, pane, startDir, place);
+	const restoreFile = await writeRestoreFile(deps, key, pane, startDir, place);
 	if (restoreFile) launch.restoreFile = restoreFile;
 	return launch;
 }
 
 /** `preparePaneLaunch` for a terminal that gives the token itself. */
-export function prepareRestoreLaunch(
+export async function prepareRestoreLaunch(
 	deps: LaunchDeps,
 	key: string,
 	pane: ResumePane,
 	startDir: string,
 	options: {restore?: boolean} = {},
-): RestoreLaunch | undefined {
-	const place = launchPlace(deps, key, pane);
+): Promise<RestoreLaunch | undefined> {
+	const place = await launchPlace(deps, key, pane);
 	if (!place) return undefined;
 	if (options.restore === false) return {pane};
-	const restoreFile = writeRestoreFile(deps, key, pane, startDir, place);
+	const restoreFile = await writeRestoreFile(deps, key, pane, startDir, place);
 	return restoreFile ? {pane, restoreFile} : {pane};
 }
 
@@ -231,7 +226,7 @@ export async function finishPaneLaunch(
 		launch.monitorTokenFile,
 		launch.restoreFile,
 	])
-		if (file) rmSync(file, {force: true});
+		if (file) await rm(file, {force: true});
 }
 
 /**
@@ -250,14 +245,14 @@ export async function finishRestoreLaunch(
 		await deps.dao.commitLaunch(key, launch.pane, tokenHash(blockId), split);
 		return;
 	}
-	if (launch.restoreFile) rmSync(launch.restoreFile, {force: true});
+	if (launch.restoreFile) await rm(launch.restoreFile, {force: true});
 }
 
 /** A closed space's leftover one-shot files. */
-export function removeResumeFiles(
+export async function removeResumeFiles(
 	stateDir: string,
 	repo: string,
 	key: string,
-): void {
-	rmSync(resumeDir(stateDir, repo, key), {recursive: true, force: true});
+): Promise<void> {
+	await rm(resumeDir(stateDir, repo, key), {recursive: true, force: true});
 }

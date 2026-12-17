@@ -8,6 +8,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {until} from '../test/helpers/wait.ts';
 import {restartRepo, type RestartCommandDeps} from './restart-command.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 import {defaultServerTmuxEnv, defaultServerTmuxRunner} from './tmux.ts';
 import {shellQuote} from './shell-quote.ts';
@@ -54,17 +55,18 @@ tmuxTest(
 		const dir = mkdtempSync(join(tmpdir(), 'pappardelle-restart-'));
 		const savedTmpdir = process.env['TMUX_TMPDIR'];
 		process.env['TMUX_TMPDIR'] = dir;
-		teardown(() => {
+		teardown(async () => {
 			delete process.env['TMUX'];
 			spawnSync('tmux', ['-L', 'host', 'kill-server'], {stdio: 'ignore'});
 			spawnSync('tmux', ['kill-server'], {stdio: 'ignore'});
 			if (savedTmpdir === undefined) delete process.env['TMUX_TMPDIR'];
 			else process.env['TMUX_TMPDIR'] = savedTmpdir;
-			closeStateDb(stateDbPath(dir));
+			await closeStateDb(stateDbPath(dir));
 			rmSync(dir, {recursive: true, force: true});
 		});
 
 		const repoStateRoot = join(dir, 'repos');
+		await prepareStateDb({stateDir: dir});
 		const daosFor = stateDaosByRepo({stateDir: dir});
 		const stub = join(dir, 'stub-tui.mjs');
 		writeFileSync(
@@ -72,6 +74,8 @@ tmuxTest(
 			`import {createStateDaos} from ${JSON.stringify(
 				new URL('state-daos.ts', import.meta.url).href,
 			)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(dir)}});
 await createStateDaos({repo: 'itest', stateDir: ${JSON.stringify(dir)}}).tuiMarker.write({pid: process.pid, cliPath: process.argv[1], sha: 'stub', paneId: process.env.TMUX_PANE, startedAt: Date.now()});
 setInterval(() => {}, 1000);`,
 		);
@@ -120,13 +124,13 @@ setInterval(() => {}, 1000);`,
 				return {status: 0, stdout: ''};
 			},
 			repoStateRoot,
-			knownRepos: () => ['itest'],
+			knownRepos: async () => ['itest'],
 			tuiMarker: repo => daosFor(repo).tuiMarker,
 			identities: repo => daosFor(repo).spaceIdentities,
 			restoredSpaces: repo => daosFor(repo).restoredSpaces,
 			launchCommand,
 			cliPath: stub,
-			currentSession: () => null,
+			currentSession: async () => null,
 			onInnerServer: true,
 			inTmux: true,
 			attach: () => 0,

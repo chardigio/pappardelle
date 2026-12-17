@@ -157,17 +157,23 @@ export function createIssueTracker(
 		return issueTrackerInstance;
 	}
 
-	const provider = config?.provider ?? 'linear';
+	issueTrackerInstance = newIssueTracker(config);
+	issueTrackerConfigKey = key;
+	return issueTrackerInstance;
+}
 
+// The provider comes from YAML, so a value outside the type reaches here when
+// the config was not validated first.
+function newIssueTracker(config?: IssueTrackerConfig): IssueTrackerProvider {
+	const provider = config?.provider ?? 'linear';
 	switch (provider) {
 		case 'linear': {
-			issueTrackerInstance = new LinearProvider(
+			return new LinearProvider(
 				undefined,
 				undefined,
 				new StateColorCache(stateColors),
 				createDefaultLinearGraphQLClient(),
 			);
-			break;
 		}
 
 		case 'jira': {
@@ -177,34 +183,22 @@ export function createIssueTracker(
 				);
 			}
 
-			issueTrackerInstance = new JiraProvider(
+			return new JiraProvider(
 				config.base_url,
 				undefined,
 				undefined,
 				new StateColorCache(stateColors),
 			);
-			break;
 		}
 
 		case 'beads': {
-			issueTrackerInstance = new BeadsProvider(
-				undefined,
-				undefined,
-				new StateColorCache(stateColors),
-			);
-			break;
-		}
-
-		// eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
-		default: {
-			throw new Error(
-				`Unknown issue tracker provider: "${provider as string}"`,
-			);
+			return new BeadsProvider({
+				stateColorCache: new StateColorCache(stateColors),
+			});
 		}
 	}
 
-	issueTrackerConfigKey = key;
-	return issueTrackerInstance;
+	throw new Error(`Unknown issue tracker provider: "${provider as string}"`);
 }
 
 /**
@@ -232,38 +226,36 @@ export function createVcsHost(config?: VcsHostConfig): VcsHostProvider {
 		return vcsHostInstance;
 	}
 
-	const provider = config?.provider ?? 'github';
+	vcsHostInstance = newVcsHost(config);
+	vcsHostConfigKey = key;
+	return vcsHostInstance;
+}
 
+// From YAML too, like the issue tracker's provider.
+function newVcsHost(config?: VcsHostConfig): VcsHostProvider {
+	const provider = config?.provider ?? 'github';
 	switch (provider) {
 		case 'github': {
 			const stamp = prLinkStamp;
-			vcsHostInstance = new GitHubProvider(
+			return new GitHubProvider(
 				undefined,
 				undefined,
 				workspaceDiscovery,
 				stamp ? {linkedAt: () => stamp.read()} : {},
 			);
-			break;
 		}
 
 		case 'gitlab': {
-			vcsHostInstance = new GitLabProvider(
+			return new GitLabProvider(
 				config?.host,
 				undefined,
 				undefined,
 				workspaceDiscovery,
 			);
-			break;
-		}
-
-		// eslint-disable-next-line @typescript-eslint/switch-exhaustiveness-check
-		default: {
-			throw new Error(`Unknown VCS host provider: "${provider as string}"`);
 		}
 	}
 
-	vcsHostConfigKey = key;
-	return vcsHostInstance;
+	throw new Error(`Unknown VCS host provider: "${provider as string}"`);
 }
 
 /**

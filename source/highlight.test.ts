@@ -51,16 +51,34 @@ storeTest('a focus request reaches a listener as one', async s => {
 	const requests: HighlightRequest[] = [];
 	teardown(s.daos.highlight.watch(request => requests.push(request)));
 	await watcherReady();
-	await s.daos.highlight.request({issueKey: 'main', focus: true});
+	await s.daos.highlight.request({issueKey: 'main', mode: 'focus'});
 	await until(() => requests.length > 0, {what: 'a highlight request'});
-	expect(requests[0]).toStrictEqual({issueKey: 'main', focus: true});
+	expect(requests[0]).toStrictEqual({issueKey: 'main', mode: 'focus'});
 });
+
+storeTest(
+	'a request to select a space once listed reaches a listener as one',
+	async s => {
+		const requests: HighlightRequest[] = [];
+		teardown(s.daos.highlight.watch(request => requests.push(request)));
+		await watcherReady();
+		await s.daos.highlight.request({
+			issueKey: 'STA-7',
+			mode: 'select-when-listed',
+		});
+		await until(() => requests.length > 0, {what: 'a highlight request'});
+		expect(requests[0]).toStrictEqual({
+			issueKey: 'STA-7',
+			mode: 'select-when-listed',
+		});
+	},
+);
 
 // The sous-chef key runs this line from tmux, whose environment is not the
 // TUI's: HOME and PAPPARDELLE_STATE_DB there name another database.
 test('the shell form of a request reaches a watching listener', async () => {
 	const home = tempDir('papp-highlight-home-');
-	const s = testState({stateDir: path.join(home, '.pappardelle')});
+	const s = await testState({stateDir: path.join(home, '.pappardelle')});
 	const elsewhere = tempDir('papp-highlight-other-');
 	const requests: HighlightRequest[] = [];
 	teardown(s.daos.highlight.watch(request => requests.push(request)));
@@ -71,7 +89,7 @@ test('the shell form of a request reaches a watching listener', async () => {
 			'-c',
 			highlightShellCommand('repo', stateDbPath(s.stateDir), {
 				issueKey: 'main',
-				focus: true,
+				mode: 'focus',
 			}),
 		],
 		{
@@ -84,12 +102,12 @@ test('the shell form of a request reaches a watching listener', async () => {
 		},
 	);
 	await until(() => requests.length > 0, {what: 'a highlight request'});
-	expect(requests[0]).toStrictEqual({issueKey: 'main', focus: true});
+	expect(requests[0]).toStrictEqual({issueKey: 'main', mode: 'focus'});
 });
 
 storeTest('a request reaches a watching listener', async s => {
 	const selected = await watching(s);
-	await s.daos.highlight.request({issueKey: 'STA-500', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-500', mode: 'select'});
 	await until(() => selected.length > 0, {what: 'a highlight request'});
 	expect(selected[0]).toBe('STA-500');
 });
@@ -97,11 +115,11 @@ storeTest('a request reaches a watching listener', async s => {
 // The user asks for a space, moves the selection away, and asks again.
 storeTest('asking for the same key twice selects it twice', async s => {
 	const selected = await watching(s);
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length > 0, {what: 'a highlight request'});
 	await settle();
 	const first = selected.length;
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length > first, {what: 'a highlight request'});
 	expect([...new Set(selected)]).toStrictEqual(['STA-1']);
 });
@@ -109,14 +127,14 @@ storeTest('asking for the same key twice selects it twice', async s => {
 storeTest(
 	'a request made before the watcher subscribed is not reported, and the next one is',
 	async s => {
-		await s.daos.highlight.request({issueKey: 'OLD-1', focus: false});
+		await s.daos.highlight.request({issueKey: 'OLD-1', mode: 'select'});
 		await settle();
 		const selected = await watching(s);
 		// Another store changing is not a request.
 		await s.daos.stateColors.set('Done', '#74d09f');
 		await settle();
 		expect(selected).toStrictEqual([]);
-		await s.daos.highlight.request({issueKey: 'NEW-1', focus: false});
+		await s.daos.highlight.request({issueKey: 'NEW-1', mode: 'select'});
 		await until(() => selected.length > 0, {what: 'a highlight request'});
 		expect([...new Set(selected)]).toStrictEqual(['NEW-1']);
 	},
@@ -124,42 +142,42 @@ storeTest(
 
 test('a request is one row per repo, stamped by the clock', async () => {
 	const clock = {now: 1000};
-	const s = testState({clock: () => new Date(clock.now)});
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	const s = await testState({clock: () => new Date(clock.now)});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	clock.now = 5000;
-	await s.daos.highlight.request({issueKey: 'STA-2', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-2', mode: 'select'});
 	expect(rows(s)).toStrictEqual([{key: 'STA-2', requested_at: 5000}]);
 });
 
 test('a request is newer than the one it replaces when the clock has not moved', async () => {
 	const clock = {now: 1000};
-	const s = testState({clock: () => new Date(clock.now)});
+	const s = await testState({clock: () => new Date(clock.now)});
 	const selected = await watching(s);
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length === 1, {what: 'a highlight request'});
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length === 2, {what: 'a highlight request'});
 	expect(rows(s)).toStrictEqual([{key: 'STA-1', requested_at: 1001}]);
 	clock.now = 500;
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length === 3, {what: 'a highlight request'});
 	expect(rows(s)).toStrictEqual([{key: 'STA-1', requested_at: 1002}]);
 });
 
 storeTest('clearing removes the request', async s => {
-	await s.daos.highlight.request({issueKey: 'STA-100', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-100', mode: 'select'});
 	await s.daos.highlight.clear();
 	expect(rows(s)).toStrictEqual([]);
 });
 
 storeTest('a request after a clear is reported', async s => {
 	const selected = await watching(s);
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length > 0, {what: 'a highlight request'});
 	await s.daos.highlight.clear();
 	await settle();
 	const first = selected.length;
-	await s.daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await until(() => selected.length > first, {what: 'a highlight request'});
 	expect(selected.at(-1)).toBe('STA-1');
 });
@@ -170,14 +188,14 @@ storeTest('a listener that stopped watching is not told', async s => {
 		calls++;
 	});
 	unwatch();
-	await s.daos.highlight.request({issueKey: 'STA-600', focus: false});
+	await s.daos.highlight.request({issueKey: 'STA-600', mode: 'select'});
 	await settle();
 	expect(calls).toBe(0);
 });
 
 // `pappardelle highlight KEY` runs in another terminal than the TUI.
 test('a request from another process reaches a watching listener', async () => {
-	const s = testState();
+	const s = await testState();
 	const selected = await watching(s);
 	await exec(
 		process.execPath,
@@ -186,8 +204,10 @@ test('a request from another process reaches a watching listener', async () => {
 			'-e',
 			`
 import {createStateDaos} from ${JSON.stringify(daosUrl)};
+import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
+await prepareStateDb({stateDir: ${JSON.stringify(s.stateDir)}});
 const {highlight} = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(s.stateDir)}});
-await highlight.request({issueKey: 'STA-700', focus: false});
+await highlight.request({issueKey: 'STA-700', mode: 'select'});
 `,
 		],
 		{timeout: 30_000},
@@ -238,30 +258,48 @@ test('findSpaceIndexByIssueKey matches first occurrence', () => {
 
 test('parseHighlightAction parses built-in shortcut actions', () => {
 	expect(
-		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN, focus: true}),
+		parseHighlightAction({
+			issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
+			mode: 'focus',
+		}),
 	).toStrictEqual({kind: 'float-main'});
 	expect(
-		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_NEXT_FIRE, focus: true}),
+		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_NEXT_FIRE, mode: 'focus'}),
 	).toStrictEqual({kind: 'next-fire'});
 	expect(
-		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_NEXT_SPACE, focus: true}),
+		parseHighlightAction({
+			issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
+			mode: 'focus',
+		}),
 	).toStrictEqual({kind: 'next-space'});
 	expect(
-		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_PREV_SPACE, focus: true}),
+		parseHighlightAction({
+			issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
+			mode: 'focus',
+		}),
 	).toStrictEqual({kind: 'prev-space'});
 	expect(
-		parseHighlightAction({issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL, focus: true}),
+		parseHighlightAction({
+			issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
+			mode: 'focus',
+		}),
 	).toStrictEqual({kind: 'focus-rail'});
 });
 
 test('parseHighlightAction falls back to space action for issue keys', () => {
 	expect(
-		parseHighlightAction({issueKey: 'STA-123', focus: true}),
-	).toStrictEqual({kind: 'space', issueKey: 'STA-123', focus: true});
-	expect(parseHighlightAction({issueKey: 'main', focus: false})).toStrictEqual({
+		parseHighlightAction({issueKey: 'STA-123', mode: 'focus'}),
+	).toStrictEqual({
+		kind: 'space',
+		issueKey: 'STA-123',
+		mode: 'focus',
+	});
+	expect(
+		parseHighlightAction({issueKey: 'main', mode: 'select-when-listed'}),
+	).toStrictEqual({
 		kind: 'space',
 		issueKey: 'main',
-		focus: false,
+		mode: 'select-when-listed',
 	});
 });
 
@@ -366,7 +404,7 @@ test('findAdjacentSpaceKey returns null when there are no selectable space rows'
 
 test('a delayed clear does not delete a newer request written after the last observed one', async () => {
 	const clock = {now: 1000};
-	const s = testState({clock: () => new Date(clock.now)});
+	const s = await testState({clock: () => new Date(clock.now)});
 	const seen: HighlightRequest[] = [];
 	const unwatch = s.daos.highlight.watch(request => seen.push(request));
 	teardown(unwatch);
@@ -374,7 +412,7 @@ test('a delayed clear does not delete a newer request written after the last obs
 
 	await s.daos.highlight.request({
 		issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
-		focus: true,
+		mode: 'focus',
 	});
 	await until(() => seen.length === 1, {what: 'first highlight request'});
 
@@ -383,7 +421,7 @@ test('a delayed clear does not delete a newer request written after the last obs
 	clock.now = 2000;
 	await s.daos.highlight.request({
 		issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
-		focus: true,
+		mode: 'focus',
 	});
 
 	// A delayed clear for the t=1000 request must not wipe out the t=2000 request.

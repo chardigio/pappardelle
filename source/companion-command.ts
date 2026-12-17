@@ -1,4 +1,3 @@
-import {readFileSync} from 'node:fs';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	CompanionPanes,
@@ -26,9 +25,11 @@ import {
 	requestCompanionWidth,
 	type LayoutOutcome,
 } from './companion-width.ts';
+import {readPipedStdin} from './piped-stdin.ts';
 import {NoTargetSpaceError} from './space-target.ts';
 import type {StateDaos} from './state-daos.ts';
-import {processIsAlive, type TuiMarkerDao} from './tui-marker.ts';
+import {isPidAlive} from './file-lock.ts';
+import type {TuiMarkerDao} from './tui-marker.ts';
 
 /** Where the verbs reach a space's companion. */
 export type CompanionRuntime = {
@@ -40,27 +41,21 @@ export type CompanionRuntime = {
 
 export interface CompanionCommandDeps {
 	/** Resolves --space (or $PAPPARDELLE_SPACE when undefined) to a key. */
-	resolveSpace: (flag: string | undefined) => string;
+	resolveSpace: (flag: string | undefined) => Promise<string>;
 	/** Built once a verb needs it, so --help works outside a repo. */
-	runtime: () => CompanionRuntime;
+	runtime: () => Promise<CompanionRuntime>;
 	/** The repo's stores, built once they are used so --help works outside a repo. */
-	daos: () => Pick<
-		StateDaos,
-		'companionWidths' | 'companionRequests' | 'tuiMarker'
+	daos: () => Promise<
+		Pick<StateDaos, 'companionWidths' | 'companionRequests' | 'tuiMarker'>
 	>;
-	readStdin?: () => string | undefined;
+	readStdin?: () => Promise<string | undefined>;
 	out?: (text: string) => void;
 	err?: (text: string) => void;
 }
 
-function defaultReadStdin(): string | undefined {
-	if (process.stdin.isTTY) return undefined;
-	return readFileSync(0, 'utf8').replace(/\n$/, '');
-}
-
 function tuiIsRunning(tuiMarker: TuiMarkerDao): boolean {
 	const marker = tuiMarker.read();
-	return marker !== null && processIsAlive(marker.pid);
+	return marker !== null && isPidAlive(marker.pid);
 }
 
 async function execute(
@@ -68,15 +63,15 @@ async function execute(
 	key: string,
 	deps: Required<CompanionCommandDeps>,
 ): Promise<number> {
-	const runtime = () => {
-		const {repo, backend, panes} = deps.runtime();
+	const runtime = async () => {
+		const {repo, backend, panes} = await deps.runtime();
 		const space: SpaceRef = {repo, key};
 		return {space, backend, panes};
 	};
 
 	switch (command.verb) {
 		case 'run': {
-			const {space, panes} = runtime();
+			const {space, panes} = await runtime();
 			const ran = await runInCompanion(panes, space, command);
 			const label = `${ran.kind === 'created' ? 'Opened' : 'Restarted'} ${command.pane} in ${key}'s companion`;
 			// A pane restarted in place goes on showing in its viewer; one that
@@ -96,7 +91,7 @@ async function execute(
 		case 'keys': {
 			const text =
 				command.keys.length === 0 && command.text === undefined
-					? deps.readStdin()
+					? await deps.readStdin()
 					: command.text;
 			if (command.keys.length === 0 && !text && !command.enter) {
 				deps.err(
@@ -105,7 +100,7 @@ async function execute(
 				return 1;
 			}
 
-			const {space, panes, backend} = runtime();
+			const {space, panes, backend} = await runtime();
 			const sent = await sendCompanionKeys(panes, space, {...command, text});
 			if (sent.kind === 'unsupported') {
 				deps.err(
@@ -118,13 +113,13 @@ async function execute(
 		}
 
 		case 'read': {
-			const {space, panes} = runtime();
+			const {space, panes} = await runtime();
 			deps.out(await readCompanionPane(panes, space, command));
 			return 0;
 		}
 
 		case 'resize': {
-			const {space, panes} = runtime();
+			const {space, panes} = await runtime();
 			await resizeCompanionPane(panes, space, command);
 			return relayout(
 				deps,
@@ -134,7 +129,7 @@ async function execute(
 		}
 
 		case 'close': {
-			const {space, panes} = runtime();
+			const {space, panes} = await runtime();
 			await closeCompanionPane(panes, space, command.pane);
 			return relayout(
 				deps,
@@ -144,7 +139,7 @@ async function execute(
 		}
 
 		case 'list': {
-			const {space, panes} = runtime();
+			const {space, panes} = await runtime();
 			const listed = await listCompanion(panes, space);
 			deps.out(
 				command.json
@@ -167,7 +162,7 @@ async function execute(
 		}
 
 		case 'width': {
-			const support = deps.runtime().companionWidth;
+			const {companionWidth: support} = await deps.runtime();
 			if (support.kind === 'unsupported') {
 				deps.err(`Nothing stored: ${support.reason}`);
 				return 1;
@@ -178,7 +173,7 @@ async function execute(
 				width === null
 					? `Reset ${key}'s companion width`
 					: `Stored ${key} companion width ${width}`;
-			const {companionWidths, companionRequests, tuiMarker} = deps.daos();
+			const {companionWidths, companionRequests, tuiMarker} = await deps.daos();
 			const result = await requestCompanionWidth({
 				widths: companionWidths,
 				requests: companionRequests,
@@ -250,7 +245,7 @@ async function relayout(
 	label: string,
 	space: string,
 ): Promise<number> {
-	const {companionRequests, tuiMarker} = deps.daos();
+	const {companionRequests, tuiMarker} = await deps.daos();
 	const result = await requestCompanionLayout({
 		requests: companionRequests,
 		space,
@@ -264,7 +259,7 @@ export async function runCompanionCommand(
 	options: CompanionCommandDeps,
 ): Promise<number> {
 	const deps: Required<CompanionCommandDeps> = {
-		readStdin: defaultReadStdin,
+		readStdin: readPipedStdin,
 		out: text => console.log(text),
 		err: text => console.error(text),
 		...options,
@@ -276,7 +271,7 @@ export async function runCompanionCommand(
 			return 0;
 		}
 
-		return await execute(command, deps.resolveSpace(command.space), deps);
+		return await execute(command, await deps.resolveSpace(command.space), deps);
 	} catch (error) {
 		if (
 			error instanceof CompanionUsageError ||

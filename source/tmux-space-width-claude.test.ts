@@ -14,8 +14,11 @@ import {
 	reconcilePaneLayout,
 	setConfiguredPaneWidthsForTests,
 	setSpaceCompanionWidth,
+	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 
@@ -31,15 +34,16 @@ tmuxTest(
 		const dir = fs.mkdtempSync(`${tmpdir()}/psc-`);
 		setConfiguredPaneWidthsForTests({claude: 90, companion: 50});
 		const socket = path.join(dir, 's');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
+		const tmuxRun: AsyncTmuxRunner = async args =>
+			tmuxResult(
+				await runProcess('tmux', ['-S', socket, ...args], {
+					env: {...process.env, TMUX: ''},
+					timeoutMs: 5000,
+				}),
+			);
+		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		testTmuxState();
+		await testTmuxState();
 		teardown(async () => {
 			setSpaceCompanionWidth(null);
 			try {
@@ -64,7 +68,7 @@ tmuxTest(
 		await run(['set-option', '-g', 'status', 'off']);
 		const paneOutput = await run(['display-message', '-p', '#{pane_id}']);
 		const pane = paneOutput.trim();
-		const rebuilt = await rebuildLayout(pane, '', '', run);
+		const rebuilt = await rebuildLayout(pane, '', '', tmuxRun);
 		const layout = rebuilt?.layout;
 		if (!layout) {
 			expect.unreachable('layout');
@@ -73,11 +77,11 @@ tmuxTest(
 
 		const cols = async (id: string) => paneWidth(id, run);
 
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		const rail = await cols(pane);
 
 		setSpaceCompanionWidth({key: 'A', width: 30});
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await cols(layout.companionViewerPaneId)).toBe(30);
 		expect(await cols(pane)).toBe(rail);
 	},

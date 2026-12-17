@@ -1,5 +1,4 @@
 import {PassThrough} from 'node:stream';
-import {setTimeout as delay} from 'node:timers/promises';
 import type React from 'react';
 import {flushSync} from '@opentui/react';
 import xterm from '@xterm/headless';
@@ -58,7 +57,7 @@ export async function terminalView(
 		ready,
 	);
 	const flush = async () => {
-		await delay(30);
+		await Bun.sleep(30);
 		await view.renderer.idle();
 		const bytes = output;
 		output = '';

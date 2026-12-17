@@ -226,7 +226,7 @@ test('--agent-profile launches another agent profile, and the space keeps it', a
 		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
 		return args[args.indexOf(flag) + 1];
 	};
-	const {daos} = idowState(fixture);
+	const {daos} = await idowState(fixture);
 	// The agent's hook records its session id under this.
 	const launched = () => daos.spaceState.read('test-abc')?.agentProfile;
 
@@ -275,7 +275,7 @@ test('--agent-profile on a space whose agent is running says it was not applied'
 	const stdout = await fixture.run({agentProfile: 'codex'});
 	expect(stdout).toMatch(/Agent session already running/);
 	expect(idowSkippedAgentOverride(stdout)).toBe(true);
-	const {daos} = idowState(fixture);
+	const {daos} = await idowState(fixture);
 	expect(daos.spaceState.read('test-abc')).not.toBe(null);
 	expect(daos.spaceState.read('test-abc')?.agentProfile).toBe(undefined);
 });
@@ -304,9 +304,11 @@ test('idow on tmux relaunches an agent back at its shell, and only that', async 
 	});
 	expect(relaunched()).toBe('$7');
 	expect(idowSkippedAgentOverride(atShell)).toBe(false);
-	expect(
-		idowState(fixture).daos.spaceState.read('test-abc')?.agentProfile,
-	).toStrictEqual({name: 'codex', isClaude: false});
+	const state = await idowState(fixture);
+	expect(state.daos.spaceState.read('test-abc')?.agentProfile).toStrictEqual({
+		name: 'codex',
+		isClaude: false,
+	});
 
 	const running = await fixture.run({
 		agentProfile: 'codex',
@@ -353,7 +355,7 @@ test('a reopened space resumes the session its agent recorded', async () => {
 			profiles: {other: {display_name: 'Other', agent_profile: 'codex'}},
 		}),
 	);
-	const state = idowState(fixture);
+	const state = await idowState(fixture);
 	const record = (agentSessions: Record<string, string>) => {
 		state.recordSessions('test-abc', agentSessions);
 	};
@@ -408,7 +410,7 @@ test('a reopened space resumes on the agent profile it last ran after the config
 		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
 		return args[args.indexOf(flag) + 1];
 	};
-	const state = idowState(fixture);
+	const state = await idowState(fixture);
 
 	config();
 	await fixture.run();

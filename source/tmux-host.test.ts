@@ -8,22 +8,25 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {rebuildLayout} from './tmux.ts';
+import {rebuildLayout, type AsyncTmuxRunner} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 
 async function wideSession() {
 	const socket = path.join(tempDir('tmux-host-'), 'outer');
-	const run = async (args: string[]) => {
-		const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-			env: {...process.env, TMUX: ''},
-			timeout: 5000,
-		});
-		return stdout;
-	};
+	const tmuxRun: AsyncTmuxRunner = async args =>
+		tmuxResult(
+			await runProcess('tmux', ['-S', socket, ...args], {
+				env: {...process.env, TMUX: ''},
+				timeoutMs: 5000,
+			}),
+		);
+	const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-	const state = testTmuxState();
+	const state = await testTmuxState();
 	teardown(async () => {
 		await exec('tmux', ['-S', socket, 'kill-server']).catch(() => undefined);
 	});
@@ -42,7 +45,7 @@ async function wideSession() {
 	await run(['set-option', '-g', 'status', 'off']);
 	const shown = await run(['display-message', '-p', '#{pane_id}']);
 	const pane = shown.trim();
-	const built = await rebuildLayout(pane, '', '', run);
+	const built = await rebuildLayout(pane, '', '', tmuxRun);
 	if (!built) throw new Error('no layout was built');
 
 	const session = tmuxLayoutSession(built.layout, {
@@ -62,7 +65,7 @@ async function wideSession() {
 		},
 		railPid: () => undefined,
 		socket: null,
-		run,
+		run: tmuxRun,
 	});
 	return {run, session, layout: built.layout};
 }

@@ -7,9 +7,10 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
-import {getRepoName} from '../source/config.ts';
+import {getRepoName, readConfig} from '../source/config.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {closeStateDb, stateDbPath} from '../source/state-db.ts';
 import {
 	createIssueTracker,
@@ -19,6 +20,7 @@ import {
 import {initTmuxState} from '../source/tmux.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
 
 // The rail over a state.db that SQLite refuses to open: it has to draw, list
 // no space it cannot read, report the problem, and list the space once the
@@ -43,6 +45,7 @@ try {
 	);
 	// The database that replaces the unreadable one, with the space open.
 	const readableDir = path.join(harness.root, 'readable');
+	await prepareStateDb({stateDir: readableDir});
 	const replacement = createStateDaos({repo, stateDir: readableDir});
 	await replacement.registry.add(key);
 	replacement.disconnectStatusDaemon();
@@ -51,6 +54,7 @@ try {
 	mkdirSync(stateDir, {recursive: true});
 	const dbPath = path.join(stateDir, 'state.db');
 	writeFileSync(dbPath, 'not a database '.repeat(600));
+	await prepareStateDb({stateDir});
 	const daos = createStateDaos({repo, stateDir});
 	initTmuxState(daos);
 	const issue: TrackerIssue = {
@@ -72,8 +76,10 @@ try {
 	vcs.getBulkRailStatus = async () => new Map();
 	view = await render(
 		React.createElement(App, {
+			startupConfig: await readConfig(),
+			startupMigrationPlan: await planConfigMigrations(),
 			daos,
-			backend: createBackend('tmux', processBackendDeps(daos)),
+			backend: createBackend('tmux', await processBackendDeps(daos)),
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',

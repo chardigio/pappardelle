@@ -3,6 +3,7 @@ import {fakeRex} from '../../test/helpers/fake-rex.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {stateDaosByRepo} from '../state-daos.ts';
+import {prepareStateDb} from '../state-prepare.ts';
 import type {TuiMarker} from '../tui-marker.ts';
 import {setBlockMeta} from './block-meta.ts';
 import {dedicatedSessionLabel, listBlocks} from './blocks.ts';
@@ -50,7 +51,7 @@ test('rexRailTools.restart respawns the rail block in place and waits for the ne
 		repo: () => 'demo',
 		tuiMarker: () => ({read: () => marker}),
 		restoredSpaces: () => unreachable('only a hard restart records spaces'),
-		launchCommand: 'pappardelle',
+		launchCommand: async () => 'pappardelle',
 		isTTY: true,
 		confirm: async () => true,
 		print() {},
@@ -93,7 +94,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	);
 	expect(agentRes.ok).toBe(true);
 	if (!agentRes.ok) return;
-	setBlockMeta(
+	await setBlockMeta(
 		{server: null, sessionId, blockId: null},
 		fake.client,
 		agentRes.value.block_id,
@@ -107,13 +108,15 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 	);
 	expect(selfRes.ok).toBe(true);
 	if (!selfRes.ok) return;
-	setBlockMeta(
+	await setBlockMeta(
 		{server: null, sessionId, blockId: null},
 		fake.client,
 		selfRes.value.block_id,
 		{kind: 'companion', repo: 'demo', key: 'DEMO-2', seeded: true},
 	);
-	const daosFor = stateDaosByRepo({stateDir: tempDir('rex-restart-')});
+	const stateDir = tempDir('rex-restart-');
+	await prepareStateDb({stateDir});
+	const daosFor = stateDaosByRepo({stateDir});
 
 	let marker: TuiMarker | null = {
 		pid: 100,
@@ -130,7 +133,7 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 		repo: () => 'demo',
 		tuiMarker: () => ({read: () => marker}),
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
-		launchCommand: 'pappardelle',
+		launchCommand: async () => 'pappardelle',
 		isTTY: false,
 		confirm: async () => false,
 		print() {},
@@ -192,7 +195,7 @@ test('rexRailTools.panes lists placed panes across pappardelle-* sessions', asyn
 		repo: () => 'demo',
 		tuiMarker: () => ({read: () => null}),
 		restoredSpaces: () => unreachable('only a hard restart records spaces'),
-		launchCommand: 'pappardelle',
+		launchCommand: async () => 'pappardelle',
 		isTTY: true,
 		confirm: async () => true,
 		print() {},
@@ -221,7 +224,7 @@ function makeFocusLogTools(
 		repo: () => 'demo',
 		tuiMarker: () => ({read: () => null}),
 		restoredSpaces: () => unreachable('only a hard restart records spaces'),
-		launchCommand: 'pappardelle',
+		launchCommand: async () => 'pappardelle',
 		isTTY: true,
 		confirm: async () => true,
 		print() {},

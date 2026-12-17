@@ -37,7 +37,7 @@ function info(label: string, value: unknown) {
 	console.log(`  ${label}: ${JSON.stringify(value)}`);
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('Linear Provider — Local Verification');
 	console.log(`Issue: ${ISSUE_KEY} | Statuses: ${STATUSES.join(', ')}`);
 
@@ -49,7 +49,7 @@ async function main() {
 
 	if (!issue) {
 		fail(`getIssue returned null — is linctl on PATH and authenticated?`);
-		process.exit(1);
+		return 1;
 	}
 
 	pass('Issue fetched successfully');
@@ -81,7 +81,7 @@ async function main() {
 
 		// Try to load config and match by project
 		try {
-			const config = loadConfig();
+			const config = await loadConfig();
 			const match = matchProfileByProject(config, issue.project.name);
 			if (match) {
 				pass(
@@ -205,15 +205,16 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All checks passed');
+		return 1;
 	}
+	pass('All checks passed');
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	console.error('Unhandled error:', error);
-	process.exit(1);
+	process.exitCode = 1;
 }

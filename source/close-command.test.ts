@@ -19,6 +19,7 @@ import {
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {unreachableHerdrRuntime} from '../test/helpers/unreachable-runtime.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const ISSUE: TrackerIssue = {
 	identifier: 'STA-1',
@@ -53,7 +54,7 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 		async getIssue() {
 			return ISSUE;
 		},
-		worktreePath: key => `/wt/${key}`,
+		worktreePath: async key => `/wt/${key}`,
 		async runHooks(space) {
 			events.push(
 				`hooks ${space.name} ${space.worktreePath} ${space.trackerIssue?.identifier ?? 'no-issue'}`,
@@ -252,9 +253,10 @@ test('closing a space from inside its own herdr-core terminal hands teardown to 
 			},
 		},
 	]);
+	const {core: address} = await readBackendEnv({});
 	const runtime = herdrRuntime({
 		core,
-		address: readBackendEnv({}).core,
+		address,
 		terminalId: terminals[0]!.address,
 		launch: {backend: 'herdr', mainRepoRoot: () => undefined},
 		events: () => core,
@@ -361,7 +363,7 @@ const DEAD_PID = 2_147_483_646;
 
 test('a space whose setup died is closed when its sessions run, and is gone when they do not', async () => {
 	for (const running of [true, false]) {
-		const state = testState();
+		const state = await testState();
 		await recordIdentities(state, ['STA-1']);
 		await state.daos.registry.reserveStart('STA-1', DEAD_PID);
 		const {deps, events} = fakeDeps({
@@ -380,7 +382,7 @@ test('a space whose setup died is closed when its sessions run, and is gone when
 });
 
 test('a space still being set up by a live idow is not closed', async () => {
-	const state = testState();
+	const state = await testState();
 	await recordIdentities(state, ['STA-1']);
 	await state.daos.registry.reserveStart('STA-1', process.ppid);
 	const {deps, events} = fakeDeps({
@@ -417,7 +419,7 @@ test('a space the registry cannot remove is reported as closed but still registe
 
 // tmux.ts reads one set of stores for the whole process.
 test('close kills the sessions stored for the space, and knows its own session by them', async () => {
-	const state = testTmuxState();
+	const state = await testTmuxState();
 	await state.daos.spaceIdentities.record({
 		repo: state.repo,
 		key: 'STA-1',
@@ -429,10 +431,10 @@ test('close kills the sessions stored for the space, and knows its own session b
 		},
 	});
 	const killed: string[] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		if (args.includes('kill-session')) killed.push(args.at(-1)!);
 		return '';
-	};
+	});
 
 	const {deps} = fakeDeps({
 		killSpaceSessions: async key => killSpaceSessions(key, {run}),
@@ -465,12 +467,12 @@ test('close kills the sessions stored for the space, and knows its own session b
 
 // tmux.ts reads one set of stores for the whole process.
 test('a space with no stored names closes with no sessions to end', async () => {
-	testTmuxState();
+	await testTmuxState();
 	const calls: string[][] = [];
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
 		return '';
-	};
+	});
 
 	const {deps, events} = fakeDeps({
 		killSpaceSessions: async key => killSpaceSessions(key, {run}),

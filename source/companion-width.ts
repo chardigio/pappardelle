@@ -2,8 +2,6 @@
 // out a space's companion, so `pappardelle companion` can report whether the
 // running TUI applied the change.
 
-import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
 import type {PaneWidth} from './layout-sizing.ts';
 
 /** The width of each space's companion column that has one of its own. */
@@ -90,7 +88,7 @@ async function requestOfTui(
 	const {requests, space, kind} = options;
 	if (!options.tuiIsRunning()) return {outcome: 'no-tui'};
 
-	const id = randomUUID();
+	const id = crypto.randomUUID();
 	const attemptMs = options.attemptMs ?? 1000;
 	const pollMs = options.pollMs ?? 50;
 	try {
@@ -100,7 +98,7 @@ async function requestOfTui(
 			while (Date.now() < deadline) {
 				const ack = requests.answerTo(id);
 				if (ack) return ack;
-				await delay(pollMs);
+				await Bun.sleep(pollMs);
 			}
 		}
 

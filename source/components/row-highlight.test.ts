@@ -36,7 +36,6 @@ const spans: SpanStyle[] = [
 ];
 
 const isInverse = (attributes: number) =>
-	// eslint-disable-next-line no-bitwise
 	(attributes & TextAttributes.INVERSE) !== 0;
 
 test('an unselected row keeps the tracker state color on its issue key', () => {

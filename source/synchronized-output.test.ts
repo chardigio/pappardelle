@@ -17,8 +17,7 @@
 import {execFile} from 'node:child_process';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, dirname} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
@@ -28,9 +27,10 @@ import {
 	enableInnerSynchronizedOutput,
 	synchronizedOutputArgs,
 } from './tmux.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const exec = promisify(execFile);
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const __dirname = import.meta.dir;
 const TMUX_SOURCE = readFileSync(join(__dirname, 'tmux.ts'), 'utf-8');
 
 test('appends rather than assigns, so user-configured features survive', () => {
@@ -48,10 +48,12 @@ test('appends rather than assigns, so user-configured features survive', () => {
 
 test('the inner-socket call keeps the -L flag', async () => {
 	const calls: string[][] = [];
-	await enableInnerSynchronizedOutput(async args => {
-		calls.push(args);
-		return '';
-	});
+	await enableInnerSynchronizedOutput(
+		answering(async args => {
+			calls.push(args);
+			return '';
+		}),
+	);
 
 	expect(calls).toStrictEqual([
 		['-L', 'pappardelle_inner', ...synchronizedOutputArgs()],

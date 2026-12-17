@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {InMemoryTransport} from '@modelcontextprotocol/sdk/inMemory.js';
@@ -16,6 +18,7 @@ import {
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
 import type {CliCall} from './mcp-tools.ts';
+import {sousChefWakeLockPath} from './tui-marker.ts';
 
 async function connect(
 	options: {
@@ -152,7 +155,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 });
 
 test('callerHarness reads the profile the calling space runs, and a session in no space is Claude', async () => {
-	const state = testState();
+	const state = await testState();
 	await state.daos.spaceState.write('STA-1', {
 		agentProfile: {name: 'claude', isClaude: true},
 	});
@@ -246,7 +249,7 @@ test('cancelling a call aborts the running command', async () => {
 	const {client} = await connect({
 		runCli: async (_call, signal) =>
 			new Promise(resolve => {
-				signal.addEventListener('abort', () => {
+				signal.addEventListener('abort', async () => {
 					aborted = true;
 					resolve({code: null, stdout: '', stderr: 'aborted'});
 				});
@@ -397,13 +400,29 @@ test("only the session's successful space_watch results reach its wake-ups", asy
 	expect(seen).toEqual(['{"result":"changed","changes":[],"cursor":"e30"}\n']);
 });
 
-test('only the first session in the main pane wakes the sous-chef, until it ends', () => {
+test('only the first session in the main pane wakes the sous-chef, until it ends', async () => {
 	const root = tempDir('papp-wake-lock-');
-	const sousChef = claimSousChefWake(root, 'repo');
+	const sousChef = await claimSousChefWake(root, 'repo');
 	expect(sousChef).not.toBeNull();
-	expect(claimSousChefWake(root, 'repo')).toBeNull();
-	expect(claimSousChefWake(root, 'other')).not.toBeNull();
+	expect(await claimSousChefWake(root, 'repo')).toBeNull();
+	expect(await claimSousChefWake(root, 'other')).not.toBeNull();
 	// A sous-chef that died without releasing it hands it over.
-	expect(claimSousChefWake(root, 'repo', () => false)).not.toBeNull();
-	sousChef!.release();
+	expect(
+		await claimSousChefWake(root, 'repo', async () => false),
+	).not.toBeNull();
+	await sousChef!.release();
+});
+
+test('a wake lock naming a pid a reboot gave to another process is taken over', async () => {
+	const root = tempDir('papp-wake-lock-');
+	fs.mkdirSync(path.join(root, 'repo'), {recursive: true});
+	fs.writeFileSync(
+		sousChefWakeLockPath(root, 'repo'),
+		`${process.pid}\nMon Jan  1 00:00:00 2024\n`,
+	);
+
+	const sousChef = await claimSousChefWake(root, 'repo');
+
+	expect(sousChef).not.toBeNull();
+	await sousChef!.release();
 });

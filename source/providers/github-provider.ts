@@ -1,9 +1,8 @@
 // GitHub VCS host provider — wraps gh CLI
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {classifyPipeline, type CheckContext} from '../rail-status.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {readProcess} from '../subprocess.ts';
 import type {PRInfo, PRLink, RailStatus, VcsHostProvider} from './types.ts';
 import {aggregateRailStatus} from './aggregate-rail-status.ts';
 import {
@@ -13,18 +12,12 @@ import {
 } from './workspace-repositories.ts';
 
 const log = createLogger('github-provider');
-const execFileAsync = promisify(execFile);
 
 /** Invokes `gh` with the given args and returns stdout. Injectable for tests. */
 export type GhExecutor = (args: string[]) => Promise<string>;
 
-const defaultGhExecutor: GhExecutor = async args => {
-	const {stdout} = await execFileAsync('gh', args, {
-		encoding: 'utf-8',
-		timeout: 15_000,
-	});
-	return stdout;
-};
+const defaultGhExecutor: GhExecutor = async args =>
+	readProcess('gh', args, {timeoutMs: 15_000});
 
 type PrNodeRaw = {
 	number?: number;

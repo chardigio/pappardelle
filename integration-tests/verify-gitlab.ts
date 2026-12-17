@@ -23,11 +23,6 @@ const EXPLICIT_MR = process.env['GITLAB_MR']
 	? Number(process.env['GITLAB_MR'])
 	: undefined;
 
-const ISSUE_KEY = requiredEnv(
-	'GITLAB_ISSUE',
-	'GITLAB_ISSUE=PROJ-123 bun integration-tests/verify-gitlab.ts',
-);
-
 let failed = false;
 
 function header(title: string) {
@@ -119,7 +114,12 @@ async function verifyRail(
 	);
 }
 
-async function main() {
+async function main(): Promise<number> {
+	const ISSUE_KEY = requiredEnv(
+		'GITLAB_ISSUE',
+		'GITLAB_ISSUE=PROJ-123 bun integration-tests/verify-gitlab.ts',
+	);
+	if (!ISSUE_KEY) return 1;
 	console.log('GitLab Provider — Local Verification');
 	console.log(`Host: ${HOST ?? 'gitlab.com'}`);
 	console.log(`Issue key: ${ISSUE_KEY}`);
@@ -188,14 +188,15 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All checks passed');
+		return 1;
 	}
+	pass('All checks passed');
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	console.error(error);
 	process.exitCode = 1;

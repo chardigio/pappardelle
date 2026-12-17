@@ -39,10 +39,11 @@ import type {HerdrRpc} from './herdr/rpc.ts';
 import {terminalName, VIEWER_ROLE_LABEL, type Core} from './herdr/terminals.ts';
 import type {Geometry} from './layout-plan.ts';
 import {sessionNamesFor} from './space-identity.ts';
-import type {AsyncTmuxRunner} from './tmux.ts';
+import {clearCurrentlyViewingSpace, type AsyncTmuxRunner} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import type {TuiMarker} from './tui-marker.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
 
 const space: SpaceRef = {repo: 'hcrepo', key: 'HC-1'};
 
@@ -81,9 +82,13 @@ function failingRequest(): ShowRequest {
 }
 
 /** A backend whose tmux, if anything reached it, fails the test. */
-function herdrDeps(core: Core, herdr: HerdrRpc, herdrApp: AppCli): BackendDeps {
+async function herdrDeps(
+	core: Core,
+	herdr: HerdrRpc,
+	herdrApp: AppCli,
+): Promise<BackendDeps> {
 	return {
-		env: readBackendEnv({
+		env: await readBackendEnv({
 			HERDR_PANE_ID: 'h0',
 			HERDR_TAB_ID: 'tab1',
 			HERDR_WORKSPACE_ID: 'ws1',
@@ -141,7 +146,9 @@ async function herdrBackend() {
 	const herdr = fakeHerdr();
 	const backend = createBackend(
 		'herdr',
-		herdrDeps(core, herdr.rpc, async () => unreachable('no Herdr window')),
+		await herdrDeps(core, herdr.rpc, async () =>
+			unreachable('no Herdr window'),
+		),
 	);
 	return {herdr, backend};
 }
@@ -162,7 +169,7 @@ hostContract('herdr-app', async (): Promise<HostHarness> => {
 	const window = fakeWindow();
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(core),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -180,17 +187,19 @@ hostContract('herdr-app', async (): Promise<HostHarness> => {
 
 hostContract('tmux', async (): Promise<HostHarness> => {
 	const key = 'HC-TMUX';
+	// No client found by an earlier test's show, which would skip the start.
+	clearCurrentlyViewingSpace();
 	const state = await testTmuxSpaces(getRepoName(), [key]);
 	const calls: string[][] = [];
 	// Every session exists and both viewers have a client attached.
-	const run: AsyncTmuxRunner = async args => {
+	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
 		const read = args.indexOf('display-message');
 		if (read !== -1)
 			return args[read + 3] === '%1' ? '/dev/agent' : '/dev/companion';
 		if (args.includes('list-clients')) return '/dev/agent\n/dev/companion\n';
 		return '';
-	};
+	});
 
 	const runtime = tmuxRuntime({
 		identities: state.daos.spaceIdentities,
@@ -253,7 +262,7 @@ test('herdr-app: a space the window refused to show is not shown, and the next s
 	const window = fakeWindow(refuse);
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(core),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -278,7 +287,7 @@ test('herdr-app: a show the window dropped is sent again until the terminal is d
 	const window = fakeWindow(new Set(), {droppedShows: 2});
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(core),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -296,7 +305,7 @@ for (const name of ['herdr', 'herdr-app'] as const) {
 		const window = fakeWindow();
 		const backend = createBackend(
 			name,
-			herdrDeps(window.core(core), fakeHerdr().rpc, window.cli),
+			await herdrDeps(window.core(core), fakeHerdr().rpc, window.cli),
 		);
 		const session = await readySession(backend.layout);
 
@@ -380,7 +389,7 @@ test('herdr-app: a space that cannot be shown leaves no viewer on the space show
 	const window = fakeWindow();
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(core),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -454,7 +463,7 @@ test('herdr-app: a space whose companion did not start leaves no companion viewe
 	const window = fakeWindow();
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(core),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -510,7 +519,7 @@ test('herdr-app: a companion shown in its pane stays there when a later lookup o
 	};
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(flaky),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -568,14 +577,17 @@ async function glancingSession() {
 	const herdr = fakeHerdr();
 	const backend = createBackend(
 		'herdr',
-		herdrDeps(core, herdr.rpc, async () => unreachable('no Herdr window')),
+		await herdrDeps(core, herdr.rpc, async () =>
+			unreachable('no Herdr window'),
+		),
 	);
+	const {herdr: place} = await readBackendEnv({
+		HERDR_PANE_ID: 'h0',
+		HERDR_TAB_ID: 'tab1',
+		HERDR_WORKSPACE_ID: 'ws1',
+	});
 	const host = herdrLayoutHost({
-		place: readBackendEnv({
-			HERDR_PANE_ID: 'h0',
-			HERDR_TAB_ID: 'tab1',
-			HERDR_WORKSPACE_ID: 'ws1',
-		}).herdr,
+		place,
 		runtime: backend.runtime,
 		rpc: herdr.rpc,
 		core,
@@ -638,14 +650,15 @@ test('herdr: a viewer that closed when its terminal ended is made again, and the
 	expect(herdr.railTab()[1]!.command).toEqual(agent.command);
 });
 
-function enteringHost(
+async function enteringHost(
 	herdr: ReturnType<typeof fakeHerdr>,
 	runtime: TerminalRuntime,
 	marker: TuiMarker | null,
 	env: NodeJS.ProcessEnv,
 ) {
+	const {herdr: place} = await readBackendEnv(env);
 	return herdrLayoutHost({
-		place: readBackendEnv(env).herdr,
+		place,
 		runtime,
 		rpc: herdr.rpc,
 		core: {call: async () => unreachable('no space is shown')},
@@ -671,7 +684,7 @@ function deadPid(): number {
 
 test('herdr: entered from inside tmux, the rail is started in a herdr workspace', async () => {
 	const {herdr, backend} = await herdrBackend();
-	const host = enteringHost(herdr, backend.runtime, null, {
+	const host = await enteringHost(herdr, backend.runtime, null, {
 		TMUX: '/tmp/tmux-1/default,1,0',
 	});
 
@@ -691,7 +704,7 @@ test('herdr: entered from inside tmux, the rail is started in a herdr workspace'
 
 test('herdr: a workspace whose TUI died gets the TUI again in its rail pane, and one whose TUI runs is left alone', async () => {
 	const dead = await herdrBackend();
-	const revived = enteringHost(
+	const revived = await enteringHost(
 		dead.herdr,
 		dead.backend.runtime,
 		{
@@ -712,7 +725,7 @@ test('herdr: a workspace whose TUI died gets the TUI again in its rail pane, and
 	expect(dead.herdr.workspaces).toHaveLength(1);
 
 	const live = await herdrBackend();
-	const running = enteringHost(
+	const running = await enteringHost(
 		live.herdr,
 		live.backend.runtime,
 		{
@@ -745,7 +758,11 @@ test('herdr-app: only a pane of the Herdr window enters', async () => {
 		]);
 		const backend = createBackend(
 			'herdr-app',
-			herdrDeps(core, async () => unreachable('no herdr'), fakeWindow().cli),
+			await herdrDeps(
+				core,
+				async () => unreachable('no herdr'),
+				fakeWindow().cli,
+			),
 		);
 		const outcome = await backend.layout.enter({...LAUNCH, repo: 'repo'});
 		expect(outcome.kind).toBe(entered);
@@ -757,7 +774,7 @@ test('herdr-app: showing spaces and reconciling leave the columns alone and give
 	const window = fakeWindow();
 	const backend = createBackend(
 		'herdr-app',
-		herdrDeps(
+		await herdrDeps(
 			window.core(core),
 			async () => unreachable('no herdr'),
 			window.cli,
@@ -818,12 +835,14 @@ const splitHosts = {
 	async herdr(): Promise<SplitHost> {
 		const {core, terminals} = await terminalCore();
 		const herdr = fakeHerdr();
-		const make = () =>
+		const make = async () =>
 			createBackend(
 				'herdr',
-				herdrDeps(core, herdr.rpc, async () => unreachable('no Herdr window')),
+				await herdrDeps(core, herdr.rpc, async () =>
+					unreachable('no Herdr window'),
+				),
 			);
-		const backend = make();
+		const backend = await make();
 		const root = () => herdr.tabs.find(tab => tab.id === 'tab1')!.root;
 		const attached = (label: string) =>
 			herdr
@@ -847,7 +866,10 @@ const splitHosts = {
 					cells: cells.get(pane.id)!,
 				}));
 			},
-			relaunch: async () => readySession(make().layout),
+			async relaunch() {
+				const {layout} = await make();
+				return readySession(layout);
+			},
 			viewerExited() {
 				herdr.exit(attached('companion')[0]!.id);
 			},
@@ -857,16 +879,16 @@ const splitHosts = {
 	async 'herdr-app'(): Promise<SplitHost> {
 		const {core, terminals} = await windowCore();
 		const window = fakeWindow();
-		const make = () =>
+		const make = async () =>
 			createBackend(
 				'herdr-app',
-				herdrDeps(
+				await herdrDeps(
 					window.core(core),
 					async () => unreachable('no herdr'),
 					window.cli,
 				),
 			);
-		const backend = make();
+		const backend = await make();
 		const role = (pane: string) =>
 			terminals.find(terminal => terminal.address === window.ownTerminal(pane))
 				?.labels[VIEWER_ROLE_LABEL];
@@ -892,7 +914,10 @@ const splitHosts = {
 						cells: cells.get(pane)!,
 					}));
 			},
-			relaunch: async () => readySession(make().layout),
+			async relaunch() {
+				const {layout} = await make();
+				return readySession(layout);
+			},
 			viewerExited() {},
 		};
 	},

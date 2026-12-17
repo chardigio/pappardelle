@@ -27,10 +27,10 @@ import {
 	exactSessionTarget,
 	respawnCompanionPane,
 	resumePanes,
-	tmuxFailure,
-	type OuterTmuxRunner,
+	type SendTmuxRunner,
 } from './tmux.ts';
-import {tmuxKeyName, type SendTmuxRunner} from './tmux-send.ts';
+import {tmuxFailure, type TmuxResult} from './tmux-result.ts';
+import {tmuxKeyName} from './tmux-send.ts';
 
 type TmuxPane = {
 	paneId: string;
@@ -108,8 +108,9 @@ export function companionMainPane<
 
 type Ran = {kind: 'ok'; stdout: string} | Failed | Unavailable;
 
-function ran(result: ReturnType<OuterTmuxRunner>): Ran {
-	if (result.error) {
+function ran(result: TmuxResult): Ran {
+	// With no status, tmux never answered: it could not start or was stopped.
+	if (result.status === null) {
 		return {kind: 'unavailable', reason: tmuxFailure(result)};
 	}
 
@@ -131,11 +132,9 @@ export function tmuxCompanionPanes(deps: {
 	identities: Pick<SpaceIdentityDao, 'get'>;
 	/** The inner server, without blocking: the TUI lists a space's panes on each show. */
 	run: SendTmuxRunner;
-	/** The inner server, for starting a split. */
-	inner: OuterTmuxRunner;
 	now?: () => number;
 }): CompanionPanes {
-	const {identities, run, inner} = deps;
+	const {identities, run} = deps;
 	const now = deps.now ?? Date.now;
 	const tmux = async (args: string[]): Promise<Ran> => ran(await run(args));
 
@@ -155,7 +154,7 @@ export function tmuxCompanionPanes(deps: {
 		const {identity} = lookup;
 		const session = identity.tmux.companionSession;
 		const listed = await run(['list-sessions', '-F', SPLIT_LIST_FORMAT]);
-		if (listed.error) {
+		if (listed.status === null) {
 			return {kind: 'unavailable', reason: tmuxFailure(listed)};
 		}
 
@@ -223,23 +222,25 @@ export function tmuxCompanionPanes(deps: {
 					split: null,
 					size: null,
 					order: 0,
-					command: paneCommand(main.command, main.programTty),
+					command: await paneCommand(main.command, main.programTty),
 					startCommand: main.startCommand,
 					cols: main.width,
 					rows: main.height,
 					shown: main.attached,
 				},
-				...loaded.splits.map(split => ({
-					name: split.name,
-					split: split.split,
-					size: split.size,
-					order: split.order,
-					command: paneCommand(split.command, split.programTty),
-					startCommand: split.startCommand,
-					cols: split.width,
-					rows: split.height,
-					shown: split.shown,
-				})),
+				...(await Promise.all(
+					loaded.splits.map(async split => ({
+						name: split.name,
+						split: split.split,
+						size: split.size,
+						order: split.order,
+						command: await paneCommand(split.command, split.programTty),
+						startCommand: split.startCommand,
+						cols: split.width,
+						rows: split.height,
+						shown: split.shown,
+					})),
+				)),
 			];
 			return {kind: 'panes', seeded: loaded.seeded, panes};
 		},
@@ -255,12 +256,12 @@ export function tmuxCompanionPanes(deps: {
 			const paneId = name === MAIN_PANE ? loaded.main.paneId : split?.paneId;
 			if (paneId) {
 				const respawned = ran(
-					respawnCompanionPane(
+					await respawnCompanionPane(
 						loaded.identity,
 						split ? {kind: 'split', name: split.name} : {kind: 'main'},
 						paneId,
 						spec.command,
-						inner,
+						run,
 						split && {
 							split: split.split,
 							size: spec.size ?? split.size,
@@ -284,7 +285,7 @@ export function tmuxCompanionPanes(deps: {
 				return {kind: 'restarted', replaced: false};
 			}
 
-			const created = createCompanionSplit(
+			const created = await createCompanionSplit(
 				loaded.identity,
 				{
 					name,
@@ -296,8 +297,8 @@ export function tmuxCompanionPanes(deps: {
 						now(),
 					),
 				},
+				run,
 				{
-					runner: inner,
 					restore: spec.origin !== 'request',
 					remember: spec.origin !== 'config',
 				},

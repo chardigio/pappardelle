@@ -169,7 +169,7 @@ async function verifyOrderingForBranch(provider: GitHubProvider) {
 	}
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('GitHub Provider — Local Verification');
 	console.log(`Issue key: ${ISSUE_KEY}`);
 
@@ -247,10 +247,11 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All checks passed');
+		return 1;
 	}
+	pass('All checks passed');
+
+	return 0;
 }
 
-await main();
+process.exitCode = await main();

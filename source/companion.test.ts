@@ -27,8 +27,8 @@ import {
 // it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
 let derived: TestState;
-beforeAll(() => {
-	derived = testTmuxState({
+beforeAll(async () => {
+	derived = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: 'repo',
 		spaces: ['STA-1'],
@@ -113,7 +113,9 @@ function fakeTmux(
 					status: 0,
 					stdout: panes
 						.map(p =>
-							[p.id, p.name ?? '', 'zsh', '80', '24', '1', 'zsh'].join('\t'),
+							[p.id, p.name ?? '', 'zsh', '80', '24', '1', '', 'zsh'].join(
+								'\t',
+							),
 						)
 						.join('\n'),
 				};
@@ -177,7 +179,6 @@ function fakeTmux(
 	const companionPanes: CompanionPanes = tmuxCompanionPanes({
 		identities: derived.daos.spaceIdentities,
 		run: runner,
-		inner: runner,
 	});
 	return {runner, calls, panes, splits, companionPanes};
 }
@@ -243,6 +244,59 @@ test('a split made after one with a later order still comes after it', async () 
 	expect(tmux.splits.find(split => split.name === 'app')!.order).toBe(
 		later + 1,
 	);
+});
+
+test('a restart tmux never answered is unavailable, not a failed command', async () => {
+	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
+	const panes = tmuxCompanionPanes({
+		identities: derived.daos.spaceIdentities,
+		// A tmux stopped at its timeout exits with no status.
+		run: async args =>
+			args.includes('respawn-pane')
+				? {
+						status: null,
+						noStatus: {
+							kind: 'timed-out',
+							timeoutMs: 5000,
+							stdout: '',
+							stderr: '',
+						},
+					}
+				: tmux.runner(args),
+	});
+	expect(
+		await panes.run(SPACE, 'main', {
+			command: 'make',
+			split: 'right',
+			origin: 'request',
+		}),
+	).toStrictEqual({
+		kind: 'unavailable',
+		reason: 'tmux timed out after 5 s',
+	});
+});
+
+test('a listing tmux never answered is unavailable, not a space without a companion', async () => {
+	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
+	const panes = tmuxCompanionPanes({
+		identities: derived.daos.spaceIdentities,
+		run: async args =>
+			args.includes('list-sessions')
+				? {
+						status: null,
+						noStatus: {
+							kind: 'timed-out',
+							timeoutMs: 5000,
+							stdout: '',
+							stderr: '',
+						},
+					}
+				: tmux.runner(args),
+	});
+	expect(await panes.list(SPACE)).toStrictEqual({
+		kind: 'unavailable',
+		reason: 'tmux timed out after 5 s',
+	});
 });
 
 test('run on an existing split respawns it in place and keeps the new size', async () => {
@@ -338,15 +392,17 @@ test('a pane that is not there is named with the panes that are', async () => {
 		splits: [{name: 'log', split: 'down', order: 1, paneId: '%2'}],
 	});
 	for (const call of [
-		closeCompanionPane(tmux.companionPanes, SPACE, 'tests'),
-		readCompanionPane(tmux.companionPanes, SPACE, {pane: 'tests', lines: 5}),
-		sendCompanionKeys(tmux.companionPanes, SPACE, {
-			pane: 'tests',
-			keys: [named('Enter')],
-			enter: true,
-		}),
+		async () => closeCompanionPane(tmux.companionPanes, SPACE, 'tests'),
+		async () =>
+			readCompanionPane(tmux.companionPanes, SPACE, {pane: 'tests', lines: 5}),
+		async () =>
+			sendCompanionKeys(tmux.companionPanes, SPACE, {
+				pane: 'tests',
+				keys: [named('Enter')],
+				enter: true,
+			}),
 	]) {
-		const error = await rejectionOf(call, CompanionError);
+		const error = await rejectionOf(call(), CompanionError);
 		expect(error.message).toBe(
 			'No companion pane named tests (panes: main, log)',
 		);
@@ -466,7 +522,7 @@ test('read returns only the last N lines of what tmux captured', async () => {
 });
 
 test('the companion verbs target the companion session stored for the space', async () => {
-	const stored = testState({repo: 'repo'});
+	const stored = await testState({repo: 'repo'});
 	await stored.daos.spaceIdentities.record({
 		repo: 'repo',
 		key: 'STA-1',
@@ -489,7 +545,6 @@ test('the companion verbs target the companion session stored for the space', as
 	const panes = tmuxCompanionPanes({
 		identities: stored.daos.spaceIdentities,
 		run: runner,
-		inner: runner,
 	});
 	const listed = await listCompanion(panes, SPACE);
 	expect(listed.map(pane => [pane.name, pane.shown])).toStrictEqual([
@@ -571,7 +626,7 @@ const onlyMain = {
 		},
 	],
 } as const;
-const configured = () => [
+const configured = async () => [
 	{name: 'logs', command: 'cat', split: 'down' as const},
 ];
 

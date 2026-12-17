@@ -155,7 +155,7 @@ test('spaces_list and space_read ask for JSON', () => {
 test('space_get maps onto space get, and all onto space list', async () => {
 	const outputs: string[] = [];
 	const errors: string[] = [];
-	const state = testState();
+	const state = await testState();
 	await state.daos.spaceIdentities.record(
 		newSpaceIdentity({
 			repo: state.repo,
@@ -176,13 +176,13 @@ test('space_get maps onto space get, and all onto space list', async () => {
 			daos: () => state.daos,
 			env: {PAPPARDELLE_SPACE: 'STA-1'},
 			cwd: '/',
-			backend: () =>
+			backend: async () =>
 				tmuxBackendOver(state.daos.spaceIdentities, () => ({
 					status: 1,
 					stdout: '',
 				})),
 			gitBranch: async () => null,
-			resolveKey: raw => raw,
+			resolveKey: async raw => raw,
 			out: text => outputs.push(text),
 			err: text => errors.push(text),
 		});
@@ -216,17 +216,17 @@ test('space_open passes agent_profile to the CLI as --agent-profile', () => {
 	);
 });
 
-test('agent_profiles_list maps onto agent-profile list as JSON', () => {
+test('agent_profiles_list maps onto agent-profile list as JSON', async () => {
 	const [verb, ...argv] = call('agent_profiles_list', {}).args;
 	expect(verb).toBe('agent-profile');
 	const out: string[] = [];
 	const errors: string[] = [];
-	const code = runAgentProfileCommand(argv, {
-		loadConfig: () =>
+	const code = await runAgentProfileCommand(argv, {
+		loadConfig: async () =>
 			({
 				agent_profiles: {codex: {command: 'codex'}},
 			}) as unknown as PappardelleConfig,
-		loadSources: () => ({codex: ['.pappardelle.yml']}),
+		loadSources: async () => ({codex: ['.pappardelle.yml']}),
 		out: text => out.push(text),
 		err: text => errors.push(text),
 	});
@@ -322,6 +322,16 @@ test('space_open maps resume both ways and wait', () => {
 	expect(cli('space_open', {input: 'STA-1', resume: false})).toMatchObject({
 		flags: {resume: false},
 	});
+});
+
+test('space_open selects the space only when asked to', () => {
+	expect(cli('space_open', {input: 'STA-1', select: true}).flags.select).toBe(
+		true,
+	);
+	expect(cli('space_open', {input: 'STA-1'}).flags.select).toBe(undefined);
+	expect(cli('space_open', {input: 'STA-1', select: false}).flags.select).toBe(
+		undefined,
+	);
 });
 
 test('space_close confirms for the agent, which has no terminal', () => {

@@ -68,7 +68,7 @@ export type ClosingSpace = {
 };
 
 export type CloseHooksDeps = {
-	readConfig: () => ConfigLoad;
+	readConfig: () => Promise<ConfigLoad>;
 	runDeinit: (
 		commands: CommandConfig[],
 		worktreePath: string,
@@ -78,7 +78,7 @@ export type CloseHooksDeps = {
 };
 
 export const defaultCloseHooksDeps: CloseHooksDeps = {
-	readConfig: () => readConfig(),
+	readConfig: async () => readConfig(),
 	runDeinit: runPreWorkspaceDeinit,
 	context: () => ({
 		repoRoot: getRepoRoot(),
@@ -104,7 +104,7 @@ export async function runCloseHooks(
 	space: ClosingSpace,
 	deps: CloseHooksDeps = defaultCloseHooksDeps,
 ): Promise<CloseHooksOutcome> {
-	const load = deps.readConfig();
+	const load = await deps.readConfig();
 	if (load.kind === 'invalid')
 		return {kind: 'config-invalid', errors: load.errors};
 	if (load.kind === 'missing' || !space.worktreePath) return {kind: 'ran'};

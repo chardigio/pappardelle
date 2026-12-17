@@ -12,9 +12,6 @@ import React, {useEffect, useState, useCallback, useRef, useMemo} from 'react';
 
 import TextInput from './components/TextInput.tsx';
 import PaneFrame, {RailDivider} from './components/PaneFrame.tsx';
-import {spawn} from 'node:child_process';
-import {spawnQuietCommand} from './quiet-command.ts';
-import {once} from 'node:events';
 import {openPR} from './open-pr.ts';
 import {WorkspaceCloseTasks} from './workspace-close.ts';
 import {WorkspaceRefresh} from './workspace-refresh.ts';
@@ -113,6 +110,7 @@ import {
 	SOUS_CHEF_NAME,
 	getStateColors,
 	getBeadsPrefixes,
+	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	getTeamPrefix,
 	getRepoRoot,
@@ -166,18 +164,27 @@ import {
 	buildConfigMigrationConfirmContent,
 	confirmConfigMigrations,
 	dismissResolvedDeprecationWarnings,
-	planConfigMigrations,
 	type ConfigMigration,
+	type ConfigMigrationPlan,
 	runConfigFix,
 } from './config-migration.ts';
 import {deinitSkipped, runCloseHooks, shouldAttach} from './close-space.ts';
 import {
 	readReportedConfig,
 	reportConfigEvent,
+	reportConfigLoad,
 	reportStartedWithInvalidConfig,
 } from './config-report.ts';
 import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
-import {runWorkspaceSetup} from './workspace-startup.ts';
+import {
+	commandFailedMessage,
+	exitCode,
+	neverStarted,
+	ProcessError,
+	runProcess,
+	startDetached,
+	succeeded,
+} from './subprocess.ts';
 import {LatestTask} from './latest-task.ts';
 import {
 	sendToSelectedAgent,
@@ -185,7 +192,7 @@ import {
 } from './send-to-claude.ts';
 import {
 	getWorktreePath,
-	getWorktreePathAsync,
+	lookUpWorktree,
 	getMainWorktreeInfo,
 	deleteQaSimulator,
 	runningAgentProfile,
@@ -205,7 +212,7 @@ import {
 } from './agent-launch.ts';
 import {agentFrameTitle} from './config-launch-flags.ts';
 import {layoutInputs, type PlannedLayout} from './layout-plan.ts';
-import type {PaneWidth} from './layout-sizing.ts';
+import {SelectedCompanionWidth} from './selected-companion-width.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
@@ -282,13 +289,18 @@ interface AppProps {
 		registry: Promise<string[]>;
 		mainWorktree: ReturnType<typeof getMainWorktreeInfo>;
 	};
+	/** The config as it was when the TUI started. */
+	startupConfig: ConfigLoad;
+	/** Whether that config is on a format the TUI offers to rewrite. */
+	startupMigrationPlan: ConfigMigrationPlan;
 	firstRailPaint?: Promise<void>;
 	onFirstRailPaint?: () => void;
 	/** The rail's laid-out screen, or null when the rail runs standalone. */
 	layout: LayoutSession | null;
 	/** Panes were asked for and could not be laid out. */
 	isStandalone: boolean;
-	commitSha: string;
+	/** Absent until git has answered, which is after the first paint. */
+	commitSha?: string;
 	installedVersion: string | null;
 	// True when running a dev/worktree build (no reachable release tag); renders
 	// the help-overlay version with a `-dev` marker (STA-1494).
@@ -301,6 +313,8 @@ export default function App({
 	daos,
 	backend,
 	initialWorkspaces,
+	startupConfig,
+	startupMigrationPlan: plan,
 	firstRailPaint,
 	onFirstRailPaint,
 	layout,
@@ -351,6 +365,7 @@ export default function App({
 		selectedIndex,
 		moveSelection,
 		selectSpace,
+		selectWhenListed,
 		current: currentSelection,
 		unread,
 		setViewed,
@@ -377,7 +392,10 @@ export default function App({
 		if (firstRailPaint)
 			void firstRailPaint.then(() => setBackgroundReady(true));
 	}, [firstRailPaint]);
-	const [showPromptDialog, setShowPromptDialog] = useState(false);
+	// The config the new-space dialog was opened with; null while it is closed.
+	const [promptDialogConfig, setPromptDialogConfig] =
+		useState<ConfigLoad | null>(null);
+	const showPromptDialog = promptDialogConfig !== null;
 	// Snapshotted at keypress like killDoneTargets below, so the 10s poll can't
 	// move the selection onto a different space while the confirm is open.
 	const [deleteTarget, setDeleteTarget] = useState<SpaceData | null>(null);
@@ -403,6 +421,9 @@ export default function App({
 	const errorCount = recentErrors.filter(entry => isErrorEntry(entry)).length;
 	const noticeCount = recentErrors.length - errorCount;
 	const [runningCommand, setRunningCommand] = useState<string | null>(null);
+	// A keybinding's command from its key press until it runs, while it reads
+	// the config.
+	const commandStarting = useRef<string | null>(null);
 	// One key reaches the rail's key handler and then the search input's
 	// onChange before it is committed, and a click is not committed before a
 	// key that follows it. Search handlers read the ref so each acts on what
@@ -482,15 +503,15 @@ export default function App({
 	const ideLaunchCounter = useRef(0);
 	const openPRRequest = useRef(0);
 
-	// Load config once at startup. Used for keybindings, emoji lookup, etc.
+	// Read once at startup. Used for keybindings, emoji lookup, etc.
 	const {configMemo, configLoad} = React.useMemo(() => {
-		const load = readReportedConfig();
-		if (load.kind === 'invalid') reportStartedWithInvalidConfig();
+		reportConfigLoad(startupConfig);
+		if (startupConfig.kind === 'invalid') reportStartedWithInvalidConfig();
 		return {
-			configMemo: load.kind === 'valid' ? load.config : null,
-			configLoad: load,
+			configMemo: startupConfig.kind === 'valid' ? startupConfig.config : null,
+			configLoad: startupConfig,
 		};
-	}, []);
+	}, [startupConfig]);
 
 	const railGrouped = isRailGroupedByStatus(configMemo);
 	const [stackedLayout, setStackedLayout] = useState(false);
@@ -588,7 +609,7 @@ export default function App({
 		// Reruns the TUI through the shim the installer just rewrote (which
 		// still points at the old build after a failed install).
 		const relaunched = await layout?.relaunch(
-			installedLaunchCommand({
+			await installedLaunchCommand({
 				execPath: process.execPath,
 				cliPath: cliFilePath(),
 				home: homedir(),
@@ -603,24 +624,24 @@ export default function App({
 			console.error(
 				`Could not close the layout: ${relaunched.reason}. Run pappardelle to start the updated rail.`,
 			);
-		// eslint-disable-next-line unicorn/no-process-exit
-		process.exit(0);
+		renderer.destroy();
 	}, [layout, renderer]);
 
-	// Tells `pappardelle restart` which build came up in this pane. Written on
-	// first paint, after display metadata is available.
+	// Tells `pappardelle restart` which build came up in this pane, so it waits
+	// for the commit: restart prints the first marker it reads.
 	useEffect(() => {
-		if (!layout || !backgroundReady) return;
-		clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName);
-		void tuiMarker
-			.write({
-				pid: process.pid,
-				cliPath: cliFilePath(),
-				sha: commitSha,
-				paneId: layout.railRef,
-				startedAt: Date.now(),
-				backendEnv: backend.runtime.detachedEnv(),
-			})
+		if (!layout || !backgroundReady || commitSha === undefined) return;
+		void clearDeadRestartLock(DEFAULT_REPO_STATE_ROOT, repoName)
+			.then(async () =>
+				tuiMarker.write({
+					pid: process.pid,
+					cliPath: cliFilePath(),
+					sha: commitSha,
+					paneId: layout.railRef,
+					startedAt: Date.now(),
+					backendEnv: backend.runtime.detachedEnv(),
+				}),
+			)
 			.catch((error: unknown) => {
 				log.warn(
 					'Failed to write the TUI ready marker',
@@ -704,7 +725,12 @@ export default function App({
 				return registry.openSpaces();
 			}),
 			statusReader: () => workspaceStatuses.reader(),
-			readWorktreePath: async key => getWorktreePathAsync(key),
+			async readWorktreePath(key) {
+				const found = await lookUpWorktree(key);
+				// The refresh keeps the path it had for a worktree it can't read.
+				if (found.kind === 'unreadable') throw found.error;
+				return found.kind === 'found' ? found.path : null;
+			},
 			readMainWorktree: firstFrom(early?.mainWorktree, getMainWorktreeInfo),
 			readDirty: isWorktreeDirty,
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
@@ -833,18 +859,39 @@ export default function App({
 				}
 
 				case 'space': {
-					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
-					// Not a key, so nothing else commits it before the rail's next key.
-					else
-						flushSync(() => {
-							selectSpace(action.issueKey);
-						});
+					switch (action.mode) {
+						case 'focus': {
+							focusSpaceAgentRef.current(action.issueKey);
+							break;
+						}
+
+						case 'select-when-listed': {
+							void selectWhenListed(action.issueKey, loadSpaces);
+							break;
+						}
+
+						case 'select': {
+							// Not a key, so nothing else commits it before the rail's next key.
+							flushSync(() => {
+								selectSpace(action.issueKey);
+							});
+						}
+					}
 				}
 			}
 		});
 
 		return unwatch;
-	}, [highlight, selectSpace, layout, repoName, railNow, currentSelection]);
+	}, [
+		highlight,
+		selectSpace,
+		selectWhenListed,
+		loadSpaces,
+		layout,
+		repoName,
+		railNow,
+		currentSelection,
+	]);
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
@@ -896,7 +943,7 @@ export default function App({
 					key,
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: MAIN_WORKTREE_KEY,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -904,7 +951,7 @@ export default function App({
 					key: 'M-S',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -912,7 +959,7 @@ export default function App({
 					key: 'M-f',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -920,7 +967,7 @@ export default function App({
 					key: 'M-r',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -928,7 +975,7 @@ export default function App({
 					key: 'M-j',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -936,7 +983,7 @@ export default function App({
 					key: 'M-k',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 			]);
@@ -947,7 +994,7 @@ export default function App({
 			key,
 			highlightShellCommand(repoName, dbPath, {
 				issueKey: MAIN_WORKTREE_KEY,
-				focus: true,
+				mode: 'focus',
 			}),
 		);
 	}, [layout, configMemo, repoName]);
@@ -1001,8 +1048,7 @@ export default function App({
 	// The plan of the most recent pane layout that went through.
 	const laidOut = useRef<PlannedLayout | null>(null);
 	const companionColumns = useRef<number | null>(null);
-	// The selected space's own companion width, or null when it has none.
-	const spaceWidth = useRef<{key: string; width: PaneWidth} | null>(null);
+	const spaceWidth = useRef(new SelectedCompanionWidth());
 	const layoutTasks = useMemo(
 		() =>
 			new PaneLayoutTask({
@@ -1015,7 +1061,7 @@ export default function App({
 						layoutInputs(
 							configMemo,
 							listOpenSpaces(registry).length,
-							spaceWidth.current?.width ?? null,
+							spaceWidth.current.width,
 						),
 					);
 					if (reconciled.kind !== 'reconciled')
@@ -1129,15 +1175,15 @@ export default function App({
 		selectedSpace?.trackerIssue?.title ?? selectedSpace?.linearIssue?.title;
 
 	// A space's own companion width applies only while that space is selected.
-	const appliedSpaceWidth = useRef<string | null>(null);
 	useEffect(() => {
 		if (!selectedSpaceName) return;
-		const width = companionWidths.get(selectedSpaceName);
-		const signature = width === null ? null : `${selectedSpaceName}=${width}`;
-		spaceWidth.current =
-			width === null ? null : {key: selectedSpaceName, width};
-		if (signature === appliedSpaceWidth.current) return;
-		appliedSpaceWidth.current = signature;
+		if (
+			!spaceWidth.current.select(
+				selectedSpaceName,
+				companionWidths.get(selectedSpaceName),
+			)
+		)
+			return;
 		if (layout)
 			void layoutTasks.request(
 				dialogOpenRef.current,
@@ -1189,10 +1235,10 @@ export default function App({
 
 			// Set even when nothing can show it yet, so the next layout of this
 			// space (a wider window, a closed dialog) uses the new width.
-			const width = companionWidths.get(request.space);
-			spaceWidth.current = width === null ? null : {key: request.space, width};
-			appliedSpaceWidth.current =
-				width === null ? null : `${request.space}=${width}`;
+			spaceWidth.current.store(
+				request.space,
+				companionWidths.get(request.space),
+			);
 			const noCompanion = () =>
 				!layout || laidOut.current?.hasCompanion === false;
 			if (noCompanion()) {
@@ -1251,7 +1297,7 @@ export default function App({
 		}): {
 			request: ShowRequest;
 			/** The splits the space's companion starts with, read only when it was never seeded. */
-			configuredSplits: () => ResolvedCompanionSplit[] | undefined;
+			configuredSplits: () => Promise<ResolvedCompanionSplit[] | undefined>;
 		} => {
 			const stored = () =>
 				storedLaunchOf(target.key, {spaceState, agentSessions});
@@ -1265,7 +1311,7 @@ export default function App({
 				signal: target.signal,
 				label: viewerTitle(latestConfigLoad.current ?? configLoad),
 				async start() {
-					const load = readReportedConfig();
+					const load = await readReportedConfig();
 					latestConfigLoad.current = load;
 					started = load;
 					return {
@@ -1287,8 +1333,8 @@ export default function App({
 			};
 			return {
 				request,
-				configuredSplits() {
-					const load = started ?? readConfig();
+				async configuredSplits() {
+					const load = started ?? (await readConfig());
 					return load.kind === 'valid'
 						? getCompanionSplits(
 								load.config,
@@ -1415,12 +1461,13 @@ export default function App({
 	const hardRestartTaken = useRef(false);
 	useEffect(() => {
 		if (!layout || loading) return;
-		const fromRuntime = backend.runtime.takeRestoredSpaces?.(repoName) ?? [];
 		const takeHardRestart = !hardRestartTaken.current;
 		hardRestartTaken.current = true;
 		void (async () => {
+			// Each list is handed out once, so one taken is acted on even after
+			// the spaces or the selection changed meanwhile.
 			const restored = [
-				...fromRuntime,
+				...((await backend.runtime.takeRestoredSpaces?.(repoName)) ?? []),
 				...(takeHardRestart ? await restoredSpaces.take() : []),
 			];
 			if (restored.length === 0) return;
@@ -1431,10 +1478,10 @@ export default function App({
 				registered = null;
 			}
 
-			const due = spaces.filter(
+			const due = spacesRef.current.filter(
 				space =>
 					restored.includes(space.name) &&
-					space.name !== selectedSpaceName &&
+					space.name !== selectedSpaceNameRef.current &&
 					!closingSpacesRef.current.has(space.name) &&
 					shouldAttach(
 						{
@@ -1518,23 +1565,16 @@ export default function App({
 
 		if (space.isMainWorktree) {
 			++openPRRequest.current;
-			const generation = showHeaderMessage('Opening repo...');
-			const child = spawn('gh', ['repo', 'view', '--web'], {
-				detached: true,
-				stdio: 'ignore',
-			});
-			child.on('error', err => {
-				log.error(`Failed to launch gh: ${err.message}`, err);
-				if (headerGeneration.current === generation) {
-					setHeaderWithTimeout('Could not launch gh', 3000);
-				}
-			});
-			child.on('spawn', () => {
-				if (headerGeneration.current === generation) {
-					setHeaderWithTimeout('Opened repo', 3000);
-				}
-			});
-			child.unref();
+			const args = ['repo', 'view', '--web'];
+			const launched = startDetached('gh', args);
+			if (launched.kind === 'started') {
+				setHeaderWithTimeout('Opened repo', 3000);
+			} else {
+				const error = new ProcessError('gh', args, launched);
+				log.error(`Failed to launch gh: ${error.message}`, error);
+				setHeaderWithTimeout('Could not launch gh', 3000);
+			}
+
 			return;
 		}
 
@@ -1547,15 +1587,11 @@ export default function App({
 			isLatest: () => openPRRequest.current === request,
 			ownsHeader: () => headerGeneration.current === generation,
 			async openUrl(url) {
-				const child = spawn('open', [url], {
-					detached: true,
-					stdio: 'ignore',
-				});
-				child.on('error', err => {
-					log.error(`Failed to launch open: ${err.message}`, err);
-				});
-				await once(child, 'spawn');
-				child.unref();
+				const launched = startDetached('open', [url]);
+				if (launched.kind === 'started') return;
+				const error = new ProcessError('open', [url], launched);
+				log.error(`Failed to launch open: ${error.message}`, error);
+				throw error;
 			},
 			showMessage: message => setHeaderWithTimeout(message, 3000),
 		});
@@ -1617,10 +1653,11 @@ export default function App({
 		// Unlike every other command template, the vars are not expandTemplate'd
 		// in: bash expands them from the environment after parsing, so a worktree
 		// path containing `$(...)` cannot run as the user.
-		const child = spawn('bash', ['-c', command], {
+		const args = ['-c', command];
+		const launch = runProcess('bash', args, {
 			cwd: worktreePath,
 			detached: true,
-			stdio: 'ignore',
+			output: 'ignore',
 			env: {...process.env, ...vars},
 		});
 
@@ -1634,14 +1671,18 @@ export default function App({
 			}
 		};
 
-		child.on('error', err => {
-			reportFailure(err.message.slice(0, IDE_ERROR_HEADER_CHARS));
+		void launch.then(result => {
+			if (neverStarted(result)) {
+				reportFailure(
+					commandFailedMessage('bash', args, result).slice(
+						0,
+						IDE_ERROR_HEADER_CHARS,
+					),
+				);
+			} else if (!succeeded(result)) {
+				reportFailure(`exit ${exitCode(result)}`);
+			}
 		});
-		child.on('close', code => {
-			if (code !== 0) reportFailure(`exit ${code}`);
-		});
-
-		child.unref();
 		setHeaderWithTimeout(`Opening IDE for ${space.name}`, 3000);
 	};
 
@@ -1658,7 +1699,9 @@ export default function App({
 
 	// While a dialog or prompt is open, the rail owns the keyboard.
 	const railInputBlockedNow = () =>
-		dialogOpenRef.current || popupOpening.current;
+		dialogOpenRef.current ||
+		popupOpening.current ||
+		promptDialogOpening.current;
 
 	// Selects a space and focuses its agent, as the sous-chef key and `s` do.
 	const focusSpaceAgent = (issueKey: string) => {
@@ -1697,32 +1740,50 @@ export default function App({
 		setRunningCommand('git pull');
 		showHeaderMessage('Pulling...');
 
-		const startTime = Date.now();
-		const child = spawn('git', ['pull'], {
+		void runHeaderCommand({
+			name: 'git pull',
+			failedToStart: 'git pull failed',
+			command: 'git',
+			args: ['pull'],
 			cwd: worktreePath,
+		});
+	};
+
+	/** Runs a rail command in a worktree and says in the header how it ended. */
+	const runHeaderCommand = async ({
+		name,
+		failedToStart,
+		command,
+		args,
+		cwd,
+	}: {
+		name: string;
+		failedToStart: string;
+		command: string;
+		args: string[];
+		cwd: string;
+	}) => {
+		const startTime = Date.now();
+		const result = await runProcess(command, args, {
+			cwd,
 			detached: true,
-			stdio: ['ignore', 'pipe', 'pipe'],
+			output: 'discard',
 		});
-		child.stdout?.resume();
-		child.stderr?.resume();
+		setRunningCommand(null);
+		if (neverStarted(result)) {
+			const error = new ProcessError(command, args, result);
+			log.error(`${failedToStart}: ${error.message}`, error);
+			setHeaderWithTimeout(`✗ ${name}: ${error.message.slice(0, 40)}`, 5000);
+			return;
+		}
 
-		child.on('close', code => {
-			const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-			setRunningCommand(null);
-			if (code === 0) {
-				setHeaderWithTimeout(`✓ git pull (${elapsed}s)`, 5000);
-			} else {
-				setHeaderWithTimeout(`✗ git pull failed (exit ${code})`, 5000);
-			}
-		});
-
-		child.on('error', err => {
-			setRunningCommand(null);
-			log.error(`git pull failed: ${err.message}`, err);
-			setHeaderWithTimeout(`✗ git pull: ${err.message.slice(0, 40)}`, 5000);
-		});
-
-		child.unref();
+		const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+		setHeaderWithTimeout(
+			succeeded(result)
+				? `✓ ${name} (${elapsed}s)`
+				: `✗ ${name} failed (exit ${exitCode(result)})`,
+			5000,
+		);
 	};
 
 	// Send text to the agent pane for the selected workspace
@@ -1748,7 +1809,7 @@ export default function App({
 					text,
 				);
 				const name = resultName(result);
-				recordSupervision(
+				await recordSupervision(
 					repoName,
 					'tui',
 					{action: 'send', key: targetSpace, sent: text, detail: name},
@@ -1768,7 +1829,7 @@ export default function App({
 	};
 
 	// Execute a custom keybinding command for the selected workspace
-	const handleCustomKeybinding = (kb: KeybindingConfig) => {
+	const handleCustomKeybinding = async (kb: KeybindingConfig) => {
 		if (kb.send_to_claude) {
 			handleSendToAgent(kb.send_to_claude);
 			return;
@@ -1797,19 +1858,21 @@ export default function App({
 			return;
 		}
 
-		if (runningCommand) {
-			setHeaderWithTimeout(`Already running: ${runningCommand}`, 2000);
+		const running = runningCommand ?? commandStarting.current;
+		if (running) {
+			setHeaderWithTimeout(`Already running: ${running}`, 2000);
 			return;
 		}
 
+		commandStarting.current = kb.name;
 		// Read fresh so profile vars edited since startup reach the command.
-		const load = readReportedConfig();
+		const load = await readReportedConfig();
+		commandStarting.current = null;
 		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(`${kb.name} not run: the config is invalid`, 4000);
 			return;
 		}
 
-		const startTime = Date.now();
 		setRunningCommand(kb.name);
 		showHeaderMessage(`Running: ${kb.name}...`);
 
@@ -1822,32 +1885,13 @@ export default function App({
 		);
 		const expandedCommand = expandTemplate(kb.run!, vars);
 
-		const child = spawn('bash', ['-c', expandedCommand], {
+		void runHeaderCommand({
+			name: kb.name,
+			failedToStart: 'Keybinding command failed',
+			command: 'bash',
+			args: ['-c', expandedCommand],
 			cwd: worktreePath,
-			detached: true,
-			stdio: ['ignore', 'pipe', 'pipe'],
-			env: {...process.env},
 		});
-		child.stdout?.resume();
-		child.stderr?.resume();
-
-		child.on('close', code => {
-			const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-			setRunningCommand(null);
-			if (code === 0) {
-				setHeaderWithTimeout(`✓ ${kb.name} (${elapsed}s)`, 5000);
-			} else {
-				setHeaderWithTimeout(`✗ ${kb.name} failed (exit ${code})`, 5000);
-			}
-		});
-
-		child.on('error', err => {
-			setRunningCommand(null);
-			log.error(`Keybinding command failed: ${err.message}`, err);
-			setHeaderWithTimeout(`✗ ${kb.name}: ${err.message.slice(0, 40)}`, 5000);
-		});
-
-		child.unref();
 	};
 
 	// Only one popup at a time, and "at a time" lasts until its action has
@@ -1857,6 +1901,9 @@ export default function App({
 	// Keys typed right after a popup opener (`x Enter`, `x n`) still reach the
 	// rail until the popup is on screen, and would act behind the dialog.
 	const popupOpening = useRef(false);
+	// Keys typed after `n` while the config is read would act on the rail
+	// behind the dialog.
+	const promptDialogOpening = useRef(false);
 	const showDialog = (
 		spec: PopupSpec,
 		handlers: PopupHandlers,
@@ -1912,7 +1959,7 @@ export default function App({
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}
 
-					if (dismissResolvedDeprecationWarnings()) {
+					if (await dismissResolvedDeprecationWarnings()) {
 						dismissRecentErrors(entry => entry.message === warning);
 					}
 				},
@@ -1964,8 +2011,8 @@ export default function App({
 
 	// Offered once per launch; declining leaves the config and its warnings as
 	// they are until the next start.
-	useEffect(() => {
-		const plan = planConfigMigrations();
+	// A ref keeps the first render's closure, the one the mount effect runs.
+	const offerConfigMigration = useRef(() => {
 		if (plan.kind === 'unsupported') offerConfigFix(plan.reason);
 		if (plan.kind !== 'ready') return;
 		const {migrations} = plan;
@@ -1984,7 +2031,9 @@ export default function App({
 				setConfigMigrations(migrations);
 			},
 		);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+	});
+	useEffect(() => {
+		offerConfigMigration.current();
 	}, []);
 
 	// Returns whether search took the key.
@@ -2012,7 +2061,7 @@ export default function App({
 		const kb = keybindingMap.get(input);
 		if (kb) {
 			if (!kb.disabled) {
-				handleCustomKeybinding(kb);
+				void handleCustomKeybinding(kb);
 			}
 			return;
 		}
@@ -2041,41 +2090,59 @@ export default function App({
 		} else if (isFocusAgentKey(event)) {
 			handleFocusAgent();
 		} else if (input === 'n') {
-			if (hasNoProfiles()) {
-				setHeaderWithTimeout(
-					'Add a profile to .pappardelle.yml to create spaces',
-					4000,
-				);
-			} else if (backend.layout.promptInPopup) {
-				showDialog(
-					{
-						kind: 'prompt',
-						props: {
-							savedProfileFor,
-							hasPopup: backend.layout.popupAvailable(),
-						},
-					},
-					{
-						closeBeforeConfirm: true,
-						onConfirm(payload) {
-							const submitted = payload?.promptSubmission;
-							if (submitted) {
-								handleNewSession(
-									submitted.prompt,
-									submitted.profileName,
-									submitted.inputIsIssueKey,
-									submitted.agentProfileName,
-								);
-							}
-						},
-					},
-					() => {
-						setShowPromptDialog(true);
-					},
-				);
-			} else {
-				setShowPromptDialog(true);
-			}
+			promptDialogOpening.current = true;
+			void readConfig().then(load => {
+				// The new-space dialog picks a profile for every space, so it can't
+				// open without one. An invalid config is left to the dialog to report.
+				if (
+					load.kind === 'valid' &&
+					Object.keys(load.config.profiles).length === 0
+				) {
+					setHeaderWithTimeout(
+						'Add a profile to .pappardelle.yml to create spaces',
+						4000,
+					);
+				} else {
+					const showInline = () => {
+						setPromptDialogConfig(load);
+					};
+
+					// Committed before the gate opens, so the next key finds the dialog.
+					flushSync(() => {
+						if (backend.layout.promptInPopup) {
+							showDialog(
+								{
+									kind: 'prompt',
+									props: {
+										configLoad: load,
+										savedProfileFor,
+										hasPopup: backend.layout.popupAvailable(),
+									},
+								},
+								{
+									closeBeforeConfirm: true,
+									onConfirm(payload) {
+										const submitted = payload?.promptSubmission;
+										if (submitted) {
+											handleNewSession(
+												submitted.prompt,
+												submitted.profileName,
+												submitted.inputIsIssueKey,
+												submitted.agentProfileName,
+											);
+										}
+									},
+								},
+								showInline,
+							);
+						} else {
+							showInline();
+						}
+					});
+				}
+
+				promptDialogOpening.current = false;
+			});
 		} else if (isCloseSpaceKey(event)) {
 			// Backspace, Delete, or 'x' closes the selected space
 			const space = selectedSpaceNow();
@@ -2140,7 +2207,7 @@ export default function App({
 									getSousChefKey(configMemo),
 									Boolean(layout?.bindGlobalKeys),
 								),
-								commitSha,
+								commitSha: commitSha ?? 'unknown',
 								installedVersion,
 								isDevBuild,
 							},
@@ -2171,7 +2238,7 @@ export default function App({
 					break;
 				}
 				case 'o': {
-					handleOpenWorkspace();
+					void handleOpenWorkspace();
 
 					break;
 				}
@@ -2233,7 +2300,14 @@ export default function App({
 	});
 
 	const spawnSession = useCallback(
-		(pending: PendingSession, options?: {queued: boolean}) => {
+		(
+			pending: PendingSession,
+			options?: {
+				queued: boolean;
+				/** Select the space once the rail lists it. */
+				select?: boolean;
+			},
+		) => {
 			// Show the pending row now, not when a queue slot frees up, so the
 			// user sees the start at once (as on main).
 			setPendingSession(pending);
@@ -2243,27 +2317,24 @@ export default function App({
 					if (pending.name && pending.inputIsIssueKey)
 						claimIssueInBackground(pending.name);
 					log.info(`Starting idow for pending session: ${pending.name}`);
-					const result = await runWorkspaceSetup(
-						path.join(SCRIPTS_DIR, 'idow'),
-						buildNewSessionArgs(pending.idowArg, {
-							profileName: pending.profileName,
-							agentProfileName: pending.agentProfileName,
-							inputIsIssueKey: pending.inputIsIssueKey,
-						}),
-						{
-							cwd: getRepoRoot(),
-							env: buildSpawnEnv(
-								getRepoRoot(),
-								getMainRepoRoot(),
-								backend.name,
-							),
-						},
-					);
-					if (result.code !== 0) {
+					const idow = path.join(SCRIPTS_DIR, 'idow');
+					const idowArgs = buildNewSessionArgs(pending.idowArg, {
+						profileName: pending.profileName,
+						agentProfileName: pending.agentProfileName,
+						inputIsIssueKey: pending.inputIsIssueKey,
+					});
+					const result = await runProcess(idow, idowArgs, {
+						cwd: getRepoRoot(),
+						env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+						detached: true,
+					});
+					if (!succeeded(result)) {
+						if (result.kind !== 'exited' && result.kind !== 'signaled')
+							throw new ProcessError(idow, idowArgs, result);
 						throw new Error(
 							result.stderr.trim() ||
 								result.stdout.match(/Error: .*/)?.[0] ||
-								`idow exited with ${result.signal ?? `code ${result.code}`}`,
+								`idow exited with ${result.kind === 'signaled' ? result.signal : `code ${result.code}`}`,
 						);
 					}
 					// Description routes only acquire an issue key once idow creates it.
@@ -2281,9 +2352,11 @@ export default function App({
 						);
 					}
 
-					await loadSpaces();
+					await (spaceKey && options?.select
+						? selectWhenListed(spaceKey, loadSpaces)
+						: loadSpaces());
 				},
-				options ?? {queued: false},
+				{queued: options?.queued ?? false},
 			)
 				.finally(async () => {
 					if (!pending.watchlistSource) return;
@@ -2305,7 +2378,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[startupQueue, loadSpaces, setHeaderWithTimeout],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, selectWhenListed],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues
@@ -2330,7 +2403,8 @@ export default function App({
 			try {
 				// A space started now would stop at idow's config check, and its issue
 				// would not be picked up again until Pappardelle restarts.
-				if (readReportedConfig().kind === 'invalid') return;
+				const load = await readReportedConfig();
+				if (load.kind === 'invalid') return;
 
 				// Fetch the registered space set once per poll cycle; the
 				// per-issue spawn guard (watchlistSpawnedRef) handles dedup both
@@ -2648,34 +2722,46 @@ export default function App({
 			? getAutoRemoveWhenDone(configMemo)
 			: false;
 		if (!autoRemoveWhenDone) return;
-		// Nobody asked for these closes, so they wait for a config that can say
-		// which deinit commands to run.
-		if (readReportedConfig().kind === 'invalid') return;
+		let superseded = false;
+		void (async () => {
+			// Nobody asked for these closes, so they wait for a config that can
+			// say which deinit commands to run.
+			const load = await readReportedConfig();
+			if (load.kind === 'invalid') return;
+			// A later refresh may have taken an issue out of its done state.
+			if (superseded) return;
+			removeDoneSpaces();
+		})();
+		return () => {
+			superseded = true;
+		};
 
-		const candidates = findSpacesToAutoRemove(spaces, true);
-		for (const space of candidates) {
-			if (autoRemoveInFlightRef.current.has(space.name)) continue;
-			if (autoRemoveFailedRef.current.has(space.name)) continue;
-			autoRemoveInFlightRef.current.add(space.name);
-			const stateName =
-				space.trackerIssue?.state.name ??
-				space.linearIssue?.state.name ??
-				'done';
-			log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
-			deleteSpace(space)
-				.then(ok => {
-					if (!ok) {
-						autoRemoveFailedRef.current.add(space.name);
-						return;
-					}
-					setHeaderWithTimeout(
-						`Auto-removed ${space.name} (${stateName})`,
-						4000,
-					);
-				})
-				.finally(() => {
-					autoRemoveInFlightRef.current.delete(space.name);
-				});
+		function removeDoneSpaces() {
+			const candidates = findSpacesToAutoRemove(spaces, true);
+			for (const space of candidates) {
+				if (autoRemoveInFlightRef.current.has(space.name)) continue;
+				if (autoRemoveFailedRef.current.has(space.name)) continue;
+				autoRemoveInFlightRef.current.add(space.name);
+				const stateName =
+					space.trackerIssue?.state.name ??
+					space.linearIssue?.state.name ??
+					'done';
+				log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
+				deleteSpace(space)
+					.then(ok => {
+						if (!ok) {
+							autoRemoveFailedRef.current.add(space.name);
+							return;
+						}
+						setHeaderWithTimeout(
+							`Auto-removed ${space.name} (${stateName})`,
+							4000,
+						);
+					})
+					.finally(() => {
+						autoRemoveInFlightRef.current.delete(space.name);
+					});
+			}
 		}
 	}, [spaces, configMemo, deleteSpace, setHeaderWithTimeout]);
 
@@ -2740,7 +2826,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = getWorktreePath(name);
+				const worktreePath = await getWorktreePath(name);
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({
@@ -2775,7 +2861,7 @@ export default function App({
 	});
 
 	// Open workspace apps/links/etc for the selected space (runs idow --resume)
-	const handleOpenWorkspace = () => {
+	const handleOpenWorkspace = async () => {
 		const space = selectedSpaceNow();
 		if (!space) return;
 		if (space.isPending) return;
@@ -2784,7 +2870,8 @@ export default function App({
 			return;
 		}
 
-		if (readReportedConfig().kind === 'invalid') {
+		const load = await readReportedConfig();
+		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(
 				`${space.name} not opened: the config is invalid`,
 				4000,
@@ -2794,46 +2881,40 @@ export default function App({
 
 		showHeaderMessage(`Opening ${space.name}...`);
 
-		const child = spawnQuietCommand(
-			path.join(SCRIPTS_DIR, 'idow'),
-			buildOpenWorkspaceArgs(space.name),
-			{
-				detached: true,
-				cwd: getRepoRoot(),
-				env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
-			},
-		);
-
-		child.on('close', code => {
-			if (code !== 0 && code !== null) {
-				setHeaderWithTimeout(`Open failed (exit ${code})`, 3000);
+		const idow = path.join(SCRIPTS_DIR, 'idow');
+		const idowArgs = buildOpenWorkspaceArgs(space.name);
+		void runProcess(idow, idowArgs, {
+			detached: true,
+			output: 'ignore',
+			cwd: getRepoRoot(),
+			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+		}).then(result => {
+			if (neverStarted(result)) {
+				const error = new ProcessError(idow, idowArgs, result);
+				log.error(`Failed to open workspace: ${error.message}`, error);
+				setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
+			} else if (result.kind === 'exited' && result.code !== 0) {
+				setHeaderWithTimeout(`Open failed (exit ${result.code})`, 3000);
 			} else {
 				setHeaderWithTimeout(`Opened ${space.name}`, 3000);
 			}
 		});
-
-		child.on('error', err => {
-			log.error(`Failed to open workspace: ${err.message}`, err);
-			setHeaderWithTimeout(`Failed: ${err.message.slice(0, 40)}`, 5000);
-		});
-
-		child.unref();
 	};
 
 	// Handle new session creation.
 	// profileName is whatever the PromptDialog displayed — we forward
 	// it to idow via --profile so the runtime selection can't diverge from the
 	// UI preview.
-	const handleNewSession = (
+	const handleNewSession = async (
 		input: string,
 		profileName: string | null,
 		inputIsIssueKey: boolean,
 		agentProfileName: string | null,
 	) => {
-		setShowPromptDialog(false);
+		setPromptDialogConfig(null);
 
 		// Try to normalize as an issue identifier (supports bare numbers like '400')
-		const load = readReportedConfig();
+		const load = await readReportedConfig();
 		if (load.kind === 'invalid') {
 			const message = 'New space not created: the config is invalid';
 			setHeaderWithTimeout(message, 5000);
@@ -2850,7 +2931,7 @@ export default function App({
 					input,
 					teamPrefix,
 					createIssueTracker().name,
-					config ? getBeadsPrefixes(config, readBeadsIssuePrefix()) : [],
+					config ? getBeadsPrefixes(config, await loadBeadsIssuePrefix()) : [],
 				);
 
 		// Route the session: always pass just the issue key (or description) to idow.
@@ -2869,7 +2950,7 @@ export default function App({
 			agentProfileName,
 			profileEmoji: resolvePendingProfileEmoji(config, profileName),
 		};
-		spawnSession(pending);
+		spawnSession(pending, {queued: false, select: true});
 	};
 
 	const writeIssueState = async (space: SpaceData, choice: StateChoice) => {
@@ -3084,10 +3165,11 @@ export default function App({
 					);
 				},
 				drag(key, columns) {
-					if (key === selectedSpaceNameRef.current)
-						appliedSpaceWidth.current = `${key}=${columns}`;
-					if (spaceWidth.current?.key === key)
-						spaceWidth.current = {key, width: columns};
+					spaceWidth.current.dragged(
+						key,
+						columns,
+						selectedSpaceNameRef.current,
+					);
 					companionWidths
 						.set(key, columns)
 						.catch((error: unknown) =>
@@ -3352,10 +3434,11 @@ export default function App({
 					}}
 					onCancel={() => setConfigMigrations(null)}
 				/>
-			) : showPromptDialog ? (
+			) : promptDialogConfig ? (
 				<PromptDialog
+					configLoad={promptDialogConfig}
 					onSubmit={handleNewSession}
-					onCancel={() => setShowPromptDialog(false)}
+					onCancel={() => setPromptDialogConfig(null)}
 					savedProfileFor={savedProfileFor}
 					availableWidth={termDimensions.cols}
 					availableHeight={dialogHeight}
@@ -3388,7 +3471,7 @@ export default function App({
 						getSousChefKey(configMemo),
 						Boolean(layout?.bindGlobalKeys),
 					)}
-					commitSha={commitSha}
+					commitSha={commitSha ?? 'unknown'}
 					installedVersion={installedVersion}
 					isDevBuild={isDevBuild}
 					availableHeight={dialogHeight}
@@ -3467,22 +3550,6 @@ export default function App({
 			</PaneFrame>
 		</box>
 	);
-}
-
-// The new-space dialog picks a profile for every space, so it can't open
-// without one. An invalid config is left to the dialog to report.
-function hasNoProfiles(): boolean {
-	const load = readConfig();
-	switch (load.kind) {
-		case 'valid': {
-			return Object.keys(load.config.profiles).length === 0;
-		}
-
-		case 'missing':
-		case 'invalid': {
-			return false;
-		}
-	}
 }
 
 function sendResultMessage(

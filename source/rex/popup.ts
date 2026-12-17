@@ -6,14 +6,7 @@
 // Rex supports stacked floating layers and restores focus to the layer beneath
 // (or back to the rail) when a layer closes.
 
-import {execFile} from 'node:child_process';
-import {
-	closeSync,
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-} from 'node:fs';
+import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type tty from 'node:tty';
@@ -22,11 +15,13 @@ import {createLogger} from '../logger.ts';
 import {
 	buildPopupReadyScript,
 	killPopupShell,
+	closePopupFd,
 	openPopupTtyStreams,
 	waitForPopupReady,
 	type PopupTerminal,
 } from '../popup/terminal.ts';
 import {shellQuote} from '../shell-quote.ts';
+import {runProcess, succeeded} from '../subprocess.ts';
 import {
 	readBlockProcess,
 	readBlockSize,
@@ -74,28 +69,14 @@ async function readLivePtySize(
 	ttyPath: string,
 ): Promise<{cols: number; rows: number} | null> {
 	const flag = process.platform === 'darwin' ? '-f' : '-F';
-	return new Promise(resolve => {
-		execFile(
-			'stty',
-			[flag, ttyPath, 'size'],
-			{timeout: 500},
-			(error, stdout) => {
-				if (error) {
-					resolve(null);
-					return;
-				}
-
-				const parts = stdout.trim().split(/\s+/);
-				const rows = Number(parts[0]);
-				const cols = Number(parts[1]);
-				if (rows > 0 && cols > 0) {
-					resolve({cols, rows});
-				} else {
-					resolve(null);
-				}
-			},
-		);
+	const ran = await runProcess('stty', [flag, ttyPath, 'size'], {
+		timeoutMs: 500,
 	});
+	if (!succeeded(ran)) return null;
+	const parts = ran.stdout.trim().split(/\s+/);
+	const rows = Number(parts[0]);
+	const cols = Number(parts[1]);
+	return rows > 0 && cols > 0 ? {cols, rows} : null;
 }
 
 /**
@@ -168,7 +149,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 		): Promise<PopupTerminal | {cancelled: true} | undefined> {
 			const windowSize = await getWindowSize();
 			const bounds = floatingLayerBounds(size, windowSize);
-			const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-rex-popup-'));
+			const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-rex-popup-'));
 			const readyPath = path.join(dir, 'ready');
 			const script = buildPopupReadyScript(readyPath, process.pid);
 
@@ -202,7 +183,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 			onMutationEnd(created.ok ? created.value.revision : undefined);
 
 			if (!created.ok || !created.value.layer_id) {
-				rmSync(dir, {recursive: true, force: true});
+				await rm(dir, {recursive: true, force: true});
 				if (!created.ok) {
 					log.warn(
 						`Could not open Rex popup layer: ${describeFailure(created.failure)}`,
@@ -271,7 +252,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 				let output: tty.WriteStream;
 				let outputFd: number;
 				try {
-					({input, output, outputFd} = openPopupTtyStreams(ttyPath));
+					({input, output, outputFd} = await openPopupTtyStreams(ttyPath));
 				} catch (error) {
 					log.warn(
 						'Could not open Rex popup terminal',
@@ -347,18 +328,18 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 						output.destroy();
 						// Bun's tty.WriteStream writes through a dup of the fd; close the
 						// original fd so the PTY hangs up cleanly.
-						closeSync(outputFd);
+						closePopupFd(outputFd);
 						killPopupShell(shellPid);
 						dismissLayer();
 					},
 				};
 			} finally {
-				rmSync(dir, {recursive: true, force: true});
+				await rm(dir, {recursive: true, force: true});
 			}
 		},
 
 		async runCommand(command, {cwd, title}): Promise<number | undefined> {
-			const dir = mkdtempSync(path.join(tmpdir(), 'pappardelle-rex-cmd-'));
+			const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-rex-cmd-'));
 			const statusPath = path.join(dir, 'exit-code');
 			const script = [
 				`sh -c ${shellQuote(command)}`,
@@ -405,7 +386,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 			onMutationEnd(created.ok ? created.value.revision : undefined);
 
 			if (!created.ok || !created.value.layer_id) {
-				rmSync(dir, {recursive: true, force: true});
+				await rm(dir, {recursive: true, force: true});
 				if (!created.ok) {
 					log.warn(
 						`Popup for ${title} failed to open: ${describeFailure(created.failure)}`,
@@ -440,23 +421,22 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 							}
 						}
 
-						await new Promise(resolve => {
-							setTimeout(resolve, 100);
-						});
+						await Bun.sleep(100);
 					}
 				} finally {
 					unsub?.();
 				}
 
-				if (exitCode === undefined && existsSync(statusPath)) {
-					const parsed = Number(readFileSync(statusPath, 'utf8').trim());
+				if (exitCode === undefined && (await Bun.file(statusPath).exists())) {
+					const text = await Bun.file(statusPath).text();
+					const parsed = Number(text.trim());
 					if (Number.isFinite(parsed)) exitCode = parsed;
 				}
 
 				await closeLayer(layerId);
 				return exitCode;
 			} finally {
-				rmSync(dir, {recursive: true, force: true});
+				await rm(dir, {recursive: true, force: true});
 			}
 		},
 	};

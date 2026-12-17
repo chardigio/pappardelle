@@ -115,7 +115,7 @@ function harness(options: {
 						? (options.answer ?? {kind: 'unrecorded'})
 						: {kind: 'unrecorded'};
 				},
-				log(entry) {
+				async log(entry) {
 					logged.push(entry);
 				},
 				now: () => new Date(clock),

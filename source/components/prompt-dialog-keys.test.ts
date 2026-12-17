@@ -13,6 +13,7 @@ import {teardown} from '../../test/helpers/teardown.ts';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
 import {skillRoots, skillSnapshot} from '../skill-completion.ts';
+import {readConfig} from '../config.ts';
 import PromptDialog from './PromptDialog.tsx';
 
 // The dialog reads its profiles and skills from the repository it runs in,
@@ -58,6 +59,7 @@ async function renderDialog() {
 	const submitted: Array<[string, string | null]> = [];
 	const view = await render(
 		React.createElement(PromptDialog, {
+			configLoad: await readConfig(),
 			onSubmit(prompt, profileName) {
 				submitted.push([prompt, profileName]);
 			},

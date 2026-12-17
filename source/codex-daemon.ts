@@ -5,15 +5,12 @@
 // `developer_instructions` override; the rules then reach it through the
 // worktree's project config, which install-agent-rules.sh writes.
 
-import {execFile} from 'node:child_process';
-import {readFileSync} from 'node:fs';
 import path from 'node:path';
-import {promisify} from 'node:util';
 import {codexControlSocket} from './codex-app-server.ts';
 import {quoteLaunchValue, unwrapCommand} from './config-launch-flags.ts';
 import {createLogger} from './logger.ts';
+import {processFailure, runProcess, succeeded} from './subprocess.ts';
 
-const execFileAsync = promisify(execFile);
 const log = createLogger('codex-daemon');
 
 /** Starting cold, the daemon installs itself first, which takes a few seconds. */
@@ -23,10 +20,10 @@ export const DAEMON_START_TIMEOUT_MS = 15_000;
 export const CODEX_RULES_MARKER =
 	"# Pappardelle's companion rules for this space's Codex, rewritten at each launch.";
 
-function projectConfigIsOurs(worktree: string): boolean {
+async function projectConfigIsOurs(worktree: string): Promise<boolean> {
 	let text: string;
 	try {
-		text = readFileSync(path.join(worktree, '.codex', 'config.toml'), 'utf8');
+		text = await Bun.file(path.join(worktree, '.codex', 'config.toml')).text();
 	} catch {
 		return true;
 	}
@@ -50,23 +47,21 @@ export async function codexRemoteArgs(
 	const unwrapped = unwrapCommand(command);
 	if (!unwrapped) return '';
 	const daemonEnv = {...env, ...unwrapped.env};
-	if (!projectConfigIsOurs(worktree)) {
+	if (!(await projectConfigIsOurs(worktree))) {
 		log.info(
 			`${worktree}/.codex/config.toml isn't Pappardelle's, so Codex runs without its daemon there`,
 		);
 		return '';
 	}
 
-	try {
-		await execFileAsync(unwrapped.word, ['app-server', 'daemon', 'start'], {
-			cwd: worktree,
-			env: daemonEnv,
-			timeout: timeoutMs,
-		});
-	} catch (error) {
+	const started = await runProcess(
+		unwrapped.word,
+		['app-server', 'daemon', 'start'],
+		{cwd: worktree, env: daemonEnv, timeoutMs},
+	);
+	if (!succeeded(started)) {
 		log.warn(
-			"Codex's app-server daemon didn't start, so Codex runs in-process and its prompts are read from the screen",
-			error instanceof Error ? error : undefined,
+			`Codex's app-server daemon didn't start (${processFailure(started)}), so Codex runs in-process and its prompts are read from the screen`,
 		);
 		return '';
 	}

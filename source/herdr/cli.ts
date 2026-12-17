@@ -8,7 +8,7 @@
 // with no window open prints a plain line and exits 2. Commands that only
 // acknowledge print nothing at all.
 
-import {execFile} from 'node:child_process';
+import {commandFailedMessage, runProcess} from '../subprocess.ts';
 import {
 	failed,
 	reportedFailure,
@@ -50,12 +50,6 @@ export type CliOptions = {
 	executable?: string;
 };
 
-type Finished =
-	| {kind: 'exited'; code: number; stdout: string; stderr: string}
-	| {kind: 'timed-out'}
-	| {kind: 'not-installed'}
-	| {kind: 'spawn-failed'; message: string};
-
 export async function runJsonCli(
 	binary: CliBinary,
 	args: readonly string[],
@@ -63,8 +57,10 @@ export async function runJsonCli(
 ): Promise<HerdrResult<CliOutput>> {
 	const source = SOURCES[binary];
 	const call = `${binary} ${args.slice(0, 2).join(' ')}`.trim();
-	const finished = await execute(options.executable ?? binary, args, {
+	const executable = options.executable ?? binary;
+	const finished = await runProcess(executable, args, {
 		timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUTS[binary],
+		maxOutputBytes: CLI_MAX_BUFFER,
 		env: options.env,
 	});
 
@@ -75,7 +71,7 @@ export async function runJsonCli(
 			);
 		}
 
-		case 'not-installed': {
+		case 'not-found': {
 			return failed(
 				binary === 'hc'
 					? reportedFailure({
@@ -94,8 +90,17 @@ export async function runJsonCli(
 			);
 		}
 
+		case 'signaled':
+		case 'output-too-large':
 		case 'spawn-failed': {
-			return failed(transportFailure(source, call, 'spawn', finished.message));
+			return failed(
+				transportFailure(
+					source,
+					call,
+					'spawn',
+					commandFailedMessage(executable, args, finished),
+				),
+			);
 		}
 
 		case 'exited': {
@@ -178,43 +183,4 @@ function parseDocument(output: string): unknown {
 	}
 
 	return null;
-}
-
-async function execute(
-	executable: string,
-	args: readonly string[],
-	options: {timeoutMs: number; env: NodeJS.ProcessEnv | undefined},
-): Promise<Finished> {
-	return new Promise(resolve => {
-		execFile(
-			executable,
-			[...args],
-			{
-				timeout: options.timeoutMs,
-				maxBuffer: CLI_MAX_BUFFER,
-				encoding: 'utf8',
-				env: options.env,
-			},
-			(error, stdout, stderr) => {
-				if (!error) {
-					resolve({kind: 'exited', code: 0, stdout, stderr});
-					return;
-				}
-
-				const shaped = error as NodeJS.ErrnoException & {
-					killed?: boolean;
-					code?: number | string;
-				};
-				if (shaped.code === 'ENOENT') {
-					resolve({kind: 'not-installed'});
-				} else if (shaped.killed) {
-					resolve({kind: 'timed-out'});
-				} else if (typeof shaped.code === 'number') {
-					resolve({kind: 'exited', code: shaped.code, stdout, stderr});
-				} else {
-					resolve({kind: 'spawn-failed', message: error.message});
-				}
-			},
-		);
-	});
 }

@@ -1,4 +1,3 @@
-import {randomUUID} from 'node:crypto';
 import {createLogger} from './logger.ts';
 
 type Stage =
@@ -70,7 +69,7 @@ const schedule: Schedule = (callback, ms) => {
 
 /** Startup-only records; no commands, paths, prompts or environment payloads. */
 export class StartupTrace {
-	readonly launchId = randomUUID();
+	readonly launchId = crypto.randomUUID();
 	private nextId = 0;
 	private records = 0;
 	private readonly active = new Set<number>();

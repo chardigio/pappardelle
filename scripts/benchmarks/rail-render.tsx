@@ -1,4 +1,3 @@
-/* eslint-disable no-bitwise -- frameWork.fullPathReasons is a bit field. */
 /**
  * What the rail costs to render: 40 real rows in the rail's frame, one working
  * (spinner) and one blocked (blink), measured in a real terminal through
@@ -8,15 +7,7 @@
  *   [--blink-ms 6000] [--output benchmark-results/rail-render.jsonl]
  *   [--checkout <other checkout>]
  */
-import {
-	copyFile,
-	mkdir,
-	mkdtemp,
-	rm,
-	unlink,
-	writeFile,
-} from 'node:fs/promises';
-import {existsSync, readFileSync} from 'node:fs';
+import {mkdir, mkdtemp, rm, unlink} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
@@ -382,10 +373,22 @@ type RunRecord = ChildRecord & {
 	keysWritten: number;
 };
 
-function git(cwd: string, ...args: string[]): string {
-	return Bun.spawnSync(['git', ...args], {cwd})
-		.stdout.toString()
-		.trim();
+// Imported when called: the fixture is copied into older checkouts and loads
+// their source/, whose subprocess.ts may not have these.
+async function subprocess() {
+	return import('../../source/subprocess.ts');
+}
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+	const {processFailure, startProcess} = await subprocess();
+	const child = startProcess('git', args, {
+		cwd,
+		stdout: 'pipe',
+		stderr: 'inherit',
+	});
+	if (child.kind !== 'started') throw new Error(processFailure(child));
+	const output = await new Response(child.process.stdout).text();
+	return output.trim();
 }
 
 const childEnvironmentKeys = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE'];
@@ -411,9 +414,10 @@ async function runOnce(
 	let keysWritten = 0;
 	let keyTimer: ReturnType<typeof setInterval> | undefined;
 	const records: Array<Promise<RunRecord>> = [];
-	const child = Bun.spawn(
+	const {processFailure, startProcess} = await subprocess();
+	const started = startProcess(
+		process.execPath,
 		[
-			process.execPath,
 			target.fixture,
 			'--child',
 			variant,
@@ -432,7 +436,8 @@ async function runOnce(
 					bytes += data.length;
 				},
 			},
-			ipc(message: ChildMessage) {
+			ipc(received) {
+				const message = received as ChildMessage;
 				if (message.type === 'phase-start') {
 					phaseBytesFrom = bytes;
 					keysWritten = 0;
@@ -474,6 +479,8 @@ async function runOnce(
 			},
 		},
 	);
+	if (started.kind !== 'started') throw new Error(processFailure(started));
+	const child = started.process;
 	const limitMs =
 		WARMUP_MS +
 		phases.reduce((sum, phase) => sum + phaseDuration(phase) + SETTLE_MS, 0) +
@@ -714,21 +721,20 @@ function table(summaries: Summary[]): string {
 	return lines.join('\n');
 }
 
-function cpuModel(): string | undefined {
-	if (existsSync('/proc/cpuinfo')) {
-		const line = readFileSync('/proc/cpuinfo', 'utf8')
-			.split('\n')
-			.find(entry => entry.startsWith('model name'));
-		if (line) return line.split(':')[1]?.trim();
-	}
-
-	return os.cpus()[0]?.model;
+async function cpuModel(): Promise<string | undefined> {
+	const cpuinfo = await Bun.file('/proc/cpuinfo')
+		.text()
+		.catch(() => '');
+	const line = cpuinfo
+		.split('\n')
+		.find(entry => entry.startsWith('model name'));
+	return line?.split(':')[1]?.trim() ?? os.cpus()[0]?.model;
 }
 
 async function runParent() {
 	const here = path.resolve(import.meta.dirname, '../..');
 	const targets: Target[] = [
-		{commit: git(here, 'rev-parse', 'HEAD'), fixture: import.meta.path},
+		{commit: await git(here, 'rev-parse', 'HEAD'), fixture: import.meta.path},
 	];
 	let copied: string | undefined;
 	if (options.checkout) {
@@ -736,18 +742,24 @@ async function runParent() {
 		// that checkout's components and its React.
 		const checkout = path.resolve(options.checkout);
 		copied = path.join(checkout, 'scripts/benchmarks', FIXTURE_NAME);
-		if (existsSync(copied)) throw new Error(`${copied} already exists`);
-		targets.push({commit: git(checkout, 'rev-parse', 'HEAD'), fixture: copied});
+		if (await Bun.file(copied).exists())
+			throw new Error(`${copied} already exists`);
+		targets.push({
+			commit: await git(checkout, 'rev-parse', 'HEAD'),
+			fixture: copied,
+		});
 	}
 
 	const home = await mkdtemp(path.join(os.tmpdir(), 'rail-render-'));
 	try {
-		if (copied) await copyFile(import.meta.path, copied);
+		if (copied) {
+			await Bun.write(copied, Bun.file(import.meta.path), {createPath: false});
+		}
 		const runs = Number(options.runs);
 		const environment = {
 			type: 'environment',
 			os: `${os.type()} ${os.release()}`,
-			cpu: cpuModel(),
+			cpu: await cpuModel(),
 			logicalCpus: os.cpus().length,
 			bun: Bun.version,
 			terminal: `PTY ${COLUMNS}x${ROWS} TERM=xterm-256color`,
@@ -774,11 +786,12 @@ async function runParent() {
 
 		const summaries = summarize(records);
 		await mkdir(path.dirname(path.resolve(options.output)), {recursive: true});
-		await writeFile(
+		await Bun.write(
 			options.output,
 			[environment, ...records, ...summaries]
 				.map(line => JSON.stringify(line))
 				.join('\n') + '\n',
+			{createPath: false},
 		);
 		console.log(table(summaries));
 		check(records);

@@ -33,7 +33,7 @@ export type ApprovalPolicy = {
 	scratchpad: string;
 	/** origin's default branch, which pushes never reach without the chef. */
 	defaultBranch: string | null;
-	realpath: (target: string) => string;
+	realpath: (target: string) => Promise<string>;
 };
 
 const approve: ApprovalVerdict = {kind: 'approve'};
@@ -574,21 +574,19 @@ const SET_BY_BUILTIN = [
 	/\bfor\s+([A-Za-z_]\w*)/g,
 ];
 
-function isSpaceValue(
+async function isSpaceValue(
 	match: RegExpMatchArray,
 	policy: ApprovalPolicy,
-): boolean {
+): Promise<boolean> {
 	const value = unquote(match[3]!);
 	// Only the bare directory mktemp just made: nothing run beside it in
 	// the subshell.
 	const freshDir = /^\$\(\s*mktemp(?:\s+[^\s;&|$`()]+)*\s*\)$/.test(value);
+	if (match[2]) return false;
+	if (freshDir) return true;
 	// An unquoted $D splits on whitespace, so "/tmp/q-a /home" is two targets.
 	return (
-		!match[2] &&
-		(freshDir ||
-			(!/\s/.test(value) &&
-				value.startsWith('/') &&
-				placeOf(value, policy).kind === 'approve'))
+		!/\s/.test(value) && value.startsWith('/') && approvedPlace(value, policy)
 	);
 }
 
@@ -596,18 +594,18 @@ function isSpaceValue(
  * Variables set to a fresh temp dir or a path inside the space in `before`,
  * the text ahead of the rm, and nowhere else in `command`.
  */
-function spaceVariables(
+async function spaceVariables(
 	command: string,
 	before: string,
 	policy: ApprovalPolicy,
-): Set<string> {
+): Promise<Set<string>> {
 	const inside = new Set<string>();
 	// eval 'D'=/home or a sourced file can set anything.
 	if (/(?:^|[\s;&|(])(?:eval|source|\.)(?=\s)/.test(command)) return inside;
 	const elsewhere = new Set<string>();
 	for (const statement of before.matchAll(ASSIGNMENT_STATEMENT)) {
 		for (const match of statement[1]!.matchAll(ANY_ASSIGNMENT)) {
-			(isSpaceValue(match, policy) ? inside : elsewhere).add(match[1]!);
+			((await isSpaceValue(match, policy)) ? inside : elsewhere).add(match[1]!);
 		}
 	}
 
@@ -615,7 +613,7 @@ function spaceVariables(
 	// statement of its own still changes the variable. The whole command is
 	// read, since a loop or function can run a later assignment before the rm.
 	for (const match of command.matchAll(ANY_ASSIGNMENT)) {
-		if (!isSpaceValue(match, policy)) elsewhere.add(match[1]!);
+		if (!(await isSpaceValue(match, policy))) elsewhere.add(match[1]!);
 	}
 
 	for (const pattern of SET_BY_BUILTIN) {
@@ -648,11 +646,11 @@ function mayClimb(target: string): boolean {
  * component is left as written unless `followLast`: rm of a symlink removes
  * the link, not what it points at.
  */
-function resolveReal(
+async function resolveReal(
 	target: string,
 	policy: ApprovalPolicy,
 	followLast = true,
-): string {
+): Promise<string> {
 	const tail: string[] = [];
 	let current = path.posix.normalize(target).replace(/(?<=.)\/+$/, '');
 	if (!followLast && current !== '/') {
@@ -662,7 +660,7 @@ function resolveReal(
 
 	for (;;) {
 		try {
-			return path.posix.join(policy.realpath(current), ...tail);
+			return path.posix.join(await policy.realpath(current), ...tail);
 		} catch {
 			if (current === '/') return path.posix.join('/', ...tail);
 			tail.unshift(path.posix.basename(current));
@@ -697,25 +695,33 @@ export function isAgentConfig(relative: string): boolean {
 	);
 }
 
+async function approvedPlace(
+	target: string,
+	policy: ApprovalPolicy,
+): Promise<boolean> {
+	const verdict = await placeOf(target, policy);
+	return verdict.kind === 'approve';
+}
+
 /**
  * Whether an absolute path is inside the space, or why not. A glob in its
  * last component is matched as a name, which holds for a glob that could
  * reach anything under a temp directory. Reading agent configuration is
  * fine; only writing it changes what agents may do.
  */
-export function placeOf(
+export async function placeOf(
 	target: string,
 	policy: ApprovalPolicy,
 	{
 		followLast = true,
 		reading = false,
 	}: {followLast?: boolean; reading?: boolean} = {},
-): ApprovalVerdict {
+): Promise<ApprovalVerdict> {
 	if (!target.startsWith('/')) return hold(`${target} is not an absolute path`);
 	if (mayClimb(target)) return hold(`${target} may climb out of its directory`);
-	const real = resolveReal(target, policy, followLast);
+	const real = await resolveReal(target, policy, followLast);
 	if (policy.worktree) {
-		const relative = below(real, resolveReal(policy.worktree, policy));
+		const relative = below(real, await resolveReal(policy.worktree, policy));
 		if (relative !== null) {
 			return isAgentConfig(relative) && !reading
 				? hold(`${target} is agent configuration`)
@@ -724,16 +730,13 @@ export function placeOf(
 	}
 
 	for (const root of policy.roots) {
-		const relative = below(real, resolveReal(root, policy));
+		const relative = below(real, await resolveReal(root, policy));
 		if (relative === null) continue;
-		if (
-			policy.reserved.some(prefix =>
-				real.startsWith(resolveReal(prefix, policy)),
-			)
-		)
-			return hold(`${target} holds the user's sockets`);
+		for (const prefix of policy.reserved)
+			if (real.startsWith(await resolveReal(prefix, policy)))
+				return hold(`${target} holds the user's sockets`);
 		for (const shared of policy.shared) {
-			const realShared = resolveReal(shared, policy);
+			const realShared = await resolveReal(shared, policy);
 			if (real === realShared)
 				return hold(`${target} holds every space's scratch`);
 			const within = below(real, realShared);
@@ -758,11 +761,11 @@ export function placeOf(
 // on its real path, since a link under /tmp/q-* can lead to the user's own
 // server. qkill isn't trusted by name: it globs for sockets, which this can't
 // follow.
-function isolatedTmux(
+async function isolatedTmux(
 	words: string[],
 	acts: (word: string) => boolean,
 	policy: ApprovalPolicy,
-): boolean {
+): Promise<boolean> {
 	const [program = '', ...args] = words;
 	// tmux takes the last -S or -L, so one after qtmux's own leaves the q- dir.
 	// A name such as x/.. would put the socket directory at /tmp itself.
@@ -784,13 +787,18 @@ function isolatedTmux(
 	const socketPath = unquote(args[socket + 1] ?? '');
 	if (socket === -1 || !socketPath.startsWith('/') || mayClimb(socketPath))
 		return false;
-	const real = resolveReal(socketPath, policy);
-	return policy.roots.some(root => {
-		const relative = below(real, resolveReal(root, policy));
-		return (
-			relative !== null && relative.startsWith('q-') && relative.includes('/')
-		);
-	});
+	const real = await resolveReal(socketPath, policy);
+	for (const root of policy.roots) {
+		const relative = below(real, await resolveReal(root, policy));
+		if (
+			relative !== null &&
+			relative.startsWith('q-') &&
+			relative.includes('/')
+		)
+			return true;
+	}
+
+	return false;
 }
 
 // Characters a bare word may hold and still be read here. Anything else
@@ -886,12 +894,12 @@ function targetPaths(target: Target, scope: Scope): string[] | null {
 	);
 }
 
-function checkTargets(
+async function checkTargets(
 	words: string[],
 	scope: Scope,
 	policy: ApprovalPolicy,
 	what: string,
-): ApprovalVerdict {
+): Promise<ApprovalVerdict> {
 	for (const word of words) {
 		const target = readTarget(word);
 		const paths = target && targetPaths(target, scope);
@@ -911,7 +919,7 @@ function checkTargets(
 				`${what} of ${unquote(word)}, a glob that can pass through a link`,
 			);
 		for (const target of paths) {
-			const place = placeOf(target, policy, {followLast});
+			const place = await placeOf(target, policy, {followLast});
 			if (place.kind === 'hold') return hold(`${what}: ${place.reason}`);
 		}
 	}
@@ -977,12 +985,12 @@ const EDITS_IN_PLACE = new Set(['sed', 'perl']);
  * redirect resolved against the tracked directory or a program that writes
  * its arguments, or null.
  */
-function writesAgentConfig(
+async function writesAgentConfig(
 	words: string[],
 	program: string,
 	cwd: string | null,
 	policy: ApprovalPolicy,
-): string | null {
+): Promise<string | null> {
 	if (!policy.worktree) return null;
 	const targets: string[] = [];
 	for (const [index, word] of words.entries()) {
@@ -1043,9 +1051,9 @@ function writesAgentConfig(
 
 		const absolute = path.posix.resolve(cwd ?? '/', target);
 		// Through a link such as c -> .claude, the real path is what's written.
-		for (const where of [absolute, resolveReal(absolute, policy)]) {
+		for (const where of [absolute, await resolveReal(absolute, policy)]) {
 			const relative =
-				below(where, resolveReal(policy.worktree, policy)) ??
+				below(where, await resolveReal(policy.worktree, policy)) ??
 				below(where, policy.worktree);
 			if (relative !== null && isAgentConfig(relative))
 				return `it writes ${target}, agent configuration`;
@@ -1068,11 +1076,11 @@ const CHANGES_DIRECTORY =
  * `startDir` is where the command runs, the worktree unless given: Codex's
  * shell tool takes a directory per call that its prompt doesn't show.
  */
-export function checkApproval(
+export async function checkApproval(
 	command: string,
 	policy: ApprovalPolicy,
 	{startDir = policy.worktree}: {startDir?: string | null} = {},
-): ApprovalVerdict {
+): Promise<ApprovalVerdict> {
 	// An empty box or a layout the screen parser doesn't know reads as no
 	// command, and the model check has nothing to judge either.
 	if (command.trim() === '') return hold('no command to read');
@@ -1087,7 +1095,7 @@ export function checkApproval(
 		// A case pattern's ) reads as the end of the $(…).
 		if (/\bcase\b/.test(inner))
 			return hold('a case inside $(…) hides where the command ends');
-		const verdict = checkApproval(inner, policy, {
+		const verdict = await checkApproval(inner, policy, {
 			// Where a cd has taken the shell by then isn't followed here.
 			startDir: CHANGES_DIRECTORY.test(text) ? null : startDir,
 		});
@@ -1129,7 +1137,7 @@ export function checkApproval(
 				"qkill kills every tmux server its glob finds, which can be the user's through a link",
 			);
 		const kill = KILL.exec(segment);
-		if (kill && !isolatedTmux(words, word => KILL.test(word), policy))
+		if (kill && !(await isolatedTmux(words, word => KILL.test(word), policy)))
 			return hold(`${kill[0]} outside an isolated socket`);
 		const tmux = ['tmux', 'qtmux', 'qenv'].includes(words[0] ?? '');
 		// These run a shell command, or a config file of commands, which can
@@ -1146,7 +1154,7 @@ export function checkApproval(
 		if (
 			tmux &&
 			words.some(word => TYPES_INTO.test(word)) &&
-			!isolatedTmux(words, word => TYPES_INTO.test(word), policy)
+			!(await isolatedTmux(words, word => TYPES_INTO.test(word), policy))
 		)
 			return hold('typing into a tmux pane outside an isolated socket');
 
@@ -1202,7 +1210,7 @@ export function checkApproval(
 				(!raw[at]!.startsWith("'") && /\$\(|`|<\(/.test(body))
 			)
 				return hold(`${program} -c runs a script made by another command`);
-			const inner = checkApproval(body, policy, {startDir: cwd});
+			const inner = await checkApproval(body, policy, {startDir: cwd});
 			if (inner.kind === 'hold') return inner;
 		}
 
@@ -1219,7 +1227,7 @@ export function checkApproval(
 			.map(word => /^(?:-S|--split-string=)(.+)$/.exec(bare(word))?.[1])
 			.find(Boolean);
 		if (bare(words[0] ?? '') === 'env' && split) {
-			const inner = checkApproval(split, policy, {startDir: cwd});
+			const inner = await checkApproval(split, policy, {startDir: cwd});
 			if (inner.kind === 'hold') return inner;
 		}
 
@@ -1237,7 +1245,7 @@ export function checkApproval(
 			return hold('it moves a branch on GitHub directly');
 
 		const scope: Scope = {
-			inside: spaceVariables(text, before, policy),
+			inside: await spaceVariables(text, before, policy),
 			prefixed,
 			cwd:
 				movesDir ||
@@ -1252,7 +1260,7 @@ export function checkApproval(
 			program === 'git' ? gitSubcommand(args.map(word => bare(word))) : [];
 		if (SHARED_GIT[sub]?.has(action))
 			return hold(`git ${sub} ${action} reaches state every space shares`);
-		const written = writesAgentConfig(raw, program, scope.cwd, policy);
+		const written = await writesAgentConfig(raw, program, scope.cwd, policy);
 		if (written) return hold(written);
 		const deletes =
 			DELETES.has(program) || (program === 'gio' && raw[1] === 'trash');
@@ -1278,13 +1286,13 @@ export function checkApproval(
 			// rm -rf with its target on the next screen line reads as no target.
 			if (targets.length === 0)
 				return hold(`${program} with no target on its line`);
-			const verdict = checkTargets(targets, scope, policy, program);
+			const verdict = await checkTargets(targets, scope, policy, program);
 			if (verdict.kind === 'hold') return verdict;
 		}
 
 		const starts = program === 'find' ? findDeleteStarts(raw) : null;
 		if (starts) {
-			const verdict = checkTargets(starts, scope, policy, 'find -delete');
+			const verdict = await checkTargets(starts, scope, policy, 'find -delete');
 			if (verdict.kind === 'hold') return verdict;
 		}
 
@@ -1304,7 +1312,7 @@ export function checkApproval(
 				!['|', '||', '&'].includes(next ?? '') &&
 				paths?.length === 1 &&
 				// Into agent config too, so a write from there is still placed.
-				(placeOf(paths[0]!, policy).kind === 'approve' ||
+				((await approvedPlace(paths[0]!, policy)) ||
 					(policy.worktree !== null &&
 						below(path.posix.normalize(paths[0]!), policy.worktree) !== null))
 					? path.posix.normalize(paths[0]!)

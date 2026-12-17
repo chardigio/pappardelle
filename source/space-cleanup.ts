@@ -13,8 +13,8 @@ export async function forgetClosedSpace(
 	repo: string,
 	key: string,
 ): Promise<void> {
-	removeResumeFiles(daos.stateDir, repo, key);
 	await Promise.all([
+		removeResumeFiles(daos.stateDir, repo, key),
 		daos.programStatus.remove(key),
 		daos.resumeRecords.remove(key),
 	]);

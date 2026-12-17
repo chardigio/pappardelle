@@ -2,7 +2,7 @@ import {test, expect} from 'bun:test';
 import {press} from '../../test/helpers/key-press.ts';
 import {
 	parseConfirmDialogInput,
-	isThenable,
+	isPromise,
 	runConfirmSafely,
 } from './confirm-dialog-input.ts';
 
@@ -58,26 +58,17 @@ test('parseConfirmDialogInput: every input is ignored while processing', () => {
 	expect(parseConfirmDialogInput(press('a'), true)).toBe('ignore');
 });
 
-test('isThenable: detects native Promise', () => {
-	expect(isThenable(Promise.resolve())).toBe(true);
-	expect(isThenable(new Promise(() => {}))).toBe(true);
+test('isPromise: detects native Promise', () => {
+	expect(isPromise(Promise.resolve())).toBe(true);
+	expect(isPromise(new Promise(() => {}))).toBe(true);
 });
 
-test('isThenable: detects custom thenable', () => {
-	// eslint-disable-next-line unicorn/no-thenable, object-shorthand
-	const customThenable = {then: function () {}};
-	expect(isThenable(customThenable)).toBe(true);
-});
-
-test('isThenable: rejects non-thenables', () => {
-	expect(isThenable(undefined)).toBe(false);
-	expect(isThenable(null)).toBe(false);
-	expect(isThenable(42)).toBe(false);
-	expect(isThenable('promise')).toBe(false);
-	expect(isThenable({})).toBe(false);
-	// eslint-disable-next-line unicorn/no-thenable
-	const notThenable: Record<string, unknown> = {then: 'not a function'};
-	expect(isThenable(notThenable)).toBe(false);
+test('isPromise: rejects what is not a promise', () => {
+	expect(isPromise(undefined)).toBe(false);
+	expect(isPromise(null)).toBe(false);
+	expect(isPromise(42)).toBe(false);
+	expect(isPromise('promise')).toBe(false);
+	expect(isPromise({})).toBe(false);
 });
 
 test('runConfirmSafely: returns sync void unchanged', () => {
@@ -92,7 +83,7 @@ test('runConfirmSafely: returns sync void unchanged', () => {
 test('runConfirmSafely: returns the original promise', () => {
 	const promise = Promise.resolve();
 	const result = runConfirmSafely(async () => promise);
-	expect(isThenable(result)).toBe(true);
+	expect(isPromise(result)).toBe(true);
 });
 
 test('runConfirmSafely: swallows a rejected promise without crashing the process', async () => {

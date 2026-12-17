@@ -149,8 +149,17 @@ export type CurrentSpace =
 
 /** Runs a space's programs and answers for them. Needs no screen. */
 export type TerminalRuntime = {
-	ensureAgent(space: SpaceRef, start: StartPolicy): Promise<EnsureOutcome>;
-	ensureCompanion(space: SpaceRef, start: StartPolicy): Promise<EnsureOutcome>;
+	/** `signal` ends a wait for another process starting the same program, which a selection that moved on no longer needs. */
+	ensureAgent(
+		space: SpaceRef,
+		start: StartPolicy,
+		signal?: AbortSignal,
+	): Promise<EnsureOutcome>;
+	ensureCompanion(
+		space: SpaceRef,
+		start: StartPolicy,
+		signal?: AbortSignal,
+	): Promise<EnsureOutcome>;
 	/** Splits, then companion, then agent. */
 	kill(space: SpaceRef): Promise<KillOutcome>;
 	/** Spaces of `repo` with an agent or companion running. */
@@ -160,7 +169,7 @@ export type TerminalRuntime = {
 	/** After `settle`: `keep` holds every key whose programs must survive. */
 	reap(repo: string, keep: ReadonlySet<string>): Promise<MaintenanceOutcome>;
 	/** Spaces of `repo` a restart of the runtime took down, to start again; each is given once. */
-	takeRestoredSpaces?(repo: string): readonly string[];
+	takeRestoredSpaces?(repo: string): Promise<readonly string[]>;
 	capture(space: SpaceRef, lines: number): Promise<Capture>;
 	/** Env a detached `pappardelle` (timers) needs to reach this runtime. */
 	detachedEnv(): Readonly<Record<string, string>>;
@@ -345,6 +354,8 @@ export type ShowRequest = {
 	/** The agent viewer's title when the space is shown without starting anything. */
 	label?: string;
 	signal?: AbortSignal;
+	/** Awaited once the space's programs run and before any viewer changes, so what the viewers showed while they started lands first. */
+	started?: () => Promise<void>;
 };
 export type ShowOutcome =
 	| {kind: 'shown'}

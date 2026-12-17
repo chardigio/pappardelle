@@ -4,6 +4,7 @@
 
 import type {RailTools} from './backend-port.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
+import {tmuxFailure} from './tmux-result.ts';
 
 export type TmuxRailToolsDeps = {
 	/** The user's own tmux server, where the rails' sessions are. */
@@ -53,10 +54,10 @@ export function tmuxRailTools(deps: TmuxRailToolsDeps): RailTools {
 
 		async panes() {
 			const result = deps.server(['list-panes', '-a', '-F', PANE_FIELDS]);
-			if (result.error || result.status !== 0) {
+			if (result.status !== 0) {
 				return {
 					kind: 'failed',
-					reason: `tmux list-panes failed: ${result.stderr?.trim() ?? result.error?.message}`,
+					reason: `tmux list-panes failed: ${tmuxFailure(result)}`,
 				};
 			}
 

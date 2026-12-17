@@ -10,9 +10,7 @@ import {
 } from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from '../source/deep-equal.ts';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
@@ -42,13 +40,14 @@ import {
 	type ProgramStatusDao,
 	type StatusTmuxRunner,
 } from '../source/program-status-monitor.ts';
+import {tmuxStdout} from '../source/tmux-result.ts';
 import {tmuxRuntime} from '../source/tmux-runtime.ts';
 import type {ProgramStatusInfo} from '../source/program-status.ts';
 import type {SpaceData} from '../source/types.ts';
 
 requireTmuxGuard();
 
-export const projectRoot = fileURLToPath(new URL('..', import.meta.url));
+export const projectRoot = path.join(import.meta.dir, '../');
 
 export async function untilSeen<T>(
 	read: () => T | Promise<T>,
@@ -120,7 +119,7 @@ export class StatusHarness {
 		}
 		mkdirSync(this.stateDir, {recursive: true});
 		this.statusServer = createStatusServer();
-		this.statusServer.server.listen(this.statusSocket);
+		this.statusServer.listen(this.statusSocket);
 
 		this.daosFor = stateDaosByRepo({stateDir: this.stateDir});
 		this.claudeStatus = this.daosFor('status-harness').claudeStatus;
@@ -162,10 +161,14 @@ export class StatusHarness {
 	}
 
 	/** `-f /dev/null` keeps the developer's tmux config out of the server it starts. */
-	async tmux(args: string[]) {
+	async tmuxCall(args: string[]) {
 		return runStatusTmux(
 			statusTmuxArgs(['-f', '/dev/null', ...args], this.socket),
 		);
+	}
+
+	async tmux(args: string[]) {
+		return tmuxStdout(args, await this.tmuxCall(args));
 	}
 
 	async type(session: string, text: string) {
@@ -362,7 +365,7 @@ export class StatusHarness {
 			await this.tmux(['kill-server']);
 		} catch {}
 		if (repo && key) await this.programStatus(repo).remove(key);
-		await delay(200);
+		await Bun.sleep(200);
 		const left = this.statusFiles();
 		if (left.length > 0) {
 			console.error(`FAIL status files left: ${left.join(', ')}`);
@@ -376,7 +379,7 @@ export class StatusHarness {
 		closeStateDb(path.join(this.stateDir, 'state.db'));
 		this.daosFor('status-harness').disconnectStatusDaemon();
 		this.statusServer.disconnectAll();
-		this.statusServer.server.close();
+		this.statusServer.close();
 		if (!process.argv.includes('--keep'))
 			rmSync(this.root, {recursive: true, force: true});
 	}

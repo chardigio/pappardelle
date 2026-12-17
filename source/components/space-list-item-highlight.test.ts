@@ -52,7 +52,6 @@ test('a selected row is one inverse bar from edge to edge, icons included', asyn
 	for (const layout of ['single_line', 'two_line'] as const) {
 		for (const spans of await rowSpans(false, layout)) {
 			const covered = spans
-				// eslint-disable-next-line no-bitwise
 				.filter(span => (span.attributes & TextAttributes.INVERSE) !== 0)
 				.reduce((sum, span) => sum + span.width, 0);
 			expect(covered, `layout ${layout}`).toBe(WIDTH);
@@ -79,7 +78,6 @@ test('a selected main worktree row with no title is still one bar', async () => 
 
 	for (const {spans} of lines) {
 		const covered = spans
-			// eslint-disable-next-line no-bitwise
 			.filter(span => (span.attributes & TextAttributes.INVERSE) !== 0)
 			.reduce((sum, span) => sum + span.width, 0);
 		expect(covered).toBe(WIDTH);

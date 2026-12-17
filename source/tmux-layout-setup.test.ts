@@ -20,8 +20,11 @@ import {
 	statusResyncChannel,
 	terminalFocusChannel,
 	watchStatusResync,
+	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {closeTuiLayout} from './tui-sessions.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 
@@ -30,19 +33,21 @@ const exec = promisify(execFile);
 async function isolatedPane(width: number) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-setup-'));
 	const socket = path.join(dir, 'outer');
-	const run = async (args: string[]) => {
-		const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-			env: {...process.env, TMUX: ''},
-			timeout: 5000,
-		});
-		return stdout.trim();
-	};
+	const tmuxRun: AsyncTmuxRunner = async args =>
+		tmuxResult(
+			await runProcess('tmux', ['-S', socket, ...args], {
+				env: {...process.env, TMUX: ''},
+				timeoutMs: 5000,
+			}),
+		);
+	const run = async (args: string[]) =>
+		tmuxStdout(args, await tmuxRun(args)).trim();
 	const saved = {
 		TMUX: process.env['TMUX'],
 		TMUX_PANE: process.env['TMUX_PANE'],
 		TMUX_TMPDIR: process.env['TMUX_TMPDIR'],
 	};
-	testTmuxState();
+	await testTmuxState();
 	teardown(async () => {
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) Reflect.deleteProperty(process.env, name);
@@ -77,7 +82,7 @@ async function isolatedPane(width: number) {
 	process.env['TMUX_PANE'] = listPaneId;
 	// The inner socket is addressed by name, which resolves under this directory.
 	process.env['TMUX_TMPDIR'] = dir;
-	return {run, listPaneId, tmuxTmpdir: dir};
+	return {run, tmuxRun, listPaneId, tmuxTmpdir: dir};
 }
 
 // Unit tests run without the TUI's control clients, which start the inner
@@ -174,7 +179,7 @@ tmuxTest(
 tmuxTest(
 	"the rail's passthrough and hooks are set with the layout, a client arriving asks for a resync, and both are cleared when it closes in the user's session",
 	async () => {
-		const {run, listPaneId} = await isolatedPane(200);
+		const {run, tmuxRun, listPaneId} = await isolatedPane(200);
 		const layout = await setupPappardellLayout();
 		expect(layout).toBeTruthy();
 		const passthrough = async () =>
@@ -226,7 +231,7 @@ tmuxTest(
 			{what: 'the control-mode client to attach', intervalMs: 50},
 		);
 
-		expect(await readTerminalFocus(listPaneId, run)).toBe(false);
+		expect(await readTerminalFocus(listPaneId, tmuxRun)).toBe(false);
 		await untilValue(
 			() => resyncs,
 			count => count > 0,

@@ -205,3 +205,58 @@ test('a key acts on rows a refresh queued but has not drawn yet', async () => {
 	await view.stdin.write('');
 	expect(view.lastFrame()).toBe('STA-1');
 });
+
+const allSpaces = spaces(['main', 'STA-5', 'STA-4', 'STA-3', 'STA-2', 'STA-1']);
+
+test('a space asked for before the rail lists it is selected once the next refresh lists it', async () => {
+	const rail = await setup();
+	await rail.selection.selectWhenListed('STA-5', async () => {
+		rail.selection.setSpaces(allSpaces);
+	});
+	await until(() => rail.view.lastFrame() === 'STA-5', {
+		what: 'the requested space to be selected',
+	});
+});
+
+test('a space the next refresh leaves out is not selected when a later one lists it', async () => {
+	const rail = await setup();
+	await rail.selection.selectWhenListed('STA-5', async () => {
+		rail.selection.setSpaces(current => [...current]);
+	});
+	await rail.update(() => {
+		rail.selection.setSpaces(allSpaces);
+	});
+	expect(rail.view.lastFrame()).toBe('STA-3');
+	expect(rail.selection.pendingSelection).toBeUndefined();
+});
+
+test('a listed space is selected wherever the user moved the selection', async () => {
+	const rail = await setup();
+	await rail.update(() => {
+		rail.selection.selectSpace('STA-1');
+	});
+	await rail.update(() => {
+		rail.selection.setSpaces(allSpaces);
+		void rail.selection.selectWhenListed('STA-5', async () => {});
+	});
+	expect(rail.view.lastFrame()).toBe('STA-5');
+});
+
+test('a space asked for while the user moves the selection is selected once listed', async () => {
+	const rail = await setup();
+	const refreshed = Promise.withResolvers<void>();
+	const request = rail.selection.selectWhenListed(
+		'STA-5',
+		async () => refreshed.promise,
+	);
+	await rail.update(() => {
+		rail.selection.moveSelection(1);
+	});
+	expect(rail.view.lastFrame()).toBe('STA-2');
+	await rail.update(() => {
+		rail.selection.setSpaces(allSpaces);
+	});
+	refreshed.resolve();
+	await request;
+	expect(rail.view.lastFrame()).toBe('STA-5');
+});

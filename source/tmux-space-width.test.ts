@@ -14,8 +14,12 @@ import {
 	reconcilePaneLayout,
 	setSpaceCompanionDragHandler,
 	setSpaceCompanionWidth,
+	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
+import {answering} from '../test/helpers/process-outcome.ts';
+import {tmuxResult, tmuxStdout} from './tmux-result.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 
@@ -30,15 +34,16 @@ tmuxTest(
 	async () => {
 		const dir = fs.mkdtempSync(`${tmpdir()}/psw-`);
 		const socket = path.join(dir, 's');
-		const run = async (args: string[]) => {
-			const {stdout} = await exec('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeout: 5000,
-			});
-			return stdout;
-		};
+		const tmuxRun: AsyncTmuxRunner = async args =>
+			tmuxResult(
+				await runProcess('tmux', ['-S', socket, ...args], {
+					env: {...process.env, TMUX: ''},
+					timeoutMs: 5000,
+				}),
+			);
+		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		testTmuxState();
+		await testTmuxState();
 		teardown(async () => {
 			setSpaceCompanionDragHandler(null);
 			setSpaceCompanionWidth(null);
@@ -64,7 +69,7 @@ tmuxTest(
 		await run(['set-option', '-g', 'status', 'off']);
 		const paneOutput = await run(['display-message', '-p', '#{pane_id}']);
 		const pane = paneOutput.trim();
-		const rebuilt = await rebuildLayout(pane, '', '', run);
+		const rebuilt = await rebuildLayout(pane, '', '', tmuxRun);
 		const layout = rebuilt?.layout;
 		if (!layout) {
 			expect.unreachable('layout');
@@ -76,21 +81,21 @@ tmuxTest(
 		const drags: Array<[string, number]> = [];
 		setSpaceCompanionDragHandler((key, columns) => drags.push([key, columns]));
 
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		const derived = await width();
 
 		setSpaceCompanionWidth({key: 'A', width: 50});
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await width()).toBe(50);
 
 		setSpaceCompanionWidth(null);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await width()).toBe(derived);
 
 		// A drag on A is A's even when the selection moves to B before the
 		// relayout that notices it finishes.
 		setSpaceCompanionWidth({key: 'A', width: 50});
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		await run(['resize-pane', '-t', companion, '-x', '70']);
 		let switched = false;
 		const switching = async (args: string[]) => {
@@ -102,16 +107,16 @@ tmuxTest(
 			return run(args);
 		};
 
-		await reconcilePaneLayout(layout, false, switching);
+		await reconcilePaneLayout(layout, false, answering(switching));
 		expect(drags).toStrictEqual([['A', 70]]);
 		expect(await width()).toBe(40);
 
 		// With no space width, a drag is the session-wide override, as before.
 		setSpaceCompanionWidth(null);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		await run(['resize-pane', '-t', companion, '-x', '64']);
-		await reconcilePaneLayout(layout, false, run);
-		await reconcilePaneLayout(layout, false, run);
+		await reconcilePaneLayout(layout, false, tmuxRun);
+		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await width()).toBe(64);
 		expect(drags).toStrictEqual([['A', 70]]);
 	},

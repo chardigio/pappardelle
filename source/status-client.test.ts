@@ -1,8 +1,8 @@
 import {execFile} from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
-import {fileURLToPath} from 'node:url';
-import {isDeepStrictEqual, promisify} from 'node:util';
+import {promisify} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
@@ -17,6 +17,7 @@ import {
 } from '../test/helpers/status-daemon.ts';
 import {until} from '../test/helpers/wait.ts';
 import {isPidAlive} from './file-lock.ts';
+import {LineReader} from './line-socket.ts';
 import {
 	STATE_WAIT_MS,
 	StatusClient,
@@ -25,7 +26,6 @@ import {
 	type StatusClientOptions,
 } from './status-client.ts';
 import {
-	LineReader,
 	encodeMessage,
 	parseClientMessage,
 	type ClientMessage,
@@ -33,9 +33,7 @@ import {
 } from './status-protocol.ts';
 
 const execute = promisify(execFile);
-const clientModule = fileURLToPath(
-	new URL('status-client.ts', import.meta.url),
-);
+const clientModule = path.join(import.meta.dir, 'status-client.ts');
 
 const snapshot = (key: string, generation: string) =>
 	snapshotOf({repo: 'repo', key, pane: testPane(generation)}, [], {
@@ -411,6 +409,47 @@ test('a closed client makes no further attempt', async () => {
 	expect(await client.send({type: 'hook', state: hookState('repo-A')})).toBe(
 		'unreachable',
 	);
+});
+
+test('a client closed while it is connecting hangs up once it has connected, and makes no further attempt', async () => {
+	const socketPath = testSocketPath();
+	let received = '';
+	let hungUp = false;
+	const daemon = net.createServer(connection => {
+		connection.setEncoding('utf8');
+		connection.on('data', (text: string) => {
+			received += text;
+		});
+		connection.on('close', () => {
+			hungUp = true;
+		});
+	});
+	await new Promise<void>(resolve => {
+		daemon.listen(socketPath, resolve);
+	});
+	teardown(() => {
+		daemon.close();
+	});
+	const {client, clock} = testClient(socketPath, {repo: 'repo'});
+
+	const ready = client.ready();
+	client.close();
+	await ready;
+
+	await until(() => hungUp, {what: 'the daemon to see the connection close'});
+	expect(received).toBe('');
+	expect(clock.delays()).toStrictEqual([]);
+});
+
+test('a client closed while it is connecting to a socket nobody listens on starts no daemon', async () => {
+	const {client, clock, started} = testClient(testSocketPath(), {start: true});
+
+	const ready = client.ready();
+	client.close();
+	await ready;
+
+	expect(started).toStrictEqual([]);
+	expect(clock.delays()).toStrictEqual([]);
 });
 
 test('two clients with start on, started together, end up on one daemon', async () => {

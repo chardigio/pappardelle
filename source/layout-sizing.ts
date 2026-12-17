@@ -98,6 +98,18 @@ export type YieldingPane = 'rail' | 'companion';
 /** Whether a narrow screen stacks the rail above the agent, or stays side by side. */
 export type Stacking = 'when-narrow' | 'never';
 
+/** How a host lays out the rail, agent and companion. */
+export type PaneHost = {
+	stacking: Stacking;
+	/** The columns the host draws between two panes side by side. */
+	borderColumns: number;
+};
+
+export const TMUX_PANE_HOST: PaneHost = {
+	stacking: 'when-narrow',
+	borderColumns: 1,
+};
+
 /**
  * Fit the two side panes around a claude pane of at least `MIN_CLAUDE_WIDTH`.
  *
@@ -216,6 +228,7 @@ export function calculateIdealListHeightForCount(
  * @param linesPerItem - Terminal rows each session takes in the list
  * @param pinnedRows - Agent rows above the sessions, one line each
  * @param yieldsFirst - The side pane that gives up columns first when they do not fit
+ * @param host - Whether a narrow screen stacks, and the border columns between panes
  * @returns LayoutConfig with direction and pane dimensions
  *
  * Layout modes:
@@ -230,11 +243,12 @@ export function calculateLayoutForSize(
 	linesPerItem: 1 | 2 = 1,
 	pinnedRows = 0,
 	yieldsFirst: YieldingPane = 'rail',
-	stacking: Stacking = 'when-narrow',
+	host: PaneHost = TMUX_PANE_HOST,
 ): LayoutConfig {
 	// Narrow screen: use vertical layout
-	if (stacking === 'when-narrow' && totalWidth < NARROW_SCREEN_THRESHOLD) {
-		// Account for tmux border (1 row), claude gets whatever's left
+	if (host.stacking === 'when-narrow' && totalWidth < NARROW_SCREEN_THRESHOLD) {
+		// A stacking host draws one border row between the rail and the agent,
+		// as tmux does; the agent gets the rest.
 		const usableHeight = totalHeight - 1;
 
 		// Cap list height proportionally so it doesn't dominate small screens
@@ -270,9 +284,9 @@ export function calculateLayoutForSize(
 		};
 	}
 
-	// Wide screen: use horizontal layout
-	// Account for tmux borders (2 chars per split = 2 borders between 3 panes)
-	const usableWidth = totalWidth - 2;
+	// Wide screen: use horizontal layout, with a border between each two of
+	// the three panes
+	const usableWidth = totalWidth - 2 * host.borderColumns;
 
 	// Minimum total required
 	const minTotal = MIN_LIST_WIDTH + MIN_CLAUDE_WIDTH + MIN_COMPANION_WIDTH;

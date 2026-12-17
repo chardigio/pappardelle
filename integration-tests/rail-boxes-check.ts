@@ -8,8 +8,9 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
-import {getRepoName} from '../source/config.ts';
+import {getRepoName, readConfig} from '../source/config.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
 import {initTmuxState} from '../source/tmux.ts';
 import {
 	createIssueTracker,
@@ -18,6 +19,7 @@ import {
 } from '../source/providers/index.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -54,8 +56,10 @@ async function mount(width = 80, height = 40) {
 	view?.unmount();
 	view = await render(
 		React.createElement(App, {
+			startupConfig: await readConfig(),
+			startupMigrationPlan: await planConfigMigrations(),
 			daos: daos!,
-			backend: createBackend('tmux', processBackendDeps(daos!)),
+			backend: createBackend('tmux', await processBackendDeps(daos!)),
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',
@@ -93,6 +97,7 @@ try {
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
 	);
 	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
 	daos = createStateDaos({repo, stateDir});
 	initTmuxState(daos);
 	const tracker = createIssueTracker({provider: 'beads'});

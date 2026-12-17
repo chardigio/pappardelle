@@ -1,7 +1,7 @@
 # 🦀🍝🦀 Pappardelle 🦀🍝🦀
 
 [![Test](https://github.com/chardigio/pappardelle/actions/workflows/test.yml/badge.svg)](https://github.com/chardigio/pappardelle/actions/workflows/test.yml)
-[![Bun](https://img.shields.io/badge/bun-%3E%3D1.4.4-brightgreen)](https://bun.sh/)
+[![Bun](https://img.shields.io/badge/bun-1.4.6--canary.1%2B2afc49586-orange)](https://bun.sh/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A TUI for multi-clauding without losing your marbles.
@@ -229,6 +229,7 @@ pappardelle "fix auth bug"
 pappardelle --yes "fix auth bug"
 pappardelle --profile mobile "fix auth bug"
 pappardelle --resume STE-20
+pappardelle --select STE-20
 ```
 
 Successful command-line setup saves the space in the TUI's list. Inputs that are
@@ -236,8 +237,9 @@ not an issue key or Linear URL ask for confirmation on a terminal before filing
 a new issue, and require `--yes` when not run from a terminal. Opening an
 existing workspace by issue key resumes it automatically without sending the
 configured initialization prompt again. Use `--resume` to skip the prompt for
-any input, or `--no-resume` to enable it when the agent session starts. These
-commands also work from a sous-chef session. A setup or registration failure
+any input, or `--no-resume` to enable it when the agent session starts. The
+space opens without changing the running TUI's selection; `--select` selects it
+once the TUI lists it. These commands also work from a sous-chef session. A setup or registration failure
 returns a nonzero exit status.
 
 Use `--profile <name>` to select a profile configured in `.pappardelle.yml`
@@ -294,6 +296,8 @@ so a later relaunch goes back to the profile's own agent. A bare issue number
 or a key no profile claims normally starts on the first `Enter`; when you have
 agent profiles to choose from, it gets a one-row picker instead, so `a` has a
 row to act on.
+
+Once the new space is listed, the rail selects it.
 
 ### Slash-command autocomplete
 
@@ -531,7 +535,8 @@ Note the fallback to `${REPO_ROOT}/repo-a` here ensures this shortcut works in t
 
 | Tool                                                                   | Required   | Install                                                                                                           |
 | ---------------------------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| Bun >= 1.4.4                                                           | Build only | [bun.sh](https://bun.sh/)                                                                                         |
+| The Bun canary `install.sh` pins                                       | Build only | `install.sh` downloads it to `~/.pappardelle/bun`                                                                 |
+| A C compiler (`cc`)                                                    | Build only | `build-essential` on Debian and Ubuntu, `xcode-select --install` on macOS                                         |
 | git                                                                    | Yes        | `brew install git`                                                                                                |
 | tmux                                                                   | Yes        | `brew install tmux`; [build with synchronized-output fix recommended](#tmux-version)                              |
 | jq                                                                     | Yes        | `brew install jq`                                                                                                 |
@@ -566,10 +571,13 @@ cd pappardelle
 
 `install.sh` typechecks and builds the clone, then copies the build, scripts and plugin to `~/.pappardelle/local/` and runs Pappardelle from there. Later builds in the clone don't reach running spaces until you run `install.sh` again, and you can remove a worktree you installed from. The previous install is kept at `~/.pappardelle/local.previous/`. Processes that are already running (agents' MCP servers, pane monitors, the status daemon and the TUI) keep the binary they started with until they restart, but hooks, and anything those processes start after the install, use the new build.
 
-> **Compiled runtime:** release builds embed Bun, production React, and OpenTUI
-> in `dist/pappardelle`, with startup bytecode. Running the installed app requires
-> neither Node nor a separate Bun. Bun 1.4.4+ is needed to build or update; the
-> installer supplies a private, checksum-verified copy when needed. Scripts,
+> **Compiled runtime:** release builds compile Pappardelle, production React and
+> OpenTUI to machine code ahead of time, in `dist/pappardelle` with Bun's runtime
+> and `dist/pty-shim.so` beside it. Running the installed app requires neither
+> Node nor a separate Bun. Building or updating needs the one Bun canary
+> `install.sh` pins, since no Bun release compiles ahead of time yet; the
+> installer supplies a private, checksum-verified copy when no Bun on the
+> machine is that build. Scripts,
 > hooks, and package metadata stay beside the executable. If the executable is
 > missing, run `install.sh` again to rebuild it. Updates build in a staging
 > folder, so a failed update keeps your current install.
@@ -580,7 +588,7 @@ cd pappardelle
 git clone https://github.com/chardigio/pappardelle.git
 cd pappardelle
 bun install --frozen-lockfile
-bun run build           # native executable with bytecode
+bun run build           # native executable, compiled ahead of time (needs the pinned canary: see CONTRIBUTING.md)
 bun link                # makes `pappardelle` available globally
 pappardelle plugin install  # installs the plugin (skills, hooks and MCP tools) into Claude Code, Codex and agy
 ```

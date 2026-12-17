@@ -34,7 +34,7 @@ async function herdrCompanion() {
 			},
 		}),
 	});
-	const state = testState({repo: SPACE.repo});
+	const state = await testState({repo: SPACE.repo});
 	await state.daos.tuiMarker.write({
 		pid: process.pid,
 		cliPath: '',
@@ -55,15 +55,15 @@ async function herdrCompanion() {
 	const err: string[] = [];
 	const run = async (argv: string[]) =>
 		runCompanionCommand(argv, {
-			resolveSpace: flag => flag ?? SPACE.key,
-			runtime: () => ({
+			resolveSpace: async flag => flag ?? SPACE.key,
+			runtime: async () => ({
 				repo: SPACE.repo,
 				backend: 'herdr',
 				panes: runtime.companionPanes,
 				companionWidth: windowCompanionWidth('herdr'),
 			}),
-			daos: () => state.daos,
-			readStdin: () => unreachable('no text on stdin'),
+			daos: async () => state.daos,
+			readStdin: async () => unreachable('no text on stdin'),
 			out: text => out.push(text),
 			err: text => err.push(text),
 		});

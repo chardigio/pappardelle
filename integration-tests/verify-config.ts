@@ -50,35 +50,35 @@ function info(label: string, value: unknown) {
 	);
 }
 
-function main() {
+async function main(): Promise<number> {
 	console.log('Config System — Local Verification');
 
 	// ── configExists ──────────────────────────────────────────
 	header('configExists()');
-	const exists = configExists();
+	const exists = await configExists();
 	info('result', exists);
 
 	if (exists) {
 		pass('Config file found');
 	} else {
 		fail('No .pappardelle.yml found — run from a repo that has one');
-		process.exit(1);
+		return 1;
 	}
 
 	// ── loadConfig ────────────────────────────────────────────
 	header('loadConfig()');
 	let config: PappardelleConfig;
 	try {
-		config = loadConfig();
+		config = await loadConfig();
 		pass('Config loaded and validated successfully');
 	} catch (err) {
 		fail(`loadConfig() threw: ${err instanceof Error ? err.message : err}`);
-		process.exit(1);
+		return 1;
 	}
 
 	// ── loadProviderConfigs ───────────────────────────────────
 	header('loadProviderConfigs()');
-	const providerConfigs = loadProviderConfigs();
+	const providerConfigs = await loadProviderConfigs();
 	info('issue_tracker', providerConfigs.issue_tracker);
 	info('vcs_host', providerConfigs.vcs_host);
 
@@ -274,10 +274,11 @@ function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All config checks passed');
+		return 1;
 	}
+	pass('All config checks passed');
+
+	return 0;
 }
 
-main();
+process.exitCode = await main();

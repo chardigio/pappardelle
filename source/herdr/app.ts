@@ -18,7 +18,7 @@
 // keeps listing the pane's own terminal, so the listing never says what a pane
 // is showing.
 
-import {rmSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
 import {runJsonCli, type CliOutput} from './cli.ts';
 import {
 	failed,
@@ -255,7 +255,7 @@ export async function drawFrame(
 ): Promise<HerdrResult<void>> {
 	const drawn = await cli(['shot', file]);
 	// Only the drawing matters; the picture is not kept.
-	rmSync(file, {force: true});
+	await rm(file, {force: true});
 	return drawn.ok ? succeeded(undefined) : drawn;
 }
 

@@ -1,121 +1,52 @@
 // A pty whose window size carries pixels. Bun's own pty takes columns and
 // rows only, and a program that reads its cell size from the pty (terminal-
 // browser placing itself on screen, an image viewer sizing its image) would
-// see zero. The few libc calls this needs are compiled at runtime by Bun's
-// built-in C compiler: ioctl is variadic, which an FFI call cannot pass on
-// arm64, and declaring them here needs no system headers.
+// see zero. The few libc calls this needs are C in pty-shim.c: ioctl is
+// variadic, which an FFI call cannot pass on arm64, and fork has to run C in
+// the child. A source run compiles it with Bun's built-in C compiler. The
+// executable may not make code at runtime (on Linux 6.7 and later it denies
+// itself executable memory), so the build compiles it next to the executable.
 
 import {Buffer} from 'node:buffer';
-import {cc, ptr} from 'bun:ffi';
-import {
-	createReadStream,
-	mkdtempSync,
-	rmSync,
-	write as fsWrite,
-	writeFileSync,
-} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {cc, dlopen, ptr} from 'bun:ffi';
+import {close as fsClose, createReadStream, write as fsWrite} from 'node:fs';
 import path from 'node:path';
-import {ownedPrefix, removeAbandonedTempDirs} from './abandoned-temp-dirs.ts';
 import {endSession} from './process-tree.ts';
+import {
+	PTY_SHIM_LIBRARY,
+	ptyShimLinkLibraries,
+	ptyShimSource,
+} from './pty-shim.ts';
+import {isStandalone} from './runtime.ts';
+import {runProcessSync} from './subprocess.ts';
 
-const SHIM = String.raw`
-struct winsize { unsigned short row, col, xpixel, ypixel; };
-int openpty(int *, int *, char *, void *, struct winsize *);
-int ioctl(int, unsigned long, ...);
-int fork(void);
-int setsid(void);
-int dup2(int, int);
-int close(int);
-int execvp(const char *, char *const[]);
-extern char **environ;
-void _exit(int);
-int waitpid(int, int *, int);
-void *signal(int, void *);
-int sigprocmask(int, const void *, void *);
-#if defined(__APPLE__)
-#define GET_SIZE 0x40087468UL
-#define SET_SIZE 0x80087467UL
-#define TAKE_TTY 0x20007461UL
-#define SET_MASK 3
-#else
-#define GET_SIZE 0x5413UL
-#define SET_SIZE 0x5414UL
-#define TAKE_TTY 0x540EUL
-#define SET_MASK 2
-#endif
-int pty_open(int *master, int *slave, char *name, unsigned short *size) {
-	struct winsize w = {size[0], size[1], size[2], size[3]};
-	return openpty(master, slave, name, 0, &w);
-}
-int pty_get_size(int fd, unsigned short *size) {
-	struct winsize w;
-	int rc = ioctl(fd, GET_SIZE, &w);
-	size[0] = w.row; size[1] = w.col; size[2] = w.xpixel; size[3] = w.ypixel;
-	return rc;
-}
-int pty_set_size(int fd, unsigned short *size) {
-	struct winsize w = {size[0], size[1], size[2], size[3]};
-	return ioctl(fd, SET_SIZE, &w);
-}
-/* Between fork and exec the child makes only async-signal-safe calls. */
-int pty_spawn(int master, int slave, char *const argv[], char **envp) {
-	int pid = fork();
-	if (pid != 0) return pid;
-	/* Bun ignores SIGPIPE, and an exec keeps what is ignored or blocked, so
-	   'yes | head' would end in write errors. Big enough for any sigset_t. */
-	unsigned char none[128] = {0};
-	for (int sig = 1; sig < 32; sig++) signal(sig, 0);
-	sigprocmask(SET_MASK, none, 0);
-	setsid();
-	ioctl(slave, TAKE_TTY, 0);
-	dup2(slave, 0); dup2(slave, 1); dup2(slave, 2);
-	if (slave > 2) close(slave);
-	close(master);
-	if (envp) environ = envp;
-	execvp(argv[0], argv);
-	_exit(127);
-	return -1;
-}
-/* The exit status once the child has exited, or -1 while it runs. */
-int pty_reap(int pid) {
-	int status = 0;
-	if (waitpid(pid, &status, 1) != pid) return -1;
-	if ((status & 0x7f) == 0) return (status >> 8) & 0xff;
-	return 128 + (status & 0x7f);
-}
-`;
-
-const SHIM_DIR = 'pappardelle-pty';
+const symbols = {
+	pty_open: {args: ['ptr', 'ptr', 'ptr', 'ptr'], returns: 'int'},
+	pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
+	pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
+	pty_spawn: {args: ['int', 'int', 'ptr', 'ptr'], returns: 'int'},
+	pty_reap: {args: ['int'], returns: 'int'},
+} as const;
 
 function loadShim() {
-	// TinyCC reads its source from disk, which a compiled executable's embedded
-	// files are not on. A private directory of its own each time, so nothing
-	// another user left in a shared temp directory is ever compiled.
-	removeAbandonedTempDirs(SHIM_DIR);
-	const dir = mkdtempSync(path.join(tmpdir(), ownedPrefix(SHIM_DIR)));
-	try {
-		const source = path.join(dir, 'shim.c');
-		writeFileSync(source, SHIM, {mode: 0o600, flag: 'wx'});
-		return cc({
-			source,
-			library: process.platform === 'darwin' ? [] : ['util'],
-			symbols: {
-				pty_open: {args: ['ptr', 'ptr', 'ptr', 'ptr'], returns: 'int'},
-				pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
-				pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
-				pty_spawn: {args: ['int', 'int', 'ptr', 'ptr'], returns: 'int'},
-				pty_reap: {args: ['int'], returns: 'int'},
-			},
-		}).symbols;
-	} finally {
-		rmSync(dir, {recursive: true, force: true});
-	}
+	return isStandalone
+		? dlopen(
+				path.join(path.dirname(process.execPath), PTY_SHIM_LIBRARY),
+				symbols,
+			).symbols
+		: cc({source: ptyShimSource, library: ptyShimLinkLibraries, symbols})
+				.symbols;
 }
 
 let shim: ReturnType<typeof loadShim> | undefined;
-function libc() {
+
+/** Loads the libc calls this module makes. Everything else here needs it done. */
+export async function loadPty(): Promise<void> {
 	shim ??= loadShim();
+}
+
+function libc() {
+	if (!shim) throw new Error('The pty library is not loaded: await loadPty()');
 	return shim;
 }
 
@@ -136,6 +67,15 @@ export function windowSize(fd: number): WindowSize | undefined {
 	if (libc().pty_get_size(fd, ptr(words)) !== 0) return undefined;
 	const [rows = 0, cols = 0, xPixels = 0, yPixels = 0] = words;
 	return {rows, cols, xPixels, yPixels};
+}
+
+/**
+ * Sets the modes of the terminal this process reads, for a proxy that runs a
+ * program on a pty of its own: raw before the program starts, so the
+ * program's pty does the echo and line editing, and sane before it exits.
+ */
+export function setTerminalModes(...modes: string[]): void {
+	runProcessSync('stty', modes, {stdin: 'inherit', output: 'ignore'});
 }
 
 /** `name` is the program's side, such as /dev/ttys012. */
@@ -255,10 +195,14 @@ export class PtyProcess {
 	/** Resolves to the exit status once the program has exited. */
 	readonly exited: Promise<number>;
 	private readonly pty: Pty;
+	private readonly output: ReturnType<typeof createReadStream>;
 	// A program that isn't reading its input fills the pty, and a write then
 	// blocks. Off the event loop, its output is still read meanwhile, which
 	// is what a program blocked writing output needs before it reads again.
 	private writing: Promise<void> = Promise.resolve();
+	private readonly exitPoll: ReturnType<typeof setInterval>;
+	private input: NodeJS.ReadStream | undefined;
+	private closed = false;
 
 	constructor(
 		argv: string[],
@@ -269,29 +213,29 @@ export class PtyProcess {
 		this.pty = openPty(size);
 		this.ttyName = this.pty.name;
 		this.pid = spawnOnPty(this.pty, argv, env);
-		const output = createReadStream('', {
+		this.output = createReadStream('', {
 			fd: this.pty.master,
 			autoClose: false,
 			highWaterMark: 65_536,
 		});
-		output.on('data', chunk => {
+		this.output.on('data', chunk => {
 			onData(chunk as Buffer);
 		});
 		// A master read fails once the program has closed its side; its exit
 		// is read from waitpid.
-		output.on('error', () => undefined);
-		this.exited = new Promise(resolve => {
-			// The pty's other side stays open here, so the master never reads EOF.
-			const timer = setInterval(() => {
-				const status = exitStatus(this.pid);
-				if (status === undefined) return;
-				clearInterval(timer);
-				// Lets the last of the program's output through first.
-				setTimeout(() => {
-					resolve(status);
-				}, 50);
+		this.output.on('error', () => undefined);
+		const exit = Promise.withResolvers<number>();
+		this.exited = exit.promise;
+		// The pty's other side stays open here, so the master never reads EOF.
+		this.exitPoll = setInterval(() => {
+			const status = exitStatus(this.pid);
+			if (status === undefined) return;
+			clearInterval(this.exitPoll);
+			// Lets the last of the program's output through first.
+			setTimeout(() => {
+				exit.resolve(status);
 			}, 50);
-		});
+		}, 50);
 	}
 
 	/** Resolves once the program's pty has taken `data` and all before it. */
@@ -316,14 +260,39 @@ export class PtyProcess {
 	}
 
 	/**
+	 * Stops reading the program's output and closes its pty, which is all that
+	 * keeps this process running once the program has gone or been hung up.
+	 */
+	async close(): Promise<void> {
+		this.closed = true;
+		// The program is still reaped while a hangup waits for its session to
+		// end, but one that outlives this process is left to init.
+		this.exitPoll.unref();
+		this.input?.pause();
+		// The stream closes the master once the read it has in flight ends, and
+		// that read waits for the program's side to be written to or closed
+		// everywhere: a program that outlived its hangup still has it open. A
+		// byte from this side ends the read, so the master closes and the
+		// program is hung up.
+		this.output.destroy();
+		await writeAll(this.pty.slave, Uint8Array.of(0));
+		await new Promise(resolve => {
+			fsClose(this.pty.slave, resolve);
+		});
+	}
+
+	/**
 	 * Passes `input` on to the program, reading no more of it while a write is
 	 * pending: a program that isn't reading leaves the rest in the kernel, and
 	 * the writer waits, instead of this process holding all of it.
 	 */
 	pipeFrom(input: NodeJS.ReadStream): void {
+		this.input = input;
 		input.on('data', (chunk: Buffer) => {
 			input.pause();
-			void this.write(chunk).then(() => input.resume());
+			void this.write(chunk).then(() => {
+				if (!this.closed) input.resume();
+			});
 		});
 	}
 }

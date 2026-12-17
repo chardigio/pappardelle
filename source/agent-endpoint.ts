@@ -2,7 +2,6 @@
 // it recorded, and the command its side tools run as. Space messages and
 // prompt lookups both start here.
 
-import {execFile} from 'node:child_process';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {isOwnerAlive, type AgentSession} from './agent-sessions.ts';
@@ -14,6 +13,7 @@ import {
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
+import {commandFailedMessage, runProcess} from './subprocess.ts';
 
 /** How a side command, such as `codex queue`, runs for the space's agent. */
 export type ChannelCommand = {
@@ -36,36 +36,41 @@ export type ChannelRun = (
 	options: {env: NodeJS.ProcessEnv; cwd: string; timeoutMs: number},
 ) => Promise<ChannelRunResult>;
 
+// A side command that writes more than node's execFile buffered counts as
+// not having taken the message.
+const CHANNEL_MAX_OUTPUT_BYTES = 1024 * 1024;
+
 export const runChannelCommand: ChannelRun = async (
 	executable,
 	args,
 	{env, cwd, timeoutMs},
-) =>
-	new Promise(resolve => {
-		execFile(
-			executable,
-			[...args],
-			{env, cwd, timeout: timeoutMs, encoding: 'utf8'},
-			(error, stdout, stderr) => {
-				if (!error) {
-					resolve({kind: 'exited', code: 0, stdout, stderr});
-					return;
-				}
-
-				if (error.killed) {
-					resolve({kind: 'timed-out'});
-					return;
-				}
-
-				if (typeof error.code === 'number') {
-					resolve({kind: 'exited', code: error.code, stdout, stderr});
-					return;
-				}
-
-				resolve({kind: 'spawn-error', message: error.message});
-			},
-		);
+) => {
+	const outcome = await runProcess(executable, args, {
+		env,
+		cwd,
+		timeoutMs,
+		maxOutputBytes: CHANNEL_MAX_OUTPUT_BYTES,
 	});
+	switch (outcome.kind) {
+		case 'exited': {
+			return outcome;
+		}
+
+		case 'timed-out': {
+			return {kind: 'timed-out'};
+		}
+
+		case 'output-too-large':
+		case 'signaled':
+		case 'not-found':
+		case 'spawn-failed': {
+			return {
+				kind: 'spawn-error',
+				message: commandFailedMessage(executable, args, outcome),
+			};
+		}
+	}
+};
 
 /** The last line a side command printed, which says what went wrong. */
 export function lastLine(text: string): string {

@@ -2,7 +2,7 @@
 // handles its address and password. A space's TUI shares the service unless
 // it was started with a server of its own.
 
-import {realpathSync} from 'node:fs';
+import {realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {
 	CHANNEL_TIMEOUT_MS,
@@ -25,10 +25,10 @@ type OpencodeSession = {
  * The space's session among every session the service holds: the one in the
  * agent's directory that was viewed last, which is the one its TUI shows.
  */
-export function opencodeSessionFor(
+export async function opencodeSessionFor(
 	listing: string,
 	directory: string,
-): string | undefined {
+): Promise<string | undefined> {
 	let sessions: OpencodeSession[];
 	try {
 		const parsed = JSON.parse(listing) as {data?: unknown};
@@ -39,12 +39,16 @@ export function opencodeSessionFor(
 		return undefined;
 	}
 
-	const here = canonical(directory);
+	const [here, ...dirs] = await Promise.all([
+		canonical(directory),
+		...sessions.map(async session => {
+			const dir = session.location?.directory;
+			return typeof dir === 'string' ? canonical(dir) : undefined;
+		}),
+	]);
 	let best: {id: string; at: number} | undefined;
-	for (const session of sessions) {
-		const dir = session.location?.directory;
-		if (typeof session.id !== 'string' || typeof dir !== 'string') continue;
-		if (canonical(dir) !== here) continue;
+	for (const [index, session] of sessions.entries()) {
+		if (typeof session.id !== 'string' || dirs[index] !== here) continue;
 		const at = Number(session.time?.viewed ?? session.time?.updated ?? 0);
 		if (!best || at > best.at) best = {id: session.id, at};
 	}
@@ -64,9 +68,9 @@ function apiErrorMessage(output: string): string | undefined {
 	return undefined;
 }
 
-function canonical(directory: string): string {
+async function canonical(directory: string): Promise<string> {
 	try {
-		return realpathSync(directory);
+		return await realpath(directory);
 	} catch {
 		return path.resolve(directory);
 	}
@@ -119,7 +123,7 @@ export function opencodeService(
 				};
 			}
 
-			const id = opencodeSessionFor(listing.stdout, command.cwd);
+			const id = await opencodeSessionFor(listing.stdout, command.cwd);
 			return id
 				? {kind: 'session', id}
 				: {

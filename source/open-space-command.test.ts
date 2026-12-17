@@ -13,6 +13,7 @@ import {confirmNewIssue} from './open-space-command.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {gatherSpaces} from './spaces-command.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath, statusSocketPath} from './state-db.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {isAlive} from '../test/helpers/processes.ts';
@@ -25,7 +26,7 @@ const projectRoot = path.resolve(import.meta.dirname, '..');
 const FIRST_CONNECT_ATTEMPT_MS = 500;
 const useStandalone = process.env['PAPPARDELLE_TEST_STANDALONE'] === '1';
 
-function fixture(provider = 'jira') {
+async function fixture(provider = 'jira') {
 	const root = tempDir('papp-cli-space-');
 	const repo = path.join(root, 'project');
 	const home = path.join(root, 'home');
@@ -33,10 +34,16 @@ function fixture(provider = 'jira') {
 	fs.mkdirSync(repo);
 	fs.mkdirSync(home);
 	fs.mkdirSync(path.join(install, 'scripts'), {recursive: true});
-	fs.copyFileSync(
-		path.join(projectRoot, 'scripts', 'builtin-agents.json'),
-		path.join(install, 'scripts', 'builtin-agents.json'),
-	);
+	// What source/ imports from scripts/, which a compiled build carries itself.
+	for (const imported of [
+		'builtin-agents.json',
+		'companion-rules.txt',
+		'messaging-rules.txt',
+	])
+		fs.copyFileSync(
+			path.join(projectRoot, 'scripts', imported),
+			path.join(install, 'scripts', imported),
+		);
 	const directory = useStandalone ? 'dist' : 'source';
 	fs.cpSync(path.join(projectRoot, directory), path.join(install, directory), {
 		recursive: true,
@@ -98,17 +105,14 @@ setTimeout(() => {
 	const stateDir = path.join(home, '.pappardelle');
 	let daos: StateDaos | undefined;
 	/** The stores the CLI records to, open in this process too. */
+	const place = {stateDir, home, mainRoot: () => repo};
+	await prepareStateDb(place);
 	const stores = (): StateDaos => {
 		if (daos) return daos;
-		const opened = createStateDaos({
-			repo: 'project',
-			stateDir,
-			home,
-			mainRoot: () => repo,
-		});
-		teardown(() => {
+		const opened = createStateDaos({repo: 'project', ...place});
+		teardown(async () => {
 			opened.disconnectStatusDaemon();
-			closeStateDb(stateDbPath(stateDir));
+			await closeStateDb(stateDbPath(stateDir));
 		});
 		daos = opened;
 		return opened;
@@ -185,7 +189,7 @@ setTimeout(() => {
 	const existingWorktree = async (key: string) => {
 		const worktreePath = path.join(home, '.worktrees', 'project', key);
 		fs.mkdirSync(worktreePath, {recursive: true});
-		await stores().spaceIdentities.record(
+		stores().spaceIdentities.record(
 			newSpaceIdentity({
 				repo: 'project',
 				key,
@@ -216,7 +220,7 @@ setTimeout(() => {
 }
 
 test('CLI saves a normalized issue from a non-TTY sous-chef invocation', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const result = await f.run(['20']);
 	expect(result.code).toBe(0);
 	expect(f.readRegistry()).toStrictEqual(['STE-20']);
@@ -244,10 +248,39 @@ test('CLI saves a normalized issue from a non-TTY sous-chef invocation', async (
 	).toStrictEqual(['STE-20']);
 });
 
+test('CLI --select asks the running TUI to select the space once it lists it, and a plain open does not', async () => {
+	const f = await fixture();
+	const highlightRows = () => {
+		const db = new Database(stateDbPath(path.join(f.home, '.pappardelle')), {
+			readonly: true,
+		});
+		try {
+			return db
+				.query<
+					{key: string; focus: number; until_listed: number},
+					[]
+				>("SELECT key, focus, until_listed FROM highlight_targets WHERE repo = 'project'")
+				.all();
+		} finally {
+			db.close();
+		}
+	};
+
+	const plain = await f.run(['--yes', '20']);
+	expect(plain.code, plain.stderr).toBe(0);
+	expect(highlightRows()).toStrictEqual([]);
+
+	const selected = await f.run(['--select', '--yes', '21']);
+	expect(selected.code, selected.stderr).toBe(0);
+	expect(highlightRows()).toStrictEqual([
+		{key: 'STE-21', focus: 0, until_listed: 1},
+	]);
+});
+
 // A CLI verb never starts the daemon. The agent's pane monitor does, which
 // can be after `open --wait` has begun to wait.
 test('CLI --wait begun before any status daemon runs succeeds once one starts and the agent reports to it', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.existingWorktree('STE-20');
 	const socketPath = statusSocketPath(path.join(f.home, '.pappardelle'));
 	const child = f.start(['--resume', '--wait', 'STE-20']);
@@ -284,7 +317,7 @@ test('CLI --wait begun before any status daemon runs succeeds once one starts an
 });
 
 test("space_open over MCP keeps idow's output off the protocol channel", async () => {
-	const f = fixture();
+	const f = await fixture();
 	const client = new Client({name: 'test', version: '1'});
 	// This suite may itself run inside a space.
 	const env = Object.fromEntries(
@@ -319,7 +352,7 @@ test("space_open over MCP keeps idow's output off the protocol channel", async (
 });
 
 test('CLI resumes with the flag first and preserves existing spaces without duplicates', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	for (const argv of [
 		['--resume', 'ste-20'],
@@ -337,7 +370,7 @@ test('CLI resumes with the flag first and preserves existing spaces without dupl
 });
 
 test('CLI forwards an explicit profile before a workspace description', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const input = 'fix auth bug';
 	for (const args of [
 		['--profile', 'test', '--yes', input],
@@ -353,7 +386,7 @@ test('CLI forwards an explicit profile before a workspace description', async ()
 });
 
 test('CLI orders resume before the forced profile for an existing worktree', async () => {
-	const f = fixture();
+	const f = await fixture();
 	f.worktreeOnly('STE-20');
 	for (const args of [
 		['--profile', 'test', 'STE-20'],
@@ -373,7 +406,7 @@ test('CLI orders resume before the forced profile for an existing worktree', asy
 });
 
 test('CLI forwards an agent profile to idow after the profile, where idow reads it', async () => {
-	const f = fixture();
+	const f = await fixture();
 	fs.appendFileSync(
 		path.join(f.repo, '.pappardelle.yml'),
 		'agent_profiles:\n  codex:\n    command: codex\n',
@@ -400,7 +433,7 @@ test('CLI forwards an agent profile to idow after the profile, where idow reads 
 });
 
 test('CLI rejects an unknown agent profile with the valid names before running idow', async () => {
-	const f = fixture();
+	const f = await fixture();
 	fs.appendFileSync(
 		path.join(f.repo, '.pappardelle.yml'),
 		'agent_profiles:\n  codex:\n    command: codex\n',
@@ -415,7 +448,7 @@ test('CLI rejects an unknown agent profile with the valid names before running i
 });
 
 test('CLI rejects an agent profile with no workspace input instead of starting the TUI', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const [args, message] of [
 		[['--agent-profile', 'claude'], /Usage: pappardelle --agent-profile/],
 		[
@@ -431,7 +464,7 @@ test('CLI rejects an agent profile with no workspace input instead of starting t
 });
 
 test('CLI warns, and still succeeds, when idow leaves a running agent on its old profile', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const result = await f.run(['--agent-profile', 'claude', 'STE-20'], {
 		IDOW_TEST_OUTPUT:
 			'PAPPARDELLE_AGENT_PROFILE_OVERRIDE=skipped\nWorkspace STE-20 is ready!\n',
@@ -448,7 +481,7 @@ test('CLI warns, and still succeeds, when idow leaves a running agent on its old
 });
 
 test('CLI uses the forced profile team prefix when normalizing a bare issue number', async () => {
-	const f = fixture();
+	const f = await fixture();
 	fs.appendFileSync(
 		path.join(f.repo, '.pappardelle.yml'),
 		'    team_prefix: APP\n',
@@ -465,7 +498,7 @@ test('CLI uses the forced profile team prefix when normalizing a bare issue numb
 });
 
 test('CLI rejects missing profile names and missing workspace input before running idow', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const args of [
 		['--profile'],
 		['--profile', 'test'],
@@ -480,7 +513,7 @@ test('CLI rejects missing profile names and missing workspace input before runni
 });
 
 test('CLI automatically resumes an existing worktree even when it is not registered', async () => {
-	const f = fixture();
+	const f = await fixture();
 	f.worktreeOnly('STE-20');
 	for (const input of ['20', 'ste-20']) {
 		const result = await f.run([input]);
@@ -495,7 +528,7 @@ test('CLI automatically resumes an existing worktree even when it is not registe
 });
 
 test('CLI --no-resume overrides automatic resume for an existing worktree', async () => {
-	const f = fixture();
+	const f = await fixture();
 	f.worktreeOnly('STE-20');
 	const result = await f.run(['STE-20', '--no-resume']);
 	expect(result.code).toBe(0);
@@ -504,7 +537,7 @@ test('CLI --no-resume overrides automatic resume for an existing worktree', asyn
 });
 
 test('CLI initializes a saved space again if its worktree is gone', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	const result = await f.run(['STE-1']);
 	expect(result.code).toBe(0);
@@ -513,7 +546,7 @@ test('CLI initializes a saved space again if its worktree is gone', async () => 
 });
 
 test('CLI saves the generated key from split, colored output for description and URL inputs', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const [args, input] of [
 		[['--resume', '--yes', 'fix auth bug'], 'fix auth bug'],
 		[
@@ -531,7 +564,7 @@ test('CLI saves the generated key from split, colored output for description and
 });
 
 test('CLI preserves lowercase beads keys and child issue suffixes', async () => {
-	const f = fixture('beads');
+	const f = await fixture('beads');
 	const result = await f.run(['STE-a1b2.1']);
 	expect(result.code).toBe(0);
 	expect(f.readRegistry()).toStrictEqual(['ste-a1b2.1']);
@@ -539,7 +572,7 @@ test('CLI preserves lowercase beads keys and child issue suffixes', async () => 
 });
 
 test('CLI registers the final summary key when the description quotes another ready message', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const input = 'fix the misleading Workspace STE-1 is ready! message';
 	const result = await f.run(['--yes', input], {
 		IDOW_TEST_OUTPUT:
@@ -551,7 +584,7 @@ test('CLI registers the final summary key when the description quotes another re
 });
 
 test('CLI handles a broken stdout pipe and stops idow before returning failure', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	const pidFile = path.join(f.root, 'idow.pid');
 	const child = f.start(['STE-20'], {
@@ -579,7 +612,7 @@ test('CLI handles a broken stdout pipe and stops idow before returning failure',
 
 test('CLI cancels idow subprocesses on a broken pipe even after the shell exits', async () => {
 	for (const background of [false, true]) {
-		const f = fixture();
+		const f = await fixture();
 		await f.seed();
 		const pidFile = path.join(f.root, 'worker.pid');
 		const sideEffect = path.join(f.root, 'worker.finished');
@@ -638,7 +671,7 @@ setTimeout(() => fs.writeFileSync(process.env.IDOW_TEST_SIDE_EFFECT, 'finished')
 
 test('CLI forwards termination signals to idow subprocesses and preserves its signal exit', async () => {
 	for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-		const f = fixture();
+		const f = await fixture();
 		await f.seed();
 		const pidFile = path.join(f.root, 'worker.pid');
 		const sideEffect = path.join(f.root, 'worker.finished');
@@ -684,7 +717,7 @@ setTimeout(() => {}, 30000);
 }, 30_000);
 
 test('CLI preserves idow failure status without saving a space even after a ready message', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	const result = await f.run(['STE-20'], {IDOW_TEST_STATUS: '7'});
 	expect(result.code).toBe(7);
@@ -692,7 +725,7 @@ test('CLI preserves idow failure status without saving a space even after a read
 });
 
 test('CLI reports spawn failure instead of succeeding or saving a space', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	fs.rmSync(f.idow);
 	const result = await f.run(['STE-20']);
@@ -702,7 +735,7 @@ test('CLI reports spawn failure instead of succeeding or saving a space', async 
 });
 
 test('CLI treats idow signal termination as failure without registering', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	const result = await f.run(['STE-20'], {IDOW_TEST_SIGNAL: '1'});
 	expect(result.code).toBe(1);
@@ -711,7 +744,7 @@ test('CLI treats idow signal termination as failure without registering', async 
 });
 
 test('CLI explains successful setup with an unresolved space key and fails', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const result = await f.run(['--yes', 'fix auth bug'], {
 		IDOW_TEST_OUTPUT: 'Setup complete\n',
 	});
@@ -721,7 +754,7 @@ test('CLI explains successful setup with an unresolved space key and fails', asy
 });
 
 test('CLI explains registration failure and leaves the registry as it was', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	const release = f.holdWriteLock();
 	let result;
@@ -737,7 +770,7 @@ test('CLI explains registration failure and leaves the registry as it was', asyn
 });
 
 test('CLI streams output while setup is running and waits for registry persistence', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.seed();
 	const release = f.holdWriteLock();
 	teardown(release);
@@ -771,7 +804,7 @@ test('CLI streams output while setup is running and waits for registry persisten
 });
 
 test('CLI drains substantial forwarded stdout before exiting to a slow reader', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const bytes = 2 * 1024 * 1024;
 	const child = f.start(['STE-20'], {IDOW_TEST_BYTES: String(bytes)});
 	child.stdin.end();
@@ -792,7 +825,7 @@ test('CLI drains substantial forwarded stdout before exiting to a slow reader', 
 });
 
 test('CLI --resume without input fails with usage before running idow or the TUI', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const result = await f.run(['--resume', '--no-layout']);
 	expect(result.code).toBe(1);
 	expect(result.stderr).toMatch(/Usage: pappardelle --resume/);
@@ -801,7 +834,7 @@ test('CLI --resume without input fails with usage before running idow or the TUI
 });
 
 test('CLI help documents --resume', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const result = await f.run(['--help']);
 	expect(result.code).toBe(0);
 	expect(result.stdout.includes('--resume')).toBe(true);
@@ -809,7 +842,7 @@ test('CLI help documents --resume', async () => {
 });
 
 test('CLI highlight asks a running Pappardelle to select the space', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const {highlight} = f.stores();
 	const selected: string[] = [];
 	teardown(highlight.watch(request => selected.push(request.issueKey)));
@@ -822,7 +855,7 @@ test('CLI highlight asks a running Pappardelle to select the space', async () =>
 });
 
 test('CLI commands still run with experimental.sqliteState in project or local config', async () => {
-	const f = fixture();
+	const f = await fixture();
 	const localPath = path.join(f.repo, '.pappardelle.local.yml');
 	fs.writeFileSync(localPath, 'experimental:\n  sqliteState: true\n');
 	const localResult = await f.run(['highlight', 'STE-7']);
@@ -838,7 +871,7 @@ test('CLI commands still run with experimental.sqliteState in project or local c
 });
 
 test('CLI commands still run when an unrelated config section is invalid', async () => {
-	const f = fixture();
+	const f = await fixture();
 	fs.writeFileSync(
 		path.join(f.repo, '.pappardelle.local.yml'),
 		'profiles:\n  broken:\n    agent_profile: nonexistent-agent\n',
@@ -930,7 +963,7 @@ test('isLinearIssueUrl matches uppercase Linear issue URLs the way idow does', (
 });
 
 test('CLI refuses unknown subcommands and unconfirmed descriptions off a terminal without running idow', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const args of [
 		['config', 'validate'],
 		['list'],
@@ -952,7 +985,7 @@ test('CLI refuses unknown subcommands and unconfirmed descriptions off a termina
 });
 
 test('CLI prints help instead of running idow for unknown subcommands with --help or -h', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const args of [
 		['list', '--help'],
 		['--help', 'list'],
@@ -968,7 +1001,7 @@ test('CLI prints help instead of running idow for unknown subcommands with --hel
 });
 
 test('CLI rejects restart and update with extra positional args even when --yes is passed', async () => {
-	const f = fixture();
+	const f = await fixture();
 	for (const args of [
 		['restart', 'extra', '--yes'],
 		['--yes', 'restart', 'extra'],

@@ -3,14 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {afterAll} from 'bun:test';
 import {stateDaosByRepo} from '../../source/state-daos.ts';
+import {prepareStateDb} from '../../source/state-prepare.ts';
 import {closeStateDb, stateDbPath} from '../../source/state-db.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import type {TuiMarkerDao} from '../../source/tui-marker.ts';
 
 const stateDirs: string[] = [];
-afterAll(() => {
+afterAll(async () => {
 	for (const stateDir of stateDirs) {
-		closeStateDb(stateDbPath(stateDir));
+		await closeStateDb(stateDbPath(stateDir));
 		fs.rmSync(stateDir, {recursive: true, force: true});
 	}
 });
@@ -19,16 +20,17 @@ afterAll(() => {
  * A repo state root with a directory for each of `repos`, and each repo's
  * marker store in the run's mode.
  */
-export function tuiStateRoot(repos: string[]): {
+export async function tuiStateRoot(repos: string[]): Promise<{
 	repoStateRoot: string;
 	tuiMarker: (repo: string) => TuiMarkerDao;
-} {
+}> {
 	const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-tui-state-'));
 	stateDirs.push(stateDir);
 	const repoStateRoot = path.join(stateDir, 'repos');
 	for (const repo of repos)
 		fs.mkdirSync(path.join(repoStateRoot, repo), {recursive: true});
 	fs.mkdirSync(repoStateRoot, {recursive: true});
+	await prepareStateDb({stateDir});
 	const daosFor = stateDaosByRepo({stateDir});
 	return {repoStateRoot, tuiMarker: repo => daosFor(repo).tuiMarker};
 }

@@ -13,8 +13,8 @@ import type {
 import {createBackend, readBackendEnv} from './backends.ts';
 import type {ClaudeSessionState} from './claude-status.ts';
 
-function fixture() {
-	const state = testState();
+async function fixture() {
+	const state = await testState();
 	const {daos, stateDir: dir} = state;
 	const statusKey = 'test-repo-TEST-1';
 	const worktree = path.join(dir, '.worktrees', 'test-repo', 'TEST-1');
@@ -42,13 +42,13 @@ function fixture() {
 }
 
 test('a fresh SessionStart from the worktree confirms the agent', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.write({event: 'SessionStart', cwd: f.worktree, lastUpdate: f.since});
 	expect(await f.wait()).toBe(true);
 });
 
 test('a SessionStart from a subdirectory of the worktree counts', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.write({
 		event: 'SessionStart',
 		cwd: path.join(f.worktree, 'packages', 'app'),
@@ -58,13 +58,13 @@ test('a SessionStart from a subdirectory of the worktree counts', async () => {
 });
 
 test('a later event that replaced SessionStart counts', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.write({event: 'Stop', cwd: f.worktree, lastUpdate: f.since});
 	expect(await f.wait()).toBe(true);
 });
 
 test('a status written before the open does not count', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.write({
 		event: 'SessionStart',
 		cwd: f.worktree,
@@ -74,7 +74,7 @@ test('a status written before the open does not count', async () => {
 });
 
 test("another repo's space with the same key does not count", async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.write({
 		event: 'SessionStart',
 		cwd: path.join(f.dir, '.worktrees', 'test-repo-other', 'TEST-1'),
@@ -84,18 +84,18 @@ test("another repo's space with the same key does not count", async () => {
 });
 
 test('an ended agent does not count', async () => {
-	const f = fixture();
+	const f = await fixture();
 	await f.write({event: 'SessionEnd', cwd: f.worktree, lastUpdate: f.since});
 	expect(await f.wait()).toBe(false);
 });
 
 test('no status file times out', async () => {
-	const f = fixture();
+	const f = await fixture();
 	expect(await f.wait()).toBe(false);
 });
 
 test('an agent that starts during the wait is confirmed', async () => {
-	const f = fixture();
+	const f = await fixture();
 	setTimeout(() => {
 		void f.write({
 			event: 'SessionStart',
@@ -107,8 +107,8 @@ test('an agent that starts during the wait is confirmed', async () => {
 });
 
 /** A space whose agent the runtime reports with `facts`, read on each poll. */
-function oscFixture() {
-	const state = testState();
+async function oscFixture() {
+	const state = await testState();
 	const issueKey = 'TEST-1';
 	const worktree = path.join(
 		state.stateDir,
@@ -159,7 +159,7 @@ function reportedAgent(
 }
 
 test('a fresh OSC report arriving during the wait confirms an agy or Codex start', async () => {
-	const f = oscFixture();
+	const f = await oscFixture();
 	const since = Date.now();
 	let current: AgentFactsLookup = {kind: 'no-session'};
 	setTimeout(() => {
@@ -170,7 +170,7 @@ test('a fresh OSC report arriving during the wait confirms an agy or Codex start
 });
 
 test('an already-running idle OSC agent opened with --resume confirms even when its report predates since', async () => {
-	const f = oscFixture();
+	const f = await oscFixture();
 	const since = Date.now();
 	expect(
 		await f.wait(() => reportedAgent({updatedAt: since - 60_000}), {since}),
@@ -178,7 +178,7 @@ test('an already-running idle OSC agent opened with --resume confirms even when 
 });
 
 test('an agent that reported idle and then exited to a shell with the same generation does not confirm', async () => {
-	const f = oscFixture();
+	const f = await oscFixture();
 	for (const shell of ['bash', '-zsh', 'nu']) {
 		const since = Date.now();
 		const prior = reportedAgent(
@@ -204,7 +204,7 @@ test('an agent that reported idle and then exited to a shell with the same gener
 });
 
 test('an exited agent, an ended report, a hook-only status or an unknown status does not confirm', async () => {
-	const f = oscFixture();
+	const f = await oscFixture();
 	const since = Date.now();
 	for (const bad of [
 		reportedAgent({}, {exited: true}),
@@ -222,7 +222,7 @@ test('an exited agent, an ended report, a hook-only status or an unknown status 
 test('under herdr-core, an agent whose OSC report is newer than the open confirms its start', async () => {
 	const {core, terminals} = await terminalCore();
 	const {runtime} = createBackend('herdr', {
-		env: readBackendEnv({}),
+		env: await readBackendEnv({}),
 		identities: {
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
@@ -260,9 +260,10 @@ test('under herdr-core, an agent whose OSC report is newer than the open confirm
 		});
 	}, 60);
 
+	const state = await testState();
 	expect(
 		await waitForAgentStart({
-			claudeStatus: testState().daos.claudeStatus,
+			claudeStatus: state.daos.claudeStatus,
 			statusKey: 'repo-TEST-1',
 			worktree: '/work',
 			since,

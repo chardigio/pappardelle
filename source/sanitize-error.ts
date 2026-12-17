@@ -1,11 +1,13 @@
 // Sanitize subprocess errors so we don't dump kilobytes of command line into
-// the TUI. Node's `execFile` rejects with an Error whose `.message` is
-// "Command failed: <full command line>\n<stderr>". When the command embeds a
-// large argument (e.g. a GraphQL query passed via `-f query=…`), the verbatim
-// message swamps the actual signal from stderr. Prefer `err.stderr`; fall back
-// to `err.message` with the "Command failed:" prefix line stripped. The result
-// is always clipped to a sane character cap so a runaway error can't fill the
-// TUI even after sanitization.
+// the TUI. A failed command's error says "Command failed: <full command
+// line>\n<stderr>". When the command embeds a large argument (e.g. a GraphQL
+// query passed via `-f query=…`), the verbatim message swamps the actual
+// signal from stderr. Prefer the command's stderr; fall back to the message
+// with the "Command failed:" prefix line stripped. The result is always
+// clipped to a sane character cap so a runaway error can't fill the TUI even
+// after sanitization.
+
+import {ProcessError} from './subprocess.ts';
 
 export const MAX_CHARS = 500;
 
@@ -14,10 +16,17 @@ export function sanitizeSubprocessError(err: unknown): Error {
 		return new Error(typeof err === 'string' ? err : 'Unknown error');
 	}
 
-	const {stderr} = err as {stderr?: unknown};
-	if (typeof stderr === 'string' && stderr.trim().length > 0) {
-		return cloneError(err, clip(stderr.trim()));
+	// What a command that ran out of time wrote is not why it failed.
+	if (err instanceof ProcessError && err.outcome.kind === 'timed-out') {
+		return cloneError(err, clip(err.message.split('\n', 1)[0]!));
 	}
+
+	const stderr = (
+		err instanceof ProcessError && 'stderr' in err.outcome
+			? err.outcome.stderr
+			: ''
+	).trim();
+	if (stderr.length > 0) return cloneError(err, clip(stderr));
 
 	const body = stripCommandFailedPrefix(err.message);
 	return cloneError(err, clip(body));
@@ -42,10 +51,5 @@ function clip(text: string): string {
 function cloneError(err: Error, message: string): Error {
 	const clone = new Error(message);
 	clone.name = err.name;
-	const {code} = err as {code?: unknown};
-	if (code !== undefined) {
-		(clone as Error & {code?: unknown}).code = code;
-	}
-
 	return clone;
 }

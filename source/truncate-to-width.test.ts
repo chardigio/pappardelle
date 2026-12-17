@@ -9,7 +9,6 @@
  */
 import {test, expect} from 'bun:test';
 import {TextBuffer, type WidthMethod} from '@opentui/core';
-import widestLine from 'widest-line';
 import {displayWidth} from './text-measure.ts';
 import {truncateRunsToWidth, truncateToWidth} from './truncate-to-width.ts';
 
@@ -22,7 +21,7 @@ test('short text is returned unchanged', () => {
 test('plain text longer than the budget is sliced and ellipsised to fit', () => {
 	const out = truncateToWidth('Migrate the VPC and RDS now', 12, 'unicode');
 	expect(out).toBe('Migrate the…');
-	expect(widestLine(out)).toBe(12);
+	expect(Bun.stringWidth(out)).toBe(12);
 });
 
 test('a ✨ in the title no longer overflows the budget (the regression)', () => {
@@ -35,8 +34,8 @@ test('a ✨ in the title no longer overflows the budget (the regression)', () =>
 	// The old `title.slice(0, budget - 1) + '…'` produced "✨ Migrate t…",
 	// whose layout width is 13 — one cell over the 12-cell budget.
 	expect(
-		widestLine(out) <= budget,
-		`"${out}" is ${widestLine(out)} cells, must be <= ${budget}`,
+		Bun.stringWidth(out) <= budget,
+		`"${out}" is ${Bun.stringWidth(out)} cells, must be <= ${budget}`,
 	).toBe(true);
 });
 
@@ -49,8 +48,8 @@ test('every kept ✨ counts as two cells, never overflowing', () => {
 		]) {
 			const out = truncateToWidth(title, budget, 'unicode');
 			expect(
-				widestLine(out) <= budget,
-				`budget ${budget}, title "${title}" -> "${out}" (${widestLine(
+				Bun.stringWidth(out) <= budget,
+				`budget ${budget}, title "${title}" -> "${out}" (${Bun.stringWidth(
 					out,
 				)} cells)`,
 			).toBe(true);
@@ -63,9 +62,10 @@ test('astral and VS16 emoji are measured/cut as whole graphemes', () => {
 	// Both must be counted as their full cell width and never split.
 	for (const title of ['🍝 pasta night out', '⚙️ settings and config']) {
 		const out = truncateToWidth(title, 8, 'unicode');
-		expect(widestLine(out) <= 8, `"${out}" is ${widestLine(out)} cells`).toBe(
-			true,
-		);
+		expect(
+			Bun.stringWidth(out) <= 8,
+			`"${out}" is ${Bun.stringWidth(out)} cells`,
+		).toBe(true);
 		// No lone surrogate / dangling combining mark left at the cut.
 		expect(out.replace(/…$/, ''), 'no split surrogate').not.toMatch(
 			/[\uD800-\uDBFF]$/,
@@ -101,11 +101,11 @@ test('the run crossing the budget is cut, carries the ellipsis, and later runs a
 	];
 	const out = truncateRunsToWidth(runs, 12, 'unicode');
 	expect(runsText(out)).toBe('g   Open PR…');
-	expect(widestLine(runsText(out))).toBe(12);
+	expect(Bun.stringWidth(runsText(out))).toBe(12);
 	expect(out.map(run => run.fg)).toStrictEqual(['yellow', 'white']);
 });
 
-// OpenTUI draws these wider or narrower than `widest-line` counts them: a soft
+// OpenTUI's own widths, which no width table matches in every case: a soft
 // hyphen takes a cell under tmux's unicode method, a Devanagari spacing mark
 // does not, and the wcwidth method used outside tmux on terminals without mode
 // 2027 counts every emoji code point.

@@ -280,7 +280,11 @@ tmuxTest(
 					{listPaneId: '', agentViewerPaneId: '', companionViewerPaneId: ''},
 					{
 						currentSession: () => session,
-						layoutTmux: args => tmux(...args),
+						layoutTmux(args) {
+							const {status, stdout, stderr} = tmux(...args);
+							expect(status).not.toBeNull();
+							return {status: status!, stdout, stderr};
+						},
 						killSession(name) {
 							tmux('kill-session', '-t', exactSessionTarget(name));
 						},

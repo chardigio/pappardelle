@@ -1,8 +1,6 @@
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
-// eslint-disable-next-line import-x/no-unassigned-import
-import './resume-token.ts';
+import './resume-token/register.ts';
 import {Buffer} from 'node:buffer';
-import {spawnSync} from 'node:child_process';
 import process from 'node:process';
 import {
 	BoxRenderable,
@@ -10,18 +8,24 @@ import {
 	EmbeddedTerminalRenderable,
 	type OptimizedBuffer,
 } from '@opentui/core';
-import {exitAfterFlush} from './exit-after-flush.ts';
 import {paintFrame} from './components/frame-paint.ts';
 import {routeDrops} from './drop-routing.ts';
 import {FrameInputRouter} from './frame-input.ts';
 import {createLogger} from './logger.ts';
 import {interceptInput} from './lone-escape.ts';
 import {rendererOutput} from './renderer-output.ts';
+import {runProcess, succeeded} from './subprocess.ts';
 import {FramedOutput, GraphicsForwarder} from './pane-frame-graphics.ts';
 import {ImageIds} from './pane-frame-image-ids.ts';
 import {OscScanner, type SizeQuery} from './pane-frame-osc.ts';
 import {PixelSizeReplies, type CellSize} from './pane-frame-size.ts';
-import {PtyProcess, setWindowSize, windowSize, type WindowSize} from './pty.ts';
+import {
+	loadPty,
+	PtyProcess,
+	setWindowSize,
+	windowSize,
+	type WindowSize,
+} from './pty.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
@@ -59,25 +63,9 @@ const paneId = process.env['TMUX_PANE'] ?? '';
 // Its answer can be stale by the time it's written, if the pane was resized
 // again meanwhile, so it's asked again until the pty agrees.
 async function takePaneSize(): Promise<void> {
-	if (!outerSocket || !paneId) return;
 	for (let attempt = 0; attempt < 5; attempt++) {
-		const query = Bun.spawn(
-			[
-				'tmux',
-				...tmuxArgv([
-					'-S',
-					outerSocket,
-					'display-message',
-					'-p',
-					'-t',
-					paneId,
-					'#{pane_width} #{pane_height}',
-				]),
-			],
-			{stdout: 'pipe', stderr: 'ignore'},
-		);
-		const answer = await new Response(query.stdout).text();
-		const [cols = 0, rows = 0] = answer.trim().split(' ').map(Number);
+		const answer = await outerTmux('#{pane_width} #{pane_height}');
+		const [cols = 0, rows = 0] = answer.split(' ').map(Number);
 		const own = windowSize(0);
 		if (!own || cols <= 0 || rows <= 0) return;
 		if (own.cols === cols && own.rows === rows) return;
@@ -91,12 +79,22 @@ async function takePaneSize(): Promise<void> {
 	}
 }
 
-function outerTmux(tmuxArgs: string[]): string {
+/** What the outer tmux makes of `format` for this frame's pane, or '' when it can't be asked. */
+async function outerTmux(format: string): Promise<string> {
 	if (!outerSocket || !paneId) return '';
-	const result = spawnSync('tmux', tmuxArgv(['-S', outerSocket, ...tmuxArgs]), {
-		encoding: 'utf8',
-	});
-	return result.status === 0 ? result.stdout.trim() : '';
+	const result = await runProcess(
+		'tmux',
+		tmuxArgv([
+			'-S',
+			outerSocket,
+			'display-message',
+			'-p',
+			'-t',
+			paneId,
+			format,
+		]),
+	);
+	return succeeded(result) ? result.stdout.trim() : '';
 }
 
 const flags = separator === -1 ? args : args.slice(0, separator);
@@ -106,36 +104,14 @@ const hasTitle = titleFlag !== -1 && flags.includes('--title');
 // drew nothing for most of a second. Only a frame told no title asks first.
 let title = hasTitle
 	? (args[titleFlag + 1] ?? '')
-	: outerTmux([
-			'display-message',
-			'-p',
-			'-t',
-			paneId,
-			`#{${PANE_TITLE_OPTION}}`,
-		]);
+	: await outerTmux(`#{${PANE_TITLE_OPTION}}`);
 // Drawn dim until tmux says otherwise.
 let isActive = false;
 function readActive(): void {
-	if (!outerSocket || !paneId) return;
-	const query = Bun.spawn(
-		[
-			'tmux',
-			...tmuxArgv([
-				'-S',
-				outerSocket,
-				'display-message',
-				'-p',
-				'-t',
-				paneId,
-				// A frame starting out of sight is its window's active pane, and
-				// only joins the user's window later.
-				'#{&&:#{pane_active},#{window_active}}',
-			]),
-		],
-		{stdout: 'pipe', stderr: 'ignore'},
-	);
-	void new Response(query.stdout).text().then(active => {
-		isActive = active.trim() === '1';
+	// A frame starting out of sight is its window's active pane, and only
+	// joins the user's window later.
+	void outerTmux('#{&&:#{pane_active},#{window_active}}').then(active => {
+		isActive = active === '1';
 		renderer.requestRender();
 	});
 }
@@ -147,7 +123,7 @@ const renderer = await createCliRenderer({
 	exitSignals: [],
 	maxFps: 120,
 });
-// eslint-disable-next-line unicorn/prefer-top-level-await -- The frame draws while tmux answers.
+await loadPty();
 await takePaneSize();
 const frame = new BoxRenderable(renderer, {
 	id: 'frame',
@@ -210,14 +186,13 @@ const graphics = new GraphicsForwarder(
 // A terminal on this machine reads an upload's pixels from a file, which
 // spares every tmux above the frame from parsing them.
 const frameFiles = flags.includes(FRAME_GRAPHICS_FILES_FLAG)
-	? frameFileWriter()
+	? await frameFileWriter()
 	: undefined;
 const fileTransfers = frameFiles
 	? new FileTransfers(frameFiles.write)
 	: undefined;
 process.on('exit', () => frameFiles?.dispose());
 const imageIds = new ImageIds(
-	// eslint-disable-next-line no-bitwise
 	Math.imul(process.pid, 0x9e_37_79_b1) >>> 8,
 	fileTransfers !== undefined,
 );
@@ -226,15 +201,18 @@ const framedOutput = new FramedOutput({
 	writeScreen(bytes) {
 		terminal.write(imageIds.rewriteCells(bytes));
 	},
-	writeGraphics(commands) {
+	async writeGraphics(commands) {
 		imageIds.nextFrame();
-		return graphics.forward(
-			...commands
-				.flatMap(({command, laterScreen}) =>
-					imageIds.translate(command, laterScreen),
-				)
-				.flatMap(command => fileTransfers?.rewrite(command) ?? [command]),
+		const translated = commands.flatMap(({command, laterScreen}) =>
+			imageIds.translate(command, laterScreen),
 		);
+		if (!fileTransfers) return graphics.forward(...translated);
+		const sent: string[] = [];
+		// An upload's chunks are taken in order, and its file is written before
+		// the command that names it goes out.
+		for (const command of translated)
+			sent.push(...(await fileTransfers.rewrite(command)));
+		return graphics.forward(...sent);
 	},
 	requestFrame() {
 		renderer.requestRender();
@@ -262,7 +240,7 @@ const pixelSizes = new PixelSizeReplies(
 );
 renderer.setFrameCallback(async () => {
 	learnCellSize(terminalCellSize());
-	framedOutput.flushFrame();
+	await framedOutput.flushFrame();
 });
 // Keys go to the program as the bytes tmux wrote, without passing through
 // the renderer's input parser; see FrameInputRouter. Until the program has
@@ -420,7 +398,6 @@ function programGraphicsReplies(bytes: Uint8Array): Uint8Array {
 	if (!text.includes('\u001B_Gi=')) return bytes;
 	return Buffer.from(
 		text.replaceAll(
-			// eslint-disable-next-line no-control-regex
 			/\u001B_Gi=(\d+)/g,
 			(_, id: string) => `\u001B_Gi=${imageIds.programId(Number(id))}`,
 		),
@@ -500,21 +477,33 @@ const child = new PtyProcess(
 // The child runs in its own pty, so closing or respawning the pane signals
 // only this process. Without passing it on, the nested client would keep this
 // process waiting forever.
+let closing = false;
+async function close(status: number): Promise<void> {
+	if (closing) return;
+	closing = true;
+	leaveKeypadMode();
+	renderer.destroy();
+	await child.close();
+	process.exitCode = status;
+}
+
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 	process.on(signal, () => {
 		void child.kill(signal);
-		leaveKeypadMode();
-		renderer.destroy();
-		process.exit(0);
+		void close(0);
 	});
 }
 
 childPty.current = child;
-const status = await child.exited;
-graphics.forward(...imageIds.deleteAll());
-leaveKeypadMode();
-renderer.destroy();
-// The child's pty is still being read, and on Linux that read never ends
-// while this process holds the pty's other side, so the frame, and with it a
-// split's pane, would stay open.
-await exitAfterFlush(status);
+// Bun runs on while a top-level await is pending, and a child that outlives
+// its hangup never exits for this process to see, so its exit is not awaited
+// here.
+function closeOnExit(): void {
+	void child.exited.then(async status => {
+		if (closing) return;
+		graphics.forward(...imageIds.deleteAll());
+		await close(status);
+	});
+}
+
+closeOnExit();

@@ -6,5 +6,5 @@ export function storeTest(
 	title: string,
 	run: (state: TestState) => Promise<void> | void,
 ): void {
-	test(title, async () => run(testState()));
+	test(title, async () => run(await testState()));
 }

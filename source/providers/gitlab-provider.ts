@@ -1,9 +1,8 @@
 // GitLab VCS host provider — wraps glab CLI
-import {execFile} from 'node:child_process';
-import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {RAIL_STATUS_POLL_INTERVAL_MS} from '../rail-status.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
+import {readProcess} from '../subprocess.ts';
 import type {PRInfo, PRLink, RailStatus, VcsHostProvider} from './types.ts';
 import {aggregateRailStatus} from './aggregate-rail-status.ts';
 
@@ -14,7 +13,6 @@ import {
 } from './workspace-repositories.ts';
 
 const log = createLogger('gitlab-provider');
-const execFileAsync = promisify(execFile);
 export type GlabExecutor = (args: string[]) => Promise<string>;
 const emptyStatus = (): RailStatus => ({
 	pipeline: null,
@@ -141,14 +139,11 @@ export class GitLabProvider implements VcsHostProvider {
 		this.now = now;
 		this.executor =
 			executor ??
-			(async args => {
-				const {stdout} = await execFileAsync('glab', args, {
-					encoding: 'utf-8',
-					timeout: 15_000,
+			(async args =>
+				readProcess('glab', args, {
+					timeoutMs: 15_000,
 					env: {...process.env, ...(host ? {GITLAB_HOST: host} : {})},
-				});
-				return stdout;
-			});
+				}));
 	}
 
 	async getPRLink(issueKey: string): Promise<PRLink | null> {

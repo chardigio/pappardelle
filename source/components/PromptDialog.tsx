@@ -1,6 +1,6 @@
 import {useKeyboard, usePaste} from '@opentui/react';
 import {textAttributes, terminalColor, dimText} from '../tui-style.ts';
-import {Fragment, useState, useMemo, useRef} from 'react';
+import {Fragment, useEffect, useState, useMemo, useRef} from 'react';
 
 import TextInput from './TextInput.tsx';
 import TitledBox from './TitledBox.tsx';
@@ -12,12 +12,15 @@ import {
 	exampleIssueKeys,
 	listAgentProfiles,
 	loadAgentProfileSources,
+	loadBeadsIssuePrefix,
+	readBeadsIssuePrefix,
 	resolveAgentProfileName,
+	type ConfigLoad,
 	type PappardelleConfig,
 	type ProfileSelection,
 } from '../config.ts';
 import {inlineConfigErrors} from '../config-errors.ts';
-import {readReportedConfig} from '../config-report.ts';
+import {reportConfigLoad} from '../config-report.ts';
 import {truncateToWidth} from '../truncate-to-width.ts';
 import {useWidthMethod} from './use-width-method.ts';
 import {createIssueTracker} from '../providers/index.ts';
@@ -61,6 +64,8 @@ function rowKey(option: ProfileOption): string {
 }
 
 interface Props {
+	/** The config read when the dialog was asked for. */
+	configLoad: ConfigLoad;
 	onSubmit: (
 		prompt: string,
 		profileName: string | null,
@@ -85,6 +90,7 @@ interface Props {
 }
 
 export default function PromptDialog({
+	configLoad: openedWith,
 	onSubmit,
 	onCancel,
 	savedProfileFor,
@@ -172,12 +178,20 @@ export default function PromptDialog({
 		setIsPickingSkill(false);
 	};
 
-	// Load config once
-	const configLoad = useMemo(() => readReportedConfig(), []);
+	const configLoad = useMemo(() => {
+		reportConfigLoad(openedWith);
+		return openedWith;
+	}, [openedWith]);
 	const config = configLoad.kind === 'valid' ? configLoad.config : null;
+	// A prefix bd is still answering for arrives while the dialog is open.
+	const [beadsPrefix, setBeadsPrefix] = useState(() => readBeadsIssuePrefix());
+	useEffect(() => {
+		void loadBeadsIssuePrefix().then(setBeadsPrefix);
+	}, []);
 	const exampleKeys = useMemo(
-		() => (config ? exampleIssueKeys(config) : ['STA-123', '123']),
-		[config],
+		() =>
+			config ? exampleIssueKeys(config, () => beadsPrefix) : ['STA-123', '123'],
+		[config, beadsPrefix],
 	);
 	const placeholder = useMemo(
 		() =>
@@ -384,10 +398,6 @@ export default function PromptDialog({
 		loadedConfig: PappardelleConfig,
 	) => {
 		const key = rowKey(option);
-		const agentProfiles = listAgentProfiles(
-			loadedConfig,
-			loadAgentProfileSources(),
-		);
 		// The deferred row's profile isn't known until idow fetches the issue, so
 		// it gets a row of its own, named '', that leaves the choice to idow.
 		const profileDefault =
@@ -399,19 +409,27 @@ export default function PromptDialog({
 					)
 				: '';
 		agentPopupOpen.current = true;
-		const name = await pickAgentProfileInPopup({
-			options:
-				option.kind === 'profile'
-					? agentProfiles
-					: [
-							{name: '', source: "whichever the issue's profile uses"},
-							...agentProfiles,
-						],
-			selected: agentOverrides[key] ?? profileDefault,
-			profileDefault,
-		}).finally(() => {
+		let name: string | null;
+		try {
+			const agentProfiles = listAgentProfiles(
+				loadedConfig,
+				await loadAgentProfileSources(),
+			);
+			name = await pickAgentProfileInPopup({
+				options:
+					option.kind === 'profile'
+						? agentProfiles
+						: [
+								{name: '', source: "whichever the issue's profile uses"},
+								...agentProfiles,
+							],
+				selected: agentOverrides[key] ?? profileDefault,
+				profileDefault,
+			});
+		} finally {
 			agentPopupOpen.current = false;
-		});
+		}
+
 		if (name === null) return;
 		setAgentOverrides(current => {
 			const {[key]: _previous, ...rest} = current;

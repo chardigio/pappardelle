@@ -48,7 +48,7 @@ exec '${tmux}' "$@"
 		TMUX_PANE: process.env['TMUX_PANE'],
 		TMUX_TMPDIR: process.env['TMUX_TMPDIR'],
 	};
-	testTmuxState();
+	await testTmuxState();
 	teardown(async () => {
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) Reflect.deleteProperty(process.env, name);

@@ -1,7 +1,6 @@
 import {test, expect} from 'bun:test';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
-import stringWidth from 'string-width';
 import SpaceListItem from './SpaceListItem.tsx';
 import {
 	resolveTmuxSkinTone,
@@ -13,7 +12,8 @@ import type {SpaceData} from '../types.ts';
 // This measures the frame the way tmux 3.6 does, so a row that fits OpenTUI's
 // layout but wraps in tmux fails here.
 const tmux36Width = (text: string): number =>
-	stringWidth(text) + 2 * (text.match(/[\u{1F3FB}-\u{1F3FF}]/gu)?.length ?? 0);
+	Bun.stringWidth(text) +
+	2 * (text.match(/[\u{1F3FB}-\u{1F3FF}]/gu)?.length ?? 0);
 
 function makeSpace(title: string): SpaceData {
 	return {
@@ -89,7 +89,9 @@ test('tmux 3.6a keeps the full grapheme at its 2-cell width', async () => {
 		for (const width of [30, 40, 60, 80]) {
 			const frame = await renderRow(version, width, 'Ship 👍🏽 and 💪🏿 fixes');
 			expect(frame.split('\n').length, `Rendered row: ${frame}`).toBe(1);
-			expect(stringWidth(frame) <= width, `Rendered row: ${frame}`).toBe(true);
+			expect(Bun.stringWidth(frame) <= width, `Rendered row: ${frame}`).toBe(
+				true,
+			);
 			expect(frame.startsWith(' 💪🏼 ● TEST-1'), `Rendered row: ${frame}`).toBe(
 				true,
 			);
@@ -102,7 +104,9 @@ test('outside tmux the full grapheme is kept', async () => {
 	for (const width of [30, 40, 60, 80]) {
 		const frame = await renderRow('3.6', width, 'Ship 👍🏽 and 💪🏿 fixes', false);
 		expect(frame.split('\n').length, `Rendered row: ${frame}`).toBe(1);
-		expect(stringWidth(frame) <= width, `Rendered row: ${frame}`).toBe(true);
+		expect(Bun.stringWidth(frame) <= width, `Rendered row: ${frame}`).toBe(
+			true,
+		);
 		expect(frame.startsWith(' 💪🏼 ● TEST-1'), `Rendered row: ${frame}`).toBe(
 			true,
 		);

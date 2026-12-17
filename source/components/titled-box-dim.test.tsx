@@ -1,5 +1,4 @@
 import {test, expect} from 'bun:test';
-import React from 'react';
 import {parseColor, TextAttributes} from '@opentui/core';
 import {render} from '../../test/helpers/render.ts';
 import {terminalColor} from '../tui-style.ts';
@@ -7,16 +6,16 @@ import TitledBox from './TitledBox.tsx';
 
 async function topEdge(isDim: boolean) {
 	const view = await render(
-		// eslint-disable-next-line react/no-children-prop -- createElement's types take a required children prop only in the props object
-		React.createElement(TitledBox, {
-			title: 'Profile',
-			borderColor: 'green',
-			titleColor: 'greenBright',
-			borderStyle: isDim ? 'round' : 'double',
-			isDim,
-			paddingY: 0,
-			children: React.createElement('text', null, 'row one'),
-		}),
+		<TitledBox
+			title="Profile"
+			borderColor="green"
+			titleColor="greenBright"
+			borderStyle={isDim ? 'round' : 'double'}
+			isDim={isDim}
+			paddingY={0}
+		>
+			<text>row one</text>
+		</TitledBox>,
 		{width: 24, height: 3},
 	);
 	const [top, middle] = view.captureSpans().lines;
@@ -28,7 +27,6 @@ async function topEdge(isDim: boolean) {
 	};
 }
 
-// eslint-disable-next-line no-bitwise
 const has = (attributes: number, flag: number) => (attributes & flag) !== 0;
 
 test('an unfocused frame is dimmed with SGR 2 on its palette colors, not blended toward black', async () => {

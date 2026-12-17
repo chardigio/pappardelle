@@ -44,7 +44,6 @@ test('a blocked row keeps its text distinguishable from the blink block', async 
 			for (const span of row) {
 				const label = `${kind}, selected=${isSelected}: "${span.text}"`;
 				expect(span.fg.equals(span.bg), label).toBe(false);
-				// eslint-disable-next-line no-bitwise
 				expect((span.attributes & TextAttributes.INVERSE) !== 0, label).toBe(
 					true,
 				);

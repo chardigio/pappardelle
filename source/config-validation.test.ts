@@ -931,7 +931,6 @@ test('validateConfig accepts global post_workspace_init as replacement for post_
 		version: 1,
 		profiles: {test: {display_name: 'Test'}},
 		post_workspace_init: [
-			// eslint-disable-next-line no-template-curly-in-string
 			{name: 'Copy env', run: 'cp .env ${WORKTREE_PATH}/.env'},
 		],
 	};
@@ -1009,7 +1008,6 @@ test('validateConfig accepts global pre_workspace_deinit array', () => {
 		pre_workspace_deinit: [
 			{
 				name: 'Close issue',
-				// eslint-disable-next-line no-template-curly-in-string
 				run: 'linctl issue update ${ISSUE_KEY} --state Done',
 			},
 			{run: 'echo cleanup'},

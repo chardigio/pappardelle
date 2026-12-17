@@ -688,12 +688,19 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.describe(
 					"Wait up to 60s for the space's agent to start, and fail if it isn't confirmed. Set it before space_send to a space you just reopened: a failed launch leaves a shell in the pane, which would run the text as a command. Confirmations come from Claude hooks or native OSC program status (Codex, OpenCode, agy, Pi); agents without either never confirm",
 				),
+			select: z
+				.boolean()
+				.optional()
+				.describe(
+					"Select the space in the user's running TUI once it lists it, moving their selection off what they were looking at. Only when the user asked to see the space; by default it opens without changing the selection",
+				),
 		},
-		toCli: ({input, resume, profile, agent_profile, wait}) => ({
+		toCli: ({input, resume, profile, agent_profile, wait, select}) => ({
 			args: [
 				...flags({profile, 'agent-profile': agent_profile}),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),
 				...(wait ? ['--wait'] : []),
+				...(select ? ['--select'] : []),
 				'--yes',
 				'--',
 				input,

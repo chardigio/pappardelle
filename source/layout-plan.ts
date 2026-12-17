@@ -9,9 +9,10 @@ import {
 import {
 	calculateLayoutForSize,
 	MIN_COMPANION_WIDTH,
+	TMUX_PANE_HOST,
+	type PaneHost,
 	type PaneWidth,
 	type PaneWidths,
-	type Stacking,
 } from './layout-sizing.ts';
 import {createLogger} from './logger.ts';
 
@@ -76,7 +77,7 @@ export type PlannedLayout = StackedPlan | SideBySidePlan;
 export function planLayout(
 	geometry: Geometry,
 	inputs: LayoutInputs,
-	stacking: Stacking = 'when-narrow',
+	host: PaneHost = TMUX_PANE_HOST,
 ): PlannedLayout {
 	const space = inputs.spaceCompanionWidth;
 	const sized = calculateLayoutForSize(
@@ -91,7 +92,7 @@ export function planLayout(
 		inputs.listLines,
 		PINNED_LIST_ROWS,
 		space === null ? 'rail' : 'companion',
-		stacking,
+		host,
 	);
 	if (sized.direction === 'vertical') {
 		return {
@@ -128,7 +129,7 @@ export function planLayout(
 	return {
 		...sideBySide,
 		// The border column between agent and companion goes with them.
-		agentWidth: sized.agentWidth + sized.companionWidth + 1,
+		agentWidth: sized.agentWidth + sized.companionWidth + host.borderColumns,
 		companionWidth: null,
 		hasCompanion: false,
 	};

@@ -1,23 +1,16 @@
 import path from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
 
 declare const PAPPARDELLE_COMPILED: boolean;
 export const isStandalone =
-	// eslint-disable-next-line unicorn/no-typeof-undefined -- Absent in source/dev execution.
-	typeof PAPPARDELLE_COMPILED !== 'undefined' && PAPPARDELLE_COMPILED;
+	typeof PAPPARDELLE_COMPILED === 'boolean' && PAPPARDELLE_COMPILED;
 
 // The executable lives in <install>/dist and this module in <install>/source.
-// Compiled import.meta URLs live in Bun's virtual filesystem, not the install.
+// Compiled import.meta paths live in Bun's virtual filesystem, not the install.
 export const installationRoot = path.resolve(
-	isStandalone
-		? path.dirname(process.execPath)
-		: path.dirname(fileURLToPath(import.meta.url)),
+	isStandalone ? path.dirname(process.execPath) : import.meta.dir,
 	'..',
 );
 export const scriptsDir = path.join(installationRoot, 'scripts');
-export const packageJsonUrl = pathToFileURL(
-	path.join(installationRoot, 'package.json'),
-).href;
 export function cliFilePath(): string {
 	return isStandalone ? process.execPath : path.resolve(process.argv[1] ?? '');
 }
@@ -38,7 +31,7 @@ export function internalEntryCommand(
 	entryName: string,
 ): string[] {
 	if (isStandalone) return [process.execPath, flag];
-	const entry = fileURLToPath(new URL(`${entryName}.ts`, import.meta.url));
+	const entry = path.join(import.meta.dir, `${entryName}.ts`);
 	return [process.execPath, ...bunIsolationArgs, entry];
 }
 // The Bun running a source install, handed to child scripts whose PATH (the

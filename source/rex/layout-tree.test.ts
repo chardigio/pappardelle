@@ -7,6 +7,7 @@ import {
 	findSeparatingSplitAnyOrder,
 	measureDraggedCompanionCols,
 	planRatios,
+	planRexLayout,
 	windowGeometryFrom,
 	windowGeometryFromBlocks,
 	type RexLayoutNode,
@@ -159,4 +160,25 @@ test('measureDraggedCompanionCols detects an external border drag and ignores ap
 			'rail',
 		),
 	).toEqual({cols: 120, rows: 40});
+});
+
+test('a companion width laid out in Rex comes back as that many cells', () => {
+	const configured = {rail: '13%', claude: '40%', companion: '47%'} as const;
+	for (const [cols, width, paneWidths] of [
+		[200, 84, {}],
+		[200, 100, {}],
+		[200, 120, {}],
+		[300, 105, configured],
+		[300, 106, configured],
+	] as const) {
+		const ratios = planRatios(
+			planRexLayout(
+				{cols, rows: 40},
+				{...layoutInputs(null, 1, width), paneWidths},
+			),
+		);
+		const companionCells =
+			(1 - ratios.railRatio) * (1 - ratios.agentCompanionRatio!) * cols;
+		expect(Math.round(companionCells), `${width} of ${cols}`).toBe(width);
+	}
 });

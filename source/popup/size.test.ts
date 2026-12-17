@@ -1,5 +1,4 @@
 import {test, expect} from 'bun:test';
-import stringWidth from 'string-width';
 import {
 	buildHelpLines,
 	buildHelpRows,
@@ -105,7 +104,7 @@ test('help is wide enough for every heading, the status legend included', () => 
 	const borderAndPadding = 6;
 	for (const heading of headings) {
 		expect(
-			stringWidth(heading) <= size.width - borderAndPadding,
+			Bun.stringWidth(heading) <= size.width - borderAndPadding,
 			`fits: ${heading}`,
 		).toBe(true);
 	}

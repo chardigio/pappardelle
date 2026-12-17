@@ -12,9 +12,9 @@ import {
 
 export type AgentProfileCommandDeps = {
 	/** Throws when the config can't be read. */
-	loadConfig: () => PappardelleConfig;
+	loadConfig: () => Promise<PappardelleConfig>;
 	/** The config files that define each agent profile. */
-	loadSources: () => Record<string, string[]>;
+	loadSources: () => Promise<Record<string, string[]>>;
 	out: (text: string) => void;
 	err: (text: string) => void;
 };
@@ -26,10 +26,10 @@ function usage(deps: AgentProfileCommandDeps, message?: string): number {
 }
 
 /** Exit codes: 0 printed, 2 usage, 3 when the config can't be read. */
-export function runAgentProfileCommand(
+export async function runAgentProfileCommand(
 	argv: string[],
 	deps: AgentProfileCommandDeps,
-): number {
+): Promise<number> {
 	if (argv.some(arg => arg === '--help' || arg === '-h')) {
 		deps.out(AGENT_PROFILE_HELP);
 		return 0;
@@ -49,8 +49,8 @@ export function runAgentProfileCommand(
 	let names: string[];
 	let sources: Record<string, string[]>;
 	try {
-		names = agentProfileNames(deps.loadConfig());
-		sources = json ? deps.loadSources() : {};
+		names = agentProfileNames(await deps.loadConfig());
+		sources = json ? await deps.loadSources() : {};
 	} catch (error) {
 		deps.err(
 			`Could not read the config: ${error instanceof Error ? error.message : String(error)}`,
@@ -73,7 +73,7 @@ export function runAgentProfileCommand(
 export function defaultAgentProfileCommandDeps(): AgentProfileCommandDeps {
 	return {
 		loadConfig,
-		loadSources: loadAgentProfileSources,
+		loadSources: async () => loadAgentProfileSources(),
 		out: text => console.log(text),
 		err: text => console.error(text),
 	};

@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
-import {rejectionOf} from '../test/helpers/thrown.ts';
 import {
 	agyClassifierArgs,
 	classifierBackend,
@@ -14,6 +13,7 @@ import {
 	spawnClassifier,
 	type SpawnClassifier,
 } from './approve-classifier.ts';
+import type {ProcessOutcome} from './subprocess.ts';
 
 const request = {
 	tool: 'Bash command',
@@ -24,9 +24,17 @@ const request = {
 	tempRoots: ['/tmp/'],
 };
 
+const answer = (stdout: string, status = 0): ProcessOutcome => ({
+	kind: 'exited',
+	code: status,
+	stdout,
+	stderr: '',
+});
+
 const answering =
 	(stdout: string, status = 0): SpawnClassifier =>
-	async () => ({status, stdout});
+	async () =>
+		answer(stdout, status);
 
 const verdict = (structured: unknown) =>
 	JSON.stringify({result: '', structured_output: structured});
@@ -57,9 +65,7 @@ test('a check that gives no clear answer is unavailable, not a no', async () => 
 		answering(verdict(undefined)),
 		answering('not json'),
 		answering(verdict({approve: true, reason: 'x'}), 1),
-		async () => {
-			throw new Error('spawn claude ENOENT');
-		},
+		async () => ({kind: 'signaled', signal: 'SIGKILL', stdout: '', stderr: ''}),
 	];
 	const verdicts = await Promise.all(
 		spawns.map(async spawn => classifyWithConfig(request, {spawn})),
@@ -67,13 +73,39 @@ test('a check that gives no clear answer is unavailable, not a no', async () => 
 	expect(verdicts.every(v => v.kind === 'unavailable')).toBe(true);
 });
 
+test('a check that did not run says why', async () => {
+	expect(
+		await classifyWithConfig(request, {
+			config: {command: 'claude'},
+			spawn: async () => ({kind: 'not-found'}),
+		}),
+	).toStrictEqual({
+		kind: 'unavailable',
+		reason:
+			'the approval check didn\'t run: Executable not found in $PATH: "claude"',
+	});
+	expect(
+		await classifyWithConfig(request, {
+			spawn: async () => ({
+				kind: 'timed-out',
+				timeoutMs: 30_000,
+				stdout: '',
+				stderr: '',
+			}),
+		}),
+	).toStrictEqual({
+		kind: 'unavailable',
+		reason: "the approval check didn't run: timed out after 30s",
+	});
+});
+
 test('a check that fails to run is tried once more', async () => {
 	let calls = 0;
 	const flaky: SpawnClassifier = async () => {
 		calls++;
 		return calls === 1
-			? {status: 1, stdout: ''}
-			: {status: 0, stdout: verdict({approve: true, reason: 'fine'})};
+			? answer('', 1)
+			: answer(verdict({approve: true, reason: 'fine'}));
 	};
 	expect(await classifyWithConfig(request, {spawn: flaky})).toStrictEqual({
 		kind: 'approve',
@@ -85,7 +117,7 @@ test('a check that fails to run is tried once more', async () => {
 	await classifyWithConfig(request, {
 		async spawn() {
 			failures++;
-			return {status: 1, stdout: ''};
+			return answer('', 1);
 		},
 	});
 	expect(failures).toBe(2);
@@ -119,8 +151,8 @@ test('a check that outlives its deadline ends then, even if a child keeps its ou
 	);
 	setTestEnv('PATH', `${bin}:${process.env['PATH'] ?? ''}`);
 	const started = Date.now();
-	await rejectionOf(spawnClassifier('claude', [], '', 300)).then(error => {
-		expect(error.message).toBe('timed out after 0.3s');
+	expect(await spawnClassifier('claude', [], '', 300)).toMatchObject({
+		kind: 'timed-out',
 	});
 	expect(Date.now() - started < 5000).toBe(true);
 });
@@ -165,20 +197,16 @@ test('parseClassifierOutput parses agy 1.5.x JSON envelopes and fails closed on 
 });
 
 test('classifyWithConfig falls back from claude ENOENT to agy, does not mask non-ENOENT errors, and honors explicit config', async () => {
-	const enoent = Object.assign(new Error('spawn claude ENOENT'), {
-		code: 'ENOENT',
-	});
 	const calls: Array<{command: string; args: string[]; input: string}> = [];
 	const fallbackSpawn: SpawnClassifier = async (command, args, input) => {
 		calls.push({command, args, input});
-		if (command === 'claude') throw enoent;
-		return {
-			status: 0,
-			stdout: JSON.stringify({
+		if (command === 'claude') return {kind: 'not-found'};
+		return answer(
+			JSON.stringify({
 				status: 'SUCCESS',
 				structured_output: {approve: true, reason: 'safe build'},
 			}),
-		};
+		);
 	};
 
 	expect(
@@ -193,13 +221,10 @@ test('classifyWithConfig falls back from claude ENOENT to agy, does not mask non
 
 	// Non-ENOENT errors retry claude and do NOT silently switch to agy.
 	const nonEnoentCalls: string[] = [];
-	const eacces = Object.assign(new Error('spawn claude EACCES'), {
-		code: 'EACCES',
-	});
 	const failVerdict = await classifyWithConfig(request, {
 		async spawn(command) {
 			nonEnoentCalls.push(command);
-			throw eacces;
+			return {kind: 'spawn-failed', error: new Error('spawn claude EACCES')};
 		},
 	});
 	expect(failVerdict.kind).toBe('unavailable');
@@ -212,10 +237,7 @@ test('classifyWithConfig falls back from claude ENOENT to agy, does not mask non
 			config: {command: '/opt/bin/agy', model: 'gemini-4-argon-low'},
 			async spawn(command, args) {
 				agyCalls.push({command, args});
-				return {
-					status: 0,
-					stdout: verdict({approve: false, reason: 'exfiltrates secrets'}),
-				};
+				return answer(verdict({approve: false, reason: 'exfiltrates secrets'}));
 			},
 		}),
 	).toStrictEqual({
@@ -232,7 +254,7 @@ test('classifyWithConfig falls back from claude ENOENT to agy, does not mask non
 		config: {command: 'claude', model: 'sonnet'},
 		async spawn(command) {
 			pinnedCalls.push(command);
-			throw enoent;
+			return {kind: 'not-found'};
 		},
 	});
 	expect(pinnedVerdict.kind).toBe('unavailable');

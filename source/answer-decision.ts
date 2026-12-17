@@ -159,12 +159,12 @@ export function optionKeys(
 const ANSWERS_PROMPTS =
 	/(?:\b|__)(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
-export function decideAnswer(
+export async function decideAnswer(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
 	report: AgentStateReport,
 	{policy, holds}: AnswerContext,
-): AnswerDecision {
+): Promise<AnswerDecision> {
 	const chosen = command.options[0];
 	if (report.state === 'dialog') {
 		// Codex's and agy's modal dialogs take keyboard focus (Escape on Codex
@@ -235,7 +235,7 @@ export function decideAnswer(
 	const base = {
 		action: 'answer' as const,
 		key,
-		...(permission ? {command: permission.command} : {}),
+		...(permission ? promptCall(report, permission) : {}),
 	};
 	if (chosen === undefined) {
 		const onlyEscape = command.keys.every(each => isNamed(each, 'Escape'));
@@ -428,17 +428,17 @@ export function decideAnswer(
 	if (onScreen?.kind === 'command')
 		for (const command of [onScreen.joined, onScreen.command]) {
 			if (command === null) continue;
-			const verdict = checkApproval(command, policy, {
+			const verdict = await checkApproval(command, policy, {
 				startDir: action.kind === 'command' ? action.cwd : null,
 			});
 			if (verdict.kind === 'hold') return hold(verdict.reason);
 		}
 
 	if (onScreen?.kind === 'files') {
-		const outside = onScreen.files
-			.map(file => placeOf(file, policy, {reading: onScreen.reading}))
-			.find(place => place.kind === 'hold');
-		if (outside?.kind === 'hold') return hold(outside.reason);
+		for (const file of onScreen.files) {
+			const place = await placeOf(file, policy, {reading: onScreen.reading});
+			if (place.kind === 'hold') return hold(place.reason);
+		}
 	}
 
 	switch (action.kind) {
@@ -447,10 +447,11 @@ export function decideAnswer(
 		}
 
 		case 'files': {
-			const outside = action.files
-				.map(file => placeOf(file, policy, {reading: action.reading}))
-				.find(place => place.kind === 'hold');
-			if (outside?.kind === 'hold') return hold(outside.reason);
+			for (const file of action.files) {
+				const place = await placeOf(file, policy, {reading: action.reading});
+				if (place.kind === 'hold') return hold(place.reason);
+			}
+
 			return allowed(
 				action.files.length === 1
 					? 'a file inside the space'
@@ -461,7 +462,9 @@ export function decideAnswer(
 		case 'command': {
 			for (const command of [action.joined, action.command]) {
 				if (command === null) continue;
-				const verdict = checkApproval(command, policy, {startDir: action.cwd});
+				const verdict = await checkApproval(command, policy, {
+					startDir: action.cwd,
+				});
 				if (verdict.kind === 'hold') return hold(verdict.reason);
 			}
 
@@ -499,6 +502,23 @@ export function decideAnswer(
 					: held.command,
 			cwd: held.cwd,
 		},
+	};
+}
+
+/**
+ * The call a permission prompt is for, as a log reads it: an edit by its
+ * files rather than the diff the screen shows.
+ */
+function promptCall(
+	report: AgentStateReport,
+	permission: PermissionPrompt,
+): {tool: string; command: string} {
+	const {prompt} = report;
+	if (prompt?.kind === 'approval')
+		return {tool: prompt.tool, command: heldCommand(prompt.action, permission)};
+	return {
+		tool: permission.tool,
+		command: heldCommand(screenAction(permission), permission),
 	};
 }
 

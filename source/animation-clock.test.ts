@@ -51,7 +51,6 @@ async function mount(node: React.ReactNode, startAt = START) {
 		spinners: () => view.captureCharFrame().split('\n')[0]!.trim(),
 		blinkOn() {
 			const span = view.captureSpans().lines[1]!.spans[0]!;
-			// eslint-disable-next-line no-bitwise
 			return (span.attributes & TextAttributes.INVERSE) !== 0;
 		},
 	};

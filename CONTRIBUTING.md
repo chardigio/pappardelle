@@ -20,6 +20,11 @@ When your PR is merged into `main`, a sync-back workflow automatically applies y
 git clone https://github.com/chardigio/pappardelle.git
 cd pappardelle
 
+# The build needs the Bun canary install.sh pins and a C compiler (cc).
+# This downloads that Bun to ~/.pappardelle/bun without installing Pappardelle
+PAPPARDELLE_INSTALL_SOURCE_ONLY=1 bash -c 'source ./install.sh && install_private_bun'
+export PATH="$HOME/.pappardelle/bun/current:$PATH"
+
 # Install dependencies
 bun install --frozen-lockfile
 
@@ -31,13 +36,14 @@ bun run typecheck
 bun run test
 ```
 
-`install.sh` runs `bun run typecheck` before `bun run build`, since `bun build` doesn't typecheck; run from a clone, it installs a copy of the build to `~/.pappardelle/local/`.
+`install.sh` runs `bun run typecheck` before `bun run build`, since the build only type checks the code it compiles, which leaves out code nothing calls; run from a clone, it installs a copy of the build to `~/.pappardelle/local/`.
 
 `bun run typecheck` checks the source the build ships. `bun run typecheck:test` checks it together with the tests, `test/helpers`, `scripts` and `integration-tests` (`tsconfig.test.json`), since bun strips types without checking them; `bun run test` runs it.
 
-`bun run build` embeds production React, OpenTUI, and Bun startup bytecode in
-`dist/pappardelle`, the only file it builds besides its source map. `bun run dev`
-keeps the source development workflow.
+`bun run build` compiles Pappardelle, production React and OpenTUI to machine code
+ahead of time in `dist/pappardelle`, and `source/pty-shim.c` to `dist/pty-shim.so`
+beside it. Only the pinned Bun canary builds it. `bun run dev` keeps the source
+development workflow.
 
 ## Running tests
 

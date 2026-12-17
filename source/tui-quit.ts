@@ -1,8 +1,8 @@
 import type {CliRenderer} from '@opentui/core';
-import {setTimeout as delay} from 'node:timers/promises';
 import type {LayoutSession} from './backend-port.ts';
 import {createLogger} from './logger.ts';
 import {rendererOutput} from './renderer-output.ts';
+import {raceTimeout, TIMED_OUT} from './sleep.ts';
 import type {StatusReporter} from './status-report.ts';
 
 const log = createLogger('tui-quit');
@@ -20,7 +20,8 @@ const quits = new WeakMap<CliRenderer, Promise<void>>();
  * `done` record after this process exits, so the TUI's records are cleared
  * first, and the clear has to go out before the layout closes: that can kill
  * the session that owns this pty. The renderer resets the terminal next, for
- * the same reason. Quitting runs once however many ways it is asked for.
+ * the same reason, and finishes that only after `destroy` returns. Quitting
+ * runs once however many ways it is asked for.
  */
 export async function quitTui(
 	renderer: CliRenderer,
@@ -32,20 +33,17 @@ export async function quitTui(
 	if (running) return running;
 	const quit = (async () => {
 		if (statusReporter.clear())
-			await Promise.race([
-				rendererOutput(renderer)?.idle(),
-				delay(QUIT_REPORT_DRAIN_MS),
-			]);
+			await raceTimeout(rendererOutput(renderer)?.idle(), QUIT_REPORT_DRAIN_MS);
 		if (!renderer.isDestroyed) renderer.destroy();
-		if (!layout) return;
-		const timer = new AbortController();
-		const closed = await Promise.race([
-			layout.close(),
-			delay(closeTimeoutMs, 'timeout' as const, {signal: timer.signal}),
-		]).finally(() => {
-			timer.abort();
+		await renderer.closed.catch((error: unknown) => {
+			log.warn(
+				'The renderer closed with an error',
+				error instanceof Error ? error : undefined,
+			);
 		});
-		if (closed === 'timeout')
+		if (!layout) return;
+		const closed = await raceTimeout(layout.close(), closeTimeoutMs);
+		if (closed === TIMED_OUT)
 			log.warn(`The layout did not close within ${closeTimeoutMs} ms`);
 		else if (closed.kind !== 'done')
 			log.warn(`Failed to close the layout: ${closed.reason}`);

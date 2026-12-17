@@ -3,8 +3,6 @@
 // chef approves or dismisses it. An approved hold lets space_answer approve
 // that same prompt once more, when the agent retries it.
 
-import {randomUUID} from 'node:crypto';
-
 export const HOLD_STATES = ['open', 'approved', 'dismissed', 'used'] as const;
 export type HoldState = (typeof HOLD_STATES)[number];
 
@@ -39,7 +37,7 @@ export interface HoldDao {
 }
 
 export function newHoldId(): string {
-	return `h${randomUUID().slice(0, 7)}`;
+	return `h${crypto.randomUUID().slice(0, 7)}`;
 }
 
 /**

@@ -1,52 +1,23 @@
 // Typing into a space's agent session on the inner tmux server: the tmux
 // half of the send rule in agent-send.ts.
-import {spawn} from 'node:child_process';
 import {keyName, type AgentKey} from './agent-keys.ts';
 import type {Failed, PasteOutcome} from './backend-port.ts';
-import {
-	innerTmuxArgs,
-	TMUX_SERVER_CWD,
-	tmuxFailure,
-	type OuterTmuxRunner,
-} from './tmux.ts';
+import {runProcess} from './subprocess.ts';
+import {innerTmuxArgs, TMUX_SERVER_CWD, type SendTmuxRunner} from './tmux.ts';
+import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
 import {tmuxArgv} from './tmux-argv.ts';
-
-type TmuxResult = ReturnType<OuterTmuxRunner>;
-
-/** Same shape as `OuterTmuxRunner`, without blocking the TUI's input and rendering. */
-export type SendTmuxRunner = (
-	args: readonly string[],
-	input?: string,
-) => TmuxResult | Promise<TmuxResult>;
 
 function spawnTmuxRunnerAsync(
 	toArgv: (args: readonly string[]) => string[],
 ): SendTmuxRunner {
 	return async (args, input) =>
-		new Promise(resolve => {
-			let stdout = '';
-			let stderr = '';
-			const child = spawn('tmux', tmuxArgv(toArgv(args)), {
+		tmuxResult(
+			await runProcess('tmux', tmuxArgv(toArgv(args)), {
 				cwd: TMUX_SERVER_CWD,
-				stdio: ['pipe', 'pipe', 'pipe'],
-				timeout: 5000,
-			});
-			child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-				stdout += chunk;
-			});
-			child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
-				stderr += chunk;
-			});
-			child.on('error', error => {
-				resolve({error, status: null, stdout, stderr});
-			});
-			child.on('close', status => {
-				resolve({status, stdout, stderr});
-			});
-			// tmux exiting early (a bad target) closes stdin under a large paste.
-			child.stdin.on('error', () => {});
-			child.stdin.end(input);
-		});
+				input,
+				timeoutMs: 5000,
+			}),
+		);
 }
 
 export const defaultInnerSendRunner = spawnTmuxRunnerAsync(innerTmuxArgs);
@@ -61,9 +32,6 @@ function outOfPaneMode(target: string, command: readonly string[]): string[] {
 	return ['copy-mode', '-q', '-t', target, ';', ...command];
 }
 
-const failed = (result: TmuxResult) =>
-	result.error !== undefined || result.status !== 0;
-
 /**
  * A failed tmux call on the agent's exact target: tmux saying it can't find
  * it, or that no server runs, means the agent is gone.
@@ -71,9 +39,8 @@ const failed = (result: TmuxResult) =>
 export function failureOnTarget(
 	result: TmuxResult,
 ): {kind: 'no-session'} | Failed {
-	return /can't find|no server running|error connecting/.test(
-		result.stderr ?? '',
-	)
+	return result.status !== null &&
+		/can't find|no server running|error connecting/.test(result.stderr ?? '')
 		? {kind: 'no-session'}
 		: {kind: 'failed', reason: tmuxFailure(result)};
 }
@@ -97,7 +64,7 @@ export async function pasteIntoPane(
 ): Promise<PasteOutcome> {
 	const buffer = `pappardelle-send-${process.pid}`;
 	const loaded = await runner(['load-buffer', '-b', buffer, '-'], text);
-	if (failed(loaded)) return failureOnTarget(loaded);
+	if (loaded.status !== 0) return failureOnTarget(loaded);
 	const pasted = await runner(
 		outOfPaneMode(target, [
 			'paste-buffer',
@@ -110,7 +77,7 @@ export async function pasteIntoPane(
 			target,
 		]),
 	);
-	if (failed(pasted)) {
+	if (pasted.status !== 0) {
 		await runner(['delete-buffer', '-b', buffer]);
 		return failureOnTarget(pasted);
 	}
@@ -142,10 +109,5 @@ export async function pressInPane(
 			...keys.map(key => tmuxKeyName(key)),
 		]),
 	);
-	return failed(pressed) ? failureOnTarget(pressed) : {kind: 'sent'};
-}
-
-export function sleepSync(ms: number): void {
-	if (ms <= 0) return;
-	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+	return pressed.status !== 0 ? failureOnTarget(pressed) : {kind: 'sent'};
 }

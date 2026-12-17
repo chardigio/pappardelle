@@ -1,10 +1,7 @@
-import {execFile} from 'node:child_process';
 import process from 'node:process';
-import {promisify} from 'node:util';
 import type {CliRenderer, PasteEvent} from '@opentui/core';
+import {readProcess} from './subprocess.ts';
 import {tmuxArgv} from './tmux-argv.ts';
-
-const run = promisify(execFile);
 
 /** Window option naming the pane the pointer last moved over, and when. */
 export const POINTER_OPTION = '@pappardelle_pointer';
@@ -16,7 +13,6 @@ const RECORD_INTERVAL_MS = 250;
 const POINTER_SETTLE_MS = 150;
 const POINTER_FRESH_MS = 2000;
 
-/* eslint-disable no-bitwise, no-control-regex */
 const SGR_MOUSE = /\u001B\[<(\d+);\d+;\d+[Mm]/g;
 const MODIFIER_BITS = 4 | 8 | 16;
 const MOTION_WITHOUT_BUTTON = 32 | 3;
@@ -30,7 +26,6 @@ export function hasPointerMotion(input: string): boolean {
 
 	return false;
 }
-/* eslint-enable no-bitwise, no-control-regex */
 
 export function parsePointerRecord(
 	value: string,
@@ -59,7 +54,7 @@ export function routeDrops(
 	}: {socket: string; paneId: string; isFocused: boolean},
 ): void {
 	const tmux = async (args: string[]) =>
-		run('tmux', tmuxArgv(['-S', socket, ...args]), {encoding: 'utf8'});
+		readProcess('tmux', tmuxArgv(['-S', socket, ...args]));
 
 	let isFocused = initiallyFocused;
 	renderer.on('focus', () => {
@@ -99,9 +94,7 @@ export function routeDrops(
 		event.preventDefault();
 		const {bytes, metadata} = event;
 		void (async () => {
-			await new Promise(resolve => {
-				setTimeout(resolve, POINTER_SETTLE_MS);
-			});
+			await Bun.sleep(POINTER_SETTLE_MS);
 			const target = await pointerPane();
 			if (target && target !== paneId) {
 				await tmux([
@@ -143,7 +136,7 @@ export function routeDrops(
 			paneId,
 			`#{${POINTER_OPTION}}`,
 		]).catch(() => undefined);
-		const record = parsePointerRecord(result?.stdout.trim() ?? '');
+		const record = parsePointerRecord(result?.trim() ?? '');
 		if (!record || Date.now() - record.at > POINTER_FRESH_MS) return undefined;
 		return record.paneId;
 	}

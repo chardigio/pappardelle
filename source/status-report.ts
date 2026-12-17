@@ -1,4 +1,4 @@
-import {isDeepStrictEqual} from 'node:util';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {createLogger} from './logger.ts';
 import type {RendererOutput} from './renderer-output.ts';
 import {wrapForTmux} from './tmux-passthrough.ts';

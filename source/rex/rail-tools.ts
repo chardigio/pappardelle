@@ -83,7 +83,7 @@ export type RexRailToolsDeps = {
 	repo: () => string;
 	tuiMarker: (repo: string) => Pick<TuiMarkerDao, 'read'>;
 	restoredSpaces: (repo: string) => Pick<RestoredSpacesDao, 'mark'>;
-	launchCommand: string;
+	launchCommand: () => Promise<string>;
 	isTTY: boolean;
 	confirm: (question: string) => Promise<boolean>;
 	print: (line: string) => void;
@@ -168,7 +168,7 @@ async function restartOneRepoRail(
 					...envArgs,
 					'/bin/sh',
 					'-c',
-					deps.launchCommand,
+					await deps.launchCommand(),
 				],
 			},
 		},
@@ -243,7 +243,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				return {kind: 'failed', reason: describeFailure(resolved.failure)};
 			}
 
-			if (resolved.value.kind === 'none') {
+			if (resolved.value.kind !== 'session') {
 				deps.print(
 					`No running Pappardelle TUI for ${repo}. Start one with pappardelle.`,
 				);
@@ -275,7 +275,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 				spaceKeys: string[];
 			};
 
-			const metaMap = readBlockMetaMap(place, client);
+			const metaMap = await readBlockMetaMap(place, client);
 
 			const targets: SessionTarget[] = [];
 			for (const session of pappaSessions) {
@@ -356,7 +356,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 					// The old rail's resume mirror is still running: a block that
 					// closes with its metadata left reads as a shell that exited,
 					// and its records and stored split would go with it.
-					deleteBlockMeta(place, client, blockId);
+					await deleteBlockMeta(place, client, blockId);
 					await closeBlock(target.sessionId, blockId, client);
 				}
 			}
@@ -375,7 +375,7 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 			}
 
 			if (selfBlock) {
-				deleteBlockMeta(place, client, selfBlock.blockId);
+				await deleteBlockMeta(place, client, selfBlock.blockId);
 				await closeBlock(selfBlock.sessionId, selfBlock.blockId, client);
 			}
 
