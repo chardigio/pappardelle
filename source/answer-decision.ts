@@ -235,7 +235,7 @@ export async function decideAnswer(
 	const base = {
 		action: 'answer' as const,
 		key,
-		...(permission ? {command: permission.command} : {}),
+		...(permission ? promptCall(report, permission) : {}),
 	};
 	if (chosen === undefined) {
 		const onlyEscape = command.keys.every(each => isNamed(each, 'Escape'));
@@ -502,6 +502,23 @@ export async function decideAnswer(
 					: held.command,
 			cwd: held.cwd,
 		},
+	};
+}
+
+/**
+ * The call a permission prompt is for, as a log reads it: an edit by its
+ * files rather than the diff the screen shows.
+ */
+function promptCall(
+	report: AgentStateReport,
+	permission: PermissionPrompt,
+): {tool: string; command: string} {
+	const {prompt} = report;
+	if (prompt?.kind === 'approval')
+		return {tool: prompt.tool, command: heldCommand(prompt.action, permission)};
+	return {
+		tool: permission.tool,
+		command: heldCommand(screenAction(permission), permission),
 	};
 }
 
