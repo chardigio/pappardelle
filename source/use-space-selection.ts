@@ -43,6 +43,28 @@ export function settleSelection(prev: Selection, next: Selection): Selection {
 	return unread === withViewed.unread ? withViewed : {...withViewed, unread};
 }
 
+/** `selection` with `name` selected, or as it is when no row is `name`. */
+function withSelected(selection: Selection, name: string): Selection {
+	const selectedIndex = findSpaceIndexByIssueKey(selection.spaces, name);
+	return selectedIndex < 0 || selectedIndex === selection.selectedIndex
+		? selection
+		: {...selection, selectedIndex};
+}
+
+/**
+ * Selects a space the user opened, once it is on the rail, unless they moved
+ * the selection off `from`, the space selected when they opened it.
+ */
+export function selectOpened(
+	selection: Selection,
+	name: string,
+	from: string | undefined,
+): Selection {
+	if (selection.spaces[selection.selectedIndex]?.name !== from)
+		return selection;
+	return withSelected(selection, name);
+}
+
 export function useSpaceSelection() {
 	const [state, setState] = useState<Selection>(INITIAL_SELECTION);
 	// For callbacks that outlive the render they were made in.
@@ -100,12 +122,14 @@ export function useSpaceSelection() {
 
 	const selectSpace = useCallback(
 		(name: string) => {
-			update(prev => {
-				const selectedIndex = findSpaceIndexByIssueKey(prev.spaces, name);
-				return selectedIndex < 0 || selectedIndex === prev.selectedIndex
-					? prev
-					: {...prev, selectedIndex};
-			});
+			update(prev => withSelected(prev, name));
+		},
+		[update],
+	);
+
+	const selectOpenedSpace = useCallback(
+		(name: string, from: string | undefined) => {
+			update(prev => selectOpened(prev, name, from));
 		},
 		[update],
 	);
@@ -134,6 +158,7 @@ export function useSpaceSelection() {
 		setSpaces,
 		moveSelection,
 		selectSpace,
+		selectOpenedSpace,
 		setViewed,
 		setTerminalFocused,
 	};

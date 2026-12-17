@@ -365,6 +365,7 @@ export default function App({
 		selectedIndex,
 		moveSelection,
 		selectSpace,
+		selectOpenedSpace,
 		current: currentSelection,
 		unread,
 		setViewed,
@@ -2277,7 +2278,14 @@ export default function App({
 	});
 
 	const spawnSession = useCallback(
-		(pending: PendingSession, options?: {queued: boolean}) => {
+		(
+			pending: PendingSession,
+			options?: {
+				queued: boolean;
+				/** The user opened it from the rail, with `from` selected. */
+				opened?: {from: string | undefined};
+			},
+		) => {
 			// Show the pending row now, not when a queue slot frees up, so the
 			// user sees the start at once (as on main).
 			setPendingSession(pending);
@@ -2323,8 +2331,10 @@ export default function App({
 					}
 
 					await loadSpaces();
+					if (spaceKey && options?.opened)
+						selectOpenedSpace(spaceKey, options.opened.from);
 				},
-				options ?? {queued: false},
+				{queued: options?.queued ?? false},
 			)
 				.finally(async () => {
 					if (!pending.watchlistSource) return;
@@ -2346,7 +2356,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[startupQueue, loadSpaces, setHeaderWithTimeout],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, selectOpenedSpace],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues
@@ -2918,7 +2928,10 @@ export default function App({
 			agentProfileName,
 			profileEmoji: resolvePendingProfileEmoji(config, profileName),
 		};
-		spawnSession(pending);
+		spawnSession(pending, {
+			queued: false,
+			opened: {from: selectedSpaceNow()?.name},
+		});
 	};
 
 	const writeIssueState = async (space: SpaceData, choice: StateChoice) => {
