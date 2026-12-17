@@ -115,7 +115,7 @@ export function invalidBackendMessage(
 	}
 }
 
-/** The chosen backend's name, for a verb's callback; an invalid choice ends the CLI with 2. */
+/** The chosen backend's name; an invalid choice ends the CLI with 2. */
 export function chosenBackendName(choice: BackendChoice): TerminalBackendName {
 	if (choice.kind === 'chosen') return choice.name;
 	throw new CliExit(invalidBackendMessage(choice), 2);

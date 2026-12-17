@@ -8,7 +8,7 @@ import path from 'node:path';
 import {getWorktreePath, getMainWorktreeInfo} from './tmux.ts';
 import {pathExists} from './path-exists.ts';
 import {chosenBackendName, invalidBackendMessage} from './backend.ts';
-import {CliExit} from './cli-exit.ts';
+import {CliExit, cliExitCode} from './cli-exit.ts';
 import {
 	pressAgentKeys,
 	submitPrompt,
@@ -124,19 +124,17 @@ async function resolveCliSpaceKey(rawKey: string): Promise<string> {
 	);
 }
 
-/** Whether the repo has a config Pappardelle can run on, or what to tell the user. */
-type ConfigCheck = {kind: 'usable'} | {kind: 'unusable'; message: string};
-
-function unusable(...lines: string[]): ConfigCheck {
-	return {kind: 'unusable', message: lines.join('\n')};
+function unusable(...lines: string[]): CliExit {
+	return new CliExit(lines.join('\n'), 1);
 }
 
-async function checkConfig(): Promise<ConfigCheck> {
+/** Ends the CLI with 1, saying why, unless the repo has a config Pappardelle can run on. */
+async function requireUsableConfig(): Promise<void> {
 	let repoRoot: string;
 	try {
 		repoRoot = getRepoRoot();
 	} catch {
-		return unusable(
+		throw unusable(
 			'\x1b[31mError: pappardelle must be run from within a git repository.\x1b[0m',
 			'\x1b[33mPlease navigate to a git repository and try again.\x1b[0m',
 		);
@@ -144,7 +142,7 @@ async function checkConfig(): Promise<ConfigCheck> {
 
 	try {
 		if (!(await configExists())) {
-			return unusable(
+			throw unusable(
 				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
 				'',
 				'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
@@ -157,7 +155,7 @@ async function checkConfig(): Promise<ConfigCheck> {
 		}
 	} catch (error) {
 		if (error instanceof ConfigNotFoundError) {
-			return unusable(
+			throw unusable(
 				'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
 				'',
 				`Create .pappardelle.yml at: ${error.repoRoot}/.pappardelle.yml`,
@@ -166,17 +164,15 @@ async function checkConfig(): Promise<ConfigCheck> {
 		}
 
 		if (error instanceof ConfigValidationError) {
-			return unusable(
+			throw unusable(
 				`\x1b[31m${formatConfigErrors(error.errors)}\x1b[0m`,
 				'',
 				'Please fix the configuration and try again.',
 			);
 		}
 
-		return unusable(error instanceof Error ? error.message : String(error));
+		throw unusable(error instanceof Error ? error.message : String(error));
 	}
-
-	return {kind: 'usable'};
 }
 
 async function readOptionalConfig() {
@@ -219,7 +215,7 @@ async function main(): Promise<number> {
 		try {
 			process.chdir(getMainRepoRoot());
 		} catch {
-			// Outside a git repo; checkConfig reports it.
+			// Outside a git repo; requireUsableConfig reports it.
 		}
 	}
 
@@ -266,9 +262,7 @@ async function main(): Promise<number> {
 
 		return runCompanionCommand(companionArgv, {
 			async resolveSpace(flag) {
-				const configCheck = await checkConfig();
-				if (configCheck.kind === 'unusable')
-					throw new CliExit(configCheck.message, 1);
+				await requireUsableConfig();
 				await bootstrap();
 				return resolveTargetSpace({
 					flag,
@@ -298,25 +292,16 @@ async function main(): Promise<number> {
 	// Dispatched before parseCli for the same reason as `companion`: their flags
 	// (--keys, --message) would otherwise be read as Pappardelle's own.
 	if (isSuperviseVerb(process.argv[2])) {
-		const configCheck = await checkConfig();
-		if (configCheck.kind === 'unusable') {
-			console.error(configCheck.message);
-			return 1;
-		}
-
+		await requireUsableConfig();
 		const {daos} = await bootstrapRepo();
 		const [{runSuperviseCommand}, {defaultSuperviseDeps}] = await Promise.all([
 			import('./supervise-command.ts'),
 			import('./supervise-runtime.ts'),
 		]);
-		if (backendChoice.kind !== 'chosen') {
-			console.error(invalidBackendMessage(backendChoice));
-			return 2;
-		}
-
+		const superviseBackend = chosenBackendName(backendChoice);
 		return runSuperviseCommand(
 			process.argv.slice(2),
-			await defaultSuperviseDeps(resolveCliSpaceKey, backendChoice.name, daos),
+			await defaultSuperviseDeps(resolveCliSpaceKey, superviseBackend, daos),
 		);
 	}
 
@@ -383,7 +368,7 @@ async function main(): Promise<number> {
 
 	const isRestart = cli.input.length === 1 && cli.input[0] === 'restart';
 
-	// Dispatched before checkConfig so these work from any directory, not just a
+	// Dispatched before requireUsableConfig so these work from any directory, not just a
 	// repo with a .pappardelle.yml.
 	if (cli.input.length === 1 && cli.input[0] === 'update') {
 		return runUpdateCommand(
@@ -403,12 +388,7 @@ async function main(): Promise<number> {
 		);
 	}
 
-	if (backendChoice.kind !== 'chosen') {
-		console.error(invalidBackendMessage(backendChoice));
-		return 2;
-	}
-
-	const backendName = backendChoice.name;
+	const backendName = chosenBackendName(backendChoice);
 
 	/** The backend this process drives, reaching the spaces `daos` stores. */
 	async function terminalBackend(
@@ -489,12 +469,7 @@ async function main(): Promise<number> {
 		createLogger('cli').info('Pappardelle starting');
 	}
 	const configurationDone = startupTrace.current?.begin('configuration');
-	const configCheck = await checkConfig();
-	if (configCheck.kind === 'unusable') {
-		console.error(configCheck.message);
-		return 1;
-	}
-
+	await requireUsableConfig();
 	configurationDone?.();
 
 	const bootstrapDone = startupTrace.current?.begin('repo-bootstrap');
@@ -1125,8 +1100,4 @@ function keyRefusal(
 	}
 }
 
-process.exitCode = await main().catch((error: unknown) => {
-	if (!(error instanceof CliExit)) throw error;
-	console.error(error.message);
-	return error.exitCode;
-});
+process.exitCode = await cliExitCode(main);

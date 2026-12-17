@@ -21,8 +21,8 @@ import {
 	unknownAgentProfileMessage,
 	type ConfigPaths,
 } from './config.ts';
-import {chosenBackendName, invalidBackendMessage} from './backend.ts';
-import {CliExit} from './cli-exit.ts';
+import {chosenBackendName} from './backend.ts';
+import {cliExitCode} from './cli-exit.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
@@ -307,13 +307,7 @@ const verbs: Record<string, Verb> = {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		const choice = await resolveBackend(process.env, paths);
-		if (choice.kind !== 'chosen') {
-			console.error(invalidBackendMessage(choice));
-			return 2;
-		}
-
-		console.log(choice.name);
+		console.log(chosenBackendName(await resolveBackend(process.env, paths)));
 		return 0;
 	},
 
@@ -363,14 +357,11 @@ const [name, ...args] = process.argv.slice(2);
 const verb = name ? verbs[name] : undefined;
 try {
 	process.exitCode = verb
-		? await verb(args)
+		? await cliExitCode(async () => verb(args))
 		: usage(name ? `unknown verb ${name}` : 'missing verb');
 } catch (error) {
 	if (isParseArgsError(error)) {
 		process.exitCode = usage(`${name}: ${error.message}`);
-	} else if (error instanceof CliExit) {
-		console.error(error.message);
-		process.exitCode = error.exitCode;
 	} else {
 		console.error(
 			`pappardelle --internal-state ${name}: ${error instanceof Error ? error.message : String(error)}`,

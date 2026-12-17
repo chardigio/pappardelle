@@ -77,11 +77,31 @@ test(
 				code: 2,
 				stderr: /Unknown key "Esc"/,
 			},
+			{
+				args: ['state', 'STE-1'],
+				env: {PAPPARDELLE_BACKEND: 'nope'},
+				code: 2,
+				stderr: /PAPPARDELLE_BACKEND=nope is not a backend/,
+			},
 		];
 		for (const {args, env, code, stderr} of cases) {
 			const result = await run(cli(...args), {cwd: repo, env});
 			expect({args, code: result.code}).toEqual({args, code});
 			expect(result.stderr).toMatch(stderr);
+		}
+	},
+	TEST_TIMEOUT_MS * 2,
+);
+
+test(
+	'a verb in a repo with no config ends with 1 and says so',
+	async () => {
+		const repo = tempDir('cli-exit-');
+		execFileSync('git', ['init', '--quiet', repo]);
+		for (const args of [['spaces'], ['state', 'STE-1']]) {
+			const result = await run(cli(...args), {cwd: repo});
+			expect({args, code: result.code}).toEqual({args, code: 1});
+			expect(result.stderr).toContain('No .pappardelle.yml found');
 		}
 	},
 	TEST_TIMEOUT_MS * 2,
