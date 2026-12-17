@@ -10,7 +10,9 @@ import {
 	type ProcessOutcome,
 } from './subprocess.ts';
 import {
+	answeredStdout,
 	readTmux,
+	refusedWith,
 	tmuxFailedMessage,
 	tmuxFailure,
 	tmuxResult,
@@ -26,16 +28,24 @@ export type AsyncTmuxRunner = (args: string[]) => Promise<TmuxResult>;
 // later session in that deleted directory, even with -c.
 export const TMUX_SERVER_CWD = homedir();
 
-const tmuxTimeoutMs = (args: string[]) =>
+/** How long tmux has to answer a command list before it reads as timed out. */
+type TmuxTimeout = (args: readonly string[]) => number;
+
+const tmuxTimeoutMs: TmuxTimeout = args =>
 	args.includes('new-session') || args.includes('wait-for') ? 10_000 : 5000;
 
-const runTmuxProcess: AsyncTmuxRunner = async args =>
-	tmuxResult(
-		await runProcess('tmux', tmuxArgv(args), {
-			cwd: TMUX_SERVER_CWD,
-			timeoutMs: tmuxTimeoutMs(args),
-		}),
-	);
+/** Runs each command list as a `tmux` process of its own. */
+export function tmuxProcessRunner(
+	timeoutMs: TmuxTimeout = tmuxTimeoutMs,
+): AsyncTmuxRunner {
+	return async args =>
+		tmuxResult(
+			await runProcess('tmux', tmuxArgv(args), {
+				cwd: TMUX_SERVER_CWD,
+				timeoutMs: timeoutMs(args),
+			}),
+		);
+}
 
 // One control-mode client per tmux server, keyed by the socket flags a call
 // carries. A server that refuses one is left to processes.
@@ -97,45 +107,56 @@ function controlClient(server: string[]): TmuxControlClient | undefined {
 	return client ?? undefined;
 }
 
-const runTmux: AsyncTmuxRunner = async args => {
-	const hasSocket = args[0] === '-L' || args[0] === '-S';
-	const server = hasSocket ? args.slice(0, 2) : [];
-	const command = controlCommandLine(hasSocket ? args.slice(2) : args);
-	const client =
-		controlClientsEnabled && command !== undefined
-			? controlClient(server)
-			: undefined;
-	if (!client) return runTmuxProcess(args);
-	let timedOut = false;
-	// A client that stops answering is not asked again, and every command
-	// waiting on it times out with this one.
-	const timer = setTimeout(() => {
-		timedOut = true;
-		client.stop(new ControlClientTimedOut('tmux did not answer in time'));
-	}, tmuxTimeoutMs(args));
-	try {
-		return await client.run(command!);
-	} catch (error) {
-		// A tmux too old for the client's flags refuses it after the first
-		// commands are already queued.
-		if (!timedOut && error instanceof ControlClientNeverStarted)
-			return await runTmuxProcess(args);
-		return {
-			status: null,
-			noStatus:
-				timedOut || error instanceof ControlClientTimedOut
-					? {
-							kind: 'timed-out',
-							timeoutMs: tmuxTimeoutMs(args),
-							stdout: '',
-							stderr: '',
-						}
-					: {kind: 'control-closed'},
-		};
-	} finally {
-		clearTimeout(timer);
-	}
-};
+/**
+ * Sends each command list over its server's control client once they are
+ * enabled, else as a `tmux` process.
+ */
+export function tmuxRunner(
+	timeoutMs: TmuxTimeout = tmuxTimeoutMs,
+): AsyncTmuxRunner {
+	const runTmuxProcess = tmuxProcessRunner(timeoutMs);
+	return async args => {
+		const hasSocket = args[0] === '-L' || args[0] === '-S';
+		const server = hasSocket ? args.slice(0, 2) : [];
+		const command = controlCommandLine(hasSocket ? args.slice(2) : args);
+		const client =
+			controlClientsEnabled && command !== undefined
+				? controlClient(server)
+				: undefined;
+		if (!client) return runTmuxProcess(args);
+		let timedOut = false;
+		// A client that stops answering is not asked again, and every command
+		// waiting on it times out with this one.
+		const timer = setTimeout(() => {
+			timedOut = true;
+			client.stop(new ControlClientTimedOut('tmux did not answer in time'));
+		}, timeoutMs(args));
+		try {
+			return await client.run(command!);
+		} catch (error) {
+			// A tmux too old for the client's flags refuses it after the first
+			// commands are already queued.
+			if (!timedOut && error instanceof ControlClientNeverStarted)
+				return await runTmuxProcess(args);
+			return {
+				status: null,
+				noStatus:
+					timedOut || error instanceof ControlClientTimedOut
+						? {
+								kind: 'timed-out',
+								timeoutMs: timeoutMs(args),
+								stdout: '',
+								stderr: '',
+							}
+						: {kind: 'control-closed'},
+			};
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+}
+
+const runTmux = tmuxRunner();
 import {isPidAlive} from './file-lock.ts';
 import {hangUpSession} from './process-tree.ts';
 import {
@@ -1133,8 +1154,7 @@ const SERVER_GONE =
 async function innerClientTtys(run: AsyncTmuxRunner): Promise<Set<string>> {
 	const args = innerTmuxArgs(['list-clients', '-F', '#{client_tty}']);
 	const listed = await run(args);
-	if (listed.status !== null && SERVER_GONE.test(listed.stderr ?? ''))
-		return new Set();
+	if (refusedWith(listed, SERVER_GONE)) return new Set();
 	return new Set(tmuxStdout(args, listed).trim().split('\n'));
 }
 
@@ -1249,16 +1269,17 @@ export type SendTmuxRunner = (
 	input?: string,
 ) => TmuxResult | Promise<TmuxResult>;
 
-function spawnTmuxRunner(
+export function spawnTmuxRunner(
 	toArgv: (args: readonly string[]) => string[],
 	env?: () => NodeJS.ProcessEnv,
+	timeoutMs = 5000,
 ): OuterTmuxRunner {
 	return (args, input) =>
 		tmuxResult(
 			runProcessSync('tmux', tmuxArgv(toArgv(args)), {
 				cwd: TMUX_SERVER_CWD,
 				input,
-				timeoutMs: 5000,
+				timeoutMs,
 				env: env?.(),
 			}),
 		);
@@ -2291,11 +2312,7 @@ async function runSetup(
 
 /** A switch that missed because the session or the viewer's client is gone. */
 function missedSessionOrClient(result: TmuxResult): boolean {
-	return (
-		result.status !== null &&
-		result.status !== 0 &&
-		/^can't find (?:session|client):/m.test(result.stderr ?? '')
-	);
+	return refusedWith(result, /^can't find (?:session|client):/m);
 }
 
 /** The profile a space was created with; the main space has none. */
@@ -2687,12 +2704,7 @@ export async function showInViewers(
 					: viewerNoSessionCommand(issueKey, program);
 				const startArgs = viewerStartArgs(paneId, command, title);
 				const started = await run(startArgs);
-				if (
-					started.status !== null &&
-					started.status !== 0 &&
-					PANE_GONE.test(started.stderr ?? '')
-				)
-					return 'pane-gone';
+				if (refusedWith(started, PANE_GONE)) return 'pane-gone';
 				tmuxStdout(startArgs, started);
 				// The fast path finds the respawned frame's nested client by its tty.
 				return {
@@ -2954,8 +2966,7 @@ export async function closeCompanionSplitPanes(
 const SPLIT_LIST_ARGS = ['list-sessions', '-F', SPLIT_LIST_FORMAT];
 
 async function listCompanionSessions(run: AsyncTmuxRunner): Promise<string> {
-	const listed = await run(innerTmuxArgs(SPLIT_LIST_ARGS));
-	return listed.status === 0 ? listed.stdout : '';
+	return answeredStdout(await run(innerTmuxArgs(SPLIT_LIST_ARGS)));
 }
 
 async function listCompanion(
@@ -3273,10 +3284,12 @@ async function liveParkedFrames(run: AsyncTmuxRunner): Promise<ParkedFrame[]> {
 		`#{pane_id} ${CLIENT_TTY_FORMAT}`,
 	]);
 	const ttys = new Map(
-		(result.status === 0 ? result.stdout : '').split('\n').map(line => {
-			const [paneId = '', tty = ''] = line.split(' ');
-			return [paneId, tty] as const;
-		}),
+		answeredStdout(result)
+			.split('\n')
+			.map(line => {
+				const [paneId = '', tty = ''] = line.split(' ');
+				return [paneId, tty] as const;
+			}),
 	);
 	return parked.filter(frame => ttys.get(frame.paneId) === frame.tty);
 }
@@ -3410,8 +3423,9 @@ async function expireParkedFrames(run: AsyncTmuxRunner): Promise<void> {
 export async function removeStaleParking(
 	run: AsyncTmuxRunner = runTmux,
 ): Promise<void> {
-	const sessions = await run(['list-sessions', '-F', '#{session_name}']);
-	const names = sessions.status === 0 ? sessions.stdout : '';
+	const names = answeredStdout(
+		await run(['list-sessions', '-F', '#{session_name}']),
+	);
 	for (const name of names.split('\n')) {
 		if (!name.startsWith(PARKING_SESSION_PREFIX)) continue;
 		const pid = Number(name.slice(PARKING_SESSION_PREFIX.length));
@@ -3597,8 +3611,7 @@ async function clientsSized(
 		'#{pane_id} #{pane_width} #{pane_height}',
 	]);
 	const wanted = new Map<string, string>();
-	const listed = panes.status === 0 ? panes.stdout : '';
-	for (const line of listed.split('\n')) {
+	for (const line of answeredStdout(panes).split('\n')) {
 		const [paneId, cols, rows] = line.split(' ');
 		const split = splits.find(each => each.paneId === paneId);
 		if (split)
@@ -3618,10 +3631,12 @@ async function clientsSized(
 			]),
 		);
 		const sizes = new Map(
-			(clients.status === 0 ? clients.stdout : '').split('\n').map(line => {
-				const [tty = '', size = ''] = line.split(' ');
-				return [tty, size] as const;
-			}),
+			answeredStdout(clients)
+				.split('\n')
+				.map(line => {
+					const [tty = '', size = ''] = line.split(' ');
+					return [tty, size] as const;
+				}),
 		);
 		if ([...wanted].every(([tty, size]) => sizes.get(tty) === size)) return;
 		await Bun.sleep(CLIENT_RESIZE_POLL_MS);
@@ -3686,9 +3701,7 @@ async function paneIdsIn(
 	run: AsyncTmuxRunner,
 ): Promise<Set<string>> {
 	const result = await run(['list-panes', ...target, '-F', '#{pane_id}']);
-	return new Set(
-		(result.status === 0 ? result.stdout : '').split('\n').filter(Boolean),
-	);
+	return new Set(answeredStdout(result).split('\n').filter(Boolean));
 }
 
 async function innerSessionExistsAsync(
@@ -3767,8 +3780,7 @@ async function killPane(
 	try {
 		const result = await run(['kill-pane', '-t', paneId]);
 		if (result.status !== 0) {
-			if (result.status !== null && PANE_GONE.test(result.stderr ?? ''))
-				return true;
+			if (refusedWith(result, PANE_GONE)) return true;
 			log.warn(`Failed to kill pane ${paneId}: ${tmuxFailure(result)}`);
 			return false;
 		}

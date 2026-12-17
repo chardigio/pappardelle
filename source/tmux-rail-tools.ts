@@ -4,7 +4,7 @@
 
 import type {RailTools} from './backend-port.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
-import {tmuxFailure} from './tmux-result.ts';
+import {answeredStdout, tmuxFailure} from './tmux-result.ts';
 
 export type TmuxRailToolsDeps = {
 	/** The user's own tmux server, where the rails' sessions are. */
@@ -28,10 +28,7 @@ const PANE_FIELDS = [
 const isRailLine = (line: string) => line.startsWith('pappardelle-');
 
 export function tmuxRailTools(deps: TmuxRailToolsDeps): RailTools {
-	const read = (args: string[]) => {
-		const result = deps.server(args);
-		return result.status === 0 ? result.stdout : '';
-	};
+	const read = (args: string[]) => answeredStdout(deps.server(args));
 
 	return {
 		async restart() {

@@ -14,7 +14,7 @@ import {
 	type OuterTmuxRunner,
 	type PaneLayout,
 } from './tmux.ts';
-import {tmuxFailure} from './tmux-result.ts';
+import {answeredStdout, tmuxFailure} from './tmux-result.ts';
 import {shellQuote} from './shell-quote.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {
@@ -60,9 +60,7 @@ export function listRunningTuis(
 
 // An unreachable server (none running, or tmux missing) has no sessions.
 export function listSessionNames(tmux: OuterTmuxRunner): string[] {
-	const result = tmux(['list-sessions', '-F', '#{session_name}']);
-	if (result.status !== 0) return [];
-	return result.stdout
+	return answeredStdout(tmux(['list-sessions', '-F', '#{session_name}']))
 		.split('\n')
 		.map(name => name.trim())
 		.filter(Boolean);

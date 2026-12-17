@@ -1,7 +1,13 @@
 import {link, mkdir, unlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {isPidAlive, ownerRuns, ownStart} from './file-lock.ts';
+import {
+	describeLockNotTaken,
+	isPidAlive,
+	ownerRuns,
+	ownStart,
+	withFileLock,
+} from './file-lock.ts';
 
 // A running TUI records itself once it has rendered, so `pappardelle restart`
 // can tell which build came up in the pane it respawned.
@@ -107,15 +113,65 @@ export async function tryPidLock(
 // A lock made empty and then written reads as unreadable in between, and
 // another process takes it for stale and removes it. A link puts it there
 // with its holder already in it.
-async function createLock(file: string): Promise<void> {
+async function createLock(file: string): Promise<boolean> {
 	const staged = `${file}.${process.pid}.${crypto.randomUUID()}`;
 	await writeFile(staged, `${process.pid}\n${await ownStart()}\n`, {
 		flag: 'wx',
 	});
 	try {
 		await link(staged, file);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+		return false;
 	} finally {
 		await unlink(staged);
+	}
+}
+
+/**
+ * What stood in the way of taking a lock: a holder that still runs, or
+ * nothing now, as the lock was released or removed for a dead holder.
+ */
+type LockInTheWay = {kind: 'live'; pid: number} | {kind: 'cleared'};
+
+/**
+ * Removes the lock if its holder is dead or unreadable. A holder read before
+ * waiting on this check may have been replaced since, so it is read again
+ * here, where no other removal runs: two processes that both found the same
+ * dead holder would otherwise each remove it, the later one removing the lock
+ * the earlier one had taken by then.
+ */
+async function removeDeadLock(
+	file: string,
+	runs: HolderRuns,
+): Promise<LockInTheWay> {
+	const checked = await withFileLock(file, async (): Promise<LockInTheWay> => {
+		let holder: LockHolder | null;
+		try {
+			holder = await readLockHolder(file);
+		} catch {
+			return {kind: 'cleared'};
+		}
+
+		if (holder !== null && (await runs(holder)))
+			return {kind: 'live', pid: holder.pid};
+		await unlink(file);
+		return {kind: 'cleared'};
+	});
+	switch (checked.kind) {
+		case 'acquired': {
+			return checked.value;
+		}
+
+		case 'failed': {
+			throw checked.error;
+		}
+
+		case 'timed-out':
+		case 'aborted': {
+			throw new Error(describeLockNotTaken(checked));
+		}
 	}
 }
 
@@ -125,8 +181,7 @@ async function acquirePidLock(
 ): Promise<PidLock> {
 	await mkdir(path.dirname(file), {recursive: true});
 	for (let attempt = 0; attempt < 2; attempt++) {
-		try {
-			await createLock(file);
+		if (await createLock(file)) {
 			return {
 				held: true,
 				async release() {
@@ -137,27 +192,10 @@ async function acquirePidLock(
 					}
 				},
 			};
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
 		}
 
-		let holder: LockHolder | null;
-		try {
-			holder = await readLockHolder(file);
-		} catch {
-			// Released between the write and the read.
-			continue;
-		}
-
-		if (holder !== null && (await runs(holder))) {
-			return {held: false, holder: holder.pid};
-		}
-
-		try {
-			await unlink(file);
-		} catch {
-			// Another process took the stale lock over first.
-		}
+		const inTheWay = await removeDeadLock(file, runs);
+		if (inTheWay.kind === 'live') return {held: false, holder: inTheWay.pid};
 	}
 
 	return {held: false, holder: null};
@@ -174,8 +212,9 @@ export async function clearDeadRestartLock(
 	const file = restartLockPath(repoStateRoot, repo);
 	try {
 		const holder = await readLockHolder(file);
-		if (holder !== null && !(await runs(holder))) await unlink(file);
+		if (holder !== null && !(await runs(holder)))
+			await removeDeadLock(file, runs);
 	} catch {
-		// No lock, or it went away first.
+		// No lock, or one that can't be checked, which the next restart reports.
 	}
 }

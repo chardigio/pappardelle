@@ -14,6 +14,8 @@ import {
 } from './tui-marker.ts';
 import {createStateDaos} from './state-daos.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {untilValue} from '../test/helpers/wait.ts';
+import {runProcess} from './subprocess.ts';
 
 const exec = promisify(execFile);
 const daosUrl = new URL('state-daos.ts', import.meta.url).href;
@@ -193,3 +195,57 @@ test('a lock being taken is never there without its holder', async () => {
 		if (lock.held) await lock.release();
 	}
 });
+
+// Each of them read the same dead holder. Taking over by removing it would
+// let a later one remove the lock an earlier one had just taken.
+test('of many processes taking over one stale lock at once, only one holds it', async () => {
+	const dir = tempDir('tui-marker-test-');
+	const file = path.join(dir, 'x.lock');
+	fs.writeFileSync(file, `${process.pid}\nMon Jan  1 00:00:00 2024\n`);
+	const script = path.join(dir, 'take.ts');
+	fs.writeFileSync(
+		script,
+		[
+			`import {tryPidLock} from ${JSON.stringify(path.join(import.meta.dir, 'tui-marker.ts'))};`,
+			'const [file, dir] = process.argv.slice(2);',
+			'const exists = (name: string) => Bun.file(`${dir}/${name}`).exists();',
+			"await Bun.write(`${dir}/ready-${process.pid}`, '');",
+			"while (!(await exists('go'))) await Bun.sleep(1);",
+			'const lock = await tryPidLock(file);',
+			'await Bun.write(`${dir}/took-${process.pid}`, String(lock.held));',
+			// A holder that exited would leave a stale lock for the next to take.
+			"while (!(await exists('done'))) await Bun.sleep(5);",
+		].join('\n'),
+	);
+	const takers = 16;
+	const named = async (prefix: string) => {
+		const names = await fs.promises.readdir(dir);
+		return names.filter(name => name.startsWith(prefix));
+	};
+
+	const ran = Array.from({length: takers}, async () =>
+		runProcess(process.execPath, [script, file, dir], {timeoutMs: 30_000}),
+	);
+	await untilValue(
+		async () => named('ready-'),
+		ready => ready.length === takers,
+		{what: 'every taker to start', timeoutMs: 20_000},
+	);
+	fs.writeFileSync(path.join(dir, 'go'), '');
+	const took = await untilValue(
+		async () => named('took-'),
+		names => names.length === takers,
+		{what: 'every taker to try the lock', timeoutMs: 20_000},
+	);
+	const held = took.filter(
+		name => fs.readFileSync(path.join(dir, name), 'utf8') === 'true',
+	);
+	fs.writeFileSync(path.join(dir, 'done'), '');
+
+	for (const outcome of await Promise.all(ran))
+		expect(outcome).toMatchObject({kind: 'exited', code: 0});
+	expect(held).toHaveLength(1);
+	expect(fs.readFileSync(file, 'utf8').split('\n')[0]).toBe(
+		held[0]!.slice('took-'.length),
+	);
+}, 60_000);

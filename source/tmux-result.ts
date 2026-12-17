@@ -22,6 +22,20 @@ export function tmuxResult(outcome: ProcessOutcome): TmuxResult {
 		: {status: null, noStatus: outcome};
 }
 
+/** tmux refused the command list, saying so in words `pattern` matches. */
+export function refusedWith(result: TmuxResult, pattern: RegExp): boolean {
+	return (
+		result.status !== null &&
+		result.status !== 0 &&
+		pattern.test(result.stderr ?? '')
+	);
+}
+
+/** What the command list printed when tmux ran all of it, else nothing. */
+export function answeredStdout(result: TmuxResult): string {
+	return result.status === 0 ? result.stdout : '';
+}
+
 export function tmuxFailure(result: TmuxResult): string {
 	if (result.status !== null) {
 		return result.stderr?.trim() || `tmux exited ${result.status}`;

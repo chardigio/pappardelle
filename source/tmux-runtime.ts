@@ -46,7 +46,7 @@ import {
 	type OuterTmuxRunner,
 	type SendTmuxRunner,
 } from './tmux.ts';
-import {tmuxFailure} from './tmux-result.ts';
+import {answeredStdout, tmuxFailure} from './tmux-result.ts';
 import {pasteIntoPane, pressInPane, failureOnTarget} from './tmux-send.ts';
 
 export type TmuxRunners = {
@@ -585,7 +585,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 				return {kind: 'unavailable', reason: tmuxFailure(shown)};
 			}
 
-			const session = shown.status === 0 ? shown.stdout.trim() : '';
+			const session = answeredStdout(shown).trim();
 			if (!session) return {kind: 'none'};
 			const listed = identities.list();
 			if (listed.kind === 'unreadable') {
