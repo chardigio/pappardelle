@@ -23,8 +23,11 @@ export interface OpenSpaceCommandOptions {
 	waitForAgent?: (issueKey: string, since: number) => Promise<boolean>;
 	registry: Pick<SpaceRegistryDao, 'add'>;
 	/** Asks a running TUI to select the space once it lists it. */
-	select?: Pick<HighlightDao, 'request'>;
+	highlight?: Pick<HighlightDao, 'request'>;
 }
+
+const errorMessage = (error: unknown) =>
+	error instanceof Error ? error.message : String(error);
 
 async function writeOutput(
 	stream: NodeJS.WritableStream,
@@ -155,7 +158,7 @@ export async function runOpenSpaceCommand(
 		await child?.exited;
 		await writeOutput(
 			process.stderr,
-			`Failed to run idow: ${error instanceof Error ? error.message : String(error)}\n`,
+			`Failed to run idow: ${errorMessage(error)}\n`,
 		);
 		if (!process.stdout.errored)
 			await writeOutput(process.stdout, '').catch(() => {});
@@ -188,18 +191,18 @@ export async function runOpenSpaceCommand(
 	} catch (error) {
 		await writeOutput(
 			process.stderr,
-			`Workspace setup completed, but could not register ${issueKey}: ${error instanceof Error ? error.message : String(error)}\n`,
+			`Workspace setup completed, but could not register ${issueKey}: ${errorMessage(error)}\n`,
 		);
 		return 1;
 	}
 
-	if (options.select) {
+	if (options.highlight) {
 		try {
-			await options.select.request({issueKey, mode: 'select-when-listed'});
+			await options.highlight.request({issueKey, mode: 'select-when-listed'});
 		} catch (error) {
 			await writeOutput(
 				process.stderr,
-				`${issueKey} is open, but the TUI could not be asked to select it: ${error instanceof Error ? error.message : String(error)}\n`,
+				`${issueKey} is open, but the TUI could not be asked to select it: ${errorMessage(error)}\n`,
 			);
 		}
 	}

@@ -724,7 +724,7 @@ async function main(): Promise<number> {
 			cwd: getRepoRoot(),
 			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backendName),
 			registry: daos.registry,
-			select: cli.flags.select ? daos.highlight : undefined,
+			highlight: cli.flags.select ? daos.highlight : undefined,
 			waitForAgent: cli.flags.wait
 				? async (issueKey, since) => {
 						const worktree = await getWorktreePath(issueKey);
