@@ -65,6 +65,11 @@ const RUNTIME_IMPORT_BANS: RestrictedImport[] = [
 		importNames: ['readFile'],
 		message: READ_FILE_MESSAGE,
 	}),
+	...nodeModule('fs', {importNames: ['readFile'], message: READ_FILE_MESSAGE}),
+	...nodeModule('fs', {
+		importNames: ['promises'],
+		message: 'Import what you use from node:fs/promises by name.',
+	}),
 ];
 
 const SYNC_FS_IMPORTS = {
@@ -73,11 +78,14 @@ const SYNC_FS_IMPORTS = {
 	message: SYNC_FS_MESSAGE,
 };
 
-const SYNC_FS_CALLS = {
-	selector:
-		"CallExpression > MemberExpression.callee[object.name='fs'][property.name=/Sync$/]",
-	message: SYNC_FS_MESSAGE,
-};
+// Named imports only, so the bans on sync calls and readFile see every use.
+const FS_MODULE_IMPORTS = [
+	'ImportDefaultSpecifier',
+	'ImportNamespaceSpecifier',
+].map(specifier => ({
+	selector: `ImportDeclaration:matches([source.value='fs'], [source.value='node:fs'], [source.value='fs/promises'], [source.value='node:fs/promises']) > ${specifier}`,
+	message: 'Import what you use from node:fs or node:fs/promises by name.',
+}));
 
 // A setTimeout with a third argument resolves a value, as a race's timer does.
 const PROMISED_TIMEOUTS = [
@@ -92,12 +100,6 @@ const PROMISED_TIMEOUTS = [
 		message: SLEEP_MESSAGE,
 	},
 ];
-
-const READ_FILE_CALLS = {
-	selector:
-		"CallExpression > MemberExpression.callee[property.name='readFile']:matches([object.name='fs'], [object.object.name='fs'][object.property.name='promises'])",
-	message: READ_FILE_MESSAGE,
-};
 
 // unicorn/no-process-exit lets a file with a hashbang exit.
 const PROCESS_EXIT = {
@@ -129,12 +131,7 @@ const runtimeBans = ({syncFs}: {syncFs: boolean}): Rules => ({
 		[...PACKAGE_BANS, ...RUNTIME_IMPORT_BANS],
 		syncFs ? [SYNC_FS_IMPORTS] : [],
 	),
-	'no-restricted-syntax': [
-		'error',
-		...PROMISED_TIMEOUTS,
-		...(syncFs ? [SYNC_FS_CALLS] : []),
-		READ_FILE_CALLS,
-	],
+	'no-restricted-syntax': ['error', ...PROMISED_TIMEOUTS, ...FS_MODULE_IMPORTS],
 });
 
 const config: FlatXoConfig = [

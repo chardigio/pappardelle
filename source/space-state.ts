@@ -3,7 +3,8 @@
 // shelling out to gh or reading the raw conversation jsonl itself. The TUI
 // writes it after each rail-status poll.
 
-import fs from 'node:fs';
+import {createReadStream, type Dirent, type Stats} from 'node:fs';
+import {readdir, stat} from 'node:fs/promises';
 import {setImmediate as yieldToInput} from 'node:timers/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
@@ -151,9 +152,9 @@ export async function findLatestSessionJsonl(
 	projectsDir?: string,
 ): Promise<string | null> {
 	const projectDir = claudeProjectDir(worktreePath, projectsDir);
-	let entries: fs.Dirent[];
+	let entries: Dirent[];
 	try {
-		entries = await fs.promises.readdir(projectDir, {withFileTypes: true});
+		entries = await readdir(projectDir, {withFileTypes: true});
 	} catch {
 		return null;
 	}
@@ -163,7 +164,7 @@ export async function findLatestSessionJsonl(
 		if (!entry.isFile() || !entry.name.endsWith('.jsonl')) continue;
 		const file = path.join(projectDir, entry.name);
 		try {
-			const {mtimeMs: mtime} = await fs.promises.stat(file);
+			const {mtimeMs: mtime} = await stat(file);
 			if (!newest || mtime > newest.mtime) newest = {file, mtime};
 		} catch {
 			// Skip inaccessible files.
@@ -276,8 +277,8 @@ export async function findSpaceTranscript(options: {
 
 	if (!file) return null;
 	try {
-		const stat = await fs.promises.stat(file);
-		return stat.isFile() ? {file, format, mtimeMs: stat.mtimeMs} : null;
+		const stats = await stat(file);
+		return stats.isFile() ? {file, format, mtimeMs: stats.mtimeMs} : null;
 	} catch {
 		return null;
 	}
@@ -291,8 +292,10 @@ const recapCache = new Map<
 >();
 const MAX_CACHED_RECAPS = 128;
 
-function fileSignature(stat: fs.Stats): string {
-	return [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+function fileSignature(stats: Stats): string {
+	return [stats.dev, stats.ino, stats.size, stats.mtimeMs, stats.ctimeMs].join(
+		':',
+	);
 }
 
 export function extractAgyUserText(content: unknown): string | undefined {
@@ -315,7 +318,7 @@ export async function extractRecapFromJsonl(
 	format: TranscriptFormat = 'claude',
 ): Promise<SpaceRecap | null> {
 	try {
-		const signature = `${format}:${fileSignature(await fs.promises.stat(jsonlPath))}`;
+		const signature = `${format}:${fileSignature(await stat(jsonlPath))}`;
 		const cached = recapCache.get(jsonlPath);
 		if (cached?.signature === signature) {
 			recapCache.delete(jsonlPath);
@@ -324,7 +327,7 @@ export async function extractRecapFromJsonl(
 		}
 
 		const recap: SpaceRecap = {};
-		const stream = fs.createReadStream(jsonlPath, {encoding: 'utf-8'});
+		const stream = createReadStream(jsonlPath, {encoding: 'utf-8'});
 		try {
 			let yieldedAt = performance.now();
 			let pending: string[] = [];
@@ -356,10 +359,7 @@ export async function extractRecapFromJsonl(
 		const result = Object.keys(recap).length ? recap : null;
 		// A writer may append or replace the transcript while it is being read.
 		// Only reuse snapshots that were stable for the entire read.
-		if (
-			`${format}:${fileSignature(await fs.promises.stat(jsonlPath))}` ===
-			signature
-		) {
+		if (`${format}:${fileSignature(await stat(jsonlPath))}` === signature) {
 			recapCache.delete(jsonlPath);
 			recapCache.set(jsonlPath, {signature, recap: result});
 			if (recapCache.size > MAX_CACHED_RECAPS) {

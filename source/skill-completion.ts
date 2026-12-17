@@ -1,7 +1,14 @@
 import {Buffer} from 'node:buffer';
 import os from 'node:os';
 import type {Dirent} from 'node:fs';
-import fs, {type FileHandle} from 'node:fs/promises';
+import {
+	access,
+	open,
+	readdir,
+	realpath,
+	stat,
+	type FileHandle,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {getRepoRoot} from './config.ts';
 import {readJsonFile} from './json-file.ts';
@@ -286,7 +293,7 @@ const FRONTMATTER_CHARS = 4096;
 async function readFrontmatter(file: string): Promise<Frontmatter> {
 	let handle: FileHandle;
 	try {
-		handle = await fs.open(file, 'r');
+		handle = await open(file, 'r');
 	} catch {
 		return parseFrontmatter('');
 	}
@@ -317,7 +324,7 @@ type Candidate = {
 
 async function readEntries(dir: string, limit: Limit): Promise<Dirent[]> {
 	try {
-		return await limit(async () => fs.readdir(dir, {withFileTypes: true}));
+		return await limit(async () => readdir(dir, {withFileTypes: true}));
 	} catch {
 		return [];
 	}
@@ -332,7 +339,7 @@ async function entryKind(
 	if (item.isFile()) return 'file';
 	if (!item.isSymbolicLink()) return undefined;
 	try {
-		const stats = await fs.stat(full);
+		const stats = await stat(full);
 		if (stats.isDirectory()) return 'directory';
 		return stats.isFile() ? 'file' : undefined;
 	} catch {
@@ -370,7 +377,7 @@ async function listCommandCandidates(
 ): Promise<Candidate[]> {
 	let real: string;
 	try {
-		real = await fs.realpath(dir);
+		real = await realpath(dir);
 	} catch {
 		return [];
 	}
@@ -419,7 +426,7 @@ async function readCandidates(
 				limit(async () => {
 					if (candidate.kind === 'skill') {
 						try {
-							await fs.access(candidate.file);
+							await access(candidate.file);
 						} catch {
 							return undefined;
 						}
@@ -505,7 +512,7 @@ async function gitCommonDir(dir: string): Promise<string | undefined> {
 	let existing = dir;
 	for (;;) {
 		try {
-			await fs.access(existing);
+			await access(existing);
 			break;
 		} catch {
 			const parent = path.dirname(existing);
@@ -629,7 +636,7 @@ async function pluginCandidates(
 		...[...skillPaths].map(async dir => {
 			const file = path.join(dir, 'SKILL.md');
 			try {
-				await fs.access(file);
+				await access(file);
 				const skill: Candidate = {
 					name: path.basename(dir),
 					file,
