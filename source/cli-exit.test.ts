@@ -217,11 +217,12 @@ process.exitCode = 3;`;
 		const result = await run([
 			'/bin/sh',
 			'-c',
-			`"$0" -e "$1" | (sleep 0.3; wc -c); exit "\${PIPESTATUS:-0}"`,
+			`{ "$0" -e "$1"; echo "exit $?" >&2; } | (sleep 0.3; wc -c)`,
 			process.execPath,
 			script,
 		]);
 		expect(result.stdout.trim()).toBe('300000');
+		expect(result.stderr.trim()).toBe('exit 3');
 	},
 	TEST_TIMEOUT_MS,
 );
