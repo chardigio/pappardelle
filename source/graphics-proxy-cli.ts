@@ -30,15 +30,16 @@ const stream = files
 const inTurn = inOrder();
 let written: Promise<unknown> = Promise.resolve();
 
-async function finish(status: number): Promise<never> {
-	await written;
-	setTerminalModes('sane');
-	// eslint-disable-next-line unicorn/no-process-exit
-	process.exit(status);
-}
-
 // The hangup handlers below go in before the program starts.
 const started: {program?: PtyProcess} = {};
+
+async function finish(status: number): Promise<void> {
+	await written;
+	await started.program?.close();
+	process.stdin.pause();
+	setTerminalModes('sane');
+	process.exitCode = status;
+}
 
 // The program leads a session of its own, so a pane closed or respawned
 // hangs up only this process until it passes that on. A server that ends
@@ -83,7 +84,7 @@ for (const event of ['uncaughtException', 'unhandledRejection'] as const)
 	});
 
 /** The pane closes with this process, so the reason stays on it until a key is pressed. */
-async function showFailure(error: unknown): Promise<never> {
+async function showFailure(error: unknown): Promise<void> {
 	log.error(
 		'Could not load the pty library',
 		error instanceof Error ? error : undefined,
@@ -98,46 +99,51 @@ async function showFailure(error: unknown): Promise<never> {
 	return finish(1);
 }
 
-try {
-	await loadPty();
-} catch (error) {
-	await showFailure(error);
-}
+function runProgram(): void {
+	// Hung up while the pty library loaded: there is nobody to run it for.
+	if (hangingUp) return;
+	setTerminalModes('raw', '-echo');
 
-setTerminalModes('raw', '-echo');
+	const program = new PtyProcess(
+		command,
+		windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
+		bytes => {
+			if (!stream) {
+				process.stdout.write(bytes);
+				return;
+			}
 
-const program = new PtyProcess(
-	command,
-	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-	bytes => {
-		if (!stream) {
-			process.stdout.write(bytes);
-			return;
-		}
-
-		written = inTurn(async () =>
-			process.stdout.write(await rewrite(stream, bytes)),
-		);
-	},
-);
-started.program = program;
-if (process.env['TMUX_PANE'])
-	void runProcess(
-		'tmux',
-		tmuxArgv([
-			'set-option',
-			'-p',
-			'-t',
-			process.env['TMUX_PANE'],
-			PROGRAM_TTY_OPTION,
-			program.ttyName,
-		]),
+			written = inTurn(async () =>
+				process.stdout.write(await rewrite(stream, bytes)),
+			);
+		},
 	);
-program.pipeFrom(process.stdin);
-process.on('SIGWINCH', () => {
-	const size = windowSize(STDIN);
-	if (size) program.resize(size);
-});
+	started.program = program;
+	if (process.env['TMUX_PANE'])
+		void runProcess(
+			'tmux',
+			tmuxArgv([
+				'set-option',
+				'-p',
+				'-t',
+				process.env['TMUX_PANE'],
+				PROGRAM_TTY_OPTION,
+				program.ttyName,
+			]),
+		);
+	program.pipeFrom(process.stdin);
+	process.on('SIGWINCH', () => {
+		const size = windowSize(STDIN);
+		if (size) program.resize(size);
+	});
+
+	// Bun runs on while a top-level await is pending, and a program that
+	// outlives its hangup never exits for this process to see.
+	void program.exited.then(async status => {
+		// A hangup in progress finishes once what the program started is gone too.
+		if (!hangingUp) await finish(status);
+	});
+}
 
 // The program's output goes on as it came rather than not at all.
 async function rewrite(stream: GraphicsStream, bytes: Buffer): Promise<Buffer> {
@@ -151,6 +157,8 @@ async function rewrite(stream: GraphicsStream, bytes: Buffer): Promise<Buffer> {
 	}
 }
 
-const status = await program.exited;
-// A hangup in progress finishes once what the program started is gone too.
-if (!hangingUp) await finish(status);
+const ptyLoad = await loadPty()
+	.then(() => ({kind: 'loaded'}) as const)
+	.catch((error: unknown) => ({kind: 'failed', error}) as const);
+if (ptyLoad.kind === 'failed') await showFailure(ptyLoad.error);
+else runProgram();

@@ -31,11 +31,15 @@ export async function quitTui(
 	const running = quits.get(renderer);
 	if (running) return running;
 	const quit = (async () => {
-		if (statusReporter.clear())
+		if (statusReporter.clear()) {
+			const drained = new AbortController();
 			await Promise.race([
 				rendererOutput(renderer)?.idle(),
-				Bun.sleep(QUIT_REPORT_DRAIN_MS),
-			]);
+				sleep(QUIT_REPORT_DRAIN_MS, drained.signal),
+			]).finally(() => {
+				drained.abort();
+			});
+		}
 		if (!renderer.isDestroyed) renderer.destroy();
 		if (!layout) return;
 		const timer = new AbortController();

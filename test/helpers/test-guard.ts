@@ -58,11 +58,8 @@ const problems = [
 ].filter(problem => typeof problem === 'string');
 
 if (problems.length > 0) {
-	console.error(
+	// A preload that throws stops every test file before its imports run.
+	throw new Error(
 		`Refusing to run tests outside the environment scripts/unit-tests.ts sets up (${problems.join('; ')}). Run them with bun run test:unit.`,
 	);
-	// An exit rather than a throw: a throwing preload is reported and the
-	// file's imports could already have run.
-	// eslint-disable-next-line unicorn/no-process-exit
-	process.exit(1);
 }

@@ -13,10 +13,6 @@ import {JiraProvider} from '../source/providers/jira-provider.ts';
 import {loadConfig, matchProfileByProject} from '../source/config.ts';
 import {requiredEnv} from './required-env.ts';
 
-const BASE_URL = requiredEnv(
-	'JIRA_BASE_URL',
-	'JIRA_BASE_URL=https://mycompany.atlassian.net bun integration-tests/verify-jira.ts',
-);
 const EXPLICIT_ISSUE = process.env['JIRA_ISSUE'];
 const STATUSES = (process.env['JIRA_STATUSES'] ?? 'To Do,In Progress')
 	.split(',')
@@ -62,7 +58,12 @@ function verifyLabels(identifier: string, labels: unknown): void {
 	}
 }
 
-async function main() {
+async function main(): Promise<number> {
+	const BASE_URL = requiredEnv(
+		'JIRA_BASE_URL',
+		'JIRA_BASE_URL=https://mycompany.atlassian.net bun integration-tests/verify-jira.ts',
+	);
+	if (!BASE_URL) return 1;
 	console.log('Jira Provider — Local Verification');
 	console.log(`Base URL: ${BASE_URL}`);
 	console.log(`Statuses: ${STATUSES.join(', ')}`);
@@ -119,12 +120,11 @@ async function main() {
 		header('Summary');
 		if (failed) {
 			fail('Some checks failed — see above');
-			process.exit(1);
-		} else {
-			pass('All checks passed (limited — no issue key available)');
+			return 1;
 		}
 
-		return;
+		pass('All checks passed (limited — no issue key available)');
+		return 0;
 	}
 
 	// ── getIssue ──────────────────────────────────────────────
@@ -136,7 +136,7 @@ async function main() {
 
 	if (!issue) {
 		fail(`getIssue returned null — is acli on PATH and authenticated?`);
-		process.exit(1);
+		return 1;
 	}
 
 	pass('Issue fetched successfully');
@@ -246,15 +246,16 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All checks passed');
+		return 1;
 	}
+	pass('All checks passed');
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	console.error('Unhandled error:', error);
-	process.exit(1);
+	process.exitCode = 1;
 }

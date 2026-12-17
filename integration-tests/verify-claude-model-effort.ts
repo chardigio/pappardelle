@@ -155,7 +155,7 @@ function resolveViaBash(profile?: string): Resolved {
 	) as Resolved;
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('claude.model / claude.effort — end-to-end verification');
 	console.log(`Fixture: ${tmpRoot}`);
 
@@ -461,15 +461,16 @@ async function main() {
 	if (failed) {
 		fail('Some checks failed — see above');
 		cleanup();
-		process.exit(1);
-	} else {
-		pass('Every layer agrees: config → resolvers → launch → claude');
-		cleanup();
+		return 1;
 	}
+	pass('Every layer agrees: config → resolvers → launch → claude');
+	cleanup();
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	cleanup();
 	throw error;

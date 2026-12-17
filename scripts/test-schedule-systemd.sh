@@ -126,7 +126,7 @@ if [[ "$jobs" -eq 0 ]]; then pass "the timer's process removed the row"; else fa
 if bun -e '
     import {readFileSync} from "node:fs";
     const entries = readFileSync(process.argv[1], "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-    process.exit(entries.some(e => typeof e.caller === "string" && e.caller.startsWith("timer:") && e.action === "send" && e.detail === "sent") ? 0 : 1);
+    process.exitCode = entries.some(e => typeof e.caller === "string" && e.caller.startsWith("timer:") && e.action === "send" && e.detail === "sent") ? 0 : 1;
 ' "$HOME/.pappardelle/repos/$REPO_NAME/supervise.jsonl"; then
     pass "the send is logged as the timer's"
 else

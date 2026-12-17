@@ -43,7 +43,7 @@ function assert(condition: boolean, passMsg: string, failMsg: string) {
 	}
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('Workspace Deinit — Local Verification');
 
 	// Create a real temp directory to act as the worktree
@@ -329,13 +329,15 @@ async function main() {
 	}
 
 	if (failed) {
-		process.exit(1);
+		return 1;
 	}
+
+	return 0;
 }
 
 try {
-	await main();
+	process.exitCode = await main();
 } catch (error) {
 	console.error('Unhandled error:', error);
-	process.exit(1);
+	process.exitCode = 1;
 }

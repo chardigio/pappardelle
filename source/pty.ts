@@ -9,7 +9,7 @@
 
 import {Buffer} from 'node:buffer';
 import {cc, dlopen, ptr} from 'bun:ffi';
-import {createReadStream, write as fsWrite} from 'node:fs';
+import {close as fsClose, createReadStream, write as fsWrite} from 'node:fs';
 import path from 'node:path';
 import {endSession} from './process-tree.ts';
 import {
@@ -195,10 +195,14 @@ export class PtyProcess {
 	/** Resolves to the exit status once the program has exited. */
 	readonly exited: Promise<number>;
 	private readonly pty: Pty;
+	private readonly output: ReturnType<typeof createReadStream>;
 	// A program that isn't reading its input fills the pty, and a write then
 	// blocks. Off the event loop, its output is still read meanwhile, which
 	// is what a program blocked writing output needs before it reads again.
 	private writing: Promise<void> = Promise.resolve();
+	private readonly exitPoll: ReturnType<typeof setInterval>;
+	private input: NodeJS.ReadStream | undefined;
+	private closed = false;
 
 	constructor(
 		argv: string[],
@@ -209,29 +213,29 @@ export class PtyProcess {
 		this.pty = openPty(size);
 		this.ttyName = this.pty.name;
 		this.pid = spawnOnPty(this.pty, argv, env);
-		const output = createReadStream('', {
+		this.output = createReadStream('', {
 			fd: this.pty.master,
 			autoClose: false,
 			highWaterMark: 65_536,
 		});
-		output.on('data', chunk => {
+		this.output.on('data', chunk => {
 			onData(chunk as Buffer);
 		});
 		// A master read fails once the program has closed its side; its exit
 		// is read from waitpid.
-		output.on('error', () => undefined);
-		this.exited = new Promise(resolve => {
-			// The pty's other side stays open here, so the master never reads EOF.
-			const timer = setInterval(() => {
-				const status = exitStatus(this.pid);
-				if (status === undefined) return;
-				clearInterval(timer);
-				// Lets the last of the program's output through first.
-				setTimeout(() => {
-					resolve(status);
-				}, 50);
+		this.output.on('error', () => undefined);
+		const exit = Promise.withResolvers<number>();
+		this.exited = exit.promise;
+		// The pty's other side stays open here, so the master never reads EOF.
+		this.exitPoll = setInterval(() => {
+			const status = exitStatus(this.pid);
+			if (status === undefined) return;
+			clearInterval(this.exitPoll);
+			// Lets the last of the program's output through first.
+			setTimeout(() => {
+				exit.resolve(status);
 			}, 50);
-		});
+		}, 50);
 	}
 
 	/** Resolves once the program's pty has taken `data` and all before it. */
@@ -256,14 +260,39 @@ export class PtyProcess {
 	}
 
 	/**
+	 * Stops reading the program's output and closes its pty, which is all that
+	 * keeps this process running once the program has gone or been hung up.
+	 */
+	async close(): Promise<void> {
+		this.closed = true;
+		// The program is still reaped while a hangup waits for its session to
+		// end, but one that outlives this process is left to init.
+		this.exitPoll.unref();
+		this.input?.pause();
+		// The stream closes the master once the read it has in flight ends, and
+		// that read waits for the program's side to be written to or closed
+		// everywhere: a program that outlived its hangup still has it open. A
+		// byte from this side ends the read, so the master closes and the
+		// program is hung up.
+		this.output.destroy();
+		await writeAll(this.pty.slave, Uint8Array.of(0));
+		await new Promise(resolve => {
+			fsClose(this.pty.slave, resolve);
+		});
+	}
+
+	/**
 	 * Passes `input` on to the program, reading no more of it while a write is
 	 * pending: a program that isn't reading leaves the rest in the kernel, and
 	 * the writer waits, instead of this process holding all of it.
 	 */
 	pipeFrom(input: NodeJS.ReadStream): void {
+		this.input = input;
 		input.on('data', (chunk: Buffer) => {
 			input.pause();
-			void this.write(chunk).then(() => input.resume());
+			void this.write(chunk).then(() => {
+				if (!this.closed) input.resume();
+			});
 		});
 	}
 }

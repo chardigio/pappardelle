@@ -70,7 +70,7 @@ async function firstIssueId(cwd: string): Promise<string | undefined> {
 	return first?.id;
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('Beads Provider — Local Verification');
 
 	let repoRoot: string;
@@ -78,7 +78,7 @@ async function main() {
 		repoRoot = getRepoRoot();
 	} catch {
 		console.error('❌ Not in a git repository — beads needs one.');
-		process.exit(1);
+		return 1;
 	}
 
 	console.log(`Repo root: ${repoRoot}`);
@@ -94,12 +94,12 @@ async function main() {
 		pass('bd list succeeded');
 	} catch (error) {
 		fail(`bd is not usable from ${repoRoot}: ${String(error)}`);
-		process.exit(1);
+		return 1;
 	}
 
 	if (!issueId) {
 		fail('No issues found — create one with `bd create` and re-run.');
-		process.exit(1);
+		return 1;
 	}
 
 	info('Issue under test', issueId);
@@ -109,7 +109,7 @@ async function main() {
 	const issue = await provider.getIssue(issueId);
 	if (!issue) {
 		fail(`getIssue(${issueId}) returned null`);
-		process.exit(1);
+		return 1;
 	}
 
 	info('identifier', issue.identifier);
@@ -254,10 +254,12 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		console.log('  ❌ Some checks failed');
-		process.exit(1);
+		return 1;
 	}
 
 	console.log('  ✅ All checks passed');
+
+	return 0;
 }
 
-await main();
+process.exitCode = await main();

@@ -8,7 +8,6 @@ import {
 	EmbeddedTerminalRenderable,
 	type OptimizedBuffer,
 } from '@opentui/core';
-import {exitAfterFlush} from './exit-after-flush.ts';
 import {paintFrame} from './components/frame-paint.ts';
 import {routeDrops} from './drop-routing.ts';
 import {FrameInputRouter} from './frame-input.ts';
@@ -478,21 +477,33 @@ const child = new PtyProcess(
 // The child runs in its own pty, so closing or respawning the pane signals
 // only this process. Without passing it on, the nested client would keep this
 // process waiting forever.
+let closing = false;
+async function close(status: number): Promise<void> {
+	if (closing) return;
+	closing = true;
+	leaveKeypadMode();
+	renderer.destroy();
+	await child.close();
+	process.exitCode = status;
+}
+
 for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 	process.on(signal, () => {
 		void child.kill(signal);
-		leaveKeypadMode();
-		renderer.destroy();
-		process.exit(0);
+		void close(0);
 	});
 }
 
 childPty.current = child;
-const status = await child.exited;
-graphics.forward(...imageIds.deleteAll());
-leaveKeypadMode();
-renderer.destroy();
-// The child's pty is still being read, and on Linux that read never ends
-// while this process holds the pty's other side, so the frame, and with it a
-// split's pane, would stay open.
-await exitAfterFlush(status);
+// Bun runs on while a top-level await is pending, and a child that outlives
+// its hangup never exits for this process to see, so its exit is not awaited
+// here.
+function closeOnExit(): void {
+	void child.exited.then(async status => {
+		if (closing) return;
+		graphics.forward(...imageIds.deleteAll());
+		await close(status);
+	});
+}
+
+closeOnExit();

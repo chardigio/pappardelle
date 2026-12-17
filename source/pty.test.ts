@@ -165,3 +165,24 @@ test('a program on the pty gets the environment it is given, without what was de
 	});
 	expect(stdout).toContain('[gone] [given]');
 });
+
+test('a closed program that outlived its hangup keeps nothing running', () => {
+	// sleep ignores the hangup, as a shell that survives its own does, and
+	// keeps the program's side of the pty open.
+	const script = `
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
+		const program = new PtyProcess(['/bin/sh', '-c', "trap '' HUP; exec sleep 30"], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => undefined);
+		console.log(program.pid);
+		await Bun.sleep(200);
+		await program.close();
+		process.exitCode = 7;
+	`;
+	const result = spawnSync(process.execPath, ['-e', script], {
+		encoding: 'utf8',
+		timeout: 10_000,
+	});
+	const pid = Number(result.stdout.trim());
+	if (pid > 0) process.kill(pid, 'SIGKILL');
+	expect(result.status).toBe(7);
+});

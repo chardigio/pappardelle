@@ -623,8 +623,7 @@ export default function App({
 			console.error(
 				`Could not close the layout: ${relaunched.reason}. Run pappardelle to start the updated rail.`,
 			);
-		// eslint-disable-next-line unicorn/no-process-exit
-		process.exit(0);
+		renderer.destroy();
 	}, [layout, renderer]);
 
 	// Tells `pappardelle restart` which build came up in this pane, so it waits

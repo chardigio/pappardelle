@@ -50,7 +50,7 @@ function info(label: string, value: unknown) {
 	);
 }
 
-async function main() {
+async function main(): Promise<number> {
 	console.log('Config System — Local Verification');
 
 	// ── configExists ──────────────────────────────────────────
@@ -62,7 +62,7 @@ async function main() {
 		pass('Config file found');
 	} else {
 		fail('No .pappardelle.yml found — run from a repo that has one');
-		process.exit(1);
+		return 1;
 	}
 
 	// ── loadConfig ────────────────────────────────────────────
@@ -73,7 +73,7 @@ async function main() {
 		pass('Config loaded and validated successfully');
 	} catch (err) {
 		fail(`loadConfig() threw: ${err instanceof Error ? err.message : err}`);
-		process.exit(1);
+		return 1;
 	}
 
 	// ── loadProviderConfigs ───────────────────────────────────
@@ -274,10 +274,11 @@ async function main() {
 	header('Summary');
 	if (failed) {
 		fail('Some checks failed — see above');
-		process.exit(1);
-	} else {
-		pass('All config checks passed');
+		return 1;
 	}
+	pass('All config checks passed');
+
+	return 0;
 }
 
-await main();
+process.exitCode = await main();

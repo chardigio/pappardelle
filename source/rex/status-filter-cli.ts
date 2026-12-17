@@ -15,6 +15,7 @@ import {loadPty, PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
 import {inheritedResumeToken} from '../resume-token/register.ts';
 import {statusSocketPath} from '../state-db.ts';
 import {StatusClient} from '../status-client.ts';
+import {sleep} from '../sleep.ts';
 import {resumeRelay, type ResumeRelay} from './resume-relay.ts';
 import {Osc7501Filter, rexStatusPane} from './status-filter-stream.ts';
 
@@ -28,160 +29,171 @@ const key = argv[1] ?? '';
 const sep = argv.indexOf('--');
 const command = sep === -1 ? argv.slice(2) : argv.slice(sep + 1);
 
-if (!repo || !key || command.length === 0) {
-	console.error(
-		'Usage: pappardelle --internal-status-filter <repo> <key> -- <command...>',
-	);
-	// eslint-disable-next-line unicorn/no-process-exit
-	process.exit(2);
-}
+async function filterStatus(): Promise<void> {
+	const blockId = process.env['REX_BLOCK'] ?? `rex-pid-${process.pid}`;
+	const pane = rexStatusPane(blockId, String(process.pid));
+	const store = new ProgramStatusStore();
+	const client = new StatusClient(statusSocketPath(), {start: true});
+	let latestSnapshot: ProgramStatusSnapshot | undefined;
+	let atShell = false;
+	let lastSend: Promise<void> = Promise.resolve();
 
-const blockId = process.env['REX_BLOCK'] ?? `rex-pid-${process.pid}`;
-const pane = rexStatusPane(blockId, String(process.pid));
-const store = new ProgramStatusStore();
-const client = new StatusClient(statusSocketPath(), {start: true});
-let latestSnapshot: ProgramStatusSnapshot | undefined;
-let atShell = false;
-let lastSend: Promise<void> = Promise.resolve();
+	function buildSnapshot(exited: boolean): ProgramStatusSnapshot {
+		return {
+			version: 1,
+			repo,
+			key,
+			pane,
+			authoritative: store.authoritative,
+			exited,
+			atShell,
+			updatedAt: Date.now(),
+			records: store.records(),
+			info: store.status(),
+		};
+	}
 
-function buildSnapshot(exited: boolean): ProgramStatusSnapshot {
-	return {
-		version: 1,
-		repo,
-		key,
-		pane,
-		authoritative: store.authoritative,
-		exited,
-		atShell,
-		updatedAt: Date.now(),
-		records: store.records(),
-		info: store.status(),
-	};
-}
-
-function publish(exited = false): void {
-	latestSnapshot = buildSnapshot(exited);
-	lastSend = client
-		.send({type: 'snapshot', snapshot: latestSnapshot})
-		.then(() => {});
-}
-
-client.onConnect(() => {
-	if (latestSnapshot) {
+	function publish(exited = false): void {
+		latestSnapshot = buildSnapshot(exited);
 		lastSend = client
 			.send({type: 'snapshot', snapshot: latestSnapshot})
 			.then(() => {});
 	}
-});
 
-const parser = new TerminalStatusParser(event => {
-	switch (event.type) {
-		case 'report': {
-			atShell = false;
-			store.apply(event.report);
-			publish(false);
-			break;
+	client.onConnect(() => {
+		if (latestSnapshot) {
+			lastSend = client
+				.send({type: 'snapshot', snapshot: latestSnapshot})
+				.then(() => {});
 		}
+	});
 
-		case 'prompt': {
-			atShell = true;
-			store.processExit();
-			publish(false);
-			break;
+	const parser = new TerminalStatusParser(event => {
+		switch (event.type) {
+			case 'report': {
+				atShell = false;
+				store.apply(event.report);
+				publish(false);
+				break;
+			}
+
+			case 'prompt': {
+				atShell = true;
+				store.processExit();
+				publish(false);
+				break;
+			}
+
+			case 'reset': {
+				store.reset();
+				publish(false);
+				break;
+			}
+
+			case 'query':
+			case 'resume': {
+				break;
+			}
 		}
+	});
 
-		case 'reset': {
-			store.reset();
-			publish(false);
-			break;
-		}
+	let relay: ResumeRelay | undefined;
+	const filter = new Osc7501Filter(
+		undefined,
+		body => relay?.report(body) ?? '',
+	);
 
-		case 'query':
-		case 'resume': {
-			break;
-		}
-	}
-});
+	await loadPty();
+	setTerminalModes('raw', '-echo');
 
-let relay: ResumeRelay | undefined;
-const filter = new Osc7501Filter(undefined, body => relay?.report(body) ?? '');
+	const rexToken = inheritedResumeToken();
+	const agentToken =
+		rexToken &&
+		crypto
+			.getRandomValues(new Uint8Array(24))
+			.toBase64({alphabet: 'base64url', omitPadding: true});
+	const program = new PtyProcess(
+		command,
+		windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
+		bytes => {
+			try {
+				parser.feed(bytes);
+			} catch {
+				// Status parsing never blocks terminal output.
+			}
 
-await loadPty();
-setTerminalModes('raw', '-echo');
-
-const rexToken = inheritedResumeToken();
-const agentToken =
-	rexToken &&
-	crypto
-		.getRandomValues(new Uint8Array(24))
-		.toBase64({alphabet: 'base64url', omitPadding: true});
-const program = new PtyProcess(
-	command,
-	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-	bytes => {
-		try {
-			parser.feed(bytes);
-		} catch {
-			// Status parsing never blocks terminal output.
-		}
-
-		const filtered = filter.transform(bytes);
-		if (filtered.length > 0) {
-			process.stdout.write(filtered);
-		}
-	},
-	{...process.env, OSC7577_TOKEN: agentToken},
-);
-
-const relayTimer = setInterval(() => relay?.checkOwners(), OWNER_CHECK_MS);
-if (rexToken && agentToken)
-	relay = resumeRelay({
-		rexToken,
-		token: agentToken,
-		pid: process.pid,
-		childPid: program.pid,
-		uid: process.getuid!(),
-		inspector: systemProcesses,
-		timers: realTimers,
-		now: () => Date.now(),
-		write(sequence) {
-			process.stdout.write(sequence);
+			const filtered = filter.transform(bytes);
+			if (filtered.length > 0) {
+				process.stdout.write(filtered);
+			}
 		},
+		{...process.env, OSC7577_TOKEN: agentToken},
+	);
+
+	const relayTimer = setInterval(() => relay?.checkOwners(), OWNER_CHECK_MS);
+	if (rexToken && agentToken)
+		relay = resumeRelay({
+			rexToken,
+			token: agentToken,
+			pid: process.pid,
+			childPid: program.pid,
+			uid: process.getuid!(),
+			inspector: systemProcesses,
+			timers: realTimers,
+			now: () => Date.now(),
+			write(sequence) {
+				process.stdout.write(sequence);
+			},
+		});
+
+	program.pipeFrom(process.stdin);
+
+	process.on('SIGWINCH', () => {
+		const size = windowSize(STDIN);
+		if (size) program.resize(size);
 	});
 
-program.pipeFrom(process.stdin);
+	let finishing = false;
+	async function finish(status: number): Promise<void> {
+		if (finishing) return;
+		finishing = true;
+		clearInterval(relayTimer);
+		relay?.stop();
+		const trailing = filter.flush();
+		if (trailing.length > 0) process.stdout.write(trailing);
+		const drop = client
+			.send({type: 'drop', repo, key, generation: pane.generation})
+			.then(() => {});
+		const timer = new AbortController();
+		await Promise.race([
+			Promise.all([lastSend, drop]),
+			sleep(LAST_SEND_WAIT_MS, timer.signal),
+		]).finally(() => {
+			timer.abort();
+		});
+		client.close();
+		await program.close();
+		setTerminalModes('sane');
+		process.exitCode = status;
+	}
 
-process.on('SIGWINCH', () => {
-	const size = windowSize(STDIN);
-	if (size) program.resize(size);
-});
+	for (const signal of ['SIGHUP', 'SIGTERM'] as const) {
+		process.on(signal, () => {
+			void program.kill(signal);
+			void finish(128 + constants.signals[signal]);
+		});
+	}
 
-let finishing = false;
-async function finish(status: number): Promise<never> {
-	if (finishing) return new Promise(() => {});
-	finishing = true;
-	clearInterval(relayTimer);
-	relay?.stop();
-	const trailing = filter.flush();
-	if (trailing.length > 0) process.stdout.write(trailing);
-	const drop = client
-		.send({type: 'drop', repo, key, generation: pane.generation})
-		.then(() => {});
-	await Promise.race([
-		Promise.all([lastSend, drop]),
-		Bun.sleep(LAST_SEND_WAIT_MS),
-	]);
-	client.close();
-	setTerminalModes('sane');
-	// eslint-disable-next-line unicorn/no-process-exit
-	process.exit(status);
+	// Bun runs on while a top-level await is pending, and a program that
+	// outlives its hangup never exits for this process to see.
+	void program.exited.then(finish);
 }
 
-for (const signal of ['SIGHUP', 'SIGTERM'] as const) {
-	process.on(signal, () => {
-		void program.kill(signal);
-		void finish(128 + constants.signals[signal]);
-	});
+if (!repo || !key || command.length === 0) {
+	console.error(
+		'Usage: pappardelle --internal-status-filter <repo> <key> -- <command...>',
+	);
+	process.exitCode = 2;
+} else {
+	await filterStatus();
 }
-
-await finish(await program.exited);

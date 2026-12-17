@@ -12,7 +12,7 @@ import {
 	type LaunchContext,
 } from './agent-launch.ts';
 import {agentRuns} from './agent-state.ts';
-import {backendNameOrExit, type TerminalBackendName} from './backend.ts';
+import {invalidBackendMessage, type TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
 	SpaceRef,
@@ -236,11 +236,15 @@ const verbs: Record<string, Verb> = {
 	},
 };
 
-const [name, ...args] = process.argv.slice(2);
-const verb = name ? verbs[name] : undefined;
-if (verb) {
-	const backend = backendNameOrExit(await resolveBackend(process.env));
-	process.exitCode = await verb(args, {
+async function run(name: string, verb: Verb, args: string[]): Promise<number> {
+	const choice = await resolveBackend(process.env);
+	if (choice.kind !== 'chosen') {
+		console.error(invalidBackendMessage(choice));
+		return 2;
+	}
+
+	const backend = choice.name;
+	return verb(args, {
 		backend,
 		async runtime(repo) {
 			await prepareStateDb();
@@ -256,6 +260,11 @@ if (verb) {
 		);
 		return 3;
 	});
-} else {
-	process.exitCode = usage(name ? `unknown verb ${name}` : 'missing verb');
 }
+
+const [name, ...args] = process.argv.slice(2);
+const verb = name ? verbs[name] : undefined;
+process.exitCode =
+	name && verb
+		? await run(name, verb, args)
+		: usage(name ? `unknown verb ${name}` : 'missing verb');
