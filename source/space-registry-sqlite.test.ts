@@ -137,7 +137,6 @@ test('a start or close whose owner died follows its sessions: alive is open, gon
 	await f.mine.reserveStart('STARTED', DEAD);
 	await f.mine.reserveStart('NEVER-STARTED', DEAD);
 	for (const key of ['KILLED', 'NOT-KILLED']) {
-		// eslint-disable-next-line no-await-in-loop -- Order is part of the fixture.
 		await f.mine.add(key);
 	}
 
@@ -208,7 +207,6 @@ test('settle opens a starting space whose stored session is live and drops one w
 	const state = await testState();
 	const {registry, spaceIdentities} = state.daos;
 	for (const key of ['LIVE-1', 'GONE-1']) {
-		// eslint-disable-next-line no-await-in-loop -- One store, written in turn.
 		await spaceIdentities.record({
 			repo: 'repo',
 			key,
@@ -220,7 +218,6 @@ test('settle opens a starting space whose stored session is live and drops one w
 			},
 		});
 		// Above any pid_max, so no process has it.
-		// eslint-disable-next-line no-await-in-loop -- One store, written in turn.
 		await registry.reserveStart(key, 99_999_999);
 	}
 

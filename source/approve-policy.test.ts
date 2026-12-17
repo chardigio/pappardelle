@@ -336,7 +336,6 @@ test('evasions of the delete, hard-stop and push rules hold', async () => {
 		'eval "doctl apps list"',
 		'd"o"ctl apps list',
 		'\\doctl apps list',
-		// eslint-disable-next-line no-template-curly-in-string
 		'doctl${IFS}account get',
 		'x=doctl; $x account get',
 		'timeout 30 doctl apps list',
@@ -511,7 +510,6 @@ test('heredoc bodies, quoted parens, a cd, other spellings of the directory and 
 		'echo "$(echo \')\' ; sudo reboot)"',
 		'cd ~ && x="$(rm -rf projects)"',
 		'cp evil.json "$(pwd)/.claude/settings.local.json"',
-		// eslint-disable-next-line no-template-curly-in-string
 		'cp evil.json "${PWD%/}/.claude/settings.local.json"',
 		"bash -c -o pipefail 'sudo reboot'",
 		"sh -c +e 'doctl apps create'",

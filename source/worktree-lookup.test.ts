@@ -45,7 +45,6 @@ test('a space with no stored worktree, or one no directory is at, has none', asy
 	await storedAt('WT-3', file);
 	await storedAt('WT-4', path.join(file, 'under-a-file'));
 	for (const key of ['WT-NONE', 'WT-2', 'WT-3', 'WT-4'])
-		// eslint-disable-next-line no-await-in-loop
 		expect(await lookUpWorktree(key), key).toStrictEqual({kind: 'gone'});
 });
 

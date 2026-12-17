@@ -325,7 +325,6 @@ export class StatusClient {
 	private startDaemonIfDue(): void {
 		this.refusalsSinceConnected++;
 		const count = this.refusalsSinceConnected;
-		// eslint-disable-next-line no-bitwise
 		if ((count & (count - 1)) === 0) this.startDaemon(this.socketPath);
 	}
 

@@ -58,9 +58,7 @@ test('a launch gets a fresh token in two private one-shot files, and the record 
 		launch.monitorTokenFile,
 		launch.restoreFile!,
 	]) {
-		// eslint-disable-next-line no-bitwise -- Permission bits.
 		expect(statSync(file).mode & 0o777).toBe(0o600);
-		// eslint-disable-next-line no-bitwise -- Permission bits.
 		expect(statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
 	}
 	expect(await readOneShot(launch.tokenFile)).toBe(launch.token);

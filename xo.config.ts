@@ -195,6 +195,9 @@ const config: FlatXoConfig = [
 			'no-negated-condition': 'off',
 			'react/react-in-jsx-scope': 'off',
 			'react/no-unknown-property': 'off',
+			'no-bitwise': 'off',
+			'no-control-regex': 'off',
+			'no-template-curly-in-string': 'off',
 		},
 	},
 	{

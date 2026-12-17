@@ -158,7 +158,6 @@ try {
 	await recorded(agent, ['first'], "the agent's report is recorded");
 	assert.equal(records(agent)[0]!.cwd, worktree);
 	assert.equal(
-		// eslint-disable-next-line no-bitwise -- Permission bits.
 		statSync(path.join(harness.stateDir, 'state.db')).mode & 0o777,
 		0o600,
 	);

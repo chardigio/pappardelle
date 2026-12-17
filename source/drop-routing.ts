@@ -13,7 +13,6 @@ const RECORD_INTERVAL_MS = 250;
 const POINTER_SETTLE_MS = 150;
 const POINTER_FRESH_MS = 2000;
 
-/* eslint-disable no-bitwise, no-control-regex */
 const SGR_MOUSE = /\u001B\[<(\d+);\d+;\d+[Mm]/g;
 const MODIFIER_BITS = 4 | 8 | 16;
 const MOTION_WITHOUT_BUTTON = 32 | 3;
@@ -27,7 +26,6 @@ export function hasPointerMotion(input: string): boolean {
 
 	return false;
 }
-/* eslint-enable no-bitwise, no-control-regex */
 
 export function parsePointerRecord(
 	value: string,

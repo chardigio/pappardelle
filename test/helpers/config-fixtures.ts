@@ -27,7 +27,6 @@ export function setupTempDir(files: Record<string, string>): {
 	};
 }
 
-// eslint-disable-next-line no-template-curly-in-string -- a shell template, expanded by bash, not JS
 export const CODE_IDE_COMMAND = 'code "${WORKTREE_PATH}"';
 
 export function validateListView(listView: Record<string, unknown>): string {

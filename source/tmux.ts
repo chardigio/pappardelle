@@ -1109,7 +1109,6 @@ async function awaitViewerClientTty(
 			]);
 			// Abandoned at the deadline, its own timeout still ends it later.
 			started.catch(() => {});
-			// eslint-disable-next-line no-await-in-loop -- The second wait depends on the first's answer.
 			const output = await Promise.race([started, timedOut]);
 			if (output.trim()) return output.trim();
 		}

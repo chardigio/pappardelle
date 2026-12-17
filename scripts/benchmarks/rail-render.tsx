@@ -1,4 +1,3 @@
-/* eslint-disable no-bitwise -- frameWork.fullPathReasons is a bit field. */
 /**
  * What the rail costs to render: 40 real rows in the rail's frame, one working
  * (spinner) and one blocked (blink), measured in a real terminal through

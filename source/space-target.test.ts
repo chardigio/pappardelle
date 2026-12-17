@@ -26,7 +26,6 @@ test('PAPPARDELLE_SPACE is the exact key and is not normalized', async () => {
 
 test('with neither, the caller is told it is not in a workspace', async () => {
 	for (const env of [{}, {PAPPARDELLE_SPACE: ' '}]) {
-		// eslint-disable-next-line no-await-in-loop
 		await rejectionOf(resolveTargetSpace({env, resolve}), NoTargetSpaceError);
 	}
 });

@@ -75,7 +75,6 @@ export class GraphicsForwarder {
 
 	/** Takes the depth from a probe's answer among the terminal's replies. */
 	readReplies(input: string): void {
-		// eslint-disable-next-line no-control-regex
 		for (const match of input.matchAll(/\u001B_Gi=(\d+)[;,]/g)) {
 			const id = Number(match[1]);
 			if (id > FIRST_PROBE_ID && id <= FIRST_PROBE_ID + MAX_PROBED_DEPTH)

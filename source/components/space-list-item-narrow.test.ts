@@ -88,7 +88,6 @@ test('rows stay within the pane and retain their layout height', async () => {
 
 const inverseCells = (spans: Array<{attributes: number; width: number}>) =>
 	spans
-		// eslint-disable-next-line no-bitwise
 		.filter(span => (span.attributes & TextAttributes.INVERSE) !== 0)
 		.reduce((sum, span) => sum + span.width, 0);
 

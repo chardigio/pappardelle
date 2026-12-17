@@ -28,7 +28,6 @@ async function topEdge(isDim: boolean) {
 	};
 }
 
-// eslint-disable-next-line no-bitwise
 const has = (attributes: number, flag: number) => (attributes & flag) !== 0;
 
 test('an unfocused frame is dimmed with SGR 2 on its palette colors, not blended toward black', async () => {

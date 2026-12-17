@@ -1,4 +1,3 @@
-/* eslint-disable no-template-curly-in-string -- These are idow shell templates. */
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';

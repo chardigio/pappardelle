@@ -303,7 +303,6 @@ test("the main space's programs name no space, whatever the server they run in i
 	for (const prepared of [agent, companion]) {
 		if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
 		const env = {PAPPARDELLE_SPACE: 'STA-9', ...prepared.launch.env};
-		// eslint-disable-next-line no-await-in-loop
 		await rejectionOf(
 			resolveTargetSpace({env, resolve: async raw => raw}),
 			NoTargetSpaceError,

@@ -1,4 +1,3 @@
-/* eslint-disable no-template-curly-in-string -- These are idow shell templates. */
 import {Database} from 'bun:sqlite';
 import {type ExecException, execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';

@@ -25,7 +25,6 @@ async function topRow(
 	return {text: spans.map(span => span.text).join(''), spans};
 }
 
-// eslint-disable-next-line no-bitwise
 const has = (attributes: number, flag: number) => (attributes & flag) !== 0;
 
 test('the trailing label sits at the right end of the top rule', async () => {

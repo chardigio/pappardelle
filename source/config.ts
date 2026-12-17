@@ -2586,7 +2586,6 @@ export function getCompanionSplits(
 	return splits.map(split => ({...split, split: split.split ?? DEFAULT_SPLIT}));
 }
 
-// eslint-disable-next-line no-template-curly-in-string
 export const DEFAULT_IDE_COMMAND = 'cursor "${WORKTREE_PATH}"';
 
 export function getIdeCommand(

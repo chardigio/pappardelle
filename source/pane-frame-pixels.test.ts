@@ -54,7 +54,6 @@ const terminal = (cols: number, rows: number): WindowSize => ({
 });
 
 function ttySize(tty: string): WindowSize | undefined {
-	// eslint-disable-next-line no-bitwise
 	const fd = openSync(tty, constants.O_RDONLY | constants.O_NOCTTY);
 	try {
 		return windowSize(fd);

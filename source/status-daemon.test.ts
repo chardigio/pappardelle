@@ -184,7 +184,6 @@ test('the socket is the user’s alone', async () => {
 	const socketPath = testSocketPath();
 	await serveTestDaemon(socketPath);
 
-	// eslint-disable-next-line no-bitwise -- Permission bits.
 	expect(fs.statSync(socketPath).mode & 0o777).toBe(0o600);
 });
 

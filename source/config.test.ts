@@ -2215,7 +2215,6 @@ test('getCompanionCommand uses top-level when the title matches no profile', () 
 // ide_command Validation Tests
 // ============================================================================
 
-// eslint-disable-next-line no-template-curly-in-string -- a shell template, expanded by bash, not JS
 const IDEA_IDE_COMMAND = 'idea "${WORKTREE_PATH}"';
 
 // ============================================================================

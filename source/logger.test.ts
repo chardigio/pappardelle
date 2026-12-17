@@ -293,7 +293,6 @@ test('log sink keeps the event loop free while a pipe it writes to is full', asy
 	// wait until the reader drains it.
 	const fifo = path.join(dir, 'pappardelle-2026-10-05.log');
 	execFileSync('mkfifo', [fifo]);
-	// eslint-disable-next-line no-bitwise
 	const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
 	teardown(() => {
 		closeSync(reader);
@@ -420,7 +419,6 @@ test('log sink survives a failed write and retries it on the next write', async 
 	const dir = makeLogDir();
 	const fifo = path.join(dir, 'pappardelle-2026-10-05.log');
 	execFileSync('mkfifo', [fifo]);
-	// eslint-disable-next-line no-bitwise
 	const nonBlockingRead = constants.O_RDONLY | constants.O_NONBLOCK;
 	const firstReader = openSync(fifo, nonBlockingRead);
 	const sink = createLogSink({dir});
@@ -451,7 +449,6 @@ test('log sink drains a failed batch once storage recovers, even after the queue
 	const dir = makeLogDir();
 	const fifo = path.join(dir, 'pappardelle-2026-10-05.log');
 	execFileSync('mkfifo', [fifo]);
-	// eslint-disable-next-line no-bitwise
 	const nonBlockingRead = constants.O_RDONLY | constants.O_NONBLOCK;
 	const firstReader = openSync(fifo, nonBlockingRead);
 	const retries: Array<() => void> = [];

@@ -39,9 +39,7 @@ test('a database moved into a directory of its own keeps that directory as it wa
 		fs.rmSync(dir, {recursive: true, force: true});
 	});
 	await openBareStateDb(dbPath);
-	// eslint-disable-next-line no-bitwise -- Permission bits.
 	expect(fs.statSync(dir).mode & 0o777).toBe(0o755);
-	// eslint-disable-next-line no-bitwise -- Permission bits.
 	expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
 });
 

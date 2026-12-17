@@ -168,8 +168,6 @@ test('the state database and its directory are private to the user', async () =>
 	await daos.resumeRecords.commitLaunch('k', agent, tokenHash('t'));
 	const dbPath = stateDbPath(stateDir);
 	for (const file of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`])
-		// eslint-disable-next-line no-bitwise -- Permission bits.
 		expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-	// eslint-disable-next-line no-bitwise -- Permission bits.
 	expect(fs.statSync(stateDir).mode & 0o777).toBe(0o700);
 });

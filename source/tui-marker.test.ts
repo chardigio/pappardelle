@@ -182,7 +182,6 @@ test('a lock being taken is never there without its holder', async () => {
 			return lock;
 		});
 		for (;;) {
-			// eslint-disable-next-line no-await-in-loop -- Polls while the lock is taken.
 			const text = await fs.promises
 				.readFile(file, 'utf8')
 				.catch(() => undefined);
@@ -190,9 +189,7 @@ test('a lock being taken is never there without its holder', async () => {
 			if (taken) break;
 		}
 
-		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
 		const lock = await taking;
-		// eslint-disable-next-line no-await-in-loop -- One lock at a time.
 		if (lock.held) await lock.release();
 	}
 });

@@ -196,7 +196,6 @@ const fileTransfers = frameFiles
 	: undefined;
 process.on('exit', () => frameFiles?.dispose());
 const imageIds = new ImageIds(
-	// eslint-disable-next-line no-bitwise
 	Math.imul(process.pid, 0x9e_37_79_b1) >>> 8,
 	fileTransfers !== undefined,
 );
@@ -402,7 +401,6 @@ function programGraphicsReplies(bytes: Uint8Array): Uint8Array {
 	if (!text.includes('\u001B_Gi=')) return bytes;
 	return Buffer.from(
 		text.replaceAll(
-			// eslint-disable-next-line no-control-regex
 			/\u001B_Gi=(\d+)/g,
 			(_, id: string) => `\u001B_Gi=${imageIds.programId(Number(id))}`,
 		),

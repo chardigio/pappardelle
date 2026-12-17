@@ -98,9 +98,7 @@ async function writeStatus(
 /** Open spaces as idow opens them: named, then registered. */
 async function openSpaces(home: string, keys: string[]): Promise<void> {
 	for (const key of keys) {
-		// eslint-disable-next-line no-await-in-loop -- The registry lists spaces in the order they open.
 		await recordIdentity(home, key);
-		// eslint-disable-next-line no-await-in-loop -- The registry lists spaces in the order they open.
 		await stores(home).registry.add(key);
 	}
 }

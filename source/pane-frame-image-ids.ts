@@ -1,4 +1,3 @@
-/* eslint-disable no-bitwise */
 import {Buffer} from 'node:buffer';
 
 // Gives each image a program in a companion pane uploads an ID of the frame's

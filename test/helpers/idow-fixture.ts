@@ -1,4 +1,3 @@
-/* eslint-disable no-template-curly-in-string -- These are idow shell templates. */
 // A checkout, a copy of the idow scripts with their slow or host-touching
 // steps stubbed, and a run of idow against them, for the idow-*.test.ts files.
 import {execFile, execFileSync} from 'node:child_process';

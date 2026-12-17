@@ -10,7 +10,6 @@ export function textAttributes(style: {
 	strikethrough?: boolean;
 }): number {
 	// OpenTUI represents text attributes as a bit field.
-	/* eslint-disable no-bitwise */
 	return (
 		(style.bold ? TextAttributes.BOLD : 0) |
 		(style.dim ? TextAttributes.DIM : 0) |
@@ -19,12 +18,10 @@ export function textAttributes(style: {
 		(style.underline ? TextAttributes.UNDERLINE : 0) |
 		(style.strikethrough ? TextAttributes.STRIKETHROUGH : 0)
 	);
-	/* eslint-enable no-bitwise */
 }
 
 /** Attributes of both, such as a run's own dim under a bold title. */
 export function combineAttributes(base: number, extra = 0): number {
-	// eslint-disable-next-line no-bitwise
 	return base | extra;
 }
 
