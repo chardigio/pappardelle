@@ -206,26 +206,47 @@ test('a key acts on rows a refresh queued but has not drawn yet', async () => {
 	expect(view.lastFrame()).toBe('STA-1');
 });
 
-test('a space the user opened is selected once the rail lists it', async () => {
+test('a space asked for before the rail lists it is selected once a refresh lists it', async () => {
 	const rail = await setup();
+	await rail.update(() => {
+		rail.selection.selectWhenListed('STA-5');
+	});
+	expect(rail.view.lastFrame()).toBe('STA-3');
 	await rail.update(() => {
 		rail.selection.setSpaces(
 			spaces(['main', 'STA-5', 'STA-4', 'STA-3', 'STA-2', 'STA-1']),
 		);
-		rail.selection.selectOpenedSpace('STA-5', 'STA-3');
 	});
 	expect(rail.view.lastFrame()).toBe('STA-5');
 });
 
-test('a space opened while the user moved on leaves their selection alone', async () => {
+test('a listed space is selected wherever the user moved the selection', async () => {
 	const rail = await setup();
 	await rail.update(() => {
 		rail.selection.selectSpace('STA-1');
 	});
-	rail.selection.setSpaces(
-		spaces(['main', 'STA-5', 'STA-4', 'STA-3', 'STA-2', 'STA-1']),
-	);
-	rail.selection.selectOpenedSpace('STA-5', 'STA-3');
-	await delay(50);
-	expect(rail.view.lastFrame()).toBe('STA-1');
+	await rail.update(() => {
+		rail.selection.setSpaces(
+			spaces(['main', 'STA-5', 'STA-4', 'STA-3', 'STA-2', 'STA-1']),
+		);
+		rail.selection.selectWhenListed('STA-5');
+	});
+	expect(rail.view.lastFrame()).toBe('STA-5');
+});
+
+test('a space awaited while the user moves the selection is selected once listed', async () => {
+	const rail = await setup();
+	await rail.update(() => {
+		rail.selection.selectWhenListed('STA-5');
+	});
+	await rail.update(() => {
+		rail.selection.moveSelection(1);
+	});
+	expect(rail.view.lastFrame()).toBe('STA-2');
+	await rail.update(() => {
+		rail.selection.setSpaces(
+			spaces(['main', 'STA-5', 'STA-4', 'STA-3', 'STA-2', 'STA-1']),
+		);
+	});
+	expect(rail.view.lastFrame()).toBe('STA-5');
 });

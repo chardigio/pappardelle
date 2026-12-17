@@ -11,6 +11,8 @@ export type Selection = {
 	viewed: string | undefined;
 	/** Whether some client of the outer session has terminal focus. */
 	terminalFocused: boolean;
+	/** A space to select once the rail lists it. */
+	awaited?: string;
 };
 
 export const INITIAL_SELECTION: Selection = {
@@ -51,20 +53,6 @@ function withSelected(selection: Selection, name: string): Selection {
 		: {...selection, selectedIndex};
 }
 
-/**
- * Selects a space the user opened, once it is on the rail, unless they moved
- * the selection off `from`, the space selected when they opened it.
- */
-export function selectOpened(
-	selection: Selection,
-	name: string,
-	from: string | undefined,
-): Selection {
-	if (selection.spaces[selection.selectedIndex]?.name !== from)
-		return selection;
-	return withSelected(selection, name);
-}
-
 export function useSpaceSelection() {
 	const [state, setState] = useState<Selection>(INITIAL_SELECTION);
 	// For callbacks that outlive the render they were made in.
@@ -89,6 +77,17 @@ export function useSpaceSelection() {
 				const spaces =
 					typeof change === 'function' ? change(prev.spaces) : change;
 				if (spaces === prev.spaces) return prev;
+				const awaitedIndex =
+					prev.awaited === undefined
+						? -1
+						: findSpaceIndexByIssueKey(spaces, prev.awaited);
+				if (awaitedIndex !== -1)
+					return {
+						...prev,
+						spaces,
+						selectedIndex: awaitedIndex,
+						awaited: undefined,
+					};
 				const selectedName = prev.spaces[prev.selectedIndex]?.name;
 				const preservedIndex = spaces.findIndex(
 					space => space.name === selectedName,
@@ -127,9 +126,14 @@ export function useSpaceSelection() {
 		[update],
 	);
 
-	const selectOpenedSpace = useCallback(
-		(name: string, from: string | undefined) => {
-			update(prev => selectOpened(prev, name, from));
+	/** Selects `name` now, or once a refresh lists it. */
+	const selectWhenListed = useCallback(
+		(name: string) => {
+			update(prev =>
+				findSpaceIndexByIssueKey(prev.spaces, name) === -1
+					? {...prev, awaited: name}
+					: withSelected({...prev, awaited: undefined}, name),
+			);
 		},
 		[update],
 	);
@@ -158,7 +162,7 @@ export function useSpaceSelection() {
 		setSpaces,
 		moveSelection,
 		selectSpace,
-		selectOpenedSpace,
+		selectWhenListed,
 		setViewed,
 		setTerminalFocused,
 	};

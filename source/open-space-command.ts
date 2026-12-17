@@ -5,6 +5,7 @@ import {
 	idowSkippedAgentOverride,
 	IDOW_SKIPPED_AGENT_OVERRIDE,
 } from './session-routing.ts';
+import type {HighlightDao} from './highlight.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {ProcessError, startProcess, textChunks} from './subprocess.ts';
 
@@ -21,6 +22,8 @@ export interface OpenSpaceCommandOptions {
 	/** Resolves false when the space's agent didn't start after `since`. */
 	waitForAgent?: (issueKey: string, since: number) => Promise<boolean>;
 	registry: Pick<SpaceRegistryDao, 'add'>;
+	/** Asks a running TUI to select the space once it lists it. */
+	select?: Pick<HighlightDao, 'request'>;
 }
 
 async function writeOutput(
@@ -188,6 +191,17 @@ export async function runOpenSpaceCommand(
 			`Workspace setup completed, but could not register ${issueKey}: ${error instanceof Error ? error.message : String(error)}\n`,
 		);
 		return 1;
+	}
+
+	if (options.select) {
+		try {
+			await options.select.request({issueKey, focus: false, untilListed: true});
+		} catch (error) {
+			await writeOutput(
+				process.stderr,
+				`${issueKey} is open, but the TUI could not be asked to select it: ${error instanceof Error ? error.message : String(error)}\n`,
+			);
+		}
 	}
 
 	if (options.agentProfileName && idowSkippedAgentOverride(stdout)) {

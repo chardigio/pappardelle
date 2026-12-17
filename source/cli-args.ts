@@ -93,6 +93,8 @@ export const CLI_HELP = `
     --no-resume         Enable the initialization prompt for an existing space
     --wait              After opening a space, wait up to 60s for its agent to
                         start; exit 3 if it isn't confirmed
+    --select            After opening a space, select it in the running TUI
+                        once the TUI lists it
     --no-layout         Don't set up tmux pane layout (run standalone)
     --workspace         Outer workspace root when linking a nested repository
     --restart-tuis      After update, restart running TUIs without asking
@@ -109,6 +111,7 @@ export const CLI_HELP = `
     $ pappardelle --resume STA-313  # Reopen without an initialization prompt
     $ pappardelle --agent-profile codex STA-313  # Open STA-313 on codex from now on
     $ pappardelle --resume --wait STA-313  # Reopen, then wait for its agent
+    $ pappardelle --select STA-313  # Open STA-313 and select it in the running TUI
     $ pappardelle highlight STA-313  # Highlight row in running TUI
     $ pappardelle highlight main --focus  # Jump to the sous-chef's agent pane
     $ pappardelle send 313 "fix the failing tests"  # Prompt STA-313's agent
@@ -185,6 +188,7 @@ const flagTypes = {
 	'agent-profile': 'string',
 	resume: 'boolean',
 	wait: 'boolean',
+	select: 'boolean',
 	workspace: 'string',
 	layout: 'boolean',
 	// Unset unless passed: `update` asks on a TTY only when neither

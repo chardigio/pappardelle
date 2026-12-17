@@ -432,6 +432,12 @@ test('a schedules table from before the defer columns keeps its jobs and stores 
 		pane_id TEXT NOT NULL,
 		started_at INTEGER NOT NULL
 	) STRICT`);
+	raw.run(`CREATE TABLE highlight_targets (
+		repo TEXT PRIMARY KEY,
+		key TEXT NOT NULL,
+		focus INTEGER NOT NULL CHECK (focus IN (0, 1)),
+		requested_at INTEGER NOT NULL
+	) STRICT`);
 	raw.run(
 		`INSERT INTO schedules (repo, id, kind, key, at, message, arm)
 		VALUES ('repo', 'old1', 'at', 'STA-1', ?, 'ping', 0)`,

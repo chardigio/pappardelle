@@ -365,7 +365,7 @@ export default function App({
 		selectedIndex,
 		moveSelection,
 		selectSpace,
-		selectOpenedSpace,
+		selectWhenListed,
 		current: currentSelection,
 		unread,
 		setViewed,
@@ -861,6 +861,7 @@ export default function App({
 
 				case 'space': {
 					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
+					else if (action.untilListed) selectWhenListed(action.issueKey);
 					// Not a key, so nothing else commits it before the rail's next key.
 					else
 						flushSync(() => {
@@ -871,7 +872,15 @@ export default function App({
 		});
 
 		return unwatch;
-	}, [highlight, selectSpace, layout, repoName, railNow, currentSelection]);
+	}, [
+		highlight,
+		selectSpace,
+		selectWhenListed,
+		layout,
+		repoName,
+		railNow,
+		currentSelection,
+	]);
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
@@ -2281,8 +2290,8 @@ export default function App({
 			pending: PendingSession,
 			options?: {
 				queued: boolean;
-				/** The user opened it from the rail, with `from` selected. */
-				opened?: {from: string | undefined};
+				/** Select the space once the rail lists it. */
+				select?: boolean;
 			},
 		) => {
 			// Show the pending row now, not when a queue slot frees up, so the
@@ -2330,8 +2339,7 @@ export default function App({
 					}
 
 					await loadSpaces();
-					if (spaceKey && options?.opened)
-						selectOpenedSpace(spaceKey, options.opened.from);
+					if (spaceKey && options?.select) selectWhenListed(spaceKey);
 				},
 				{queued: options?.queued ?? false},
 			)
@@ -2355,7 +2363,7 @@ export default function App({
 					setHeaderWithTimeout(`Failed: ${error.message.slice(0, 40)}`, 5000);
 				});
 		},
-		[startupQueue, loadSpaces, setHeaderWithTimeout, selectOpenedSpace],
+		[startupQueue, loadSpaces, setHeaderWithTimeout, selectWhenListed],
 	);
 
 	// Issue watchlist polling — auto-spawn workspaces for assigned issues
@@ -2927,10 +2935,7 @@ export default function App({
 			agentProfileName,
 			profileEmoji: resolvePendingProfileEmoji(config, profileName),
 		};
-		spawnSession(pending, {
-			queued: false,
-			opened: {from: selectedSpaceNow()?.name},
-		});
+		spawnSession(pending, {queued: false, select: true});
 	};
 
 	const writeIssueState = async (space: SpaceData, choice: StateChoice) => {

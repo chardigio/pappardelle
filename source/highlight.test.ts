@@ -56,6 +56,26 @@ storeTest('a focus request reaches a listener as one', async s => {
 	expect(requests[0]).toStrictEqual({issueKey: 'main', focus: true});
 });
 
+storeTest(
+	'a request to select a space once listed reaches a listener as one',
+	async s => {
+		const requests: HighlightRequest[] = [];
+		teardown(s.daos.highlight.watch(request => requests.push(request)));
+		await watcherReady();
+		await s.daos.highlight.request({
+			issueKey: 'STA-7',
+			focus: false,
+			untilListed: true,
+		});
+		await until(() => requests.length > 0, {what: 'a highlight request'});
+		expect(requests[0]).toStrictEqual({
+			issueKey: 'STA-7',
+			focus: false,
+			untilListed: true,
+		});
+	},
+);
+
 // The sous-chef key runs this line from tmux, whose environment is not the
 // TUI's: HOME and PAPPARDELLE_STATE_DB there name another database.
 test('the shell form of a request reaches a watching listener', async () => {
@@ -259,11 +279,19 @@ test('parseHighlightAction parses built-in shortcut actions', () => {
 test('parseHighlightAction falls back to space action for issue keys', () => {
 	expect(
 		parseHighlightAction({issueKey: 'STA-123', focus: true}),
-	).toStrictEqual({kind: 'space', issueKey: 'STA-123', focus: true});
-	expect(parseHighlightAction({issueKey: 'main', focus: false})).toStrictEqual({
+	).toStrictEqual({
+		kind: 'space',
+		issueKey: 'STA-123',
+		focus: true,
+		untilListed: false,
+	});
+	expect(
+		parseHighlightAction({issueKey: 'main', focus: false, untilListed: true}),
+	).toStrictEqual({
 		kind: 'space',
 		issueKey: 'main',
 		focus: false,
+		untilListed: true,
 	});
 });
 
