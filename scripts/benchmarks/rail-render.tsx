@@ -374,10 +374,22 @@ type RunRecord = ChildRecord & {
 	keysWritten: number;
 };
 
-function git(cwd: string, ...args: string[]): string {
-	return Bun.spawnSync(['git', ...args], {cwd})
-		.stdout.toString()
-		.trim();
+// Imported when called: the fixture is copied into older checkouts and loads
+// their source/, whose subprocess.ts may not have these.
+async function subprocess() {
+	return import('../../source/subprocess.ts');
+}
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+	const {processFailure, startProcess} = await subprocess();
+	const child = startProcess('git', args, {
+		cwd,
+		stdout: 'pipe',
+		stderr: 'inherit',
+	});
+	if (child.kind !== 'started') throw new Error(processFailure(child));
+	const output = await new Response(child.process.stdout).text();
+	return output.trim();
 }
 
 const childEnvironmentKeys = ['PATH', 'LANG', 'LC_ALL', 'LC_CTYPE'];
@@ -403,9 +415,10 @@ async function runOnce(
 	let keysWritten = 0;
 	let keyTimer: ReturnType<typeof setInterval> | undefined;
 	const records: Array<Promise<RunRecord>> = [];
-	const child = Bun.spawn(
+	const {processFailure, startProcess} = await subprocess();
+	const started = startProcess(
+		process.execPath,
 		[
-			process.execPath,
 			target.fixture,
 			'--child',
 			variant,
@@ -424,7 +437,8 @@ async function runOnce(
 					bytes += data.length;
 				},
 			},
-			ipc(message: ChildMessage) {
+			ipc(received) {
+				const message = received as ChildMessage;
 				if (message.type === 'phase-start') {
 					phaseBytesFrom = bytes;
 					keysWritten = 0;
@@ -466,6 +480,8 @@ async function runOnce(
 			},
 		},
 	);
+	if (started.kind !== 'started') throw new Error(processFailure(started));
+	const child = started.process;
 	const limitMs =
 		WARMUP_MS +
 		phases.reduce((sum, phase) => sum + phaseDuration(phase) + SETTLE_MS, 0) +
@@ -719,7 +735,7 @@ async function cpuModel(): Promise<string | undefined> {
 async function runParent() {
 	const here = path.resolve(import.meta.dirname, '../..');
 	const targets: Target[] = [
-		{commit: git(here, 'rev-parse', 'HEAD'), fixture: import.meta.path},
+		{commit: await git(here, 'rev-parse', 'HEAD'), fixture: import.meta.path},
 	];
 	let copied: string | undefined;
 	if (options.checkout) {
@@ -729,7 +745,10 @@ async function runParent() {
 		copied = path.join(checkout, 'scripts/benchmarks', FIXTURE_NAME);
 		if (await Bun.file(copied).exists())
 			throw new Error(`${copied} already exists`);
-		targets.push({commit: git(checkout, 'rev-parse', 'HEAD'), fixture: copied});
+		targets.push({
+			commit: await git(checkout, 'rev-parse', 'HEAD'),
+			fixture: copied,
+		});
 	}
 
 	const home = await mkdtemp(path.join(os.tmpdir(), 'rail-render-'));

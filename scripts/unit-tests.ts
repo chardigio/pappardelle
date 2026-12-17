@@ -1,6 +1,15 @@
 // Runs the unit tests: bun test across worker processes, in an environment
 // of the run's own. test/helpers/test-guard.ts refuses any other.
-import fs from 'node:fs';
+import {
+	copyFile,
+	mkdir,
+	mkdtemp,
+	readdir,
+	realpath,
+	rm,
+	stat,
+	writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
 	makeThrowawayHome,
@@ -23,6 +32,12 @@ import {
 	TEST_TMUX_TMPDIR,
 } from '../test/helpers/test-run-env.ts';
 import {processesNaming} from '../test/helpers/processes.ts';
+import {
+	processFailure,
+	runProcess,
+	startProcess,
+	type ProcessStart,
+} from '../source/subprocess.ts';
 
 const TEST_TIMEOUT_MS = 120_000;
 const repoRoot = path.resolve(import.meta.dir, '..');
@@ -32,14 +47,18 @@ const repoRoot = path.resolve(import.meta.dir, '..');
 // that reached the inner server once ended every agent session the user had
 // open. The script reads the TMUX_TMPDIR this run was started with to learn
 // which directory is live.
-const guardSetup = Bun.spawnSync(
-	[path.join(repoRoot, 'test/helpers/tmux-guard-env.sh')],
-	{env: {...process.env, PATH: pathWithBun()}, stderr: 'inherit'},
+const guardSetup = started(
+	startProcess(path.join(repoRoot, 'test/helpers/tmux-guard-env.sh'), [], {
+		env: {...process.env, PATH: pathWithBun()},
+		stdout: 'pipe',
+		stderr: 'inherit',
+	}),
 );
-if (!guardSetup.success)
+const guardOutput = await new Response(guardSetup.stdout).text();
+if (!(await succeeds(guardSetup)))
 	throw new Error('Could not set up the test tmux guard');
 const guardExports: Record<string, string> = {};
-for (const line of guardSetup.stdout.toString().split('\n')) {
+for (const line of guardOutput.split('\n')) {
 	const exported = /^export (\w+)='(.*)'$/.exec(line);
 	if (exported)
 		guardExports[exported[1]!] = exported[2]!.replaceAll(`'\\''`, "'");
@@ -51,20 +70,20 @@ const guardRefusals = guardExports[TEST_TMUX_REFUSALS];
 // Under /tmp rather than os.tmpdir(): on macOS that is a long /var/folders
 // path, and the sockets tests create under it would pass the ~104-byte unix
 // socket limit.
-const runRoot = fs.mkdtempSync('/tmp/ptr-');
+const runRoot = await mkdtemp('/tmp/ptr-');
 const runTmpdir = path.join(runRoot, 'tmp');
-fs.mkdirSync(runTmpdir);
+await mkdir(runTmpdir);
 // Unguarded, a TMUX_TMPDIR of the run's own still keeps a test's default and
 // -L servers off the user's.
 const runTmuxTmpdir = guardExports['TMUX_TMPDIR'] ?? path.join(runRoot, 'tmux');
-fs.mkdirSync(runTmuxTmpdir, {recursive: true});
+await mkdir(runTmuxTmpdir, {recursive: true});
 // Outside the run tmpdir, so what tests leave in HOME doesn't count against
 // its leak check.
 const throwawayHome = makeThrowawayHome();
 
-const hcGuard = setUpHcGuard();
-const rexGuard = setUpRexGuard();
-const codexStandin = setUpCodexStandin();
+const hcGuard = await setUpHcGuard();
+const rexGuard = await setUpRexGuard();
+const codexStandin = await setUpCodexStandin();
 
 const env: Record<string, string | undefined> = {
 	...testRunEnv(throwawayHome),
@@ -100,15 +119,23 @@ const env: Record<string, string | undefined> = {
 		),
 };
 
-const tests = Bun.spawn(
-	[
+const tests = started(
+	startProcess(
 		process.execPath,
-		'test',
-		'--parallel',
-		`--timeout=${TEST_TIMEOUT_MS}`,
-		...process.argv.slice(2),
-	],
-	{cwd: repoRoot, env, stdio: ['inherit', 'inherit', 'inherit']},
+		[
+			'test',
+			'--parallel',
+			`--timeout=${TEST_TIMEOUT_MS}`,
+			...process.argv.slice(2),
+		],
+		{
+			cwd: repoRoot,
+			env,
+			stdin: 'inherit',
+			stdout: 'inherit',
+			stderr: 'inherit',
+		},
+	),
 );
 // The workers have to stop before the run's directories are swept and
 // removed under them.
@@ -127,16 +154,20 @@ const strayCores = await stopCores(runRoot, hcGuard.realHc);
 // Teardowns often discard tmux's exit status, so the guard logs each refusal,
 // and unlike leaks, a refusal fails even a run that already failed: the test
 // that made it would have killed the user's tmux sessions.
-const finish = guardRefusals
-	? Bun.spawnSync(
-			[
-				path.join(repoRoot, 'test/helpers/tmux-guard-env.sh'),
-				'--finish',
-				guardRefusals,
-				...(testsExit === 0 ? ['--fail-on-leaks'] : []),
-				runRoot,
-			],
-			{env, stdio: ['ignore', 2, 'inherit']},
+const finished = guardRefusals
+	? await succeeds(
+			started(
+				startProcess(
+					path.join(repoRoot, 'test/helpers/tmux-guard-env.sh'),
+					[
+						'--finish',
+						guardRefusals,
+						...(testsExit === 0 ? ['--fail-on-leaks'] : []),
+						runRoot,
+					],
+					{env, stdout: 2, stderr: 'inherit'},
+				),
+			),
 		)
 	: undefined;
 const leaks = [
@@ -150,9 +181,9 @@ const leaks = [
 // compile, as the graphics proxy's pty shim does in each companion pane.
 const BUN_COMPILER_CACHE = /^bun-cc-\d+$/;
 if (testsExit === 0) {
+	const left = await readdir(runTmpdir);
 	leaks.push(
-		...fs
-			.readdirSync(runTmpdir)
+		...left
 			.filter(entry => !BUN_COMPILER_CACHE.test(entry))
 			.map(entry => `left ${entry}`),
 	);
@@ -190,7 +221,7 @@ if (rexRefusals) {
 
 for (const dir of [runRoot, throwawayHome]) {
 	try {
-		fs.rmSync(dir, {
+		await rm(dir, {
 			recursive: true,
 			force: true,
 			maxRetries: 10,
@@ -204,12 +235,22 @@ for (const dir of [runRoot, throwawayHome]) {
 }
 
 process.exitCode =
-	finish?.success === false ||
+	finished === false ||
 	hcRefusals !== '' ||
 	rexRefusals !== '' ||
 	(testsExit === 0 && leaks.length > 0)
 		? 1
 		: testsExit;
+
+function started<Started>(start: ProcessStart<Started>): Started {
+	if (start.kind === 'started') return start.process;
+	throw new Error(processFailure(start));
+}
+
+async function succeeds(child: Bun.Subprocess): Promise<boolean> {
+	await child.exited;
+	return child.exitCode === 0;
+}
 
 /** Kills what is still running with `root` in its command line. */
 function sweepProcesses(root: string): string[] {
@@ -229,16 +270,20 @@ function sweepProcesses(root: string): string[] {
  * PATH, that runs test/helpers/hc-guard.sh with the real binary found now, or
  * none. Kept in the run root, outside the run tmpdir its leak check reads.
  */
-function setUpHcGuard(): {dir: string; refusals: string; realHc: string} {
+async function setUpHcGuard(): Promise<{
+	dir: string;
+	refusals: string;
+	realHc: string;
+}> {
 	const dir = path.join(runRoot, 'hc-guard');
-	fs.mkdirSync(path.join(dir, 'bin'), {recursive: true});
+	await mkdir(path.join(dir, 'bin'), {recursive: true});
 	const script = path.join(dir, 'hc-guard.sh');
-	fs.copyFileSync(path.join(repoRoot, 'test/helpers/hc-guard.sh'), script);
+	await copyFile(path.join(repoRoot, 'test/helpers/hc-guard.sh'), script);
 	const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 	const real: Record<string, string> = {};
 	for (const name of HC_GUARDED_BINARIES) {
 		real[name] = Bun.which(name) ?? '';
-		fs.writeFileSync(
+		await writeFile(
 			path.join(dir, 'bin', name),
 			`#!/bin/sh\nexec /bin/sh ${quote(script)} ${name} ${quote(real[name])} "$@"\n`,
 			{mode: 0o755},
@@ -252,14 +297,18 @@ function setUpHcGuard(): {dir: string; refusals: string; realHc: string} {
  * The test rex guard: a wrapper for `rex`, first on PATH, that runs
  * test/helpers/rex-guard.sh with the real binary found now, or none.
  */
-function setUpRexGuard(): {dir: string; refusals: string; realRex: string} {
+async function setUpRexGuard(): Promise<{
+	dir: string;
+	refusals: string;
+	realRex: string;
+}> {
 	const dir = path.join(runRoot, 'rex-guard');
-	fs.mkdirSync(path.join(dir, 'bin'), {recursive: true});
+	await mkdir(path.join(dir, 'bin'), {recursive: true});
 	const script = path.join(dir, 'rex-guard.sh');
-	fs.copyFileSync(path.join(repoRoot, 'test/helpers/rex-guard.sh'), script);
+	await copyFile(path.join(repoRoot, 'test/helpers/rex-guard.sh'), script);
 	const quote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 	const realRex = Bun.which('rex') ?? '';
-	fs.writeFileSync(
+	await writeFile(
 		path.join(dir, 'bin', 'rex'),
 		`#!/bin/sh\nexec /bin/sh ${quote(script)} ${quote(realRex)} "$@"\n`,
 		{mode: 0o755},
@@ -267,10 +316,10 @@ function setUpRexGuard(): {dir: string; refusals: string; realRex: string} {
 	return {dir, refusals: path.join(dir, 'refusals.log'), realRex};
 }
 
-function setUpCodexStandin(): string {
+async function setUpCodexStandin(): Promise<string> {
 	const dir = path.join(runRoot, 'codex-standin');
-	fs.mkdirSync(path.join(dir, 'bin'), {recursive: true});
-	fs.writeFileSync(
+	await mkdir(path.join(dir, 'bin'), {recursive: true});
+	await writeFile(
 		path.join(dir, 'bin', 'codex'),
 		"#!/bin/sh\necho 'codex stand-in: no codex in unit tests' >&2\nexit 1\n",
 		{mode: 0o755},
@@ -285,32 +334,32 @@ function setUpCodexStandin(): string {
  */
 async function stopCores(root: string, realHc: string): Promise<string[]> {
 	if (!realHc) return [];
-	const roots = [root, fs.realpathSync(root)].map(dir => `${dir}/`);
-	const socketFiles = (
-		fs.readdirSync(root, {recursive: true, encoding: 'utf8'}) as string[]
-	)
-		.map(entry => path.join(root, entry))
-		.filter(entry => entry.endsWith('.sock') && isSocket(entry));
-	const held = coreListeners().filter(({socket}) =>
+	const roots = [root, await realpath(root)].map(dir => `${dir}/`);
+	const entries = await readdir(root, {recursive: true});
+	const socketFiles = await sockets(
+		entries
+			.map(entry => path.join(root, entry))
+			.filter(entry => entry.endsWith('.sock')),
+	);
+	const listeners = await coreListeners();
+	const held = listeners.filter(({socket}) =>
 		roots.some(dir => socket.startsWith(dir)),
 	);
-	const sockets = new Set([
+	const heldSockets = new Set([
 		...socketFiles,
-		...held.map(({socket}) => socket).filter(socket => isSocket(socket)),
+		...(await sockets(held.map(({socket}) => socket))),
 	]);
 	const stopped = await Promise.all(
-		[...sockets].map(async socket => {
+		[...heldSockets].map(async socket => {
 			// A socket that isn't a core's never answers; `hc server stop` with
 			// no core behind the socket starts none.
-			const stop = Bun.spawn([realHc, 'server', 'stop', '--json'], {
+			const stop = await runProcess(realHc, ['server', 'stop', '--json'], {
 				env: {...env, HC_SOCKET: socket},
-				stdout: 'pipe',
-				stderr: 'ignore',
-				timeout: 5000,
+				timeoutMs: 5000,
 			});
-			const output = await new Response(stop.stdout).text();
-			await stop.exited;
-			return output.includes('"stopped":true') ? socket : null;
+			return 'stdout' in stop && stop.stdout.includes('"stopped":true')
+				? socket
+				: null;
 		}),
 	);
 	const stoppedSockets = new Set(stopped.filter(socket => socket !== null));
@@ -329,16 +378,14 @@ async function stopCores(root: string, realHc: string): Promise<string[]> {
 }
 
 /** herdr-core processes and the unix sockets they listen on, from lsof. */
-function coreListeners(): Array<{pid: number; socket: string}> {
+async function coreListeners(): Promise<Array<{pid: number; socket: string}>> {
 	if (!Bun.which('lsof')) return [];
-	const listing = Bun.spawnSync(['lsof', '-U', '-F', 'pcn'], {
-		stdout: 'pipe',
-		stderr: 'ignore',
-	});
+	const listing = await runProcess('lsof', ['-U', '-F', 'pcn']);
 	const found: Array<{pid: number; socket: string}> = [];
 	let pid = 0;
 	let command = '';
-	for (const line of listing.stdout.toString().split('\n')) {
+	const output = 'stdout' in listing ? listing.stdout : '';
+	for (const line of output.split('\n')) {
 		const field = line.slice(1);
 		if (line.startsWith('p')) pid = Number(field);
 		else if (line.startsWith('c')) command = field;
@@ -354,10 +401,16 @@ function coreListeners(): Array<{pid: number; socket: string}> {
 	return found;
 }
 
-function isSocket(file: string): boolean {
-	try {
-		return fs.statSync(file).isSocket();
-	} catch {
-		return false;
-	}
+async function sockets(files: string[]): Promise<string[]> {
+	const found = await Promise.all(
+		files.map(async file => {
+			try {
+				const stats = await stat(file);
+				return stats.isSocket();
+			} catch {
+				return false;
+			}
+		}),
+	);
+	return files.filter((_file, index) => found[index]);
 }

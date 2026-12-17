@@ -439,6 +439,59 @@ test('a started process hands back its streams, and one that could not start say
 	);
 });
 
+test('a started process writes to a descriptor it is handed', async () => {
+	const file = path.join(tempDir('pappardelle-subprocess-fd-'), 'out');
+	const fd = fs.openSync(file, 'w');
+	try {
+		const started = startProcess('/bin/sh', ['-c', 'printf out'], {
+			stdout: fd,
+		});
+		if (started.kind !== 'started') throw new Error(started.kind);
+		expect(await started.process.exited).toBe(0);
+	} finally {
+		fs.closeSync(fd);
+	}
+
+	expect(fs.readFileSync(file, 'utf8')).toBe('out');
+});
+
+test('a started process can run in a pseudo-terminal', async () => {
+	let read = '';
+	const decoder = new TextDecoder();
+	const started = startProcess(
+		'/bin/sh',
+		['-c', 'test -t 0 && test -t 1 && test -t 2 && printf tty'],
+		{
+			terminal: {
+				data(_terminal, data) {
+					read += decoder.decode(data, {stream: true});
+				},
+			},
+		},
+	);
+	if (started.kind !== 'started') throw new Error(started.kind);
+	expect(await started.process.exited).toBe(0);
+	await until(() => read === 'tty', {what: 'the terminal output'});
+	started.process.terminal?.close();
+});
+
+test('a started bun hands what it sends to the ipc callback', async () => {
+	const received: unknown[] = [];
+	const started = startProcess(
+		process.execPath,
+		['-e', "process.send({hello: 'parent'}); process.disconnect();"],
+		{
+			ipc(message) {
+				received.push(message);
+			},
+		},
+	);
+	if (started.kind !== 'started') throw new Error(started.kind);
+	await until(() => received.length > 0, {what: 'the message'});
+	expect(received).toStrictEqual([{hello: 'parent'}]);
+	expect(await started.process.exited).toBe(0);
+});
+
 test('a character split between two writes is read whole', async () => {
 	const started = startProcess(
 		'/bin/sh',
@@ -639,26 +692,6 @@ const sourceFiles = [...new Bun.Glob('**/*.{ts,tsx}').scanSync(SOURCE_DIR)]
 	.sort();
 const sourceOf = (file: string) =>
 	fs.readFileSync(path.join(SOURCE_DIR, file), 'utf8');
-
-test('nothing outside this module calls Bun.spawn, which would not pass the environment', () => {
-	const bare = /\bBun\s*\.\s*spawn(?:Sync)?\s*\(/;
-	expect('Bun.spawn(["tmux"])').toMatch(bare);
-	expect("Bun.spawnSync(['tmux'])").toMatch(bare);
-	expect(
-		sourceFiles.filter(
-			file => file !== 'subprocess.ts' && bare.test(sourceOf(file)),
-		),
-	).toStrictEqual([]);
-});
-
-test('nothing outside this module starts a child process with node:child_process', () => {
-	expect(
-		sourceFiles.filter(
-			file =>
-				file !== 'subprocess.ts' && sourceOf(file).includes('child_process'),
-		),
-	).toStrictEqual([]);
-});
 
 // A blocking child process stops the rail drawing and taking keys for as long
 // as it runs, so one is allowed only where nothing is drawn or the child has

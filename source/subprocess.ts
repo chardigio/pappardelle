@@ -359,7 +359,8 @@ export async function* textChunks(
 	}
 }
 
-type Stdio = 'pipe' | 'inherit' | 'ignore';
+/** A number is a descriptor of this process's for the child to use. */
+type Stdio = 'pipe' | 'inherit' | 'ignore' | number;
 
 export type ProcessStart<Started> =
 	| {kind: 'started'; process: Started}
@@ -383,6 +384,10 @@ export function startProcess<
 		stdin?: In;
 		stdout?: Out;
 		stderr?: Err;
+		/** A pseudo-terminal for stdin, stdout and stderr, in place of those. */
+		terminal?: Bun.TerminalOptions;
+		/** Messages from a child that is a bun, which it sends with process.send. */
+		ipc?: (message: unknown) => void;
 	} = {},
 ): ProcessStart<Bun.Subprocess<In, Out, Err>> {
 	const env = options.env ?? process.env;
@@ -396,6 +401,8 @@ export function startProcess<
 				stdin: options.stdin ?? ('ignore' as In),
 				stdout: options.stdout ?? ('ignore' as Out),
 				stderr: options.stderr ?? ('ignore' as Err),
+				terminal: options.terminal,
+				ipc: options.ipc,
 			}),
 		};
 	} catch (error) {

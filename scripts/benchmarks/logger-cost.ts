@@ -3,10 +3,11 @@
 // Prints one JSON sample. Compare loggers by alternating runs, e.g. against the
 // base branch's copy: git show <base>:source/logger.ts > /some/dir/logger.ts
 // Usage: bun scripts/benchmarks/logger-cost.ts <path/to/logger.ts>
-import {mkdirSync, mkdtempSync, readdirSync, rmSync} from 'node:fs';
+import {mkdir, mkdtemp, readdir, rm} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
+import {processFailure, startProcess} from '../../source/subprocess.ts';
 
 const BURSTS = 20;
 const LINES_PER_BURST = 250;
@@ -36,10 +37,9 @@ async function measure(loggerPath: string) {
 	await Bun.sleep(500);
 
 	const logDir = path.join(homedir(), '.pappardelle', 'logs');
+	const files = await readdir(logDir);
 	const logs = await Promise.all(
-		readdirSync(logDir).map(async file =>
-			Bun.file(path.join(logDir, file)).text(),
-		),
+		files.map(async file => Bun.file(path.join(logDir, file)).text()),
 	);
 	const written = logs
 		.join('')
@@ -66,13 +66,14 @@ async function measure(loggerPath: string) {
 // Bun reads HOME once at startup, so the logger only lands in a scratch HOME
 // when the measurement runs in a child spawned with it. /tmp is often tmpfs,
 // which would hide the cost of synchronous disk writes, so stay on ~.
-function measureInScratchHome(loggerPath: string) {
+async function measureInScratchHome(loggerPath: string) {
 	const cacheDir = path.join(homedir(), '.cache');
-	mkdirSync(cacheDir, {recursive: true});
-	const home = mkdtempSync(path.join(cacheDir, 'pappardelle-logger-bench-'));
+	await mkdir(cacheDir, {recursive: true});
+	const home = await mkdtemp(path.join(cacheDir, 'pappardelle-logger-bench-'));
 	try {
-		const child = Bun.spawnSync(
-			[process.execPath, import.meta.filename, loggerPath, '--measure'],
+		const child = startProcess(
+			process.execPath,
+			[import.meta.filename, loggerPath, '--measure'],
 			{
 				env: {...process.env, HOME: home},
 				stdin: 'inherit',
@@ -80,13 +81,15 @@ function measureInScratchHome(loggerPath: string) {
 				stderr: 'inherit',
 			},
 		);
-		process.exitCode = child.success ? 0 : child.exitCode || 1;
+		if (child.kind !== 'started') throw new Error(processFailure(child));
+		await child.process.exited;
+		process.exitCode = child.process.exitCode ?? 1;
 	} finally {
-		rmSync(home, {recursive: true, force: true});
+		await rm(home, {recursive: true, force: true});
 	}
 }
 
 const [loggerPath, mode] = process.argv.slice(2);
 if (!loggerPath) throw new Error('Usage: logger-cost.ts <logger module>');
 if (mode === '--measure') await measure(loggerPath);
-else measureInScratchHome(path.resolve(loggerPath));
+else await measureInScratchHome(path.resolve(loggerPath));

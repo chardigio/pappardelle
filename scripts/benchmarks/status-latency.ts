@@ -7,11 +7,13 @@
 // --daemon and --client name a checkout whose source/ to run, so two builds
 // can be measured against each other, or one's daemon with the other's client.
 
-import fs from 'node:fs';
+import {mkdtemp, rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {connectLineSocket} from '../../source/line-socket.ts';
+import {pathExists} from '../../source/path-exists.ts';
+import {processFailure, startProcess} from '../../source/subprocess.ts';
 
 const here = path.resolve(import.meta.dir, '../..');
 const {values} = parseArgs({
@@ -28,16 +30,14 @@ const warmup = Number(values.warmup);
 if (!os.homedir().startsWith(os.tmpdir()))
 	throw new Error('Run with a throwaway HOME: the daemon and client log there');
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-sl-'));
+const dir = await mkdtemp(path.join(os.tmpdir(), 'papp-sl-'));
 const socketPath = path.join(dir, 'status-1.sock');
-const daemon = Bun.spawn(
-	[
-		process.execPath,
-		path.join(values.daemon, 'source/status-daemon-cli.ts'),
-		socketPath,
-	],
+const daemon = startProcess(
+	process.execPath,
+	[path.join(values.daemon, 'source/status-daemon-cli.ts'), socketPath],
 	{stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'},
 );
+if (daemon.kind !== 'started') throw new Error(processFailure(daemon));
 
 try {
 	type Client = {
@@ -53,7 +53,7 @@ try {
 	};
 
 	const deadline = Date.now() + 10_000;
-	while (!fs.existsSync(socketPath)) {
+	while (!(await pathExists(socketPath))) {
 		if (Date.now() > deadline) throw new Error('The daemon did not start');
 		await Bun.sleep(10);
 	}
@@ -143,6 +143,6 @@ try {
 	rail.close();
 	monitor.close();
 } finally {
-	daemon.kill();
-	fs.rmSync(dir, {recursive: true, force: true});
+	daemon.process.kill();
+	await rm(dir, {recursive: true, force: true});
 }
