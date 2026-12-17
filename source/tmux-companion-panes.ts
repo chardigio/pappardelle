@@ -29,7 +29,7 @@ import {
 	resumePanes,
 	type SendTmuxRunner,
 } from './tmux.ts';
-import {tmuxFailure, type TmuxResult} from './tmux-result.ts';
+import {answeredStdout, tmuxFailure, type TmuxResult} from './tmux-result.ts';
 import {tmuxKeyName} from './tmux-send.ts';
 
 type TmuxPane = {
@@ -159,10 +159,7 @@ export function tmuxCompanionPanes(deps: {
 		}
 
 		// A server with no sessions has exited, and lists nothing.
-		const listing = parseCompanionListing(
-			listed.status === 0 ? listed.stdout : '',
-			session,
-		);
+		const listing = parseCompanionListing(answeredStdout(listed), session);
 		if (!listing.companion) return {kind: 'no-companion'};
 		const panes = await tmux([
 			'list-panes',

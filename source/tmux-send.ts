@@ -4,7 +4,12 @@ import {keyName, type AgentKey} from './agent-keys.ts';
 import type {Failed, PasteOutcome} from './backend-port.ts';
 import {runProcess} from './subprocess.ts';
 import {innerTmuxArgs, TMUX_SERVER_CWD, type SendTmuxRunner} from './tmux.ts';
-import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
+import {
+	refusedWith,
+	tmuxFailure,
+	tmuxResult,
+	type TmuxResult,
+} from './tmux-result.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 function spawnTmuxRunnerAsync(
@@ -39,8 +44,7 @@ function outOfPaneMode(target: string, command: readonly string[]): string[] {
 export function failureOnTarget(
 	result: TmuxResult,
 ): {kind: 'no-session'} | Failed {
-	return result.status !== null &&
-		/can't find|no server running|error connecting/.test(result.stderr ?? '')
+	return refusedWith(result, /can't find|no server running|error connecting/)
 		? {kind: 'no-session'}
 		: {kind: 'failed', reason: tmuxFailure(result)};
 }

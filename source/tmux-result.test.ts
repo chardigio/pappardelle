@@ -1,7 +1,9 @@
 import {test, expect} from 'bun:test';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {
+	answeredStdout,
 	readTmux,
+	refusedWith,
 	tmuxFailedMessage,
 	tmuxFailure,
 	tmuxResult,
@@ -77,4 +79,25 @@ test('a command list read for its output throws what tmux said, naming the comma
 	expect(tmuxFailedMessage(args, timedOut)).toBe(
 		'tmux has-session -t =A: timed out after 5 s',
 	);
+});
+
+// A list that stopped part-way printed only what came before the refusal,
+// and a call tmux never answered has nothing it said to match.
+test('only a refusal is matched, and only a list tmux ran in full is read', () => {
+	const gone = /^can't find pane/m;
+	const refused: TmuxResult = {
+		status: 1,
+		stdout: 'before\n',
+		stderr: "can't find pane: %3\n",
+	};
+	expect(refusedWith(refused, gone)).toBe(true);
+	expect(refusedWith({...refused, stderr: 'no current client\n'}, gone)).toBe(
+		false,
+	);
+	expect(refusedWith({...refused, status: 0}, gone)).toBe(false);
+	expect(refusedWith(timedOut, /timed out/)).toBe(false);
+
+	expect(answeredStdout({status: 0, stdout: 'out\n'})).toBe('out\n');
+	expect(answeredStdout(refused)).toBe('');
+	expect(answeredStdout(timedOut)).toBe('');
 });
