@@ -15,7 +15,6 @@
 import {
 	lstat,
 	mkdir,
-	readFile,
 	realpath,
 	rename,
 	unlink,
@@ -467,7 +466,7 @@ export function updateInitLuaContent(
 
 async function readOptionalFile(path: string): Promise<string | null> {
 	try {
-		return await readFile(path, 'utf8');
+		return await Bun.file(path).text();
 	} catch {
 		return null;
 	}

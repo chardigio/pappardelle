@@ -1,4 +1,3 @@
-import {Buffer} from 'node:buffer';
 import {setSystemTime, test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {execFile} from 'node:child_process';
@@ -89,11 +88,8 @@ test('a transaction that changes no rows rings nothing', async () => {
 	expect(await seen).toBe(false);
 });
 
-test('a process that exits while its bell is being written still rings', async () => {
+test('a process that exits before its bell is rung for its last commit still rings', async () => {
 	const {dbPath} = await fixture();
-	const bell = stateBellPath(dbPath);
-	// A bell nobody reads yet holds the write open until this test reads it.
-	await run('mkfifo', [bell]);
 	const child = Bun.spawn(
 		[
 			process.execPath,
@@ -102,28 +98,16 @@ test('a process that exits while its bell is being written still rings', async (
 			`import {openStateDb, prepareConnection} from ${moduleUrl('state-db.ts')};
 			await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
 			const state = openStateDb(${JSON.stringify(dbPath)});
-			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('quick')"));
-			await Bun.sleep(50);
+			Date.now = () => 1000;
+			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('first')"));
+			Date.now = () => 2000;
+			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('last')"));
 			process.exit(0);`,
 		],
 		{stdout: 'ignore'},
 	);
-	await Bun.sleep(300);
-	const reader = fs.openSync(
-		bell,
-		// eslint-disable-next-line no-bitwise -- Open flags.
-		fs.constants.O_RDONLY | fs.constants.O_NONBLOCK,
-	);
-	teardown(() => {
-		fs.closeSync(reader);
-	});
-	await child.exited;
-	const buffer = Buffer.alloc(64);
-	let read = 0;
-	try {
-		read = fs.readSync(reader, buffer);
-	} catch {}
-	expect(buffer.subarray(0, read).toString()).toMatch(/^\d+\n/);
+	expect(await child.exited).toBe(0);
+	expect(fs.readFileSync(stateBellPath(dbPath), 'utf8')).toBe('2000\n');
 });
 
 test('a commit made while the bell is being rung rings it again after', async () => {

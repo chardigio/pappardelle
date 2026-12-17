@@ -5,7 +5,7 @@
 // fs.watch.
 
 import {Database, type Statement} from 'bun:sqlite';
-import {watch, writeFileSync, type FSWatcher} from 'node:fs';
+import {watch, type FSWatcher} from 'node:fs';
 import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
@@ -53,11 +53,15 @@ function bellContent(): string {
 }
 
 // A CLI verb that commits and exits at once would otherwise leave the rail to
-// find its change on the slow poll.
+// find its change on the slow poll. An exit listener can't await; a FileSink
+// writes a regular file before write() returns. It doesn't truncate, which a
+// watcher never notices: it reacts to the write, not to what the bell says.
 process.on('exit', () => {
 	for (const bell of ringing.keys()) {
 		try {
-			writeFileSync(bell, bellContent());
+			const writer = Bun.file(bell).writer();
+			writer.write(bellContent());
+			writer.end();
 		} catch {}
 	}
 });

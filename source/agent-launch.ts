@@ -9,7 +9,6 @@
 import {
 	chmod,
 	mkdir,
-	readFile,
 	realpath,
 	rename,
 	rm,
@@ -299,7 +298,7 @@ export async function pretrustDirectoryForClaude(
 		try {
 			let config: Record<string, unknown> = {};
 			try {
-				config = JSON.parse(await readFile(resolvedConfigPath, 'utf8'));
+				config = await Bun.file(resolvedConfigPath).json();
 			} catch {
 				// File doesn't exist or is invalid JSON - start fresh
 			}
@@ -352,7 +351,7 @@ export async function pretrustDirectoryForAgy(
 				targetPath = await realpath(resolvedSettingsPath);
 				const {mode} = await stat(targetPath);
 				fileMode = mode % 0o1000;
-				raw = await readFile(targetPath, 'utf8');
+				raw = await Bun.file(targetPath).text();
 			} catch (err) {
 				if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
 					log.warn(

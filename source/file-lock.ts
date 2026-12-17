@@ -5,15 +5,7 @@
 // A live owner keeps its lock however long it holds it, which is why a lock
 // not taken always names its path.
 
-import {
-	mkdir,
-	readdir,
-	readFile,
-	rename,
-	rm,
-	rmdir,
-	writeFile,
-} from 'node:fs/promises';
+import {mkdir, readdir, rename, rm, rmdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {processStarted} from './process-tree.ts';
 
@@ -264,7 +256,7 @@ async function ownerAlive(
 	if (liveOwners.has(entry)) return isPidAlive(pid);
 	let recorded: string;
 	try {
-		recorded = await readFile(path.join(lockPath, entry), 'utf8');
+		recorded = await Bun.file(path.join(lockPath, entry)).text();
 	} catch (error) {
 		if (errorCode(error) === 'ENOENT') return false;
 		throw error;

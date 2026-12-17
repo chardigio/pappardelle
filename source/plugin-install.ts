@@ -1,12 +1,4 @@
-import {
-	lstat,
-	mkdir,
-	readFile,
-	readlink,
-	rm,
-	symlink,
-	writeFile,
-} from 'node:fs/promises';
+import {lstat, mkdir, readlink, rm, symlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
@@ -398,7 +390,7 @@ export function defaultPluginInstallDeps(
 		},
 		async readFile(file) {
 			try {
-				return await readFile(file, 'utf8');
+				return await Bun.file(file).text();
 			} catch {
 				return undefined;
 			}

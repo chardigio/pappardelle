@@ -3,7 +3,7 @@
 // config files keep their comments and symlinks. Claude Code gets the server
 // and its auto-approval from the plugin instead.
 
-import {mkdir, readFile, writeFile} from 'node:fs/promises';
+import {mkdir, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
@@ -163,7 +163,7 @@ export async function defaultMcpInstallDeps(): Promise<McpInstallDeps> {
 		},
 		async readFile(file) {
 			try {
-				return await readFile(file, 'utf8');
+				return await Bun.file(file).text();
 			} catch {
 				return undefined;
 			}

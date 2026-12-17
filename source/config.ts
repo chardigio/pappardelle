@@ -1,5 +1,4 @@
 // Config loading and parsing for .pappardelle.yml
-import {readFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
@@ -1064,9 +1063,11 @@ export async function readConfigLayers(
 		files.map(async ({label, path: filePath}): Promise<ConfigLayerFile> => {
 			if (!filePath) return {kind: 'missing', label};
 			try {
-				// Not Bun.file().text(): it drops a leading BOM, which moves yaml's
-				// error columns on the first line, and words EISDIR differently.
-				const content = await readFile(filePath, 'utf8');
+				// Decoded with the BOM kept: Bun.file().text() drops it, which moves
+				// yaml's error columns on the first line.
+				const content = new TextDecoder('utf-8', {ignoreBOM: true}).decode(
+					await Bun.file(filePath).bytes(),
+				);
 				return {
 					kind: 'read',
 					label,

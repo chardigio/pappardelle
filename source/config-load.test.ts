@@ -3,7 +3,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {loadProviderConfigs, readConfig} from './config.ts';
+import {loadProviderConfigs, readConfig, readConfigLayers} from './config.ts';
 import {inlineConfigErrors} from './config-errors.ts';
 
 function layers(files: Record<string, string>) {
@@ -70,14 +70,22 @@ test('a layer that fails to parse makes the config invalid, not missing', async 
 	).toBe(true);
 });
 
+test('a config file is read as it is on disk, a leading byte order mark included', async () => {
+	const content = '\uFEFFversion: 1\nprofiles: {}\n';
+	const {paths} = layers({'project/.pappardelle.yml': content});
+	const [, project] = await readConfigLayers(paths);
+	expect(project?.kind === 'read' && project.content).toBe(content);
+});
+
 test('a config file that cannot be read makes the config invalid', async () => {
 	const {dir, paths} = layers({});
 	fs.mkdirSync(path.join(dir, 'project', '.pappardelle.yml'));
 	const load = await readConfig(paths);
 	expect(load.kind).toBe('invalid');
-	expect(load.kind === 'invalid' && load.errors[0]!.includes('EISDIR')).toBe(
-		true,
-	);
+	expect(
+		load.kind === 'invalid' &&
+			load.errors[0]!.includes('Directories cannot be read like files'),
+	).toBe(true);
 });
 
 // Root reads a file whatever its mode.

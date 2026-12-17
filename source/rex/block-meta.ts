@@ -10,7 +10,7 @@
 //     so separate clients talking to the same isolated server share state.
 //   - Real Rex server: `~/.pappardelle/rex-blocks.json` (atomic rename writes).
 
-import {mkdir, readFile, rename, stat, writeFile} from 'node:fs/promises';
+import {mkdir, rename, stat, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {
@@ -65,8 +65,7 @@ function isMissing(error: unknown): boolean {
 
 async function readDiskMap(filePath: string): Promise<DiskReadResult> {
 	try {
-		const raw = await readFile(filePath, 'utf8');
-		const parsed = JSON.parse(raw) as unknown;
+		const parsed = (await Bun.file(filePath).json()) as unknown;
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
 			log.warn(`Rex block metadata file is malformed: ${filePath}`);
 			return {map: {}, corrupt: true};
@@ -256,7 +255,7 @@ async function readRestored(
 	filePath: string,
 ): Promise<Record<string, string[]>> {
 	try {
-		const parsed = JSON.parse(await readFile(filePath, 'utf8')) as unknown;
+		const parsed = (await Bun.file(filePath).json()) as unknown;
 		return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
 			? (parsed as Record<string, string[]>)
 			: {};
