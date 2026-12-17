@@ -247,7 +247,8 @@ export function calculateLayoutForSize(
 ): LayoutConfig {
 	// Narrow screen: use vertical layout
 	if (host.stacking === 'when-narrow' && totalWidth < NARROW_SCREEN_THRESHOLD) {
-		// Account for tmux border (1 row), claude gets whatever's left
+		// A stacking host draws one border row between the rail and the agent,
+		// as tmux does; the agent gets the rest.
 		const usableHeight = totalHeight - 1;
 
 		// Cap list height proportionally so it doesn't dominate small screens
