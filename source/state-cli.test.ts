@@ -396,7 +396,7 @@ test('a highlight request made through the highlight verb reaches the TUI watchi
 	);
 	expect(result.status, `stderr: ${result.stderr}`).toBe(0);
 	await until(() => seen.length > 0, {what: 'the request to reach the watch'});
-	expect(seen).toStrictEqual([{issueKey: 'STA-1', focus: true}]);
+	expect(seen).toStrictEqual([{issueKey: 'STA-1', mode: 'focus'}]);
 });
 
 test('resume-agent-profile names the agent profile an existing space relaunches on', async () => {

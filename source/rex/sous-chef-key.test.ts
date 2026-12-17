@@ -196,7 +196,7 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			const command = highlightShellCommand(
 				repoName,
 				stateDbPath(state.stateDir),
-				{issueKey: 'main', focus: true},
+				{issueKey: 'main', mode: 'focus'},
 			);
 
 			// Seed existing user config in init.lua so we also verify preservation.
@@ -221,7 +221,7 @@ describe.if(Boolean(process.env[TEST_REAL_REX]))(
 			await until(() => requests.length === 1, {
 				what: 'highlight request from Option+s in Rex',
 			});
-			expect(requests[0]).toStrictEqual({issueKey: 'main', focus: true});
+			expect(requests[0]).toStrictEqual({issueKey: 'main', mode: 'focus'});
 
 			// Pressing Option+s in any other Rex session passes straight through.
 			const inOther = await rex.client.call<{handled: boolean}>(

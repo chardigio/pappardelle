@@ -195,7 +195,7 @@ export async function runOpenSpaceCommand(
 
 	if (options.select) {
 		try {
-			await options.select.request({issueKey, focus: false, untilListed: true});
+			await options.select.request({issueKey, mode: 'select-when-listed'});
 		} catch (error) {
 			await writeOutput(
 				process.stderr,

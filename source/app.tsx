@@ -859,14 +859,24 @@ export default function App({
 				}
 
 				case 'space': {
-					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
-					else if (action.untilListed)
-						void selectWhenListed(action.issueKey, loadSpaces);
-					// Not a key, so nothing else commits it before the rail's next key.
-					else
-						flushSync(() => {
-							selectSpace(action.issueKey);
-						});
+					switch (action.mode) {
+						case 'focus': {
+							focusSpaceAgentRef.current(action.issueKey);
+							break;
+						}
+
+						case 'select-when-listed': {
+							void selectWhenListed(action.issueKey, loadSpaces);
+							break;
+						}
+
+						case 'select': {
+							// Not a key, so nothing else commits it before the rail's next key.
+							flushSync(() => {
+								selectSpace(action.issueKey);
+							});
+						}
+					}
 				}
 			}
 		});
@@ -933,7 +943,7 @@ export default function App({
 					key,
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: MAIN_WORKTREE_KEY,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -941,7 +951,7 @@ export default function App({
 					key: 'M-S',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -949,7 +959,7 @@ export default function App({
 					key: 'M-f',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -957,7 +967,7 @@ export default function App({
 					key: 'M-r',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -965,7 +975,7 @@ export default function App({
 					key: 'M-j',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 				{
@@ -973,7 +983,7 @@ export default function App({
 					key: 'M-k',
 					command: highlightShellCommand(repoName, dbPath, {
 						issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
-						focus: true,
+						mode: 'focus',
 					}),
 				},
 			]);
@@ -984,7 +994,7 @@ export default function App({
 			key,
 			highlightShellCommand(repoName, dbPath, {
 				issueKey: MAIN_WORKTREE_KEY,
-				focus: true,
+				mode: 'focus',
 			}),
 		);
 	}, [layout, configMemo, repoName]);

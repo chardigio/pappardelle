@@ -7,12 +7,13 @@ import {internalEntryCommand} from './runtime.ts';
 import {shellQuote} from './shell-quote.ts';
 import type {SpaceData} from './types.ts';
 
-export type HighlightRequest = {
-	issueKey: string;
-	focus: boolean;
-	/** Select the space once the rail lists it, for a space still opening. */
-	untilListed?: boolean;
-};
+/**
+ * What the TUI does with the space: select it, select it and focus its agent
+ * pane, or select it once the rail lists it, for a space still opening.
+ */
+export type HighlightMode = 'select' | 'focus' | 'select-when-listed';
+
+export type HighlightRequest = {issueKey: string; mode: HighlightMode};
 
 export const HIGHLIGHT_ACTION_FLOAT_MAIN = '@float:main';
 export const HIGHLIGHT_ACTION_NEXT_FIRE = '@next-fire';
@@ -26,7 +27,7 @@ export type HighlightAction =
 	| {kind: 'next-space'}
 	| {kind: 'prev-space'}
 	| {kind: 'focus-rail'}
-	| {kind: 'space'; issueKey: string; focus: boolean; untilListed: boolean};
+	| {kind: 'space'; issueKey: string; mode: HighlightMode};
 
 export function parseHighlightAction(
 	request: HighlightRequest,
@@ -53,12 +54,7 @@ export function parseHighlightAction(
 		}
 
 		default: {
-			return {
-				kind: 'space',
-				issueKey: request.issueKey,
-				focus: request.focus,
-				untilListed: request.untilListed === true,
-			};
+			return {kind: 'space', issueKey: request.issueKey, mode: request.mode};
 		}
 	}
 }
@@ -73,7 +69,7 @@ export function parseHighlightAction(
 export function highlightShellCommand(
 	repo: string,
 	dbPath: string,
-	{issueKey, focus}: HighlightRequest,
+	{issueKey, mode}: HighlightRequest,
 ): string {
 	const command = [
 		...internalEntryCommand('--internal-state', 'state-cli'),
@@ -81,7 +77,7 @@ export function highlightShellCommand(
 		'--repo',
 		repo,
 		issueKey,
-		...(focus ? ['--focus'] : []),
+		...(mode === 'focus' ? ['--focus'] : []),
 	];
 	return `PAPPARDELLE_STATE_DB=${shellQuote(dbPath)} ${command.map(word => shellQuote(word)).join(' ')} >/dev/null 2>&1 || true`;
 }
@@ -89,8 +85,8 @@ export function highlightShellCommand(
 /** The space one repo's running TUI has been asked to select. */
 export interface HighlightDao {
 	/**
-	 * Ask the running TUI to select a space, and with `focus` to move focus to
-	 * its agent pane. Called by `pappardelle highlight STA-XXX` from another
+	 * Ask the running TUI to select a space, and with mode `focus` to move
+	 * focus to its agent pane. Called by `pappardelle highlight STA-XXX` from another
 	 * terminal.
 	 */
 	request(request: HighlightRequest): Promise<void>;

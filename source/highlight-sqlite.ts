@@ -62,8 +62,12 @@ export class SqliteHighlightDao implements HighlightDao {
 			if (isNew) {
 				listener({
 					issueKey: target.key,
-					focus: target.focus === 1,
-					...(target.until_listed === 1 ? {untilListed: true} : {}),
+					mode:
+						target.focus === 1
+							? 'focus'
+							: target.until_listed === 1
+								? 'select-when-listed'
+								: 'select',
 				});
 			}
 		};
@@ -92,7 +96,7 @@ export class SqliteHighlightDao implements HighlightDao {
 	 * asking again within the clock's resolution, or after the clock was set
 	 * back, is still a new request to whoever is watching.
 	 */
-	private put({issueKey, focus, untilListed}: HighlightRequest): void {
+	private put({issueKey, mode}: HighlightRequest): void {
 		const previous = this.row()?.requested_at;
 		const now = this.clock().getTime();
 		const requestedAt =
@@ -108,8 +112,8 @@ export class SqliteHighlightDao implements HighlightDao {
 			.run(
 				this.repo,
 				issueKey,
-				focus ? 1 : 0,
-				untilListed ? 1 : 0,
+				mode === 'focus' ? 1 : 0,
+				mode === 'select-when-listed' ? 1 : 0,
 				requestedAt,
 			);
 	}

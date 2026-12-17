@@ -522,7 +522,7 @@ async function main(): Promise<number> {
 
 		await daos.highlight.request({
 			issueKey,
-			focus: cli.flags.focus === true,
+			mode: cli.flags.focus === true ? 'focus' : 'select',
 		});
 		return 0;
 	}

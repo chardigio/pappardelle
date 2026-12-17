@@ -91,7 +91,7 @@ async function fixture() {
 	]);
 
 	const repoName = 'fixture-repo';
-	const request = {issueKey: 'main', focus: true};
+	const request: HighlightRequest = {issueKey: 'main', mode: 'focus'};
 	const state = await testState({
 		repo: repoName,
 		stateDir: path.join(dir, '.pappardelle'),

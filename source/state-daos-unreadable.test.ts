@@ -110,7 +110,7 @@ test('watches begun over a database that cannot be read deliver its changes once
 	await prepareStateDb({stateDir});
 	// Requests already in the database a watch comes to read were made for
 	// an earlier TUI, as they are when a watch begins over a readable one.
-	await daos.highlight.request({issueKey: 'STA-1', focus: false});
+	await daos.highlight.request({issueKey: 'STA-1', mode: 'select'});
 	await daos.companionRequests.send({
 		id: 'request-0',
 		space: 'STA-1',
@@ -120,7 +120,7 @@ test('watches begun over a database that cannot be read deliver its changes once
 		what: 'the watches to read what was written while they could not',
 	});
 
-	await daos.highlight.request({issueKey: 'STA-2', focus: false});
+	await daos.highlight.request({issueKey: 'STA-2', mode: 'select'});
 	await daos.companionRequests.send({
 		id: 'request-1',
 		space: 'STA-2',

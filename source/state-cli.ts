@@ -330,7 +330,7 @@ const verbs: Record<string, Verb> = {
 		const {highlight} = await preparedDaos(values.repo);
 		await highlight.request({
 			issueKey,
-			focus: values.focus === true,
+			mode: values.focus === true ? 'focus' : 'select',
 		});
 		return 0;
 	},
