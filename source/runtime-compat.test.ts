@@ -14,10 +14,11 @@ test('package, the types and the documentation name the Bun canary install.sh pi
 	const revision = installShPin('BUN_REVISION');
 	const version = installShPin('BUN_VERSION');
 	expect(pkg.engines.bun).toEndWith(`+${revision.slice(0, 9)}`);
-	// The types package has a version of its own, dated like the npm one.
-	expect(pkg.overrides['bun-types']).toStartWith(
-		version.replace(/\.(\d{8})\.\d+$/, '.$1T'),
-	);
+	// The types package names the version Bun is heading for, which can be
+	// ahead of the npm one, so only the day of the canary has to match.
+	const day = /-canary\.(\d{8})\.\d+$/.exec(version)?.[1];
+	expect(day).toBeDefined();
+	expect(pkg.overrides['bun-types']).toContain(`-canary.${day}T`);
 	expect(read('README.md')).toContain(
 		`bun-${encodeURIComponent(pkg.engines.bun.replaceAll('-', '--'))}-`,
 	);

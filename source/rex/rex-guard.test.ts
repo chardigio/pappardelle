@@ -18,7 +18,7 @@ test('a test sees none of the variables that lead to a Rex server, session or bl
 function guarded(
 	argv: string[],
 	env: Record<string, string>,
-): {exitCode: number; refusals: string} {
+): {exitCode: number | null; refusals: string} {
 	const log = path.join(tempDir('rexguard-'), 'refusals.log');
 	const ran = Bun.spawnSync(argv, {
 		env: {...process.env, ...env, [TEST_REX_REFUSALS]: log},

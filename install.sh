@@ -51,8 +51,8 @@ REPO_URL="https://github.com/chardigio/pappardelle.git"
 # build compiled. BUN_VERSION is its npm version, which is how it downloads;
 # BUN_REVISION is the commit it reports. package.json's engines.bun names the
 # same build; runtime-compat.test.ts checks they agree.
-BUN_VERSION=1.4.5-canary.20261208.1
-BUN_REVISION=2afc4958677ba25c014749ae4e06994062f2e11b
+BUN_VERSION=1.4.5-canary.20261216.1
+BUN_REVISION=20acd7811e188bf5ce7e920410a5e76b9d298722
 PRIVATE_BUN_DIR="$PAPPARDELLE_DIR/bun"
 BUN_REGISTRY_URL="${PAPPARDELLE_BUN_REGISTRY_URL:-https://registry.npmjs.org}"
 REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
@@ -61,10 +61,10 @@ REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
 # another tarball under BUN_VERSION can't change what is installed.
 bun_package_sha256() {
     case "$1" in
-        bun-darwin-aarch64) echo c027a8dcd96712964b57b5643aa0069d7538ba07373a3e52e3fcda6b8b192b35 ;;
-        bun-darwin-x64-baseline) echo ec9e124f4b712f5e5ebc5d78662086de37e9e4d54e15ff0df7e83e1e4d53064c ;;
-        bun-linux-aarch64) echo a1223b2462427ef275f97a5c966fb9950f0d06efa8ab81c7b41eddda1a8913fc ;;
-        bun-linux-x64-baseline) echo 08d05f5d9ae9f154cb2bdde694badeac91dcbd7c4d7d478ece28a2edd34e970b ;;
+        bun-darwin-aarch64) echo 2c6831f10d93f2ebbe22201ec14ecab3725d2d1409edffee65b3ad49f2082f70 ;;
+        bun-darwin-x64-baseline) echo 4d91edc10a90ef11b38ce4553b7926829d77019527e42d0ec41fa05f5c2f3938 ;;
+        bun-linux-aarch64) echo fd5903804f6282d52deebe233654b5f4c804bffcad91493ff78f5d9e3415766d ;;
+        bun-linux-x64-baseline) echo 04be2d8a1b1a77f8f23aea69980265b758de446edbd7296cff46ed3bc9bb470d ;;
     esac
 }
 

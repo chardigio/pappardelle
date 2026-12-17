@@ -6,7 +6,6 @@
 
 import {Database, type Statement} from 'bun:sqlite';
 import {watch, type FSWatcher} from 'node:fs';
-import {writeFile} from 'node:fs/promises';
 import path from 'node:path';
 
 // A watch can drop an event (a full inotify queue, a filesystem without
@@ -20,51 +19,20 @@ export function stateBellPath(dbPath: string): string {
 	return `${dbPath}.bell`;
 }
 
-// The bells being written, and whether a commit came after the write began:
-// a watcher may read data_version as soon as the write lands, before it.
-const ringing = new Map<string, {again: boolean}>();
-
+// Rung after each commit, so a watcher that reads data_version on the write
+// sees the commit. A FileSink writes a regular file before write() returns,
+// so the last commit's ring is on disk even when a CLI verb exits straight
+// after. It doesn't truncate, which a watcher never notices: it reacts to the
+// write, not to what the bell says.
 export function ringStateBell(dbPath: string): void {
-	const bell = stateBellPath(dbPath);
-	const pending = ringing.get(bell);
-	if (pending) {
-		pending.again = true;
-		return;
+	try {
+		const writer = Bun.file(stateBellPath(dbPath)).writer();
+		writer.write(`${Date.now()}\n`);
+		writer.end();
+	} catch {
+		// The slow poll still finds the change.
 	}
-
-	const state = {again: false};
-	ringing.set(bell, state);
-	void (async () => {
-		do {
-			state.again = false;
-			try {
-				await writeFile(bell, bellContent());
-			} catch {
-				// The slow poll still finds the change.
-			}
-		} while (state.again);
-
-		ringing.delete(bell);
-	})();
 }
-
-function bellContent(): string {
-	return `${Date.now()}\n`;
-}
-
-// A CLI verb that commits and exits at once would otherwise leave the rail to
-// find its change on the slow poll. An exit listener can't await; a FileSink
-// writes a regular file before write() returns. It doesn't truncate, which a
-// watcher never notices: it reacts to the write, not to what the bell says.
-process.on('exit', () => {
-	for (const bell of ringing.keys()) {
-		try {
-			const writer = Bun.file(bell).writer();
-			writer.write(bellContent());
-			writer.end();
-		} catch {}
-	}
-});
 
 type Watch = {
 	listeners: Set<() => void>;
