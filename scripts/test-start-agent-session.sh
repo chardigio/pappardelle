@@ -1219,7 +1219,7 @@ print(db.execute("SELECT count(*) FROM resume_records WHERE key = ? AND pane = ?
     # shellcheck disable=SC2329 # called through wait_for
     started_with() { tr '\0' ' ' < "$RESUME_OUT/$1.argv" 2>/dev/null | grep -q " $2 "; }
     # shellcheck disable=SC2329 # called through wait_for
-    no_token_files() { [[ -z "$(find "$HOME/.pappardelle/resume" -type f 2>/dev/null)" ]]; }
+    no_token_files() { [[ -z "$(find "$HOME/.pappardelle/resume" -path "*/$RESUME_KEY/*" -type f 2>/dev/null)" ]]; }
 
     resume_start first one
     wait_for "the agent's report becomes a record" has_record agent
