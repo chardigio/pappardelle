@@ -28,16 +28,24 @@ export type AsyncTmuxRunner = (args: string[]) => Promise<TmuxResult>;
 // later session in that deleted directory, even with -c.
 export const TMUX_SERVER_CWD = homedir();
 
-const tmuxTimeoutMs = (args: string[]) =>
+/** How long tmux has to answer a command list before it reads as timed out. */
+type TmuxTimeout = (args: readonly string[]) => number;
+
+const tmuxTimeoutMs: TmuxTimeout = args =>
 	args.includes('new-session') || args.includes('wait-for') ? 10_000 : 5000;
 
-const runTmuxProcess: AsyncTmuxRunner = async args =>
-	tmuxResult(
-		await runProcess('tmux', tmuxArgv(args), {
-			cwd: TMUX_SERVER_CWD,
-			timeoutMs: tmuxTimeoutMs(args),
-		}),
-	);
+/** Runs each command list as a `tmux` process of its own. */
+export function tmuxProcessRunner(
+	timeoutMs: TmuxTimeout = tmuxTimeoutMs,
+): AsyncTmuxRunner {
+	return async args =>
+		tmuxResult(
+			await runProcess('tmux', tmuxArgv(args), {
+				cwd: TMUX_SERVER_CWD,
+				timeoutMs: timeoutMs(args),
+			}),
+		);
+}
 
 // One control-mode client per tmux server, keyed by the socket flags a call
 // carries. A server that refuses one is left to processes.
@@ -99,45 +107,56 @@ function controlClient(server: string[]): TmuxControlClient | undefined {
 	return client ?? undefined;
 }
 
-const runTmux: AsyncTmuxRunner = async args => {
-	const hasSocket = args[0] === '-L' || args[0] === '-S';
-	const server = hasSocket ? args.slice(0, 2) : [];
-	const command = controlCommandLine(hasSocket ? args.slice(2) : args);
-	const client =
-		controlClientsEnabled && command !== undefined
-			? controlClient(server)
-			: undefined;
-	if (!client) return runTmuxProcess(args);
-	let timedOut = false;
-	// A client that stops answering is not asked again, and every command
-	// waiting on it times out with this one.
-	const timer = setTimeout(() => {
-		timedOut = true;
-		client.stop(new ControlClientTimedOut('tmux did not answer in time'));
-	}, tmuxTimeoutMs(args));
-	try {
-		return await client.run(command!);
-	} catch (error) {
-		// A tmux too old for the client's flags refuses it after the first
-		// commands are already queued.
-		if (!timedOut && error instanceof ControlClientNeverStarted)
-			return await runTmuxProcess(args);
-		return {
-			status: null,
-			noStatus:
-				timedOut || error instanceof ControlClientTimedOut
-					? {
-							kind: 'timed-out',
-							timeoutMs: tmuxTimeoutMs(args),
-							stdout: '',
-							stderr: '',
-						}
-					: {kind: 'control-closed'},
-		};
-	} finally {
-		clearTimeout(timer);
-	}
-};
+/**
+ * Sends each command list over its server's control client once they are
+ * enabled, else as a `tmux` process.
+ */
+export function tmuxRunner(
+	timeoutMs: TmuxTimeout = tmuxTimeoutMs,
+): AsyncTmuxRunner {
+	const runTmuxProcess = tmuxProcessRunner(timeoutMs);
+	return async args => {
+		const hasSocket = args[0] === '-L' || args[0] === '-S';
+		const server = hasSocket ? args.slice(0, 2) : [];
+		const command = controlCommandLine(hasSocket ? args.slice(2) : args);
+		const client =
+			controlClientsEnabled && command !== undefined
+				? controlClient(server)
+				: undefined;
+		if (!client) return runTmuxProcess(args);
+		let timedOut = false;
+		// A client that stops answering is not asked again, and every command
+		// waiting on it times out with this one.
+		const timer = setTimeout(() => {
+			timedOut = true;
+			client.stop(new ControlClientTimedOut('tmux did not answer in time'));
+		}, timeoutMs(args));
+		try {
+			return await client.run(command!);
+		} catch (error) {
+			// A tmux too old for the client's flags refuses it after the first
+			// commands are already queued.
+			if (!timedOut && error instanceof ControlClientNeverStarted)
+				return await runTmuxProcess(args);
+			return {
+				status: null,
+				noStatus:
+					timedOut || error instanceof ControlClientTimedOut
+						? {
+								kind: 'timed-out',
+								timeoutMs: timeoutMs(args),
+								stdout: '',
+								stderr: '',
+							}
+						: {kind: 'control-closed'},
+			};
+		} finally {
+			clearTimeout(timer);
+		}
+	};
+}
+
+const runTmux = tmuxRunner();
 import {isPidAlive} from './file-lock.ts';
 import {hangUpSession} from './process-tree.ts';
 import {
@@ -1250,16 +1269,17 @@ export type SendTmuxRunner = (
 	input?: string,
 ) => TmuxResult | Promise<TmuxResult>;
 
-function spawnTmuxRunner(
+export function spawnTmuxRunner(
 	toArgv: (args: readonly string[]) => string[],
 	env?: () => NodeJS.ProcessEnv,
+	timeoutMs = 5000,
 ): OuterTmuxRunner {
 	return (args, input) =>
 		tmuxResult(
 			runProcessSync('tmux', tmuxArgv(toArgv(args)), {
 				cwd: TMUX_SERVER_CWD,
 				input,
-				timeoutMs: 5000,
+				timeoutMs,
 				env: env?.(),
 			}),
 		);
