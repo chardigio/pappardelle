@@ -88,38 +88,13 @@ test('a transaction that changes no rows rings nothing', async () => {
 	expect(await seen).toBe(false);
 });
 
-test('a process that exits before its bell is rung for its last commit still rings', async () => {
-	const {dbPath} = await fixture();
-	const child = Bun.spawn(
-		[
-			process.execPath,
-			'--input-type=module',
-			'-e',
-			`import {openStateDb, prepareConnection} from ${moduleUrl('state-db.ts')};
-			await prepareConnection(${JSON.stringify(dbPath)}, async () => {});
-			const state = openStateDb(${JSON.stringify(dbPath)});
-			Date.now = () => 1000;
-			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('first')"));
-			Date.now = () => 2000;
-			state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('last')"));
-			process.exit(0);`,
-		],
-		{stdout: 'ignore'},
-	);
-	expect(await child.exited).toBe(0);
-	expect(fs.readFileSync(stateBellPath(dbPath), 'utf8')).toBe('2000\n');
-});
-
-test('a commit made while the bell is being rung rings it again after', async () => {
-	const {dbPath} = await fixture();
+test("a commit's bell is on disk when the commit returns", async () => {
+	const {dbPath, state} = await fixture();
 	teardown(() => {
 		setSystemTime();
 	});
-	setSystemTime(new Date(1000));
-	ringStateBell(dbPath);
 	setSystemTime(new Date(2000));
-	ringStateBell(dbPath);
-	await Bun.sleep(50);
+	state.tryWrite(() => state.db.run("INSERT INTO marks VALUES ('rung')"));
 	expect(fs.readFileSync(stateBellPath(dbPath), 'utf8')).toBe('2000\n');
 });
 
