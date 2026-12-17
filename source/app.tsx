@@ -1991,7 +1991,8 @@ export default function App({
 
 	// Offered once per launch; declining leaves the config and its warnings as
 	// they are until the next start.
-	useEffect(() => {
+	// A ref keeps the first render's closure, the one the mount effect runs.
+	const offerConfigMigration = useRef(() => {
 		if (plan.kind === 'unsupported') offerConfigFix(plan.reason);
 		if (plan.kind !== 'ready') return;
 		const {migrations} = plan;
@@ -2010,7 +2011,9 @@ export default function App({
 				setConfigMigrations(migrations);
 			},
 		);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
+	});
+	useEffect(() => {
+		offerConfigMigration.current();
 	}, []);
 
 	// Returns whether search took the key.

@@ -126,7 +126,6 @@ const renderer = await createCliRenderer({
 	maxFps: 120,
 });
 await loadPty();
-// eslint-disable-next-line unicorn/prefer-top-level-await -- The frame draws while tmux answers.
 await takePaneSize();
 const frame = new BoxRenderable(renderer, {
 	id: 'frame',

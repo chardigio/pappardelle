@@ -2,8 +2,7 @@ import path from 'node:path';
 
 declare const PAPPARDELLE_COMPILED: boolean;
 export const isStandalone =
-	// eslint-disable-next-line unicorn/no-typeof-undefined -- Absent in source/dev execution.
-	typeof PAPPARDELLE_COMPILED !== 'undefined' && PAPPARDELLE_COMPILED;
+	typeof PAPPARDELLE_COMPILED === 'boolean' && PAPPARDELLE_COMPILED;
 
 // The executable lives in <install>/dist and this module in <install>/source.
 // Compiled import.meta paths live in Bun's virtual filesystem, not the install.

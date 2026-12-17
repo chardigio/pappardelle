@@ -37,8 +37,8 @@ async function finish(status: number): Promise<never> {
 	process.exit(status);
 }
 
-// eslint-disable-next-line prefer-const -- set once the handlers below are in
-let program: PtyProcess | undefined;
+// The hangup handlers below go in before the program starts.
+const started: {program?: PtyProcess} = {};
 
 // The program leads a session of its own, so a pane closed or respawned
 // hangs up only this process until it passes that on. A server that ends
@@ -54,8 +54,8 @@ async function hangUp(
 ): Promise<void> {
 	if (hangingUp) return;
 	hangingUp = true;
-	log.debug(`${why}: passing ${signal} on to session ${program?.pid}`);
-	await program?.kill(signal);
+	log.debug(`${why}: passing ${signal} on to session ${started.program?.pid}`);
+	await started.program?.kill(signal);
 	await finish(128 + constants.signals[signal]);
 }
 
@@ -106,7 +106,7 @@ try {
 
 setTerminalModes('raw', '-echo');
 
-program = new PtyProcess(
+const program = new PtyProcess(
 	command,
 	windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
 	bytes => {
@@ -120,6 +120,7 @@ program = new PtyProcess(
 		);
 	},
 );
+started.program = program;
 if (process.env['TMUX_PANE'])
 	void runProcess(
 		'tmux',

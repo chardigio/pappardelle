@@ -1,5 +1,4 @@
 import {test, expect} from 'bun:test';
-import React from 'react';
 import {parseColor, TextAttributes} from '@opentui/core';
 import {render} from '../../test/helpers/render.ts';
 import {terminalColor, textAttributes} from '../tui-style.ts';
@@ -11,12 +10,9 @@ async function topRow(
 	width: number,
 ) {
 	const view = await render(
-		// eslint-disable-next-line react/no-children-prop -- createElement's types take a required children prop only in the props object
-		React.createElement(PaneFrame, {
-			...props,
-			isActive: true,
-			children: React.createElement('text', null, 'row'),
-		}),
+		<PaneFrame {...props} isActive>
+			<text>row</text>
+		</PaneFrame>,
 		{width, height: 3},
 	);
 	const {lines} = view.captureSpans();

@@ -3,9 +3,6 @@
 import {createIssueTracker, recordIssueTitles} from './providers/index.ts';
 import type {TrackerIssue} from './providers/types.ts';
 
-// Re-export TrackerIssue as LinearIssue for callers that import from here
-export type {TrackerIssue as LinearIssue} from './providers/types.ts';
-
 function tracker() {
 	return createIssueTracker();
 }
