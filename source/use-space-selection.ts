@@ -12,7 +12,7 @@ export type Selection = {
 	/** Whether some client of the outer session has terminal focus. */
 	terminalFocused: boolean;
 	/** A space to select once the rail lists it. */
-	awaited?: string;
+	pendingSelection?: string;
 };
 
 export const INITIAL_SELECTION: Selection = {
@@ -77,16 +77,16 @@ export function useSpaceSelection() {
 				const spaces =
 					typeof change === 'function' ? change(prev.spaces) : change;
 				if (spaces === prev.spaces) return prev;
-				const awaitedIndex =
-					prev.awaited === undefined
+				const pendingIndex =
+					prev.pendingSelection === undefined
 						? -1
-						: findSpaceIndexByIssueKey(spaces, prev.awaited);
-				if (awaitedIndex !== -1)
+						: findSpaceIndexByIssueKey(spaces, prev.pendingSelection);
+				if (pendingIndex !== -1)
 					return {
 						...prev,
 						spaces,
-						selectedIndex: awaitedIndex,
-						awaited: undefined,
+						selectedIndex: pendingIndex,
+						pendingSelection: undefined,
 					};
 				const selectedName = prev.spaces[prev.selectedIndex]?.name;
 				const preservedIndex = spaces.findIndex(
@@ -126,13 +126,23 @@ export function useSpaceSelection() {
 		[update],
 	);
 
-	/** Selects `name` now, or once a refresh lists it. */
+	/**
+	 * Selects `name` now, or when `refresh` lists it. A space registered
+	 * before the request is in that refresh, so one it leaves out was closed
+	 * or never opened, and a later listing doesn't take the selection.
+	 */
 	const selectWhenListed = useCallback(
-		(name: string) => {
+		async (name: string, refresh: () => Promise<void>) => {
 			update(prev =>
 				findSpaceIndexByIssueKey(prev.spaces, name) === -1
-					? {...prev, awaited: name}
-					: withSelected({...prev, awaited: undefined}, name),
+					? {...prev, pendingSelection: name}
+					: withSelected({...prev, pendingSelection: undefined}, name),
+			);
+			await refresh();
+			update(prev =>
+				prev.pendingSelection === name
+					? {...prev, pendingSelection: undefined}
+					: prev,
 			);
 		},
 		[update],

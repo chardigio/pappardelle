@@ -860,7 +860,8 @@ export default function App({
 
 				case 'space': {
 					if (action.focus) focusSpaceAgentRef.current(action.issueKey);
-					else if (action.untilListed) selectWhenListed(action.issueKey);
+					else if (action.untilListed)
+						void selectWhenListed(action.issueKey, loadSpaces);
 					// Not a key, so nothing else commits it before the rail's next key.
 					else
 						flushSync(() => {
@@ -875,6 +876,7 @@ export default function App({
 		highlight,
 		selectSpace,
 		selectWhenListed,
+		loadSpaces,
 		layout,
 		repoName,
 		railNow,
@@ -2340,8 +2342,9 @@ export default function App({
 						);
 					}
 
-					await loadSpaces();
-					if (spaceKey && options?.select) selectWhenListed(spaceKey);
+					await (spaceKey && options?.select
+						? selectWhenListed(spaceKey, loadSpaces)
+						: loadSpaces());
 				},
 				{queued: options?.queued ?? false},
 			)
