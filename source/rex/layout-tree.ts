@@ -12,7 +12,9 @@ import {
 } from '../companion-splits.ts';
 import {
 	DEFAULT_GEOMETRY,
+	planLayout,
 	type Geometry,
+	type LayoutInputs,
 	type PlannedLayout,
 } from '../layout-plan.ts';
 import type {PaneWidth} from '../layout-sizing.ts';
@@ -458,6 +460,18 @@ export function windowGeometryFrom(
 		new Map([[railBlockId, railSize]]),
 		railBlockId,
 	);
+}
+
+/** The plan for a Rex window of `geometry` cells. */
+export function planRexLayout(
+	geometry: Geometry,
+	inputs: LayoutInputs,
+): PlannedLayout {
+	// A Rex window is shared by every app viewing it, phone and desktop alike,
+	// so a layout planned while a phone is attached would stay stacked on the
+	// desktop.
+	// Rex draws no border columns between blocks.
+	return planLayout(geometry, inputs, {stacking: 'never', borderColumns: 0});
 }
 
 /** Split ratios for the top-level rail / agent / companion panes. */

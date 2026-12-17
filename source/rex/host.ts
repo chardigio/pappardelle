@@ -30,11 +30,9 @@ import {BACKEND_ENV_VAR} from '../backend.ts';
 import {DEFAULT_SPLIT} from '../companion-splits.ts';
 import {
 	DEFAULT_GEOMETRY,
-	planLayout,
 	type Geometry,
 	type PlannedLayout,
 } from '../layout-plan.ts';
-import type {Stacking} from '../layout-sizing.ts';
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
 import {stateDbPath} from '../state-db.ts';
@@ -83,6 +81,7 @@ import {
 	measureDraggedCompanionCols,
 	measureWindowGeometryFromBlocks,
 	planRatios,
+	planRexLayout,
 	tiledLayer,
 	type RexLayoutNode,
 	type RexRect,
@@ -105,9 +104,6 @@ import {bindRexSessionKeys, bindRexSousChefKey} from './sous-chef-key.ts';
 
 const log = createLogger('rex-host');
 
-// A Rex window is shared by every app viewing it, phone and desktop alike, so
-// a layout planned while a phone is attached would stay stacked on the desktop.
-const REX_STACKING: Stacking = 'never';
 const RATIO_EPSILON = 0.015;
 const DEDICATED_SESSION_PREFIX = 'pappardelle-';
 const FLOATING_SPACE_BOUNDS: RexRect = [0.2, 0.11, 0.6, 0.78];
@@ -594,7 +590,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 					: measuredPostDetach.geometry;
 			const initialGeometryMeasured =
 				Boolean(preDetachGeometry) || measuredPostDetach.hasMeasuredLeaf;
-			const initialPlan = planLayout(geometry, inputs, REX_STACKING);
+			const initialPlan = planRexLayout(geometry, inputs);
 			const initialRevision = freshView.ok
 				? freshView.value.revision
 				: view.value.revision;
@@ -2107,7 +2103,7 @@ function rexLayoutSession(init: {
 				geometry = measuredWindow.geometry;
 				if (measuredWindow.hasMeasuredLeaf) geometryMeasured = true;
 				const {railSize} = measuredWindow;
-				const next = planLayout(geometry, inputs, REX_STACKING);
+				const next = planRexLayout(geometry, inputs);
 				const isZoomed = zoomed || Boolean(window.zoomed_block_id);
 				const placedIds = new Set(blocksInWindow(window).map(b => b.block_id));
 
