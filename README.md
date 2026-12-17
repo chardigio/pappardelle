@@ -1,7 +1,7 @@
 # 🦀🍝🦀 Pappardelle 🦀🍝🦀
 
 [![Test](https://github.com/chardigio/pappardelle/actions/workflows/test.yml/badge.svg)](https://github.com/chardigio/pappardelle/actions/workflows/test.yml)
-[![Bun](https://img.shields.io/badge/bun-1.4.6--canary.1%2B2afc49586-orange)](https://bun.sh/)
+[![Bun](https://img.shields.io/badge/bun-1.5.0--canary.1%2B20acd7811-orange)](https://bun.sh/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A TUI for multi-clauding without losing your marbles.

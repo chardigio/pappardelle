@@ -18,7 +18,7 @@ test('a test sees none of the variables that lead to a herdr core, session or wi
 function guarded(
 	argv: string[],
 	env: Record<string, string>,
-): {exitCode: number; refusals: string} {
+): {exitCode: number | null; refusals: string} {
 	const log = path.join(tempDir('hcguard-'), 'refusals.log');
 	const ran = Bun.spawnSync(argv, {
 		env: {...process.env, ...env, [TEST_HC_REFUSALS]: log},

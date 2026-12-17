@@ -195,7 +195,7 @@ export function runProcessSync(
 	};
 	if (child.exitedDueToTimeout)
 		return {kind: 'timed-out', timeoutMs: options.timeoutMs!, ...written};
-	return child.signalCode
+	return child.exitCode === null
 		? {kind: 'signaled', signal: child.signalCode as NodeJS.Signals, ...written}
 		: {kind: 'exited', code: child.exitCode, ...written};
 }

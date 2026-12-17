@@ -51,8 +51,8 @@ REPO_URL="https://github.com/chardigio/pappardelle.git"
 # build compiled. BUN_VERSION is its npm version, which is how it downloads;
 # BUN_REVISION is the commit it reports. package.json's engines.bun names the
 # same build; runtime-compat.test.ts checks they agree.
-BUN_VERSION=1.4.5-canary.20261208.1
-BUN_REVISION=2afc4958677ba25c014749ae4e06994062f2e11b
+BUN_VERSION=1.4.5-canary.20261216.1
+BUN_REVISION=20acd7811e188bf5ce7e920410a5e76b9d298722
 PRIVATE_BUN_DIR="$PAPPARDELLE_DIR/bun"
 BUN_REGISTRY_URL="${PAPPARDELLE_BUN_REGISTRY_URL:-https://registry.npmjs.org}"
 REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
