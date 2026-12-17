@@ -13,7 +13,7 @@ import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {connectLineSocket} from '../../source/line-socket.ts';
 import {pathExists} from '../../source/path-exists.ts';
-import {processFailure, startProcess} from '../../source/subprocess.ts';
+import {requireStarted, startProcess} from '../../source/subprocess.ts';
 
 const here = path.resolve(import.meta.dir, '../..');
 const {values} = parseArgs({
@@ -32,12 +32,13 @@ if (!os.homedir().startsWith(os.tmpdir()))
 
 const dir = await mkdtemp(path.join(os.tmpdir(), 'papp-sl-'));
 const socketPath = path.join(dir, 'status-1.sock');
-const daemon = startProcess(
-	process.execPath,
-	[path.join(values.daemon, 'source/status-daemon-cli.ts'), socketPath],
-	{stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'},
+const daemon = requireStarted(
+	startProcess(
+		process.execPath,
+		[path.join(values.daemon, 'source/status-daemon-cli.ts'), socketPath],
+		{stdin: 'inherit', stdout: 'inherit', stderr: 'inherit'},
+	),
 );
-if (daemon.kind !== 'started') throw new Error(processFailure(daemon));
 
 try {
 	type Client = {
@@ -143,6 +144,6 @@ try {
 	rail.close();
 	monitor.close();
 } finally {
-	daemon.process.kill();
+	daemon.kill();
 	await rm(dir, {recursive: true, force: true});
 }

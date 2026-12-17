@@ -33,10 +33,9 @@ import {
 } from '../test/helpers/test-run-env.ts';
 import {processesNaming} from '../test/helpers/processes.ts';
 import {
-	processFailure,
+	requireStarted,
 	runProcess,
 	startProcess,
-	type ProcessStart,
 } from '../source/subprocess.ts';
 
 const TEST_TIMEOUT_MS = 120_000;
@@ -47,7 +46,7 @@ const repoRoot = path.resolve(import.meta.dir, '..');
 // that reached the inner server once ended every agent session the user had
 // open. The script reads the TMUX_TMPDIR this run was started with to learn
 // which directory is live.
-const guardSetup = started(
+const guardSetup = requireStarted(
 	startProcess(path.join(repoRoot, 'test/helpers/tmux-guard-env.sh'), [], {
 		env: {...process.env, PATH: pathWithBun()},
 		stdout: 'pipe',
@@ -119,7 +118,7 @@ const env: Record<string, string | undefined> = {
 		),
 };
 
-const tests = started(
+const tests = requireStarted(
 	startProcess(
 		process.execPath,
 		[
@@ -156,7 +155,7 @@ const strayCores = await stopCores(runRoot, hcGuard.realHc);
 // that made it would have killed the user's tmux sessions.
 const finished = guardRefusals
 	? await succeeds(
-			started(
+			requireStarted(
 				startProcess(
 					path.join(repoRoot, 'test/helpers/tmux-guard-env.sh'),
 					[
@@ -241,11 +240,6 @@ process.exitCode =
 	(testsExit === 0 && leaks.length > 0)
 		? 1
 		: testsExit;
-
-function started<Started>(start: ProcessStart<Started>): Started {
-	if (start.kind === 'started') return start.process;
-	throw new Error(processFailure(start));
-}
 
 async function succeeds(child: Bun.Subprocess): Promise<boolean> {
 	await child.exited;

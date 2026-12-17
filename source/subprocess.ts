@@ -410,6 +410,12 @@ export function startProcess<
 	}
 }
 
+/** The child, or a throw saying why it never started. */
+export function requireStarted<Started>(start: ProcessStart<Started>): Started {
+	if (start.kind === 'started') return start.process;
+	throw new Error(processFailure(start));
+}
+
 /**
  * Starts a child that outlives this process: a session of its own, nothing
  * of this process attached, and not a reason for this process to stay up.

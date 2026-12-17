@@ -7,7 +7,7 @@
 // every check; flags such as --keep pass to each one.
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
-import {processFailure, startProcess} from '../source/subprocess.ts';
+import {requireStarted, startProcess} from '../source/subprocess.ts';
 import {makeThrowawayHome, testRunEnv} from '../test/helpers/env.ts';
 
 const CHECKS = [
@@ -37,24 +37,25 @@ const failed: string[] = [];
 for (const name of names.length > 0 ? names : CHECKS) {
 	const home = makeThrowawayHome();
 	try {
-		const check = startProcess(
-			path.join(repoRoot, 'test/helpers/tmux-guard-run.sh'),
-			[
-				process.execPath,
-				path.join(repoRoot, 'integration-tests', `${name}-check.ts`),
-				...flags,
-			],
-			{
-				cwd: repoRoot,
-				env: testRunEnv(home),
-				stdin: 'inherit',
-				stdout: 'inherit',
-				stderr: 'inherit',
-			},
+		const check = requireStarted(
+			startProcess(
+				path.join(repoRoot, 'test/helpers/tmux-guard-run.sh'),
+				[
+					process.execPath,
+					path.join(repoRoot, 'integration-tests', `${name}-check.ts`),
+					...flags,
+				],
+				{
+					cwd: repoRoot,
+					env: testRunEnv(home),
+					stdin: 'inherit',
+					stdout: 'inherit',
+					stderr: 'inherit',
+				},
+			),
 		);
-		if (check.kind !== 'started') throw new Error(processFailure(check));
-		await check.process.exited;
-		if (check.process.exitCode !== 0) failed.push(name);
+		await check.exited;
+		if (check.exitCode !== 0) failed.push(name);
 	} finally {
 		await rm(home, {recursive: true, force: true});
 	}

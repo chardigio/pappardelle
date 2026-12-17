@@ -7,7 +7,7 @@ import {mkdir, mkdtemp, readdir, rm} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
-import {processFailure, startProcess} from '../../source/subprocess.ts';
+import {requireStarted, startProcess} from '../../source/subprocess.ts';
 
 const BURSTS = 20;
 const LINES_PER_BURST = 250;
@@ -71,19 +71,20 @@ async function measureInScratchHome(loggerPath: string) {
 	await mkdir(cacheDir, {recursive: true});
 	const home = await mkdtemp(path.join(cacheDir, 'pappardelle-logger-bench-'));
 	try {
-		const child = startProcess(
-			process.execPath,
-			[import.meta.filename, loggerPath, '--measure'],
-			{
-				env: {...process.env, HOME: home},
-				stdin: 'inherit',
-				stdout: 'inherit',
-				stderr: 'inherit',
-			},
+		const child = requireStarted(
+			startProcess(
+				process.execPath,
+				[import.meta.filename, loggerPath, '--measure'],
+				{
+					env: {...process.env, HOME: home},
+					stdin: 'inherit',
+					stdout: 'inherit',
+					stderr: 'inherit',
+				},
+			),
 		);
-		if (child.kind !== 'started') throw new Error(processFailure(child));
-		await child.process.exited;
-		process.exitCode = child.process.exitCode ?? 1;
+		await child.exited;
+		process.exitCode = child.exitCode ?? 1;
 	} finally {
 		await rm(home, {recursive: true, force: true});
 	}
