@@ -1,8 +1,8 @@
 import type {CliRenderer} from '@opentui/core';
-import {setTimeout as delay} from 'node:timers/promises';
 import type {LayoutSession} from './backend-port.ts';
 import {createLogger} from './logger.ts';
 import {rendererOutput} from './renderer-output.ts';
+import {sleep} from './sleep.ts';
 import type {StatusReporter} from './status-report.ts';
 
 const log = createLogger('tui-quit');
@@ -41,7 +41,7 @@ export async function quitTui(
 		const timer = new AbortController();
 		const closed = await Promise.race([
 			layout.close(),
-			delay(closeTimeoutMs, 'timeout' as const, {signal: timer.signal}),
+			sleep(closeTimeoutMs, timer.signal).then(() => 'timeout' as const),
 		]).finally(() => {
 			timer.abort();
 		});

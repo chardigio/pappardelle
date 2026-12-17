@@ -2,11 +2,11 @@ import {close, open, watch} from 'node:fs';
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import tty from 'node:tty';
 import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
+import {sleep} from '../sleep.ts';
 import {
 	neverStarted,
 	ProcessError,
@@ -178,7 +178,7 @@ export async function waitForPopupReady(
 		return await Promise.race([
 			reported,
 			popupExited.then(() => undefined),
-			delay(READY_TIMEOUT_MS, undefined, {signal: timeout.signal})
+			sleep(READY_TIMEOUT_MS, timeout.signal)
 				.then(() => {
 					onTimeout();
 					return undefined;
