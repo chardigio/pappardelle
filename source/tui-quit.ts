@@ -2,7 +2,7 @@ import type {CliRenderer} from '@opentui/core';
 import type {LayoutSession} from './backend-port.ts';
 import {createLogger} from './logger.ts';
 import {rendererOutput} from './renderer-output.ts';
-import {sleep} from './sleep.ts';
+import {raceTimeout, TIMED_OUT} from './sleep.ts';
 import type {StatusReporter} from './status-report.ts';
 
 const log = createLogger('tui-quit');
@@ -32,15 +32,8 @@ export async function quitTui(
 	const running = quits.get(renderer);
 	if (running) return running;
 	const quit = (async () => {
-		if (statusReporter.clear()) {
-			const drained = new AbortController();
-			await Promise.race([
-				rendererOutput(renderer)?.idle(),
-				sleep(QUIT_REPORT_DRAIN_MS, drained.signal),
-			]).finally(() => {
-				drained.abort();
-			});
-		}
+		if (statusReporter.clear())
+			await raceTimeout(rendererOutput(renderer)?.idle(), QUIT_REPORT_DRAIN_MS);
 		if (!renderer.isDestroyed) renderer.destroy();
 		await renderer.closed.catch((error: unknown) => {
 			log.warn(
@@ -49,14 +42,8 @@ export async function quitTui(
 			);
 		});
 		if (!layout) return;
-		const timer = new AbortController();
-		const closed = await Promise.race([
-			layout.close(),
-			sleep(closeTimeoutMs, timer.signal).then(() => 'timeout' as const),
-		]).finally(() => {
-			timer.abort();
-		});
-		if (closed === 'timeout')
+		const closed = await raceTimeout(layout.close(), closeTimeoutMs);
+		if (closed === TIMED_OUT)
 			log.warn(`The layout did not close within ${closeTimeoutMs} ms`);
 		else if (closed.kind !== 'done')
 			log.warn(`Failed to close the layout: ${closed.reason}`);

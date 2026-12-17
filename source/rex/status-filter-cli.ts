@@ -15,7 +15,7 @@ import {loadPty, PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
 import {inheritedResumeToken} from '../resume-token/register.ts';
 import {statusSocketPath} from '../state-db.ts';
 import {StatusClient} from '../status-client.ts';
-import {sleep} from '../sleep.ts';
+import {raceTimeout} from '../sleep.ts';
 import {resumeRelay, type ResumeRelay} from './resume-relay.ts';
 import {Osc7501Filter, rexStatusPane} from './status-filter-stream.ts';
 
@@ -164,13 +164,7 @@ async function filterStatus(): Promise<void> {
 		const drop = client
 			.send({type: 'drop', repo, key, generation: pane.generation})
 			.then(() => {});
-		const timer = new AbortController();
-		await Promise.race([
-			Promise.all([lastSend, drop]),
-			sleep(LAST_SEND_WAIT_MS, timer.signal),
-		]).finally(() => {
-			timer.abort();
-		});
+		await raceTimeout(Promise.all([lastSend, drop]), LAST_SEND_WAIT_MS);
 		client.close();
 		await program.close();
 		setTerminalModes('sane');

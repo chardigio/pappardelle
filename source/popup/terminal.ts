@@ -6,7 +6,7 @@ import tty from 'node:tty';
 import {promisify} from 'node:util';
 import {createLogger} from '../logger.ts';
 import {shellQuote} from '../shell-quote.ts';
-import {sleep} from '../sleep.ts';
+import {raceTimeout, TIMED_OUT} from '../sleep.ts';
 import {
 	neverStarted,
 	ProcessError,
@@ -157,7 +157,6 @@ export async function waitForPopupReady(
 	onTimeout: () => void,
 ): Promise<string | undefined> {
 	const watcher = watch(dir);
-	const timeout = new AbortController();
 	try {
 		const reported = new Promise<string>(resolve => {
 			// The shell renames the file into place, so it is absent or whole.
@@ -175,19 +174,14 @@ export async function waitForPopupReady(
 			});
 			void check();
 		});
-		return await Promise.race([
-			reported,
-			popupExited.then(() => undefined),
-			sleep(READY_TIMEOUT_MS, timeout.signal)
-				.then(() => {
-					onTimeout();
-					return undefined;
-				})
-				// Aborted once the race is decided.
-				.catch(() => undefined),
-		]);
+		const outcome = await raceTimeout(
+			Promise.race([reported, popupExited.then(() => undefined)]),
+			READY_TIMEOUT_MS,
+		);
+		if (outcome !== TIMED_OUT) return outcome;
+		onTimeout();
+		return undefined;
 	} finally {
-		timeout.abort();
 		watcher.close();
 	}
 }
