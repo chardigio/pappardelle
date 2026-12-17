@@ -496,7 +496,7 @@ export async function runMcpServer(): Promise<void> {
 			? await claimSousChefWake(DEFAULT_REPO_STATE_ROOT, repoName)
 			: null;
 	const wake = wakeLock ? startSousChefWake(wakeLock) : null;
-	await createMcpServer({
+	const server = createMcpServer({
 		awareness,
 		space,
 		sender,
@@ -508,7 +508,11 @@ export async function runMcpServer(): Promise<void> {
 		caller: harness,
 		runCli: spawnCli(space),
 		onWatchResult: wake?.seen,
-	}).connect(new StdioServerTransport());
+	});
+	await server.connect(new StdioServerTransport());
 	await closed;
+	// The transport doesn't close with stdin; closing it aborts the calls still
+	// running, which kills their CLI children.
+	await server.close();
 	await wake?.stop();
 }

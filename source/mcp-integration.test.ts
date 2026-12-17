@@ -249,6 +249,77 @@ test('the server stops when the client closes stdin', async () => {
 });
 
 tmuxTest(
+	'a call still running when the client closes stdin is stopped with the server',
+	async () => {
+		const f = fixture();
+		const tmux = (...args: string[]) =>
+			spawnSync('tmux', ['-L', 'pappardelle_inner', ...args], {
+				encoding: 'utf8',
+				env: f.env,
+				timeout: 5000,
+			});
+		tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'idle', 'sleep 600');
+		const socket = tmux(
+			'display-message',
+			'-p',
+			'#{socket_path}',
+		).stdout.trim();
+		teardown(() => {
+			if (socket.startsWith(f.tmuxDir))
+				spawnSync('tmux', ['-S', socket, 'kill-server'], {env: f.env});
+		});
+		if (!socket.startsWith(f.tmuxDir)) {
+			expect.unreachable(`tmux is not isolated: ${socket}`);
+			return;
+		}
+
+		const server = spawn(process.execPath, [entry], {
+			cwd: f.repo,
+			env: f.env,
+			stdio: ['pipe', 'pipe', 'ignore'],
+		});
+		teardown(() => server.kill('SIGKILL'));
+		const send = (message: Record<string, unknown>) =>
+			server.stdin.write(`${JSON.stringify({jsonrpc: '2.0', ...message})}\n`);
+		send({
+			id: 1,
+			method: 'initialize',
+			params: {
+				protocolVersion: '2025-06-18',
+				capabilities: {},
+				clientInfo: {name: 'test', version: '1'},
+			},
+		});
+		await once(server.stdout, 'data');
+		send({method: 'notifications/initialized'});
+		// With no spaces and no until, the watch waits for a change that never comes.
+		send({
+			id: 2,
+			method: 'tools/call',
+			params: {name: 'space_watch', arguments: {}},
+		});
+		const call = await untilValue(
+			() =>
+				spawnSync('pgrep', ['-P', String(server.pid)], {
+					encoding: 'utf8',
+				}).stdout.trim(),
+			Boolean,
+			{what: 'the watch to start', intervalMs: 50},
+		);
+		teardown(() => {
+			spawnSync('kill', ['-KILL', call]);
+		});
+		server.stdin.end();
+		const [code] = await Promise.race([
+			once(server, 'exit'),
+			delay(10_000).then(() => ['timed out']),
+		]);
+		expect(code).toBe(0);
+		expect(spawnSync('kill', ['-0', call]).status).not.toBe(0);
+	},
+);
+
+tmuxTest(
 	'companion tools and space_send reach real panes, and quoting survives',
 	async () => {
 		const f = fixture();
