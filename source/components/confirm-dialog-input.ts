@@ -26,7 +26,7 @@ export function parseConfirmDialogInput(
  * when `onConfirm` is actually async. A sync `onConfirm` collapses
  * instantly, so showing a spinner for it would just flicker.
  */
-export function isThenable(value: unknown): value is Promise<unknown> {
+export function isPromise(value: unknown): value is Promise<unknown> {
 	return value instanceof Promise;
 }
 
@@ -36,7 +36,7 @@ export function isThenable(value: unknown): value is Promise<unknown> {
  * place to surface errors to the user (`setHeaderWithTimeout` on the
  * delete-workspace path already does so); the dialog only needs to make sure
  * the discarded promise doesn't terminate the process in Node 15+. Returns
- * the original promise so the caller can still inspect `isThenable(result)`
+ * the original promise so the caller can still inspect `isPromise(result)`
  * to decide whether to enter the loading state.
  */
 export function runConfirmSafely(
@@ -44,7 +44,7 @@ export function runConfirmSafely(
 ): void | PromiseLike<void> {
 	try {
 		const result = onConfirm();
-		if (isThenable(result)) {
+		if (isPromise(result)) {
 			// Cast through Promise.resolve so we can use .catch (xo prefers
 			// .catch over .then(undefined, fn)). Resolving with an existing
 			// thenable returns the same thenable's tracked state.

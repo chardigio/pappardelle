@@ -6,7 +6,7 @@ import {useEffect, useState, type ReactNode} from 'react';
 import ClaudeAnimation from './ClaudeAnimation.tsx';
 import Gap from './Gap.tsx';
 import {
-	isThenable,
+	isPromise,
 	parseConfirmDialogInput,
 	runConfirmSafely,
 } from './confirm-dialog-input.ts';
@@ -116,7 +116,7 @@ export default function ConfirmDialog({
 				// long-running. Fall back to detect-after-call so any sync
 				// confirm still works without a spinner flicker.
 				const result = runConfirmSafely(onConfirm);
-				if (isThenable(result)) {
+				if (isPromise(result)) {
 					setProcessingFrame({title, message, detail, status: 'Processing…'});
 				}
 			}
