@@ -888,10 +888,8 @@ async function main(): Promise<number> {
 			);
 		}
 	}
-	let finishFirstRailPaint: () => void;
-	const firstRailPaint = new Promise<void>(resolve => {
-		finishFirstRailPaint = resolve;
-	});
+	// The rail has rows to act on only once its list is drawn.
+	const firstRailPaint = Promise.withResolvers<void>();
 
 	// Read while tmux and the renderer are set up, for the first list the rail
 	// draws.
@@ -992,14 +990,7 @@ async function main(): Promise<number> {
 	});
 
 	const rendererDone = startupTrace.current?.begin('renderer');
-	let railPainted = false;
-	// The rail has rows to act on only once its list is drawn.
-	const railReady = Promise.withResolvers<void>();
 	function finishStartup() {
-		if (railPainted) return;
-		railPainted = true;
-		railReady.resolve();
-		finishFirstRailPaint();
 		void readDisplayMetadata().then(read => {
 			metadata = read;
 			// The user can quit while git is still answering.
@@ -1026,7 +1017,7 @@ async function main(): Promise<number> {
 			backend.layout.statusReportDepth(),
 		),
 	);
-	const firstPaint = {onFirstRailPaint: finishStartup};
+	void firstRailPaint.promise.then(finishStartup);
 	const app = () => (
 		<App
 			daos={daos}
@@ -1038,8 +1029,8 @@ async function main(): Promise<number> {
 			initialWorkspaces={initialWorkspaces}
 			startupConfig={startupConfig}
 			startupMigrationPlan={startupMigrationPlan}
-			firstRailPaint={firstRailPaint}
-			{...firstPaint}
+			firstRailPaint={firstRailPaint.promise}
+			onFirstRailPaint={firstRailPaint.resolve}
 			statusReporter={statusReporter}
 		/>
 	);
@@ -1049,7 +1040,7 @@ async function main(): Promise<number> {
 		renderer => {
 			void quitTui(renderer, layout, statusReporter);
 		},
-		railReady.promise,
+		firstRailPaint.promise,
 	);
 	statusOutput.current = rendererOutput(renderer);
 	rendererDone?.();
