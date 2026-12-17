@@ -159,7 +159,7 @@ async function installCodexSessionHook(deps: PluginInstallDeps): Promise<void> {
 	const original = await deps.readFile(file);
 	let settings: HookSettings;
 	try {
-		settings = JSON.parse(original ?? '{}') as HookSettings;
+		settings = parseJson(original ?? '{}') as HookSettings;
 	} catch {
 		deps.print(
 			`Could not parse ${file}; add ${command} to its SessionStart and UserPromptSubmit hooks by hand.`,
@@ -262,7 +262,7 @@ async function removeAgyLegacyHook(deps: PluginInstallDeps): Promise<void> {
 	if (original === undefined) return;
 	let hooks: unknown;
 	try {
-		hooks = JSON.parse(original);
+		hooks = parseJson(original);
 	} catch {
 		hooks = undefined;
 	}
@@ -291,7 +291,7 @@ async function agyDisabledPlugin(deps: PluginInstallDeps): Promise<boolean> {
 	);
 	if (config === undefined) return false;
 	try {
-		const parsed = JSON.parse(config) as {
+		const parsed = parseJson(config) as {
 			plugins?: Record<string, {enabled?: boolean}>;
 		};
 		return parsed.plugins?.['pappardelle']?.enabled === false;
@@ -308,6 +308,14 @@ type HookSettings = {hooks?: Record<string, HookGroup[]>};
 
 type HookFilter = (command: string) => boolean;
 
+/**
+ * Files are read with their byte order mark so a backup is the file as the
+ * user left it; JSON.parse refuses one.
+ */
+function parseJson(text: string): unknown {
+	return JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
+}
+
 async function removeHooks(
 	deps: PluginInstallDeps,
 	file: string,
@@ -317,7 +325,7 @@ async function removeHooks(
 	const current = (await deps.readFile(file)) ?? original;
 	let settings: HookSettings;
 	try {
-		settings = JSON.parse(current) as HookSettings;
+		settings = parseJson(current) as HookSettings;
 	} catch {
 		deps.print(
 			`Could not parse ${file}; remove any old Pappardelle hooks from it by hand.`,
@@ -390,7 +398,9 @@ export function defaultPluginInstallDeps(
 		},
 		async readFile(file) {
 			try {
-				return await Bun.file(file).text();
+				return new TextDecoder('utf-8', {ignoreBOM: true}).decode(
+					await Bun.file(file).bytes(),
+				);
 			} catch {
 				return undefined;
 			}

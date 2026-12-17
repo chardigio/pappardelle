@@ -1,5 +1,12 @@
 import {test, expect} from 'bun:test';
-import {installPlugin, type PluginInstallDeps} from './plugin-install.ts';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {
+	defaultPluginInstallDeps,
+	installPlugin,
+	type PluginInstallDeps,
+} from './plugin-install.ts';
 import type {ProcessOutcome} from './subprocess.ts';
 
 const REPO = '/home/me/.pappardelle/repo';
@@ -354,4 +361,24 @@ test('warns that removing the worktree it installed from drops the plugin', asyn
 	expect(fromMain.printed.some(line => line.includes('git worktree'))).toBe(
 		false,
 	);
+});
+
+test('a settings file with a byte order mark has its old hooks removed and is backed up with the mark', async () => {
+	const original =
+		'\uFEFF' + JSON.stringify({hooks: {Stop: [{hooks: [legacy('x.py')]}]}});
+	const {deps, files} = fakeDeps({settings: original});
+	expect(await installPlugin(deps)).toBe(0);
+	expect(files.get(`${SETTINGS}.pappardelle.bak`)).toBe(original);
+	expect(JSON.parse(files.get(SETTINGS)!)).toStrictEqual({});
+});
+
+test('files are read with their byte order mark', async () => {
+	const dir = await mkdtemp(path.join(tmpdir(), 'plugin-install-'));
+	try {
+		const file = path.join(dir, 'settings.json');
+		await writeFile(file, '\uFEFF{}');
+		expect(await defaultPluginInstallDeps(dir).readFile(file)).toBe('\uFEFF{}');
+	} finally {
+		await rm(dir, {recursive: true, force: true});
+	}
 });
