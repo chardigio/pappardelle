@@ -258,7 +258,7 @@ The chef may answer a space's prompt or question in the space itself instead of 
 
 ## Line Cooks and Child Spaces
 
-A space can run a station of its own. A parent space opens a child space for each child issue of its issue, each on a branch that starts from the parent's, and supervises them itself. An epic's space does this as a line cook: its agent runs /line-cook, agrees the scope with the chef, opens the child spaces and merges their work into its branch. In `spaces_list` a child's `parent` is its parent's key, and the rail shows it indented under the parent.
+A space can run a station of its own. A parent space opens a child space for each child issue of its issue, each on a branch that starts from the parent's, and supervises them itself. An epic's space does this as a line cook: its agent runs /line-cook, agrees the scope with the chef, opens the child spaces and merges their work into its branch. In `spaces_list` a child's `parent` is its parent's key, and the rail lists it in a tree under the parent.
 
 You deal with a child space only through its parent:
 

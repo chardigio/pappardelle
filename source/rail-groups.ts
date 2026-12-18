@@ -28,9 +28,15 @@ export interface RailGroup {
 
 export type RailAttention = 'approval' | 'question';
 
+/** Where a space's row sits in the tree the rail draws of a station. */
+export type StationPlace =
+	| {kind: 'alone'}
+	| {kind: 'parent'; children: number}
+	| {kind: 'child'; parent: string; isLast: boolean};
+
 export type RailRow =
 	| {kind: 'header'; group: RailGroup; count: number}
-	| {kind: 'space'; space: SpaceData; nested: boolean}
+	| {kind: 'space'; space: SpaceData; place: StationPlace}
 	| {kind: 'pending'; space: SpaceData};
 
 export const DEFAULT_RAIL_GROUPS: readonly RailGroupConfig[] = [
@@ -105,7 +111,9 @@ export function spaceAttention(space: SpaceData): RailAttention | null {
 	return space.programStatus.kind === 'question' ? 'question' : 'approval';
 }
 
-type StationRow = {space: SpaceData; nested: boolean};
+type StationRow = {space: SpaceData; place: StationPlace};
+
+const ALONE: StationPlace = {kind: 'alone'};
 
 /**
  * Each space followed by its children, both in their incoming order. A child
@@ -117,21 +125,42 @@ export function nestStations(spaces: readonly SpaceData[]): StationRow[] {
 		space.parent !== undefined && listed.has(space.parent);
 	return spaces
 		.filter(space => !isNested(space))
-		.flatMap(space => [
-			{space, nested: false},
-			...spaces
-				.filter(child => child.parent === space.name)
-				.map(child => ({space: child, nested: true})),
-		]);
+		.flatMap((space): StationRow[] => {
+			const children = spaces.filter(child => child.parent === space.name);
+			if (children.length === 0) return [{space, place: ALONE}];
+			return [
+				{space, place: {kind: 'parent', children: children.length}},
+				...children.map((child, index) => ({
+					space: child,
+					place: {
+						kind: 'child' as const,
+						parent: space.name,
+						isLast: index === children.length - 1,
+					},
+				})),
+			];
+		});
+}
+
+/**
+ * The key a child's row shows. Its parent's row is right above it, so the key
+ * is cut to what the parent's does not already say: what it adds to the
+ * parent's key (beads' `epic.1`), or its number when both are in one project
+ * (501 for RXAI-501 under RXAI-488).
+ */
+export function childKeyLabel(key: string, parent: string): string {
+	if (key.startsWith(`${parent}.`)) return key.slice(parent.length);
+	const project = parent.slice(0, parent.lastIndexOf('-') + 1);
+	return project && key.startsWith(project) ? key.slice(project.length) : key;
 }
 
 function unnested(spaces: readonly SpaceData[]): StationRow[] {
-	return spaces.map(space => ({space, nested: false}));
+	return spaces.map(space => ({space, place: ALONE}));
 }
 
 function spaceRows(rows: readonly StationRow[]): RailRow[] {
-	return rows.map(({space, nested}) =>
-		space.isPending ? {kind: 'pending', space} : {kind: 'space', space, nested},
+	return rows.map(({space, place}) =>
+		space.isPending ? {kind: 'pending', space} : {kind: 'space', space, place},
 	);
 }
 
@@ -234,9 +263,20 @@ export function isSelectableRow(row: RailRow | undefined): boolean {
 	return row?.kind === 'space';
 }
 
-/** Terminal lines a row takes. Agent spaces have no title line to show. */
+/**
+ * Rows that take one line in any layout: an agent space has no title to show,
+ * and a child shows its title beside its key.
+ */
+export function isOneLineRow(row: SpaceRow): boolean {
+	return (
+		isAgentSpace(row.space) ||
+		(row.kind === 'space' && row.place.kind === 'child')
+	);
+}
+
+/** Terminal lines a row takes. */
 export function railRowHeight(row: RailRow, linesPerItem: number): number {
-	return isSpaceRow(row) && !isAgentSpace(row.space) ? linesPerItem : 1;
+	return isSpaceRow(row) && !isOneLineRow(row) ? linesPerItem : 1;
 }
 
 /** The next row j (step 1) or k (step -1) lands on, or -1 at either end. */

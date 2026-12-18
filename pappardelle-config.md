@@ -488,6 +488,7 @@ interface PappardelleConfig {
 	};
 	list_view?: {
 		layout?: 'single_line' | 'two_line'; // TUI list row layout. Default: two_line for beads, single_line otherwise.
+		primary?: 'key' | 'title'; // Which leads a two_line row in the status color. Default: key.
 		group_by?: 'status'; // Group the rail by issue status. See "Status Groups".
 		groups?: Array<{
 			name: string;
@@ -1417,11 +1418,13 @@ Agent spaces (spaces with no issue behind them, which today means the main workt
 ```yaml
 list_view:
   layout: two_line # 'single_line' | 'two_line'
+  primary: title # 'key' | 'title'
 ```
 
 ```typescript
 list_view?: {
 	layout?: 'single_line' | 'two_line';
+	primary?: 'key' | 'title';
 };
 ```
 
@@ -1434,6 +1437,21 @@ single_line:
 two_line:
 🍝 ● pappardelle-29r                                                       (2) ✓
      Residual TUI flicker: rapid typing in the new-workspace issue field r…
+
+two_line, primary: title:
+🍝 ● Residual TUI flicker: rapid typing in the new-workspace issue fi…  (2) ✓
+     pappardelle-29r
+```
+
+**`list_view.primary` picks what leads a two-line row.** With `key`, the default, the issue key is bold in its status color and the title is dim under it. With `title` the two swap: the title takes the first line, bold in the status color, and the key sits dim under it. A space whose title has not loaded keeps its key first. The single-line layout ignores the option.
+
+**A station is a tree in either layout.** A parent's row shows how many of its children are open after its key (`+3`), and each child takes one line under it, key then title, whatever the layout. A child's key is cut to what its parent's doesn't say: what it adds (`.1` for `pappardelle-29r.1`), or its number when both issues are in one project (`501` for `RXAI-501` under `RXAI-488`). A child in another project keeps its whole key. With `primary: title` a child's key is dim and its title takes the status color.
+
+```
+ ● pappardelle-29r +2                                                      ✓
+ │ Residual TUI flicker: rapid typing in the new-workspace issue field r…
+ ├─● .1 Stop the redraw on every key
+ └─✻ .2 Batch the issue lookups                                            ◔
 ```
 
 ## Status Groups

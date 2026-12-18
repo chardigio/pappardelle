@@ -160,8 +160,11 @@ team_prefix: ENG
 # Defaults per tracker: two_line for beads (whose keys are wide enough to crowd
 # the title off a shared row), single_line for Linear/Jira. Set it explicitly to
 # override that either way.
+# `primary: title` flips the two-line rows: the title leads in the status color
+# and the key sits dim under it.
 # list_view:
 #   layout: two_line        # 'single_line' | 'two_line'
+#   primary: title          # 'key' (default) | 'title'; two_line only
 
 # Group the rail by issue status, under status headers. Agent spaces
 # (no issue, like main) stay on top above a divider. `groups` is optional;

@@ -356,6 +356,14 @@ export function configErrors(config: unknown): string[] {
 			}
 
 			if (
+				listView['primary'] !== undefined &&
+				listView['primary'] !== 'key' &&
+				listView['primary'] !== 'title'
+			) {
+				errors.push('list_view.primary: must be "key" or "title"');
+			}
+
+			if (
 				listView['group_by'] !== undefined &&
 				listView['group_by'] !== 'status'
 			) {

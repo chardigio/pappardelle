@@ -122,6 +122,7 @@ import {
 	getResolvedWatchlists,
 	getAutoRemoveWhenDone,
 	getListLayout,
+	getListPrimary,
 	getRailGroups,
 	isRailGroupedByStatus,
 	expandTemplate,
@@ -145,6 +146,7 @@ import {
 	isAgentSpace,
 	isSpaceRow,
 	nextSelectableRow,
+	isOneLineRow,
 	railRowHeight,
 	resolveCursorRow,
 	splitAgentRows,
@@ -3284,6 +3286,7 @@ export default function App({
 		: displaySelectedIndex;
 
 	const listLayout = getListLayout(configMemo);
+	const listPrimary = getListPrimary(configMemo);
 	const linesPerItem = listLayout === 'two_line' ? 2 : 1;
 
 	// The grouped rail interleaves group headers with spaces; search and the
@@ -3469,10 +3472,11 @@ export default function App({
 				onSelect={selectRow}
 				isSelected={isSelected}
 				width={termDimensions.cols}
-				layout={isAgentSpace(row.space) ? 'single_line' : listLayout}
+				layout={isOneLineRow(row) ? 'single_line' : listLayout}
+				primary={listPrimary}
 				label={railLabel(row.space)}
 				isUnread={unread.names.has(row.space.name)}
-				isNested={row.kind === 'space' && row.nested}
+				place={row.kind === 'space' ? row.place : undefined}
 			/>
 		);
 

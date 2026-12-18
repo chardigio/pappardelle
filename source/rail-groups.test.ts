@@ -1,6 +1,7 @@
 import {test, expect} from 'bun:test';
 import {
 	buildRailRows,
+	childKeyLabel,
 	flatRailRows,
 	nestStations,
 	nextSelectableRow,
@@ -11,6 +12,7 @@ import {
 	searchRailRows,
 	splitAgentRows,
 	type RailRow,
+	type StationPlace,
 } from './rail-groups.ts';
 import type {SpaceData} from './types.ts';
 
@@ -39,13 +41,19 @@ const main: SpaceData = {
 };
 const defaults = railGroupsFromConfig();
 
+function placed(name: string, place: StationPlace): string {
+	if (place.kind === 'parent') return `  ${name} +${place.children}`;
+	if (place.kind === 'child') return `    ${place.isLast ? '└' : '├'} ${name}`;
+	return `  ${name}`;
+}
+
 function shape(rows: readonly RailRow[]): string[] {
 	return rows.map(row =>
 		row.kind === 'header'
 			? `# ${row.group.name} (${row.count})`
 			: row.kind === 'pending'
 				? `~ ${row.space.name}`
-				: `${row.nested ? '    ' : '  '}${row.space.name}`,
+				: placed(row.space.name, row.place),
 	);
 }
 
@@ -202,9 +210,9 @@ test('children are listed under their parent, in its group whatever their own st
 	).toStrictEqual([
 		'  main',
 		'# In Progress (3)',
-		'  STE-20',
-		'    STE-12',
-		'    STE-8',
+		'  STE-20 +2',
+		'    ├ STE-12',
+		'    └ STE-8',
 		'# In Review (1)',
 		'  STE-15',
 		'# Done (1)',
@@ -223,9 +231,9 @@ test('a child moves with its parent when the parent changes group', () => {
 	).toStrictEqual([
 		'  main',
 		'# In Review (4)',
-		'  STE-20',
-		'    STE-12',
-		'    STE-8',
+		'  STE-20 +2',
+		'    ├ STE-12',
+		'    └ STE-8',
 		'  STE-15',
 		'# Done (1)',
 		'  STE-5',
@@ -250,9 +258,9 @@ test('a child whose parent is not listed is a top-level row in its own group', (
 test('the flat rail lists children under their parent too', () => {
 	expect(shape(flatRailRows(station))).toStrictEqual([
 		'  main',
-		'  STE-20',
-		'    STE-12',
-		'    STE-8',
+		'  STE-20 +2',
+		'    ├ STE-12',
+		'    └ STE-8',
 		'  STE-15',
 		'  STE-5',
 	]);
@@ -260,10 +268,32 @@ test('the flat rail lists children under their parent too', () => {
 
 test("nestStations keeps the incoming order of parents and of each parent's children", () => {
 	expect(
-		nestStations(station.slice(1)).map(
-			({space, nested}) => `${nested ? '>' : ''}${space.name}`,
+		nestStations(station.slice(1)).map(({space, place}) =>
+			placed(space.name, place),
 		),
-	).toStrictEqual(['STE-20', '>STE-12', '>STE-8', 'STE-15', 'STE-5']);
+	).toStrictEqual([
+		'  STE-20 +2',
+		'    ├ STE-12',
+		'    └ STE-8',
+		'  STE-15',
+		'  STE-5',
+	]);
+});
+
+test("a child's key that extends its parent's is cut to what it adds", () => {
+	expect(childKeyLabel('pappardelle-jijn.1', 'pappardelle-jijn')).toBe('.1');
+});
+
+test("a child's key in its parent's project is cut to its number", () => {
+	expect(childKeyLabel('RXAI-501', 'RXAI-488')).toBe('501');
+	expect(childKeyLabel('STE-201', 'STE-20')).toBe('201');
+	expect(childKeyLabel('pappardelle-6sv8', 'pappardelle-jijn')).toBe('6sv8');
+});
+
+test("a child's key in another project is shown whole", () => {
+	expect(childKeyLabel('OPS-12', 'RXAI-488')).toBe('OPS-12');
+	expect(childKeyLabel('RXAIX-12', 'RXAI-488')).toBe('RXAIX-12');
+	expect(childKeyLabel('STE-12', 'main')).toBe('STE-12');
 });
 
 test('flat rows are the display list with pending rows marked', () => {
@@ -345,6 +375,23 @@ test('agent rows and headers are one line in a two-line rail', () => {
 	});
 	expect(rows.map(row => railRowHeight(row, 2))).toStrictEqual([
 		1, 1, 2, 2, 1, 2, 1, 2,
+	]);
+});
+
+test('a child is one line in a two-line rail, and its parent is not', () => {
+	const rows = buildRailRows({displaySpaces: station, groups: defaults});
+	expect(
+		rows.map(row => `${shape([row])[0]!.trim()}: ${railRowHeight(row, 2)}`),
+	).toStrictEqual([
+		'main: 1',
+		'# In Progress (3): 1',
+		'STE-20 +2: 2',
+		'├ STE-12: 1',
+		'└ STE-8: 1',
+		'# In Review (1): 1',
+		'STE-15: 2',
+		'# Done (1): 1',
+		'STE-5: 2',
 	]);
 });
 

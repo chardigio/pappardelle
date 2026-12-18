@@ -268,8 +268,13 @@ export interface ApprovalClassifierConfig {
 /** How each space is drawn in the TUI list. */
 export type ListLayout = 'single_line' | 'two_line';
 
+/** Which of a space's key and title leads its row, in its status colour. */
+export type ListPrimary = 'key' | 'title';
+
 export interface ListViewConfig {
 	layout?: ListLayout;
+	/** Only the two-line layout reads it. Absent means the key. */
+	primary?: ListPrimary;
 	/** Groups the rail by issue status. Absent keeps the flat list. */
 	group_by?: 'status';
 	/** Groups after Agents, in rail order. Absent means `DEFAULT_RAIL_GROUPS`. */
@@ -2585,6 +2590,12 @@ export function getListLayout(config: PappardelleConfig | null): ListLayout {
 	return config?.issue_tracker?.provider === 'beads'
 		? 'two_line'
 		: 'single_line';
+}
+
+export function getListPrimary(config: PappardelleConfig | null): ListPrimary {
+	return getListLayout(config) === 'two_line'
+		? (config?.list_view?.primary ?? 'key')
+		: 'key';
 }
 
 /**
