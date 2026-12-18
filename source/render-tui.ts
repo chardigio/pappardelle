@@ -1,5 +1,5 @@
 import {createElement, useEffect, type ReactNode} from 'react';
-import {deliverHeldKeysAtOnce, dropAltNonAscii} from './lone-escape.ts';
+import {deliverHeldKeysAtOnce} from './lone-escape.ts';
 import {isInTmux} from './tmux.ts';
 import TuiErrorBoundary from './components/TuiErrorBoundary.tsx';
 import {
@@ -83,7 +83,6 @@ export async function renderTui(
 	};
 
 	const stdin = options.stdin ?? process.stdin;
-	dropAltNonAscii(stdin);
 	const renderer = await createCliRenderer({
 		screenMode: 'alternate-screen',
 		// OpenTUI's overlay would replace console.error with an in-memory cache

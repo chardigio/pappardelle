@@ -9,16 +9,12 @@ const pkg = JSON.parse(
 );
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('package, the types and the documentation name the Bun canary install.sh pins', () => {
+test('package, the types and the documentation name the Bun install.sh pins', () => {
 	expect(pkg.engines.node).toBe(undefined);
 	const revision = installShPin('BUN_REVISION');
 	const version = installShPin('BUN_VERSION');
-	expect(pkg.engines.bun).toEndWith(`+${revision.slice(0, 9)}`);
-	// The types package names the version Bun is heading for, which can be
-	// ahead of the npm one, so only the day of the canary has to match.
-	const day = /-canary\.(\d{8})\.\d+$/.exec(version)?.[1];
-	expect(day).toBeDefined();
-	expect(pkg.overrides['bun-types']).toContain(`-canary.${day}T`);
+	expect(pkg.engines.bun).toBe(`${version}+${revision.slice(0, 9)}`);
+	expect(pkg.overrides['bun-types']).toBe(version);
 	expect(read('README.md')).toContain(
 		`bun-${encodeURIComponent(pkg.engines.bun.replaceAll('-', '--'))}-`,
 	);

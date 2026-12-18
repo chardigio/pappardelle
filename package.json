@@ -7,7 +7,7 @@
 	},
 	"type": "module",
 	"engines": {
-		"bun": "1.5.0-canary.1+20acd7811"
+		"bun": "1.5.0+9749a871a"
 	},
 	"scripts": {
 		"build": "bun scripts/build.ts",
@@ -24,8 +24,8 @@
 	],
 	"dependencies": {
 		"@modelcontextprotocol/sdk": "^1.32.2",
-		"@opentui/core": "0.8.3",
-		"@opentui/react": "0.8.3",
+		"@opentui/core": "0.9.19",
+		"@opentui/react": "0.9.19",
 		"react": "^19.3.0",
 		"wrap-ansi": "^10.0.2",
 		"yaml": "^2.9.1",
@@ -41,6 +41,6 @@
 		"@types/bun": "^1.4.0"
 	},
 	"overrides": {
-		"bun-types": "1.5.0-canary.20261216T141225"
+		"bun-types": "1.5.0"
 	}
 }

@@ -1,8 +1,6 @@
-import {Buffer} from 'node:buffer';
 import {parseKeypress, type CliRenderer} from '@opentui/core';
 
 const ESCAPE = '\u001B';
-const ESCAPE_BYTE = 0x1b;
 
 // Characters that open a longer sequence after Escape: CSI, SS3, OSC, DCS,
 // APC, PM and SOS.
@@ -16,47 +14,6 @@ function isHeldKey(bytes: string): boolean {
 		bytes.startsWith(ESCAPE) &&
 		SEQUENCE_OPENERS.includes(bytes[1]!)
 	);
-}
-
-/**
- * A read without Alt and a character outside ASCII: Escape and the bytes of
- * the character. The parser splits them and reads the bytes after the first
- * as Alt with a control key, so Alt+ă, whose last byte is 0x83, arrives as
- * Alt+Ctrl+C and quits the app. Neither the rail nor a popup has a use for
- * such a key.
- */
-function withoutAltNonAscii(read: Buffer): Buffer {
-	if (!read.includes(ESCAPE_BYTE)) return read;
-	const kept: number[] = [];
-	let index = 0;
-	while (index < read.length) {
-		if (read[index] === ESCAPE_BYTE && read[index + 1]! >= 0xc0) {
-			index += 2;
-			// The character's continuation bytes.
-			while (read[index]! >= 0x80 && read[index]! <= 0xbf) index++;
-		} else {
-			kept.push(read[index]!);
-			index++;
-		}
-	}
-
-	return kept.length === read.length ? read : Buffer.from(kept);
-}
-
-/**
- * Takes Alt with a character outside ASCII out of everything `stdin` reads.
- * It is done on the stream, before a renderer is given it, because a renderer
- * reads what was typed while the app started as soon as it is created.
- */
-export function dropAltNonAscii(stdin: NodeJS.ReadStream): void {
-	const emit = stdin.emit.bind(stdin);
-	stdin.emit = (event: string | symbol, ...args: unknown[]): boolean => {
-		if (event !== 'data') return emit(event, ...args);
-		const read = withoutAltNonAscii(
-			Buffer.from(args[0] as Uint8Array | string),
-		);
-		return read.length > 0 && emit('data', read);
-	};
 }
 
 type StdinListener = (chunk: Uint8Array | string) => void;

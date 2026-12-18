@@ -31,7 +31,7 @@ import {FRAME_GRAPHICS_FILES_FLAG} from './companion-graphics-env.ts';
 import {
 	type FrameColors,
 	followTerminalColors,
-	paletteSequences,
+	embeddedDefaults,
 	rendererColorSource,
 } from './pane-frame-palette.ts';
 import {
@@ -340,7 +340,7 @@ await followTerminalColors(
 		log.info(
 			`palette ${reason} ${paneLabel()} atMs=${Math.round(performance.now() - startedAt)} ms=${ms} timedOut=${timedOut} ${describeColors(colors)}${environment}`,
 		);
-		terminal.write(paletteSequences(colors));
+		terminal.setDefaultColors(embeddedDefaults(colors));
 		terminal.invalidate();
 		renderer.requestRender();
 	},

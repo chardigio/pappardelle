@@ -200,15 +200,6 @@ export async function followTerminalColors(
 	if (switchedSinceQuery) void refresh();
 }
 
-function oscColor(hex: string): string {
-	const digits = hex.replace(/^#/, '');
-	return `rgb:${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 6)}`;
-}
-
-const RESET_PALETTE = '\u001B]104\u001B\\';
-const RESET_FOREGROUND = '\u001B]110\u001B\\';
-const RESET_BACKGROUND = '\u001B]111\u001B\\';
-
 // What the embedded terminal paints for a default color that is not set.
 const BUILT_IN_FOREGROUND = '#ffffff';
 const BUILT_IN_BACKGROUND = '#000000';
@@ -234,11 +225,13 @@ function contrast(first: string, second: string): number {
 /**
  * The embedded terminal resolves palette colors to its own built-in RGB
  * values, which would repaint the user's theme in the agent and companion
- * panes. Setting its palette and default colors to the outer terminal's keeps
- * them looking as they do everywhere else.
+ * panes. Its defaults are set to the outer terminal's colors, which keeps them
+ * looking as they do everywhere else, and a program in the pane that resets
+ * its colors (OSC 104, 110, 111) goes back to them.
  *
- * A color the outer terminal does not report is reset rather than left out,
- * so a refresh cannot keep a stale value from an earlier theme.
+ * A color the outer terminal does not report is left null, so the embedded
+ * terminal uses its built-in one rather than a stale value from an earlier
+ * theme.
  *
  * The default pair is not trusted blindly. After a macOS light/dark switch,
  * tmux reported black for both the foreground and the background while
@@ -246,28 +239,13 @@ function contrast(first: string, second: string): number {
  * every line written in the default color invisible (STA-3102). A pair that
  * would be unreadable falls back to the built-in white on black.
  */
-export function paletteSequences(colors: FrameColors): string {
-	const sequences = [
-		RESET_PALETTE,
-		...colors.palette.flatMap((hex, index) =>
-			hex ? [`\u001B]4;${index};${oscColor(hex)}\u001B\\`] : [],
-		),
-	];
-	let foreground = colors.defaultForeground;
-	let background = colors.defaultBackground;
-	if (
+export function embeddedDefaults(colors: FrameColors): FrameColors {
+	const readable =
 		contrast(
-			foreground ?? BUILT_IN_FOREGROUND,
-			background ?? BUILT_IN_BACKGROUND,
-		) < MIN_DEFAULT_CONTRAST
-	) {
-		foreground = null;
-		background = null;
-	}
-
-	sequences.push(
-		foreground ? `\u001B]10;${oscColor(foreground)}\u001B\\` : RESET_FOREGROUND,
-		background ? `\u001B]11;${oscColor(background)}\u001B\\` : RESET_BACKGROUND,
-	);
-	return sequences.join('');
+			colors.defaultForeground ?? BUILT_IN_FOREGROUND,
+			colors.defaultBackground ?? BUILT_IN_BACKGROUND,
+		) >= MIN_DEFAULT_CONTRAST;
+	return readable
+		? colors
+		: {...colors, defaultForeground: null, defaultBackground: null};
 }
