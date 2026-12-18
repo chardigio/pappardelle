@@ -260,7 +260,7 @@ A space can open child spaces and supervise them itself, the way the sous-chef s
 - Holds are resolved only by you or the sous-chef. A parent reports a child's hold to the sous-chef by message
 - `pappardelle watch` with no keys covers the caller's station: a parent's open children, or for the main checkout every space with no open parent
 - A parent refuses to close while it has open or starting children. `pappardelle close` names them, and the TUI lists them and closes them all on confirm, leaving their issue states alone
-- The rail shows children indented under their parent, in the parent's status group, and `pappardelle spaces --json` gives each child's `parent`
+- The rail draws each station as a tree, in the parent's status group. The parent's row shows how many children are open (`+3`), and each child takes one line under it, its key cut to what the parent's doesn't say: `.1` for `epic.1`, `501` for `RXAI-501` under `RXAI-488`. `pappardelle spaces --json` gives each child's `parent`
 
 A line cook is a space whose agent coordinates an epic end to end with the [`/line-cook`](#skills) skill. It agrees the outcome, the child issues, their order and the delivery with you, records that brief as a comment on the epic, opens a child space per child issue, and merges their work into its branch with git and `gh`. The PR from its branch to main waits for your word.
 

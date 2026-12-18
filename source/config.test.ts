@@ -26,6 +26,7 @@ import {
 	getResolvedWatchlists,
 	getAutoRemoveWhenDone,
 	getListLayout,
+	getListPrimary,
 	getRailGroups,
 	isRailGroupedByStatus,
 	getPaneWidths,
@@ -3299,6 +3300,22 @@ test('an explicit list_view.layout overrides the tracker default either way', ()
 	expect(getListLayout(listLayoutConfig('linear', 'two_line'))).toBe(
 		'two_line',
 	);
+});
+
+test('the key leads a row unless list_view.primary says the title does', () => {
+	const config = listLayoutConfig('beads');
+	expect(getListPrimary(config)).toBe('key');
+	expect(getListPrimary(null)).toBe('key');
+	config.list_view = {primary: 'title'};
+	expect(getListPrimary(config)).toBe('title');
+});
+
+test('list_view.primary only applies to the two-line layout', () => {
+	const config = listLayoutConfig('jira');
+	config.list_view = {primary: 'title'};
+	expect(getListPrimary(config)).toBe('key');
+	config.list_view = {layout: 'two_line', primary: 'title'};
+	expect(getListPrimary(config)).toBe('title');
 });
 
 test('an empty list_view block leaves the tracker default standing', () => {

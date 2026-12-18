@@ -2212,6 +2212,20 @@ test('validateConfig rejects an unknown list_view layout', () => {
 	).toBeTruthy();
 });
 
+test('validateConfig accepts key or title for list_view.primary and nothing else', () => {
+	const withPrimary = (primary: string) => () =>
+		validateConfig({
+			version: 1,
+			profiles: {test: {display_name: 'Test'}},
+			list_view: {primary},
+		});
+	expect(withPrimary('key')).not.toThrow();
+	expect(withPrimary('title')).not.toThrow();
+	expect(
+		thrownBy(withPrimary('emoji'), ConfigValidationError)?.message,
+	).toContain('list_view.primary: must be "key" or "title"');
+});
+
 test('validateConfig rejects a non-object list_view', () => {
 	const error = thrownBy(
 		() =>
