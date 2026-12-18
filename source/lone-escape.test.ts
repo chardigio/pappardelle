@@ -98,9 +98,9 @@ test('keys typed before the app has mounted are delivered', async () => {
 	expect(keys).toStrictEqual(['j', 'k']);
 });
 
-test('Alt with a character outside ASCII typed before the renderer reads is not a control key', async () => {
+test('Alt with a character outside ASCII typed before the renderer reads is Alt with that character', async () => {
 	const {keys} = await keyLog(`j${ESCAPE}ăk${ESCAPE}č`);
-	expect(keys).toStrictEqual(['j', 'k']);
+	expect(keys).toStrictEqual(['j', 'meta+ă', 'k', 'meta+č']);
 });
 
 test('an Escape typed while start-up keys are held keeps its place', async () => {
@@ -135,16 +135,17 @@ test('Alt with a character that opens a sequence does not take the next key', as
 	]);
 });
 
-test('Alt with a character outside ASCII is not read as a control key', async () => {
+test('Alt with a character outside ASCII is Alt with that character, not a control key', async () => {
 	const {keys, stdin} = await keyLog();
 	// Their UTF-8 ends in 0x83, 0x8d and 0x88, which an 8-bit terminal
 	// would send for Alt with Ctrl+C, Enter and Backspace.
 	for (const character of ['ă', 'č', 'Ĉ', '🍝'])
 		stdin.write(`${ESCAPE}${character}`);
 	await delay(PARSER_WAIT_MS * 3);
-	expect(keys).toStrictEqual([]);
+	expect(keys).toStrictEqual(['meta+ă', 'meta+č', 'meta+Ĉ', 'meta+🍝']);
 	// The same when a busy app reads it together with the keys around it.
+	keys.length = 0;
 	stdin.write(`a${ESCAPE}ăb${ESCAPE}č`);
 	await delay(PARSER_WAIT_MS * 3);
-	expect(keys).toStrictEqual(['a', 'b']);
+	expect(keys).toStrictEqual(['a', 'meta+ă', 'b', 'meta+č']);
 });
