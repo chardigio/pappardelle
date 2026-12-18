@@ -1,5 +1,5 @@
 name: Set up Bun
-description: Installs the Bun canary install.sh pins, the way install.sh downloads it for users.
+description: Installs the Bun install.sh pins, the way install.sh downloads it for users.
 
 runs:
   using: composite

@@ -20,7 +20,7 @@ When your PR is merged into `main`, a sync-back workflow automatically applies y
 git clone https://github.com/chardigio/pappardelle.git
 cd pappardelle
 
-# The build needs the Bun canary install.sh pins and a C compiler (cc).
+# The build needs the Bun install.sh pins and a C compiler (cc).
 # This downloads that Bun to ~/.pappardelle/bun without installing Pappardelle
 PAPPARDELLE_INSTALL_SOURCE_ONLY=1 bash -c 'source ./install.sh && install_private_bun'
 export PATH="$HOME/.pappardelle/bun/current:$PATH"
@@ -42,7 +42,7 @@ bun run test
 
 `bun run build` compiles Pappardelle, production React and OpenTUI to machine code
 ahead of time in `dist/pappardelle`, and `source/pty-shim.c` to `dist/pty-shim.so`
-beside it. Only the pinned Bun canary builds it. `bun run dev` keeps the source
+beside it. Only the pinned Bun builds it. `bun run dev` keeps the source
 development workflow.
 
 ## Running tests

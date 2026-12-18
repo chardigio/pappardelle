@@ -110,7 +110,7 @@ checking was skipped (`LOCAL_MODE`) and is not implicated by this observation.
 
 ## Reproduce and validate improvements
 
-Requires Python 3.11+, Git, tmux, and the Bun canary install.sh pins for building. Run from repository
+Requires Python 3.11+, Git, tmux, and the Bun install.sh pins for building. Run from repository
 root. Use the same executable, terminal geometry, and sample count for comparisons.
 
 ```sh

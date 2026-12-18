@@ -9,7 +9,7 @@
 #   ./install.sh
 #
 # This script:
-# 1. Checks prerequisites (the pinned Bun canary, which it downloads when no
+# 1. Checks prerequisites (the pinned Bun, which it downloads when no
 #    Bun on the machine is that build, a C compiler, tmux, jq)
 # 2. Clones chardigio/pappardelle to ~/.pappardelle/repo/, or, run from a
 #    local clone, uses that clone
@@ -46,13 +46,12 @@ LOCAL_INSTALL_DIR="$PAPPARDELLE_DIR/local"
 LOCAL_BIN="$HOME/.local/bin"
 WORKTREES_DIR="$HOME/.worktrees"
 REPO_URL="https://github.com/chardigio/pappardelle.git"
-# The one Bun build that compiles Pappardelle: a canary, since no release can
-# compile ahead of time yet, and the executable only runs what that exact
-# build compiled. BUN_VERSION is its npm version, which is how it downloads;
+# The one Bun build that compiles Pappardelle: the executable only runs what
+# that exact build compiled ahead of time. BUN_VERSION is its npm version, which is how it downloads;
 # BUN_REVISION is the commit it reports. package.json's engines.bun names the
 # same build; runtime-compat.test.ts checks they agree.
-BUN_VERSION=1.4.5-canary.20261216.1
-BUN_REVISION=20acd7811e188bf5ce7e920410a5e76b9d298722
+BUN_VERSION=1.5.0
+BUN_REVISION=9749a871ac9f4fec0bc51eea60116890314e5e37
 PRIVATE_BUN_DIR="$PAPPARDELLE_DIR/bun"
 BUN_REGISTRY_URL="${PAPPARDELLE_BUN_REGISTRY_URL:-https://registry.npmjs.org}"
 REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
@@ -61,10 +60,10 @@ REPO_URL="${PAPPARDELLE_REPO_URL:-$REPO_URL}"
 # another tarball under BUN_VERSION can't change what is installed.
 bun_package_sha256() {
     case "$1" in
-        bun-darwin-aarch64) echo 2c6831f10d93f2ebbe22201ec14ecab3725d2d1409edffee65b3ad49f2082f70 ;;
-        bun-darwin-x64-baseline) echo 4d91edc10a90ef11b38ce4553b7926829d77019527e42d0ec41fa05f5c2f3938 ;;
-        bun-linux-aarch64) echo fd5903804f6282d52deebe233654b5f4c804bffcad91493ff78f5d9e3415766d ;;
-        bun-linux-x64-baseline) echo 04be2d8a1b1a77f8f23aea69980265b758de446edbd7296cff46ed3bc9bb470d ;;
+        bun-darwin-aarch64) echo e3d35bfaf0357970b42e86afecd4d7fce02a9be7e3b3434de5de71fec75f2f9e ;;
+        bun-darwin-x64-baseline) echo 5cd7b0d3286699928dc1e57211121776c3ea03156df9571ba7f2728db22bb135 ;;
+        bun-linux-aarch64) echo ede5afe3192cab3d7cfcb808735136e214ee831e062695aeabec5c056aed9a28 ;;
+        bun-linux-x64-baseline) echo a0b31e75f53d4793fbdf76a8a3f9a7aba03a00e1857b0829e0f1f566df34973e ;;
     esac
 }
 
@@ -89,7 +88,7 @@ find_bun() {
     return 1
 }
 
-# Downloads BUN_VERSION from npm, where a canary keeps its version for good,
+# Downloads BUN_VERSION from npm, where a published version is kept for good,
 # and checks it against its pinned digest before changing the private runtime
 # link. x64 baseline builds also run on machines without AVX2.
 install_private_bun() {
@@ -109,7 +108,7 @@ install_private_bun() {
     expected="$(bun_package_sha256 "$package")"
     url="$BUN_REGISTRY_URL/@oven/$package/-/$package-$BUN_VERSION.tgz"
     tmp="$(mktemp -d)"
-    print_info "Pappardelle builds with Bun canary $BUN_VERSION (commit ${BUN_REVISION:0:9}), which no Bun here is; downloading it for Pappardelle (your own Bun is not changed)" >&2
+    print_info "Pappardelle builds with Bun $BUN_VERSION (commit ${BUN_REVISION:0:9}), which no Bun here is; downloading it for Pappardelle (your own Bun is not changed)" >&2
     if ! curl -fsSL "$url" -o "$tmp/bun.tgz"; then
         print_error "Could not download $url" >&2
         rm -rf "$tmp"; return 1
@@ -315,7 +314,7 @@ elif BUN_BIN="$(install_private_bun)"; then
     print_status "Bun installed for Pappardelle at $BUN_BIN"
 else
     BUN_BIN=""
-    print_error "Pappardelle builds with Bun canary $BUN_VERSION, and downloading it failed"
+    print_error "Pappardelle builds with Bun $BUN_VERSION, and downloading it failed"
     MISSING+=("bun $BUN_VERSION")
 fi
 if [[ -n "$BUN_BIN" ]]; then

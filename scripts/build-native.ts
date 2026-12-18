@@ -31,9 +31,9 @@ export async function buildNative(destination: string) {
 }
 
 /**
- * Throws unless `revision` is the Bun commit package.json pins: only that
- * canary compiles ahead of time the way the executable is built, and another
- * Bun would ignore `aot` and build one that runs differently.
+ * Throws unless `revision` is the Bun commit package.json pins: ahead-of-time
+ * output only runs on the Bun build that produced it, and a Bun from before 1.5
+ * would ignore `aot` and build one that runs differently.
  */
 export function nativeCompileOptions(
 	outfile: string,
@@ -45,7 +45,7 @@ export function nativeCompileOptions(
 	const pinned = packageJson.engines.bun;
 	if (!revision.startsWith(pinned.slice(pinned.indexOf('+') + 1)))
 		throw new Error(
-			`Pappardelle builds with Bun ${pinned}, a canary; this Bun is ${Bun.version} (${revision.slice(0, 9)}). ./install.sh downloads the canary to ~/.pappardelle/bun; put ~/.pappardelle/bun/current first on PATH.`,
+			`Pappardelle builds with Bun ${pinned}; this Bun is ${Bun.version} (${revision.slice(0, 9)}). ./install.sh downloads that Bun to ~/.pappardelle/bun; put ~/.pappardelle/bun/current first on PATH.`,
 		);
 	// No explicit target: ahead-of-time output only runs on the Bun build that
 	// produced it, and it cannot be cross-compiled.
