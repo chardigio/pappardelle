@@ -7,7 +7,7 @@ import {createTestRenderer, ManualClock} from '@opentui/core/testing';
 import {
 	type ColorSource,
 	followTerminalColors,
-	paletteSequences,
+	embeddedDefaults,
 	queryPalette,
 	rendererColorSource,
 } from './pane-frame-palette.ts';
@@ -44,7 +44,7 @@ test('an embedded terminal paints palette and default colors from the outer term
 	});
 	setup.renderer.root.add(terminal);
 
-	terminal.write(paletteSequences(colors()));
+	terminal.setDefaultColors(embeddedDefaults(colors()));
 	terminal.write('\u001B[36mcyan\u001B[0m plain');
 	await setup.renderOnce();
 
@@ -55,8 +55,30 @@ test('an embedded terminal paints palette and default colors from the outer term
 	expect(hex(plain.fg)).toBe(SOLARIZED_FOREGROUND);
 });
 
-const RESET_DEFAULTS = '\u001B]110\u001B\\\u001B]111\u001B\\';
-const RESET_PALETTE = '\u001B]104\u001B\\';
+test('a program that resets its colors goes back to the outer terminal colors', async () => {
+	const setup = await createTestRenderer({width: 20, height: 2});
+	teardown(async () => setup.dispose());
+	const terminal = new EmbeddedTerminalRenderable(setup.renderer, {
+		width: 20,
+		height: 2,
+	});
+	setup.renderer.root.add(terminal);
+
+	terminal.setDefaultColors(embeddedDefaults(colors()));
+	terminal.write(
+		'\u001B]4;6;rgb:ff/00/00\u001B\\\u001B]10;rgb:00/ff/00\u001B\\\u001B]11;rgb:00/00/ff\u001B\\',
+	);
+	terminal.write('\u001B]104\u001B\\\u001B]110\u001B\\\u001B]111\u001B\\');
+	terminal.write('\u001B[36mcyan\u001B[0m plain');
+	await setup.renderOnce();
+
+	const {spans} = setup.captureSpans().lines[0]!;
+	const cyan = spans.find(span => span.text.startsWith('cyan'))!;
+	const plain = spans.find(span => span.text.includes('plain'))!;
+	expect(hex(cyan.fg)).toBe(SOLARIZED_CYAN);
+	expect(hex(plain.fg)).toBe(SOLARIZED_FOREGROUND);
+	expect(hex(plain.bg)).toBe('#002b36');
+});
 
 function defaults(
 	defaultForeground: string | null,
@@ -78,10 +100,10 @@ test('a black-on-black refresh after a switch to light mode leaves the text legi
 	});
 	setup.renderer.root.add(terminal);
 
-	terminal.write(paletteSequences(colors()));
+	terminal.setDefaultColors(embeddedDefaults(colors()));
 	// What tmux reported to the frame once macOS switched to light mode
 	// while Ghostty, with no theme, stayed dark.
-	terminal.write(paletteSequences(defaults('#000000', '#000000')));
+	terminal.setDefaultColors(embeddedDefaults(defaults('#000000', '#000000')));
 	terminal.write('\u001B[36mcyan\u001B[0m plain');
 	await setup.renderOnce();
 
@@ -93,35 +115,52 @@ test('a black-on-black refresh after a switch to light mode leaves the text legi
 	expect(hex(plain.bg)).toBe('#000000');
 });
 
-test('default colors too close to read are reset, not copied', () => {
-	const sequences = paletteSequences(defaults('#1a1a1a', '#000000'));
-	expect(sequences.endsWith(RESET_DEFAULTS)).toBe(true);
-	expect(sequences.includes('\u001B]10;')).toBe(false);
-	expect(sequences.includes('\u001B]11;')).toBe(false);
+const BUILT_IN_DEFAULTS = {defaultForeground: null, defaultBackground: null};
+
+function defaultPair(colors: TerminalColors) {
+	const {defaultForeground, defaultBackground} = embeddedDefaults(colors);
+	return {defaultForeground, defaultBackground};
+}
+
+test('default colors too close to read fall back to the built-in pair', () => {
+	expect(defaultPair(defaults('#1a1a1a', '#000000'))).toStrictEqual(
+		BUILT_IN_DEFAULTS,
+	);
 });
 
-test('a foreground too dark for the built-in background is reset', () => {
-	expect(
-		paletteSequences(defaults('#000000', null)).endsWith(RESET_DEFAULTS),
-	).toBe(true);
-	expect(
-		paletteSequences(defaults(null, '#ffffff')).endsWith(RESET_DEFAULTS),
-	).toBe(true);
+test('a foreground too dark for the built-in background falls back to the built-in pair', () => {
+	expect(defaultPair(defaults('#000000', null))).toStrictEqual(
+		BUILT_IN_DEFAULTS,
+	);
+	expect(defaultPair(defaults(null, '#ffffff'))).toStrictEqual(
+		BUILT_IN_DEFAULTS,
+	);
 });
 
 test('a real light theme still copies its dark-on-light defaults', () => {
-	const sequences = paletteSequences(defaults('#000000', '#ffffff'));
-	expect(sequences.includes('\u001B]10;rgb:00/00/00\u001B\\')).toBe(true);
-	expect(sequences.includes('\u001B]11;rgb:ff/ff/ff\u001B\\')).toBe(true);
+	expect(defaultPair(defaults('#000000', '#ffffff'))).toStrictEqual({
+		defaultForeground: '#000000',
+		defaultBackground: '#ffffff',
+	});
 });
 
-test('an unreported default color resets the stale one in the embedded terminal', () => {
-	const sequences = paletteSequences(defaults('#839496', null));
-	expect(sequences.includes('\u001B]10;rgb:83/94/96\u001B\\')).toBe(true);
-	expect(sequences.endsWith('\u001B]111\u001B\\')).toBe(true);
-	expect(
-		paletteSequences(defaults(null, '#002b36')).includes('\u001B]110\u001B\\'),
-	).toBe(true);
+test('an unreported default color replaces the stale one with the built-in color', async () => {
+	const setup = await createTestRenderer({width: 20, height: 2});
+	teardown(async () => setup.dispose());
+	const terminal = new EmbeddedTerminalRenderable(setup.renderer, {
+		width: 20,
+		height: 2,
+	});
+	setup.renderer.root.add(terminal);
+
+	terminal.setDefaultColors(embeddedDefaults(colors()));
+	terminal.setDefaultColors(embeddedDefaults(defaults('#839496', null)));
+	terminal.write('plain');
+	await setup.renderOnce();
+
+	const plain = setup.captureSpans().lines[0]!.spans[0]!;
+	expect(hex(plain.fg)).toBe(SOLARIZED_FOREGROUND);
+	expect(hex(plain.bg)).toBe('#000000');
 });
 
 function fakeTerminal() {
@@ -188,7 +227,8 @@ test('a terminal that reports no colors still ends the query at once', async () 
 	fake.input('\u001B[0n');
 	const {colors} = await query;
 	expect(colors.palette.every(color => color === null)).toBe(true);
-	expect(paletteSequences(colors)).toBe(RESET_PALETTE + RESET_DEFAULTS);
+	expect(colors.defaultForeground).toBe(null);
+	expect(colors.defaultBackground).toBe(null);
 });
 
 test('a palette query without a status reply gives up with what arrived', async () => {
@@ -248,15 +288,14 @@ test('a palette entry the terminal stops reporting goes back to the built-in col
 	});
 	setup.renderer.root.add(terminal);
 
-	terminal.write(paletteSequences(colors()));
-	terminal.write(paletteSequences(defaults(SOLARIZED_FOREGROUND, '#002b36')));
+	terminal.setDefaultColors(embeddedDefaults(colors()));
 	terminal.write('\u001B[36mcyan\u001B[0m');
 	await setup.renderOnce();
 	const before = hex(setup.captureSpans().lines[0]!.spans[0]!.fg);
 
-	terminal.write(
-		paletteSequences({
-			...defaults(SOLARIZED_FOREGROUND, '#002b36'),
+	terminal.setDefaultColors(
+		embeddedDefaults({
+			...colors(),
 			palette: Array.from({length: 16}, () => null),
 		}),
 	);
@@ -317,7 +356,7 @@ test('text already on screen repaints in the colors of a dark-to-light switch', 
 		source,
 		({colors}) => {
 			applies++;
-			terminal.write(paletteSequences(colors));
+			terminal.setDefaultColors(embeddedDefaults(colors));
 			terminal.invalidate();
 		},
 		1000,
