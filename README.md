@@ -10,7 +10,12 @@ Pappardelle is an issue tracker-integrated agent multiplexer with swappable term
 
 ![Pappardelle running on Rex](assets/rex-layout.jpg)
 
+<details>
+<summary>Demo video</summary>
+
 https://github.com/user-attachments/assets/abeaf413-5a1e-448a-ac53-2956a8ada5bf
+
+</details>
 
 ## Using Pappardelle
 
