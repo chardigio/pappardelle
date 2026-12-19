@@ -225,33 +225,51 @@ test('prepare-space --open lists the space as open, with the worktree it was giv
 	});
 });
 
+/** `prepare-space` for STA-1 of repo `repo`, with the state under `home`. */
+function prepareSta1(home: string, ...flags: string[]) {
+	return spawnSync(
+		process.execPath,
+		[
+			stateCli,
+			'prepare-space',
+			'--repo',
+			'repo',
+			'--worktree',
+			path.join(home, '.worktrees', 'repo', 'STA-1'),
+			'--main-root',
+			path.join(home, 'repo'),
+			...flags,
+			'STA-1',
+		],
+		{
+			encoding: 'utf8',
+			env: {
+				...process.env,
+				HOME: home,
+				PAPPARDELLE_STATE_DB: path.join(home, '.pappardelle', 'state.db'),
+			},
+		},
+	);
+}
+
+test("prepare-space --partner-parent records the space as the partner agent's child, before it is listed", async () => {
+	const home = tempDir('papp-state-cli-');
+	const {
+		daos: {registry, spaceParents},
+	} = await testState({stateDir: path.join(home, '.pappardelle')});
+	const prepared = prepareSta1(home, '--partner-parent', 'ops', '--open');
+	expect(prepared.status, `stderr: ${prepared.stderr}`).toBe(0);
+	expect(spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [{key: 'STA-1', parent: 'ops', kind: 'partner'}],
+	});
+	expect(registry.openSpaces()).toStrictEqual(['STA-1']);
+});
+
 test('prepare-space --line-cook marks the space a line cook, and a later run without it leaves the mark', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
-	const prepare = (...flags: string[]) =>
-		spawnSync(
-			process.execPath,
-			[
-				stateCli,
-				'prepare-space',
-				'--repo',
-				'repo',
-				'--worktree',
-				path.join(home, '.worktrees', 'repo', 'STA-1'),
-				'--main-root',
-				path.join(home, 'repo'),
-				...flags,
-				'STA-1',
-			],
-			{
-				encoding: 'utf8',
-				env: {
-					...process.env,
-					HOME: home,
-					PAPPARDELLE_STATE_DB: path.join(stateDir, 'state.db'),
-				},
-			},
-		);
+	const prepare = (...flags: string[]) => prepareSta1(home, ...flags);
 	const {
 		daos: {spaceState},
 	} = await testState({stateDir});

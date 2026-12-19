@@ -1,15 +1,19 @@
 // Parent links as rows. A row outlives both of its spaces.
 
-import type {
-	SpaceParent,
-	SpaceParentDao,
-	SpaceParentList,
+import {
+	baseBranchOf,
+	type SpaceParent,
+	type SpaceParentDao,
+	type SpaceParentList,
 } from './space-parents.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDb, Unreadable} from './state-db.ts';
 import type {Stations} from './station.ts';
 
-type ParentRow = {key: string; parent_key: string; base_branch: string};
+type ParentRow = {key: string; parent_key: string} & (
+	| {parent_kind: 'space'; base_branch: string}
+	| {parent_kind: 'partner'; base_branch: null}
+);
 
 export class SqliteSpaceParentDao implements SpaceParentDao {
 	constructor(
@@ -21,15 +25,21 @@ export class SqliteSpaceParentDao implements SpaceParentDao {
 		try {
 			const parents = this.openDb()
 				.db.query<ParentRow, [string]>(
-					`SELECT key, parent_key, base_branch FROM space_parents
+					`SELECT key, parent_key, parent_kind, base_branch FROM space_parents
 					WHERE repo = ? ORDER BY rowid`,
 				)
 				.all(this.repo)
-				.map(row => ({
-					key: row.key,
-					parent: row.parent_key,
-					baseBranch: row.base_branch,
-				}));
+				.map(
+					(row): SpaceParent =>
+						row.parent_kind === 'space'
+							? {
+									key: row.key,
+									parent: row.parent_key,
+									kind: 'space',
+									baseBranch: row.base_branch,
+								}
+							: {key: row.key, parent: row.parent_key, kind: 'partner'},
+				);
 			return {kind: 'parents', parents};
 		} catch (error) {
 			return {kind: 'unreadable', error};
@@ -40,11 +50,12 @@ export class SqliteSpaceParentDao implements SpaceParentDao {
 		await this.openDb().write(() => {
 			this.openDb()
 				.db.query(
-					`INSERT INTO space_parents (repo, key, parent_key, base_branch)
-					VALUES (?, ?, ?, ?)
+					`INSERT INTO space_parents
+						(repo, key, parent_key, parent_kind, base_branch)
+					VALUES (?, ?, ?, ?, ?)
 					ON CONFLICT (repo, key) DO NOTHING`,
 				)
-				.run(this.repo, link.key, link.parent, link.baseBranch);
+				.run(this.repo, link.key, link.parent, link.kind, baseBranchOf(link));
 		});
 	}
 }

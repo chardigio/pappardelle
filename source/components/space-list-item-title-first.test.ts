@@ -104,7 +104,7 @@ test("a title-first parent keeps its child count with its key, on the tree's lin
 
 test("a title-first child's one line keeps its order, with the key dim and the title in the status colour", async () => {
 	const child = {...space, name: `${KEY}.2`};
-	const place = {kind: 'child', parent: KEY, isLast: true} as const;
+	const place = {kind: 'child', keyLabel: '.2', isLast: true} as const;
 	const [keyFirst] = await rowSpans({
 		row: child,
 		layout: 'single_line',

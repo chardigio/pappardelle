@@ -216,6 +216,39 @@ try {
 		'rail border has no count',
 	);
 
+	// A partner agent's children sit under its row in the workspace box, out of
+	// the rail box's groups and count.
+	writeFileSync(
+		path.join(harness.root, '.pappardelle.yml'),
+		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n  ops:\n    description: Keeps the deploys moving\n',
+	);
+	await seed(3);
+	for (const key of ['fixture-1', 'fixture-3'])
+		await daos.spaceParents.record({key, parent: 'ops', kind: 'partner'});
+	await mount();
+	const station = await expectFrame(
+		"a partner agent's children hang off its row in the workspace box",
+		lines =>
+			lines.some(line => line.includes('ops +2')) &&
+			lines.some(
+				line => line.startsWith('╭─ rail') && line.endsWith(' 1 space ─╮'),
+			),
+	);
+	const opsRow = station.findIndex(line => line.includes('ops +2'));
+	assert.match(station[opsRow + 1]!, /├─.*fixture-3/, 'first child under ops');
+	assert.match(station[opsRow + 2]!, /└─.*fixture-1/, 'last child under ops');
+	assert.match(
+		station[opsRow + 3]!,
+		/^╰─+╯$/,
+		'workspace box closes after the children',
+	);
+	assert.ok(
+		station
+			.slice(topBorder(station, 'rail'))
+			.some(line => line.includes('fixture-2')),
+		'a space with no parent stays in the rail box',
+	);
+
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),
 		JSON.stringify({frames}, null, 2),

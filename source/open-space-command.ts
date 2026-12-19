@@ -9,7 +9,7 @@ import {
 } from './session-routing.ts';
 import type {HighlightDao} from './highlight.ts';
 import {readStations} from './space-parents-sqlite.ts';
-import type {SpaceParent} from './space-parents.ts';
+import {baseBranchOf, type SpaceParent} from './space-parents.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
@@ -22,6 +22,7 @@ import {
 	type ChildAdmission,
 	type ChildRefusal,
 	type LeadRefusal,
+	type ParentKind,
 	type Stations,
 } from './station.ts';
 import {
@@ -45,6 +46,8 @@ export interface OpenSpaceCommandOptions {
 	agentProfileName?: string;
 	/** The local branch a child space's branch starts from. */
 	base?: string;
+	/** The partner agent the space idow files an issue for is a child of. */
+	partnerParent?: string;
 	lineCook?: boolean;
 	cwd: string;
 	env: NodeJS.ProcessEnv;
@@ -113,11 +116,15 @@ export type OpenRequest = {
 	lineCook: boolean;
 	sousChefEnabled: boolean;
 } & (
-	| {issueKey: string; parent: string | null}
+	| {issueKey: string; parent: NamedParent | null}
 	// A description's issue is filed by idow, so it has no key to check
-	// against a parent's issue yet.
-	| {issueKey: null; parent: null}
+	// against a parent's issue yet. A partner agent has no issue to check it
+	// against, so it alone may be named.
+	| {issueKey: null; parent: (NamedParent & {kind: 'partner'}) | null}
 );
+
+/** The space or partner agent an open names as its parent. */
+export type NamedParent = {key: string; kind: ParentKind};
 
 /** Why an issue was not opened as a child space. */
 export type ChildOpenRefusal =
@@ -145,7 +152,14 @@ export type OrdinaryReason = 'plain' | 'epic-unknown';
 /** An open that goes ahead, as what kind of space. */
 export type OpenKind =
 	| {kind: 'ordinary'; why: OrdinaryReason}
-	| {kind: 'child'; parent: string; baseBranch: string}
+	| {
+			kind: 'child';
+			parent: string;
+			/** Null when its branch starts from the default branch, under a partner. */
+			baseBranch: string | null;
+	  }
+	/** A description under a partner: idow files the issue, then records the link. */
+	| {kind: 'child-to-file'; parent: string}
 	| {kind: 'line-cook'};
 
 export type OpenDecision =
@@ -219,6 +233,8 @@ async function linkChild(
 	const {parent, child} = admission;
 	const admitted = admitChild(stations, admission);
 	if (admitted.kind !== 'unlinked') return admitted;
+	if (admission.parentKind === 'partner')
+		return {kind: 'new', link: {key: child, parent, kind: 'partner'}};
 	const lineage = await deps.tracker.getIssueLineage(child);
 	if (lineage.kind === 'unavailable')
 		return {kind: 'refused', reason: {kind: 'lineage-unavailable'}};
@@ -245,7 +261,7 @@ async function linkChild(
 		return {kind: 'refused', reason: {kind: 'branch-exists'}};
 	return {
 		kind: 'new',
-		link: {key: child, parent, baseBranch: checkedOut.branch},
+		link: {key: child, parent, kind: 'space', baseBranch: checkedOut.branch},
 	};
 }
 
@@ -261,7 +277,22 @@ export async function decideOpen(
 	deps: DecideOpenDeps,
 ): Promise<OpenDecision> {
 	const {issueKey, parent, lineCook} = request;
-	if (issueKey === null) return lineCook ? {kind: 'line-cook'} : PLAIN;
+	if (issueKey === null) {
+		if (parent === null) return lineCook ? {kind: 'line-cook'} : PLAIN;
+		if (lineCook)
+			return {kind: 'refused', reason: {kind: 'line-cook', reason: 'child'}};
+		return actsFor(request.opener, parent.key)
+			? {kind: 'child-to-file', parent: parent.key}
+			: {
+					kind: 'refused',
+					reason: {
+						kind: 'child',
+						parent: parent.key,
+						reason: {kind: 'not-own-space'},
+					},
+				};
+	}
+
 	const read = readStations(deps.daos);
 	if (read.kind === 'unreadable') return read;
 	const {stations} = read;
@@ -271,7 +302,7 @@ export async function decideOpen(
 		// with nothing asked of the opener or of the parent.
 		const link = stations.parents.get(issueKey);
 		return link
-			? {kind: 'child', parent: link.parent, baseBranch: link.baseBranch}
+			? {kind: 'child', parent: link.parent, baseBranch: baseBranchOf(link)}
 			: epicLineCook(stations, issueKey, request.sousChefEnabled, deps);
 	}
 
@@ -281,7 +312,8 @@ export async function decideOpen(
 		stations,
 		{
 			opener: request.opener,
-			parent,
+			parent: parent.key,
+			parentKind: parent.kind,
 			child: issueKey,
 			childHasSpace: identity.kind === 'identity',
 		},
@@ -291,7 +323,7 @@ export async function decideOpen(
 	if (linked.kind === 'refused')
 		return {
 			kind: 'refused',
-			reason: {kind: 'child', parent, reason: linked.reason},
+			reason: {kind: 'child', parent: parent.key, reason: linked.reason},
 		};
 	const {link} = linked;
 	if (lineCook) {
@@ -307,7 +339,7 @@ export async function decideOpen(
 	}
 
 	if (linked.kind === 'new') await deps.daos.spaceParents.record(link);
-	return {kind: 'child', parent, baseBranch: link.baseBranch};
+	return {kind: 'child', parent: parent.key, baseBranch: baseBranchOf(link)};
 }
 
 /** An open that asks for a line cook, whatever the issue is. */
@@ -389,10 +421,12 @@ export async function markLineCook(
 /** What idow is told about an open that goes ahead. */
 export function idowOpenFlags(open: OpenKind): {
 	base?: string;
+	partnerParent?: string;
 	lineCook: boolean;
 } {
 	return {
-		base: open.kind === 'child' ? open.baseBranch : undefined,
+		base: open.kind === 'child' ? (open.baseBranch ?? undefined) : undefined,
+		partnerParent: open.kind === 'child-to-file' ? open.parent : undefined,
 		lineCook: open.kind === 'line-cook',
 	};
 }
@@ -432,6 +466,7 @@ export async function runOpenSpaceCommand(
 				profileName: options.profileName,
 				agentProfileName: options.agentProfileName,
 				base: options.base,
+				partnerParent: options.partnerParent,
 				lineCook: options.lineCook,
 				inputIsIssueKey: options.issueKey !== null,
 			}),

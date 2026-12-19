@@ -99,7 +99,10 @@ test('a space names its parent only while the parent is open', async () => {
 				open,
 				starting: new Set(),
 				parents: new Map([
-					['STA-1', {key: 'STA-1', parent: 'STA-2', baseBranch: 'STA-2'}],
+					[
+						'STA-1',
+						{key: 'STA-1', parent: 'STA-2', kind: 'space', baseBranch: 'STA-2'},
+					],
 				]),
 			},
 		}),

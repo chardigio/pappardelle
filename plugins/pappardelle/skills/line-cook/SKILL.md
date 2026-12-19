@@ -21,6 +21,8 @@ The sous-chef skill at `../sous-chef/SKILL.md` has the routines for supervising 
 
 A space that opened a child space without being a line cook runs the same station. It reads Running the Station, Integrating and Wrapping Up, and skips the rest.
 
+A partner agent that opened a child space runs a station too, and reads only Running the Station. It has no issue or branch: its children open from any issue key or a description, start from the default branch and ship their own PRs. So it writes no brief and merges nothing, and where a step names the brief, it goes by what the chef asked of it. Anything that lands on main still needs the chef's word.
+
 ## On Invocation
 
 1. Call `space_line_cook`. It marks your space a line cook, so every later launch opens on this skill. If it refuses, the space can't run a station: the main checkout is the sous-chef's, and a child space can't have children. Say so and stop

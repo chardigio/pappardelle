@@ -107,6 +107,8 @@ export function buildNewSessionArgs(
 		base?: string;
 		/** Mark the space a line cook. */
 		lineCook?: boolean;
+		/** The partner agent the issue idow files opens as a child space of. */
+		partnerParent?: string;
 		inputIsIssueKey: boolean;
 	},
 ): string[] {
@@ -118,6 +120,7 @@ export function buildNewSessionArgs(
 
 	if (opts.base) args.push('--base', opts.base);
 	if (opts.lineCook) args.push('--line-cook');
+	if (opts.partnerParent) args.push('--partner-parent', opts.partnerParent);
 	if (opts.inputIsIssueKey) args.push('--issue-key');
 	args.push(idowArg);
 	return args;

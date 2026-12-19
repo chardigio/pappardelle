@@ -8,7 +8,10 @@ import {
 	recordedReportOf,
 	reportOf,
 } from '../test/helpers/relay-screens.ts';
-import {openBareStateDb} from '../test/helpers/state-db.ts';
+import {
+	openBareStateDb,
+	SPACE_PARENTS_BEFORE_PARTNERS,
+} from '../test/helpers/state-db.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -466,6 +469,7 @@ test("a relay stored before relays named their relayer is main's", async () => {
 			(repo, key, group_id, header, fingerprint, question, state, created_at)
 		VALUES ('repo', 'STA-1', 'r1', '1', 'f', 'Which crust?', 'open', '2026-12-02T12:00:00.000Z')`,
 	);
+	raw.run(SPACE_PARENTS_BEFORE_PARTNERS);
 	raw.run('PRAGMA user_version = 18');
 	raw.close();
 

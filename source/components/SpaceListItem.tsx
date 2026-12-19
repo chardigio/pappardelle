@@ -7,11 +7,7 @@ import {programStatusDisplay} from '../program-status-display.ts';
 import {getMainWorktreeColor} from '../git-status.ts';
 import {getWorkflowStateColor} from '../tracker.ts';
 import {resolveStateColor} from '../state-color-override.ts';
-import {
-	childKeyLabel,
-	spaceAttention,
-	type StationPlace,
-} from '../rail-groups.ts';
+import {spaceAttention, type StationPlace} from '../rail-groups.ts';
 import {shouldShowLoadingTitle} from '../space-utils.ts';
 import {
 	clipIssueKey,
@@ -189,10 +185,7 @@ function SpaceListItem({
 	const secondLineCells = Math.max(0, contentWidth - twoLineIndent);
 	const keyCells = titleTakesKeyLine ? secondLineCells : firstLineCells;
 	const issueKey = clipIssueKey(
-		label ??
-			(place.kind === 'child'
-				? childKeyLabel(space.name, place.parent)
-				: space.name),
+		label ?? (place.kind === 'child' ? place.keyLabel : space.name),
 		keyCells,
 	);
 	const hasIssueKey = issueKey.length > 0;

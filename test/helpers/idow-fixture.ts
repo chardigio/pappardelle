@@ -236,6 +236,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			agentProfile,
 			base,
 			lineCook = false,
+			partnerParent,
 			input,
 			cwd,
 		}: {
@@ -250,6 +251,8 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			/** The branch a new space's branch starts from. */
 			base?: string;
 			lineCook?: boolean;
+			/** The partner agent the space is recorded as a child of. */
+			partnerParent?: string;
 			input?: string;
 		} = {}): Promise<string> {
 			// A description is a new issue, which idow asks a profile for.
@@ -275,6 +278,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 						...(agentProfile ? ['--agent-profile', agentProfile] : []),
 						...(base ? ['--base', base] : []),
 						...(lineCook ? ['--line-cook'] : []),
+						...(partnerParent ? ['--partner-parent', partnerParent] : []),
 						...(input ? [input] : ['--issue-key', 'test-abc']),
 					],
 					{

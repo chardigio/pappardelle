@@ -306,6 +306,24 @@ const MIGRATIONS: string[] = [
 	// The space that recorded each relay. Until a parent could relay its
 	// children, every relay was main's.
 	`ALTER TABLE question_relays ADD COLUMN relayer TEXT NOT NULL DEFAULT 'main'`,
+	// A partner agent can be a parent, and it has no branch for its child to
+	// start from. SQLite can't drop a column's NOT NULL, so the table is
+	// rebuilt.
+	`CREATE TABLE space_parents_rebuilt (
+		repo TEXT NOT NULL,
+		key TEXT NOT NULL,
+		parent_key TEXT NOT NULL,
+		parent_kind TEXT NOT NULL CHECK (parent_kind IN ('space', 'partner')),
+		base_branch TEXT,
+		PRIMARY KEY (repo, key),
+		CHECK (key <> parent_key),
+		CHECK (key <> 'main' AND parent_key <> 'main'),
+		CHECK ((parent_kind = 'space') = (base_branch IS NOT NULL))
+	) STRICT`,
+	`INSERT INTO space_parents_rebuilt
+		SELECT repo, key, parent_key, 'space', base_branch FROM space_parents`,
+	'DROP TABLE space_parents',
+	'ALTER TABLE space_parents_rebuilt RENAME TO space_parents',
 ];
 
 let defaultPathForTests: string | undefined;

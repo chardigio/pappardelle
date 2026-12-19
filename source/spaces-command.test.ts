@@ -514,6 +514,7 @@ test('a child names its open parent and is compared against the branch it starte
 	await stores(home).spaceParents.record({
 		key: 'KID-1',
 		parent: 'EPIC-1',
+		kind: 'space',
 		baseBranch: 'epic',
 	});
 	const worktree = path.join(home, '.worktrees', REPO, 'KID-1');

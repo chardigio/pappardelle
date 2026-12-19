@@ -14,10 +14,16 @@ export type Stations = {
 
 type Ruling<Reason> = {kind: 'allowed'} | {kind: 'refused'; reason: Reason};
 
-/** The recorded parent, while it is open. */
+/**
+ * The recorded parent, while it is open. A partner agent is permanent: it is
+ * never opened or closed, so it is its children's parent for good.
+ */
 export function parentOf(stations: Stations, key: string): string | null {
-	const parent = stations.parents.get(key)?.parent;
-	return parent !== undefined && stations.open.has(parent) ? parent : null;
+	const link = stations.parents.get(key);
+	if (!link) return null;
+	return link.kind === 'partner' || stations.open.has(link.parent)
+		? link.parent
+		: null;
 }
 
 /** The one space that may answer and relay a space's prompts. */
@@ -80,9 +86,13 @@ export function actsFor(caller: Caller, key: string): boolean {
 	);
 }
 
+export type ParentKind = SpaceParent['kind'];
+
 export type ChildAdmission = {
 	opener: Caller;
 	parent: string;
+	/** A partner agent is in no registry: the config names it. */
+	parentKind: ParentKind;
 	child: string;
 	/** Whether the child's key has a space already, open or closed. */
 	childHasSpace: boolean;
@@ -107,11 +117,12 @@ const PARENT_REFUSALS = {
  * Whether `child` may open as a child space of `parent`. A child already
  * linked to that parent is admitted without asking the tracker again, so a
  * retry after a failed open and a reopen both pass. One with no link yet is
- * `unlinked`: it takes the parent only as the tracker has it (`mayLinkChild`).
+ * `unlinked`: under a space it takes the parent only as the tracker has it
+ * (`mayLinkChild`), and under a partner, which has no issue, as it is.
  */
 export function admitChild(
 	stations: Stations,
-	{opener, parent, child, childHasSpace}: ChildAdmission,
+	{opener, parent, parentKind, child, childHasSpace}: ChildAdmission,
 ):
 	| {kind: 'linked'; link: SpaceParent}
 	| {kind: 'unlinked'}
@@ -121,7 +132,8 @@ export function admitChild(
 	if (!actsFor(opener, parent)) return refused({kind: 'not-own-space'});
 	const lead = mayLeadStation(stations, parent);
 	if (lead.kind === 'refused') return refused(PARENT_REFUSALS[lead.reason]);
-	if (!stations.open.has(parent)) return refused({kind: 'parent-not-open'});
+	if (parentKind === 'space' && !stations.open.has(parent))
+		return refused({kind: 'parent-not-open'});
 	if ([...stations.parents.values()].some(link => link.parent === child))
 		return refused({kind: 'child-is-parent'});
 	const link = stations.parents.get(child);

@@ -27,13 +27,16 @@ type Tick = Record<string, AgentState>;
 const stationsOf = (
 	open: readonly string[],
 	parents: Record<string, string> = {},
+	partners: readonly string[] = [],
 ): Stations => ({
 	open: new Set(open),
 	starting: new Set(),
 	parents: new Map(
 		Object.entries(parents).map(([key, parent]) => [
 			key,
-			{key, parent, baseBranch: parent},
+			partners.includes(parent)
+				? {key, parent, kind: 'partner'}
+				: {key, parent, kind: 'space', baseBranch: parent},
 		]),
 	),
 });
@@ -96,7 +99,14 @@ function harness(options: {
 		run: async () =>
 			wakeSupervisor(options.supervisor ?? 'main', {
 				stations: () =>
-					stationsOf(Object.keys(at(options.ticks)), options.parents),
+					stationsOf(
+						// A partner agent is in no registry.
+						Object.keys(at(options.ticks)).filter(
+							key => !options.partners?.includes(key),
+						),
+						options.parents,
+						options.partners,
+					),
 				wakeLockHeld: async key =>
 					(options.locks ?? []).includes(key) &&
 					(options.locksLostAt === undefined || tick < options.locksLostAt),
@@ -781,4 +791,40 @@ test('a partner agent that waits on a person wakes the sous-chef, each time it d
 	await wake.run();
 	expect(wake.sent).toHaveLength(2);
 	for (const {text} of wake.sent) expect(text).toContain('trotbot permission');
+});
+
+const OPS = {parents: {'TASK-1': 'ops'}, partners: ['ops']};
+const OPS_TICKS: Tick[] = [
+	{ops: 'working', 'TASK-1': 'working'},
+	{ops: 'idle', 'TASK-1': 'question'},
+];
+
+test('a partner agent that runs its own loop hears of its children itself, not through the sous-chef', async () => {
+	const wake = harness({...OPS, locks: ['ops'], ticks: OPS_TICKS});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test("main carries the news of a partner agent's child while the partner runs no loop, and names the partner", async () => {
+	const wake = harness({...OPS, ticks: OPS_TICKS});
+	await wake.run();
+	expect(wake.sent).toHaveLength(1);
+	expect(wake.sent[0]!.text).toStartWith(
+		`${FROM_PAPPARDELLE} TASK-1 question (child of ops). Call space_watch with keys ["TASK-1"],`,
+	);
+});
+
+test("a partner agent's loop wakes it for its own children only", async () => {
+	const wake = harness({
+		...OPS,
+		supervisor: 'ops',
+		ticks: [
+			{ops: 'working', 'TASK-1': 'working', 'SOLO-1': 'working'},
+			{ops: 'idle', 'TASK-1': 'idle', 'SOLO-1': 'question'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual([
+		`${FROM_PAPPARDELLE} TASK-1 idle`,
+	]);
 });

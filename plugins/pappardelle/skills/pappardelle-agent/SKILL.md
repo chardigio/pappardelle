@@ -68,6 +68,7 @@ A space can open child spaces and supervise them itself. The spaces a supervisor
 - Holds are resolved only by the user or the sous-chef. A parent reports a child's hold id to the sous-chef in a message
 - `space_watch` with no keys covers your station: your open children, or for `main` every space with no open parent
 - A parent can't close while it has open or starting children. Close them first
+- A partner agent opens children under its own name. It has no issue or worktree, so `input` is any issue key or a description, the child's branch starts from the default branch, and the partner stays its supervisor
 - `space_line_cook` marks your space a line cook, the coordinator of an epic, and the line-cook skill has the routine for running a station. With `sous_chef.enabled`, an epic's space is one from its first open
 
 ## Supervising another space

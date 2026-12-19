@@ -31,7 +31,10 @@ function kitchen(): Stations {
 		open: new Set(['EPIC-1', 'KID-1', 'ORPHAN-1', 'SOLO-1']),
 		starting: new Set(['KID-2']),
 		parents: new Map(
-			links.map(([key, parent]) => [key, {key, parent, baseBranch: parent}]),
+			links.map(([key, parent]) => [
+				key,
+				{key, parent, kind: 'space', baseBranch: parent},
+			]),
 		),
 	};
 }
@@ -92,6 +95,7 @@ test('main and a child cannot lead a station, whether or not the parent is open'
 const admission = (rest: Partial<ChildAdmission> = {}): ChildAdmission => ({
 	opener: space('EPIC-1'),
 	parent: 'EPIC-1',
+	parentKind: 'space',
 	child: 'NEW-1',
 	childHasSpace: false,
 	...rest,
@@ -198,7 +202,7 @@ test('a child already linked to the parent is admitted again on its link', () =>
 			admitChild(kitchen(), admission({child, childHasSpace: true})),
 		).toStrictEqual({
 			kind: 'linked',
-			link: {key: child, parent: 'EPIC-1', baseBranch: 'EPIC-1'},
+			link: {key: child, parent: 'EPIC-1', kind: 'space', baseBranch: 'EPIC-1'},
 		});
 });
 
@@ -302,4 +306,66 @@ test('only the chef, a timer and main resolve holds', () => {
 			kind: 'refused',
 			reason: {kind: 'holds-are-the-chefs'},
 		});
+});
+
+/** The kitchen with TASK-1 open under the partner agent ops, which no registry lists. */
+function partnerKitchen(): Stations {
+	const stations = kitchen();
+	return {
+		...stations,
+		open: new Set([...stations.open, 'TASK-1']),
+		parents: new Map(stations.parents).set('TASK-1', {
+			key: 'TASK-1',
+			parent: 'ops',
+			kind: 'partner',
+		}),
+	};
+}
+
+test("a partner agent supervises its children though it is never open, and they leave main's station", () => {
+	const stations = partnerKitchen();
+	expect(parentOf(stations, 'TASK-1')).toBe('ops');
+	expect(supervisorOf(stations, 'TASK-1')).toBe('ops');
+	expect(stationOf(stations, 'ops')).toStrictEqual(['TASK-1']);
+	expect(stationOf(stations, 'main')).not.toContain('TASK-1');
+	expect(childrenOf(stations, 'ops')).toStrictEqual(['TASK-1']);
+	expect(maySettle(space('ops'), 'TASK-1', stations, null)).toStrictEqual({
+		kind: 'allowed',
+	});
+	expect(maySettle(space('main'), 'TASK-1', stations, null)).toStrictEqual({
+		kind: 'refused',
+		reason: {kind: 'not-supervisor', supervisor: 'ops'},
+	});
+});
+
+test('a partner agent takes a child without being open, and only under itself', () => {
+	const underOps = admission({
+		opener: space('ops'),
+		parent: 'ops',
+		parentKind: 'partner',
+	});
+	expect(admitChild(kitchen(), underOps)).toStrictEqual({kind: 'unlinked'});
+	expect(
+		admitChild(kitchen(), {...underOps, parentKind: 'space'}),
+	).toStrictEqual({kind: 'refused', reason: {kind: 'parent-not-open'}});
+	expect(
+		admitChild(kitchen(), {...underOps, opener: space('SOLO-1')}),
+	).toStrictEqual({kind: 'refused', reason: {kind: 'not-own-space'}});
+	expect(
+		admitChild(partnerKitchen(), {
+			...underOps,
+			child: 'TASK-1',
+			childHasSpace: true,
+		}),
+	).toStrictEqual({
+		kind: 'linked',
+		link: {key: 'TASK-1', parent: 'ops', kind: 'partner'},
+	});
+});
+
+test("a partner agent's child opens no children of its own", () => {
+	expect(mayLeadStation(partnerKitchen(), 'TASK-1')).toStrictEqual({
+		kind: 'refused',
+		reason: 'child',
+	});
 });

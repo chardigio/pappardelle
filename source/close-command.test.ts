@@ -406,6 +406,7 @@ async function parentStores() {
 	await state.daos.spaceParents.record({
 		key: 'STA-2',
 		parent: 'STA-1',
+		kind: 'space',
 		baseBranch: 'STA-1',
 	});
 	return {

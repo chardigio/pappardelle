@@ -3371,7 +3371,9 @@ export default function App({
 	const split = isMerged
 		? {agents: [], spaces: allRows}
 		: splitAgentRows(allRows);
+	// The agent rows, with the partner agents' children under them.
 	const agentRowCount = split.agents.length;
+	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
 	const paneRows = paneDimensions.rows;
 	const spaceHeights = split.spaces.map(row => ({
 		height: railRowHeight(row, linesPerItem),
@@ -3380,7 +3382,7 @@ export default function App({
 	const nativeDiagnosticsBadge = nativeBorders
 		? [
 				isStandalone ? 'Standalone' : '',
-				!isMerged && agentRowCount > 1 ? `${agentRowCount} agents` : '',
+				!isMerged && agentCount > 1 ? `${agentCount} agents` : '',
 				errorCount > 0
 					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
 					: '',
@@ -3422,7 +3424,6 @@ export default function App({
 		shownWorkspaces,
 		totalWorkspaces,
 	);
-	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
 	const matchCount = filteredDisplaySpaces.length;
 	// A dialog takes the list's place, so its count would describe rows nobody sees.
 	const isListShown = !railInputBlocked && !isZooming;

@@ -13,9 +13,11 @@ import {isLinearIssueUrl} from './issue-utils.ts';
 import {
 	confirmNewIssue,
 	decideOpen,
+	idowOpenFlags,
 	markLineCook,
 	type ChildOpenRefusal,
 	type DecideOpenDeps,
+	type NamedParent,
 	type OpenDecision,
 } from './open-space-command.ts';
 import type {IssueLineageLookup} from './providers/types.ts';
@@ -1110,6 +1112,55 @@ test('CLI refuses a child space before idow runs, recording no link', async () =
 	}
 });
 
+/** A beads fixture whose config names the partner agent ops. */
+async function withPartner() {
+	const f = await fixture('beads');
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'agents:\n  ops:\n    description: Keeps the deploys moving\n',
+	);
+	return f;
+}
+
+test('CLI opens any issue under a partner agent from the default branch, with no tracker asked', async () => {
+	const f = await withPartner();
+	const result = await f.run(['--parent', 'ops', 'ste-zzzz'], {
+		PAPPARDELLE_SPACE: 'ops',
+	});
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'ste-zzzz']);
+	expect(f.stores().spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [{key: 'ste-zzzz', parent: 'ops', kind: 'partner'}],
+	});
+	expect(result.stdout).toMatch(
+		/ste-zzzz is a child space of ops: ops alone answers its prompts/,
+	);
+});
+
+test('CLI hands a description under a partner agent to idow with the partner named, and only a partner takes one', async () => {
+	const f = await withPartner();
+	const result = await f.run(['--parent', 'ops', '--yes', 'fix auth bug'], {
+		PAPPARDELLE_SPACE: 'ops',
+		IDOW_TEST_OUTPUT: 'Workspace ste-n3w1 is ready!\n',
+	});
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual([
+		'--partner-parent',
+		'ops',
+		'fix auth bug',
+	]);
+	expect(result.stdout).toMatch(
+		/The new space is a child space of ops: ops alone answers its prompts/,
+	);
+
+	const other = await f.run(['--parent', 'ops', '--yes', 'fix auth bug'], {
+		PAPPARDELLE_SPACE: 'ste-zzzz',
+	});
+	expect(other.code).toBe(1);
+	expect(other.stderr).toMatch(/opens child spaces only under itself/);
+});
+
 /** A beads fixture with ste-a1b2 open, its worktree on the branch sd-epic. */
 async function epicOpen() {
 	const f = await fixture('beads');
@@ -1150,7 +1201,14 @@ test("CLI opens a child space from its parent's branch and says who answers it",
 	]);
 	expect(f.stores().spaceParents.list()).toStrictEqual({
 		kind: 'parents',
-		parents: [{key: 'ste-a1b2.1', parent: 'ste-a1b2', baseBranch: 'sd-epic'}],
+		parents: [
+			{
+				key: 'ste-a1b2.1',
+				parent: 'ste-a1b2',
+				kind: 'space',
+				baseBranch: 'sd-epic',
+			},
+		],
 	});
 	expect(result.stdout).toMatch(/ste-a1b2 alone answers its prompts/);
 	expect(result.stdout).toMatch(/\/line-cook/);
@@ -1181,6 +1239,7 @@ test('CLI reopens a recorded child from its recorded base when no parent is name
 	await f.stores().spaceParents.record({
 		key: 'ste-a1b2.1',
 		parent: 'ste-a1b2',
+		kind: 'space',
 		baseBranch: 'sd-epic',
 	});
 	const result = await f.run(['ste-a1b2.1']);
@@ -1330,7 +1389,8 @@ async function opening(
 		request: {
 			opener?: Caller;
 			issueKey?: string;
-			parent?: string;
+			/** A space's key, or a partner agent as it is named. */
+			parent?: string | NamedParent;
 			lineCook?: boolean;
 			sousChefEnabled?: boolean;
 		} = {},
@@ -1339,7 +1399,10 @@ async function opening(
 			{
 				opener: request.opener ?? {kind: 'user'},
 				issueKey: request.issueKey ?? CHILD,
-				parent: request.parent ?? null,
+				parent:
+					typeof request.parent === 'string'
+						? {key: request.parent, kind: 'space'}
+						: (request.parent ?? null),
 				lineCook: request.lineCook ?? false,
 				sousChefEnabled: request.sousChefEnabled ?? false,
 			},
@@ -1405,6 +1468,50 @@ test('a description opens an ordinary space, or a line cook when asked, without 
 	expect(asked).toStrictEqual([]);
 });
 
+const OPS = {key: 'ops', kind: 'partner'} as const;
+const AS_OPS: Caller = {kind: 'space', key: 'ops'};
+
+test('a partner agent takes any issue as its child, from the default branch, asking neither the tracker nor git', async () => {
+	const {open, links, asked} = await opening({
+		lineage: UNAVAILABLE,
+		gitFails: 'symbolic-ref',
+	});
+	const child = {kind: 'child', parent: 'ops', baseBranch: null} as const;
+	expect(await open({opener: AS_OPS, parent: OPS})).toStrictEqual(child);
+	expect(links()).toStrictEqual([{key: CHILD, parent: 'ops', kind: 'partner'}]);
+	expect(asked).toStrictEqual([]);
+	expect(idowOpenFlags(child).base).toBeUndefined();
+	// Reopened with no parent named, it is still the partner's.
+	expect(await open()).toStrictEqual(child);
+});
+
+test('a description under a partner agent is a child for idow to record once its issue is filed', async () => {
+	const {deps, links, asked} = await opening({lineage: UNAVAILABLE});
+	const describe = async (opener: Caller, lineCook = false) =>
+		decideOpen(
+			{opener, issueKey: null, parent: OPS, lineCook, sousChefEnabled: true},
+			deps,
+		);
+	const toFile = {kind: 'child-to-file', parent: 'ops'} as const;
+	expect(await describe(AS_OPS)).toStrictEqual(toFile);
+	expect(await describe({kind: 'user'})).toStrictEqual(toFile);
+	expect(idowOpenFlags(toFile)).toStrictEqual({
+		base: undefined,
+		partnerParent: 'ops',
+		lineCook: false,
+	});
+	expect(await describe({kind: 'space', key: PARENT})).toStrictEqual({
+		kind: 'refused',
+		reason: {kind: 'child', parent: 'ops', reason: {kind: 'not-own-space'}},
+	});
+	expect(await describe(AS_OPS, true)).toStrictEqual({
+		kind: 'refused',
+		reason: {kind: 'line-cook', reason: 'child'},
+	});
+	expect(links()).toStrictEqual([]);
+	expect(asked).toStrictEqual([]);
+});
+
 const refusedAs = (reason: ChildOpenRefusal): OpenDecision => ({
 	kind: 'refused',
 	reason: {kind: 'child', parent: PARENT, reason},
@@ -1418,7 +1525,7 @@ test("a child opens from the branch checked out in its parent's worktree, and th
 		baseBranch: 'sd-epic',
 	});
 	expect(links()).toStrictEqual([
-		{key: CHILD, parent: PARENT, baseBranch: 'sd-epic'},
+		{key: CHILD, parent: PARENT, kind: 'space', baseBranch: 'sd-epic'},
 	]);
 });
 
@@ -1428,7 +1535,12 @@ test('a child already linked reopens on its recorded base, whatever its parent h
 		parentBranch: 'sd-epic-2',
 		branches: [CHILD],
 	});
-	const link = {key: CHILD, parent: PARENT, baseBranch: 'sd-epic'};
+	const link: SpaceParent = {
+		key: CHILD,
+		parent: PARENT,
+		kind: 'space',
+		baseBranch: 'sd-epic',
+	};
 	await state.daos.spaceParents.record(link);
 	await recordIdentities(state, [CHILD]);
 	expect(await open({parent: PARENT})).toStrictEqual({
@@ -1446,6 +1558,7 @@ test('a child already linked opens under its parent without the tracker, and und
 	await state.daos.spaceParents.record({
 		key: CHILD,
 		parent: PARENT,
+		kind: 'space',
 		baseBranch: 'sd-epic',
 	});
 	expect(await open({parent: PARENT})).toStrictEqual({
@@ -1545,6 +1658,7 @@ test('a line cook cannot have a parent, named with it or recorded before', async
 	await state.daos.spaceParents.record({
 		key: CHILD,
 		parent: PARENT,
+		kind: 'space',
 		baseBranch: 'sd-epic',
 	});
 	expect(await open({lineCook: true})).toStrictEqual(refused);
@@ -1558,7 +1672,12 @@ test("a recorded child opened with no parent named is still its parent's child, 
 		lineage: EPIC,
 		parentBranch: 'sd-epic-2',
 	});
-	const link = {key: CHILD, parent: PARENT, baseBranch: 'sd-epic'};
+	const link: SpaceParent = {
+		key: CHILD,
+		parent: PARENT,
+		kind: 'space',
+		baseBranch: 'sd-epic',
+	};
 	await state.daos.spaceParents.record(link);
 	const child: OpenDecision = {
 		kind: 'child',
@@ -1585,7 +1704,7 @@ test('stores that cannot be read are never read as no parent links', async () =>
 			{
 				opener: {kind: 'user'},
 				issueKey: CHILD,
-				parent: PARENT,
+				parent: {key: PARENT, kind: 'space'},
 				lineCook: false,
 				sousChefEnabled: false,
 			},
@@ -1644,6 +1763,7 @@ test('main, a child space and a key with no space are never marked', async () =>
 	await state.daos.spaceParents.record({
 		key: CHILD,
 		parent: PARENT,
+		kind: 'space',
 		baseBranch: 'sd-epic',
 	});
 

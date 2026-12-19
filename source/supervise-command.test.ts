@@ -2282,7 +2282,12 @@ async function kitchen(
 		spaces: Object.keys(screens).filter(key => key !== 'main'),
 	});
 	for (const [key, parent] of Object.entries(links))
-		await daos.spaceParents.record({key, parent, baseBranch: parent});
+		await daos.spaceParents.record({
+			key,
+			parent,
+			kind: 'space',
+			baseBranch: parent,
+		});
 	const pressed: string[][] = [];
 	const spawned: string[] = [];
 	let ids = 0;

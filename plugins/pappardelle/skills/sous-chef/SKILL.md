@@ -164,7 +164,7 @@ A partner has no number: call it by its name ("trotbot"). Every space tool takes
 - `space_watch` covers the running partners. Relay a partner's prompt or question as in Relaying a Space's Question
 - Never nudge a partner for sitting idle: idle is where it waits for its next message
 - Never close a partner. `space_open` with a partner's name only starts a `launched` partner that isn't running. An `attached` partner runs outside Pappardelle: say it's down and leave it to the chef
-- A partner opens spaces of its own with `space_open` for task-level work. They are spaces like any other on the board
+- A partner opens spaces of its own with `space_open` for task-level work. They are spaces like any other on the board, unless it opened them as its child spaces: those are the partner's to answer (Line Cooks and Child Spaces)
 
 ## Relaying a Space's Question
 
@@ -259,6 +259,8 @@ The chef may answer a space's prompt or question in the space itself instead of 
 ## Line Cooks and Child Spaces
 
 A space can run a station of its own. A parent space opens a child space for each child issue of its issue, each on a branch that starts from the parent's, and supervises them itself. An epic's space does this as a line cook: its agent runs /line-cook, agrees the scope with the chef, opens the child spaces and merges their work into its branch. In `spaces_list` a child's `parent` is its parent's key, and the rail lists it in a tree under the parent.
+
+A partner agent can be a parent too. Its children take any issue, start from the default branch and ship their own PRs, and `parent` is the partner's name. A partner is never closed, so its children never fall to you.
 
 You deal with a child space only through its parent:
 

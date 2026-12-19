@@ -19,6 +19,7 @@ import {
 	type WorkspaceAwareness,
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
+import type {SpaceParent} from './space-parents.ts';
 import {wakeNote} from './supervisor-wake.ts';
 import type {CliCall} from './mcp-tools.ts';
 import {wakeLockPath} from './tui-marker.ts';
@@ -549,6 +550,9 @@ test('a partner agent is told who it is and where task work goes, within the lim
 	);
 	expect(text).toMatch(/no worktree, issue or PR/);
 	expect(text).toMatch(/`space_open` with a description/);
+	expect(text).toMatch(
+		/With your name as `parent` it is your child space: see \/line-cook\./,
+	);
 	expect(text).toMatch(/Update `repo-sous-chef` with SendMessage/);
 	expect(text).toMatch(/companion_run/);
 	expect(text).not.toMatch(/You are in Pappardelle space/);
@@ -560,6 +564,13 @@ test('a partner agent is told who it is and where task work goes, within the lim
 			sousChef: true,
 			mainTakesSendMessage: true,
 			partner: {name: 'a-long-partner-name-here', description: 'x'.repeat(120)},
+		}).length,
+	).toBeLessThan(3000);
+	expect(
+		workspaceInstructions('trotbot', 'a-long-repository-name', {
+			sousChef: true,
+			partner: {name: 'a-long-partner-name-here', description: 'x'.repeat(120)},
+			caller: 'other',
 		}).length,
 	).toBeLessThan(3000);
 });
@@ -614,9 +625,10 @@ function spaceWake(
 	return {wake, loop, changed: () => changed()};
 }
 
-const link = (key: string, parent: string) => ({
+const link = (key: string, parent: string): SpaceParent => ({
 	key,
 	parent,
+	kind: 'space',
 	baseBranch: parent,
 });
 

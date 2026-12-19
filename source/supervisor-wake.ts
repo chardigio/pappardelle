@@ -25,7 +25,7 @@ import {unwrapped} from './pending-prompt.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
 import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
-import {stationOf, supervisorOf, type Stations} from './station.ts';
+import {parentOf, supervisorOf, type Stations} from './station.ts';
 
 const TARGETS = targetStates(['blocked', 'idle'])!;
 const WAITS_ON_A_PERSON = targetStates(['blocked'])!;
@@ -336,9 +336,12 @@ export async function wakeSupervisor(
 			continue;
 		}
 
-		const parents = [...stations.open].filter(
-			key => stationOf(stations, key).length > 0,
-		);
+		// A partner agent is a parent too, and it is in no registry.
+		const parents = [
+			...new Set(
+				[...stations.open].flatMap(key => parentOf(stations, key) ?? []),
+			),
+		];
 		const locked = await Promise.all(
 			parents.map(async key => deps.wakeLockHeld(key)),
 		);

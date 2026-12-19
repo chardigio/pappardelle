@@ -465,13 +465,14 @@ export function describeChildOpened({
 	parentWoken,
 }: {
 	parent: string;
-	child: string;
+	/** Null for a space whose issue was filed by this open: the output above names its key. */
+	child: string | null;
 	parentWoken: boolean;
 }): string {
 	const woken = parentWoken
-		? ` Pappardelle sends ${parent} a note when ${child} blocks, goes idle or closes, so it runs nothing in the background to watch it.`
+		? ` Pappardelle sends ${parent} a note when ${child ?? 'it'} blocks, goes idle or closes, so it runs nothing in the background to watch it.`
 		: '';
-	return `${child} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /line-cook have the routine`;
+	return `${child ?? 'The new space'} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /line-cook have the routine`;
 }
 
 const supervisorName = (key: string) =>

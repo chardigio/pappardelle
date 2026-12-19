@@ -4,7 +4,7 @@
 #
 # A command-line tool that sets up a development workspace.
 #
-# Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--base <branch>] [--line-cook] [--issue-key <key>] <input>
+# Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--base <branch>] [--line-cook] [--partner-parent <name>] [--issue-key <key>] <input>
 #   Input can be:
 #     - Issue key:   idow STA-123 | idow 123
 #     - Linear URL:  idow https://linear.app/stardust-labs/issue/STA-123
@@ -99,7 +99,7 @@ run_command() {
 
 # Handle help flag
 if [[ "$1" == "--help" || "$1" == "-h" ]]; then
-    echo "Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--base <branch>] [--line-cook] [--issue-key <key>] <input>"
+    echo "Usage: idow [--resume] [--open] [--profile <name>] [--agent-profile <name>] [--base <branch>] [--line-cook] [--partner-parent <name>] [--issue-key <key>] <input>"
     echo ""
     echo "Input can be:"
     echo "  Issue key:   idow STA-123 | idow 123"
@@ -114,6 +114,7 @@ if [[ "$1" == "--help" || "$1" == "-h" ]]; then
     echo "                    Launch this agent profile instead of the space's last-run or the profile's; the space keeps it"
     echo "  --base <branch>   Start a new space's branch from this local branch instead of origin's default"
     echo "  --line-cook       Mark the space a line cook"
+    echo "  --partner-parent <name>  Record the space as this partner agent's child space"
     echo "  --issue-key <key> Use this issue key verbatim, skipping input-type detection"
     exit 0
 fi
@@ -607,6 +608,18 @@ if [[ "$1" == "--line-cook" ]]; then
     shift
 fi
 
+# A description opened under a partner agent has no key for Pappardelle to
+# record the link under until the issue is filed here.
+PARTNER_PARENT=""
+if [[ "$1" == "--partner-parent" ]]; then
+    PARTNER_PARENT="$2"
+    if [[ -z "$PARTNER_PARENT" ]]; then
+        echo "Error: --partner-parent needs a partner agent's name" >&2
+        exit 1
+    fi
+    shift 2
+fi
+
 # A beads ID is a content hash, so `myproj-a1b2` and the description `fix-crash`
 # are the same shape. Callers that already hold a resolved key say so rather than
 # leaving the detection below to guess.
@@ -946,6 +959,9 @@ if [[ "$FRESH_WORKSPACE" == true ]]; then
 fi
 if [[ "$LINE_COOK" == true ]]; then
     STATE_ARGS+=(--line-cook)
+fi
+if [[ -n "$PARTNER_PARENT" ]]; then
+    STATE_ARGS+=(--partner-parent "$PARTNER_PARENT")
 fi
 # The sessions are named and found through the stores, so a space they don't
 # know can't be started. There is nothing to undo yet.

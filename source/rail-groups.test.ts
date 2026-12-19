@@ -43,7 +43,8 @@ const defaults = railGroupsFromConfig();
 
 function placed(name: string, place: StationPlace): string {
 	if (place.kind === 'parent') return `  ${name} +${place.children}`;
-	if (place.kind === 'child') return `    ${place.isLast ? '└' : '├'} ${name}`;
+	if (place.kind === 'child')
+		return `    ${place.isLast ? '└' : '├'} ${place.keyLabel}`;
 	return `  ${name}`;
 }
 
@@ -211,8 +212,8 @@ test('children are listed under their parent, in its group whatever their own st
 		'  main',
 		'# In Progress (3)',
 		'  STE-20 +2',
-		'    ├ STE-12',
-		'    └ STE-8',
+		'    ├ 12',
+		'    └ 8',
 		'# In Review (1)',
 		'  STE-15',
 		'# Done (1)',
@@ -232,8 +233,8 @@ test('a child moves with its parent when the parent changes group', () => {
 		'  main',
 		'# In Review (4)',
 		'  STE-20 +2',
-		'    ├ STE-12',
-		'    └ STE-8',
+		'    ├ 12',
+		'    └ 8',
 		'  STE-15',
 		'# Done (1)',
 		'  STE-5',
@@ -259,11 +260,69 @@ test('the flat rail lists children under their parent too', () => {
 	expect(shape(flatRailRows(station))).toStrictEqual([
 		'  main',
 		'  STE-20 +2',
-		'    ├ STE-12',
-		'    └ STE-8',
+		'    ├ 12',
+		'    └ 8',
 		'  STE-15',
 		'  STE-5',
 	]);
+});
+
+// The partner agent ops leads a station too: STE-30 and STE-9 are under it.
+const ops: SpaceData = {name: 'ops', worktreePath: '/r', isPartnerAgent: true};
+const partnerStation = [
+	main,
+	ops,
+	issueSpace('STE-30', 'In Progress', 'started', {parent: 'ops'}),
+	...station.slice(1),
+	issueSpace('STE-9', 'Done', 'completed', {parent: 'ops'}),
+];
+const underOps = ['  main', '  ops +2', '    ├ STE-30', '    └ STE-9'];
+
+test("a partner agent's children are listed under it above the groups, by their whole keys, and count toward no group", () => {
+	expect(
+		shape(buildRailRows({displaySpaces: partnerStation, groups: defaults})),
+	).toStrictEqual([
+		...underOps,
+		'# In Progress (3)',
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'# In Review (1)',
+		'  STE-15',
+		'# Done (1)',
+		'  STE-5',
+	]);
+	expect(shape(flatRailRows(partnerStation))).toStrictEqual([
+		...underOps,
+		'  STE-20 +2',
+		'    ├ 12',
+		'    └ 8',
+		'  STE-15',
+		'  STE-5',
+	]);
+});
+
+test("the workspace box takes a partner agent's children with it, and no other child", () => {
+	for (const rows of [
+		buildRailRows({displaySpaces: partnerStation, groups: defaults}),
+		buildRailRows({
+			displaySpaces: partnerStation,
+			groups: defaults,
+			headers: false,
+		}),
+		flatRailRows(partnerStation),
+	]) {
+		const {agents, spaces: rest} = splitAgentRows(rows);
+		expect(shape(agents)).toStrictEqual(underOps);
+		expect(shape(rest)).toContain('    ├ 12');
+	}
+});
+
+test('a child of a partner agent the rail no longer lists is a top-level row in its own group', () => {
+	const gone = partnerStation.filter(space => space !== ops);
+	expect(
+		shape(buildRailRows({displaySpaces: gone, groups: defaults})).slice(0, 3),
+	).toStrictEqual(['  main', '# In Progress (4)', '  STE-30']);
 });
 
 test("nestStations keeps the incoming order of parents and of each parent's children", () => {
@@ -273,8 +332,8 @@ test("nestStations keeps the incoming order of parents and of each parent's chil
 		),
 	).toStrictEqual([
 		'  STE-20 +2',
-		'    ├ STE-12',
-		'    └ STE-8',
+		'    ├ 12',
+		'    └ 8',
 		'  STE-15',
 		'  STE-5',
 	]);
@@ -386,8 +445,8 @@ test('a child is one line in a two-line rail, and its parent is not', () => {
 		'main: 1',
 		'# In Progress (3): 1',
 		'STE-20 +2: 2',
-		'├ STE-12: 1',
-		'└ STE-8: 1',
+		'├ 12: 1',
+		'└ 8: 1',
 		'# In Review (1): 1',
 		'STE-15: 2',
 		'# Done (1): 1',

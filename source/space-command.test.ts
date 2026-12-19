@@ -365,6 +365,7 @@ storeTest(
 		await state.daos.spaceParents.record({
 			key: 'STA-2',
 			parent: 'STA-1',
+			kind: 'space',
 			baseBranch: 'STA-1',
 		});
 		const parent = async (key: string) => {
@@ -387,6 +388,7 @@ storeTest(
 			await state.daos.spaceParents.record({
 				key,
 				parent: 'STA-1',
+				kind: 'space',
 				baseBranch: 'STA-1',
 			});
 		const {spaceParents} = state.daos;
@@ -448,6 +450,7 @@ storeTest(
 		await state.daos.spaceParents.record({
 			key: 'STA-2',
 			parent: 'STA-1',
+			kind: 'space',
 			baseBranch: 'STA-1',
 		});
 		const sousChefMode = valid({sous_chef: {enabled: true}});

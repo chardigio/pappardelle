@@ -383,6 +383,7 @@ test('what the stores remember of a launch includes the line-cook mark and the p
 	await state.daos.spaceParents.record({
 		key: 'K-2',
 		parent: 'K-1',
+		kind: 'space',
 		baseBranch: 'sd-epic',
 	});
 

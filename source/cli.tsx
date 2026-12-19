@@ -102,6 +102,7 @@ import {isSuperviseVerb} from './supervise-args.ts';
 import {
 	confirmNewIssue,
 	decideOpen,
+	type NamedParent,
 	defaultConfirmNewIssueDeps,
 	idowOpenFlags,
 	markLineCook,
@@ -398,7 +399,7 @@ async function main(): Promise<number> {
 	// A child space opens an issue that is already a child of its parent's in the
 	// tracker, so there has to be one to check.
 	const parentNeedsIssueKey =
-		'--parent needs an issue key: pappardelle --parent <space-key> <issue-key>';
+		'--parent needs an issue key: pappardelle --parent <space-key> <issue-key>. Only a partner agent takes a description';
 	if (cli.flags.parent?.trim() === '') {
 		console.error(
 			'--parent needs a space key: pappardelle --parent <space-key> <issue-key>',
@@ -845,7 +846,17 @@ async function main(): Promise<number> {
 		);
 		const finalPrompt = normalizedIssueKey ?? prompt;
 
-		if (cli.flags.parent !== undefined && normalizedIssueKey === null) {
+		const parentKey =
+			cli.flags.parent === undefined
+				? null
+				: await resolveCliSpaceKey(cli.flags.parent);
+		const partnerParent =
+			parentKey !== null && findPartnerAgent(config, parentKey)
+				? ({key: parentKey, kind: 'partner'} as const)
+				: null;
+		// A partner agent has no issue for the child's to be under, so it alone
+		// takes a description.
+		if (parentKey !== null && !partnerParent && normalizedIssueKey === null) {
 			console.error(parentNeedsIssueKey);
 			return 2;
 		}
@@ -861,15 +872,14 @@ async function main(): Promise<number> {
 		}
 
 		const caller = callerFromEnv(process.env);
-		const parent =
-			cli.flags.parent === undefined
-				? null
-				: await resolveCliSpaceKey(cli.flags.parent);
+		const parent: NamedParent | null =
+			partnerParent ??
+			(parentKey === null ? null : {key: parentKey, kind: 'space'});
 		const decision = await decideOpen(
 			{
 				opener: caller,
 				...(normalizedIssueKey === null
-					? {issueKey: null, parent: null}
+					? {issueKey: null, parent: partnerParent}
 					: {issueKey: normalizedIssueKey, parent}),
 				lineCook: cli.flags.lineCook === true,
 				sousChefEnabled: config?.sous_chef?.enabled === true,
@@ -943,13 +953,17 @@ async function main(): Promise<number> {
 
 		// The opener is told what it took on by naming the parent. A recorded
 		// child opened with none named puts nothing new on anyone.
-		if (status === 0 && decision.kind === 'child' && parent !== null) {
+		if (
+			status === 0 &&
+			parent !== null &&
+			(decision.kind === 'child' || decision.kind === 'child-to-file')
+		) {
 			console.log(
 				describeChildOpened({
-					parent,
-					child: finalPrompt,
+					parent: parent.key,
+					child: decision.kind === 'child' ? finalPrompt : null,
 					parentWoken: await pidLockHeld(
-						wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, parent),
+						wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, parent.key),
 					),
 				}),
 			);

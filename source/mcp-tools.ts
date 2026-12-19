@@ -663,7 +663,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_open',
 		description:
-			"Open a space, or reopen one whose session is gone, and save it on the board. An issue key opens or resumes that issue. A description files a new issue, and the output names its key: never rerun one, since a rerun files a duplicate. With parent, the issue opens as a child space: its branch starts from the parent's, and the parent alone answers its prompts. A failure means the open was refused, or setup or registration failed; if setup finished, the worktree may exist without showing on the board. A partner agent's name starts that partner if Pappardelle launches it, and files nothing; a partner on its own tmux server is never started here",
+			"Open a space, or reopen one whose session is gone, and save it on the board. An issue key opens or resumes that issue. A description files a new issue, and the output names its key: never rerun one, since a rerun files a duplicate. With parent, the issue opens as a child space: its branch starts from the parent's, or from the default branch under a partner agent, and the parent alone answers its prompts. A failure means the open was refused, or setup or registration failed; if setup finished, the worktree may exist without showing on the board. A partner agent's name starts that partner if Pappardelle launches it, and files nothing; a partner on its own tmux server is never started here",
 		inputSchema: {
 			input: z
 				.string()
@@ -704,7 +704,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.string()
 				.optional()
 				.describe(
-					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker",
+					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker. A partner agent has no issue, so under one input is any issue key or a description",
 				),
 			line_cook: z
 				.boolean()

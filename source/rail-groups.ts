@@ -32,7 +32,7 @@ export type RailAttention = 'approval' | 'question';
 export type StationPlace =
 	| {kind: 'alone'}
 	| {kind: 'parent'; children: number}
-	| {kind: 'child'; parent: string; isLast: boolean};
+	| {kind: 'child'; keyLabel: string; isLast: boolean};
 
 export type RailRow =
 	| {kind: 'header'; group: RailGroup; count: number}
@@ -134,7 +134,11 @@ export function nestStations(spaces: readonly SpaceData[]): StationRow[] {
 					space: child,
 					place: {
 						kind: 'child' as const,
-						parent: space.name,
+						// A partner agent's name is no issue key, so it says nothing
+						// of its child's.
+						keyLabel: isAgentSpace(space)
+							? child.name
+							: childKeyLabel(child.name, space.name),
 						isLast: index === children.length - 1,
 					},
 				})),
@@ -164,13 +168,20 @@ function spaceRows(rows: readonly StationRow[]): RailRow[] {
 	);
 }
 
-/** The ungrouped rail: agent spaces, then the display list by station. */
+/**
+ * The ungrouped rail: agent spaces, each partner agent with its child spaces
+ * under it, then the rest of the display list by station.
+ */
 export function flatRailRows(displaySpaces: readonly SpaceData[]): RailRow[] {
-	const agents = displaySpaces.filter(space => isAgentSpace(space));
-	const workspaces = displaySpaces.filter(space => !isAgentSpace(space));
+	const agentNames = new Set(
+		displaySpaces.filter(space => isAgentSpace(space)).map(space => space.name),
+	);
+	const leads = (space: SpaceData) =>
+		isAgentSpace(space) ||
+		(space.parent !== undefined && agentNames.has(space.parent));
 	return [
-		...spaceRows(unnested(agents)),
-		...spaceRows(nestStations(workspaces)),
+		...spaceRows(nestStations(displaySpaces.filter(space => leads(space)))),
+		...spaceRows(nestStations(displaySpaces.filter(space => !leads(space)))),
 	];
 }
 
@@ -188,7 +199,7 @@ export function searchRailRows(matches: readonly SpaceData[]): RailRow[] {
  * has no status yet; it shows at the top of the first group. The narrow layout
  * has too few rows to spare for headers, so it keeps the group order without
  * them. A child is listed under its parent, in the parent's group whatever its
- * own status.
+ * own status, and a partner agent's child under the partner, above the groups.
  */
 export function buildRailRows(options: {
 	displaySpaces: readonly SpaceData[];
@@ -235,19 +246,27 @@ export function buildRailRows(options: {
 		groupRows.push(...spaceRows(nestStations(spaces)));
 	}
 
-	return [...spaceRows(unnested(agents)), ...groupRows];
+	return [...spaceRows(nestStations(agents)), ...groupRows];
 }
 
 /**
- * The leading agent rows, which the workspace box draws, and the rows after
- * them, which the rail box draws. Navigation keeps walking the rows as one list.
+ * The leading agent rows with the partner agents' children, which the
+ * workspace box draws, and the rows after them, which the rail box draws.
+ * Navigation keeps walking the rows as one list.
  */
 export function splitAgentRows(rows: readonly RailRow[]): {
 	agents: RailRow[];
 	spaces: RailRow[];
 } {
+	// A child's row only ever follows its parent's, so one in the leading run
+	// is a partner's.
 	const firstSpace = rows.findIndex(
-		row => !(isSpaceRow(row) && isAgentSpace(row.space)),
+		row =>
+			!(
+				isSpaceRow(row) &&
+				(isAgentSpace(row.space) ||
+					(row.kind === 'space' && row.place.kind === 'child'))
+			),
 	);
 	const split = firstSpace === -1 ? rows.length : firstSpace;
 	return {agents: rows.slice(0, split), spaces: rows.slice(split)};

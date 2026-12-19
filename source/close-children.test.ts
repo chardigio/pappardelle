@@ -24,7 +24,10 @@ function kitchen(phases: {open?: string[]; starting?: string[]}): Stations {
 		open: new Set(['EPIC-1', 'EPIC-2', 'OTHER-1', ...(phases.open ?? [])]),
 		starting: new Set(phases.starting),
 		parents: new Map(
-			links.map(([key, parent]) => [key, {key, parent, baseBranch: parent}]),
+			links.map(([key, parent]) => [
+				key,
+				{key, parent, kind: 'space', baseBranch: parent},
+			]),
 		),
 	};
 }

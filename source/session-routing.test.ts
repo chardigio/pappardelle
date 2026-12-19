@@ -200,6 +200,20 @@ test('buildNewSessionArgs puts --base then --line-cook after --agent-profile, wh
 	expect(
 		buildNewSessionArgs('STA-500', {base: 'sd-epic', inputIsIssueKey: true}),
 	).toStrictEqual(['--base', 'sd-epic', '--issue-key', 'STA-500']);
+	// idow reads --partner-parent after --line-cook.
+	expect(
+		buildNewSessionArgs('fix auth bug', {
+			agentProfileName: 'codex',
+			partnerParent: 'ops',
+			inputIsIssueKey: false,
+		}),
+	).toStrictEqual([
+		'--agent-profile',
+		'codex',
+		'--partner-parent',
+		'ops',
+		'fix auth bug',
+	]);
 });
 
 // ============================================================================

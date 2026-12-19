@@ -211,7 +211,7 @@ test("a child's row hangs off the tree, fills its width and ends in its rail ico
 			row: space,
 			width,
 			isSelected,
-			place: {kind: 'child', parent: 'STA-1', isLast},
+			place: {kind: 'child', keyLabel: space.name, isLast},
 		});
 		const line = text(spans!);
 		const label = `${width} selected=${isSelected} last=${isLast}: ${line}`;
@@ -222,7 +222,7 @@ test("a child's row hangs off the tree, fills its width and ends in its rail ico
 	}
 });
 
-test("a child's key that extends its parent's shows what it adds, and no child key is bold", async () => {
+test("a child's row shows the key label of its place, and no child key is bold", async () => {
 	const isBold = (
 		spans: Array<{text: string; attributes: number}>,
 		key: string,
@@ -235,25 +235,18 @@ test("a child's key that extends its parent's shows what it adds, and no child k
 	const [extending] = await rowSpans({
 		row: child,
 		width: 60,
-		place: {kind: 'child', parent: ISSUE_KEY, isLast: false},
+		place: {kind: 'child', keyLabel: '.2', isLast: false},
 	});
 	expect(text(extending!)).toContain(' ├─🍝 ● .2 Workspace');
 	expect(isBold(extending!, '.2')).toBe(false);
 
-	const [other] = await rowSpans({
+	const [whole] = await rowSpans({
 		row: child,
 		width: 60,
-		place: {kind: 'child', parent: 'STA-1', isLast: false},
+		place: {kind: 'child', keyLabel: child.name, isLast: false},
 	});
-	expect(text(other!)).toContain(` ├─🍝 ● ${ISSUE_KEY}.2 Workspace`);
-	expect(isBold(other!, ISSUE_KEY)).toBe(false);
-
-	const [sibling] = await rowSpans({
-		row: child,
-		width: 60,
-		place: {kind: 'child', parent: 'pappardelle-zzz', isLast: false},
-	});
-	expect(text(sibling!)).toContain(' ├─🍝 ● akv.2 Workspace');
+	expect(text(whole!)).toContain(` ├─🍝 ● ${ISSUE_KEY}.2 Workspace`);
+	expect(isBold(whole!, ISSUE_KEY)).toBe(false);
 
 	const [alone] = await rowSpans({row: child, width: 60});
 	expect(isBold(alone!, ISSUE_KEY)).toBe(true);

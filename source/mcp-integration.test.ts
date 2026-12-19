@@ -195,6 +195,7 @@ test('a child space is told to report to its parent, and can never be a line coo
 	await daos.spaceParents.record({
 		key: 'KEY-2',
 		parent: 'KEY-1',
+		kind: 'space',
 		baseBranch: 'KEY-1',
 	});
 

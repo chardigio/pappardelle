@@ -89,7 +89,8 @@ const verbs: Record<string, Verb> = {
 	 * `--profile <name>` is the profile the space was created or reopened with,
 	 * `--title=<title>` is the issue's title as idow read it from the tracker,
 	 * `--fresh` says the space's key has no earlier conversation to resume,
-	 * and `--line-cook` marks the space a line cook.
+	 * `--line-cook` marks the space a line cook, and `--partner-parent <name>`
+	 * records it as that partner agent's child space.
 	 */
 	async 'prepare-space'(args) {
 		const {values, positionals} = parseArgs({
@@ -107,6 +108,7 @@ const verbs: Record<string, Verb> = {
 				title: {type: 'string'},
 				fresh: {type: 'boolean'},
 				'line-cook': {type: 'boolean'},
+				'partner-parent': {type: 'string'},
 			},
 		});
 		const [key] = positionals;
@@ -134,6 +136,14 @@ const verbs: Record<string, Verb> = {
 			mainIdentity({repo, mainRoot, env: process.env}),
 		);
 
+		// Before the registry lists the key, so the rail never shows it as a
+		// space of its own.
+		if (values['partner-parent'])
+			await daos.spaceParents.record({
+				key,
+				parent: values['partner-parent'],
+				kind: 'partner',
+			});
 		if (values.register) await daos.registry.reserveStart(key, owner);
 		if (values.open) await daos.registry.add(key);
 

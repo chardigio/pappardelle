@@ -51,13 +51,13 @@ pappardelle schedule STE-20 --after-limit
 
 `space get` reads from Pappardelle's stores (`PAPPARDELLE_SPACE`, else the worktree or main checkout holding cwd) so scripts never have to construct session names or worktree paths from issue keys. Run `pappardelle space --help` and `pappardelle companion --help` for all options.
 
-Partner agents configured under `agents:` in `.pappardelle.yml` appear under `partners` in `spaces_list` and use their name as the space key across `space_read`, `space_state`, `space_watch`, `space_answer`, and `space_send`. `space_open` starts a launched partner without filing an issue, `space_close` refuses partners, and partners wake the sous-chef only when blocked on a person (never for sitting idle). See [Partner agents](../pappardelle-config.md#partner-agents) for configuration details.
+Partner agents configured under `agents:` in `.pappardelle.yml` appear under `partners` in `spaces_list` and use their name as the space key across `space_read`, `space_state`, `space_watch`, `space_answer`, and `space_send`. `space_open` starts a launched partner without filing an issue, a partner can open [child spaces](#child-spaces-and-line-cooks) under its own name, `space_close` refuses partners, and partners wake the sous-chef only when blocked on a person (never for sitting idle). See [Partner agents](../pappardelle-config.md#partner-agents) for configuration details.
 
 ## Child spaces and line cooks
 
 A space can open child spaces and supervise them itself, the way the sous-chef supervises the repo's spaces. `pappardelle --parent STE-20 STE-21` opens STE-21 as a child space of STE-20:
 
-- STE-21 has to be a child of STE-20's issue in the tracker, and STE-20 has to be open. `--parent` takes an issue key, never a description
+- STE-21 has to be a child of STE-20's issue in the tracker, and STE-20 has to be open. `--parent` takes an issue key, never a description, unless the parent is a partner agent (below)
 - An agent names only its own space as the parent. You and the sous-chef can name any space
 - The child's branch starts from the local tip of the branch checked out in the parent's worktree, and `pappardelle spaces` counts its commits against that branch. A branch that already has the child's name is never reset: the open is refused
 - A child stays its parent's child. Opened again, with or without `--parent`, it keeps the base branch recorded at its first open, and the tracker is not asked again. Once that branch is gone, a new branch for it starts from the default branch
@@ -67,6 +67,14 @@ A space can open child spaces and supervise them itself, the way the sous-chef s
 - `pappardelle watch` with no keys covers the caller's station: a parent's open children, or for the main checkout every space with no open parent
 - A parent refuses to close while it has open or starting children. `pappardelle close` names them, and the TUI lists them and closes them all on confirm, leaving their issue states alone
 - The rail draws each station as a tree, in the parent's status group. The parent's row shows how many children are open (`+3`), and each child takes one line under it, its key cut to what the parent's doesn't say: `.1` for `epic.1`, `501` for `RXAI-501` under `RXAI-488`. `pappardelle spaces --json` gives each child's `parent`
+
+A [partner agent](../pappardelle-config.md#partner-agents) runs a station the same way, with `pappardelle --parent reviewer STE-30` or `space_open` with `parent` set to its own name:
+
+- A partner has no issue, so any issue key opens under it. So does a description, which files the issue first
+- The child's branch starts from the default branch, like any other space's, and it ships its own PR
+- A partner is never closed, so its children never fall under the sous-chef. Pappardelle wakes it for them as it wakes any parent, and the note goes to the sous-chef to pass on when it can't
+- The rail lists a partner's children under its row at the top, each on one line with its whole key
+- It follows the Running the Station section of `/line-cook`. It writes no brief and merges nothing
 
 A line cook is a space whose agent coordinates an epic end to end with the [`/line-cook` skill](../plugins/pappardelle/skills/line-cook/SKILL.md). It agrees the outcome, the child issues, their order and the delivery with you, records that brief as a comment on the epic, opens a child space per child issue, and merges their work into its branch with git and `gh`. The PR from its branch to main waits for your word.
 

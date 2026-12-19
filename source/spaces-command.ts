@@ -22,7 +22,7 @@ import {resolveAgentProfileName, type PappardelleConfig} from './config.ts';
 import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
-import type {SpaceParentDao} from './space-parents.ts';
+import {baseBranchOf, type SpaceParentDao} from './space-parents.ts';
 import {readStations} from './space-parents-sqlite.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import {
@@ -427,7 +427,8 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 			entry.prUrl = prUrl;
 			// A child's branch started from its parent's, so against the default
 			// branch the parent's commits would count as the child's.
-			const base = stations.parents.get(name)?.baseBranch;
+			const link = stations.parents.get(name);
+			const base = (link && baseBranchOf(link)) ?? undefined;
 			entry.git =
 				worktree && (await pathExists(worktree))
 					? await deps.gitSummary(worktree, base).catch(() => null)

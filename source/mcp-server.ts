@@ -83,14 +83,18 @@ const sousChefRoutine = (wakes: boolean, claude: boolean) =>
 			: ' Nothing wakes you between turns: start each turn by calling `space_watch` with the cursor from your last one and a `timeout_seconds` of 1.') +
 	' Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. `spaces_list` also lists the partner agents, permanent agents beside you with no issue: reach them by name, relay their prompts, but never open, close or nudge them, since idle is where they wait for work. The /sous-chef skill has the full kitchen routine.';
 
-/** A partner agent's own instructions, in place of a space's. */
+/**
+ * A partner agent's own instructions, in place of a space's. They sit just
+ * under the length Claude Code truncates at, so the open's own output says
+ * what a child space asks of its parent.
+ */
 function partnerInstructions(
 	partner: {name: string; description?: string},
 	repoName: string | undefined,
 	messaging: string,
 ): string {
 	const role = partner.description ? `: ${partner.description}` : '';
-	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task-level work, call \`space_open\` with a description: that agent does it.
+	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task-level work, call \`space_open\` with a description: that agent does it. With your name as \`parent\` it is your child space: see /line-cook.
 
 ${messaging}
 

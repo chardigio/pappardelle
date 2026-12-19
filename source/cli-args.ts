@@ -98,7 +98,8 @@ export const CLI_HELP = `
                         branch starts from the parent's, and the parent alone
                         answers its prompts. The issue must be a child of the
                         parent's issue in the tracker. A space names only
-                        itself
+                        itself. Under a partner agent, any issue key or a
+                        description opens, from the default branch
     --line-cook         Mark the space a line cook, whose agent coordinates
                         its issue through child spaces. An epic first opened
                         in sous-chef mode is one without it

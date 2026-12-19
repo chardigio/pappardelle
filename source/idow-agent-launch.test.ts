@@ -251,6 +251,7 @@ test("idow writes agy's rules for what the space is: a line cook its skill, a ch
 	await daos.spaceParents.record({
 		key: 'test-abc',
 		parent: 'test-par',
+		kind: 'space',
 		baseBranch: 'test-par',
 	});
 
@@ -260,6 +261,36 @@ test("idow writes agy's rules for what the space is: a line cook its skill, a ch
 
 	await fixture.run({lineCook: true});
 	expect(rules()).toContain('follow /line-cook');
+});
+
+// The issue a description files has no key until idow creates it, so idow
+// records the link, before the agent that reports to the partner launches.
+test("a description opened under a partner agent is the partner's child from its first launch", async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			workspace_aware_agents: true,
+			agent_profile: 'agy',
+			agent_profiles: {agy: {command: 'agy'}},
+		}),
+	);
+	const worktree = path.join(fixture.home, '.worktrees/main checkout/test-abc');
+	fs.mkdirSync(worktree, {recursive: true});
+
+	await fixture.run({partnerParent: 'ops', input: 'Build the billing export'});
+
+	const {daos} = await idowState(fixture);
+	expect(daos.spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [{key: 'test-abc', parent: 'ops', kind: 'partner'}],
+	});
+	expect(
+		fs.readFileSync(
+			path.join(worktree, '.agents/rules/pappardelle.md'),
+			'utf8',
+		),
+	).toContain('Update `ops` when blocked');
 });
 
 // codex's `resume --last` is not scoped to the cwd, so resuming in a brand new
