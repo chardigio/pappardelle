@@ -130,7 +130,7 @@ From any pane in the Pappardelle window, `Option+s` (`M-s`) jumps straight to th
 
 Turn on `sous_chef: {enabled: true}` (along with `workspace_aware_agents: true`) to run the main checkout's agent as a coordinator for the rest of your spaces. The sous-chef watches open spaces, relays prompts and questions to you, sends instructions back to running agents, and opens or closes spaces through Pappardelle's MCP tools.
 
-Jump to it from any pane with `Option+s` (or `s` from the rail), and put repo-specific coordination instructions in `SOUS-CHEF.md` at the repo root. See the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md) and [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode) for setup details.
+Jump to it from any pane with `Option+s` (or `s` from the rail), and put repo-specific coordination instructions in `SOUS-CHEF.md` at the repo root. See the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md), [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode), and [Workspace-aware agents and MCP tools](docs/agents-and-mcp.md) for details.
 
 ### Spec-driven development
 
@@ -153,8 +153,9 @@ Pappardelle ships six plugin skills in [`plugins/pappardelle/skills`](plugins/pa
 
 ## More documentation
 
+- [Workspace-aware agents, MCP tools, and hooks](docs/agents-and-mcp.md) (MCP/CLI tools, approval guardrails, OS timers, rules delivery, hooks)
 - [tmux setup and version requirements](docs/tmux.md) (minimum version, synchronized-output preview builds, `examples/tmux.conf`)
 - [Program status and program resume](docs/protocols.md) (OSC 7501 and OSC 7577 details, terminal notifications, Rex resume)
 - [Doom-coding from your phone](docs/doom-coding.md) (SSH via Tailscale and Termius, `ntfy` notifications, mobile shortcuts)
 - [Wrangling multi-repo changes](docs/multi-repo.md) (parent-repo orchestration, on-demand shallow clones, agent teams)
-- [Contributing](CONTRIBUTING.md) (building from source, tests, integration tests, logging, hooks and MCP internals, terminal backends, and releases)
+- [Contributing](CONTRIBUTING.md) (building from source, tests, integration tests, logging, terminal backends, and releases)

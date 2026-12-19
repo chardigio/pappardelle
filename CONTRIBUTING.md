@@ -136,45 +136,7 @@ For `space_state` and `space_answer` to read a CLI's pending prompt from its own
 
 ## Plugin, hooks, and agent integration
 
-The `pappardelle` plugin ships the hooks, skills, and MCP server that connect agent sessions to the TUI. `install.sh` runs `pappardelle plugin install` and `pappardelle mcp install`:
-
-- Claude Code gets the `pappardelle-marketplace` marketplace from the install (`~/.pappardelle/repo` or `~/.pappardelle/local`) at user scope and loads it in place. Run `/reload-plugins` in open sessions after an update or local install
-- Codex gets the marketplace plus `codex plugin add` for skills, and its session hook is registered in `~/.codex/hooks.json` pointing at the install so Codex doesn't re-prompt for trust on every plugin hash change
-- agy gets a symlink from `~/.gemini/config/plugins/pappardelle` to the install. Restart open agy sessions after an update
-- `pappardelle mcp install` registers `pappardelle mcp` in Codex, OpenCode, Antigravity, and Pi through each CLI's own `mcp add`
-
-### Agent hooks
-
-Defined in [`plugins/pappardelle/hooks/hooks.json`](plugins/pappardelle/hooks/hooks.json) (Claude Code), [`plugins/pappardelle/hooks.json`](plugins/pappardelle/hooks.json) (agy), and `~/.codex/hooks.json` (Codex):
-
-| Hook                           | Trigger                                                                       | What it does                                                                                                                                                                                                                                                          |
-| ------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update-status.py`             | Every Claude session and tool event                                           | Sends session status to the [status daemon](pappardelle-config.md#status-daemon) using `PAPPARDELLE_REPO` and `PAPPARDELLE_SPACE` (or falls back to the stored worktree holding cwd). Records Claude's session id on `SessionStart` and `UserPromptSubmit` for resume |
-| `comment-question-answered.py` | `PostToolUse` (AskUserQuestion)                                               | Posts Q&A exchanges as comments on the issue (Linear, Jira, or beads)                                                                                                                                                                                                 |
-| `zap-notification.py`          | `PreToolUse`, `Notification` (`permission_prompt`)                            | Sends push notifications via [ntfy](https://ntfy.sh/) when Claude needs user input. Gated solely on `PAPPARDELLE_NTFY_TOPIC`; leave unset to keep it silent                                                                                                           |
-| `record-agent-session.py`      | Codex `SessionStart`, `UserPromptSubmit`; agy `SessionStart`, `PreInvocation` | Records the agent's session id for its space so a relaunch resumes the space's own conversation (see [Session resume](pappardelle-config.md#session-resume))                                                                                                          |
-
-### MCP server, supervision, and rules delivery
-
-`pappardelle mcp` serves nothing unless `.pappardelle.yml` sets `workspace_aware_agents: true`. The full tool and CLI mapping lives in [`plugins/pappardelle/skills/pappardelle-agent/SKILL.md`](plugins/pappardelle/skills/pappardelle-agent/SKILL.md).
-
-The `companion_*`, `space_get`, `agent_profiles_list`, `space_send`, `space_message`, and supervision tools are auto-approved (via a plugin hook in Claude Code, including plan mode). Two guards hold without a prompt and cannot be overridden by tools:
-
-- `space_answer` approves once whatever stays inside the space (its worktree, scratchpad, temp directories, isolated tmux sockets, and git on its own branch, outside `.claude/settings*.json`, `.mcp.json`, `.codex/`, and `.git/`). Commands pass hard stops (deploy/cloud CLIs, publishes, `sudo`, deletes outside the space, pushes to the default branch, dropping shared stashes/worktrees, or answering agent prompts) followed by a model check (`approval_classifier`, defaulting to Haiku via `claude -p` or `gemini-4-hydrogen-low` via `agy -p`). Hard stops and model rejections are held: the prompt is declined, the agent is told to carry on, and the hold waits in `pappardelle holds` (`space_hold_resolve` asks first). Only the sous-chef and the chef can answer prompts or resolve holds, Codex edits are never auto-approved, persistent always-allow options error, Claude plan-approval prompts are relayed to the chef, and `pappardelle answer --force` is the CLI override
-- `space_send` refuses while a permission prompt or question is on screen, and refuses over a draft in the input box unless forced. `space_message` uses the receiving agent's own channel (`codex queue`, OpenCode API, agy inbox) when available, and applies the same refusal when it must type
-
-Every send, answer, schedule, and reported `space_watch` change is logged to `~/.pappardelle/repos/<repo>/supervise.jsonl`. `space_schedule` uses OS user timers (`systemd-run --user` on Linux, `launchd` in `~/Library/LaunchAgents` on macOS) to run `pappardelle schedule fire` even when no TUI or agent is running.
-
-Companion rules (`scripts/companion-rules.txt`) and messaging rules (`scripts/messaging-rules.txt`) reach each agent as follows:
-
-| Agent                 | How the rules reach it                                                                                                                                                          |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code, OpenCode | The MCP server's instructions                                                                                                                                                   |
-| Codex                 | `.codex/config.toml`, written into the worktree at launch and git-excluded, and `-c developer_instructions=...` at launch. Either replaces any you set in your own Codex config |
-| Pi                    | `--append-system-prompt` at launch                                                                                                                                              |
-| Antigravity           | `.agents/rules/pappardelle.md`, written into the worktree at launch and git-excluded                                                                                            |
-
-Before launching a Codex agent, Pappardelle starts Codex's app-server daemon (`codex app-server daemon start`, in the agent's `CODEX_HOME`) and attaches the TUI with `--remote` so `space_state` and `space_answer` use the daemon API. If the daemon does not start within 15 seconds, or the repo already has its own `.codex/config.toml`, Codex falls back to in-process launch and screen-based prompt handling.
+See [docs/agents-and-mcp.md](docs/agents-and-mcp.md) for how `pappardelle plugin install` and `pappardelle mcp install` wire up Claude Code, Codex, agy, OpenCode, and Pi, along with the agent hooks, `space_answer` approval guardrails, OS timers, companion/messaging rules delivery, and Codex app-server daemon handling.
 
 ## Versioning and releases
 
