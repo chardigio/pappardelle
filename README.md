@@ -155,4 +155,6 @@ Pappardelle ships six plugin skills in [`plugins/pappardelle/skills`](plugins/pa
 
 - [tmux setup and version requirements](docs/tmux.md) (minimum version, synchronized-output preview builds, `examples/tmux.conf`)
 - [Program status and program resume](docs/protocols.md) (OSC 7501 and OSC 7577 details, terminal notifications, Rex resume)
+- [Doom-coding from your phone](docs/doom-coding.md) (SSH via Tailscale and Termius, `ntfy` notifications, mobile shortcuts)
+- [Wrangling multi-repo changes](docs/multi-repo.md) (parent-repo orchestration, on-demand shallow clones, agent teams)
 - [Contributing](CONTRIBUTING.md) (building from source, tests, integration tests, logging, hooks and MCP internals, terminal backends, and releases)
