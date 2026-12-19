@@ -26,6 +26,7 @@ import {
 	getResolvedWatchlists,
 	getAutoRemoveWhenDone,
 	getListLayout,
+	getListPrimary,
 	getRailGroups,
 	isRailGroupedByStatus,
 	getPaneWidths,
@@ -3301,6 +3302,22 @@ test('an explicit list_view.layout overrides the tracker default either way', ()
 	);
 });
 
+test('the key leads a row unless list_view.primary says the title does', () => {
+	const config = listLayoutConfig('beads');
+	expect(getListPrimary(config)).toBe('key');
+	expect(getListPrimary(null)).toBe('key');
+	config.list_view = {primary: 'title'};
+	expect(getListPrimary(config)).toBe('title');
+});
+
+test('list_view.primary only applies to the two-line layout', () => {
+	const config = listLayoutConfig('jira');
+	config.list_view = {primary: 'title'};
+	expect(getListPrimary(config)).toBe('key');
+	config.list_view = {layout: 'two_line', primary: 'title'};
+	expect(getListPrimary(config)).toBe('title');
+});
+
 test('an empty list_view block leaves the tracker default standing', () => {
 	const config = createConfig({test: createProfile(['test'], 'Test')});
 	config.issue_tracker = {provider: 'beads'};
@@ -3959,7 +3976,7 @@ test('the main space launches on sous_chef.agent_profile while sous-chef mode is
 
 test('worker spaces keep their own agent profile when the sous-chef names one', () => {
 	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
-	expect(spaceAgentProfileName(config, 'STA-1', undefined, 'plain')).toBe(
+	expect(spaceAgentProfileName(config, 'STA-1', {profile: 'plain'})).toBe(
 		'claude',
 	);
 	expect(spaceAgentProfileName(config, 'STA-2')).toBe('codex');
@@ -4007,6 +4024,74 @@ test('a relaunch resumes the last-run agent profile, and says when config names 
 	expect(resume('main', 'codex')).toStrictEqual({
 		kind: 'configured',
 		profile: 'neon',
+	});
+});
+
+function lineCookTestConfig(
+	lineCook: PappardelleConfig['line_cook'],
+): PappardelleConfig {
+	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
+	return {
+		...config,
+		agent_profiles: {
+			...config.agent_profiles,
+			sol: {command: 'codex', model: 'gpt-6.2-sol'},
+		},
+		line_cook: lineCook,
+	};
+}
+
+test('a line cook launches on line_cook.agent_profile, and every other space on its own', () => {
+	const config = lineCookTestConfig({agent_profile: 'sol'});
+	expect(
+		spaceAgentProfileName(config, 'STA-1', {profile: 'plain', lineCook: true}),
+	).toBe('sol');
+	expect(getSpaceAgentProfile(config, 'STA-1', {lineCook: true})).toMatchObject(
+		{name: 'sol', command: 'codex', model: 'gpt-6.2-sol'},
+	);
+	expect(spaceAgentProfileName(config, 'STA-2', {profile: 'plain'})).toBe(
+		'claude',
+	);
+	expect(spaceAgentProfileName(config, 'STA-3')).toBe('codex');
+	expect(spaceAgentProfileName(config, 'main')).toBe('neon');
+});
+
+test("a line cook launches on its workspace profile's agent profile when line_cook names none", () => {
+	for (const lineCook of [undefined, {}, {agent_profile: ''}]) {
+		const config = lineCookTestConfig(lineCook);
+		expect(
+			spaceAgentProfileName(config, 'STA-1', {
+				profile: 'plain',
+				lineCook: true,
+			}),
+		).toBe('claude');
+		expect(spaceAgentProfileName(config, 'STA-2', {lineCook: true})).toBe(
+			'codex',
+		);
+	}
+});
+
+// A space marked a line cook after it ran keeps its conversation.
+test('a line cook relaunches on its last-run agent profile, with line_cook.agent_profile as the configured one', () => {
+	const config = lineCookTestConfig({agent_profile: 'sol'});
+	const resume = (lastRun?: string) => {
+		const result = resumeAgentProfile(config, 'STA-1', {
+			lastRun,
+			lineCook: true,
+		});
+		return {...result, profile: result.profile.name};
+	};
+
+	expect(resume()).toStrictEqual({kind: 'configured', profile: 'sol'});
+	expect(resume('codex')).toStrictEqual({
+		kind: 'last-run',
+		profile: 'codex',
+		configured: 'sol',
+	});
+	expect(resume('opus')).toStrictEqual({
+		kind: 'last-run-undefined',
+		lastRun: 'opus',
+		profile: 'sol',
 	});
 });
 

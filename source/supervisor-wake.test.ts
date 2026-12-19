@@ -6,11 +6,12 @@ import {FROM_PAPPARDELLE} from './question-relays.ts';
 import {
 	parseWatchAck,
 	wakeNote,
-	wakeSousChef,
+	wakeSupervisor,
 	type WatchAck,
-} from './sous-chef-wake.ts';
+} from './supervisor-wake.ts';
 import type {SendOutcome} from './schedule.ts';
 import type {ChannelResult} from './space-message.ts';
+import type {Stations} from './station.ts';
 
 const space = (key: string, state: AgentState): AgentStateReport =>
 	reportOf(key, '', state);
@@ -22,13 +23,36 @@ const main = (
 
 type Tick = Record<string, AgentState>;
 
+const stationsOf = (
+	open: readonly string[],
+	parents: Record<string, string> = {},
+): Stations => ({
+	open: new Set(open),
+	starting: new Set(),
+	parents: new Map(
+		Object.entries(parents).map(([key, parent]) => [
+			key,
+			{key, parent, baseBranch: parent},
+		]),
+	),
+});
+
 /**
- * A wake loop over scripted polls, 2 s apart: `ticks` gives each space's
- * state at each poll and `mains` main's, the last one repeating. A space
- * missing from a tick is gone. `acks` arrive while the loop reads that poll.
+ * A wake loop over scripted polls, 2 s apart: `ticks` gives each open
+ * space's state at each poll and `mains` the supervisor's, the last one
+ * repeating. A space missing from a tick is gone. `acks` arrive while the
+ * loop reads that poll.
  */
 function harness(options: {
 	ticks: Tick[];
+	/** The space the loop wakes. Default main. */
+	supervisor?: string;
+	/** Each child space's parent. */
+	parents?: Record<string, string>;
+	/** The spaces whose own wake loop runs. */
+	locks?: string[];
+	/** The poll from which those loops no longer run. */
+	locksLostAt?: number;
 	mains?: AgentStateReport[];
 	sends?: SendOutcome[];
 	acks?: Record<number, WatchAck[]>;
@@ -67,17 +91,22 @@ function harness(options: {
 		logged,
 		baselines,
 		run: async () =>
-			wakeSousChef({
-				async readSpaces(also) {
+			wakeSupervisor(options.supervisor ?? 'main', {
+				stations: () =>
+					stationsOf(Object.keys(at(options.ticks)), options.parents),
+				wakeLockHeld: async key =>
+					(options.locks ?? []).includes(key) &&
+					(options.locksLostAt === undefined || tick < options.locksLostAt),
+				async readSpaces(covered, also) {
 					arrived.push(...(options.acks?.[tick] ?? []));
 					const shown = at(options.ticks);
 					const gone = also.filter(key => !(key in shown));
 					return [
 						...Object.entries(shown).map(([key, state]) => space(key, state)),
 						...gone.map(key => space(key, 'no_session')),
-					];
+					].filter(report => covered(report.key));
 				},
-				async readMain() {
+				async readSupervisor() {
 					if (turnStarted) {
 						turnStarted = false;
 						return main('working');
@@ -87,7 +116,7 @@ function harness(options: {
 				},
 				...(options.posts
 					? {
-							async postToMain(text: string) {
+							async postToSupervisor(text: string) {
 								posted.push(text);
 								const taken = posts.length > 1 ? posts.shift()! : posts[0]!;
 								turnStarted = taken && (options.postsStartTurns ?? true);
@@ -97,7 +126,7 @@ function harness(options: {
 					: {}),
 				...(options.queued
 					? {
-							async mainChannel() {
+							async supervisorChannel() {
 								return {
 									name: 'codex-queue' as const,
 									async deliver(text: string) {
@@ -108,7 +137,7 @@ function harness(options: {
 							},
 						}
 					: {}),
-				async sendToMain(text, {force}) {
+				async sendToSupervisor(text, {force}) {
 					sent.push({text, force});
 					return sends.length > 1 ? sends.shift()! : sends[0]!;
 				},
@@ -350,18 +379,18 @@ test("the chef's own draft in the sous-chef holds the note", async () => {
 	expect(wake.sent).toEqual([]);
 });
 
-test('an unreadable runtime is retried', async () => {
-	let reads = 0;
+test('an unreadable runtime or state database is retried', async () => {
 	const sent: string[] = [];
 	let tick = 0;
-	await wakeSousChef({
+	await wakeSupervisor('main', {
+		stations: () => (tick === 2 ? null : stationsOf(['STE-59'])),
+		wakeLockHeld: async () => false,
 		async readSpaces() {
-			reads++;
-			if (reads === 2) return null;
-			return [space('STE-59', reads === 1 ? 'working' : 'idle')];
+			if (tick === 1) return null;
+			return [space('STE-59', tick === 0 ? 'working' : 'idle')];
 		},
-		readMain: async () => main('idle'),
-		async sendToMain(text) {
+		readSupervisor: async () => main('idle'),
+		async sendToSupervisor(text) {
 			sent.push(text);
 			return 'sent';
 		},
@@ -374,7 +403,125 @@ test('an unreadable runtime is retried', async () => {
 		},
 		running: () => tick < 6,
 	});
-	expect(sent).toHaveLength(1);
+	expect(sent).toEqual([`${FROM_PAPPARDELLE} STE-59 idle`]);
+});
+
+const EPIC = {parents: {'KID-1': 'EPIC-1'}};
+
+test('a parent that runs its own loop is not reported idle, and its children are its own to hear about', async () => {
+	const wake = harness({
+		...EPIC,
+		locks: ['EPIC-1'],
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'working'},
+			{'EPIC-1': 'idle', 'KID-1': 'question'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('a parent that runs its own loop is still reported when it waits on a person', async () => {
+	const wake = harness({
+		...EPIC,
+		locks: ['EPIC-1'],
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'working'},
+			{'EPIC-1': 'permission', 'KID-1': 'idle'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${FROM_PAPPARDELLE} EPIC-1 permission`,
+	]);
+});
+
+test('a space that runs its own loop and has no open child is reported idle like any other', async () => {
+	const wake = harness({
+		...EPIC,
+		locks: ['EPIC-1'],
+		ticks: [{'EPIC-1': 'working'}, {'EPIC-1': 'idle'}],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual([
+		`${FROM_PAPPARDELLE} EPIC-1 idle`,
+	]);
+});
+
+test('main carries the news of a parent that runs no loop, and the note names the parent to pass it on to', async () => {
+	const wake = harness({
+		...EPIC,
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'working'},
+			{'EPIC-1': 'idle', 'KID-1': 'question'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toHaveLength(1);
+	expect(wake.sent[0]!.text).toStartWith(
+		`${FROM_PAPPARDELLE} KID-1 question (child of EPIC-1), EPIC-1 idle. Call space_watch with keys ["KID-1"],`,
+	);
+	expect(cursorIn(wake.sent[0]!.text)).toEqual({'KID-1': 'working'});
+});
+
+const STATION = {parents: {'KID-1': 'EPIC-1', 'KID-2': 'EPIC-1'}};
+
+test("children main takes over when their parent's loop stops are not news as it finds them, and are once they change", async () => {
+	const wake = harness({
+		...STATION,
+		locks: ['EPIC-1'],
+		locksLostAt: 1,
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'KID-2': 'working'},
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'KID-2': 'working'},
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'KID-2': 'idle'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual([
+		`${FROM_PAPPARDELLE} KID-2 idle (child of EPIC-1)`,
+	]);
+});
+
+test("a child waiting on a person when its parent's loop stops is reported to main", async () => {
+	const wake = harness({
+		...STATION,
+		locks: ['EPIC-1'],
+		locksLostAt: 1,
+		ticks: [{'EPIC-1': 'working', 'KID-1': 'question', 'KID-2': 'idle'}],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${FROM_PAPPARDELLE} KID-1 question (child of EPIC-1)`,
+	]);
+});
+
+test("a parent's loop wakes it for its own children only", async () => {
+	const wake = harness({
+		...EPIC,
+		supervisor: 'EPIC-1',
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'working', 'SOLO-1': 'working'},
+			{'EPIC-1': 'idle', 'KID-1': 'idle', 'SOLO-1': 'question'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual([
+		`${FROM_PAPPARDELLE} KID-1 idle`,
+	]);
+});
+
+test("a parent's loop tells it that a child closed", async () => {
+	const wake = harness({
+		...EPIC,
+		supervisor: 'EPIC-1',
+		ticks: [{'EPIC-1': 'idle', 'KID-1': 'working'}, {'EPIC-1': 'idle'}],
+		polls: 10,
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text)).toEqual([
+		`${FROM_PAPPARDELLE} KID-1 closed`,
+	]);
 });
 
 test('the note leads with, and asks for the details of, only the spaces waiting on a person or a deferred wake-up', () => {

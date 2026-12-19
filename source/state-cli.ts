@@ -43,13 +43,14 @@ function usage(message: string): number {
 }
 
 /** The config layers idow reads: `--project-root` is the checkout it runs for, `--main-root` the main checkout it falls back to. */
-function idowConfigPaths<Extra extends string>(
+function idowConfigPaths<Extra extends string, Flag extends string = never>(
 	args: string[],
 	extra: readonly Extra[] = [],
+	flags: readonly Flag[] = [],
 ): {
 	paths: ConfigPaths | undefined;
 	positionals: string[];
-	values: Partial<Record<Extra, string>>;
+	values: Partial<Record<Extra, string> & Record<Flag, boolean>>;
 } {
 	const {values, positionals} = parseArgs({
 		args,
@@ -58,6 +59,7 @@ function idowConfigPaths<Extra extends string>(
 			'project-root': {type: 'string'},
 			'main-root': {type: 'string'},
 			...Object.fromEntries(extra.map(name => [name, {type: 'string'}])),
+			...Object.fromEntries(flags.map(name => [name, {type: 'boolean'}])),
 		},
 	});
 	const projectDir = values['project-root'];
@@ -72,7 +74,7 @@ function idowConfigPaths<Extra extends string>(
 					}
 				: undefined,
 		positionals,
-		values: values as Partial<Record<Extra, string>>,
+		values: values as Partial<Record<Extra, string> & Record<Flag, boolean>>,
 	};
 }
 
@@ -86,7 +88,8 @@ const verbs: Record<string, Verb> = {
 	 * `--created-issue` says this run created the space's issue,
 	 * `--profile <name>` is the profile the space was created or reopened with,
 	 * `--title=<title>` is the issue's title as idow read it from the tracker,
-	 * and `--fresh` says the space's key has no earlier conversation to resume.
+	 * `--fresh` says the space's key has no earlier conversation to resume,
+	 * and `--line-cook` marks the space a line cook.
 	 */
 	async 'prepare-space'(args) {
 		const {values, positionals} = parseArgs({
@@ -103,6 +106,7 @@ const verbs: Record<string, Verb> = {
 				profile: {type: 'string'},
 				title: {type: 'string'},
 				fresh: {type: 'boolean'},
+				'line-cook': {type: 'boolean'},
 			},
 		});
 		const [key] = positionals;
@@ -141,6 +145,7 @@ const verbs: Record<string, Verb> = {
 		const patch = {
 			...(values.profile === undefined ? {} : {profile: values.profile}),
 			...(values.title === undefined ? {} : {issueTitle: values.title}),
+			...(values['line-cook'] ? {lineCook: true} : {}),
 		};
 		if (Object.keys(patch).length > 0) await daos.spaceState.write(key, patch);
 
@@ -252,17 +257,20 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * The agent profile idow relaunches an existing space's agent on, as JSON:
-	 * the ResumeAgentProfile `kind` and its fields, with `name` the agent
-	 * profile to launch. `--profile` is the
-	 * workspace profile idow selected. Takes the same roots as
-	 * `check-agent-profile`.
+	 * The agent profile idow launches a space's agent on, as JSON: the
+	 * ResumeAgentProfile `kind` and its fields, with `name` the agent profile
+	 * to launch. `--profile` is the workspace profile idow selected.
+	 * `--line-cook` says this open marks the space a line cook, which idow
+	 * records only later, and `--created-issue` that this run created the
+	 * space's issue, so nothing its key last ran is the space's. Takes the same
+	 * roots as `check-agent-profile`.
 	 */
 	async 'resume-agent-profile'(args) {
-		const {paths, positionals, values} = idowConfigPaths(args, [
-			'repo',
-			'profile',
-		]);
+		const {paths, positionals, values} = idowConfigPaths(
+			args,
+			['repo', 'profile'],
+			['line-cook', 'created-issue'],
+		);
 		const [key] = positionals;
 		const {repo, profile} = values;
 		if (!paths || !repo || !profile || !key || positionals.length !== 1)
@@ -270,11 +278,18 @@ const verbs: Record<string, Verb> = {
 				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
 			);
 		const config = await loadConfigFromPaths(paths);
-		const lastRun = lastRunAgentProfile(key, await preparedDaos(repo));
+		const daos = await preparedDaos(repo);
+		const lastRun = lastRunAgentProfile(key, daos);
 		if (lastRun.kind === 'unreadable') throw lastRun.error;
 		const resume = resumeAgentProfile(config, key, {
-			lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
+			lastRun:
+				lastRun.kind === 'last-run' && !values['created-issue']
+					? lastRun.name
+					: undefined,
 			profile,
+			lineCook:
+				values['line-cook'] === true ||
+				daos.spaceState.read(key)?.lineCook === true,
 		});
 		const {profile: launched, ...facts} = resume;
 		console.log(JSON.stringify({...facts, name: launched.name}));

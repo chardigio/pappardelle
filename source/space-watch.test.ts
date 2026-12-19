@@ -120,7 +120,7 @@ function spaces(
 			between.shift()?.();
 		},
 		store: () => stubSchedules(jobs),
-		caller: '9',
+		caller: {kind: 'space', key: 'main'},
 	});
 	return {
 		screens,
@@ -146,7 +146,7 @@ test('without a cursor, spaces already blocked come back at once, the caller lef
 	const h = spaces({
 		'STA-1': permission('rm -rf /tmp/q-a'),
 		'STA-2': idle,
-		'STA-9': question,
+		main: question,
 	});
 	const result = await h.watch('--until', 'blocked');
 	expect(result.result).toBe('changed');

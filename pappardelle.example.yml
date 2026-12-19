@@ -119,6 +119,12 @@ team_prefix: ENG
 #   agent_profile: claude   # Default: the top-level agent_profile
 #   key: M-s                # Jumps to the sous-chef. false or '' turns it off
 
+# The agent profile a line cook (a space whose agent coordinates an epic
+# through child spaces) launches with. An agent profile picked for one open
+# wins over it, and a space that already ran keeps the one it last ran.
+# line_cook:
+#   agent_profile: claude   # Default: the space's usual agent profile
+
 # How spaces show in the terminal Pappardelle runs in (OSC 7501 program
 # status, e.g. Rex's tab and session picker), and which can make it notify.
 # sous_chef (default): every space shows, only the sous-chef rings on done,
@@ -138,8 +144,11 @@ team_prefix: ENG
 # Defaults per tracker: two_line for beads (whose keys are wide enough to crowd
 # the title off a shared row), single_line for Linear/Jira. Set it explicitly to
 # override that either way.
+# `primary: title` flips the two-line rows: the title leads in the status color
+# and the key sits dim under it.
 # list_view:
 #   layout: two_line        # 'single_line' | 'two_line'
+#   primary: title          # 'key' (default) | 'title'; two_line only
 
 # Group the rail by issue status, under status headers. Agent spaces
 # (no issue, like main) stay on top above a divider. `groups` is optional;

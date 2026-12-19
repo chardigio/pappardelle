@@ -313,6 +313,10 @@ export function configErrors(config: unknown): string[] {
 		);
 	}
 
+	if (cfg['line_cook'] !== undefined) {
+		errors.push(...validateLineCook(cfg['line_cook'], agentProfileNames));
+	}
+
 	if (
 		cfg['workspace_aware_agents'] !== undefined &&
 		typeof cfg['workspace_aware_agents'] !== 'boolean'
@@ -346,6 +350,14 @@ export function configErrors(config: unknown): string[] {
 				listView['layout'] !== 'two_line'
 			) {
 				errors.push('list_view.layout: must be "single_line" or "two_line"');
+			}
+
+			if (
+				listView['primary'] !== undefined &&
+				listView['primary'] !== 'key' &&
+				listView['primary'] !== 'title'
+			) {
+				errors.push('list_view.primary: must be "key" or "title"');
 			}
 
 			if (
@@ -853,6 +865,23 @@ function validateSousChef(
 		);
 	}
 	return errors;
+}
+
+function validateLineCook(
+	value: unknown,
+	agentProfileNames: Set<string>,
+): string[] {
+	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+		return ['line_cook: must be a map (agent_profile)'];
+	}
+	const agentProfile = (value as Record<string, unknown>)['agent_profile'];
+	return agentProfile === undefined
+		? []
+		: validateAgentProfileReference(
+				agentProfile,
+				'line_cook.agent_profile',
+				agentProfileNames,
+			);
 }
 
 /**

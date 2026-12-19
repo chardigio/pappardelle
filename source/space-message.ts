@@ -13,7 +13,7 @@ export type ChannelName =
 	| 'codex-queue'
 	| 'opencode-api'
 	| 'agy-inbox'
-	/** Only the session's own, so only for Pappardelle's notes to the sous-chef. */
+	/** Only the session's own, so only for Pappardelle's notes to a supervisor. */
 	| 'claude-inbox';
 
 export type ChannelResult =

@@ -2,10 +2,12 @@
 
 # create-worktree.sh - Create a git worktree for an issue
 #
-# Usage: create-worktree.sh --issue-key <STA-XXX> --project-key <project-key> --worktree <path>
+# Usage: create-worktree.sh --issue-key <STA-XXX> --project-key <project-key> --worktree <path> [--base <branch>]
 #
 # Creates a git worktree at --worktree, the path idow got from
 # `pappardelle --internal-state worktree-path`, from the repository root.
+# A new branch starts from origin's default branch, or from the local branch
+# --base names: a child space carries on from its parent's branch.
 #
 # Post-creation setup (file copying, env overrides, dependency installation)
 # is handled by `post_workspace_init` commands in .pappardelle.yml, executed by idow.
@@ -22,6 +24,7 @@ MAIN_REPO="${MAIN_REPO:-${PAPPARDELLE_MAIN_REPO_ROOT:-${PAPPARDELLE_PROJECT_ROOT
 ISSUE_KEY=""
 PROJECT_KEY=""
 WORKTREE_PATH=""
+BASE_BRANCH=""
 
 while [[ $# -gt 0 ]]; do
     case $1 in
@@ -37,10 +40,15 @@ while [[ $# -gt 0 ]]; do
             WORKTREE_PATH="$2"
             shift 2
             ;;
+        --base)
+            BASE_BRANCH="$2"
+            shift 2
+            ;;
         --help|-h)
-            echo "Usage: create-worktree.sh --issue-key <STA-XXX> --project-key <project-key> --worktree <path>"
+            echo "Usage: create-worktree.sh --issue-key <STA-XXX> --project-key <project-key> --worktree <path> [--base <branch>]"
             echo ""
-            echo "Creates a git worktree at <path>"
+            echo "Creates a git worktree at <path>. A new branch starts from origin's default"
+            echo "branch, or from the local branch --base names"
             exit 0
             ;;
         *)
@@ -105,6 +113,13 @@ if [[ ! -d "$WORKTREE_PATH" ]]; then
     if git show-ref --verify --quiet "refs/heads/$ISSUE_KEY"; then
         log "Branch $ISSUE_KEY already exists, reusing it"
         git worktree add "$WORKTREE_PATH" "$ISSUE_KEY" >&2 2>&1
+    elif [[ -n "$BASE_BRANCH" ]] && git show-ref --verify --quiet "refs/heads/$BASE_BRANCH"; then
+        # The parent's work may never have been pushed, so the start point is
+        # its local branch and nothing is fetched. A base that is gone was
+        # merged and deleted with its parent, so the child starts from the
+        # default branch below, where that work now is.
+        log "Preparing worktree (new branch '$ISSUE_KEY' from '$BASE_BRANCH')"
+        git worktree add "$WORKTREE_PATH" -b "$ISSUE_KEY" "refs/heads/$BASE_BRANCH" >&2 2>&1
     else
         # Detect default branch (main or master)
         DEFAULT_BRANCH=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null || true)

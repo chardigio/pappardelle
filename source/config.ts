@@ -18,6 +18,7 @@ import type {TrackerProviderName, VcsProviderName} from './providers/types.ts';
 import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
 import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
 import {logger} from './logger.ts';
+import type {SpaceRole} from './space-role.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
 import {
@@ -266,8 +267,13 @@ export interface ApprovalClassifierConfig {
 /** How each space is drawn in the TUI list. */
 export type ListLayout = 'single_line' | 'two_line';
 
+/** Which of a space's key and title leads its row, in its status colour. */
+export type ListPrimary = 'key' | 'title';
+
 export interface ListViewConfig {
 	layout?: ListLayout;
+	/** Only the two-line layout reads it. Absent means the key. */
+	primary?: ListPrimary;
 	/** Groups the rail by issue status. Absent keeps the flat list. */
 	group_by?: 'status';
 	/** Groups after Agents, in rail order. Absent means `DEFAULT_RAIL_GROUPS`. */
@@ -403,6 +409,14 @@ export interface SousChefConfig {
 	key?: string | false;
 }
 
+export interface LineCookConfig {
+	/**
+	 * The agent profile a line cook's agent launches with. Absent or '' ⇒ the
+	 * one the space's workspace profile resolves to.
+	 */
+	agent_profile?: string;
+}
+
 export interface PappardelleConfig {
 	version: number;
 	default_profile?: string;
@@ -439,6 +453,7 @@ export interface PappardelleConfig {
 	 */
 	auto_remove_when_done?: boolean;
 	sous_chef?: SousChefConfig;
+	line_cook?: LineCookConfig;
 	/**
 	 * How spaces are reported to the TUI's terminal, and which can make it
 	 * notify. Absent ⇒ DEFAULT_STATUS_NOTIFICATIONS.
@@ -1929,6 +1944,8 @@ export const SOUS_CHEF_NAME = 'sous-chef';
 /** The user's own instructions for the sous-chef, at the main checkout's root. */
 export const SOUS_CHEF_FILE = 'SOUS-CHEF.md';
 
+const LINE_COOK_SKILL = 'line-cook';
+
 export type SousChefLaunch = {sousChef: true; prompt?: string};
 
 /**
@@ -1944,6 +1961,10 @@ export function mainSessionName(repo: string, sousChef: boolean): string {
 export type AgentLaunch = Partial<SousChefLaunch> & {
 	/** Pass the companion rules to the agents that take them at launch. */
 	rules: boolean;
+	/** What the rules tell the agent it is; a worker when absent. */
+	role?: SpaceRole;
+	/** The space a child reports to. */
+	parent?: string;
 	/**
 	 * The space's last-run agent profile when config no longer defines it, so a
 	 * new session says its conversation can't resume.
@@ -1957,6 +1978,20 @@ export function workspaceAwareAgents(
 	return config?.workspace_aware_agents === true;
 }
 
+type SkillAgent = Pick<
+	ResolvedAgentProfile,
+	'command' | 'isClaude' | 'promptArgs' | 'skillPrefix'
+>;
+
+/** The first prompt that invokes `skill`, for the CLIs that accept one. */
+function skillPrompt(
+	skill: string,
+	agentProfile?: SkillAgent,
+): {prompt?: string} {
+	if (agentProfile && !supportsSousChefPrompt(agentProfile)) return {};
+	return {prompt: `${agentProfile?.skillPrefix ?? '/'}${skill}`};
+}
+
 /**
  * How the main checkout's agent launches in sous-chef mode: under the
  * coordinator's session name, which Claude agents address with SendMessage,
@@ -1965,17 +2000,30 @@ export function workspaceAwareAgents(
  */
 export function sousChefLaunch(
 	config: PappardelleConfig | null,
-	agentProfile?: Pick<
-		ResolvedAgentProfile,
-		'command' | 'isClaude' | 'promptArgs' | 'skillPrefix'
-	>,
+	agentProfile?: SkillAgent,
 ): SousChefLaunch | undefined {
 	if (config?.sous_chef?.enabled !== true) return undefined;
-	if (agentProfile && !supportsSousChefPrompt(agentProfile)) {
-		return {sousChef: true};
-	}
-	const prefix = agentProfile?.skillPrefix ?? '/';
-	return {sousChef: true, prompt: `${prefix}${SOUS_CHEF_NAME}`};
+	return {sousChef: true, ...skillPrompt(SOUS_CHEF_NAME, agentProfile)};
+}
+
+/**
+ * How a line cook's agent launches: with the skill as its first prompt, so
+ * every launch picks its epic up from the brief. Its session keeps the space
+ * key as its name, which its children address it by.
+ */
+export function lineCookLaunch(agentProfile: SkillAgent): {prompt?: string} {
+	return skillPrompt(LINE_COOK_SKILL, agentProfile);
+}
+
+/** What a space's role adds to its agent's launch. */
+export function roleLaunch(
+	role: SpaceRole,
+	config: PappardelleConfig | null,
+	agentProfile: SkillAgent,
+): Partial<SousChefLaunch> {
+	if (role === 'sous-chef') return sousChefLaunch(config, agentProfile) ?? {};
+	if (role === 'line-cook') return lineCookLaunch(agentProfile);
+	return {};
 }
 
 /**
@@ -2186,7 +2234,7 @@ export const DEFAULT_RESOLVED_AGENT_PROFILE: ResolvedAgentProfile =
 
 /**
  * Resolve which agent profile a workspace profile's spaces run, the main
- * space aside (see spaceAgentProfileName).
+ * space and line cooks aside (see spaceAgentProfileName).
  *
  * Name resolution follows the launch-field convention: the matched profile's
  * `agent_profile` → top-level `agent_profile` → `'claude'`, where the profile layer wins on
@@ -2246,6 +2294,13 @@ export function getNamedAgentProfile(
 	};
 }
 
+/** What is stored of a space that decides the agent profile config gives it. */
+type ConfiguredInputs = {
+	issueTitle?: string;
+	profile?: string;
+	lineCook?: boolean;
+};
+
 /**
  * The agent profile a space is running: the one last launched in it (if still
  * defined in config), else the one it launches with (spaceAgentProfileName).
@@ -2253,16 +2308,13 @@ export function getNamedAgentProfile(
 export function getSpaceAgentProfile(
 	config: PappardelleConfig,
 	key: string,
-	state?: {
-		agentProfile?: {name: string};
-		issueTitle?: string;
-		profile?: string;
-	} | null,
+	state?: (ConfiguredInputs & {agentProfile?: {name: string}}) | null,
 ): ResolvedAgentProfile {
 	return lastRunOrConfigured(config, key, {
 		lastRun: state?.agentProfile?.name,
 		issueTitle: state?.issueTitle,
 		profile: state?.profile,
+		lineCook: state?.lineCook,
 	}).profile;
 }
 
@@ -2276,11 +2328,7 @@ export type ResumeAgentProfile =
 			profile: ResolvedAgentProfile;
 	  };
 
-type ResumeInputs = {
-	lastRun?: string;
-	issueTitle?: string;
-	profile?: string;
-};
+type ResumeInputs = ConfiguredInputs & {lastRun?: string};
 
 /**
  * The agent profile a relaunch of a space starts: its last-run one, so a
@@ -2301,11 +2349,11 @@ export function resumeAgentProfile(
 function lastRunOrConfigured(
 	config: PappardelleConfig,
 	key: string,
-	{lastRun, issueTitle, profile}: ResumeInputs,
+	{lastRun, ...space}: ResumeInputs,
 ): ResumeAgentProfile {
-	const configured = spaceAgentProfileName(config, key, issueTitle, profile);
+	const configured = spaceAgentProfileName(config, key, space);
 	const resolve = (name: string) =>
-		getNamedAgentProfile(config, name, issueTitle, profile);
+		getNamedAgentProfile(config, name, space.issueTitle, space.profile);
 	if (lastRun === undefined)
 		return {kind: 'configured', profile: resolve(configured)};
 	if (checkAgentProfile(config, lastRun).kind === 'unknown')
@@ -2328,14 +2376,14 @@ export function resolveAgentProfileName(
 
 /**
  * The agent profile a space launches with: the main space runs the
- * sous-chef's own while sous-chef mode is on and names one, and every other
- * space the one its workspace profile resolves to.
+ * sous-chef's own while sous-chef mode is on and names one, a line cook the
+ * line cooks' own when config names one, and every other space the one its
+ * workspace profile resolves to.
  */
 export function spaceAgentProfileName(
 	config: PappardelleConfig,
 	key: string,
-	issueTitle?: string,
-	profileName?: string,
+	{issueTitle, profile, lineCook}: ConfiguredInputs = {},
 ): string {
 	const sousChef = config.sous_chef;
 	if (
@@ -2345,7 +2393,10 @@ export function spaceAgentProfileName(
 	) {
 		return sousChef.agent_profile;
 	}
-	return resolveAgentProfileName(config, issueTitle, profileName);
+	if (lineCook && config.line_cook?.agent_profile) {
+		return config.line_cook.agent_profile;
+	}
+	return resolveAgentProfileName(config, issueTitle, profile);
 }
 
 /**
@@ -2531,6 +2582,12 @@ export function getListLayout(config: PappardelleConfig | null): ListLayout {
 	return config?.issue_tracker?.provider === 'beads'
 		? 'two_line'
 		: 'single_line';
+}
+
+export function getListPrimary(config: PappardelleConfig | null): ListPrimary {
+	return getListLayout(config) === 'two_line'
+		? (config?.list_view?.primary ?? 'key')
+		: 'key';
 }
 
 /**

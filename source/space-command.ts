@@ -13,11 +13,27 @@ import type {
 } from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
 import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
-import {getMainRepoRoot, getRepoName} from './config.ts';
+import {
+	checkAgentProfile,
+	DEFAULT_RESOLVED_AGENT_PROFILE,
+	getMainRepoRoot,
+	getNamedAgentProfile,
+	getRepoName,
+	getSpaceAgentProfile,
+	readConfig,
+	roleLaunch,
+	sousChefLaunch,
+	unknownAgentProfileMessage,
+	type ConfigLoad,
+	type PappardelleConfig,
+} from './config.ts';
+import {inlineConfigErrors} from './config-errors.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {PipelineStatus} from './providers/types.ts';
+import {readStations, type StationsLookup} from './space-parents-sqlite.ts';
 import type {SpacePhase} from './space-registry.ts';
+import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceState} from './space-state.ts';
 import {
 	callerSpace,
@@ -25,6 +41,7 @@ import {
 	type CheckoutLookup,
 } from './space-target.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {parentOf} from './station.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
 import {readProcess} from './subprocess.ts';
@@ -52,6 +69,11 @@ export type SpaceRecord = {
 	key: string;
 	/** `closed` when the space is not open but its state is still stored. */
 	phase: SpacePhase | 'closed';
+	/** The space it was opened under, while that space is open. */
+	parent: string | null;
+	role: SpaceRole;
+	/** The first prompt its role launches its agent on, at every launch. */
+	launchPrompt: string | null;
 	title: string | null;
 	/** Null, as `tmux` is, for a space closed before identities were stored. */
 	worktreePath: string | null;
@@ -99,6 +121,7 @@ export type SpaceLookup =
 export type SpaceDaos = Pick<
 	StateDaos,
 	| 'registry'
+	| 'spaceParents'
 	| 'spaceIdentities'
 	| 'spaceState'
 	| 'agentSessions'
@@ -119,12 +142,20 @@ export type SpaceCommandDeps = {
 	gitBranch: (directory: string) => Promise<string | null>;
 	/** A typed issue key as Pappardelle normalizes it. */
 	resolveKey: (raw: string) => Promise<string>;
+	/** The config, read only for a space whose role or prompt depends on it. */
+	config: () => Promise<ConfigLoad>;
 	out: (text: string) => void;
 	err: (text: string) => void;
 };
 
 /** Where a space's record is read: its key, in its repo. */
 type SpaceAt = {key: string; repo: string};
+
+/**
+ * The space a record is read for. `agentProfile` is the one an open is about
+ * to launch it on, which the space has not recorded yet.
+ */
+type RecordOf = SpaceAt & {agentProfile?: string};
 
 type PhaseLookup =
 	| {kind: 'phase'; phase: SpaceRecord['phase']}
@@ -163,6 +194,42 @@ function statusOf(info: ProgramStatusInfo | null): SpaceStatus | null {
 }
 
 /**
+ * What a space is to the others, and the prompt that role launches its agent
+ * on: the agent profile an open is about to launch, else the space's own.
+ * Only main's role and a line cook's prompt depend on the config; an invalid
+ * one holds the prompt back, as it does the launch.
+ */
+async function roleOf(
+	{key, agentProfile}: Pick<RecordOf, 'key' | 'agentProfile'>,
+	state: SpaceState | null,
+	parent: string | null,
+	readConfig: () => Promise<ConfigLoad>,
+): Promise<Pick<SpaceRecord, 'role' | 'launchPrompt'>> {
+	const marks = {lineCook: state?.lineCook === true, parent};
+	const load =
+		key === MAIN_WORKTREE_KEY || marks.lineCook
+			? await readConfig()
+			: undefined;
+	const config = load?.kind === 'valid' ? load.config : null;
+	const role = spaceRole(key, sousChefLaunch(config) !== undefined, marks);
+	if (!load || load.kind === 'invalid') return {role, launchPrompt: null};
+	const launchedIn = (config: PappardelleConfig) =>
+		agentProfile === undefined
+			? getSpaceAgentProfile(config, key, state)
+			: getNamedAgentProfile(
+					config,
+					agentProfile,
+					state?.issueTitle,
+					state?.profile,
+				);
+	const profile = config ? launchedIn(config) : DEFAULT_RESOLVED_AGENT_PROFILE;
+	return {
+		role,
+		launchPrompt: roleLaunch(role, config, profile).prompt ?? null,
+	};
+}
+
+/**
  * How a record reads what runs: for one space on its own, or for each space
  * from one listing of the repo's agents and one of the tmux panes.
  */
@@ -170,6 +237,7 @@ type RunningReads = {
 	facts: (space: SpaceAt) => Promise<AgentFactsLookup>;
 	/** Null under backends that run no tmux sessions. */
 	panes: ((space: SpaceAt) => SpacePanes) | null;
+	stations: () => StationsLookup;
 };
 
 async function oneSpaceReads(
@@ -180,11 +248,12 @@ async function oneSpaceReads(
 	return {
 		facts: async space => backend.runtime.agentFacts(space),
 		panes: backend.tmuxDetails?.panes() ?? null,
+		stations: () => readStations(deps.daos(repo)),
 	};
 }
 
 export async function spaceRecord(
-	{key, repo}: SpaceAt,
+	{key, repo, agentProfile}: RecordOf,
 	deps: SpaceCommandDeps,
 	groups: ReadonlySet<SpaceGroup>,
 	given?: RunningReads,
@@ -202,6 +271,8 @@ export async function spaceRecord(
 		identityLookup.kind === 'identity' ? identityLookup.identity : null;
 	const phase = await storedPhase(space, daos, backend, state);
 	if (phase.kind !== 'phase') return phase;
+	const stations = reads.stations();
+	if (stations.kind === 'unreadable') return stations;
 	const agentSessions = groups.has('agentSessions')
 		? daos.agentSessions.sessions(key)
 		: {kind: 'sessions' as const, sessions: {}};
@@ -228,12 +299,15 @@ export async function spaceRecord(
 		);
 	}
 
+	const parent = parentOf(stations.stations, key);
 	return {
 		kind: 'space',
 		record: {
 			repo,
 			key,
 			phase: phase.phase,
+			parent,
+			...(await roleOf({key, agentProfile}, state, parent, deps.config)),
 			title: state?.issueTitle ?? null,
 			worktreePath: identity?.worktreePath ?? null,
 			branch,
@@ -269,6 +343,9 @@ const SCHEMA: SchemaNode = {
 	repo: STORED,
 	key: STORED,
 	phase: STORED,
+	parent: STORED,
+	role: STORED,
+	launchPrompt: STORED,
 	title: STORED,
 	worktreePath: STORED,
 	branch: 'branch',
@@ -440,6 +517,7 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 			options: {
 				json: {type: 'boolean'},
 				field: {type: 'string', multiple: true},
+				'agent-profile': {type: 'string'},
 			},
 		});
 	} catch (error) {
@@ -456,6 +534,17 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		for (const group of needed) groups.add(group);
 	}
 
+	const agentProfile = values['agent-profile'];
+	if (agentProfile !== undefined) {
+		const load = await deps.config();
+		const check =
+			load.kind === 'valid'
+				? checkAgentProfile(load.config, agentProfile)
+				: undefined;
+		if (check?.kind === 'unknown')
+			return usage(deps, unknownAgentProfileMessage(agentProfile, check.names));
+	}
+
 	const wanted = fields.length > 0 ? groups : ALL_GROUPS;
 	const space = await target(positionals[0], deps);
 	if (space.kind === 'not-in-a-repo') {
@@ -468,7 +557,8 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 		return 1;
 	}
 
-	let lookup = await spaceRecord(space, deps, wanted);
+	const read = {...space, agentProfile};
+	let lookup = await spaceRecord(read, deps, wanted);
 	// A key as typed (`5`, `sta-5`) is no stored key, and the runtime is asked
 	// whether it is starting before Pappardelle's own resolution is tried.
 	if (
@@ -477,7 +567,7 @@ async function runGet(args: string[], deps: SpaceCommandDeps): Promise<number> {
 	) {
 		const resolved = await deps.resolveKey(space.key);
 		if (resolved !== space.key) {
-			const again = await spaceRecord({...space, key: resolved}, deps, wanted);
+			const again = await spaceRecord({...read, key: resolved}, deps, wanted);
 			if (again.kind !== 'unknown' || lookup.kind === 'unknown') lookup = again;
 		}
 	}
@@ -552,6 +642,7 @@ async function runList(
 	const keys = [MAIN_WORKTREE_KEY, ...open.sort(compareSpaceNames)];
 	const backend = await deps.backend(repo);
 	const listing = backend.runtime.agents(repo);
+	const stations = readStations(deps.daos(repo));
 	const reads: RunningReads = {
 		async facts({key}) {
 			const listed = await listing;
@@ -560,6 +651,7 @@ async function runList(
 			return facts ? {kind: 'agent', facts} : {kind: 'no-session'};
 		},
 		panes: backend.tmuxDetails?.panes() ?? null,
+		stations: () => stations,
 	};
 	const lookups = await Promise.all(
 		keys.map(async key => spaceRecord({key, repo}, deps, ALL_GROUPS, reads)),
@@ -628,7 +720,19 @@ export function defaultSpaceCommandDeps(options: {
 	const {repo, resolveKey, backendName} = options;
 	const daos = stateDaosByRepo();
 	const backends = new Map<string, Promise<SpaceBackend>>();
+	let load: Promise<ConfigLoad> | undefined;
 	return {
+		async config() {
+			load ??= (async () => {
+				const read = await readConfig();
+				if (read.kind === 'invalid')
+					console.error(
+						`.pappardelle.yml is invalid: ${inlineConfigErrors(read.errors)}`,
+					);
+				return read;
+			})();
+			return load;
+		},
 		checkout: () =>
 			readCheckout({
 				repoName: repo === undefined ? getRepoName : () => repo,

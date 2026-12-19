@@ -1,9 +1,12 @@
+import type {WidthMethod} from '@opentui/core';
 import {AUTO_REMOVE_STATE_TYPES} from './auto-remove.ts';
 import type {
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerState,
 } from './providers/types.ts';
+import {displayWidth} from './text-measure.ts';
+import {truncateToWidth} from './truncate-to-width.ts';
 
 export type StateChoice =
 	// Stands in for the done state until the tracker's states have loaded, so
@@ -17,14 +20,90 @@ export type StateChoice =
 // and is sized one row taller for it.
 export const STATE_ROW_ONE_LINE_COLS = 40;
 
-export function closeSpaceContent(spaceName: string) {
+/** A child space that closes with its parent; `title` is its issue's, when known. */
+export type ChildSpace = {key: string; title: string | null};
+
+/** `childSpaces` are the child spaces that close with it. */
+export function closeSpaceContent(
+	spaceName: string,
+	childSpaces: readonly ChildSpace[],
+) {
+	const count = childSpaces.length;
+	const closing =
+		count === 0
+			? `space ${spaceName}`
+			: `space ${spaceName} and its ${count} child ${count === 1 ? 'space' : 'spaces'}`;
 	return {
 		title: 'Close Space',
-		message: `Close space ${spaceName}?`,
-		detail: 'The worktree and git branch will remain on disk.',
-		processingMessage: `Closing space ${spaceName}…`,
+		message: `Close ${closing}?`,
+		detail:
+			count === 0
+				? 'The worktree and git branch will remain on disk.'
+				: 'The worktrees and branches will remain on disk.',
+		processingMessage: `Closing ${closing}…`,
 		isDestructive: true,
 	};
+}
+
+/** How a Close Space dialog lists the child spaces that close with the space. */
+export type ChildRows =
+	| {kind: 'all'}
+	// The first `shown`, then one row counting the other `more`.
+	| {kind: 'some'; shown: number; more: number}
+	| {kind: 'none'};
+
+/**
+ * The child rows that fit in `available` rows. The question gives their
+ * number either way, so the list gives way before the issue state, the note
+ * and the keys do.
+ */
+export function closeChildRows(available: number, children: number): ChildRows {
+	if (children <= available) return {kind: 'all'};
+	if (available < 1) return {kind: 'none'};
+	const shown = available - 1;
+	return {kind: 'some', shown, more: children - shown};
+}
+
+/**
+ * How a Close Space dialog fills its rows: the child rows it lists, and
+ * whether it draws the blank rows between its sections, which give way one by
+ * one where they don't fit.
+ */
+export type CloseLayout = {children: ChildRows; gaps: boolean};
+
+// Under the title, the question, the issue state and the note.
+const SECTION_GAPS = 4;
+
+/**
+ * The layout that fits in `available` rows besides the dialog's text. With a
+ * list, the blank rows go together, and only once the list is down to none:
+ * spacing dropped here and there beside it reads as uneven. The one under the
+ * list stays whenever it shows, or the issue state reads as one more child. A
+ * dialog that lists none is spaced as a lone space's.
+ */
+export function closeLayout(available: number, children: number): CloseLayout {
+	if (children === 0) return {children: {kind: 'all'}, gaps: true};
+	const spaced = closeChildRows(available - SECTION_GAPS - 1, children);
+	if (spaced.kind !== 'none') return {children: spaced, gaps: true};
+	const tight = closeChildRows(available - 1, children);
+	return {children: tight, gaps: tight.kind === 'none'};
+}
+
+/**
+ * A child space's row in `width` cells: its key, then its title cut to what
+ * the key leaves, the way the rail cuts a row's title.
+ */
+export function closeChildRow(
+	{key, title}: ChildSpace,
+	width: number,
+	widthMethod: WidthMethod,
+): string {
+	const cut = truncateToWidth(
+		title ?? '',
+		width - displayWidth(key, widthMethod) - 1,
+		widthMethod,
+	);
+	return cut ? `${key} ${cut}` : key;
 }
 
 const DONE_KEY = 'done';

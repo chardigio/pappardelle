@@ -259,7 +259,7 @@ function hardStop(args: string[]): string | null {
 			(subcommand === 'send' &&
 				words.some(word => word === '--keys' || word.startsWith('--keys='))))
 	)
-		return `pappardelle ${subcommand} answers for agents, which only the chef does`;
+		return `pappardelle ${subcommand} answers for agents, which only the chef or a space's supervisor does`;
 	// yarn wrangler deploy, pnpm npm publish: a package manager runs the
 	// program named after it.
 	if (PACKAGE_MANAGERS.has(program)) {
