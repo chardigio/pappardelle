@@ -98,7 +98,9 @@ Turn on `workspace_aware_agents: true` to give agents Pappardelle's MCP tools an
 
 Add `sous_chef: {enabled: true}` to enable orchestration mode, which runs the main checkout's agent as a coordinator across your open spaces. The sous-chef watches running spaces, approves safe in-space permission prompts while holding riskier calls for your review, relays questions, schedules wake-ups after usage limits, nudges stalled agents, and opens or closes spaces. Jump to it from any pane with `Option+s` (`Shift+Option+s` for the floating overlay in Rex, or `s` from the rail), and put repo-specific instructions in `SOUS-CHEF.md` at the repo root.
 
-See [Workspace-aware agents, MCP tools, and hooks](docs/agents-and-mcp.md), the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md), and [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode) for details.
+Pin permanent partner agents beside the sous-chef at the top of the rail with `agents:` in `.pappardelle.yml`. A partner has no issue or worktree and either launches an agent profile in the main repo root (with its own Claude auto memory) or attaches to an existing tmux session, such as a review queue or chat bot. With `workspace_aware_agents: true`, every space tool accepts a partner's name as its key so the sous-chef can watch and relay to it.
+
+See [Workspace-aware agents, MCP tools, and hooks](docs/agents-and-mcp.md), the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md), [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode), and [Partner agents](pappardelle-config.md#partner-agents) for details.
 
 ### Spec-driven development
 
@@ -148,7 +150,7 @@ If you use the tmux backend, [`examples/tmux.conf`](examples/tmux.conf) adds mou
 
 Run `/configure-pappardelle` in Claude Code to edit your setup interactively, or edit `.pappardelle.yml` (shared in git), `.pappardelle.local.yml` (personal, gitignored), or `~/.pappardelle/.pappardelle.yml` (defaults across repos).
 
-- [Configuration reference](pappardelle-config.md) covers profiles, agent profiles (Claude, Codex, agy, OpenCode, Pi), issue watchlists, auto-remove-when-done, companion commands and splits, custom keybindings, lifecycle hooks, terminal backends, status colors, and sous-chef settings
+- [Configuration reference](pappardelle-config.md) covers profiles, agent profiles (Claude, Codex, agy, OpenCode, Pi), partner agents, issue watchlists, auto-remove-when-done, companion commands and splits, custom keybindings, lifecycle hooks, terminal backends, status colors, and sous-chef settings
 - [`/configure-pappardelle` skill docs](plugins/pappardelle/skills/configure-pappardelle/SKILL.md) cover the interactive configuration guide
 - [`examples/monorepo-pappardelle.yml`](examples/monorepo-pappardelle.yml) is a full production config for a polyglot monorepo
 - [`examples/skills/do/README.md`](examples/skills/do/README.md) (and [`examples/skills/do-multi-repo/SKILL.md`](examples/skills/do-multi-repo/SKILL.md)) provide starter initialization skills for `initialization_command: do`

@@ -50,6 +50,8 @@ pappardelle schedule STE-20 --after-limit
 
 `space get` reads from Pappardelle's stores (`PAPPARDELLE_SPACE`, else the worktree or main checkout holding cwd) so scripts never have to construct session names or worktree paths from issue keys. Run `pappardelle space --help` and `pappardelle companion --help` for all options.
 
+Partner agents configured under `agents:` in `.pappardelle.yml` appear under `partners` in `spaces_list` and use their name as the space key across `space_read`, `space_state`, `space_watch`, `space_answer`, and `space_send`. `space_open` starts a launched partner without filing an issue, `space_close` refuses partners, and partners wake the sous-chef only when blocked on a person (never for sitting idle). See [Partner agents](../pappardelle-config.md#partner-agents) for configuration details.
+
 ## Approval guardrails and supervision
 
 The `companion_*`, `space_get`, `agent_profiles_list`, `space_send`, `space_message`, and supervision tools are auto-approved (via a plugin hook in Claude Code, including plan mode), because companion updates and multi-space watching run continuously. Two guardrails always hold and cannot be bypassed by tools:
