@@ -4,6 +4,12 @@
 // and adds title, prUrl and git.
 
 import {readdir} from 'node:fs/promises';
+import {
+	listPartnerAgents,
+	partnerTranscript,
+	type PartnerEntry,
+} from './partner-agents.ts';
+import {readRecentTurns} from './read-command.ts';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
 import {
@@ -12,7 +18,7 @@ import {
 	type ClaudeStatusDao,
 	type StoredClaudeStatus,
 } from './claude-status.ts';
-import type {PappardelleConfig} from './config.ts';
+import {resolveAgentProfileName, type PappardelleConfig} from './config.ts';
 import type {AgentFacts, TerminalRuntime, TmuxDetails} from './backend-port.ts';
 import type {IssueMetaDao} from './issue-meta.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
@@ -67,6 +73,8 @@ export type SpacesReport =
 	| {
 			totalSpaces: number;
 			spaces: SpaceEntry[];
+			/** The configured partner agents, in config order. Absent when there are none. */
+			partners?: PartnerEntry[];
 			timestamp: number;
 			/**
 			 * Why the terminal runtime could not be asked which agents run; each
@@ -88,6 +96,8 @@ export interface SpacesDeps {
 	agentSessions?: Pick<AgentSessionsDao, 'read'>;
 	config?: PappardelleConfig | null;
 	home: string;
+	/** Claude's projects folder, where a partner's transcript is read. */
+	claudeProjectsDir?: string;
 	now?: number;
 	fetchTitles: (keys: string[]) => Promise<Map<string, string | null>>;
 	gitSummary: (worktreePath: string) => Promise<GitSummary | null>;
@@ -232,6 +242,67 @@ async function withTimeout<T>(
 	}
 }
 
+/** The partner agents, each with its hook's status and whether its agent runs. */
+async function gatherPartners(
+	deps: SpacesDeps,
+	agents: ReadonlyMap<string, AgentFacts>,
+	now: number,
+): Promise<PartnerEntry[]> {
+	const {config, repoName} = deps;
+	return Promise.all(
+		listPartnerAgents(config).map(async (agent): Promise<PartnerEntry> => {
+			const stored = await deps.claudeStatus.readState(
+				await deps.claudeStatus.readableKey(repoName, agent.name),
+			);
+			const facts = agents.get(agent.name) ?? null;
+			const emoji = agent.emoji ?? config?.default_emoji;
+			const entry: PartnerEntry = {
+				name: agent.name,
+				kind: agent.attach ? 'attached' : 'launched',
+				...(emoji ? {emoji} : {}),
+				...(agent.description ? {description: agent.description} : {}),
+				...(agent.attach || !config
+					? {}
+					: {
+							agentProfile:
+								agent.agent_profile || resolveAgentProfileName(config),
+						}),
+				...spaceStatusFields(stored, facts),
+				running: facts !== null && !facts.exited,
+				...(agent.attach
+					? {
+							tmux: {
+								socket: agent.attach.socket,
+								session: agent.attach.session,
+							},
+						}
+					: {}),
+			};
+			if (entry.lastUpdate)
+				entry.minutesAgo = roundTenth((now - entry.lastUpdate) / 60_000);
+			const log = await partnerTranscript(
+				stored.kind === 'state' ? stored.state : null,
+				deps.claudeProjectsDir,
+			);
+			try {
+				const recent = log ? await readRecentTurns(log, 1) : undefined;
+				const turn = recent?.turns.at(-1);
+				const reply = turn?.replies.at(-1);
+				if (turn)
+					entry.lastTurn = {
+						prompt: turn.prompt,
+						...(turn.ts ? {ts: turn.ts} : {}),
+						...(reply ? {reply} : {}),
+					};
+			} catch {
+				// A transcript that can't be read leaves the turn out.
+			}
+
+			return entry;
+		}),
+	);
+}
+
 export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	const {repoName, home} = deps;
 	const now = deps.now ?? Date.now();
@@ -349,9 +420,11 @@ export async function gatherSpaces(deps: SpacesDeps): Promise<SpacesReport> {
 	);
 
 	entries.sort((a, b) => (b.lastUpdate ?? 0) - (a.lastUpdate ?? 0));
+	const partners = await gatherPartners(deps, agents, now);
 	return {
 		totalSpaces: keys.length,
 		spaces: entries,
+		...(partners.length > 0 ? {partners} : {}),
 		timestamp: now,
 		...(listed.kind === 'unavailable'
 			? {runtimeUnavailable: listed.reason}
@@ -434,8 +507,19 @@ export function formatSpaces(report: SpacesReport): string {
 			: [
 					`Could not ask the terminal runtime about the agents (${report.runtimeUnavailable}); each status is the hook's last record`,
 				];
+	const partners = (report.partners ?? []).map(partner =>
+		[
+			partner.name,
+			`partner (${partner.kind})`,
+			partner.running ? partner.status : 'not running',
+			age(partner.minutesAgo),
+			partner.description ?? '',
+		]
+			.filter(Boolean)
+			.join('  '),
+	);
 	if (report.spaces.length === 0)
-		return [...notice, 'No open spaces'].join('\n');
+		return [...notice, 'No open spaces', ...partners].join('\n');
 	const lines = report.spaces.map(space => {
 		const recap = isRecord(space.recap) ? space.recap : {};
 		const title =
@@ -456,7 +540,7 @@ export function formatSpaces(report: SpacesReport): string {
 			.filter(Boolean)
 			.join('  ');
 	});
-	return [...notice, ...lines].join('\n');
+	return [...notice, ...lines, ...partners].join('\n');
 }
 
 export async function runSpacesCommand(

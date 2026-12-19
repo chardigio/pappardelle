@@ -86,6 +86,7 @@ export function superviseDeps(
 		async sleep() {},
 		async waitForStatusChange() {},
 		send: async () => 'sent',
+		isPartnerAgent: async () => false,
 		messageSender: async key => key,
 		messageChannel: async () => null,
 		sendKeys: async () => 'sent',

@@ -118,6 +118,11 @@ export function normalizeIssueIdentifier(
 	return null;
 }
 
+/** A space key without the `@` that messages and prompts write it with. */
+export function spaceKeyTyped(input: string): string {
+	return input.trim().replace(/^@/, '');
+}
+
 /**
  * Resolve what a user typed into the key a space is registered under.
  * `@STA-12` names the space `STA-12`, as messages and prompts write it, and
@@ -131,7 +136,7 @@ export function resolveSpaceKey(
 	provider: TrackerProviderName,
 	beadsPrefixes: string[],
 ): string {
-	const typed = input.trim().replace(/^@/, '');
+	const typed = spaceKeyTyped(input);
 	if (typed === SOUS_CHEF_NAME) return MAIN_WORKTREE_KEY;
 	return (
 		normalizeIssueIdentifier(typed, teamPrefix, provider, beadsPrefixes) ??

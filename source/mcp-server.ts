@@ -24,6 +24,7 @@ import {createLogger} from './logger.ts';
 
 const log = createLogger('mcp');
 import {companionRules, messagingRules} from './companion-rules.ts';
+import {findPartnerAgent} from './partner-agents.ts';
 import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
@@ -73,7 +74,21 @@ const sousChefRoutine = (wakes: boolean, claude: boolean) =>
 		: claude
 			? ' When a turn ends without AskUserQuestion, keep a `pappardelle watch` running in the background so changes wake you.'
 			: ' Nothing wakes you between turns: start each turn by calling `space_watch` with the cursor from your last one and a `timeout_seconds` of 1.') +
-	' Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. The /sous-chef skill has the full kitchen routine.';
+	' Never do task-level work yourself: investigate and plan with the user, then file a new issue and open a space for the task with `space_open`. Small upkeep, such as a configuration change or fixing CI, can be done here. Name every issue by its number and a short title, the same words each time, never the number alone. `spaces_list` also lists the partner agents, permanent agents beside you with no issue: reach them by name, relay their prompts, but never open, close or nudge them, since idle is where they wait for work. The /sous-chef skill has the full kitchen routine.';
+
+/** A partner agent's own instructions, in place of a space's. */
+function partnerInstructions(
+	partner: {name: string; description?: string},
+	repoName: string | undefined,
+	messaging: string,
+): string {
+	const role = partner.description ? `: ${partner.description}` : '';
+	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task-level work, call \`space_open\` with a description: that agent does it.
+
+${messaging}
+
+${companionRules()}`;
+}
 
 export function workspaceInstructions(
 	space: string | undefined,
@@ -87,6 +102,8 @@ export function workspaceInstructions(
 		/** The SOUS-CHEF.md to point the coordinator at, when there is one. */
 		sousChefFile?: string;
 		caller?: CallerHarness;
+		/** Set when `space` is a partner agent's name, from agents: in the config. */
+		partner?: {name: string; description?: string};
 	} = {},
 ): string {
 	const claude = (options.caller ?? 'claude') === 'claude';
@@ -98,6 +115,12 @@ export function workspaceInstructions(
 	const messaging = claude
 		? claudeMessaging(space && !options.sousChef ? mainSession : undefined)
 		: messagingRules();
+	const toSousChef = options.sousChef
+		? `${messaging} ${claude && mainSession ? sendMessageSousChef(mainSession) : SPACE_MESSAGE_SOUS_CHEF}`
+		: messaging;
+	if (space && options.partner)
+		return partnerInstructions(options.partner, repoName, toSousChef);
+
 	if (!space) {
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
@@ -115,7 +138,7 @@ export function workspaceInstructions(
 
 	return `You are in Pappardelle space ${space}${repoName ? ` (repo ${repoName})` : ''}. Pappardelle gives each issue a git worktree, an agent session and a companion pane next to it, and the user watches both. Use this server's tools rather than tmux; they target your own space unless you pass \`space\`. The pappardelle-agent skill covers updating and restarting Pappardelle.
 
-${options.sousChef ? `${messaging} ${claude && mainSession ? sendMessageSousChef(mainSession) : SPACE_MESSAGE_SOUS_CHEF}` : messaging}
+${toSousChef}
 
 ${companionRules()}`;
 }
@@ -139,6 +162,7 @@ export function createMcpServer(options: {
 	wakesSousChef?: boolean;
 	sousChefFile?: string;
 	caller?: CallerHarness;
+	partner?: {name: string; description?: string};
 	runCli: RunCli;
 	/** Each `space_watch` result this session got, as the CLI printed it. */
 	onWatchResult?: (stdout: string) => void;
@@ -152,6 +176,7 @@ export function createMcpServer(options: {
 		wakesSousChef,
 		sousChefFile,
 		caller,
+		partner,
 		runCli,
 		onWatchResult,
 	} = options;
@@ -165,6 +190,7 @@ export function createMcpServer(options: {
 				wakesSousChef,
 				sousChefFile,
 				caller,
+				partner,
 			});
 			break;
 		}
@@ -475,6 +501,7 @@ export async function runMcpServer(): Promise<void> {
 		config,
 		spaceState: daos?.spaceState ?? null,
 	});
+	const partner = space ? findPartnerAgent(config, space) : undefined;
 	const closed = new Promise(resolve => {
 		process.stdin.once('close', resolve);
 	});
@@ -506,6 +533,12 @@ export async function runMcpServer(): Promise<void> {
 		wakesSousChef: wake !== null,
 		sousChefFile: sousChef && !space ? await findSousChefFile() : undefined,
 		caller: harness,
+		// A partner agent's space key is its name. An attached one (a bot that
+		// runs outside Pappardelle) exports PAPPARDELLE_SPACE itself.
+		partner: partner && {
+			name: partner.name,
+			...(partner.description ? {description: partner.description} : {}),
+		},
 		runCli: spawnCli(space),
 		onWatchResult: wake?.seen,
 	});

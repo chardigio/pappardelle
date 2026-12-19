@@ -24,6 +24,11 @@ import {
 import {isAgyCommand} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {agentEndpoint} from './agent-endpoint.ts';
+import {
+	findPartnerAgent,
+	partnerAgentProfile,
+	partnerTranscript,
+} from './partner-agents.ts';
 import {fileCallsDao} from './pending-calls.ts';
 import {promptsFor, screenOnly} from './prompts-for.ts';
 import {channelFor} from './space-message-channels.ts';
@@ -367,15 +372,37 @@ export async function defaultSuperviseDeps(
 		return lookup.kind === 'agent' ? lookup.facts.cwd : null;
 	};
 	const inbox = sessionInboxFromEnv(process.env);
-	const claudeTranscriptOf = async (key: string) => {
+	const partnerOf = async (key: string) => {
 		const load = await readConfig();
-		const transcript = await findSpaceTranscript({
+		return load.kind === 'valid'
+			? findPartnerAgent(load.config, key)
+			: undefined;
+	};
+	// Partners and the sous-chef share the main checkout's transcript folder,
+	// so a partner's is found by the session its hook recorded.
+	const partnerTranscriptOf = async (key: string) => {
+		const stored = await claudeStatus.readState(
+			await claudeStatus.readableKey(getRepoName(), key),
+		);
+		const file = await partnerTranscript(
+			stored.kind === 'state' ? stored.state : null,
+		);
+		return file === null ? null : {file, format: 'claude' as const};
+	};
+	const spaceTranscriptOf = async (key: string) => {
+		const load = await readConfig();
+		return findSpaceTranscript({
 			issueKey: key,
 			worktreePath: await worktreeOf(key),
 			state: spaceState.read(key),
 			agentSessions,
 			config: load.kind === 'valid' ? load.config : null,
 		});
+	};
+	const claudeTranscriptOf = async (key: string) => {
+		const transcript = (await partnerOf(key))
+			? await partnerTranscriptOf(key)
+			: await spaceTranscriptOf(key);
 		if (transcript?.format !== 'claude') return null;
 		try {
 			return await Bun.file(transcript.file).text();
@@ -385,7 +412,10 @@ export async function defaultSuperviseDeps(
 		}
 	};
 	const endpointOf = async (config: PappardelleConfig, key: string) => {
-		const profile = getSpaceAgentProfile(config, key, spaceState.read(key));
+		const partner = findPartnerAgent(config, key);
+		const profile = partner
+			? partnerAgentProfile(config, partner)
+			: getSpaceAgentProfile(config, key, spaceState.read(key));
 		return agentEndpoint({
 			profile,
 			session: agentSessions.sessionRecord(key, profile.name),
@@ -446,6 +476,7 @@ export async function defaultSuperviseDeps(
 
 			return resultName(result);
 		},
+		isPartnerAgent: async key => (await partnerOf(key)) !== undefined,
 		async messageSender(key) {
 			const load = await readConfig();
 			return key === MAIN_WORKTREE_KEY &&
