@@ -4,7 +4,7 @@
 [![Bun](https://img.shields.io/badge/bun-1.5.0%2B9749a871a-orange)](https://bun.sh/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A TUI for running multiple coding agent sessions in parallel without losing track of them.
+A TUI for multi-clauding without losing your marbles.
 
 Give Pappardelle an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout you navigate from the keyboard.
 
