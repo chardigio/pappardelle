@@ -6,7 +6,7 @@
 
 A TUI for multi-clauding without losing your marbles.
 
-Give Pappardelle an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout you navigate from the keyboard.
+Give Pappardelle an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout on tmux or [Rex](https://www.superlogical.com/rex/docs).
 
 https://github.com/user-attachments/assets/abeaf413-5a1e-448a-ac53-2956a8ada5bf
 
@@ -28,18 +28,19 @@ claude /init-pappardelle
 
 `install.sh` downloads its pinned Bun and compiles the binary (requiring a C compiler, `cc`), so running Pappardelle afterwards needs neither Node nor a separate Bun.
 
-| Tool                                                                   | Required | Install                                                                                  |
-| ---------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------- |
-| git                                                                    | Yes      | `brew install git`                                                                       |
-| tmux 3.4+                                                              | Yes      | `brew install tmux` ([synchronized-output build recommended](docs/tmux.md#tmux-version)) |
-| jq                                                                     | Yes      | `brew install jq`                                                                        |
-| yq                                                                     | Yes      | `brew install yq`                                                                        |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes\*    | `curl -fsSL https://claude.ai/install.sh \| bash`                                        |
-| [linctl](https://github.com/raegislabs/linctl)                         | Optional | `brew tap raegislabs/linctl && brew install linctl` (Linear)                             |
-| [acli](https://developer.atlassian.com/)                               | Optional | `brew tap atlassian/homebrew-acli && brew install acli` (Jira)                           |
-| [bd](https://github.com/gastownhall/beads)                             | Optional | See the beads install docs (Beads)                                                       |
-| [gh](https://cli.github.com/)                                          | Optional | `brew install gh` (GitHub)                                                               |
-| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional | `brew install glab` (GitLab)                                                             |
+| Tool                                                                   | Required           | Install                                                                                      |
+| ---------------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------- |
+| git                                                                    | Yes                | `brew install git`                                                                           |
+| tmux 3.4+                                                              | Yes (tmux backend) | `brew install tmux` ([synchronized-output build recommended](docs/tmux.md#tmux-version))     |
+| [Rex](https://www.superlogical.com/rex/docs)                           | Yes (Rex backend)  | [superlogical.com/rex/docs/installation](https://www.superlogical.com/rex/docs/installation) |
+| jq                                                                     | Yes                | `brew install jq`                                                                            |
+| yq                                                                     | Yes                | `brew install yq`                                                                            |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes\*              | `curl -fsSL https://claude.ai/install.sh \| bash`                                            |
+| [linctl](https://github.com/raegislabs/linctl)                         | Optional           | `brew tap raegislabs/linctl && brew install linctl` (Linear)                                 |
+| [acli](https://developer.atlassian.com/)                               | Optional           | `brew tap atlassian/homebrew-acli && brew install acli` (Jira)                               |
+| [bd](https://github.com/gastownhall/beads)                             | Optional           | See the beads install docs (Beads)                                                           |
+| [gh](https://cli.github.com/)                                          | Optional           | `brew install gh` (GitHub)                                                                   |
+| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional           | `brew install glab` (GitLab)                                                                 |
 
 \*Or another CLI configured via `agent_profiles` (Codex, agy, OpenCode, Pi).
 
@@ -65,7 +66,15 @@ Pappardelle opens three panes:
 
 Each space's agent and companion run in independent sessions, so quitting Pappardelle leaves them running and relaunching `pappardelle` reattaches to them.
 
-`tmux` is the default terminal backend. [Rex](https://www.superlogical.com/rex/docs) (`backend: rex`) is also supported, with floating layers and `Cmd+K` palette commands; `herdr` and `herdr-app` are experimental. See [Terminal backend](pappardelle-config.md#terminal-backend) for the full comparison.
+### Terminal backends: tmux and Rex
+
+Pappardelle supports both `tmux` (the default) and [Rex](https://www.superlogical.com/rex/docs) as first-class terminal backends.
+
+![Pappardelle running on Rex](assets/rex-layout.jpg)
+
+Set `backend: rex` in `.pappardelle.yml` (or try it for one run with `PAPPARDELLE_BACKEND=rex pappardelle`) to run each repo in a dedicated `pappardelle-<repo>` Rex session. Under Rex, spaces swap in place beside a borderless rail with no viewer-pane indirection, dialogs and the floating sous-chef (`Shift+Option+s`) open in Rex floating layers, and Pappardelle registers session-scoped shortcuts (`Option+f`, `Option+r`, `Option+j`/`Option+k`, `Option+s`) plus `Cmd+K` command palette actions. Native OSC 7501 status notifications and OSC 7577 program resume work out of the box.
+
+Experimental `herdr` and `herdr-app` backends also exist. See [Terminal backend](pappardelle-config.md#terminal-backend) for the full feature comparison.
 
 ### Opening and closing spaces
 
@@ -122,6 +131,14 @@ From any pane in the Pappardelle window, `Option+s` (`M-s`) jumps straight to th
 Turn on `sous_chef: {enabled: true}` (along with `workspace_aware_agents: true`) to run the main checkout's agent as a coordinator for the rest of your spaces. The sous-chef watches open spaces, relays prompts and questions to you, sends instructions back to running agents, and opens or closes spaces through Pappardelle's MCP tools.
 
 Jump to it from any pane with `Option+s` (or `s` from the rail), and put repo-specific coordination instructions in `SOUS-CHEF.md` at the repo root. See the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md) and [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode) for setup details.
+
+### Spec-driven development
+
+![Spec-driven development in Linear](assets/spec-driven-development-linear.png)
+
+Setting `initialization_command: do` (using the starter [`/do` skill](examples/skills/do/README.md) or your own) starts each new space with planning before code: the agent clarifies ambiguous requirements with `AskUserQuestion` and writes the agreed spec back to the issue description.
+
+The [`comment-question-answered.py`](plugins/pappardelle/hooks/comment-question-answered.py) hook posts each `AskUserQuestion` exchange as a comment on the Linear, Jira, or beads issue automatically, so anyone reviewing the PR can see what was asked and decided.
 
 ## Configuration
 
