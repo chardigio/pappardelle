@@ -6,45 +6,11 @@
 
 A TUI for multi-clauding without losing your marbles.
 
-Give Pappardelle an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout on tmux or [Rex](https://www.superlogical.com/rex/docs).
+Pappardelle is an issue tracker-integrated agent multiplexer with swappable terminal backends, featuring [Rex](https://www.superlogical.com/rex/docs) alongside tmux. Give it an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout.
+
+![Pappardelle running on Rex](assets/rex-layout.jpg)
 
 https://github.com/user-attachments/assets/abeaf413-5a1e-448a-ac53-2956a8ada5bf
-
-## Installation
-
-Install the compiled CLI and the Pappardelle plugin (skills, hooks, and MCP server for Claude Code, Codex, and agy):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/chardigio/pappardelle/main/install.sh | bash
-```
-
-Then run the setup wizard from any repository where you want to use Pappardelle. It checks prerequisites, writes `.pappardelle.yml`, and offers to set up `~/.tmux.conf`:
-
-```bash
-claude /init-pappardelle
-```
-
-### Prerequisites
-
-`install.sh` downloads its pinned Bun and compiles the binary (requiring a C compiler, `cc`), so running Pappardelle afterwards needs neither Node nor a separate Bun.
-
-| Tool                                                                   | Required           | Install                                                                                      |
-| ---------------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------- |
-| git                                                                    | Yes                | `brew install git`                                                                           |
-| tmux 3.4+                                                              | Yes (tmux backend) | `brew install tmux` ([synchronized-output build recommended](docs/tmux.md#tmux-version))     |
-| [Rex](https://www.superlogical.com/rex/docs)                           | Yes (Rex backend)  | [superlogical.com/rex/docs/installation](https://www.superlogical.com/rex/docs/installation) |
-| jq                                                                     | Yes                | `brew install jq`                                                                            |
-| yq                                                                     | Yes                | `brew install yq`                                                                            |
-| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes\*              | `curl -fsSL https://claude.ai/install.sh \| bash`                                            |
-| [linctl](https://github.com/raegislabs/linctl)                         | Optional           | `brew tap raegislabs/linctl && brew install linctl` (Linear)                                 |
-| [acli](https://developer.atlassian.com/)                               | Optional           | `brew tap atlassian/homebrew-acli && brew install acli` (Jira)                               |
-| [bd](https://github.com/gastownhall/beads)                             | Optional           | See the beads install docs (Beads)                                                           |
-| [gh](https://cli.github.com/)                                          | Optional           | `brew install gh` (GitHub)                                                                   |
-| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional           | `brew install glab` (GitLab)                                                                 |
-
-\*Or another CLI configured via `agent_profiles` (Codex, agy, OpenCode, Pi).
-
-Pappardelle works with any tmux config, though [`examples/tmux.conf`](examples/tmux.conf) enables mouse support, Ctrl+Shift+arrow pane navigation, and extended keys so Shift+Enter works in Claude Code. See [docs/tmux.md](docs/tmux.md) for tmux version details and server reload steps, and [CONTRIBUTING.md](CONTRIBUTING.md) to install from a local clone.
 
 ## Using Pappardelle
 
@@ -53,8 +19,6 @@ Launch from a repository root:
 ```bash
 pappardelle
 ```
-
-![Pappardelle 3-pane layout](assets/Screenshot%202026-03-02%20at%204.18.44%E2%80%AFPM.png)
 
 ### Layout
 
@@ -66,13 +30,15 @@ Pappardelle opens three panes:
 
 Each space's agent and companion run in independent sessions, so quitting Pappardelle leaves them running and relaunching `pappardelle` reattaches to them.
 
-### Terminal backends: tmux and Rex
+### Terminal backends: Rex and tmux
 
-Pappardelle supports both `tmux` (the default) and [Rex](https://www.superlogical.com/rex/docs) as first-class terminal backends.
-
-![Pappardelle running on Rex](assets/rex-layout.jpg)
+Pappardelle has swappable terminal backends, with [Rex](https://www.superlogical.com/rex/docs) and `tmux` (the default) both supported first-class.
 
 Set `backend: rex` in `.pappardelle.yml` (or try it for one run with `PAPPARDELLE_BACKEND=rex pappardelle`) to run each repo in a dedicated `pappardelle-<repo>` Rex session. Under Rex, spaces swap in place beside a borderless rail with no viewer-pane indirection, dialogs and the floating sous-chef (`Shift+Option+s`) open in Rex floating layers, and Pappardelle registers session-scoped shortcuts (`Option+f`, `Option+r`, `Option+j`/`Option+k`, `Option+s`) plus `Cmd+K` command palette actions. Native OSC 7501 status notifications and OSC 7577 program resume work out of the box.
+
+`tmux` is the default backend if you aren't running Rex (requires tmux 3.4+; see [docs/tmux.md](docs/tmux.md) for synchronized-output builds and recommended config):
+
+![Pappardelle running on tmux](assets/Screenshot%202026-03-02%20at%204.18.44%E2%80%AFPM.png)
 
 Experimental `herdr` and `herdr-app` backends also exist. See [Terminal backend](pappardelle-config.md#terminal-backend) for the full feature comparison.
 
@@ -140,6 +106,42 @@ Setting `initialization_command: do` (using the starter [`/do` skill](examples/s
 
 The [`comment-question-answered.py`](plugins/pappardelle/hooks/comment-question-answered.py) hook posts each `AskUserQuestion` exchange as a comment on the Linear, Jira, or beads issue automatically, so anyone reviewing the PR can see what was asked and decided.
 
+## Installation
+
+Install the compiled CLI and the Pappardelle plugin (skills, hooks, and MCP server for Claude Code, Codex, and agy):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chardigio/pappardelle/main/install.sh | bash
+```
+
+Then run the setup wizard from any repository where you want to use Pappardelle. It checks prerequisites, writes `.pappardelle.yml`, and offers to set up `~/.tmux.conf`:
+
+```bash
+claude /init-pappardelle
+```
+
+### Prerequisites
+
+`install.sh` downloads its pinned Bun and compiles the binary (requiring a C compiler, `cc`), so running Pappardelle afterwards needs neither Node nor a separate Bun.
+
+| Tool                                                                   | Required           | Install                                                                                      |
+| ---------------------------------------------------------------------- | ------------------ | -------------------------------------------------------------------------------------------- |
+| git                                                                    | Yes                | `brew install git`                                                                           |
+| [Rex](https://www.superlogical.com/rex/docs)                           | Yes (Rex backend)  | [superlogical.com/rex/docs/installation](https://www.superlogical.com/rex/docs/installation) |
+| tmux 3.4+                                                              | Yes (tmux backend) | `brew install tmux` ([synchronized-output build recommended](docs/tmux.md#tmux-version))     |
+| jq                                                                     | Yes                | `brew install jq`                                                                            |
+| yq                                                                     | Yes                | `brew install yq`                                                                            |
+| [Claude Code](https://docs.anthropic.com/en/docs/claude-code/overview) | Yes\*              | `curl -fsSL https://claude.ai/install.sh \| bash`                                            |
+| [linctl](https://github.com/raegislabs/linctl)                         | Optional           | `brew tap raegislabs/linctl && brew install linctl` (Linear)                                 |
+| [acli](https://developer.atlassian.com/)                               | Optional           | `brew tap atlassian/homebrew-acli && brew install acli` (Jira)                               |
+| [bd](https://github.com/gastownhall/beads)                             | Optional           | See the beads install docs (Beads)                                                           |
+| [gh](https://cli.github.com/)                                          | Optional           | `brew install gh` (GitHub)                                                                   |
+| [glab](https://gitlab.com/gitlab-org/cli)                              | Optional           | `brew install glab` (GitLab)                                                                 |
+
+\*Or another CLI configured via `agent_profiles` (Codex, agy, OpenCode, Pi).
+
+If you use the tmux backend, [`examples/tmux.conf`](examples/tmux.conf) adds mouse support, Ctrl+Shift+arrow pane navigation, and extended keys so Shift+Enter works in Claude Code. See [docs/tmux.md](docs/tmux.md) for tmux version details and server reload steps, and [CONTRIBUTING.md](CONTRIBUTING.md) to install from a local clone.
+
 ## Configuration
 
 Run `/configure-pappardelle` in Claude Code to edit your setup interactively, or edit `.pappardelle.yml` (shared in git), `.pappardelle.local.yml` (personal, gitignored), or `~/.pappardelle/.pappardelle.yml` (defaults across repos).
@@ -156,6 +158,5 @@ Pappardelle ships six plugin skills in [`plugins/pappardelle/skills`](plugins/pa
 - [Workspace-aware agents, MCP tools, and hooks](docs/agents-and-mcp.md) (MCP/CLI tools, approval guardrails, OS timers, rules delivery, hooks)
 - [tmux setup and version requirements](docs/tmux.md) (minimum version, synchronized-output preview builds, `examples/tmux.conf`)
 - [Program status and program resume](docs/protocols.md) (OSC 7501 and OSC 7577 details, terminal notifications, Rex resume)
-- [Doom-coding from your phone](docs/doom-coding.md) (SSH via Tailscale and Termius, `ntfy` notifications, mobile shortcuts)
 - [Wrangling multi-repo changes](docs/multi-repo.md) (parent-repo orchestration, on-demand shallow clones, agent teams)
 - [Contributing](CONTRIBUTING.md) (building from source, tests, integration tests, logging, terminal backends, and releases)
