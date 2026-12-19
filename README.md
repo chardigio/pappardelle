@@ -6,7 +6,7 @@
 
 A TUI for multi-clauding without losing your marbles.
 
-Pappardelle is an issue tracker-integrated agent multiplexer with swappable terminal backends, featuring [Rex](https://www.superlogical.com/rex/docs) alongside tmux. Give it an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout.
+Pappardelle is an issue tracker-integrated agent multiplexer with swappable terminal backends, featuring [Rex](https://www.superlogical.com/rex/docs) alongside tmux, and an optional orchestration mode led by a sous-chef agent. Give it an issue key or a short description and it pairs a Linear, Jira, or beads issue with an isolated git worktree, an agent session (Claude Code by default, or Codex, agy, OpenCode, Pi), and a companion pane (`gitui` by default) in a 3-pane layout.
 
 ![Pappardelle running on Rex](assets/rex-layout.jpg)
 
@@ -92,11 +92,13 @@ In the rail:
 
 From any pane in the Pappardelle window, `Option+s` (`M-s`) jumps straight to the `main` space's agent pane (configurable via `sous_chef.key`). Under `backend: rex`, session shortcuts also include `Shift+Option+s` (floating sous-chef overlay), `Option+f` (next space needing attention), `Option+r` (focus rail), and `Option+j` / `Option+k` (cycle spaces).
 
-### Sous-chef
+### Workspace-aware agents and orchestration
 
-Turn on `sous_chef: {enabled: true}` (along with `workspace_aware_agents: true`) to run the main checkout's agent as a coordinator for the rest of your spaces. The sous-chef watches open spaces, relays prompts and questions to you, sends instructions back to running agents, and opens or closes spaces through Pappardelle's MCP tools.
+Turn on `workspace_aware_agents: true` to give agents Pappardelle's MCP tools and workspace rules. Each space's agent can drive its own companion pane (splitting panes to show diffs, dev servers, logs, or rendered pages as it works), inspect other spaces, and message sibling agents as `@KEY` across harnesses (Claude Code, Codex, agy, OpenCode, Pi).
 
-Jump to it from any pane with `Option+s` (or `s` from the rail), and put repo-specific coordination instructions in `SOUS-CHEF.md` at the repo root. See the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md), [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode), and [Workspace-aware agents and MCP tools](docs/agents-and-mcp.md) for details.
+Add `sous_chef: {enabled: true}` to enable orchestration mode, which runs the main checkout's agent as a coordinator across your open spaces. The sous-chef watches running spaces, approves safe in-space permission prompts while holding riskier calls for your review, relays questions, schedules wake-ups after usage limits, nudges stalled agents, and opens or closes spaces. Jump to it from any pane with `Option+s` (`Shift+Option+s` for the floating overlay in Rex, or `s` from the rail), and put repo-specific instructions in `SOUS-CHEF.md` at the repo root.
+
+See [Workspace-aware agents, MCP tools, and hooks](docs/agents-and-mcp.md), the [`/sous-chef` skill](plugins/pappardelle/skills/sous-chef/SKILL.md), and [Sous-Chef Mode](pappardelle-config.md#sous-chef-mode) for details.
 
 ### Spec-driven development
 
