@@ -78,6 +78,7 @@ import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
 import {
 	parseWatchAck,
 	wakeSousChef,
+	withoutRestingPartners,
 	type SousChefWakeDeps,
 	type WatchAck,
 } from './sous-chef-wake.ts';
@@ -165,6 +166,8 @@ export type SuperviseDeps = {
 		text: string,
 		options?: {force: boolean},
 	) => Promise<SendOutcome>;
+	/** Whether a key names a partner agent (`agents:` in the config). */
+	isPartnerAgent: (key: string) => Promise<boolean>;
 	/** What a message from `key` is signed as: main is the sous-chef in sous-chef mode. */
 	messageSender: (key: string) => Promise<string>;
 	/** The receiving space's own channel for a message from `sender`, if any. */
@@ -1468,7 +1471,9 @@ function sousChefWakeDeps(
 				also,
 				except: MAIN_WORKTREE_KEY,
 			});
-			return isNotAsked(reports) ? null : reports;
+			return isNotAsked(reports)
+				? null
+				: withoutRestingPartners(reports, deps.isPartnerAgent);
 		},
 		readMain: async () => read(MAIN_WORKTREE_KEY),
 		sendToMain: async (text, options) =>

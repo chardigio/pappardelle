@@ -60,9 +60,16 @@ captureStderr();
 import {bootstrapRepo} from './repo-bootstrap.ts';
 import {createIssueTracker} from './providers/index.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
-import {isLinearIssueUrl} from './issue-utils.ts';
+import {isLinearIssueUrl, spaceKeyTyped} from './issue-utils.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
 import {buildSpawnEnv} from './spawn-env.ts';
+import {
+	findPartnerAgent,
+	keptSessionKeys,
+	partnerTranscript,
+	recordPartnerIdentities,
+} from './partner-agents.ts';
+import {statusSocket} from './program-status-monitor.ts';
 import {
 	readCommitSha,
 	readInstalledVersion,
@@ -111,9 +118,14 @@ const SCRIPTS_DIR = scriptsDir;
 const REARM_SCHEDULES_DELAY_MS = 5000;
 
 async function resolveCliSpaceKey(rawKey: string): Promise<string> {
+	const load = await readConfig();
+	// A partner agent's name is its session key as typed.
+	const typed = spaceKeyTyped(rawKey);
+	if (load.kind === 'valid' && findPartnerAgent(load.config, typed))
+		return typed;
 	const resolved = await cliSpaceKey(
 		rawKey,
-		await readConfig(),
+		load,
 		createIssueTracker().name,
 		loadBeadsIssuePrefix,
 	);
@@ -609,12 +621,25 @@ async function main(): Promise<number> {
 
 		const issueKey = await resolveCliSpaceKey(rawKey);
 		const {runReadCommand} = await import('./read-command.ts');
+		const config = await readOptionalConfig();
+		const partnerHook = findPartnerAgent(config, issueKey)
+			? await daos.claudeStatus.readState(
+					await daos.claudeStatus.readableKey(repoName, issueKey),
+				)
+			: undefined;
 		return runReadCommand({
 			issueKey,
 			worktree: await getWorktreePath(issueKey),
 			spaceState: daos.spaceState,
 			agentSessions: daos.agentSessions,
-			config: await readOptionalConfig(),
+			config,
+			...(partnerHook
+				? {
+						partnerTranscript: await partnerTranscript(
+							partnerHook.kind === 'state' ? partnerHook.state : null,
+						),
+					}
+				: {}),
 			home: homedir(),
 			turns: cli.flags.turns,
 			json: cli.flags.json ?? false,
@@ -649,6 +674,77 @@ async function main(): Promise<number> {
 				console.error(unknownAgentProfileMessage(agentProfile, check.names));
 				return 1;
 			}
+		}
+
+		// A partner's name is no issue: idow would file it as a new issue's
+		// description.
+		const partner =
+			cli.input.length === 1
+				? findPartnerAgent(config, spaceKeyTyped(prompt))
+				: undefined;
+		if (partner && load.kind === 'valid') {
+			const {runOpenPartnerCommand} = await import('./open-partner-command.ts');
+			const {
+				ensuredRunning,
+				mainRepoRootIfKnown,
+				resolveSpaceLaunch,
+				spaceStartPolicies,
+				storedLaunchOf,
+			} = await import('./agent-launch.ts');
+			const {runtime} = await terminalBackend(daos);
+			const space = {repo: repoName, key: partner.name};
+			return runOpenPartnerCommand(
+				partner,
+				{resume: cli.flags.resume, wait: cli.flags.wait ?? false},
+				{
+					async running() {
+						const lookup = await runtime.agentFacts(space);
+						return lookup.kind === 'agent' && !lookup.facts.exited;
+					},
+					async start(fresh) {
+						const mainRoot = getMainRepoRoot();
+						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
+							repo: repoName,
+							mainRoot,
+							socket: statusSocket(process.env),
+						});
+						const stored = storedLaunchOf(partner.name, daos);
+						const policies = spaceStartPolicies(
+							space,
+							resolveSpaceLaunch(
+								partner.name,
+								undefined,
+								load,
+								fresh ? {...stored, sessionId: () => undefined} : stored,
+								repoName,
+							),
+							mainRoot,
+							{
+								backend: backendName,
+								mainRepoRoot: mainRepoRootIfKnown,
+								worktreePath: getWorktreePath,
+								states: daos.spaceState,
+							},
+						);
+						return ensuredRunning(
+							await runtime.ensureAgent(space, policies.agent),
+						);
+					},
+					async waitForAgent(since) {
+						return waitForAgentStart({
+							claudeStatus: daos.claudeStatus,
+							statusKey: hookStatusKey(repoName, partner.name),
+							worktree: getMainRepoRoot(),
+							since,
+							timeoutMs: 60_000,
+							agentFacts: async () => runtime.agentFacts(space),
+						});
+					},
+					now: () => Date.now(),
+					print: line => console.log(line),
+					printError: line => console.error(line),
+				},
+			);
 		}
 
 		let teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
@@ -796,6 +892,21 @@ async function main(): Promise<number> {
 					error instanceof Error ? error : undefined,
 				);
 			});
+		// Partner agents have no idow run to record theirs.
+		const partnerLoad = await readConfig();
+		if (partnerLoad.kind === 'valid') {
+			await recordPartnerIdentities(daos.spaceIdentities, partnerLoad.config, {
+				repo: repoName,
+				mainRoot: getMainRepoRoot(),
+				socket: statusSocket(process.env),
+			}).catch((error: unknown) => {
+				log.warn(
+					"Could not record the partner agents' identities",
+					error instanceof Error ? error : undefined,
+				);
+			});
+		}
+
 		await daos.spaceIdentities
 			.respellFormatSessions()
 			.catch((error: unknown) => {
@@ -853,7 +964,15 @@ async function main(): Promise<number> {
 			return;
 		}
 
-		const reaped = await runtime.reap(repoName, owned.keys);
+		// Partner agents are not in the registry; a broken config keeps only the
+		// registered spaces.
+		const reaped = await runtime.reap(
+			repoName,
+			keptSessionKeys(
+				owned.keys,
+				partnerLoad.kind === 'valid' ? partnerLoad.config : null,
+			),
+		);
 		reapingDone?.();
 		if (reaped.kind === 'unavailable') {
 			log.warn(`Skipped the reap: ${reaped.reason}`);

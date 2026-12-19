@@ -2,6 +2,11 @@
 // place a backend name picks an adapter, and the only reader of the env that
 // says where tmux, herdr-core, herdr and the Herdr window are.
 
+import {
+	configuredAttachPartners,
+	withAttachPartners,
+	type AttachLookup,
+} from './partner-runtime.ts';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {mainRepoRootIfKnown} from './agent-launch.ts';
@@ -156,6 +161,8 @@ export type BackendDeps = {
 	programStatus?: RexProgramStatusSource;
 	/** The resume records of Rex blocks, which Rex is the terminal of. */
 	resume?: RexResume;
+	/** The attach partner behind a space key; the config on disk when absent. */
+	attachPartners?: AttachLookup;
 };
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
@@ -231,7 +238,25 @@ function herdrCoreRuntime(name: 'herdr' | 'herdr-app', deps: BackendDeps) {
 	return {core, runtime};
 }
 
+/**
+ * The backend, with attach partners read and typed into where they run: on
+ * their own tmux servers, under every backend.
+ */
 export function createBackend(
+	name: TerminalBackendName,
+	deps: BackendDeps,
+): TerminalBackend {
+	const backend = bareBackend(name, deps);
+	return {
+		...backend,
+		runtime: withAttachPartners(
+			backend.runtime,
+			deps.attachPartners ?? configuredAttachPartners(),
+		),
+	};
+}
+
+function bareBackend(
 	name: TerminalBackendName,
 	deps: BackendDeps,
 ): TerminalBackend {

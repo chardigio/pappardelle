@@ -85,3 +85,62 @@ test('an unreadable config exits 3 with the reason', async () => {
 		'Could not read the config: Not in a git repository',
 	]);
 });
+
+const partners = testConfig({
+	agent_profiles: {
+		'bot-claude': {command: 'claude', model: 'opus', effort: 'high'},
+		strict: {command: 'claude', model: 'sonnet', args: '--strict-mcp-config'},
+	},
+	agents: {
+		trotbot: {
+			attach: {socket: 'trotbot', session: 'trotbot'},
+			agent_profile: 'bot-claude',
+		},
+		reviewer: {agent_profile: 'strict'},
+		plain: {attach: {socket: 'plain', session: 'plain'}},
+	},
+});
+
+test("flags prints the model and effort of an attach partner's agent profile", async () => {
+	const d = deps(() => partners);
+	expect(
+		await runAgentProfileCommand(['flags', 'trotbot'], d.commandDeps),
+	).toBe(0);
+	expect(d.out).toStrictEqual(['--model opus --effort high']);
+	expect(d.err).toStrictEqual([]);
+});
+
+test("flags puts the profile's args before its model", async () => {
+	const d = deps(() => partners);
+	expect(
+		await runAgentProfileCommand(['flags', 'reviewer'], d.commandDeps),
+	).toBe(0);
+	expect(d.out).toStrictEqual(['--strict-mcp-config --model sonnet']);
+});
+
+test('flags prints an empty line for a partner with no agent profile of its own', async () => {
+	const d = deps(() => partners);
+	expect(await runAgentProfileCommand(['flags', 'plain'], d.commandDeps)).toBe(
+		0,
+	);
+	expect(d.out).toStrictEqual(['']);
+});
+
+test('flags exits 1 for a name that is no partner agent', async () => {
+	const d = deps(() => partners);
+	expect(await runAgentProfileCommand(['flags', 'nobody'], d.commandDeps)).toBe(
+		1,
+	);
+	expect(d.out).toStrictEqual([]);
+	expect(d.err).toStrictEqual([
+		'nobody is not a partner agent in agents: in the config',
+	]);
+});
+
+test('flags without a partner name is a usage error', async () => {
+	const d = deps(() => partners);
+	expect(await runAgentProfileCommand(['flags'], d.commandDeps)).toBe(2);
+	expect(await runAgentProfileCommand(['flags', 'a', 'b'], d.commandDeps)).toBe(
+		2,
+	);
+});

@@ -7,6 +7,7 @@ import {
 	parseWatchAck,
 	wakeNote,
 	wakeSousChef,
+	withoutRestingPartners,
 	type WatchAck,
 } from './sous-chef-wake.ts';
 import type {SendOutcome} from './schedule.ts';
@@ -40,6 +41,8 @@ function harness(options: {
 	postsStartTurns?: boolean;
 	/** Each Codex queue delivery's result, the last repeating; none when absent. */
 	queued?: ChannelResult[];
+	/** Keys that name partner agents. */
+	partners?: string[];
 }) {
 	let tick = 0;
 	let clock = Date.parse('2026-12-04T12:00:00.000Z');
@@ -72,10 +75,13 @@ function harness(options: {
 					arrived.push(...(options.acks?.[tick] ?? []));
 					const shown = at(options.ticks);
 					const gone = also.filter(key => !(key in shown));
-					return [
-						...Object.entries(shown).map(([key, state]) => space(key, state)),
-						...gone.map(key => space(key, 'no_session')),
-					];
+					return withoutRestingPartners(
+						[
+							...Object.entries(shown).map(([key, state]) => space(key, state)),
+							...gone.map(key => space(key, 'no_session')),
+						],
+						async key => options.partners?.includes(key) ?? false,
+					);
 				},
 				async readMain() {
 					if (turnStarted) {
@@ -596,4 +602,36 @@ test('a channel that may have taken the note holds it rather than typing or rese
 	expect(wake.logged.map(({detail, via}) => `${via} ${detail}`)).toEqual([
 		'codex-queue failed',
 	]);
+});
+
+test('a partner agent that goes idle after each message, or stops, does not wake the sous-chef', async () => {
+	const wake = harness({
+		partners: ['trotbot'],
+		ticks: [
+			{trotbot: 'idle'},
+			{trotbot: 'working'},
+			{trotbot: 'idle'},
+			{trotbot: 'working'},
+			{},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('a partner agent that waits on a person wakes the sous-chef, each time it does', async () => {
+	const wake = harness({
+		partners: ['trotbot'],
+		ticks: [
+			{trotbot: 'working'},
+			{trotbot: 'permission'},
+			{trotbot: 'permission'},
+			{trotbot: 'permission'},
+			{trotbot: 'working'},
+			{trotbot: 'permission'},
+		],
+	});
+	await wake.run();
+	expect(wake.sent).toHaveLength(2);
+	for (const {text} of wake.sent) expect(text).toContain('trotbot permission');
 });

@@ -89,6 +89,24 @@ export function wakeNote(
 	return `${FROM_PAPPARDELLE} ${list}. Call space_watch with keys ${JSON.stringify(detailed)}, since "${cursor}" and timeout_seconds 1 for the details`;
 }
 
+/**
+ * The reports that may wake the sous-chef. Idle is where a partner agent waits
+ * for its next message, and a chat bot goes idle after each one it answers, so
+ * a partner is news only while it waits on a person.
+ */
+export async function withoutRestingPartners(
+	reports: readonly AgentStateReport[],
+	isPartnerAgent: (key: string) => Promise<boolean>,
+): Promise<AgentStateReport[]> {
+	const wakes = await Promise.all(
+		reports.map(
+			async ({key, state}) =>
+				BLOCKED.includes(state) || !(await isPartnerAgent(key)),
+		),
+	);
+	return reports.filter((_, index) => wakes[index]);
+}
+
 export type SousChefWakeDeps = {
 	/**
 	 * Every space but main, and those of `also` that are gone, or null when
