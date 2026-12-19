@@ -4,7 +4,7 @@ Prototypes of four directions for the rail and its dialogs, built as real
 OpenTUI components on top of the OpenTUI migration (PR !58). Nothing here is
 imported by the app; it reads from `source/` and never changes it.
 
-Published page: https://claude.ai/artifact/CZAQ7bC1PZbAAE49BW1x7u
+Design page: `docs/ste-59-tui-design/directions.html` (handoff notes in `docs/ste-59-tui-design/HANDOFF.md`)
 
 ## Run a direction in your terminal
 
