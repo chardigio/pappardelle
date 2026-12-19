@@ -249,6 +249,34 @@ try {
 		'a space with no parent stays in the rail box',
 	);
 
+	// A station taller than half the rows the boxes share scrolls inside the
+	// workspace box, so the rail box keeps its rows.
+	await seed(60);
+	for (let n = 1; n <= 30; n++)
+		await daos.spaceParents.record({
+			key: `fixture-${n}`,
+			parent: 'ops',
+			kind: 'partner',
+		});
+	await mount();
+	const railRange = (lines: string[]) =>
+		lines.some(line => /^╭─ rail.* 1-\d+ of 30 ─╮$/.test(line));
+	const tall = await expectFrame(
+		'a station taller than its share shows its range and leaves the rail box its rows',
+		lines => lines[0]!.endsWith(' 1-17 of 32 ─╮') && railRange(lines),
+	);
+	assert.match(tall[2]!, /main/, 'the box starts at its top');
+	assert.equal(
+		topBorder(tall, 'rail'),
+		20,
+		'the rail box takes the other half',
+	);
+	for (let step = 0; step < 20; step++) await view!.stdin.write('j');
+	await expectFrame(
+		'the workspace box scrolls with a selection among the children',
+		lines => / (?!1-)\d+-\d+ of 32 ─╮$/.test(lines[0]!) && railRange(lines),
+	);
+
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),
 		JSON.stringify({frames}, null, 2),

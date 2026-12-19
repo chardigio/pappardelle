@@ -113,6 +113,7 @@ import {
 	describeChildOpened,
 	describeLineCookMarkRefusal,
 	describeOpenRefusal,
+	describePartnerAsChild,
 	describeOrdinaryOpen,
 } from './supervise-format.ts';
 import {
@@ -769,6 +770,11 @@ async function main(): Promise<number> {
 				? findPartnerAgent(config, spaceKeyTyped(prompt))
 				: undefined;
 		if (partner && load.kind === 'valid') {
+			if (cli.flags.parent !== undefined) {
+				console.error(describePartnerAsChild(partner.name));
+				return 1;
+			}
+
 			const {runOpenPartnerCommand} = await import('./open-partner-command.ts');
 			const {
 				ensuredRunning,
@@ -892,7 +898,7 @@ async function main(): Promise<number> {
 		}
 
 		if (decision.kind === 'refused') {
-			console.error(describeOpenRefusal(decision.reason, finalPrompt));
+			console.error(describeOpenRefusal(decision.reason, normalizedIssueKey));
 			return 1;
 		}
 

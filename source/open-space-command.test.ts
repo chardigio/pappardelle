@@ -1161,6 +1161,26 @@ test('CLI hands a description under a partner agent to idow with the partner nam
 	expect(other.stderr).toMatch(/opens child spaces only under itself/);
 });
 
+test('CLI refuses a line cook filed under a partner agent, and a partner agent named as the child', async () => {
+	const f = await withPartner();
+	const lineCook = await f.run(
+		['--line-cook', '--parent', 'ops', '--yes', 'fix auth bug'],
+		{PAPPARDELLE_SPACE: 'ops'},
+	);
+	expect(lineCook.code).toBe(1);
+	expect(lineCook.stderr).toMatch(
+		/^The new space is a child space, and a child space can't be a line cook/m,
+	);
+
+	const partner = await f.run(['--parent', 'ste-zzzz', 'ops']);
+	expect(partner.code).toBe(1);
+	expect(partner.stderr).toMatch(
+		/ops is a partner agent, and a partner agent is never a child space/,
+	);
+	expect(partner.stdout).not.toMatch(/Partner agent ops/);
+	expect(fs.existsSync(f.record)).toBe(false);
+});
+
 /** A beads fixture with ste-a1b2 open, its worktree on the branch sd-epic. */
 async function epicOpen() {
 	const f = await fixture('beads');

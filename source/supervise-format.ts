@@ -376,17 +376,27 @@ export function describeChildRefusal(
 	}
 }
 
-/** Why `key` may not be a line cook. */
-export function describeLeadRefusal(refusal: LeadRefusal, key: string): string {
+const NEW_SPACE = 'The new space';
+
+/** Why `key` may not be a line cook. Null for a space whose issue is not filed yet. */
+export function describeLeadRefusal(
+	refusal: LeadRefusal,
+	key: string | null,
+): string {
 	switch (refusal) {
 		case 'main': {
 			return "The main checkout is the sous-chef's, never a line cook";
 		}
 
 		case 'child': {
-			return `${key} is a child space, and a child space can't be a line cook`;
+			return `${key ?? NEW_SPACE} is a child space, and a child space can't be a line cook`;
 		}
 	}
+}
+
+/** A partner agent named as the issue of a child open. */
+export function describePartnerAsChild(partner: string): string {
+	return `${partner} is a partner agent, and a partner agent is never a child space`;
 }
 
 /** Why `key` was not marked a line cook. */
@@ -410,13 +420,15 @@ export function describeLineCookMarkRefusal(
 	}
 }
 
-/** Why `child` was not opened. */
+/** Why `key` was not opened. */
 export function describeOpenRefusal(
 	refusal: OpenRefusal,
-	child: string,
+	/** Null for a description: only a line-cook or not-own-space refusal names no key. */
+	key: string | null,
 ): string {
 	if (refusal.kind === 'line-cook')
-		return describeLeadRefusal(refusal.reason, child);
+		return describeLeadRefusal(refusal.reason, key);
+	const child = key ?? NEW_SPACE;
 	const {parent, reason} = refusal;
 	if (reason.kind === 'lineage-unavailable')
 		return `The tracker could not say whether ${child} is a child issue of ${parent}, so it was not opened as its child space`;
@@ -472,7 +484,7 @@ export function describeChildOpened({
 	const woken = parentWoken
 		? ` Pappardelle sends ${parent} a note when ${child ?? 'it'} blocks, goes idle or closes, so it runs nothing in the background to watch it.`
 		: '';
-	return `${child ?? 'The new space'} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /line-cook have the routine`;
+	return `${child ?? NEW_SPACE} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /line-cook have the routine`;
 }
 
 const supervisorName = (key: string) =>

@@ -227,7 +227,13 @@ import {SelectedCompanionWidth} from './selected-companion-width.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
-import {railWindow, spaceCountLabel} from './list-view-sizing.ts';
+import {
+	BOX_FRAME_ROWS,
+	agentCountLabel,
+	agentWindow,
+	railWindow,
+	spaceCountLabel,
+} from './list-view-sizing.ts';
 import {
 	compareSpaceNames,
 	MAIN_WORKTREE_KEY,
@@ -3366,7 +3372,7 @@ export default function App({
 		: allRows.findIndex(row => isSpaceRow(row) && row.space === activeSpace);
 
 	// Search and the stacked rail draw one box with every row; otherwise the
-	// workspace box holds the agent rows, which never scroll, above the rail box.
+	// workspace box holds the agent rows above the rail box.
 	const isMerged = isSearching || stackedLayout;
 	const split = isMerged
 		? {agents: [], spaces: allRows}
@@ -3379,10 +3385,31 @@ export default function App({
 		height: railRowHeight(row, linesPerItem),
 		isSpace: isSpaceRow(row),
 	}));
+	const agentsShown = agentWindow({
+		rows: agentRowCount,
+		agents: split.agents.filter(
+			row => isSpaceRow(row) && isAgentSpace(row.space),
+		).length,
+		cursorRow: allCursor,
+		railLines: spaceHeights.reduce((sum, row) => sum + row.height, 0),
+		paneRows,
+		bannerHeight,
+		chromeRows: nativeBorders ? 1 : 2 * BOX_FRAME_ROWS,
+	});
+	const agentsLabel = agentCountLabel(agentCount, agentsShown, agentRowCount);
+	const agentRowElements = () =>
+		split.agents
+			.slice(
+				agentsShown.scrollOffset,
+				agentsShown.scrollOffset + agentsShown.visibleCount,
+			)
+			.map((row, index) =>
+				renderRow(row, agentsShown.scrollOffset + index === allCursor),
+			);
 	const nativeDiagnosticsBadge = nativeBorders
 		? [
 				isStandalone ? 'Standalone' : '',
-				!isMerged && agentCount > 1 ? `${agentCount} agents` : '',
+				(!isMerged && agentsLabel) || '',
 				errorCount > 0
 					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
 					: '',
@@ -3401,7 +3428,7 @@ export default function App({
 		paneRows,
 		bannerHeight,
 		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
-		agentRows: agentRowCount + (nativeBorders && !isMerged ? 1 : 0),
+		agentRows: agentsShown.visibleCount + (nativeBorders && !isMerged ? 1 : 0),
 		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
 		statusShown: nativeBorders
@@ -3678,8 +3705,7 @@ export default function App({
 			<box flexDirection="column" width="100%" height="100%">
 				{banner}
 				{statusFits && statusRow}
-				{!isMerged &&
-					split.agents.map((row, index) => renderRow(row, index === allCursor))}
+				{!isMerged && agentRowElements()}
 				<RailDivider
 					title="rail"
 					trailing={dividerTrailing}
@@ -3709,12 +3735,12 @@ export default function App({
 		<box flexDirection="column" width="100%" height="100%">
 			<PaneFrame
 				title={workspaceTitle}
-				trailing={agentCount > 1 ? `${agentCount} agents` : undefined}
+				trailing={agentsLabel}
 				isActive={isRailFocused}
 			>
 				{banner}
 				{statusFits && statusRow}
-				{split.agents.map((row, index) => renderRow(row, index === allCursor))}
+				{agentRowElements()}
 			</PaneFrame>
 			<PaneFrame
 				isGrowing

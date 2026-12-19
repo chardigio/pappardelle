@@ -16,6 +16,8 @@ import {
 	railWindow,
 	spaceCountLabel,
 	statusLineFits,
+	agentWindow,
+	agentCountLabel,
 } from './list-view-sizing.ts';
 
 // ============================================================================
@@ -817,4 +819,57 @@ test('borderless native-frame rail uses full pane height and drops idle status r
 	});
 	expect(searching.statusFits).toBe(true);
 	expect(searching.listRows).toBe(24);
+});
+
+// A 26-row pane with both boxes' borders and the status row leaves 21 rows.
+const station = (over: {
+	rows?: number;
+	cursorRow?: number;
+	railLines?: number;
+	paneRows?: number;
+}) =>
+	agentWindow({
+		rows: 22,
+		agents: 3,
+		cursorRow: 0,
+		railLines: 40,
+		paneRows: 26,
+		bannerHeight: 0,
+		chromeRows: 4,
+		...over,
+	});
+
+test('the workspace box shows every agent row with no children, however short the pane', () => {
+	expect(station({rows: 3, paneRows: 8})).toStrictEqual({
+		scrollOffset: 0,
+		visibleCount: 3,
+	});
+});
+
+test("a partner's children take half the rows the boxes share, or what the rail box has no use for", () => {
+	expect(station({}).visibleCount).toBe(10);
+	expect(station({railLines: 7}).visibleCount).toBe(14);
+	expect(station({railLines: 0}).visibleCount).toBe(20);
+	expect(station({rows: 9}).visibleCount).toBe(9);
+});
+
+test('the workspace box scrolls with a selection inside it, and shows its top with the selection in the rail box', () => {
+	const among = station({cursorRow: 15});
+	expect(among.visibleCount).toBe(10);
+	expect(among.scrollOffset).toBeGreaterThan(5);
+	expect(among.scrollOffset).toBeLessThanOrEqual(15);
+	expect(station({cursorRow: 21}).scrollOffset).toBe(12);
+	expect(station({cursorRow: 30}).scrollOffset).toBe(0);
+});
+
+test('the workspace box counts its agents, or the rows on screen while it scrolls', () => {
+	expect(agentCountLabel(3, {scrollOffset: 0, visibleCount: 3}, 3)).toBe(
+		'3 agents',
+	);
+	expect(
+		agentCountLabel(1, {scrollOffset: 0, visibleCount: 1}, 1),
+	).toBeUndefined();
+	expect(agentCountLabel(3, {scrollOffset: 10, visibleCount: 10}, 22)).toBe(
+		'11-20 of 22',
+	);
 });
