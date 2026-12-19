@@ -71,6 +71,6 @@ export function tmuxTooOldMessage({version, source}: TmuxVersion): string[] {
 					'If `tmux -V` already shows a newer release, restart the tmux server so it runs that binary.',
 				]
 			: []),
-		'See https://github.com/chardigio/pappardelle#tmux-version',
+		'See https://github.com/chardigio/pappardelle/blob/main/docs/tmux.md#tmux-version',
 	];
 }
