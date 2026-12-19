@@ -13,6 +13,7 @@ import {
 import type {AgentSessionsDao} from './agent-sessions.ts';
 
 const MAX_TEXT = 500;
+const FIRST_TAIL_BYTES = 1024 * 1024;
 
 export interface Turn {
 	prompt: string;
@@ -79,6 +80,34 @@ export function parseTurns(
 	return turns;
 }
 
+/**
+ * The last `count` turns of a Claude transcript, read back from its end. A
+ * partner agent's conversation runs for weeks and its transcript can pass
+ * 100 MB, so reading all of it for a few turns is too slow. The window doubles
+ * until it holds `count` prompts or the whole file. Every turn in a window is
+ * whole: a window starts at a line, and replies before its first prompt are
+ * dropped. `complete` says whether the whole file was read, so the turn count
+ * is exact.
+ */
+export async function readRecentTurns(
+	jsonlPath: string,
+	count: number,
+): Promise<{turns: Turn[]; complete: boolean}> {
+	const file = Bun.file(jsonlPath);
+	const {size} = await file.stat();
+	let window = Math.min(size, FIRST_TAIL_BYTES);
+	for (;;) {
+		const start = size - window;
+		let text = await file.slice(start, size).text();
+		// Drop the line the window starts inside of.
+		if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+		const turns = parseTurns(text, 'claude');
+		if (start === 0 || turns.length >= count)
+			return {turns, complete: start === 0};
+		window = Math.min(size, window * 2);
+	}
+}
+
 function clock(ts: string | undefined): string {
 	if (!ts) return '';
 	const date = new Date(ts);
@@ -100,9 +129,14 @@ export function formatTurns(
 	issueKey: string,
 	turns: Turn[],
 	count: number,
+	complete = true,
 ): string {
 	const recent = turns.slice(-count);
-	const lines = [`${issueKey}: ${turns.length} turns, last ${recent.length}`];
+	const lines = [
+		complete
+			? `${issueKey}: ${turns.length} turns, last ${recent.length}`
+			: `${issueKey}: last ${recent.length} turns`,
+	];
 	for (const turn of recent) {
 		const userPrefix = `${clock(turn.ts)}user: `;
 		lines.push('', userPrefix + indent(turn.prompt, userPrefix));
@@ -115,8 +149,18 @@ export function formatTurns(
 	return lines.join('\n');
 }
 
-export function turnsJson(issueKey: string, turns: Turn[], count: number) {
-	return {issueKey, totalTurns: turns.length, turns: turns.slice(-count)};
+export function turnsJson(
+	issueKey: string,
+	turns: Turn[],
+	count: number,
+	complete = true,
+) {
+	return {
+		issueKey,
+		// Unknown when only the end of the transcript was read.
+		...(complete ? {totalTurns: turns.length} : {}),
+		turns: turns.slice(-count),
+	};
 }
 
 export async function runReadCommand(options: {
@@ -128,6 +172,12 @@ export async function runReadCommand(options: {
 	config?: PappardelleConfig | null;
 	home?: string;
 	claudeProjectsDir?: string;
+	/**
+	 * A partner agent's own transcript, or null when it has none. A partner is
+	 * read from the session its hook recorded, never from its folder's newest
+	 * transcript, which may be the sous-chef's.
+	 */
+	partnerTranscript?: string | null;
 	turns: number | undefined;
 	json: boolean;
 	out: (text: string) => void;
@@ -139,28 +189,43 @@ export async function runReadCommand(options: {
 		return 1;
 	}
 
-	const transcript = await findSpaceTranscript({
-		issueKey: options.issueKey,
-		worktreePath: options.worktree,
-		state: options.spaceState?.read(options.issueKey) ?? null,
-		agentSessions: options.agentSessions,
-		config: options.config,
-		home: options.home,
-		claudeProjectsDir: options.claudeProjectsDir,
-	});
+	const transcript =
+		options.partnerTranscript === undefined
+			? await findSpaceTranscript({
+					issueKey: options.issueKey,
+					worktreePath: options.worktree,
+					state: options.spaceState?.read(options.issueKey) ?? null,
+					agentSessions: options.agentSessions,
+					config: options.config,
+					home: options.home,
+					claudeProjectsDir: options.claudeProjectsDir,
+				})
+			: options.partnerTranscript === null
+				? null
+				: {file: options.partnerTranscript, format: 'claude' as const};
 	if (!transcript) {
 		options.err(`No conversation log for ${options.issueKey}`);
 		return 1;
 	}
 
-	const turns = parseTurns(
-		await Bun.file(transcript.file).text(),
-		transcript.format,
-	);
+	// A partner's transcript runs for weeks, so only its end is read.
+	const {turns, complete} = options.partnerTranscript
+		? await readRecentTurns(transcript.file, count)
+		: {
+				turns: parseTurns(
+					await Bun.file(transcript.file).text(),
+					transcript.format,
+				),
+				complete: true,
+			};
 	options.out(
 		options.json
-			? JSON.stringify(turnsJson(options.issueKey, turns, count), null, 2)
-			: formatTurns(options.issueKey, turns, count),
+			? JSON.stringify(
+					turnsJson(options.issueKey, turns, count, complete),
+					null,
+					2,
+				)
+			: formatTurns(options.issueKey, turns, count, complete),
 	);
 	return 0;
 }

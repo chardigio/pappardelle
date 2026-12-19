@@ -63,6 +63,7 @@ import {
 	type SpaceStateDao,
 } from './space-state.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
+import {resolvePartnerLaunch, type PartnerLaunch} from './partner-agents.ts';
 
 const log = createLogger('agent-launch');
 
@@ -109,6 +110,8 @@ export type AgentLaunchInputs = {
 	profile: ResolvedAgentProfile;
 	sessionId?: string;
 	launch?: AgentLaunch;
+	/** A partner agent's launch line, in place of the one built from the profile. */
+	partner?: Pick<PartnerLaunch, 'command' | 'attached'>;
 };
 
 export type CompanionLaunchInputs = {
@@ -481,6 +484,7 @@ export function resolveSpaceLaunch(
 	title: string | undefined,
 	load: ConfigLoad,
 	stored: StoredLaunch,
+	repoName = '',
 ): SpaceLaunch {
 	switch (load.kind) {
 		case 'invalid': {
@@ -501,6 +505,23 @@ export function resolveSpaceLaunch(
 
 		case 'valid': {
 			const {config} = load;
+			const partner = resolvePartnerLaunch(
+				config,
+				repoName,
+				key,
+				stored.sessionId,
+			);
+			if (partner)
+				return {
+					kind: 'launch',
+					agent: {
+						skipPermissions: partner.skipPermissions,
+						profile: partner.profile,
+						launch: {rules: partner.rules},
+						partner: {command: partner.command, attached: partner.attached},
+					},
+					companionCommand: partner.companionCommand,
+				};
 			const companionCommand = getCompanionCommand(
 				config,
 				title,
@@ -587,6 +608,25 @@ export async function prepareAgentLaunch(
 	if (!cwd) return {kind: 'failed', reason: `no worktree for ${space.key}`};
 	const {profile, launch} = inputs;
 
+	// An attach partner's pane runs a tmux client, not an agent: there is no
+	// folder to trust, no rules to pass and no profile to record. The env still
+	// names the space, so a pane-side tool knows which row it sits in.
+	if (inputs.partner?.attached)
+		return {
+			kind: 'prepared',
+			launch: {
+				command: inputs.partner.command(),
+				reportExit: false,
+				cwd,
+				env: sessionEnv(
+					space.key,
+					space.repo,
+					deps.mainRepoRoot(),
+					deps.backend,
+				),
+			},
+		};
+
 	// Without it Claude or agy stops on a folder-trust prompt on first launch.
 	if (profile.isClaude) {
 		await pretrustDirectoryForClaude(cwd);
@@ -645,13 +685,15 @@ export async function prepareAgentLaunch(
 	return {
 		kind: 'prepared',
 		launch: {
-			command: buildAgentResumeCommand(
-				agentSessionName(space, launch),
-				inputs.skipPermissions,
-				launched,
-				inputs.sessionId,
-				launch,
-			),
+			command:
+				inputs.partner?.command(launched) ??
+				buildAgentResumeCommand(
+					agentSessionName(space, launch),
+					inputs.skipPermissions,
+					launched,
+					inputs.sessionId,
+					launch,
+				),
 			reportExit: true,
 			cwd,
 			env,

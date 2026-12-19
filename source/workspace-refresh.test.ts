@@ -352,3 +352,53 @@ test('spaces list newest number first, and beads hash keys keep one order whatev
 	const keys = ['fl-ec0', 'fl-1a2', 'fl-zz9', 'fl-x3'];
 	expect(await order(keys)).toStrictEqual(await order([...keys].reverse()));
 });
+
+test('no partner agents leaves the rail as main plus workspaces', async () => {
+	const h = setup();
+	await h.settle();
+	expect(h.spaces.map(space => space.name)).toEqual(['main', 'STA-2', 'STA-1']);
+	expect(h.spaces.some(space => space.isPartnerAgent)).toBe(false);
+});
+
+test('partner agents sit under main in config order and survive list refreshes', async () => {
+	const statuses: Array<[string, string | undefined]> = [];
+	const h = setup({
+		readRegistry: async () => ['STA-1', 'trotbot'],
+		readPartnerAgents: () => [
+			{name: 'trotbot', worktreePath: '/repo', emoji: '🐴'},
+			{name: 'starbot', worktreePath: '/repo'},
+		],
+		statusReader: () => async (key, sessionKey) => {
+			statuses.push([key, sessionKey]);
+			return key === 'repo-trotbot' ? {status: 'working'} : {status: 'idle'};
+		},
+	});
+	await h.settle();
+	expect(h.spaces.map(space => space.name)).toEqual([
+		'main',
+		'trotbot',
+		'starbot',
+		'STA-1',
+	]);
+	const trotbot = h.spaces[1]!;
+	expect(trotbot.isPartnerAgent).toBe(true);
+	expect(trotbot.statusKey).toBe('repo-trotbot');
+	expect(trotbot.profileEmoji).toBe('🐴');
+	expect(trotbot.programStatus?.status).toBe('working');
+	expect(
+		statuses.some(
+			([key, session]) => key === 'repo-trotbot' && session === 'trotbot',
+		),
+	).toBe(true);
+	expect(h.spaces[1]!.linearIssue).toBe(undefined);
+
+	h.deps.readRegistry = async () => ['STA-4', 'STA-1'];
+	await h.refresh.refreshListOnly();
+	expect(h.spaces.map(space => space.name)).toEqual([
+		'main',
+		'trotbot',
+		'starbot',
+		'STA-4',
+		'STA-1',
+	]);
+});

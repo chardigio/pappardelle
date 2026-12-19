@@ -6,7 +6,8 @@ import type {
 } from './backend-port.ts';
 import {selfLaunchArgs} from './runtime.ts';
 import {startDetached} from './subprocess.ts';
-import {getMainRepoRoot, getRepoName} from './config.ts';
+import {getMainRepoRoot, getRepoName, readConfig} from './config.ts';
+import {findPartnerAgent} from './partner-agents.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {confirm} from './confirm.ts';
@@ -36,6 +37,8 @@ export type CloseCommandDeps = {
 		'phase' | 'settle' | 'markClosing' | 'reopen' | 'remove'
 	>;
 	liveSpaces: () => Promise<LiveSpaces>;
+	/** Whether a key names a partner agent (`agents:` in the config). */
+	isPartnerAgent?: (key: string) => Promise<boolean>;
 	getIssue: (key: string) => Promise<TrackerIssue | null>;
 	worktreePath: (key: string) => Promise<string | null>;
 	runHooks: (space: ClosingSpace) => Promise<CloseHooksOutcome>;
@@ -140,6 +143,8 @@ async function closeRefusal(
 	deps: CloseCommandDeps,
 ): Promise<string | null> {
 	if (key === MAIN_WORKTREE_KEY) return `No open space ${key}`;
+	if (await deps.isPartnerAgent?.(key))
+		return `${key} is a partner agent, and partner agents are never closed. Remove it from agents: in the config to remove its row`;
 	// A setup whose idow died stays starting until something settles it, and
 	// no TUI may be running to do that.
 	await deps.registry
@@ -211,6 +216,13 @@ export function defaultCloseCommandDeps(
 			return deleteQaSimulator(key);
 		},
 		liveSpaces: async () => runtime.liveSpaces(repo),
+		async isPartnerAgent(key) {
+			const load = await readConfig();
+			return (
+				load.kind === 'valid' &&
+				findPartnerAgent(load.config, key) !== undefined
+			);
+		},
 		currentSpace: async () => runtime.currentSpace(repo),
 		mainRepoRoot: getMainRepoRoot(),
 		spawnTeardown(key, cwd) {
