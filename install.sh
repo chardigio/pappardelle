@@ -339,7 +339,7 @@ if command -v tmux &>/dev/null; then
     if [[ $TMUX_VERSION =~ ([0-9]+)\.([0-9]+) ]] && \
        (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] <= 7) )); then
         print_info "Use a tmux build with the synchronized-output fix; stable 3.7c still flickers."
-        print_info "Upgrade and restart instructions: https://github.com/chardigio/pappardelle#tmux-version"
+        print_info "Upgrade and restart instructions: https://github.com/chardigio/pappardelle/blob/main/docs/tmux.md#tmux-version"
     fi
 else
     print_warning "tmux not found (needed for pappardelle TUI layout)"
