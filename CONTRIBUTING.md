@@ -36,14 +36,31 @@ bun run typecheck
 bun run test
 ```
 
-`install.sh` runs `bun run typecheck` before `bun run build`, since the build only type checks the code it compiles, which leaves out code nothing calls; run from a clone, it installs a copy of the build to `~/.pappardelle/local/`.
+`install.sh` runs `bun run typecheck` before `bun run build`, since the build only type checks the code it compiles, which leaves out code nothing calls. Run from a clone, `./install.sh` copies the build, scripts, and plugin to `~/.pappardelle/local/` (keeping the previous install at `~/.pappardelle/local.previous/`) and runs Pappardelle from there, so later builds in the clone don't affect running spaces until you run `./install.sh` again and you can remove a worktree you installed from. Already-running processes (MCP servers, pane monitors, the status daemon, and the TUI) keep the binary they started with until they restart, while hooks and newly launched processes use the new build.
+
+For a manual install without `install.sh`, run `bun install --frozen-lockfile`, `bun run build`, `bun link`, and `pappardelle plugin install`.
 
 `bun run typecheck` checks the source the build ships. `bun run typecheck:test` checks it together with the tests, `test/helpers`, `scripts` and `integration-tests` (`tsconfig.test.json`), since bun strips types without checking them; `bun run test` runs it.
 
 `bun run build` compiles Pappardelle, production React and OpenTUI to machine code
 ahead of time in `dist/pappardelle`, and `source/pty-shim.c` to `dist/pty-shim.so`
-beside it. Only the pinned Bun builds it. `bun run dev` keeps the source
-development workflow.
+beside it. Only the pinned Bun builds it; `bun start` runs the built binary and
+`bun run dev` keeps the source watch workflow. See the [OpenTUI migration report](docs/opentui-migration.md)
+for packaging choices and performance measurements.
+
+### Directories
+
+| Directory / File                        | Purpose                                                                                                                 |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `~/.pappardelle/`                       | Config, logs, and program status files                                                                                  |
+| `~/.pappardelle/.pappardelle.yml`       | Optional home config layer                                                                                              |
+| `~/.pappardelle/local/`                 | The build a local-clone install runs from, with the commit it came from in `commit-sha`                                 |
+| `~/.pappardelle/program-status/{repo}/` | Monitor leases per workspace and pane generation                                                                        |
+| `~/.pappardelle/resume/{repo}/{space}/` | One-shot [program resume](docs/protocols.md#program-resume) token files, each deleted by the process that reads it      |
+| `~/.pappardelle/state.db`               | [State database](pappardelle-config.md#state-database): open spaces, their identities and state, schedules and the rest |
+| `~/.pappardelle/status-1.sock`          | [Status daemon](pappardelle-config.md#status-daemon) socket                                                             |
+| `~/.pappardelle/logs/`                  | Daily TUI log files (7-day retention)                                                                                   |
+| `~/.worktrees/`                         | Git worktrees for all workspaces                                                                                        |
 
 ## Running tests
 
@@ -77,6 +94,8 @@ test/helpers/tmux-guard-run.sh pytest plugins/pappardelle/hooks/ -v
 
 It fails on a refusal, and fails a suite that passed but left a tmux server running in its `TMUX_TMPDIR`. A refusal counts wherever the guard logged it: in the run's own log, or in the shared log under `/tmp/pappardelle-test-tmux-<uid>` that a process which lost the run's environment, such as a systemd timer's, writes to. The integration checks and the hook tests that start tmux refuse to run without the guard.
 
+For local verification scripts against live issue trackers, VCS hosts, and agents, see [`integration-tests/README.md`](integration-tests/README.md).
+
 ## Code style
 
 - TypeScript source lives in `source/`
@@ -104,7 +123,7 @@ To add a backend:
 
 1. Add its name to `BACKEND_NAMES`. Typecheck then fails at each switch over names, `createBackend` and `railToolsFor` among them
 2. Read its settings in `readBackendEnv` and hand its client to the adapters through `BackendDeps`
-3. Write its `TerminalRuntime`. Declare `textEntry`: `paste` if it can type without Enter, which gets the send flow that watches the text land, else `submit-only`. Map every `AgentKey` it can type and answer `canPress` false for the rest. Say whether `capture` kept styles, since only a styled capture gets the draft check. Start each `PreparedLaunch` with the argv `launchArgv` makes of it. Answer `storedSplits` with `unsupported` unless it implements [program resume](README.md#program-resume), as tmux and Rex do. Answer `unavailable` when its server can't be reached
+3. Write its `TerminalRuntime`. Declare `textEntry`: `paste` if it can type without Enter, which gets the send flow that watches the text land, else `submit-only`. Map every `AgentKey` it can type and answer `canPress` false for the rest. Say whether `capture` kept styles, since only a styled capture gets the draft check. Start each `PreparedLaunch` with the argv `launchArgv` makes of it. Answer `storedSplits` with `unsupported` unless it implements [program resume](docs/protocols.md#program-resume), as tmux and Rex do. Answer `unavailable` when its server can't be reached
 4. Write its `LayoutHost`: render the `PlannedLayout` from `planLayout` in its own units (tmux cells, herdr split ratios, Herdr window weights), and place splits from the `CompanionListing` that `syncSplits` is given
 5. Run the contract suites against it with a fake of its server: `runtimeContract` (`test/helpers/runtime-contract.ts`), `companionPanesContract` and `hostContract`. The herdr-core and Rex suites also run against an isolated server when the run finds a real `hc` (`PAPPARDELLE_TEST_REAL_HC`) or `rex` (`PAPPARDELLE_TEST_REAL_REX`). Unit test runs drop every `HC_*`, `HERDR_*` and `REX_*` variable and put guards for `hc`, `herdr`, `herdr-app` and `rex` first on PATH, so no test reaches your own core, window or Rex server. A `codex` that fails every call goes first too, so a Codex launch starts no app-server daemon; a test that wants one puts a stub of its own ahead of it
 6. Leave the shell alone: `idow`, `start-agent-session.sh` and the session hook know tmux and "anything else", which goes through `pappardelle --internal-runtime`
@@ -114,6 +133,53 @@ To add a backend:
 `scripts/builtin-agents.json` holds the defaults each known agent CLI gets (model, effort and prompt flag templates, resume args, skill prefix, and `rules_args`, the flag that hands it the companion rules at launch), keyed by the command's basename. An entry holds only what its CLI has, so pi's has just `rules_args`. The claude entry follows Claude gating (`is_claude`). Both the TUI (`source/builtin-agents.ts`) and `idow` (`scripts/resolve-agent-config.sh`) read it, so supporting a new CLI is one entry there. If the CLI has hooks, `plugins/pappardelle/hooks/record-agent-session.py` can record its session id for `{session_id}`; register it from `source/plugin-install.ts`, in the plugin the way `.antigravity-plugin/` does for agy, or in the CLI's own hooks file the way Codex gets it when the CLI trusts plugin hooks by the whole plugin's contents.
 
 For `space_state` and `space_answer` to read a CLI's pending prompt from its own record rather than the screen, write an `AgentPrompts` adapter (`source/agent-prompts.ts`), add its case to `promptsFor` (`source/prompts-for.ts`) and run `promptsContract` (`test/helpers/prompts-contract.ts`) against it. An adapter whose agent takes answers by API returns a `reply`; one read from hooks or a transcript returns `reply: null` and the answer is pressed as keys.
+
+## Plugin, hooks, and agent integration
+
+See [docs/agents-and-mcp.md](docs/agents-and-mcp.md) for how `pappardelle plugin install` and `pappardelle mcp install` wire up Claude Code, Codex, agy, OpenCode, and Pi, along with the agent hooks, `space_answer` approval guardrails, OS timers, companion/messaging rules delivery, and Codex app-server daemon handling.
+
+## Versioning and releases
+
+Pappardelle is versioned via git tags on `chardigio/pappardelle` (`vX.Y.Z`); `package.json` is not bumped on release. Every push to `main` cuts a new tag and GitHub Release via the `release` workflow. Bump type is driven by PR labels:
+
+| Label           | Effect               |
+| --------------- | -------------------- |
+| `release:major` | `X.0.0` bump         |
+| `release:minor` | `x.Y.0` bump         |
+| `release:patch` | `x.y.Z` bump         |
+| _(no label)_    | patch bump (default) |
+
+Two paths feed the release workflow:
+
+- Direct merges on `chardigio/pappardelle` read the `release:*` label on the PR directly
+- Forward syncs from `stardust-labs-io/stardust-labs` push straight to `main` and carry the monorepo PR's label as a `Release-bump: <major|minor|patch>` commit trailer
+
+The TUI reads its installed version from `git describe --tags --abbrev=0 --match 'v*.*.*'` on the install clone and caches the GitHub Releases check for 24 hours in `~/.pappardelle/state.db`. In the help (`?`) overlay:
+
+- A released install (`~/.pappardelle/repo`) shows `pappardelle v0.7.9 (<sha>)`
+- A dev or worktree build (or `~/.pappardelle/local` snapshot) reports the latest installed release flagged `-dev` (with `-dirty` for uncommitted changes): `pappardelle v0.7.9-dev (<sha>)`
+- When neither resolves, it falls back to `pappardelle (<sha>)`
+
+When running out of the stardust-labs monorepo (`LOCAL_MODE`), the automatic update check is skipped; manual `U` still installs into `~/.pappardelle/repo` without touching the monorepo checkout.
+
+## Logging
+
+The TUI writes daily logs to `~/.pappardelle/logs/` (7-day retention). Warnings and errors also appear in the TUI error panel (`e`).
+
+```bash
+cat ~/.pappardelle/logs/pappardelle-$(date +%Y-%m-%d).log
+tail -f ~/.pappardelle/logs/pappardelle-*.log
+grep '\[ERROR\]' ~/.pappardelle/logs/*.log
+```
+
+Workspace setup (`idow`) writes one log per launch (including background `post_workspace_init`, `post_workspace_create`, and profile `commands`) to `~/Library/Logs/stardust-workspace/idow-<issue-key>-<YYYYMMDD>-<6 random chars>.log`. Files older than 8 days are pruned on the next `idow` run.
+
+```bash
+KEY=STA-123
+ls -t ~/Library/Logs/stardust-workspace/idow-$KEY-????????-??????.log
+tail -f "$(ls -t ~/Library/Logs/stardust-workspace/idow-$KEY-????????-??????.log | head -1)"
+grep -lF "[$KEY]" ~/Library/Logs/stardust-workspace/idow-????????-??????.log
+```
 
 ## Questions?
 
