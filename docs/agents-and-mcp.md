@@ -51,7 +51,7 @@ pappardelle schedule STE-20 --after-limit
 
 `space get` reads from Pappardelle's stores (`PAPPARDELLE_SPACE`, else the worktree or main checkout holding cwd) so scripts never have to construct session names or worktree paths from issue keys. Run `pappardelle space --help` and `pappardelle companion --help` for all options.
 
-Partner agents configured under `agents:` in `.pappardelle.yml` appear under `partners` in `spaces_list` and use their name as the space key across `space_read`, `space_state`, `space_watch`, `space_answer`, and `space_send`. `space_open` starts a launched partner without filing an issue, a partner can open [child spaces](#child-spaces-and-line-cooks) under its own name, `space_close` refuses partners, and partners wake the sous-chef only when blocked on a person (never for sitting idle). See [Partner agents](../pappardelle-config.md#partner-agents) for configuration details.
+Partner agents configured under `agents:` in `.pappardelle.yml` appear under `partners` in `spaces_list` and use their name as the space key across `space_read`, `space_state`, `space_watch`, `space_answer`, and `space_send`. `space_open` starts a launched partner without filing an issue, a partner can open [child spaces](#child-spaces-and-line-cooks) under its own name, `space_close` refuses partners, and partners wake the sous-chef only when blocked on a person (never for sitting idle). Edits to `agents:` apply without a TUI restart: a removed partner closes after its last child space, and a changed one restarts and resumes its session, so its MCP instructions follow its new description. See [Partner agents](../pappardelle-config.md#partner-agents) for configuration details.
 
 ## Child spaces and line cooks
 

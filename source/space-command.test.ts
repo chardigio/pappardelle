@@ -897,6 +897,18 @@ test('a space closed before identities were stored has no names', async () => {
 	});
 });
 
+test('in a bare repo, get with a key looks the space up under the repo', async () => {
+	const state = await stateOf();
+	const bare = {
+		checkout: () =>
+			({kind: 'bare', repoName: state.repo, mainRoot: '/bare.git'}) as const,
+	};
+	const result = await run(['get', 'STA-404'], deps(state, bare));
+	expect(result.code).toBe(1);
+	expect(result.stderr).toContain('STA-404');
+	expect(result.stderr).not.toContain('Not in a git repository');
+});
+
 test('outside a git checkout, get with a key or PAPPARDELLE_SPACE and list exit 1 with one line', async () => {
 	const state = await stateOf();
 	await openSpace(state, 'STA-1');

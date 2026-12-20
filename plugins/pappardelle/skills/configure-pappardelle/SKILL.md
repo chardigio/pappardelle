@@ -427,7 +427,7 @@ layout:
   companion_width: '45%'
 ```
 
-Claude takes whatever the rail and companion leave, so `claude_width` only matters when one of the side panes is unset. A border the user drags by hand wins for the rest of the session. Pappardelle reads `layout` at startup, so it needs a restart after an edit. Full rules are in `pappardelle-config.md` under "Pane Widths".
+Claude takes whatever the rail and companion leave, so `claude_width` only matters when one of the side panes is unset. A border the user drags by hand wins until `layout` is edited, which applies as soon as it is saved. Full rules are in `pappardelle-config.md` under "Pane Widths".
 
 ## Configuring the IDE Command
 
@@ -484,4 +484,4 @@ With sous-chef mode on, a space first opened on an epic launches its agent as a 
 - **Reserved keybinding keys**: `j`, `k`, `n`, `q`, `?` — never assign these. `g`, `i`, `d`, `o`, `e`, `p`, `K` are assignable, but each replaces a built-in default; say which default the user is giving up
 - **Command fields**: every command needs `name` (string) and `run` (string). Optional: `continue_on_error` (bool), `background` (bool)
 - If the user's request matches the arguments passed to this skill (e.g., `/configure-pappardelle add a keybinding for running tests`), skip the initial "what do you want to configure" question and jump directly to the relevant section
-- **Restart required**: after making config changes, remind the user that any running Pappardelle TUI must be restarted to pick up the changes — press `q` to quit, then re-launch with `pappardelle`
+- **Live reload**: a running Pappardelle TUI picks up config edits without a restart. An agent's launch settings apply at its next start, and `backend:` and the tracker and VCS host settings need a TUI restart (press `q`, then run `pappardelle` again)

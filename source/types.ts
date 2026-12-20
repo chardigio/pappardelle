@@ -28,6 +28,8 @@ export interface SpaceData {
 	isMainWorktree?: boolean; // True for the main (master/main) worktree — cannot be deleted
 	/** A partner agent from `agents:` in the config: a permanent row beside main, with no issue or worktree of its own. */
 	isPartnerAgent?: boolean;
+	/** A partner taken out of `agents:`, shown until its last child closes. */
+	removedPartner?: boolean;
 	isDirty?: boolean; // True if worktree has uncommitted changes (used for main worktree color)
 	isPending?: boolean; // True for placeholder rows shown while a new session is starting
 	pendingTitle?: string; // Title text for pending rows (e.g., "Opening..." or "Starting new session...")

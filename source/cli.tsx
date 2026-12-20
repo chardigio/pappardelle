@@ -78,6 +78,7 @@ import {
 } from './update-check.ts';
 import {linkPr} from './link-pr.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
+import {readStations} from './space-parents-sqlite.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {
 	defaultCloseCommandDeps,
@@ -1190,13 +1191,25 @@ async function main(): Promise<number> {
 			return;
 		}
 
+		const stations = readStations(daos);
+		const named = daos.spaceIdentities.list();
+		if (stations.kind === 'unreadable' || named.kind === 'unreadable') {
+			reapingDone?.();
+			log.warn(
+				'Skipped the reap: the space parents or names could not be read',
+			);
+			return;
+		}
+
 		// Partner agents are not in the registry; a broken config keeps only the
-		// registered spaces.
+		// registered spaces and the partners that still have children.
 		const reaped = await runtime.reap(
 			repoName,
 			keptSessionKeys(
 				owned.keys,
 				partnerLoad.kind === 'valid' ? partnerLoad.config : null,
+				stations.stations,
+				new Set(named.identities.map(identity => identity.key)),
 			),
 		);
 		reapingDone?.();

@@ -19,6 +19,7 @@ import {agentRulesFlags} from './companion-rules.ts';
 import {pathExists} from './path-exists.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
+import {childrenOf, type Stations} from './station.ts';
 import {claudeProjectDir} from './space-state.ts';
 
 /**
@@ -302,17 +303,69 @@ export function buildPartnerLaunchCommand(
 }
 
 /**
- * The session keys the startup reaper must keep: the registered workspaces
- * plus every configured partner agent, whose sessions are not in the
- * registry. A partner removed from the config is reaped like any orphan.
+ * Partners taken out of `agents:` that still have a child open or starting.
+ * They keep their sessions and row until their last child closes, since the
+ * children report to them.
+ */
+export function heldPartners(
+	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
+	stations: Stations,
+): string[] {
+	const unconfigured = new Set(
+		[...stations.parents.values()]
+			.filter(link => link.kind === 'partner' && !config?.agents?.[link.parent])
+			.map(link => link.parent),
+	);
+	return [...unconfigured].filter(
+		partner => childrenOf(stations, partner).length > 0,
+	);
+}
+
+/**
+ * The session keys the startup reaper must keep: the registered workspaces,
+ * every configured partner agent, whose sessions are not in the registry,
+ * and the held partners that have stored session names. A partner removed
+ * from the config with no child left is reaped like any orphan.
  */
 export function keptSessionKeys(
 	registered: Iterable<string>,
 	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
+	stations: Stations,
+	named: ReadonlySet<string>,
 ): Set<string> {
 	const keys = new Set(registered);
 	for (const agent of listPartnerAgents(config)) keys.add(agent.name);
+	// The reaper reaps nothing when a kept key has no stored names.
+	for (const partner of heldPartners(config, stations))
+		if (named.has(partner)) keys.add(partner);
 	return keys;
+}
+
+/**
+ * What a partner was launched with that only a restart picks up. The
+ * initialization command is left out: it is the first launch's prompt, and a
+ * restart resumes. Undefined for a name that is not a configured partner.
+ */
+export function partnerLaunchKey(
+	config: PappardelleConfig,
+	repoName: string,
+	name: string,
+	home = homedir(),
+): string | undefined {
+	const agent = findPartnerAgent(config, name);
+	if (!agent) return undefined;
+	if (agent.attach) return JSON.stringify({attach: agent.attach});
+	const profile = partnerAgentProfile(config, agent);
+	return JSON.stringify({
+		launch: buildPartnerLaunchCommand(name, profile, {
+			skipPermissions: getDangerouslySkipPermissions(config),
+			rules: workspaceAwareAgents(config),
+			memoryDir: partnerMemoryDir(repoName, name, home),
+		}),
+		env: profile.env,
+		// The partner reads it in its MCP instructions, built when it starts.
+		description: agent.description,
+	});
 }
 
 /**
@@ -352,6 +405,15 @@ export function partnerAgentProfile(
 		agent.agent_profile || resolveAgentProfileName(config),
 	);
 }
+
+/** A partner's row in the rail. */
+export type PartnerAgentRow = {
+	name: string;
+	worktreePath: string | null;
+	emoji?: string;
+	/** Held: taken out of `agents:`, kept until its last child closes. */
+	removed?: boolean;
+};
 
 /** How a partner agent's pane or block is started. */
 export type PartnerLaunch = {
@@ -410,14 +472,16 @@ export function resolvePartnerLaunch(
 }
 
 /**
- * The rail rows for the configured partner agents, in config order. A row
- * without an emoji of its own takes `default_emoji`, as the main row does.
+ * The rail rows for the configured partner agents, in config order, then the
+ * held ones, marked removed. A row without an emoji of its own takes
+ * `default_emoji`, as the main row does.
  */
 export function partnerAgentRows(
 	config: Pick<PappardelleConfig, 'agents' | 'default_emoji'> | null,
 	mainRepoRoot: string | null,
-): Array<{name: string; worktreePath: string | null; emoji?: string}> {
-	return listPartnerAgents(config).map(agent => {
+	held: readonly string[] = [],
+): PartnerAgentRow[] {
+	const configured = listPartnerAgents(config).map(agent => {
 		const emoji = agent.emoji ?? config?.default_emoji;
 		return {
 			name: agent.name,
@@ -425,6 +489,15 @@ export function partnerAgentRows(
 			...(emoji === undefined ? {} : {emoji}),
 		};
 	});
+	const removed = held.map(name => ({
+		name,
+		worktreePath: mainRepoRoot,
+		removed: true,
+		...(config?.default_emoji === undefined
+			? {}
+			: {emoji: config.default_emoji}),
+	}));
+	return [...configured, ...removed];
 }
 
 /**

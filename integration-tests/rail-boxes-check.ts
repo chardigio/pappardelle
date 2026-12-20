@@ -268,6 +268,38 @@ try {
 		'a space with no parent stays in the rail box',
 	);
 
+	// Partner edits apply to the running rail, with no remount.
+	const withAgents = (agents: string) =>
+		`version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${agents}`;
+	const ops = '  ops:\n    description: Keeps the deploys moving\n';
+	const qa = '  qa:\n    description: Tries the builds\n';
+	writeFileSync(
+		path.join(harness.root, '.pappardelle.yml'),
+		withAgents(ops + qa),
+	);
+	await services!.config.refresh();
+	await expectFrame(
+		'a partner added to agents: gets its row and the rail says the config reloaded',
+		lines =>
+			lines.some(line => / qa\b/.test(line)) &&
+			lines.some(line => line.includes('Config reloaded')),
+	);
+	writeFileSync(path.join(harness.root, '.pappardelle.yml'), withAgents(qa));
+	await services!.config.refresh();
+	await expectFrame(
+		'a removed partner with children keeps its row, marked removed',
+		lines => lines.some(line => line.includes('ops +2 removed')),
+	);
+	writeFileSync(path.join(harness.root, '.pappardelle.yml'), withAgents(ops));
+	await services!.config.refresh();
+	await expectFrame(
+		'a removed partner with no children loses its row',
+		lines =>
+			!lines.some(line => / qa\b/.test(line)) &&
+			lines.some(line => line.includes('ops +2')) &&
+			!lines.some(line => line.includes('removed')),
+	);
+
 	// A station taller than half the rows the boxes share scrolls inside the
 	// workspace box, so the rail box keeps its rows.
 	await seed(60);

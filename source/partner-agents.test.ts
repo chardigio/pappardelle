@@ -3,11 +3,13 @@ import {
 	buildAttachCommand,
 	buildPartnerLaunchCommand,
 	findPartnerAgent,
+	heldPartners,
 	isPartnerAgentName,
 	keptSessionKeys,
 	listPartnerAgents,
 	partnerAgentProfile,
 	partnerAgentRows,
+	partnerLaunchKey,
 	partnerMemoryDir,
 	recordPartnerIdentities,
 	resolvePartnerLaunch,
@@ -15,6 +17,7 @@ import {
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
 import type {SpaceIdentity} from './space-identity.ts';
+import type {Stations} from './station.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 
 const PROFILES = new Set(['claude', 'codex']);
@@ -235,12 +238,118 @@ test('a non-claude agent uses its prompt_args and gets no --name', () => {
 	).toBe("agy -i '$notes'");
 });
 
+/** Children of partners, by child key, with the spaces that are open and starting. */
+const kitchen = (
+	children: Record<string, string>,
+	open: string[],
+	starting: string[] = [],
+): Stations => ({
+	open: new Set(open),
+	starting: new Set(starting),
+	parents: new Map(
+		Object.entries(children).map(([key, parent]) => [
+			key,
+			{key, parent, kind: 'partner'},
+		]),
+	),
+});
+
 test('keptSessionKeys keeps partner sessions from the startup reaper', () => {
-	expect([...keptSessionKeys(['STA-1'], {agents: {trotbot: {}}})]).toEqual([
+	const none = kitchen({}, []);
+	expect([
+		...keptSessionKeys(['STA-1'], {agents: {trotbot: {}}}, none, new Set()),
+	]).toEqual(['STA-1', 'trotbot']);
+	expect([...keptSessionKeys(['STA-1'], null, none, new Set())]).toEqual([
 		'STA-1',
-		'trotbot',
 	]);
-	expect([...keptSessionKeys(['STA-1'], null)]).toEqual(['STA-1']);
+});
+
+test('keptSessionKeys keeps a removed partner with a child only when its session names are stored', () => {
+	const stations = kitchen({'STA-1': 'trotbot'}, ['STA-1']);
+	expect([
+		...keptSessionKeys(['STA-1'], {agents: {}}, stations, new Set(['trotbot'])),
+	]).toEqual(['STA-1', 'trotbot']);
+	expect([
+		...keptSessionKeys(['STA-1'], {agents: {}}, stations, new Set()),
+	]).toEqual(['STA-1']);
+});
+
+test('a partner taken out of agents: is held while a child is open or starting', () => {
+	expect(
+		heldPartners({agents: {}}, kitchen({'STA-1': 'bot'}, ['STA-1'])),
+	).toEqual(['bot']);
+	expect(
+		heldPartners({agents: {}}, kitchen({'STA-1': 'bot'}, [], ['STA-1'])),
+	).toEqual(['bot']);
+});
+
+test('a removed partner whose children all closed is not held', () => {
+	expect(heldPartners({agents: {}}, kitchen({'STA-1': 'bot'}, []))).toEqual([]);
+});
+
+test('a configured partner is never held, nor a space parent', () => {
+	expect(
+		heldPartners({agents: {bot: {}}}, kitchen({'STA-1': 'bot'}, ['STA-1'])),
+	).toEqual([]);
+	const spaceChild: Stations = {
+		open: new Set(['STA-1', 'STA-2']),
+		starting: new Set(),
+		parents: new Map([
+			[
+				'STA-2',
+				{key: 'STA-2', parent: 'STA-1', kind: 'space', baseBranch: 'b'},
+			],
+		]),
+	};
+	expect(heldPartners({agents: {}}, spaceChild)).toEqual([]);
+});
+
+const launchConfig = (
+	agent: Record<string, unknown> = {},
+	extra: Partial<PappardelleConfig> = {},
+): PappardelleConfig =>
+	testConfig({
+		agent_profile: 'codex',
+		agent_profiles: {
+			codex: {command: 'codex'},
+			agy: {command: 'agy'},
+			envy: {command: 'codex', env: {MODE: 'a'}},
+		},
+		agents: {bot: agent},
+		...extra,
+	});
+const keyOf = (config: PappardelleConfig) =>
+	partnerLaunchKey(config, 'repo', 'bot', '/home');
+
+test('a partner restarts when what it launches with changes', () => {
+	const base = keyOf(launchConfig());
+	expect(keyOf(launchConfig({agent_profile: 'agy'}))).not.toBe(base);
+	expect(keyOf(launchConfig({}, {agent_profile: 'agy'}))).not.toBe(base);
+	expect(keyOf(launchConfig({description: 'reviews PRs'}))).not.toBe(base);
+	expect(
+		keyOf(launchConfig({attach: {socket: 'bot', session: 'bot'}})),
+	).not.toBe(keyOf(launchConfig({attach: {socket: 'bot', session: 'other'}})));
+});
+
+test("a partner restarts when its profile's env changes", () => {
+	const envy = (mode: string) =>
+		keyOf(
+			testConfig({
+				agent_profiles: {envy: {command: 'codex', env: {MODE: mode}}},
+				agents: {bot: {agent_profile: 'envy'}},
+			}),
+		);
+	expect(envy('a')).not.toBe(envy('b'));
+});
+
+test('an emoji or first-launch prompt edit does not restart a partner', () => {
+	const base = keyOf(launchConfig());
+	expect(keyOf(launchConfig({emoji: '🐴'}))).toBe(base);
+	expect(keyOf(launchConfig({initialization_command: '/review'}))).toBe(base);
+});
+
+test('a name that is not a configured partner has no launch key', () => {
+	expect(keyOf(launchConfig({}, {agents: {}}))).toBeUndefined();
 });
 
 const config = (extra: Partial<PappardelleConfig> = {}): PappardelleConfig =>
@@ -341,6 +450,17 @@ test('partnerAgentRows gives each agent the main root and the emoji fallback', (
 		{name: 'x', worktreePath: null},
 	]);
 	expect(partnerAgentRows(null, '/repo')).toEqual([]);
+});
+
+test('a held partner keeps its row after the configured ones, marked removed', () => {
+	expect(
+		partnerAgentRows({agents: {reviewer: {}}, default_emoji: '🤖'}, '/repo', [
+			'trotbot',
+		]),
+	).toEqual([
+		{name: 'reviewer', worktreePath: '/repo', emoji: '🤖'},
+		{name: 'trotbot', worktreePath: '/repo', removed: true, emoji: '🤖'},
+	]);
 });
 
 test('each partner gets a stored identity in the main root, since no idow run records one', async () => {

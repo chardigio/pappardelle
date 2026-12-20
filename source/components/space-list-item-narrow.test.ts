@@ -275,6 +275,48 @@ test('a parent shows its child count after its key, and the tree starts on its t
 	}
 });
 
+test('a held partner shows a dim removed mark after its name and child count', async () => {
+	const partner: SpaceData = {
+		name: 'trotbot',
+		worktreePath: '/repo',
+		isPartnerAgent: true,
+		removedPartner: true,
+		profileEmoji: '🍝',
+		programStatus: {status: 'idle'},
+	};
+	const [row] = await rowSpans({
+		row: partner,
+		width: 40,
+		place: {kind: 'parent', children: 1},
+	});
+	expect(text(row!)).toContain('🍝 ● trotbot +1 removed');
+	const mark = row!.find(span => span.text.includes('removed'))!;
+	expect(mark.attributes & TextAttributes.DIM).not.toBe(0);
+
+	// A narrow rail clips the name before the mark.
+	const long = {...partner, name: 'removed-partner-with-a-long-name'};
+	for (const width of [24, 30, 40]) {
+		const [line] = await rowSpans({
+			row: long,
+			width,
+			place: {kind: 'parent', children: 1},
+		});
+		expect(text(line!)).toContain('+1 removed');
+		expect(Bun.stringWidth(text(line!))).toBe(width);
+	}
+
+	// Narrower still, the count gives way, then the emoji, and the mark stays.
+	for (let width = 12; width <= 20; width++) {
+		const [line] = await rowSpans({
+			row: long,
+			width,
+			place: {kind: 'parent', children: 3},
+		});
+		expect(text(line!), `width ${width}`).toContain(' removed');
+		expect(Bun.stringWidth(text(line!))).toBe(width);
+	}
+});
+
 // Edge pads (2), 🍝 and its space (3), the icon and its space (2) and the
 // icons (6) leave the key 17 cells of a 30-cell row: the 15-cell key fits, the
 // count's 3 more do not.

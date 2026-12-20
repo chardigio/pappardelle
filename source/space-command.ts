@@ -474,15 +474,12 @@ async function target(
 	deps: SpaceCommandDeps,
 ): Promise<Target> {
 	const checkout = deps.checkout();
-	if (raw !== undefined)
-		return checkout.kind === 'checkout'
-			? {
-					kind: 'space',
-					key: raw,
-					repo: checkout.checkout.repoName,
-					typed: true,
-				}
-			: {kind: 'not-in-a-repo'};
+	if (raw !== undefined) {
+		const repo = repoNameOf(checkout);
+		return repo === undefined
+			? {kind: 'not-in-a-repo'}
+			: {kind: 'space', key: raw, repo, typed: true};
+	}
 	const caller = await callerSpace({
 		env: deps.env,
 		cwd: deps.cwd,

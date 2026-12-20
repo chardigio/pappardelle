@@ -493,6 +493,16 @@ let viewerPaneIds: string | null = null;
 let railWidthOverride: number | null = null;
 let companionWidthOverride: number | null = null;
 
+/** A `pane_widths` edit replaces what the user dragged: the next layout uses the config's widths. */
+export function dropDraggedWidths(): void {
+	railWidthOverride = null;
+	companionWidthOverride = null;
+	// A drag no relayout has seen yet would be taken for a new one.
+	lastWindowSize = null;
+	lastRailWidth = null;
+	lastCompanionWidth = null;
+}
+
 /**
  * The selected space's own companion width, set by `pappardelle companion
  * width`, or null when the space has none. It beats the drag override and the

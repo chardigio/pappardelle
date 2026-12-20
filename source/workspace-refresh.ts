@@ -7,6 +7,7 @@ import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {parentOf} from './station.ts';
 import {pLimit} from './providers/concurrency.ts';
 import type {SpaceData, TrackerIssue} from './types.ts';
+import type {PartnerAgentRow} from './partner-agents.ts';
 
 class RefreshLoop {
 	private pending = false;
@@ -35,12 +36,6 @@ class RefreshLoop {
 }
 
 type MainWorktree = {path: string; branch: string};
-
-export type PartnerAgentRow = {
-	name: string;
-	worktreePath: string | null;
-	emoji?: string;
-};
 
 export interface WorkspaceRefreshDeps {
 	detailReady?: Promise<void>;
@@ -375,6 +370,7 @@ export class WorkspaceRefresh {
 						worktreePath: agent.worktreePath,
 						statusKey: agent.statusKey,
 						profileEmoji: agent.emoji,
+						removedPartner: agent.removed,
 					},
 				),
 			);

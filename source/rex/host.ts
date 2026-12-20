@@ -634,6 +634,9 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 			return 0;
 		},
 
+		// Its panes are sized by the terminal's own drags, which it does not override.
+		dropDraggedWidths() {},
+
 		companionWidth: {kind: 'adjustable'},
 	};
 }

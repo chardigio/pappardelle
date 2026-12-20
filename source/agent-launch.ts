@@ -76,6 +76,11 @@ export const EXISTING_ONLY: StartPolicy = {
 	kind: 'existing-only',
 	because: 'invalid-config',
 };
+/** A partner taken out of `agents:` whose children still hold it. */
+export const PARTNER_REMOVED: StartPolicy = {
+	kind: 'existing-only',
+	because: 'partner-removed',
+};
 export const LAST_RUN_UNREADABLE: StartPolicy = {
 	kind: 'existing-only',
 	because: 'last-run-unreadable',
@@ -484,6 +489,11 @@ export function reportHeldBack(key: string, because: HeldBackReason): void {
 			log.warn(
 				`Agent of ${key} not started: the agent profile it last ran can't be read`,
 			);
+			return;
+		}
+
+		case 'partner-removed': {
+			log.info(`Sessions of ${key} not started: it was removed from agents:`);
 		}
 	}
 }

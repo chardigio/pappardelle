@@ -10,6 +10,7 @@ import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
+	dropDraggedWidths,
 	rebuildLayout,
 	reconcilePaneLayout,
 	setSpaceCompanionDragHandler,
@@ -47,6 +48,7 @@ tmuxTest(
 		teardown(async () => {
 			setSpaceCompanionDragHandler(null);
 			setSpaceCompanionWidth(null);
+			dropDraggedWidths();
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
@@ -119,5 +121,10 @@ tmuxTest(
 		await reconcilePaneLayout(layout, false, tmuxRun);
 		expect(await width()).toBe(64);
 		expect(drags).toStrictEqual([['A', 70]]);
+
+		// A pane_widths edit replaces the drag.
+		dropDraggedWidths();
+		await reconcilePaneLayout(layout, false, tmuxRun);
+		expect(await width()).toBe(derived);
 	},
 );

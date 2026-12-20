@@ -27,6 +27,8 @@ import ClaudeAnimation from './ClaudeAnimation.tsx';
 import {useWidthMethod} from './use-width-method.ts';
 import {useAttentionFrame} from '../animation-clock.ts';
 
+const REMOVED_MARK = ' removed';
+
 /** Cells of highlight kept at each end of a row. */
 export const ROW_PADDING_CELLS = 1;
 
@@ -161,8 +163,14 @@ function SpaceListItem({
 	// The status icon must stay visible like the rail icons do, so on a rail
 	// too narrow for the emoji, the status icon and the rail icons together,
 	// the key line drops the emoji.
+	// A held partner's row drops it too where its removed mark would not fit.
+	const markFits =
+		!space.removedPartner ||
+		contentWidth - emojiPrefixCells - ROW_ICON_CELLS - prefixCells >
+			REMOVED_MARK.length;
 	const keyLineEmoji =
-		emojiPrefixCells + STATUS_ICON_CELLS + prefixCells <= contentWidth
+		emojiPrefixCells + STATUS_ICON_CELLS + prefixCells <= contentWidth &&
+		markFits
 			? emoji
 			: undefined;
 	const keyLineEmojiCells = keyLineEmoji ? emojiPrefixCells : 0;
@@ -191,22 +199,28 @@ function SpaceListItem({
 	);
 	const secondLineCells = Math.max(0, contentWidth - twoLineIndent);
 	const keyCells = titleTakesKeyLine ? secondLineCells : firstLineCells;
+	const childCount = place.kind === 'parent' ? ` +${place.children}` : '';
+	// A held partner's name gives way to its mark, so the row never passes
+	// for a live partner; any other row's count gives way before its key.
+	// The count gives way before the mark, which keeps at least a cell of the name.
+	const heldSuffix = space.removedPartner
+		? [childCount + REMOVED_MARK, REMOVED_MARK].find(
+				suffix => suffix.length < keyCells,
+			)
+		: undefined;
 	const issueKey = clipIssueKey(
 		label ?? (place.kind === 'child' ? place.keyLabel : space.name),
-		keyCells,
+		heldSuffix === undefined ? keyCells : keyCells - heldSuffix.length,
 	);
 	const hasIssueKey = issueKey.length > 0;
-	// The count gives way before the key does.
-	const wantedChildCount = place.kind === 'parent' ? ` +${place.children}` : '';
-	const childCount =
-		issueKey.length + wantedChildCount.length <= keyCells
-			? wantedChildCount
-			: '';
+	const keySuffix =
+		heldSuffix ??
+		(issueKey.length + childCount.length <= keyCells ? childCount : '');
 	// emoji prefix + icon (1) + space (1) [+ issueKey (variable) + space (1)] + rail suffix
 	const fixedWidth =
 		keyLineEmojiCells +
 		(hasIssueKey ? 1 + 1 + issueKey.length + 1 : 1 + 1) +
-		childCount.length +
+		keySuffix.length +
 		prefixCells;
 	const availableTitleWidth = inlineTitle
 		? Math.max(0, contentWidth - fixedWidth)
@@ -276,7 +290,7 @@ function SpaceListItem({
 			{hasIssueKey ? (
 				<span {...(titleLeads ? dimPaint : leadPaint)}>{issueKey}</span>
 			) : null}
-			{childCount ? <span {...dimPaint}>{childCount}</span> : null}
+			{keySuffix ? <span {...dimPaint}>{keySuffix}</span> : null}
 		</>
 	);
 

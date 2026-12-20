@@ -53,6 +53,7 @@ import {
 } from './logger.ts';
 
 const log = createLogger('app');
+const partnerLog = createLogger('partners');
 
 const SCRIPTS_DIR = scriptsDir;
 
@@ -173,13 +174,19 @@ import {
 	shouldAttach,
 } from './close-space.ts';
 import {useTuiServices} from './tui-services.tsx';
-import {stateColorsAtom, type ConfigSnapshot} from './config-repository.ts';
+import {
+	configSnapshotAtom,
+	stateColorsAtom,
+	type ConfigSnapshot,
+} from './config-repository.ts';
+import {reloadOutcome} from './config-reload.ts';
+import {PartnerReconciler} from './partner-reconcile.ts';
+import {isShellCommand} from './agent-state.ts';
 import {useAtomValue} from 'jotai/react';
 import {
 	followConfigReports,
 	reportConfigEvent,
 	reportConfigLoad,
-	reportStartedWithInvalidConfig,
 } from './config-report.ts';
 import {StartupQueue, scheduleWorkspaceStart} from './startup-queue.ts';
 import {
@@ -213,6 +220,7 @@ import type {
 	TerminalBackend,
 } from './backend-port.ts';
 import {
+	PARTNER_REMOVED,
 	resolveSpaceLaunch,
 	spaceStartPolicies,
 	storedLaunchOf,
@@ -237,6 +245,7 @@ import {
 } from './space-utils.ts';
 import {
 	findPartnerAgent,
+	heldPartners,
 	partnerAgentRows,
 	recordPartnerIdentities,
 } from './partner-agents.ts';
@@ -298,6 +307,7 @@ function claimIssueInBackground(issues: IssueReads, issueKey: string): void {
 // looked at only once the selection has stayed on it this long: holding j/k
 // past an unread space leaves it unread.
 const VIEW_SETTLE_MS = 400;
+const CONFIG_RELOADED_MS = 2000;
 
 /** A space the user asked to close, and its open children, which close with it. */
 type CloseTarget = {space: SpaceData; children: SpaceData[]};
@@ -540,15 +550,19 @@ export default function App({
 		return load;
 	}, [repository]);
 
-	// Read once at startup. Used for keybindings, emoji lookup, etc.
-	const {configMemo, configLoad} = React.useMemo(() => {
-		const {load} = repository.current();
-		if (load.kind === 'invalid') reportStartedWithInvalidConfig();
-		return {
-			configMemo: load.kind === 'valid' ? load.config : null,
-			configLoad: load,
-		};
-	}, [repository]);
+	// The last config that loaded: an invalid edit leaves the rail as it was.
+	const {config: configMemo} = useAtomValue(configSnapshotAtom);
+	useEffect(() => {
+		let previous = repository.current();
+		return repository.observe(next => {
+			const outcome = reloadOutcome(previous, next);
+			previous = next;
+			if (outcome.kind !== 'changed') return;
+			// Before the new widths relayout the panes.
+			if (outcome.paneWidthsChanged) backend.layout.dropDraggedWidths();
+			setHeaderWithTimeout('Config reloaded', CONFIG_RELOADED_MS);
+		});
+	}, [repository, backend.layout, setHeaderWithTimeout]);
 
 	const railGrouped = isRailGroupedByStatus(configMemo);
 	const [stackedLayout, setStackedLayout] = useState(false);
@@ -773,7 +787,16 @@ export default function App({
 			readMainWorktree: firstFrom(early?.mainWorktree, getMainWorktreeInfo),
 			readDirty: isWorktreeDirty,
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
-			readPartnerAgents: () => partnerAgentRows(configMemo, mainRoot),
+			readPartnerAgents() {
+				const read = readStations(daos);
+				return partnerAgentRows(
+					configMemo,
+					mainRoot,
+					read.kind === 'stations'
+						? heldPartners(configMemo, read.stations)
+						: [],
+				);
+			},
 			getCachedIssue: key => providers.tracker.getIssueCached(key),
 			fetchIssues: async keys => issues.getIssues(keys),
 			async readEmoji(issueKey, cachedIssue) {
@@ -1206,6 +1229,21 @@ export default function App({
 	// Read by the companion-width callbacks, which outlive the render they were
 	// registered in.
 	const selectedSpaceNameRef = useRef(selectedSpaceName);
+	/** Shows the selected space again, starting what a show may start now. */
+	const reshowSelected = useCallback(() => {
+		// A held-back show still counts the space as on screen.
+		const key = selectedSpaceNameRef.current;
+		if (key) layout?.forget({repo: repoName, key});
+		setAttachmentRevision(revision => revision + 1);
+	}, [layout, repoName]);
+	// Sessions held back while the config was invalid start once it loads.
+	useEffect(() => {
+		let wasInvalid = repository.current().load.kind === 'invalid';
+		return repository.observe(({load}) => {
+			if (wasInvalid && load.kind !== 'invalid') reshowSelected();
+			wasInvalid = load.kind === 'invalid';
+		});
+	}, [repository, reshowSelected]);
 	selectedSpaceNameRef.current = selectedSpaceName;
 	const selectedWorktreePath = selectedSpace?.isMainWorktree
 		? (selectedSpace.worktreePath ?? undefined)
@@ -1323,15 +1361,14 @@ export default function App({
 		backend.runtime.companionPanes,
 	]);
 
-	// Fast switches read no config of their own: they name the agent from the
-	// config the last slow switch read, else the one the TUI started with.
-	const latestConfigLoad = useRef<ConfigLoad | undefined>(undefined);
 	const showRequest = useCallback(
 		(target: {
 			key: string;
 			issueTitle: string | undefined;
 			worktreePath: string | undefined;
 			label: string | undefined;
+			/** A partner row: one not in `agents:` now starts nothing. */
+			partner: boolean;
 			signal: AbortSignal;
 		}): {
 			request: ShowRequest;
@@ -1347,24 +1384,21 @@ export default function App({
 			let started: ConfigLoad | undefined;
 			const request: ShowRequest = {
 				signal: target.signal,
-				label: viewerTitle(latestConfigLoad.current ?? configLoad),
+				label: viewerTitle(repository.current().load),
 				async start() {
 					const load = reportedConfigLoad();
-					latestConfigLoad.current = load;
 					started = load;
-					// A partner added to the config since the TUI started has no
-					// stored identity yet.
+					// Its config is gone: what still runs is shown, nothing starts.
 					if (
+						target.partner &&
 						load.kind === 'valid' &&
-						findPartnerAgent(load.config, target.key) &&
-						target.worktreePath
-					) {
-						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
-							repo: repoName,
-							mainRoot: target.worktreePath,
-							socket: statusSocket(process.env),
-						}).catch(() => undefined);
-					}
+						!findPartnerAgent(load.config, target.key)
+					)
+						return {
+							agent: PARTNER_REMOVED,
+							companion: PARTNER_REMOVED,
+							title: () => viewerTitle(load),
+						};
 
 					return {
 						...spaceStartPolicies(
@@ -1403,7 +1437,15 @@ export default function App({
 				},
 			};
 		},
-		[daos, spaceState, configLoad, repoName, backend.name],
+		[
+			daos,
+			spaceState,
+			repository,
+			reportedConfigLoad,
+			repoName,
+			mainRoot,
+			backend.name,
+		],
 	);
 
 	useEffect(() => {
@@ -1447,6 +1489,7 @@ export default function App({
 					issueTitle: selectedIssueTitle,
 					worktreePath: selectedWorktreePath,
 					label: selectedSpace ? railLabel(selectedSpace) : undefined,
+					partner: selectedSpace?.isPartnerAgent === true,
 					signal,
 				});
 				const shown = await showSpace(layout, space, request);
@@ -1519,6 +1562,44 @@ export default function App({
 	// here, unseen. Only a TUI started after `restart --hard` takes its record:
 	// one still running then would find the programs up and drop it.
 	const hardRestartTaken = useRef(false);
+	/**
+	 * Starts a space's agent and companion, with its configured splits, where
+	 * they are not running, without showing it.
+	 */
+	const startSessions = useCallback(
+		async (space: SpaceData) => {
+			const ref = {repo: repoName, key: space.name};
+			const {request, configuredSplits} = showRequest({
+				key: space.name,
+				issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
+				worktreePath: space.isMainWorktree
+					? (space.worktreePath ?? undefined)
+					: undefined,
+				label: railLabel(space),
+				partner: space.isPartnerAgent === true,
+				signal: new AbortController().signal,
+			});
+			const start = await request.start();
+			const agent = await backend.runtime.ensureAgent(ref, start.agent);
+			const companion = start.companion
+				? await backend.runtime.ensureCompanion(ref, start.companion)
+				: null;
+			for (const outcome of [agent, companion])
+				if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
+					log.warn(`Could not start ${space.name}: ${outcome.reason}`);
+			const seeded = await seedCompanionSplits(
+				backend.runtime.companionPanes,
+				ref,
+				configuredSplits,
+			);
+			if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
+				log.warn(
+					`Companion splits of ${space.name} not all started; tried again when shown: ${seeded.reason}`,
+				);
+		},
+		[backend.runtime, repoName, showRequest, railLabel],
+	);
+
 	useEffect(() => {
 		if (!layout || loading) return;
 		const takeHardRestart = !hardRestartTaken.current;
@@ -1553,34 +1634,8 @@ export default function App({
 					),
 			);
 			for (const space of due) {
-				const ref = {repo: repoName, key: space.name};
-				const {request, configuredSplits} = showRequest({
-					key: space.name,
-					issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
-					worktreePath: space.isMainWorktree
-						? (space.worktreePath ?? undefined)
-						: undefined,
-					label: railLabel(space),
-					signal: new AbortController().signal,
-				});
 				log.info(`Starting ${space.name} again after its programs restarted`);
-				const start = await request.start();
-				const agent = await backend.runtime.ensureAgent(ref, start.agent);
-				const companion = start.companion
-					? await backend.runtime.ensureCompanion(ref, start.companion)
-					: null;
-				for (const outcome of [agent, companion])
-					if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
-						log.warn(`Could not start ${space.name} again: ${outcome.reason}`);
-				const seeded = await seedCompanionSplits(
-					backend.runtime.companionPanes,
-					ref,
-					configuredSplits,
-				);
-				if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
-					log.warn(
-						`Companion splits of ${space.name} not all started; tried again when shown: ${seeded.reason}`,
-					);
+				await startSessions(space);
 			}
 		})().catch((error: unknown) => {
 			log.error(
@@ -1597,8 +1652,7 @@ export default function App({
 		registry,
 		repoName,
 		restoredSpaces,
-		showRequest,
-		railLabel,
+		startSessions,
 	]);
 
 	// Initialize panes with empty state message on first load
@@ -2706,6 +2760,17 @@ export default function App({
 	//
 	// Shared by the user-pressed-`d` flow (handleDeleteSpace) and the
 	// auto-remove-on-done flow.
+	/** Ends a space's programs, so the next show of it starts them again. */
+	const killSessions = useCallback(
+		async (key: string) => {
+			const killed = await backend.runtime.kill({repo: repoName, key});
+			layout?.forget({repo: repoName, key});
+			if (shownSpaceRef.current === key) shownSpaceRef.current = null;
+			return killed;
+		},
+		[backend.runtime, layout, repoName],
+	);
+
 	const performDeleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> => {
 			// The confirm closed the children it listed. One opened since, or
@@ -2750,15 +2815,7 @@ export default function App({
 					const result = await tearDownSpace(space.name, {
 						markClosing: async key => registry.markClosing(key),
 						reopen: async key => registry.reopen(key),
-						async killSpaceSessions(key) {
-							const killed = await backend.runtime.kill({
-								repo: repoName,
-								key,
-							});
-							layout?.forget({repo: repoName, key});
-							if (shownSpaceRef.current === key) shownSpaceRef.current = null;
-							return killed;
-						},
+						killSpaceSessions: killSessions,
 						async removeSpace(key) {
 							await registry.remove(key);
 							void workspaceRefresh.current?.refreshListOnly();
@@ -2839,12 +2896,117 @@ export default function App({
 			selectedSpaceNow,
 			registry,
 			daos,
-			backend.runtime,
+			killSessions,
 			layout,
 			stationsForClose,
 			refuseClose,
 		],
 	);
+
+	/** Ends a partner's programs, keeping its viewers off them meanwhile. */
+	const closePartnerSessions = useCallback(
+		async (key: string) => {
+			closingSpacesRef.current.add(key);
+			if (selectedSpaceNow()?.name === key) attachmentTask.cancel();
+			try {
+				await attachmentTask.exclusive(async () => {
+					const killed = await killSessions(key);
+					if (killed.kind !== 'killed')
+						log.warn(`Could not close partner ${key}: ${killed.reason}`);
+					if (layout && selectedSpaceNow()?.name === key) {
+						await layout.closeSplits();
+						await Promise.all([
+							layout.showMessage('agent', 'Session closed'),
+							layout.showMessage('companion', 'Session closed'),
+						]);
+					}
+				});
+			} finally {
+				closingSpacesRef.current.delete(key);
+			}
+		},
+		[attachmentTask, killSessions, layout, selectedSpaceNow],
+	);
+	const partnerSessions = useRef({
+		close: closePartnerSessions,
+		start: startSessions,
+		reshow: reshowSelected,
+	});
+	partnerSessions.current = {
+		close: closePartnerSessions,
+		start: startSessions,
+		reshow: reshowSelected,
+	};
+
+	useEffect(() => {
+		const reconciler = new PartnerReconciler(
+			{
+				repoName,
+				readStations: () => readStations(daos),
+				async agentRunning(key) {
+					const lookup = await backend.runtime.agentFacts({
+						repo: repoName,
+						key,
+					});
+					if (lookup.kind !== 'agent') return false;
+					const {exited, reported, currentCommand} = lookup.facts;
+					return (
+						!exited &&
+						!reported?.exited &&
+						currentCommand !== null &&
+						!isShellCommand(currentCommand)
+					);
+				},
+				closeSessions: async key => partnerSessions.current.close(key),
+				async startSessions(key) {
+					const partner = spacesRef.current.find(
+						space => space.isPartnerAgent && space.name === key,
+					);
+					if (!partner) return;
+					await partnerSessions.current.start(partner);
+					if (selectedSpaceNameRef.current === key)
+						setAttachmentRevision(revision => revision + 1);
+				},
+				raise: line => partnerLog.notice(line),
+				dismiss(line) {
+					dismissRecentErrors(entry => entry.message === line);
+				},
+				added(key) {
+					if (selectedSpaceNameRef.current === key)
+						partnerSessions.current.reshow();
+				},
+			},
+			repository.current().config,
+		);
+		const reconcile = async () => {
+			const {config} = repository.current();
+			// A partner's sessions are found by these names, before anything
+			// about it can be shown or started.
+			await recordPartnerIdentities(daos.spaceIdentities, config, {
+				repo: repoName,
+				mainRoot,
+				socket: statusSocket(process.env),
+			});
+			await reconciler.reconcile(config);
+		};
+
+		const follow = () => {
+			reconcile().catch((error: unknown) => {
+				log.error(
+					'Could not bring the partner agents in step with the config',
+					error instanceof Error ? error : undefined,
+				);
+			});
+		};
+
+		follow();
+		const stopConfig = repository.observe(follow);
+		const stopRegistry = registry.watch(follow);
+		return () => {
+			stopConfig();
+			stopRegistry();
+		};
+	}, [repository, registry, daos, repoName, mainRoot, backend.runtime]);
 
 	const deleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> =>

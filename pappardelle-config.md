@@ -26,6 +26,12 @@ Config is assembled from up to three files, deep-merged lowest → highest prior
 
 Later layers override earlier ones key by key, so a home config setting `initialization_command` still applies in a repo whose `.pappardelle.yml` never mentions it. Only the conflicting keys are replaced — `keybindings` are smart-merged rather than wholesale replaced.
 
+A running TUI picks up an edit to any layer without a restart, and the rail says `Config reloaded`. Some settings are read only when something starts:
+
+- An agent's launch (profile, model, flags, env) applies at its next start
+- An agent's MCP instructions are built when its session starts
+- `backend:` and the tracker and VCS host settings apply when the TUI next starts
+
 ## Configuration Schema
 
 ```yaml
@@ -438,11 +444,11 @@ When more than one config file exists, an error that comes from a single file na
 
 A config that fails validation, fails to parse, has a layer whose top level isn't a map or can't be read is invalid, never treated as a missing one, so nothing falls back to the built-in defaults in its place:
 
-- The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. The exception is a layer that can't be read or parsed, or whose top level isn't a map, when no readable layer names `backend:` and `PAPPARDELLE_BACKEND` is unset: the broken file may be the one naming the backend, so the TUI and the verbs that need a backend exit 2 with `The backend is unknown: …` rather than start spaces on the wrong one. Fix the file, or set `PAPPARDELLE_BACKEND`, to get past it. Settings read once at startup (keybindings, watchlists, `auto_remove_when_done`, rail layout) stay off until Pappardelle restarts, and the rail says so when the file loads
+- The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. The exception is a layer that can't be read or parsed, or whose top level isn't a map, when no readable layer names `backend:` and `PAPPARDELLE_BACKEND` is unset: the broken file may be the one naming the backend, so the TUI and the verbs that need a backend exit 2 with `The backend is unknown: …` rather than start spaces on the wrong one. Fix the file, or set `PAPPARDELLE_BACKEND`, to get past it. An edit that breaks a file the TUI already loaded keeps the rail on the last config that loaded; one the TUI started on leaves keybindings, watchlists and rail settings off until the file loads. Either way, fixing the file brings everything back with no restart
 - Spaces aren't created or opened: the new-space dialog shows the errors, `idow` and `pappardelle <prompt>` exit with them, and keybinding commands don't run
 - A dead agent or companion session isn't restarted with the wrong command; the rail names the space
 - Closing a space skips its `pre_workspace_deinit` commands and says so; when the config breaks while the TUI runs, `auto_remove_when_done` and watchlists wait until it loads
-- Agents' MCP tools are off, and the server's instructions name the errors
+- Agents' MCP tools are off, and the server's instructions name the errors. An MCP server, the supervisor wake loop, its approval rules and message delivery that started on a good config keep the last config that loaded
 - `pappardelle <verb> <number>` can't expand a bare number without `team_prefix`; a full issue key still works
 
 ### Profile Not Found
@@ -1154,12 +1160,13 @@ In the rail:
 - A partner's open child spaces are listed under its row, one line each, and the row shows how many there are (`+2`). With more of them than half the rail's height, the box scrolls with the selection and its border shows the rows on screen (`4-12 of 23`)
 - A **launched** partner (no `attach`) starts when you first select its row, in the main repo root. Its first launch is fresh, never claude's `--continue`, because `--continue` in the main repo root would resume the sous-chef's conversation. Later launches resume its own recorded session
 - An **attach** partner shows a session that runs on its own tmux server: `socket` is a `-L` name, or a path for `-S`. Pappardelle never starts or kills it. When the session is down, the pane says so and attaches again within 5 seconds of its return. `initialization_command` is rejected on an attach partner, since nothing is launched
+- Edits to `agents:` apply to a running TUI. An added partner gets its row. A removed one is closed, unless it still has open child spaces: then its row stays, marked `removed`, and it closes after its last child does. A launched partner whose launch changed (its agent profile, that profile's env, its description) is restarted if it is running and resumes its session; an attach partner whose session changed is shown again. An emoji or `initialization_command` edit restarts nothing, since `initialization_command` only runs on a first launch
 - `agent_profile` on an attach partner only records the model and effort for the program that starts it, and nothing falls back to the top-level `agent_profile`. That program reads the flags with `pappardelle agent-profile flags <name>`, which prints the profile's `args`, model, effort and mode on one line (`--model opus --effort high`), or an empty line when the partner names no profile. In a shell: `eval "flags=($(pappardelle agent-profile flags trotbot))"`, then `claude "${flags[@]}"`
 - `attach.tmux` names the tmux binary that runs the partner's server, with `~` for the home folder. A client from a different tmux build can fail to talk to a server, so name the binary when the partner uses its own copy. When the file is missing, Pappardelle uses the `tmux` on PATH
 - The viewer attaches with tmux's `ignore-size`, so it never takes the window size from a client that a person attached, such as a terminal window on the partner. When the viewer is the only client, the session takes the size of the pane, as it does for any tmux client. Two viewers follow the one used last. `attach.resize: true` makes the viewer an ordinary client, which resizes the session when you use it
 - Under each backend (`tmux`, `herdr`, `herdr-app`, `rex`) the partner's row runs like a space's agent: a launched partner is the backend's own session or block, and an attach partner's is a viewer that attaches to the partner's tmux session
 - A partner's space key is its name. Pappardelle sets `PAPPARDELLE_SPACE=<name>` and `PAPPARDELLE_REPO` for a launched partner, so the status hook files its status under `<repo>-<name>`. An attached process must export both itself, or its dot stays `?` (and, in the main repo root, lands on the main row)
-- `x` refuses to close a partner, and `o` and `i` do nothing. Remove it from `agents:` to remove the row; the startup reaper then ends its sessions. Close its child spaces first: they stay its children, so with the partner gone only you can answer their prompts
+- `x` refuses to close a partner, and `o` and `i` do nothing. Remove it from `agents:` to remove the row and end its sessions, once its child spaces have closed. Close its child spaces first: they stay its children, so with the partner gone only you can answer their prompts
 - `emoji` falls back to the top-level `default_emoji`
 
 Memory: Claude Code gives every session in a repo one auto memory folder, so a partner would share it with the sous-chef and every space's agent. A launched partner that runs Claude gets its own instead, in `~/.pappardelle/repos/<repo>/agents/<name>/memory`, outside the repo. An attach partner sets its own when it starts: `claude --settings '{"autoMemoryDirectory": "<folder>"}'`.
@@ -1520,7 +1527,7 @@ list_view:
 
 - Group headers are labels with the group's space count. `j`/`k` and the arrow keys skip them and the divider, moving between spaces in rail order
 - The narrow layout (under 100 columns, rail on top) hides the headers to save rows. Spaces keep the group order
-- Config is read at startup, so a change to `list_view.groups` shows after a restart
+- A change to `list_view.groups` shows as soon as the file is saved
 
 ## Pane Widths
 

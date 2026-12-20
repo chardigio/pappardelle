@@ -36,7 +36,10 @@ export type PreparedLaunch = {
 export type Prepared = {kind: 'prepared'; launch: PreparedLaunch} | Failed;
 
 /** Why a space starts nothing new: its config is invalid, or the agent profile its agent last ran can't be read. */
-export type HeldBackReason = 'invalid-config' | 'last-run-unreadable';
+export type HeldBackReason =
+	| 'invalid-config'
+	| 'last-run-unreadable'
+	| 'partner-removed';
 
 /** Runs `prepare` only when it must start, so a running agent keeps the profile it was started with. */
 export type StartPolicy =
@@ -442,6 +445,8 @@ export type LayoutHost = {
 	 * writes to the terminal directly.
 	 */
 	statusReportDepth(): number;
+	/** Forget the pane widths the user dragged, for a `pane_widths` edit to take over. */
+	dropDraggedWidths(): void;
 	companionWidth: CompanionWidthSupport;
 };
 

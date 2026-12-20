@@ -8,7 +8,6 @@ import type {ConfigPaths} from './config.ts';
 import {
 	reportConfigLoad,
 	reportConfigEvent,
-	reportStartedWithInvalidConfig,
 	reportWhileInvalid,
 } from './config-report.ts';
 import {clearRecentErrors, getRecentErrors} from './logger.ts';
@@ -87,29 +86,4 @@ test('fixing the config clears the state line and what held while it was invalid
 	expect(messages()).toStrictEqual([
 		'Skipped the deinit commands of A-2: the config is invalid',
 	]);
-});
-
-test('a TUI started on an invalid config asks for a restart once the file loads', async () => {
-	clearRecentErrors();
-	const {paths, write} = project();
-	write(BROKEN);
-	await readReported(paths);
-	reportStartedWithInvalidConfig();
-	write('version: 1\nprofiles: {}\n');
-	await readReported(paths);
-	await readReported(paths);
-	expect(messages()).toStrictEqual([
-		'.pappardelle.yml loads now: restart Pappardelle to turn keybindings, watchlists, auto-remove and rail settings back on',
-	]);
-});
-
-test('deleting the broken file does not say it loads', async () => {
-	clearRecentErrors();
-	const {paths, write} = project();
-	write(BROKEN);
-	await readReported(paths);
-	reportStartedWithInvalidConfig();
-	fs.rmSync(path.join(paths.projectDir, '.pappardelle.yml'));
-	await readReported(paths);
-	expect(messages().some(message => message.includes('loads now'))).toBe(false);
 });

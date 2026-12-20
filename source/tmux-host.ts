@@ -33,6 +33,7 @@ import {
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
 	displayMessageInPaneAsync,
+	dropDraggedWidths,
 	enableTmuxControlClients,
 	focusPane,
 	forgetViewedSpace,
@@ -259,6 +260,8 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 		statusReportDepth() {
 			return place.socket ? TUI_TMUX_DEPTH : 0;
 		},
+
+		dropDraggedWidths,
 
 		companionWidth: {kind: 'adjustable'},
 	};

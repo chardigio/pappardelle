@@ -1,0 +1,110 @@
+// Keeps the running partner agents in step with `agents:` as the config
+// and the spaces change under a running TUI.
+
+import type {PappardelleConfig} from './config.ts';
+import {createLogger} from './logger.ts';
+import {heldPartners, partnerLaunchKey} from './partner-agents.ts';
+import type {StationsLookup} from './space-parents-sqlite.ts';
+
+const log = createLogger('partners');
+
+export type PartnerReconcileDeps = {
+	repoName: string;
+	readStations: () => StationsLookup;
+	/** Whether the partner's agent session is up. */
+	agentRunning: (key: string) => Promise<boolean>;
+	closeSessions: (key: string) => Promise<void>;
+	startSessions: (key: string) => Promise<void>;
+	/** A line for the rail, and taking one down once it is no longer true. */
+	raise: (line: string) => void;
+	dismiss: (line: string) => void;
+	/** A partner that is in `agents:` again or for the first time. */
+	added: (key: string) => void;
+	home?: string;
+};
+
+export function heldLine(name: string): string {
+	return `${name} was removed from agents: and closes after its children`;
+}
+
+export function closedLine(name: string): string {
+	return `${name} closed: its last child space closed`;
+}
+
+export class PartnerReconciler {
+	private config: PappardelleConfig | null;
+	private held = new Set<string>();
+	private queue: Promise<void> = Promise.resolve();
+
+	constructor(
+		private readonly deps: PartnerReconcileDeps,
+		config: PappardelleConfig | null,
+	) {
+		this.config = config;
+	}
+
+	/**
+	 * Close the partners taken out of `agents:` once no child holds them,
+	 * restart the running ones whose launch changed, and say when one is held.
+	 * Calls run one after another, each against the config the last one left.
+	 */
+	async reconcile(config: PappardelleConfig | null): Promise<void> {
+		const run = this.queue.then(async () => this.step(config));
+		this.queue = run.catch(() => undefined);
+		return run;
+	}
+
+	private async step(next: PappardelleConfig | null): Promise<void> {
+		const read = this.deps.readStations();
+		if (read.kind === 'unreadable') {
+			log.warn(
+				'Left the partner agents as they are: the spaces could not be read',
+				read.error instanceof Error ? read.error : undefined,
+			);
+			return;
+		}
+
+		const previous = this.config;
+		this.config = next;
+		const configured = new Set(Object.keys(next?.agents ?? {}));
+		const held = new Set(heldPartners(next, read.stations));
+		const gone = [...Object.keys(previous?.agents ?? {}), ...this.held].filter(
+			name => !configured.has(name) && !held.has(name),
+		);
+		for (const name of held)
+			if (!this.held.has(name)) this.deps.raise(heldLine(name));
+		const wasHeld = this.held;
+		this.held = held;
+		for (const name of wasHeld)
+			if (!held.has(name)) this.deps.dismiss(heldLine(name));
+		for (const name of configured)
+			if (!previous?.agents?.[name]) this.deps.added(name);
+
+		for (const name of new Set(gone)) {
+			log.info(`Closing partner ${name}: it is no longer in agents:`);
+			await this.deps.closeSessions(name);
+			if (wasHeld.has(name)) this.deps.raise(closedLine(name));
+		}
+
+		if (!previous || !next) return;
+		for (const name of configured) {
+			if (!previous.agents?.[name]) continue;
+			const before = partnerLaunchKey(
+				previous,
+				this.deps.repoName,
+				name,
+				this.deps.home,
+			);
+			const after = partnerLaunchKey(
+				next,
+				this.deps.repoName,
+				name,
+				this.deps.home,
+			);
+			if (before === after || !(await this.deps.agentRunning(name))) continue;
+			log.info(`Restarting partner ${name}: its launch changed`);
+			await this.deps.closeSessions(name);
+			await this.deps.startSessions(name);
+		}
+	}
+}
