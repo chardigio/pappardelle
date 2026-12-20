@@ -54,7 +54,7 @@ export function watchConfigFiles(
 	deps: WatchDeps = systemDeps,
 ): () => void {
 	const {timers} = deps;
-	const watched = new Map<string, {watcher: FSWatcher; inode: number}>();
+	const watched = new Map<string, {watcher: FSWatcher; identity: string}>();
 	let seen: string | undefined;
 	let checking: Promise<void> | undefined;
 	let checkAgain = false;
@@ -107,16 +107,16 @@ export function watchConfigFiles(
 				path.dirname(file),
 			),
 		);
-		const inodes = new Map(
+		const identities = new Map(
 			await Promise.all(
 				[...new Set([...wanted, ...watched.keys()])].map(
-					async directory => [directory, await inodeOf(directory)] as const,
+					async directory => [directory, await identityOf(directory)] as const,
 				),
 			),
 		);
 
 		for (const [directory, entry] of watched) {
-			if (wanted.has(directory) && inodes.get(directory) === entry.inode)
+			if (wanted.has(directory) && identities.get(directory) === entry.identity)
 				continue;
 			entry.watcher.close();
 			watched.delete(directory);
@@ -124,15 +124,15 @@ export function watchConfigFiles(
 
 		for (const directory of wanted) {
 			if (stopped || watched.has(directory)) continue;
-			const inode = inodes.get(directory);
-			if (inode === undefined) continue;
+			const identity = identities.get(directory);
+			if (identity === undefined) continue;
 			try {
 				const watcher = deps.watchDirectory(directory, onEvent);
 				watcher.on('error', () => {
 					watcher.close();
 					watched.delete(directory);
 				});
-				watched.set(directory, {watcher, inode});
+				watched.set(directory, {watcher, identity});
 			} catch {
 				// Without a watch the poll is the only signal.
 			}
@@ -153,9 +153,11 @@ export function watchConfigFiles(
 	};
 }
 
-async function inodeOf(directory: string): Promise<number | undefined> {
-	const info = await stat(directory).catch(() => undefined);
-	return info?.ino;
+// ext4 hands a directory made again the inode its removed one freed, so the
+// birth time tells the two apart.
+async function identityOf(directory: string): Promise<string | undefined> {
+	const info = await stat(directory, {bigint: true}).catch(() => undefined);
+	return info ? `${info.ino}:${info.birthtimeNs}` : undefined;
 }
 
 async function signatureOf(files: string[]): Promise<string> {
