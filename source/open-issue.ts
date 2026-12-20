@@ -1,4 +1,3 @@
-import {createIssueTracker} from './providers/index.ts';
 import type {IssueTrackerProvider} from './providers/types.ts';
 import {startDetached} from './subprocess.ts';
 
@@ -9,7 +8,7 @@ type OpenableTracker = Pick<IssueTrackerProvider, 'buildIssueUrl'> &
 export interface OpenIssueDeps {
 	/** Whether the layout can show a popup over the rail, as the backend says. */
 	popupAvailable: boolean;
-	createTracker?: () => OpenableTracker;
+	tracker: OpenableTracker;
 	openUrl?: (url: string) => void;
 }
 
@@ -30,11 +29,10 @@ export async function openIssueForKey(
 	issueKey: string,
 	deps: OpenIssueDeps,
 ): Promise<OpenIssueResult> {
-	const createTracker = deps.createTracker ?? createIssueTracker;
+	const {tracker} = deps;
 	const openUrl = deps.openUrl ?? launchBrowser;
 
 	try {
-		const tracker = createTracker();
 		if (tracker.openIssue) {
 			if (!deps.popupAvailable)
 				return {ok: false, message: 'Cannot show issue outside tmux'};

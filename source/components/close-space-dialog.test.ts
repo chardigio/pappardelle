@@ -39,7 +39,7 @@ function trackerWithStates() {
 	return {tracker, load: () => resolve(STATES)};
 }
 
-async function setup(tracker: IssueTrackerProvider | null, issue = ISSUE) {
+async function setup(tracker: IssueTrackerProvider, issue = ISSUE) {
 	const confirmed: Array<StateChoice | undefined> = [];
 	let calls = 0;
 	const view = await render(

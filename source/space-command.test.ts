@@ -146,7 +146,11 @@ function deps(
 	return {
 		checkout: () => ({
 			kind: 'checkout',
-			checkout: {repoName: state.repo, mainRoot: MAIN_ROOT},
+			checkout: {
+				repoName: state.repo,
+				repoRoot: MAIN_ROOT,
+				mainRoot: MAIN_ROOT,
+			},
 		}),
 		daos: () => state.daos,
 		env: {},
@@ -594,6 +598,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 	]);
 	const backend = createBackend('herdr', {
 		env: await readBackendEnv({}),
+		checkout: {repoName: state.repo},
 		identities: state.daos.spaceIdentities,
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {
@@ -788,7 +793,11 @@ test('a space named by PAPPARDELLE_SPACE belongs to PAPPARDELLE_REPO, not the ne
 		deps(outer, {
 			checkout: () => ({
 				kind: 'checkout',
-				checkout: {repoName: 'nested', mainRoot: MAIN_ROOT},
+				checkout: {
+					repoName: 'nested',
+					repoRoot: MAIN_ROOT,
+					mainRoot: MAIN_ROOT,
+				},
 			}),
 			daos: repo => (repo === 'repo' ? outer.daos : nested.daos),
 			env: {PAPPARDELLE_SPACE: 'STA-1', PAPPARDELLE_REPO: 'repo'},

@@ -3,7 +3,12 @@ import {Buffer} from 'node:buffer';
 import {execFileSync} from 'node:child_process';
 import {readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
-import {DEFAULT_RESOLVED_AGENT_PROFILE, getRepoName} from '../source/config.ts';
+import {
+	DEFAULT_RESOLVED_AGENT_PROFILE,
+	configPathsOf,
+} from '../source/config.ts';
+import {readCheckout, requireCheckout} from '../source/space-target.ts';
+import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {
@@ -27,14 +32,21 @@ import {
 } from './program-status-harness.ts';
 
 const harness = new StatusHarness();
-const repo = getRepoName();
+const checkout = requireCheckout(readCheckout(process.env));
+const repo = checkout.repoName;
 const key = 'STATUS-TS';
 const session = sessionNamesFor(key, repo).agent;
 const launchMarker = path.join(harness.root, 'launch-marker');
 // The launch names the space's agent-sessions file, which the stores place.
 await prepareStateDb({stateDir: harness.stateDir});
 const daos = createStateDaos({repo, stateDir: harness.stateDir});
-initTmuxState(daos);
+initTmuxState(
+	daos,
+	await openConfig(
+		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
+	),
+	checkout,
+);
 // As idow records the space before it starts the space's sessions.
 await daos.spaceIdentities.record(
 	newSpaceIdentity({

@@ -2,7 +2,9 @@ import {test, expect} from 'bun:test';
 import {
 	callerSpace,
 	NoTargetSpaceError,
+	readCheckout,
 	resolveTargetSpace,
+	type GitRevParse,
 } from './space-target.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 
@@ -30,7 +32,7 @@ test('with neither, the caller is told it is not in a workspace', async () => {
 	}
 });
 
-const checkout = {repoName: 'repo', mainRoot: '/w/repo'};
+const checkout = {repoName: 'repo', repoRoot: '/w/repo', mainRoot: '/w/repo'};
 
 /** Identities in which every path is in `key`'s worktree. */
 const allIn = (key: string) => () => ({
@@ -71,4 +73,57 @@ test('outside a git checkout only PAPPARDELLE_SPACE names a space', async () => 
 		kind: 'env',
 		key: 'STA-1',
 	});
+});
+
+/** `git rev-parse` answering as git does in a checkout of /r/app, or a bare /r/app.git. */
+const revParseIn =
+	(where: {toplevel?: string; commonDir: string}): GitRevParse =>
+	flags => {
+		if (flags.includes('--show-toplevel'))
+			return where.toplevel ? `${where.commonDir}\n${where.toplevel}` : null;
+		return where.commonDir;
+	};
+
+test('a linked worktree is named for its main checkout and keeps its own root', () => {
+	expect(
+		readCheckout(
+			{},
+			revParseIn({commonDir: '/r/app/.git', toplevel: '/w/app/STA-1'}),
+		),
+	).toStrictEqual({
+		kind: 'checkout',
+		checkout: {repoName: 'app', repoRoot: '/w/app/STA-1', mainRoot: '/r/app'},
+	});
+});
+
+test('the main checkout is its own main root', () => {
+	expect(
+		readCheckout(
+			{},
+			revParseIn({commonDir: '/r/app/.git/', toplevel: '/r/app'}),
+		),
+	).toStrictEqual({
+		kind: 'checkout',
+		checkout: {repoName: 'app', repoRoot: '/r/app', mainRoot: '/r/app'},
+	});
+});
+
+test('PAPPARDELLE_MAIN_REPO_ROOT names the main checkout for a workspace', () => {
+	const lookup = readCheckout(
+		{PAPPARDELLE_MAIN_REPO_ROOT: '/elsewhere/app'},
+		revParseIn({commonDir: '/r/app/.git', toplevel: '/w/app/STA-1'}),
+	);
+	expect(lookup.kind === 'checkout' && lookup.checkout.mainRoot).toBe(
+		'/elsewhere/app',
+	);
+});
+
+test('a bare repository has a name and a main root but no checkout', () => {
+	expect(readCheckout({}, revParseIn({commonDir: '/r/app.git'})).kind).toBe(
+		'bare',
+	);
+});
+
+test('outside git there is no repo', () => {
+	expect(readCheckout({}, () => null)).toStrictEqual({kind: 'not-in-a-repo'});
 });

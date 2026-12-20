@@ -51,6 +51,7 @@ export function superviseDeps(
 		givenRunner ?? (() => unreachable('runner is not stubbed'));
 	const deps: SuperviseDeps = {
 		repo: () => 'repo',
+		followConfig: () => () => {},
 		resolveKey: async raw => raw,
 		hookKey: async key => key,
 		readHook: async () => ({status: 'unknown'}),

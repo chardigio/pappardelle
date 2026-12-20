@@ -13,48 +13,53 @@ import {
 	type ProgramReport,
 } from '../source/program-status.ts';
 import {StatusReporter} from '../source/status-report.ts';
+import {getResolvedWatchlists} from '../source/config.ts';
 import {
-	getRepoName,
-	getResolvedWatchlists,
-	loadConfig,
-	readConfig,
-} from '../source/config.ts';
+	readCheckout,
+	requireCheckout,
+	type Checkout,
+} from '../source/space-target.ts';
+import {requireConfig} from '../source/config-repository.ts';
 import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
-import {
-	createIssueTracker,
-	createVcsHost,
-	resetProviders,
-} from '../source/providers/index.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {initTmuxState} from '../source/tmux.ts';
+import {
+	TuiServicesProvider,
+	type TuiServices,
+} from '../source/tui-services.tsx';
+import {fileTuiServices} from '../test/helpers/tui-services.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {planConfigMigrations} from '../source/config-migration.ts';
 
 const harness = new StatusHarness();
+let services: TuiServices | undefined;
 const originalDirectory = process.cwd();
 const key = 'fixture-1';
 let view: Awaited<ReturnType<typeof render>> | undefined;
 let repo: string | undefined;
+let checkout: Checkout | undefined;
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
-	repo = getRepoName();
+	checkout = requireCheckout(readCheckout(process.env));
+	repo = checkout.repoName;
 	writeFileSync(
 		path.join(harness.root, '.pappardelle.yml'),
 		'version: 1\ndefault_profile: fixture\nstatus_notifications: all\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
 	);
-	assert.equal(
-		getResolvedWatchlists(await loadConfig()).length,
-		0,
-		'Full app verification requires no automatic watchlists',
-	);
 	const stateDir = path.join(harness.root, 'state');
 	await prepareStateDb({stateDir});
 	const daos = createStateDaos({repo, stateDir});
-	initTmuxState(daos);
+	services = await fileTuiServices(daos.spaceState, checkout);
+	assert.equal(
+		getResolvedWatchlists(requireConfig(services.config.current())).length,
+		0,
+		'Full app verification requires no automatic watchlists',
+	);
+	initTmuxState(daos, services.config, checkout);
 	// As idow records a space before it opens it.
 	await daos.spaceIdentities.record(
 		newSpaceIdentity({
@@ -70,7 +75,7 @@ try {
 		title: 'Terminal status fixture',
 		state: {name: 'Open', type: 'unstarted', color: 'gray'},
 	};
-	const tracker = createIssueTracker({provider: 'beads'});
+	const {tracker, vcs} = services.providers;
 	tracker.getIssue = async candidate => (candidate === key ? issue : null);
 	tracker.getIssueCached = candidate => (candidate === key ? issue : null);
 	tracker.getIssues = async candidates =>
@@ -80,7 +85,6 @@ try {
 				candidate === key ? issue : null,
 			]),
 		);
-	const vcs = createVcsHost();
 	vcs.getBulkRailStatus = async () => new Map();
 	const session = sessionNamesFor(key, repo).agent;
 	await harness.tmux([
@@ -105,20 +109,31 @@ try {
 			.filter(report => report.id.endsWith(`.${id}`))
 			.map(report => report.state);
 	view = await render(
-		React.createElement(App, {
-			startupConfig: await readConfig(),
-			startupMigrationPlan: await planConfigMigrations(),
-			daos,
-			backend: createBackend('tmux', await processBackendDeps(daos)),
-			layout: null,
-			isStandalone: false,
-			commitSha: 'fixture',
-			installedVersion: null,
-			statusReporter: new StatusReporter(sequence => {
-				reportParser.feed(Buffer.from(sequence));
-				return true;
+		React.createElement(
+			TuiServicesProvider,
+			{services: services!},
+			React.createElement(App, {
+				startupMigrationPlan: planConfigMigrations(
+					services!.config.current().layers,
+				),
+				daos,
+				backend: createBackend(
+					'tmux',
+					await processBackendDeps(daos, {
+						config: services!.config,
+						checkout: checkout!,
+					}),
+				),
+				layout: null,
+				isStandalone: false,
+				commitSha: 'fixture',
+				installedVersion: null,
+				statusReporter: new StatusReporter(sequence => {
+					reportParser.feed(Buffer.from(sequence));
+					return true;
+				}),
 			}),
-		}),
+		),
 	);
 	const frames: Array<{scenario: string; frame: string}> = [];
 	async function expect(icon: string, scenario: string) {
@@ -180,7 +195,6 @@ try {
 	throw error;
 } finally {
 	view?.unmount();
-	resetProviders();
 	process.chdir(originalDirectory);
 	await harness.cleanup(repo, key);
 	if (repo)

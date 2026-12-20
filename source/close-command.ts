@@ -6,13 +6,15 @@ import type {
 } from './backend-port.ts';
 import {selfLaunchArgs} from './runtime.ts';
 import {startDetached} from './subprocess.ts';
-import {getMainRepoRoot, getRepoName, readConfig} from './config.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {confirm} from './confirm.ts';
 import {
 	deinitSkipped,
+	closeHooksDeps,
 	runCloseHooks,
 	type CloseHooksOutcome,
 	type ClosingSpace,
@@ -25,7 +27,7 @@ import type {StateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY, tearDownSpace} from './space-utils.ts';
 import {childrenOf} from './station.ts';
 import {deleteQaSimulator, getWorktreePath} from './tmux.ts';
-import {getIssue} from './tracker.ts';
+import type {IssueReads} from './tracker.ts';
 
 // `pappardelle close <space>`: the CLI twin of pressing x in the TUI, for
 // agents and scripts that can't answer the TUI's confirm popup. A running TUI
@@ -211,14 +213,17 @@ async function tearDown(key: string, deps: CloseCommandDeps): Promise<boolean> {
 export function defaultCloseCommandDeps(
 	daos: StateDaos,
 	runtime: TerminalRuntime,
+	config: Pick<ConfigRepository, 'current'>,
+	issues: Pick<IssueReads, 'getIssue'>,
+	checkout: Checkout,
 ): CloseCommandDeps {
-	const repo = getRepoName();
+	const repo = checkout.repoName;
 	return {
 		registry: daos.registry,
-		getIssue,
+		getIssue: async key => issues.getIssue(key),
 		worktreePath: getWorktreePath,
 		async runHooks(space) {
-			return runCloseHooks(space);
+			return runCloseHooks(space, closeHooksDeps(config, checkout));
 		},
 		async killSpaceSessions(key) {
 			return runtime.kill({repo, key});
@@ -229,7 +234,7 @@ export function defaultCloseCommandDeps(
 		},
 		liveSpaces: async () => runtime.liveSpaces(repo),
 		async isPartnerAgent(key) {
-			const load = await readConfig();
+			const {load} = config.current();
 			return (
 				load.kind === 'valid' &&
 				findPartnerAgent(load.config, key) !== undefined
@@ -237,7 +242,7 @@ export function defaultCloseCommandDeps(
 		},
 		stations: () => readStations(daos),
 		currentSpace: async () => runtime.currentSpace(repo),
-		mainRepoRoot: getMainRepoRoot(),
+		mainRepoRoot: checkout.mainRoot,
 		spawnTeardown(key, cwd) {
 			startDetached(
 				process.execPath,

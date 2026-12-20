@@ -157,6 +157,8 @@ export type AgyQuotaResult =
 
 export type SuperviseDeps = {
 	repo: () => string;
+	/** Rereads the config whenever it changes until the returned stop is called, for a command that runs until stopped. */
+	followConfig: () => () => void;
 	resolveKey: (raw: string) => Promise<string>;
 	/** The hook's status key for a space: `{repo}-{branch}` for main. */
 	hookKey: (key: string) => Promise<string>;
@@ -2116,9 +2118,14 @@ async function execute(
 			// One `relay` call records a whole group, so its relays share a relayer.
 			const [relay] = deps.relays().group(command.group);
 			if (relay) {
-				await watchRelayGroup(
-					relayWatchDeps(command.group, relay.relayer, deps),
-				);
+				const stopFollowing = deps.followConfig();
+				try {
+					await watchRelayGroup(
+						relayWatchDeps(command.group, relay.relayer, deps),
+					);
+				} finally {
+					stopFollowing();
+				}
 			}
 
 			return 0;
@@ -2132,10 +2139,16 @@ async function execute(
 				);
 			}
 
-			await wakeSupervisor(
-				caller.key,
-				wakeDeps(command.since, caller.key, deps),
-			);
+			const stopFollowing = deps.followConfig();
+			try {
+				await wakeSupervisor(
+					caller.key,
+					wakeDeps(command.since, caller.key, deps),
+				);
+			} finally {
+				stopFollowing();
+			}
+
 			return 0;
 		}
 

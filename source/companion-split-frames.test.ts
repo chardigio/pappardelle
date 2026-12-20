@@ -11,10 +11,9 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {LatestTask} from './latest-task.ts';
 import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {companionLayout} from './companion-splits.ts';
-import {testTmuxState} from '../test/helpers/state.ts';
+import {testTmuxState, TEST_REPO} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
-import {getRepoName} from './config.ts';
 import {
 	companionSplitPaneIds,
 	createCompanionSplit,
@@ -25,7 +24,6 @@ import {
 	measureCompanionColumnWidth,
 	rebuildLayout,
 	reconcilePaneLayout,
-	setConfiguredPaneWidthsForTests,
 	syncCompanionSplits,
 	takePendingSplitSync,
 	type AsyncTmuxRunner,
@@ -103,7 +101,7 @@ async function startSpace(
 	key: string,
 	splits: Array<{name: string; split: 'right' | 'down'; size?: `${number}%`}>,
 ) {
-	const {companion} = sessionNamesFor(key, getRepoName());
+	const {companion} = sessionNamesFor(key, TEST_REPO);
 	await innerTmux('new-session', '-d', '-s', companion, '-c', dir, 'sleep 600');
 	for (const split of splits) {
 		const created = await createCompanionSplit(
@@ -130,16 +128,12 @@ tmuxTest(
 	'splits show in framed panes of their own, move between spaces and keep a dragged size',
 	async () => {
 		const state = await testTmuxState({
-			repo: getRepoName(),
+			repo: TEST_REPO,
 			spaces: ['KEY-A', 'KEY-B', 'KEY-C'],
 		});
 		// The panes' monitors outlive the test on the file's server and write
 		// to the state, so they end before it is removed.
 		teardown(async () => stopProcessesNaming(state.stateDir, 0));
-		// The repo that holds this test can set companion_width in its own
-		// .pappardelle.yml (the monorepo sets 20). A pane that narrow cuts the
-		// split titles, so the test uses the built-in widths.
-		setConfiguredPaneWidthsForTests({});
 		await run([
 			'-f',
 			'/dev/null',
@@ -182,7 +176,7 @@ tmuxTest(
 		]);
 		await startSpace(c, []);
 		const session = (key: string, name: string) =>
-			`${sessionNamesFor(key, getRepoName()).companion}~${name}`;
+			`${sessionNamesFor(key, TEST_REPO).companion}~${name}`;
 
 		expect(await syncCompanionSplits(layout, a, {run: tmuxRun})).toBe(
 			'applied',

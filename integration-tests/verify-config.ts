@@ -9,9 +9,7 @@
  */
 
 import {
-	configExists,
-	loadConfig,
-	loadProviderConfigs,
+	configPathsOf,
 	getIssueWatchlist,
 	listProfiles,
 	getDefaultProfile,
@@ -24,6 +22,14 @@ import {
 	getDangerouslySkipPermissions,
 	type PappardelleConfig,
 } from '../source/config.ts';
+import {
+	configExists,
+	fileConfigSource,
+	providerSettings,
+	requireConfig,
+	readConfigOnce,
+} from '../source/config-repository.ts';
+import {readCheckout} from '../source/space-target.ts';
 
 let failed = false;
 
@@ -54,8 +60,11 @@ async function main(): Promise<number> {
 	console.log('Config System — Local Verification');
 
 	// ── configExists ──────────────────────────────────────────
+	const snapshot = await readConfigOnce(
+		fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+	);
 	header('configExists()');
-	const exists = await configExists();
+	const exists = configExists(snapshot);
 	info('result', exists);
 
 	if (exists) {
@@ -65,20 +74,20 @@ async function main(): Promise<number> {
 		return 1;
 	}
 
-	// ── loadConfig ────────────────────────────────────────────
-	header('loadConfig()');
+	// ── requireConfig ─────────────────────────────────────────
+	header('requireConfig()');
 	let config: PappardelleConfig;
 	try {
-		config = await loadConfig();
+		config = requireConfig(snapshot);
 		pass('Config loaded and validated successfully');
 	} catch (err) {
-		fail(`loadConfig() threw: ${err instanceof Error ? err.message : err}`);
+		fail(`requireConfig() threw: ${err instanceof Error ? err.message : err}`);
 		return 1;
 	}
 
-	// ── loadProviderConfigs ───────────────────────────────────
-	header('loadProviderConfigs()');
-	const providerConfigs = await loadProviderConfigs();
+	// ── providerSettings ──────────────────────────────────────
+	header('providerSettings()');
+	const providerConfigs = providerSettings(snapshot);
 	info('issue_tracker', providerConfigs.issue_tracker);
 	info('vcs_host', providerConfigs.vcs_host);
 

@@ -6,11 +6,7 @@
 import './resume-token/register.ts';
 import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
-import {
-	companionLaunch,
-	mainRepoRootIfKnown,
-	type LaunchContext,
-} from './agent-launch.ts';
+import {companionLaunch, type LaunchContext} from './agent-launch.ts';
 import {agentRuns} from './agent-state.ts';
 import {chosenBackendName, type TerminalBackendName} from './backend.ts';
 import {cliExitCode} from './cli-exit.ts';
@@ -21,7 +17,13 @@ import type {
 	TerminalRuntime,
 } from './backend-port.ts';
 import {createBackend, processBackendDeps} from './backends.ts';
-import {DEFAULT_COMPANION_COMMAND, resolveBackend} from './config.ts';
+import {configPathsOf, DEFAULT_COMPANION_COMMAND} from './config.ts';
+import {mainRootOf, readCheckout} from './space-target.ts';
+import {
+	fileConfigSource,
+	openConfig,
+	resolveBackend,
+} from './config-repository.ts';
 import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import {stateDbPath} from './state-db.ts';
@@ -31,6 +33,8 @@ import {prepareStateDb} from './state-prepare.ts';
 type Runtimes = {
 	backend: TerminalBackendName;
 	runtime(repo: string): Promise<TerminalRuntime>;
+	/** The main checkout of the repo this process runs in, when it runs in one. */
+	mainRoot: string | undefined;
 };
 type Verb = (args: string[], runtimes: Runtimes) => Promise<number>;
 
@@ -145,7 +149,7 @@ const verbs: Record<string, Verb> = {
 	 * `--no-agent` leaves shells.
 	 * `--env K=V` is the agent profile's env, given once per variable.
 	 */
-	async 'start-space'(args, {backend, runtime}) {
+	async 'start-space'(args, {backend, runtime, mainRoot}) {
 		const {values, positionals} = parseArgs({
 			args,
 			allowPositionals: true,
@@ -181,7 +185,7 @@ const verbs: Record<string, Verb> = {
 		const space: SpaceRef = {repo, key};
 		const context: LaunchContext = {
 			backend,
-			mainRepoRoot: mainRepoRootIfKnown,
+			mainRepoRoot: () => mainRoot,
 			worktreePath: async () => worktree,
 		};
 		const agent: StartPolicy = {
@@ -238,14 +242,25 @@ const verbs: Record<string, Verb> = {
 };
 
 async function run(name: string, verb: Verb, args: string[]): Promise<number> {
-	const backend = chosenBackendName(await resolveBackend(process.env));
+	const here = readCheckout(process.env);
+	const config = await openConfig(
+		fileConfigSource({paths: configPathsOf(here)}),
+	);
+	const mainRoot = here.kind === 'not-in-a-repo' ? undefined : mainRootOf(here);
+	const backend = chosenBackendName(
+		resolveBackend(process.env, config.current()),
+	);
 	return verb(args, {
 		backend,
+		mainRoot,
 		async runtime(repo) {
 			await prepareStateDb();
 			return createBackend(
 				backend,
-				await processBackendDeps(createStateDaos({repo})),
+				await processBackendDeps(createStateDaos({repo}), {
+					config,
+					checkout: {repoName: repo, mainRoot},
+				}),
 			).runtime;
 		},
 	}).catch((error: unknown) => {

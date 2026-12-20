@@ -87,6 +87,7 @@ export function deferredOption(config: PappardelleConfig): ProfileOption {
 export function buildProfileOptions(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): ProfileOption[] {
 	// Blank input is deliberately NOT an early return: the picker is on screen
 	// from the moment the dialog opens, so it needs the same default-first list
@@ -120,8 +121,12 @@ export function buildProfileOptions(
 	const ordered: ProfileOption[] = [];
 	const seen = new Set<string>();
 
-	const prefix = inputKeyPrefix(config, trimmed);
-	const prefixMatches = matchProfilesByInputKeyPrefix(config, trimmed);
+	const prefix = inputKeyPrefix(config, trimmed, beadsPrefix);
+	const prefixMatches = matchProfilesByInputKeyPrefix(
+		config,
+		trimmed,
+		beadsPrefix,
+	);
 	if (prefixMatches.length > 0) {
 		ordered.push(deferredOption(config));
 		for (const match of prefixMatches) {
@@ -181,8 +186,9 @@ export function pickerOptions(
 	input: string,
 	canOverrideAgent = false,
 	savedProfile?: string,
+	beadsPrefix?: string,
 ): ProfileOption[] {
-	const selection = determineProfileForInput(config, input);
+	const selection = determineProfileForInput(config, input, beadsPrefix);
 	if (
 		canOverrideAgent &&
 		selection?.kind === 'deferred' &&
@@ -191,7 +197,7 @@ export function pickerOptions(
 		return [deferredOption(config)];
 	}
 
-	const options = buildProfileOptions(config, input);
+	const options = buildProfileOptions(config, input, beadsPrefix);
 	const saved = options.find(
 		option => option.kind === 'profile' && option.name === savedProfile,
 	);
@@ -226,6 +232,7 @@ export function resolvePromptSubmit(
 	load: ConfigLoad,
 	input: string,
 	canOverrideAgent = false,
+	beadsPrefix?: string,
 ): PromptSubmit {
 	const trimmed = input.trim();
 	if (!trimmed) return {kind: 'none'};
@@ -234,7 +241,7 @@ export function resolvePromptSubmit(
 	if (load.kind === 'missing') return {kind: 'spawn', profileName: null};
 	const {config} = load;
 
-	const selection = determineProfileForInput(config, trimmed);
+	const selection = determineProfileForInput(config, trimmed, beadsPrefix);
 	if (!selection) return {kind: 'spawn', profileName: null};
 
 	if (
@@ -245,7 +252,13 @@ export function resolvePromptSubmit(
 		return {kind: 'spawn', profileName: null};
 	}
 
-	const options = pickerOptions(config, trimmed, canOverrideAgent);
+	const options = pickerOptions(
+		config,
+		trimmed,
+		canOverrideAgent,
+		undefined,
+		beadsPrefix,
+	);
 	if (options.length === 0) {
 		return {
 			kind: 'spawn',

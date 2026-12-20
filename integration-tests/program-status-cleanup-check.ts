@@ -8,7 +8,9 @@ import {
 	runCloseTeardown,
 } from '../source/close-command.ts';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
-import {getRepoName} from '../source/config.ts';
+import {configPathsOf} from '../source/config.ts';
+import {readCheckout, requireCheckout} from '../source/space-target.ts';
+import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {
 	programStatusPath,
 	statusSocket,
@@ -35,15 +37,19 @@ try {
 	process.chdir(harness.root);
 	const stateDir = path.join(harness.root, 'state');
 	await prepareStateDb({stateDir});
-	const daos = createStateDaos({repo: getRepoName(), stateDir});
-	initTmuxState(daos);
+	const checkout = requireCheckout(readCheckout(process.env));
+	const daos = createStateDaos({repo: checkout.repoName, stateDir});
+	const config = await openConfig(
+		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
+	);
+	initTmuxState(daos, config, checkout);
 	const bin = path.join(harness.root, 'bin');
 	mkdirSync(bin);
 	const xcrun = "#!/bin/sh\nprintf '%s\\n' '{\"devices\":{}}'\n";
 	execFileSync('shellcheck', ['-s', 'sh', '-'], {input: xcrun});
 	writeFileSync(path.join(bin, 'xcrun'), xcrun, {mode: 0o755});
 	process.env['PATH'] = `${bin}:${originalPath ?? ''}`;
-	const repo = getRepoName();
+	const repo = checkout.repoName;
 	const sentinelLeases = [
 		programStatusPath(
 			harness.statusDir(repo),
@@ -110,7 +116,13 @@ try {
 			const deps = {
 				...defaultCloseCommandDeps(
 					daos,
-					createBackend('tmux', await processBackendDeps(daos)).runtime,
+					createBackend(
+						'tmux',
+						await processBackendDeps(daos, {config, checkout}),
+					).runtime,
+					config,
+					{getIssue: async () => null},
+					checkout,
 				),
 				async getIssue() {
 					return null;

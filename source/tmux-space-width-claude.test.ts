@@ -12,7 +12,6 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {
 	rebuildLayout,
 	reconcilePaneLayout,
-	setConfiguredPaneWidthsForTests,
 	setSpaceCompanionWidth,
 	type AsyncTmuxRunner,
 } from './tmux.ts';
@@ -32,7 +31,6 @@ tmuxTest(
 	'a space width keeps the rail that a configured claude width gave it',
 	async () => {
 		const dir = fs.mkdtempSync(`${tmpdir()}/psc-`);
-		setConfiguredPaneWidthsForTests({claude: 90, companion: 50});
 		const socket = path.join(dir, 's');
 		const tmuxRun: AsyncTmuxRunner = async args =>
 			tmuxResult(
@@ -43,7 +41,13 @@ tmuxTest(
 			);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		await testTmuxState();
+		await testTmuxState({
+			config: {
+				version: 1,
+				profiles: {},
+				layout: {claude_width: 90, companion_width: 50},
+			},
+		});
 		teardown(async () => {
 			setSpaceCompanionWidth(null);
 			try {

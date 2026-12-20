@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {setImmediate as nextTurn} from 'node:timers/promises';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -39,7 +40,6 @@ import {clearRecentErrors, getRecentErrors} from './logger.ts';
 import {shellQuote} from './shell-quote.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
-	getRepoName,
 	type ResolvedAgentProfile,
 } from './config.ts';
 import {
@@ -52,6 +52,8 @@ import {
 	testState,
 	testTmuxSpaces,
 	type TestState,
+	TEST_REPO,
+	testCheckout,
 } from '../test/helpers/state.ts';
 import {stateDbPath} from './state-db.ts';
 
@@ -94,12 +96,12 @@ const SPACES = [
 	'TEST-WARM-B',
 ];
 beforeAll(async () => {
-	derived = await testTmuxSpaces(getRepoName(), SPACES, fn =>
+	derived = await testTmuxSpaces(TEST_REPO, SPACES, fn =>
 		stateTeardowns.push(fn),
 	);
 	await derived.daos.spaceIdentities.record(
 		newSpaceIdentity({
-			repo: getRepoName(),
+			repo: TEST_REPO,
 			key: 'main',
 			worktreePath: emptyRepository,
 			socket: statusSocket(),
@@ -741,10 +743,10 @@ test('warm switches move the agent viewer, then the companion viewer, without se
 });
 
 test('a switch and a session start use the names stored for the space', async () => {
-	const stored = await testState({repo: getRepoName()});
+	const stored = await testState({repo: TEST_REPO});
 	for (const key of ['TEST-A', 'TEST-HAND']) {
 		await stored.daos.spaceIdentities.record({
-			repo: getRepoName(),
+			repo: TEST_REPO,
 			key,
 			worktreePath: '/tmp',
 			tmux: {
@@ -755,9 +757,9 @@ test('a switch and a session start use the names stored for the space', async ()
 		});
 	}
 
-	initTmuxState(stored.daos);
+	initTmuxState(stored.daos, fixedConfig(), testCheckout());
 	teardown(() => {
-		initTmuxState(derived.daos);
+		initTmuxState(derived.daos, fixedConfig(), testCheckout());
 	});
 	const fake = fakeTmux();
 	await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
@@ -993,7 +995,7 @@ test('a switch whose viewer client left with its ended session falls back withou
 
 test('a missing companion session says the companion, not the agent, is not running', async () => {
 	const fake = fakeTmux();
-	const {companion} = sessionNamesFor('TEST-C', getRepoName());
+	const {companion} = sessionNamesFor('TEST-C', TEST_REPO);
 	const run: AsyncTmuxRunner = answering(async args => {
 		if (
 			(args.includes('has-session') || args.includes('new-session')) &&
@@ -1389,7 +1391,7 @@ test('a frame started with its pane is handed its program, and a later start res
 	const handed = calls.find(args => args.includes(FRAME_COMMAND_OPTION))!;
 	const program = handed[handed.indexOf(FRAME_COMMAND_OPTION) + 1]!;
 	expect(
-		program.includes(`=${sessionNamesFor('TEST-WARM', getRepoName()).agent}:`),
+		program.includes(`=${sessionNamesFor('TEST-WARM', TEST_REPO).agent}:`),
 	).toBe(true);
 	expect(program.includes('claude · TEST-WARM')).toBe(true);
 	expect(handed.slice(-3)).toStrictEqual([
@@ -1492,7 +1494,7 @@ const invalidConfigErrors = (issueKey: string) =>
 
 test('an invalid config holds back dead sessions and says why, once', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-INVALID', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-INVALID', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent, companion);
 	clearRecentErrors();
 	clearCurrentlyViewingSpace();
@@ -1532,10 +1534,7 @@ const agentFrameTitles = (calls: string[][]) =>
 
 test('an invalid config titles a cold agent frame agent, whatever name the caller has', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor(
-		'TEST-INVALID-NAME',
-		getRepoName(),
-	);
+	const {agent, companion} = sessionNamesFor('TEST-INVALID-NAME', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent, companion);
 	clearCurrentlyViewingSpace();
 	await attachToSpace(
@@ -1571,7 +1570,7 @@ test('a recreated agent session relaunches the agent profile the space last ran,
 		'TEST-RELAUNCH',
 		{codex: 'thread-9', claude: 'conversation-1'},
 	);
-	const {agent} = sessionNamesFor('TEST-RELAUNCH', getRepoName());
+	const {agent} = sessionNamesFor('TEST-RELAUNCH', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent);
 	clearCurrentlyViewingSpace();
 	await attachToSpace('%1', '%2', 'TEST-RELAUNCH', '%0', '/tmp', undefined, {
@@ -1598,7 +1597,7 @@ test("a dead agent stays down when the agent profile its space last ran can't be
 		rmSync(projectConfig(), {force: true});
 		spaceState.lookup = lookup;
 	});
-	const {agent} = sessionNamesFor('TEST-RELAUNCH', getRepoName());
+	const {agent} = sessionNamesFor('TEST-RELAUNCH', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(agent);
 	clearRecentErrors();
 	clearCurrentlyViewingSpace();
@@ -1621,7 +1620,7 @@ test('a fast switch names the agent from the newest config read and the space as
 	teardown(() => {
 		rmSync(projectConfig(), {force: true});
 	});
-	const {agent, companion} = sessionNamesFor('TEST-SLOW-NAME', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-SLOW-NAME', TEST_REPO);
 	const cold = tmuxMissingSessions(agent, companion);
 	clearCurrentlyViewingSpace();
 	await attachToSpace('%1', '%2', 'TEST-SLOW-NAME', '%0', '/tmp', undefined, {
@@ -1655,7 +1654,7 @@ test('a fast switch names the agent from the newest config read and the space as
 
 test('an invalid config reports again once the rail has dropped the error', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-AGAIN', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-AGAIN', TEST_REPO);
 	const {run} = tmuxMissingSessions(agent, companion);
 	clearRecentErrors();
 	clearCurrentlyViewingSpace();
@@ -1675,7 +1674,7 @@ test('an invalid config reports again once the rail has dropped the error', asyn
 
 test('an invalid config still attaches sessions that are running', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-LIVE', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-LIVE', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions();
 	clearRecentErrors();
 	clearCurrentlyViewingSpace();
@@ -1696,7 +1695,7 @@ for (const [recovery, recover] of [
 ] as const) {
 	test(`a ${recovery} config starts the held-back sessions and clears the error`, async () => {
 		withInvalidConfig();
-		const {agent, companion} = sessionNamesFor('TEST-FIXED', getRepoName());
+		const {agent, companion} = sessionNamesFor('TEST-FIXED', TEST_REPO);
 		const {calls, run} = tmuxMissingSessions(agent, companion);
 		clearRecentErrors();
 		clearCurrentlyViewingSpace();
@@ -1722,7 +1721,7 @@ for (const [recovery, recover] of [
 
 test('an invalid config explains a held-back companion whose agent is running', async () => {
 	withInvalidConfig();
-	const {companion} = sessionNamesFor('TEST-COMPANION', getRepoName());
+	const {companion} = sessionNamesFor('TEST-COMPANION', TEST_REPO);
 	const {calls, run} = tmuxMissingSessions(companion);
 	clearRecentErrors();
 	clearCurrentlyViewingSpace();
@@ -1737,7 +1736,7 @@ test('an invalid config explains a held-back companion whose agent is running', 
 
 test('a config that is still invalid in another way replaces the earlier report', async () => {
 	withInvalidConfig();
-	const {agent, companion} = sessionNamesFor('TEST-EDITED', getRepoName());
+	const {agent, companion} = sessionNamesFor('TEST-EDITED', TEST_REPO);
 	const {run} = tmuxMissingSessions(agent, companion);
 	clearRecentErrors();
 	clearCurrentlyViewingSpace();

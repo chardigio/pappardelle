@@ -223,6 +223,7 @@ test('under herdr-core, an agent whose OSC report is newer than the open confirm
 	const {core, terminals} = await terminalCore();
 	const {runtime} = createBackend('herdr', {
 		env: await readBackendEnv({}),
+		checkout: {repoName: 'repo'},
 		identities: {
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),

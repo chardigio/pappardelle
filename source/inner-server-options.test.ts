@@ -6,17 +6,16 @@ import {expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
-import {testTmuxState} from '../test/helpers/state.ts';
+import {testTmuxState, TEST_REPO} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {killProcessesNaming, stopPids} from '../test/helpers/processes.ts';
-import {getRepoName} from './config.ts';
 
 // tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
 beforeAll(async () => {
 	await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
-		repo: getRepoName(),
+		repo: TEST_REPO,
 		spaces: ['KEEP-1', 'KEEP-2', 'HASH-1', 'EMPTY-1', 'EMPTY-2'],
 	});
 });
@@ -89,8 +88,8 @@ tmuxTest(
 
 		const sessions = tmux('list-sessions', '-F', '#{session_name}');
 		expect(sessions.stdout.trim().split('\n').sort()).toStrictEqual([
-			sessionNamesFor('KEEP-1', getRepoName()).companion,
-			sessionNamesFor('KEEP-2', getRepoName()).companion,
+			sessionNamesFor('KEEP-1', TEST_REPO).companion,
+			sessionNamesFor('KEEP-2', TEST_REPO).companion,
 		]);
 	},
 );
@@ -113,7 +112,7 @@ tmuxTest(
 			'display-message',
 			'-p',
 			'-t',
-			`=${sessionNamesFor('HASH-1', getRepoName()).companion}:`,
+			`=${sessionNamesFor('HASH-1', TEST_REPO).companion}:`,
 			'#{session_path}',
 		);
 		expect(shown.stdout.trim()).toBe(worktree);
@@ -137,7 +136,7 @@ tmuxTest(
 		const killed = tmux(
 			'kill-session',
 			'-t',
-			`=${sessionNamesFor('EMPTY-1', getRepoName()).companion}:`,
+			`=${sessionNamesFor('EMPTY-1', TEST_REPO).companion}:`,
 		);
 		expect(killed.status, killed.stderr).toBe(0);
 

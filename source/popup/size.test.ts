@@ -6,6 +6,7 @@ import {
 } from '../components/help-rows.ts';
 import {closeSpaceContent} from '../close-state-choice.ts';
 import {wrappedLineCount, POPUP_WIDTH_METHOD} from '../text-measure.ts';
+import {plainTracker} from '../../test/helpers/trackers.ts';
 import {closeSpaceLayout, popupSize} from './size.ts';
 
 const client = {cols: 200, rows: 50};
@@ -122,7 +123,12 @@ test('a close-space popup leaves room for the state row', () => {
 	const size = popupSize(
 		{
 			kind: 'close-space',
-			props: {spaceName: 'bd-a1b2', currentIssue: null, childSpaces: []},
+			props: {
+				spaceName: 'bd-a1b2',
+				currentIssue: null,
+				childSpaces: [],
+				tracker: plainTracker,
+			},
 		},
 		client,
 	);
@@ -139,6 +145,7 @@ test('a close-space popup grows a row for each child, whatever its title, and on
 			props: {
 				spaceName: 'bd-a1b2',
 				currentIssue: null,
+				tracker: plainTracker,
 				childSpaces: [
 					{key: 'bd-c3d4', title: 'Export invoices '.repeat(12)},
 					{key: 'bd-e5f6', title: null},
@@ -184,6 +191,7 @@ test('a Close Space dialog too short for every child keeps its blank rows and li
 			props: {
 				spaceName: 'qa-big',
 				currentIssue: null,
+				tracker: plainTracker,
 				childSpaces: Array.from({length: 12}, (_, i) => ({
 					key: `qa-m${i + 1}`,
 					title: null,
@@ -225,6 +233,7 @@ test('a Close Space popup too short for its blank rows is as tall as the rows it
 			props: {
 				spaceName: 'qa-solo',
 				currentIssue: null,
+				tracker: plainTracker,
 				childSpaces: [{key: 'qa-s1', title: 'Child one'}],
 			},
 		},

@@ -3,7 +3,7 @@ import {existsSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startFakeCore} from '../test/helpers/fake-hc.ts';
-import {testState, testTmuxSpaces} from '../test/helpers/state.ts';
+import {testState, testTmuxSpaces, TEST_REPO} from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
@@ -21,7 +21,6 @@ import {
 import type {PreparedLaunch, SpaceRef, StartPolicy} from './backend-port.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
-	getRepoName,
 	type ResolvedAgentProfile,
 } from './config.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
@@ -527,7 +526,7 @@ function tmuxStart(args: readonly string[]) {
 }
 
 test('tmux and herdr start the same prepared launch, and only tmux hands it a resume token', async () => {
-	const repo = getRepoName();
+	const repo = TEST_REPO;
 	await testTmuxSpaces(repo, ['K-1']);
 	const launch: PreparedLaunch = {
 		command: 'codex',

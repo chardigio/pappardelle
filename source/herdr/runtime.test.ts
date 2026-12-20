@@ -29,6 +29,7 @@ import {findTerminalsByLabels, KIND_LABEL, SPACE_LABEL} from './terminals.ts';
 async function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	return createBackend('herdr', {
 		env: await readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
+		checkout: {repoName: 'repo'},
 		identities: {
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),

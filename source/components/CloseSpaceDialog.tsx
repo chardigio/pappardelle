@@ -20,7 +20,6 @@ import {
 	dialogRowWidth,
 	type PopupSize,
 } from '../popup/size.ts';
-import {createIssueTracker} from '../providers/index.ts';
 import type {
 	IssueTrackerProvider,
 	TrackerIssue,
@@ -73,14 +72,6 @@ function useCloseStates(
 	return states;
 }
 
-function defaultTracker(): IssueTrackerProvider | null {
-	try {
-		return createIssueTracker();
-	} catch {
-		return null;
-	}
-}
-
 type Props = {
 	spaceName: string;
 	currentIssue: TrackerIssue | null;
@@ -95,7 +86,7 @@ type Props = {
 	onConfirm: (choice?: StateChoice) => void | PromiseLike<void>;
 	onCancel: () => void;
 	isFullHeight?: boolean;
-	tracker?: IssueTrackerProvider | null;
+	tracker: IssueTrackerProvider;
 };
 
 export default function CloseSpaceDialog({
@@ -106,12 +97,8 @@ export default function CloseSpaceDialog({
 	onConfirm,
 	onCancel,
 	isFullHeight,
-	tracker: trackerOverride,
+	tracker,
 }: Props) {
-	const tracker = useMemo(
-		() => (trackerOverride === undefined ? defaultTracker() : trackerOverride),
-		[trackerOverride],
-	);
 	const pickable = canPickCloseState(tracker);
 	const states = useCloseStates(tracker);
 	const choices = useMemo(

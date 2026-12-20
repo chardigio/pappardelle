@@ -11,6 +11,7 @@ import {
 	recordIdentities,
 	testState,
 	testTmuxState,
+	TEST_REPO,
 } from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -20,7 +21,6 @@ import {REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from './backend-port.ts';
 import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
-import {getRepoName} from './config.ts';
 import {runStatusTmux} from './program-status-monitor.ts';
 import {
 	defaultInnerTmuxRunner,
@@ -37,7 +37,7 @@ async function tmuxHarness() {
 	const root = tempDir('tmux-runtime-');
 	const socket = path.join(root, 's');
 	setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
-	const state = await testTmuxState({repo: getRepoName()});
+	const state = await testTmuxState({repo: TEST_REPO});
 	// The panes' monitors write to the state and start a status daemon of
 	// their own when the state's goes, so they end first. kill-server returns
 	// before they have.
@@ -52,6 +52,7 @@ async function tmuxHarness() {
 		env: NodeJS.ProcessEnv = {},
 	): Promise<BackendDeps> => ({
 		env: await readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
+		checkout: {repoName: state.repo},
 		identities: state.daos.spaceIdentities,
 		tmux: {
 			...tmux,
@@ -136,7 +137,7 @@ companionPanesContract(
 );
 
 test("inside a space's agent, companion or still-unrenamed claude session, the current space is that space", async () => {
-	const state = await testState({repo: getRepoName()});
+	const state = await testState({repo: TEST_REPO});
 	await recordIdentities(state, ['RT-2']);
 	const lookup = state.daos.spaceIdentities.get('RT-2');
 	if (lookup.kind !== 'identity') throw new Error('no stored names');
@@ -153,7 +154,7 @@ test("inside a space's agent, companion or still-unrenamed claude session, the c
 			},
 			place: {...OUTSIDE_TMUX, pane: '%7', onInner: true},
 			status: readStatus(),
-		}).currentSpace(getRepoName());
+		}).currentSpace(TEST_REPO);
 
 	expect(await inSession(agentSession)).toEqual({
 		kind: 'space',

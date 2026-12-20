@@ -7,12 +7,17 @@
 // route through a single helper so a future caller that forgets the `-L` flag
 // fails CI rather than silently regressing nested-tmux behavior.
 import {spawnSync} from 'node:child_process';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {testTmuxState, type TestState} from '../test/helpers/state.ts';
+import {
+	testCheckout,
+	testTmuxState,
+	type TestState,
+} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {buildShellLaunchArgs, launchArgv} from './agent-launch.ts';
 import {
@@ -487,17 +492,21 @@ test('cleanupOrphanedOuterSessions counts only successful kills', () => {
 
 test("reaping a space's sessions clears its program status unless one of them survived", () => {
 	const removed: string[] = [];
-	initTmuxState({
-		...state.daos,
-		programStatus: {
-			...state.daos.programStatus,
-			async remove(key) {
-				removed.push(key);
+	initTmuxState(
+		{
+			...state.daos,
+			programStatus: {
+				...state.daos.programStatus,
+				async remove(key) {
+					removed.push(key);
+				},
 			},
 		},
-	});
+		fixedConfig(),
+		testCheckout(state.repo),
+	);
 	teardown(() => {
-		initTmuxState(state.daos);
+		initTmuxState(state.daos, fixedConfig(), testCheckout(state.repo));
 	});
 	const {runner} = makeFakeRunner({
 		listSessionsStdout: [

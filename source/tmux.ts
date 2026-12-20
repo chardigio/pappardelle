@@ -167,7 +167,6 @@ import {
 	getSpaceAgentProfile,
 	getListLayout,
 	getPaneWidths,
-	getRepoName,
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
@@ -177,7 +176,6 @@ import {
 	companionLaunch,
 	ensuredRunning,
 	launchArgv,
-	mainRepoRootIfKnown,
 	prepareAgentLaunch,
 	prepareCompanionLaunch,
 	reportHeldBack,
@@ -219,7 +217,8 @@ import {
 	type SplitDirection,
 } from './companion-splits.ts';
 import {createLogger} from './logger.ts';
-import {readReportedConfig} from './config-report.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {
 	ControlClientNeverStarted,
 	ControlClientTimedOut,
@@ -263,7 +262,7 @@ import {
 	type SpaceSessionNames,
 } from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
-import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
+import type {PaneWidth} from './layout-sizing.ts';
 import {
 	DEFAULT_GEOMETRY,
 	planLayout,
@@ -297,15 +296,28 @@ const log = createLogger('tmux');
 
 let stateDaos: StateDaos | undefined;
 let resumePanesState: ResumePanes | undefined;
+let configState: Pick<ConfigRepository, 'current'> | undefined;
+let checkoutState: Checkout | undefined;
 
 /**
  * Give this module the stores its functions read. They are free functions
  * with long call chains, so the stores are handed over once at startup
  * instead of through every signature.
  */
-export function initTmuxState(daos: StateDaos): void {
+export function initTmuxState(
+	daos: StateDaos,
+	config: Pick<ConfigRepository, 'current'>,
+	checkout: Checkout,
+): void {
 	stateDaos = daos;
 	resumePanesState = new ResumePanes(daos);
+	configState = config;
+	checkoutState = checkout;
+}
+
+function requireCheckoutState(): Checkout {
+	if (!checkoutState) throw new Error('initTmuxState() was not called');
+	return checkoutState;
 }
 
 /** Undefined until initTmuxState, which a caller that only tidies up may skip. */
@@ -516,39 +528,9 @@ let lastWindowSize: WindowSize | null = null;
 let lastRailWidth: number | null = null;
 let lastCompanionWidth: number | null = null;
 
-let configuredPaneWidths: PaneWidths | undefined;
-
-/** Replace the configured pane widths, which are otherwise read once from the repo config. */
-export function setConfiguredPaneWidthsForTests(widths: PaneWidths): void {
-	configuredPaneWidths = widths;
-}
-
-async function getConfiguredPaneWidths(): Promise<PaneWidths> {
-	if (configuredPaneWidths === undefined) {
-		const load = await readReportedConfig();
-		configuredPaneWidths =
-			load.kind === 'valid' ? getPaneWidths(load.config) : {};
-	}
-
-	return configuredPaneWidths;
-}
-
-let configuredListLines: 1 | 2 | undefined;
-
-/** Replaces the configured list layout, or reads it again when undefined. */
-export function setConfiguredListLines(lines: 1 | 2 | undefined): void {
-	configuredListLines = lines;
-}
-async function getConfiguredListLines(): Promise<1 | 2> {
-	if (configuredListLines === undefined) {
-		const load = await readReportedConfig();
-		configuredListLines =
-			load.kind === 'valid' && getListLayout(load.config) === 'two_line'
-				? 2
-				: 1;
-	}
-
-	return configuredListLines;
+function lastGoodConfig(): PappardelleConfig | null {
+	if (!configState) throw new Error('initTmuxState() was not called');
+	return configState.current().config;
 }
 
 /**
@@ -1454,11 +1436,10 @@ export function paneSession(
  * default.
  */
 export function cleanupOrphanedOuterSessions(
-	repoName?: string,
+	repo: string,
 	runner: OuterTmuxRunner = defaultOuterTmuxRunner,
 ): number {
 	try {
-		const repo = repoName ?? getRepoName();
 		const agentPrefix = sessionPrefix('agent', repo);
 		const legacyAgentPrefix = sessionPrefix('claude', repo);
 		const companionPrefix = sessionPrefix('companion', repo);
@@ -1631,11 +1612,10 @@ const FOCUS_EVENTS_ARGS = ['set-option', '-g', 'focus-events', 'on'];
  * renamed to. Null when tmux did not answer, which is not the same as none.
  */
 function innerSpaceSessions(
-	repoName: string | undefined,
+	repo: string,
 	runner: OuterTmuxRunner,
 	knownRepos: string[],
 ): Array<{name: string; owner: string}> | null {
-	const repo = repoName ?? getRepoName();
 	const agentPrefix = sessionPrefix('agent', repo);
 	const companionPrefix = sessionPrefix('companion', repo);
 	// Before the agent- and companion- names the panes were claude- and, before
@@ -1694,7 +1674,7 @@ export async function liveInnerSessions(
  */
 export function cleanupOrphanedInnerSessions(
 	owned: ProtectedSessions,
-	repoName: string | undefined,
+	repoName: string,
 	runner: OuterTmuxRunner,
 	knownRepos: string[],
 ): number {
@@ -1726,14 +1706,12 @@ export function cleanupOrphanedInnerSessions(
 		// status it reports is the space's own.
 		for (const key of reapedKeys)
 			if (!failedKeys.has(key) && !owned.keys.has(key))
-				forgetClosedSpace(stateDaos!, repoName ?? getRepoName(), key).catch(
-					(error: unknown) => {
-						log.warn(
-							`Could not forget the state of closed space ${key}`,
-							error instanceof Error ? error : undefined,
-						);
-					},
-				);
+				forgetClosedSpace(stateDaos!, repoName, key).catch((error: unknown) => {
+					log.warn(
+						`Could not forget the state of closed space ${key}`,
+						error instanceof Error ? error : undefined,
+					);
+				});
 		return killed;
 	} catch {
 		return 0;
@@ -2005,11 +1983,12 @@ export function getActiveSpaceCount(): number {
  * registry: for a layout no host passed its inputs to.
  */
 async function storedLayoutInputs(): Promise<LayoutInputs> {
+	const config = lastGoodConfig();
 	return {
 		spaceCount: getActiveSpaceCount(),
-		paneWidths: await getConfiguredPaneWidths(),
+		paneWidths: config ? getPaneWidths(config) : {},
 		spaceCompanionWidth: null,
-		listLines: await getConfiguredListLines(),
+		listLines: config && getListLayout(config) === 'two_line' ? 2 : 1,
 	};
 }
 
@@ -4295,13 +4274,13 @@ export async function getMainWorktreeInfo(): Promise<{
 function launchContext(): LaunchContext {
 	return {
 		backend: 'tmux',
-		mainRepoRoot: mainRepoRootIfKnown,
+		mainRepoRoot: () => requireCheckoutState().mainRoot,
 		worktreePath: getWorktreePath,
 	};
 }
 
 function spaceRef(issueKey: string): SpaceRef {
-	return {repo: getRepoName(), key: issueKey};
+	return {repo: requireCheckoutState().repoName, key: issueKey};
 }
 
 /** Starts a space's agent as `inputs` say, preparing it only when it must start. */

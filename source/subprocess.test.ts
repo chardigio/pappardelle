@@ -697,9 +697,6 @@ const sourceOf = (file: string) =>
 // as it runs, so one is allowed only where nothing is drawn or the child has
 // the terminal. A new one belongs here with its reason, or on runProcess.
 const BLOCKING_CALLS: Record<string, number> = {
-	// git rev-parse for the repo root, run once and cached before any verb or
-	// the renderer starts.
-	'config.ts': 1,
 	// Hands the terminal to the herdr client and waits for it.
 	'herdr/launch.ts': 1,
 	// `pappardelle mcp install`: a verb that prints and exits.
@@ -714,6 +711,9 @@ const BLOCKING_CALLS: Record<string, number> = {
 	// Also the pane monitor's process, which draws nothing.
 	'resume-monitor.ts': 1,
 	// The approval policy of the supervise verbs.
+	// git rev-parse for the checkout, read once by each entry point before any
+	// verb or the renderer starts.
+	'space-target.ts': 1,
 	'supervise-runtime.ts': 1,
 	// Hands the terminal to tmux, or waits on a key with the renderer suspended.
 	'tmux-host.ts': 2,

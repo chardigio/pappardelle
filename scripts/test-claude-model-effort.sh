@@ -222,8 +222,8 @@ assert_eq "local effort beats home effort" "max" "$(echo "$OUT" | field effort)"
 # idow is the production caller and can't be run headlessly (needs tmux, a git
 # repo, and live providers), so pin its wiring by inspection instead. It shipped
 # without --home-config on either call site, which silently dropped the home
-# layer for everyone launching a workspace while the TUI's loadConfig() honored
-# it — the two resolvers disagreeing is the exact failure this file exists to
+# layer for everyone launching a workspace while the TUI's config repository
+# honored it — the two resolvers disagreeing is the exact failure this file exists to
 # prevent.
 
 section "idow passes the home layer to the resolver"

@@ -814,7 +814,7 @@ function validateIssueWatchlist(value: unknown, prefix: string): string[] {
  * Shared by validateConfig and validateProfile, keyed by an error-message
  * prefix (`''` at the top level, `profiles.<name>.` per profile) like
  * validateIssueWatchlist. Both-spellings conflicts are rejected per file in
- * loadConfigFromPaths, before layers merge.
+ * buildConfigFromLayers, before layers merge.
  */
 function validateInitializationCommandField(
 	container: Record<string, unknown>,

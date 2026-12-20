@@ -328,11 +328,13 @@ function phaseRecorder(renderer: CliRenderer) {
 async function runChild(variant: Variant) {
 	const send = (message: ChildMessage) => process.send!(message);
 	const {renderer} = await renderTui(<Rail variant={variant} />, {
-		exitOnCtrlC: false,
-		gatherStats: true,
-		// One sample a millisecond is more frames than any frame-rate cap allows.
-		maxStatSamples: Math.max(phaseMs, blinkMs),
-		environment: tmuxRendererEnvironment,
+		renderer: {
+			exitOnCtrlC: false,
+			gatherStats: true,
+			// One sample a millisecond is more frames than any frame-rate cap allows.
+			maxStatSamples: Math.max(phaseMs, blinkMs),
+			environment: tmuxRendererEnvironment,
+		},
 	});
 	const recorder = phaseRecorder(renderer);
 	await Bun.sleep(WARMUP_MS);

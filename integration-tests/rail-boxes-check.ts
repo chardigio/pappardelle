@@ -8,25 +8,31 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
-import {getRepoName, readConfig} from '../source/config.ts';
+import {
+	readCheckout,
+	requireCheckout,
+	type Checkout,
+} from '../source/space-target.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {initTmuxState} from '../source/tmux.ts';
 import {
-	createIssueTracker,
-	createVcsHost,
-	resetProviders,
-} from '../source/providers/index.ts';
+	TuiServicesProvider,
+	type TuiServices,
+} from '../source/tui-services.tsx';
+import {fileTuiServices} from '../test/helpers/tui-services.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 import {planConfigMigrations} from '../source/config-migration.ts';
 
 const harness = new StatusHarness();
+let services: TuiServices | undefined;
 const originalDirectory = process.cwd();
 let daos: StateDaos | undefined;
 const frames: Array<{scenario: string; frame: string}> = [];
 let view: Awaited<ReturnType<typeof render>> | undefined;
 let repo: string | undefined;
+let checkout: Checkout | undefined;
 
 const issues = new Map<string, TrackerIssue>();
 async function seed(count: number, reviewEvery = 0) {
@@ -55,17 +61,28 @@ async function seed(count: number, reviewEvery = 0) {
 async function mount(width = 80, height = 40) {
 	view?.unmount();
 	view = await render(
-		React.createElement(App, {
-			startupConfig: await readConfig(),
-			startupMigrationPlan: await planConfigMigrations(),
-			daos: daos!,
-			backend: createBackend('tmux', await processBackendDeps(daos!)),
-			layout: null,
-			isStandalone: false,
-			commitSha: 'fixture',
-			installedVersion: null,
-			statusReporter: new StatusReporter(() => true),
-		}),
+		React.createElement(
+			TuiServicesProvider,
+			{services: services!},
+			React.createElement(App, {
+				startupMigrationPlan: planConfigMigrations(
+					services!.config.current().layers,
+				),
+				daos: daos!,
+				backend: createBackend(
+					'tmux',
+					await processBackendDeps(daos!, {
+						config: services!.config,
+						checkout: checkout!,
+					}),
+				),
+				layout: null,
+				isStandalone: false,
+				commitSha: 'fixture',
+				installedVersion: null,
+				statusReporter: new StatusReporter(() => true),
+			}),
+		),
 		{width, height},
 	);
 	return view;
@@ -91,7 +108,8 @@ const topBorder = (lines: string[], title: string) =>
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
-	repo = getRepoName();
+	checkout = requireCheckout(readCheckout(process.env));
+	repo = checkout.repoName;
 	writeFileSync(
 		path.join(harness.root, '.pappardelle.yml'),
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
@@ -99,13 +117,13 @@ try {
 	const stateDir = path.join(harness.root, 'state');
 	await prepareStateDb({stateDir});
 	daos = createStateDaos({repo, stateDir});
-	initTmuxState(daos);
-	const tracker = createIssueTracker({provider: 'beads'});
+	services = await fileTuiServices(daos.spaceState, checkout);
+	initTmuxState(daos, services.config, checkout);
+	const {tracker, vcs} = services.providers;
 	tracker.getIssue = async key => issues.get(key) ?? null;
 	tracker.getIssueCached = key => issues.get(key) ?? null;
 	tracker.getIssues = async keys =>
 		new Map(keys.map(key => [key, issues.get(key) ?? null]));
-	const vcs = createVcsHost();
 	vcs.getBulkRailStatus = async () => new Map();
 
 	await seed(3, 3);
@@ -222,6 +240,7 @@ try {
 		path.join(harness.root, '.pappardelle.yml'),
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n  ops:\n    description: Keeps the deploys moving\n',
 	);
+	await services!.config.refresh();
 	await seed(3);
 	for (const key of ['fixture-1', 'fixture-3'])
 		await daos.spaceParents.record({key, parent: 'ops', kind: 'partner'});
@@ -289,7 +308,6 @@ try {
 	throw error;
 } finally {
 	view?.unmount();
-	resetProviders();
 	process.chdir(originalDirectory);
 	await harness.cleanup();
 	if (repo)

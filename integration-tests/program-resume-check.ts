@@ -23,7 +23,9 @@ import {
 	runInCompanion,
 	seedCompanionSplits,
 } from '../source/companion.ts';
-import {getRepoName} from '../source/config.ts';
+import {configPathsOf} from '../source/config.ts';
+import {readCheckout, requireCheckout} from '../source/space-target.ts';
+import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	type ResolvedAgentProfile,
@@ -64,10 +66,17 @@ try {
 	mkdirSync(out);
 	execFileSync('git', ['init', '--quiet', worktree]);
 	process.chdir(worktree);
-	const repo = getRepoName();
+	const checkout = requireCheckout(readCheckout(process.env));
+	const repo = checkout.repoName;
 	await prepareStateDb({stateDir: harness.stateDir});
 	const daos = createStateDaos({repo, stateDir: harness.stateDir});
-	initTmuxState(daos);
+	initTmuxState(
+		daos,
+		await openConfig(
+			fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
+		),
+		checkout,
+	);
 	const key = 'qa-resume';
 	const sessions = sessionNamesFor(key, repo);
 	await daos.spaceIdentities.record(

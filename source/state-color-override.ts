@@ -85,30 +85,6 @@ export function lookupStateColorOverride(
 	return null;
 }
 
-let activeOverrides: Readonly<Record<string, string>> | undefined;
-
-/**
- * Install the overrides for the running process. Passing undefined clears them,
- * so a config reload that dropped the section restores the tracker colors.
- */
-export function initStateColorOverrides(
-	overrides?: Readonly<Record<string, string>>,
-): void {
-	activeOverrides = overrides;
-}
-
-/** Drop the installed overrides (startup default, and test cleanup). */
-export function resetStateColorOverrides(): void {
-	activeOverrides = undefined;
-}
-
-/** The installed override for a status name, or null when there is none. */
-export function getStateColorOverride(
-	stateName: string | undefined,
-): string | null {
-	return lookupStateColorOverride(activeOverrides, stateName);
-}
-
 /**
  * Built-in colors that apply on every tracker unless the user's
  * `state_colors:` names the same status. Jira files In Review under the same
@@ -121,16 +97,17 @@ export const DEFAULT_STATE_COLORS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The color the ticket rail paints an issue key with: the user's override when
- * one is installed for this status, then the built-in default, otherwise the
- * tracker's own color.
+ * The color the ticket rail paints an issue key with: the user's
+ * `state_colors:` entry for this status, then the built-in default, otherwise
+ * the tracker's own color.
  */
 export function resolveStateColor(
 	stateName: string | undefined,
 	trackerColor: string,
+	overrides?: Readonly<Record<string, string>>,
 ): string {
 	return (
-		getStateColorOverride(stateName) ??
+		lookupStateColorOverride(overrides, stateName) ??
 		lookupStateColorOverride(DEFAULT_STATE_COLORS, stateName) ??
 		trackerColor
 	);

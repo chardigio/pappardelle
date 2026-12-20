@@ -7,10 +7,7 @@ import path from 'node:path';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
-	getMainRepoRoot,
-	getRepoName,
 	getSpaceAgentProfile,
-	readConfig,
 	SOUS_CHEF_FILE,
 	SOUS_CHEF_NAME,
 	mainSessionName,
@@ -20,6 +17,7 @@ import {
 	type PappardelleConfig,
 } from './config.ts';
 import {inlineConfigErrors} from './config-errors.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {createLogger} from './logger.ts';
 
 const log = createLogger('mcp');
@@ -32,7 +30,13 @@ import {
 import {findPartnerAgent} from './partner-agents.ts';
 import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
-import {callerSpace, readCheckout, type CallerSpace} from './space-target.ts';
+import {
+	callerSpace,
+	mainRootOf,
+	repoNameOf,
+	type CallerSpace,
+	type CheckoutLookup,
+} from './space-target.ts';
 import {readStations} from './space-parents-sqlite.ts';
 import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceStateDao} from './space-state.ts';
@@ -528,13 +532,12 @@ async function superviseStation(
 	};
 }
 
-async function findSousChefFile(): Promise<string | undefined> {
-	try {
-		const file = path.join(getMainRepoRoot(), SOUS_CHEF_FILE);
-		return (await Bun.file(file).exists()) ? file : undefined;
-	} catch {
-		return undefined;
-	}
+async function findSousChefFile(
+	checkout: CheckoutLookup,
+): Promise<string | undefined> {
+	if (checkout.kind === 'not-in-a-repo') return undefined;
+	const file = path.join(mainRootOf(checkout), SOUS_CHEF_FILE);
+	return (await Bun.file(file).exists()) ? file : undefined;
 }
 
 function workspaceAwareness(load: ConfigLoad): WorkspaceAwareness {
@@ -568,24 +571,20 @@ export function callerHarness(options: {
 }
 
 /** Resolves when the client closes the connection. */
-export async function runMcpServer(): Promise<void> {
+export async function runMcpServer(
+	repository: Pick<ConfigRepository, 'current'>,
+	checkout: CheckoutLookup,
+): Promise<void> {
 	await prepareStateDb();
-	const checkout = readCheckout({
-		repoName: getRepoName,
-		mainRoot: getMainRepoRoot,
-	});
+	const repoName = repoNameOf(checkout);
 	const daos =
-		checkout.kind === 'checkout'
-			? createStateDaos({repo: checkout.checkout.repoName})
-			: null;
+		repoName === undefined ? null : createStateDaos({repo: repoName});
 	const caller = await callerSpace({
 		env: process.env,
 		cwd: process.cwd(),
 		checkout,
 		identities: repo =>
-			checkout.kind === 'checkout' &&
-			repo === checkout.checkout.repoName &&
-			daos
+			repo === repoName && daos
 				? daos.spaceIdentities
 				: createStateDaos({repo}).spaceIdentities,
 	});
@@ -595,9 +594,7 @@ export async function runMcpServer(): Promise<void> {
 		caller.kind === 'none' || caller.key === MAIN_WORKTREE_KEY
 			? undefined
 			: caller.key;
-	const repoName =
-		checkout.kind === 'checkout' ? checkout.checkout.repoName : undefined;
-	const load = await readConfig();
+	const {load} = repository.current();
 	const config = load.kind === 'valid' ? load.config : null;
 	const awareness = workspaceAwareness(load);
 	if (awareness.kind === 'invalid-config')
@@ -661,7 +658,8 @@ export async function runMcpServer(): Promise<void> {
 		...(parent === null ? {} : {parent}),
 		mainTakesSendMessage,
 		wakes: wake !== null,
-		sousChefFile: sousChef && !space ? await findSousChefFile() : undefined,
+		sousChefFile:
+			sousChef && !space ? await findSousChefFile(checkout) : undefined,
 		caller: harness,
 		// A partner agent's space key is its name. An attached one (a bot that
 		// runs outside Pappardelle) exports PAPPARDELLE_SPACE itself.

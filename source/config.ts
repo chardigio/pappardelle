@@ -22,18 +22,13 @@ import type {SpaceRole} from './space-role.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
 import {
-	ProcessError,
 	processFailure,
 	runProcess,
-	runProcessSync,
 	succeeded,
 	type ProcessOutcome,
 } from './subprocess.ts';
-import {
-	ConfigNotFoundError,
-	ConfigValidationError,
-	NotInGitRepoError,
-} from './config-errors.ts';
+import {ConfigValidationError} from './config-errors.ts';
+import type {Checkout, CheckoutLookup} from './space-target.ts';
 import {
 	initializationCommandConflictErrors,
 	renameDeprecatedInitializationCommand,
@@ -46,12 +41,7 @@ import {
 	type LaunchField,
 } from './config-launch-flags.ts';
 import {configErrors} from './config-validation.ts';
-import {
-	selectBackend,
-	type BackendChoice,
-	type BackendSetting,
-	type TerminalBackendName,
-} from './backend.ts';
+import type {TerminalBackendName} from './backend.ts';
 import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
@@ -537,110 +527,6 @@ export interface PappardelleConfig {
 // ============================================================================
 
 /**
- * Get the root of the working tree we are standing in. Inside a linked
- * worktree that is the worktree itself, not the main checkout — use
- * `getMainRepoRoot` when you specifically need the latter.
- */
-let repoRootCache: string | undefined;
-
-export function getRepoRoot(): string {
-	if (repoRootCache !== undefined) return repoRootCache;
-
-	try {
-		// The TUI asks for the common directory right after the root, so one git
-		// process answers both.
-		const [root, commonDir] = gitRevParse(
-			'--show-toplevel',
-			'--path-format=absolute',
-			'--git-common-dir',
-		).split('\n');
-		if (!root) throw new Error('git reported no working tree');
-		repoRootCache = root;
-		gitCommonDirCache ??= commonDir || undefined;
-		return repoRootCache;
-	} catch {
-		throw new NotInGitRepoError();
-	}
-}
-
-let gitCommonDirCache: string | undefined;
-
-/**
- * The main repo's `.git` directory, even from inside a worktree. It can be
- * read from a bare repository, where there is no working tree to report.
- */
-function getGitCommonDir(): string {
-	gitCommonDirCache ??= gitRevParse(
-		'--path-format=absolute',
-		'--git-common-dir',
-	);
-	return gitCommonDirCache;
-}
-
-/** What `git rev-parse` prints in this directory. Throws outside a repository. */
-function gitRevParse(...flags: string[]): string {
-	const args = ['rev-parse', ...flags];
-	const result = runProcessSync('git', args);
-	if (!succeeded(result)) throw new ProcessError('git', args, result);
-	return result.stdout.trim();
-}
-
-let mainRepoRootCache: string | undefined;
-
-export function getMainRepoRoot(): string {
-	if (mainRepoRootCache !== undefined) return mainRepoRootCache;
-	mainRepoRootCache = resolveMainRepoRoot();
-	return mainRepoRootCache;
-}
-
-function resolveMainRepoRoot(): string {
-	// Set by whoever created this workspace, so a worktree session is told its
-	// main checkout instead of forking git to work it out again.
-	const injected = process.env['PAPPARDELLE_MAIN_REPO_ROOT'];
-	if (injected) return injected;
-
-	try {
-		const commonDir = getGitCommonDir();
-		if (commonDir) return path.dirname(commonDir.replace(/\/+$/, ''));
-	} catch {
-		// Fall through to the worktree root
-	}
-
-	return getRepoRoot();
-}
-
-/**
- * Extract the repository name from a git common dir path.
- * `git rev-parse --path-format=absolute --git-common-dir` returns the main
- * repo's `.git` directory even when run from a worktree, e.g.
- * `/Users/charlie/cs/stardust-labs/.git`. The parent directory's basename
- * is the repo name.
- */
-export function repoNameFromGitCommonDir(gitCommonDir: string): string {
-	// Strip trailing slash then get parent basename
-	const normalized = gitCommonDir.replace(/\/+$/, '');
-	return path.basename(path.dirname(normalized));
-}
-
-/**
- * Get the repository name, correctly resolving through worktrees.
- * Cached after first successful call — the repo name never changes during a session
- * and this avoids spawning `git rev-parse` on every poll cycle.
- */
-let cachedRepoName: string | null = null;
-
-export function getRepoName(): string {
-	if (cachedRepoName) return cachedRepoName;
-
-	try {
-		cachedRepoName = repoNameFromGitCommonDir(getGitCommonDir());
-		return cachedRepoName;
-	} catch {
-		throw new NotInGitRepoError();
-	}
-}
-
-/**
  * Merge local keybinding overrides on top of base keybindings.
  * - New keys are added
  * - Existing keys are replaced entirely
@@ -752,31 +638,6 @@ function isKeybindingList(value: unknown): value is KeybindingConfig[] {
  */
 export function getDefaultHomeConfigDir(): string {
 	return path.join(os.homedir(), '.pappardelle');
-}
-
-/**
- * Load config from explicit paths, supporting the 3-layer merge:
- *   1. Home config   (homeConfigDir/.pappardelle.yml)
- *   2. Project config (projectDir/.pappardelle.yml)
- *   3. Local config   (projectDir/.pappardelle.local.yml)
- *
- * At least one layer must provide a config file, otherwise throws ConfigNotFoundError.
- */
-export async function loadConfigFromPaths(
-	opts: ConfigPaths,
-): Promise<PappardelleConfig> {
-	const files = await readConfigLayers(opts);
-	const errors = layerErrors(files);
-	if (errors.length > 0) {
-		throw new ConfigValidationError(errors);
-	}
-
-	const layers = parsedLayers(files);
-	if (layers.every(({layer}) => !layer)) {
-		throw new ConfigNotFoundError(opts.projectDir ?? '(no project dir)');
-	}
-
-	return buildConfigFromLayers(layers);
 }
 
 export const HOME_CONFIG_LABEL = '~/.pappardelle/.pappardelle.yml';
@@ -1006,41 +867,10 @@ export function mergedAgentProfiles(
 	return merged;
 }
 
-/**
- * Load the .pappardelle.yml config from the repository root.
- * Supports 3-layer merge: home (~/.pappardelle/.pappardelle.yml) →
- * project (.pappardelle.yml) → local (.pappardelle.local.yml).
- */
-export async function loadConfig(): Promise<PappardelleConfig> {
-	return loadConfigFromPaths(defaultConfigPaths());
-}
-
 export type ConfigLoad =
 	| {kind: 'missing'}
 	| {kind: 'valid'; config: PappardelleConfig}
 	| {kind: 'invalid'; errors: string[]};
-
-/**
- * The config, or why there is none. Only a missing config falls back to the
- * built-in defaults: an invalid one would replace the settings the user wrote.
- */
-export async function readConfig(paths?: ConfigPaths): Promise<ConfigLoad> {
-	try {
-		return {
-			kind: 'valid',
-			config: await loadConfigFromPaths(paths ?? defaultConfigPaths()),
-		};
-	} catch (error) {
-		if (error instanceof ConfigNotFoundError) return {kind: 'missing'};
-		if (error instanceof NotInGitRepoError) return {kind: 'missing'};
-		if (error instanceof ConfigValidationError)
-			return {kind: 'invalid', errors: error.errors};
-		return {
-			kind: 'invalid',
-			errors: [error instanceof Error ? error.message : String(error)],
-		};
-	}
-}
 
 export type ConfigPaths = {
 	homeConfigDir?: string;
@@ -1048,11 +878,14 @@ export type ConfigPaths = {
 	fallbackProjectDir?: () => string | undefined;
 };
 
-export function defaultConfigPaths(): ConfigPaths {
+/** Where a checkout's config files are: none of the project's outside a checkout. */
+export function configPathsOf(lookup: CheckoutLookup): ConfigPaths | undefined {
+	if (lookup.kind !== 'checkout') return undefined;
+	const {repoRoot, mainRoot} = lookup.checkout;
 	return {
 		homeConfigDir: getDefaultHomeConfigDir(),
-		projectDir: getRepoRoot(),
-		fallbackProjectDir: getMainRepoRoot,
+		projectDir: repoRoot,
+		fallbackProjectDir: () => mainRoot,
 	};
 }
 
@@ -1138,105 +971,6 @@ export function parsedLayers(
 	files: ConfigLayerFile[],
 ): Array<{label: string; layer: Record<string, unknown> | null}> {
 	return files.map(file => ({label: file.label, layer: layerOf(file)}));
-}
-
-/**
- * Load just the provider configs (issue_tracker, vcs_host) from the merged
- * home -> project -> local layers, without validating the rest of the config
- * so providers can be initialized even when unrelated sections (e.g.
- * profiles) have errors. A layer that fails to parse is skipped for the same
- * reason. Reads the same files as loadConfigFromPaths(); the defaults are
- * what loadConfig() uses.
- */
-export async function loadProviderConfigs(opts?: ConfigPaths): Promise<{
-	issue_tracker?: IssueTrackerConfig;
-	vcs_host?: VcsHostConfig;
-	/** Why a layer that exists was skipped; its providers are missing from the result. */
-	layerErrors: string[];
-}> {
-	const files = await readConfigLayers(opts ?? defaultConfigPaths());
-	const merged = mergeConfigLayers(files.map(file => layerOf(file)));
-	return {
-		issue_tracker: merged['issue_tracker'] as IssueTrackerConfig | undefined,
-		vcs_host: merged['vcs_host'] as VcsHostConfig | undefined,
-		layerErrors: layerErrors(files),
-	};
-}
-
-/**
- * The config files that define each agent profile, highest priority first so
- * the picker's truncated source column keeps the file whose values win. A
- * profile can be spread over several layers, e.g. a command in the home config
- * with a model overridden in `.pappardelle.local.yml`.
- */
-export async function loadAgentProfileSources(
-	opts?: ConfigPaths,
-): Promise<Record<string, string[]>> {
-	const sources: Record<string, string[]> = {};
-	for (const file of await readConfigLayers(opts ?? defaultConfigPaths())) {
-		const agentProfiles = layerOf(file)?.['agent_profiles'];
-		if (!agentProfiles || typeof agentProfiles !== 'object') continue;
-		for (const name of Object.keys(agentProfiles)) {
-			(sources[name] ??= []).unshift(file.label);
-		}
-	}
-
-	return sources;
-}
-
-/**
- * The `backend:` the config layers name, merged as the config merges them
- * but without validating the rest: an unrelated mistake (a missing
- * `profiles:`, say) must not lose the backend and start a layout the user
- * never asked for. A file that could not be read or parsed may be the one
- * naming it, so with none named it makes the backend unknown. Outside a git
- * repo only the home layer counts.
- */
-export async function loadBackendSetting(
-	paths?: ConfigPaths,
-): Promise<BackendSetting> {
-	const files = await readConfigLayers(paths ?? backendConfigPaths());
-	const value = mergeConfigLayers(files.map(file => layerOf(file)))['backend'];
-	if (value !== undefined) return {kind: 'named', value: String(value)};
-	const unreadable = files.find(file => file.kind === 'invalid');
-	return unreadable?.kind === 'invalid'
-		? {kind: 'unreadable', path: unreadable.path, errors: unreadable.errors}
-		: {kind: 'unnamed'};
-}
-
-function backendConfigPaths(): ConfigPaths {
-	try {
-		return defaultConfigPaths();
-	} catch (error) {
-		if (error instanceof NotInGitRepoError)
-			return {homeConfigDir: getDefaultHomeConfigDir()};
-		throw error;
-	}
-}
-
-/** The backend this process runs: the environment's, else the config's, else tmux. */
-export async function resolveBackend(
-	env: NodeJS.ProcessEnv,
-	paths?: ConfigPaths,
-): Promise<BackendChoice> {
-	return selectBackend({env, configured: await loadBackendSetting(paths)});
-}
-
-/**
- * Whether a config exists for this repo in any layer: its own files (working
- * tree or main checkout), or the machine-wide home layer, which every repo
- * inherits.
- *
- * The home layer counting is what lets a repo with no `.pappardelle.yml` run
- * on machine-wide defaults instead of refusing to start.
- */
-export async function configExists(paths?: ConfigPaths): Promise<boolean> {
-	try {
-		const files = await configLayerFiles(paths ?? defaultConfigPaths());
-		return files.some(({path: filePath}) => filePath !== undefined);
-	} catch {
-		return false;
-	}
 }
 
 // ============================================================================
@@ -1499,32 +1233,18 @@ export function getProfileDefaultProject(profile: Profile): string | undefined {
 const beadsIssuePrefixCache = new Map<string, string | undefined>();
 const beadsIssuePrefixLoads = new Map<string, Promise<string | undefined>>();
 
-/** The repo whose prefix is asked for; undefined outside a git repo. */
-function beadsRoot(repoRoot?: string): string | undefined {
-	// getMainRepoRoot throws outside a git repo, and the readers answer
-	// undefined there rather than throw.
-	try {
-		return repoRoot ?? getMainRepoRoot();
-	} catch {
-		return undefined;
-	}
-}
-
 /**
  * The prefix `loadBeadsIssuePrefix` found for the repo, unknown until a load
  * has finished, so the rail never waits on a file or on `bd`.
  */
-export function readBeadsIssuePrefix(repoRoot?: string): string | undefined {
-	const root = beadsRoot(repoRoot);
-	return root === undefined ? undefined : beadsIssuePrefixCache.get(root);
+export function readBeadsIssuePrefix(root: string): string | undefined {
+	return beadsIssuePrefixCache.get(root);
 }
 
 /** The repo's beads issue prefix, read once and kept for `readBeadsIssuePrefix`. */
 export async function loadBeadsIssuePrefix(
-	repoRoot?: string,
+	root: string,
 ): Promise<string | undefined> {
-	const root = beadsRoot(repoRoot);
-	if (root === undefined) return undefined;
 	if (beadsIssuePrefixCache.has(root)) return beadsIssuePrefixCache.get(root);
 	const pending = beadsIssuePrefixLoads.get(root);
 	if (pending) return pending;
@@ -1613,10 +1333,10 @@ function bdIssuePrefix(
  */
 export function exampleIssueKeys(
 	config: PappardelleConfig,
-	readPrefix: () => string | undefined = readBeadsIssuePrefix,
+	beadsPrefix: string | undefined,
 ): string[] {
 	if (config.issue_tracker?.provider === 'beads') {
-		const [prefix = 'bd'] = getBeadsPrefixes(config, readPrefix());
+		const [prefix = 'bd'] = getBeadsPrefixes(config, beadsPrefix);
 		return [`${prefix}-a1b2`];
 	}
 
@@ -1685,20 +1405,25 @@ export function matchProfilesByKeyPrefix(
 function beadsInputKeyPrefix(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix: string | undefined,
 ): string | null {
 	if (config.issue_tracker?.provider !== 'beads') return null;
 
 	const trimmed = input.trim();
-	const prefixes = getBeadsPrefixes(config, readBeadsIssuePrefix());
+	const prefixes = getBeadsPrefixes(config, beadsPrefix);
 	if (!isBeadsIssueKey(trimmed, prefixes)) return null;
 	return issueKeyPrefix(trimmed);
 }
 
+/** `beadsPrefix` is the repo's beads issue prefix once its prefix load has finished. */
 export function inputKeyPrefix(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): string | null {
-	return issueKeyTeamPrefix(input) ?? beadsInputKeyPrefix(config, input);
+	return (
+		issueKeyTeamPrefix(input) ?? beadsInputKeyPrefix(config, input, beadsPrefix)
+	);
 }
 
 /**
@@ -1708,8 +1433,9 @@ export function inputKeyPrefix(
 export function matchProfilesByInputKeyPrefix(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): ProfilePrefixMatch[] {
-	const prefix = inputKeyPrefix(config, input);
+	const prefix = inputKeyPrefix(config, input, beadsPrefix);
 	if (!prefix) return [];
 	return matchProfilesByKeyPrefix(config, prefix);
 }
@@ -1771,11 +1497,12 @@ export type ProfileSelection =
 export function determineProfileForInput(
 	config: PappardelleConfig,
 	input: string,
+	beadsPrefix?: string,
 ): ProfileSelection | null {
 	const trimmed = input.trim();
 	if (!trimmed) return null;
 
-	const isBeadsKey = beadsInputKeyPrefix(config, trimmed) !== null;
+	const isBeadsKey = beadsInputKeyPrefix(config, trimmed, beadsPrefix) !== null;
 
 	if (
 		DETERMINE_PROFILE_ISSUE_KEY.test(trimmed) ||
@@ -1787,7 +1514,8 @@ export function determineProfileForInput(
 			kind: 'deferred',
 			displayName: DEFERRED_PROFILE_DISPLAY_NAME,
 			canPick:
-				isBeadsKey || matchProfilesByInputKeyPrefix(config, trimmed).length > 0,
+				isBeadsKey ||
+				matchProfilesByInputKeyPrefix(config, trimmed, beadsPrefix).length > 0,
 		};
 	}
 
@@ -2409,7 +2137,7 @@ export function spaceAgentProfileName(
 
 /**
  * Every agent profile a session can launch with, labeled with the config files
- * that define it (see loadAgentProfileSources). The built-in claude is
+ * that define it (see agentProfileSources). The built-in claude is
  * selectable even in configs that never define `agent_profiles:`.
  */
 export function listAgentProfiles(
@@ -2682,15 +2410,16 @@ export function buildWorkspaceTemplateVars(
 	issueKey: string,
 	worktreePath: string,
 	config: PappardelleConfig | null,
+	checkout: Checkout,
 	issueTitle?: string,
 	profileName?: string,
 ): TemplateVars {
 	const vars: TemplateVars = {
 		ISSUE_KEY: issueKey,
 		WORKTREE_PATH: worktreePath,
-		REPO_ROOT: getRepoRoot(),
-		MAIN_REPO_ROOT: getMainRepoRoot(),
-		REPO_NAME: getRepoName(),
+		REPO_ROOT: checkout.repoRoot,
+		MAIN_REPO_ROOT: checkout.mainRoot,
+		REPO_NAME: checkout.repoName,
 		SCRIPT_DIR: scriptsDir,
 	};
 	if (!config) return vars;

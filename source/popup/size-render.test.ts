@@ -81,14 +81,18 @@ for (const {cols, childSpaces} of closePopups) {
 	test(`a ${cols}-column Close Space popup with ${childSpaces.length} child spaces fits its rows and shows the whole state choice`, async () => {
 		const spec = {
 			kind: 'close-space',
-			props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+			props: {
+				spaceName: 'bd-1',
+				currentIssue: null,
+				childSpaces,
+				tracker: pickingTracker,
+			},
 		} as const;
 		const size = popupSize(spec, {cols, rows: 80});
 		const view = await render(
 			React.createElement(CloseSpaceDialog, {
 				...spec.props,
 				area: size,
-				tracker: pickingTracker,
 				isFullHeight: true,
 				onConfirm: noop,
 				onCancel: noop,
@@ -119,14 +123,18 @@ test('a Close Space popup for a parent with one child on a 100x14 window has no 
 	const childSpaces = [{key: 'qa-s1', title: 'Child one'}];
 	const spec = {
 		kind: 'close-space',
-		props: {spaceName: 'qa-solo', currentIssue: null, childSpaces},
+		props: {
+			spaceName: 'qa-solo',
+			currentIssue: null,
+			childSpaces,
+			tracker: pickingTracker,
+		},
 	} as const;
 	const size = popupSize(spec, {cols: 100, rows: 14});
 	const view = await render(
 		React.createElement(CloseSpaceDialog, {
 			...spec.props,
 			area: size,
-			tracker: pickingTracker,
 			isFullHeight: true,
 			onConfirm: noop,
 			onCancel: noop,
@@ -164,14 +172,18 @@ test('a Close Space popup a short client cuts down keeps its controls and counts
 	}));
 	const spec = {
 		kind: 'close-space',
-		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+		props: {
+			spaceName: 'bd-1',
+			currentIssue: null,
+			childSpaces,
+			tracker: pickingTracker,
+		},
 	} as const;
 	const size = popupSize(spec, {cols: 120, rows: 16});
 	const view = await render(
 		React.createElement(CloseSpaceDialog, {
 			...spec.props,
 			area: size,
-			tracker: pickingTracker,
 			isFullHeight: true,
 			onConfirm: noop,
 			onCancel: noop,
@@ -214,8 +226,8 @@ async function closeRows(
 			spaceName: 'qa-o1',
 			currentIssue: null,
 			childSpaces,
-			area,
 			tracker: pickingTracker,
+			area,
 			isFullHeight: true,
 			onConfirm: noop,
 			onCancel: noop,
@@ -276,8 +288,8 @@ test('a Close Space popup too short for every child keeps a blank row between ea
 			spaceName: 'bd-1',
 			currentIssue: null,
 			childSpaces,
-			area,
 			tracker: pickingTracker,
+			area,
 			isFullHeight: true,
 			onConfirm: noop,
 			onCancel: noop,
@@ -323,14 +335,18 @@ test("a Close Space popup writes each child's key and title on one row, a long t
 	];
 	const spec = {
 		kind: 'close-space',
-		props: {spaceName: 'bd-1', currentIssue: null, childSpaces},
+		props: {
+			spaceName: 'bd-1',
+			currentIssue: null,
+			childSpaces,
+			tracker: pickingTracker,
+		},
 	} as const;
 	const size = popupSize(spec, {cols: 120, rows: 80});
 	const view = await render(
 		React.createElement(CloseSpaceDialog, {
 			...spec.props,
 			area: size,
-			tracker: pickingTracker,
 			isFullHeight: true,
 			onConfirm: noop,
 			onCancel: noop,

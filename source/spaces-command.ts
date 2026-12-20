@@ -34,7 +34,7 @@ import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
 import {readJsonFile} from './json-file.ts';
 import {parentOf} from './station.ts';
-import {getIssues} from './tracker.ts';
+import type {IssueReads} from './tracker.ts';
 import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 
@@ -584,15 +584,16 @@ export async function runSpacesCommand(
 		SpacesDeps,
 		'fetchTitles' | 'gitSummary' | 'now' | 'titleTimeoutMs'
 	> & {
+		issues: Pick<IssueReads, 'getIssues'>;
 		json: boolean;
 		out: (text: string) => void;
 	},
 ): Promise<number> {
-	const {json, out, ...deps} = options;
+	const {issues: issueReads, json, out, ...deps} = options;
 	const report = await gatherSpaces({
 		...deps,
 		async fetchTitles(keys) {
-			const issues = await getIssues(keys);
+			const issues = await issueReads.getIssues(keys);
 			return new Map(
 				[...issues].map(([key, issue]) => [key, issue?.title ?? null]),
 			);

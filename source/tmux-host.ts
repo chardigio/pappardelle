@@ -13,7 +13,6 @@ import type {
 	TuiLaunch,
 } from './backend-port.ts';
 import {BACKEND_ENV_VAR} from './backend.ts';
-import {getRepoName} from './config.ts';
 import type {LayoutInputs} from './layout-plan.ts';
 import {routeDrops} from './drop-routing.ts';
 import {createLogger} from './logger.ts';
@@ -88,6 +87,7 @@ export type TmuxHostDeps = {
 	place: TmuxPlace;
 	/** The rail's ready marker, which says whether a TUI still runs in its session. */
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
+	repo: string;
 };
 
 export type TmuxSessionDeps = {
@@ -227,7 +227,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 			return {
 				kind: 'ready',
 				layout: tmuxLayoutSession(layout, {
-					repo: getRepoName(),
+					repo: deps.repo,
 					closeLayout: {
 						currentSession: () =>
 							place.onDefault && place.pane

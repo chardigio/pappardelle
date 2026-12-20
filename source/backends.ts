@@ -9,12 +9,12 @@ import {
 } from './partner-runtime.ts';
 import {homedir} from 'node:os';
 import path from 'node:path';
-import {mainRepoRootIfKnown} from './agent-launch.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
 import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
 import {confirm} from './confirm.ts';
-import {getRepoName} from './config.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
 import {CoreConnection, coreStarter, type CoreEvents} from './herdr/client.ts';
@@ -161,13 +161,20 @@ export type BackendDeps = {
 	programStatus?: RexProgramStatusSource;
 	/** The resume records of Rex blocks, which Rex is the terminal of. */
 	resume?: RexResume;
-	/** The attach partner behind a space key; the config on disk when absent. */
+	/** The attach partner behind a space key; none when absent. */
 	attachPartners?: AttachLookup;
+	/** The repo this process runs for, and its main checkout when the process runs in it. */
+	checkout: RepoOfProcess;
 };
+
+export type RepoOfProcess = Pick<Checkout, 'repoName'> &
+	Partial<Pick<Checkout, 'mainRoot'>>;
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
 export function railToolsFor(
 	name: TerminalBackendName,
+	/** Read when a tool runs, so a verb outside a repo can still list the tools. */
+	repo: () => string,
 	server: OuterTmuxRunner = defaultServerTmuxRunner,
 	rexOptions?: {client?: RexClient; place?: RexPlace},
 ): RailTools | null {
@@ -176,7 +183,7 @@ export function railToolsFor(
 			return tmuxRailTools({
 				server,
 				restart: async () =>
-					restartRepo(getRepoName(), await defaultRestartCommandDeps()),
+					restartRepo(repo(), await defaultRestartCommandDeps()),
 				hardRestart: async yes =>
 					hardRestart(yes, await defaultRestartCommandDeps()),
 				now: () => new Date(),
@@ -198,7 +205,7 @@ export function railToolsFor(
 			return rexRailTools({
 				client,
 				place,
-				repo: () => getRepoName(),
+				repo,
 				tuiMarker: repo => daosFor(repo).tuiMarker,
 				restoredSpaces: repo => daosFor(repo).restoredSpaces,
 				launchCommand: async () =>
@@ -232,7 +239,7 @@ function herdrCoreRuntime(name: 'herdr' | 'herdr-app', deps: BackendDeps) {
 		core,
 		address: deps.env.core,
 		terminalId: deps.env.terminalId,
-		launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+		launch: {backend: name, mainRepoRoot: () => deps.checkout.mainRoot},
 		events: () => deps.connectCore(deps.env.core),
 	});
 	return {core, runtime};
@@ -251,7 +258,7 @@ export function createBackend(
 		...backend,
 		runtime: withAttachPartners(
 			backend.runtime,
-			deps.attachPartners ?? configuredAttachPartners(),
+			deps.attachPartners ?? (async () => new Map()),
 		),
 	};
 }
@@ -273,8 +280,13 @@ function bareBackend(
 				layout: tmuxLayoutHost({
 					place: deps.env.tmux,
 					tuiMarker: deps.tuiMarker,
+					repo: deps.checkout.repoName,
 				}),
-				railTools: railToolsFor(name, deps.tmux.server),
+				railTools: railToolsFor(
+					name,
+					() => deps.checkout.repoName,
+					deps.tmux.server,
+				),
 				tmuxDetails: tmuxDetails({
 					identities: deps.identities,
 					runner: deps.tmux.inner,
@@ -302,7 +314,7 @@ function bareBackend(
 					cwd: process.cwd(),
 					glanceIntervalMs: HERDR_GLANCE_INTERVAL_MS,
 				}),
-				railTools: railToolsFor(name),
+				railTools: railToolsFor(name, () => deps.checkout.repoName),
 				tmuxDetails: null,
 			};
 		}
@@ -318,7 +330,7 @@ function bareBackend(
 					cli: deps.herdrApp,
 					core,
 				}),
-				railTools: railToolsFor(name),
+				railTools: railToolsFor(name, () => deps.checkout.repoName),
 				tmuxDetails: null,
 			};
 		}
@@ -333,7 +345,7 @@ function bareBackend(
 			const runtime = rexRuntime({
 				client,
 				place: deps.env.rex,
-				launch: {backend: name, mainRepoRoot: mainRepoRootIfKnown},
+				launch: {backend: name, mainRepoRoot: () => deps.checkout.mainRoot},
 				programStatus: deps.programStatus,
 				statusFilter: Boolean(deps.programStatus),
 				resume: deps.resume,
@@ -347,7 +359,7 @@ function bareBackend(
 					client,
 					tuiMarker: deps.tuiMarker,
 				}),
-				railTools: railToolsFor(name, undefined, {
+				railTools: railToolsFor(name, () => deps.checkout.repoName, undefined, {
 					client,
 					place: deps.env.rex,
 				}),
@@ -391,9 +403,11 @@ export async function processBackendDeps(
 		| 'dbPath'
 	>,
 	options: {
+		config: Pick<ConfigRepository, 'current'>;
+		checkout: RepoOfProcess;
 		supervised?: boolean;
 		rail?: boolean;
-	} = {},
+	},
 ): Promise<BackendDeps> {
 	const own = await readBackendEnv(process.env);
 	const rexServer = options.rail
@@ -417,6 +431,8 @@ export async function processBackendDeps(
 					),
 		programStatus: daos.programStatus,
 		resume: {panes: new ResumePanes(daos), mirror: Boolean(options.rail)},
+		attachPartners: configuredAttachPartners(options.config),
+		checkout: options.checkout,
 		tmux: {
 			...(options.supervised
 				? {

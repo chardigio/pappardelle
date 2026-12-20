@@ -60,13 +60,8 @@ const SCRIPTS_DIR = scriptsDir;
 // part that names what went wrong.
 const IDE_ERROR_HEADER_CHARS = 40;
 
-import {
-	claimIssue,
-	getIssueCached,
-	getIssues,
-	searchAssignedIssues,
-} from './tracker.ts';
-import {initStateColorOverrides} from './state-color-override.ts';
+import type {IssueReads} from './tracker.ts';
+import type {IssueTrackerProvider} from './providers/types.ts';
 import {
 	filterByLabels,
 	filterByKeyPrefixes,
@@ -74,7 +69,6 @@ import {
 	sortIssuesByCreatedAt,
 	watchlistSourceId,
 } from './watchlist.ts';
-import {createIssueTracker, createVcsHost} from './providers/index.ts';
 import {WorkspaceStatuses} from './workspace-status.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
@@ -104,20 +98,15 @@ import {
 	type PendingSession,
 } from './session-routing.ts';
 import {
-	readConfig,
 	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
 	SOUS_CHEF_NAME,
-	getStateColors,
 	getBeadsPrefixes,
 	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
 	getTeamPrefix,
-	getRepoRoot,
-	getMainRepoRoot,
 	getSousChefKey,
 	getStatusNotifications,
-	getRepoName,
 	getKeybindings,
 	getResolvedWatchlists,
 	getAutoRemoveWhenDone,
@@ -177,9 +166,17 @@ import {
 	closeWithChildren,
 	type CloseRefusal,
 } from './close-children.ts';
-import {deinitSkipped, runCloseHooks, shouldAttach} from './close-space.ts';
 import {
-	readReportedConfig,
+	closeHooksDeps,
+	deinitSkipped,
+	runCloseHooks,
+	shouldAttach,
+} from './close-space.ts';
+import {useTuiServices} from './tui-services.tsx';
+import {stateColorsAtom, type ConfigSnapshot} from './config-repository.ts';
+import {useAtomValue} from 'jotai/react';
+import {
+	followConfigReports,
 	reportConfigEvent,
 	reportConfigLoad,
 	reportStartedWithInvalidConfig,
@@ -216,7 +213,6 @@ import type {
 	TerminalBackend,
 } from './backend-port.ts';
 import {
-	mainRepoRootIfKnown,
 	resolveSpaceLaunch,
 	spaceStartPolicies,
 	storedLaunchOf,
@@ -292,8 +288,8 @@ function firstFrom<T>(
 	};
 }
 
-function claimIssueInBackground(issueKey: string): void {
-	void claimIssue(issueKey).then(claimed => {
+function claimIssueInBackground(issues: IssueReads, issueKey: string): void {
+	void issues.claimIssue(issueKey).then(claimed => {
 		if (claimed) log.info(`Claimed ${issueKey} — removed from ready work`);
 	});
 }
@@ -306,8 +302,12 @@ const VIEW_SETTLE_MS = 400;
 /** A space the user asked to close, and its open children, which close with it. */
 type CloseTarget = {space: SpaceData; children: SpaceData[]};
 
-function closeSpaceProps({space, children}: CloseTarget): CloseSpacePopupProps {
+function closeSpaceProps(
+	{space, children}: CloseTarget,
+	tracker: IssueTrackerProvider,
+): CloseSpacePopupProps {
 	return {
+		tracker,
 		spaceName: space.name,
 		currentIssue: space.trackerIssue ?? space.linearIssue ?? null,
 		childSpaces: children.map(child => ({
@@ -326,9 +326,7 @@ interface AppProps {
 		registry: Promise<string[]>;
 		mainWorktree: ReturnType<typeof getMainWorktreeInfo>;
 	};
-	/** The config as it was when the TUI started. */
-	startupConfig: ConfigLoad;
-	/** Whether that config is on a format the TUI offers to rewrite. */
+	/** Whether the config the TUI started on is on a format it offers to rewrite. */
 	startupMigrationPlan: ConfigMigrationPlan;
 	firstRailPaint?: Promise<void>;
 	onFirstRailPaint?: () => void;
@@ -350,7 +348,6 @@ export default function App({
 	daos,
 	backend,
 	initialWorkspaces,
-	startupConfig,
 	startupMigrationPlan: plan,
 	firstRailPaint,
 	onFirstRailPaint,
@@ -362,6 +359,7 @@ export default function App({
 	updateCheckPromise,
 	statusReporter,
 }: AppProps) {
+	const {config: repository, checkout, providers, issues} = useTuiServices();
 	const {
 		registry,
 		claudeStatus,
@@ -376,20 +374,14 @@ export default function App({
 	const renderer = useRenderer();
 	const {stdout} = process;
 
-	const repoName = React.useMemo(() => {
-		try {
-			return getRepoName();
-		} catch {
-			return 'unknown';
-		}
-	}, []);
+	const {repoName, mainRoot} = checkout;
 	const savedProfileFor = React.useCallback(
 		(input: string, config: PappardelleConfig | null) => {
 			const key = resolveSpaceKey(
 				input,
 				config ? getTeamPrefix(config) : 'STA',
-				createIssueTracker().name,
-				config ? getBeadsPrefixes(config, readBeadsIssuePrefix()) : [],
+				providers.tracker.name,
+				config ? getBeadsPrefixes(config, readBeadsIssuePrefix(mainRoot)) : [],
 			);
 			return key ? spaceState.read(key)?.profile : undefined;
 		},
@@ -431,7 +423,7 @@ export default function App({
 	}, [firstRailPaint]);
 	// The config the new-space dialog was opened with; null while it is closed.
 	const [promptDialogConfig, setPromptDialogConfig] =
-		useState<ConfigLoad | null>(null);
+		useState<ConfigSnapshot | null>(null);
 	const showPromptDialog = promptDialogConfig !== null;
 	// Snapshotted at keypress like killDoneTargets below, so the 10s poll can't
 	// move the selection onto a different space while the confirm is open.
@@ -540,15 +532,23 @@ export default function App({
 	const ideLaunchCounter = useRef(0);
 	const openPRRequest = useRef(0);
 
+	useEffect(() => followConfigReports(repository), [repository]);
+	/** The config now, with the rail saying again whether it is invalid. */
+	const reportedConfigLoad = useCallback(() => {
+		const {load} = repository.current();
+		reportConfigLoad(load);
+		return load;
+	}, [repository]);
+
 	// Read once at startup. Used for keybindings, emoji lookup, etc.
 	const {configMemo, configLoad} = React.useMemo(() => {
-		reportConfigLoad(startupConfig);
-		if (startupConfig.kind === 'invalid') reportStartedWithInvalidConfig();
+		const {load} = repository.current();
+		if (load.kind === 'invalid') reportStartedWithInvalidConfig();
 		return {
-			configMemo: startupConfig.kind === 'valid' ? startupConfig.config : null,
-			configLoad: startupConfig,
+			configMemo: load.kind === 'valid' ? load.config : null,
+			configLoad: load,
 		};
-	}, [startupConfig]);
+	}, [repository]);
 
 	const railGrouped = isRailGroupedByStatus(configMemo);
 	const [stackedLayout, setStackedLayout] = useState(false);
@@ -575,12 +575,11 @@ export default function App({
 		[mainLabel],
 	);
 
-	// Install the user's issue-status color overrides before anything renders,
-	// so the ticket rail's first paint already uses them (STA-2070). A useMemo
-	// runs during App's own render, which precedes every SpaceListItem child.
-	React.useMemo(() => {
-		initStateColorOverrides(getStateColors(configMemo));
-	}, [configMemo]);
+	const stateColors = useAtomValue(stateColorsAtom);
+	const trackerStateColor = useCallback(
+		(stateName: string) => providers.tracker.getWorkflowStateColor(stateName),
+		[providers],
+	);
 
 	// Load custom keybindings from config (once at startup)
 	const keybindings = React.useMemo<KeybindingConfig[]>(() => {
@@ -774,10 +773,9 @@ export default function App({
 			readMainWorktree: firstFrom(early?.mainWorktree, getMainWorktreeInfo),
 			readDirty: isWorktreeDirty,
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
-			readPartnerAgents: () =>
-				partnerAgentRows(configMemo, mainRepoRootIfKnown() ?? null),
-			getCachedIssue: getIssueCached,
-			fetchIssues: getIssues,
+			readPartnerAgents: () => partnerAgentRows(configMemo, mainRoot),
+			getCachedIssue: key => providers.tracker.getIssueCached(key),
+			fetchIssues: async keys => issues.getIssues(keys),
 			async readEmoji(issueKey, cachedIssue) {
 				return resolveSpaceEmoji({
 					config: configMemo,
@@ -820,9 +818,8 @@ export default function App({
 	// prompt can offer completions without waiting on a scan of its own.
 	useEffect(() => {
 		if (loading || !backgroundReady) return;
-		const roots = skillRoots();
-		if (roots) void skillSnapshot.refresh(roots);
-	}, [loading, backgroundReady]);
+		void skillSnapshot.refresh(skillRoots(checkout.repoRoot));
+	}, [loading, backgroundReady, checkout]);
 
 	useEffect(
 		() =>
@@ -1352,7 +1349,7 @@ export default function App({
 				signal: target.signal,
 				label: viewerTitle(latestConfigLoad.current ?? configLoad),
 				async start() {
-					const load = await readReportedConfig();
+					const load = reportedConfigLoad();
 					latestConfigLoad.current = load;
 					started = load;
 					// A partner added to the config since the TUI started has no
@@ -1382,7 +1379,7 @@ export default function App({
 							target.worktreePath,
 							{
 								backend: backend.name,
-								mainRepoRoot: mainRepoRootIfKnown,
+								mainRepoRoot: () => mainRoot,
 								worktreePath: getWorktreePath,
 								states: spaceState,
 							},
@@ -1395,7 +1392,7 @@ export default function App({
 			return {
 				request,
 				async configuredSplits() {
-					const load = started ?? (await readConfig());
+					const load = started ?? repository.current().load;
 					return load.kind === 'valid'
 						? getCompanionSplits(
 								load.config,
@@ -1644,7 +1641,7 @@ export default function App({
 		const request = ++openPRRequest.current;
 		const generation = showHeaderMessage(`Opening PR for ${space.name}...`);
 		void openPR(space.name, {
-			provider: createVcsHost(),
+			provider: providers.vcs,
 			// link-pr appends, so the last link is the one recorded most recently.
 			linked: spaceState.read(space.name)?.prLinks?.at(-1),
 			isLatest: () => openPRRequest.current === request,
@@ -1678,6 +1675,7 @@ export default function App({
 		}
 
 		void openIssueForKey(space.name, {
+			tracker: providers.tracker,
 			popupAvailable: backend.layout.popupAvailable(),
 		}).then(result => {
 			setHeaderWithTimeout(result.message, 3000);
@@ -1715,6 +1713,7 @@ export default function App({
 			space.name,
 			worktreePath,
 			configMemo,
+			checkout,
 			space.trackerIssue?.title ?? space.linearIssue?.title,
 			profileName,
 		);
@@ -1936,7 +1935,7 @@ export default function App({
 
 		commandStarting.current = kb.name;
 		// Read fresh so profile vars edited since startup reach the command.
-		const load = await readReportedConfig();
+		const load = reportedConfigLoad();
 		commandStarting.current = null;
 		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(`${kb.name} not run: the config is invalid`, 4000);
@@ -1951,6 +1950,7 @@ export default function App({
 			space.name,
 			worktreePath,
 			load.kind === 'valid' ? load.config : null,
+			checkout,
 			space.trackerIssue?.title ?? space.linearIssue?.title,
 		);
 		const expandedCommand = expandTemplate(kb.run!, vars);
@@ -2019,17 +2019,21 @@ export default function App({
 			{
 				closeBeforeConfirm: true,
 				async onConfirm() {
-					const exitCode = await runConfigFix(reason, command =>
-						runCommandPopup(command, {
-							cwd: process.cwd(),
-							title: ' Fix pappardelle config ',
-						}),
+					const exitCode = await runConfigFix(
+						reason,
+						async command =>
+							runCommandPopup(command, {
+								cwd: process.cwd(),
+								title: ' Fix pappardelle config ',
+							}),
+						repository.current().layers,
 					);
 					if (exitCode !== 0) {
 						log.warn(`claude for the config fix exited with ${exitCode}`);
 					}
 
-					if (await dismissResolvedDeprecationWarnings()) {
+					const {layers} = await repository.refresh();
+					if (dismissResolvedDeprecationWarnings(layers)) {
 						dismissRecentErrors(entry => entry.message === warning);
 					}
 				},
@@ -2047,6 +2051,7 @@ export default function App({
 			approved,
 			agentSessions,
 			spaceState,
+			repository,
 		);
 		switch (outcome.kind) {
 			case 'rewritten': {
@@ -2161,7 +2166,10 @@ export default function App({
 			handleFocusAgent();
 		} else if (input === 'n') {
 			promptDialogOpening.current = true;
-			void readConfig().then(load => {
+			// After this key's commit, since the dialog opens in a flushSync of its own.
+			queueMicrotask(() => {
+				const snapshot = repository.current();
+				const {load} = snapshot;
 				// The new-space dialog picks a profile for every space, so it can't
 				// open without one. An invalid config is left to the dialog to report.
 				if (
@@ -2174,7 +2182,7 @@ export default function App({
 					);
 				} else {
 					const showInline = () => {
-						setPromptDialogConfig(load);
+						setPromptDialogConfig(snapshot);
 					};
 
 					// Committed before the gate opens, so the next key finds the dialog.
@@ -2184,7 +2192,9 @@ export default function App({
 								{
 									kind: 'prompt',
 									props: {
-										configLoad: load,
+										snapshot,
+										tracker: providers.tracker,
+										checkout,
 										savedProfileFor,
 										hasPopup: backend.layout.popupAvailable(),
 									},
@@ -2232,7 +2242,10 @@ export default function App({
 				};
 				if (mayCloseTarget(target)) {
 					showDialog(
-						{kind: 'close-space', props: closeSpaceProps(target)},
+						{
+							kind: 'close-space',
+							props: closeSpaceProps(target, providers.tracker),
+						},
 						{
 							onConfirm: async payload =>
 								handleDeleteSpace(target, payload?.choice),
@@ -2393,7 +2406,7 @@ export default function App({
 				async () => {
 					// Asks the tracker, so it waits until the pending row is up. The
 					// config is read now, as idow and the agent's launch read it.
-					const load = await readConfig();
+					const {load} = repository.current();
 					const decision = await decideOpen(
 						{
 							opener: {kind: 'user'},
@@ -2405,13 +2418,13 @@ export default function App({
 								load.kind === 'valid' &&
 								load.config.sous_chef?.enabled === true,
 						},
-						{daos, tracker: createIssueTracker(), git: runGit},
+						{daos, tracker: providers.tracker, git: runGit},
 					);
 					if (decision.kind === 'unreadable') throw decision.error;
 					if (decision.kind === 'refused')
 						throw new Error(describeOpenRefusal(decision.reason, pending.name));
 					if (pending.name && pending.inputIsIssueKey)
-						claimIssueInBackground(pending.name);
+						claimIssueInBackground(issues, pending.name);
 					log.info(`Starting idow for pending session: ${pending.name}`);
 					const idow = path.join(SCRIPTS_DIR, 'idow');
 					const idowArgs = buildNewSessionArgs(pending.idowArg, {
@@ -2421,8 +2434,8 @@ export default function App({
 						inputIsIssueKey: pending.inputIsIssueKey,
 					});
 					const result = await runProcess(idow, idowArgs, {
-						cwd: getRepoRoot(),
-						env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+						cwd: checkout.repoRoot,
+						env: buildSpawnEnv(checkout.repoRoot, mainRoot, backend.name),
 						detached: true,
 					});
 					if (!succeeded(result)) {
@@ -2437,7 +2450,8 @@ export default function App({
 					// Description routes only acquire an issue key once idow creates it.
 					const spaceKey =
 						pending.name || extractIssueKeyFromIdowOutput(result.stdout);
-					if (spaceKey && !pending.name) claimIssueInBackground(spaceKey);
+					if (spaceKey && !pending.name)
+						claimIssueInBackground(issues, spaceKey);
 					if (spaceKey) await registry.add(spaceKey);
 					if (
 						pending.agentProfileName &&
@@ -2509,7 +2523,7 @@ export default function App({
 			try {
 				// A space started now would stop at idow's config check, and its issue
 				// would not be picked up again until Pappardelle restarts.
-				const load = await readReportedConfig();
+				const load = reportedConfigLoad();
 				if (load.kind === 'invalid') return;
 
 				// Fetch the registered space set once per poll cycle; the
@@ -2525,7 +2539,10 @@ export default function App({
 						key_prefixes: watchPrefixes,
 					} = watchlist;
 
-					let issues = await searchAssignedIssues(assignee, statuses);
+					let issues = await providers.tracker.searchAssignedIssues(
+						assignee,
+						statuses,
+					);
 					pollAbort.signal.throwIfAborted();
 
 					// Restrict to configured issue-key prefixes (e.g. only STA-*).
@@ -2701,11 +2718,14 @@ export default function App({
 				return false;
 			}
 
-			const deinit = await runCloseHooks({
-				name: space.name,
-				worktreePath: space.worktreePath,
-				trackerIssue: space.trackerIssue ?? space.linearIssue,
-			});
+			const deinit = await runCloseHooks(
+				{
+					name: space.name,
+					worktreePath: space.worktreePath,
+					trackerIssue: space.trackerIssue ?? space.linearIssue,
+				},
+				closeHooksDeps(repository, checkout),
+			);
 			if (deinit.kind === 'failed') {
 				setHeaderWithTimeout(
 					`Deinit failed: ${deinit.failedCommand ?? 'unknown'} — deletion aborted`,
@@ -2867,7 +2887,7 @@ export default function App({
 		void (async () => {
 			// Nobody asked for these closes, so they wait for a config that can
 			// say which deinit commands to run.
-			const load = await readReportedConfig();
+			const load = reportedConfigLoad();
 			if (load.kind === 'invalid') return;
 			// A later refresh may have taken an issue out of its done state.
 			if (superseded) return;
@@ -2906,7 +2926,7 @@ export default function App({
 		}
 	}, [spaces, configMemo, deleteSpace, setHeaderWithTimeout]);
 
-	const vcs = useMemo(() => createVcsHost(), []);
+	const {vcs} = providers;
 	const hasRailTargets = spaces.some(
 		s =>
 			!s.isMainWorktree &&
@@ -3024,7 +3044,7 @@ export default function App({
 			return;
 		}
 
-		const load = await readReportedConfig();
+		const load = reportedConfigLoad();
 		if (load.kind === 'invalid') {
 			setHeaderWithTimeout(
 				`${space.name} not opened: the config is invalid`,
@@ -3040,8 +3060,8 @@ export default function App({
 		void runProcess(idow, idowArgs, {
 			detached: true,
 			output: 'ignore',
-			cwd: getRepoRoot(),
-			env: buildSpawnEnv(getRepoRoot(), getMainRepoRoot(), backend.name),
+			cwd: checkout.repoRoot,
+			env: buildSpawnEnv(checkout.repoRoot, mainRoot, backend.name),
 		}).then(result => {
 			if (neverStarted(result)) {
 				const error = new ProcessError(idow, idowArgs, result);
@@ -3068,7 +3088,7 @@ export default function App({
 		setPromptDialogConfig(null);
 
 		// Try to normalize as an issue identifier (supports bare numbers like '400')
-		const load = await readReportedConfig();
+		const load = reportedConfigLoad();
 		if (load.kind === 'invalid') {
 			const message = 'New space not created: the config is invalid';
 			setHeaderWithTimeout(message, 5000);
@@ -3084,8 +3104,10 @@ export default function App({
 			: normalizeIssueIdentifier(
 					input,
 					teamPrefix,
-					createIssueTracker().name,
-					config ? getBeadsPrefixes(config, await loadBeadsIssuePrefix()) : [],
+					providers.tracker.name,
+					config
+						? getBeadsPrefixes(config, await loadBeadsIssuePrefix(mainRoot))
+						: [],
 				);
 
 		// Route the session: always pass just the issue key (or description) to idow.
@@ -3110,11 +3132,7 @@ export default function App({
 	const writeIssueState = async (space: SpaceData, choice: StateChoice) => {
 		let written = false;
 		try {
-			written = await applyStateChoice(
-				createIssueTracker(),
-				space.name,
-				choice,
-			);
+			written = await applyStateChoice(providers.tracker, space.name, choice);
 		} catch (error) {
 			log.warn(
 				`Failed to set ${space.name}'s issue state`,
@@ -3505,6 +3523,8 @@ export default function App({
 				label={railLabel(row.space)}
 				isUnread={unread.names.has(row.space.name)}
 				place={row.kind === 'space' ? row.place : undefined}
+				stateColors={stateColors}
+				trackerStateColor={trackerStateColor}
 			/>
 		);
 
@@ -3641,7 +3661,9 @@ export default function App({
 				/>
 			) : promptDialogConfig ? (
 				<PromptDialog
-					configLoad={promptDialogConfig}
+					snapshot={promptDialogConfig}
+					tracker={providers.tracker}
+					checkout={checkout}
 					onSubmit={handleNewSession}
 					onCancel={() => setPromptDialogConfig(null)}
 					savedProfileFor={savedProfileFor}
@@ -3661,7 +3683,7 @@ export default function App({
 				/>
 			) : deleteTarget ? (
 				<CloseSpaceDialog
-					{...closeSpaceProps(deleteTarget)}
+					{...closeSpaceProps(deleteTarget, providers.tracker)}
 					area={{width: termDimensions.cols, height: dialogHeight}}
 					onConfirm={async choice => handleDeleteSpace(deleteTarget, choice)}
 					onCancel={() => setDeleteTarget(null)}

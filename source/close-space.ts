@@ -3,16 +3,13 @@
 // hooks for the same space.
 
 import {
-	getMainRepoRoot,
-	getRepoName,
-	getRepoRoot,
 	matchProfileByProject,
 	matchProfiles,
-	readConfig,
 	type CommandConfig,
-	type ConfigLoad,
 	type PappardelleConfig,
 } from './config.ts';
+import type {Checkout} from './space-target.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import type {TrackerIssue} from './providers/types.ts';
 import {
 	runPreWorkspaceDeinit,
@@ -79,7 +76,7 @@ export type ClosingSpace = {
 };
 
 export type CloseHooksDeps = {
-	readConfig: () => Promise<ConfigLoad>;
+	config: Pick<ConfigRepository, 'current'>;
 	runDeinit: (
 		commands: CommandConfig[],
 		worktreePath: string,
@@ -88,15 +85,20 @@ export type CloseHooksDeps = {
 	context: () => Omit<DeinitContext, 'issueKey'>;
 };
 
-export const defaultCloseHooksDeps: CloseHooksDeps = {
-	readConfig: async () => readConfig(),
-	runDeinit: runPreWorkspaceDeinit,
-	context: () => ({
-		repoRoot: getRepoRoot(),
-		mainRepoRoot: getMainRepoRoot(),
-		repoName: getRepoName(),
-	}),
-};
+export function closeHooksDeps(
+	config: Pick<ConfigRepository, 'current'>,
+	checkout: Checkout,
+): CloseHooksDeps {
+	return {
+		config,
+		runDeinit: runPreWorkspaceDeinit,
+		context: () => ({
+			repoRoot: checkout.repoRoot,
+			mainRepoRoot: checkout.mainRoot,
+			repoName: checkout.repoName,
+		}),
+	};
+}
 
 export type CloseHooksOutcome =
 	| {kind: 'ran'}
@@ -113,9 +115,9 @@ export function deinitSkipped(key: string): string {
  */
 export async function runCloseHooks(
 	space: ClosingSpace,
-	deps: CloseHooksDeps = defaultCloseHooksDeps,
+	deps: CloseHooksDeps,
 ): Promise<CloseHooksOutcome> {
-	const load = await deps.readConfig();
+	const {load} = deps.config.current();
 	if (load.kind === 'invalid')
 		return {kind: 'config-invalid', errors: load.errors};
 	if (load.kind === 'missing' || !space.worktreePath) return {kind: 'ran'};

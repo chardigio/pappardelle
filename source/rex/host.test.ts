@@ -101,6 +101,7 @@ async function rexBackendOn(
 ) {
 	return createBackend('rex', {
 		env: await readBackendEnv(envOverrides),
+		checkout: {repoName: 'repo'},
 		identities: {
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),

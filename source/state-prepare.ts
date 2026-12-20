@@ -1,7 +1,6 @@
 // What a process does before its first read of the state database.
 
 import {homedir} from 'node:os';
-import {getMainRepoRoot} from './config.ts';
 import {statusSocket} from './program-status-monitor.ts';
 import type {IdentityDefaults} from './space-identity.ts';
 import {findMainConfig} from './space-identity-sqlite.ts';
@@ -12,6 +11,7 @@ import {
 	stateDbPath,
 } from './state-db.ts';
 import {importJsonState} from './state-import.ts';
+import {mainRootOf, readCheckout} from './space-target.ts';
 
 /** Where a process keeps its state, for the stores and `prepareStateDb`. */
 export type StatePlace = {
@@ -36,7 +36,9 @@ export function placeOf(options: StatePlace): {
 		identity: {
 			home: options.home ?? homedir(),
 			socket: statusSocket(options.env),
-			mainRoot: options.mainRoot ?? getMainRepoRoot,
+			// Read when asked: most processes never seed main's identity.
+			mainRoot:
+				options.mainRoot ?? (() => mainRootOf(readCheckout(process.env))),
 		},
 	};
 }

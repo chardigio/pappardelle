@@ -1,7 +1,7 @@
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {getMainRepoRoot} from '../config.ts';
+import {mainRootOf, readCheckout} from '../space-target.ts';
 import {issueKeyPrefix} from '../issue-utils.ts';
 import {createLogger, dismissRecentErrors} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
@@ -257,7 +257,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 		execCli = runProcess,
 		sleepFn = Bun.sleep,
 		stateColorCache = new StateColorCache(),
-		resolveCwd = getMainRepoRoot,
+		resolveCwd = () => mainRootOf(readCheckout(process.env)),
 		now = Date.now,
 	}: BeadsProviderOptions = {}) {
 		this.execCli = execCli;

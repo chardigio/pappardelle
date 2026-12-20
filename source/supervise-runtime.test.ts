@@ -1,10 +1,15 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {connection, terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {publishSnapshot, snapshotOf} from '../test/helpers/program-status.ts';
-import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {
+	testState,
+	writeClaudeStatus,
+	testCheckout,
+} from '../test/helpers/state.ts';
 import {setTestEnv} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
@@ -21,7 +26,13 @@ import {sanitizedSideEnv} from './side-command.ts';
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
 	const state = await testState();
-	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(),
+		testCheckout(state.repo),
+	);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
 		const waiting = deps.waitForStatusChange(ms);
@@ -66,7 +77,13 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 	setTestEnv('HC_SOCKET', fake.socket);
 	const out: string[] = [];
 	const deps = {
-		...(await defaultSuperviseDeps(async raw => raw, 'herdr', state.daos)),
+		...(await defaultSuperviseDeps(
+			async raw => raw,
+			'herdr',
+			state.daos,
+			fixedConfig(),
+			testCheckout(state.repo),
+		)),
 		out(text: string) {
 			out.push(text);
 		},
@@ -205,6 +222,7 @@ test('a timer started under herdr reaches the same backend and core', async () =
 	const socket = path.join(tempDir('timer-core-'), 'core.sock');
 	const backend = createBackend('herdr', {
 		env: await readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
+		checkout: {repoName: 'repo'},
 		identities: {
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
@@ -236,6 +254,7 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 			TMUX_TMPDIR: '/run/tmux-dir',
 			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
 		}),
+		checkout: {repoName: 'repo'},
 		identities: {
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
@@ -267,7 +286,13 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 
 test('defaultSuperviseDeps refuses concurrent answers on one space and allows different spaces', async () => {
 	const state = await testState();
-	const deps = await defaultSuperviseDeps(async raw => raw, 'tmux', state.daos);
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(),
+		testCheckout(state.repo),
+	);
 	let entered!: () => void;
 	let release!: () => void;
 	const inside = new Promise<void>(resolve => {

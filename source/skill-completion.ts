@@ -10,7 +10,6 @@ import {
 	type FileHandle,
 } from 'node:fs/promises';
 import path from 'node:path';
-import {getRepoRoot} from './config.ts';
 import {readJsonFile} from './json-file.ts';
 import {typedText, type KeyPress} from './key-press.ts';
 import {runProcess, succeeded} from './subprocess.ts';
@@ -746,12 +745,8 @@ export function createSkillSnapshot(
 
 export const skillSnapshot = createSkillSnapshot();
 
-export function skillRoots(): SkillRoots | null {
-	try {
-		return {repoRoot: getRepoRoot(), homeDir: os.homedir()};
-	} catch {
-		return null;
-	}
+export function skillRoots(repoRoot: string): SkillRoots {
+	return {repoRoot, homeDir: os.homedir()};
 }
 
 /**

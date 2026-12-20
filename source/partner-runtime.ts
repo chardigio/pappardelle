@@ -15,7 +15,7 @@ import type {
 	SpaceRef,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {readConfig} from './config.ts';
+import type {ConfigRepository} from './config-repository.ts';
 import {
 	attachServerArgs,
 	attachTmuxBinary,
@@ -67,26 +67,11 @@ export const spawnAttachTmux: AttachTmux = attach => async (args, input) =>
 		),
 	);
 
-const CONFIG_TTL_MS = 1000;
-
-/**
- * The attach partners of the config on disk. A send reads the agent's screen
- * every 50 ms, so the config is read at most once a second.
- */
-export function configuredAttachPartners(now = Date.now): AttachLookup {
-	let read: {at: number; sessions: ReturnType<AttachLookup>} | undefined;
-	const load = async () => {
-		const config = await readConfig().catch(() => undefined);
-		return attachedPartnerSessions(
-			config?.kind === 'valid' ? config.config : null,
-		);
-	};
-
-	return async () => {
-		if (!read || now() - read.at > CONFIG_TTL_MS)
-			read = {at: now(), sessions: load()};
-		return read.sessions;
-	};
+/** The attach partners of the last good config. */
+export function configuredAttachPartners(
+	config: Pick<ConfigRepository, 'current'>,
+): AttachLookup {
+	return async () => attachedPartnerSessions(config.current().config);
 }
 
 const FACTS_FORMAT = [

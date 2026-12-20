@@ -1,8 +1,9 @@
 import {test, expect} from 'bun:test';
+import {configAt} from '../test/helpers/config-at.ts';
+import {providerSettings} from './config-repository.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {loadProviderConfigs} from './config.ts';
 
 function setupTempDir(files: Record<string, string>): {
 	dir: string;
@@ -44,10 +45,12 @@ profiles:
 `,
 	});
 	try {
-		const cfg = await loadProviderConfigs({
-			homeConfigDir: path.join(dir, 'home'),
-			projectDir: path.join(dir, 'project'),
-		});
+		const cfg = providerSettings(
+			await configAt({
+				homeConfigDir: path.join(dir, 'home'),
+				projectDir: path.join(dir, 'project'),
+			}),
+		);
 		expect(cfg.issue_tracker?.provider).toBe('jira');
 		expect(cfg.issue_tracker?.base_url).toBe('https://example.atlassian.net');
 		expect(cfg.vcs_host?.provider).toBe('gitlab');
@@ -76,10 +79,12 @@ issue_tracker:
 `,
 	});
 	try {
-		const cfg = await loadProviderConfigs({
-			homeConfigDir: path.join(dir, 'home'),
-			projectDir: path.join(dir, 'project'),
-		});
+		const cfg = providerSettings(
+			await configAt({
+				homeConfigDir: path.join(dir, 'home'),
+				projectDir: path.join(dir, 'project'),
+			}),
+		);
 		expect(cfg.issue_tracker?.provider).toBe('jira');
 		expect(cfg.issue_tracker?.base_url).toBe('https://project.atlassian.net');
 		expect(cfg.vcs_host?.provider).toBe('gitlab');
@@ -107,10 +112,12 @@ profiles:
 `,
 	});
 	try {
-		const cfg = await loadProviderConfigs({
-			homeConfigDir: path.join(dir, 'home'),
-			projectDir: path.join(dir, 'project'),
-		});
+		const cfg = providerSettings(
+			await configAt({
+				homeConfigDir: path.join(dir, 'home'),
+				projectDir: path.join(dir, 'project'),
+			}),
+		);
 		expect(cfg.issue_tracker?.provider).toBe('beads');
 		expect(cfg.vcs_host?.host).toBe('gitlab.example.com');
 		expect(cfg.layerErrors.length).toBe(1);
@@ -124,10 +131,12 @@ test('loadProviderConfigs returns empty when no layer exists', async () => {
 	const {dir, cleanup} = setupTempDir({});
 	try {
 		expect(
-			await loadProviderConfigs({
-				homeConfigDir: path.join(dir, 'home'),
-				projectDir: path.join(dir, 'project'),
-			}),
+			providerSettings(
+				await configAt({
+					homeConfigDir: path.join(dir, 'home'),
+					projectDir: path.join(dir, 'project'),
+				}),
+			),
 		).toStrictEqual({
 			issue_tracker: undefined,
 			vcs_host: undefined,

@@ -12,7 +12,7 @@ import {
 	readySession,
 	type HostHarness,
 } from '../test/helpers/host-contract.ts';
-import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {testTmuxSpaces, TEST_REPO} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
@@ -29,7 +29,6 @@ import {
 	MIN_MAIN_PANE,
 	splitSessionName,
 } from './companion-splits.ts';
-import {getRepoName} from './config.ts';
 import {showSpace} from './show-space.ts';
 import type {AppCli} from './herdr/app.ts';
 import {HERDR_GLANCE_INTERVAL_MS, herdrLayoutHost} from './herdr/herdr-host.ts';
@@ -94,6 +93,7 @@ async function herdrDeps(
 			HERDR_WORKSPACE_ID: 'ws1',
 			HC_TERMINAL_ID: 't1',
 		}),
+		checkout: {repoName: 'repo'},
 		identities: {
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
@@ -189,7 +189,7 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 	const key = 'HC-TMUX';
 	// No client found by an earlier test's show, which would skip the start.
 	clearCurrentlyViewingSpace();
-	const state = await testTmuxSpaces(getRepoName(), [key]);
+	const state = await testTmuxSpaces(TEST_REPO, [key]);
 	const calls: string[][] = [];
 	// Every session exists and both viewers have a client attached.
 	const run: AsyncTmuxRunner = answering(async args => {

@@ -24,7 +24,6 @@ import type {
 	StartPolicy,
 	Unavailable,
 } from '../backend-port.ts';
-import {getRepoName} from '../config.ts';
 import {createLogger} from '../logger.ts';
 import {legacyAgentSession, sessionNamesFor} from '../space-identity.ts';
 import {MAIN_WORKTREE_KEY} from '../space-utils.ts';
@@ -45,7 +44,7 @@ import {
 const log = createLogger('herdr-sessions');
 
 /** The terminal names a space's sessions go by, as tmux names its sessions. */
-export function sessionNames(issueKey: string, repoName = getRepoName()) {
+export function sessionNames(issueKey: string, repoName: string) {
 	const names = sessionNamesFor(issueKey, repoName);
 	return {...names, legacyAgent: legacyAgentSession(names.agent)};
 }

@@ -31,7 +31,8 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {getAgentProfile, loadConfigFromPaths} from '../source/config.ts';
+import {getAgentProfile} from '../source/config.ts';
+import {loadConfigAt} from '../test/helpers/config-at.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 
 requireTmuxGuard();
@@ -191,7 +192,7 @@ async function main(): Promise<number> {
 
 	header('2. getAgentProfile (the resolver the TUI calls)');
 
-	const config = await loadConfigFromPaths({
+	const config = await loadConfigAt({
 		homeConfigDir: homeDir,
 		projectDir,
 	});

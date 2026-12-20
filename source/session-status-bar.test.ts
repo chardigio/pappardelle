@@ -8,15 +8,14 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
 import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
-import {testTmuxState} from '../test/helpers/state.ts';
-import {getRepoName} from './config.ts';
+import {testTmuxState, TEST_REPO} from '../test/helpers/state.ts';
 
 // tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
 beforeAll(async () => {
 	await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
-		repo: getRepoName(),
+		repo: TEST_REPO,
 		spaces: ['BAR-1'],
 	});
 });
@@ -64,7 +63,7 @@ tmuxTest(
 			),
 		).toEqual({kind: 'started'});
 
-		const session = sessionNamesFor('BAR-1', getRepoName()).companion;
+		const session = sessionNamesFor('BAR-1', TEST_REPO).companion;
 		const status = spawnSync(
 			'tmux',
 			['-S', socket, 'show-options', '-t', `=${session}:`, '-v', 'status'],

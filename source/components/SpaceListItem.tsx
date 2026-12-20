@@ -5,7 +5,6 @@ import type {PipelineStatus, SpaceData} from '../types.ts';
 import {COLORS} from '../types.ts';
 import {programStatusDisplay} from '../program-status-display.ts';
 import {getMainWorktreeColor} from '../git-status.ts';
-import {getWorkflowStateColor} from '../tracker.ts';
 import {resolveStateColor} from '../state-color-override.ts';
 import {spaceAttention, type StationPlace} from '../rail-groups.ts';
 import {shouldShowLoadingTitle} from '../space-utils.ts';
@@ -47,6 +46,10 @@ interface Props {
 	/** The agent finished a turn the user hasn't looked at (an unread space). */
 	isUnread?: boolean;
 	place?: StationPlace;
+	/** The config's `state_colors:`, by status name. */
+	stateColors?: Readonly<Record<string, string>>;
+	/** The tracker's color for a workflow state, once it has read one. */
+	trackerStateColor?: (stateName: string) => string | null;
 	onSelect?: (name: string) => void;
 }
 
@@ -66,6 +69,8 @@ const PIPELINE_SINGLE: Record<
 	progressing_clean: {color: 'yellow', icon: '◔'}, // ◔
 };
 
+const noTrackerColor = () => null;
+
 function SpaceListItem({
 	space,
 	isSelected,
@@ -75,6 +80,8 @@ function SpaceListItem({
 	label,
 	isUnread = false,
 	place = ALONE,
+	stateColors,
+	trackerStateColor = noTrackerColor,
 	onSelect,
 }: Props) {
 	const handleClick = (event: MouseEvent) => {
@@ -227,14 +234,14 @@ function SpaceListItem({
 		if (space.isMainWorktree) {
 			return getMainWorktreeColor(
 				space.isDirty ?? false,
-				getWorkflowStateColor('In Progress') ?? 'gray',
-				getWorkflowStateColor('Done') ?? 'gray',
+				trackerStateColor('In Progress') ?? 'gray',
+				trackerStateColor('Done') ?? 'gray',
 			);
 		}
 
 		const state = space.linearIssue?.state;
 		if (!state) return undefined;
-		return resolveStateColor(state.name, state.color);
+		return resolveStateColor(state.name, state.color, stateColors);
 	};
 	const stateColor = getStateColor();
 

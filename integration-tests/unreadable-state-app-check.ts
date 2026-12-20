@@ -7,17 +7,17 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
-import {getRepoName, readConfig} from '../source/config.ts';
+import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {closeStateDb, stateDbPath} from '../source/state-db.ts';
-import {
-	createIssueTracker,
-	createVcsHost,
-	resetProviders,
-} from '../source/providers/index.ts';
 import {initTmuxState} from '../source/tmux.ts';
+import {
+	TuiServicesProvider,
+	type TuiServices,
+} from '../source/tui-services.tsx';
+import {fileTuiServices} from '../test/helpers/tui-services.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
 import {planConfigMigrations} from '../source/config-migration.ts';
@@ -27,6 +27,7 @@ import {planConfigMigrations} from '../source/config-migration.ts';
 // database can be read, without being started again.
 
 const harness = new StatusHarness();
+let services: TuiServices | undefined;
 const originalDirectory = process.cwd();
 const key = 'fixture-1';
 let view: Awaited<ReturnType<typeof render>> | undefined;
@@ -38,7 +39,8 @@ const frame = async () => {
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
-	const repo = getRepoName();
+	const checkout = requireCheckout(readCheckout(process.env));
+	const repo = checkout.repoName;
 	writeFileSync(
 		path.join(harness.root, '.pappardelle.yml'),
 		'version: 1\ndefault_profile: fixture\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\n',
@@ -56,13 +58,14 @@ try {
 	writeFileSync(dbPath, 'not a database '.repeat(600));
 	await prepareStateDb({stateDir});
 	const daos = createStateDaos({repo, stateDir});
-	initTmuxState(daos);
+	services = await fileTuiServices(daos.spaceState, checkout);
+	initTmuxState(daos, services.config, checkout);
 	const issue: TrackerIssue = {
 		identifier: key,
 		title: 'Unreadable state fixture',
 		state: {name: 'Open', type: 'unstarted', color: 'gray'},
 	};
-	const tracker = createIssueTracker({provider: 'beads'});
+	const {tracker, vcs} = services.providers;
 	tracker.getIssue = async candidate => (candidate === key ? issue : null);
 	tracker.getIssueCached = candidate => (candidate === key ? issue : null);
 	tracker.getIssues = async candidates =>
@@ -72,20 +75,27 @@ try {
 				candidate === key ? issue : null,
 			]),
 		);
-	const vcs = createVcsHost();
 	vcs.getBulkRailStatus = async () => new Map();
 	view = await render(
-		React.createElement(App, {
-			startupConfig: await readConfig(),
-			startupMigrationPlan: await planConfigMigrations(),
-			daos,
-			backend: createBackend('tmux', await processBackendDeps(daos)),
-			layout: null,
-			isStandalone: false,
-			commitSha: 'fixture',
-			installedVersion: null,
-			statusReporter: new StatusReporter(() => true),
-		}),
+		React.createElement(
+			TuiServicesProvider,
+			{services: services!},
+			React.createElement(App, {
+				startupMigrationPlan: planConfigMigrations(
+					services!.config.current().layers,
+				),
+				daos,
+				backend: createBackend(
+					'tmux',
+					await processBackendDeps(daos, {config: services!.config, checkout}),
+				),
+				layout: null,
+				isStandalone: false,
+				commitSha: 'fixture',
+				installedVersion: null,
+				statusReporter: new StatusReporter(() => true),
+			}),
+		),
 	);
 
 	const refreshFailed = () =>
@@ -117,7 +127,6 @@ try {
 	throw error;
 } finally {
 	view?.unmount();
-	resetProviders();
 	process.chdir(originalDirectory);
 	await harness.cleanup();
 }

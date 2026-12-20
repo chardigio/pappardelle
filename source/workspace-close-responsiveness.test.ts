@@ -57,7 +57,7 @@ import {QaSimulatorCleanup} from ${JSON.stringify(simulatorUrl)};
 await prepareStateDb({stateDir: process.env.CLOSE_STATE_DIR});
 const daos = createStateDaos({repo: 'fixture', stateDir: process.env.CLOSE_STATE_DIR});
 const {registry} = daos;
-initTmuxState(daos);
+initTmuxState(daos, undefined, {repoName: 'fixture', repoRoot: process.cwd(), mainRoot: process.cwd()});
 for (const key of ['A', 'B'])
   await daos.spaceIdentities.record(newSpaceIdentity({repo: 'fixture', key, worktreePath: '/w/' + key, socket: 'pappardelle_inner'}));
 await registry.add('A');

@@ -5,9 +5,9 @@ import path from 'node:path';
 import {test, expect} from 'bun:test';
 
 const here = import.meta.dir;
-// The popup child is a fresh Bun process. This runs one the same way, in a
-// repo configured for beads, and asks which tracker it ended up with.
-function trackerInFreshProcess(bootstrap: boolean): string {
+// Runs bootstrap in a fresh Bun process, as the CLI does, in a repo configured
+// for beads, and asks which tracker it built.
+function bootstrappedTracker(): string {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-repo-'));
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bootstrap-home-'));
 	try {
@@ -17,11 +17,14 @@ function trackerInFreshProcess(bootstrap: boolean): string {
 			'version: 1\nissue_tracker:\n  provider: beads\n',
 		);
 		const script = [
-			bootstrap
-				? `const {bootstrapRepo} = await import(${JSON.stringify(path.join(here, 'repo-bootstrap.ts'))}); await bootstrapRepo();`
-				: '',
-			`const {createIssueTracker} = await import(${JSON.stringify(path.join(here, 'providers', 'index.ts'))});`,
-			'console.log(createIssueTracker().name);',
+			`const {bootstrapRepo} = await import(${JSON.stringify(path.join(here, 'repo-bootstrap.ts'))});`,
+			`const {fileConfigSource, openConfig} = await import(${JSON.stringify(path.join(here, 'config-repository.ts'))});`,
+			`const {readCheckout, requireCheckout} = await import(${JSON.stringify(path.join(here, 'space-target.ts'))});`,
+			`const {configPathsOf} = await import(${JSON.stringify(path.join(here, 'config.ts'))});`,
+			'const lookup = readCheckout(process.env);',
+			'const config = await openConfig(fileConfigSource({paths: configPathsOf(lookup)}));',
+			'const {providers} = await bootstrapRepo(config, requireCheckout(lookup));',
+			'console.log(providers.tracker.name);',
 		].join('\n');
 		return execFileSync(
 			process.execPath,
@@ -38,7 +41,6 @@ function trackerInFreshProcess(bootstrap: boolean): string {
 	}
 }
 
-test('a fresh process picks up the repo configured tracker after bootstrap', () => {
-	expect(trackerInFreshProcess(false)).toBe('linear');
-	expect(trackerInFreshProcess(true)).toBe('beads');
+test('bootstrap builds the tracker the repo configures', () => {
+	expect(bootstrappedTracker()).toBe('beads');
 });

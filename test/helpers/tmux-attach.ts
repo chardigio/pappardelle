@@ -3,10 +3,15 @@ import {
 	LAST_RUN_UNREADABLE,
 	resolveSpaceLaunch,
 } from '../../source/agent-launch.ts';
-import type {ConfigLoad} from '../../source/config.ts';
+import {configPathsOf, type ConfigLoad} from '../../source/config.ts';
 import {agentFrameTitle} from '../../source/config-launch-flags.ts';
-import {readReportedConfig} from '../../source/config-report.ts';
+import {reportConfigLoad} from '../../source/config-report.ts';
+import {
+	fileConfigSource,
+	readConfigOnce,
+} from '../../source/config-repository.ts';
 import {showSpace} from '../../source/show-space.ts';
+import {readCheckout} from '../../source/space-target.ts';
 import {
 	agentStartPolicy,
 	companionStartPolicy,
@@ -54,7 +59,11 @@ export async function attachToSpace(
 			name,
 		),
 		async start() {
-			const load = await readReportedConfig();
+			// The config files as they are now, as the TUI's repository holds them.
+			const {load} = await readConfigOnce(
+				fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+			);
+			reportConfigLoad(load);
 			latestConfigLoad = load;
 			const launch = resolveSpaceLaunch(issueKey, issueTitle, load, stored());
 			return {

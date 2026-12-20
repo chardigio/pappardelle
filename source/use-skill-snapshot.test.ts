@@ -28,7 +28,7 @@ function deferred<T>() {
 async function mount(store: SkillSnapshot) {
 	const renders: string[] = [];
 	function View() {
-		const skills = useSkillSnapshot(store, roots);
+		const skills = useSkillSnapshot(roots, store);
 		const text = skills.map(entry => entry.name).join(',') || '(none)';
 		renders.push(text);
 		return React.createElement('text', {}, text);

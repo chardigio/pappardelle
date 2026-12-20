@@ -4,9 +4,11 @@ import {teardown} from '../test/helpers/teardown.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {readConfig, type PappardelleConfig} from './config.ts';
+import type {PappardelleConfig} from './config.ts';
+import {fileConfigSource, openConfig} from './config-repository.ts';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {
-	defaultCloseHooksDeps,
+	closeHooksDeps,
 	resolveDeinitCommands,
 	runCloseHooks,
 	shouldAttach,
@@ -58,7 +60,7 @@ test('runCloseHooks passes the space key and repo context to the hooks', async (
 	const result = await runCloseHooks(
 		{name: 'STA-1', worktreePath: '/wt/STA-1', trackerIssue: null},
 		{
-			readConfig: async () => ({kind: 'valid', config}),
+			config: fixedConfig(config),
 			async runDeinit(commands, worktreePath, context) {
 				calls.push({commands: names(commands), worktreePath, context});
 				return {success: false, failedCommand: 'global'};
@@ -106,11 +108,14 @@ agent_profiles:
 	);
 	const result = await runCloseHooks(
 		{name: 'STA-1', worktreePath: dir, trackerIssue: null},
-		{
-			...defaultCloseHooksDeps,
-			readConfig: () =>
-				readConfig({homeConfigDir: path.join(dir, 'home'), projectDir: dir}),
-		},
+		closeHooksDeps(
+			await openConfig(
+				fileConfigSource({
+					paths: {homeConfigDir: path.join(dir, 'home'), projectDir: dir},
+				}),
+			),
+			{repoName: 'repo', repoRoot: dir, mainRoot: dir},
+		),
 	);
 	expect(result.kind).toBe('config-invalid');
 	expect(

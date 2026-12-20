@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {fixedConfig} from './memory-config-source.ts';
 import os from 'node:os';
 import {isDeepStrictEqual} from '../../source/deep-equal.ts';
 import type {ClaudeSessionState} from '../../source/claude-status.ts';
@@ -18,10 +19,20 @@ import {
 	statusSocketPath,
 } from '../../source/state-db.ts';
 import {initTmuxState} from '../../source/tmux.ts';
+import type {PappardelleConfig} from '../../source/config.ts';
+import type {Checkout} from '../../source/space-target.ts';
 import {sendHookEvent, serveTestHub} from './status-daemon.ts';
 import {stateDirPrefix} from './temp-dir.ts';
 import {teardown, type Cleanup} from './teardown.ts';
 import {until} from './wait.ts';
+
+/** The repo a test's spaces belong to unless it names another. */
+export const TEST_REPO = 'repo';
+
+/** A checkout of `repoName` at the test's working directory. */
+export function testCheckout(repoName = TEST_REPO): Checkout {
+	return {repoName, repoRoot: process.cwd(), mainRoot: process.cwd()};
+}
 
 export type TestState = {
 	daos: StateDaos;
@@ -50,7 +61,7 @@ export async function testState(
 	} = {},
 ): Promise<TestState> {
 	const cleanup = options.cleanup ?? teardown;
-	const repo = options.repo ?? 'repo';
+	const repo = options.repo ?? TEST_REPO;
 	const stateDir =
 		options.stateDir ?? fs.realpathSync(fs.mkdtempSync(stateDirPrefix()));
 	fs.mkdirSync(stateDir, {recursive: true});
@@ -152,11 +163,14 @@ export async function writeClaudeStatus(
 }
 
 /** `testState`, also handed to tmux.ts for the functions that read stores. */
-export async function testTmuxState(
-	options: Parameters<typeof testState>[0] = {},
-): Promise<TestState> {
+export async function testTmuxState({
+	config = null,
+	...options
+}: Parameters<typeof testState>[0] & {
+	config?: PappardelleConfig | null;
+} = {}): Promise<TestState> {
 	const state = await testState(options);
-	initTmuxState(state.daos);
+	initTmuxState(state.daos, fixedConfig(config), testCheckout(state.repo));
 	return state;
 }
 

@@ -33,7 +33,6 @@ import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	getCompanionCommand,
 	getDangerouslySkipPermissions,
-	getMainRepoRoot,
 	resumeAgentProfile,
 	mainSessionName,
 	roleLaunch,
@@ -85,15 +84,6 @@ export const LAST_RUN_UNREADABLE: StartPolicy = {
 /** Whether an ensure left the program running, started now or before. */
 export function ensuredRunning(outcome: EnsureOutcome): boolean {
 	return outcome.kind === 'running' || outcome.kind === 'started';
-}
-
-/** A failure to find the main checkout must not stop a launch: the hook can still work it out. */
-export function mainRepoRootIfKnown(): string | undefined {
-	try {
-		return getMainRepoRoot();
-	} catch {
-		return undefined;
-	}
 }
 
 /** What a launch needs to know of the process preparing it. */

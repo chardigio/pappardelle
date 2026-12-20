@@ -94,13 +94,15 @@ export function presentPopup(
 	void renderTui(
 		<SizedPopupRoot spec={spec} actions={actions} output={terminal.output} />,
 		{
-			stdin: terminal.input,
-			stdout: terminal.output,
-			forwardEnvKeys: popupEnvKeys,
-			// Ctrl+C destroys only this renderer; it does not exit the rail process.
-			exitOnCtrlC: true,
-			exitSignals: [],
-			useMouse: false,
+			renderer: {
+				stdin: terminal.input,
+				stdout: terminal.output,
+				forwardEnvKeys: popupEnvKeys,
+				// Ctrl+C destroys only this renderer; it does not exit the rail process.
+				exitOnCtrlC: true,
+				exitSignals: [],
+				useMouse: false,
+			},
 		},
 	)
 		.then(view => {

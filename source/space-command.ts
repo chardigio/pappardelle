@@ -16,11 +16,8 @@ import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
 import {
 	checkAgentProfile,
 	DEFAULT_RESOLVED_AGENT_PROFILE,
-	getMainRepoRoot,
 	getNamedAgentProfile,
-	getRepoName,
 	getSpaceAgentProfile,
-	readConfig,
 	roleLaunch,
 	sousChefLaunch,
 	unknownAgentProfileMessage,
@@ -28,6 +25,7 @@ import {
 	type PappardelleConfig,
 } from './config.ts';
 import {inlineConfigErrors} from './config-errors.ts';
+import {currentConfig, type ConfigRepository} from './config-repository.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import type {PipelineStatus} from './providers/types.ts';
@@ -37,7 +35,8 @@ import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceState} from './space-state.ts';
 import {
 	callerSpace,
-	readCheckout,
+	mainRootOf,
+	repoNameOf,
 	type CheckoutLookup,
 } from './space-target.ts';
 import {compareSpaceNames, MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -500,9 +499,7 @@ async function target(
 		};
 	// A session started in a nested repo has a git dir that names that repo,
 	// so its own space's repo comes from its environment.
-	const repo =
-		deps.env['PAPPARDELLE_REPO']?.trim() ||
-		(checkout.kind === 'checkout' ? checkout.checkout.repoName : undefined);
+	const repo = deps.env['PAPPARDELLE_REPO']?.trim() || repoNameOf(checkout);
 	return repo === undefined
 		? {kind: 'not-in-a-repo'}
 		: {kind: 'space', key: caller.key, repo, typed: false};
@@ -623,13 +620,11 @@ async function runList(
 		return usage(deps, errorMessage(error));
 	}
 
-	const checkout = deps.checkout();
-	if (checkout.kind === 'not-in-a-repo') {
+	const repo = repoNameOf(deps.checkout());
+	if (repo === undefined) {
 		deps.err(NOT_IN_A_REPO);
 		return 1;
 	}
-
-	const {repoName: repo} = checkout.checkout;
 
 	let open: string[];
 	try {
@@ -710,21 +705,39 @@ export async function gitBranch(directory: string): Promise<string | null> {
 	}
 }
 
+/**
+ * The checkout for `--repo`, which idow passes from wherever it runs: only
+ * the main checkout has to be known, as PAPPARDELLE_MAIN_REPO_ROOT names it.
+ */
+function namedRepo(repoName: string, here: CheckoutLookup): CheckoutLookup {
+	const mainRoot =
+		process.env['PAPPARDELLE_MAIN_REPO_ROOT'] ||
+		(here.kind === 'not-in-a-repo' ? undefined : mainRootOf(here));
+	if (mainRoot === undefined) return {kind: 'not-in-a-repo'};
+	const repoRoot = here.kind === 'checkout' ? here.checkout.repoRoot : mainRoot;
+	return {kind: 'checkout', checkout: {repoName, repoRoot, mainRoot}};
+}
+
 export function defaultSpaceCommandDeps(options: {
 	/** The repo to answer for, in place of the one the checkout names. */
 	repo?: string;
 	resolveKey: (raw: string) => Promise<string>;
 	/** The configured backend, read only when a record needs it. */
 	backendName: () => Promise<TerminalBackendName>;
+	config: () => Promise<ConfigRepository>;
+	/** The checkout this process runs in. */
+	checkout: CheckoutLookup;
 }): SpaceCommandDeps {
-	const {repo, resolveKey, backendName} = options;
+	const {repo, resolveKey, backendName, config, checkout} = options;
+	const mainRoot =
+		checkout.kind === 'not-in-a-repo' ? undefined : mainRootOf(checkout);
 	const daos = stateDaosByRepo();
 	const backends = new Map<string, Promise<SpaceBackend>>();
 	let load: Promise<ConfigLoad> | undefined;
 	return {
 		async config() {
 			load ??= (async () => {
-				const read = await readConfig();
+				const {load: read} = await currentConfig(config);
 				if (read.kind === 'invalid')
 					console.error(
 						`.pappardelle.yml is invalid: ${inlineConfigErrors(read.errors)}`,
@@ -733,11 +746,7 @@ export function defaultSpaceCommandDeps(options: {
 			})();
 			return load;
 		},
-		checkout: () =>
-			readCheckout({
-				repoName: repo === undefined ? getRepoName : () => repo,
-				mainRoot: getMainRepoRoot,
-			}),
+		checkout: () => (repo === undefined ? checkout : namedRepo(repo, checkout)),
 		daos,
 		async backend(forRepo) {
 			const known = backends.get(forRepo);
@@ -745,7 +754,10 @@ export function defaultSpaceCommandDeps(options: {
 			const backend = (async () =>
 				createBackend(
 					await backendName(),
-					await processBackendDeps(daos(forRepo)),
+					await processBackendDeps(daos(forRepo), {
+						config: await config(),
+						checkout: {repoName: forRepo, mainRoot},
+					}),
 				))();
 			backends.set(forRepo, backend);
 			return backend;

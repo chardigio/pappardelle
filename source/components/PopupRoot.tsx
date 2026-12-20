@@ -106,7 +106,9 @@ export default function PopupRoot({spec, actions, width, height}: Props) {
 			case 'prompt': {
 				return (
 					<PromptDialog
-						configLoad={spec.props.configLoad}
+						snapshot={spec.props.snapshot}
+						tracker={spec.props.tracker}
+						checkout={spec.props.checkout}
 						onSubmit={(
 							prompt,
 							profileName,

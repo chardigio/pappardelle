@@ -2,7 +2,6 @@
 // the monitor that keeps the pane's records, and the records' upkeep as
 // panes are rearranged and closed.
 
-import {getRepoName} from './config.ts';
 import type {CompanionSplit} from './companion-splits.ts';
 import {createLogger} from './logger.ts';
 import type {ResumePane, ResumeRecord} from './program-resume.ts';
@@ -221,7 +220,7 @@ export class ResumePanes {
 	 */
 	monitorPipeArgs(
 		issueKey: string,
-		repoName: string | undefined,
+		repoName: string,
 		target: string,
 		launch: PaneLaunch,
 	): string[] {
@@ -231,7 +230,7 @@ export class ResumePanes {
 			'-t',
 			target,
 			resumeMonitorCommand({
-				repo: repoName ?? getRepoName(),
+				repo: repoName,
 				key: issueKey,
 				launch,
 				dbPath: this.daos.dbPath,

@@ -14,13 +14,22 @@ import {
 import {
 	checkAgentProfile,
 	getDefaultHomeConfigDir,
-	loadConfigFromPaths,
-	readConfig,
-	resolveBackend,
 	resumeAgentProfile,
+	configPathsOf,
 	unknownAgentProfileMessage,
 	type ConfigPaths,
 } from './config.ts';
+import {readCheckout, type CheckoutLookup} from './space-target.ts';
+import {
+	currentConfig,
+	fileConfigSource,
+	openConfig,
+	requireConfig,
+	resolveBackend,
+	type ConfigRepository,
+	type ConfigSnapshot,
+	readConfigOnce,
+} from './config-repository.ts';
 import {chosenBackendName} from './backend.ts';
 import {cliExitCode} from './cli-exit.ts';
 import {formatConfigErrors} from './config-errors.ts';
@@ -35,6 +44,25 @@ type Verb = (args: string[]) => number | Promise<number>;
 async function preparedDaos(repo: string): Promise<StateDaos> {
 	await prepareStateDb();
 	return createStateDaos({repo});
+}
+
+/** The config of the checkout idow runs for, read once. */
+async function idowConfig(paths: ConfigPaths): Promise<ConfigSnapshot> {
+	return readConfigOnce(fileConfigSource({paths}));
+}
+
+let checkoutHere: CheckoutLookup | undefined;
+function lookupHere(): CheckoutLookup {
+	checkoutHere ??= readCheckout(process.env);
+	return checkoutHere;
+}
+
+let openedConfig: Promise<ConfigRepository> | undefined;
+async function repoConfig(): Promise<ConfigRepository> {
+	openedConfig ??= openConfig(
+		fileConfigSource({paths: configPathsOf(lookupHere())}),
+	);
+	return openedConfig;
 }
 
 function usage(message: string): number {
@@ -240,9 +268,13 @@ const verbs: Record<string, Verb> = {
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
 				repo,
+				checkout: lookupHere(),
 				resolveKey: async key => key,
 				backendName: async () =>
-					chosenBackendName(await resolveBackend(process.env)),
+					chosenBackendName(
+						resolveBackend(process.env, await currentConfig(repoConfig)),
+					),
+				config: repoConfig,
 			}),
 		);
 	},
@@ -259,7 +291,7 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'check-agent-profile needs --project-root <dir>, --main-root <dir> and one agent profile name',
 			);
-		const config = await loadConfigFromPaths(paths);
+		const config = requireConfig(await idowConfig(paths));
 		const check = checkAgentProfile(config, name);
 		if (check.kind === 'known') return 0;
 		console.error(unknownAgentProfileMessage(name, check.names));
@@ -287,7 +319,7 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'resume-agent-profile needs --project-root <dir>, --main-root <dir>, --repo <name>, --profile <name> and one space key',
 			);
-		const config = await loadConfigFromPaths(paths);
+		const config = requireConfig(await idowConfig(paths));
 		const daos = await preparedDaos(repo);
 		const lastRun = lastRunAgentProfile(key, daos);
 		if (lastRun.kind === 'unreadable') throw lastRun.error;
@@ -317,7 +349,7 @@ const verbs: Record<string, Verb> = {
 			return usage(
 				'check-config needs --project-root <dir> and --main-root <dir>',
 			);
-		const load = await readConfig(paths);
+		const {load} = await idowConfig(paths);
 		if (load.kind !== 'invalid') return 0;
 		console.error(`Error: ${formatConfigErrors(load.errors)}`);
 		return 1;
@@ -332,7 +364,9 @@ const verbs: Record<string, Verb> = {
 		const {paths, positionals} = idowConfigPaths(args);
 		if (!paths || positionals.length > 0)
 			return usage('backend needs --project-root <dir> and --main-root <dir>');
-		console.log(chosenBackendName(await resolveBackend(process.env, paths)));
+		console.log(
+			chosenBackendName(resolveBackend(process.env, await idowConfig(paths))),
+		);
 		return 0;
 	},
 

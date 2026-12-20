@@ -2,6 +2,7 @@ import {createElement, useEffect, type ReactNode} from 'react';
 import {deliverHeldKeysAtOnce} from './lone-escape.ts';
 import {isInTmux} from './tmux.ts';
 import TuiErrorBoundary from './components/TuiErrorBoundary.tsx';
+import {TuiServicesProvider, type TuiServices} from './tui-services.tsx';
 import {
 	createCliRenderer,
 	parseKeypress,
@@ -65,9 +66,18 @@ export function commitEachKey(renderer: CliRenderer): void {
  */
 export async function renderTui(
 	node: ReactNode,
-	options: CliRendererConfig = {},
-	onFailedViewClose?: (renderer: CliRenderer) => void,
-	ready: Promise<void> = Promise.resolve(),
+	{
+		renderer: options = {},
+		services,
+		onFailedViewClose,
+		ready = Promise.resolve(),
+	}: {
+		renderer?: CliRendererConfig;
+		/** Given to every component under the root; a popup that reads none passes none. */
+		services?: TuiServices;
+		onFailedViewClose?: (renderer: CliRenderer) => void;
+		ready?: Promise<void>;
+	} = {},
 ) {
 	// The renderer reads input as soon as it exists, before the tree has
 	// mounted anything that listens for keys. Keys typed in that time are kept
@@ -125,7 +135,13 @@ export async function renderTui(
 			createElement(
 				Mounted,
 				{onMounted},
-				createElement(TuiErrorBoundary, {onClose}, next),
+				createElement(
+					TuiErrorBoundary,
+					{onClose},
+					services
+						? createElement(TuiServicesProvider, {services}, next)
+						: next,
+				),
 			),
 		);
 	rerender(node);

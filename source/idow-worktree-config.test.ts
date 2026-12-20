@@ -1,4 +1,5 @@
 import {Database} from 'bun:sqlite';
+import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {type ExecException, execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import fs from 'node:fs';
@@ -8,7 +9,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {until} from '../test/helpers/wait.ts';
 import {stringify} from 'yaml';
-import {repoNameFromGitCommonDir} from './config.ts';
+import {readCheckout, requireCheckout} from './space-target.ts';
 import {newSpaceIdentity, protectedSessionNames} from './space-identity.ts';
 import {createStateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
@@ -181,13 +182,15 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		'other',
 		other,
 	]);
-	const repo = repoNameFromGitCommonDir(
-		execFileSync(
-			'git',
-			['rev-parse', '--path-format=absolute', '--git-common-dir'],
-			{cwd: other, encoding: 'utf8'},
-		).trim(),
+	const checkout = requireCheckout(
+		readCheckout({}, flags =>
+			execFileSync('git', ['rev-parse', ...flags], {
+				cwd: other,
+				encoding: 'utf8',
+			}).trim(),
+		),
 	);
+	const repo = checkout.repoName;
 	const stateDir = path.join(fixture.home, '.pappardelle');
 	const place = {stateDir, home: fixture.home, mainRoot: () => fixture.main};
 	await prepareStateDb(place);
@@ -196,7 +199,7 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		daos.disconnectStatusDaemon();
 		await closeStateDb(stateDbPath(stateDir));
 	});
-	initTmuxState(daos);
+	initTmuxState(daos, fixedConfig(), checkout);
 	const owned = protectedSessionNames(daos.registry, daos.spaceIdentities);
 	if (owned.kind !== 'names') {
 		expect.unreachable(`the reap would be skipped: ${JSON.stringify(owned)}`);

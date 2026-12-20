@@ -1,4 +1,7 @@
+import path from 'node:path';
+import {NotInGitRepoError} from './config-errors.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
+import {runProcessSync, succeeded} from './subprocess.ts';
 
 export class NoTargetSpaceError extends Error {
 	constructor() {
@@ -24,26 +27,93 @@ export async function resolveTargetSpace(options: {
 	return own;
 }
 
-/** A git checkout: the repo it belongs to and the root of its main checkout. */
-export type Checkout = {repoName: string; mainRoot: string};
+/**
+ * A git checkout: the root of its working tree, which inside a linked
+ * worktree is the worktree itself, the root of its main checkout, and the
+ * name of the repo they belong to.
+ */
+export type Checkout = {repoName: string; repoRoot: string; mainRoot: string};
 
+/** Where the process runs: a checkout, a bare repository, which has no working tree, or outside git. */
 export type CheckoutLookup =
 	| {kind: 'checkout'; checkout: Checkout}
+	| {kind: 'bare'; repoName: string; mainRoot: string}
 	| {kind: 'not-in-a-repo'};
 
-/** The checkout the process runs in, from readers that throw outside one. */
-export function readCheckout(read: {
-	repoName: () => string;
-	mainRoot: () => string;
-}): CheckoutLookup {
-	try {
-		return {
-			kind: 'checkout',
-			checkout: {repoName: read.repoName(), mainRoot: read.mainRoot()},
-		};
-	} catch {
-		return {kind: 'not-in-a-repo'};
+/** What `git rev-parse` prints for these flags here, or null when it fails. */
+export type GitRevParse = (flags: string[]) => string | null;
+
+const gitRevParse: GitRevParse = flags => {
+	const result = runProcessSync('git', ['rev-parse', ...flags]);
+	return succeeded(result) ? result.stdout.trim() : null;
+};
+
+/**
+ * The checkout the process runs in, read once at start-up. The repo is named
+ * after the directory holding its `.git`, which a linked worktree shares with
+ * its main checkout.
+ */
+export function readCheckout(
+	env: NodeJS.ProcessEnv,
+	revParse: GitRevParse = gitRevParse,
+): CheckoutLookup {
+	const absolute = ['--path-format=absolute', '--git-common-dir'];
+	// One git process answers both in a working tree; a bare repository fails
+	// --show-toplevel, so it is asked again for the common directory alone.
+	const [commonDir, repoRoot] = (
+		revParse([...absolute, '--show-toplevel']) ??
+		revParse(absolute) ??
+		''
+	).split('\n');
+	if (!commonDir) return {kind: 'not-in-a-repo'};
+	const gitDir = commonDir.replace(/\/+$/, '');
+	const repoName = path.basename(path.dirname(gitDir));
+	// Set by whoever created this workspace, so a worktree session is told its
+	// main checkout.
+	const mainRoot = env['PAPPARDELLE_MAIN_REPO_ROOT'] || path.dirname(gitDir);
+	return repoRoot
+		? {kind: 'checkout', checkout: {repoName, repoRoot, mainRoot}}
+		: {kind: 'bare', repoName, mainRoot};
+}
+
+/** The repo's name, which a bare repository has too. */
+export function repoNameOf(lookup: CheckoutLookup): string | undefined {
+	switch (lookup.kind) {
+		case 'checkout': {
+			return lookup.checkout.repoName;
+		}
+
+		case 'bare': {
+			return lookup.repoName;
+		}
+
+		case 'not-in-a-repo': {
+			return undefined;
+		}
 	}
+}
+
+/** The main checkout's root, which a bare repository has too. Throws outside git. */
+export function mainRootOf(lookup: CheckoutLookup): string {
+	switch (lookup.kind) {
+		case 'checkout': {
+			return lookup.checkout.mainRoot;
+		}
+
+		case 'bare': {
+			return lookup.mainRoot;
+		}
+
+		case 'not-in-a-repo': {
+			throw new NotInGitRepoError();
+		}
+	}
+}
+
+/** The checkout, for what can't run outside one. */
+export function requireCheckout(lookup: CheckoutLookup): Checkout {
+	if (lookup.kind !== 'checkout') throw new NotInGitRepoError();
+	return lookup.checkout;
 }
 
 export type CallerSpace =
@@ -68,7 +138,7 @@ export async function callerSpace(options: {
 }): Promise<CallerSpace> {
 	const own = options.env['PAPPARDELLE_SPACE']?.trim();
 	if (own) return {kind: 'env', key: own};
-	if (options.checkout.kind === 'not-in-a-repo') return {kind: 'none'};
+	if (options.checkout.kind !== 'checkout') return {kind: 'none'};
 	const {checkout} = options.checkout;
 	const found = await options.identities(checkout.repoName).atPath(options.cwd);
 	return found.kind === 'identity'
