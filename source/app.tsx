@@ -309,11 +309,6 @@ function claimIssueInBackground(issues: IssueReads, issueKey: string): void {
 const VIEW_SETTLE_MS = 400;
 const CONFIG_RELOADED_MS = 2000;
 
-/** An invalid config with no last good one says nothing about which partners exist. */
-function agentsKnown({config, load}: ConfigSnapshot): boolean {
-	return config !== null || load.kind !== 'invalid';
-}
-
 /** A space the user asked to close, and its open children, which close with it. */
 type CloseTarget = {space: SpaceData; children: SpaceData[]};
 
@@ -557,6 +552,10 @@ export default function App({
 
 	// The last config that loaded: an invalid edit leaves the rail as it was.
 	const {config: configMemo} = useAtomValue(configSnapshotAtom);
+	// A config that reads as missing for a moment, or invalid from the start,
+	// says nothing about which partners exist, so they keep the last one.
+	const partnerConfig = useRef(configMemo);
+	if (configMemo) partnerConfig.current = configMemo;
 	useEffect(() => {
 		let previous = repository.current();
 		return repository.observe(next => {
@@ -794,11 +793,12 @@ export default function App({
 			statusKey: async key => claudeStatus.readableKey(repoName, key),
 			readPartnerAgents() {
 				const read = readStations(daos);
+				const config = partnerConfig.current;
 				return partnerAgentRows(
-					configMemo,
+					config,
 					mainRoot,
-					read.kind === 'stations' && agentsKnown(repository.current())
-						? heldPartners(configMemo, read.stations)
+					config && read.kind === 'stations'
+						? heldPartners(config, read.stations)
 						: [],
 				);
 			},
@@ -2985,9 +2985,8 @@ export default function App({
 			repository.current().config,
 		);
 		const reconcile = async () => {
-			const snapshot = repository.current();
-			if (!agentsKnown(snapshot)) return;
-			const {config} = snapshot;
+			const {config} = repository.current();
+			if (!config) return;
 			// A partner's sessions are found by these names, before anything
 			// about it can be shown or started.
 			await recordPartnerIdentities(daos.spaceIdentities, config, {

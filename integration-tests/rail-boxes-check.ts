@@ -299,6 +299,35 @@ try {
 			lines.some(line => line.includes('ops +2')) &&
 			!lines.some(line => line.includes('removed')),
 	);
+	writeFileSync(
+		path.join(harness.root, '.pappardelle.yml'),
+		withAgents(ops) + 'profiles: [\n',
+	);
+	await services!.config.refresh();
+	await expectFrame('an invalid edit keeps the partner rows', lines =>
+		lines.some(line => line.includes('ops +2')),
+	);
+	rmSync(path.join(harness.root, '.pappardelle.yml'));
+	await services!.config.refresh();
+	await expectFrame(
+		'a config that reads as missing keeps the partner rows',
+		lines =>
+			lines.some(line => line.includes('ops +2')) &&
+			!lines.some(line => line.includes('removed')),
+	);
+	services!.config.watch();
+	writeFileSync(
+		path.join(harness.root, '.pappardelle.yml'),
+		withAgents(ops + qa),
+	);
+	await expectFrame(
+		'a saved edit reaches the rail through the watch, with no refresh',
+		lines => lines.some(line => / qa\b/.test(line)),
+	);
+	writeFileSync(path.join(harness.root, '.pappardelle.yml'), withAgents(ops));
+	await expectFrame('the watch takes the partner out again', lines =>
+		lines.every(line => !/ qa\b/.test(line)),
+	);
 
 	// A station taller than half the rows the boxes share scrolls inside the
 	// workspace box, so the rail box keeps its rows.
@@ -339,6 +368,7 @@ try {
 	console.error(view?.lastFrame());
 	throw error;
 } finally {
+	services?.config.close();
 	view?.unmount();
 	process.chdir(originalDirectory);
 	await harness.cleanup();
