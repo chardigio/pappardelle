@@ -21,7 +21,6 @@ export async function bootstrapRepo(
 	config: ConfigRepository,
 	checkout: Checkout,
 ): Promise<{
-	repoName: string;
 	daos: StateDaos;
 	providers: Providers;
 	issues: IssueReads;
@@ -74,7 +73,6 @@ export async function bootstrapRepo(
 	}
 
 	return {
-		repoName,
 		daos,
 		providers,
 		issues: new IssueReads(providers.tracker, daos.spaceState),

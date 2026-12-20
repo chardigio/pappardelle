@@ -101,7 +101,13 @@ export class PartnerReconciler {
 				name,
 				this.deps.home,
 			);
-			if (before === after || !(await this.deps.agentRunning(name))) continue;
+			if (before === after) continue;
+			// An attach partner's viewer follows its target whether or not that
+			// session is up yet.
+			const attach = Boolean(
+				previous.agents?.[name]?.attach ?? next.agents?.[name]?.attach,
+			);
+			if (!attach && !(await this.deps.agentRunning(name))) continue;
 			log.info(`Restarting partner ${name}: its launch changed`);
 			await this.deps.closeSessions(name);
 			await this.deps.startSessions(name);

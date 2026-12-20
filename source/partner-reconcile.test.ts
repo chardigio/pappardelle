@@ -114,6 +114,30 @@ test('a removed attach partner loses the viewer Pappardelle ran for it', async (
 	expect([...k.sessions]).toEqual([]);
 });
 
+test('an attach partner pointed at a session not up yet is shown again', async () => {
+	const {daos} = await testState();
+	const k = kitchen(
+		daos,
+		withAgents({trot: {attach: {socket: 'trot', session: 'old'}}}),
+		[],
+	);
+	await k.reconciler.reconcile(
+		withAgents({trot: {attach: {socket: 'trot', session: 'new'}}}),
+	);
+	expect(k.starts).toEqual(['trot']);
+});
+
+test('an attach partner switched to a launch is started in its place', async () => {
+	const {daos} = await testState();
+	const k = kitchen(
+		daos,
+		withAgents({trot: {attach: {socket: 'trot', session: 'trot'}}}),
+		[],
+	);
+	await k.reconciler.reconcile(withAgents({trot: {}}));
+	expect(k.starts).toEqual(['trot']);
+});
+
 test('an invalid edit read as the same config changes nothing', async () => {
 	const {daos} = await testState();
 	const config = withAgents({bot: {}});

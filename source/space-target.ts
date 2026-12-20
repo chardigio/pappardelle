@@ -68,12 +68,18 @@ export function readCheckout(
 	if (!commonDir) return {kind: 'not-in-a-repo'};
 	const gitDir = commonDir.replace(/\/+$/, '');
 	const repoName = path.basename(path.dirname(gitDir));
-	// Set by whoever created this workspace, so a worktree session is told its
-	// main checkout.
-	const mainRoot = env['PAPPARDELLE_MAIN_REPO_ROOT'] || path.dirname(gitDir);
+	const mainRoot = namedMainRoot(env) ?? path.dirname(gitDir);
 	return repoRoot
 		? {kind: 'checkout', checkout: {repoName, repoRoot, mainRoot}}
 		: {kind: 'bare', repoName, mainRoot};
+}
+
+/**
+ * The main checkout whoever created this workspace named, so a worktree
+ * session, or idow running from anywhere, is told it.
+ */
+export function namedMainRoot(env: NodeJS.ProcessEnv): string | undefined {
+	return env['PAPPARDELLE_MAIN_REPO_ROOT'] || undefined;
 }
 
 /** The repo's name, which a bare repository has too. */

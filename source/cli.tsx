@@ -295,6 +295,7 @@ async function main(): Promise<number> {
 			process.argv.slice(3),
 			defaultSpaceCommandDeps({
 				checkout: lookup,
+				env: process.env,
 				resolveKey,
 				backendName: async () =>
 					chosenBackendName(

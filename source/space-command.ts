@@ -36,6 +36,7 @@ import type {SpaceState} from './space-state.ts';
 import {
 	callerSpace,
 	mainRootOf,
+	namedMainRoot,
 	repoNameOf,
 	type CheckoutLookup,
 } from './space-target.ts';
@@ -706,9 +707,13 @@ export async function gitBranch(directory: string): Promise<string | null> {
  * The checkout for `--repo`, which idow passes from wherever it runs: only
  * the main checkout has to be known, as PAPPARDELLE_MAIN_REPO_ROOT names it.
  */
-function namedRepo(repoName: string, here: CheckoutLookup): CheckoutLookup {
+function namedRepo(
+	repoName: string,
+	here: CheckoutLookup,
+	env: NodeJS.ProcessEnv,
+): CheckoutLookup {
 	const mainRoot =
-		process.env['PAPPARDELLE_MAIN_REPO_ROOT'] ||
+		namedMainRoot(env) ??
 		(here.kind === 'not-in-a-repo' ? undefined : mainRootOf(here));
 	if (mainRoot === undefined) return {kind: 'not-in-a-repo'};
 	const repoRoot = here.kind === 'checkout' ? here.checkout.repoRoot : mainRoot;
@@ -724,8 +729,9 @@ export function defaultSpaceCommandDeps(options: {
 	config: () => Promise<ConfigRepository>;
 	/** The checkout this process runs in. */
 	checkout: CheckoutLookup;
+	env: NodeJS.ProcessEnv;
 }): SpaceCommandDeps {
-	const {repo, resolveKey, backendName, config, checkout} = options;
+	const {repo, resolveKey, backendName, config, checkout, env} = options;
 	const mainRoot =
 		checkout.kind === 'not-in-a-repo' ? undefined : mainRootOf(checkout);
 	const daos = stateDaosByRepo();
@@ -743,7 +749,8 @@ export function defaultSpaceCommandDeps(options: {
 			})();
 			return load;
 		},
-		checkout: () => (repo === undefined ? checkout : namedRepo(repo, checkout)),
+		checkout: () =>
+			repo === undefined ? checkout : namedRepo(repo, checkout, env),
 		daos,
 		async backend(forRepo) {
 			const known = backends.get(forRepo);

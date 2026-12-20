@@ -6,7 +6,7 @@ import {
 	readConfigOnce,
 } from '../../source/config-repository.ts';
 
-/** The config files at `paths` (this repo's when absent), read once. */
+/** The config files at `paths` (the home layer alone when absent), read once. */
 export async function configAt(paths?: ConfigPaths): Promise<ConfigSnapshot> {
 	return readConfigOnce(fileConfigSource({paths}));
 }

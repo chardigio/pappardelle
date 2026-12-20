@@ -254,10 +254,6 @@ function loadOf({scope, layers}: ConfigRead): ConfigLoad {
 	}
 }
 
-/**
- * The config files at `paths`, or, with none given, of the repository this
- * process runs in, resolved at each read.
- */
 /** The config files at `paths`, the home layer alone when there are none (outside a checkout). */
 export function fileConfigSource(options: {
 	paths: ConfigPaths | undefined;
@@ -302,8 +298,6 @@ function candidatePaths(paths: ConfigPaths | undefined): string[] {
 		]),
 	];
 }
-
-// ---- Views of a snapshot ----
 
 /** The config, or the error readers that can't run without one have always thrown. */
 export function requireConfig(snapshot: ConfigSnapshot): PappardelleConfig {

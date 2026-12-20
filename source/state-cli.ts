@@ -269,6 +269,7 @@ const verbs: Record<string, Verb> = {
 			defaultSpaceCommandDeps({
 				repo,
 				checkout: lookupHere(),
+				env: process.env,
 				resolveKey: async key => key,
 				backendName: async () =>
 					chosenBackendName(

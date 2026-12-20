@@ -181,7 +181,7 @@ import {
 } from './config-repository.ts';
 import {reloadOutcome} from './config-reload.ts';
 import {PartnerReconciler} from './partner-reconcile.ts';
-import {isShellCommand} from './agent-state.ts';
+import {agentRuns, isShellCommand} from './agent-state.ts';
 import {useAtomValue} from 'jotai/react';
 import {
 	followConfigReports,
@@ -308,6 +308,11 @@ function claimIssueInBackground(issues: IssueReads, issueKey: string): void {
 // past an unread space leaves it unread.
 const VIEW_SETTLE_MS = 400;
 const CONFIG_RELOADED_MS = 2000;
+
+/** An invalid config with no last good one says nothing about which partners exist. */
+function agentsKnown({config, load}: ConfigSnapshot): boolean {
+	return config !== null || load.kind !== 'invalid';
+}
 
 /** A space the user asked to close, and its open children, which close with it. */
 type CloseTarget = {space: SpaceData; children: SpaceData[]};
@@ -792,7 +797,7 @@ export default function App({
 				return partnerAgentRows(
 					configMemo,
 					mainRoot,
-					read.kind === 'stations'
+					read.kind === 'stations' && agentsKnown(repository.current())
 						? heldPartners(configMemo, read.stations)
 						: [],
 				);
@@ -2949,12 +2954,13 @@ export default function App({
 						key,
 					});
 					if (lookup.kind !== 'agent') return false;
-					const {exited, reported, currentCommand} = lookup.facts;
+					const {facts} = lookup;
+					// A shell in front means the agent is gone, mark or no mark.
 					return (
-						!exited &&
-						!reported?.exited &&
-						currentCommand !== null &&
-						!isShellCommand(currentCommand)
+						agentRuns(facts) &&
+						!facts.reported?.exited &&
+						facts.currentCommand !== null &&
+						!isShellCommand(facts.currentCommand)
 					);
 				},
 				closeSessions: async key => partnerSessions.current.close(key),
@@ -2979,7 +2985,9 @@ export default function App({
 			repository.current().config,
 		);
 		const reconcile = async () => {
-			const {config} = repository.current();
+			const snapshot = repository.current();
+			if (!agentsKnown(snapshot)) return;
+			const {config} = snapshot;
 			// A partner's sessions are found by these names, before anything
 			// about it can be shown or started.
 			await recordPartnerIdentities(daos.spaceIdentities, config, {
@@ -2990,8 +2998,10 @@ export default function App({
 			await reconciler.reconcile(config);
 		};
 
+		// One at a time, so a run that read an older config never lands last.
+		let running = Promise.resolve();
 		const follow = () => {
-			reconcile().catch((error: unknown) => {
+			running = running.then(reconcile).catch((error: unknown) => {
 				log.error(
 					'Could not bring the partner agents in step with the config',
 					error instanceof Error ? error : undefined,
