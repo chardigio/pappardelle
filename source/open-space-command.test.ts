@@ -991,7 +991,7 @@ test('isLinearIssueUrl matches uppercase Linear issue URLs the way idow does', (
 test('CLI refuses unknown subcommands and unconfirmed descriptions off a terminal without running idow', async () => {
 	const f = await fixture();
 	for (const args of [
-		['config', 'validate'],
+		['settings', 'validate'],
 		['list'],
 		['https://linear.app/team/issue/ste-99/fix-auth'],
 		[' https://linear.app/team/issue/STE-99/fix-auth'],

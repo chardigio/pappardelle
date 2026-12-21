@@ -13,6 +13,9 @@ export const CLI_HELP = `
     $ pappardelle space list [--json]
     $ pappardelle agent-profile list [--json]
     $ pappardelle agent-profile flags <partner>
+    $ pappardelle config check [--json]
+    $ pappardelle partner add <name> --layer local|project --description=<text> ...
+    $ pappardelle partner remove <name>
     $ pappardelle read <issue-key> [--turns N] [--json]
     $ pappardelle companion <command...>
     $ pappardelle update [--restart-tuis | --no-restart-tuis]
@@ -54,6 +57,11 @@ export const CLI_HELP = `
     agent-profile list
                      The agent profiles a space can be opened on with
                      --agent-profile (--json with the files defining each)
+    config check     Whether the config loads, and each config file's state
+                     (--json). Exits 1 when it is invalid
+    partner add|remove
+                     Add, replace or remove a partner agent under agents:.
+                     See pappardelle partner --help
     read <key>       Print the last turns of a space's conversation
                      (--turns N, default 5; --json)
     screen|state|wait|answer <key>
@@ -178,6 +186,52 @@ export const SPACE_HELP = `
 	     last record and runtimeUnavailable saying why; for a key the
 	     registry lacks, nothing is printed, since only the runtime can tell
 	     whether that space is starting
+`;
+
+export const CONFIG_USAGE = 'Usage: pappardelle config check [--json]';
+
+export const CONFIG_HELP = `
+	Usage
+	  $ pappardelle config check [--json]
+
+	check: whether the config loads. Prints each config file (home, project,
+	local) as present, missing or unreadable, then the config's validation
+	errors, or that it is valid. Exits 1 when the config is invalid.
+
+	Options
+	  --json  {config: valid|missing|invalid, errors, layers: [{label, path, state}]}
+`;
+
+export const PARTNER_USAGE =
+	'Usage: pappardelle partner add <name> --layer local|project --description=<text> [--agent-profile=<name>] [--emoji=<e>] [--initialization-command=<text> | --attach-socket=<s> --attach-session=<s> [--attach-tmux=<path>] [--attach-resize]]\n       pappardelle partner remove <name>';
+
+export const PARTNER_HELP = `
+	Usage
+	  $ pappardelle partner add <name> --layer local|project --description=<text> [options]
+	  $ pappardelle partner remove <name>
+
+	add: writes the partner's whole entry under agents: in the main checkout's
+	.pappardelle.local.yml (local) or .pappardelle.yml (project), replacing one
+	of that name there. Refused when another config file defines the name, or
+	when the config would not load; nothing is written then. A running TUI
+	starts a new launched partner at once, and starts one fresh when its
+	initialization_command changes.
+
+	remove: takes the partner out of the main checkout's config files. A
+	running TUI closes it, or keeps it until its last child space closes.
+
+	Options (add)
+	  --layer                   local or project
+	  --description             its role, one line, at most 120 characters
+	  --agent-profile           the agent profile it launches on
+	  --emoji                   shown left of its status icon
+	  --initialization-command  its first prompt, run on its first launch only
+	  --attach-socket           an attach partner's tmux -L name, or -S path
+	  --attach-session          an attach partner's tmux session
+	  --attach-tmux             the tmux binary that runs that server
+	  --attach-resize           let the viewer size the session's window
+
+	Pass text as --flag=value so a value starting with - stays a value.
 `;
 
 export const AGENT_PROFILE_USAGE =

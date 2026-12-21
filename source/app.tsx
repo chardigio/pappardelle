@@ -260,6 +260,7 @@ import {
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
+import {partnerStartTarget, type StartTarget} from './start-target.ts';
 import {
 	type RailStatusPatch,
 	findSpaceTranscript,
@@ -1372,15 +1373,9 @@ export default function App({
 	]);
 
 	const showRequest = useCallback(
-		(target: {
-			key: string;
-			issueTitle: string | undefined;
-			worktreePath: string | undefined;
-			label: string | undefined;
-			/** A partner row: one not in `agents:` now starts nothing. */
-			partner: boolean;
-			signal: AbortSignal;
-		}): {
+		(
+			target: StartTarget & {signal: AbortSignal},
+		): {
 			request: ShowRequest;
 			/** The splits the space's companion starts with, read only when it was never seeded. */
 			configuredSplits: () => Promise<ResolvedCompanionSplit[] | undefined>;
@@ -1577,16 +1572,10 @@ export default function App({
 	 * they are not running, without showing it.
 	 */
 	const startSessions = useCallback(
-		async (space: SpaceData) => {
-			const ref = {repo: repoName, key: space.name};
+		async (target: StartTarget) => {
+			const ref = {repo: repoName, key: target.key};
 			const {request, configuredSplits} = showRequest({
-				key: space.name,
-				issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
-				worktreePath: space.isMainWorktree
-					? (space.worktreePath ?? undefined)
-					: undefined,
-				label: railLabel(space),
-				partner: space.isPartnerAgent === true,
+				...target,
 				signal: new AbortController().signal,
 			});
 			const start = await request.start();
@@ -1596,7 +1585,7 @@ export default function App({
 				: null;
 			for (const outcome of [agent, companion])
 				if (outcome?.kind === 'failed' || outcome?.kind === 'unavailable')
-					log.warn(`Could not start ${space.name}: ${outcome.reason}`);
+					log.warn(`Could not start ${target.key}: ${outcome.reason}`);
 			const seeded = await seedCompanionSplits(
 				backend.runtime.companionPanes,
 				ref,
@@ -1604,10 +1593,10 @@ export default function App({
 			);
 			if (seeded.kind === 'unavailable' || seeded.kind === 'incomplete')
 				log.warn(
-					`Companion splits of ${space.name} not all started; tried again when shown: ${seeded.reason}`,
+					`Companion splits of ${target.key} not all started; tried again when shown: ${seeded.reason}`,
 				);
 		},
-		[backend.runtime, repoName, showRequest, railLabel],
+		[backend.runtime, repoName, showRequest],
 	);
 
 	useEffect(() => {
@@ -1645,7 +1634,15 @@ export default function App({
 			);
 			for (const space of due) {
 				log.info(`Starting ${space.name} again after its programs restarted`);
-				await startSessions(space);
+				await startSessions({
+					key: space.name,
+					issueTitle: space.trackerIssue?.title ?? space.linearIssue?.title,
+					worktreePath: space.isMainWorktree
+						? (space.worktreePath ?? undefined)
+						: undefined,
+					label: railLabel(space),
+					partner: space.isPartnerAgent === true,
+				});
 			}
 		})().catch((error: unknown) => {
 			log.error(
@@ -2970,13 +2967,20 @@ export default function App({
 				},
 				closeSessions: async key => partnerSessions.current.close(key),
 				async startSessions(key) {
-					const partner = spacesRef.current.find(
-						space => space.isPartnerAgent && space.name === key,
-					);
-					if (!partner) return;
-					await partnerSessions.current.start(partner);
-					if (selectedSpaceNameRef.current === key)
+					// The selected row starts as it is shown; starting it here as well
+					// would race that start for the same tmux session.
+					if (selectedSpaceNameRef.current === key) {
 						setAttachmentRevision(revision => revision + 1);
+						return;
+					}
+
+					await partnerSessions.current.start(partnerStartTarget(key));
+				},
+				async forgetConversation(key) {
+					await Promise.all([
+						daos.agentSessions.clear(key),
+						daos.resumeRecords.remove(key),
+					]);
 				},
 				raise: line => partnerLog.notice(line),
 				dismiss(line) {

@@ -189,17 +189,19 @@ function unusable(...lines: string[]): CliExit {
 	return new CliExit(lines.join('\n'), 1);
 }
 
+function notInRepo(): CliExit {
+	return unusable(
+		'\x1b[31mError: pappardelle must be run from within a git repository.\x1b[0m',
+		'\x1b[33mPlease navigate to a git repository and try again.\x1b[0m',
+	);
+}
+
 /** Ends the CLI with 1, saying why, unless the repo has a config Pappardelle can run on. */
 async function requireUsableConfig(
 	repoConfig: OpenConfig,
 	lookup: CheckoutLookup,
 ): Promise<Checkout> {
-	if (lookup.kind !== 'checkout') {
-		throw unusable(
-			'\x1b[31mError: pappardelle must be run from within a git repository.\x1b[0m',
-			'\x1b[33mPlease navigate to a git repository and try again.\x1b[0m',
-		);
-	}
+	if (lookup.kind !== 'checkout') throw notInRepo();
 
 	if (!configExists(await currentConfig(repoConfig))) {
 		throw unusable(
@@ -258,7 +260,11 @@ async function main(): Promise<number> {
 	// Hooks and config resolve from the repo root the way they do in the TUI,
 	// which runs from the main checkout, not from the worktree being closed.
 	let lookup = readCheckout(process.env);
-	if (process.argv[2] === 'close' && lookup.kind !== 'not-in-a-repo') {
+	// A partner's entry goes in the main checkout's files, the ones the TUI reads.
+	if (
+		(process.argv[2] === 'close' || process.argv[2] === 'partner') &&
+		lookup.kind !== 'not-in-a-repo'
+	) {
 		process.chdir(mainRootOf(lookup));
 		lookup = readCheckout(process.env);
 	}
@@ -314,6 +320,36 @@ async function main(): Promise<number> {
 			process.argv.slice(3),
 			defaultAgentProfileCommandDeps(repoConfig),
 		);
+	}
+
+	// Dispatched before parseCli for the same reasons as `space`, and with no
+	// backend: they only read and write the config files.
+	if (process.argv[2] === 'config') {
+		const {runConfigCommand} = await import('./config-check-command.ts');
+		return runConfigCommand(process.argv.slice(3), {
+			snapshot: async () => currentConfig(repoConfig),
+			out: text => console.log(text),
+			err: text => console.error(text),
+		});
+	}
+
+	if (process.argv[2] === 'partner') {
+		if (lookup.kind === 'not-in-a-repo') throw notInRepo();
+		const [{runPartnerCommand}, {writeConfigFilesAtomically}] =
+			await Promise.all([
+				import('./partner-command.ts'),
+				import('./config-write.ts'),
+			]);
+		return runPartnerCommand(process.argv.slice(3), {
+			async read() {
+				const repository = await repoConfig();
+				return repository.refresh();
+			},
+			mainRoot: mainRootOf(lookup),
+			write: writeConfigFilesAtomically,
+			out: text => console.log(text),
+			err: text => console.error(text),
+		});
 	}
 
 	// Dispatched before parseCli, which would read the wrapped command's flags

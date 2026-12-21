@@ -18,9 +18,14 @@ const withAgents = (
 	});
 
 /** A reconciler over `daos` whose sessions are a set the test can read. */
-function kitchen(daos: StateDaos, config: PappardelleConfig, up: string[]) {
+function kitchen(
+	daos: StateDaos,
+	config: PappardelleConfig | null,
+	up: string[],
+) {
 	const sessions = new Set(up);
 	const starts: string[] = [];
+	const forgot: string[] = [];
 	const lines: string[] = [];
 	const added: string[] = [];
 	const reconciler = new PartnerReconciler(
@@ -35,6 +40,9 @@ function kitchen(daos: StateDaos, config: PappardelleConfig, up: string[]) {
 				starts.push(key);
 				sessions.add(key);
 			},
+			async forgetConversation(key) {
+				forgot.push(key);
+			},
 			raise(line) {
 				lines.push(line);
 			},
@@ -48,7 +56,7 @@ function kitchen(daos: StateDaos, config: PappardelleConfig, up: string[]) {
 		},
 		config,
 	);
-	return {reconciler, sessions, starts, lines, added};
+	return {reconciler, sessions, starts, forgot, lines, added};
 }
 
 test('a partner taken out of agents: closes', async () => {
@@ -161,4 +169,59 @@ test('re-adding a held partner takes its removed line down and has it shown agai
 	expect(k.lines).toEqual([]);
 	expect(k.added).toEqual(['bot']);
 	expect([...k.sessions]).toEqual(['bot']);
+});
+
+test('a launched partner added to agents: starts at once', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({other: {}}), []);
+	await k.reconciler.reconcile(withAgents({other: {}, bot: {}}));
+	expect(k.starts).toEqual(['bot']);
+});
+
+test('an attach partner added to agents: starts nothing, since something else runs it', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({}), []);
+	await k.reconciler.reconcile(
+		withAgents({trot: {attach: {socket: 'trot', session: 'trot'}}}),
+	);
+	expect(k.added).toEqual(['trot']);
+	expect(k.starts).toEqual([]);
+});
+
+test('the config the TUI started with starts no partner: they start when shown', async () => {
+	const {daos} = await testState();
+	const config = withAgents({bot: {}});
+	const k = kitchen(daos, config, []);
+	await k.reconciler.reconcile(config);
+	expect(k.starts).toEqual([]);
+});
+
+test('a config that loads after an invalid start starts no partner', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, null, []);
+	await k.reconciler.reconcile(withAgents({bot: {}}));
+	expect(k.starts).toEqual([]);
+	expect(k.forgot).toEqual([]);
+});
+
+test('a new first prompt starts a running partner fresh, once, even with its launch changed too', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {initialization_command: 'old'}}), [
+		'bot',
+	]);
+	await k.reconciler.reconcile(
+		withAgents({bot: {initialization_command: 'new', agent_profile: 'agy'}}),
+	);
+	expect(k.forgot).toEqual(['bot']);
+	expect(k.starts).toEqual(['bot']);
+});
+
+test('a new first prompt leaves a stopped partner down, to start fresh when next started', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), []);
+	await k.reconciler.reconcile(
+		withAgents({bot: {initialization_command: 'hello'}}),
+	);
+	expect(k.forgot).toEqual(['bot']);
+	expect(k.starts).toEqual([]);
 });

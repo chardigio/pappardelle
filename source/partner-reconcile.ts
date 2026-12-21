@@ -15,6 +15,8 @@ export type PartnerReconcileDeps = {
 	agentRunning: (key: string) => Promise<boolean>;
 	closeSessions: (key: string) => Promise<void>;
 	startSessions: (key: string) => Promise<void>;
+	/** Drop the partner's recorded conversation, so its next start is fresh and runs its first prompt. */
+	forgetConversation: (key: string) => Promise<void>;
 	/** A line for the rail, and taking one down once it is no longer true. */
 	raise: (line: string) => void;
 	dismiss: (line: string) => void;
@@ -45,7 +47,10 @@ export class PartnerReconciler {
 
 	/**
 	 * Close the partners taken out of `agents:` once no child holds them,
-	 * restart the running ones whose launch changed, and say when one is held.
+	 * start the launched ones added to it, restart the running ones whose
+	 * launch changed, start a running one fresh whose first prompt changed
+	 * (a stopped one starts fresh when next started), and say
+	 * when one is held.
 	 * Calls run one after another, each against the config the last one left.
 	 */
 	async reconcile(config: PappardelleConfig | null): Promise<void> {
@@ -86,9 +91,36 @@ export class PartnerReconciler {
 			if (wasHeld.has(name)) this.deps.raise(closedLine(name));
 		}
 
+		// The first config the TUI reads adds nothing: its partners start when shown.
 		if (!previous || !next) return;
 		for (const name of configured) {
-			if (!previous.agents?.[name]) continue;
+			const agent = next.agents?.[name];
+			const was = previous.agents?.[name];
+			if (!was) {
+				if (!agent?.attach) {
+					log.info(`Starting partner ${name}: it was added to agents:`);
+					await this.deps.startSessions(name);
+				}
+
+				continue;
+			}
+
+			if (
+				!agent?.attach &&
+				!was.attach &&
+				agent?.initialization_command !== was.initialization_command
+			) {
+				const running = await this.deps.agentRunning(name);
+				if (running) await this.deps.closeSessions(name);
+				await this.deps.forgetConversation(name);
+				if (running) {
+					log.info(`Starting partner ${name} fresh: its first prompt changed`);
+					await this.deps.startSessions(name);
+				}
+
+				continue;
+			}
+
 			const before = partnerLaunchKey(
 				previous,
 				this.deps.repoName,
@@ -104,9 +136,7 @@ export class PartnerReconciler {
 			if (before === after) continue;
 			// An attach partner's viewer follows its target whether or not that
 			// session is up yet.
-			const attach = Boolean(
-				previous.agents?.[name]?.attach ?? next.agents?.[name]?.attach,
-			);
+			const attach = Boolean(was.attach ?? agent?.attach);
 			if (!attach && !(await this.deps.agentRunning(name))) continue;
 			log.info(`Restarting partner ${name}: its launch changed`);
 			await this.deps.closeSessions(name);

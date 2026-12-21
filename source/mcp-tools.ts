@@ -21,6 +21,8 @@ export type McpTool = {
 	destructive: boolean;
 	inputSchema: z.ZodRawShape;
 	toCli: (input: Record<string, unknown>, context?: ToolContext) => CliCall;
+	/** Offered only to the sous-chef: the main checkout's agent in sous-chef mode. */
+	audience?: 'sous-chef';
 };
 
 function defineTool<Shape extends z.ZodRawShape>(tool: {
@@ -28,6 +30,7 @@ function defineTool<Shape extends z.ZodRawShape>(tool: {
 	description: string;
 	readOnly?: boolean;
 	destructive?: boolean;
+	audience?: 'sous-chef';
 	inputSchema: Shape;
 	toCli: (input: z.infer<z.ZodObject<Shape>>, context?: ToolContext) => CliCall;
 }): McpTool {
@@ -126,6 +129,9 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_open',
 	'space_line_cook',
 	'agent_profiles_list',
+	'config_check',
+	'partner_add',
+	'partner_remove',
 	'space_close',
 	'tui_panes',
 	'tui_focus_log',
@@ -753,6 +759,113 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['agent-profile', 'list', '--json']}),
+	}),
+	defineTool({
+		name: 'config_check',
+		description:
+			"Whether Pappardelle's config loads: each config file (home, project, local) as present, missing or unreadable, and the config's validation errors. Call it after editing a config file",
+		readOnly: true,
+		inputSchema: {},
+		toCli: () => ({args: ['config', 'check', '--json']}),
+	}),
+	defineTool({
+		name: 'partner_add',
+		description:
+			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once, and starts one fresh, without its conversation, when its initialization_command changes. Then call config_check, and space_open with the name and wait",
+		audience: 'sous-chef',
+		inputSchema: {
+			name: z
+				.string()
+				.describe(
+					'Lowercase letters, digits, - or _, starting with a letter; not main',
+				),
+			layer: z
+				.enum(['local', 'project'])
+				.describe(
+					'local: .pappardelle.local.yml, personal. project: .pappardelle.yml, shared with the team',
+				),
+			description: z
+				.string()
+				.describe(
+					'Its role, one line of at most 120 characters. The sous-chef routes work by it and the partner reads it as its role',
+				),
+			agent_profile: z
+				.string()
+				.optional()
+				.describe(
+					'An agent profile from agent_profiles_list; default: the top-level agent_profile',
+				),
+			initialization_command: z
+				.string()
+				.optional()
+				.describe(
+					'Its first prompt, one line, sent on its first launch only. Not for an attach partner',
+				),
+			emoji: z.string().optional().describe('Shown left of its status icon'),
+			attach: z
+				.object({
+					socket: z
+						.string()
+						.describe('The tmux -L name, or a socket path for -S'),
+					session: z.string(),
+					tmux: z
+						.string()
+						.optional()
+						.describe('The tmux binary that runs that server'),
+					resize: z
+						.boolean()
+						.optional()
+						.describe("Let the viewer size the session's window"),
+				})
+				.optional()
+				.describe(
+					'For a session something else keeps running on its own tmux server; Pappardelle only shows it',
+				),
+		},
+		toCli: ({
+			name,
+			layer,
+			description,
+			agent_profile,
+			initialization_command,
+			emoji,
+			attach,
+		}) => ({
+			args: [
+				'partner',
+				'add',
+				`--layer=${layer}`,
+				`--description=${description}`,
+				...(agent_profile === undefined
+					? []
+					: [`--agent-profile=${agent_profile}`]),
+				...(initialization_command === undefined
+					? []
+					: [`--initialization-command=${initialization_command}`]),
+				...(emoji === undefined ? [] : [`--emoji=${emoji}`]),
+				...(attach
+					? [
+							`--attach-socket=${attach.socket}`,
+							`--attach-session=${attach.session}`,
+							...(attach.tmux === undefined
+								? []
+								: [`--attach-tmux=${attach.tmux}`]),
+							...(attach.resize ? ['--attach-resize'] : []),
+						]
+					: []),
+				'--',
+				name,
+			],
+		}),
+	}),
+	defineTool({
+		name: 'partner_remove',
+		description:
+			"Take a partner agent out of agents: in the main checkout's config files, on the chef's word. A running TUI closes it, or keeps it until its last child space closes. One defined only in the home config is refused",
+		destructive: true,
+		audience: 'sous-chef',
+		inputSchema: {name: z.string().describe("The partner's name")},
+		toCli: ({name}) => ({args: ['partner', 'remove', '--', name]}),
 	}),
 	defineTool({
 		name: 'space_close',

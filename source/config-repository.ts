@@ -231,7 +231,7 @@ function snapshotOf(
 }
 
 /** Only a missing config falls back to the built-in defaults: an invalid one would replace the settings the user wrote. */
-function loadOf({scope, layers}: ConfigRead): ConfigLoad {
+export function loadOf({scope, layers}: ConfigRead): ConfigLoad {
 	if (scope.kind === 'home-only') return {kind: 'missing'};
 	const errors = layerErrors(layers);
 	if (errors.length > 0) return {kind: 'invalid', errors};

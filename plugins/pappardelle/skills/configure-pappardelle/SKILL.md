@@ -385,7 +385,7 @@ Rules to apply when editing:
 - **Launched**: `agent_profile` (optional, falls back to the top-level `agent_profile`) and `initialization_command` (optional, first launch only). It runs in the main repo root on first select. A Claude partner keeps its own auto memory under `~/.pappardelle/repos/<repo>/agents/<name>/memory`.
 - **Attach**: `attach: {socket, session}` for a session that something else keeps running on its own tmux server. Tell the user that process must export `PAPPARDELLE_REPO=<repo>` and `PAPPARDELLE_SPACE=<name>`, or its status dot stays `?`, and that it can keep its own memory with `claude --settings '{"autoMemoryDirectory": "<folder>"}'`. Add `tmux: <path>` when that server runs its own tmux binary. An `agent_profile` on an attach partner starts nothing: the process reads its model and effort with `pappardelle agent-profile flags <name>`. The viewer never takes the size from a client a person attached, unless `resize: true`
 
-Offer an `emoji` and a one-line `description` (its role, at most 120 characters; the sous-chef and the partner read it) for each. Do not prompt about partner agents during unrelated edits, and never suggest one for a task that needs its own branch: that is a workspace.
+Offer an `emoji` and a one-line `description` (its role, at most 120 characters; the sous-chef and the partner read it) for each. A running TUI starts a launched partner as soon as it is added, and drops its conversation when its `initialization_command` changes (a running one restarts fresh at once), so write a new partner's whole entry in one save. The sous-chef writes entries with its `partner_add` and `partner_remove` tools. Do not prompt about partner agents during unrelated edits, and never suggest one for a task that needs its own branch: that is a workspace.
 
 ## Configuring the Companion Pane Command
 
@@ -479,7 +479,7 @@ With sous-chef mode on, a space first opened on an epic launches its agent as a 
 
 - **Always read the existing config before editing** — use the Read tool to get current state
 - **Use `AskUserQuestion` liberally** — don't guess what the user wants, ask
-- **Validate after editing** — check YAML syntax is correct
+- **Validate after editing** — run `pappardelle config check` (the `config_check` tool), which prints the config's validation errors, not just YAML syntax
 - **Shared vs personal**: changes to `.pappardelle.yml` affect everyone on the team; `.pappardelle.local.yml` is gitignored and personal
 - **Reserved keybinding keys**: `j`, `k`, `n`, `q`, `?` — never assign these. `g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`, `x` are assignable, but each replaces a built-in default; say which default the user is giving up
 - **Command fields**: every command needs `name` (string) and `run` (string). Optional: `continue_on_error` (bool), `background` (bool)

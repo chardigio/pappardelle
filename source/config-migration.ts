@@ -1,15 +1,6 @@
-import {
-	access,
-	chmod,
-	constants,
-	mkdtemp,
-	realpath,
-	rename,
-	rm,
-	stat,
-	writeFile,
-} from 'node:fs/promises';
+import {mkdtemp, rm} from 'node:fs/promises';
 import os from 'node:os';
+
 import path from 'node:path';
 import {
 	isMap,
@@ -23,6 +14,7 @@ import {
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import type {ConfigRepository} from './config-repository.ts';
+import {writeConfigFilesAtomically} from './config-write.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
 	buildConfigFromLayers,
@@ -711,41 +703,11 @@ export async function moveAgentSessions(
 	}
 }
 
-/**
- * Write every file, or none if any can't be written: a half-migrated config
- * resolves differently from both the old and the new one. A symlinked config
- * (a dotfiles checkout) is rewritten at its target so the link survives, and
- * each file keeps its permissions; a read-only one is refused.
- */
+/** Write the rewrite, every file or none. */
 export async function applyConfigMigrations(
 	migrations: ConfigMigration[],
 ): Promise<void> {
-	const staged: Array<{target: string; temporary: string}> = [];
-	try {
-		for (const {path: filePath, content} of migrations) {
-			const target = await realpath(filePath);
-			await access(target, constants.W_OK);
-			const temporary = path.join(
-				path.dirname(target),
-				`.${path.basename(target)}.pappardelle-migration`,
-			);
-			const {mode} = await stat(target);
-			await writeFile(temporary, content);
-			// The umask applies to a create mode, and a leftover temporary keeps its own.
-			await chmod(temporary, mode);
-			staged.push({target, temporary});
-		}
-	} catch (error) {
-		await Promise.all(
-			staged.map(async ({temporary}) => rm(temporary, {force: true})),
-		);
-		throw error;
-	}
-
-	for (const {target, temporary} of staged) {
-		await rename(temporary, target);
-	}
-
+	await writeConfigFilesAtomically(migrations);
 	dismissDeprecationWarnings();
 }
 

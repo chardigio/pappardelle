@@ -45,6 +45,9 @@ If you don't have the tools, either the repo's config doesn't set `workspace_awa
 | `space_open`                 | `pappardelle [--resume\|--no-resume] [--wait] [--select] [--profile NAME] [--agent-profile NAME] [--parent KEY] [--line-cook] [--yes] -- INPUT` |
 | `space_line_cook`            | `pappardelle line-cook [KEY]`                                                                                                                   |
 | `agent_profiles_list`        | `pappardelle agent-profile list [--json]`                                                                                                       |
+| `config_check`               | `pappardelle config check [--json]`                                                                                                             |
+| `partner_add`                | `pappardelle partner add <name> --layer local\|project --description=<text> [...]`                                                              |
+| `partner_remove`             | `pappardelle partner remove <name>`                                                                                                             |
 | `space_screen`               | `pappardelle screen KEY [--companion [--pane NAME]] [--lines N]`                                                                                |
 | `space_state`                | `pappardelle state KEY --json`, `--tabs` for `space_question_tabs`                                                                              |
 | `space_wait`                 | `pappardelle wait KEY --until STATE [--timeout S] --json`                                                                                       |

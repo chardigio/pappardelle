@@ -642,7 +642,7 @@ export function getDefaultHomeConfigDir(): string {
 
 export const HOME_CONFIG_LABEL = '~/.pappardelle/.pappardelle.yml';
 export const PROJECT_CONFIG_LABEL = '.pappardelle.yml';
-const LOCAL_CONFIG_LABEL = '.pappardelle.local.yml';
+export const LOCAL_CONFIG_LABEL = '.pappardelle.local.yml';
 
 /** The three config files, lowest priority first; `path` is unset for a missing file. */
 export async function configLayerFiles({

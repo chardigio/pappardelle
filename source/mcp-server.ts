@@ -168,6 +168,14 @@ function stationRules(
 		: undefined;
 }
 
+/** The main checkout's agent in sous-chef mode, which gets the sous-chef's routine and tools. */
+export function isSousChefMain(
+	space: string | undefined,
+	options: Pick<InstructionOptions, 'sousChef'>,
+): boolean {
+	return space === undefined && options.sousChef === true;
+}
+
 export function workspaceInstructions(
 	space: string | undefined,
 	repoName: string | undefined,
@@ -192,10 +200,10 @@ export function workspaceInstructions(
 	if (!space) {
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
-			...(options.sousChef
+			...(isSousChefMain(space, options)
 				? [sousChefRoutine(options.wakes ?? false, claude)]
 				: []),
-			...(options.sousChef && options.sousChefFile
+			...(isSousChefMain(space, options) && options.sousChefFile
 				? [
 						`The user's own instructions for the sous-chef are in ${options.sousChefFile}. Read it before anything else, and follow it where it differs from this routine.`,
 					]
@@ -217,7 +225,7 @@ export type WorkspaceAwareness =
 	| {kind: 'invalid-config'; errors: string[]};
 
 function invalidConfigInstructions(errors: string[]): string {
-	return `Pappardelle's workspace tools are off because .pappardelle.yml is invalid: ${inlineConfigErrors(errors)}. Tell the user; once it's fixed, restart this session.`;
+	return `Pappardelle's workspace tools are off because .pappardelle.yml is invalid: ${inlineConfigErrors(errors)}. config_check shows what is wrong. Tell the user; once it's fixed, restart this session.`;
 }
 
 export function createMcpServer(
@@ -254,9 +262,13 @@ export function createMcpServer(
 		{name: 'pappardelle', version: '1.0.0'},
 		instructions === undefined ? {} : {instructions},
 	);
-	if (awareness.kind !== 'on') return server;
-
-	for (const tool of MCP_TOOLS) {
+	// An invalid config still gets the one tool that says what is wrong with it.
+	const offered = MCP_TOOLS.filter(tool =>
+		awareness.kind === 'on'
+			? tool.audience === undefined || isSousChefMain(space, options)
+			: awareness.kind === 'invalid-config' && tool.name === 'config_check',
+	);
+	for (const tool of offered) {
 		server.registerTool(
 			tool.name,
 			{

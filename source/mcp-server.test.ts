@@ -283,7 +283,8 @@ test('an invalid config turns the tools off and the instructions say why', async
 			errors: ['agent_profiles.opus.model: must be a string'],
 		},
 	});
-	expect(client.getServerCapabilities()?.tools).toBe(undefined);
+	const {tools} = await client.listTools();
+	expect(tools.map(tool => tool.name)).toStrictEqual(['config_check']);
 	const instructions = client.getInstructions() ?? '';
 	expect(
 		instructions.includes('agent_profiles.opus.model: must be a string'),
@@ -685,4 +686,54 @@ test("the sous-chef is told a child space is its parent's, and how a note marks 
 	const unwoken = workspaceInstructions(undefined, 'repo', {sousChef: true});
 	expect(unwoken).toContain('only through its parent');
 	expect(unwoken).not.toContain('(child of KEY)');
+});
+
+const toolNames = async (options: Parameters<typeof connect>[0]) => {
+	const {client} = await connect(options);
+	const {tools} = await client.listTools();
+	return tools.map(tool => tool.name);
+};
+
+test('only the sous-chef is offered the partner tools; every agent gets config_check', async () => {
+	const sousChef = await toolNames({space: undefined, sousChef: true});
+	expect(sousChef).toContain('partner_add');
+	expect(sousChef).toContain('partner_remove');
+	for (const options of [
+		{space: 'STA-1', sousChef: true},
+		{space: 'trotbot', sousChef: true},
+		{space: undefined, sousChef: false},
+	]) {
+		const names = await toolNames(options);
+		expect(names).not.toContain('partner_add');
+		expect(names).not.toContain('partner_remove');
+		expect(names).toContain('config_check');
+	}
+});
+
+test('partner_add passes free text as one --flag=value word each', async () => {
+	const {client, calls} = await connect({space: undefined, sousChef: true});
+	await client.callTool({
+		name: 'partner_add',
+		arguments: {
+			name: 'bot',
+			layer: 'local',
+			description: '-x reviews PRs',
+			attach: {socket: 'bot', session: 'main', resize: true},
+		},
+	});
+	expect(calls).toStrictEqual([
+		{
+			args: [
+				'partner',
+				'add',
+				'--layer=local',
+				'--description=-x reviews PRs',
+				'--attach-socket=bot',
+				'--attach-session=main',
+				'--attach-resize',
+				'--',
+				'bot',
+			],
+		},
+	]);
 });
