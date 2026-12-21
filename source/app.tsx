@@ -2979,7 +2979,7 @@ export default function App({
 				async forgetConversation(key) {
 					await Promise.all([
 						daos.agentSessions.clear(key),
-						daos.resumeRecords.remove(key),
+						daos.resumeRecords.remove(key, {kind: 'agent'}),
 					]);
 				},
 				raise: line => partnerLog.notice(line),
