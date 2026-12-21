@@ -191,9 +191,10 @@ export default function PromptDialog({
 	useEffect(() => {
 		void loadBeadsIssuePrefix(mainRoot).then(setBeadsPrefix);
 	}, [mainRoot]);
+	// The last good config, so an invalid edit keeps the examples it had.
 	const exampleKeys = useMemo(
-		() => (config ? exampleIssueKeys(config, beadsPrefix) : ['STA-123', '123']),
-		[config, beadsPrefix],
+		() => exampleIssueKeys(openedWith.config, tracker.name, beadsPrefix),
+		[openedWith.config, tracker.name, beadsPrefix],
 	);
 	const placeholder = useMemo(
 		() =>
