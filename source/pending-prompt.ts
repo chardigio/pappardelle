@@ -122,8 +122,12 @@ function screenQuestions(question: QuestionDialog): AskedQuestion[] {
 	if (onReviewStep(question.options)) return [];
 	return [
 		{
-			// Which tab is open isn't drawn in a way the screen can read.
-			header: question.tabs.length === 1 ? question.tabs[0]! : '',
+			header:
+				question.tabs.length === 1
+					? question.tabs[0]!
+					: typeof question.step === 'number'
+						? question.tabs[question.step]!
+						: '',
 			question: question.question,
 			options: question.options
 				.filter(option => option.number !== question.textOption?.number)

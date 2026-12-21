@@ -238,9 +238,11 @@ const ASK_HEADER = /^\s*Ask(?: · (.+)|\s{2,}(\S.*)|\s*)$/;
 // A narrow pane drops the footer's first hints, down to `enter to select ·
 // esc to cancel` or below about 35 columns `esc to cancel`, or `ctrl+g to
 // edit in <editor>` while a free-text row is open, and wraps the rest of it
-// onto the lines below, even mid-hint (`-- INSERT -- · enter to`).
+// onto the lines below, even mid-hint (`-- INSERT -- · enter to`). Below 30
+// columns it wraps a word a line, leaving the hint's first word alone beside
+// the INSERT mark; elsewhere a line starting `enter` can be a description.
 const ASK_FOOTER =
-	/^\s*(?:-- INSERT -- · )?(?:↑\/↓ to navigate|←\/→ to switch|enter to\b.*?|space to toggle|ctrl\+g to\b.*?|esc to cancel)(?: · |\s*$)/;
+	/^\s*(?:(?:-- INSERT -- · )?(?:↑\/↓ to navigate|←\/→ to switch|enter to\b.*?|space to toggle|ctrl\+g to\b.*?|esc to cancel)(?: · |\s*$)|-- INSERT -- · (?:enter|ctrl\+g)\s*$)/;
 const AGY_QUESTION_FOOTER =
 	/^\s*↑\/↓ Navigate · enter (?:Select|Write-in) · esc Skip\s*$/;
 const AGY_WRITE_IN_FOOTER = /^\s*enter Submit · esc Back\s*$/;
@@ -1491,7 +1493,9 @@ const BAR_TAB = /\S+(?: \S+)*/g;
  * A multi-question dialog's tab bar: its header's line and, where a narrow
  * pane wraps it, the lines under it up to a blank one. `Ask` leads it and
  * the review step's tab, `Submit`, ends it; a question's own header can be
- * `Submit` too. `shown` is the tab drawn inverse.
+ * `Submit` too. `shown` is the tab drawn inverse. A tab is drawn padded,
+ * one column in from the bar's edge; a title wider than the pane carries its
+ * rest onto the next row at the edge itself, with no pad.
  */
 function askBar(
 	lines: readonly string[],
@@ -1500,22 +1504,29 @@ function askBar(
 	end: number,
 ): {tabs: string[]; shown: number | null} | null {
 	const inverse = firstInverse(raw.slice(headerAt, end));
+	const edge = lines[headerAt]!.length - lines[headerAt]!.trimStart().length;
 	const titles: string[] = [];
 	let shown: number | null = null;
 	for (const [row, line] of lines.slice(headerAt, end).entries()) {
 		for (const match of line.matchAll(BAR_TAB)) {
+			if (row > 0 && match.index === edge && titles.length > 1) {
+				titles[titles.length - 1] += ` ${match[0]}`;
+				continue;
+			}
+
 			if (
 				inverse?.row === row &&
 				inverse.at >= match.index &&
 				inverse.at < match.index + match[0].length
 			)
 				shown = titles.length - 1;
-			titles.push(withoutTick(match[0]));
+			titles.push(match[0]);
 		}
 	}
 
-	if (titles.at(-1) !== 'Submit') return null;
-	const tabs = titles.slice(1, -1);
+	const bare = titles.map(title => withoutTick(title));
+	if (bare.at(-1) !== 'Submit') return null;
+	const tabs = bare.slice(1, -1);
 	return {
 		tabs,
 		shown: shown !== null && shown >= 0 && shown < tabs.length ? shown : null,
@@ -1620,7 +1631,11 @@ function parseAskQuestion(
 		textOption: text
 			? {
 					number: text.number,
-					text: TYPE_SOMETHING.test(text.label) ? '' : typedText(text),
+					text:
+						TYPE_SOMETHING.test(text.label) ||
+						TYPE_SOMETHING.test(typedText(text))
+							? ''
+							: typedText(text),
 					open: lines[footerAt]!.includes('-- INSERT --') && text.selected,
 				}
 			: null,

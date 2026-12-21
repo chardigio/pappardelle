@@ -1,0 +1,40 @@
+
+
+─────────────────────────
+  [1mAsk [0;2m[37m· [0mDeployment
+  strategy choice
+
+  [2m│ [0mWe need to decide
+  [2m│ [0mhow to roll this
+  [2m│ [0mout to production
+  [2m│ [0macross all regions
+  [2m│ [0msafely.
+  [2m│
+  │ [0mWhich strategy?
+    [2m[37m1. [0mCanary
+       [2m[37mGradual rollout
+[0m       [2m[37mto a small share
+[0m       [2m[37mof traffic
+[0m       [2m[37mfirst
+    2. [0mBlue-green
+       [2m[37mSwitch traffic
+[0m       [2m[37mbetween two full
+[0m       [2m[37menvironments
+    3. [0mBig bang
+       [2m[37mDeploy
+[0m       [2m[37meverywhere at
+[0m       [2m[37monce
+  [0m[94m❯ [2m[37m4. [0mrolling deploy
+       please with a
+       long typed
+       answer
+
+  [2m[37m-- INSERT -- · enter
+[0m                 [2m[37mto
+[0m                 [2m[37msubmit
+[0m                 [2m[37m·
+[0m                 [2m[37mctrl+g
+[0m                 [2m[37mto
+[0m                 [2m[37medit
+[0m                 [2m[37min
+[0m                 [2m[37mNvim

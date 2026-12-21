@@ -1,3 +1,4 @@
+import {stripVTControlCharacters} from 'node:util';
 import {expect, test} from 'bun:test';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import type {ShownPrompt} from './agent-prompts.ts';
@@ -190,7 +191,7 @@ test('the screen reads a plan approval and its plan file', () => {
 	});
 });
 
-test('the screen reads the open question, its header only when it is the only tab', () => {
+test('the screen reads the open question, headed by the tab it shows', () => {
 	expect(promptFromScreen(shown('claude-question-one'), 'x')).toEqual({
 		kind: 'question',
 		source: screen('x'),
@@ -211,12 +212,21 @@ test('the screen reads the open question, its header only when it is the only ta
 	expect(promptFromScreen(shown('claude-341-ask-tab2'), 'x')).toMatchObject({
 		questions: [
 			{
-				header: '',
+				header: 'Effort',
 				question: effort.question,
 				options: [{label: 'medium'}, {label: 'high'}, {label: 'xhigh'}],
 			},
 		],
 	});
+	// Without styles a question tab doesn't say which it is.
+	const plain = parseAgentScreen(
+		stripVTControlCharacters(agentScreenFixture('claude-341-ask-tab2')),
+		new Date(0),
+		{styled: false},
+	);
+	expect(
+		promptFromScreen({permission: null, question: plain.question}, 'x'),
+	).toMatchObject({questions: [{header: '', question: effort.question}]});
 	expect(promptFromScreen(shown('claude-341-ask-review'), 'x')).toEqual({
 		kind: 'question',
 		source: screen('x'),
