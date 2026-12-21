@@ -257,14 +257,25 @@ test('a launched partner with no agent is asked to start, no more often than its
 test('a partner that exits soon after each start is started slower and slower', async () => {
 	const h = harness();
 	h.delivery.enqueue(out('a'));
-	for (let at = COALESCE_MS; at < 7 * START_WAIT.initialMs; at += 10_000) {
+	const last = 7 * START_WAIT.initialMs;
+	for (let at = COALESCE_MS; at < last; at += 10_000) {
 		h.state('exited');
 		await h.at(at);
-		h.state('idle', null);
+		h.state('idle');
 		await h.at(at + 5000);
+		h.delivery.enqueue(out('a'));
 	}
 
+	expect(h.sent.length).toBeGreaterThan(3);
 	expect(h.starts).toHaveLength(3);
+
+	// One that then stayed up is started again at once, and waits the least after.
+	const later = last + 4 * START_WAIT.maxMs;
+	h.state('exited');
+	await h.at(later);
+	expect(h.starts).toHaveLength(4);
+	await h.at(later + START_WAIT.initialMs);
+	expect(h.starts).toHaveLength(5);
 });
 
 test('time spent working does not count as output left waiting', async () => {

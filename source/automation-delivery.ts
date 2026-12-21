@@ -70,7 +70,9 @@ type Queue = {
 	unsent: string | null;
 	lastDetail: string | null;
 	raised: string | null;
-	nextStartAt: number;
+	/** When it was last asked to start. */
+	startedAt: number;
+	/** How long after `startedAt` it may be asked again. */
 	startWait: number;
 };
 
@@ -127,7 +129,7 @@ export class AutomationDelivery {
 				unsent: null,
 				lastDetail: null,
 				raised: null,
-				nextStartAt: 0,
+				startedAt: Number.NEGATIVE_INFINITY,
 				startWait: START_WAIT.initialMs,
 			};
 			this.queues.set(partner, queue);
@@ -211,11 +213,24 @@ export class AutomationDelivery {
 	private handedOver(queue: Queue): void {
 		queue.unsent = null;
 		queue.lastDetail = null;
-		// Only a delivery shows the partner is up: one that exits soon after it
-		// starts reads idle in between.
-		queue.startWait = START_WAIT.initialMs;
-		queue.nextStartAt = 0;
 		if (queue.dropped === 0) this.setRaised(queue, null);
+	}
+
+	/**
+	 * Waits longer each time a partner needs starting again soon after the
+	 * last time, whatever it did in between: one that keeps failing can read
+	 * idle, or even take a message, before it exits.
+	 */
+	private startIfDue(partner: string, queue: Queue, why: StartReason): void {
+		const now = this.deps.now();
+		const since = now - queue.startedAt;
+		if (since < queue.startWait) return;
+		queue.startWait =
+			since < 2 * queue.startWait
+				? Math.min(2 * queue.startWait, START_WAIT.maxMs)
+				: START_WAIT.initialMs;
+		queue.startedAt = now;
+		this.deps.requestStart(partner, why);
 	}
 
 	private async tryDeliver(partner: string, queue: Queue): Promise<void> {
@@ -234,18 +249,10 @@ export class AutomationDelivery {
 			);
 		if (!report) return;
 
-		if (
-			(report.state === 'no_session' || report.state === 'exited') &&
-			kind === 'launched' &&
-			now >= queue.nextStartAt
-		) {
-			this.deps.requestStart(
-				partner,
-				report.state === 'exited' ? 'exited' : 'no-session',
-			);
-			queue.nextStartAt = now + queue.startWait;
-			queue.startWait = Math.min(queue.startWait * 2, START_WAIT.maxMs);
-		}
+		if (kind === 'launched' && report.state === 'no_session')
+			this.startIfDue(partner, queue, 'no-session');
+		if (kind === 'launched' && report.state === 'exited')
+			this.startIfDue(partner, queue, 'exited');
 
 		// A pane that is still starting reads idle with no input box drawn, and
 		// a paste there would go to whatever runs in it.
