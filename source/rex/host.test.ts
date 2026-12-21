@@ -1214,7 +1214,76 @@ async function draggedRailSession(ratio: number) {
 					].includes(railBlockId),
 			);
 
-	return {fake, session, railRatio, railResizes};
+	return {
+		fake,
+		sessionId,
+		agentId: agent.block_id,
+		session,
+		railRatio,
+		railResizes,
+	};
+}
+
+/**
+ * A Rex session for REX-1 on a 300-column window whose rail reports
+ * `railCols.value` columns, as Rex does with pane chrome or a stale PTY size.
+ */
+async function reportedRailSession() {
+	const fake = fakeRex({windowCols: 300, windowRows: 80});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const railCols: {value: number | null} = {value: null};
+	const client: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			options?: {sessionId?: string; timeoutMs?: number},
+		) {
+			const res = await fake.client.call<T>(method, args, options);
+			if (
+				res.ok &&
+				method === 'com.superlogical.terminal.size' &&
+				args?.['block_id'] === railBlockId &&
+				railCols.value !== null
+			) {
+				const patched = {
+					...(res.value as Record<string, unknown>),
+					columns: railCols.value,
+					owner: 'client:gui',
+				};
+				return {ok: true, value: patched as T};
+			}
+
+			return res;
+		},
+	};
+	const backend = await rexBackendOn(client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	const agent = [...fake.sessions.get(sessionId)!.blocks.values()].find(
+		block => block.label === 'agent · REX-1',
+	)!;
+	const railResizeCount = () =>
+		fake.calls.filter(
+			call =>
+				call.method === 'session.resize_pane' &&
+				(call.args as Record<string, unknown>)['before_block_id'] ===
+					railBlockId,
+		).length;
+	return {
+		fake,
+		sessionId,
+		railBlockId,
+		agent,
+		session,
+		railCols,
+		railResizeCount,
+	};
 }
 
 test('a dragged rail border stays where the user put it', async () => {
@@ -1270,6 +1339,59 @@ test('a stored companion width gets its columns beside a dragged rail', async ()
 	expect(rec.kind).toBe('reconciled');
 	if (rec.kind !== 'reconciled') return;
 	expect(Math.abs((rec.companionColumns ?? 0) - 90)).toBeLessThanOrEqual(1);
+});
+
+test('a rail drag while Rex still reports the stale pre-split size wins over the chrome correction', async () => {
+	const {
+		fake,
+		sessionId,
+		railBlockId,
+		agent,
+		session,
+		railCols,
+		railResizeCount,
+	} = await reportedRailSession();
+	railCols.value = 300;
+	await session.reconcile(false, INPUTS);
+
+	fake.dragBorder(sessionId, 'horizontal', railBlockId, agent.block_id, 0.35);
+	railCols.value = 105;
+	const resizesAfterDrag = railResizeCount();
+	await session.reconcile(false, INPUTS);
+	await session.reconcile(false, INPUTS);
+
+	expect(railResizeCount()).toBe(resizesAfterDrag);
+});
+
+test('the chrome correction moves the rail once, then leaves it', async () => {
+	const {session, railCols, railResizeCount} = await reportedRailSession();
+	const resizesAfterShow = railResizeCount();
+	railCols.value = 35;
+	await session.reconcile(false, INPUTS);
+	expect(railResizeCount()).toBe(resizesAfterShow + 1);
+
+	railCols.value = 33;
+	await session.reconcile(false, INPUTS);
+	await session.reconcile(false, INPUTS);
+	expect(railResizeCount()).toBe(resizesAfterShow + 1);
+});
+
+test('a rail left alone when the shown space closes opens the next space at the dragged width', async () => {
+	const {fake, sessionId, agentId, session, railRatio} =
+		await draggedRailSession(0.3);
+	await session.reconcile(false, INPUTS);
+
+	fake.exitBlock(sessionId, agentId);
+	const rec = await session.reconcile(false, INPUTS);
+	expect(rec.kind === 'reconciled' && rec.rebuilt).toBe(true);
+	expect(
+		await session.show(
+			{repo: space.repo, key: 'REX-2'},
+			startingRequest('agent · REX-2'),
+		),
+	).toEqual({kind: 'shown'});
+
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
 });
 
 test('overlapping show and reconcile calls serialize cleanly with no stray panes', async () => {
