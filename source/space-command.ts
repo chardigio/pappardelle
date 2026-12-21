@@ -3,6 +3,7 @@
 // worktree paths and state file locations from the issue key themselves.
 
 import {parseArgs} from 'node:util';
+import {errorMessage} from './error-message.ts';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	AgentFactsLookup,
@@ -449,10 +450,6 @@ function table(records: SpaceRecord[]): string {
 				.trimEnd(),
 		)
 		.join('\n');
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 function usage(deps: SpaceCommandDeps, message?: string): number {

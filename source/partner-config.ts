@@ -3,6 +3,7 @@
 // layers the config repository read; the caller writes it.
 
 import path from 'node:path';
+import {errorMessage} from './error-message.ts';
 import {isMap, isScalar, parseDocument} from 'yaml';
 import {
 	LOCAL_CONFIG_LABEL,
@@ -128,7 +129,7 @@ export function planPartnerAdd(
 	} catch (error) {
 		return {
 			kind: 'invalid-config',
-			errors: [error instanceof Error ? error.message : String(error)],
+			errors: [errorMessage(error)],
 		};
 	}
 

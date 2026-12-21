@@ -3,6 +3,7 @@
 // one list; each file only says whether it was there and could be read.
 
 import {parseArgs} from 'node:util';
+import {errorMessage} from './error-message.ts';
 import {CONFIG_HELP, CONFIG_USAGE} from './cli-args.ts';
 import {layerErrors, type ConfigLayerFile, type ConfigLoad} from './config.ts';
 import {formatConfigErrors} from './config-errors.ts';
@@ -65,7 +66,7 @@ export async function runConfigCommand(
 			parseArgs({args, options: {json: {type: 'boolean'}}}).values.json ??
 			false;
 	} catch (error) {
-		return usage(deps, error instanceof Error ? error.message : String(error));
+		return usage(deps, errorMessage(error));
 	}
 
 	const {scope, layers, load} = await deps.snapshot();

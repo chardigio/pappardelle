@@ -703,7 +703,6 @@ export async function moveAgentSessions(
 	}
 }
 
-/** Write the rewrite, every file or none. */
 export async function applyConfigMigrations(
 	migrations: ConfigMigration[],
 ): Promise<void> {

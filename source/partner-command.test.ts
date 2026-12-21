@@ -297,3 +297,16 @@ test('after --, a dash word is a name, refused as one, not read as --help', asyn
 	expect(removed.code).toBe(1);
 	expect(removed.err).toContain('is not a partner agent');
 });
+
+test('remove keeps the comments of a file left with other entries', async () => {
+	const where = checkout({
+		project: PROJECT,
+		local:
+			'# my partners\nagents:\n  # the reviewer\n  rev:\n    description: Reviews\n  bot:\n    description: Bot\n',
+	});
+	const result = await run(where, ['remove', 'bot']);
+	expect(result.code).toBe(0);
+	expect(read(path.join(where.main, '.pappardelle.local.yml'))).toBe(
+		'# my partners\nagents:\n  # the reviewer\n  rev:\n    description: Reviews\n',
+	);
+});

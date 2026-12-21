@@ -2,6 +2,7 @@
 // with the chef. A running TUI picks the edit up through its config reload.
 
 import {parseArgs} from 'node:util';
+import {errorMessage} from './error-message.ts';
 import {PARTNER_HELP, PARTNER_USAGE} from './cli-args.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import type {ConfigRead} from './config-repository.ts';
@@ -40,9 +41,7 @@ async function written(
 		await deps.write(writes);
 		return true;
 	} catch (error) {
-		deps.err(
-			`Could not write the config: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		deps.err(`Could not write the config: ${errorMessage(error)}`);
 		return false;
 	}
 }
@@ -69,7 +68,7 @@ async function runAdd(
 			},
 		});
 	} catch (error) {
-		return usage(deps, error instanceof Error ? error.message : String(error));
+		return usage(deps, errorMessage(error));
 	}
 
 	const {positionals, values} = parsed;
