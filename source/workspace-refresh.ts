@@ -53,9 +53,10 @@ export interface WorkspaceRefreshDeps {
 	getCachedIssue: (key: string) => TrackerIssue | null;
 	fetchIssues: (keys: string[]) => Promise<unknown>;
 	readEmoji: (
-		key: string | undefined,
+		key: string,
 		issue: TrackerIssue | null,
 	) => Promise<string | undefined>;
+	readMainEmoji: () => string | undefined;
 	setSpaces: (update: (spaces: SpaceData[]) => SpaceData[]) => void;
 	onLoaded: () => void;
 	onError: (error: unknown) => void;
@@ -432,7 +433,11 @@ export class WorkspaceRefresh {
 				isMainWorktree: true,
 				programStatus: {status: 'unknown'},
 			};
-			const main = patchSpace(base, {worktreePath: info.path, statusKey});
+			const main = patchSpace(base, {
+				worktreePath: info.path,
+				statusKey,
+				profileEmoji: this.deps.readMainEmoji(),
+			});
 			return reuseArray(previous, [
 				main,
 				...previous.filter(space => !space.isMainWorktree),
@@ -464,9 +469,6 @@ export class WorkspaceRefresh {
 			}),
 			this.deps.readDirty(info.path).then(isDirty => {
 				if (isDirty !== null) update({isDirty});
-			}),
-			this.deps.readEmoji(undefined, null).then(profileEmoji => {
-				update({profileEmoji});
 			}),
 		]);
 	}

@@ -33,6 +33,7 @@ function setup(overrides: Partial<WorkspaceRefreshDeps> = {}) {
 		statusKey: async key => `repo-${key}`,
 		getCachedIssue: issue,
 		readEmoji: async () => '🍝',
+		readMainEmoji: () => '👨‍🍳',
 		setSpaces(update) {
 			const next = update(spaces);
 			if (next !== spaces) publications.push(next);
@@ -364,6 +365,22 @@ test('metadata failures retain prior rows and a valid empty registry removes onl
 	h.deps.readRegistry = async () => [];
 	await h.settle();
 	expect(h.spaces).toStrictEqual([before[0]!]);
+});
+
+test("main's row takes the main emoji, and spaces their profile's", async () => {
+	const asked: Array<string | undefined> = [];
+	const h = setup({
+		async readEmoji(key) {
+			asked.push(key);
+			return '🍝';
+		},
+	});
+	await h.settle();
+	expect(h.spaces.find(space => space.isMainWorktree)?.profileEmoji).toBe('👨‍🍳');
+	expect(h.spaces.find(space => space.name === 'STA-1')?.profileEmoji).toBe(
+		'🍝',
+	);
+	expect(asked).not.toContain(undefined);
 });
 
 test('stop suppresses late disk, tracker and hook publications', async () => {

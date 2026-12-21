@@ -1294,13 +1294,14 @@ workspace_aware_agents?: boolean;
 
 ## Sous-Chef Mode
 
-The top-level `sous_chef` map runs the agent in the main checkout as the coordinator of the repo's spaces, and sets which agent profile it runs and the key that jumps to it.
+The top-level `sous_chef` map runs the agent in the main checkout as the coordinator of the repo's spaces, and sets which agent profile it runs, the key that jumps to it and the emoji its row shows.
 
 ```yaml
 sous_chef:
   enabled: true # default: false
   agent_profile: claude # default: the top-level agent_profile
   key: M-s # default: M-s; false or '' turns it off
+  emoji: 👨‍🍳 # default: default_emoji, then 👨‍🍳
 ```
 
 ```typescript
@@ -1308,6 +1309,7 @@ sous_chef?: {
 	enabled?: boolean;
 	agent_profile?: string;
 	key?: string | false;
+	emoji?: string;
 };
 ```
 
@@ -1316,6 +1318,7 @@ sous_chef?: {
 | `enabled`       | `boolean`         | `false`                   | Turns sous-chef mode on. Needs `workspace_aware_agents: true`, since the sous-chef works through the MCP tools; config validation rejects it without.                                                                         |
 | `agent_profile` | `string`          | top-level `agent_profile` | The agent profile the main checkout's agent launches with while `enabled` is true, a name from `agent_profiles:` (or `claude`). `''` or leaving it out uses the top-level `agent_profile`. Workspace profiles keep their own. |
 | `key`           | `string \| false` | `M-s`                     | The tmux key that jumps to the sous-chef. See [Sous-chef key](#sous-chef-key).                                                                                                                                                |
+| `emoji`         | `string`          | `default_emoji`, then 👨‍🍳  | Shown left of main's row in the rail, and before `main` in Rex's Switch Space picker, while `enabled` is true. `''` keeps the slot blank. Outside sous-chef mode main's row shows `default_emoji` as before.                  |
 
 - Each field merges on its own across config layers, so `~/.pappardelle/.pappardelle.yml` can name the sous-chef's `agent_profile` for every repo while each repo sets `enabled`
 - The main checkout's agent launches with `<skill_prefix>sous-chef` as its first prompt when it is Claude, Codex (`$sous-chef`), agy (`-i '/sous-chef'`), or a profile that sets `prompt_args`, so it opens on the board. A resumed conversation gets the prompt too. Claude agents also get `--name <repo>-sous-chef`, so sous-chefs of different repos have different names in ListAgents and SendMessage reaches the right one. Outside sous-chef mode a Claude main gets `--name <repo>-main`

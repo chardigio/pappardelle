@@ -102,6 +102,7 @@ import {
 	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
 	SOUS_CHEF_NAME,
+	getMainEmoji,
 	getBeadsPrefixes,
 	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
@@ -824,6 +825,7 @@ export default function App({
 					cachedIssue,
 				});
 			},
+			readMainEmoji: () => getMainEmoji(configMemo),
 			setSpaces,
 			onLoaded: () => setLoading(false),
 			onError: err =>
@@ -1022,56 +1024,59 @@ export default function App({
 		const key = getSousChefKey(configMemo);
 		const dbPath = stateDbPath();
 		if (layout.bindGlobalKeys) {
-			void layout.bindGlobalKeys([
-				{
-					id: 'sous_chef',
-					key,
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: MAIN_WORKTREE_KEY,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'float_sous_chef',
-					key: 'M-S',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'next_fire',
-					key: 'M-f',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'focus_rail',
-					key: 'M-r',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'next_space',
-					key: 'M-j',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
-						mode: 'focus',
-					}),
-				},
-				{
-					id: 'prev_space',
-					key: 'M-k',
-					command: highlightShellCommand(repoName, dbPath, {
-						issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
-						mode: 'focus',
-					}),
-				},
-			]);
+			void layout.bindGlobalKeys(
+				[
+					{
+						id: 'sous_chef',
+						key,
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: MAIN_WORKTREE_KEY,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'float_sous_chef',
+						key: 'M-S',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_FLOAT_MAIN,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'next_fire',
+						key: 'M-f',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_NEXT_FIRE,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'focus_rail',
+						key: 'M-r',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_FOCUS_RAIL,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'next_space',
+						key: 'M-j',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_NEXT_SPACE,
+							mode: 'focus',
+						}),
+					},
+					{
+						id: 'prev_space',
+						key: 'M-k',
+						command: highlightShellCommand(repoName, dbPath, {
+							issueKey: HIGHLIGHT_ACTION_PREV_SPACE,
+							mode: 'focus',
+						}),
+					},
+				],
+				sousChefLaunch(configMemo) ? getMainEmoji(configMemo) : undefined,
+			);
 			return;
 		}
 

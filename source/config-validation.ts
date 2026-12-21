@@ -837,7 +837,7 @@ function validateSousChef(
 	agentProfileNames: Set<string>,
 ): string[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return ['sous_chef: must be a map (enabled, agent_profile, key)'];
+		return ['sous_chef: must be a map (enabled, agent_profile, key, emoji)'];
 	}
 	const sousChef = value as Record<string, unknown>;
 	const errors: string[] = [];
@@ -867,6 +867,12 @@ function validateSousChef(
 		errors.push(
 			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
 		);
+	}
+	if (
+		sousChef['emoji'] !== undefined &&
+		typeof sousChef['emoji'] !== 'string'
+	) {
+		errors.push('sous_chef.emoji: must be a string when specified');
 	}
 	return errors;
 }

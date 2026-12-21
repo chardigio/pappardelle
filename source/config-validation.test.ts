@@ -1623,19 +1623,31 @@ function validationError(raw: Record<string, unknown>): string | undefined {
 test('validateConfig accepts the sous_chef map', () => {
 	expect(() =>
 		validateConfig(
-			withSousChef({enabled: true, agent_profile: 'neon', key: 'M-j'}),
+			withSousChef({
+				enabled: true,
+				agent_profile: 'neon',
+				key: 'M-j',
+				emoji: '🧑‍🍳',
+			}),
 		),
 	).not.toThrow();
 	expect(() => validateConfig(withSousChef({}))).not.toThrow();
 	expect(() =>
 		validateConfig(withSousChef({enabled: true, agent_profile: ''})),
 	).not.toThrow();
+	expect(() => validateConfig(withSousChef({emoji: ''}))).not.toThrow();
+});
+
+test('validateConfig rejects a sous_chef.emoji that is not a string', () => {
+	expect(validationError(withSousChef({emoji: 1}))).toContain(
+		'sous_chef.emoji: must be a string when specified',
+	);
 });
 
 for (const value of [true, false, 'on', ['enabled']]) {
 	test(`validateConfig rejects sous_chef ${JSON.stringify(value)}`, () => {
 		expect(validationError(withSousChef(value))).toContain(
-			'sous_chef: must be a map (enabled, agent_profile, key)',
+			'sous_chef: must be a map (enabled, agent_profile, key, emoji)',
 		);
 	});
 }

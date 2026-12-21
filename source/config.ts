@@ -398,6 +398,12 @@ export interface SousChefConfig {
 	 * `false` or '' turns it off. Absent ⇒ DEFAULT_SOUS_CHEF_KEY.
 	 */
 	key?: string | false;
+	/**
+	 * Emoji left of main's row in the rail while sous-chef mode is on. Absent
+	 * ⇒ the top-level `default_emoji`, then DEFAULT_SOUS_CHEF_EMOJI. '' keeps
+	 * the slot blank.
+	 */
+	emoji?: string;
 }
 
 export interface StationChefConfig {
@@ -2277,6 +2283,23 @@ export function getAutoRemoveWhenDone(config: PappardelleConfig): boolean {
 }
 
 export const DEFAULT_SOUS_CHEF_KEY = 'M-s';
+
+export const DEFAULT_SOUS_CHEF_EMOJI = '👨‍🍳';
+
+/**
+ * The emoji left of main's row: the sous-chef's in sous-chef mode, otherwise
+ * what a row with no profile gets.
+ */
+export function getMainEmoji(
+	config: PappardelleConfig | null,
+): string | undefined {
+	if (!config) return undefined;
+	if (config.sous_chef?.enabled === true)
+		return (
+			config.sous_chef.emoji ?? config.default_emoji ?? DEFAULT_SOUS_CHEF_EMOJI
+		);
+	return getProfileEmoji(undefined, config);
+}
 
 /**
  * The sous-chef jump key, or null when it is turned off. A config that failed

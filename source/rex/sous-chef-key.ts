@@ -50,6 +50,8 @@ export type RexSessionMeta = {
 	cwd: string;
 	dbPath: string;
 	railBlockId?: string;
+	/** Present only in sous-chef mode: the emoji the picker shows before main, '' for none. */
+	sousChefEmoji?: string;
 };
 
 type StoredSessionState = {
@@ -280,6 +282,9 @@ export function renderHelperLua(
 			...(meta.railBlockId
 				? [`rail_block_id = ${luaString(meta.railBlockId)}`]
 				: []),
+			...(meta.sousChefEmoji === undefined
+				? []
+				: [`sous_chef_emoji = ${luaString(meta.sousChefEmoji)}`]),
 		];
 		lines.push(`  [${luaString(sessionId)}] = {${fields.join(', ')}},`);
 	}
@@ -354,7 +359,12 @@ export function renderHelperLua(
 		'      local _, meta = pick_session(session_meta, ctx)',
 		'      if not meta then return end',
 		'      local res = exec_cli({"spaces", "--json"}, meta.cwd, meta.db_path)',
-		'      local items = {{id = "main", title = "main", subtitle = "sous-chef"}}',
+		'      local main_item = {id = "main", title = "main"}',
+		'      if meta.sous_chef_emoji then',
+		'        main_item.subtitle = "sous-chef"',
+		'        if meta.sous_chef_emoji ~= "" then main_item.title = meta.sous_chef_emoji .. " main" end',
+		'      end',
+		'      local items = {main_item}',
 		'      if res and res.ok and type(res.stdout) == "string" and res.stdout ~= "" then',
 		'        local ok, data = pcall(rex.json.decode, res.stdout)',
 		'        if ok and type(data) == "table" and type(data.spaces) == "table" then',
@@ -489,6 +499,9 @@ function parseMeta(raw: unknown): RexSessionMeta | undefined {
 		dbPath: rec['dbPath'],
 		...(typeof rec['railBlockId'] === 'string'
 			? {railBlockId: rec['railBlockId']}
+			: {}),
+		...(typeof rec['sousChefEmoji'] === 'string'
+			? {sousChefEmoji: rec['sousChefEmoji']}
 			: {}),
 	};
 }

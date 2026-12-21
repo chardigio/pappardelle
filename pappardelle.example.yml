@@ -139,6 +139,7 @@ team_prefix: ENG
 #   enabled: true
 #   agent_profile: claude   # Default: the top-level agent_profile
 #   key: M-s                # Jumps to the sous-chef. false or '' turns it off
+#   emoji: 👨‍🍳               # Left of main's row. Default: default_emoji, then 👨‍🍳
 
 # The agent profile a station chef (a space whose agent coordinates an epic
 # through child spaces) launches with. An agent profile picked for one open

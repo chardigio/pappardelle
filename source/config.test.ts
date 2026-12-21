@@ -42,6 +42,7 @@ import {
 	getIdeCommand,
 	getStateColors,
 	getSousChefKey,
+	getMainEmoji,
 	getStatusNotifications,
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_IDE_COMMAND,
@@ -3967,6 +3968,37 @@ test('getSousChefKey returns the configured key, and null when turned off', () =
 	expect(getSousChefKey({...base, sous_chef: {key: false}})).toBe(null);
 	expect(getSousChefKey({...base, sous_chef: {key: ''}})).toBe(null);
 	expect(getSousChefKey({...base, sous_chef: {enabled: true}})).toBe('M-s');
+});
+
+test('main shows the sous-chef emoji in sous-chef mode, from sous_chef.emoji, then default_emoji, then 👨‍🍳', () => {
+	const base = testConfig();
+	expect(getMainEmoji({...base, sous_chef: {enabled: true}})).toBe('👨‍🍳');
+	expect(
+		getMainEmoji({...base, default_emoji: '🍕', sous_chef: {enabled: true}}),
+	).toBe('🍕');
+	expect(
+		getMainEmoji({
+			...base,
+			default_emoji: '🍕',
+			sous_chef: {enabled: true, emoji: '🧑‍🍳'},
+		}),
+	).toBe('🧑‍🍳');
+	expect(getMainEmoji({...base, sous_chef: {enabled: true, emoji: ''}})).toBe(
+		'',
+	);
+});
+
+test('main keeps the profile emoji rules outside sous-chef mode', () => {
+	const base = testConfig();
+	expect(getMainEmoji(null)).toBe(undefined);
+	expect(getMainEmoji({...base, sous_chef: {emoji: '🧑‍🍳'}})).toBe(undefined);
+	expect(getMainEmoji({...base, default_emoji: '🍕'})).toBe('🍕');
+	expect(
+		getMainEmoji({
+			...base,
+			profiles: {fixture: {display_name: 'Fixture', emoji: '🎸'}},
+		}),
+	).toBe('');
 });
 
 function sousChefTestConfig(

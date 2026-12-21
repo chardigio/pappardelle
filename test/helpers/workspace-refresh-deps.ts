@@ -18,6 +18,7 @@ export function workspaceRefreshDeps(
 		getCachedIssue: () => null,
 		async fetchIssues() {},
 		readEmoji: async () => undefined,
+		readMainEmoji: () => undefined,
 		setSpaces() {},
 		onLoaded() {},
 		onError(error) {

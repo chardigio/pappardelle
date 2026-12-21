@@ -29,7 +29,6 @@ test('the rail emoji honors saved profiles and backfills without dropping other 
 	expect(resolveSpaceEmoji({...args, issueKey: 'STA-2'})).toBe('🅱️');
 	expect(spaceState.read('STA-2')?.profile).toBe('b');
 	expect(spaceState.read('STA-2')?.unresolvedCommentCount).toBe(3);
-	expect(resolveSpaceEmoji({...args, issueKey: undefined})).toBe('');
 });
 
 // ============================================================================
@@ -255,23 +254,6 @@ test('returns blank slot when no profile resolves and any sibling has emoji', as
 	).toBe('');
 });
 
-test('returns blank slot when issueKey is undefined (main worktree) and a sibling has emoji', async () => {
-	const {
-		daos: {spaceState},
-	} = await testState();
-	const config = testConfig({
-		profiles: {a: {display_name: 'A', emoji: '🎸'}},
-	});
-	expect(
-		resolveSpaceEmoji({
-			config,
-			spaceState,
-			issueKey: undefined,
-			cachedIssue: null,
-		}),
-	).toBe('');
-});
-
 // ============================================================================
 // Master-equivalence: emoji-free configs must stay byte-identical to master,
 // even though backfill still writes the profile name (it's harmless metadata).
@@ -406,19 +388,4 @@ test('resolveSpaceProfileName returns undefined with neither signal', async () =
 		}),
 	).toBe(undefined);
 	expect(spaceState.read('STA-23')).toBe(null);
-});
-
-test('resolveSpaceProfileName returns undefined for the main worktree row', async () => {
-	const {
-		daos: {spaceState},
-	} = await testState();
-	const config = testConfig({profiles: {backend: {display_name: 'Backend'}}});
-	expect(
-		resolveSpaceProfileName({
-			config,
-			spaceState,
-			issueKey: undefined,
-			cachedIssue: trackerIssue({project: {name: 'Project B'}}),
-		}),
-	).toBe(undefined);
 });
