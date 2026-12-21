@@ -1892,6 +1892,12 @@ test('a Claude question dialog is read below 35 columns', () => {
 		step: 0,
 		question: 'Reload partners on config change?',
 	});
+	// A header too long for the pane goes on under it.
+	expect(screen('claude-353-ask-one-wrapped-33').question).toMatchObject({
+		tabs: ['Deployment strategy choice'],
+		question:
+			'We need to decide how to roll this out to production across all regions safely.\n\nWhich strategy?',
+	});
 	expect(screen('claude-353-ask-one-30').question).toMatchObject({
 		tabs: ['Size'],
 		question: 'Which size should the cache be?',

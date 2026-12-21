@@ -417,11 +417,6 @@ async function readQuestionTabs(
 	if (!first) throw new SuperviseUsageError(`${key} is not showing a question`);
 	const count = first.tabs.length;
 	if (count < 2) return {tabs: [asTab(first)], start: first.step};
-	// Arrows move the cursor in the free-text row instead of between tabs.
-	if (first.textOption?.open)
-		throw new SuperviseUsageError(
-			`${key}'s free-text row is open for typing; its tabs can't be read until it is closed`,
-		);
 	// A step as a place on the bar: the review step is past the last tab.
 	const place = (step: number | 'review') => (step === 'review' ? count : step);
 	const stepAt = (at: number) => (at === count ? 'review' : at);
@@ -431,6 +426,11 @@ async function readQuestionTabs(
 			: step === null
 				? 'a tab the screen does not say'
 				: `tab ${step + 1} (${first.tabs[step]})`;
+	// Arrows move the cursor in the free-text row instead of between tabs.
+	if (first.textOption?.open)
+		throw new SuperviseUsageError(
+			`${key}'s free-text row on ${describe(first.step)} is open for typing; its tabs can't be read until it is closed`,
+		);
 	// Without styles a question tab doesn't say which it is (step null).
 	const styled = typeof first.step === 'number';
 	let shown = first;
@@ -545,6 +545,31 @@ async function readQuestionTabs(
 		throw new Error(
 			`${key}'s question dialog did not return to ${describe(first.step)}`,
 		);
+	// Claude selects the first row of a step it moves to; left on Submit
+	// answers, a review step would take an Enter meant for Cancel.
+	const rows =
+		first.cursor === null ? 0 : first.cursor - (shown.cursor ?? first.cursor);
+	if (rows !== 0) {
+		const direction = named(rows > 0 ? 'Down' : 'Up');
+		if (
+			(await deps.sendKeys(
+				key,
+				Array.from({length: Math.abs(rows)}, () => direction),
+			)) !== 'sent'
+		)
+			throw new Error(`Could not move ${key}'s selection back`);
+		const settled = await settlesOn(
+			key,
+			({question}) => question?.cursor === first.cursor,
+			deps,
+		);
+		if (isNotAsked(settled)) return settled;
+		if (!settled)
+			throw new Error(
+				`${key}'s question dialog did not select row ${first.cursor} again`,
+			);
+	}
+
 	return {tabs, start: stepAt(start!)};
 }
 

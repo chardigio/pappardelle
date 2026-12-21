@@ -1497,10 +1497,8 @@ function askBar(
 	lines: readonly string[],
 	raw: readonly string[],
 	headerAt: number,
-	firstOptionAt: number,
-): {tabs: string[]; shown: number | null; end: number} | null {
-	let end = headerAt + 1;
-	while (end < firstOptionAt && lines[end]!.trim() !== '') end++;
+	end: number,
+): {tabs: string[]; shown: number | null} | null {
 	const inverse = firstInverse(raw.slice(headerAt, end));
 	const titles: string[] = [];
 	let shown: number | null = null;
@@ -1521,7 +1519,6 @@ function askBar(
 	return {
 		tabs,
 		shown: shown !== null && shown >= 0 && shown < tabs.length ? shown : null,
-		end,
 	};
 }
 
@@ -1590,13 +1587,15 @@ function parseAskQuestion(
 	const firstOptionAt = lines
 		.slice(0, footerAt)
 		.findIndex((line, index) => index > headerAt && FIRST_OPTION.test(line));
+	// A narrow pane wraps the header onto the lines under it, up to a blank one.
+	let headerEnd = headerAt + 1;
+	while (headerEnd < firstOptionAt && lines[headerEnd]!.trim() !== '')
+		headerEnd++;
 	const [, one] = ASK_HEADER.exec(lines[headerAt]!)!;
-	const bar = one ? null : askBar(lines, raw, headerAt, firstOptionAt);
+	const bar = one ? null : askBar(lines, raw, headerAt, headerEnd);
 	if (!one && !bar) return null;
 	// The review step lists the answers where a question would be.
-	const question = paragraphs(
-		lines.slice(bar?.end ?? headerAt + 1, firstOptionAt),
-	);
+	const question = paragraphs(lines.slice(headerEnd, firstOptionAt));
 	// A tab the chef went back to ticks the option they chose.
 	const rows = withCheckboxes(
 		readOptions(lines, firstOptionAt, {joinWrapped: false}),
@@ -1606,7 +1605,13 @@ function parseAskQuestion(
 	// in place of its label.
 	const text = review ? undefined : rows.at(-1);
 	return {
-		tabs: one ? [one.trim()] : bar!.tabs,
+		tabs: one
+			? [
+					[one, ...lines.slice(headerAt + 1, headerEnd)]
+						.map(line => line.trim())
+						.join(' '),
+				]
+			: bar!.tabs,
 		question,
 		options: rows.filter(option => option !== text),
 		multiSelect: rows.some(option => option.checked !== undefined),
