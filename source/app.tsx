@@ -3663,7 +3663,8 @@ export default function App({
 		railLines: spaceHeights.reduce((sum, row) => sum + row.height, 0),
 		paneRows,
 		bannerHeight,
-		chromeRows: nativeBorders ? (agentsDivider ? 2 : 1) : 2 * BOX_FRAME_ROWS,
+		// Rex: the repo title row, the rail divider and the agents divider.
+		chromeRows: nativeBorders ? (agentsDivider ? 3 : 2) : 2 * BOX_FRAME_ROWS,
 	});
 	const agentsLabel = agentCountLabel(agentCount, agentsShown, agentRowCount);
 	const agentRowElements = () =>
@@ -3699,6 +3700,7 @@ export default function App({
 		agentRows:
 			agentsShown.visibleCount +
 			(nativeBorders && !isMerged ? 1 : 0) +
+			(nativeBorders ? 1 : 0) +
 			(agentsDivider ? 1 : 0),
 		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
@@ -3979,6 +3981,21 @@ export default function App({
 		return (
 			<box flexDirection="column" width="100%" height="100%">
 				{banner}
+				<box
+					height={1}
+					overflow="hidden"
+					paddingLeft={ROW_PADDING_CELLS}
+					paddingRight={ROW_PADDING_CELLS}
+				>
+					<TruncatedLine
+						runs={workspaceTitleRuns({
+							repoName,
+							isStandalone: false,
+							errorCount: 0,
+							noticeCount: 0,
+						})}
+					/>
+				</box>
 				{statusFits && statusRow}
 				{agentsDivider && (
 					<RailDivider
