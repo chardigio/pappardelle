@@ -426,16 +426,18 @@ async function readQuestionTabs(
 			: step === null
 				? 'a tab the screen does not say'
 				: `tab ${step + 1} (${first.tabs[step]})`;
-	// Arrows move the cursor in the free-text row instead of between tabs, and
-	// from a multi-select's Next row Left opens the free-text row.
+	// Arrows move the cursor in the free-text row instead of between tabs,
+	// open for typing or not, and from a multi-select's Next row Left opens it.
 	if (first.textOption?.open)
 		throw new SuperviseUsageError(
 			`${key}'s free-text row on ${describe(first.step)} is open for typing; its tabs can't be read until it is closed`,
 		);
-	if (first.cursor === null)
+	if (first.cursor === null || first.cursor === first.textOption?.number)
 		throw new SuperviseUsageError(
-			`${key}'s selection on ${describe(first.step)} is on its Next row; its tabs can't be read until it is on an option`,
+			`${key}'s selection on ${describe(first.step)} is not on an option; its tabs can't be read until it is on one`,
 		);
+	const atStart = (question: QuestionDialog) =>
+		question.step === first.step && question.question === first.question;
 	// Without styles a question tab doesn't say which it is (step null); the
 	// review step says so either way.
 	let styled = typeof first.step === 'number';
@@ -462,9 +464,7 @@ async function readQuestionTabs(
 			key,
 			({question}) =>
 				question !== null &&
-				(question.step === target ||
-					(target === null && question.step === 'review') ||
-					unstyledTab(question)),
+				(question.step === (target ?? 'review') || unstyledTab(question)),
 			deps,
 		);
 		if (isNotAsked(settled)) return settled;
@@ -557,13 +557,13 @@ async function readQuestionTabs(
 		const settled = pressed
 			? await settlesOn(
 					key,
-					({question}) => question?.step === stepAt(start!),
+					({question}) => question !== null && atStart(question),
 					deps,
 				)
 			: null;
 		const where =
 			settled && !isNotAsked(settled)
-				? 'put back where it started'
+				? 'put back on the step it started on'
 				: `left on ${describe(seen?.step ?? null)}`;
 		throw new Error(
 			`${error instanceof Error ? error.message : String(error)}; the dialog was ${where}`,
@@ -571,14 +571,13 @@ async function readQuestionTabs(
 	}
 
 	if (isNotAsked(tabs)) return tabs;
-	if (shown.step !== first.step || shown.question !== first.question)
+	if (!atStart(shown))
 		throw new Error(
 			`${key}'s question dialog did not return to ${describe(first.step)}`,
 		);
 	// Claude selects the first row of a step it moves to; left on Submit
 	// answers, a review step would take an Enter meant for Cancel.
-	const rows =
-		first.cursor === null ? 0 : first.cursor - (shown.cursor ?? first.cursor);
+	const rows = first.cursor - (shown.cursor ?? first.cursor);
 	if (rows !== 0) {
 		const direction = named(rows > 0 ? 'Down' : 'Up');
 		if (

@@ -105,6 +105,8 @@ async function harness(
 			steps: Array<string | string[]>;
 			at: number;
 			ignoresLeftAt?: number;
+			/** The first capture after a tab key still shows the step before it. */
+			lags?: boolean;
 			/** The selected row, on a step given as one screen per row. */
 			row?: number;
 		};
@@ -139,6 +141,7 @@ async function harness(
 	let reads = 0;
 	let paneReads = 0;
 	let redraws = 0;
+	let staleAt: number | undefined;
 	let live = true;
 	const runner: OuterTmuxRunner = args => {
 		if (args[0] === 'list-sessions') {
@@ -153,7 +156,8 @@ async function harness(
 			}
 
 			if (dialog) {
-				const step = dialog.steps[dialog.at]!;
+				const step = dialog.steps[staleAt ?? dialog.at]!;
+				staleAt = undefined;
 				return {
 					status: 0,
 					stdout: typeof step === 'string' ? step : step[dialog.row ?? 0]!,
@@ -217,6 +221,7 @@ async function harness(
 			}
 
 			if (!ignoresKeys && !movesTab) redraws = 1;
+			if (dialog?.lags && movesTab) staleAt = dialog.at;
 			if (dialog && movesTab)
 				for (const name of names) {
 					if (name === 'Left' && dialog.ignoresLeftAt === dialog.at) continue;
@@ -1204,6 +1209,36 @@ test('a dialog read from its review step keeps Cancel selected', async () => {
 	expect(dialog).toMatchObject({at: 4, row: 1});
 });
 
+test('the tab a read starts on is listed with the row it had selected', async () => {
+	const onNo = submitTabSteps[1]!
+		.replace(
+			'\u001B[94m❯ \u001B[2m\u001B[37m1. \u001B[0m\u001B[94mYes',
+			'  \u001B[2m\u001B[37m1. \u001B[0mYes',
+		)
+		.replace(
+			'    \u001B[2m\u001B[37m2. \u001B[0mNo',
+			'  \u001B[94m❯ \u001B[2m\u001B[37m2. \u001B[0m\u001B[94mNo',
+		);
+	const dialog = {
+		steps: [
+			submitTabSteps[0]!,
+			[submitTabSteps[1]!, onNo],
+			...submitTabSteps.slice(2),
+		],
+		at: 1,
+		row: 1,
+	};
+	const h = await harness([], {dialog});
+	expect(await h.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
+	const {tabs} = JSON.parse(h.out[0]!) as {
+		tabs: Array<{options: Array<{selected: boolean}>}>;
+	};
+	expect(
+		tabs.map(tab => tab.options.findIndex(option => option.selected) + 1),
+	).toStrictEqual([1, 2, 1, 1]);
+	expect(dialog).toMatchObject({at: 1, row: 1});
+});
+
 test('question tabs as text are each listed under their tab', async () => {
 	const h = await harness([], {dialog: {steps: submitTabSteps, at: 2}});
 	expect(await h.run('state', 'STA-1', '--tabs')).toBe(0);
@@ -1219,12 +1254,12 @@ test('question tabs as text are each listed under their tab', async () => {
 	expect(text).toContain('Tab 4 of 4: Delta\nPick delta?\n  1. Yes');
 });
 
-test('a dialog that does not move where pressed fails, and is put back where it started', async () => {
+test('a dialog that does not move where pressed fails, and is put back on the step it started on', async () => {
 	const dialog = {steps: submitTabSteps, at: 3, ignoresLeftAt: 2};
 	const h = await harness([], {dialog});
 	expect(await h.run('state', 'STA-1', '--tabs')).toBe(1);
 	expect(h.err[0]!).toMatch(
-		/did not move to tab 2 \(Beta\); the dialog was put back where it started/,
+		/did not move to tab 2 \(Beta\); the dialog was put back on the step it started on/,
 	);
 	expect(dialog.at).toBe(3);
 });
@@ -1239,14 +1274,16 @@ test('a dialog that does not move off its review step fails, with or without sty
 	}
 });
 
-test('question tabs are not read while the selection is on a Next row', async () => {
+test('question tabs are not read while the selection is on a Next or free-text row', async () => {
 	const onNext = fixture('claude-ask-multi')
 		.replace('  ❯ 1. [✔] Apple', '    1. [✔] Apple')
 		.replace('       Next', '     ❯ Next');
-	const h = await harness([onNext]);
-	expect(await h.run('state', 'STA-1', '--tabs')).toBe(2);
-	expect(h.err[0]!).toMatch(/on its Next row/);
-	expect(h.pressed).toStrictEqual([]);
+	for (const screen of [onNext, fixture('claude-341-ask-typing-normal-60')]) {
+		const h = await harness([screen]);
+		expect(await h.run('state', 'STA-1', '--tabs')).toBe(2);
+		expect(h.err[0]!).toMatch(/is not on an option/);
+		expect(h.pressed).toStrictEqual([]);
+	}
 });
 
 test('a dialog whose capture has no styles is read from the step its review step is counted back from', async () => {
@@ -1257,6 +1294,7 @@ test('a dialog whose capture has no styles is read from the step its review step
 			'claude-submit',
 		].map(name => fixture(name)),
 		at: 1,
+		lags: true,
 	};
 	const h = await harness([], {dialog});
 	expect(await readTabs(h)).toStrictEqual([
