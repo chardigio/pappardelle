@@ -771,7 +771,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'partner_add',
 		description:
-			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once, and starts one fresh, without its conversation, when its initialization_command changes. Then call config_check, and space_open with the name and wait",
+			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once. A changed initialization_command drops its conversation, so its next start runs the new first prompt; a running one restarts fresh at once. Then call config_check",
 		audience: 'sous-chef',
 		inputSchema: {
 			name: z
@@ -861,7 +861,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'partner_remove',
 		description:
-			"Take a partner agent out of agents: in the main checkout's config files, on the chef's word. A running TUI closes it, or keeps it until its last child space closes. One defined only in the home config is refused",
+			"Take a partner agent out of agents: in the main checkout's config files, on the chef's word: first tell the chef whether it has open child spaces (spaces_list). A running TUI closes it, or keeps it until its last child space closes. One defined only in the home config is refused",
 		destructive: true,
 		audience: 'sous-chef',
 		inputSchema: {name: z.string().describe("The partner's name")},

@@ -172,7 +172,7 @@ When the chef wants a new partner, or a change to one, set it up together. Load 
 
 1. Agree each field with the chef: its name (lowercase, starting with a letter, not `main`), its role (`description`, one line of at most 120 characters), its agent profile (from `agent_profiles_list`), its first prompt (`initialization_command`, run on its first launch only), an emoji, and the file: local `.pappardelle.local.yml`, personal, or project `.pappardelle.yml`, shared with the team. Offer local first. Longer standing instructions go in a skill or file its first prompt names. An attach partner, one something else keeps running on its own tmux server, takes `attach` in place of a first prompt
 2. Call `partner_add`, then `config_check`
-3. For a launched partner, call `space_open` with its name and `wait`. A running TUI already started it, and this confirms it; with no TUI running, this starts it. For an attach partner, tell the chef the process that runs it must export `PAPPARDELLE_REPO` and `PAPPARDELLE_SPACE`, and say whether `space_open` finds it up
+3. A running TUI starts a launched partner as soon as it is added; don't call `space_open` for it, which would race that start. For an attach partner, tell the chef the process that runs it must export `PAPPARDELLE_REPO` and `PAPPARDELLE_SPACE`, and say whether `space_open` finds it up
 4. Call it out: "trotbot on the line, iMessage bot"
 
 Changing a partner is the same routine; `partner_add` replaces the whole entry. A new first prompt starts the partner fresh, without its conversation, so say that to the chef before you change it.
