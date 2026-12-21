@@ -2807,7 +2807,10 @@ test('exampleIssueKeys uses the team prefix for numbered trackers', () => {
 		team_prefix: 'qa',
 		profiles: {},
 	};
-	expect(exampleIssueKeys(config, undefined)).toStrictEqual(['QA-123', '123']);
+	expect(exampleIssueKeys(config, 'beads', undefined)).toStrictEqual([
+		'QA-123',
+		'123',
+	]);
 });
 
 test('exampleIssueKeys shows a beads id with the beads prefix', () => {
@@ -2817,7 +2820,16 @@ test('exampleIssueKeys shows a beads id with the beads prefix', () => {
 		issue_tracker: {provider: 'beads'},
 		profiles: {},
 	};
-	expect(exampleIssueKeys(config, 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(config, 'linear', 'pap')).toStrictEqual(['pap-a1b2']);
+});
+
+test('exampleIssueKeys follows the tracker in use without a config', () => {
+	expect(exampleIssueKeys(null, 'beads', 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(null, 'beads', undefined)).toStrictEqual(['bd-a1b2']);
+	expect(exampleIssueKeys(null, 'jira', 'pap')).toStrictEqual([
+		'STA-123',
+		'123',
+	]);
 });
 
 // ============================================================================

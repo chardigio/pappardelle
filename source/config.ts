@@ -1329,14 +1329,21 @@ function bdIssuePrefix(
 
 /**
  * Issue keys the new-session prompt offers as examples. Beads ids carry a hash
- * rather than a number, so a `TEAM-123` example would mislead there.
+ * rather than a number, so a `TEAM-123` example would mislead there. Without a
+ * config that ever loaded, only the tracker the TUI started with says which
+ * kind the repo uses.
  */
 export function exampleIssueKeys(
-	config: PappardelleConfig,
+	config: PappardelleConfig | null,
+	trackerInUse: TrackerProviderName,
 	beadsPrefix: string | undefined,
 ): string[] {
-	if (config.issue_tracker?.provider === 'beads') {
-		const [prefix = 'bd'] = getBeadsPrefixes(config, beadsPrefix);
+	const tracker = config
+		? (config.issue_tracker?.provider ?? 'linear')
+		: trackerInUse;
+	if (tracker === 'beads') {
+		const prefix =
+			(config ? getBeadsPrefixes(config, beadsPrefix)[0] : beadsPrefix) ?? 'bd';
 		return [`${prefix}-a1b2`];
 	}
 
@@ -1570,8 +1577,8 @@ export const DEFAULT_TEAM_PREFIX = 'STA';
  * Get the team prefix for issue identifiers (e.g., 'STA' for 'STA-123')
  * Defaults to DEFAULT_TEAM_PREFIX if not configured
  */
-export function getTeamPrefix(config: PappardelleConfig): string {
-	const prefix = config.team_prefix ?? DEFAULT_TEAM_PREFIX;
+export function getTeamPrefix(config: PappardelleConfig | null): string {
+	const prefix = config?.team_prefix ?? DEFAULT_TEAM_PREFIX;
 	return prefix.toUpperCase();
 }
 
