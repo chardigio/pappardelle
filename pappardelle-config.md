@@ -1494,6 +1494,8 @@ layout?: {
 };
 ```
 
+A border you drag by hand keeps its width for the rest of the session. Under the Rex backend, Pappardelle sets the rail width only when it places the first pane beside the rail. After that it never moves the rail border, and a window resize scales the rail with the window.
+
 ## Companion Pane Command
 
 The right pane of the 3-pane layout (the one that historically ran lazygit) runs the **companion command**. It defaults to `gitui`; set `companion_command` to run anything else.

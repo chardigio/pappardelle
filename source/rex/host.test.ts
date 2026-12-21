@@ -1165,6 +1165,113 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 	stop();
 });
 
+// ---- A dragged rail (STA-3379) ----
+
+/** A Rex session laid out for REX-1, with the rail border dragged to `ratio`. */
+async function draggedRailSession(ratio: number) {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	await session.reconcile(false, INPUTS);
+
+	const agent = [...fake.sessions.get(sessionId)!.blocks.values()].find(
+		block => block.label === 'agent · REX-1',
+	)!;
+	fake.dragBorder(sessionId, 'horizontal', railBlockId, agent.block_id, ratio);
+
+	const railRatio = async () => {
+		const view = await fake.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		if (!view.ok) throw new Error('session.view failed');
+		const layout = tiledLayer(
+			findWindowOfBlock(view.value, railBlockId)!,
+		)?.layout;
+		const rail = blockRectIn(layout, railBlockId);
+		if (!rail) throw new Error('rail is not in the window');
+		return rail[2];
+	};
+
+	const callsBefore = fake.calls.length;
+	const railResizes = () =>
+		fake.calls
+			.slice(callsBefore)
+			.filter(
+				call =>
+					call.method === 'session.resize_pane' &&
+					[
+						(call.args as Record<string, unknown>)['before_block_id'],
+						(call.args as Record<string, unknown>)['after_block_id'],
+					].includes(railBlockId),
+			);
+
+	return {fake, session, railRatio, railResizes};
+}
+
+test('a dragged rail border stays where the user put it', async () => {
+	const {fake, session, railRatio, railResizes} = await draggedRailSession(0.3);
+	const drags: Array<{key: string; cols: number}> = [];
+	const stop = session.watch({
+		focus() {},
+		resync() {},
+		drag(key, cols) {
+			drags.push({key, cols});
+		},
+	});
+
+	await session.reconcile(false, INPUTS);
+	fake.resizeWindow(240, 60);
+	await session.reconcile(false, INPUTS);
+	await session.show(
+		{repo: space.repo, key: 'REX-2'},
+		startingRequest('agent · REX-2'),
+	);
+	await session.show({repo: space.repo, key: 'REX-3'}, agentOnlyRequest());
+	await session.show({repo: space.repo, key: 'REX-4'}, failingRequest());
+	await session.reconcile(false, INPUTS);
+	await Bun.sleep(25);
+	stop();
+
+	expect(railResizes()).toEqual([]);
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+	// The rail border is not the agent/companion border.
+	expect(drags).toEqual([]);
+});
+
+test('a rail placed again after the companion drops out keeps the dragged width', async () => {
+	const {fake, session, railRatio} = await draggedRailSession(0.3);
+	await session.reconcile(false, INPUTS);
+
+	fake.resizeWindow(70, 40);
+	const narrow = await session.reconcile(false, INPUTS);
+	expect(narrow.kind === 'reconciled' && narrow.rebuilt).toBe(true);
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+
+	fake.resizeWindow(200, 50);
+	const wide = await session.reconcile(false, INPUTS);
+	expect(wide.kind === 'reconciled' && wide.rebuilt).toBe(true);
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+});
+
+test('a stored companion width gets its columns beside a dragged rail', async () => {
+	const {session} = await draggedRailSession(0.3);
+	await session.reconcile(false, INPUTS);
+
+	const rec = await session.reconcile(false, layoutInputs(null, 1, 90));
+	expect(rec.kind).toBe('reconciled');
+	if (rec.kind !== 'reconciled') return;
+	expect(Math.abs((rec.companionColumns ?? 0) - 90)).toBeLessThanOrEqual(1);
+});
+
 test('overlapping show and reconcile calls serialize cleanly with no stray panes', async () => {
 	const fake = fakeRex({windowCols: 240, windowRows: 60});
 	const {sessionId, railBlockId} = fake.createRailSession(
