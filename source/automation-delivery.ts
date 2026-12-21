@@ -63,6 +63,8 @@ type Queue = {
 	bytes: number;
 	/** When the oldest entry still queued arrived. */
 	since: number;
+	/** When it was last seen working, else `since`: from here the partner could have taken it. */
+	waitingSince: number;
 	dropped: number;
 	/** The body typed last that the partner didn't submit. */
 	unsent: string | null;
@@ -71,6 +73,11 @@ type Queue = {
 	nextStartAt: number;
 	startWait: number;
 };
+
+type Batch = Pick<
+	Queue,
+	'entries' | 'bytes' | 'dropped' | 'since' | 'waitingSince'
+>;
 
 /**
  * One message for everything queued: each automation's consecutive output
@@ -108,37 +115,32 @@ export class AutomationDelivery {
 	constructor(private readonly deps: AutomationDeliveryDeps) {}
 
 	enqueue({partner, automation, text}: AutomationOutput): void {
+		const now = this.deps.now();
 		let queue = this.queues.get(partner);
-		if (!queue || queue.entries.length === 0) {
+		if (!queue) {
 			queue = {
-				...(queue ?? {
-					dropped: 0,
-					unsent: null,
-					lastDetail: null,
-					raised: null,
-					nextStartAt: 0,
-					startWait: START_WAIT.initialMs,
-				}),
 				entries: [],
 				bytes: 0,
-				since: this.deps.now(),
+				since: now,
+				waitingSince: now,
+				dropped: 0,
+				unsent: null,
+				lastDetail: null,
+				raised: null,
+				nextStartAt: 0,
+				startWait: START_WAIT.initialMs,
 			};
 			this.queues.set(partner, queue);
 		}
 
-		queue.entries.push({automation, text});
-		queue.bytes += Buffer.byteLength(text);
-		while (queue.bytes > MAX_QUEUED_BYTES && queue.entries.length > 1) {
-			const oldest = queue.entries.shift()!;
-			queue.bytes -= Buffer.byteLength(oldest.text);
-			queue.dropped++;
+		if (queue.entries.length === 0) {
+			queue.since = now;
+			queue.waitingSince = now;
 		}
 
-		if (queue.dropped > 0)
-			this.setRaised(
-				queue,
-				`${partner}: automation output dropped, its queue is full`,
-			);
+		queue.entries.push({automation, text});
+		queue.bytes += Buffer.byteLength(text);
+		this.capQueue(partner, queue);
 	}
 
 	/** Drops the queues of partners no longer configured. */
@@ -150,7 +152,6 @@ export class AutomationDelivery {
 		}
 	}
 
-	/** Tries every queue once. */
 	async pass(): Promise<void> {
 		for (const [partner, queue] of this.queues)
 			if (queue.entries.length > 0) await this.tryDeliver(partner, queue);
@@ -173,13 +174,46 @@ export class AutomationDelivery {
 		this.deps.log(entry);
 	}
 
-	private emptied(queue: Queue): void {
+	private capQueue(partner: string, queue: Queue): void {
+		while (queue.bytes > MAX_QUEUED_BYTES && queue.entries.length > 1) {
+			const oldest = queue.entries.shift()!;
+			queue.bytes -= Buffer.byteLength(oldest.text);
+			queue.dropped++;
+		}
+
+		if (queue.dropped > 0)
+			this.setRaised(
+				queue,
+				`${partner}: automation output dropped, its queue is full`,
+			);
+	}
+
+	/** Takes what is queued out, as scripts go on printing while it is sent. */
+	private take(queue: Queue): Batch {
+		const {entries, bytes, dropped, since, waitingSince} = queue;
 		queue.entries = [];
 		queue.bytes = 0;
 		queue.dropped = 0;
+		return {entries, bytes, dropped, since, waitingSince};
+	}
+
+	private putBack(partner: string, queue: Queue, batch: Batch): void {
+		queue.entries.unshift(...batch.entries);
+		queue.bytes += batch.bytes;
+		queue.dropped += batch.dropped;
+		queue.since = batch.since;
+		queue.waitingSince = batch.waitingSince;
+		this.capQueue(partner, queue);
+	}
+
+	private handedOver(queue: Queue): void {
 		queue.unsent = null;
 		queue.lastDetail = null;
-		this.setRaised(queue, null);
+		// Only a delivery shows the partner is up: one that exits soon after it
+		// starts reads idle in between.
+		queue.startWait = START_WAIT.initialMs;
+		queue.nextStartAt = 0;
+		if (queue.dropped === 0) this.setRaised(queue, null);
 	}
 
 	private async tryDeliver(partner: string, queue: Queue): Promise<void> {
@@ -188,32 +222,27 @@ export class AutomationDelivery {
 		const kind = this.deps.partnerKind(partner);
 		if (kind === null) return;
 		const read = await this.deps.readState(partner);
-		if (read.kind === 'unavailable') return;
-		const {report} = read;
-
-		if (report.state === 'no_session' || report.state === 'exited') {
-			if (kind === 'launched' && now >= queue.nextStartAt) {
-				this.deps.requestStart(
-					partner,
-					report.state === 'exited' ? 'exited' : 'no-session',
-				);
-				queue.nextStartAt = now + queue.startWait;
-				queue.startWait = Math.min(queue.startWait * 2, START_WAIT.maxMs);
-			}
-		} else {
-			queue.startWait = START_WAIT.initialMs;
-			queue.nextStartAt = 0;
-		}
-
-		if (
-			queue.dropped === 0 &&
-			report.state !== 'working' &&
-			now - queue.since >= STUCK_MS
-		)
+		const report = read.kind === 'unavailable' ? null : read.report;
+		if (report?.state === 'working') queue.waitingSince = now;
+		if (queue.dropped === 0 && now - queue.waitingSince >= STUCK_MS)
 			this.setRaised(
 				queue,
 				`${partner} hasn't taken its automation output for ${STUCK_MS / 60_000} minutes`,
 			);
+		if (!report) return;
+
+		if (
+			(report.state === 'no_session' || report.state === 'exited') &&
+			kind === 'launched' &&
+			now >= queue.nextStartAt
+		) {
+			this.deps.requestStart(
+				partner,
+				report.state === 'exited' ? 'exited' : 'no-session',
+			);
+			queue.nextStartAt = now + queue.startWait;
+			queue.startWait = Math.min(queue.startWait * 2, START_WAIT.maxMs);
+		}
 
 		// A pane that is still starting reads idle with no input box drawn, and
 		// a paste there would go to whatever runs in it.
@@ -226,7 +255,8 @@ export class AutomationDelivery {
 				: null;
 		if (!channel && !typing) return;
 
-		const body = formatAutomationBody(queue.entries, queue.dropped);
+		const batch = this.take(queue);
+		const body = formatAutomationBody(batch.entries, batch.dropped);
 		const outcome = await deliverSpaceMessage(report, body, {
 			channel,
 			send: async text =>
@@ -244,7 +274,7 @@ export class AutomationDelivery {
 					detail: 'delivered',
 					via: outcome.channel,
 				});
-				this.emptied(queue);
+				this.handedOver(queue);
 				return;
 			}
 
@@ -255,7 +285,7 @@ export class AutomationDelivery {
 					detail: 'sent',
 					via: 'input',
 				});
-				this.emptied(queue);
+				this.handedOver(queue);
 				return;
 			}
 
@@ -267,11 +297,12 @@ export class AutomationDelivery {
 					detail: `dropped: ${outcome.channel} failed: ${outcome.detail}`,
 					via: outcome.channel,
 				});
-				this.emptied(queue);
+				this.handedOver(queue);
 				return;
 			}
 
 			case 'refused': {
+				this.putBack(partner, queue, batch);
 				// What may now sit in the input box is ours to type over next time.
 				if (outcome.reason === 'unsubmitted' || outcome.reason === 'failed')
 					queue.unsent = body;

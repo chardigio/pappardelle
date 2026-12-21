@@ -13,6 +13,7 @@ import {
 } from './automation-delivery.ts';
 import type {AutomationEvent} from './automation-events.ts';
 import {
+	automationKey,
 	AutomationRunner,
 	MAX_OUTPUT_BYTES,
 	type AutomationRunnerDeps,
@@ -25,11 +26,11 @@ import {createLogger} from './logger.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 import {processStarted} from './process-tree.ts';
 import {
-	KILL_GRACE_MS,
+	endGroup,
 	runProcess,
-	signalGroup,
 	startProcess,
 	textChunks,
+	type ProcessOutcome,
 } from './subprocess.ts';
 import type {PidLock} from './tui-marker.ts';
 
@@ -111,21 +112,12 @@ export async function fileLastRuns(file: string): Promise<LastRuns> {
 	let runs = await readRecord<number>(file);
 	const write = recordWriter(file, "the automations' last runs");
 	return {
-		get: (partner, name) => runs[`${partner}/${name}`],
-		set(partner, name, at) {
-			runs = {...runs, [`${partner}/${name}`]: at};
+		get: key => runs[key],
+		set(key, at) {
+			runs = {...runs, [key]: at};
 			void write(runs);
 		},
 	};
-}
-
-/** A script starts in a session of its own, so its pid names its group. */
-function signalScriptGroup(pid: number, signal: NodeJS.Signals): void {
-	try {
-		process.kill(-pid, signal);
-	} catch {
-		// Already gone.
-	}
 }
 
 /** The process groups of running scripts, by pid, with their leaders' start times. */
@@ -149,9 +141,7 @@ export async function takeOverScriptGroups(
 			log.warn(
 				`Ending automation script group ${pid}, left by a child that was killed`,
 			);
-			signalScriptGroup(Number(pid), 'SIGTERM');
-			await Bun.sleep(KILL_GRACE_MS);
-			signalScriptGroup(Number(pid), 'SIGKILL');
+			await endGroup(Number(pid));
 		}),
 	);
 
@@ -240,7 +230,7 @@ export function startLongLivedScript(
 			for (const line of chunk.split('\n'))
 				if (line.trim())
 					log.info(
-						`${spec.partner}/${spec.automation.name} stderr: ${line.trim()}`,
+						`${automationKey(spec.partner, spec.automation.name)} stderr: ${line.trim()}`,
 					);
 		}
 
@@ -249,40 +239,23 @@ export function startLongLivedScript(
 
 	const lines = readLines().catch(() => undefined);
 	const tail = readTail().catch(() => '');
-	const ended = (async () => {
-		await child.exited;
-		groups.ended(child.pid);
-		await lines;
-		const stderrTail = await tail;
-		const outcome =
-			child.exitCode === null
-				? {
-						kind: 'signaled' as const,
-						signal: child.signalCode!,
-						stdout: '',
-						stderr: stderrTail,
-					}
-				: {
-						kind: 'exited' as const,
-						code: child.exitCode,
-						stdout: '',
-						stderr: stderrTail,
-					};
-		return {outcome, stderrTail};
-	})();
 	let stopping: Promise<void> | undefined;
+	const ended = (async (): Promise<ProcessOutcome> => {
+		await child.exited;
+		await lines;
+		const stderr = await tail;
+		await stopping;
+		groups.ended(child.pid);
+		return child.exitCode === null
+			? {kind: 'signaled', signal: child.signalCode!, stdout: '', stderr}
+			: {kind: 'exited', code: child.exitCode, stdout: '', stderr};
+	})();
 	return {
 		ended,
 		async stop() {
-			stopping ??= (async () => {
-				signalGroup(child, 'SIGTERM');
-				const killed = setTimeout(() => {
-					signalGroup(child, 'SIGKILL');
-				}, KILL_GRACE_MS);
-				await child.exited;
-				clearTimeout(killed);
-			})();
-			return stopping;
+			stopping ??= endGroup(child.pid);
+			await stopping;
+			await child.exited;
 		},
 	} satisfies LongLivedRun;
 }
@@ -292,24 +265,17 @@ export async function runAutomations(
 	deps: AutomationsChildDeps,
 ): Promise<void> {
 	const state = {stopped: false};
-	let wake: (() => void) | undefined;
-	deps.onStop(() => {
-		state.stopped = true;
-		wake?.();
+	const stop = new Promise<void>(resolve => {
+		deps.onStop(() => {
+			state.stopped = true;
+			resolve();
+		});
 	});
-	const stoppable = async (ms: number, wait: (ms: number) => Promise<void>) =>
-		Promise.race([
-			wait(ms),
-			new Promise<void>(resolve => {
-				wake = resolve;
-			}),
-		]);
-
 	let lock: PidLock = {held: false, holder: null};
 	while (!state.stopped) {
 		lock = await deps.tryLock();
 		if (lock.held) break;
-		await stoppable(LOCK_RETRY_MS, deps.sleep);
+		await Promise.race([deps.sleep(LOCK_RETRY_MS), stop]);
 	}
 
 	if (!lock.held) return;
@@ -348,7 +314,7 @@ export async function runAutomations(
 		try {
 			while (!state.stopped) {
 				await delivery.pass();
-				await stoppable(DELIVERY_POLL_MS, deps.waitForChange);
+				await Promise.race([deps.waitForChange(DELIVERY_POLL_MS), stop]);
 			}
 		} finally {
 			stopObserving();

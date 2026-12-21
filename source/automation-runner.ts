@@ -6,9 +6,8 @@
 import {Buffer} from 'node:buffer';
 import {mkdir} from 'node:fs/promises';
 import {createLogger} from './logger.ts';
-import {listPartnerAgents} from './partner-agents.ts';
+import {automationStateDir, listPartnerAgents} from './partner-agents.ts';
 import {
-	automationStateDir,
 	inWindow,
 	parseAutomation,
 	type PartnerAutomation,
@@ -46,14 +45,9 @@ export type ScriptSpec = {
 	env: NodeJS.ProcessEnv;
 };
 
-export type LongLivedEnd = {
-	outcome: ProcessOutcome;
-	/** The last lines it wrote to stderr. */
-	stderrTail: string;
-};
-
 export type LongLivedRun = {
-	ended: Promise<LongLivedEnd>;
+	/** Its outcome's stderr is only the tail of what it wrote there. */
+	ended: Promise<ProcessOutcome>;
 	/** SIGTERM to its process group, then SIGKILL; resolves once it has ended. */
 	stop(): Promise<void>;
 };
@@ -64,10 +58,10 @@ export type AutomationOutput = {
 	text: string;
 };
 
-/** When each automation's last scheduled run started, kept across restarts. */
+/** When each automation's last scheduled run started, by `automationKey`, kept across restarts. */
 export type LastRuns = {
-	get(partner: string, automation: string): number | undefined;
-	set(partner: string, automation: string, at: number): void;
+	get(key: string): number | undefined;
+	set(key: string, at: number): void;
 };
 
 export type AutomationRunnerDeps = {
@@ -93,6 +87,7 @@ export type AutomationRunnerDeps = {
 };
 
 type Running = {
+	key: string;
 	partner: string;
 	automation: PartnerAutomation;
 	/** What the definition was, to tell an edit from no change. */
@@ -101,7 +96,11 @@ type Running = {
 	raised: string | null;
 	stopping: boolean;
 } & (
-	| {kind: 'scheduled'; dueAt: number; run: AbortController | null}
+	| {
+			kind: 'scheduled';
+			dueAt: number;
+			run: {abort: AbortController; ended: Promise<void>} | null;
+	  }
 	| {
 			kind: 'long-lived';
 			run: LongLivedRun | null;
@@ -127,6 +126,8 @@ export function cutOutput(text: string, maxBytes = MAX_OUTPUT_BYTES): string {
 	return `${kept}\n[cut: ${bytes.length - Buffer.byteLength(kept)} more bytes]`;
 }
 
+const MAX_DETAIL_CHARS = 200;
+
 const SPACE_VARIABLES = new Set([
 	'TMUX',
 	'TMUX_PANE',
@@ -139,7 +140,6 @@ const SPACE_VARIABLES = new Set([
 export function scriptEnv(
 	base: NodeJS.ProcessEnv,
 	spec: {
-		repoName: string;
 		partner: string;
 		automation: string;
 		stateDir: string;
@@ -185,12 +185,21 @@ function describe(outcome: ProcessOutcome): string {
 	}
 }
 
-function lastLine(text: string): string {
-	return text.trim().split('\n').at(-1)?.trim() ?? '';
+/** The last line of what `outcome` wrote to stderr, short enough for the rail. */
+function lastStderrLine(outcome: ProcessOutcome): string {
+	if (!('stderr' in outcome)) return '';
+	const line = outcome.stderr.trim().split('\n').at(-1)?.trim() ?? '';
+	return line.length > MAX_DETAIL_CHARS
+		? `${line.slice(0, MAX_DETAIL_CHARS)}...`
+		: line;
 }
 
 export class AutomationRunner {
 	private readonly running = new Map<string, Running>();
+	/** The stops still going, by key: a replacement waits for the script it replaces. */
+	private readonly ending = new Map<string, Promise<void>>();
+	private config: PappardelleConfig | null = null;
+	private stopped = false;
 	private heartbeat: ReturnType<typeof setInterval> | undefined;
 
 	constructor(private readonly deps: AutomationRunnerDeps) {}
@@ -208,7 +217,8 @@ export class AutomationRunner {
 	 * read changes nothing.
 	 */
 	reconcile(config: PappardelleConfig | null): void {
-		if (!config) return;
+		if (!config || this.stopped) return;
+		this.config = config;
 		const wanted = new Map<
 			string,
 			{partner: string; automation: PartnerAutomation}
@@ -226,39 +236,39 @@ export class AutomationRunner {
 			const next = wanted.get(key);
 			if (next && JSON.stringify(next.automation) === entry.definition)
 				continue;
-			void this.stopOne(key, entry);
+			this.stopOne(entry);
 		}
 
 		for (const [key, next] of wanted)
-			if (!this.running.has(key)) this.add(key, next.partner, next.automation);
+			if (!this.running.has(key) && !this.ending.has(key))
+				this.add(key, next.partner, next.automation);
 		this.tick();
 	}
 
 	/** Stops every automation and resolves once their scripts have ended. */
 	async stop(): Promise<void> {
+		this.stopped = true;
 		clearInterval(this.heartbeat);
 		this.heartbeat = undefined;
-		await Promise.all(
-			[...this.running].map(async ([key, entry]) => this.stopOne(key, entry)),
-		);
+		for (const entry of this.running.values()) this.stopOne(entry);
+		await Promise.all(this.ending.values());
 	}
 
-	/** Starts what is due. */
 	tick(): void {
 		const now = this.deps.now();
 		for (const entry of this.running.values()) {
 			if (entry.stopping) continue;
 			if (entry.kind === 'long-lived') {
+				if (entry.run && now - entry.startedAt >= HEALTHY_RUN_MS)
+					this.setRaised(entry, null);
 				if (!entry.run && entry.restartAt !== null && now >= entry.restartAt)
-					this.startLongLived(entry);
+					void this.startLongLived(entry);
 				continue;
 			}
 
 			if (now < entry.dueAt) continue;
 			if (entry.run) {
-				log.info(
-					`${entry.partner}/${entry.automation.name} is still running; skipped a run`,
-				);
+				log.info(`${entry.key} is still running; skipped a run`);
 				entry.dueAt = now + this.everyMs(entry);
 				continue;
 			}
@@ -271,7 +281,8 @@ export class AutomationRunner {
 				!inWindow(schedule.window, new Date(now))
 			)
 				continue;
-			void this.runScheduled(entry, now);
+			const abort = new AbortController();
+			entry.run = {abort, ended: this.runScheduled(entry, now, abort.signal)};
 		}
 	}
 
@@ -286,6 +297,7 @@ export class AutomationRunner {
 		automation: PartnerAutomation,
 	): void {
 		const base = {
+			key,
 			partner,
 			automation,
 			definition: JSON.stringify(automation),
@@ -293,7 +305,7 @@ export class AutomationRunner {
 			stopping: false,
 		};
 		if (automation.schedule.kind === 'scheduled') {
-			const last = this.deps.lastRuns.get(partner, automation.name);
+			const last = this.deps.lastRuns.get(key);
 			const every = automation.schedule.everySeconds * 1000;
 			this.running.set(key, {
 				...base,
@@ -315,12 +327,23 @@ export class AutomationRunner {
 		this.running.set(key, entry);
 	}
 
-	private async stopOne(key: string, entry: Running): Promise<void> {
+	private stopOne(entry: Running): void {
 		entry.stopping = true;
-		if (this.running.get(key) === entry) this.running.delete(key);
+		this.running.delete(entry.key);
 		this.setRaised(entry, null);
-		if (entry.kind === 'scheduled') entry.run?.abort();
-		else await entry.run?.stop();
+		const end = async () => {
+			if (entry.kind === 'scheduled') {
+				entry.run?.abort.abort();
+				await entry.run?.ended;
+			} else {
+				await entry.run?.stop();
+			}
+
+			this.ending.delete(entry.key);
+			this.reconcile(this.config);
+		};
+
+		this.ending.set(entry.key, end());
 	}
 
 	private setRaised(entry: Running, line: string | null): void {
@@ -343,7 +366,6 @@ export class AutomationRunner {
 			automation: entry.automation,
 			cwd: this.deps.mainRoot,
 			env: scriptEnv(this.deps.baseEnv, {
-				repoName: this.deps.repoName,
 				partner: entry.partner,
 				automation: entry.automation.name,
 				stateDir,
@@ -354,29 +376,27 @@ export class AutomationRunner {
 	private async runScheduled(
 		entry: Extract<Running, {kind: 'scheduled'}>,
 		now: number,
+		signal: AbortSignal,
 	): Promise<void> {
 		const every = this.everyMs(entry);
 		entry.dueAt = now + every;
-		const run = new AbortController();
-		entry.run = run;
-		this.deps.lastRuns.set(entry.partner, entry.automation.name, now);
-		const name = `${entry.partner}/${entry.automation.name}`;
+		this.deps.lastRuns.set(entry.key, now);
 		let outcome: ProcessOutcome;
 		try {
 			outcome = await this.deps.runScheduled(
 				await this.spec(entry),
 				Math.max(every, MIN_RUN_TIMEOUT_MS),
-				run.signal,
+				signal,
 			);
 		} catch (error) {
 			outcome = {kind: 'spawn-failed', error: error as Error};
 		} finally {
-			if (entry.run === run) entry.run = null;
+			entry.run = null;
 		}
 
 		if (entry.stopping) return;
 		if ('stderr' in outcome && outcome.stderr.trim())
-			log.info(`${name} stderr: ${outcome.stderr.trim()}`);
+			log.info(`${entry.key} stderr: ${outcome.stderr.trim()}`);
 		if (outcome.kind === 'exited' && outcome.code === 0) {
 			this.setRaised(entry, null);
 			const text = outcome.stdout.trim();
@@ -390,20 +410,24 @@ export class AutomationRunner {
 		}
 
 		const why = describe(outcome);
-		const detail = 'stderr' in outcome ? lastLine(outcome.stderr) : '';
-		log.warn(`${name} failed: ${why}${detail ? `: ${detail}` : ''}`);
+		const detail = lastStderrLine(outcome);
+		log.warn(`${entry.key} failed: ${why}${detail ? `: ${detail}` : ''}`);
 		this.setRaised(
 			entry,
 			`${entry.partner}: automation ${entry.automation.name} failed (${why})${detail ? `: ${detail}` : ''}`,
 		);
 	}
 
-	private startLongLived(entry: Extract<Running, {kind: 'long-lived'}>): void {
+	private async startLongLived(
+		entry: Extract<Running, {kind: 'long-lived'}>,
+	): Promise<void> {
 		entry.restartAt = null;
 		entry.startedAt = this.deps.now();
-		void this.spec(entry).then(spec => {
+		let started: LongLivedRun | NeverStarted;
+		try {
+			const spec = await this.spec(entry);
 			if (entry.stopping) return;
-			const started = this.deps.startLongLived(spec, line => {
+			started = this.deps.startLongLived(spec, line => {
 				if (entry.stopping || !line.trim()) return;
 				this.deps.output({
 					partner: entry.partner,
@@ -411,35 +435,34 @@ export class AutomationRunner {
 					text: cutOutput(line.trim()),
 				});
 			});
-			if (!('ended' in started)) {
-				this.ended(entry, {
-					outcome: started,
-					stderrTail: '',
-				});
-				return;
-			}
+		} catch (error) {
+			started = {kind: 'spawn-failed', error: error as Error};
+		}
 
-			entry.run = started;
-			void started.ended.then(end => {
-				entry.run = null;
-				this.ended(entry, end);
-			});
-		});
+		if (!('ended' in started)) {
+			this.ended(entry, started);
+			return;
+		}
+
+		entry.run = started;
+		const outcome = await started.ended;
+		entry.run = null;
+		this.ended(entry, outcome);
 	}
 
 	private ended(
 		entry: Extract<Running, {kind: 'long-lived'}>,
-		end: LongLivedEnd,
+		outcome: ProcessOutcome,
 	): void {
 		if (entry.stopping) return;
 		const now = this.deps.now();
 		const ran = now - entry.startedAt;
 		const wait = entry.backoff.delay(ran);
 		entry.restartAt = now + wait;
-		const why = describe(end.outcome);
-		const detail = lastLine(end.stderrTail);
+		const why = describe(outcome);
+		const detail = lastStderrLine(outcome);
 		log.warn(
-			`${entry.partner}/${entry.automation.name} ended after ${Math.round(ran / 1000)}s (${why}); starting it again in ${wait / 1000}s`,
+			`${entry.key} ended after ${Math.round(ran / 1000)}s (${why}); starting it again in ${wait / 1000}s`,
 		);
 		// One that ends soon after it starts, even cleanly, is not doing its job:
 		// a scheduled script missing `every:` looks just like this.

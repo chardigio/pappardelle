@@ -1,83 +1,70 @@
-import {afterEach, expect, test} from 'bun:test';
+import {expect, test} from 'bun:test';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until} from '../test/helpers/wait.ts';
 import {
 	fileLastRuns,
 	runAutomations,
 	startLongLivedScript,
 	takeOverScriptGroups,
-	type ScriptGroups,
 	type AutomationsChildDeps,
 } from './automations-child.ts';
 import type {ScriptSpec} from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
 import type {PidLock} from './tui-marker.ts';
 
-const dirs: string[] = [];
-afterEach(() => {
-	for (const dir of dirs.splice(0))
-		fs.rmSync(dir, {recursive: true, force: true});
-});
-
-function tempDir(): string {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'automations-child-'));
-	dirs.push(dir);
-	return dir;
-}
-
-const noGroups: ScriptGroups = {started() {}, ended() {}};
-
-const alive = (pid: number) => {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-};
-
-async function until(check: () => boolean, what: string) {
-	for (let i = 0; i < 200; i++) {
-		if (check()) return;
-		await Bun.sleep(25);
-	}
-
-	throw new Error(`timed out waiting for ${what}`);
-}
-
 test('last runs survive a restart of the child', async () => {
-	const file = path.join(tempDir(), 'repo', 'automations.json');
+	const file = path.join(
+		tempDir('automations-child-'),
+		'repo',
+		'automations.json',
+	);
 	const first = await fileLastRuns(file);
-	first.set('reviewer', 'poll', 1234);
-	await until(() => fs.existsSync(file), 'the file');
+	first.set('reviewer/poll', 1234);
+	await until(() => fs.existsSync(file), {what: 'the file'});
 	const reread = await fileLastRuns(file);
-	expect(reread.get('reviewer', 'poll')).toBe(1234);
+	expect(reread.get('reviewer/poll')).toBe(1234);
 });
 
-test('a long-lived script sends its lines, and stopping it ends what it started too', async () => {
-	const dir = tempDir();
+test('a long-lived script sends its lines, and stopping it ends what it started too, even what ignores SIGTERM', async () => {
+	const dir = tempDir('automations-child-');
 	const pidFile = path.join(dir, 'grandchild');
 	const lines: string[] = [];
 	const spec: ScriptSpec = {
 		partner: 'reviewer',
 		automation: {
 			name: 'inbox',
-			run: `sleep 30 & echo $! > ${pidFile}; echo one; echo two; wait`,
+			run: `sh -c 'trap "" TERM; echo $$ > ${pidFile}; while :; do sleep 0.1; done' & echo one; echo two; wait`,
 			schedule: {kind: 'long-lived'},
 		},
 		cwd: dir,
 		env: {PATH: process.env['PATH']},
 	};
-	const run = startLongLivedScript(spec, line => lines.push(line), noGroups);
+	const ended: number[] = [];
+	const run = startLongLivedScript(spec, line => lines.push(line), {
+		started() {},
+		ended: pid => ended.push(pid),
+	});
 	if (!('ended' in run)) throw new Error('did not start');
-	await until(() => lines.length === 2 && fs.existsSync(pidFile), 'the lines');
+	await until(
+		() =>
+			lines.length === 2 &&
+			fs.existsSync(pidFile) &&
+			fs.readFileSync(pidFile, 'utf8') !== '',
+		{what: 'the lines'},
+	);
 	expect(lines).toEqual(['one', 'two']);
 	const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
+	teardown(async () => stopPids([grandchild], 0));
+	expect(ended).toEqual([]);
 	await run.stop();
-	const ended = await run.ended;
-	expect(ended.outcome.kind).toBe('signaled');
-	await until(() => !alive(grandchild), 'the grandchild to end');
+	const outcome = await run.ended;
+	expect(outcome.kind).toBe('signaled');
+	expect(ended).toHaveLength(1);
+	await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
 });
 
 function childDeps(
@@ -122,8 +109,11 @@ function childDeps(
 			send: async () => 'sent',
 			log() {},
 		},
-		lastRunsFile: path.join(tempDir(), 'automations.json'),
-		groupsFile: path.join(tempDir(), 'automation-groups.json'),
+		lastRunsFile: path.join(tempDir('automations-child-'), 'automations.json'),
+		groupsFile: path.join(
+			tempDir('automations-child-'),
+			'automation-groups.json',
+		),
 		emit() {},
 		sleep: async () => Bun.sleep(1),
 		waitForChange: async () => Bun.sleep(1),
@@ -144,9 +134,24 @@ test('a child waits while another holds the lock, runs once it has it, and lets 
 	]);
 
 	const running = runAutomations(child.deps);
-	await until(() => child.tries() === 2, 'the second try');
+	await until(() => child.tries() === 2, {what: 'the second try'});
 	child.stop();
 	await running;
+	expect(child.released()).toBe(true);
+});
+
+test('a child stopped in the middle of a delivery pass does not wait for the next one', async () => {
+	let waits = 0;
+	const child = childDeps([{held: true, async release() {}}], {
+		async waitForChange() {
+			waits++;
+			// The stop lands before this wait is raced against it.
+			child.stop();
+			return new Promise<void>(() => {});
+		},
+	});
+	await runAutomations(child.deps);
+	expect(waits).toBe(1);
 	expect(child.released()).toBe(true);
 });
 
@@ -160,7 +165,7 @@ test('a child stopped while it waits for the lock ends without it', async () => 
 });
 
 test('a child that takes over ends the script groups a killed one left, and only those', async () => {
-	const dir = tempDir();
+	const dir = tempDir('automations-child-');
 	const file = path.join(dir, 'automation-groups.json');
 	const pidFile = path.join(dir, 'grandchild');
 	const left = Bun.spawn(
@@ -168,7 +173,8 @@ test('a child that takes over ends the script groups a killed one left, and only
 		{detached: true},
 	);
 	const reused = Bun.spawn(['sleep', '30'], {detached: true});
-	await until(() => fs.existsSync(pidFile), 'the grandchild');
+	teardown(async () => stopPids([left.pid, reused.pid], 0));
+	await until(() => fs.existsSync(pidFile), {what: 'the grandchild'});
 	const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
 	const killedChild = await takeOverScriptGroups(file);
 	killedChild.started(left.pid);
@@ -176,7 +182,7 @@ test('a child that takes over ends the script groups a killed one left, and only
 		() =>
 			fs.existsSync(file) &&
 			fs.readFileSync(file, 'utf8').includes(String(left.pid)),
-		'the record',
+		{what: 'the record'},
 	);
 	const record = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<
 		string,
@@ -187,10 +193,8 @@ test('a child that takes over ends the script groups a killed one left, and only
 	fs.writeFileSync(file, JSON.stringify(record));
 
 	await takeOverScriptGroups(file);
-	await until(
-		() => !alive(left.pid) && !alive(grandchild),
-		'the left group to end',
-	);
-	expect(alive(reused.pid)).toBe(true);
-	reused.kill();
+	await until(() => !isAlive(left.pid) && !isAlive(grandchild), {
+		what: 'the left group to end',
+	});
+	expect(isAlive(reused.pid)).toBe(true);
 });

@@ -97,6 +97,7 @@ function partnerInstructions(
 ): string {
 	const role = partner.description ? `: ${partner.description}` : '';
 	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task work, call \`space_open\` with a description: that agent does it. With your name as \`parent\` it is your child space: see /station-chef.
+
 ${messaging}
 
 ${companionRules()}`;

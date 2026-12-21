@@ -2,8 +2,6 @@
 // `agents.<name>.automations`. What one prints is sent to the partner, so a
 // script holds only its own logic: no target to name and no wake-up call.
 
-import path from 'node:path';
-import {homedir} from 'node:os';
 import {parseDuration} from './schedule.ts';
 
 /** An automation as written in the config. */
@@ -199,27 +197,4 @@ export function parseAutomation(config: AutomationConfig): PartnerAutomation {
 						window: config.when ? parseWindow(config.when) : null,
 					},
 	};
-}
-
-/**
- * Where an automation keeps what it needs between runs, given to it as
- * `PAPPARDELLE_AUTOMATION_STATE_DIR`. Pappardelle never deletes it: a
- * partner removed and added back picks up where its scripts left off.
- */
-export function automationStateDir(
-	repoName: string,
-	partner: string,
-	automation: string,
-	home = homedir(),
-): string {
-	return path.join(
-		home,
-		'.pappardelle',
-		'repos',
-		repoName,
-		'agents',
-		partner,
-		'automations',
-		automation,
-	);
 }

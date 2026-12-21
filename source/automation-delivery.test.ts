@@ -24,6 +24,8 @@ function harness(
 		composer: '',
 	};
 	let nextSend: SendOutcome = 'sent';
+	let duringSend: (() => void) | undefined;
+	let readable = true;
 	const sent: Array<{text: string; force: boolean}> = [];
 	const delivered: string[] = [];
 	const starts: StartReason[] = [];
@@ -41,10 +43,14 @@ function harness(
 	const delivery = new AutomationDelivery({
 		now: () => now,
 		partnerKind: () => (options.kind === undefined ? 'launched' : options.kind),
-		readState: async () => ({kind: 'report', report}),
+		readState: async () =>
+			readable
+				? {kind: 'report', report}
+				: {kind: 'unavailable', reason: 'no tmux'},
 		channel: async () => channel,
 		async send(_partner, text, {force}) {
 			sent.push({text, force});
+			duringSend?.();
 			return nextSend;
 		},
 		requestStart: (_partner, why) => starts.push(why),
@@ -65,8 +71,12 @@ function harness(
 		) {
 			report = {...reportOf('reviewer', '', state), composer};
 		},
-		nextSend(outcome: SendOutcome) {
+		nextSend(outcome: SendOutcome, during?: () => void) {
 			nextSend = outcome;
+			duringSend = during;
+		},
+		unreadable() {
+			readable = false;
 		},
 		async at(ms: number) {
 			now = ms;
@@ -157,6 +167,38 @@ test("its own unsubmitted body is typed over, a person's draft is not", async ()
 	expect(other.sent).toEqual([]);
 });
 
+test('output that arrives while a body is sent goes in the next one', async () => {
+	const h = harness();
+	h.delivery.enqueue(out('a'));
+	h.nextSend('sent', () => {
+		h.delivery.enqueue(out('b'));
+	});
+	await h.at(COALESCE_MS);
+	h.nextSend('sent');
+	await h.at(2 * COALESCE_MS);
+	expect(h.sent.map(({text}) => text)).toEqual([
+		formatAutomationBody([{automation: 'poll', text: 'a'}]),
+		formatAutomationBody([{automation: 'poll', text: 'b'}]),
+	]);
+});
+
+test('a refused body goes again, ahead of what arrived while it was sent', async () => {
+	const h = harness();
+	h.delivery.enqueue(out('a'));
+	h.nextSend('busy', () => {
+		h.delivery.enqueue(out('b'));
+	});
+	await h.at(COALESCE_MS);
+	h.nextSend('sent');
+	await h.at(COALESCE_MS + 1);
+	expect(h.sent.at(-1)!.text).toBe(
+		formatAutomationBody([
+			{automation: 'poll', text: 'a'},
+			{automation: 'poll', text: 'b'},
+		]),
+	);
+});
+
 test('a channel that may have taken a body never gets it again', async () => {
 	const h = harness({
 		channel: {kind: 'failed', detail: 'inbox write timed out'},
@@ -206,6 +248,39 @@ test('a launched partner with no agent is asked to start, no more often than its
 	h.state('idle');
 	await h.at(COALESCE_MS + 3 * START_WAIT.initialMs);
 	expect(h.sent).toHaveLength(1);
+});
+
+test('a partner that exits soon after each start is started slower and slower', async () => {
+	const h = harness();
+	h.delivery.enqueue(out('a'));
+	for (let at = COALESCE_MS; at < 7 * START_WAIT.initialMs; at += 10_000) {
+		h.state('exited');
+		await h.at(at);
+		h.state('idle', null);
+		await h.at(at + 5000);
+	}
+
+	expect(h.starts).toHaveLength(3);
+});
+
+test('time spent working does not count as output left waiting', async () => {
+	const h = harness();
+	h.state('working');
+	h.delivery.enqueue(out('a'));
+	await h.at(STUCK_MS + 60_000);
+	h.state('draft', 'half a thought');
+	await h.at(STUCK_MS + 65_000);
+	expect(h.rail.size).toBe(0);
+	await h.at(2 * STUCK_MS + 60_000);
+	expect(h.rail.size).toBe(1);
+});
+
+test('a partner whose state cannot be read shows on the rail too', async () => {
+	const h = harness();
+	h.unreadable();
+	h.delivery.enqueue(out('a'));
+	await h.at(STUCK_MS);
+	expect(h.rail.size).toBe(1);
 });
 
 test('an attach partner is never started, and output waiting long on it shows on the rail', async () => {

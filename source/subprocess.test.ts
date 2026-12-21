@@ -2,6 +2,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -274,16 +275,7 @@ test('an aborted command reads as signaled, whether or not it had started', asyn
 	expect(performance.now() - started).toBeLessThan(5000);
 });
 
-test('a detached command that times out or is aborted takes what it started with it', async () => {
-	const alive = (pid: number) => {
-		try {
-			process.kill(pid, 0);
-			return true;
-		} catch {
-			return false;
-		}
-	};
-
+test('a detached command that times out or is aborted takes what it started with it, even what ignores SIGTERM', async () => {
 	for (const stop of ['timeout', 'abort'] as const) {
 		const pidFile = path.join(
 			tempDir('pappardelle-subprocess-group-'),
@@ -292,7 +284,10 @@ test('a detached command that times out or is aborted takes what it started with
 		const abort = new AbortController();
 		const outcome = runProcess(
 			'sh',
-			['-c', `sleep 30 & echo $! > ${pidFile}; wait`],
+			[
+				'-c',
+				`sh -c 'trap "" TERM; echo $$ > ${pidFile}; while :; do sleep 0.1; done' & wait`,
+			],
 			{
 				detached: true,
 				...(stop === 'timeout' ? {timeoutMs: 300} : {signal: abort.signal}),
@@ -307,10 +302,11 @@ test('a detached command that times out or is aborted takes what it started with
 			},
 		);
 		const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
+		teardown(async () => stopPids([grandchild], 0));
 		if (stop === 'abort') abort.abort();
 		const ended = await outcome;
 		expect(ended.kind).toBe(stop === 'timeout' ? 'timed-out' : 'signaled');
-		await until(() => !alive(grandchild), {what: 'the grandchild to end'});
+		await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
 	}
 });
 

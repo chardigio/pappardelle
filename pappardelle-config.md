@@ -1211,7 +1211,7 @@ agents:
 - Delivery is at most once: output that was handed over and may not have arrived is not sent again, and output still queued when the TUI quits is lost
 - Automations run only while the TUI does, one set per repo however many TUIs are open. Quitting the TUI stops them, and their scripts with everything they started
 - Scripts run with `PAPPARDELLE_PARTNER`, `PAPPARDELLE_AUTOMATION` and `PAPPARDELLE_AUTOMATION_STATE_DIR`, a folder kept between runs (`~/.pappardelle/repos/<repo>/agents/<partner>/automations/<name>`) for what a script needs to remember, such as what it reported last. Pappardelle never deletes it
-- A failed run, or a long-lived automation that keeps ending, raises a notice (the count in the rail's header, listed under `e`) with its last stderr line; the next good run clears it
+- A failed run, or a long-lived automation that keeps ending, raises a notice (the count in the rail's header, listed under `e`) with its last stderr line; the next good run clears it. What a failed run printed on stdout is not sent
 - Edits apply to a running TUI: an added automation starts, a removed one is stopped, a changed one is stopped and started again, and removing the partner stops all of its automations. A later config layer that sets a partner's `automations:` replaces the whole list. `partner_add` keeps the automations of the entry it replaces
 
 ## Terminal backend

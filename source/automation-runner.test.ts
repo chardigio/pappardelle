@@ -1,24 +1,17 @@
-import {afterEach, expect, test} from 'bun:test';
+import {expect, test} from 'bun:test';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	AutomationRunner,
 	cutOutput,
 	scriptEnv,
 	type AutomationOutput,
-	type LongLivedEnd,
 	type ScriptSpec,
 } from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
 import type {AutomationConfig} from './partner-automations.ts';
 import type {ProcessOutcome} from './subprocess.ts';
-
-const homes: string[] = [];
-afterEach(() => {
-	for (const home of homes.splice(0))
-		fs.rmSync(home, {recursive: true, force: true});
-});
 
 const MINUTE = 60_000;
 // A Monday, 10:00 local.
@@ -34,6 +27,13 @@ const config = (automations: Record<string, AutomationConfig[]>) =>
 		),
 	}) as unknown as PappardelleConfig;
 
+const ABORTED: ProcessOutcome = {
+	kind: 'signaled',
+	signal: 'SIGTERM',
+	stdout: '',
+	stderr: '',
+};
+
 type Pending = {
 	spec: ScriptSpec;
 	timeoutMs: number;
@@ -44,13 +44,12 @@ type Pending = {
 type Stream = {
 	spec: ScriptSpec;
 	line: (text: string) => void;
-	end: (end: LongLivedEnd) => void;
+	end: (end: ProcessOutcome) => void;
 	stopped: boolean;
 };
 
 function harness(lastRun?: number) {
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'automation-runner-'));
-	homes.push(home);
+	const home = tempDir('automation-runner-');
 	let now = START;
 	const runs: Pending[] = [];
 	const streams: Stream[] = [];
@@ -70,7 +69,7 @@ function harness(lastRun?: number) {
 			});
 		},
 		startLongLived(spec, onLine) {
-			let end!: (value: LongLivedEnd) => void;
+			let end!: (value: ProcessOutcome) => void;
 			const stream: Stream = {
 				spec,
 				line: onLine,
@@ -78,22 +77,14 @@ function harness(lastRun?: number) {
 				stopped: false,
 			};
 			streams.push(stream);
-			const ended = new Promise<LongLivedEnd>(resolve => {
+			const ended = new Promise<ProcessOutcome>(resolve => {
 				end = resolve;
 			});
 			return {
 				ended,
 				async stop() {
 					stream.stopped = true;
-					end({
-						outcome: {
-							kind: 'signaled',
-							signal: 'SIGTERM',
-							stdout: '',
-							stderr: '',
-						},
-						stderrTail: '',
-					});
+					end(ABORTED);
 				},
 			};
 		},
@@ -101,9 +92,9 @@ function harness(lastRun?: number) {
 		raise: line => rail.add(line),
 		dismiss: line => rail.delete(line),
 		lastRuns: {
-			get: (partner, name) => last.get(`${partner}/${name}`),
-			set(partner, name, at) {
-				last.set(`${partner}/${name}`, at);
+			get: key => last.get(key),
+			set(key, at) {
+				last.set(key, at);
 			},
 		},
 	});
@@ -112,6 +103,7 @@ function harness(lastRun?: number) {
 	};
 
 	return {
+		home,
 		runner,
 		runs,
 		streams,
@@ -233,7 +225,7 @@ test('a long-lived automation sends each line, and one that keeps ending restart
 	h.streams[0]!.line('second');
 	expect(h.outputs.map(output => output.text)).toEqual(['first', 'second']);
 
-	h.streams[0]!.end({outcome: exited(0), stderrTail: ''});
+	h.streams[0]!.end(exited(0));
 	await h.settle();
 	expect([...h.rail]).toEqual([
 		'reviewer: automation inbox keeps ending (exit 0)',
@@ -243,7 +235,7 @@ test('a long-lived automation sends each line, and one that keeps ending restart
 	await h.advance(1);
 	expect(h.streams).toHaveLength(2);
 
-	h.streams[1]!.end({outcome: exited(1), stderrTail: 'boom\n'});
+	h.streams[1]!.end(exited(1, '', 'boom\n'));
 	await h.advance(1000);
 	expect(h.streams).toHaveLength(2);
 	await h.advance(1000);
@@ -251,7 +243,7 @@ test('a long-lived automation sends each line, and one that keeps ending restart
 
 	// A run that lasted is healthy: the line goes and the next wait is short.
 	await h.advance(2 * MINUTE);
-	h.streams[2]!.end({outcome: exited(1), stderrTail: ''});
+	h.streams[2]!.end(exited(1));
 	await h.settle();
 	expect(h.rail.size).toBe(0);
 	await h.advance(1000);
@@ -273,14 +265,16 @@ test('reconcile stops what was removed, restarts what changed and leaves the res
 	const feed = h.streams.find(stream => stream.spec.partner === 'bot')!;
 	expect(feed.stopped).toBe(true);
 	expect(h.runs[0]!.signal.aborted).toBe(true);
+	// The replacement waits for the run it replaces to end.
+	await h.advance(10 * MINUTE);
+	expect(h.runs).toHaveLength(1);
+	h.runs[0]!.finish(ABORTED);
+	await h.settle();
+	expect(h.runs).toHaveLength(2);
+	expect(h.runs[1]!.timeoutMs).toBe(10 * MINUTE);
 	expect(
 		h.streams.find(stream => stream.spec.automation.name === 'inbox')!.stopped,
 	).toBe(false);
-	// The changed one keeps its last run, so it waits out its new interval.
-	expect(h.runs).toHaveLength(1);
-	await h.advance(10 * MINUTE);
-	expect(h.runs).toHaveLength(2);
-	expect(h.runs[1]!.timeoutMs).toBe(10 * MINUTE);
 });
 
 test('stop ends every script and resolves once they have ended', async () => {
@@ -289,9 +283,47 @@ test('stop ends every script and resolves once they have ended', async () => {
 		config({reviewer: [poll, {name: 'inbox', run: 'tail -F x'}]}),
 	);
 	await h.settle();
-	await h.runner.stop();
+	let stopped = false;
+	const stopping = h.runner.stop().then(() => {
+		stopped = true;
+	});
+	await h.settle();
 	expect(h.streams[0]!.stopped).toBe(true);
 	expect(h.runs[0]!.signal.aborted).toBe(true);
+	expect(stopped).toBe(false);
+	h.runs[0]!.finish(ABORTED);
+	await stopping;
+	await h.advance(5 * MINUTE);
+	expect(h.runs).toHaveLength(1);
+	expect(h.streams).toHaveLength(1);
+});
+
+test('a long-lived automation that runs well again leaves the rail while it runs', async () => {
+	const h = harness();
+	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
+	await h.settle();
+	h.streams[0]!.end(exited(1, '', 'x'.repeat(5000)));
+	await h.settle();
+	expect([...h.rail].map(line => line.length < 300)).toEqual([true]);
+	await h.advance(1000);
+	expect(h.streams).toHaveLength(2);
+	await h.advance(MINUTE - 1);
+	expect(h.rail.size).toBe(1);
+	await h.advance(1);
+	expect(h.rail.size).toBe(0);
+});
+
+test('a long-lived automation whose state folder cannot be made shows on the rail and is tried again', async () => {
+	const h = harness();
+	const blocker = path.join(h.home, '.pappardelle');
+	fs.writeFileSync(blocker, '');
+	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
+	await h.settle();
+	expect(h.streams).toHaveLength(0);
+	expect(h.rail.size).toBe(1);
+	fs.rmSync(blocker);
+	await h.advance(1000);
+	expect(h.streams).toHaveLength(1);
 });
 
 test('a script runs as no space, with its partner, name and state folder', () => {
@@ -306,7 +338,6 @@ test('a script runs as no space, with its partner, name and state folder', () =>
 				PAPPARDELLE_REPO: 'r',
 			},
 			{
-				repoName: 'repo',
 				partner: 'reviewer',
 				automation: 'poll',
 				stateDir: '/s',

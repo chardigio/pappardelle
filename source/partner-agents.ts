@@ -388,15 +388,29 @@ export function partnerMemoryDir(
 	name: string,
 	home = homedir(),
 ): string {
+	return path.join(partnerDir(repoName, name, home), 'memory');
+}
+
+/**
+ * Where an automation keeps what it needs between runs, given to it as
+ * `PAPPARDELLE_AUTOMATION_STATE_DIR`. Pappardelle never deletes it: a
+ * partner removed and added back picks up where its scripts left off.
+ */
+export function automationStateDir(
+	repoName: string,
+	partner: string,
+	automation: string,
+	home = homedir(),
+): string {
 	return path.join(
-		home,
-		'.pappardelle',
-		'repos',
-		repoName,
-		'agents',
-		name,
-		'memory',
+		partnerDir(repoName, partner, home),
+		'automations',
+		automation,
 	);
+}
+
+function partnerDir(repoName: string, name: string, home: string): string {
+	return path.join(home, '.pappardelle', 'repos', repoName, 'agents', name);
 }
 
 /**
