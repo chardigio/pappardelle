@@ -213,7 +213,7 @@ export type SupervisorWakeDeps = {
  * Whether the supervisor can take a note: idle, or holding exactly the note
  * it last failed to submit. Anything a person added makes it their draft.
  */
-function deliverable(
+export function deliverable(
 	supervisor: AgentStateReport,
 	unsent: string | null,
 ): {force: boolean} | null {

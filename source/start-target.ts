@@ -8,6 +8,8 @@ export type StartTarget = {
 	label: string | undefined;
 	/** A partner row: one not in `agents:` now starts nothing. */
 	partner: boolean;
+	/** End an agent back at its shell and start it again. */
+	relaunch?: true;
 };
 
 /**

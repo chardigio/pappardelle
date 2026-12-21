@@ -97,6 +97,24 @@ test('add replaces an entry in place and keeps the rest of the file and its comm
 	);
 });
 
+test('add replacing an entry keeps the automations written by hand', async () => {
+	const automations =
+		'    automations:\n      - name: poll\n        run: scripts/poll.py\n        every: 5m\n';
+	const where = checkout({
+		project: `${PROJECT}agents:\n  bot:\n    description: Old role\n${automations}`,
+	});
+	const result = await run(where, [
+		'add',
+		'bot',
+		'--layer=project',
+		'--description=New role',
+	]);
+	expect(result.code).toBe(0);
+	expect(read(path.join(where.main, '.pappardelle.yml'))).toBe(
+		`${PROJECT}agents:\n  bot:\n    description: New role\n${automations}`,
+	);
+});
+
 test('add refuses a name another config file defines, since the files merge', async () => {
 	const local = 'agents:\n  bot:\n    description: Mine\n';
 	const where = checkout({project: PROJECT, local});

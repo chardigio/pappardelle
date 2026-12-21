@@ -69,6 +69,11 @@ team_prefix: ENG
 #     description: Reviews every open PR    # One line: its role
 #     agent_profile: codex                  # Default: the top-level agent_profile
 #     initialization_command: review-queue  # First launch only
+#     automations:                          # Scripts whose output is sent to it
+#       - name: new-prs
+#         run: scripts/new-prs.sh           # sh -c, from the repo root
+#         every: 5m                         # No every: long-lived, started again when it ends
+#         when: weekdays 09:00-18:00        # Optional
 #   chatbot:
 #     emoji: "🤖"
 #     description: Answers the team chat

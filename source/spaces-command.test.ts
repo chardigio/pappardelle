@@ -1027,6 +1027,58 @@ test('the board lists partner agents beside the spaces: their kind, hook status,
 	);
 });
 
+test("a partner's automations are listed with their schedule, and when a scheduled one last started", async () => {
+	const home = await tempHome();
+	const now = Date.now();
+	writeJson(
+		path.join(home, '.pappardelle', 'repos', REPO, 'automations.json'),
+		JSON.stringify({
+			'reviewer/new-prs': now - 3 * 60_000,
+			'other/digest': now,
+		}),
+	);
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		config: testConfig({
+			agents: {
+				reviewer: {
+					automations: [
+						{
+							name: 'new-prs',
+							run: 'a',
+							every: '5m',
+							when: 'weekdays 09:00-18:00',
+						},
+						{name: 'digest', run: 'b', every: '1h'},
+						{name: 'inbox', run: 'c'},
+					],
+				},
+			},
+		}),
+		home,
+		now,
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	if ('error' in report) throw new Error(report.error);
+	expect(report.partners?.[0]?.automations).toEqual([
+		{
+			name: 'new-prs',
+			kind: 'scheduled',
+			every: '5m',
+			when: 'weekdays 09:00-18:00',
+			lastRun: now - 3 * 60_000,
+			minutesAgo: 3,
+		},
+		{name: 'digest', kind: 'scheduled', every: '1h'},
+		{name: 'inbox', kind: 'long-lived'},
+	]);
+	expect(formatSpaces(report)).toContain(
+		'automations: new-prs (every 5m, weekdays 09:00-18:00, ran 3m ago), digest (every 1h, not run yet), inbox (long-lived)',
+	);
+});
+
 test('a config with no agents leaves partners off the board', async () => {
 	const home = await tempHome();
 	const report = await gatherSpaces({

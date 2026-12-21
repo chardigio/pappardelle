@@ -5,6 +5,7 @@ import type {PappardelleConfig} from './config.ts';
 import {createLogger} from './logger.ts';
 import {heldPartners, partnerLaunchKey} from './partner-agents.ts';
 import type {StationsLookup} from './space-parents-sqlite.ts';
+import type {StartReason} from './automation-delivery.ts';
 
 const log = createLogger('partners');
 
@@ -14,7 +15,8 @@ export type PartnerReconcileDeps = {
 	/** Whether the partner's agent session is up. */
 	agentRunning: (key: string) => Promise<boolean>;
 	closeSessions: (key: string) => Promise<void>;
-	startSessions: (key: string) => Promise<void>;
+	/** `relaunch` ends an agent back at its shell and starts it again, leaving its companion. */
+	startSessions: (key: string, options?: {relaunch: true}) => Promise<void>;
 	/** Drop the partner's recorded conversation, so its next start is fresh and runs its first prompt. */
 	forgetConversation: (key: string) => Promise<void>;
 	/** A line for the rail, and taking one down once it is no longer true. */
@@ -55,6 +57,27 @@ export class PartnerReconciler {
 	 */
 	async reconcile(config: PappardelleConfig | null): Promise<void> {
 		const run = this.queue.then(async () => this.step(config));
+		this.queue = run.catch(() => undefined);
+		return run;
+	}
+
+	/**
+	 * Starts a launched partner whose agent isn't running, for its automations'
+	 * output. Run in turn with the reconciles, so a partner removed meanwhile
+	 * is never started again.
+	 */
+	async ensureRunning(name: string, why: StartReason): Promise<void> {
+		const run = this.queue.then(async () => {
+			const agent = this.config?.agents?.[name];
+			if (!agent || agent.attach || this.held.has(name)) return;
+			// An agent back at its shell still has its session, so it reads as running.
+			if (why === 'no-session' && (await this.deps.agentRunning(name))) return;
+			log.info(`Starting partner ${name} for its automations: ${why}`);
+			await this.deps.startSessions(
+				name,
+				why === 'exited' ? {relaunch: true} : undefined,
+			);
+		});
 		this.queue = run.catch(() => undefined);
 		return run;
 	}

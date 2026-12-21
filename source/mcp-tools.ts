@@ -277,7 +277,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'spaces_list',
 		description:
-			"List every open space: agent status, minutes since the last update, issue title, PR, commits ahead and diff size against the base branch, pipeline, unresolved comments, recap. partners lists the partner agents apart from the spaces: permanent agents beside the main checkout's, with no issue, worktree or PR, each with its role, status, whether it is running and its last exchange. The space tools take a partner's name as its key",
+			"List every open space: agent status, minutes since the last update, issue title, PR, commits ahead and diff size against the base branch, pipeline, unresolved comments, recap. partners lists the partner agents apart from the spaces: permanent agents beside the main checkout's, with no issue, worktree or PR, each with its role, status, whether it is running, its last exchange and its automations: their schedule and when a scheduled one last started. The space tools take a partner's name as its key",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['spaces', '--json']}),
@@ -810,7 +810,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'partner_add',
 		description:
-			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once. A changed initialization_command drops its conversation, so its next start runs the new first prompt; a running one restarts fresh at once. Then call config_check",
+			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once. A changed initialization_command drops its conversation, so its next start runs the new first prompt; a running one restarts fresh at once. A replaced entry keeps its automations. Then call config_check",
 		audience: 'sous-chef',
 		inputSchema: {
 			name: z

@@ -38,6 +38,7 @@ import {
 	succeeded,
 	textChunks,
 	type ProcessOutcome,
+	signalGroup,
 } from './subprocess.ts';
 
 export interface OpenSpaceCommandOptions {
@@ -513,12 +514,7 @@ export async function runOpenSpaceCommand(
 	let child: Bun.Subprocess<'inherit', 'pipe', 'inherit'> | undefined;
 	let terminationSignal: NodeJS.Signals | undefined;
 	const stopChild = (signal: NodeJS.Signals = 'SIGTERM') => {
-		if (!child?.pid) return;
-		try {
-			process.kill(-child.pid, signal);
-		} catch {
-			child.kill(signal);
-		}
+		if (child?.pid) signalGroup(child, signal);
 	};
 	const handleOutputError = () => stopChild();
 	const handleTermination = (signal: NodeJS.Signals) => {

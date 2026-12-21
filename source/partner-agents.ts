@@ -17,6 +17,10 @@ import {
 } from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
 import {pathExists} from './path-exists.ts';
+import {
+	validateAutomations,
+	type AutomationConfig,
+} from './partner-automations.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
 import {childrenOf, type Stations} from './station.ts';
@@ -74,6 +78,8 @@ export interface PartnerAgentConfig {
 	initialization_command?: string;
 	/** Show this external session in place of launching an agent. */
 	attach?: PartnerAgentAttach;
+	/** Scripts whose output Pappardelle sends to this partner. */
+	automations?: AutomationConfig[];
 }
 
 export type PartnerAgent = PartnerAgentConfig & {name: string};
@@ -184,6 +190,8 @@ export function validatePartnerAgents(
 		const init = raw['initialization_command'];
 		if (typeof init === 'string' && /[\r\n]/.test(init.trimEnd()))
 			errors.push(`${prefix}.initialization_command: must be a single line`);
+
+		errors.push(...validateAutomations(raw['automations'], prefix));
 
 		const {attach} = raw;
 		if (attach === undefined) continue;
@@ -380,15 +388,29 @@ export function partnerMemoryDir(
 	name: string,
 	home = homedir(),
 ): string {
+	return path.join(partnerDir(repoName, name, home), 'memory');
+}
+
+/**
+ * Where an automation keeps what it needs between runs, given to it as
+ * `PAPPARDELLE_AUTOMATION_STATE_DIR`. Pappardelle never deletes it: a
+ * partner removed and added back picks up where its scripts left off.
+ */
+export function automationStateDir(
+	repoName: string,
+	partner: string,
+	automation: string,
+	home = homedir(),
+): string {
 	return path.join(
-		home,
-		'.pappardelle',
-		'repos',
-		repoName,
-		'agents',
-		name,
-		'memory',
+		partnerDir(repoName, partner, home),
+		'automations',
+		automation,
 	);
+}
+
+function partnerDir(repoName: string, name: string, home: string): string {
+	return path.join(home, '.pappardelle', 'repos', repoName, 'agents', name);
 }
 
 /**
@@ -548,6 +570,18 @@ export async function partnerTranscript(
 	return (await pathExists(file)) ? file : null;
 }
 
+/** An automation in `spaces_list`: what the config says, and when a scheduled one last started. */
+export type AutomationEntry =
+	| {
+			name: string;
+			kind: 'scheduled';
+			every: string;
+			when?: string;
+			lastRun?: number;
+			minutesAgo?: number;
+	  }
+	| {name: string; kind: 'long-lived'};
+
 /**
  * A partner agent on the board that `pappardelle spaces` (spaces_list) shows
  * beside the spaces, so a coordinator sees every agent in the kitchen in one
@@ -574,4 +608,5 @@ export type PartnerEntry = {
 	tmux?: {socket: string; session: string};
 	/** Its latest prompt and the last reply to it, from its own transcript. */
 	lastTurn?: {prompt: string; ts?: string; reply?: string};
+	automations?: AutomationEntry[];
 };

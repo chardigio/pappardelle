@@ -1793,26 +1793,44 @@ export async function killSpaceSessions(
 		if (killed.kind !== 'killed') return killed;
 	}
 
+	return killAgentSession(sessions.agent, run);
+}
+
+/** Ends a space's agent session alone, leaving its companion running. */
+async function killAgentSession(
+	agentSession: string,
+	run: AsyncTmuxRunner,
+): Promise<KillOutcome> {
 	// kill-session hangs up only the terminal's foreground job, the agent. The
 	// interactive shell running `agent --continue || agent <prompt>` would
 	// read that as a failed resume and start a fresh conversation, so the
 	// whole pane session goes first.
-	const agentPid = await panePid(
-		exactSessionTarget(sessions.agent),
-		async args => run(innerTmuxArgs(args)),
+	const agentPid = await panePid(exactSessionTarget(agentSession), async args =>
+		run(innerTmuxArgs(args)),
 	);
 	if (agentPid && /^\d+$/.test(agentPid)) await hangUpSession(Number(agentPid));
 
-	const killed = await innerKillSession(sessions.agent, options?.run);
+	const killed = await innerKillSession(agentSession, run);
 	// Also address the legacy name: a space whose session hasn't been
 	// migrated yet would otherwise survive its own teardown (innerKillSession
 	// finds nothing to kill for a missing session, so the agent-name kill
 	// "succeeds").
 	const legacyKilled = await innerKillSession(
-		legacyAgentSession(sessions.agent),
-		options?.run,
+		legacyAgentSession(agentSession),
+		run,
 	);
 	return killed.kind === 'killed' ? legacyKilled : killed;
+}
+
+/** Ends the agent session of a space whose agent is back at its shell, so the next start launches it again. */
+export async function endAgentSession(
+	issueKey: string,
+	run: AsyncTmuxRunner = runTmux,
+): Promise<KillOutcome> {
+	const identity = storedIdentity(issueKey);
+	if (!identity)
+		return {kind: 'failed', reason: `${issueKey} has no stored session names`};
+	return killAgentSession(identity.tmux.agentSession, run);
 }
 
 /**

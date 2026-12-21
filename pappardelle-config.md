@@ -1150,6 +1150,12 @@ agents?: Record<string, {
 		tmux?: string; // the tmux binary that runs that server; default: tmux on PATH
 		resize?: boolean; // default false: a person's own client keeps the size
 	};
+	automations?: {
+		name: string;
+		run: string;
+		every?: string; // absent: long-lived
+		when?: string;
+	}[];
 }>;
 ```
 
@@ -1173,12 +1179,40 @@ Memory: Claude Code gives every session in a repo one auto memory folder, so a p
 
 With `workspace_aware_agents: true`, partners work with the MCP tools:
 
-- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs and its last exchange
+- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs, its last exchange and its automations, with their schedule and when a scheduled one last started. Whether an automation is failing shows only in the TUI
 - Every space tool takes a partner's name as its key, such as `space_read`, `space_state`, `space_watch`, `space_answer` and `space_send`. For an attach partner they act on its session on its own tmux server under every backend, and never end it. A watch of every space includes the attach partners that run
 - `space_read` finds a partner's conversation by the session id in its status file, since the partners and the sous-chef share the main checkout's transcript folder
 - `space_open` with a partner's name starts a launched partner that isn't running, and files no issue. It never starts an attach partner. `space_close` refuses a partner
 - A partner can open [child spaces](docs/agents-and-mcp.md#child-spaces-and-station-chefs) with `space_open` and `parent` set to its own name, from any issue key or a description. It alone answers and relays their prompts, and Pappardelle wakes it when one blocks, goes idle or closes. A child starts from the default branch and ships its own PR. `space_reparent` with `parent` set to its name moves an open space under it, such as a review the partner takes over, with no tracker change
 - A partner's MCP instructions give it its name and role, and tell it to open a space with `space_open` for task-level work, as its own child space when it names itself as `parent`. In sous-chef mode, the sous-chef shows the partners on its board and relays to them, but never nudges or closes them. A partner wakes the sous-chef only when it waits on a person, such as at a permission prompt: idle is where it waits for its next message
+
+### Automations
+
+A partner's `automations:` list holds scripts Pappardelle runs for it. What a script prints goes to the partner as a message, so the script holds only its own logic: no target to name and no wake-up call.
+
+```yaml
+agents:
+  reviewer:
+    description: Reviews every open PR
+    automations:
+      - name: new-prs # lowercase letters, digits, - or _
+        run: scripts/new-prs.sh # sh -c, from the main repo root
+        every: 5m # 10s to 24h
+        when: weekdays 09:00-18:00 # optional: [daily|weekdays|weekends|mon,tue,...] [HH:MM-HH:MM]
+      - name: inbox
+        run: tail -F ~/inbox.log # no every: long-lived
+```
+
+- **Scheduled** (`every:`): run once per interval, and only inside `when:` when it is set. Its stdout, cut to 16 KiB, is one delivery. A run that prints nothing sends nothing. A run that takes longer than the interval (or a minute, if that is longer) is stopped. The last run of each is kept in `~/.pappardelle/repos/<repo>/automations.json`, so a TUI restart doesn't run them all again at once
+- **Long-lived** (no `every:`): started when the TUI starts and each of its stdout lines is a delivery. When it ends it is started again, after a wait that grows from 1 second to 5 minutes while it keeps ending quickly. Many programs buffer stdout when it isn't a terminal: use `stdbuf -oL`, `grep --line-buffered` or the program's own flag. `PYTHONUNBUFFERED=1` is set for Python
+- A delivery reaches the partner as `[from <automation>] <output>`, followed by `(output of your automations: nothing to reply to)`. Deliveries that arrive while the partner works wait until it is idle with an empty composer, and go as one message. A queue over 64 KiB drops its oldest deliveries and says how many in the next message. A partner that hasn't taken its output for 10 minutes raises a notice
+- A launched partner that isn't running, or whose agent exited, is started to take its output. One that needs starting again soon after is started at growing waits, from 1 minute to 15. An attach partner is never started: its output waits for its session. Under herdr an exited agent can't be told from an idle one, so its output waits until it is started
+- Output is typed only into an input box Pappardelle can read (Claude, Codex, agy, OpenCode), or handed to the agent's own message channel. A partner running another program never gets it: its output waits, and after 10 minutes raises the notice
+- Delivery is at most once: output that was handed over and may not have arrived is not sent again, and output still queued when the TUI quits is lost
+- Automations run only while the TUI does, one set per repo however many TUIs are open. Quitting the TUI stops them, and their scripts with everything they started
+- Scripts run with `PAPPARDELLE_PARTNER`, `PAPPARDELLE_AUTOMATION` and `PAPPARDELLE_AUTOMATION_STATE_DIR`, a folder kept between runs (`~/.pappardelle/repos/<repo>/agents/<partner>/automations/<name>`) for what a script needs to remember, such as what it reported last. Pappardelle never deletes it
+- A failed run, or a long-lived automation that keeps ending, raises a notice (the count in the rail's header, listed under `e`) with its last stderr line; the next good run clears it. What a failed run printed on stdout is not sent
+- Edits apply to a running TUI: an added automation starts, a removed one is stopped, a changed one is stopped and started again, and removing the partner stops all of its automations. A later config layer that sets a partner's `automations:` replaces the whole list. `partner_add` keeps the automations of the entry it replaces
 
 ## Terminal backend
 

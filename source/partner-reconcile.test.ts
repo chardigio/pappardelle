@@ -36,8 +36,8 @@ function kitchen(
 			async closeSessions(key) {
 				sessions.delete(key);
 			},
-			async startSessions(key) {
-				starts.push(key);
+			async startSessions(key, options) {
+				starts.push(options?.relaunch ? `${key} (relaunch)` : key);
 				sessions.add(key);
 			},
 			async forgetConversation(key) {
@@ -58,6 +58,47 @@ function kitchen(
 	);
 	return {reconciler, sessions, starts, forgot, lines, added};
 }
+
+test('a stopped launched partner is started for its automations, an exited one relaunched', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}, other: {}}), []);
+	await k.reconciler.ensureRunning('bot', 'no-session');
+	await k.reconciler.ensureRunning('other', 'exited');
+	expect(k.starts).toEqual(['bot', 'other (relaunch)']);
+	await k.reconciler.ensureRunning('bot', 'no-session');
+	expect(k.starts).toHaveLength(2);
+});
+
+test('a partner whose agent exited is relaunched though its session is still up', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	await k.reconciler.ensureRunning('bot', 'exited');
+	expect(k.starts).toEqual(['bot (relaunch)']);
+});
+
+test('an attach, removed or held partner is never started for its automations', async () => {
+	const {daos} = await testState({spaces: ['KID-1']});
+	await daos.spaceParents.record({
+		key: 'KID-1',
+		parent: 'held',
+		kind: 'partner',
+	});
+	const k = kitchen(
+		daos,
+		withAgents({
+			viewer: {attach: {socket: 's', session: 's'}},
+			held: {},
+			gone: {},
+		}),
+		[],
+	);
+	await k.reconciler.reconcile(
+		withAgents({viewer: {attach: {socket: 's', session: 's'}}}),
+	);
+	for (const name of ['viewer', 'held', 'gone'])
+		await k.reconciler.ensureRunning(name, 'no-session');
+	expect(k.starts).toEqual([]);
+});
 
 test('a partner taken out of agents: closes', async () => {
 	const {daos} = await testState();

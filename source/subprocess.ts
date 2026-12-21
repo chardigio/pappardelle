@@ -52,10 +52,53 @@ export type ProcessOptions = {
 	 * child left behind holding its output. Both leave stdout and stderr ''.
 	 */
 	output?: 'collect' | 'discard' | 'ignore';
+	/** Called with the child's pid once it has started. */
+	onStarted?: (pid: number) => void;
 };
 
 // A child that cleans up on SIGTERM (git drops its lock files) gets this long.
-const KILL_GRACE_MS = 1000;
+export const KILL_GRACE_MS = 1000;
+
+/**
+ * Signals a child started with `detached`, and everything it started, as one
+ * process group; the child alone when it has no group of its own.
+ */
+export function signalGroup(
+	child: {pid: number; kill(signal?: NodeJS.Signals): void},
+	signal: NodeJS.Signals,
+): void {
+	try {
+		process.kill(-child.pid, signal);
+	} catch {
+		child.kill(signal);
+	}
+}
+
+/**
+ * Ends the process group a `detached` child leads, by the child's pid:
+ * SIGTERM, then SIGKILL for what is left after the grace. The leader can go
+ * at once and leave behind something that ignores SIGTERM, so it is the
+ * group that is waited for.
+ */
+export async function endGroup(pid: number): Promise<void> {
+	const signal = (name: NodeJS.Signals | 0) => {
+		try {
+			process.kill(-pid, name);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+
+	if (!signal('SIGTERM')) return;
+	const deadline = performance.now() + KILL_GRACE_MS;
+	while (performance.now() < deadline) {
+		await Bun.sleep(20);
+		if (!signal(0)) return;
+	}
+
+	signal('SIGKILL');
+}
 
 /**
  * Runs `command` with no stdin and resolves once it has exited and its
@@ -89,20 +132,43 @@ export async function runProcess(
 		return spawnFailure(error, command, env, options.cwd);
 	}
 
+	options.onStarted?.(child.pid);
 	let hasExited = false;
 	let stopped: 'timed-out' | 'output-too-large' | undefined;
 	let overflowed: 'stdout' | 'stderr' = 'stdout';
 	let killTimer: ReturnType<typeof setTimeout> | undefined;
-	const stop = (why: 'timed-out' | 'output-too-large') => {
-		// Something the child started can hold its pipes open after it is gone.
-		void stdout?.cancel();
-		void stderr?.cancel();
-		if (hasExited && why === 'timed-out') return;
-		stopped ??= why;
+	let groupEnding: Promise<void> | undefined;
+	const end = () => {
+		if (options.detached) {
+			groupEnding ??= endGroup(child.pid);
+			return;
+		}
+
 		child.kill('SIGTERM');
 		killTimer ??= setTimeout(() => {
 			child.kill('SIGKILL');
 		}, KILL_GRACE_MS);
+	};
+
+	// Bun's own abort ends only the child, not what it started.
+	const abortGroup = () => {
+		void stdout?.cancel();
+		void stderr?.cancel();
+		end();
+	};
+
+	if (options.detached) options.signal?.addEventListener('abort', abortGroup);
+	const stop = (why: 'timed-out' | 'output-too-large') => {
+		// Something the child started can hold its pipes open after it is gone.
+		void stdout?.cancel();
+		void stderr?.cancel();
+		if (hasExited && why === 'timed-out') {
+			if (options.detached) end();
+			return;
+		}
+
+		stopped ??= why;
+		end();
 	};
 
 	const read = (
@@ -132,6 +198,8 @@ export async function runProcess(
 		stdout: (await stdout?.text) ?? '',
 		stderr: (await stderr?.text) ?? '',
 	};
+	options.signal?.removeEventListener('abort', abortGroup);
+	await groupEnding;
 	clearTimeout(timer);
 	clearTimeout(killTimer);
 	if (stopped === 'output-too-large')
@@ -337,11 +405,18 @@ export function commandFailedMessage(
 	}
 }
 
-/** A piped stream's text as it arrives. */
+/**
+ * A piped stream's text as it arrives, until it ends or `signal` aborts. A
+ * read still waiting holds this process up.
+ */
 export async function* textChunks(
 	stream: ReadableStream<Uint8Array>,
+	signal?: AbortSignal,
 ): AsyncGenerator<string> {
 	const reader = stream.getReader();
+	signal?.addEventListener('abort', () => {
+		void reader.cancel().catch(() => {});
+	});
 	const decoder = new TextDecoder();
 	try {
 		for (;;) {

@@ -85,6 +85,19 @@ import {
 	type WatchAck,
 } from './supervisor-wake.ts';
 import {readCompanionPane} from './companion.ts';
+import path from 'node:path';
+import {encodeAutomationEvent} from './automation-events.ts';
+import {
+	runAutomations,
+	type AutomationsChildDeps,
+} from './automations-child.ts';
+import type {PappardelleConfig} from './config.ts';
+import {
+	automationLastRunsPath,
+	automationLockPath,
+	DEFAULT_REPO_STATE_ROOT,
+	tryPidLock,
+} from './tui-marker.ts';
 import {
 	fireJob,
 	limitLiftsAt,
@@ -247,6 +260,16 @@ export type SuperviseDeps = {
 	/** Whether a space's own wake loop runs: a running process holds its wake lock. */
 	wakeLockHeld: (key: string) => Promise<boolean>;
 	readStdin: () => Promise<string | undefined>;
+	/** The last config that loaded, or null when none has. */
+	config: () => PappardelleConfig | null;
+	/** Calls `listener` after each config reload, until the returned stop is called. */
+	observeConfig: (listener: () => void) => () => void;
+	/** Calls `listener` once, when stdin closes or the process is signalled to stop. */
+	onStop: (listener: () => void) => void;
+	/** The main checkout's root. */
+	mainRoot: () => string;
+	/** What scripts this process starts inherit, before their own variables. */
+	scriptBaseEnv: () => NodeJS.ProcessEnv;
 	/** Each line on stdin as it comes; `closed` once it ends. */
 	followStdin: (onLine: (line: string) => void, closed: () => void) => void;
 	/** Posts to the inbox of the Claude Code session this runs under, when there is one. */
@@ -1711,6 +1734,51 @@ function relayWatchDeps(
 	};
 }
 
+/** What the TUI's automations child runs on. */
+function automationDeps(deps: SuperviseDeps): AutomationsChildDeps {
+	const repo = deps.repo();
+	return {
+		tryLock: async () =>
+			tryPidLock(automationLockPath(DEFAULT_REPO_STATE_ROOT, repo)),
+		config: deps.config,
+		observeConfig: deps.observeConfig,
+		onStop: deps.onStop,
+		runner: {
+			repoName: repo,
+			mainRoot: deps.mainRoot(),
+			now: () => deps.now().getTime(),
+			baseEnv: deps.scriptBaseEnv(),
+		},
+		delivery: {
+			readState: async key => readState(key, deps, {quota: 'never'}),
+			channel: deps.messageChannel,
+			send: deps.send,
+			log(entry) {
+				void (deps.log ?? recordSupervision)(
+					repo,
+					'automations',
+					{
+						action: 'message',
+						key: entry.key,
+						sent: entry.sent,
+						detail: `${entry.detail} (${entry.via})`,
+					},
+					deps.now(),
+				);
+			},
+		},
+		lastRunsFile: automationLastRunsPath(DEFAULT_REPO_STATE_ROOT, repo),
+		groupsFile: path.join(
+			DEFAULT_REPO_STATE_ROOT,
+			repo,
+			'automation-groups.json',
+		),
+		emit: event => deps.out(encodeAutomationEvent(event)),
+		sleep: deps.sleep,
+		waitForChange: deps.waitForStatusChange,
+	};
+}
+
 /**
  * The supervisor's MCP server runs this as its child and writes each of the
  * supervisor's `space_watch` results to its stdin; it ends with the server.
@@ -2655,6 +2723,17 @@ async function execute(
 			}
 
 			deps.out(panes.text);
+			return 0;
+		}
+
+		case 'automations': {
+			const stopFollowing = deps.followConfig();
+			try {
+				await runAutomations(automationDeps(deps));
+			} finally {
+				stopFollowing();
+			}
+
 			return 0;
 		}
 
