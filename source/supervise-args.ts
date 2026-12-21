@@ -512,7 +512,11 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 				detach: {type: 'boolean'},
 			});
 			const parent = values.parent as string | undefined;
-			if (positionals.length === 0 || (parent === undefined) === !values.detach)
+			if (
+				positionals.length === 0 ||
+				(parent === undefined) === !values.detach ||
+				parent?.trim() === ''
+			)
 				throw new SuperviseUsageError(
 					'Usage: pappardelle reparent KEY... (--parent PARENT | --detach)',
 				);

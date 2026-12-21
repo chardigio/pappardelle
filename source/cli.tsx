@@ -101,10 +101,10 @@ import {
 	recordSupervision,
 } from './supervise-log.ts';
 import {isSuperviseVerb} from './supervise-args.ts';
+import type {NamedParent} from './station.ts';
 import {
 	confirmNewIssue,
 	decideOpen,
-	type NamedParent,
 	defaultConfirmNewIssueDeps,
 	idowOpenFlags,
 	markStationChef,
@@ -764,7 +764,10 @@ async function main(): Promise<number> {
 			});
 			if (promoted.kind === 'promoted') {
 				console.log(describePromotion(promoted, key));
-				if (caller.kind !== 'space' || caller.key !== key)
+				if (
+					promoted.stationChef === 'marked' &&
+					(caller.kind !== 'space' || caller.key !== key)
+				)
 					console.log(
 						`Message ${key} to run /station-chef, so its agent takes the station on now`,
 					);

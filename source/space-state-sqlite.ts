@@ -214,6 +214,15 @@ export class SqliteSpaceStateDao implements SpaceStateDao {
 		if (state) this.insert(key, state);
 	}
 
+	/**
+	 * Take the space's station-chef mark off. False when it had none. For a
+	 * caller inside a write transaction.
+	 */
+	clearStationChef(key: string): boolean {
+		if (this.row(key)?.station_chef !== 1) return false;
+		return this.apply(key, {station_chef: null}, this.clock().toISOString());
+	}
+
 	/** Set the columns that differ from the row. False when none do. */
 	private apply(
 		key: string,

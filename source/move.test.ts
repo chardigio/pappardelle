@@ -511,6 +511,30 @@ test('in sous-chef mode a detached space is told to report to the sous-chef, whi
 	]);
 });
 
+test('the sous-chef hears which parent each space it takes on was detached from', () => {
+	const soloLink: SpaceParent = {
+		key: SOLO,
+		parent: OTHER_EPIC,
+		kind: 'space',
+		baseBranch: branchOf(OTHER_EPIC),
+	};
+	const notes = moveNotes(
+		[
+			movedKid({to: null, trackerParent: {kind: 'untouched'}}),
+			{
+				...movedKid({to: null, trackerParent: {kind: 'untouched'}}),
+				key: SOLO,
+				from: soloLink,
+			},
+		],
+		{before: stations([kidLink, soloLink]), after: stations([])},
+		{caller: {kind: 'user'}, mover: 'the chef', sousChefReport: () => REPORT},
+	);
+	expect(notes.find(note => note.to === 'main')?.body).toBe(
+		'[from pappardelle] STA-2 and STA-3 are now in your station, detached by the chef, STA-2 from STA-1 and STA-3 from STA-5: you alone answer their prompts. Check on them now, pending questions included.',
+	);
+});
+
 test('outside sous-chef mode a detached space is told only that it has no parent', () => {
 	const notes = moveNotes(
 		[movedKid({to: null, trackerParent: {kind: 'untouched'}})],

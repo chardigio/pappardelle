@@ -398,15 +398,11 @@ export function moveNotes(
 		})),
 	];
 	const callerKey = context.caller.kind === 'space' ? context.caller.key : null;
-	const seen = new Set<string>();
-	return notes.filter(note => {
-		if (note.to === callerKey) return false;
-		if (note.to === MAIN_WORKTREE_KEY && context.sousChefReport === null)
-			return false;
-		if (seen.has(note.to)) return false;
-		seen.add(note.to);
-		return true;
-	});
+	return notes.filter(
+		note =>
+			note.to !== callerKey &&
+			(note.to !== MAIN_WORKTREE_KEY || context.sousChefReport !== null),
+	);
 }
 
 function movedNote(
@@ -445,11 +441,10 @@ function joinedNote(
 ): string {
 	const one = outcomes.length === 1;
 	const keys = listed(outcomes.map(outcome => outcome.key));
-	const detachedFrom =
-		outcomes[0]!.to === null ? outcomes[0]!.from!.parent : null;
-	const how = detachedFrom
-		? `detached from ${detachedFrom} by ${mover}`
-		: `moved by ${mover}`;
+	const how =
+		outcomes[0]!.to === null
+			? detachedHow(outcomes, mover)
+			: `moved by ${mover}`;
 	return [
 		`${FROM_PAPPARDELLE} ${keys} ${one ? 'is' : 'are'} now in your station, ${how}: you alone answer ${one ? 'its' : 'their'} prompts. Check on ${one ? 'it' : 'them'} now, pending questions included.`,
 		...(supervisor === MAIN_WORKTREE_KEY
@@ -459,6 +454,16 @@ function joinedNote(
 			outcome.carried ? [carriedSentence(outcome.key, outcome.carried)] : [],
 		),
 	].join(' ');
+}
+
+function detachedHow(
+	outcomes: Array<Extract<MoveOutcome, {kind: 'moved'}>>,
+	mover: string,
+): string {
+	const parents = new Set(outcomes.map(outcome => outcome.from!.parent));
+	if (parents.size === 1)
+		return `detached from ${outcomes[0]!.from!.parent} by ${mover}`;
+	return `detached by ${mover}, ${listed(outcomes.map(outcome => `${outcome.key} from ${outcome.from!.parent}`))}`;
 }
 
 function leftNote(

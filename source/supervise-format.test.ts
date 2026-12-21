@@ -56,19 +56,20 @@ test('a refused move names what keeps stations one level deep', () => {
 	expect(
 		describeMoveRefusal({kind: 'not-a-parent'}, {key: null, to: 'STA-5'}),
 	).toBe(
-		'Only the chef, the sous-chef or a space that runs a station (a station chef, a partner agent, a space with child spaces) moves spaces. space_station_chef makes this space one',
+		'Only the chef, the sous-chef or a space that runs a station (a station chef, a partner agent, a space with child spaces) moves spaces',
 	);
 	expect(
 		describeMoveRefusal({kind: 'no-space'}, {key: 'STA-3', to: 'STA-5'}),
 	).toBe('No space STA-3; open it under STA-5 with space_open');
 	expect(
+		describeMoveRefusal({kind: 'no-space'}, {key: 'STA-3', to: null}),
+	).toBe('No space STA-3, and no parent recorded for it to detach from');
+	expect(
 		describeMoveRefusal(
 			{kind: 'git-failed', failure: 'git exited 128'},
 			{key: 'STA-3', to: 'STA-5'},
 		),
-	).toBe(
-		"git could not read STA-5's worktree (git exited 128), so nothing was moved",
-	);
+	).toBe("git could not read STA-5's worktree (git exited 128)");
 });
 
 test('a move says where each space went, what the tracker now has, and what its branch carries', () => {
@@ -127,7 +128,22 @@ test('a move says where each space went, what the tracker now has, and what its 
 			'STA-5',
 		),
 	).toBe(
-		'STA-2 was not moved: its station changed while it was being moved, so run this again to see why. Its tracker parent is already STA-5',
+		'STA-2 was not moved: its station changed while it was being moved, so run this again to see why. Its tracker parent is already STA-5 (it had none)',
+	);
+	expect(
+		describeMoveOutcome(
+			{
+				kind: 'failed',
+				key: 'STA-2',
+				reason: {
+					kind: 'changed-meanwhile',
+					trackerParent: {kind: 'set', was: 'STA-1'},
+				},
+			},
+			'STA-5',
+		),
+	).toBe(
+		'STA-2 was not moved: its station changed while it was being moved, so run this again to see why. Its tracker parent is already STA-5 (it was STA-1)',
 	);
 	expect(
 		describeMoveOutcome(

@@ -1759,7 +1759,7 @@ function wakeDeps(
 			deps.send(supervisor, text, options),
 		...(deps.postToSession ? {postToSupervisor: deps.postToSession} : {}),
 		supervisorChannel: async () =>
-			deps.messageChannel(supervisor, 'pappardelle'),
+			deps.messageChannel(supervisor, PAPPARDELLE_SENDER),
 		takeAcks() {
 			const taken = acks;
 			acks = [];
@@ -2445,12 +2445,8 @@ async function execute(
 				if (outcome.kind === 'failed')
 					deps.err(describeMoveOutcome(outcome, to));
 				else deps.out(describeMoveOutcome(outcome, to));
-				if (outcome.kind === 'moved')
-					await log({
-						action: 'reparent',
-						key: outcome.key,
-						detail: moveLogDetail(outcome),
-					});
+				const detail = moveLogDetail(outcome, to);
+				if (detail) await log({action: 'reparent', key: outcome.key, detail});
 			}
 
 			await sendMoveNotes(moved, caller, deps);
@@ -2728,7 +2724,20 @@ async function sendMoveNotes(
 	}
 }
 
-function moveLogDetail(outcome: Extract<MoveOutcome, {kind: 'moved'}>): string {
+/** What the log keeps of one key's move; null for a key nothing was written for. */
+function moveLogDetail(
+	outcome: MoveOutcome,
+	parent: string | null,
+): string | null {
+	if (outcome.kind === 'unchanged') return null;
+	if (outcome.kind === 'failed') {
+		const {reason} = outcome;
+		return reason.kind === 'changed-meanwhile' &&
+			reason.trackerParent.kind === 'set'
+			? `tracker parent set to ${parent} (was ${reason.trackerParent.was ?? 'none'}), link not changed`
+			: null;
+	}
+
 	const {from, to, trackerParent} = outcome;
 	const base = to && baseBranchOf(to);
 	const where = `from ${from?.parent ?? 'no parent'} to ${to?.parent ?? 'no parent'}${base ? ` on ${base}` : ''}`;

@@ -99,7 +99,7 @@ async function harness(
 		dialog,
 		moving,
 	}: {
-		/** What a reparent reads and writes. */
+		/** What a move reads and writes. */
 		moving?: Pick<SuperviseDeps, 'moves' | 'sousChefMode' | 'reportToSousChef'>;
 		/**
 		 * A question dialog's steps, one screen each, shown in place of
@@ -2882,6 +2882,34 @@ test('reparent moves a space, logs the move and tells the moved space', async ()
 	});
 });
 
+test('a move whose station changed after the tracker write logs the tracker parent it set', async () => {
+	const m = await moving();
+	const {tracker} = m.moving.moves();
+	tracker.setIssueParent = async () => {
+		await m.state.daos.spaceParents.record({
+			key: 'STA-9',
+			parent: 'STA-1',
+			kind: 'partner',
+		});
+		return {kind: 'written'};
+	};
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(1);
+	expect(h.err).toStrictEqual([
+		'STA-1 was not moved: its station changed while it was being moved, so run this again to see why. Its tracker parent is already STA-5 (it had none)',
+	]);
+	expect(h.logged).toStrictEqual([
+		{
+			action: 'reparent',
+			key: 'STA-1',
+			detail: 'tracker parent set to STA-5 (was none), link not changed',
+		},
+	]);
+});
+
 test('a note the space could not take is printed for the caller to pass on, and the move still succeeds', async () => {
 	const m = await moving();
 	const h = await harness([fixture('claude-idle')], {
@@ -2948,6 +2976,8 @@ test('reparent takes keys after --, and exactly one of --parent and --detach', (
 		['reparent', 'STA-2'],
 		['reparent', 'STA-2', '--detach', '--parent', 'STA-5'],
 		['reparent', 'STA-2', '--parent', 'STA-5', '--force'],
+		['reparent', 'STA-2', '--parent', ''],
+		['reparent', 'STA-2', '--parent', ' '],
 	])
 		expect(() => parseSuperviseArgs(argv)).toThrow(SuperviseUsageError);
 });

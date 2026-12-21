@@ -777,7 +777,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			return {
 				args: [
 					'reparent',
-					...(named === undefined ? ['--detach'] : ['--parent', named]),
+					...(named === undefined ? ['--detach'] : [`--parent=${named}`]),
 					'--',
 					...keys,
 				],

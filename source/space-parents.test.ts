@@ -5,6 +5,7 @@ import {
 	openBareStateDb,
 	SPACE_PARENTS_BEFORE_PARTNERS,
 } from '../test/helpers/state-db.ts';
+import {testState} from '../test/helpers/state.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -13,6 +14,7 @@ import {until} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
 import {closeStateDb} from './state-db.ts';
 import {readStations, SqliteSpaceParentDao} from './space-parents-sqlite.ts';
+import {SqliteSpaceStateDao} from './space-state-sqlite.ts';
 import type {SpaceParent} from './space-parents.ts';
 
 const link = (
@@ -86,12 +88,19 @@ storeTest(
 	},
 );
 
-storeTest('adopting a space takes its station-chef mark off', async s => {
-	const {spaceParents, spaceState} = s.daos;
+test('adopting a space takes its station-chef mark off, as a space state write', async () => {
+	let now = new Date('2026-01-01T00:00:00Z');
+	const {daos} = await testState({clock: () => now});
+	const {spaceParents, spaceState} = daos;
 	await spaceState.write('STA-2', {stationChef: true});
+	now = new Date('2026-01-02T00:00:00Z');
 	expect(await spaceParents.replace(link())).toStrictEqual({
 		kind: 'written',
 		stationChefCleared: true,
+	});
+	expect(spaceState.lookup('STA-2')).toMatchObject({
+		kind: 'state',
+		state: {updatedAt: now.toISOString()},
 	});
 	const state = spaceState.lookup('STA-2');
 	expect(state.kind === 'state' && state.state.stationChef).toBeFalsy();
@@ -208,7 +217,15 @@ test("a link stored before a partner agent could be a parent is a space's, on it
 	teardown(async () => {
 		await closeStateDb(dbPath);
 	});
-	const store = new SqliteSpaceParentDao(() => stateDb, 'repo');
+	const store = new SqliteSpaceParentDao(
+		() => stateDb,
+		'repo',
+		new SqliteSpaceStateDao(
+			() => stateDb,
+			'repo',
+			() => new Date(),
+		),
+	);
 	expect(store.list()).toStrictEqual({
 		kind: 'parents',
 		parents: [link({baseBranch: 'sd-epic'})],

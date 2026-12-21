@@ -47,8 +47,8 @@ export function reportToRules(target: string, channel: string | null): string {
 		);
 }
 
-export const SEND_MESSAGE = 'SendMessage';
-export const SPACE_MESSAGE = '`space_message`';
+const SEND_MESSAGE = 'SendMessage';
+const SPACE_MESSAGE = '`space_message`';
 
 /**
  * How a space reaches the sous-chef: a Claude agent with SendMessage under

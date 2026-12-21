@@ -482,6 +482,9 @@ test('main, a partner and a space still being set up are never moved', () => {
 	expect(refusal(move({target: 'SOLO-9', targetHasSpace: false}))).toBe(
 		'no-space',
 	);
+	expect(
+		refusal(move({target: 'SOLO-9', to: null, targetHasSpace: false})),
+	).toBe('no-space');
 	expect(refusal(move({target: 'EPIC-1'}))).toBe('own-parent');
 });
 

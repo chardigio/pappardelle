@@ -582,6 +582,11 @@ test('space_reparent moves keys under a parent, or detaches them, past a dash-le
 	});
 	expect(
 		parseSuperviseArgs(
+			call('space_reparent', {keys: ['STA-2'], parent: '-ops'}).args,
+		),
+	).toStrictEqual({verb: 'reparent', keys: ['STA-2'], parent: '-ops'});
+	expect(
+		parseSuperviseArgs(
 			call('space_reparent', {keys: ['STA-2'], parent: ' ', detach: true}).args,
 		),
 	).toStrictEqual({verb: 'reparent', keys: ['STA-2'], parent: null});

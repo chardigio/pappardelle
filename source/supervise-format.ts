@@ -547,7 +547,7 @@ export function describeMoveRefusal(
 	const parent = to ?? 'no parent';
 	switch (refusal.kind) {
 		case 'not-a-parent': {
-			return 'Only the chef, the sous-chef or a space that runs a station (a station chef, a partner agent, a space with child spaces) moves spaces. space_station_chef makes this space one';
+			return 'Only the chef, the sous-chef or a space that runs a station (a station chef, a partner agent, a space with child spaces) moves spaces';
 		}
 
 		case 'target-is-main': {
@@ -563,7 +563,9 @@ export function describeMoveRefusal(
 		}
 
 		case 'no-space': {
-			return `No space ${target}; open it under ${parent} with space_open`;
+			return to === null
+				? `No space ${target}, and no parent recorded for it to detach from`
+				: `No space ${target}; open it under ${to} with space_open`;
 		}
 
 		case 'own-parent': {
@@ -602,7 +604,7 @@ export function describeMoveRefusal(
 		}
 
 		case 'git-failed': {
-			return `git could not read ${parent}'s worktree (${refusal.failure}), so nothing was moved`;
+			return `git could not read ${parent}'s worktree (${refusal.failure})`;
 		}
 	}
 }
@@ -649,8 +651,9 @@ export function describeMoveOutcome(
 
 				case 'changed-meanwhile': {
 					const notMoved = `${key} was not moved: its station changed while it was being moved, so run this again to see why`;
-					return reason.trackerParent.kind === 'set'
-						? `${notMoved}. Its tracker parent is already ${to}`
+					const {trackerParent} = reason;
+					return trackerParent.kind === 'set'
+						? `${notMoved}. Its tracker parent is already ${to} (${trackerParent.was === null ? 'it had none' : `it was ${trackerParent.was}`})`
 						: notMoved;
 				}
 			}

@@ -247,7 +247,11 @@ export function planMove(
 	if (targetIsPartner) return refused({kind: 'target-is-partner'});
 	if (stations.starting.has(target)) return refused({kind: 'target-starting'});
 	const from = stations.parents.get(target) ?? null;
-	if (to === null) return from ? {kind: 'move', from} : {kind: 'unchanged'};
+	if (to === null) {
+		if (from) return {kind: 'move', from};
+		return targetHasSpace ? {kind: 'unchanged'} : refused({kind: 'no-space'});
+	}
+
 	if (to.key === target) return refused({kind: 'own-parent'});
 	if (!targetHasSpace) return refused({kind: 'no-space'});
 	if (from?.parent === to.key && from.kind === to.kind)

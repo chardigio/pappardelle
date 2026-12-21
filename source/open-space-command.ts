@@ -114,8 +114,6 @@ export function defaultConfirmNewIssueDeps(): ConfirmNewIssueDeps {
 	};
 }
 
-export type {NamedParent} from './station.ts';
-
 export type OpenRequest = {
 	opener: Caller;
 	/** Asked for outright, whatever the issue is. */

@@ -18,13 +18,12 @@ import {
 	promoteSpace,
 	type ChildOpenRefusal,
 	type DecideOpenDeps,
-	type NamedParent,
 	type OpenDecision,
 } from './open-space-command.ts';
 import type {IssueLineageLookup, TrackerWrite} from './providers/types.ts';
 import {newSpaceIdentity, worktreePathFor} from './space-identity.ts';
 import type {SpaceParent} from './space-parents.ts';
-import type {Caller} from './station.ts';
+import type {Caller, NamedParent} from './station.ts';
 import {gatherSpaces} from './spaces-command.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
@@ -1964,6 +1963,18 @@ test('CLI promote with no key makes the issue of the space it runs in an epic, a
 		['update', '--type=epic', '--', 'ste-a1b2'],
 	]);
 	expect(f.stores().spaceState.read('ste-a1b2')?.stationChef).toBe(true);
+});
+
+test('CLI promote of a space already a station chef does not ask for /station-chef again', async () => {
+	const f = await fixture('beads');
+	const worktree = await openWorktree(f, 'ste-a1b2');
+	const env = stubBd(f, []);
+	await f.run(['promote'], env, worktree);
+	const again = await f.run(['promote'], env, worktree);
+	expect(again.stderr).toBe('');
+	expect(again.stdout).toBe(
+		"ste-a1b2's issue is an epic and ste-a1b2 was already a station chef\n",
+	);
 });
 
 test('CLI reparent sets the tracker parent, then moves the space onto its parent branch', async () => {
