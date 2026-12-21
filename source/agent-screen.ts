@@ -1533,7 +1533,8 @@ export const onReviewStep = (options: ReadonlyArray<{label: string}>) =>
 function askFooterAt(lines: readonly string[]): number {
 	let at = lastIndex(lines, line => ASK_FOOTER.test(line));
 	if (at === -1) return -1;
-	// Its wrapped rest can start like a footer of its own, or not.
+	// It starts at the top of its block: the lines it wraps onto need not
+	// look like a footer (`submit ·` under `-- INSERT -- · enter to`).
 	let top = at;
 	while (top > 0 && lines[top - 1]!.trim() !== '') top--;
 	if (ASK_FOOTER.test(lines[top]!)) at = top;

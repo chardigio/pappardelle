@@ -426,17 +426,22 @@ async function readQuestionTabs(
 			: step === null
 				? 'a tab the screen does not say'
 				: `tab ${step + 1} (${first.tabs[step]})`;
-	// Arrows move the cursor in the free-text row instead of between tabs.
+	// Arrows move the cursor in the free-text row instead of between tabs, and
+	// from a multi-select's Next row Left opens the free-text row.
 	if (first.textOption?.open)
 		throw new SuperviseUsageError(
 			`${key}'s free-text row on ${describe(first.step)} is open for typing; its tabs can't be read until it is closed`,
 		);
-	// Without styles a question tab doesn't say which it is (step null).
-	const styled = typeof first.step === 'number';
+	if (first.cursor === null)
+		throw new SuperviseUsageError(
+			`${key}'s selection on ${describe(first.step)} is on its Next row; its tabs can't be read until it is on an option`,
+		);
+	// Without styles a question tab doesn't say which it is (step null); the
+	// review step says so either way.
+	let styled = typeof first.step === 'number';
 	let shown = first;
 	let at = first.step === null ? null : place(first.step);
 
-	/** One press, then the dialog once it shows where the press took it. */
 	const move = async (direction: 'Left' | 'Right') => {
 		if ((await deps.sendKeys(key, [named(direction)])) !== 'sent')
 			throw new Error(`Could not press ${direction} in ${key}`);
@@ -445,22 +450,33 @@ async function readQuestionTabs(
 				? null
 				: Math.max(0, Math.min(count, at + (direction === 'Right' ? 1 : -1)));
 		const before = JSON.stringify(asTab(shown));
-		// Two tabs can read the same, so without styles a press that changed
-		// nothing on screen still counts once the wait is up.
+		const target = to === null ? null : stepAt(to);
+		// Without styles only a move onto or off the review step shows for
+		// sure; a question tab shows as changed, and two tabs can read the same.
+		const unstyledTab = (question: QuestionDialog) =>
+			!styled &&
+			target !== 'review' &&
+			question.step === null &&
+			JSON.stringify(asTab(question)) !== before;
 		const settled = await settlesOn(
 			key,
 			({question}) =>
 				question !== null &&
-				(styled
-					? question.step === stepAt(to!)
-					: question.step === 'review' ||
-						JSON.stringify(asTab(question)) !== before),
+				(question.step === target ||
+					(target === null && question.step === 'review') ||
+					unstyledTab(question)),
 			deps,
 		);
 		if (isNotAsked(settled)) return settled;
-		const now = settled?.question ?? (styled ? null : await current());
+		const now =
+			settled?.question ??
+			(styled || target === 'review' ? null : await current());
 		if (isNotAsked(now)) return now;
-		if (!now || (styled && now.step !== stepAt(to!)))
+		if (typeof now?.step === 'number') styled = true;
+		if (
+			!now ||
+			(target !== null && now.step !== target && (styled || now.step !== null))
+		)
 			throw new Error(
 				`${key}'s question dialog did not move to ${describe(to === null ? null : stepAt(to))}`,
 			);
@@ -474,7 +490,6 @@ async function readQuestionTabs(
 		return isNotAsked(screen) ? screen : (screen?.question ?? null);
 	};
 
-	/** `times` presses one way, each waited for on screen. */
 	const moves = async (direction: 'Left' | 'Right', times: number) => {
 		for (let index = 0; index < times; index++) {
 			const moved = await move(direction);
@@ -525,16 +540,31 @@ async function readQuestionTabs(
 		// The count of presses can't be trusted after a failure: go back by
 		// what the screen shows, if it still shows this dialog.
 		const now = start === null ? null : await current();
+		const seen = now && !isNotAsked(now) ? now : null;
 		const back =
-			now && !isNotAsked(now) && now.step !== null && sameTabs(now, first)
-				? start! - place(now.step)
+			seen && seen.step !== null && sameTabs(seen, first)
+				? start! - place(seen.step)
 				: null;
-		for (let index = 0; index < Math.abs(back ?? 0); index++)
-			await deps.sendKeys(key, [named(back! < 0 ? 'Left' : 'Right')]);
+		const pressed =
+			back !== null &&
+			(back === 0 ||
+				(await deps.sendKeys(
+					key,
+					Array.from({length: Math.abs(back)}, () =>
+						named(back < 0 ? 'Left' : 'Right'),
+					),
+				)) === 'sent');
+		const settled = pressed
+			? await settlesOn(
+					key,
+					({question}) => question?.step === stepAt(start!),
+					deps,
+				)
+			: null;
 		const where =
-			back === null
-				? `left on ${describe(now && !isNotAsked(now) ? now.step : null)}`
-				: 'put back where it started';
+			settled && !isNotAsked(settled)
+				? 'put back where it started'
+				: `left on ${describe(seen?.step ?? null)}`;
 		throw new Error(
 			`${error instanceof Error ? error.message : String(error)}; the dialog was ${where}`,
 		);
@@ -570,6 +600,8 @@ async function readQuestionTabs(
 			);
 	}
 
+	// The walk's own read of the start tab has the first row selected.
+	if (start! < count) tabs[start!] = asTab(first);
 	return {tabs, start: stepAt(start!)};
 }
 
@@ -2165,7 +2197,14 @@ async function execute(
 				deps.out(
 					command.json
 						? JSON.stringify(
-								{...report, ...(tabs ? {tabs: tabs.tabs} : {})},
+								tabs
+									? {
+											...report,
+											// Without styles only the walk finds the step shown.
+											question: {...report.question!, step: tabs.start},
+											tabs: tabs.tabs,
+										}
+									: report,
 								null,
 								2,
 							)

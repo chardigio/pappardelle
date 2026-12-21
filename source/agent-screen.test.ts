@@ -1848,6 +1848,14 @@ test('a question headed Submit is a tab, even where it ends a wrapped row of the
 	});
 });
 
+test("Rex's combined SGR parameters still mark the shown tab", () => {
+	const rex = agentScreenFixture('claude-353-ask-submit-tab-tab2-80').replace(
+		'\u001B[1;7m',
+		'\u001B[0;1;7m',
+	);
+	expect(parseAgentScreen(rex, NOW, {styled: true}).question?.step).toBe(2);
+});
+
 test('a capture without styles knows only the review step', () => {
 	const plain = (name: string) =>
 		parseAgentScreen(stripVTControlCharacters(agentScreenFixture(name)), NOW, {

@@ -1,3 +1,4 @@
+import {stripVTControlCharacters} from 'node:util';
 import fs from 'node:fs';
 import {resolveSpaceKey} from './issue-utils.ts';
 import path from 'node:path';
@@ -1228,6 +1229,26 @@ test('a dialog that does not move where pressed fails, and is put back where it 
 	expect(dialog.at).toBe(3);
 });
 
+test('a dialog that does not move off its review step fails, with or without styles', async () => {
+	const plain = submitTabSteps.map(screen => stripVTControlCharacters(screen));
+	for (const steps of [submitTabSteps, plain]) {
+		const dialog = {steps, at: 4, ignoresLeftAt: 3};
+		const h = await harness([], {dialog});
+		expect(await h.run('state', 'STA-1', '--tabs', '--json')).toBe(1);
+		expect(h.err[0]!).toMatch(/did not move to tab \d/);
+	}
+});
+
+test('question tabs are not read while the selection is on a Next row', async () => {
+	const onNext = fixture('claude-ask-multi')
+		.replace('  ❯ 1. [✔] Apple', '    1. [✔] Apple')
+		.replace('       Next', '     ❯ Next');
+	const h = await harness([onNext]);
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(2);
+	expect(h.err[0]!).toMatch(/on its Next row/);
+	expect(h.pressed).toStrictEqual([]);
+});
+
 test('a dialog whose capture has no styles is read from the step its review step is counted back from', async () => {
 	const dialog = {
 		steps: [
@@ -1242,6 +1263,7 @@ test('a dialog whose capture has no styles is read from the step its review step
 		'What is your favorite color?',
 		'What is your favorite fruit?',
 	]);
+	expect(JSON.parse(h.out[0]!)).toMatchObject({question: {step: 1}});
 	expect(h.pressed.flat()).toStrictEqual(['Right', 'Left', 'Left', 'Right']);
 	expect(dialog.at).toBe(1);
 });
