@@ -268,6 +268,35 @@ try {
 		'a space with no parent stays in the rail box',
 	);
 
+	// The selection follows the rows as drawn, not the order spaces are listed
+	// in, when a space closes under it: ops's last child hands it to the
+	// sibling above, not to fixture-2 in the rail box.
+	const selected = async (scenario: string, key: string) => {
+		await view!.stdin.write('x');
+		await expectFrame(scenario, lines =>
+			lines.some(line => line.includes(`Close space ${key}?`)),
+		);
+		await view!.stdin.write('\u001B');
+		await expectFrame(`${scenario}: the dialog closes`, lines =>
+			lines.every(line => !line.includes('Close space')),
+		);
+	};
+
+	for (let step = 0; step < 3; step++) await view!.stdin.write('j');
+	await selected("ops's last child is selected", 'fixture-1');
+	await daos.registry.remove('fixture-1');
+	await expectFrame('the closed child leaves the rail', lines =>
+		lines.some(line => line.includes('ops +1')),
+	);
+	await selected(
+		"closing ops's last child selects the sibling above it",
+		'fixture-3',
+	);
+	await daos.registry.add('fixture-1');
+	await expectFrame('the closed child is listed under ops again', lines =>
+		lines.some(line => line.includes('ops +2')),
+	);
+
 	// Partner edits apply to the running rail, with no remount.
 	const withAgents = (agents: string) =>
 		`version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${agents}`;

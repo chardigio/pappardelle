@@ -1,5 +1,6 @@
 import {useCallback, useRef, useState, type SetStateAction} from 'react';
 import {findSpaceIndexByIssueKey} from './highlight.ts';
+import {selectionAfterRemoval, type RailRow} from './rail-groups.ts';
 import {NOTHING_UNREAD, nextUnread, type UnreadState} from './space-unread.ts';
 import type {SpaceData} from './types.ts';
 
@@ -45,6 +46,9 @@ export function settleSelection(prev: Selection, next: Selection): Selection {
 	return unread === withViewed.unread ? withViewed : {...withViewed, unread};
 }
 
+/** The rows the rail draws for `spaces`, outside a search. */
+export type DrawRail = (spaces: readonly SpaceData[]) => readonly RailRow[];
+
 /** `selection` with `name` selected, or as it is when no row is `name`. */
 function withSelected(selection: Selection, name: string): Selection {
 	const selectedIndex = findSpaceIndexByIssueKey(selection.spaces, name);
@@ -53,8 +57,11 @@ function withSelected(selection: Selection, name: string): Selection {
 		: {...selection, selectedIndex};
 }
 
-export function useSpaceSelection() {
+export function useSpaceSelection(drawRail: DrawRail) {
 	const [state, setState] = useState<Selection>(INITIAL_SELECTION);
+	// Read when a refresh lands, so a config reload doesn't remake setSpaces.
+	const drawRailNow = useRef(drawRail);
+	drawRailNow.current = drawRail;
 	// For callbacks that outlive the render they were made in.
 	const latest = useRef(state);
 	latest.current = state;
@@ -92,9 +99,23 @@ export function useSpaceSelection() {
 				const preservedIndex = spaces.findIndex(
 					space => space.name === selectedName,
 				);
+				if (preservedIndex !== -1)
+					return {...prev, spaces, selectedIndex: preservedIndex};
+				const successor =
+					selectedName === undefined
+						? undefined
+						: selectionAfterRemoval(
+								drawRailNow.current(prev.spaces),
+								selectedName,
+								new Set(spaces.map(space => space.name)),
+							);
+				const successorIndex =
+					successor === undefined
+						? -1
+						: spaces.findIndex(space => space.name === successor);
 				const selectedIndex =
-					preservedIndex !== -1
-						? preservedIndex
+					successorIndex !== -1
+						? successorIndex
 						: Math.max(0, Math.min(prev.selectedIndex, spaces.length - 1));
 				return {...prev, spaces, selectedIndex};
 			});

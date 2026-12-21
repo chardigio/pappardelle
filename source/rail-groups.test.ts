@@ -10,6 +10,7 @@ import {
 	railGroupsFromConfig,
 	resolveCursorRow,
 	searchRailRows,
+	selectionAfterRemoval,
 	splitAgentRows,
 	type RailRow,
 	type StationPlace,
@@ -469,4 +470,84 @@ test('search results keep their ranked order, with no child moved under its pare
 		'  STE-20',
 		'  STE-12',
 	]);
+});
+
+// ============================================================================
+// selectionAfterRemoval
+// ============================================================================
+
+// Listed newest first, drawn by station: ops with STE-30 and STE-9 under it,
+// then STE-20 with STE-12 and STE-8, then STE-15 and STE-5.
+const removalStation: SpaceData[] = [
+	main,
+	ops,
+	issueSpace('STE-30', 'In Progress', 'started', {parent: 'ops'}),
+	issueSpace('STE-20', 'In Progress', 'started'),
+	issueSpace('STE-15', 'In Review', 'started'),
+	issueSpace('STE-12', 'Todo', 'unstarted', {parent: 'STE-20'}),
+	issueSpace('STE-9', 'Done', 'completed', {parent: 'ops'}),
+	issueSpace('STE-8', 'Done', 'completed', {parent: 'STE-20'}),
+	issueSpace('STE-5', 'Done', 'completed'),
+];
+
+for (const [description, selected, closed, expected] of [
+	[
+		"a parent's first child goes to its next sibling",
+		'STE-12',
+		['STE-12'],
+		'STE-8',
+	],
+	[
+		"a parent's last child goes to the sibling above",
+		'STE-8',
+		['STE-8'],
+		'STE-12',
+	],
+	[
+		"a parent's only child goes to the parent",
+		'STE-12',
+		['STE-12', 'STE-8'],
+		'STE-20',
+	],
+	[
+		"a partner agent's last child goes to the sibling above",
+		'STE-9',
+		['STE-9'],
+		'STE-30',
+	],
+	[
+		"a partner agent's only child goes to the partner",
+		'STE-9',
+		['STE-9', 'STE-30'],
+		'ops',
+	],
+	[
+		'a whole station closing goes to the next row',
+		'STE-12',
+		['STE-20', 'STE-12', 'STE-8'],
+		'STE-15',
+	],
+	['a top-level row goes to the next row', 'STE-15', ['STE-15'], 'STE-5'],
+	['the last row goes to the one above', 'STE-5', ['STE-5'], 'STE-15'],
+] as const) {
+	test(`selectionAfterRemoval: ${description}`, () => {
+		const listed = new Set(
+			removalStation
+				.map(space => space.name)
+				.filter(name => !(closed as readonly string[]).includes(name)),
+		);
+		for (const rows of [
+			flatRailRows(removalStation),
+			buildRailRows({displaySpaces: removalStation, groups: defaults}),
+		])
+			expect(selectionAfterRemoval(rows, selected, listed)).toBe(expected);
+	});
+}
+
+test('selectionAfterRemoval: nothing when the space had no row or no row is left', () => {
+	const rows = flatRailRows(removalStation);
+	expect(
+		selectionAfterRemoval(rows, 'STE-99', new Set(['STE-5'])),
+	).toBeUndefined();
+	expect(selectionAfterRemoval(rows, 'STE-5', new Set())).toBeUndefined();
 });

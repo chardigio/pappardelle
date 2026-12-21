@@ -131,6 +131,7 @@ import {seedCompanionSplits} from './companion.ts';
 import {useSpaceSelection} from './use-space-selection.ts';
 import {
 	buildRailRows,
+	drawnRailRows,
 	flatRailRows,
 	searchRailRows,
 	isAgentSpace,
@@ -398,6 +399,15 @@ export default function App({
 		[spaceState],
 	);
 
+	// The last config that loaded: an invalid edit leaves the rail as it was.
+	const {config: configMemo} = useAtomValue(configSnapshotAtom);
+	const railGrouped = isRailGroupedByStatus(configMemo);
+	const railGroups = useMemo(() => getRailGroups(configMemo), [configMemo]);
+	const drawRail = useCallback(
+		(displaySpaces: readonly SpaceData[]) =>
+			drawnRailRows({displaySpaces, grouped: railGrouped, groups: railGroups}),
+		[railGrouped, railGroups],
+	);
 	const {
 		spaces,
 		setSpaces,
@@ -409,7 +419,7 @@ export default function App({
 		unread,
 		setViewed,
 		setTerminalFocused,
-	} = useSpaceSelection();
+	} = useSpaceSelection(drawRail);
 	const selectedSpaceNow = useCallback(() => {
 		const {spaces, selectedIndex} = currentSelection();
 		return spaces[selectedIndex];
@@ -550,8 +560,6 @@ export default function App({
 		return load;
 	}, [repository]);
 
-	// The last config that loaded: an invalid edit leaves the rail as it was.
-	const {config: configMemo} = useAtomValue(configSnapshotAtom);
 	// A config that reads as missing for a moment, or invalid from the start,
 	// says nothing about which partners exist, so they keep the last one.
 	const partnerConfig = useRef(configMemo);
@@ -568,22 +576,19 @@ export default function App({
 		});
 	}, [repository, backend.layout, setHeaderWithTimeout]);
 
-	const railGrouped = isRailGroupedByStatus(configMemo);
 	const [stackedLayout, setStackedLayout] = useState(false);
-	const railGroups = useMemo(() => getRailGroups(configMemo), [configMemo]);
 	const railNow = useCallback(() => {
 		if (searchNow.current) return null;
 		const {spaces, selectedIndex} = currentSelection();
-		const rows = railGrouped
-			? buildRailRows({
-					displaySpaces: [
-						...spaces,
-						...displaySpacesRef.current.filter(space => space.isPending),
-					],
-					groups: railGroups,
-					headers: !stackedLayout,
-				})
-			: flatRailRows(spaces);
+		const rows = drawnRailRows({
+			displaySpaces: [
+				...spaces,
+				...displaySpacesRef.current.filter(space => space.isPending),
+			],
+			grouped: railGrouped,
+			groups: railGroups,
+			headers: !stackedLayout,
+		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
@@ -3484,8 +3489,8 @@ export default function App({
 	const listPrimary = getListPrimary(configMemo);
 	const linesPerItem = listLayout === 'two_line' ? 2 : 1;
 
-	// The grouped rail interleaves group headers with spaces; search and the
-	// flat rail draw the space list as it is.
+	// The grouped rail interleaves group headers with spaces; search draws the
+	// matches as they are, and the flat rail nests stations (`allRows`).
 	const railRows = useMemo(
 		() =>
 			railGrouped && !isSearching
@@ -3504,9 +3509,12 @@ export default function App({
 	// Reported in the order the rail draws them without a search, which only
 	// narrows what is drawn.
 	const statusReports = useMemo(() => {
-		const rows = railGrouped
-			? buildRailRows({displaySpaces, groups: railGroups, headers: false})
-			: flatRailRows(displaySpaces);
+		const rows = drawnRailRows({
+			displaySpaces,
+			grouped: railGrouped,
+			groups: railGroups,
+			headers: false,
+		});
 		return spaceStatusReports(
 			rows.filter(row => isSpaceRow(row)).map(row => row.space),
 			unread.names,
