@@ -130,8 +130,6 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_line_cook',
 	'agent_profiles_list',
 	'config_check',
-	'partner_add',
-	'partner_remove',
 	'space_close',
 	'tui_panes',
 	'tui_focus_log',

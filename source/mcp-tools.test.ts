@@ -424,6 +424,9 @@ const ASKS_FIRST = new Set([
 	'tui_restart',
 	// Approving a hold is the chef's word, so its prompt is where they give it.
 	'space_hold_resolve',
+	// They rewrite the config, which can name a binary the TUI runs (attach.tmux).
+	'partner_add',
+	'partner_remove',
 ]);
 
 test('every tool but the ones that ask first is auto-approved', () => {
