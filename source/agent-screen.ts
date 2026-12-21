@@ -240,7 +240,7 @@ const ASK_HEADER = /^\s*Ask(?: · (.+)|\s{2,}(\S.*)|\s*)$/;
 // edit in <editor>` while a free-text row is open, and wraps the rest of it
 // onto the lines below, even mid-hint (`-- INSERT -- · enter to`). Below 30
 // columns it wraps a word a line, leaving the hint's first word alone beside
-// the INSERT mark; elsewhere a line starting `enter` can be a description.
+// the INSERT mark; a line of only `enter` elsewhere is a description's.
 const ASK_FOOTER =
 	/^\s*(?:(?:-- INSERT -- · )?(?:↑\/↓ to navigate|←\/→ to switch|enter to\b.*?|space to toggle|ctrl\+g to\b.*?|esc to cancel)(?: · |\s*$)|-- INSERT -- · (?:enter|ctrl\+g)\s*$)/;
 const AGY_QUESTION_FOOTER =
@@ -1616,6 +1616,8 @@ function parseAskQuestion(
 	// Every question ends on its free-text row, which shows what's typed in it
 	// in place of its label.
 	const text = review ? undefined : rows.at(-1);
+	// A narrow pane wraps the placeholder onto the lines under it too.
+	const typed = text ? typedText(text) : '';
 	return {
 		tabs: one
 			? [
@@ -1631,11 +1633,7 @@ function parseAskQuestion(
 		textOption: text
 			? {
 					number: text.number,
-					text:
-						TYPE_SOMETHING.test(text.label) ||
-						TYPE_SOMETHING.test(typedText(text))
-							? ''
-							: typedText(text),
+					text: TYPE_SOMETHING.test(typed) ? '' : typed,
 					open: lines[footerAt]!.includes('-- INSERT --') && text.selected,
 				}
 			: null,

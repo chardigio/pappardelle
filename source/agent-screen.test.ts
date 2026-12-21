@@ -1950,7 +1950,7 @@ test('a Claude question dialog is read below 30 columns', () => {
 	);
 	expect(plain.question).toMatchObject({tabs, step: null});
 	const ticked = agentScreenFixture('claude-353-ask-wrapped-title-25').replace(
-		/be…/,
+		'be…',
 		'be… ✔',
 	);
 	expect(
@@ -1975,7 +1975,7 @@ test('a free-text row open below 30 columns is read under a footer wrapped a wor
 	});
 });
 
-test('an option description starting with enter is no footer', () => {
+test('a description line that is only enter is no footer', () => {
 	const described = stripVTControlCharacters(
 		agentScreenFixture('claude-353-ask-one-typing-25'),
 	).replace('       Gradual rollout', '       enter');
