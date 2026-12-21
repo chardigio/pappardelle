@@ -249,6 +249,50 @@ export function buildRailRows(options: {
 	return [...spaceRows(nestStations(agents)), ...groupRows];
 }
 
+/** The rows the rail draws outside a search: by status group, or flat. */
+export function drawnRailRows(options: {
+	displaySpaces: readonly SpaceData[];
+	grouped: boolean;
+	groups: readonly RailGroup[];
+	headers?: boolean;
+}): RailRow[] {
+	const {grouped, ...rest} = options;
+	return grouped ? buildRailRows(rest) : flatRailRows(rest.displaySpaces);
+}
+
+/**
+ * Where the selection goes when the selected space leaves the rail, read from
+ * `rows` as drawn before it left. A child stays in its station: the next
+ * sibling, else the one above, else its parent. Any other row, or a child
+ * whose whole station left, goes to the next row still listed, else the one
+ * above. Undefined when `selected` had no row or no row is still listed.
+ */
+export function railSelectionAfterRemoval(
+	rows: readonly RailRow[],
+	selected: string,
+	listed: ReadonlySet<string>,
+): string | undefined {
+	const spaces = rows.filter(row => row.kind === 'space');
+	const at = spaces.findIndex(row => row.space.name === selected);
+	const row = spaces[at];
+	if (!row) return undefined;
+	const below = spaces.slice(at + 1).filter(row => listed.has(row.space.name));
+	const above = spaces
+		.slice(0, at)
+		.reverse()
+		.filter(row => listed.has(row.space.name));
+	const {parent} = row.space;
+	const isSibling = (other: (typeof spaces)[number]) =>
+		other.place.kind === 'child' && other.space.parent === parent;
+	const inStation =
+		row.place.kind === 'child'
+			? (below.find(other => isSibling(other)) ??
+				above.find(other => isSibling(other)) ??
+				above.find(other => other.space.name === parent))
+			: undefined;
+	return (inStation ?? below[0] ?? above[0])?.space.name;
+}
+
 /**
  * The leading agent rows with the partner agents' children, which the
  * workspace box draws, and the rows after them, which the rail box draws.

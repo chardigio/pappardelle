@@ -7,6 +7,7 @@ import {workspaceRefreshDeps} from '../test/helpers/workspace-refresh-deps.ts';
 import {until} from '../test/helpers/wait.ts';
 import {WorkspaceRefresh} from './workspace-refresh.ts';
 import {useSpaceSelection} from './use-space-selection.ts';
+import {flatRailRows} from './rail-groups.ts';
 import type {SpaceData} from './types.ts';
 
 test('100 memoized rows skip no-op refreshes and selection survives membership changes during slow Git status', async () => {
@@ -22,7 +23,7 @@ test('100 memoized rows skip no-op refreshes and selection survives membership c
 		return React.createElement('text', {}, space.name);
 	});
 	function View() {
-		selection = useSpaceSelection();
+		selection = useSpaceSelection(flatRailRows);
 		const selected = selection.spaces[selection.selectedIndex];
 		const name = selected?.name;
 		const worktreePath = selected?.worktreePath;
