@@ -2,7 +2,6 @@ import {expect, test} from 'bun:test';
 import type {AgentState, AgentStateReport} from './agent-state.ts';
 import {reportOf} from '../test/helpers/relay-screens.ts';
 import {
-	AUTOMATION_SIGN_OFF,
 	AutomationDelivery,
 	formatAutomationBody,
 	MAX_QUEUED_BYTES,
@@ -95,7 +94,7 @@ const out = (text: string, automation = 'poll') => ({
 	text,
 });
 
-test("a body groups each automation's output under one header and ends on fixed words", () => {
+test("a body says what it is, groups each automation's output under one header, and never ends on a mention", () => {
 	expect(
 		formatAutomationBody(
 			[
@@ -106,7 +105,10 @@ test("a body groups each automation's output under one header and ends on fixed 
 			2,
 		),
 	).toBe(
-		`[dropped 2 earlier automation messages]\n\n[from poll] NEW !42\nNEW !43\n\n[from inbox] ping @stephen\n\n${AUTOMATION_SIGN_OFF}`,
+		'This is from your automations:\n\n[dropped 2 earlier automation messages]\n\n[from poll] NEW !42\nNEW !43\n\n[from inbox] ping @stephen\n\n(end)',
+	);
+	expect(formatAutomationBody([{automation: 'poll', text: 'NEW !42'}])).toBe(
+		'This is from your automation:\n\n[from poll] NEW !42',
 	);
 });
 
@@ -231,7 +233,7 @@ test('a full queue drops its oldest output and says so until it is delivered', a
 	await h.at(COALESCE_MS);
 	expect(
 		h.sent[0]!.text.startsWith(
-			'[dropped 1 earlier automation message]\n\n[from poll] 2x',
+			'This is from your automation:\n\n[dropped 1 earlier automation message]\n\n[from poll] 2x',
 		),
 	).toBe(true);
 	expect(h.rail.size).toBe(0);

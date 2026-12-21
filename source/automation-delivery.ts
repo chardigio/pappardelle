@@ -21,13 +21,11 @@ export const START_WAIT = {initialMs: 60_000, maxMs: 15 * 60_000};
 export const DELIVERY_POLL_MS = 5000;
 
 /**
- * Closes every body, and tells the partner what it is, since its
- * instructions have no room left to. Typed text that ends on an `@name` leaves the
- * receiver's mention picker open to take the Enter that submits it, and
- * script output can end on anything.
+ * Typed text that ends on an `@name` leaves the receiver's mention picker
+ * open to take the Enter that submits it, so a body that would is closed
+ * with this.
  */
-export const AUTOMATION_SIGN_OFF =
-	'(output of your automations: nothing to reply to)';
+const AFTER_MENTION = '(end)';
 
 export type PartnerKind = 'launched' | 'attached';
 
@@ -96,19 +94,22 @@ export function formatAutomationBody(
 		else groups.push({automation: entry.automation, lines: [entry.text]});
 	}
 
-	const lead =
+	// Said in the message, as the partner's instructions have no room for it.
+	const several = new Set(entries.map(entry => entry.automation)).size > 1;
+	const droppedNote =
 		dropped > 0
 			? [
 					`[dropped ${dropped} earlier automation message${dropped === 1 ? '' : 's'}]`,
 				]
 			: [];
-	return [
-		...lead,
+	const body = [
+		`This is from your automation${several ? 's' : ''}:`,
+		...droppedNote,
 		...groups.map(
 			({automation, lines}) => `[from ${automation}] ${lines.join('\n')}`,
 		),
-		AUTOMATION_SIGN_OFF,
 	].join('\n\n');
+	return /@\S*$/.test(body) ? `${body}\n\n${AFTER_MENTION}` : body;
 }
 
 export class AutomationDelivery {
