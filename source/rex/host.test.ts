@@ -1842,6 +1842,94 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 );
 
 (process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: a dragged rail border stays through reconcile and a space switch',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+		const createdSess = await iso.client.call<{session_id: string}>(
+			'session.create',
+			{label: dedicatedSessionLabel('rail-e2e')},
+		);
+		if (!createdSess.ok) throw new Error('session.create failed');
+		const sessionId = createdSess.value.session_id;
+		const createdWin = await iso.client.call<{block_ids: string[]}>(
+			'session.new_window',
+			{
+				window_label: 'shell',
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: 'rail',
+						options: {
+							shell: 'none',
+							login: false,
+							cwd: iso.dir,
+							size: {columns: 200, rows: 50},
+							command: ['/bin/sh', '-c', 'sleep 60'],
+						},
+					},
+				},
+			},
+			{sessionId},
+		);
+		if (!createdWin.ok) throw new Error('session.new_window failed');
+		const railBlockId = createdWin.value.block_ids[0]!;
+		const backend = await rexBackendOn(iso.client, {
+			REX_SERVER: iso.server,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		const session = await readySession(backend.layout);
+		const s1: SpaceRef = {repo: 'rail-e2e', key: 'E2E-1'};
+		const s2: SpaceRef = {repo: 'rail-e2e', key: 'E2E-2'};
+		expect(await session.show(s1, startingRequest())).toEqual({kind: 'shown'});
+		await session.reconcile(false, INPUTS);
+
+		const railSplit = async () => {
+			const view = await iso.client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{sessionId},
+			);
+			if (!view.ok) throw new Error('session.view failed');
+			const window = findWindowOfBlock(view.value, railBlockId)!;
+			const layout = tiledLayer(window)?.layout;
+			const agent = blocksInWindow(window).find(
+				block =>
+					block.block_id !== railBlockId && block.label?.startsWith('agent'),
+			)!;
+			return {
+				agentId: agent.block_id,
+				share: blockRectIn(layout, railBlockId)![2],
+			};
+		};
+
+		// The user drags the rail border from another client.
+		const before = await railSplit();
+		const dragged = await iso.client.call(
+			'session.resize_pane',
+			{
+				direction: 'horizontal',
+				before_block_id: railBlockId,
+				after_block_id: before.agentId,
+				ratio: 0.35,
+			},
+			{sessionId},
+		);
+		expect(dragged.ok).toBe(true);
+		expect((await railSplit()).share).toBeCloseTo(0.35, 2);
+
+		await session.reconcile(false, INPUTS);
+		expect((await railSplit()).share).toBeCloseTo(0.35, 2);
+		expect(await session.show(s2, startingRequest())).toEqual({kind: 'shown'});
+		await session.reconcile(false, INPUTS);
+		expect((await railSplit()).share).toBeCloseTo(0.35, 2);
+		expect(await session.close()).toEqual({kind: 'done'});
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
 	'isolated Rex server: toggleFloatingSpace open and close round-trip keeps space alive',
 	async () => {
 		setTestEnv('SHELL', '/bin/sh');
