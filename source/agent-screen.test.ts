@@ -1982,6 +1982,51 @@ test("a multi-select's Next row, selected, is not typed text", () => {
 	});
 });
 
+test("a question's option or typed line that reads like a footer is no footer", () => {
+	const read = (name: string, from: string, to: string) => {
+		const text = stripVTControlCharacters(agentScreenFixture(name));
+		expect(text).toContain(from);
+		return parseAgentScreen(text.replace(from, to), NOW, {styled: false})
+			.question;
+	};
+
+	for (const hint of ['enter to adopt', 'esc to cancel', 'tab to amend']) {
+		const question = read(
+			'claude-341-ask-one-80',
+			'       failure can adopt an older issue with the same title.',
+			`       ${hint}`,
+		);
+		expect(question).toMatchObject({
+			options: [
+				{
+					label: 'Keep as is',
+					description: `Leave the 10-minute title match in place and accept that a real create ${hint}`,
+				},
+				{label: 'Snapshot before create'},
+			],
+			textOption: {number: 3, text: ''},
+		});
+	}
+
+	expect(
+		read('claude-353-ask-one-typing-25', '       long typed', '       enter to')
+			?.textOption,
+	).toStrictEqual({
+		number: 4,
+		text: 'rolling deploy please with a enter to answer',
+		open: true,
+	});
+});
+
+test("a permission prompt's footer cut by a narrow pane is no part of its last option", () => {
+	for (const name of ['claude-353-bash-25', 'claude-353-create-28'])
+		expect(screen(name).permission?.options.at(-1)).toMatchObject({
+			number: 3,
+			label: 'No',
+			kind: 'deny',
+		});
+});
+
 test('a description line that is only enter is no footer', () => {
 	const described = stripVTControlCharacters(
 		agentScreenFixture('claude-353-ask-one-typing-25'),

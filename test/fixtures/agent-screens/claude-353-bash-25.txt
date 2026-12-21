@@ -1,0 +1,40 @@
+[100m  [97mcalhost:1/qa-test && [39m  
+  [97mtouch [39m                 
+  [97mqa-perm-file-$(date [39m   
+  [97m+%s)[39m                   
+
+[2m[37m[49m● [0mRunning curl -s -o
+  /dev/null http://localh
+  ost:1/qa-test &…
+  [2m[37m⎿  $ curl -s -o
+[0m     [2m[37m/dev/null http://loc
+[0m     [2m[37malhost:1/qa-test &&
+[0m     [2m[37mtouch
+[0m     [2m[37mqa-perm-file-$(date
+[0m     [2m[37m+%s)
+
+[0m[94m─────────────────────────
+ [1mBash command
+ [0;2m[37mRun shell command
+
+[0m[37m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ [2m[39m│ [0mcurl -s -o /dev/null
+ [2m│  [0mhttp://localhost:1/q
+ [2m│ [0ma-test && touch
+ [2m│  [0mqa-perm-file-$(date
+ [2m│  [0m+%s)
+[37m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ [39mA nested command in
+ this command can't be
+ checked before it runs
+
+ Do you want to proceed?
+ [94m❯ [2m[37m1. [0m[94mYes
+   [2m[37m2. [0mYes, and switch to
+      auto mode [2m[37m· auto
+[0m      [2m[37mmode handles these
+[0m      [2m[37mprompts for you
+   3. [0mNo
+
+ [2m[37mtab to… · esc to cancel
