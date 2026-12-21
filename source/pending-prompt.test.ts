@@ -225,6 +225,39 @@ test('the screen reads the open question, its header only when it is the only ta
 	expect(promptFromScreen(nothing, 'x')).toBe(null);
 });
 
+const question = (header: string, text: string): AskedQuestion => ({
+	header,
+	question: text,
+	options: [{label: 'Yes'}, {label: 'No'}],
+	multiSelect: false,
+	other: true,
+});
+
+test('recorded questions fit a dialog whose tabs Claude cut short or headed Submit', () => {
+	const long = asked([
+		question(
+			'Configuration reload behaviour for partners',
+			'Reload partners on config change?',
+		),
+		question('Ok', 'Is this ok?'),
+		question('Viewer', 'Attach the viewer?'),
+	]);
+	expect(fitsScreen(long, shown('claude-353-ask-long-header-30'))).toBe(true);
+	const other = asked([
+		question('Cache policy for partners', 'Reload partners on config change?'),
+		question('Ok', 'Is this ok?'),
+		question('Viewer', 'Attach the viewer?'),
+	]);
+	expect(fitsScreen(other, shown('claude-353-ask-long-header-30'))).toBe(false);
+	const submit = asked([
+		question('Alpha', 'First paragraph here.\n\nSecond paragraph: pick alpha?'),
+		question('Beta', 'Pick beta?'),
+		question('Submit', 'Pick gamma?'),
+		question('Delta', 'Pick delta?'),
+	]);
+	expect(fitsScreen(submit, shown('claude-353-ask-submit-tab-80'))).toBe(true);
+});
+
 test('a recorded command fits the screen however it wraps, and a cut-off one by the lines that show', () => {
 	expect(
 		fitsScreen(bash('touch x'), shown('claude-341-permission-bash-80')),

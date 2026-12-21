@@ -1,0 +1,49 @@
+           [1mClaude Code
+ [0m[91m▐[40m▛███▛█[39m[49m   [2m[37mv2.1.353
+[0m[91m▝▜[40m█████[49m█▀  [2m[37mSonnet 5.5
+ [0m[91m▝▝   ▝▝   [2m[37mClaude Max
+[0m           [2m[37m/…/live/proj
+
+[0m[93m⚠ Code Mode (experimental) is
+  on
+
+[37m[100m❯ [97mTest harness only, do [39m      
+  [97mnothing else and use no [39m    
+  [97mother tools: call [39m          
+  [97mAskUserQuestion exactly [39m    
+  [97monce with 1 question: [39m      
+  [97mheader "Size", question [39m    
+  [97m"Which size should the [39m     
+  [97mcache be?", options [39m        
+  [97mSmall/Medium/Large.[39m         
+
+[2m[37m[49m●[0m Working [2m[37m· 16s[0m…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────
+  [1mAsk [0;2m[37m· [0mSize
+
+  [2m│ [0mWhich size should the
+  [2m│ [0mcache be?
+  [94m❯ [2m[37m1. [0m[94mSmall
+       [2m[37mSmall cache[0m           
+    [2m[37m2. [0mMedium               
+       [2m[37mMedium cache[0m           
+    [2m[37m3. [0mLarge                  
+       [2m[37mLarge cache[0m            
+    [2m[37m4. [0m[37mType something else[39m    
+
+  [2m[37mesc to cancel[0m

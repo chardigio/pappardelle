@@ -93,7 +93,14 @@ async function harness(
 		messageSender,
 		resolveKey,
 		prompts,
+		dialog,
 	}: {
+		/**
+		 * A question dialog's steps, one screen each, shown in place of
+		 * `screens`: Left and Right move between them, stopping at either end,
+		 * except a Left that `ignoresLeftAt` the step it is pressed on.
+		 */
+		dialog?: {steps: string[]; at: number; ignoresLeftAt?: number};
 		/** The agent's own record of its prompts, where it isn't Claude's hook. */
 		prompts?: AgentPrompts;
 		messageChannel?: SuperviseDeps['messageChannel'];
@@ -138,6 +145,7 @@ async function harness(
 				return {status: 0, stdout: fixture('claude-idle')};
 			}
 
+			if (dialog) return {status: 0, stdout: dialog.steps[dialog.at]!};
 			const screen = screens[Math.min(reads++, screens.length - 1)]!;
 			return {status: 0, stdout: screen};
 		}
@@ -183,6 +191,17 @@ async function harness(
 			// Moving between question tabs is read back by the test's own screens.
 			const movesTab = names.every(name => name === 'Right' || name === 'Left');
 			if (!ignoresKeys && !movesTab) redraws = 1;
+			if (dialog && movesTab)
+				for (const name of names) {
+					if (name === 'Left' && dialog.ignoresLeftAt === dialog.at) continue;
+					dialog.at = Math.max(
+						0,
+						Math.min(
+							dialog.steps.length - 1,
+							dialog.at + (name === 'Right' ? 1 : -1),
+						),
+					);
+				}
 			return 'sent';
 		},
 		async typeText(_key, text) {
@@ -1106,29 +1125,90 @@ test('wait returns at once for a space with no agent session', async () => {
 	expect(h.elapsed()).toBe(0);
 });
 
-test('reading question tabs walks right through them and back', async () => {
-	const h = await harness([
-		fixture('claude-question-two'),
-		fixture('claude-question-two-right'),
-		fixture('claude-question-two-back'),
-	]);
+// A live Claude Code 2.1.353 dialog of four questions, the third headed
+// `Submit`, at each of its steps.
+const submitTabSteps = [
+	'claude-353-ask-submit-tab-80',
+	'claude-353-ask-submit-tab-tab1-80',
+	'claude-353-ask-submit-tab-tab2-80',
+	'claude-353-ask-submit-tab-tab3-80',
+	'claude-353-ask-submit-tab-review-80',
+].map(name => fixture(name));
+const submitTabQuestions = [
+	'First paragraph here.\n\nSecond paragraph: pick alpha?',
+	'Pick beta?',
+	'Pick gamma?',
+	'Pick delta?',
+];
+
+const readTabs = async (h: Awaited<ReturnType<typeof harness>>) => {
 	expect(await h.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
 	const {tabs} = JSON.parse(h.out[0]!) as {tabs: Array<{question: string}>};
-	expect(tabs.map(tab => tab.question)).toStrictEqual([
+	return tabs.map(tab => tab.question);
+};
+
+test('question tabs are read in order from any step, and the dialog is left on it', async () => {
+	for (const [at, pressed] of [
+		[0, ['Right', 'Right', 'Right', 'Left', 'Left', 'Left']],
+		[2, ['Left', 'Left', 'Right', 'Right', 'Right', 'Left']],
+		[4, ['Left', 'Left', 'Left', 'Left', 'Right', 'Right', 'Right', 'Right']],
+	] as const) {
+		const dialog = {steps: submitTabSteps, at};
+		const h = await harness([], {dialog});
+		expect(await readTabs(h)).toStrictEqual(submitTabQuestions);
+		expect(h.pressed.flat()).toStrictEqual([...pressed]);
+		expect(dialog.at).toBe(at);
+	}
+});
+
+test('question tabs as text are each listed under their tab', async () => {
+	const h = await harness([], {dialog: {steps: submitTabSteps, at: 2}});
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(0);
+	const text = h.out[0]!;
+	expect(
+		text.split('\n').filter(line => line.startsWith('Tab ')),
+	).toStrictEqual([
+		'Tab 1 of 4: Alpha',
+		'Tab 2 of 4: Beta',
+		'Tab 3 of 4: Submit (shown)',
+		'Tab 4 of 4: Delta',
+	]);
+	expect(text).toContain('Tab 4 of 4: Delta\nPick delta?\n  1. Yes');
+});
+
+test('a dialog that does not move where pressed fails, and is put back where it started', async () => {
+	const dialog = {steps: submitTabSteps, at: 3, ignoresLeftAt: 2};
+	const h = await harness([], {dialog});
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(1);
+	expect(h.err[0]!).toMatch(
+		/did not move to tab 2 \(Beta\); the dialog was put back where it started/,
+	);
+	expect(dialog.at).toBe(3);
+});
+
+test('a dialog whose capture has no styles is read from the step its review step is counted back from', async () => {
+	const dialog = {
+		steps: [
+			'claude-question-two',
+			'claude-question-two-right',
+			'claude-submit',
+		].map(name => fixture(name)),
+		at: 1,
+	};
+	const h = await harness([], {dialog});
+	expect(await readTabs(h)).toStrictEqual([
 		'What is your favorite color?',
 		'What is your favorite fruit?',
 	]);
-	expect(h.pressed).toStrictEqual([['Right'], ['Left']]);
+	expect(h.pressed.flat()).toStrictEqual(['Right', 'Left', 'Left', 'Right']);
+	expect(dialog.at).toBe(1);
 });
 
-test('reading tabs fails loudly when the dialog does not come back', async () => {
-	const h = await harness([
-		fixture('claude-question-two'),
-		fixture('claude-question-two-right'),
-		fixture('claude-question-two-right'),
-	]);
-	expect(await h.run('state', 'STA-1', '--tabs')).toBe(1);
-	expect(h.err[0]!).toMatch(/did not return to its first tab/);
+test('question tabs are not read while the free-text row is open', async () => {
+	const h = await harness([fixture('claude-353-ask-typing-30')]);
+	expect(await h.run('state', 'STA-1', '--tabs')).toBe(2);
+	expect(h.err[0]!).toMatch(/free-text row is open/);
+	expect(h.pressed).toStrictEqual([]);
 });
 
 test('a timeout past the cap and a missing --until are usage errors', () => {
@@ -2171,45 +2251,47 @@ test('a message the typing could not submit either keeps why its channel could n
 	});
 });
 
-test("Claude 2.1.340's question tabs are walked right and back", async () => {
-	const second = fixture('claude-ask-two-answered').replace(
-		'Cold start ✔',
-		'Cold start  ',
-	);
-	const tabs = await harness([
-		fixture('claude-ask-two'),
-		second,
-		fixture('claude-ask-two'),
-	]);
-	expect(await tabs.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
-	const {tabs: read} = JSON.parse(tabs.out[0]!) as {
-		tabs: Array<{question: string}>;
+test("Claude 2.1.340's question tabs are walked from its second tab", async () => {
+	const dialog = {
+		steps: [
+			'claude-ask-two',
+			'claude-ask-two-answered',
+			'claude-ask-two-review',
+		].map(name => fixture(name)),
+		at: 1,
 	};
-	expect(read.map(tab => tab.question)).toStrictEqual([
+	expect(await readTabs(await harness([], {dialog}))).toStrictEqual([
 		'Ship AOT with slower cold start?',
 		'Drop mise.toml?',
 	]);
+	expect(dialog.at).toBe(1);
 });
 
 test('every tab is walked when a narrow pane wraps the tab bar', async () => {
-	const first = fixture('claude-353-ask-wrapped-60');
+	const first = fixture('claude-353-ask-wrapped-60').replace(
+		'\u001B[7m Init command \u001B[0m',
+		' Init command ',
+	);
+	const tabs = ['Init command', 'Drag widths', 'Held display', 'Attach viewer'];
 	const questions = [
 		'Keep the init command?',
 		'Keep the drag widths?',
 		'Keep the held display?',
 		'Keep the attach viewer?',
 	];
-	const tabs = await harness([
-		...questions.map(question =>
-			first.replace(/^ {2}Keep the init command\?/m, `  ${question}`),
-		),
-		first,
-	]);
-	expect(await tabs.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
-	const {tabs: read} = JSON.parse(tabs.out[0]!) as {
-		tabs: Array<{question: string}>;
+	const dialog = {
+		steps: [
+			...tabs.map((tab, index) =>
+				first
+					.replace(` ${tab}`, `\u001B[7m ${tab} \u001B[0m`)
+					.replace(/^ {2}Keep the init command\?/m, `  ${questions[index]}`),
+			),
+			fixture('claude-353-ask-wrapped-review-50'),
+		],
+		at: 0,
 	};
-	expect(read.map(tab => tab.question)).toStrictEqual(questions);
+	expect(await readTabs(await harness([], {dialog}))).toStrictEqual(questions);
+	expect(dialog.at).toBe(0);
 });
 
 test('each tab of a multi-question dialog counts as answered once the dialog moves on', async () => {

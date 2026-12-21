@@ -146,6 +146,22 @@ export function formatQuestion(question: QuestionTab): string {
 	return lines.join('\n');
 }
 
+/** Every question of a multi-question dialog, each under its tab. */
+export function formatQuestionTabs(
+	titles: readonly string[],
+	tabs: readonly QuestionTab[],
+	shown: QuestionDialog['step'],
+): string {
+	return tabs
+		.map((tab, index) =>
+			[
+				`Tab ${index + 1} of ${tabs.length}: ${titles[index]}${index === shown ? ' (shown)' : ''}`,
+				formatQuestion(tab),
+			].join('\n'),
+		)
+		.join('\n');
+}
+
 function sourceLine(source: PromptSource): string {
 	return source.kind === 'structured'
 		? `Read from ${source.from} (${source.id})`
