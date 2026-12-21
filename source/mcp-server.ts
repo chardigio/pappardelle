@@ -56,6 +56,7 @@ import {LineReader} from './line-socket.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
+import {restartBackoff} from './restart-backoff.ts';
 import {decodeCursor} from './space-watch.ts';
 import {
 	DEFAULT_REPO_STATE_ROOT,
@@ -96,7 +97,6 @@ function partnerInstructions(
 ): string {
 	const role = partner.description ? `: ${partner.description}` : '';
 	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task work, call \`space_open\` with a description: that agent does it. With your name as \`parent\` it is your child space: see /station-chef.
-
 ${messaging}
 
 ${companionRules()}`;
@@ -393,7 +393,11 @@ type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
 function startWake(): WakeLoop {
 	let child: WakeChild | null = null;
 	let stopped = false;
-	let backoff = WAKE_RESPAWN_MS;
+	const backoff = restartBackoff({
+		initialMs: WAKE_RESPAWN_MS,
+		maxMs: WAKE_RESPAWN_MAX_MS,
+		resetAfterMs: WAKE_RESPAWN_MAX_MS,
+	});
 	let baseline: string | null = null;
 	// Results while no child runs, for the next one.
 	let waiting: string[] = [];
@@ -415,9 +419,7 @@ function startWake(): WakeLoop {
 
 	const startAgain = (started: number, why: string) => {
 		if (stopped) return;
-		const wait =
-			Date.now() - started > WAKE_RESPAWN_MAX_MS ? WAKE_RESPAWN_MS : backoff;
-		backoff = Math.min(wait * 2, WAKE_RESPAWN_MAX_MS);
+		const wait = backoff.delay(Date.now() - started);
 		log.warn(`Wake-ups ${why}; starting them again in ${wait / 1000}s`);
 		setTimeout(() => {
 			if (!stopped) start();

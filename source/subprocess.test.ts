@@ -274,6 +274,46 @@ test('an aborted command reads as signaled, whether or not it had started', asyn
 	expect(performance.now() - started).toBeLessThan(5000);
 });
 
+test('a detached command that times out or is aborted takes what it started with it', async () => {
+	const alive = (pid: number) => {
+		try {
+			process.kill(pid, 0);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+
+	for (const stop of ['timeout', 'abort'] as const) {
+		const pidFile = path.join(
+			tempDir('pappardelle-subprocess-group-'),
+			'grandchild',
+		);
+		const abort = new AbortController();
+		const outcome = runProcess(
+			'sh',
+			['-c', `sleep 30 & echo $! > ${pidFile}; wait`],
+			{
+				detached: true,
+				...(stop === 'timeout' ? {timeoutMs: 300} : {signal: abort.signal}),
+			},
+		);
+		await until(
+			() =>
+				fs.existsSync(pidFile) &&
+				fs.readFileSync(pidFile, 'utf8').trim() !== '',
+			{
+				what: 'the grandchild pid',
+			},
+		);
+		const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
+		if (stop === 'abort') abort.abort();
+		const ended = await outcome;
+		expect(ended.kind).toBe(stop === 'timeout' ? 'timed-out' : 'signaled');
+		await until(() => !alive(grandchild), {what: 'the grandchild to end'});
+	}
+});
+
 test('a detached command leads a session of its own', async () => {
 	const leads = async (detached: boolean) => {
 		const result = await runProcess('/bin/sh', ['-c', 'ps -o stat= -p $$'], {

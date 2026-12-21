@@ -97,6 +97,7 @@ export type SuperviseCommand =
 	| {verb: 'hold-resolve'; id: string; resolution: 'approve' | 'dismiss'}
 	| {verb: 'panes'}
 	| {verb: 'focus-log'; seconds: number}
+	| {verb: 'automations'}
 	| {verb: 'help'; text: string};
 
 /** One question's answer: options by number in the question's order, and typed text. */
@@ -588,6 +589,8 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 		case 'tui': {
 			const [sub, ...tuiArgs] = rest;
 			if (sub === 'panes') return {verb: 'panes'};
+			// The TUI's own child, so not in the help.
+			if (sub === 'automations') return {verb: 'automations'};
 			if (sub === 'focus-log') {
 				const {values} = parse(tuiArgs, {seconds: {type: 'string'}});
 				const seconds =

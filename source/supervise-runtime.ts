@@ -366,7 +366,7 @@ export async function defaultSuperviseDeps(
 		| 'stateDir'
 		| 'dbPath'
 	>,
-	repository: Pick<ConfigRepository, 'current' | 'watch' | 'close'>,
+	repository: Pick<ConfigRepository, 'current' | 'observe' | 'watch' | 'close'>,
 	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
 	tracker: Pick<IssueTrackerProvider, 'getIssueLineage' | 'setIssueParent'>,
 ): Promise<SuperviseDeps> {
@@ -590,6 +590,28 @@ export async function defaultSuperviseDeps(
 		wakeLockHeld: async key =>
 			pidLockHeld(wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),
 		readStdin: readPipedStdin,
+		config: lastGood,
+		observeConfig: listener =>
+			repository.observe(() => {
+				listener();
+			}),
+		onStop(listener) {
+			let stopped = false;
+			const stop = () => {
+				if (stopped) return;
+				stopped = true;
+				listener();
+				// Nothing else holds the process up once its work is done.
+				process.stdin.destroy();
+			};
+
+			createInterface({input: process.stdin}).on('close', stop);
+			// Handled, so the logger doesn't end the process before the scripts.
+			for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const)
+				process.on(signal, stop);
+		},
+		mainRoot: () => mainRoot,
+		scriptBaseEnv: () => ({...process.env, ...runtime.detachedEnv()}),
 		postToSession: inbox ? async text => postToSession(inbox, text) : null,
 		followStdin(onLine, closed) {
 			createInterface({input: process.stdin})

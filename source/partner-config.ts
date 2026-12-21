@@ -112,7 +112,11 @@ export function planPartnerAdd(
 			kind: 'invalid-config',
 			errors: [`${label}: agents: must be a map of partner agents`],
 		};
+	// Automations are written by hand, not by this tool, so a replace keeps them.
+	const automations = document.getIn(['agents', name, 'automations'], true);
 	document.setIn(['agents', name], document.createNode(entryNode(entry)));
+	if (automations !== undefined)
+		document.setIn(['agents', name, 'automations'], automations);
 	const map = document.get('agents', true);
 	if (isMap(map)) map.flow = false;
 	const content = document.toString();

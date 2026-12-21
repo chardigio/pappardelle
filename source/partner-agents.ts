@@ -17,6 +17,10 @@ import {
 } from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
 import {pathExists} from './path-exists.ts';
+import {
+	validateAutomations,
+	type AutomationConfig,
+} from './partner-automations.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
 import {childrenOf, type Stations} from './station.ts';
@@ -74,6 +78,8 @@ export interface PartnerAgentConfig {
 	initialization_command?: string;
 	/** Show this external session in place of launching an agent. */
 	attach?: PartnerAgentAttach;
+	/** Scripts whose output Pappardelle sends to this partner. */
+	automations?: AutomationConfig[];
 }
 
 export type PartnerAgent = PartnerAgentConfig & {name: string};
@@ -184,6 +190,8 @@ export function validatePartnerAgents(
 		const init = raw['initialization_command'];
 		if (typeof init === 'string' && /[\r\n]/.test(init.trimEnd()))
 			errors.push(`${prefix}.initialization_command: must be a single line`);
+
+		errors.push(...validateAutomations(raw['automations'], prefix));
 
 		const {attach} = raw;
 		if (attach === undefined) continue;

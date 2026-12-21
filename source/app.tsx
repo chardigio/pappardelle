@@ -182,6 +182,12 @@ import {
 } from './config-repository.ts';
 import {reloadOutcome} from './config-reload.ts';
 import {PartnerReconciler} from './partner-reconcile.ts';
+import type {AutomationEvent} from './automation-events.ts';
+import {
+	hasAutomations,
+	keepAutomationsChild,
+	type AutomationsChild,
+} from './automations-process.ts';
 import {agentRuns, isShellCommand} from './agent-state.ts';
 import {useAtomValue} from 'jotai/react';
 import {
@@ -1585,7 +1591,12 @@ export default function App({
 				signal: new AbortController().signal,
 			});
 			const start = await request.start();
-			const agent = await backend.runtime.ensureAgent(ref, start.agent);
+			const agent = await backend.runtime.ensureAgent(
+				ref,
+				target.relaunch && start.agent.kind === 'start'
+					? {...start.agent, relaunch: true}
+					: start.agent,
+			);
 			const companion = start.companion
 				? await backend.runtime.ensureCompanion(ref, start.companion)
 				: null;
@@ -2972,15 +2983,22 @@ export default function App({
 					);
 				},
 				closeSessions: async key => partnerSessions.current.close(key),
-				async startSessions(key) {
+				async startSessions(key, options) {
 					// The selected row starts as it is shown; starting it here as well
-					// would race that start for the same tmux session.
-					if (selectedSpaceNameRef.current === key) {
+					// would race that start for the same tmux session. A relaunch ends
+					// an agent back at its shell, which showing it never does.
+					if (selectedSpaceNameRef.current === key && !options?.relaunch) {
 						setAttachmentRevision(revision => revision + 1);
 						return;
 					}
 
-					await partnerSessions.current.start(partnerStartTarget(key));
+					await partnerSessions.current.start({
+						...partnerStartTarget(key),
+						...options,
+					});
+					// The viewer's attach ended with the session the relaunch replaced.
+					if (selectedSpaceNameRef.current === key)
+						partnerSessions.current.reshow();
 				},
 				async forgetConversation(key) {
 					await Promise.all([
@@ -3012,6 +3030,33 @@ export default function App({
 			await reconciler.reconcile(config);
 		};
 
+		let automations: AutomationsChild | null = null;
+		const onAutomationEvent = (event: AutomationEvent) => {
+			switch (event.kind) {
+				case 'raise': {
+					partnerLog.notice(event.line);
+					break;
+				}
+
+				case 'dismiss': {
+					dismissRecentErrors(entry => entry.message === event.line);
+					break;
+				}
+
+				case 'start-partner': {
+					void reconciler
+						.ensureRunning(event.partner, event.why)
+						.catch((error: unknown) => {
+							log.error(
+								`Could not start partner ${event.partner} for its automations`,
+								error instanceof Error ? error : undefined,
+							);
+						});
+					break;
+				}
+			}
+		};
+
 		// One at a time, so a run that read an older config never lands last.
 		let running = Promise.resolve();
 		const follow = () => {
@@ -3021,6 +3066,12 @@ export default function App({
 					error instanceof Error ? error : undefined,
 				);
 			});
+			// It follows the config itself once started.
+			if (!automations && hasAutomations(repository.current().config))
+				automations = keepAutomationsChild({
+					cwd: mainRoot,
+					onEvent: onAutomationEvent,
+				});
 		};
 
 		follow();
@@ -3032,6 +3083,7 @@ export default function App({
 			stopConfig();
 			stopRegistry();
 			stopParents();
+			automations?.stop();
 		};
 	}, [repository, registry, daos, repoName, mainRoot, backend.runtime]);
 

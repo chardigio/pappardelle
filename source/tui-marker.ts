@@ -57,6 +57,14 @@ export function restartLockPath(repoStateRoot: string, repo: string): string {
 	return path.join(repoStateRoot, repo, 'restart.lock');
 }
 
+/** Held by the one automations child that runs a repo's automations. */
+export function automationLockPath(
+	repoStateRoot: string,
+	repo: string,
+): string {
+	return path.join(repoStateRoot, repo, 'automations.lock');
+}
+
 export function wakeLockPath(
 	repoStateRoot: string,
 	repo: string,
