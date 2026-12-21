@@ -1,0 +1,40 @@
+[100m  [97mquestion 'Pick [39m        
+  [97msubmit?', options S1 [39m  
+  [97mand S2. Q4 header [39m     
+  [97m'Delta', question [39m     
+  [97m'Pick delta?', options[39m 
+  [97mD1 and D2.[39m             
+
+[2m[37m[49m● [0mWorking [2m[37m· 3m 0s[0m… 
+
+─────────────────────────
+  [1mAsk  [0mAlpha ✔
+  [1;7m Beta ✔ [0m  Submit
+   Delta   Submit
+
+  [2m│ [0mPick beta? This is
+  [2m│ [0ma long question
+  [2m│ [0mtext that should
+  [2m│ [0mwrap across several
+  [2m│ [0mlines when the
+  [2m│ [0mterminal is narrow
+  [2m│ [0menough to force it
+    [2m[37m1. [0m[92m[✔] [39mB1
+           [37mOption B1
+    [2m2. [0m[ ] B2
+           [37mOption B2
+    [2m3. [0m[ ] B3
+           [37mOption B3
+  [94m❯ [2m[37m4. [0m[92m[✔] [39mhello typed
+           answer
+           here
+       [1mNext
+
+  [0;2m[37m-- INSERT -- · ctrl+g
+[0m                 [2m[37mto
+[0m                 [2m[37medit
+[0m                 [2m[37min
+[0m                 [2m[37mNvim
+
+
+

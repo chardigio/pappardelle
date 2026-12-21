@@ -1931,6 +1931,70 @@ test("a free-text row open below 35 columns is read under the footer's wrapped h
 	});
 });
 
+test('a Claude question dialog is read below 30 columns', () => {
+	const tabs = ['Submit', 'Configuration reload be…', 'Viewer', 'Submit'];
+	// A title wider than the pane goes on at the bar's edge, with no pad.
+	expect(screen('claude-353-ask-wrapped-title-25').question).toMatchObject({
+		tabs,
+		step: 2,
+		question: 'Viewer?',
+		multiSelect: true,
+		textOption: {number: 3, text: '', open: false},
+	});
+	const plain = parseAgentScreen(
+		stripVTControlCharacters(
+			agentScreenFixture('claude-353-ask-wrapped-title-25'),
+		),
+		NOW,
+		{styled: false},
+	);
+	expect(plain.question).toMatchObject({tabs, step: null});
+	const ticked = agentScreenFixture('claude-353-ask-wrapped-title-25').replace(
+		'be…',
+		'be… ✔',
+	);
+	expect(
+		parseAgentScreen(ticked, NOW, {styled: true}).question?.tabs,
+	).toStrictEqual(tabs);
+});
+
+test('a free-text row open below 30 columns is read under a footer wrapped a word a line', () => {
+	expect(screen('claude-353-ask-typing-25').question).toMatchObject({
+		tabs: ['Alpha', 'Beta', 'Submit', 'Delta'],
+		step: 1,
+		textOption: {number: 4, text: 'hello typed answer here', open: true},
+	});
+	expect(screen('claude-353-ask-one-typing-25').question).toMatchObject({
+		tabs: ['Deployment strategy choice'],
+		cursor: 4,
+		textOption: {
+			number: 4,
+			text: 'rolling deploy please with a long typed answer',
+			open: true,
+		},
+	});
+});
+
+test("a multi-select's Next row, selected, is not typed text", () => {
+	expect(screen('claude-353-ask-multi-next-80').question).toMatchObject({
+		cursor: null,
+		textOption: {number: 5, text: '', open: false},
+	});
+});
+
+test('a description line that is only enter is no footer', () => {
+	const described = stripVTControlCharacters(
+		agentScreenFixture('claude-353-ask-one-typing-25'),
+	).replace('       Gradual rollout', '       enter');
+	const {question} = parseAgentScreen(described, NOW, {styled: false});
+	expect(question?.options.map(option => option.label)).toStrictEqual([
+		'Canary',
+		'Blue-green',
+		'Big bang',
+	]);
+	expect(question?.options[0]?.description).toMatch(/^enter /);
+});
+
 test('an Ask line in a plan keeps its approval a permission prompt', () => {
 	const plan = agentScreenFixture('claude-341-plan-approval');
 	const lines = plan.split('\n');
