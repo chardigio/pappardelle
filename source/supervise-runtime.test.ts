@@ -1,5 +1,6 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
@@ -24,6 +25,47 @@ import {
 } from './supervise-runtime.ts';
 import {sanitizedSideEnv} from './side-command.ts';
 
+const NO_TRACKER = {
+	getIssueLineage: async () => unreachable('the tracker is not stubbed'),
+	setIssueParent: async () => unreachable('the tracker is not stubbed'),
+};
+
+test("a Claude space reports to a Claude sous-chef with SendMessage under main's session name", async () => {
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(testConfig({sous_chef: {enabled: true}})),
+		testCheckout(state.repo),
+		NO_TRACKER,
+	);
+	expect(deps.sousChefMode()).toBe(true);
+	expect(await deps.reportToSousChef('STA-1')).toBe(
+		'Update `repo-sous-chef` with SendMessage when blocked, done, opening a PR or changing plan.',
+	);
+});
+
+test('a space reports to a sous-chef that is not Claude with space_message', async () => {
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				sous_chef: {enabled: true, agent_profile: 'neon'},
+				agent_profiles: {neon: {command: 'agy'}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+	);
+	expect(await deps.reportToSousChef('STA-1')).toBe(
+		'Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
+	);
+});
+
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
 	const state = await testState();
 	const deps = await defaultSuperviseDeps(
@@ -32,6 +74,7 @@ test('a supervised wait ends early when a hook status or a native status changes
 		state.daos,
 		fixedConfig(),
 		testCheckout(state.repo),
+		NO_TRACKER,
 	);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
@@ -83,6 +126,7 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 			state.daos,
 			fixedConfig(),
 			testCheckout(state.repo),
+			NO_TRACKER,
 		)),
 		out(text: string) {
 			out.push(text);
@@ -292,6 +336,7 @@ test('defaultSuperviseDeps refuses concurrent answers on one space and allows di
 		state.daos,
 		fixedConfig(),
 		testCheckout(state.repo),
+		NO_TRACKER,
 	);
 	let entered!: () => void;
 	let release!: () => void;

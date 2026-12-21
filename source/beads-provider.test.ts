@@ -1047,3 +1047,46 @@ test('getIssueLineage is unavailable when the row carries no issue type', async 
 		kind: 'unavailable',
 	});
 });
+
+// setIssueParent / makeIssueEpic
+
+test('setIssueParent and makeIssueEpic write through bd update, past a dash-led key', async () => {
+	const {provider, calls} = providerReturning('{}');
+	expect(
+		await provider.setIssueParent('-weird-xyz', 'pappardelle-jijn'),
+	).toStrictEqual({kind: 'written'});
+	expect(await provider.makeIssueEpic('-weird-xyz')).toStrictEqual({
+		kind: 'written',
+	});
+	expect(calls).toStrictEqual([
+		['update', '--parent=pappardelle-jijn', '--', '-weird-xyz'],
+		['update', '--type=epic', '--', '-weird-xyz'],
+	]);
+});
+
+test('a write bd refused carries what bd said', async () => {
+	const {provider} = providerReturning(
+		exited(1, 'Error: issue not found: qa-c99'),
+	);
+	expect(await provider.setIssueParent('qa-c99', 'qa-c1')).toStrictEqual({
+		kind: 'failed',
+		detail: 'Error: issue not found: qa-c99',
+	});
+});
+
+test('a write without bd fails', async () => {
+	const {provider} = providerReturning(NOT_FOUND);
+	expect(await provider.makeIssueEpic('qa-c1')).toMatchObject({kind: 'failed'});
+});
+
+test('a parent written through bd drops the cached copy of the issue', async () => {
+	const {provider, calls} = providerReturning(
+		JSON.stringify([OPEN_ISSUE]),
+		'{}',
+		JSON.stringify([OPEN_ISSUE]),
+	);
+	await provider.getIssue('sddamico-hic');
+	await provider.setIssueParent('sddamico-hic', 'sddamico-epic');
+	await provider.getIssue('sddamico-hic');
+	expect(calls).toHaveLength(3);
+});

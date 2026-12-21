@@ -16,6 +16,7 @@ import {
 	isCodexCommand,
 	quoteLaunchValue,
 } from './config-launch-flags.ts';
+import {SOUS_CHEF_NAME} from './config.ts';
 import {scriptsDir} from './runtime.ts';
 import {readProcess} from './subprocess.ts';
 import type {SpaceRole} from './space-role.ts';
@@ -44,6 +45,22 @@ export function reportToRules(target: string, channel: string | null): string {
 		.replaceAll(CHANNEL_PLACEHOLDER, () =>
 			channel === null ? '' : ` with ${channel}`,
 		);
+}
+
+export const SEND_MESSAGE = 'SendMessage';
+export const SPACE_MESSAGE = '`space_message`';
+
+/**
+ * How a space reaches the sous-chef: a Claude agent with SendMessage under
+ * main's session name, when main runs Claude Code, else with space_message.
+ */
+export function sousChefContact(
+	claude: boolean,
+	mainSession: string | undefined,
+): {target: string; channel: string} {
+	return claude && mainSession !== undefined
+		? {target: mainSession, channel: SEND_MESSAGE}
+		: {target: SOUS_CHEF_NAME, channel: SPACE_MESSAGE};
 }
 
 export function stationChefRules(): string {

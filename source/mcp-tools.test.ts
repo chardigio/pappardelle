@@ -568,3 +568,36 @@ test("space_answer passes every question's answers at once, and a malformed one 
 		]),
 	).toThrow('answer takes one of');
 });
+
+test('space_reparent moves keys under a parent, or detaches them, past a dash-led key', () => {
+	expect(
+		parseSuperviseArgs(
+			call('space_reparent', {keys: ['-weird-1', 'STA-2'], parent: 'STA-5'})
+				.args,
+		),
+	).toStrictEqual({
+		verb: 'reparent',
+		keys: ['-weird-1', 'STA-2'],
+		parent: 'STA-5',
+	});
+	expect(
+		parseSuperviseArgs(
+			call('space_reparent', {keys: ['STA-2'], parent: ' ', detach: true}).args,
+		),
+	).toStrictEqual({verb: 'reparent', keys: ['STA-2'], parent: null});
+});
+
+test('space_reparent takes exactly one of parent and detach', () => {
+	expect(() => call('space_reparent', {keys: ['STA-2']})).toThrow();
+	expect(() =>
+		call('space_reparent', {keys: ['STA-2'], parent: 'STA-5', detach: true}),
+	).toThrow();
+});
+
+test('space_promote promotes the space it names, or its own', () => {
+	expect(call('space_promote', {}).args).toStrictEqual(['promote']);
+	expect(call('space_promote', {key: 'STA-3'}).args).toStrictEqual([
+		'promote',
+		'STA-3',
+	]);
+});

@@ -33,7 +33,7 @@ A space is named `@KEY` (`@STA-696`, `@main`, or `@sous-chef` for main), and eve
 If you don't have the tools, either the repo's config doesn't set `workspace_aware_agents: true`, or your agent doesn't have the server: `pappardelle mcp install` adds it to Codex, OpenCode, Antigravity and Pi. Every tool is also a `pappardelle` command. Run them from the repo or any of its worktrees. `pappardelle --help` and `pappardelle companion --help` have the details.
 
 | Tools                        | Command                                                                                                                                            |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | `companion_*`                | `pappardelle companion run\|keys\|read\|resize\|close\|list\|width`                                                                                |
 | `spaces_list`                | `pappardelle spaces [--json]`                                                                                                                      |
 | `space_get`                  | `pappardelle space get [KEY] [--json] [--field NAME] [--agent-profile NAME]`, `space list` for `all`                                               |
@@ -44,6 +44,8 @@ If you don't have the tools, either the repo's config doesn't set `workspace_awa
 | `space_press_keys`           | `pappardelle send KEY --keys Escape`                                                                                                               |
 | `space_open`                 | `pappardelle [--resume\|--no-resume] [--wait] [--select] [--profile NAME] [--agent-profile NAME] [--parent KEY] [--station-chef] [--yes] -- INPUT` |
 | `space_station_chef`         | `pappardelle station-chef [KEY]`                                                                                                                   |
+| `space_reparent`             | `pappardelle reparent KEY... (--parent KEY                                                                                                         | --detach)` |
+| `space_promote`              | `pappardelle promote [KEY]`                                                                                                                        |
 | `agent_profiles_list`        | `pappardelle agent-profile list [--json]`                                                                                                          |
 | `config_check`               | `pappardelle config check [--json]`                                                                                                                |
 | `partner_add`                | `pappardelle partner add <name> --layer local\|project --description=<text> [...]`                                                                 |
@@ -73,6 +75,7 @@ A space can open child spaces and supervise them itself. The spaces a supervisor
 - A parent can't close while it has open or starting children. Close them first
 - A partner agent opens children under its own name. It has no issue or worktree, so `input` is any issue key or a description, the child's branch starts from the default branch, and the partner stays its supervisor
 - `space_station_chef` marks your space a station chef, the coordinator of an epic, and the station-chef skill has the routine for running a station. With `sous_chef.enabled`, an epic's space is one from its first open
+- `space_reparent` moves spaces under another parent, adopts spaces with no parent, or with `detach` takes them out from under their parent. Under a space it sets the tracker parent first (by hand in Jira, then again). `space_promote` makes a space's issue an epic and the space a station chef
 
 ## Supervising another space
 

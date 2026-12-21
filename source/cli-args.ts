@@ -7,6 +7,8 @@ export const CLI_HELP = `
     $ pappardelle send <issue-key> [text]
     $ pappardelle close <issue-key> [--yes]
     $ pappardelle station-chef [issue-key]
+    $ pappardelle promote [issue-key]
+    $ pappardelle reparent <issue-key>... (--parent <key> | --detach)
     $ pappardelle send <issue-key> --keys <key>...
     $ pappardelle spaces [--json]
     $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
@@ -43,6 +45,11 @@ export const CLI_HELP = `
     close <key>      Close a space, same as x in the TUI
     station-chef [key]  Mark a space a station chef; with no key, the space this
                      runs in. See pappardelle station-chef --help
+    promote [key]    Make a space's issue an epic in the tracker and the space
+                     a station chef. See pappardelle promote --help
+    reparent <key>... (--parent <key> | --detach)
+                     Move spaces under another parent, adopt spaces under
+                     one, or detach them. See pappardelle reparent --help
     send <key> --keys <key>
                      Press keys (tmux key names such as Escape, S-Tab, C-c,
                      M-Enter, C-Left, F5, PageUp, or one character) in the
@@ -462,6 +469,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 }
 
 export const STATION_CHEF_USAGE = 'pappardelle station-chef [issue-key]';
+export const PROMOTE_USAGE = 'pappardelle promote [issue-key]';
 
 const subcommands = {
 	close: {
@@ -494,6 +502,21 @@ const subcommands = {
 	launch. With no key it marks the space it runs in. A space marks only
 	itself; the chef and the sous-chef mark any. The main checkout and a child
 	space can't be one.
+`,
+	},
+	promote: {
+		usage: PROMOTE_USAGE,
+		flags: [],
+		help: `
+	Usage
+	  $ ${PROMOTE_USAGE}
+
+	Makes a space's issue an epic in the tracker, then marks the space a
+	station chef, as pappardelle station-chef does. With no key it promotes
+	the space it runs in. Jira takes the Epic type through acli; Linear has
+	no epic type, so there only the space is marked. A space promotes only
+	itself; the chef and the sous-chef promote any. The main checkout and a
+	child space can't be one: detach a child first with pappardelle reparent.
 `,
 	},
 	restart: {

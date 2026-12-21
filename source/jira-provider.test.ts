@@ -1485,3 +1485,41 @@ test('getIssueLineage is unavailable when the response carries no issue type', a
 		kind: 'unavailable',
 	});
 });
+
+test('Jira makes an issue an epic with acli, and has no way to set its parent', async () => {
+	const calls: string[][] = [];
+	const exec: CliExecutor = async (_cmd, args) => {
+		calls.push(args);
+		return ok('');
+	};
+
+	const provider = new JiraProvider(
+		'https://example.com',
+		exec,
+		noopSleep,
+		tempCache(),
+	);
+	expect(await provider.makeIssueEpic('KAN-2')).toStrictEqual({
+		kind: 'written',
+	});
+	expect(await provider.setIssueParent('KAN-2', 'KAN-1')).toStrictEqual({
+		kind: 'unsupported',
+		how: "acli can't set a work item's parent: set KAN-2's parent to KAN-1 in Jira, then run this again",
+	});
+	expect(calls).toStrictEqual([
+		['jira', 'workitem', 'edit', '--key', 'KAN-2', '--type', 'Epic', '--yes'],
+	]);
+});
+
+test('an epic Jira refused carries what acli said', async () => {
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => exited(1, 'Issue type Epic is not valid in this project'),
+		noopSleep,
+		tempCache(),
+	);
+	expect(await provider.makeIssueEpic('KAN-2')).toStrictEqual({
+		kind: 'failed',
+		detail: 'Issue type Epic is not valid in this project',
+	});
+});

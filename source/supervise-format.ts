@@ -18,10 +18,16 @@ import type {
 	PromptSource,
 } from './pending-prompt.ts';
 import type {Hold} from './holds.ts';
+import {
+	carriedSentence,
+	type MoveKeyRefusal,
+	type MoveOutcome,
+} from './move.ts';
 import type {
 	StationChefMarkRefusal,
 	OpenRefusal,
 	OrdinaryReason,
+	Promotion,
 } from './open-space-command.ts';
 import type {Job, SendOutcome} from './schedule.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -29,6 +35,7 @@ import type {
 	ChildRefusal,
 	HoldRefusal,
 	LeadRefusal,
+	MoveCallerRefusal,
 	RelayRefusal,
 } from './station.ts';
 
@@ -379,11 +386,11 @@ export function describeChildRefusal(
 		}
 
 		case 'child-of-another': {
-			return `${child} is a child space of ${refusal.parent}`;
+			return `${child} is a child space of ${refusal.parent}; space_reparent moves it`;
 		}
 
 		case 'already-a-space': {
-			return `${child} already has a space of its own, opened under no parent`;
+			return `${child} already has a space of its own, opened under no parent; space_reparent adopts it under ${parent}`;
 		}
 
 		case 'not-tracker-child': {
@@ -529,4 +536,158 @@ export function describeHoldRefusal(refusal: HoldRefusal): string {
 			return 'Only the chef or the sous-chef resolves holds';
 		}
 	}
+}
+
+/** Why `key` was not moved to `to`, or why the caller moves no space when `key` is null. */
+export function describeMoveRefusal(
+	refusal: MoveKeyRefusal | MoveCallerRefusal,
+	{key, to}: {key: string | null; to: string | null},
+): string {
+	const target = key ?? 'it';
+	const parent = to ?? 'no parent';
+	switch (refusal.kind) {
+		case 'not-a-parent': {
+			return 'Only the chef, the sous-chef or a space that runs a station (a station chef, a partner agent, a space with child spaces) moves spaces. space_station_chef makes this space one';
+		}
+
+		case 'target-is-main': {
+			return 'The main checkout is never a child space';
+		}
+
+		case 'target-is-partner': {
+			return describePartnerAsChild(target);
+		}
+
+		case 'target-starting': {
+			return `${target} is still being set up; move it once it has opened`;
+		}
+
+		case 'no-space': {
+			return `No space ${target}; open it under ${parent} with space_open`;
+		}
+
+		case 'own-parent': {
+			return `${target} can't be its own parent`;
+		}
+
+		case 'parent-is-main': {
+			return 'The main checkout has no child spaces; detach the space instead';
+		}
+
+		case 'parent-not-open': {
+			return `${parent} is not open, so it can't take a child space`;
+		}
+
+		case 'parent-is-child': {
+			return `${parent} is a child space of ${refusal.grandparent}, and a child space can't have children`;
+		}
+
+		case 'child-is-parent': {
+			const children = refusal.children
+				.map(child => (child.open ? child.key : `${child.key} (closed)`))
+				.join(', ');
+			return `${target} has child spaces of its own (${children}), so it can't become one; move or detach them first`;
+		}
+
+		case 'lineage-unavailable': {
+			return `The tracker could not be read for ${target}, so it was not moved under ${parent}`;
+		}
+
+		case 'issue-not-found': {
+			return `${target} is not an issue in the tracker, so it was not moved under ${parent}`;
+		}
+
+		case 'parent-detached': {
+			return `${parent} has no branch checked out, so ${target} has no base to record`;
+		}
+
+		case 'git-failed': {
+			return `git could not read ${parent}'s worktree (${refusal.failure}), so nothing was moved`;
+		}
+	}
+}
+
+/** What became of one key of a move to `to`, or of a detach when `to` is null. */
+export function describeMoveOutcome(
+	outcome: MoveOutcome,
+	to: string | null,
+): string {
+	const {key} = outcome;
+	switch (outcome.kind) {
+		case 'unchanged': {
+			return to === null
+				? `${key} has no parent already`
+				: `${key} is already under ${to}`;
+		}
+
+		case 'moved': {
+			const {from} = outcome;
+			if (outcome.to === null)
+				return withCarried(`${key} detached from ${from!.parent}`, outcome);
+			const parts = [
+				`${key} moved under ${outcome.to.parent} (${from ? `was under ${from.parent}` : 'had no parent'})`,
+				...(outcome.trackerParent.kind === 'set'
+					? [`its tracker parent is now ${outcome.to.parent}`]
+					: []),
+				...(outcome.stationChefCleared
+					? ['it is no longer a station chef']
+					: []),
+			];
+			return withCarried(parts.join('; '), outcome);
+		}
+
+		case 'failed': {
+			const {reason} = outcome;
+			switch (reason.kind) {
+				case 'tracker-unsupported': {
+					return reason.how;
+				}
+
+				case 'tracker-failed': {
+					return `The tracker did not take ${to} as ${key}'s parent (${reason.detail}), so ${key} was not moved`;
+				}
+
+				case 'changed-meanwhile': {
+					const notMoved = `${key} was not moved: its station changed while it was being moved, so run this again to see why`;
+					return reason.trackerParent.kind === 'set'
+						? `${notMoved}. Its tracker parent is already ${to}`
+						: notMoved;
+				}
+			}
+		}
+	}
+}
+
+function withCarried(
+	line: string,
+	{key, carried}: Extract<MoveOutcome, {kind: 'moved'}>,
+): string {
+	return carried ? `${line}. ${carriedSentence(key, carried)}` : line;
+}
+
+/** What a promote made of `key`. */
+export function describePromotion(
+	{epic, stationChef}: Extract<Promotion, {kind: 'promoted'}>,
+	key: string,
+): string {
+	const mark =
+		stationChef === 'marked'
+			? `${key} is now a station chef`
+			: `${key} was already a station chef`;
+	return epic.kind === 'made'
+		? `${key}'s issue is an epic and ${mark}`
+		: `${epic.how}; ${mark}`;
+}
+
+/** Why `key` was not promoted. */
+export function describePromotionRefusal(
+	reason: Extract<Promotion, {kind: 'refused'}>['reason'],
+	key: string,
+): string {
+	if (reason.kind === 'tracker')
+		return `The tracker did not make ${key}'s issue an epic (${reason.detail}), so ${key} was not promoted`;
+	const why = describeStationChefMarkRefusal(reason.reason, key);
+	return reason.reason === 'child'
+		? `${why}; detach it first with space_reparent`
+		: why;
 }

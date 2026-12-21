@@ -15,12 +15,13 @@ import {
 	decideOpen,
 	idowOpenFlags,
 	markStationChef,
+	promoteSpace,
 	type ChildOpenRefusal,
 	type DecideOpenDeps,
 	type NamedParent,
 	type OpenDecision,
 } from './open-space-command.ts';
-import type {IssueLineageLookup} from './providers/types.ts';
+import type {IssueLineageLookup, TrackerWrite} from './providers/types.ts';
 import {newSpaceIdentity, worktreePathFor} from './space-identity.ts';
 import type {SpaceParent} from './space-parents.ts';
 import type {Caller} from './station.ts';
@@ -1054,6 +1055,11 @@ function stubBd(
 		path.join(bin, 'bd'),
 		`#!${process.execPath}
 const rows = ${JSON.stringify(rows)};
+if (process.argv[2] === 'update') {
+	require('node:fs').appendFileSync(${JSON.stringify(path.join(f.root, 'bd-updates.jsonl'))}, JSON.stringify(process.argv.slice(2)) + '\\n');
+	console.log('{}');
+	process.exit(0);
+}
 const id = process.argv.find(arg => arg.startsWith('--id='))?.slice(5);
 const found = rows.filter(row => row.id === id);
 if (found.length === 0) {
@@ -1813,10 +1819,179 @@ test('parent links that cannot be read mark nothing', async () => {
 				...state.daos,
 				spaceParents: {
 					list: () => ({kind: 'unreadable', error}),
-					record: state.daos.spaceParents.record.bind(state.daos.spaceParents),
 				},
 			},
 		}),
 	).toStrictEqual({kind: 'unreadable', error});
 	expect(marked(PARENT)).toBe(false);
+});
+
+// promote: an issue made an epic, and its space a station chef
+
+/** Stores with three spaces open, and a tracker that writes `epic`. */
+async function promoting(epic: TrackerWrite) {
+	const {state, marked} = await marking();
+	const written: string[] = [];
+	const promote = async (caller: Caller, key: string) =>
+		promoteSpace(caller, key, {
+			daos: state.daos,
+			tracker: {
+				async makeIssueEpic(issueKey) {
+					written.push(issueKey);
+					return epic;
+				},
+			},
+		});
+	return {state, marked, written, promote};
+}
+
+test('a promoted issue is made an epic, then its space a station chef', async () => {
+	const p = await promoting({kind: 'written'});
+	expect(await p.promote({kind: 'user'}, 'STA-3')).toStrictEqual({
+		kind: 'promoted',
+		epic: {kind: 'made'},
+		stationChef: 'marked',
+	});
+	expect(p.written).toStrictEqual(['STA-3']);
+	expect(p.marked('STA-3')).toBe(true);
+	expect(await p.promote({kind: 'space', key: 'STA-3'}, 'STA-3')).toStrictEqual(
+		{
+			kind: 'promoted',
+			epic: {kind: 'made'},
+			stationChef: 'already',
+		},
+	);
+});
+
+test('an issue the tracker would not make an epic leaves its space unmarked', async () => {
+	const p = await promoting({kind: 'failed', detail: 'bd: locked'});
+	expect(await p.promote({kind: 'user'}, 'STA-3')).toStrictEqual({
+		kind: 'refused',
+		reason: {kind: 'tracker', detail: 'bd: locked'},
+	});
+	expect(p.marked('STA-3')).toBe(false);
+});
+
+test('a tracker with no epic type still has the space marked', async () => {
+	const how = "Linear has no epic type, so STA-3's issue is unchanged";
+	const p = await promoting({kind: 'unsupported', how});
+	expect(await p.promote({kind: 'user'}, 'STA-3')).toStrictEqual({
+		kind: 'promoted',
+		epic: {kind: 'no-type', how},
+		stationChef: 'marked',
+	});
+	expect(p.marked('STA-3')).toBe(true);
+});
+
+test('main, a child space, a key with no space and another space are refused before the tracker is asked', async () => {
+	const p = await promoting({kind: 'written'});
+	await p.state.daos.spaceParents.record({
+		key: CHILD,
+		parent: PARENT,
+		kind: 'space',
+		baseBranch: 'sd-epic',
+	});
+	const refusal = async (caller: Caller, key: string) => {
+		const promoted = await p.promote(caller, key);
+		return promoted.kind === 'refused' ? promoted.reason : promoted;
+	};
+
+	expect(await refusal({kind: 'user'}, 'main')).toStrictEqual({
+		kind: 'mark',
+		reason: 'main',
+	});
+	expect(await refusal({kind: 'user'}, CHILD)).toStrictEqual({
+		kind: 'mark',
+		reason: 'child',
+	});
+	expect(await refusal({kind: 'user'}, 'STA-404')).toStrictEqual({
+		kind: 'mark',
+		reason: 'no-space',
+	});
+	expect(await refusal({kind: 'space', key: 'STA-3'}, PARENT)).toStrictEqual({
+		kind: 'mark',
+		reason: 'not-own-space',
+	});
+	expect(p.written).toStrictEqual([]);
+});
+
+/** A worktree for `key` on its own branch, its space open. */
+async function openWorktree(
+	f: Awaited<ReturnType<typeof fixture>>,
+	key: string,
+) {
+	const worktree = path.join(f.home, '.worktrees', 'project', key);
+	const git = (...args: string[]) =>
+		execFileSync('git', ['-C', f.repo, ...args], {stdio: 'ignore'});
+	if (!fs.existsSync(path.join(f.repo, '.git', 'refs', 'heads', 'main')))
+		git(
+			'-c',
+			'user.name=t',
+			'-c',
+			'user.email=t@example.invalid',
+			'commit',
+			'--quiet',
+			'--allow-empty',
+			'-m',
+			'init',
+		);
+	git('worktree', 'add', '--quiet', '-b', key, worktree);
+	await f.existingWorktree(key);
+	await f.stores().registry.add(key);
+	return worktree;
+}
+
+const bdUpdates = (f: Awaited<ReturnType<typeof fixture>>): string[][] => {
+	const file = path.join(f.root, 'bd-updates.jsonl');
+	return fs.existsSync(file)
+		? fs
+				.readFileSync(file, 'utf8')
+				.trim()
+				.split('\n')
+				.map(line => JSON.parse(line) as string[])
+		: [];
+};
+
+test('CLI promote with no key makes the issue of the space it runs in an epic, and the space a station chef', async () => {
+	const f = await fixture('beads');
+	const worktree = await openWorktree(f, 'ste-a1b2');
+	const result = await f.run(['promote'], stubBd(f, []), worktree);
+	expect(result.stderr).toBe('');
+	expect(result.stdout).toBe(
+		"ste-a1b2's issue is an epic and ste-a1b2 is now a station chef\nMessage ste-a1b2 to run /station-chef, so its agent takes the station on now\n",
+	);
+	expect(bdUpdates(f)).toStrictEqual([
+		['update', '--type=epic', '--', 'ste-a1b2'],
+	]);
+	expect(f.stores().spaceState.read('ste-a1b2')?.stationChef).toBe(true);
+});
+
+test('CLI reparent sets the tracker parent, then moves the space onto its parent branch', async () => {
+	const f = await fixture('beads');
+	await openWorktree(f, 'ste-a1b2');
+	await openWorktree(f, 'ste-c3');
+	const result = await f.run(
+		['reparent', 'ste-c3', '--parent', 'ste-a1b2'],
+		stubBd(f, [{id: 'ste-c3', issue_type: 'task'}]),
+	);
+	expect(result.code, result.stderr).toBe(0);
+	expect(result.stdout).toBe(
+		'ste-c3 moved under ste-a1b2 (had no parent); its tracker parent is now ste-a1b2\n',
+	);
+	expect(bdUpdates(f)).toStrictEqual([
+		['update', '--parent=ste-a1b2', '--', 'ste-c3'],
+	]);
+	expect(f.stores().spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [
+			{
+				key: 'ste-c3',
+				parent: 'ste-a1b2',
+				kind: 'space',
+				baseBranch: 'ste-a1b2',
+			},
+		],
+	});
+	// No agent runs in either space, so the notes come back to the caller.
+	expect(result.stderr).toContain('Pass this on to ste-c3 yourself');
 });

@@ -460,3 +460,15 @@ test('-- ends flags even right after a short flag', () => {
 	expect(cli.flags.yes).toBe(undefined);
 	expect(cli.input).toStrictEqual(['--yes', 'fix']);
 });
+
+test('promote answers --help and rejects a flag it does not know, so nothing is promoted', () => {
+	const help = subcommandGate(['promote', '--help']);
+	expect(help.action === 'help' && help.text).toContain(
+		'$ pappardelle promote',
+	);
+	expect(subcommandGate(['promote', 'STE-1', '--epic'])).toStrictEqual({
+		action: 'reject',
+		message:
+			'Unknown flag --epic for pappardelle promote\nUsage: pappardelle promote [issue-key]\nRun pappardelle promote --help for details',
+	});
+});

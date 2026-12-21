@@ -103,6 +103,15 @@ export type IssueLineageLookup =
 	| {kind: 'unavailable'};
 
 /**
+ * How a write to the tracker went. `unsupported`: this tracker has no way to
+ * make it, and `how` says what the user can do instead.
+ */
+export type TrackerWrite =
+	| {kind: 'written'}
+	| {kind: 'unsupported'; how: string}
+	| {kind: 'failed'; detail: string};
+
+/**
  * Issue tracker provider interface (Linear, Jira, etc.)
  */
 export interface IssueTrackerProvider {
@@ -123,6 +132,12 @@ export interface IssueTrackerProvider {
 	 * them would answer without them.
 	 */
 	getIssueLineage(issueKey: string): Promise<IssueLineageLookup>;
+
+	/** Make `parentKey`'s issue the tracker parent of `issueKey`'s. */
+	setIssueParent(issueKey: string, parentKey: string): Promise<TrackerWrite>;
+
+	/** Make the issue an epic. Making an epic one again is no failure. */
+	makeIssueEpic(issueKey: string): Promise<TrackerWrite>;
 
 	/** Look up a workflow state color by state name */
 	getWorkflowStateColor(stateName: string): string | null;

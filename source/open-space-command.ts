@@ -9,7 +9,11 @@ import {
 } from './session-routing.ts';
 import type {HighlightDao} from './highlight.ts';
 import {readStations} from './space-parents-sqlite.ts';
-import {baseBranchOf, type SpaceParent} from './space-parents.ts';
+import {
+	baseBranchOf,
+	type SpaceParent,
+	type SpaceParentDao,
+} from './space-parents.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import type {Unreadable} from './state-db.ts';
@@ -22,7 +26,7 @@ import {
 	type ChildAdmission,
 	type ChildRefusal,
 	type LeadRefusal,
-	type ParentKind,
+	type NamedParent,
 	type Stations,
 } from './station.ts';
 import {
@@ -110,6 +114,8 @@ export function defaultConfirmNewIssueDeps(): ConfirmNewIssueDeps {
 	};
 }
 
+export type {NamedParent} from './station.ts';
+
 export type OpenRequest = {
 	opener: Caller;
 	/** Asked for outright, whatever the issue is. */
@@ -122,9 +128,6 @@ export type OpenRequest = {
 	// against, so it alone may be named.
 	| {issueKey: null; parent: (NamedParent & {kind: 'partner'}) | null}
 );
-
-/** The space or partner agent an open names as its parent. */
-export type NamedParent = {key: string; kind: ParentKind};
 
 /** Why an issue was not opened as a child space. */
 export type ChildOpenRefusal =
@@ -174,7 +177,9 @@ export type GitRunner = (
 ) => Promise<ProcessOutcome>;
 
 export type DecideOpenDeps = {
-	daos: Pick<StateDaos, 'registry' | 'spaceParents' | 'spaceIdentities'>;
+	daos: Pick<StateDaos, 'registry' | 'spaceIdentities'> & {
+		spaceParents: Pick<SpaceParentDao, 'list' | 'record'>;
+	};
 	tracker: Pick<IssueTrackerProvider, 'getIssueLineage'>;
 	git: GitRunner;
 };
@@ -188,7 +193,7 @@ function gitFailed(outcome: ProcessOutcome): GitFailed {
 	return {kind: 'git-failed', failure: processFailure(outcome)};
 }
 
-async function checkedOutBranch(
+export async function checkedOutBranch(
 	git: GitRunner,
 	worktree: string,
 ): Promise<{kind: 'branch'; branch: string} | {kind: 'detached'} | GitFailed> {
@@ -338,7 +343,19 @@ export async function decideOpen(
 			};
 	}
 
-	if (linked.kind === 'new') await deps.daos.spaceParents.record(link);
+	if (linked.kind === 'new') {
+		const recorded = await deps.daos.spaceParents.record(link);
+		if (recorded.kind === 'refused')
+			return {
+				kind: 'refused',
+				reason: {
+					kind: 'child',
+					parent: parent.key,
+					reason: {kind: recorded.reason},
+				},
+			};
+	}
+
 	return {kind: 'child', parent: parent.key, baseBranch: baseBranchOf(link)};
 }
 
@@ -386,6 +403,12 @@ export type StationChefMark =
 	| {kind: 'refused'; reason: StationChefMarkRefusal}
 	| Unreadable;
 
+type MarkDeps = {
+	daos: Pick<StateDaos, 'registry' | 'spaceIdentities' | 'spaceState'> & {
+		spaceParents: Pick<SpaceParentDao, 'list'>;
+	};
+};
+
 /**
  * Mark `key` a station chef, so every later launch of its agent opens on the
  * station-chef flow. A space marks only itself; the chef and main mark any.
@@ -393,14 +416,20 @@ export type StationChefMark =
 export async function markStationChef(
 	caller: Caller,
 	key: string,
-	deps: {
-		daos: Pick<
-			StateDaos,
-			'registry' | 'spaceParents' | 'spaceIdentities' | 'spaceState'
-		>;
-	},
+	deps: MarkDeps,
 ): Promise<StationChefMark> {
-	const {daos} = deps;
+	const check = checkStationChefMark(caller, key, deps);
+	if (check.kind !== 'markable') return check;
+	await deps.daos.spaceState.write(key, {stationChef: true});
+	return {kind: 'marked'};
+}
+
+/** Whether `caller` may mark `key` a station chef, before anything is written. */
+function checkStationChefMark(
+	caller: Caller,
+	key: string,
+	{daos}: MarkDeps,
+): Exclude<StationChefMark, {kind: 'marked'}> | {kind: 'markable'} {
 	if (!actsFor(caller, key)) return {kind: 'refused', reason: 'not-own-space'};
 	const read = readStations(daos);
 	if (read.kind === 'unreadable') return read;
@@ -414,8 +443,51 @@ export async function markStationChef(
 	if (state.kind === 'unreadable') return state;
 	if (state.kind === 'state' && state.state.stationChef === true)
 		return {kind: 'already'};
-	await daos.spaceState.write(key, {stationChef: true});
-	return {kind: 'marked'};
+	return {kind: 'markable'};
+}
+
+export type Promotion =
+	| {
+			kind: 'promoted';
+			/** `no-type`: the tracker has no epic type, and `how` says so. */
+			epic: {kind: 'made'} | {kind: 'no-type'; how: string};
+			stationChef: 'marked' | 'already';
+	  }
+	| {
+			kind: 'refused';
+			reason:
+				| {kind: 'mark'; reason: StationChefMarkRefusal}
+				| {kind: 'tracker'; detail: string};
+	  }
+	| Unreadable;
+
+/**
+ * Make `key`'s issue an epic in the tracker, then mark its space a station
+ * chef. Everything that would refuse the mark is checked first, so the
+ * tracker is never changed for a space that can't lead a station.
+ */
+export async function promoteSpace(
+	caller: Caller,
+	key: string,
+	deps: MarkDeps & {tracker: Pick<IssueTrackerProvider, 'makeIssueEpic'>},
+): Promise<Promotion> {
+	const check = checkStationChefMark(caller, key, deps);
+	if (check.kind === 'unreadable') return check;
+	if (check.kind === 'refused')
+		return {kind: 'refused', reason: {kind: 'mark', reason: check.reason}};
+	const epic = await deps.tracker.makeIssueEpic(key);
+	if (epic.kind === 'failed')
+		return {kind: 'refused', reason: {kind: 'tracker', detail: epic.detail}};
+	if (check.kind === 'markable')
+		await deps.daos.spaceState.write(key, {stationChef: true});
+	return {
+		kind: 'promoted',
+		epic:
+			epic.kind === 'written'
+				? {kind: 'made'}
+				: {kind: 'no-type', how: epic.how},
+		stationChef: check.kind === 'markable' ? 'marked' : 'already',
+	};
 }
 
 /** What idow is told about an open that goes ahead. */

@@ -1105,3 +1105,42 @@ test('getIssueLineage is unavailable when the JSON lists no children', async () 
 		kind: 'unavailable',
 	});
 });
+
+test('Linear sets a parent with linctl, and has no epic type', async () => {
+	const calls: string[][] = [];
+	const exec: CliExecutor = async (_cmd, args) => {
+		calls.push(args);
+		return ok('{}');
+	};
+
+	const provider = new LinearProvider(exec, noopSleep, tempCache());
+	expect(await provider.setIssueParent('STA-701', 'STA-700')).toStrictEqual({
+		kind: 'written',
+	});
+	expect(await provider.makeIssueEpic('STA-700')).toMatchObject({
+		kind: 'unsupported',
+	});
+	expect(calls).toStrictEqual([
+		['issue', 'update', 'STA-701', '--parent', 'STA-700'],
+	]);
+});
+
+test('a parent linctl refused carries what linctl said, and none without linctl', async () => {
+	const refusing = new LinearProvider(
+		async () => exited(1, 'unknown flag: --parent'),
+		noopSleep,
+		tempCache(),
+	);
+	expect(await refusing.setIssueParent('STA-701', 'STA-700')).toStrictEqual({
+		kind: 'failed',
+		detail: 'unknown flag: --parent',
+	});
+	const missing = new LinearProvider(
+		async () => NOT_FOUND,
+		noopSleep,
+		tempCache(),
+	);
+	expect(await missing.setIssueParent('STA-701', 'STA-700')).toMatchObject({
+		kind: 'failed',
+	});
+});

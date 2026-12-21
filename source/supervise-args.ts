@@ -21,6 +21,7 @@ export const SUPERVISE_VERBS = [
 	'unschedule',
 	'holds',
 	'relay',
+	'reparent',
 	'tui',
 ] as const;
 
@@ -83,6 +84,8 @@ export type SuperviseCommand =
 	  }
 	| {verb: 'queue'; key: string; text?: string}
 	| {verb: 'relay'; keys: string[]}
+	/** `parent`: null detaches the spaces. */
+	| {verb: 'reparent'; keys: string[]; parent: string | null}
 	| {verb: 'relay-watch'; group: string}
 	| {verb: 'message'; key: string; from: string; text?: string}
 	| {verb: 'wake'; since?: WatchCursor}
@@ -111,6 +114,7 @@ export const superviseHelp = `
 	  $ pappardelle queue KEY [text]
 	  $ pappardelle relay KEY...
 	  $ pappardelle message KEY --from SENDER [text]
+	  $ pappardelle reparent KEY... (--parent PARENT | --detach)
 	  $ pappardelle schedule KEY --at TIME --message TEXT
 	  $ pappardelle schedule KEY --after-limit [--message TEXT]
 	  $ pappardelle schedule KEY --keep-going --every DURATION --nudge TEXT [--until TIME]
@@ -169,6 +173,15 @@ export const superviseHelp = `
 	              with a hint to reply the same way. It goes through the
 	              agent's own channel where it has one (codex queue, OpenCode's
 	              API, agy's inbox), else it is typed into the input box
+	  reparent    Move spaces under PARENT, a space or a partner agent: a
+	              child to another parent, or a space with no parent adopted.
+	              Under a space, the issue's tracker parent is set to PARENT's
+	              issue first (Jira's by hand: acli can't), and the link
+	              records PARENT's branch as the base. --detach leaves the
+	              spaces with no parent. The chef, main and any space that runs
+	              a station may move any space. Branches are never rewritten:
+	              the moved space is told when its branch carries commits its
+	              new base lacks
 	  schedule    Wake the agent with an OS timer: a message at a time, continue
 	              once a usage limit resets, or a nudge whenever it sits
 	              idle two checks in a row (dismisses Codex's model-switch offer
@@ -491,6 +504,19 @@ export function parseSuperviseArgs(argv: string[]): SuperviseCommand {
 			}
 
 			return {verb, keys: positionals};
+		}
+
+		case 'reparent': {
+			const {values, positionals} = parse(rest, {
+				parent: {type: 'string'},
+				detach: {type: 'boolean'},
+			});
+			const parent = values.parent as string | undefined;
+			if (positionals.length === 0 || (parent === undefined) === !values.detach)
+				throw new SuperviseUsageError(
+					'Usage: pappardelle reparent KEY... (--parent PARENT | --detach)',
+				);
+			return {verb, keys: positionals, parent: parent ?? null};
 		}
 
 		case 'queue': {

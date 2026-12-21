@@ -9,6 +9,7 @@ import {storeTest} from '../test/helpers/store-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
+import {until} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
 import {closeStateDb} from './state-db.ts';
 import {readStations, SqliteSpaceParentDao} from './space-parents-sqlite.ts';
@@ -37,7 +38,7 @@ storeTest("a child's parent is kept after both spaces close", async s => {
 	});
 });
 
-storeTest('a child recorded again keeps its first parent', async s => {
+storeTest('recording a child again keeps its first parent', async s => {
 	const {spaceParents} = s.daos;
 	await spaceParents.record(link());
 	await spaceParents.record(link({parent: 'STA-9', baseBranch: 'other'}));
@@ -46,6 +47,121 @@ storeTest('a child recorded again keeps its first parent', async s => {
 		parents: [link()],
 	});
 });
+
+storeTest(
+	'a move replaces the parent, from a space to a partner and back',
+	async s => {
+		const {spaceParents} = s.daos;
+		const partner: SpaceParent = {key: 'STA-2', parent: 'ops', kind: 'partner'};
+		await spaceParents.record(link());
+		expect(await spaceParents.replace(partner)).toStrictEqual({
+			kind: 'written',
+			stationChefCleared: false,
+		});
+		expect(spaceParents.list()).toStrictEqual({
+			kind: 'parents',
+			parents: [partner],
+		});
+		const back = link({parent: 'STA-3', baseBranch: 'sd-epic'});
+		await spaceParents.replace(back);
+		expect(spaceParents.list()).toStrictEqual({
+			kind: 'parents',
+			parents: [back],
+		});
+	},
+);
+
+storeTest(
+	'an idow rerun recording the first parent never undoes a move',
+	async s => {
+		const {spaceParents} = s.daos;
+		await spaceParents.record(link());
+		const moved = link({parent: 'STA-3', baseBranch: 'sd-epic'});
+		await spaceParents.replace(moved);
+		await spaceParents.record(link());
+		expect(spaceParents.list()).toStrictEqual({
+			kind: 'parents',
+			parents: [moved],
+		});
+	},
+);
+
+storeTest('adopting a space takes its station-chef mark off', async s => {
+	const {spaceParents, spaceState} = s.daos;
+	await spaceState.write('STA-2', {stationChef: true});
+	expect(await spaceParents.replace(link())).toStrictEqual({
+		kind: 'written',
+		stationChefCleared: true,
+	});
+	const state = spaceState.lookup('STA-2');
+	expect(state.kind === 'state' && state.state.stationChef).toBeFalsy();
+});
+
+storeTest(
+	'a write that would make a parent a child, or a child a parent, is refused',
+	async s => {
+		const {spaceParents} = s.daos;
+		await spaceParents.record(link());
+		const underChild = link({key: 'STA-5', parent: 'STA-2'});
+		const parentUnder = link({key: 'STA-1', parent: 'STA-7'});
+		for (const write of [
+			spaceParents.record.bind(spaceParents),
+			spaceParents.replace.bind(spaceParents),
+		]) {
+			expect(await write(underChild)).toStrictEqual({
+				kind: 'refused',
+				reason: 'parent-is-child',
+			});
+			expect(await write(parentUnder)).toStrictEqual({
+				kind: 'refused',
+				reason: 'child-is-parent',
+			});
+		}
+
+		expect(spaceParents.list()).toStrictEqual({
+			kind: 'parents',
+			parents: [link()],
+		});
+	},
+);
+
+storeTest("detaching removes that child's link only, in this repo", async s => {
+	const {spaceParents} = s.daos;
+	const other = createStateDaos({repo: 'other', stateDir: s.stateDir});
+	await spaceParents.record(link());
+	await spaceParents.record(link({key: 'STA-3'}));
+	await other.spaceParents.record(link());
+	await spaceParents.remove('STA-2');
+	expect(spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [link({key: 'STA-3'})],
+	});
+	expect(other.spaceParents.list()).toStrictEqual({
+		kind: 'parents',
+		parents: [link()],
+	});
+});
+
+storeTest(
+	"a watch hears a child's parent change, and not a write to other state",
+	async s => {
+		const {spaceParents, spaceState} = s.daos;
+		await spaceParents.record(link());
+		let heard = 0;
+		teardown(
+			spaceParents.watch(() => {
+				heard++;
+			}),
+		);
+		await spaceState.write('STA-2', {issueTitle: 'Other state'});
+		await Bun.sleep(300);
+		expect(heard).toBe(0);
+		await spaceParents.replace(link({parent: 'STA-3'}));
+		await until(() => heard === 1, {timeoutMs: 1000});
+		await spaceParents.remove('STA-2');
+		await until(() => heard === 2, {timeoutMs: 1000});
+	},
+);
 
 storeTest(
 	'main is never a child or a parent, and a space is never its own parent',

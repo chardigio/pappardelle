@@ -471,7 +471,7 @@ async function refExists(cwd: string, ref: string): Promise<boolean> {
  * default branch. A child's recorded base is its parent's branch, which is
  * deleted once the parent merges.
  */
-async function resolveBase(
+export async function resolveBase(
 	cwd: string,
 	recorded?: string,
 ): Promise<string | null> {

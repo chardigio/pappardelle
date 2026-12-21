@@ -4,12 +4,14 @@ import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
+import {trackerWrite} from './tracker-write.ts';
 import type {
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerProviderName,
+	TrackerWrite,
 } from './types.ts';
 
 const log = createLogger('jira-provider');
@@ -526,6 +528,36 @@ export class JiraProvider implements IssueTrackerProvider {
 			log.warn('Failed to search Jira issues', sanitizeSubprocessError(err));
 			return [];
 		}
+	}
+
+	async setIssueParent(
+		issueKey: string,
+		parentKey: string,
+	): Promise<TrackerWrite> {
+		return {
+			kind: 'unsupported',
+			how: `acli can't set a work item's parent: set ${issueKey}'s parent to ${parentKey} in Jira, then run this again`,
+		};
+	}
+
+	async makeIssueEpic(issueKey: string): Promise<TrackerWrite> {
+		return trackerWrite(
+			async () =>
+				this.runAcli(
+					[
+						'jira',
+						'workitem',
+						'edit',
+						'--key',
+						issueKey,
+						'--type',
+						'Epic',
+						'--yes',
+					],
+					'acli binary not found on PATH — Jira issue types cannot be changed.',
+				),
+			'acli',
+		);
 	}
 
 	async createComment(issueKey: string, body: string): Promise<boolean> {

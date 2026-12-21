@@ -15,9 +15,14 @@ import {newRelayGroupId} from './question-relays.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {
 	getSpaceAgentProfile,
+	mainSessionName,
 	SOUS_CHEF_NAME,
 	type PappardelleConfig,
 } from './config.ts';
+import {reportToRules, sousChefContact} from './companion-rules.ts';
+import {runGit} from './open-space-command.ts';
+import type {IssueTrackerProvider} from './providers/types.ts';
+import {resolveBase} from './spaces-command.ts';
 import type {Checkout} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import {isAgyCommand} from './config-launch-flags.ts';
@@ -363,6 +368,7 @@ export async function defaultSuperviseDeps(
 	>,
 	repository: Pick<ConfigRepository, 'current' | 'watch' | 'close'>,
 	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
+	tracker: Pick<IssueTrackerProvider, 'getIssueLineage' | 'setIssueParent'>,
 ): Promise<SuperviseDeps> {
 	const {repoName, mainRoot} = checkout;
 	// Last good, so an invalid edit leaves the classifier and channels as they were.
@@ -425,11 +431,15 @@ export async function defaultSuperviseDeps(
 			return null;
 		}
 	};
-	const endpointOf = async (config: PappardelleConfig, key: string) => {
+	const profileOf = (config: PappardelleConfig, key: string) => {
 		const partner = findPartnerAgent(config, key);
-		const profile = partner
+		return partner
 			? partnerAgentProfile(config, partner)
 			: getSpaceAgentProfile(config, key, spaceState.read(key));
+	};
+	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
+	const endpointOf = async (config: PappardelleConfig, key: string) => {
+		const profile = profileOf(config, key);
 		return agentEndpoint({
 			profile,
 			session: agentSessions.sessionRecord(key, profile.name),
@@ -502,10 +512,7 @@ export async function defaultSuperviseDeps(
 		},
 		isPartnerAgent: async key => (await partnerOf(key)) !== undefined,
 		async messageSender(key) {
-			return key === MAIN_WORKTREE_KEY &&
-				lastGood()?.sous_chef?.enabled === true
-				? SOUS_CHEF_NAME
-				: key;
+			return key === MAIN_WORKTREE_KEY && sousChefMode() ? SOUS_CHEF_NAME : key;
 		},
 		async messageChannel(key, sender) {
 			const config = lastGood();
@@ -561,6 +568,24 @@ export async function defaultSuperviseDeps(
 				leaseMs: answerLockLeaseMs(runtime.sendLeaseMs),
 			}),
 		caller: callerFromEnv(process.env),
+		moves: () => ({
+			daos: {registry, spaceIdentities, spaceState, spaceParents},
+			tracker,
+			git: runGit,
+			isPartnerAgent: async key => (await partnerOf(key)) !== undefined,
+			defaultBase: async cwd => resolveBase(cwd),
+		}),
+		sousChefMode,
+		async reportToSousChef(key) {
+			const config = lastGood();
+			const claude = (space: string) =>
+				config !== null && profileOf(config, space).isClaude;
+			const {target, channel} = sousChefContact(
+				claude(key),
+				claude(MAIN_WORKTREE_KEY) ? mainSessionName(repoName, true) : undefined,
+			);
+			return reportToRules(target, channel);
+		},
 		stations: () => readStations({registry, spaceParents}),
 		wakeLockHeld: async key =>
 			pidLockHeld(wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),

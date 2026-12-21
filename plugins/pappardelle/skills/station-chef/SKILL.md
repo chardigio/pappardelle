@@ -15,7 +15,7 @@ The chef is the user. The sous-chef is the main checkout's agent, which coordina
 
 Each child issue's work belongs to its child space. Yours is the scoping, the station and the integration.
 
-Work through the pappardelle MCP server's tools: `space_station_chef`, `space_open`, `space_close`, `spaces_list`, `space_read`, `space_state`, `space_question_tabs`, `space_watch`, `space_answer`, `space_relay`, `space_message`. Their descriptions have the rules for using them.
+Work through the pappardelle MCP server's tools: `space_station_chef`, `space_open`, `space_close`, `spaces_list`, `space_read`, `space_state`, `space_question_tabs`, `space_watch`, `space_answer`, `space_relay`, `space_message`, `space_reparent`, `space_promote`. Their descriptions have the rules for using them.
 
 The sous-chef skill at `../sous-chef/SKILL.md` has the routines for supervising spaces. Where this skill links one of its sections, read that section and follow it with your station in place of the repo's spaces and yourself in place of the sous-chef. Its board and kitchen callouts are for the sous-chef only.
 
@@ -53,7 +53,7 @@ Open one child space for each child issue the order says is ready: `space_open` 
 - A child's branch starts from the local tip of the branch checked out in your worktree when it opens. Commit or merge what a child needs before you open it
 - Stations are one level deep, so a child can't open children. Split a child issue that is too big into more child issues of the epic
 - A child opens only from an issue key. A description can't open one, since the issue has to be the epic's child in the tracker first
-- A refusal says why. Fix what it names and open again. Never open the issue without `parent` to get around one: that space would start from the default branch, and a space opened under no parent can't become your child later
+- A refusal says why. Fix what it names and open again. Never open the issue without `parent` to get around one: that space would start from the default branch. A space that is already open with no parent, or under another parent, joins your station with `space_reparent` and `parent` set to your key, on the chef's word: it keeps its branch, so tell it which branch its PR goes into
 - Reopen a child whose session is gone the same way, with `parent` again and `resume` true
 
 After a child opens, message it what the issue doesn't say: the branch its PR goes into, per the brief, and anything it must know about its siblings. Use SendMessage with the child's key when you both run Claude Code, and `space_message` otherwise. Pappardelle tells each child to report to you when it is blocked, finishes, opens a PR or changes plan.

@@ -9,7 +9,6 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
 	getSpaceAgentProfile,
 	SOUS_CHEF_FILE,
-	SOUS_CHEF_NAME,
 	mainSessionName,
 	sousChefLaunch,
 	workspaceAwareAgents,
@@ -26,6 +25,7 @@ import {
 	stationChefRules,
 	messagingRules,
 	reportToRules,
+	sousChefContact,
 } from './companion-rules.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
@@ -71,9 +71,6 @@ export type RunCli = (call: CliCall, signal: AbortSignal) => Promise<CliResult>;
 // reaches every space; agents on other harnesses get messaging-rules.txt.
 const claudeMessaging = (mainSession: string | undefined) =>
 	`\`@KEY\` names a space's agent (\`@main\`: the main checkout). Other agents message you as \`[from @<key>]\`: answer with \`space_message\` to that key when there is something to say, never only to acknowledge. Message them too: SendMessage with the key as \`to\` for a Claude space (${mainSession ? `\`${mainSession}\` for \`@main\`; ` : ''}ListAgents lists them), \`space_message\` with the key otherwise.`;
-
-const SEND_MESSAGE = 'SendMessage';
-const SPACE_MESSAGE = '`space_message`';
 
 /** Which harness the calling agent runs, which decides how it messages. */
 export type CallerHarness = 'claude' | 'other';
@@ -147,10 +144,7 @@ function stationRules(
 	mainSession: string | undefined,
 ): string | undefined {
 	// SendMessage reaches the sous-chef under main's session name.
-	const sousChef =
-		claude && mainSession !== undefined
-			? {target: mainSession, channel: SEND_MESSAGE}
-			: {target: SOUS_CHEF_NAME, channel: SPACE_MESSAGE};
+	const sousChef = sousChefContact(claude, mainSession);
 	if (options.role === 'station-chef')
 		return [
 			stationChefRules(),

@@ -114,6 +114,8 @@ import {
 	describeHold,
 	describeHoldRefusal,
 	describeJob,
+	describeMoveOutcome,
+	describeMoveRefusal,
 	describeSettleRefusal,
 	formatChange,
 	formatQuestionTabs,
@@ -128,6 +130,14 @@ import {
 } from './supervise-format.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import type {StationsLookup} from './space-parents-sqlite.ts';
+import {baseBranchOf} from './space-parents.ts';
+import {
+	moveNotes,
+	moveSpaces,
+	type MoveDeps,
+	type MoveOutcome,
+	type MoveResult,
+} from './move.ts';
 import {
 	mayRelay,
 	mayResolveHold,
@@ -226,6 +236,12 @@ export type SuperviseDeps = {
 		task: () => Promise<T>,
 	) => Promise<T | 'busy'>;
 	caller: Caller;
+	/** What a move reads and writes. */
+	moves: () => MoveDeps;
+	/** Whether main is the sous-chef. */
+	sousChefMode: () => boolean;
+	/** The sentence telling `key`'s agent to report to the sous-chef. */
+	reportToSousChef: (key: string) => Promise<string>;
 	/** Which spaces are open and whose child each is, read for each verb. */
 	stations: () => StationsLookup;
 	/** Whether a space's own wake loop runs: a running process holds its wake lock. */
@@ -241,6 +257,8 @@ export type SuperviseDeps = {
 };
 
 const SCREEN_POLL_MS = 2000;
+// What a note from Pappardelle itself is signed as on an agent's own channel.
+const PAPPARDELLE_SENDER = 'pappardelle';
 // A timer set for a moment already gone wouldn't fire.
 const SOONEST_WAKE_MS = 60_000;
 
@@ -2360,16 +2378,11 @@ async function execute(
 				throw new SuperviseUsageError(
 					'message needs text, as an argument or on stdin',
 				);
-			const read = await readState(key, deps, {quota: 'never'});
-			if (read.kind === 'unavailable')
-				return reportNotAsked(notAsked(key, read), deps);
 			const from = await deps.resolveKey(command.from);
 			const sender = await deps.messageSender(from);
 			const body = formatSpaceMessage(sender, text);
-			const outcome = await deliverSpaceMessage(read.report, body, {
-				channel: await deps.messageChannel(key, sender),
-				send: async typed => deps.send(key, typed),
-			});
+			const outcome = await notifySpace(key, body, sender, deps);
+			if (isNotAsked(outcome)) return reportNotAsked(outcome, deps);
 			// A Codex caller's environment names no space, so the log takes the
 			// sender the message is tagged with.
 			await log(
@@ -2393,6 +2406,55 @@ async function execute(
 					: `Typed into ${key}'s input box and sent`,
 			);
 			return 0;
+		}
+
+		case 'reparent': {
+			const keys = [
+				...new Set(
+					await Promise.all(
+						command.keys.map(async key => deps.resolveKey(key)),
+					),
+				),
+			];
+			const to =
+				command.parent === null ? null : await deps.resolveKey(command.parent);
+			const caller = await callerOf(deps);
+			const moved = await moveSpaces({caller, keys, to}, deps.moves());
+			if (moved.kind === 'unreadable')
+				return reportNotAsked(
+					{
+						kind: 'unavailable',
+						what: 'the state database',
+						reason: String(moved.error),
+					},
+					deps,
+				);
+			if (moved.kind === 'refused') {
+				deps.err(
+					`${moved.refusals
+						.map(({key, reason}) => {
+							const why = describeMoveRefusal(reason, {key, to});
+							return key === null ? why : `${key}: ${why}`;
+						})
+						.join('\n')}. Nothing was moved`,
+				);
+				return 1;
+			}
+
+			for (const outcome of moved.outcomes) {
+				if (outcome.kind === 'failed')
+					deps.err(describeMoveOutcome(outcome, to));
+				else deps.out(describeMoveOutcome(outcome, to));
+				if (outcome.kind === 'moved')
+					await log({
+						action: 'reparent',
+						key: outcome.key,
+						detail: moveLogDetail(outcome),
+					});
+			}
+
+			await sendMoveNotes(moved, caller, deps);
+			return moved.outcomes.some(outcome => outcome.kind === 'failed') ? 1 : 0;
 		}
 
 		case 'schedule': {
@@ -2606,6 +2668,81 @@ async function execute(
 			if (logged.kind === 'done') return 0;
 			deps.err(logged.reason);
 			return 1;
+		}
+	}
+}
+
+/**
+ * Deliver a message to `key`'s agent as a space message from `sender`, or
+ * say why the runtime could not be asked.
+ */
+async function notifySpace(
+	key: string,
+	body: string,
+	sender: string,
+	deps: SuperviseDeps,
+): Promise<SpaceMessageOutcome | NotAsked> {
+	const read = await readState(key, deps, {quota: 'never'});
+	if (read.kind === 'unavailable') return notAsked(key, read);
+	return deliverSpaceMessage(read.report, body, {
+		channel: await deps.messageChannel(key, sender),
+		send: async typed => deps.send(key, typed),
+	});
+}
+
+/**
+ * Tell the moved spaces and their supervisors. A note that does not arrive
+ * leaves the move done: its text is printed for the caller to pass on.
+ */
+async function sendMoveNotes(
+	moved: Extract<MoveResult, {kind: 'done'}>,
+	caller: Caller,
+	deps: SuperviseDeps,
+): Promise<void> {
+	const mover =
+		caller.kind === 'space'
+			? `@${await deps.messageSender(caller.key)}`
+			: 'the chef';
+	const reports = new Map<string, string>();
+	if (deps.sousChefMode())
+		for (const outcome of moved.outcomes)
+			if (outcome.kind === 'moved')
+				reports.set(outcome.key, await deps.reportToSousChef(outcome.key));
+	const notes = moveNotes(moved.outcomes, moved, {
+		caller,
+		mover,
+		sousChefReport: deps.sousChefMode() ? key => reports.get(key)! : null,
+	});
+	for (const note of notes) {
+		const outcome = await notifySpace(
+			note.to,
+			note.body,
+			PAPPARDELLE_SENDER,
+			deps,
+		);
+		const problem = isNotAsked(outcome)
+			? notAskedMessage(outcome)
+			: messageProblem(outcome, note.to);
+		if (problem)
+			deps.err(`${problem}. Pass this on to ${note.to} yourself: ${note.body}`);
+	}
+}
+
+function moveLogDetail(outcome: Extract<MoveOutcome, {kind: 'moved'}>): string {
+	const {from, to, trackerParent} = outcome;
+	const base = to && baseBranchOf(to);
+	const where = `from ${from?.parent ?? 'no parent'} to ${to?.parent ?? 'no parent'}${base ? ` on ${base}` : ''}`;
+	switch (trackerParent.kind) {
+		case 'set': {
+			return `${where}; tracker parent set (was ${trackerParent.was ?? 'none'})`;
+		}
+
+		case 'kept': {
+			return `${where}; tracker parent kept`;
+		}
+
+		case 'untouched': {
+			return where;
 		}
 	}
 }

@@ -107,6 +107,10 @@ export function superviseDeps(
 		timers: () => unreachable('timers is not stubbed'),
 		withAnswerLock: async (_key, task) => task(),
 		caller: {kind: 'space', key: 'main'},
+		moves: () => unreachable('moves is not stubbed'),
+		sousChefMode: () => false,
+		reportToSousChef: async () =>
+			unreachable('reportToSousChef is not stubbed'),
 		stations: () => ({
 			kind: 'stations',
 			stations: {open: new Set(), starting: new Set(), parents: new Map()},
