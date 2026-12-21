@@ -277,9 +277,9 @@ const partnerStation = [
 	...station.slice(1),
 	issueSpace('STE-9', 'Done', 'completed', {parent: 'ops'}),
 ];
-const underOps = ['  main', '  ops +2', '    ├ STE-30', '    └ STE-9'];
+const underOps = ['  main', '  ops +2', '    ├ 30', '    └ 9'];
 
-test("a partner agent's children are listed under it above the groups, by their whole keys, and count toward no group", () => {
+test("a partner agent's children are listed under it above the groups, by their numbers, and count toward no group", () => {
 	expect(
 		shape(buildRailRows({displaySpaces: partnerStation, groups: defaults})),
 	).toStrictEqual([
@@ -300,6 +300,19 @@ test("a partner agent's children are listed under it above the groups, by their 
 		'    └ 8',
 		'  STE-15',
 		'  STE-5',
+	]);
+});
+
+test("a partner agent's children in two projects keep their whole keys", () => {
+	const mixed = [
+		ops,
+		issueSpace('STE-30', 'In Progress', 'started', {parent: 'ops'}),
+		issueSpace('RXAI-9', 'In Progress', 'started', {parent: 'ops'}),
+	];
+	expect(shape(flatRailRows(mixed))).toStrictEqual([
+		'  ops +2',
+		'    ├ STE-30',
+		'    └ RXAI-9',
 	]);
 });
 

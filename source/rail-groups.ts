@@ -134,10 +134,11 @@ export function nestStations(spaces: readonly SpaceData[]): StationRow[] {
 					space: child,
 					place: {
 						kind: 'child' as const,
-						// A partner agent's name is no issue key, so it says nothing
-						// of its child's.
 						keyLabel: isAgentSpace(space)
-							? child.name
+							? partnerChildKeyLabel(
+									child.name,
+									children.map(sibling => sibling.name),
+								)
 							: childKeyLabel(child.name, space.name),
 						isLast: index === children.length - 1,
 					},
@@ -156,6 +157,21 @@ export function childKeyLabel(key: string, parent: string): string {
 	if (key.startsWith(`${parent}.`)) return key.slice(parent.length);
 	const project = parent.slice(0, parent.lastIndexOf('-') + 1);
 	return project && key.startsWith(project) ? key.slice(project.length) : key;
+}
+
+/**
+ * The key a partner agent's child shows. A partner's name is no issue key, so
+ * the child is cut to its number only when all its siblings share its project
+ * (159 for STE-159), and two projects' numbers can't be told apart.
+ */
+export function partnerChildKeyLabel(
+	key: string,
+	siblings: readonly string[],
+): string {
+	const project = key.slice(0, key.lastIndexOf('-') + 1);
+	return project && siblings.every(sibling => sibling.startsWith(project))
+		? key.slice(project.length)
+		: key;
 }
 
 function unnested(spaces: readonly SpaceData[]): StationRow[] {
