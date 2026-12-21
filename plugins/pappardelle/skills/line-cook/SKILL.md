@@ -21,6 +21,8 @@ The sous-chef skill at `../sous-chef/SKILL.md` has the routines for supervising 
 
 A space that opened a child space without being a line cook runs the same station. It reads Running the Station, Integrating and Wrapping Up, and skips the rest.
 
+Every reader of this skill names issues as in [Naming Issues](../sous-chef/SKILL.md): each time you mention an issue or a space to the chef, in chat, a relay or an AskUserQuestion, give its number and its short name together ("7yi, wrapped tab bar"), never the key alone.
+
 A partner agent that opened a child space runs a station too, and reads only Running the Station. It has no issue or branch: its children open from any issue key or a description, start from the default branch and ship their own PRs. So it writes no brief and merges nothing, and where a step names the brief, it goes by what the chef asked of it. Anything that lands on main still needs the chef's word.
 
 ## On Invocation
