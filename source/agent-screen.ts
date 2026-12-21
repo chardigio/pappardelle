@@ -1646,7 +1646,7 @@ function parseAskQuestion(
  * where another row has its description. A multi-select draws `Next` there.
  */
 const typedText = (row: PromptOption) =>
-	[row.label, row.description?.replace(/\s*\bNext$/, '')]
+	[row.label, row.description?.replace(/\s*(?:❯\s*)?\bNext$/, '')]
 		.filter(Boolean)
 		.join(' ');
 

@@ -1975,6 +1975,13 @@ test('a free-text row open below 30 columns is read under a footer wrapped a wor
 	});
 });
 
+test("a multi-select's Next row, selected, is not typed text", () => {
+	expect(screen('claude-353-ask-multi-next-80').question).toMatchObject({
+		cursor: null,
+		textOption: {number: 5, text: '', open: false},
+	});
+});
+
 test('a description line that is only enter is no footer', () => {
 	const described = stripVTControlCharacters(
 		agentScreenFixture('claude-353-ask-one-typing-25'),

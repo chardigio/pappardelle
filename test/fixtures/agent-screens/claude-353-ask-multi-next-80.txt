@@ -1,0 +1,38 @@
+ [91m▐[40m▛███▛█[39m[49m   [1mClaude Code [0;2m[37mv2.1.353[0m
+[91m▝▜[40m█████[49m█▀  [2m[37mSonnet 5.5 · Claude Max[0m
+[2m[37m [0m[91m▝▝   ▝▝   [2m[37m~/proj · [0m[92m]8;id=1tkmexv;https://claude.ai/code/session_01Example?from=cli\/rc[39m]8;;\
+
+
+[37m[100m❯ [97mTest harness only, do nothing else and use no other tools: call [39m
+  [97mAskUserQuestion exactly once with 3 questions. Q1 header 'Alpha', question [39m
+  [97m'Pick alpha?', options 'One' and 'Two', single-select. Q2 header 'Multi', [39m
+  [97mquestion 'Pick several?', options 'Apple', 'Banana', 'Cherry', 'Date', [39m
+  [97mmultiSelect true. Q3 header 'Delta', question 'Pick delta?', options 'Up' and[39m
+  [97m'Down', single-select.[39m
+
+
+
+
+
+
+
+
+
+
+
+[49m────────────────────────────────────────────────────────────────────────────────
+  [1mAsk  [0mAlpha  [1;7m Multi ✔ [0m  Delta   Submit
+
+  Pick several?
+   [94m [2m[37m1. [0m[92m[✔] [39mApple
+           [37mOption Apple[39m
+    [2m[37m2. [0m[ ] Banana
+           [37mOption Banana[39m
+   [37m [2m3. [0m[92m[✔] [39mCherry
+           [37mOption Cherry[39m
+   [37m [2m4. [0m[ ] Date
+           [37mOption Date[39m
+   [37m [2m5. [0m[ ] [37mType something else[39m
+[37m  [94m❯    [1mNext[0m
+
+[1m[94m  [0;2m[37m↑/↓ to navigate · enter to confirm · esc to cancel[0m
