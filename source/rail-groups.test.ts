@@ -10,7 +10,7 @@ import {
 	railGroupsFromConfig,
 	resolveCursorRow,
 	searchRailRows,
-	selectionAfterRemoval,
+	railSelectionAfterRemoval,
 	splitAgentRows,
 	type RailRow,
 	type StationPlace,
@@ -473,7 +473,7 @@ test('search results keep their ranked order, with no child moved under its pare
 });
 
 // ============================================================================
-// selectionAfterRemoval
+// railSelectionAfterRemoval
 // ============================================================================
 
 // Listed newest first, drawn by station: ops with STE-30 and STE-9 under it,
@@ -530,7 +530,7 @@ for (const [description, selected, closed, expected] of [
 	['a top-level row goes to the next row', 'STE-15', ['STE-15'], 'STE-5'],
 	['the last row goes to the one above', 'STE-5', ['STE-5'], 'STE-15'],
 ] as const) {
-	test(`selectionAfterRemoval: ${description}`, () => {
+	test(`railSelectionAfterRemoval: ${description}`, () => {
 		const listed = new Set(
 			removalStation
 				.map(space => space.name)
@@ -540,14 +540,34 @@ for (const [description, selected, closed, expected] of [
 			flatRailRows(removalStation),
 			buildRailRows({displaySpaces: removalStation, groups: defaults}),
 		])
-			expect(selectionAfterRemoval(rows, selected, listed)).toBe(expected);
+			expect(railSelectionAfterRemoval(rows, selected, listed)).toBe(expected);
 	});
 }
 
-test('selectionAfterRemoval: nothing when the space had no row or no row is left', () => {
-	const rows = flatRailRows(removalStation);
+test('railSelectionAfterRemoval: nothing when no row is left', () => {
 	expect(
-		selectionAfterRemoval(rows, 'STE-99', new Set(['STE-5'])),
+		railSelectionAfterRemoval(flatRailRows(removalStation), 'STE-5', new Set()),
 	).toBeUndefined();
-	expect(selectionAfterRemoval(rows, 'STE-5', new Set())).toBeUndefined();
+});
+
+test('railSelectionAfterRemoval: the next row is the one the layout draws', () => {
+	// Listed STE-3, STE-2, STE-1; grouped, STE-2 leads In Progress above both
+	// In Review rows.
+	const spaces = [
+		main,
+		issueSpace('STE-3', 'In Review', 'started'),
+		issueSpace('STE-2', 'In Progress', 'started'),
+		issueSpace('STE-1', 'In Review', 'started'),
+	];
+	const listed = new Set(['main', 'STE-3', 'STE-1']);
+	expect(railSelectionAfterRemoval(flatRailRows(spaces), 'STE-2', listed)).toBe(
+		'STE-1',
+	);
+	expect(
+		railSelectionAfterRemoval(
+			buildRailRows({displaySpaces: spaces, groups: defaults}),
+			'STE-2',
+			listed,
+		),
+	).toBe('STE-3');
 });

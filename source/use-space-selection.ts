@@ -1,6 +1,6 @@
 import {useCallback, useRef, useState, type SetStateAction} from 'react';
 import {findSpaceIndexByIssueKey} from './highlight.ts';
-import {selectionAfterRemoval, type RailRow} from './rail-groups.ts';
+import {railSelectionAfterRemoval, type RailRow} from './rail-groups.ts';
 import {NOTHING_UNREAD, nextUnread, type UnreadState} from './space-unread.ts';
 import type {SpaceData} from './types.ts';
 
@@ -104,19 +104,15 @@ export function useSpaceSelection(drawRail: DrawRail) {
 				const successor =
 					selectedName === undefined
 						? undefined
-						: selectionAfterRemoval(
+						: railSelectionAfterRemoval(
 								drawRailNow.current(prev.spaces),
 								selectedName,
 								new Set(spaces.map(space => space.name)),
 							);
-				const successorIndex =
-					successor === undefined
-						? -1
-						: spaces.findIndex(space => space.name === successor);
-				const selectedIndex =
-					successorIndex !== -1
-						? successorIndex
-						: Math.max(0, Math.min(prev.selectedIndex, spaces.length - 1));
+				const selectedIndex = Math.max(
+					0,
+					spaces.findIndex(space => space.name === successor),
+				);
 				return {...prev, spaces, selectedIndex};
 			});
 		},

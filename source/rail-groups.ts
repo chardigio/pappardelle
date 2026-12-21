@@ -267,7 +267,7 @@ export function drawnRailRows(options: {
  * whose whole station left, goes to the next row still listed, else the one
  * above. Undefined when `selected` had no row or no row is still listed.
  */
-export function selectionAfterRemoval(
+export function railSelectionAfterRemoval(
 	rows: readonly RailRow[],
 	selected: string,
 	listed: ReadonlySet<string>,
