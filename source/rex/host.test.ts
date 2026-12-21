@@ -1904,6 +1904,11 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			};
 		};
 
+		const expectRailShare = async (share: number) => {
+			const now = await railSplit();
+			expect(now.share).toBeCloseTo(share, 2);
+		};
+
 		// The user drags the rail border from another client.
 		const before = await railSplit();
 		const dragged = await iso.client.call(
@@ -1917,13 +1922,13 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			{sessionId},
 		);
 		expect(dragged.ok).toBe(true);
-		expect((await railSplit()).share).toBeCloseTo(0.35, 2);
+		await expectRailShare(0.35);
 
 		await session.reconcile(false, INPUTS);
-		expect((await railSplit()).share).toBeCloseTo(0.35, 2);
+		await expectRailShare(0.35);
 		expect(await session.show(s2, startingRequest())).toEqual({kind: 'shown'});
 		await session.reconcile(false, INPUTS);
-		expect((await railSplit()).share).toBeCloseTo(0.35, 2);
+		await expectRailShare(0.35);
 		expect(await session.close()).toEqual({kind: 'done'});
 	},
 	30_000,
