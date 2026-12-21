@@ -43,6 +43,7 @@ import {
 	getStateColors,
 	getSousChefKey,
 	getMainEmoji,
+	getSousChefEmoji,
 	getStatusNotifications,
 	DEFAULT_COMPANION_COMMAND,
 	DEFAULT_IDE_COMMAND,
@@ -3993,6 +3994,7 @@ test('main keeps the profile emoji rules outside sous-chef mode', () => {
 	expect(getMainEmoji(null)).toBe(undefined);
 	expect(getMainEmoji({...base, sous_chef: {emoji: '🧑‍🍳'}})).toBe(undefined);
 	expect(getMainEmoji({...base, default_emoji: '🍕'})).toBe('🍕');
+	expect(getSousChefEmoji({...base, default_emoji: '🍕'})).toBe(undefined);
 	expect(
 		getMainEmoji({
 			...base,

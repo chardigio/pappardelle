@@ -2286,6 +2286,16 @@ export const DEFAULT_SOUS_CHEF_KEY = 'M-s';
 
 export const DEFAULT_SOUS_CHEF_EMOJI = '👨‍🍳';
 
+/** The sous-chef's emoji, or undefined outside sous-chef mode. */
+export function getSousChefEmoji(
+	config: PappardelleConfig | null,
+): string | undefined {
+	if (config?.sous_chef?.enabled !== true) return undefined;
+	return (
+		config.sous_chef.emoji ?? config.default_emoji ?? DEFAULT_SOUS_CHEF_EMOJI
+	);
+}
+
 /**
  * The emoji left of main's row: the sous-chef's in sous-chef mode, otherwise
  * what a row with no profile gets.
@@ -2294,11 +2304,7 @@ export function getMainEmoji(
 	config: PappardelleConfig | null,
 ): string | undefined {
 	if (!config) return undefined;
-	if (config.sous_chef?.enabled === true)
-		return (
-			config.sous_chef.emoji ?? config.default_emoji ?? DEFAULT_SOUS_CHEF_EMOJI
-		);
-	return getProfileEmoji(undefined, config);
+	return getSousChefEmoji(config) ?? getProfileEmoji(undefined, config);
 }
 
 /**

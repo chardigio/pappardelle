@@ -2806,7 +2806,7 @@ function rexLayoutSession(init: {
 			return outcome;
 		},
 
-		async bindGlobalKeys(bindings, sousChefEmoji) {
+		async bindGlobalKeys(bindings, labels) {
 			if (bindings.some(b => b.key !== null)) sessionKeysTouched = true;
 			const outcome = await bindRexSessionKeys(
 				sessionId,
@@ -2818,7 +2818,9 @@ function rexLayoutSession(init: {
 					cwd: process.cwd(),
 					dbPath: stateDbPath(),
 					railBlockId,
-					...(sousChefEmoji === undefined ? {} : {sousChefEmoji}),
+					...(labels?.sousChefEmoji === undefined
+						? {}
+						: {sousChefEmoji: labels.sousChefEmoji}),
 				},
 			);
 			if (outcome.kind === 'cleared') sessionKeysTouched = false;

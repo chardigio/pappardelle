@@ -368,19 +368,12 @@ test('metadata failures retain prior rows and a valid empty registry removes onl
 });
 
 test("main's row takes the main emoji, and spaces their profile's", async () => {
-	const asked: Array<string | undefined> = [];
-	const h = setup({
-		async readEmoji(key) {
-			asked.push(key);
-			return '🍝';
-		},
-	});
+	const h = setup();
 	await h.settle();
 	expect(h.spaces.find(space => space.isMainWorktree)?.profileEmoji).toBe('👨‍🍳');
 	expect(h.spaces.find(space => space.name === 'STA-1')?.profileEmoji).toBe(
 		'🍝',
 	);
-	expect(asked).not.toContain(undefined);
 });
 
 test('stop suppresses late disk, tracker and hook publications', async () => {

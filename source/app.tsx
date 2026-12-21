@@ -103,6 +103,7 @@ import {
 	sousChefLaunch,
 	SOUS_CHEF_NAME,
 	getMainEmoji,
+	getSousChefEmoji,
 	getBeadsPrefixes,
 	loadBeadsIssuePrefix,
 	readBeadsIssuePrefix,
@@ -1075,7 +1076,7 @@ export default function App({
 						}),
 					},
 				],
-				sousChefLaunch(configMemo) ? getMainEmoji(configMemo) : undefined,
+				{sousChefEmoji: getSousChefEmoji(configMemo)},
 			);
 			return;
 		}

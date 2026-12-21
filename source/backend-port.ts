@@ -496,12 +496,12 @@ export type LayoutSession = {
 	/**
 	 * Bind a batch of session-scoped global keys in one operation. When present,
 	 * the TUI calls this instead of `bindSousChefKey` with the full set of keys.
-	 * `sousChefEmoji` is set only in sous-chef mode, for the host's own labels
-	 * of main.
+	 * `labels.sousChefEmoji` is set only in sous-chef mode, for the host's own
+	 * labels of main.
 	 */
 	bindGlobalKeys?(
 		bindings: readonly GlobalKeyBinding[],
-		sousChefEmoji?: string,
+		labels?: {sousChefEmoji?: string},
 	): Promise<BindOutcome>;
 	/** Hands a file dropped on the rail to the pane the pointer was over. */
 	routeDrops(renderer: CliRenderer): void;
