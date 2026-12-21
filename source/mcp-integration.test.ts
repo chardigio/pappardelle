@@ -161,32 +161,35 @@ test('spaces_list answers from the CLI in a configured repo', async () => {
 	).toStrictEqual([['STE-1', 'agent-project-STE-1']]);
 });
 
-test('a space that marks itself a line cook is told so by its next session', async () => {
+test('a space that marks itself a station chef is told so by its next session', async () => {
 	const f = fixture();
 	prepareSpace(f, 'KEY-1');
 	const space = {PAPPARDELLE_SPACE: 'KEY-1'};
 
 	const first = await connect(f, space);
-	expect(first.getInstructions() ?? '').not.toMatch(/line cook/);
-	const marked = await first.callTool({name: 'space_line_cook', arguments: {}});
+	expect(first.getInstructions() ?? '').not.toMatch(/station chef/);
+	const marked = await first.callTool({
+		name: 'space_station_chef',
+		arguments: {},
+	});
 	expect(marked.isError, text(marked)).toBeFalsy();
-	expect(text(marked)).toBe('KEY-1 is now a line cook');
+	expect(text(marked)).toBe('KEY-1 is now a station chef');
 	const again = await first.callTool({
-		name: 'space_line_cook',
+		name: 'space_station_chef',
 		arguments: {key: 'KEY-1'},
 	});
-	expect(text(again)).toBe('KEY-1 is already a line cook');
+	expect(text(again)).toBe('KEY-1 is already a station chef');
 	await first.close();
 
 	// Its session carries the space's environment, so this server wakes it.
 	const next = await connect(f, space);
 	expect(next.getInstructions()).toContain(
-		'You are a line cook: follow /line-cook.',
+		'You are a station chef: follow /station-chef.',
 	);
 	expect(next.getInstructions()).toContain('Pappardelle wakes you');
 });
 
-test('a child space is told to report to its parent, and can never be a line cook', async () => {
+test('a child space is told to report to its parent, and can never be a station chef', async () => {
 	const f = fixture();
 	prepareSpace(f, 'KEY-1');
 	prepareSpace(f, 'KEY-2');
@@ -205,20 +208,20 @@ test('a child space is told to report to its parent, and can never be a line coo
 	expect(instructions).not.toContain('sous-chef');
 
 	const refused = await child.callTool({
-		name: 'space_line_cook',
+		name: 'space_station_chef',
 		arguments: {},
 	});
 	expect(refused.isError).toBe(true);
 	expect(text(refused)).toMatch(
-		/KEY-2 is a child space, and a child space can't be a line cook/,
+		/KEY-2 is a child space, and a child space can't be a station chef/,
 	);
 	const other = await child.callTool({
-		name: 'space_line_cook',
+		name: 'space_station_chef',
 		arguments: {key: 'KEY-1'},
 	});
 	expect(other.isError).toBe(true);
-	expect(text(other)).toMatch(/A space marks only itself a line cook/);
-	expect(daos.spaceState.read('KEY-1')?.lineCook).toBe(undefined);
+	expect(text(other)).toMatch(/A space marks only itself a station chef/);
+	expect(daos.spaceState.read('KEY-1')?.stationChef).toBe(undefined);
 });
 
 test('with no PAPPARDELLE_SPACE, the worktree path names the space for the server and the CLI', async () => {

@@ -2474,7 +2474,7 @@ export default function App({
 							...(pending.type === 'issue'
 								? {issueKey: pending.name, parent: null}
 								: {issueKey: null, parent: null}),
-							lineCook: false,
+							stationChef: false,
 							sousChefEnabled:
 								load.kind === 'valid' &&
 								load.config.sous_chef?.enabled === true,

@@ -197,7 +197,7 @@ function statusOf(info: ProgramStatusInfo | null): SpaceStatus | null {
 /**
  * What a space is to the others, and the prompt that role launches its agent
  * on: the agent profile an open is about to launch, else the space's own.
- * Only main's role and a line cook's prompt depend on the config; an invalid
+ * Only main's role and a station chef's prompt depend on the config; an invalid
  * one holds the prompt back, as it does the launch.
  */
 async function roleOf(
@@ -206,9 +206,9 @@ async function roleOf(
 	parent: string | null,
 	readConfig: () => Promise<ConfigLoad>,
 ): Promise<Pick<SpaceRecord, 'role' | 'launchPrompt'>> {
-	const marks = {lineCook: state?.lineCook === true, parent};
+	const marks = {stationChef: state?.stationChef === true, parent};
 	const load =
-		key === MAIN_WORKTREE_KEY || marks.lineCook
+		key === MAIN_WORKTREE_KEY || marks.stationChef
 			? await readConfig()
 			: undefined;
 	const config = load?.kind === 'valid' ? load.config : null;

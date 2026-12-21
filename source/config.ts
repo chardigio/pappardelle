@@ -400,9 +400,9 @@ export interface SousChefConfig {
 	key?: string | false;
 }
 
-export interface LineCookConfig {
+export interface StationChefConfig {
 	/**
-	 * The agent profile a line cook's agent launches with. Absent or '' ⇒ the
+	 * The agent profile a station chef's agent launches with. Absent or '' ⇒ the
 	 * one the space's workspace profile resolves to.
 	 */
 	agent_profile?: string;
@@ -451,7 +451,7 @@ export interface PappardelleConfig {
 	 */
 	auto_remove_when_done?: boolean;
 	sous_chef?: SousChefConfig;
-	line_cook?: LineCookConfig;
+	station_chef?: StationChefConfig;
 	/**
 	 * How spaces are reported to the TUI's terminal, and which can make it
 	 * notify. Absent ⇒ DEFAULT_STATUS_NOTIFICATIONS.
@@ -1683,7 +1683,7 @@ export const SOUS_CHEF_NAME = 'sous-chef';
 /** The user's own instructions for the sous-chef, at the main checkout's root. */
 export const SOUS_CHEF_FILE = 'SOUS-CHEF.md';
 
-const LINE_COOK_SKILL = 'line-cook';
+const STATION_CHEF_SKILL = 'station-chef';
 
 export type SousChefLaunch = {sousChef: true; prompt?: string};
 
@@ -1746,12 +1746,12 @@ export function sousChefLaunch(
 }
 
 /**
- * How a line cook's agent launches: with the skill as its first prompt, so
+ * How a station chef's agent launches: with the skill as its first prompt, so
  * every launch picks its epic up from the brief. Its session keeps the space
  * key as its name, which its children address it by.
  */
-export function lineCookLaunch(agentProfile: SkillAgent): {prompt?: string} {
-	return skillPrompt(LINE_COOK_SKILL, agentProfile);
+export function stationChefLaunch(agentProfile: SkillAgent): {prompt?: string} {
+	return skillPrompt(STATION_CHEF_SKILL, agentProfile);
 }
 
 /** What a space's role adds to its agent's launch. */
@@ -1761,7 +1761,7 @@ export function roleLaunch(
 	agentProfile: SkillAgent,
 ): Partial<SousChefLaunch> {
 	if (role === 'sous-chef') return sousChefLaunch(config, agentProfile) ?? {};
-	if (role === 'line-cook') return lineCookLaunch(agentProfile);
+	if (role === 'station-chef') return stationChefLaunch(agentProfile);
 	return {};
 }
 
@@ -1973,7 +1973,7 @@ export const DEFAULT_RESOLVED_AGENT_PROFILE: ResolvedAgentProfile =
 
 /**
  * Resolve which agent profile a workspace profile's spaces run, the main
- * space and line cooks aside (see spaceAgentProfileName).
+ * space and station chefs aside (see spaceAgentProfileName).
  *
  * Name resolution follows the launch-field convention: the matched profile's
  * `agent_profile` → top-level `agent_profile` → `'claude'`, where the profile layer wins on
@@ -2037,7 +2037,7 @@ export function getNamedAgentProfile(
 type ConfiguredInputs = {
 	issueTitle?: string;
 	profile?: string;
-	lineCook?: boolean;
+	stationChef?: boolean;
 };
 
 /**
@@ -2053,7 +2053,7 @@ export function getSpaceAgentProfile(
 		lastRun: state?.agentProfile?.name,
 		issueTitle: state?.issueTitle,
 		profile: state?.profile,
-		lineCook: state?.lineCook,
+		stationChef: state?.stationChef,
 	}).profile;
 }
 
@@ -2115,14 +2115,14 @@ export function resolveAgentProfileName(
 
 /**
  * The agent profile a space launches with: the main space runs the
- * sous-chef's own while sous-chef mode is on and names one, a line cook the
- * line cooks' own when config names one, and every other space the one its
+ * sous-chef's own while sous-chef mode is on and names one, a station chef the
+ * station chefs' own when config names one, and every other space the one its
  * workspace profile resolves to.
  */
 export function spaceAgentProfileName(
 	config: PappardelleConfig,
 	key: string,
-	{issueTitle, profile, lineCook}: ConfiguredInputs = {},
+	{issueTitle, profile, stationChef}: ConfiguredInputs = {},
 ): string {
 	const sousChef = config.sous_chef;
 	if (
@@ -2132,8 +2132,8 @@ export function spaceAgentProfileName(
 	) {
 		return sousChef.agent_profile;
 	}
-	if (lineCook && config.line_cook?.agent_profile) {
-		return config.line_cook.agent_profile;
+	if (stationChef && config.station_chef?.agent_profile) {
+		return config.station_chef.agent_profile;
 	}
 	return resolveAgentProfileName(config, issueTitle, profile);
 }

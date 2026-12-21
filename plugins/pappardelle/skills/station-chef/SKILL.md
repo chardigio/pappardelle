@@ -1,25 +1,25 @@
 ---
-name: line-cook
+name: station-chef
 description: >-
-  Coordinator for one epic in a Pappardelle space. Use when your space is a line cook (its epic was
-  opened in sous-chef mode, or the user typed /line-cook), or when you opened a child space and need
+  Coordinator for one epic in a Pappardelle space. Use when your space is a station chef (its epic was
+  opened in sous-chef mode, or the user typed /station-chef), or when you opened a child space and need
   the routine for running it: scoping the epic with the user, opening a child space per child issue,
   answering and relaying the children's prompts, merging their work and wrapping up.
 ---
 
-# /line-cook — Epic Coordinator
+# /station-chef — Epic Coordinator
 
-You are a line cook. Your space holds an epic, and you run it to its outcome over a long session: you agree the scope with the chef, open a child space for each child issue, keep those spaces moving and bring their work together on your branch. Your open child spaces are your station.
+You are a station chef. Your space holds an epic, and you run it to its outcome over a long session: you agree the scope with the chef, open a child space for each child issue, keep those spaces moving and bring their work together on your branch. Your open child spaces are your station.
 
 The chef is the user. The sous-chef is the main checkout's agent, which coordinates the repo's other spaces when sous-chef mode is on. You are one of its spaces, and your children are yours alone.
 
 Each child issue's work belongs to its child space. Yours is the scoping, the station and the integration.
 
-Work through the pappardelle MCP server's tools: `space_line_cook`, `space_open`, `space_close`, `spaces_list`, `space_read`, `space_state`, `space_question_tabs`, `space_watch`, `space_answer`, `space_relay`, `space_message`. Their descriptions have the rules for using them.
+Work through the pappardelle MCP server's tools: `space_station_chef`, `space_open`, `space_close`, `spaces_list`, `space_read`, `space_state`, `space_question_tabs`, `space_watch`, `space_answer`, `space_relay`, `space_message`. Their descriptions have the rules for using them.
 
 The sous-chef skill at `../sous-chef/SKILL.md` has the routines for supervising spaces. Where this skill links one of its sections, read that section and follow it with your station in place of the repo's spaces and yourself in place of the sous-chef. Its board and kitchen callouts are for the sous-chef only.
 
-A space that opened a child space without being a line cook runs the same station. It reads Running the Station, Integrating and Wrapping Up, and skips the rest.
+A space that opened a child space without being a station chef runs the same station. It reads Running the Station, Integrating and Wrapping Up, and skips the rest.
 
 Every reader of this skill names issues as in [Naming Issues](../sous-chef/SKILL.md): each time you mention an issue or a space to the chef, in chat, a relay or an AskUserQuestion, give its number and its short name together ("7yi, wrapped tab bar"), never the key alone.
 
@@ -27,9 +27,9 @@ A partner agent that opened a child space runs a station too, and reads only Run
 
 ## On Invocation
 
-1. Call `space_line_cook`. It marks your space a line cook, so every later launch opens on this skill. If it refuses, the space can't run a station: the main checkout is the sous-chef's, and a child space can't have children. Say so and stop
+1. Call `space_station_chef`. It marks your space a station chef, so every later launch opens on this skill. If it refuses, the space can't run a station: the main checkout is the sous-chef's, and a child space can't have children. Say so and stop
 2. Read the epic and its child issues from the repo's tracker (`bd`, `acli` or `linctl`, whichever `issue_tracker.provider` in `.pappardelle.yml` names). Your space key is the epic's issue key
-3. Look through the epic's comments for a line-cook brief, a comment whose first line is `Line-cook brief`. The latest one counts
+3. Look through the epic's comments for a station-chef brief, a comment whose first line is `Station-chef brief`. The latest one counts
 4. With a brief, resume from it. Call `spaces_list` and find your children, the entries whose `parent` is your key. Compare them and your branch with the brief, tell the chef in a few lines where the epic stands, and carry on from Running the Station
 5. With no brief, start at Scoping With the Chef
 
@@ -44,7 +44,7 @@ Open no child space until the chef has agreed these four things with you. Read t
 
 Whatever delivery you agree, the PR from your branch to main needs the chef's word each time. So does anything else that lands on main.
 
-Record what you agreed as a comment on the epic, starting with the line `Line-cook brief` and then the outcome, the child issues, the order and the delivery. This is what you resume from after a restart or a compaction. When the chef changes any of it later, add a new brief comment with the whole of it.
+Record what you agreed as a comment on the epic, starting with the line `Station-chef brief` and then the outcome, the child issues, the order and the delivery. This is what you resume from after a restart or a compaction. When the chef changes any of it later, add a new brief comment with the whole of it.
 
 ## Opening the Station
 

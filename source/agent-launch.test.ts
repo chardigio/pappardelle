@@ -178,7 +178,7 @@ const NEVER_RAN: StoredLaunch = {
 	profile: undefined,
 	lastRun: {kind: 'none'},
 	sessionId: () => undefined,
-	lineCook: false,
+	stationChef: false,
 	parent: null,
 };
 
@@ -290,7 +290,7 @@ function launchOf(
 	return launch.agent.launch;
 }
 
-test('a launch says what its space is: the sous-chef, a line cook, a child of its parent, or a worker', () => {
+test('a launch says what its space is: the sous-chef, a station chef, a child of its parent, or a worker', () => {
 	const sousChefMode = {sous_chef: {enabled: true}};
 	expect(launchOf(MAIN_WORKTREE_KEY, {}, sousChefMode)).toStrictEqual({
 		rules: false,
@@ -298,10 +298,10 @@ test('a launch says what its space is: the sous-chef, a line cook, a child of it
 		sousChef: true,
 		prompt: '/sous-chef',
 	});
-	expect(launchOf('K-1', {lineCook: true}, sousChefMode)).toStrictEqual({
+	expect(launchOf('K-1', {stationChef: true}, sousChefMode)).toStrictEqual({
 		rules: false,
-		role: 'line-cook',
-		prompt: '/line-cook K-1',
+		role: 'station-chef',
+		prompt: '/station-chef K-1',
 	});
 	expect(launchOf('K-2', {parent: 'K-1'}, sousChefMode)).toStrictEqual({
 		rules: false,
@@ -314,23 +314,23 @@ test('a launch says what its space is: the sous-chef, a line cook, a child of it
 	});
 });
 
-test("a line cook's prompt takes its agent's skill prefix, and an agent that takes no first prompt gets none", () => {
+test("a station chef's prompt takes its agent's skill prefix, and an agent that takes no first prompt gets none", () => {
 	const on = (command: string) =>
 		launchOf(
 			'K-1',
-			{lineCook: true},
+			{stationChef: true},
 			{agent_profile: 'a', agent_profiles: {a: {command}}},
 		)?.prompt;
-	expect(on('codex')).toBe('$line-cook K-1');
+	expect(on('codex')).toBe('$station-chef K-1');
 	expect(on('pi')).toBe(undefined);
 });
 
-test('a line cook that never ran launches on line_cook.agent_profile, and one that ran keeps its own', () => {
+test('a station chef that never ran launches on station_chef.agent_profile, and one that ran keeps its own', () => {
 	const load = {
 		kind: 'valid',
 		config: testConfig({
 			agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
-			line_cook: {agent_profile: 'codex'},
+			station_chef: {agent_profile: 'codex'},
 		}),
 	} as const;
 	const agentOf = (stored: Partial<StoredLaunch>) => {
@@ -342,20 +342,21 @@ test('a line cook that never ran launches on line_cook.agent_profile, and one th
 		return {profile: launch.agent.profile.name, ...launch.agent.launch};
 	};
 
-	expect(agentOf({lineCook: true})).toMatchObject({
+	expect(agentOf({stationChef: true})).toMatchObject({
 		profile: 'codex',
-		prompt: '$line-cook K-1',
+		prompt: '$station-chef K-1',
 	});
 	expect(agentOf({}).profile).toBe('claude');
 	expect(
-		agentOf({lineCook: true, lastRun: {kind: 'last-run', name: 'pi'}}).profile,
+		agentOf({stationChef: true, lastRun: {kind: 'last-run', name: 'pi'}})
+			.profile,
 	).toBe('pi');
 });
 
-// Claude's --name is what SendMessage addresses, so a line cook keeps its key
+// Claude's --name is what SendMessage addresses, so a station chef keeps its key
 // for its children to report to. Its prompt names its issue as idow's launch
 // does (start-agent-session.sh).
-test('a line cook launches on its skill and its key, under its own key, a resumed launch too', async () => {
+test('a station chef launches on its skill and its key, under its own key, a resumed launch too', async () => {
 	setTestEnv(
 		'PAPPARDELLE_CLAUDE_CONFIG_PATH',
 		path.join(tempDir('claude-'), 'claude.json'),
@@ -365,20 +366,20 @@ test('a line cook launches on its skill and its key, under its own key, a resume
 		'K-1',
 		undefined,
 		{kind: 'valid', config: testConfig()},
-		{...NEVER_RAN, sessionId: () => 'sess-1', lineCook: true},
+		{...NEVER_RAN, sessionId: () => 'sess-1', stationChef: true},
 	);
 	const {agent} = spaceStartPolicies(SPACE, launch, tempDir('wt-'), deps);
 
 	const prepared = agent.kind === 'start' ? await agent.prepare() : undefined;
 
 	expect(prepared?.kind === 'prepared' && prepared.launch.command).toBe(
-		"claude --name K-1 --resume sess-1 '/line-cook K-1' || { printf '\\033[A\\033[2K'; false; } || claude --name K-1 '/line-cook K-1'",
+		"claude --name K-1 --resume sess-1 '/station-chef K-1' || { printf '\\033[A\\033[2K'; false; } || claude --name K-1 '/station-chef K-1'",
 	);
 });
 
-test('what the stores remember of a launch includes the line-cook mark and the parent, while that parent is open', async () => {
+test('what the stores remember of a launch includes the station-chef mark and the parent, while that parent is open', async () => {
 	const state = await testState({spaces: ['K-1', 'K-2']});
-	await state.daos.spaceState.write('K-1', {lineCook: true});
+	await state.daos.spaceState.write('K-1', {stationChef: true});
 	await state.daos.spaceParents.record({
 		key: 'K-2',
 		parent: 'K-1',
@@ -387,11 +388,11 @@ test('what the stores remember of a launch includes the line-cook mark and the p
 	});
 
 	expect(storedLaunchOf('K-1', state.daos)).toMatchObject({
-		lineCook: true,
+		stationChef: true,
 		parent: null,
 	});
 	expect(storedLaunchOf('K-2', state.daos)).toMatchObject({
-		lineCook: false,
+		stationChef: false,
 		parent: 'K-1',
 	});
 
@@ -431,9 +432,9 @@ test("a child's agy rules send its reports to its parent, never the sous-chef", 
 	expect(rules).not.toContain('sous-chef');
 });
 
-test("a line cook's agy rules point it at its skill, and to the sous-chef only when sous-chef mode is on", async () => {
-	expect(await agyRules({rules: true, role: 'line-cook'})).toContain(
-		'You are a line cook: follow /line-cook. When sous-chef mode is on: Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
+test("a station chef's agy rules point it at its skill, and to the sous-chef only when sous-chef mode is on", async () => {
+	expect(await agyRules({rules: true, role: 'station-chef'})).toContain(
+		'You are a station chef: follow /station-chef. When sous-chef mode is on: Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
 	);
 });
 

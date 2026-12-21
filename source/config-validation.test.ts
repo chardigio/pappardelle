@@ -1669,36 +1669,36 @@ test('validateConfig rejects a non-boolean sous_chef.enabled', () => {
 	);
 });
 
-const withLineCook = (lineCook: unknown) => ({
+const withStationChef = (stationChef: unknown) => ({
 	version: 1,
 	profiles: {test: {display_name: 'Test'}},
 	agent_profiles: {neon: {command: 'agy'}},
-	line_cook: lineCook,
+	station_chef: stationChef,
 });
 
-test('validateConfig accepts a line_cook.agent_profile that names an agent profile, claude or none', () => {
-	for (const lineCook of [
+test('validateConfig accepts a station_chef.agent_profile that names an agent profile, claude or none', () => {
+	for (const stationChef of [
 		{agent_profile: 'neon'},
 		{agent_profile: 'claude'},
 		{agent_profile: ''},
 		{},
 	])
-		expect(() => validateConfig(withLineCook(lineCook))).not.toThrow();
+		expect(() => validateConfig(withStationChef(stationChef))).not.toThrow();
 });
 
-test('validateConfig rejects a line_cook.agent_profile that agent_profiles does not define', () => {
-	expect(validationError(withLineCook({agent_profile: 'opus'}))).toContain(
-		'line_cook.agent_profile: agent profile "opus" not found in agent_profiles',
+test('validateConfig rejects a station_chef.agent_profile that agent_profiles does not define', () => {
+	expect(validationError(withStationChef({agent_profile: 'opus'}))).toContain(
+		'station_chef.agent_profile: agent profile "opus" not found in agent_profiles',
 	);
-	expect(validationError(withLineCook({agent_profile: 7}))).toContain(
-		'line_cook.agent_profile: must be a string',
+	expect(validationError(withStationChef({agent_profile: 7}))).toContain(
+		'station_chef.agent_profile: must be a string',
 	);
 });
 
 for (const value of [true, 'neon', ['neon']]) {
-	test(`validateConfig rejects line_cook ${JSON.stringify(value)}`, () => {
-		expect(validationError(withLineCook(value))).toContain(
-			'line_cook: must be a map (agent_profile)',
+	test(`validateConfig rejects station_chef ${JSON.stringify(value)}`, () => {
+		expect(validationError(withStationChef(value))).toContain(
+			'station_chef: must be a map (agent_profile)',
 		);
 	});
 }

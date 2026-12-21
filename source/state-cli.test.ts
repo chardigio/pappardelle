@@ -266,7 +266,7 @@ test("prepare-space --partner-parent records the space as the partner agent's ch
 	expect(registry.openSpaces()).toStrictEqual(['STA-1']);
 });
 
-test('prepare-space --line-cook marks the space a line cook, and a later run without it leaves the mark', async () => {
+test('prepare-space --station-chef marks the space a station chef, and a later run without it leaves the mark', async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');
 	const prepare = (...flags: string[]) => prepareSta1(home, ...flags);
@@ -275,12 +275,12 @@ test('prepare-space --line-cook marks the space a line cook, and a later run wit
 	} = await testState({stateDir});
 	const unmarked = prepare('--title=Epic');
 	expect(unmarked.status, `stderr: ${unmarked.stderr}`).toBe(0);
-	expect(spaceState.read('STA-1')?.lineCook).toBeUndefined();
-	const marked = prepare('--line-cook');
+	expect(spaceState.read('STA-1')?.stationChef).toBeUndefined();
+	const marked = prepare('--station-chef');
 	expect(marked.status, `stderr: ${marked.stderr}`).toBe(0);
-	expect(spaceState.read('STA-1')?.lineCook).toBe(true);
+	expect(spaceState.read('STA-1')?.stationChef).toBe(true);
 	expect(prepare('--title=Epic').status).toBe(0);
-	expect(spaceState.read('STA-1')?.lineCook).toBe(true);
+	expect(spaceState.read('STA-1')?.stationChef).toBe(true);
 });
 
 test("launch-agent records the agent profile a space's agent session starts with", async () => {
@@ -527,13 +527,13 @@ test('resume-agent-profile names the agent profile an existing space relaunches 
 	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
 });
 
-test('resume-agent-profile names line_cook.agent_profile for a line cook, marked in the store or by this open', async () => {
+test('resume-agent-profile names station_chef.agent_profile for a station chef, marked in the store or by this open', async () => {
 	const {spaceState, resume} = await resumeAgentProfileCli(
-		`${RESUME_CONFIG}line_cook:\n  agent_profile: opus\n`,
+		`${RESUME_CONFIG}station_chef:\n  agent_profile: opus\n`,
 	);
-	await spaceState.write('STA-1', {lineCook: true});
+	await spaceState.write('STA-1', {stationChef: true});
 	await spaceState.write('STA-2', {
-		lineCook: true,
+		stationChef: true,
 		agentProfile: {name: 'codex', isClaude: false},
 	});
 
@@ -544,7 +544,7 @@ test('resume-agent-profile names line_cook.agent_profile for a line cook, marked
 		name: 'codex',
 	});
 	expect(resume('STA-3')).toStrictEqual({kind: 'configured', name: 'codex'});
-	expect(resume('--line-cook', 'STA-3')).toStrictEqual({
+	expect(resume('--station-chef', 'STA-3')).toStrictEqual({
 		kind: 'configured',
 		name: 'opus',
 	});

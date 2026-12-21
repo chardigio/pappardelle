@@ -164,7 +164,7 @@ A partner has no number: call it by its name ("trotbot"). Every space tool takes
 - `space_watch` covers the running partners. Relay a partner's prompt or question as in Relaying a Space's Question
 - Never nudge a partner for sitting idle: idle is where it waits for its next message
 - Never close a partner with `space_close`, which refuses one. Taking a partner out is Removing a Partner, on the chef's word. `space_open` with a partner's name only starts a `launched` partner that isn't running. An `attached` partner runs outside Pappardelle: say it's down and leave it to the chef
-- A partner opens spaces of its own with `space_open` for task-level work. They are spaces like any other on the board, unless it opened them as its child spaces: those are the partner's to answer (Line Cooks and Child Spaces)
+- A partner opens spaces of its own with `space_open` for task-level work. They are spaces like any other on the board, unless it opened them as its child spaces: those are the partner's to answer (Station Chefs and Child Spaces)
 
 ### Adding a Partner
 
@@ -271,9 +271,9 @@ The chef may answer a space's prompt or question in the space itself instead of 
 - Before every `space_answer` on the chef's word, call `space_state` and check the same prompt or question is still up. If it's gone, the chef answered it in the space: say so and send nothing. If a new one is up, relay that instead of answering it with the old answer
 - An answer from the chef in chat that names no space goes to the open relay it fits. If more than one fits, ask which
 
-## Line Cooks and Child Spaces
+## Station Chefs and Child Spaces
 
-A space can run a station of its own. A parent space opens a child space for each child issue of its issue, each on a branch that starts from the parent's, and supervises them itself. An epic's space does this as a line cook: its agent runs /line-cook, agrees the scope with the chef, opens the child spaces and merges their work into its branch. In `spaces_list` a child's `parent` is its parent's key, and the rail lists it in a tree under the parent.
+A space can run a station of its own. A parent space opens a child space for each child issue of its issue, each on a branch that starts from the parent's, and supervises them itself. An epic's space does this as a station chef: its agent runs /station-chef, agrees the scope with the chef, opens the child spaces and merges their work into its branch. In `spaces_list` a child's `parent` is its parent's key, and the rail lists it in a tree under the parent.
 
 A partner agent can be a parent too. Its children take any issue, start from the default branch and ship their own PRs, and `parent` is the partner's name. A partner is never closed, so its children never fall to you.
 
@@ -293,15 +293,15 @@ The chef may give an issue key, a bare number, a Linear issue URL, or a descript
 
 - Key not on the board: fire a new space with `input` set to the key
 - Key on the board: reopen it with the key and `resume` true. This brings back a space whose session is gone without sending the configured initialization prompt again
-- The key of an epic: nothing extra to pass. On its first open it launches a line cook, whose agent runs /line-cook in that space (Line Cooks and Child Spaces). `line_cook` true does the same for an issue the tracker doesn't report as an epic, or for an epic that had a space before
+- The key of an epic: nothing extra to pass. On its first open it launches a station chef, whose agent runs /station-chef in that space (Station Chefs and Child Spaces). `station_chef` true does the same for an issue the tracker doesn't report as an epic, or for an epic that had a space before
 - A description: `input` set to the chef's words as said, without rewording them, or the description you wrote for work you investigated or planned together (You Run the Pass, You Don't Cook). This files a new issue and opens a space for it
 - `profile` selects a profile configured in `.pappardelle.yml` and combines with `resume`. Use the requested profile's config key, not its display name. Without it, idow selects the profile
-- `agent_profile` launches the space's agent on another agent profile, such as antigravity-neon:high, and the space keeps it for later launches. Without it, an existing space resumes on the agent profile it last ran, even after the config changes; the output says so when that differs from the config. A line cook first opens on the config's `line_cook.agent_profile` when that is set, so pass `agent_profile` to pick a line cook's agent for one open. Take the name from `agent_profiles_list`. It combines with `profile` and `resume`, and isn't applied to an agent that is already running: the output then says so, so tell the chef
+- `agent_profile` launches the space's agent on another agent profile, such as antigravity-neon:high, and the space keeps it for later launches. Without it, an existing space resumes on the agent profile it last ran, even after the config changes; the output says so when that differs from the config. A station chef first opens on the config's `station_chef.agent_profile` when that is set, so pass `agent_profile` to pick a station chef's agent for one open. Take the name from `agent_profiles_list`. It combines with `profile` and `resume`, and isn't applied to an agent that is already running: the output then says so, so tell the chef
 - `parent` opens the issue as a child space of that space. Opening children is the parent's job, so pass it only when the chef asks you to
 - `resume` false overrides automatic resume and sends the initialization prompt when the agent session starts. Use it only when the chef asks for a fresh start with the init prompt
 - Bare issue numbers use the selected profile's team prefix when configured, otherwise the repo's team prefix. Prefer the full issue key when its prefix is already known
 
-After it succeeds, refresh the board with `spaces_list` and call it with the full key: "STA-712, billing export, fired, on the board." "STA-696, USB protocol, back on the line." "STA-700, billing epic, fired as a line cook." For a description, take the new key from the `Workspace STA-713 is ready!` line in the output, never from the board: "New issue filed, STA-713, fix the auth bug, space open."
+After it succeeds, refresh the board with `spaces_list` and call it with the full key: "STA-712, billing export, fired, on the board." "STA-696, USB protocol, back on the line." "STA-700, billing epic, fired as a station chef." For a description, take the new key from the `Workspace STA-713 is ready!` line in the output, never from the board: "New issue filed, STA-713, fix the auth bug, space open."
 
 A failure means setup or registration failed; report the diagnostic. If it says setup completed but registration failed, the workspace may already exist even though it is missing from the board. Do not claim success. Never rerun a description: the issue may already be filed, and a rerun files a duplicate.
 

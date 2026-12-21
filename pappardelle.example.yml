@@ -135,10 +135,10 @@ team_prefix: ENG
 #   agent_profile: claude   # Default: the top-level agent_profile
 #   key: M-s                # Jumps to the sous-chef. false or '' turns it off
 
-# The agent profile a line cook (a space whose agent coordinates an epic
+# The agent profile a station chef (a space whose agent coordinates an epic
 # through child spaces) launches with. An agent profile picked for one open
 # wins over it, and a space that already ran keeps the one it last ran.
-# line_cook:
+# station_chef:
 #   agent_profile: claude   # Default: the space's usual agent profile
 
 # How spaces show in the terminal Pappardelle runs in (OSC 7501 program

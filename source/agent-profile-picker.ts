@@ -47,7 +47,7 @@ export function agentProfileRequest(
 /**
  * The picks after `name` was chosen on the row `key`. A name is kept even
  * when it is the profile's own agent profile: the space may launch on another
- * by itself (the one it last ran, a line cook's), and a pick is what moves it.
+ * by itself (the one it last ran, a station chef's), and a pick is what moves it.
  */
 export function withAgentProfilePick(
 	picks: Record<string, string>,

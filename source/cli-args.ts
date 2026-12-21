@@ -6,7 +6,7 @@ export const CLI_HELP = `
     $ pappardelle highlight <issue-key> [--focus]
     $ pappardelle send <issue-key> [text]
     $ pappardelle close <issue-key> [--yes]
-    $ pappardelle line-cook [issue-key]
+    $ pappardelle station-chef [issue-key]
     $ pappardelle send <issue-key> --keys <key>...
     $ pappardelle spaces [--json]
     $ pappardelle space get [issue-key] [--json] [--field <name>]... [--agent-profile <name>]
@@ -41,8 +41,8 @@ export const CLI_HELP = `
                      Everything after the key is sent as is, flags
                      included. Reads stdin when no text is given
     close <key>      Close a space, same as x in the TUI
-    line-cook [key]  Mark a space a line cook; with no key, the space this
-                     runs in. See pappardelle line-cook --help
+    station-chef [key]  Mark a space a station chef; with no key, the space this
+                     runs in. See pappardelle station-chef --help
     send <key> --keys <key>
                      Press keys (tmux key names such as Escape, S-Tab, C-c,
                      M-Enter, C-Left, F5, PageUp, or one character) in the
@@ -108,7 +108,7 @@ export const CLI_HELP = `
                         parent's issue in the tracker. A space names only
                         itself. Under a partner agent, any issue key or a
                         description opens, from the default branch
-    --line-cook         Mark the space a line cook, whose agent coordinates
+    --station-chef         Mark the space a station chef, whose agent coordinates
                         its issue through child spaces. An epic first opened
                         in sous-chef mode is one without it
     --resume            Skip the initialization prompt when opening a space
@@ -156,7 +156,7 @@ export const SPACE_HELP = `
 
 	space get prints what Pappardelle knows about a space, from its stores:
 	repo, key, phase (starting, open, closing or closed), parent, role (sous-chef,
-	line-cook, child or worker), launchPrompt, title, worktreePath, branch,
+	station-chef, child or worker), launchPrompt, title, worktreePath, branch,
 	profile, agentSessions, tmux (socket, socketFlag, agentSession,
 	companionSession, agentTarget, companionTarget), panes (agent, companion),
 	prNumber, prLinks, pipeline, unresolvedCommentCount, status and
@@ -267,7 +267,7 @@ const flagTypes = {
 	profile: 'string',
 	'agent-profile': 'string',
 	parent: 'string',
-	'line-cook': 'boolean',
+	'station-chef': 'boolean',
 	resume: 'boolean',
 	wait: 'boolean',
 	select: 'boolean',
@@ -461,7 +461,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	};
 }
 
-export const LINE_COOK_USAGE = 'pappardelle line-cook [issue-key]';
+export const STATION_CHEF_USAGE = 'pappardelle station-chef [issue-key]';
 
 const subcommands = {
 	close: {
@@ -482,15 +482,15 @@ const subcommands = {
 	  --yes  Skip the confirmation. Required when not run from a terminal
 `,
 	},
-	'line-cook': {
-		usage: LINE_COOK_USAGE,
+	'station-chef': {
+		usage: STATION_CHEF_USAGE,
 		flags: [],
 		help: `
 	Usage
-	  $ ${LINE_COOK_USAGE}
+	  $ ${STATION_CHEF_USAGE}
 
-	Marks a space a line cook, whose agent coordinates its issue through child
-	spaces: from then on its agent opens on the line-cook skill at every
+	Marks a space a station chef, whose agent coordinates its issue through child
+	spaces: from then on its agent opens on the station-chef skill at every
 	launch. With no key it marks the space it runs in. A space marks only
 	itself; the chef and the sous-chef mark any. The main checkout and a child
 	space can't be one.

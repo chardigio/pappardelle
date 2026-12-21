@@ -2321,7 +2321,7 @@ export function runningAgentProfile(
 		agentProfile: state?.agentProfile,
 		issueTitle,
 		profile: savedSpaceProfile(issueKey),
-		lineCook: state?.lineCook,
+		stationChef: state?.stationChef,
 	});
 }
 

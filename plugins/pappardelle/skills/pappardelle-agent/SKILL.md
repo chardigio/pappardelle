@@ -32,33 +32,33 @@ A space is named `@KEY` (`@STA-696`, `@main`, or `@sous-chef` for main), and eve
 
 If you don't have the tools, either the repo's config doesn't set `workspace_aware_agents: true`, or your agent doesn't have the server: `pappardelle mcp install` adds it to Codex, OpenCode, Antigravity and Pi. Every tool is also a `pappardelle` command. Run them from the repo or any of its worktrees. `pappardelle --help` and `pappardelle companion --help` have the details.
 
-| Tools                        | Command                                                                                                                                         |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `companion_*`                | `pappardelle companion run\|keys\|read\|resize\|close\|list\|width`                                                                             |
-| `spaces_list`                | `pappardelle spaces [--json]`                                                                                                                   |
-| `space_get`                  | `pappardelle space get [KEY] [--json] [--field NAME] [--agent-profile NAME]`, `space list` for `all`                                            |
-| `space_read`                 | `pappardelle read KEY [--turns N] [--json]`                                                                                                     |
-| `space_highlight`            | `pappardelle highlight KEY [--focus]`                                                                                                           |
-| `space_message`              | `pappardelle message KEY --from SENDER`, with the text on stdin                                                                                 |
-| `space_send`                 | `pappardelle send KEY`, with the text on stdin                                                                                                  |
-| `space_press_keys`           | `pappardelle send KEY --keys Escape`                                                                                                            |
-| `space_open`                 | `pappardelle [--resume\|--no-resume] [--wait] [--select] [--profile NAME] [--agent-profile NAME] [--parent KEY] [--line-cook] [--yes] -- INPUT` |
-| `space_line_cook`            | `pappardelle line-cook [KEY]`                                                                                                                   |
-| `agent_profiles_list`        | `pappardelle agent-profile list [--json]`                                                                                                       |
-| `config_check`               | `pappardelle config check [--json]`                                                                                                             |
-| `partner_add`                | `pappardelle partner add <name> --layer local\|project --description=<text> [...]`                                                              |
-| `partner_remove`             | `pappardelle partner remove <name>`                                                                                                             |
-| `space_screen`               | `pappardelle screen KEY [--companion [--pane NAME]] [--lines N]`                                                                                |
-| `space_state`                | `pappardelle state KEY --json`, `--tabs` for `space_question_tabs`                                                                              |
-| `space_wait`                 | `pappardelle wait KEY --until STATE [--timeout S] --json`                                                                                       |
-| `space_watch`                | `pappardelle watch [KEY...] [--until STATE...] [--since CURSOR] --json`                                                                         |
-| `space_answer`               | `pappardelle answer KEY --option N...`, `--text T` or `--keys K`                                                                                |
-| `space_queue`                | `pappardelle queue KEY`, with the text on stdin                                                                                                 |
-| `space_schedule*`            | `pappardelle schedule\|schedules\|unschedule`                                                                                                   |
-| `tui_panes`, `tui_focus_log` | `pappardelle tui panes\|focus-log`                                                                                                              |
-| `space_close`                | `pappardelle close KEY --yes`                                                                                                                   |
-| `tui_restart`                | `pappardelle restart`                                                                                                                           |
-| `link_pr`                    | `pappardelle link-pr URL [--workspace ROOT]`, from the source repository                                                                        |
+| Tools                        | Command                                                                                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `companion_*`                | `pappardelle companion run\|keys\|read\|resize\|close\|list\|width`                                                                                |
+| `spaces_list`                | `pappardelle spaces [--json]`                                                                                                                      |
+| `space_get`                  | `pappardelle space get [KEY] [--json] [--field NAME] [--agent-profile NAME]`, `space list` for `all`                                               |
+| `space_read`                 | `pappardelle read KEY [--turns N] [--json]`                                                                                                        |
+| `space_highlight`            | `pappardelle highlight KEY [--focus]`                                                                                                              |
+| `space_message`              | `pappardelle message KEY --from SENDER`, with the text on stdin                                                                                    |
+| `space_send`                 | `pappardelle send KEY`, with the text on stdin                                                                                                     |
+| `space_press_keys`           | `pappardelle send KEY --keys Escape`                                                                                                               |
+| `space_open`                 | `pappardelle [--resume\|--no-resume] [--wait] [--select] [--profile NAME] [--agent-profile NAME] [--parent KEY] [--station-chef] [--yes] -- INPUT` |
+| `space_station_chef`         | `pappardelle station-chef [KEY]`                                                                                                                   |
+| `agent_profiles_list`        | `pappardelle agent-profile list [--json]`                                                                                                          |
+| `config_check`               | `pappardelle config check [--json]`                                                                                                                |
+| `partner_add`                | `pappardelle partner add <name> --layer local\|project --description=<text> [...]`                                                                 |
+| `partner_remove`             | `pappardelle partner remove <name>`                                                                                                                |
+| `space_screen`               | `pappardelle screen KEY [--companion [--pane NAME]] [--lines N]`                                                                                   |
+| `space_state`                | `pappardelle state KEY --json`, `--tabs` for `space_question_tabs`                                                                                 |
+| `space_wait`                 | `pappardelle wait KEY --until STATE [--timeout S] --json`                                                                                          |
+| `space_watch`                | `pappardelle watch [KEY...] [--until STATE...] [--since CURSOR] --json`                                                                            |
+| `space_answer`               | `pappardelle answer KEY --option N...`, `--text T` or `--keys K`                                                                                   |
+| `space_queue`                | `pappardelle queue KEY`, with the text on stdin                                                                                                    |
+| `space_schedule*`            | `pappardelle schedule\|schedules\|unschedule`                                                                                                      |
+| `tui_panes`, `tui_focus_log` | `pappardelle tui panes\|focus-log`                                                                                                                 |
+| `space_close`                | `pappardelle close KEY --yes`                                                                                                                      |
+| `tui_restart`                | `pappardelle restart`                                                                                                                              |
+| `link_pr`                    | `pappardelle link-pr URL [--workspace ROOT]`, from the source repository                                                                           |
 
 Keep the companion showing your work there too: what a decision depends on before you ask, what to review before you ask for a review, and the app or a test watcher in a split so the user can watch it. Every space starts with main open, running the companion command: check what main and any splits show, and reuse or change an open pane before adding a split. The companion is for showing, not checking: verify with tests, curl, agent-browser or your own shell. The companion is an open terminal sandbox: a quick script that shows what you're building, kitty graphics, a process's output, the terminal app itself to try, or a login or a typed command waiting for the user.
 
@@ -72,7 +72,7 @@ A space can open child spaces and supervise them itself. The spaces a supervisor
 - `space_watch` with no keys covers your station: your open children, or for `main` every space with no open parent
 - A parent can't close while it has open or starting children. Close them first
 - A partner agent opens children under its own name. It has no issue or worktree, so `input` is any issue key or a description, the child's branch starts from the default branch, and the partner stays its supervisor
-- `space_line_cook` marks your space a line cook, the coordinator of an epic, and the line-cook skill has the routine for running a station. With `sous_chef.enabled`, an epic's space is one from its first open
+- `space_station_chef` marks your space a station chef, the coordinator of an epic, and the station-chef skill has the routine for running a station. With `sous_chef.enabled`, an epic's space is one from its first open
 
 ## Supervising another space
 

@@ -139,7 +139,7 @@ export type StoredLaunch = {
 	/** The main space's is never read: it relaunches on its configured agent profile. */
 	lastRun: LastRunLookup;
 	sessionId(agentProfile: string): string | undefined;
-	lineCook: boolean;
+	stationChef: boolean;
 	/** The space it was opened under, while that space is open. */
 	parent: string | null;
 };
@@ -162,7 +162,7 @@ export function storedLaunchOf(
 			profile: undefined,
 			lastRun: {kind: 'none'},
 			sessionId,
-			lineCook: false,
+			stationChef: false,
 			parent: null,
 		};
 	}
@@ -178,7 +178,7 @@ export function storedLaunchOf(
 		profile: state?.profile,
 		lastRun: lastRunAgentProfile(key, stores),
 		sessionId,
-		lineCook: state?.lineCook === true,
+		stationChef: state?.stationChef === true,
 		parent:
 			stations.kind === 'stations' ? parentOf(stations.stations, key) : null,
 	};
@@ -500,7 +500,7 @@ export function reportHeldBack(key: string, because: HeldBackReason): void {
 
 /**
  * What a space's place among the others adds to its launch: the sous-chef and
- * a line cook open on their skill at every launch, and a child's rules name
+ * a station chef open on their skill at every launch, and a child's rules name
  * its parent.
  */
 function stationLaunch(
@@ -592,7 +592,7 @@ export function resolveSpaceLaunch(
 				lastRun: lastRun.kind === 'last-run' ? lastRun.name : undefined,
 				issueTitle: title,
 				profile: stored.profile,
-				lineCook: stored.lineCook,
+				stationChef: stored.stationChef,
 			});
 			const {profile} = resume;
 			return {

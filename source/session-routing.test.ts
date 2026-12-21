@@ -177,13 +177,13 @@ test('buildNewSessionArgs orders --agent-profile the way idow parses it', () => 
 	]);
 });
 
-test('buildNewSessionArgs puts --base then --line-cook after --agent-profile, where idow reads them', () => {
+test('buildNewSessionArgs puts --base then --station-chef after --agent-profile, where idow reads them', () => {
 	expect(
 		buildNewSessionArgs('STA-500', {
 			profileName: 'pappardelle',
 			agentProfileName: 'codex',
 			base: 'sd-epic',
-			lineCook: true,
+			stationChef: true,
 			inputIsIssueKey: true,
 		}),
 	).toStrictEqual([
@@ -193,14 +193,14 @@ test('buildNewSessionArgs puts --base then --line-cook after --agent-profile, wh
 		'codex',
 		'--base',
 		'sd-epic',
-		'--line-cook',
+		'--station-chef',
 		'--issue-key',
 		'STA-500',
 	]);
 	expect(
 		buildNewSessionArgs('STA-500', {base: 'sd-epic', inputIsIssueKey: true}),
 	).toStrictEqual(['--base', 'sd-epic', '--issue-key', 'STA-500']);
-	// idow reads --partner-parent after --line-cook.
+	// idow reads --partner-parent after --station-chef.
 	expect(
 		buildNewSessionArgs('fix auth bug', {
 			agentProfileName: 'codex',

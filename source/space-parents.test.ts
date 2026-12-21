@@ -83,6 +83,8 @@ test("a link stored before a partner agent could be a parent is a space's, on it
 		`INSERT INTO space_parents (repo, key, parent_key, base_branch)
 		VALUES ('repo', 'STA-2', 'STA-1', 'sd-epic')`,
 	);
+	// The migrations that follow rename space_state's line_cook column.
+	raw.run('CREATE TABLE space_state (repo TEXT, key TEXT, line_cook INTEGER)');
 	raw.run('PRAGMA user_version = 19');
 	raw.close();
 

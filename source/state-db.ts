@@ -324,6 +324,7 @@ const MIGRATIONS: string[] = [
 		SELECT repo, key, parent_key, 'space', base_branch FROM space_parents`,
 	'DROP TABLE space_parents',
 	'ALTER TABLE space_parents_rebuilt RENAME TO space_parents',
+	'ALTER TABLE space_state RENAME COLUMN line_cook TO station_chef',
 ];
 
 let defaultPathForTests: string | undefined;

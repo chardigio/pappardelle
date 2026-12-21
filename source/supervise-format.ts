@@ -19,7 +19,7 @@ import type {
 } from './pending-prompt.ts';
 import type {Hold} from './holds.ts';
 import type {
-	LineCookMarkRefusal,
+	StationChefMarkRefusal,
 	OpenRefusal,
 	OrdinaryReason,
 } from './open-space-command.ts';
@@ -394,18 +394,18 @@ export function describeChildRefusal(
 
 const NEW_SPACE = 'The new space';
 
-/** Why `key` may not be a line cook. Null for a space whose issue is not filed yet. */
+/** Why `key` may not be a station chef. Null for a space whose issue is not filed yet. */
 export function describeLeadRefusal(
 	refusal: LeadRefusal,
 	key: string | null,
 ): string {
 	switch (refusal) {
 		case 'main': {
-			return "The main checkout is the sous-chef's, never a line cook";
+			return "The main checkout is the sous-chef's, never a station chef";
 		}
 
 		case 'child': {
-			return `${key ?? NEW_SPACE} is a child space, and a child space can't be a line cook`;
+			return `${key ?? NEW_SPACE} is a child space, and a child space can't be a station chef`;
 		}
 	}
 }
@@ -415,14 +415,14 @@ export function describePartnerAsChild(partner: string): string {
 	return `${partner} is a partner agent, and a partner agent is never a child space`;
 }
 
-/** Why `key` was not marked a line cook. */
-export function describeLineCookMarkRefusal(
-	refusal: LineCookMarkRefusal,
+/** Why `key` was not marked a station chef. */
+export function describeStationChefMarkRefusal(
+	refusal: StationChefMarkRefusal,
 	key: string,
 ): string {
 	switch (refusal) {
 		case 'not-own-space': {
-			return `A space marks only itself a line cook; only the chef or the sous-chef marks ${key}`;
+			return `A space marks only itself a station chef; only the chef or the sous-chef marks ${key}`;
 		}
 
 		case 'no-space': {
@@ -439,10 +439,10 @@ export function describeLineCookMarkRefusal(
 /** Why `key` was not opened. */
 export function describeOpenRefusal(
 	refusal: OpenRefusal,
-	/** Null for a description: only a line-cook or not-own-space refusal names no key. */
+	/** Null for a description: only a station-chef or not-own-space refusal names no key. */
 	key: string | null,
 ): string {
-	if (refusal.kind === 'line-cook')
+	if (refusal.kind === 'station-chef')
 		return describeLeadRefusal(refusal.reason, key);
 	const child = key ?? NEW_SPACE;
 	const {parent, reason} = refusal;
@@ -476,7 +476,7 @@ export function describeOrdinaryOpen(
 		case 'epic-unknown': {
 			return {
 				header: `${key}: epic unknown — see errors`,
-				detail: `Pappardelle couldn't tell whether ${key} is an epic, so it opened as an ordinary space. \`pappardelle line-cook ${key}\` makes it a line cook`,
+				detail: `Pappardelle couldn't tell whether ${key} is an epic, so it opened as an ordinary space. \`pappardelle station-chef ${key}\` makes it a station chef`,
 			};
 		}
 	}
@@ -485,7 +485,7 @@ export function describeOrdinaryOpen(
 /**
  * What `parent` takes on when `child` opens under it. `parentWoken`: the
  * parent's session holds its wake lock, so Pappardelle's notes reach it. Only
- * a line cook's instructions say so, and any space may be a parent.
+ * a station chef's instructions say so, and any space may be a parent.
  */
 export function describeChildOpened({
 	parent,
@@ -500,7 +500,7 @@ export function describeChildOpened({
 	const woken = parentWoken
 		? ` Pappardelle sends ${parent} a note when ${child ?? 'it'} blocks, goes idle or closes, so it runs nothing in the background to watch it.`
 		: '';
-	return `${child ?? NEW_SPACE} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /line-cook have the routine`;
+	return `${child ?? NEW_SPACE} is a child space of ${parent}: ${parent} alone answers its prompts.${woken} The station sections of /station-chef have the routine`;
 }
 
 const supervisorName = (key: string) =>

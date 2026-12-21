@@ -141,23 +141,23 @@ test.each(['herdr', 'herdr-app'])(
 	},
 );
 
-test('--base reaches the new worktree and --line-cook marks the space', async () => {
+test('--base reaches the new worktree and --station-chef marks the space', async () => {
 	const fixture = setup();
 
-	await fixture.run({base: 'sd-epic', lineCook: true});
+	await fixture.run({base: 'sd-epic', stationChef: true});
 
 	const worktreeArgs = fs
 		.readFileSync(fixture.worktreeArgs, 'utf8')
 		.split('\n');
 	expect(worktreeArgs[worktreeArgs.indexOf('--base') + 1]).toBe('sd-epic');
 	const {daos} = await idowState(fixture);
-	expect(daos.spaceState.read('test-abc')?.lineCook).toBe(true);
+	expect(daos.spaceState.read('test-abc')?.stationChef).toBe(true);
 });
 
-// Claude's --name is what SendMessage addresses, so a line cook keeps its key
+// Claude's --name is what SendMessage addresses, so a station chef keeps its key
 // for its children to report to. It picks its epic up from the brief at every
 // launch, so a reopened one is prompted too.
-test('idow launches a line cook on its skill under its own key, a reopened one too', async () => {
+test('idow launches a station chef on its skill under its own key, a reopened one too', async () => {
 	const fixture = setup(false, {realStartAgentSession: true});
 	const tmuxCalls = path.join(fixture.home, 'tmux-calls');
 	recordingTmux(fixture.bin, tmuxCalls);
@@ -170,9 +170,9 @@ test('idow launches a line cook on its skill under its own key, a reopened one t
 		return command;
 	};
 
-	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /line-cook\ test-abc || { printf '\033[A\033[2K'; false; } || claude --model main-model --name test-abc /line-cook\ test-abc`;
+	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /station-chef\ test-abc || { printf '\033[A\033[2K'; false; } || claude --model main-model --name test-abc /station-chef\ test-abc`;
 
-	await fixture.run({lineCook: true});
+	await fixture.run({stationChef: true});
 	expect(launched()).toBe(onItsSkill);
 
 	await fixture.run({open: true});
@@ -181,7 +181,7 @@ test('idow launches a line cook on its skill under its own key, a reopened one t
 
 // The prompt is written for the agent the space's config names, which a real
 // worktree's checkout is what resolves.
-test("idow writes the skill prefix of a line cook's own agent, and leaves an unmarked space on its configured prompt", async () => {
+test("idow writes the skill prefix of a station chef's own agent, and leaves an unmarked space on its configured prompt", async () => {
 	const fixture = setup(true);
 	fs.writeFileSync(
 		path.join(fixture.main, '.pappardelle.local.yml'),
@@ -199,13 +199,13 @@ test("idow writes the skill prefix of a line cook's own agent, and leaves an unm
 	await fixture.run();
 	expect(initCommand()).toBe('$plan');
 
-	await fixture.run({lineCook: true});
-	expect(initCommand()).toBe('$line-cook');
+	await fixture.run({stationChef: true});
+	expect(initCommand()).toBe('$station-chef');
 });
 
 // The open picks the agent before the space records it, so the prompt is
 // written for the one idow launches.
-test('--agent-profile on a line cook writes the skill prefix of the agent profile it launches', async () => {
+test('--agent-profile on a station chef writes the skill prefix of the agent profile it launches', async () => {
 	const launchedOn = async (
 		config: Record<string, unknown>,
 		agentProfile: string,
@@ -215,7 +215,7 @@ test('--agent-profile on a line cook writes the skill prefix of the agent profil
 			path.join(fixture.main, '.pappardelle.local.yml'),
 			stringify({agent_profiles: {codex: {command: 'codex'}}, ...config}),
 		);
-		await fixture.run({lineCook: true, agentProfile});
+		await fixture.run({stationChef: true, agentProfile});
 		const args = fs.readFileSync(fixture.launchArgs, 'utf8').split('\n');
 		return [
 			args[args.indexOf('--agent-command') + 1],
@@ -224,12 +224,15 @@ test('--agent-profile on a line cook writes the skill prefix of the agent profil
 	};
 
 	expect(
-		await launchedOn({line_cook: {agent_profile: 'codex'}}, 'claude'),
-	).toStrictEqual(['claude', '/line-cook']);
-	expect(await launchedOn({}, 'codex')).toStrictEqual(['codex', '$line-cook']);
+		await launchedOn({station_chef: {agent_profile: 'codex'}}, 'claude'),
+	).toStrictEqual(['claude', '/station-chef']);
+	expect(await launchedOn({}, 'codex')).toStrictEqual([
+		'codex',
+		'$station-chef',
+	]);
 });
 
-test("idow writes agy's rules for what the space is: a line cook its skill, a child its parent", async () => {
+test("idow writes agy's rules for what the space is: a station chef its skill, a child its parent", async () => {
 	const fixture = setup();
 	fs.writeFileSync(
 		path.join(fixture.main, '.pappardelle.local.yml'),
@@ -259,8 +262,8 @@ test("idow writes agy's rules for what the space is: a line cook its skill, a ch
 	expect(rules()).toContain('Update `test-par` when blocked');
 	expect(rules()).not.toContain('sous-chef');
 
-	await fixture.run({lineCook: true});
-	expect(rules()).toContain('follow /line-cook');
+	await fixture.run({stationChef: true});
+	expect(rules()).toContain('follow /station-chef');
 });
 
 // The issue a description files has no key until idow creates it, so idow
@@ -392,14 +395,14 @@ test('--agent-profile launches another agent profile, and the space keeps it', a
 	expect(launched()).toStrictEqual({name: 'codex', isClaude: false});
 });
 
-/** An idow fixture whose line cooks launch on codex, with the agent command its last run launched. */
-function lineCookOnCodex() {
+/** An idow fixture whose station chefs launch on codex, with the agent command its last run launched. */
+function stationChefOnCodex() {
 	const fixture = setup();
 	fs.writeFileSync(
 		path.join(fixture.main, '.pappardelle.local.yml'),
 		stringify({
 			agent_profiles: {codex: {command: 'codex'}, pi: {command: 'pi'}},
-			line_cook: {agent_profile: 'codex'},
+			station_chef: {agent_profile: 'codex'},
 		}),
 	);
 	return {
@@ -411,31 +414,31 @@ function lineCookOnCodex() {
 	};
 }
 
-test('a line cook first opens on line_cook.agent_profile and keeps it, and an unmarked space opens on its own', async () => {
-	const lineCook = lineCookOnCodex();
-	await lineCook.fixture.run({lineCook: true});
-	expect(lineCook.agentCommand()).toBe('codex');
-	const {daos} = await idowState(lineCook.fixture);
+test('a station chef first opens on station_chef.agent_profile and keeps it, and an unmarked space opens on its own', async () => {
+	const stationChef = stationChefOnCodex();
+	await stationChef.fixture.run({stationChef: true});
+	expect(stationChef.agentCommand()).toBe('codex');
+	const {daos} = await idowState(stationChef.fixture);
 	expect(daos.spaceState.read('test-abc')?.agentProfile).toStrictEqual({
 		name: 'codex',
 		isClaude: false,
 	});
-	await lineCook.fixture.run({open: true});
-	expect(lineCook.agentCommand()).toBe('codex');
+	await stationChef.fixture.run({open: true});
+	expect(stationChef.agentCommand()).toBe('codex');
 
-	const worker = lineCookOnCodex();
+	const worker = stationChefOnCodex();
 	await worker.fixture.run();
 	expect(worker.agentCommand()).toBe('claude');
 });
 
-test('--agent-profile beats line_cook.agent_profile, and so does the agent profile a space last ran', async () => {
-	const forced = lineCookOnCodex();
-	await forced.fixture.run({lineCook: true, agentProfile: 'pi'});
+test('--agent-profile beats station_chef.agent_profile, and so does the agent profile a space last ran', async () => {
+	const forced = stationChefOnCodex();
+	await forced.fixture.run({stationChef: true, agentProfile: 'pi'});
 	expect(forced.agentCommand()).toBe('pi');
 
-	const converted = lineCookOnCodex();
+	const converted = stationChefOnCodex();
 	await converted.fixture.run();
-	const stdout = await converted.fixture.run({lineCook: true});
+	const stdout = await converted.fixture.run({stationChef: true});
 	expect(converted.agentCommand()).toBe('claude');
 	expect(stdout).toContain(
 		"Agent profile: claude (the space's last run; config has codex)",
@@ -443,15 +446,15 @@ test('--agent-profile beats line_cook.agent_profile, and so does the agent profi
 });
 
 // The key of a description's issue can't own a conversation yet, so what an
-// earlier issue with the same key ran is not the line cook's to keep.
-test('a description opened as a line cook launches on line_cook.agent_profile', async () => {
-	const {fixture, agentCommand} = lineCookOnCodex();
+// earlier issue with the same key ran is not the station chef's to keep.
+test('a description opened as a station chef launches on station_chef.agent_profile', async () => {
+	const {fixture, agentCommand} = stationChefOnCodex();
 	const {daos} = await idowState(fixture);
 	await daos.spaceState.write('test-abc', {
 		agentProfile: {name: 'pi', isClaude: false},
 	});
 
-	await fixture.run({lineCook: true, input: 'Build the billing export'});
+	await fixture.run({stationChef: true, input: 'Build the billing export'});
 
 	expect(agentCommand()).toBe('codex');
 });
@@ -534,22 +537,22 @@ test('idow on tmux relaunches an agent back at its shell, and only that', async 
 	expect(idowSkippedAgentOverride(running)).toBe(true);
 });
 
-// A running agent is left alone, so it was never handed the line-cook prompt.
-test('--line-cook on a space whose agent is running says when that agent takes up the flow', async () => {
+// A running agent is left alone, so it was never handed the station-chef prompt.
+test('--station-chef on a space whose agent is running says when that agent takes up the flow', async () => {
 	const fixture = setup();
 	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
 
-	const stdout = await fixture.run({lineCook: true});
+	const stdout = await fixture.run({stationChef: true});
 	expect(stdout).not.toMatch(/Agent session ready with/);
 	expect(stdout).toContain(
-		'test-abc is a line cook. Its running agent takes up the flow at its next launch, or when /line-cook is run in it.',
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch, or when /station-chef is run in it.',
 	);
 	const {daos} = await idowState(fixture);
-	expect(daos.spaceState.read('test-abc')?.lineCook).toBe(true);
+	expect(daos.spaceState.read('test-abc')?.stationChef).toBe(true);
 });
 
 // An agent profile that takes no first prompt is handed no skill to name.
-test('--line-cook on a running agent whose agent profile takes no launch prompt names nothing to run in it', async () => {
+test('--station-chef on a running agent whose agent profile takes no launch prompt names nothing to run in it', async () => {
 	const fixture = setup(true);
 	fs.writeFileSync(
 		path.join(fixture.main, '.pappardelle.local.yml'),
@@ -557,13 +560,13 @@ test('--line-cook on a running agent whose agent profile takes no launch prompt 
 	);
 	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
 
-	expect(await fixture.run({lineCook: true})).toContain(
-		'test-abc is a line cook. Its running agent takes up the flow at its next launch.\n',
+	expect(await fixture.run({stationChef: true})).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch.\n',
 	);
 });
 
 // Nothing launches, so the prompt named is the one the running agent takes.
-test("--agent-profile not applied to a running line cook leaves the messages on its own agent's prompt", async () => {
+test("--agent-profile not applied to a running station chef leaves the messages on its own agent's prompt", async () => {
 	const running = (config: Record<string, unknown> = {}) => {
 		const fixture = setup(true);
 		fs.writeFileSync(
@@ -575,19 +578,21 @@ test("--agent-profile not applied to a running line cook leaves the messages on 
 	};
 
 	const onClaude = running();
-	expect(await onClaude.run({lineCook: true, agentProfile: 'codex'})).toContain(
-		'test-abc is a line cook. Its running agent takes up the flow at its next launch, or when /line-cook is run in it.',
+	expect(
+		await onClaude.run({stationChef: true, agentProfile: 'codex'}),
+	).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch, or when /station-chef is run in it.',
 	);
 
 	const onCodex = running({agent_profile: 'codex'});
 	const {daos} = await idowState(onCodex);
-	await daos.spaceState.write('test-abc', {lineCook: true});
+	await daos.spaceState.write('test-abc', {stationChef: true});
 	expect(await onCodex.run({agentProfile: 'claude'})).toContain(
-		'Agent session ready with $line-cook.',
+		'Agent session ready with $station-chef.',
 	);
 });
 
-test('--line-cook on a space whose agent this open starts says it is ready with the prompt', async () => {
+test('--station-chef on a space whose agent this open starts says it is ready with the prompt', async () => {
 	const fixture = setup();
 	const started = path.join(fixture.home, 'agent-started');
 	writeScript(
@@ -598,9 +603,9 @@ touch ${JSON.stringify(started)}
 exit 1`,
 	);
 
-	const stdout = await fixture.run({lineCook: true});
-	expect(stdout).toContain('Agent session ready with /line-cook.');
-	expect(stdout).not.toMatch(/is a line cook/);
+	const stdout = await fixture.run({stationChef: true});
+	expect(stdout).toContain('Agent session ready with /station-chef.');
+	expect(stdout).not.toMatch(/is a station chef/);
 });
 
 test('an unknown --agent-profile stops idow before any setup', async () => {

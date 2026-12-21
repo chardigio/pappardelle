@@ -221,15 +221,15 @@ test('space_open passes agent_profile to the CLI as --agent-profile', () => {
 	);
 });
 
-test('space_open passes parent and line_cook to the CLI as --parent and --line-cook', () => {
+test('space_open passes parent and station_chef to the CLI as --parent and --station-chef', () => {
 	const child = cli('space_open', {input: 'STA-2', parent: 'STA-1'});
 	expect(child.positional).toStrictEqual(['STA-2']);
 	expect(child.flags.parent).toBe('STA-1');
-	expect(child.flags.lineCook).toBe(undefined);
-	const lineCook = cli('space_open', {input: 'STA-1', line_cook: true});
-	expect(lineCook.positional).toStrictEqual(['STA-1']);
-	expect(lineCook.flags.parent).toBe(undefined);
-	expect(lineCook.flags.lineCook).toBe(true);
+	expect(child.flags.stationChef).toBe(undefined);
+	const stationChef = cli('space_open', {input: 'STA-1', station_chef: true});
+	expect(stationChef.positional).toStrictEqual(['STA-1']);
+	expect(stationChef.flags.parent).toBe(undefined);
+	expect(stationChef.flags.stationChef).toBe(true);
 	// Agents send "" for an optional string they mean to leave out.
 	for (const parent of ['', '  '])
 		expect(cli('space_open', {input: 'STA-2', parent}).flags.parent).toBe(
@@ -237,12 +237,14 @@ test('space_open passes parent and line_cook to the CLI as --parent and --line-c
 		);
 });
 
-test('space_line_cook marks the named space, or the calling one when none is named', () => {
-	expect(cli('space_line_cook', {key: 'STA-1'}).positional).toStrictEqual([
-		'line-cook',
+test('space_station_chef marks the named space, or the calling one when none is named', () => {
+	expect(cli('space_station_chef', {key: 'STA-1'}).positional).toStrictEqual([
+		'station-chef',
 		'STA-1',
 	]);
-	expect(cli('space_line_cook', {}).positional).toStrictEqual(['line-cook']);
+	expect(cli('space_station_chef', {}).positional).toStrictEqual([
+		'station-chef',
+	]);
 });
 
 test('agent_profiles_list maps onto agent-profile list as JSON', async () => {

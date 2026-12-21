@@ -69,7 +69,7 @@ export function setup(
 		'companion-rules.txt',
 		'messaging-rules.txt',
 		'report-to-rules.txt',
-		'line-cook-rules.txt',
+		'station-chef-rules.txt',
 		'install-agent-rules.sh',
 	]) {
 		fs.copyFileSync(path.join(scriptsDir, file), path.join(scripts, file));
@@ -235,7 +235,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			profile,
 			agentProfile,
 			base,
-			lineCook = false,
+			stationChef = false,
 			partnerParent,
 			input,
 			cwd,
@@ -250,7 +250,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			agentProfile?: string;
 			/** The branch a new space's branch starts from. */
 			base?: string;
-			lineCook?: boolean;
+			stationChef?: boolean;
 			/** The partner agent the space is recorded as a child of. */
 			partnerParent?: string;
 			input?: string;
@@ -277,7 +277,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 						...(workspaceProfile ? ['--profile', workspaceProfile] : []),
 						...(agentProfile ? ['--agent-profile', agentProfile] : []),
 						...(base ? ['--base', base] : []),
-						...(lineCook ? ['--line-cook'] : []),
+						...(stationChef ? ['--station-chef'] : []),
 						...(partnerParent ? ['--partner-parent', partnerParent] : []),
 						...(input ? [input] : ['--issue-key', 'test-abc']),
 					],

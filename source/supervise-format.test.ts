@@ -8,7 +8,7 @@ test('an open that could not tell an epic says so in a header the rail has room 
 	expect(notice?.header.startsWith('STA-123')).toBe(true);
 	expect(notice!.header.length).toBeLessThanOrEqual(40);
 	expect(notice?.detail).toBe(
-		"Pappardelle couldn't tell whether STA-123 is an epic, so it opened as an ordinary space. `pappardelle line-cook STA-123` makes it a line cook",
+		"Pappardelle couldn't tell whether STA-123 is an epic, so it opened as an ordinary space. `pappardelle station-chef STA-123` makes it a station chef",
 	);
 	expect(describeOrdinaryOpen('plain', 'STA-123')).toBe(null);
 });

@@ -23,7 +23,7 @@ import {createLogger} from './logger.ts';
 const log = createLogger('mcp');
 import {
 	companionRules,
-	lineCookRules,
+	stationChefRules,
 	messagingRules,
 	reportToRules,
 } from './companion-rules.ts';
@@ -98,7 +98,7 @@ function partnerInstructions(
 	messaging: string,
 ): string {
 	const role = partner.description ? `: ${partner.description}` : '';
-	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task-level work, call \`space_open\` with a description: that agent does it. With your name as \`parent\` it is your child space: see /line-cook.
+	return `You are ${partner.name}, a partner agent in Pappardelle${repoName ? ` (repo ${repoName})` : ''}${role}. You are permanent, with no worktree, issue or PR. For task work, call \`space_open\` with a description: that agent does it. With your name as \`parent\` it is your child space: see /station-chef.
 
 ${messaging}
 
@@ -106,17 +106,17 @@ ${companionRules()}`;
 }
 
 // One short sentence either way, for every harness: a space's instructions sit
-// just under the length Claude Code truncates at, and the /line-cook skill has
+// just under the length Claude Code truncates at, and the /station-chef skill has
 // the rest of the routine, running nothing in the background when Pappardelle
 // wakes it.
-const lineCookTurns = (wakes: boolean) =>
+const stationChefTurns = (wakes: boolean) =>
 	wakes
 		? 'Pappardelle wakes you for a child.'
 		: 'Start each turn with `space_watch`.';
 
 // The full report-to sentence does not fit under that length once a line
 // cook's own sentences are in.
-const lineCookReport = (target: string, channel: string) =>
+const stationChefReport = (target: string, channel: string) =>
 	`Update \`${target}\` with ${channel}.`;
 
 export type InstructionOptions = {
@@ -138,7 +138,7 @@ export type InstructionOptions = {
 
 /**
  * What a space is told about the space it answers to: a child reports to its
- * parent and never hears of the sous-chef, a line cook is given its routine,
+ * parent and never hears of the sous-chef, a station chef is given its routine,
  * and it and any other space report to the sous-chef while there is one.
  */
 function stationRules(
@@ -151,13 +151,13 @@ function stationRules(
 		claude && mainSession !== undefined
 			? {target: mainSession, channel: SEND_MESSAGE}
 			: {target: SOUS_CHEF_NAME, channel: SPACE_MESSAGE};
-	if (options.role === 'line-cook')
+	if (options.role === 'station-chef')
 		return [
-			lineCookRules(),
+			stationChefRules(),
 			...(options.sousChef
-				? [lineCookReport(sousChef.target, sousChef.channel)]
+				? [stationChefReport(sousChef.target, sousChef.channel)]
 				: []),
-			lineCookTurns(options.wakes ?? false),
+			stationChefTurns(options.wakes ?? false),
 		].join(' ');
 	// A child's sentence names its parent's key, which may be long; the
 	// messaging rules already say how to reach it.
@@ -637,7 +637,7 @@ export async function runMcpServer(
 		space === undefined
 			? undefined
 			: spaceRole(space, sousChef, {
-					lineCook: daos?.spaceState.read(space)?.lineCook === true,
+					stationChef: daos?.spaceState.read(space)?.stationChef === true,
 					parent,
 				});
 	const mainTakesSendMessage =

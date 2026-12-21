@@ -9,7 +9,7 @@
 # Other agents get their rules from agentRulesFlags() in source/companion-rules.ts
 # or from the MCP server instructions.
 #
-# Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|line-cook|child|worker] [--parent KEY]
+# Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|station-chef|child|worker] [--parent KEY]
 
 set -euo pipefail
 
@@ -18,7 +18,7 @@ rules_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$rules_dir/agent-helpers.sh"
 
 [[ $# -ge 1 ]] || {
-    echo "Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|line-cook|child|worker] [--parent KEY]" >&2
+    echo "Usage: install-agent-rules.sh <agent command> <worktree> [--space KEY] [--repo NAME] [--role sous-chef|station-chef|child|worker] [--parent KEY]" >&2
     exit 2
 }
 
@@ -49,7 +49,7 @@ while [[ $# -gt 0 ]]; do
                 --repo) repo="$2" ;;
                 --role)
                     case "$2" in
-                        sous-chef|line-cook|child|worker) role="$2" ;;
+                        sous-chef|station-chef|child|worker) role="$2" ;;
                         *)
                             echo "install-agent-rules.sh: invalid --role: $2" >&2
                             exit 2
@@ -127,7 +127,7 @@ report_to() {
 sous_chef_rule="When sous-chef mode is on: $(report_to sous-chef "$channel")"
 case "$role" in
     child) report_rule="$(report_to "$parent")" ;;
-    line-cook) report_rule="$(cat "$rules_dir/line-cook-rules.txt") $sous_chef_rule" ;;
+    station-chef) report_rule="$(cat "$rules_dir/station-chef-rules.txt") $sous_chef_rule" ;;
     *) report_rule="$sous_chef_rule" ;;
 esac
 

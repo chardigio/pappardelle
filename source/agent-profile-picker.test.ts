@@ -36,7 +36,7 @@ test('a popup with room for one option drops the scroll markers', () => {
 });
 
 // A space can launch on another agent profile than its profile's own: the one
-// it last ran, or a line cook's. The dialog knows neither, so a pick of the
+// it last ran, or a station chef's. The dialog knows neither, so a pick of the
 // profile's own is still what moves the space onto it.
 test("a pick is kept whatever it names, the profile's own agent profile too, and the no-pick row takes it back", () => {
 	const picked = withAgentProfilePick({other: 'codex'}, 'dev', 'claude');

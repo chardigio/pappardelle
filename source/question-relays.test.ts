@@ -470,6 +470,8 @@ test("a relay stored before relays named their relayer is main's", async () => {
 		VALUES ('repo', 'STA-1', 'r1', '1', 'f', 'Which crust?', 'open', '2026-12-02T12:00:00.000Z')`,
 	);
 	raw.run(SPACE_PARENTS_BEFORE_PARTNERS);
+	// The migrations that follow rename space_state's line_cook column.
+	raw.run('CREATE TABLE space_state (repo TEXT, key TEXT, line_cook INTEGER)');
 	raw.run('PRAGMA user_version = 18');
 	raw.close();
 

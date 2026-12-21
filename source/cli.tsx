@@ -88,7 +88,7 @@ import {
 import {
 	CLI_HELP,
 	CliUsageError,
-	LINE_COOK_USAGE,
+	STATION_CHEF_USAGE,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -106,13 +106,13 @@ import {
 	type NamedParent,
 	defaultConfirmNewIssueDeps,
 	idowOpenFlags,
-	markLineCook,
+	markStationChef,
 	runGit,
 	runOpenSpaceCommand,
 } from './open-space-command.ts';
 import {
 	describeChildOpened,
-	describeLineCookMarkRefusal,
+	describeStationChefMarkRefusal,
 	describeOpenRefusal,
 	describePartnerAsChild,
 	describeOrdinaryOpen,
@@ -725,11 +725,11 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cli.input[0] === 'line-cook') {
+	if (cli.input[0] === 'station-chef') {
 		const caller = callerFromEnv(process.env);
 		const rawKey = cli.input[1];
 		if (cli.input.length > 2) {
-			console.error(`Usage: ${LINE_COOK_USAGE}`);
+			console.error(`Usage: ${STATION_CHEF_USAGE}`);
 			return 2;
 		}
 
@@ -750,17 +750,17 @@ async function main(): Promise<number> {
 			return 2;
 		}
 
-		const mark = await markLineCook(caller, key, {daos});
+		const mark = await markStationChef(caller, key, {daos});
 		if (mark.kind === 'marked' || mark.kind === 'already') {
 			console.log(
-				`${key} is ${mark.kind === 'marked' ? 'now' : 'already'} a line cook`,
+				`${key} is ${mark.kind === 'marked' ? 'now' : 'already'} a station chef`,
 			);
 			return 0;
 		}
 
 		console.error(
 			mark.kind === 'refused'
-				? describeLineCookMarkRefusal(mark.reason, key)
+				? describeStationChefMarkRefusal(mark.reason, key)
 				: spacesUnreadable(mark.error),
 		);
 		return 1;
@@ -995,7 +995,7 @@ async function main(): Promise<number> {
 				...(normalizedIssueKey === null
 					? {issueKey: null, parent: partnerParent}
 					: {issueKey: normalizedIssueKey, parent}),
-				lineCook: cli.flags.lineCook === true,
+				stationChef: cli.flags.stationChef === true,
 				sousChefEnabled: config?.sous_chef?.enabled === true,
 			},
 			{daos, tracker: providers.tracker, git: runGit},

@@ -90,7 +90,7 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
  * arrives tagged with its sender, agent_profiles_list because it only
  * reads the config, and space_open and space_close because a space that runs
  * a station opens and closes its child spaces as the work goes, with nobody
- * at its prompt, and space_line_cook because it changes only how the space's
+ * at its prompt, and space_station_chef because it changes only how the space's
  * own agent launches. companion_run,
  * companion_type and companion_press_keys can run any shell line in a pane,
  * so this gives an agent Bash's power without a Bash prompt; the companion
@@ -127,7 +127,7 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_schedules',
 	'space_unschedule',
 	'space_open',
-	'space_line_cook',
+	'space_station_chef',
 	'agent_profiles_list',
 	'config_check',
 	'space_close',
@@ -690,7 +690,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.string()
 				.optional()
 				.describe(
-					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran, and a new line cook opens on line_cook.agent_profile. Not applied when the space's agent is already running",
+					"An agent profile name from agent_profiles_list. The space keeps it for later launches; without it an existing space resumes on the agent profile it last ran, and a new station chef opens on station_chef.agent_profile. Not applied when the space's agent is already running",
 				),
 			wait: z
 				.boolean()
@@ -710,11 +710,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.describe(
 					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker. A partner agent has no issue, so under one input is any issue key or a description",
 				),
-			line_cook: z
+			station_chef: z
 				.boolean()
 				.optional()
 				.describe(
-					'Mark the space a line cook, whose agent coordinates its issue through child spaces. An epic first opened in sous-chef mode is one without it',
+					'Mark the space a station chef, whose agent coordinates its issue through child spaces. An epic first opened in sous-chef mode is one without it',
 				),
 		},
 		toCli: ({
@@ -725,7 +725,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			wait,
 			select,
 			parent,
-			line_cook,
+			station_chef,
 		}) => ({
 			args: [
 				...flags({
@@ -733,7 +733,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 					'agent-profile': agent_profile,
 					parent: parent?.trim() || undefined,
 				}),
-				...(line_cook ? ['--line-cook'] : []),
+				...(station_chef ? ['--station-chef'] : []),
 				...(resume === undefined ? [] : [resume ? '--resume' : '--no-resume']),
 				...(wait ? ['--wait'] : []),
 				...(select ? ['--select'] : []),
@@ -744,11 +744,11 @@ export const MCP_TOOLS: readonly McpTool[] = [
 		}),
 	}),
 	defineTool({
-		name: 'space_line_cook',
+		name: 'space_station_chef',
 		description:
-			"Mark a space a line cook, whose agent coordinates its issue through child spaces: from then on its agent opens on the /line-cook flow at every launch. Marks your own space unless key names another, which only the sous-chef may. The main checkout and a child space can't be one",
+			"Mark a space a station chef, whose agent coordinates its issue through child spaces: from then on its agent opens on the /station-chef flow at every launch. Marks your own space unless key names another, which only the sous-chef may. The main checkout and a child space can't be one",
 		inputSchema: {key: key.optional()},
-		toCli: ({key}) => ({args: ['line-cook', ...(key ? [key] : [])]}),
+		toCli: ({key}) => ({args: ['station-chef', ...(key ? [key] : [])]}),
 	}),
 	defineTool({
 		name: 'agent_profiles_list',

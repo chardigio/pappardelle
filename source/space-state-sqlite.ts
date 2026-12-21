@@ -38,7 +38,7 @@ type Columns = {
 	recap_last_assistant_excerpt: string | null;
 	agent_profile: string | null;
 	agent_is_claude: 0 | 1 | null;
-	line_cook: 0 | 1 | null;
+	station_chef: 0 | 1 | null;
 };
 
 type Row = Columns & {updated_at: string | null};
@@ -64,7 +64,7 @@ const EMPTY: Columns = {
 	recap_last_assistant_excerpt: null,
 	agent_profile: null,
 	agent_is_claude: null,
-	line_cook: null,
+	station_chef: null,
 };
 
 const COLUMN_NAMES = Object.keys(EMPTY) as Array<keyof Columns>;
@@ -101,7 +101,8 @@ function columnsOf(patch: SpaceStatePatch): Partial<Columns> {
 		columns.agent_is_claude = booleanColumn(patch.agentProfile?.isClaude);
 	}
 
-	if ('lineCook' in patch) columns.line_cook = booleanColumn(patch.lineCook);
+	if ('stationChef' in patch)
+		columns.station_chef = booleanColumn(patch.stationChef);
 
 	return columns;
 }
@@ -155,7 +156,9 @@ function toState(row: Row | null, links: SpacePrLink[]): SpaceState | null {
 						isClaude: stored.agent_is_claude === 1,
 					},
 				}),
-		...(stored.line_cook === null ? {} : {lineCook: stored.line_cook === 1}),
+		...(stored.station_chef === null
+			? {}
+			: {stationChef: stored.station_chef === 1}),
 	};
 }
 

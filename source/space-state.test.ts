@@ -116,16 +116,16 @@ storeTest(
 );
 
 storeTest(
-	'the line-cook mark is read back, and kept through a rail poll',
+	'the station-chef mark is read back, and kept through a rail poll',
 	async s => {
 		const {spaceState} = s.daos;
-		await spaceState.write('STA-340', {lineCook: true});
+		await spaceState.write('STA-340', {stationChef: true});
 		await spaceState.writeMany([
 			{key: 'STA-340', patch: {pipeline: 'passing'}},
 		]);
-		expect(spaceState.read('STA-340')?.lineCook).toBe(true);
-		await spaceState.write('STA-340', {lineCook: false});
-		expect(spaceState.read('STA-340')?.lineCook).toBe(false);
+		expect(spaceState.read('STA-340')?.stationChef).toBe(true);
+		await spaceState.write('STA-340', {stationChef: false});
+		expect(spaceState.read('STA-340')?.stationChef).toBe(false);
 	},
 );
 

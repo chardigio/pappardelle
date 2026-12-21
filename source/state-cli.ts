@@ -117,7 +117,7 @@ const verbs: Record<string, Verb> = {
 	 * `--profile <name>` is the profile the space was created or reopened with,
 	 * `--title=<title>` is the issue's title as idow read it from the tracker,
 	 * `--fresh` says the space's key has no earlier conversation to resume,
-	 * `--line-cook` marks the space a line cook, and `--partner-parent <name>`
+	 * `--station-chef` marks the space a station chef, and `--partner-parent <name>`
 	 * records it as that partner agent's child space.
 	 */
 	async 'prepare-space'(args) {
@@ -135,7 +135,7 @@ const verbs: Record<string, Verb> = {
 				profile: {type: 'string'},
 				title: {type: 'string'},
 				fresh: {type: 'boolean'},
-				'line-cook': {type: 'boolean'},
+				'station-chef': {type: 'boolean'},
 				'partner-parent': {type: 'string'},
 			},
 		});
@@ -183,7 +183,7 @@ const verbs: Record<string, Verb> = {
 		const patch = {
 			...(values.profile === undefined ? {} : {profile: values.profile}),
 			...(values.title === undefined ? {} : {issueTitle: values.title}),
-			...(values['line-cook'] ? {lineCook: true} : {}),
+			...(values['station-chef'] ? {stationChef: true} : {}),
 		};
 		if (Object.keys(patch).length > 0) await daos.spaceState.write(key, patch);
 
@@ -303,7 +303,7 @@ const verbs: Record<string, Verb> = {
 	 * The agent profile idow launches a space's agent on, as JSON: the
 	 * ResumeAgentProfile `kind` and its fields, with `name` the agent profile
 	 * to launch. `--profile` is the workspace profile idow selected.
-	 * `--line-cook` says this open marks the space a line cook, which idow
+	 * `--station-chef` says this open marks the space a station chef, which idow
 	 * records only later, and `--created-issue` that this run created the
 	 * space's issue, so nothing its key last ran is the space's. Takes the same
 	 * roots as `check-agent-profile`.
@@ -312,7 +312,7 @@ const verbs: Record<string, Verb> = {
 		const {paths, positionals, values} = idowConfigPaths(
 			args,
 			['repo', 'profile'],
-			['line-cook', 'created-issue'],
+			['station-chef', 'created-issue'],
 		);
 		const [key] = positionals;
 		const {repo, profile} = values;
@@ -330,9 +330,9 @@ const verbs: Record<string, Verb> = {
 					? lastRun.name
 					: undefined,
 			profile,
-			lineCook:
-				values['line-cook'] === true ||
-				daos.spaceState.read(key)?.lineCook === true,
+			stationChef:
+				values['station-chef'] === true ||
+				daos.spaceState.read(key)?.stationChef === true,
 		});
 		const {profile: launched, ...facts} = resume;
 		console.log(JSON.stringify({...facts, name: launched.name}));

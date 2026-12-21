@@ -4,15 +4,15 @@
 
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
-export type SpaceRole = 'sous-chef' | 'line-cook' | 'child' | 'worker';
+export type SpaceRole = 'sous-chef' | 'station-chef' | 'child' | 'worker';
 
 export function spaceRole(
 	key: string,
 	sousChef: boolean,
-	{lineCook, parent}: {lineCook: boolean; parent: string | null},
+	{stationChef, parent}: {stationChef: boolean; parent: string | null},
 ): SpaceRole {
 	if (key === MAIN_WORKTREE_KEY) return sousChef ? 'sous-chef' : 'worker';
-	if (lineCook) return 'line-cook';
+	if (stationChef) return 'station-chef';
 	if (parent !== null) return 'child';
 	return 'worker';
 }

@@ -48,7 +48,7 @@ export interface OpenSpaceCommandOptions {
 	base?: string;
 	/** The partner agent the space idow files an issue for is a child of. */
 	partnerParent?: string;
-	lineCook?: boolean;
+	stationChef?: boolean;
 	cwd: string;
 	env: NodeJS.ProcessEnv;
 	/** Resolves false when the space's agent didn't start after `since`. */
@@ -113,7 +113,7 @@ export function defaultConfirmNewIssueDeps(): ConfirmNewIssueDeps {
 export type OpenRequest = {
 	opener: Caller;
 	/** Asked for outright, whatever the issue is. */
-	lineCook: boolean;
+	stationChef: boolean;
 	sousChefEnabled: boolean;
 } & (
 	| {issueKey: string; parent: NamedParent | null}
@@ -140,11 +140,11 @@ type GitFailed = {kind: 'git-failed'; failure: string};
 
 export type OpenRefusal =
 	| {kind: 'child'; parent: string; reason: ChildOpenRefusal}
-	| {kind: 'line-cook'; reason: LeadRefusal};
+	| {kind: 'station-chef'; reason: LeadRefusal};
 
 /**
  * Why an open is an ordinary space: `epic-unknown` when sous-chef mode would
- * have made its issue a line cook had the tracker said it is an epic, `plain`
+ * have made its issue a station chef had the tracker said it is an epic, `plain`
  * otherwise.
  */
 export type OrdinaryReason = 'plain' | 'epic-unknown';
@@ -160,7 +160,7 @@ export type OpenKind =
 	  }
 	/** A description under a partner: idow files the issue, then records the link. */
 	| {kind: 'child-to-file'; parent: string}
-	| {kind: 'line-cook'};
+	| {kind: 'station-chef'};
 
 export type OpenDecision =
 	| OpenKind
@@ -267,7 +267,7 @@ async function linkChild(
 
 /**
  * What opening `issueKey` is: an ordinary space, a child of `parent`, or a
- * line cook. A child's link is recorded here, before idow runs, so the child
+ * station chef. A child's link is recorded here, before idow runs, so the child
  * is its parent's from the moment it is admitted, whatever becomes of the
  * open. A key with a link is that parent's child on every later open, with
  * or without the parent named.
@@ -276,11 +276,11 @@ export async function decideOpen(
 	request: OpenRequest,
 	deps: DecideOpenDeps,
 ): Promise<OpenDecision> {
-	const {issueKey, parent, lineCook} = request;
+	const {issueKey, parent, stationChef} = request;
 	if (issueKey === null) {
-		if (parent === null) return lineCook ? {kind: 'line-cook'} : PLAIN;
-		if (lineCook)
-			return {kind: 'refused', reason: {kind: 'line-cook', reason: 'child'}};
+		if (parent === null) return stationChef ? {kind: 'station-chef'} : PLAIN;
+		if (stationChef)
+			return {kind: 'refused', reason: {kind: 'station-chef', reason: 'child'}};
 		return actsFor(request.opener, parent.key)
 			? {kind: 'child-to-file', parent: parent.key}
 			: {
@@ -297,13 +297,13 @@ export async function decideOpen(
 	if (read.kind === 'unreadable') return read;
 	const {stations} = read;
 	if (parent === null) {
-		if (lineCook) return askedLineCook(stations, issueKey);
+		if (stationChef) return askedStationChef(stations, issueKey);
 		// Naming no parent claims no station, so the link is taken as it is,
 		// with nothing asked of the opener or of the parent.
 		const link = stations.parents.get(issueKey);
 		return link
 			? {kind: 'child', parent: link.parent, baseBranch: baseBranchOf(link)}
-			: epicLineCook(stations, issueKey, request.sousChefEnabled, deps);
+			: epicStationChef(stations, issueKey, request.sousChefEnabled, deps);
 	}
 
 	const identity = deps.daos.spaceIdentities.get(issueKey);
@@ -326,7 +326,7 @@ export async function decideOpen(
 			reason: {kind: 'child', parent: parent.key, reason: linked.reason},
 		};
 	const {link} = linked;
-	if (lineCook) {
+	if (stationChef) {
 		const lead = mayLeadStation(
 			{...stations, parents: new Map(stations.parents).set(issueKey, link)},
 			issueKey,
@@ -334,7 +334,7 @@ export async function decideOpen(
 		if (lead.kind === 'refused')
 			return {
 				kind: 'refused',
-				reason: {kind: 'line-cook', reason: lead.reason},
+				reason: {kind: 'station-chef', reason: lead.reason},
 			};
 	}
 
@@ -342,23 +342,23 @@ export async function decideOpen(
 	return {kind: 'child', parent: parent.key, baseBranch: baseBranchOf(link)};
 }
 
-/** An open that asks for a line cook, whatever the issue is. */
-function askedLineCook(stations: Stations, issueKey: string): OpenDecision {
+/** An open that asks for a station chef, whatever the issue is. */
+function askedStationChef(stations: Stations, issueKey: string): OpenDecision {
 	const lead = mayLeadStation(stations, issueKey);
 	return lead.kind === 'allowed'
-		? {kind: 'line-cook'}
-		: {kind: 'refused', reason: {kind: 'line-cook', reason: lead.reason}};
+		? {kind: 'station-chef'}
+		: {kind: 'refused', reason: {kind: 'station-chef', reason: lead.reason}};
 }
 
 const PLAIN = {kind: 'ordinary', why: 'plain'} as const;
 
 /**
- * An epic is a line cook from its first open in sous-chef mode. The mode
+ * An epic is a station chef from its first open in sous-chef mode. The mode
  * never refuses an open: an epic that can't lead a station opens as any other
  * space, and so does one the tracker can't vouch for. A key the tracker has no
  * issue for is left to idow, which reports it.
  */
-async function epicLineCook(
+async function epicStationChef(
 	stations: Stations,
 	issueKey: string,
 	sousChefEnabled: boolean,
@@ -374,23 +374,23 @@ async function epicLineCook(
 		return {kind: 'ordinary', why: 'epic-unknown'};
 	if (lineage.lineage.kind !== 'epic') return PLAIN;
 	return mayLeadStation(stations, issueKey).kind === 'allowed'
-		? {kind: 'line-cook'}
+		? {kind: 'station-chef'}
 		: PLAIN;
 }
 
-export type LineCookMarkRefusal = LeadRefusal | 'not-own-space' | 'no-space';
+export type StationChefMarkRefusal = LeadRefusal | 'not-own-space' | 'no-space';
 
-export type LineCookMark =
+export type StationChefMark =
 	| {kind: 'marked'}
 	| {kind: 'already'}
-	| {kind: 'refused'; reason: LineCookMarkRefusal}
+	| {kind: 'refused'; reason: StationChefMarkRefusal}
 	| Unreadable;
 
 /**
- * Mark `key` a line cook, so every later launch of its agent opens on the
- * line-cook flow. A space marks only itself; the chef and main mark any.
+ * Mark `key` a station chef, so every later launch of its agent opens on the
+ * station-chef flow. A space marks only itself; the chef and main mark any.
  */
-export async function markLineCook(
+export async function markStationChef(
 	caller: Caller,
 	key: string,
 	deps: {
@@ -399,7 +399,7 @@ export async function markLineCook(
 			'registry' | 'spaceParents' | 'spaceIdentities' | 'spaceState'
 		>;
 	},
-): Promise<LineCookMark> {
+): Promise<StationChefMark> {
 	const {daos} = deps;
 	if (!actsFor(caller, key)) return {kind: 'refused', reason: 'not-own-space'};
 	const read = readStations(daos);
@@ -412,9 +412,9 @@ export async function markLineCook(
 		return {kind: 'refused', reason: 'no-space'};
 	const state = daos.spaceState.lookup(key);
 	if (state.kind === 'unreadable') return state;
-	if (state.kind === 'state' && state.state.lineCook === true)
+	if (state.kind === 'state' && state.state.stationChef === true)
 		return {kind: 'already'};
-	await daos.spaceState.write(key, {lineCook: true});
+	await daos.spaceState.write(key, {stationChef: true});
 	return {kind: 'marked'};
 }
 
@@ -422,12 +422,12 @@ export async function markLineCook(
 export function idowOpenFlags(open: OpenKind): {
 	base?: string;
 	partnerParent?: string;
-	lineCook: boolean;
+	stationChef: boolean;
 } {
 	return {
 		base: open.kind === 'child' ? (open.baseBranch ?? undefined) : undefined,
 		partnerParent: open.kind === 'child-to-file' ? open.parent : undefined,
-		lineCook: open.kind === 'line-cook',
+		stationChef: open.kind === 'station-chef',
 	};
 }
 
@@ -467,7 +467,7 @@ export async function runOpenSpaceCommand(
 				agentProfileName: options.agentProfileName,
 				base: options.base,
 				partnerParent: options.partnerParent,
-				lineCook: options.lineCook,
+				stationChef: options.stationChef,
 				inputIsIssueKey: options.issueKey !== null,
 			}),
 		];

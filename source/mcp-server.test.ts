@@ -330,7 +330,7 @@ test('instructions fit before Claude Code truncates them', () => {
 
 // A key carries its repo's name, and so does main's session name, which a
 // space is given once whether sous-chef mode is on or off.
-test('a worker, a line cook and a child in a 20-character repo fit too', () => {
+test('a worker, a station chef and a child in a 20-character repo fit too', () => {
 	const repo = 'a-repo-named-in-20-c';
 	const key = `${repo}-x9y8z7.12`;
 	const parent = `${repo}-a1b2c3.34`;
@@ -344,7 +344,7 @@ test('a worker, a line cook and a child in a 20-character repo fit too', () => {
 				expect(fits(told)).toBe(true);
 				expect(fits({...told, role: 'child', parent})).toBe(true);
 				for (const wakes of [true, false])
-					expect(fits({...told, role: 'line-cook', wakes})).toBe(true);
+					expect(fits({...told, role: 'station-chef', wakes})).toBe(true);
 			}
 		}
 	}
@@ -373,46 +373,46 @@ test('a child is told to report to its parent, by no channel of its own, and nev
 	}
 });
 
-test('a line cook is pointed at its skill in place of the report a worker is told to make, and keeps the sous-chef updated over the channel it takes', () => {
-	const lineCook = workspaceInstructions('STA-1', 'repo', {
+test('a station chef is pointed at its skill in place of the report a worker is told to make, and keeps the sous-chef updated over the channel it takes', () => {
+	const stationChef = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
-		role: 'line-cook',
+		role: 'station-chef',
 		mainTakesSendMessage: true,
 	});
-	expect(lineCook).toContain(
-		'You are a line cook: follow /line-cook. Update `repo-sous-chef` with SendMessage.',
+	expect(stationChef).toContain(
+		'You are a station chef: follow /station-chef. Update `repo-sous-chef` with SendMessage.',
 	);
-	expect(lineCook).not.toContain('when you are blocked');
+	expect(stationChef).not.toContain('when you are blocked');
 	expect(
 		workspaceInstructions('STA-1', 'repo', {
 			sousChef: true,
-			role: 'line-cook',
+			role: 'station-chef',
 			caller: 'other',
 		}),
 	).toContain('Update `sous-chef` with `space_message`.');
 });
 
-test('a line cook with sous-chef mode off is not told of the sous-chef', () => {
+test('a station chef with sous-chef mode off is not told of the sous-chef', () => {
 	for (const caller of ['claude', 'other'] as const) {
-		const lineCook = workspaceInstructions('STA-1', 'repo', {
-			role: 'line-cook',
+		const stationChef = workspaceInstructions('STA-1', 'repo', {
+			role: 'station-chef',
 			mainTakesSendMessage: true,
 			wakes: true,
 			caller,
 		});
-		expect(lineCook).toContain(
-			'You are a line cook: follow /line-cook. Pappardelle wakes you',
+		expect(stationChef).toContain(
+			'You are a station chef: follow /station-chef. Pappardelle wakes you',
 		);
-		expect(lineCook).not.toContain('sous-chef');
+		expect(stationChef).not.toContain('sous-chef');
 	}
 });
 
-// The /line-cook skill tells a line cook Pappardelle wakes to run nothing in
+// The /station-chef skill tells a station chef Pappardelle wakes to run nothing in
 // the background.
-test('a line cook is told whether Pappardelle wakes it, and one it does not wake to check at the start of each turn', () => {
+test('a station chef is told whether Pappardelle wakes it, and one it does not wake to check at the start of each turn', () => {
 	const woken = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
-		role: 'line-cook',
+		role: 'station-chef',
 		wakes: true,
 	});
 	expect(woken).toContain('Pappardelle wakes you');
@@ -420,13 +420,13 @@ test('a line cook is told whether Pappardelle wakes it, and one it does not wake
 
 	const unwoken = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
-		role: 'line-cook',
+		role: 'station-chef',
 	});
 	expect(unwoken).toContain('Start each turn with `space_watch`.');
 	expect(unwoken).not.toContain('Pappardelle wakes you');
 });
 
-test('only a line cook is told about waking: a worker Pappardelle would wake reads as any worker', () => {
+test('only a station chef is told about waking: a worker Pappardelle would wake reads as any worker', () => {
 	const options = {sousChef: true, mainTakesSendMessage: true};
 	expect(
 		workspaceInstructions('STA-1', 'repo', {...options, wakes: true}),
@@ -552,7 +552,7 @@ test('a partner agent is told who it is and where task work goes, within the lim
 	expect(text).toMatch(/no worktree, issue or PR/);
 	expect(text).toMatch(/`space_open` with a description/);
 	expect(text).toMatch(
-		/With your name as `parent` it is your child space: see \/line-cook\./,
+		/With your name as `parent` it is your child space: see \/station-chef\./,
 	);
 	expect(text).toMatch(/Update `repo-sous-chef` with SendMessage/);
 	expect(text).toMatch(/companion_run/);

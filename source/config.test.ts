@@ -4052,8 +4052,8 @@ test('a relaunch resumes the last-run agent profile, and says when config names 
 	});
 });
 
-function lineCookTestConfig(
-	lineCook: PappardelleConfig['line_cook'],
+function stationChefTestConfig(
+	stationChef: PappardelleConfig['station_chef'],
 ): PappardelleConfig {
 	const config = sousChefTestConfig({enabled: true, agent_profile: 'neon'});
 	return {
@@ -4062,18 +4062,21 @@ function lineCookTestConfig(
 			...config.agent_profiles,
 			sol: {command: 'codex', model: 'gpt-6.2-sol'},
 		},
-		line_cook: lineCook,
+		station_chef: stationChef,
 	};
 }
 
-test('a line cook launches on line_cook.agent_profile, and every other space on its own', () => {
-	const config = lineCookTestConfig({agent_profile: 'sol'});
+test('a station chef launches on station_chef.agent_profile, and every other space on its own', () => {
+	const config = stationChefTestConfig({agent_profile: 'sol'});
 	expect(
-		spaceAgentProfileName(config, 'STA-1', {profile: 'plain', lineCook: true}),
+		spaceAgentProfileName(config, 'STA-1', {
+			profile: 'plain',
+			stationChef: true,
+		}),
 	).toBe('sol');
-	expect(getSpaceAgentProfile(config, 'STA-1', {lineCook: true})).toMatchObject(
-		{name: 'sol', command: 'codex', model: 'gpt-6.2-sol'},
-	);
+	expect(
+		getSpaceAgentProfile(config, 'STA-1', {stationChef: true}),
+	).toMatchObject({name: 'sol', command: 'codex', model: 'gpt-6.2-sol'});
 	expect(spaceAgentProfileName(config, 'STA-2', {profile: 'plain'})).toBe(
 		'claude',
 	);
@@ -4081,28 +4084,28 @@ test('a line cook launches on line_cook.agent_profile, and every other space on 
 	expect(spaceAgentProfileName(config, 'main')).toBe('neon');
 });
 
-test("a line cook launches on its workspace profile's agent profile when line_cook names none", () => {
-	for (const lineCook of [undefined, {}, {agent_profile: ''}]) {
-		const config = lineCookTestConfig(lineCook);
+test("a station chef launches on its workspace profile's agent profile when station_chef names none", () => {
+	for (const stationChef of [undefined, {}, {agent_profile: ''}]) {
+		const config = stationChefTestConfig(stationChef);
 		expect(
 			spaceAgentProfileName(config, 'STA-1', {
 				profile: 'plain',
-				lineCook: true,
+				stationChef: true,
 			}),
 		).toBe('claude');
-		expect(spaceAgentProfileName(config, 'STA-2', {lineCook: true})).toBe(
+		expect(spaceAgentProfileName(config, 'STA-2', {stationChef: true})).toBe(
 			'codex',
 		);
 	}
 });
 
-// A space marked a line cook after it ran keeps its conversation.
-test('a line cook relaunches on its last-run agent profile, with line_cook.agent_profile as the configured one', () => {
-	const config = lineCookTestConfig({agent_profile: 'sol'});
+// A space marked a station chef after it ran keeps its conversation.
+test('a station chef relaunches on its last-run agent profile, with station_chef.agent_profile as the configured one', () => {
+	const config = stationChefTestConfig({agent_profile: 'sol'});
 	const resume = (lastRun?: string) => {
 		const result = resumeAgentProfile(config, 'STA-1', {
 			lastRun,
-			lineCook: true,
+			stationChef: true,
 		});
 		return {...result, profile: result.profile.name};
 	};

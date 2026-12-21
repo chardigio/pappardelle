@@ -4,11 +4,11 @@
 // renders the same flags for sessions idow starts. The messaging rule for
 // agents other than Claude Code is kept the same way, for the MCP server and
 // agy's rule file, and so are the sentences that tell a space whom it reports
-// to and a line cook what it is.
+// to and a station chef what it is.
 
 import path from 'node:path';
 import companionRulesText from '../scripts/companion-rules.txt';
-import lineCookRulesText from '../scripts/line-cook-rules.txt';
+import stationChefRulesText from '../scripts/station-chef-rules.txt';
 import messagingRulesText from '../scripts/messaging-rules.txt';
 import reportToRulesText from '../scripts/report-to-rules.txt';
 import {
@@ -46,8 +46,8 @@ export function reportToRules(target: string, channel: string | null): string {
 		);
 }
 
-export function lineCookRules(): string {
-	return lineCookRulesText.trim();
+export function stationChefRules(): string {
+	return stationChefRulesText.trim();
 }
 
 /**

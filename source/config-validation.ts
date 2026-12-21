@@ -317,8 +317,8 @@ export function configErrors(config: unknown): string[] {
 		);
 	}
 
-	if (cfg['line_cook'] !== undefined) {
-		errors.push(...validateLineCook(cfg['line_cook'], agentProfileNames));
+	if (cfg['station_chef'] !== undefined) {
+		errors.push(...validateStationChef(cfg['station_chef'], agentProfileNames));
 	}
 
 	if (
@@ -871,19 +871,19 @@ function validateSousChef(
 	return errors;
 }
 
-function validateLineCook(
+function validateStationChef(
 	value: unknown,
 	agentProfileNames: Set<string>,
 ): string[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return ['line_cook: must be a map (agent_profile)'];
+		return ['station_chef: must be a map (agent_profile)'];
 	}
 	const agentProfile = (value as Record<string, unknown>)['agent_profile'];
 	return agentProfile === undefined
 		? []
 		: validateAgentProfileReference(
 				agentProfile,
-				'line_cook.agent_profile',
+				'station_chef.agent_profile',
 				agentProfileNames,
 			);
 }

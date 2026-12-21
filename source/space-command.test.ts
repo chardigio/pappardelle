@@ -446,11 +446,11 @@ const valid = (config: Parameters<typeof testConfig>[0]): ConfigLoad => ({
 });
 
 storeTest(
-	'a space says what it is and the prompt that launches it: only the sous-chef and a line cook open on a skill',
+	'a space says what it is and the prompt that launches it: only the sous-chef and a station chef open on a skill',
 	async state => {
 		for (const key of ['main', 'STA-1', 'STA-2', 'STA-3'])
 			await openSpace(state, key);
-		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		await state.daos.spaceState.write('STA-1', {stationChef: true});
 		await state.daos.spaceParents.record({
 			key: 'STA-2',
 			parent: 'STA-1',
@@ -468,8 +468,8 @@ storeTest(
 			launchPrompt: null,
 		});
 		expect(await launchFields(state, 'STA-1', sousChefMode)).toStrictEqual({
-			role: 'line-cook',
-			launchPrompt: '/line-cook',
+			role: 'station-chef',
+			launchPrompt: '/station-chef',
 		});
 		expect(await launchFields(state, 'STA-2', sousChefMode)).toStrictEqual({
 			role: 'child',
@@ -483,10 +483,10 @@ storeTest(
 );
 
 storeTest(
-	"a line cook's launch prompt is written the way its agent takes a skill, and an agent that takes no first prompt has none",
+	"a station chef's launch prompt is written the way its agent takes a skill, and an agent that takes no first prompt has none",
 	async state => {
 		await openSpace(state, 'STA-1');
-		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		await state.daos.spaceState.write('STA-1', {stationChef: true});
 		const on = (command: string) =>
 			launchFields(
 				state,
@@ -495,11 +495,11 @@ storeTest(
 			);
 
 		expect(await on('codex')).toStrictEqual({
-			role: 'line-cook',
-			launchPrompt: '$line-cook',
+			role: 'station-chef',
+			launchPrompt: '$station-chef',
 		});
 		expect(await on('pi')).toStrictEqual({
-			role: 'line-cook',
+			role: 'station-chef',
 			launchPrompt: null,
 		});
 	},
@@ -508,10 +508,10 @@ storeTest(
 // idow asks before it records the agent profile an open picked, so the
 // space's own would be the one the open replaces.
 storeTest(
-	"--agent-profile writes a line cook's launch prompt for the agent profile about to launch, and refuses a name config lacks",
+	"--agent-profile writes a station chef's launch prompt for the agent profile about to launch, and refuses a name config lacks",
 	async state => {
 		await openSpace(state, 'STA-1');
-		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		await state.daos.spaceState.write('STA-1', {stationChef: true});
 		const promptOn = async (own: string, launched: string) =>
 			run(
 				[
@@ -533,11 +533,11 @@ storeTest(
 
 		expect(await promptOn('codex', 'claude')).toMatchObject({
 			code: 0,
-			stdout: '/line-cook',
+			stdout: '/station-chef',
 		});
 		expect(await promptOn('claude', 'codex')).toMatchObject({
 			code: 0,
-			stdout: '$line-cook',
+			stdout: '$station-chef',
 		});
 		const unknown = await promptOn('claude', 'codx');
 		expect(unknown.code).toBe(2);
@@ -553,10 +553,10 @@ storeTest(
 	async state => {
 		await openSpace(state, 'STA-1');
 		await openSpace(state, 'STA-2');
-		await state.daos.spaceState.write('STA-1', {lineCook: true});
+		await state.daos.spaceState.write('STA-1', {stationChef: true});
 		expect(
 			await launchFields(state, 'STA-1', {kind: 'invalid', errors: ['bad']}),
-		).toStrictEqual({role: 'line-cook', launchPrompt: null});
+		).toStrictEqual({role: 'station-chef', launchPrompt: null});
 
 		expect(
 			await run(
@@ -1117,7 +1117,7 @@ function cli() {
 		'companion-rules.txt',
 		'messaging-rules.txt',
 		'report-to-rules.txt',
-		'line-cook-rules.txt',
+		'station-chef-rules.txt',
 	])
 		fs.copyFileSync(
 			path.join(projectRoot, 'scripts', imported),

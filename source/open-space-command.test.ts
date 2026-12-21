@@ -14,7 +14,7 @@ import {
 	confirmNewIssue,
 	decideOpen,
 	idowOpenFlags,
-	markLineCook,
+	markStationChef,
 	type ChildOpenRefusal,
 	type DecideOpenDeps,
 	type NamedParent,
@@ -56,7 +56,7 @@ async function fixture(provider = 'jira') {
 		'companion-rules.txt',
 		'messaging-rules.txt',
 		'report-to-rules.txt',
-		'line-cook-rules.txt',
+		'station-chef-rules.txt',
 	])
 		fs.copyFileSync(
 			path.join(projectRoot, 'scripts', imported),
@@ -1161,15 +1161,15 @@ test('CLI hands a description under a partner agent to idow with the partner nam
 	expect(other.stderr).toMatch(/opens child spaces only under itself/);
 });
 
-test('CLI refuses a line cook filed under a partner agent, and a partner agent named as the child', async () => {
+test('CLI refuses a station chef filed under a partner agent, and a partner agent named as the child', async () => {
 	const f = await withPartner();
-	const lineCook = await f.run(
-		['--line-cook', '--parent', 'ops', '--yes', 'fix auth bug'],
+	const stationChef = await f.run(
+		['--station-chef', '--parent', 'ops', '--yes', 'fix auth bug'],
 		{PAPPARDELLE_SPACE: 'ops'},
 	);
-	expect(lineCook.code).toBe(1);
-	expect(lineCook.stderr).toMatch(
-		/^The new space is a child space, and a child space can't be a line cook/m,
+	expect(stationChef.code).toBe(1);
+	expect(stationChef.stderr).toMatch(
+		/^The new space is a child space, and a child space can't be a station chef/m,
 	);
 
 	const partner = await f.run(['--parent', 'ste-zzzz', 'ops']);
@@ -1231,12 +1231,12 @@ test("CLI opens a child space from its parent's branch and says who answers it",
 		],
 	});
 	expect(result.stdout).toMatch(/ste-a1b2 alone answers its prompts/);
-	expect(result.stdout).toMatch(/\/line-cook/);
+	expect(result.stdout).toMatch(/\/station-chef/);
 	expect(result.stdout).not.toContain(WAKES_PARENT);
 });
 
-// Any Pappardelle-launched Claude space holds its wake lock, line cook or
-// not, and only a line cook's instructions say what that means.
+// Any Pappardelle-launched Claude space holds its wake lock, station chef or
+// not, and only a station chef's instructions say what that means.
 test('CLI tells a parent whose session holds its wake lock that Pappardelle wakes it about the child', async () => {
 	const f = await epicOpen();
 	const lock = wakeLockPath(
@@ -1296,11 +1296,11 @@ test("CLI says when, in sous-chef mode, it couldn't tell whether an issue is an 
 	expect(opened.code, opened.stderr).toBe(0);
 	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'ste-a1b2']);
 	expect(opened.stdout).toContain(
-		"Pappardelle couldn't tell whether ste-a1b2 is an epic, so it opened as an ordinary space. `pappardelle line-cook ste-a1b2` makes it a line cook",
+		"Pappardelle couldn't tell whether ste-a1b2 is an epic, so it opened as an ordinary space. `pappardelle station-chef ste-a1b2` makes it a station chef",
 	);
 });
 
-test('CLI opens an epic as a line cook in sous-chef mode, and any issue with --line-cook', async () => {
+test('CLI opens an epic as a station chef in sous-chef mode, and any issue with --station-chef', async () => {
 	const epic = await fixture('beads');
 	fs.appendFileSync(
 		path.join(epic.repo, '.pappardelle.yml'),
@@ -1309,22 +1309,22 @@ test('CLI opens an epic as a line cook in sous-chef mode, and any issue with --l
 	const opened = await epic.run(['ste-a1b2'], stubBd(epic, [BEADS_EPIC]));
 	expect(opened.code, opened.stderr).toBe(0);
 	expect(epic.readRecord().args).toStrictEqual([
-		'--line-cook',
+		'--station-chef',
 		'--issue-key',
 		'ste-a1b2',
 	]);
 
 	const flagged = await fixture();
-	const result = await flagged.run(['--line-cook', 'STE-20']);
+	const result = await flagged.run(['--station-chef', 'STE-20']);
 	expect(result.code, result.stderr).toBe(0);
 	expect(flagged.readRecord().args).toStrictEqual([
-		'--line-cook',
+		'--station-chef',
 		'--issue-key',
 		'STE-20',
 	]);
 });
 
-test('CLI line-cook with no key marks the space whose worktree it runs in', async () => {
+test('CLI station-chef with no key marks the space whose worktree it runs in', async () => {
 	const f = await fixture();
 	const worktree = path.join(f.home, '.worktrees', 'project', 'STE-20');
 	const git = (...args: string[]) =>
@@ -1343,10 +1343,10 @@ test('CLI line-cook with no key marks the space whose worktree it runs in', asyn
 	git('worktree', 'add', '--quiet', '-b', 'STE-20', worktree);
 	await f.existingWorktree('STE-20');
 	await f.stores().registry.add('STE-20');
-	const result = await f.run(['line-cook'], {}, worktree);
+	const result = await f.run(['station-chef'], {}, worktree);
 	expect(result.stderr).toBe('');
-	expect(result.stdout).toBe('STE-20 is now a line cook\n');
-	expect(f.stores().spaceState.read('STE-20')?.lineCook).toBe(true);
+	expect(result.stdout).toBe('STE-20 is now a station chef\n');
+	expect(f.stores().spaceState.read('STE-20')?.stationChef).toBe(true);
 });
 
 // decideOpen: what an open is, decided before idow runs
@@ -1411,7 +1411,7 @@ async function opening(
 			issueKey?: string;
 			/** A space's key, or a partner agent as it is named. */
 			parent?: string | NamedParent;
-			lineCook?: boolean;
+			stationChef?: boolean;
 			sousChefEnabled?: boolean;
 		} = {},
 	) =>
@@ -1423,7 +1423,7 @@ async function opening(
 					typeof request.parent === 'string'
 						? {key: request.parent, kind: 'space'}
 						: (request.parent ?? null),
-				lineCook: request.lineCook ?? false,
+				stationChef: request.stationChef ?? false,
 				sousChefEnabled: request.sousChefEnabled ?? false,
 			},
 			deps,
@@ -1436,10 +1436,10 @@ async function opening(
 	return {state, deps, asked, open, links};
 }
 
-test('an epic opened for the first time in sous-chef mode is a line cook, and only then', async () => {
+test('an epic opened for the first time in sous-chef mode is a station chef, and only then', async () => {
 	const epic = await opening({lineage: EPIC});
 	expect(await epic.open({sousChefEnabled: true})).toStrictEqual({
-		kind: 'line-cook',
+		kind: 'station-chef',
 	});
 	expect(await epic.open()).toStrictEqual(PLAIN);
 	expect(epic.asked).toStrictEqual([CHILD]);
@@ -1462,29 +1462,29 @@ test('a key the tracker has no issue for opens as a plain space, which idow then
 	expect(await open({sousChefEnabled: true})).toStrictEqual(PLAIN);
 });
 
-test('an epic that already has a space stays what it was, unless the open asks for a line cook', async () => {
+test('an epic that already has a space stays what it was, unless the open asks for a station chef', async () => {
 	const {state, open, asked} = await opening({lineage: EPIC});
 	await recordIdentities(state, [CHILD]);
 	expect(await open({sousChefEnabled: true})).toStrictEqual(PLAIN);
-	expect(await open({lineCook: true})).toStrictEqual({kind: 'line-cook'});
+	expect(await open({stationChef: true})).toStrictEqual({kind: 'station-chef'});
 	expect(asked).toStrictEqual([]);
 });
 
-test('a description opens an ordinary space, or a line cook when asked, without the tracker', async () => {
+test('a description opens an ordinary space, or a station chef when asked, without the tracker', async () => {
 	const {deps, asked} = await opening({lineage: EPIC});
-	const describe = async (lineCook: boolean) =>
+	const describe = async (stationChef: boolean) =>
 		decideOpen(
 			{
 				opener: {kind: 'user'},
 				issueKey: null,
 				parent: null,
-				lineCook,
+				stationChef,
 				sousChefEnabled: true,
 			},
 			deps,
 		);
 	expect(await describe(false)).toStrictEqual(PLAIN);
-	expect(await describe(true)).toStrictEqual({kind: 'line-cook'});
+	expect(await describe(true)).toStrictEqual({kind: 'station-chef'});
 	expect(asked).toStrictEqual([]);
 });
 
@@ -1507,9 +1507,9 @@ test('a partner agent takes any issue as its child, from the default branch, ask
 
 test('a description under a partner agent is a child for idow to record once its issue is filed', async () => {
 	const {deps, links, asked} = await opening({lineage: UNAVAILABLE});
-	const describe = async (opener: Caller, lineCook = false) =>
+	const describe = async (opener: Caller, stationChef = false) =>
 		decideOpen(
-			{opener, issueKey: null, parent: OPS, lineCook, sousChefEnabled: true},
+			{opener, issueKey: null, parent: OPS, stationChef, sousChefEnabled: true},
 			deps,
 		);
 	const toFile = {kind: 'child-to-file', parent: 'ops'} as const;
@@ -1518,7 +1518,7 @@ test('a description under a partner agent is a child for idow to record once its
 	expect(idowOpenFlags(toFile)).toStrictEqual({
 		base: undefined,
 		partnerParent: 'ops',
-		lineCook: false,
+		stationChef: false,
 	});
 	expect(await describe({kind: 'space', key: PARENT})).toStrictEqual({
 		kind: 'refused',
@@ -1526,7 +1526,7 @@ test('a description under a partner agent is a child for idow to record once its
 	});
 	expect(await describe(AS_OPS, true)).toStrictEqual({
 		kind: 'refused',
-		reason: {kind: 'line-cook', reason: 'child'},
+		reason: {kind: 'station-chef', reason: 'child'},
 	});
 	expect(links()).toStrictEqual([]);
 	expect(asked).toStrictEqual([]);
@@ -1596,7 +1596,7 @@ test('a child already linked opens under its parent without the tracker, and und
 	expect(asked).toStrictEqual([]);
 });
 
-test('an epic opened under a parent is its child, never a line cook', async () => {
+test('an epic opened under a parent is its child, never a station chef', async () => {
 	const {open} = await opening({
 		lineage: {kind: 'lineage', lineage: {kind: 'epic', parent: PARENT}},
 	});
@@ -1666,13 +1666,15 @@ test('a child is refused, and no link recorded, when its parent may not take it'
 	expect(unrelated.links()).toStrictEqual([]);
 });
 
-test('a line cook cannot have a parent, named with it or recorded before', async () => {
+test('a station chef cannot have a parent, named with it or recorded before', async () => {
 	const refused: OpenDecision = {
 		kind: 'refused',
-		reason: {kind: 'line-cook', reason: 'child'},
+		reason: {kind: 'station-chef', reason: 'child'},
 	};
 	const {state, open, links} = await opening({lineage: CHILD_ISSUE});
-	expect(await open({parent: PARENT, lineCook: true})).toStrictEqual(refused);
+	expect(await open({parent: PARENT, stationChef: true})).toStrictEqual(
+		refused,
+	);
 	expect(links()).toStrictEqual([]);
 
 	await state.daos.spaceParents.record({
@@ -1681,7 +1683,7 @@ test('a line cook cannot have a parent, named with it or recorded before', async
 		kind: 'space',
 		baseBranch: 'sd-epic',
 	});
-	expect(await open({lineCook: true})).toStrictEqual(refused);
+	expect(await open({stationChef: true})).toStrictEqual(refused);
 });
 
 // The rail, the dialog and `pappardelle KEY` name no parent. A child whose
@@ -1725,7 +1727,7 @@ test('stores that cannot be read are never read as no parent links', async () =>
 				opener: {kind: 'user'},
 				issueKey: CHILD,
 				parent: {key: PARENT, kind: 'space'},
-				lineCook: false,
+				stationChef: false,
 				sousChefEnabled: false,
 			},
 			{
@@ -1746,13 +1748,13 @@ test('stores that cannot be read are never read as no parent links', async () =>
 async function marking() {
 	const state = await testState({spaces: [PARENT, CHILD, 'STA-3']});
 	const mark = async (caller: Caller, key: string) =>
-		markLineCook(caller, key, state);
+		markStationChef(caller, key, state);
 	const marked = (key: string) =>
-		state.daos.spaceState.read(key)?.lineCook === true;
+		state.daos.spaceState.read(key)?.stationChef === true;
 	return {state, mark, marked};
 }
 
-test('the chef, main and the space itself mark a space a line cook, once', async () => {
+test('the chef, main and the space itself mark a space a station chef, once', async () => {
 	const {mark, marked} = await marking();
 
 	expect(await mark({kind: 'user'}, PARENT)).toStrictEqual({kind: 'marked'});
@@ -1806,7 +1808,7 @@ test('parent links that cannot be read mark nothing', async () => {
 	const {state, marked} = await marking();
 	const error = new Error('database is locked');
 	expect(
-		await markLineCook({kind: 'user'}, PARENT, {
+		await markStationChef({kind: 'user'}, PARENT, {
 			daos: {
 				...state.daos,
 				spaceParents: {
