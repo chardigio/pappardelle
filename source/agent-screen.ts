@@ -358,8 +358,9 @@ function isOptionStop(line: string): boolean {
 		AGY_WRITE_IN_FOOTER.test(line) ||
 		AGY_YOUR_ANSWER.test(line) ||
 		// Claude's permission footer: `Esc to cancel · Tab to amend`, and from
-		// 2.1.341 `tab to amend · … · esc to cancel`.
-		/^\s*(?:esc to cancel|tab to amend)\b/i.test(line)
+		// 2.1.341 `tab to amend · … · esc to cancel`, which a narrow pane cuts to
+		// `tab to am… · esc to cancel` or `tab to… · esc to cancel`.
+		/^\s*(?:esc to cancel\b|tab to(?: amend\b| ?\w*…))/i.test(line)
 	);
 }
 
@@ -368,10 +369,16 @@ function readOptions(
 	from: number,
 	{
 		joinWrapped,
+		end,
 		optionPattern = OPTION,
 		width,
 	}: {
 		joinWrapped: boolean;
+		/**
+		 * The footer's line, where the caller found it. A line above it that
+		 * reads like a footer (`enter to deploy`) is an option's.
+		 */
+		end?: number;
 		optionPattern?: RegExp;
 		/** The pane's width, which tells a word Claude broke from a wrap. */
 		width?: number;
@@ -380,8 +387,8 @@ function readOptions(
 	const options: PromptOption[] = [];
 	let previous = '';
 	let abovePrevious: string | undefined;
-	for (const line of lines.slice(from)) {
-		if (isOptionStop(line)) break;
+	for (const line of lines.slice(from, end)) {
+		if (end === undefined && isOptionStop(line)) break;
 		const match = optionPattern.exec(line);
 		const last = options.at(-1);
 		if (!match) {
@@ -1610,7 +1617,7 @@ function parseAskQuestion(
 	const question = paragraphs(lines.slice(headerEnd, firstOptionAt));
 	// A tab the chef went back to ticks the option they chose.
 	const rows = withCheckboxes(
-		readOptions(lines, firstOptionAt, {joinWrapped: false}),
+		readOptions(lines, firstOptionAt, {joinWrapped: false, end: footerAt}),
 	).map(option => ({...option, label: withoutTick(option.label)}));
 	const review = onReviewStep(rows);
 	// Every question ends on its free-text row, which shows what's typed in it
