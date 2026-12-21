@@ -1482,6 +1482,16 @@ const askTabs = (several: string) =>
 		.map(tab => withoutTick(tab).trim())
 		.filter(tab => tab !== '');
 
+/**
+ * A multi-question dialog's whole tab bar. A narrow pane wraps it onto the
+ * lines under the header; it ends with the Submit tab.
+ */
+function askBar(header: string, under: readonly string[]): string {
+	const rows = [header, ...under];
+	const end = rows.findIndex(row => askTabs(row).at(-1) === 'Submit');
+	return rows.slice(0, Math.max(end, 0) + 1).join('  ');
+}
+
 /** A multi-question dialog's last step, which lists the answers to submit. */
 export const onReviewStep = (options: ReadonlyArray<{label: string}>) =>
 	options[0]?.label === 'Submit answers' && options.at(-1)?.label === 'Cancel';
@@ -1524,14 +1534,11 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 		.slice(0, footerAt)
 		.findIndex((line, index) => index > headerAt && FIRST_OPTION.test(line));
 	const [, one, several] = ASK_HEADER.exec(lines[headerAt]!)!;
-	// A narrow pane wraps the tab bar onto the lines under the header. It ends
-	// with the Submit tab.
-	const barLines = lines.slice(headerAt, firstOptionAt);
-	const barEnd = barLines.findIndex(line => askTabs(line).at(-1) === 'Submit');
-	const bar = [several!, ...barLines.slice(1, barEnd + 1)];
 	const tabs = one
 		? [one.trim()]
-		: askTabs(bar.join('  ')).filter(tab => tab !== 'Submit');
+		: askTabs(
+				askBar(several!, lines.slice(headerAt + 1, firstOptionAt)),
+			).filter(tab => tab !== 'Submit');
 	// The review step lists the answers where a question would be.
 	const block = questionBlock(
 		lines,
