@@ -1,0 +1,48 @@
+ [91m▐[40m▛███▛█[39m[49m   [1mClaude Code [0;2m[37mv2.1.353
+[0m[91m▝▜[40m█████[49m█▀  [2m[37mSonnet 5.5 · Claude Max
+ [0m[91m▝▝   ▝▝   [2m[37m~/proj · [0m[92m]8;id=1cq1eme;https://claude.ai/code/session_01Example?from=cli\/rc]8;;\
+
+[93m⚠ Code Mode (experimental) is on
+
+[37m[100m❯ [97mTest harness only, do nothing else and use no other tools: call [39m              
+  [97mAskUserQuestion exactly once with 4 questions. Q1 header "Alpha", question [39m   
+  [97mexactly "First paragraph here.\n\nSecond paragraph: pick alpha?" (with a real[39m 
+  [97mblank line between the paragraphs), options Yes/No. Q2 header "Beta", [39m        
+  [97mquestion "Pick beta?", options Yes/No. Q3 header "Submit", question "Pick [39m    
+  [97mgamma?", options Yes/No. Q4 header "Delta", question "Pick delta?", options [39m  
+  [97mYes/No.[39m                                                                       
+
+[49m  Working [2m[37m· 34s[0m…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+  [1mAsk [0m Alpha   Beta   Submit   Delta  [1;7m Submit 
+
+[0m  [1mAlpha:   [0;2m[37mNot answered[0m  
+[2m[37m  [0;1mBeta:    [0;2m[37mNot answered
+  [0;1mSubmit:  [0;2m[37mNot answered[0m                                                     
+[2m[37m  [0;1mDelta:   [0;2m[37mNot answered[0m                                                       
+
+  [94m❯ [2m[37m1. [0m[94mSubmit answers[39m                                                           
+    [2m[37m2. [0mCancel
+
+  [2m[37m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

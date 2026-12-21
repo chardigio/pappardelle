@@ -118,6 +118,7 @@ test('a question dialog gives its tabs, question and answers', () => {
 		multiSelect: false,
 		textOption: {number: 4, text: '', open: false},
 		cursor: 1,
+		step: null,
 	});
 	expect(screen('claude-question-two-right').question?.question).toBe(
 		'What is your favorite fruit?',
@@ -765,6 +766,7 @@ test('agy question lists parse into QuestionDialog and never as codexDialog', ()
 			multiSelect: false,
 			textOption: {number: 4, text: '', open: false},
 			cursor: 1,
+			step: null,
 		});
 	}
 
@@ -1809,6 +1811,142 @@ test("a Claude question's tab bar is read whole when a narrow pane wraps it", ()
 		tabs: ['Initialization command …', 'Drag widths', 'Held display'],
 		question: 'Keep the init command for partners?',
 	});
+});
+
+// Live Claude Code 2.1.353 captures of one dialog of four questions, the
+// third headed `Submit`, the first asked in two paragraphs.
+const SUBMIT_TABS = ['Alpha', 'Beta', 'Submit', 'Delta'];
+
+test('a Claude question dialog says which of its steps it shows', () => {
+	for (const [name, step, question] of [
+		[
+			'claude-353-ask-submit-tab-80',
+			0,
+			'First paragraph here.\n\nSecond paragraph: pick alpha?',
+		],
+		['claude-353-ask-submit-tab-tab1-80', 1, 'Pick beta?'],
+		['claude-353-ask-submit-tab-tab2-80', 2, 'Pick gamma?'],
+		['claude-353-ask-submit-tab-tab3-80', 3, 'Pick delta?'],
+		[
+			'claude-353-ask-submit-tab-review-80',
+			'review',
+			'Alpha: Not answered Beta: Not answered Submit: Not answered Delta: Not answered',
+		],
+	] as const)
+		expect(screen(name).question, name).toMatchObject({
+			tabs: SUBMIT_TABS,
+			step,
+			question,
+		});
+	expect(screen('claude-353-ask-one-30').question?.step).toBe(0);
+});
+
+test('a question headed Submit is a tab, even where it ends a wrapped row of the bar', () => {
+	expect(screen('claude-353-ask-submit-tab-review-33').question).toMatchObject({
+		tabs: SUBMIT_TABS,
+		step: 'review',
+	});
+});
+
+test("Rex's combined SGR parameters still mark the shown tab", () => {
+	const rex = agentScreenFixture('claude-353-ask-submit-tab-tab2-80').replace(
+		'\u001B[1;7m',
+		'\u001B[0;1;7m',
+	);
+	expect(parseAgentScreen(rex, NOW, {styled: true}).question?.step).toBe(2);
+});
+
+test('a capture without styles knows only the review step', () => {
+	const plain = (name: string) =>
+		parseAgentScreen(stripVTControlCharacters(agentScreenFixture(name)), NOW, {
+			styled: false,
+		}).question;
+	expect(plain('claude-353-ask-submit-tab-tab2-80')?.step).toBe(null);
+	expect(plain('claude-353-ask-submit-tab-review-80')?.step).toBe('review');
+});
+
+test("a question's paragraphs are read whole, with or without Claude's bar", () => {
+	const barred = agentScreenFixture('claude-353-ask-submit-tab-80');
+	const bare = barred.replaceAll(
+		/^ {2}\u001B\[2m│ ?(?:\u001B\[0m)?|^ {2}│ ?/gm,
+		'  ',
+	);
+	expect(bare).not.toBe(barred);
+	expect(parseAgentScreen(bare, NOW, {styled: true}).question?.question).toBe(
+		'First paragraph here.\n\nSecond paragraph: pick alpha?',
+	);
+});
+
+test('a Claude question dialog is read below 35 columns', () => {
+	expect(screen('claude-353-ask-submit-tab-tab2-30').question).toMatchObject({
+		tabs: SUBMIT_TABS,
+		step: 2,
+		question: 'Pick gamma?',
+	});
+	expect(screen('claude-353-ask-submit-tab-30').question).toMatchObject({
+		tabs: SUBMIT_TABS,
+		step: 0,
+		question: 'First paragraph here.\n\nSecond paragraph: pick alpha?',
+	});
+	expect(screen('claude-353-ask-first-30').question).toMatchObject({
+		tabs: ['Init command', 'Drag widths', 'Held display', 'Attach viewer'],
+		step: 0,
+		question: 'Keep the init command?',
+		options: [{label: 'Yes'}, {label: 'No'}, {label: 'Maybe'}],
+	});
+	// A long first title leaves `Ask` alone on the header's line.
+	expect(screen('claude-353-ask-long-header-30').question).toMatchObject({
+		tabs: ['Configuration reload be…', 'Ok', 'Viewer'],
+		step: 0,
+		question: 'Reload partners on config change?',
+	});
+	// A header too long for the pane goes on under it.
+	expect(screen('claude-353-ask-one-wrapped-33').question).toMatchObject({
+		tabs: ['Deployment strategy choice'],
+		question:
+			'We need to decide how to roll this out to production across all regions safely.\n\nWhich strategy?',
+	});
+	expect(screen('claude-353-ask-one-30').question).toMatchObject({
+		tabs: ['Size'],
+		question: 'Which size should the cache be?',
+		textOption: {number: 4, text: '', open: false},
+	});
+});
+
+test("a free-text row open below 35 columns is read under the footer's wrapped hints", () => {
+	expect(screen('claude-353-ask-one-typing-30').question).toMatchObject({
+		cursor: 4,
+		textOption: {number: 4, text: 'a longer answer typed here', open: true},
+	});
+	// The shown tab, ticked, is a row of the bar of its own.
+	expect(screen('claude-353-ask-typing-30').question).toMatchObject({
+		tabs: ['Init command', 'Drag widths', 'Held display', 'Attach viewer'],
+		step: 1,
+		multiSelect: true,
+		textOption: {
+			number: 4,
+			text: 'a longer typed answer that should wrap across lines',
+			open: true,
+		},
+	});
+});
+
+test('an Ask line in a plan keeps its approval a permission prompt', () => {
+	const plan = agentScreenFixture('claude-341-plan-approval');
+	const lines = plan.split('\n');
+	const body = lines.findIndex(line =>
+		/\S/.test(stripVTControlCharacters(line)),
+	);
+	const asked = [
+		...lines.slice(0, body + 1),
+		'',
+		'Ask',
+		'',
+		...lines.slice(body + 1),
+	].join('\n');
+	const parsed = parseAgentScreen(asked, NOW, {styled: true});
+	expect(parsed.question).toBe(null);
+	expect(parsed.permission).toMatchObject({kind: 'plan_approval'});
 });
 
 test("Claude 2.1.341's ExitPlanMode footer that elides the middle of the path gives no planPath", () => {

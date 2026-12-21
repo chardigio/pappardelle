@@ -261,6 +261,11 @@ function showsApproval(
 	}
 }
 
+/** Claude cuts a title too long for the pane short with `…`. */
+const showsHeader = (tab: string, header: string) =>
+	tab === header ||
+	(tab.endsWith('…') && header.startsWith(tab.slice(0, -1).trimEnd()));
+
 function showsQuestions(
 	question: QuestionDialog,
 	questions: readonly AskedQuestion[],
@@ -268,7 +273,11 @@ function showsQuestions(
 	if (question.tabs.length > 0) {
 		const headers = questions.map(asked => flat(asked.header));
 		const tabs = question.tabs.map(tab => flat(tab));
-		if (JSON.stringify(headers) !== JSON.stringify(tabs)) return false;
+		if (
+			tabs.length !== headers.length ||
+			!tabs.every((tab, index) => showsHeader(tab, headers[index]!))
+		)
+			return false;
 		if (onReviewStep(question.options)) return true;
 	}
 

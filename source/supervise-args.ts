@@ -130,8 +130,8 @@ export const superviseHelp = `
 	              dialog, answered by a person), usage_limit, draft
 	              (text in the input box), idle, exited or no_session, with the
 	              pending command, question or deferred wake-ups. --tabs also
-	              reads every tab of a question dialog, which presses Right and
-	              Left in it
+	              reads every tab of a question dialog, which presses Left and
+	              Right in it and leaves it on the step it showed
 	  wait        Return once the state matches (or at once if the agent has
 	              exited or the session is gone), or after --timeout (default 50,
 	              at most ${MAX_WAIT_SECONDS}) with the state as it is then

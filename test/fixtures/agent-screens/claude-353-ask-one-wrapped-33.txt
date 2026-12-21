@@ -1,0 +1,40 @@
+
+
+[37m[100m❯ [97mTest harness only, do nothing [39m 
+  [97melse and use no other tools: [39m  
+  [97mcall AskUserQuestion exactly [39m  
+  [97monce with 1 question. Header [39m  
+  [97m'Deployment strategy choice', [39m 
+  [97mquestion with two paragraphs [39m  
+  [97mseparated by a blank line: 'We[39m 
+  [97mneed to decide how to roll [39m    
+  [97mthis out to production across [39m 
+  [97mall regions safely.' blank [39m    
+  [97mline 'Which strategy?', [39m       
+  [97moptions Canary and Blue-green [39m 
+  [97mand Big bang.[39m                  
+
+[2m[37m[49m● [0mWorking [2m[37m· 26s[0m…
+
+─────────────────────────────────
+  [1mAsk [0;2m[37m· [0mDeployment strategy
+  choice
+
+  [2m│ [0mWe need to decide how to
+  [2m│ [0mroll this out to production
+  [2m│ [0macross all regions safely.
+  [2m│
+  │ [0mWhich strategy?
+  [94m❯ [2m[37m1. [0m[94mCanary
+[39m       [2m[37mGradual rollout to a
+[0m       [2m[37msmall share of traffic
+[0m       [2m[37mfirst
+    2. [0mBlue-green
+       [2m[37mSwitch traffic between
+[0m       [2m[37mtwo full environments
+    3. [0mBig bang
+       [2m[37mDeploy everywhere at
+[0m       [2m[37monce
+    4. [0m[37mType something else
+
+  [2mesc to cancel

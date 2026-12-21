@@ -1,0 +1,45 @@
+ [91m▝▝   ▝▝   [2m[37m/…/qa-gfl0parse/wor
+[0m           [2m[37mk[0m
+
+[93m⚠ Code Mode (experimental) is[39m
+[93m  on[39m
+
+[37m[100m❯ [97mTest harness only: call the[39m
+  [97mAskUserQuestion tool [39m
+  [97mexactly once with 4 [39m
+  [97mquestions, nothing else, no[39m
+  [97mother tools. Q1 header [39m
+  [97m'Init command', question [39m
+  [97m'Keep the init command?', [39m
+  [97moptions Yes/No/Maybe. Q2 [39m
+  [97mheader 'Drag widths', [39m
+  [97mquestion 'Keep dragged [39m
+  [97mwidths?', multiSelect true,[39m
+  [97moptions Left/Right/Both. [39m
+  [97mQ3 header 'Held display', [39m
+  [97mquestion 'Show held [39m
+  [97mpartners?', options Yes/No.[39m
+  [97mQ4 header 'Attach viewer',[39m
+  [97mquestion 'Attach the [39m
+  [97mviewer?', options Yes/No.[39m
+
+[2m[37m[49m●[0m Working [2m[37m· 26s[0m…
+
+──────────────────────────────
+  [1mAsk [7m Init command [0m
+   Drag widths
+   Held display
+   Attach viewer   Submit
+
+  Keep the init command?
+  [94m❯ [2m[37m1. [0m[94mYes[39m
+       [2m[37mKeep it[0m
+[2m[37m    2. [0mNo
+       [2m[37mRemove it[0m
+[2m[37m    3. [0mMaybe
+       [2m[37mDecide later[0m
+[2m[37m    4. [0m[37mType something else[39m
+
+[37m  [2mesc to cancel[0m
+
+

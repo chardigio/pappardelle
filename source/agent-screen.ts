@@ -77,6 +77,12 @@ export type QuestionDialog = {
 	} | null;
 	/** The numbered row the cursor is on, free-text row included; null on Submit or Next. */
 	cursor: number | null;
+	/**
+	 * Where a multi-question dialog is: the index in `tabs` of the question
+	 * shown, or its review step, which submits the answers. Claude draws the
+	 * shown tab inverse, so a capture without styles reads null on a question.
+	 */
+	step: number | 'review' | null;
 };
 
 export type UsageLimit = {
@@ -227,12 +233,14 @@ const QUESTION_FOOTER = /^\s*(?:-- INSERT -- · )?Enter to select · /;
 // (`Ask  Cold start ✔   mise.toml   Submit`), drawing the shown one inverse.
 // 2.1.341 puts a `Planning:` block between the rule and the header in plan
 // mode, so the dialog is found from its footer at the bottom of the screen.
-const ASK_HEADER = /^\s*Ask(?: · (.+)|\s{2,}(\S.*))$/;
+// A narrow pane with a long first title leaves `Ask` alone on its line.
+const ASK_HEADER = /^\s*Ask(?: · (.+)|\s{2,}(\S.*)|\s*)$/;
 // A narrow pane drops the footer's first hints, down to `enter to select ·
-// esc to cancel`, or `ctrl+g to edit in <editor>` while a multi-select's
-// free-text row is open, and wraps the rest of it onto the lines below.
+// esc to cancel` or below about 35 columns `esc to cancel`, or `ctrl+g to
+// edit in <editor>` while a free-text row is open, and wraps the rest of it
+// onto the lines below, even mid-hint (`-- INSERT -- · enter to`).
 const ASK_FOOTER =
-	/^\s*(?:-- INSERT -- · )?(?:↑\/↓ to navigate|←\/→ to switch|enter to (?:select|submit)|space to toggle|ctrl\+g to edit\b.*?)(?: · |\s*$)/;
+	/^\s*(?:-- INSERT -- · )?(?:↑\/↓ to navigate|←\/→ to switch|enter to\b.*?|space to toggle|ctrl\+g to\b.*?|esc to cancel)(?: · |\s*$)/;
 const AGY_QUESTION_FOOTER =
 	/^\s*↑\/↓ Navigate · enter (?:Select|Write-in) · esc Skip\s*$/;
 const AGY_WRITE_IN_FOOTER = /^\s*enter Submit · esc Back\s*$/;
@@ -1467,6 +1475,7 @@ function parseAgyQuestion(lines: string[]): QuestionDialog | null {
 					...(open ? {closeKey: 'Escape' as const} : {}),
 				}
 			: null,
+		step: null,
 	};
 }
 
@@ -1475,21 +1484,42 @@ const FIRST_OPTION = /^\s*(❯\s*)?1\.\s/;
 /** Claude ticks a tab the chef answered, and the option they picked. */
 const withoutTick = (text: string) => text.replace(/\s*✔$/, '');
 
-/** The `Ask` header's tab titles, Submit included. */
-const askTabs = (several: string) =>
-	several
-		.split(/\s{2,}/)
-		.map(tab => withoutTick(tab).trim())
-		.filter(tab => tab !== '');
+// A tab's title, which can hold single spaces; two or more part tabs.
+const BAR_TAB = /\S+(?: \S+)*/g;
 
 /**
- * A multi-question dialog's whole tab bar. A narrow pane wraps it onto the
- * lines under the header; it ends with the Submit tab.
+ * A multi-question dialog's tab bar: its header's line and, where a narrow
+ * pane wraps it, the lines under it up to a blank one. `Ask` leads it and
+ * the review step's tab, `Submit`, ends it; a question's own header can be
+ * `Submit` too. `shown` is the tab drawn inverse.
  */
-function askBar(header: string, under: readonly string[]): string {
-	const rows = [header, ...under];
-	const end = rows.findIndex(row => askTabs(row).at(-1) === 'Submit');
-	return rows.slice(0, Math.max(end, 0) + 1).join('  ');
+function askBar(
+	lines: readonly string[],
+	raw: readonly string[],
+	headerAt: number,
+	end: number,
+): {tabs: string[]; shown: number | null} | null {
+	const inverse = firstInverse(raw.slice(headerAt, end));
+	const titles: string[] = [];
+	let shown: number | null = null;
+	for (const [row, line] of lines.slice(headerAt, end).entries()) {
+		for (const match of line.matchAll(BAR_TAB)) {
+			if (
+				inverse?.row === row &&
+				inverse.at >= match.index &&
+				inverse.at < match.index + match[0].length
+			)
+				shown = titles.length - 1;
+			titles.push(withoutTick(match[0]));
+		}
+	}
+
+	if (titles.at(-1) !== 'Submit') return null;
+	const tabs = titles.slice(1, -1);
+	return {
+		tabs,
+		shown: shown !== null && shown >= 0 && shown < tabs.length ? shown : null,
+	};
 }
 
 /** A multi-question dialog's last step, which lists the answers to submit. */
@@ -1497,14 +1527,18 @@ export const onReviewStep = (options: ReadonlyArray<{label: string}>) =>
 	options[0]?.label === 'Submit answers' && options.at(-1)?.label === 'Cancel';
 
 /**
- * The footer's line when nothing but its wrapped rest, blanks and the session
- * rule follow it.
+ * The footer's first line when nothing but its wrapped rest, blanks and the
+ * session rule follow it.
  */
 function askFooterAt(lines: readonly string[]): number {
 	let at = lastIndex(lines, line => ASK_FOOTER.test(line));
 	if (at === -1) return -1;
-	// Its wrapped rest can start like a footer of its own.
-	while (at > 0 && ASK_FOOTER.test(lines[at - 1]!)) at--;
+	// It starts at the top of its block: the lines it wraps onto need not
+	// look like a footer (`submit ·` under `-- INSERT -- · enter to`).
+	let top = at;
+	while (top > 0 && lines[top - 1]!.trim() !== '') top--;
+	if (ASK_FOOTER.test(lines[top]!)) at = top;
+	else while (at > 0 && ASK_FOOTER.test(lines[at - 1]!)) at--;
 	let end = at + 1;
 	while (
 		end < lines.length &&
@@ -1519,35 +1553,50 @@ function askFooterAt(lines: readonly string[]): number {
 		: -1;
 }
 
-function parseAskQuestion(lines: string[]): QuestionDialog | null {
+/**
+ * Text Claude draws down a bar, blank lines (a bare bar) parting paragraphs:
+ * each paragraph on one line, with a blank line between them.
+ */
+const paragraphs = (lines: readonly string[]) =>
+	trimBlankLines(
+		lines.map(line => withoutBar(line).trim().replaceAll(/\s+/g, ' ')),
+	)
+		.join('\n')
+		.split(/\n{2,}/)
+		.map(paragraph => paragraph.replaceAll('\n', ' '))
+		.join('\n\n');
+
+function parseAskQuestion(
+	lines: string[],
+	raw: readonly string[],
+): QuestionDialog | null {
 	const footerAt = askFooterAt(lines);
 	if (footerAt === -1) return null;
 	// A description that starts `Ask · …` is no header: no option follows it.
+	// A bare `Ask` heads the dialog only right under its rule.
 	const headerAt = lastIndex(
 		lines.slice(0, footerAt),
 		(line, index) =>
 			ASK_HEADER.test(line) &&
+			(line.trim() !== 'Ask' ||
+				index === 0 ||
+				RULE.test(lines[index - 1]!) ||
+				lines[index - 1]!.trim() === '') &&
 			lines.slice(index + 1, footerAt).some(row => FIRST_OPTION.test(row)),
 	);
 	if (headerAt === -1) return null;
 	const firstOptionAt = lines
 		.slice(0, footerAt)
 		.findIndex((line, index) => index > headerAt && FIRST_OPTION.test(line));
-	const [, one, several] = ASK_HEADER.exec(lines[headerAt]!)!;
-	const tabs = one
-		? [one.trim()]
-		: askTabs(
-				askBar(several!, lines.slice(headerAt + 1, firstOptionAt)),
-			).filter(tab => tab !== 'Submit');
+	// A narrow pane wraps the header onto the lines under it, up to a blank one.
+	let headerEnd = headerAt + 1;
+	while (headerEnd < firstOptionAt && lines[headerEnd]!.trim() !== '')
+		headerEnd++;
+	const [, one] = ASK_HEADER.exec(lines[headerAt]!)!;
+	const bar = one ? null : askBar(lines, raw, headerAt, headerEnd);
+	if (!one && !bar) return null;
 	// The review step lists the answers where a question would be.
-	const block = questionBlock(
-		lines,
-		firstOptionAt,
-		line => line.trim() === '' || ASK_HEADER.test(line),
-	);
-	const question = (block?.lines ?? [])
-		.map(line => withoutBar(line).trim().replaceAll(/\s+/g, ' '))
-		.join(' ');
+	const question = paragraphs(lines.slice(headerEnd, firstOptionAt));
 	// A tab the chef went back to ticks the option they chose.
 	const rows = withCheckboxes(
 		readOptions(lines, firstOptionAt, {joinWrapped: false}),
@@ -1557,7 +1606,13 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 	// in place of its label.
 	const text = review ? undefined : rows.at(-1);
 	return {
-		tabs,
+		tabs: one
+			? [
+					[one, ...lines.slice(headerAt + 1, headerEnd)]
+						.map(line => line.trim())
+						.join(' '),
+				]
+			: bar!.tabs,
 		question,
 		options: rows.filter(option => option !== text),
 		multiSelect: rows.some(option => option.checked !== undefined),
@@ -1569,6 +1624,7 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 					open: lines[footerAt]!.includes('-- INSERT --') && text.selected,
 				}
 			: null,
+		step: one ? 0 : review ? 'review' : bar!.shown,
 	};
 }
 
@@ -1581,8 +1637,11 @@ const typedText = (row: PromptOption) =>
 		.filter(Boolean)
 		.join(' ');
 
-function parseQuestion(lines: string[]): QuestionDialog | null {
-	const ask = parseAskQuestion(lines);
+function parseQuestion(
+	lines: string[],
+	raw: readonly string[],
+): QuestionDialog | null {
+	const ask = parseAskQuestion(lines, raw);
 	if (ask) return ask;
 	let footerAt = lastIndex(lines, line => QUESTION_FOOTER.test(line));
 	if (footerAt === -1 && lines.some(line => TAB_BAR.test(line))) {
@@ -1640,6 +1699,7 @@ function parseQuestion(lines: string[]): QuestionDialog | null {
 					open: typing && text.selected,
 				}
 			: null,
+		step: onReviewStep(rows) ? 'review' : null,
 	};
 }
 
@@ -2049,85 +2109,104 @@ function isGreyRgb(r: number, g: number, b: number): boolean {
 	);
 }
 
+type SgrState = {dim: boolean; greyFg: boolean; inverse: boolean};
+
+const PLAIN: SgrState = {dim: false, greyFg: false, inverse: false};
+
 /**
- * Parse all leading SGR sequences on a cell, handling combined parameters
+ * The style after one SGR sequence, handling combined parameters
  * (`ESC[0;2m`, `ESC[2;7m`, `ESC[7;38;5;246m`) emitted by Rex's `vt` formatter
  * as well as separate SGR sequences emitted by `tmux capture-pane -e`.
  */
-function leadingSgrState(text: string): {dim: boolean; greyFg: boolean} {
-	let dim = false;
-	let greyFg = false;
+function applySgr(state: SgrState, rawParams: string): SgrState {
+	let {dim, greyFg, inverse} = state;
+	const params =
+		rawParams === '' ? [0] : rawParams.split(';').map(p => Number(p || '0'));
+	for (let i = 0; i < params.length; i++) {
+		const code = params[i]!;
+		switch (code) {
+			case 0: {
+				({dim, greyFg, inverse} = PLAIN);
+				break;
+			}
+
+			case 2: {
+				dim = true;
+				break;
+			}
+
+			case 7: {
+				inverse = true;
+				break;
+			}
+
+			case 22: {
+				dim = false;
+				break;
+			}
+
+			case 27: {
+				inverse = false;
+				break;
+			}
+
+			case 90: {
+				greyFg = true;
+				break;
+			}
+
+			case 38: {
+				if (params[i + 1] === 5 && i + 2 < params.length) {
+					const color = params[i + 2]!;
+					greyFg = color === 8 || (color >= 238 && color <= 251);
+					i += 2;
+				} else if (params[i + 1] === 2 && i + 4 < params.length) {
+					greyFg = isGreyRgb(params[i + 2]!, params[i + 3]!, params[i + 4]!);
+					i += 4;
+				}
+
+				break;
+			}
+
+			case 48: {
+				if (params[i + 1] === 5 && i + 2 < params.length) {
+					i += 2;
+				} else if (params[i + 1] === 2 && i + 4 < params.length) {
+					i += 4;
+				}
+
+				break;
+			}
+
+			default: {
+				if (
+					code === 39 ||
+					(code >= 30 && code <= 37) ||
+					(code >= 91 && code <= 97)
+				) {
+					greyFg = false;
+				}
+
+				break;
+			}
+		}
+	}
+
+	return {dim, greyFg, inverse};
+}
+
+/** The style the SGR sequences at the start of a cell set. */
+function leadingSgrState(text: string): SgrState {
+	let state = PLAIN;
 	let rest = text;
 	while (rest.length > 0) {
 		const match = LEADING_SGR.exec(rest);
 		if (!match) break;
 		rest = rest.slice(match[0].length);
-		const rawParams = match[1] ?? '';
-		const params =
-			rawParams === '' ? [0] : rawParams.split(';').map(p => Number(p || '0'));
-		for (let i = 0; i < params.length; i++) {
-			const code = params[i]!;
-			switch (code) {
-				case 0: {
-					dim = false;
-					greyFg = false;
-					break;
-				}
-
-				case 2: {
-					dim = true;
-					break;
-				}
-
-				case 22: {
-					dim = false;
-					break;
-				}
-
-				case 90: {
-					greyFg = true;
-					break;
-				}
-
-				case 38: {
-					if (params[i + 1] === 5 && i + 2 < params.length) {
-						const color = params[i + 2]!;
-						greyFg = color === 8 || (color >= 238 && color <= 251);
-						i += 2;
-					} else if (params[i + 1] === 2 && i + 4 < params.length) {
-						greyFg = isGreyRgb(params[i + 2]!, params[i + 3]!, params[i + 4]!);
-						i += 4;
-					}
-
-					break;
-				}
-
-				case 48: {
-					if (params[i + 1] === 5 && i + 2 < params.length) {
-						i += 2;
-					} else if (params[i + 1] === 2 && i + 4 < params.length) {
-						i += 4;
-					}
-
-					break;
-				}
-
-				default: {
-					if (
-						code === 39 ||
-						(code >= 30 && code <= 37) ||
-						(code >= 91 && code <= 97)
-					) {
-						greyFg = false;
-					}
-
-					break;
-				}
-			}
-		}
+		state = applySgr(state, match[1] ?? '');
 	}
 
-	return {dim, greyFg};
+	return state;
 }
 
 function isPlaceholderStyle(text: string, glyph: ComposerGlyph): boolean {
@@ -2175,6 +2254,34 @@ function parseComposer(
 
 const LEADING_STYLE_OR_SPACE = new RegExp(`^(?:${ESC}\\[[\\d;]*m|[ \u00A0])*`);
 const SGR = new RegExp(`${ESC}\\[[\\d;]*m`, 'g');
+const SGR_PART = new RegExp(`(${ESC}\\[[\\d;]*m)`);
+
+/**
+ * Where text in `rows`, read in turn, is first drawn inverse: its row and its
+ * offset in the row without escapes. tmux carries a style across line ends.
+ */
+function firstInverse(
+	rows: readonly string[],
+): {row: number; at: number} | null {
+	let state = PLAIN;
+	for (const [row, raw] of rows.entries()) {
+		let at = 0;
+		for (const part of raw.split(SGR_PART)) {
+			const sgr = LEADING_SGR.exec(part);
+			if (sgr?.[0] === part) {
+				state = applySgr(state, sgr[1] ?? '');
+				continue;
+			}
+
+			const text = stripVTControlCharacters(part);
+			const lead = text.length - text.trimStart().length;
+			if (state.inverse && lead < text.length) return {row, at: at + lead};
+			at += text.length;
+		}
+	}
+
+	return null;
+}
 
 /** OpenCode's input: the box's lines between its padding, its placeholder grey. */
 function parseOpencodeComposer(
@@ -2293,7 +2400,7 @@ export function parseAgentScreen(
 	const lines = raw.map(line => stripVTControlCharacters(line));
 	const codexDialog = parseCodexDialog(raw, lines);
 	const agyDialog = codexDialog ? null : parseAgyDialogKind(lines);
-	const question = parseQuestion(lines);
+	const question = parseQuestion(lines, raw);
 	// A Claude question can ask `Do you want to …?` itself; under its tabs it
 	// is the chef's to answer, not a tool's permission.
 	const permission =
