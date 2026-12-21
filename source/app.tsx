@@ -3581,6 +3581,7 @@ export default function App({
 	// The agent rows, with the partner agents' children under them.
 	const agentRowCount = split.agents.length;
 	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
+	const agentsDivider = nativeBorders && !isMerged && agentCount > 1;
 	const paneRows = paneDimensions.rows;
 	const spaceHeights = split.spaces.map(row => ({
 		height: railRowHeight(row, linesPerItem),
@@ -3595,7 +3596,7 @@ export default function App({
 		railLines: spaceHeights.reduce((sum, row) => sum + row.height, 0),
 		paneRows,
 		bannerHeight,
-		chromeRows: nativeBorders ? 1 : 2 * BOX_FRAME_ROWS,
+		chromeRows: nativeBorders ? (agentsDivider ? 2 : 1) : 2 * BOX_FRAME_ROWS,
 	});
 	const agentsLabel = agentCountLabel(agentCount, agentsShown, agentRowCount);
 	const agentRowElements = () =>
@@ -3610,7 +3611,6 @@ export default function App({
 	const nativeDiagnosticsBadge = nativeBorders
 		? [
 				isStandalone ? 'Standalone' : '',
-				(!isMerged && agentsLabel) || '',
 				errorCount > 0
 					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
 					: '',
@@ -3629,7 +3629,10 @@ export default function App({
 		paneRows,
 		bannerHeight,
 		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
-		agentRows: agentsShown.visibleCount + (nativeBorders && !isMerged ? 1 : 0),
+		agentRows:
+			agentsShown.visibleCount +
+			(nativeBorders && !isMerged ? 1 : 0) +
+			(agentsDivider ? 1 : 0),
 		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
 		statusShown: nativeBorders
@@ -3910,6 +3913,15 @@ export default function App({
 			<box flexDirection="column" width="100%" height="100%">
 				{banner}
 				{statusFits && statusRow}
+				{agentsDivider && (
+					<RailDivider
+						title="agents"
+						trailing={
+							agentsShown.visibleCount < agentRowCount ? agentsLabel : undefined
+						}
+						isActive={isRailFocused}
+					/>
+				)}
 				{!isMerged && agentRowElements()}
 				<RailDivider
 					title="rail"
