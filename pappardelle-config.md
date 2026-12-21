@@ -1873,7 +1873,7 @@ The following keys are reserved for built-in shortcuts and cannot be used for cu
 
 These keys have built-in defaults that a custom keybinding **may** override (the custom binding replaces the default action entirely, and `disabled: true` suppresses the default without adding a replacement):
 
-`g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`
+`g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`, `x`
 
 Additionally, `Enter` and `Delete` are reserved but use special key codes (not single characters).
 

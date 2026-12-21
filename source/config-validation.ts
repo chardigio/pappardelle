@@ -82,6 +82,7 @@ export const DEFAULT_KEYBINDING_KEYS = new Set([
 	'p',
 	'K',
 	's',
+	'x',
 ]);
 
 /**
