@@ -592,11 +592,11 @@ export function describeMoveRefusal(
 		}
 
 		case 'lineage-unavailable': {
-			return `The tracker could not be read for ${target}, so it was not moved under ${parent}`;
+			return `The tracker could not be read for ${target}`;
 		}
 
 		case 'issue-not-found': {
-			return `${target} is not an issue in the tracker, so it was not moved under ${parent}`;
+			return `${target} is not an issue in the tracker`;
 		}
 
 		case 'parent-detached': {
