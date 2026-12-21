@@ -236,7 +236,7 @@ try {
 
 	// The selection reads the rail as grouped, not as listed: with fixture-2 In
 	// Progress above the In Review rows, closing it selects fixture-3, where
-	// the flat rail and the old index clamp would take fixture-1.
+	// the flat rail would take fixture-1.
 	const expectSelected = async (scenario: string, key: string) => {
 		await view!.stdin.write('x');
 		await expectFrame(scenario, lines =>
@@ -298,7 +298,6 @@ try {
 	// The selection follows the rows as drawn, not the order spaces are listed
 	// in, when a space closes under it: ops's last child hands it to the
 	// sibling above, not to fixture-2 in the rail box.
-
 	for (let step = 0; step < 3; step++) await view!.stdin.write('j');
 	await expectSelected("ops's last child is selected", 'fixture-1');
 	await daos.registry.remove('fixture-1');
