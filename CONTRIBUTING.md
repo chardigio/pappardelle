@@ -9,10 +9,6 @@ Contributions are welcome! Whether it's bug fixes, new features, documentation i
 3. **Make your changes** and add tests if applicable
 4. **Open a pull request** against `main`
 
-## What happens when your PR is merged
-
-When your PR is merged into `main`, a sync-back workflow automatically applies your changes to the upstream monorepo where Pappardelle is developed. Your **git author attribution is preserved** — your name and email will appear on the commit in the monorepo, not ours.
-
 ## Development setup
 
 ```bash
@@ -149,10 +145,7 @@ Pappardelle is versioned via git tags on `chardigio/pappardelle` (`vX.Y.Z`); `pa
 | `release:patch` | `x.y.Z` bump         |
 | _(no label)_    | patch bump (default) |
 
-Two paths feed the release workflow:
-
-- Direct merges on `chardigio/pappardelle` read the `release:*` label on the PR directly
-- Forward syncs from `stardust-labs-io/stardust-labs` push straight to `main` and carry the monorepo PR's label as a `Release-bump: <major|minor|patch>` commit trailer
+The release workflow reads the `release:*` label on the merged PR.
 
 The TUI reads its installed version from `git describe --tags --abbrev=0 --match 'v*.*.*'` on the install clone and caches the GitHub Releases check for 24 hours in `~/.pappardelle/state.db`. In the help (`?`) overlay:
 

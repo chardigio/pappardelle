@@ -1,23 +1,12 @@
 name: Release
 
 # Creates a tag + GitHub Release on every push to main. No package.json
-# edits, no push-back commits — tags only. This makes the workflow safe
-# regardless of whether the commit arrived via:
-#
-#   - a direct PR merge on chardigio/pappardelle (external contributor); or
-#   - a forward-sync from stardust-labs-io/stardust-labs (rsync, direct push).
+# edits, no push-back commits: tags only.
 #
 # Bump type resolution, in order:
 #
-#   1. `Release-bump: major|minor|patch` trailer on the HEAD commit.
-#      The forward-sync workflow on stardust-labs writes this trailer from
-#      the merged monorepo PR's `release:*` label.
-#   2. `release:*` label on the PR that introduced this commit (only exists
-#      for direct merges on chardigio/pappardelle).
-#   3. `patch` (default).
-#
-# The workflow never writes to the repo beyond creating the tag + release,
-# so there's nothing for the sync-back workflow to loop on.
+#   1. `release:*` label on the PR that introduced this commit.
+#   2. `patch` (default).
 
 on:
   push:
@@ -43,33 +32,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          HEAD_MSG=$(git log -1 --format=%B)
-
-          # 1. Release-bump: trailer set by forward-sync.
-          BUMP=$(echo "$HEAD_MSG" | git interpret-trailers --parse | awk -F': ' '/^Release-bump:/ {print tolower($2); exit}')
-
-          # 2. PR labels on chardigio/pappardelle (direct merges only).
-          if [ -z "$BUMP" ]; then
-            PR_NUMBER=$(gh api "/repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" --jq '.[0].number' 2>/dev/null || true)
-            if [ -n "$PR_NUMBER" ]; then
-              LABELS=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name')
-              echo "PR #$PR_NUMBER labels:"
-              echo "$LABELS"
-              if echo "$LABELS" | grep -qx 'release:major'; then
-                BUMP=major
-              elif echo "$LABELS" | grep -qx 'release:minor'; then
-                BUMP=minor
-              elif echo "$LABELS" | grep -qx 'release:patch'; then
-                BUMP=patch
-              fi
+          # 1. release:* label on the PR that introduced this commit.
+          PR_NUMBER=$(gh api "/repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" --jq '.[0].number' 2>/dev/null || true)
+          if [ -n "$PR_NUMBER" ]; then
+            LABELS=$(gh pr view "$PR_NUMBER" --json labels --jq '.labels[].name')
+            echo "PR #$PR_NUMBER labels:"
+            echo "$LABELS"
+            if echo "$LABELS" | grep -qx 'release:major'; then
+              BUMP=major
+            elif echo "$LABELS" | grep -qx 'release:minor'; then
+              BUMP=minor
+            elif echo "$LABELS" | grep -qx 'release:patch'; then
+              BUMP=patch
             fi
-            echo "pr_number=${PR_NUMBER:-}" >> "$GITHUB_OUTPUT"
-          else
-            echo "Bump type from Release-bump: trailer: $BUMP"
-            echo "pr_number=" >> "$GITHUB_OUTPUT"
           fi
+          echo "pr_number=${PR_NUMBER:-}" >> "$GITHUB_OUTPUT"
 
-          # 3. Default.
+          # 2. Default.
           if [ -z "$BUMP" ]; then
             BUMP=patch
           fi

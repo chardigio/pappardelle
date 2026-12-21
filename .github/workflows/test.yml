@@ -53,12 +53,6 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install tmux shellcheck yq
 
-      # Formatting and lint are checked here, not just in the monorepo, because
-      # sync-back pushes a merged PR's diff *directly to monorepo master* — no
-      # PR, no gate. When this workflow only ran the unit tests, a chardigio-side PR could
-      # (and did, in #5) land a prettier violation straight onto a red master
-      # with every check green here. These steps have to mirror the monorepo's
-      # .github/workflows/pappardelle.yml or that hole reopens.
       - name: Check formatting (prettier)
         run: bun --bun prettier --check .
 
@@ -197,9 +191,6 @@ jobs:
       - name: Install snapshot and shim
         run: ./scripts/test-install-shim.sh
 
-      - name: Sync Back diff apply and wait
-        run: ./scripts/test-sync-back-apply.sh
-
   python-tests:
     name: Python Tests
     runs-on: ubuntu-latest
@@ -228,4 +219,4 @@ jobs:
         run: pip install pytest
 
       - name: Run hook tests
-        run: test/helpers/tmux-guard-run.sh pytest plugins/pappardelle/hooks/ -v
+        run: test/helpers/tmux-guard-run.sh pytest plugins/pappardelle/hooks/ scripts/test_setup_qa_simulator_hook.py -v
