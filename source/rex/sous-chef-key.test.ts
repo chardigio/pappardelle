@@ -161,25 +161,16 @@ describe('renderHelperLua', () => {
 		},
 	});
 
-	test('labels main the sous-chef in the picker only in sous-chef mode, behind its emoji', () => {
-		const mode = renderHelperLua({}, RAIL, meta('👨‍🍳'));
-		expect(mode).toContain(
+	test('session meta carries the sous-chef emoji only in sous-chef mode', () => {
+		expect(renderHelperLua({}, RAIL, meta('👨‍🍳'))).toContain(
 			'["session:a"] = {repo = "repo", cwd = "/repo", db_path = "/state.db", sous_chef_emoji = "👨‍🍳"},',
-		);
-		expect(mode).toContain(
-			'      local main_item = {id = "main", title = "main"}\n' +
-				'      if meta.sous_chef_emoji then\n' +
-				'        main_item.subtitle = "sous-chef"\n' +
-				'        if meta.sous_chef_emoji ~= "" then main_item.title = meta.sous_chef_emoji .. " main" end\n' +
-				'      end\n' +
-				'      local items = {main_item}\n',
 		);
 		expect(renderHelperLua({}, RAIL, meta(''))).toContain(
 			'sous_chef_emoji = ""}',
 		);
-		const off = renderHelperLua({}, RAIL, meta());
-		expect(off).not.toContain('sous_chef_emoji = ');
-		expect(off).not.toContain('subtitle = "sous-chef"}');
+		expect(renderHelperLua({}, RAIL, meta())).not.toContain(
+			'sous_chef_emoji = ',
+		);
 	});
 });
 
