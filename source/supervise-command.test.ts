@@ -2191,6 +2191,27 @@ test("Claude 2.1.340's question tabs are walked right and back", async () => {
 	]);
 });
 
+test('every tab is walked when a narrow pane wraps the tab bar', async () => {
+	const first = fixture('claude-353-ask-wrapped-60');
+	const questions = [
+		'Keep the init command?',
+		'Keep the drag widths?',
+		'Keep the held display?',
+		'Keep the attach viewer?',
+	];
+	const tabs = await harness([
+		...questions.map(question =>
+			first.replace(/^ {2}Keep the init command\?/m, `  ${question}`),
+		),
+		first,
+	]);
+	expect(await tabs.run('state', 'STA-1', '--tabs', '--json')).toBe(0);
+	const {tabs: read} = JSON.parse(tabs.out[0]!) as {
+		tabs: Array<{question: string}>;
+	};
+	expect(read.map(tab => tab.question)).toStrictEqual(questions);
+});
+
 test('each tab of a multi-question dialog counts as answered once the dialog moves on', async () => {
 	const first = await harness([
 		fixture('claude-ask-two'),

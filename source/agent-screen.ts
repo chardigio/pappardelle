@@ -1524,9 +1524,14 @@ function parseAskQuestion(lines: string[]): QuestionDialog | null {
 		.slice(0, footerAt)
 		.findIndex((line, index) => index > headerAt && FIRST_OPTION.test(line));
 	const [, one, several] = ASK_HEADER.exec(lines[headerAt]!)!;
+	// A narrow pane wraps the tab bar onto the lines under the header. It ends
+	// with the Submit tab.
+	const barLines = lines.slice(headerAt, firstOptionAt);
+	const barEnd = barLines.findIndex(line => askTabs(line).at(-1) === 'Submit');
+	const bar = [several!, ...barLines.slice(1, barEnd + 1)];
 	const tabs = one
 		? [one.trim()]
-		: askTabs(several!).filter(tab => tab !== 'Submit');
+		: askTabs(bar.join('  ')).filter(tab => tab !== 'Submit');
 	// The review step lists the answers where a question would be.
 	const block = questionBlock(
 		lines,
