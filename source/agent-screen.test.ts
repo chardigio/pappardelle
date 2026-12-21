@@ -1786,6 +1786,31 @@ test("Claude 2.1.341's question dialog is read in a pane too narrow for the full
 	});
 });
 
+test("a Claude question's tab bar is read whole when a narrow pane wraps it", () => {
+	for (const name of [
+		'claude-353-ask-wrapped-tick-50',
+		'claude-353-ask-wrapped-review-50',
+	])
+		expect(screen(name).question?.tabs).toStrictEqual([
+			'Init command',
+			'Drag widths',
+			'Held display',
+			'Attach viewer',
+		]);
+	expect(screen('claude-353-ask-wrapped-tick-50').question?.question).toBe(
+		'Keep the init command?',
+	);
+	expect(screen('claude-353-ask-wrapped-60').question).toMatchObject({
+		tabs: ['Init command', 'Drag widths', 'Held display', 'Attach viewer'],
+		question: 'Keep the init command?',
+	});
+	// Claude cuts a title too long for the pane short rather than wrap it.
+	expect(screen('claude-353-ask-wrapped-long-40').question).toMatchObject({
+		tabs: ['Initialization command …', 'Drag widths', 'Held display'],
+		question: 'Keep the init command for partners?',
+	});
+});
+
 test("Claude 2.1.341's ExitPlanMode footer that elides the middle of the path gives no planPath", () => {
 	const parsed = screen('claude-341-plan-approval-elided');
 	expect(parsed.permission).toMatchObject({kind: 'plan_approval'});
