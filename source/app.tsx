@@ -3703,7 +3703,8 @@ export default function App({
 			(nativeBorders ? 1 : 0) +
 			(agentsDivider ? 1 : 0),
 		linesPerItem,
-		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
+		// Rex's merged list has the repo title row and the rail divider above it.
+		frameRows: nativeBorders ? (isMerged ? 2 : 0) : undefined,
 		statusShown: nativeBorders
 			? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
 			: !stackedLayout || isSearching || headerMessage !== '',
