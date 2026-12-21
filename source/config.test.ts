@@ -2807,7 +2807,7 @@ test('exampleIssueKeys uses the team prefix for numbered trackers', () => {
 		team_prefix: 'qa',
 		profiles: {},
 	};
-	expect(exampleIssueKeys(config, 'beads', undefined)).toStrictEqual([
+	expect(exampleIssueKeys(config, 'linear', undefined)).toStrictEqual([
 		'QA-123',
 		'123',
 	]);
@@ -2820,11 +2820,30 @@ test('exampleIssueKeys shows a beads id with the beads prefix', () => {
 		issue_tracker: {provider: 'beads'},
 		profiles: {},
 	};
-	expect(exampleIssueKeys(config, 'linear', 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(config, 'beads', 'pap')).toStrictEqual(['pap-a1b2']);
+});
+
+test('exampleIssueKeys follows a loaded config over the tracker in use', () => {
+	const beads: PappardelleConfig = {
+		version: 1,
+		issue_tracker: {provider: 'beads'},
+		profiles: {},
+	};
+	const linear: PappardelleConfig = {
+		version: 1,
+		team_prefix: 'qa',
+		profiles: {},
+	};
+	expect(exampleIssueKeys(beads, 'linear', 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(linear, 'beads', 'pap')).toStrictEqual([
+		'QA-123',
+		'123',
+	]);
 });
 
 test('exampleIssueKeys follows the tracker in use without a config', () => {
 	expect(exampleIssueKeys(null, 'beads', 'pap')).toStrictEqual(['pap-a1b2']);
+	expect(exampleIssueKeys(null, 'beads', 'PAP')).toStrictEqual(['pap-a1b2']);
 	expect(exampleIssueKeys(null, 'beads', undefined)).toStrictEqual(['bd-a1b2']);
 	expect(exampleIssueKeys(null, 'jira', 'pap')).toStrictEqual([
 		'STA-123',

@@ -1338,12 +1338,8 @@ export function exampleIssueKeys(
 	trackerInUse: TrackerProviderName,
 	beadsPrefix: string | undefined,
 ): string[] {
-	const tracker = config
-		? (config.issue_tracker?.provider ?? 'linear')
-		: trackerInUse;
-	if (tracker === 'beads') {
-		const prefix =
-			(config ? getBeadsPrefixes(config, beadsPrefix)[0] : beadsPrefix) ?? 'bd';
+	if ((config ? config.issue_tracker?.provider : trackerInUse) === 'beads') {
+		const [prefix = 'bd'] = getBeadsPrefixes(config, beadsPrefix);
 		return [`${prefix}-a1b2`];
 	}
 
@@ -1351,7 +1347,7 @@ export function exampleIssueKeys(
 }
 
 export function getBeadsPrefixes(
-	config: PappardelleConfig,
+	config: PappardelleConfig | null,
 	beadsConfigPrefix?: string,
 ): string[] {
 	const prefixes = new Set<string>();
@@ -1361,8 +1357,8 @@ export function getBeadsPrefixes(
 	};
 
 	add(beadsConfigPrefix);
-	add(config.team_prefix);
-	for (const profile of Object.values(config.profiles ?? {})) {
+	add(config?.team_prefix);
+	for (const profile of Object.values(config?.profiles ?? {})) {
 		add(profile.team_prefix);
 		for (const project of profile.tracker_projects ?? []) add(project);
 	}
