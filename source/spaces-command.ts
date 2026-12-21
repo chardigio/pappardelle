@@ -7,6 +7,7 @@ import {readdir} from 'node:fs/promises';
 import {
 	listPartnerAgents,
 	partnerTranscript,
+	type AutomationEntry,
 	type PartnerEntry,
 } from './partner-agents.ts';
 import {readRecentTurns} from './read-command.ts';
@@ -37,6 +38,9 @@ import {parentOf} from './station.ts';
 import type {IssueReads} from './tracker.ts';
 import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
+import type {AutomationConfig} from './partner-automations.ts';
+import {automationKey} from './automation-runner.ts';
+import {automationLastRunsPath} from './tui-marker.ts';
 
 export interface GitSummary {
 	base: string;
@@ -252,6 +256,27 @@ async function withTimeout<T>(
 	}
 }
 
+function automationEntry(
+	partner: string,
+	{name, every, when}: AutomationConfig,
+	lastRuns: unknown,
+	now: number,
+): AutomationEntry {
+	if (every === undefined) return {name, kind: 'long-lived'};
+	const lastRun = isRecord(lastRuns)
+		? lastRuns[automationKey(partner, name)]
+		: undefined;
+	return {
+		name,
+		kind: 'scheduled',
+		every,
+		...(when ? {when} : {}),
+		...(typeof lastRun === 'number'
+			? {lastRun, minutesAgo: roundTenth((now - lastRun) / 60_000)}
+			: {}),
+	};
+}
+
 /** The partner agents, each with its hook's status and whether its agent runs. */
 async function gatherPartners(
 	deps: SpacesDeps,
@@ -259,8 +284,17 @@ async function gatherPartners(
 	now: number,
 ): Promise<PartnerEntry[]> {
 	const {config, repoName} = deps;
+	const partners = listPartnerAgents(config);
+	const lastRuns = partners.some(partner => partner.automations?.length)
+		? await readJsonFile(
+				automationLastRunsPath(
+					path.join(deps.home, '.pappardelle', 'repos'),
+					repoName,
+				),
+			)
+		: null;
 	return Promise.all(
-		listPartnerAgents(config).map(async (agent): Promise<PartnerEntry> => {
+		partners.map(async (agent): Promise<PartnerEntry> => {
 			const stored = await deps.claudeStatus.readState(
 				await deps.claudeStatus.readableKey(repoName, agent.name),
 			);
@@ -285,6 +319,13 @@ async function gatherPartners(
 								socket: agent.attach.socket,
 								session: agent.attach.session,
 							},
+						}
+					: {}),
+				...(agent.automations?.length
+					? {
+							automations: agent.automations.map(automation =>
+								automationEntry(agent.name, automation, lastRuns, now),
+							),
 						}
 					: {}),
 			};
@@ -527,6 +568,16 @@ export async function worktreeGitSummary(
 	};
 }
 
+function describeAutomation(automation: AutomationEntry): string {
+	if (automation.kind === 'long-lived')
+		return `${automation.name} (long-lived)`;
+	const last =
+		automation.minutesAgo === undefined
+			? 'not run yet'
+			: `ran ${age(automation.minutesAgo)}`;
+	return `${automation.name} (every ${automation.every}${automation.when ? `, ${automation.when}` : ''}, ${last})`;
+}
+
 function age(minutes: number | undefined): string {
 	if (minutes === undefined) return '-';
 	if (minutes < 1) return 'just now';
@@ -550,6 +601,9 @@ export function formatSpaces(report: SpacesReport): string {
 			partner.running ? partner.status : 'not running',
 			age(partner.minutesAgo),
 			partner.description ?? '',
+			partner.automations
+				? `automations: ${partner.automations.map(automation => describeAutomation(automation)).join(', ')}`
+				: '',
 		]
 			.filter(Boolean)
 			.join('  '),

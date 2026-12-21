@@ -65,6 +65,14 @@ export function automationLockPath(
 	return path.join(repoStateRoot, repo, 'automations.lock');
 }
 
+/** When each scheduled automation last started, by `automationKey`. */
+export function automationLastRunsPath(
+	repoStateRoot: string,
+	repo: string,
+): string {
+	return path.join(repoStateRoot, repo, 'automations.json');
+}
+
 export function wakeLockPath(
 	repoStateRoot: string,
 	repo: string,

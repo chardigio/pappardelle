@@ -570,6 +570,18 @@ export async function partnerTranscript(
 	return (await pathExists(file)) ? file : null;
 }
 
+/** An automation in `spaces_list`: what the config says, and when a scheduled one last started. */
+export type AutomationEntry =
+	| {
+			name: string;
+			kind: 'scheduled';
+			every: string;
+			when?: string;
+			lastRun?: number;
+			minutesAgo?: number;
+	  }
+	| {name: string; kind: 'long-lived'};
+
 /**
  * A partner agent on the board that `pappardelle spaces` (spaces_list) shows
  * beside the spaces, so a coordinator sees every agent in the kitchen in one
@@ -596,4 +608,5 @@ export type PartnerEntry = {
 	tmux?: {socket: string; session: string};
 	/** Its latest prompt and the last reply to it, from its own transcript. */
 	lastTurn?: {prompt: string; ts?: string; reply?: string};
+	automations?: AutomationEntry[];
 };

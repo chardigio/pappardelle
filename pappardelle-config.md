@@ -1179,7 +1179,7 @@ Memory: Claude Code gives every session in a repo one auto memory folder, so a p
 
 With `workspace_aware_agents: true`, partners work with the MCP tools:
 
-- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs and its last exchange
+- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs, its last exchange and its automations, with their schedule and when a scheduled one last started. Whether an automation is failing shows only in the TUI
 - Every space tool takes a partner's name as its key, such as `space_read`, `space_state`, `space_watch`, `space_answer` and `space_send`. For an attach partner they act on its session on its own tmux server under every backend, and never end it. A watch of every space includes the attach partners that run
 - `space_read` finds a partner's conversation by the session id in its status file, since the partners and the sous-chef share the main checkout's transcript folder
 - `space_open` with a partner's name starts a launched partner that isn't running, and files no issue. It never starts an attach partner. `space_close` refuses a partner

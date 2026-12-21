@@ -93,6 +93,7 @@ import {
 } from './automations-child.ts';
 import type {PappardelleConfig} from './config.ts';
 import {
+	automationLastRunsPath,
 	automationLockPath,
 	DEFAULT_REPO_STATE_ROOT,
 	tryPidLock,
@@ -1766,7 +1767,7 @@ function automationDeps(deps: SuperviseDeps): AutomationsChildDeps {
 				);
 			},
 		},
-		lastRunsFile: path.join(DEFAULT_REPO_STATE_ROOT, repo, 'automations.json'),
+		lastRunsFile: automationLastRunsPath(DEFAULT_REPO_STATE_ROOT, repo),
 		groupsFile: path.join(
 			DEFAULT_REPO_STATE_ROOT,
 			repo,
