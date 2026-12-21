@@ -405,11 +405,18 @@ export function commandFailedMessage(
 	}
 }
 
-/** A piped stream's text as it arrives. */
+/**
+ * A piped stream's text as it arrives, until it ends or `signal` aborts. A
+ * read still waiting holds this process up.
+ */
 export async function* textChunks(
 	stream: ReadableStream<Uint8Array>,
+	signal?: AbortSignal,
 ): AsyncGenerator<string> {
 	const reader = stream.getReader();
+	signal?.addEventListener('abort', () => {
+		void reader.cancel().catch(() => {});
+	});
 	const decoder = new TextDecoder();
 	try {
 		for (;;) {

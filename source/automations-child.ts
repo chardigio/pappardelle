@@ -205,9 +205,10 @@ export function startLongLivedScript(
 	if (started.kind !== 'started') return started;
 	const child = started.process;
 	groups.started(child.pid);
+	const closing = new AbortController();
 	const readLines = async () => {
 		let partial = '';
-		for await (const chunk of textChunks(child.stdout)) {
+		for await (const chunk of textChunks(child.stdout, closing.signal)) {
 			const lines = (partial + chunk).split('\n');
 			partial = lines.pop()!;
 			// A line that never ends is sent in pieces rather than held forever.
@@ -225,7 +226,7 @@ export function startLongLivedScript(
 	// Drained as it comes, or a script that writes enough of it blocks.
 	const readTail = async () => {
 		let tail = '';
-		for await (const chunk of textChunks(child.stderr)) {
+		for await (const chunk of textChunks(child.stderr, closing.signal)) {
 			tail = (tail + chunk).slice(-STDERR_TAIL_BYTES);
 			for (const line of chunk.split('\n'))
 				if (line.trim())
@@ -256,6 +257,8 @@ export function startLongLivedScript(
 			stopping ??= endGroup(child.pid);
 			await stopping;
 			await child.exited;
+			// Something that left the group can still hold the pipes.
+			closing.abort();
 		},
 	} satisfies LongLivedRun;
 }
@@ -265,17 +268,28 @@ export async function runAutomations(
 	deps: AutomationsChildDeps,
 ): Promise<void> {
 	const state = {stopped: false};
-	const stop = new Promise<void>(resolve => {
-		deps.onStop(() => {
-			state.stopped = true;
-			resolve();
-		});
+	let wake: (() => void) | undefined;
+	deps.onStop(() => {
+		state.stopped = true;
+		wake?.();
 	});
+	// A promise of its own for each wait: racing one that lasts as long as
+	// the child would keep something of every turn.
+	const orStopped = async (wait: Promise<void>) => {
+		if (state.stopped) return;
+		await Promise.race([
+			wait,
+			new Promise<void>(resolve => {
+				wake = resolve;
+			}),
+		]);
+	};
+
 	let lock: PidLock = {held: false, holder: null};
 	while (!state.stopped) {
 		lock = await deps.tryLock();
 		if (lock.held) break;
-		await Promise.race([deps.sleep(LOCK_RETRY_MS), stop]);
+		await orStopped(deps.sleep(LOCK_RETRY_MS));
 	}
 
 	if (!lock.held) return;
@@ -314,7 +328,7 @@ export async function runAutomations(
 		try {
 			while (!state.stopped) {
 				await delivery.pass();
-				await Promise.race([deps.waitForChange(DELIVERY_POLL_MS), stop]);
+				await orStopped(deps.waitForChange(DELIVERY_POLL_MS));
 			}
 		} finally {
 			stopObserving();

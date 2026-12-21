@@ -26,6 +26,7 @@ function harness(
 	let nextSend: SendOutcome = 'sent';
 	let duringSend: (() => void) | undefined;
 	let readable = true;
+	let kind = options.kind === undefined ? 'launched' : options.kind;
 	const sent: Array<{text: string; force: boolean}> = [];
 	const delivered: string[] = [];
 	const starts: StartReason[] = [];
@@ -42,7 +43,7 @@ function harness(
 		: null;
 	const delivery = new AutomationDelivery({
 		now: () => now,
-		partnerKind: () => (options.kind === undefined ? 'launched' : options.kind),
+		partnerKind: () => kind,
 		readState: async () =>
 			readable
 				? {kind: 'report', report}
@@ -74,6 +75,9 @@ function harness(
 		nextSend(outcome: SendOutcome, during?: () => void) {
 			nextSend = outcome;
 			duringSend = during;
+		},
+		unconfigure() {
+			kind = null;
 		},
 		unreadable() {
 			readable = false;
@@ -296,6 +300,21 @@ test('an attach partner is never started, and output waiting long on it shows on
 	]);
 	h.state('idle');
 	await h.at(STUCK_MS + 1);
+	expect(h.rail.size).toBe(0);
+});
+
+test('a partner taken out of the config while a body is sent to it leaves nothing on the rail', async () => {
+	const h = harness();
+	const big = 'x'.repeat(MAX_QUEUED_BYTES);
+	h.delivery.enqueue(out(big));
+	h.delivery.enqueue(out(big));
+	expect(h.rail.size).toBe(1);
+	h.nextSend('busy', () => {
+		h.unconfigure();
+		h.delivery.forgetRemoved();
+	});
+	await h.at(COALESCE_MS);
+	expect(h.sent).toHaveLength(1);
 	expect(h.rail.size).toBe(0);
 });
 

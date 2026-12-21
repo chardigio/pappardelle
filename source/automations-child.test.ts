@@ -67,6 +67,44 @@ test('a long-lived script sends its lines, and stopping it ends what it started 
 	await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
 });
 
+test('stopping a long-lived script lets go of output something outside its group still holds', async () => {
+	const dir = tempDir('automations-child-');
+	const pidFile = path.join(dir, 'escaped');
+	// A session of its own, so ending the script's group doesn't reach it.
+	const script = path.join(dir, 'escape.ts');
+	fs.writeFileSync(
+		script,
+		`const child = Bun.spawn(['sleep', '30'], {detached: true, stdio: ['ignore', 'inherit', 'inherit']});
+await Bun.write('${pidFile}', String(child.pid));
+child.unref();
+`,
+	);
+	const run = startLongLivedScript(
+		{
+			partner: 'reviewer',
+			automation: {
+				name: 'inbox',
+				run: `${process.execPath} ${script}; sleep 30`,
+				schedule: {kind: 'long-lived'},
+			},
+			cwd: dir,
+			env: {PATH: process.env['PATH']},
+		},
+		() => {},
+		{started() {}, ended() {}},
+	);
+	if (!('ended' in run)) throw new Error('did not start');
+	await until(
+		() => fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8') !== '',
+		{what: 'the escaped process'},
+	);
+	const escaped = Number(fs.readFileSync(pidFile, 'utf8'));
+	teardown(async () => stopPids([escaped], 0));
+	await run.stop();
+	await run.ended;
+	expect(isAlive(escaped)).toBe(true);
+});
+
 function childDeps(
 	locks: PidLock[],
 	overrides: Partial<AutomationsChildDeps> = {},

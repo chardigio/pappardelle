@@ -198,6 +198,8 @@ export class AutomationDelivery {
 	}
 
 	private putBack(partner: string, queue: Queue, batch: Batch): void {
+		// Its partner was removed while the body was being sent.
+		if (this.queues.get(partner) !== queue) return;
 		queue.entries.unshift(...batch.entries);
 		queue.bytes += batch.bytes;
 		queue.dropped += batch.dropped;
@@ -222,6 +224,7 @@ export class AutomationDelivery {
 		const kind = this.deps.partnerKind(partner);
 		if (kind === null) return;
 		const read = await this.deps.readState(partner);
+		if (this.queues.get(partner) !== queue) return;
 		const report = read.kind === 'unavailable' ? null : read.report;
 		if (report?.state === 'working') queue.waitingSince = now;
 		if (queue.dropped === 0 && now - queue.waitingSince >= STUCK_MS)
