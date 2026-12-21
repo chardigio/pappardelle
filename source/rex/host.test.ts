@@ -1165,6 +1165,235 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 	stop();
 });
 
+// ---- A dragged rail (STA-3379) ----
+
+/** A Rex session laid out for REX-1, with the rail border dragged to `ratio`. */
+async function draggedRailSession(ratio: number) {
+	const fake = fakeRex({windowCols: 200, windowRows: 50});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const backend = await rexBackendOn(fake.client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	await session.reconcile(false, INPUTS);
+
+	const agent = [...fake.sessions.get(sessionId)!.blocks.values()].find(
+		block => block.label === 'agent · REX-1',
+	)!;
+	fake.dragBorder(sessionId, 'horizontal', railBlockId, agent.block_id, ratio);
+
+	const railRatio = async () => {
+		const view = await fake.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		if (!view.ok) throw new Error('session.view failed');
+		const layout = tiledLayer(
+			findWindowOfBlock(view.value, railBlockId)!,
+		)?.layout;
+		const rail = blockRectIn(layout, railBlockId);
+		if (!rail) throw new Error('rail is not in the window');
+		return rail[2];
+	};
+
+	const callsBefore = fake.calls.length;
+	const railResizes = () =>
+		fake.calls
+			.slice(callsBefore)
+			.filter(
+				call =>
+					call.method === 'session.resize_pane' &&
+					[
+						(call.args as Record<string, unknown>)['before_block_id'],
+						(call.args as Record<string, unknown>)['after_block_id'],
+					].includes(railBlockId),
+			);
+
+	return {
+		fake,
+		sessionId,
+		agentId: agent.block_id,
+		session,
+		railRatio,
+		railResizes,
+	};
+}
+
+/**
+ * A Rex session for REX-1 on a 300-column window whose rail reports
+ * `railCols.value` columns, as Rex does with pane chrome or a stale PTY size.
+ */
+async function reportedRailSession() {
+	const fake = fakeRex({windowCols: 300, windowRows: 80});
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const railCols: {value: number | null} = {value: null};
+	const client: RexClient = {
+		...fake.client,
+		async call<T = Record<string, unknown>>(
+			method: string,
+			args?: Record<string, unknown>,
+			options?: {sessionId?: string; timeoutMs?: number},
+		) {
+			const res = await fake.client.call<T>(method, args, options);
+			if (
+				res.ok &&
+				method === 'com.superlogical.terminal.size' &&
+				args?.['block_id'] === railBlockId &&
+				railCols.value !== null
+			) {
+				const patched = {
+					...(res.value as Record<string, unknown>),
+					columns: railCols.value,
+					owner: 'client:gui',
+				};
+				return {ok: true, value: patched as T};
+			}
+
+			return res;
+		},
+	};
+	const backend = await rexBackendOn(client, {
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(backend.layout);
+	await session.show(space, startingRequest());
+	const agent = [...fake.sessions.get(sessionId)!.blocks.values()].find(
+		block => block.label === 'agent · REX-1',
+	)!;
+	const railResizeCount = () =>
+		fake.calls.filter(
+			call =>
+				call.method === 'session.resize_pane' &&
+				(call.args as Record<string, unknown>)['before_block_id'] ===
+					railBlockId,
+		).length;
+	return {
+		fake,
+		sessionId,
+		railBlockId,
+		agent,
+		session,
+		railCols,
+		railResizeCount,
+	};
+}
+
+test('a dragged rail border stays where the user put it', async () => {
+	const {fake, session, railRatio, railResizes} = await draggedRailSession(0.3);
+	const drags: Array<{key: string; cols: number}> = [];
+	const stop = session.watch({
+		focus() {},
+		resync() {},
+		drag(key, cols) {
+			drags.push({key, cols});
+		},
+	});
+
+	await session.reconcile(false, INPUTS);
+	fake.resizeWindow(240, 60);
+	await session.reconcile(false, INPUTS);
+	await session.show(
+		{repo: space.repo, key: 'REX-2'},
+		startingRequest('agent · REX-2'),
+	);
+	await session.show({repo: space.repo, key: 'REX-3'}, agentOnlyRequest());
+	await session.show({repo: space.repo, key: 'REX-4'}, failingRequest());
+	await session.reconcile(false, INPUTS);
+	await Bun.sleep(25);
+	stop();
+
+	expect(railResizes()).toEqual([]);
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+	// The rail border is not the agent/companion border.
+	expect(drags).toEqual([]);
+});
+
+test('a rail placed again after the companion drops out keeps the dragged width', async () => {
+	const {fake, session, railRatio} = await draggedRailSession(0.3);
+	await session.reconcile(false, INPUTS);
+
+	fake.resizeWindow(70, 40);
+	const narrow = await session.reconcile(false, INPUTS);
+	expect(narrow.kind === 'reconciled' && narrow.rebuilt).toBe(true);
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+
+	fake.resizeWindow(200, 50);
+	const wide = await session.reconcile(false, INPUTS);
+	expect(wide.kind === 'reconciled' && wide.rebuilt).toBe(true);
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+});
+
+test('a stored companion width gets its columns beside a dragged rail', async () => {
+	const {session} = await draggedRailSession(0.3);
+	await session.reconcile(false, INPUTS);
+
+	const rec = await session.reconcile(false, layoutInputs(null, 1, 90));
+	expect(rec.kind).toBe('reconciled');
+	if (rec.kind !== 'reconciled') return;
+	expect(Math.abs((rec.companionColumns ?? 0) - 90)).toBeLessThanOrEqual(1);
+});
+
+test('a rail drag while Rex still reports the stale pre-split size wins over the chrome correction', async () => {
+	const {
+		fake,
+		sessionId,
+		railBlockId,
+		agent,
+		session,
+		railCols,
+		railResizeCount,
+	} = await reportedRailSession();
+	railCols.value = 300;
+	await session.reconcile(false, INPUTS);
+
+	fake.dragBorder(sessionId, 'horizontal', railBlockId, agent.block_id, 0.35);
+	railCols.value = 105;
+	const resizesAfterDrag = railResizeCount();
+	await session.reconcile(false, INPUTS);
+	await session.reconcile(false, INPUTS);
+
+	expect(railResizeCount()).toBe(resizesAfterDrag);
+});
+
+test('the chrome correction moves the rail once, then leaves it', async () => {
+	const {session, railCols, railResizeCount} = await reportedRailSession();
+	const resizesAfterShow = railResizeCount();
+	railCols.value = 35;
+	await session.reconcile(false, INPUTS);
+	expect(railResizeCount()).toBe(resizesAfterShow + 1);
+
+	railCols.value = 33;
+	await session.reconcile(false, INPUTS);
+	await session.reconcile(false, INPUTS);
+	expect(railResizeCount()).toBe(resizesAfterShow + 1);
+});
+
+test('a rail left alone when the shown space closes opens the next space at the dragged width', async () => {
+	const {fake, sessionId, agentId, session, railRatio} =
+		await draggedRailSession(0.3);
+	await session.reconcile(false, INPUTS);
+
+	fake.exitBlock(sessionId, agentId);
+	const rec = await session.reconcile(false, INPUTS);
+	expect(rec.kind === 'reconciled' && rec.rebuilt).toBe(true);
+	expect(
+		await session.show(
+			{repo: space.repo, key: 'REX-2'},
+			startingRequest('agent · REX-2'),
+		),
+	).toEqual({kind: 'shown'});
+
+	expect(await railRatio()).toBeCloseTo(0.3, 2);
+});
+
 test('overlapping show and reconcile calls serialize cleanly with no stray panes', async () => {
 	const fake = fakeRex({windowCols: 240, windowRows: 60});
 	const {sessionId, railBlockId} = fake.createRailSession(
@@ -1730,6 +1959,99 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 			'E2E-1',
 			'E2E-2',
 		]);
+	},
+	30_000,
+);
+
+(process.env[TEST_REAL_REX] ? test : test.skip)(
+	'isolated Rex server: a dragged rail border stays through reconcile and a space switch',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const iso = await startIsolatedRex();
+		const createdSess = await iso.client.call<{session_id: string}>(
+			'session.create',
+			{label: dedicatedSessionLabel('rail-e2e')},
+		);
+		if (!createdSess.ok) throw new Error('session.create failed');
+		const sessionId = createdSess.value.session_id;
+		const createdWin = await iso.client.call<{block_ids: string[]}>(
+			'session.new_window',
+			{
+				window_label: 'shell',
+				layout: {
+					block: {
+						flavor: REX_TERMINAL_FLAVOR,
+						label: 'rail',
+						options: {
+							shell: 'none',
+							login: false,
+							cwd: iso.dir,
+							size: {columns: 200, rows: 50},
+							command: ['/bin/sh', '-c', 'sleep 60'],
+						},
+					},
+				},
+			},
+			{sessionId},
+		);
+		if (!createdWin.ok) throw new Error('session.new_window failed');
+		const railBlockId = createdWin.value.block_ids[0]!;
+		const backend = await rexBackendOn(iso.client, {
+			REX_SERVER: iso.server,
+			REX_SESSION: sessionId,
+			REX_BLOCK: railBlockId,
+		});
+		const session = await readySession(backend.layout);
+		const s1: SpaceRef = {repo: 'rail-e2e', key: 'E2E-1'};
+		const s2: SpaceRef = {repo: 'rail-e2e', key: 'E2E-2'};
+		expect(await session.show(s1, startingRequest())).toEqual({kind: 'shown'});
+		await session.reconcile(false, INPUTS);
+
+		const railSplit = async () => {
+			const view = await iso.client.call<RexSessionView>(
+				'session.view',
+				undefined,
+				{sessionId},
+			);
+			if (!view.ok) throw new Error('session.view failed');
+			const window = findWindowOfBlock(view.value, railBlockId)!;
+			const layout = tiledLayer(window)?.layout;
+			const agent = blocksInWindow(window).find(
+				block =>
+					block.block_id !== railBlockId && block.label?.startsWith('agent'),
+			)!;
+			return {
+				agentId: agent.block_id,
+				share: blockRectIn(layout, railBlockId)![2],
+			};
+		};
+
+		const expectRailShare = async (share: number) => {
+			const now = await railSplit();
+			expect(now.share).toBeCloseTo(share, 2);
+		};
+
+		// The user drags the rail border from another client.
+		const before = await railSplit();
+		const dragged = await iso.client.call(
+			'session.resize_pane',
+			{
+				direction: 'horizontal',
+				before_block_id: railBlockId,
+				after_block_id: before.agentId,
+				ratio: 0.35,
+			},
+			{sessionId},
+		);
+		expect(dragged.ok).toBe(true);
+		await expectRailShare(0.35);
+
+		await session.reconcile(false, INPUTS);
+		await expectRailShare(0.35);
+		expect(await session.show(s2, startingRequest())).toEqual({kind: 'shown'});
+		await session.reconcile(false, INPUTS);
+		await expectRailShare(0.35);
+		expect(await session.close()).toEqual({kind: 'done'});
 	},
 	30_000,
 );

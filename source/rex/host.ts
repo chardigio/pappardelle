@@ -10,6 +10,10 @@
 // Supports adjustable `companion width` (`session.resize_pane`), window resize
 // reconciliation (including stacked <-> side-by-side rebuilds), user border
 // drag detection, and the full companion grid + side-split layout.
+//
+// The rail border is the user's once the rail is laid out: Pappardelle sets it
+// only when it splits the rail off a lone rail, and never moves it after that
+// (STA-3379).
 
 import {ensuredRunning} from '../agent-launch.ts';
 import type {
@@ -31,6 +35,7 @@ import {DEFAULT_SPLIT} from '../companion-splits.ts';
 import {
 	DEFAULT_GEOMETRY,
 	type Geometry,
+	type LayoutInputs,
 	type PlannedLayout,
 } from '../layout-plan.ts';
 import {createLogger} from '../logger.ts';
@@ -706,50 +711,16 @@ function railSizeMatchesSplit(
 	);
 }
 
-function ratiosMatchLayout(args: {
+/** Whether the agent/companion border already sits where `plan` puts it. */
+function companionRatioMatches(args: {
 	layout: RexLayoutNode | null | undefined;
-	railBlockId: string;
-	railSize?: MeasuredBlockSize | null;
-	geometry: Geometry;
 	agentSlot: string | null;
 	companionSlot: string | null;
 	plan: PlannedLayout;
 }): boolean {
-	const {
-		layout,
-		railBlockId,
-		railSize,
-		geometry,
-		agentSlot,
-		companionSlot,
-		plan,
-	} = args;
+	const {layout, agentSlot, companionSlot, plan} = args;
 	if (!agentSlot || !layout) return true;
 	const ratios = planRatios(plan);
-	if (!railCellsMatchPlan(railSize, plan)) {
-		const railSplit = findSeparatingSplitAnyOrder(
-			layout,
-			ratios.direction,
-			railBlockId,
-			agentSlot,
-		);
-		if (railSplit) {
-			const currentRailRatio = railSplit.reversed
-				? 1 - railSplit.split.ratio
-				: railSplit.split.ratio;
-			if (railSizeMatchesSplit(railSize, currentRailRatio, geometry, plan)) {
-				return false;
-			}
-
-			const expectedRail = railSplit.reversed
-				? 1 - ratios.railRatio
-				: ratios.railRatio;
-			if (Math.abs(railSplit.split.ratio - expectedRail) > RATIO_EPSILON) {
-				return false;
-			}
-		}
-	}
-
 	if (
 		!plan.stacked &&
 		plan.hasCompanion &&
@@ -773,6 +744,47 @@ function ratiosMatchLayout(args: {
 	}
 
 	return true;
+}
+
+/**
+ * The rail's share of the rail/agent split, or null when no split separates
+ * the rail from `agentSlot`.
+ */
+function railShareOf(
+	layout: RexLayoutNode | null | undefined,
+	agentSlot: string | null,
+	railBlockId: string,
+	direction: 'horizontal' | 'vertical',
+): number | null {
+	if (!agentSlot) return null;
+	const found = findSeparatingSplitAnyOrder(
+		layout,
+		direction,
+		railBlockId,
+		agentSlot,
+	);
+	if (!found) return null;
+	return found.reversed ? 1 - found.split.ratio : found.split.ratio;
+}
+
+/**
+ * `inputs` with the rail at `share` of the window, so the agent and companion
+ * split what the user left them, and a stored companion width keeps its
+ * columns beside a dragged rail.
+ */
+function withRailShare(
+	inputs: LayoutInputs,
+	share: number | null,
+	geometry: Geometry,
+): LayoutInputs {
+	if (share === null) return inputs;
+	return {
+		...inputs,
+		paneWidths: {
+			...inputs.paneWidths,
+			rail: Math.max(1, Math.round(share * geometry.cols)),
+		},
+	};
 }
 
 function rexLayoutSession(init: {
@@ -813,7 +825,22 @@ function rexLayoutSession(init: {
 	let lastWantedSplits: WantedCompanionSplit[] = [];
 	let lastAgentCompanionRatio: number | null = null;
 	let lastAppliedLayoutKey: string | null = null;
-	let lastRailResizeAttemptKey: string | null = null;
+	/**
+	 * The rail's share of the rail/agent split as the window last showed it, or
+	 * null before Pappardelle has seen the rail beside an agent. A rail split
+	 * again (after a rebuild) opens at this share, and the plan sizes the agent
+	 * and companion around it, so a dragged rail keeps its width for the
+	 * session.
+	 */
+	let heldRailShare: number | null = null;
+	/**
+	 * The share Pappardelle wrote when it split the rail at the planned width,
+	 * while it waits for Rex to report the rail's real cells. Rex pane chrome can
+	 * leave the rail a few columns off the plan, and one correction fixes that.
+	 * Null once the rail is settled, or once its border left this share, which
+	 * only the user does.
+	 */
+	let settlingRailShare: number | null = null;
 
 	const messages = new Map<'agent' | 'companion', string>();
 	let messageSeq = 0;
@@ -1097,16 +1124,56 @@ function rexLayoutSession(init: {
 		};
 	};
 
+	const fetchLayout = async (): Promise<RexLayoutNode | null | undefined> => {
+		const viewRes = await fetchView();
+		return viewRes.ok && viewRes.value.window
+			? tiledLayer(viewRes.value.window)?.layout
+			: null;
+	};
+
+	/** Move the rail/agent border so the rail takes `share` of the split. */
+	const resizeRail = async (
+		layout: RexLayoutNode | null | undefined,
+		agentSlot: string,
+		share: number,
+	): Promise<RexResult<void>> => {
+		const {direction} = planRatios(plan);
+		const railSplit = findSeparatingSplitAnyOrder(
+			layout,
+			direction,
+			railBlockId,
+			agentSlot,
+		);
+		if (!railSplit) return succeeded(undefined);
+		const resized = await resizeBorder({
+			beforeBlockId: railSplit.reversed ? agentSlot : railBlockId,
+			afterBlockId: railSplit.reversed ? railBlockId : agentSlot,
+			direction,
+			ratio: railSplit.reversed ? 1 - share : share,
+		});
+		return !resized.ok && !isAbsent(resized.failure)
+			? resized
+			: succeeded(undefined);
+	};
+
 	/**
-	 * Apply top-level rail/agent and agent/companion border ratios for `plan`.
-	 * Leaves the rail border untouched when its actual cell size already matches
-	 * `plan.listWidth` / `plan.listHeight`, and uses delta compensation only when
-	 * `knownRailSize` reflects the current split ratio (ignoring stale pre-split
-	 * PTY sizes that would otherwise slam the ratio to `MIN_RATIO`).
+	 * Size the rail Pappardelle just split off a lone rail: at the share the
+	 * user last left it, or at the planned share, which then waits for one
+	 * chrome correction in `reconcile`.
 	 */
-	const applyTopRatios = async (
+	const sizeNewRail = async (agentSlot: string): Promise<RexResult<void>> => {
+		const share = heldRailShare ?? planRatios(plan).railRatio;
+		const resized = await resizeRail(await fetchLayout(), agentSlot, share);
+		if (resized.ok && heldRailShare === null) settlingRailShare = share;
+		return resized;
+	};
+
+	/**
+	 * Apply the agent/companion border ratio for `plan`. The rail border is not
+	 * touched here: see `sizeNewRail`.
+	 */
+	const applyCompanionRatio = async (
 		knownLayout?: RexLayoutNode | null,
-		knownRailSize?: MeasuredBlockSize | null,
 	): Promise<RexResult<void>> => {
 		const ratios = planRatios(plan);
 		const agentSlot = shownAgent ?? messages.get('agent') ?? null;
@@ -1116,57 +1183,14 @@ function rexLayoutSession(init: {
 			return succeeded(undefined);
 		}
 
-		let activeLayout = knownLayout;
-		if (activeLayout === undefined) {
-			const viewRes = await fetchView();
-			activeLayout =
-				viewRes.ok && viewRes.value.window
-					? tiledLayer(viewRes.value.window)?.layout
-					: null;
-		}
-
-		if (!railCellsMatchPlan(knownRailSize, plan)) {
-			const railSplit = findSeparatingSplitAnyOrder(
-				activeLayout,
-				ratios.direction,
-				railBlockId,
-				agentSlot,
-			);
-			if (railSplit) {
-				const currentRailRatio = railSplit.reversed
-					? 1 - railSplit.split.ratio
-					: railSplit.split.ratio;
-				let targetRailRatio = ratios.railRatio;
-				if (
-					knownRailSize &&
-					railSizeMatchesSplit(knownRailSize, currentRailRatio, geometry, plan)
-				) {
-					const delta = plan.stacked
-						? (plan.listHeight - knownRailSize.rows) /
-							Math.max(1, geometry.rows)
-						: (plan.listWidth - knownRailSize.columns) /
-							Math.max(1, geometry.cols);
-					targetRailRatio = clampRatio(currentRailRatio + delta);
-				}
-
-				const resizedRail = await resizeBorder({
-					beforeBlockId: railSplit.reversed ? agentSlot : railBlockId,
-					afterBlockId: railSplit.reversed ? railBlockId : agentSlot,
-					direction: ratios.direction,
-					ratio: railSplit.reversed ? 1 - targetRailRatio : targetRailRatio,
-				});
-				if (!resizedRail.ok && !isAbsent(resizedRail.failure)) {
-					return resizedRail;
-				}
-			}
-		}
-
 		if (
 			!plan.stacked &&
 			plan.hasCompanion &&
 			companionSlot &&
 			ratios.agentCompanionRatio !== null
 		) {
+			const activeLayout =
+				knownLayout === undefined ? await fetchLayout() : knownLayout;
 			const compSplit = findSeparatingSplitAnyOrder(
 				activeLayout,
 				'horizontal',
@@ -1198,6 +1222,42 @@ function rexLayoutSession(init: {
 		}
 
 		return succeeded(undefined);
+	};
+
+	/**
+	 * Correct the rail Pappardelle split at the planned width once Rex reports
+	 * its real cells, and stop: after this the rail border is the user's.
+	 * Resolves true when it moved the border. A rail size that does not fit the
+	 * split is a stale PTY size from before the split, so it waits for the next
+	 * reconcile.
+	 */
+	const settleRail = async (
+		layout: RexLayoutNode | null | undefined,
+		agentSlot: string,
+		railSize: MeasuredBlockSize,
+		next: PlannedLayout,
+	): Promise<RexResult<boolean>> => {
+		const share = settlingRailShare;
+		if (share === null) return succeeded(false);
+		if (railCellsMatchPlan(railSize, next)) {
+			settlingRailShare = null;
+			heldRailShare = share;
+			return succeeded(false);
+		}
+
+		if (!railSizeMatchesSplit(railSize, share, geometry, next)) {
+			return succeeded(false);
+		}
+
+		const delta = next.stacked
+			? (next.listHeight - railSize.rows) / Math.max(1, geometry.rows)
+			: (next.listWidth - railSize.columns) / Math.max(1, geometry.cols);
+		const corrected = clampRatio(share + delta);
+		const resized = await resizeRail(layout, agentSlot, corrected);
+		if (!resized.ok) return resized;
+		settlingRailShare = null;
+		heldRailShare = corrected;
+		return succeeded(true);
 	};
 
 	/** Measure the companion column's cell area from `session.view`, falling back to `plan`. */
@@ -1419,7 +1479,7 @@ function rexLayoutSession(init: {
 				}
 
 				messages.set('companion', created.value);
-				await applyTopRatios();
+				await applyCompanionRatio();
 				return {kind: 'done'};
 			}
 
@@ -1454,7 +1514,7 @@ function rexLayoutSession(init: {
 				blockId: created.value,
 				anchorBlockId: railBlockId,
 				direction: ratios.direction,
-				ratio: ratios.railRatio,
+				ratio: heldRailShare ?? ratios.railRatio,
 			});
 			if (!moved.ok) {
 				await closeBlock(sessionId, created.value, client);
@@ -1462,7 +1522,8 @@ function rexLayoutSession(init: {
 			}
 
 			messages.set('agent', created.value);
-			await applyTopRatios();
+			await sizeNewRail(created.value);
+			await applyCompanionRatio();
 			return {kind: 'done'};
 		});
 
@@ -1499,8 +1560,10 @@ function rexLayoutSession(init: {
 
 			const ratios = planRatios(plan);
 			// Adopting panes already in the window on startup/restart still needs
-			// top ratios applied so a stored companion width set before show() takes effect.
-			let needsTopRatios = shownAgent === null;
+			// the companion ratio applied so a stored companion width set before
+			// show() takes effect. The rail keeps the width it has.
+			let needsCompanionRatio = shownAgent === null;
+			let splitRail = false;
 			let focusAfter = false;
 
 			// 1. Place or swap the agent slot.
@@ -1535,10 +1598,11 @@ function rexLayoutSession(init: {
 						blockId: agentId,
 						anchorBlockId: railBlockId,
 						direction: ratios.direction,
-						ratio: ratios.railRatio,
+						ratio: heldRailShare ?? ratios.railRatio,
 					});
 					if (!movedAgent.ok) return movedAgent;
-					needsTopRatios = true;
+					needsCompanionRatio = true;
+					splitRail = true;
 					focusAfter = true;
 				}
 			} else if (prevAgent) {
@@ -1588,7 +1652,7 @@ function rexLayoutSession(init: {
 								ratio: ratios.agentCompanionRatio ?? 0.5,
 							});
 							if (!movedComp.ok) return movedComp;
-							needsTopRatios = true;
+							needsCompanionRatio = true;
 						}
 					} else if (prevCompanion) {
 						const d = await detachBlock(prevCompanion);
@@ -1618,8 +1682,13 @@ function rexLayoutSession(init: {
 				shownCompanion = null;
 			}
 
-			if (needsTopRatios) {
-				const top = await applyTopRatios();
+			if (splitRail) {
+				const sized = await sizeNewRail(agentId);
+				if (!sized.ok) return sized;
+			}
+
+			if (needsCompanionRatio) {
+				const top = await applyCompanionRatio();
 				if (!top.ok) return top;
 			}
 
@@ -1675,7 +1744,6 @@ function rexLayoutSession(init: {
 			shownSpace = null;
 			lastAgentCompanionRatio = null;
 			lastAppliedLayoutKey = null;
-			lastRailResizeAttemptKey = null;
 			await dropMessages(['agent', 'companion']);
 			return firstError;
 		});
@@ -2010,7 +2078,6 @@ function rexLayoutSession(init: {
 				lastWantedSplits = [];
 				lastAgentCompanionRatio = null;
 				lastAppliedLayoutKey = null;
-				lastRailResizeAttemptKey = null;
 				mutationEpoch++;
 			}
 		},
@@ -2103,8 +2170,32 @@ function rexLayoutSession(init: {
 				geometry = measuredWindow.geometry;
 				if (measuredWindow.hasMeasuredLeaf) geometryMeasured = true;
 				const {railSize} = measuredWindow;
-				const next = planRexLayout(geometry, inputs);
 				const isZoomed = zoomed || Boolean(window.zoomed_block_id);
+				const railShare = isZoomed
+					? null
+					: railShareOf(
+							layout,
+							shownAgent ?? messages.get('agent') ?? null,
+							railBlockId,
+							planRatios(plan).direction,
+						);
+				// A border that left the share Pappardelle wrote was moved by the user.
+				if (
+					settlingRailShare !== null &&
+					railShare !== null &&
+					Math.abs(railShare - settlingRailShare) > RATIO_EPSILON
+				) {
+					settlingRailShare = null;
+				}
+
+				if (railShare !== null && settlingRailShare === null) {
+					heldRailShare = railShare;
+				}
+
+				const next = planRexLayout(
+					geometry,
+					withRailShare(inputs, heldRailShare, geometry),
+				);
 				const placedIds = new Set(blocksInWindow(window).map(b => b.block_id));
 
 				let rebuilt = false;
@@ -2180,32 +2271,32 @@ function rexLayoutSession(init: {
 							compReversed,
 						});
 						const alreadyApplied = layoutKey === lastAppliedLayoutKey;
-						const railAttemptKey = railSize
-							? `${layoutKey}:${railSize.columns}x${railSize.rows}`
-							: layoutKey;
-						const needsRailFix =
+						if (
+							settlingRailShare !== null &&
 							agentSlot !== null &&
 							railSize !== null &&
-							!isUnownedPlaceholderSize(railSize) &&
-							!railCellsMatchPlan(railSize, next) &&
-							railAttemptKey !== lastRailResizeAttemptKey;
+							!isUnownedPlaceholderSize(railSize)
+						) {
+							const settled = await withMutation(async () =>
+								settleRail(layout, agentSlot, railSize, next),
+							);
+							if (!settled.ok) return outcomeOf(settled.failure);
+							mutated ||= settled.value;
+						}
+
 						if (
-							(!alreadyApplied || needsRailFix) &&
-							!ratiosMatchLayout({
+							!alreadyApplied &&
+							!companionRatioMatches({
 								layout,
-								railBlockId,
-								railSize,
-								geometry,
 								agentSlot,
 								companionSlot: compSlot,
 								plan: next,
 							})
 						) {
 							const resized = await withMutation(async () =>
-								applyTopRatios(layout, railSize),
+								applyCompanionRatio(layout),
 							);
 							if (!resized.ok) return outcomeOf(resized.failure);
-							lastRailResizeAttemptKey = railAttemptKey;
 							mutated = true;
 						} else if (
 							lastAgentCompanionRatio === null &&
