@@ -130,12 +130,8 @@ export function admitChild(
 	const refused = (reason: ChildRefusal) =>
 		({kind: 'refused', reason}) as const;
 	if (!actsFor(opener, parent)) return refused({kind: 'not-own-space'});
-	const lead = mayLeadStation(stations, parent);
-	if (lead.kind === 'refused') return refused(PARENT_REFUSALS[lead.reason]);
-	if (parentKind === 'space' && !stations.open.has(parent))
-		return refused({kind: 'parent-not-open'});
-	if ([...stations.parents.values()].some(link => link.parent === child))
-		return refused({kind: 'child-is-parent'});
+	const taken = mayTake(stations, {parent, parentKind, child});
+	if (taken.kind === 'refused') return taken;
 	const link = stations.parents.get(child);
 	if (link) {
 		return link.parent === parent
@@ -146,6 +142,152 @@ export function admitChild(
 	return childHasSpace
 		? refused({kind: 'already-a-space'})
 		: {kind: 'unlinked'};
+}
+
+type Taking = {parent: string; parentKind: ParentKind; child: string};
+
+type TakeRefusal = Extract<
+	ChildRefusal,
+	{
+		kind:
+			| 'parent-is-main'
+			| 'parent-not-open'
+			| 'parent-is-child'
+			| 'child-is-parent';
+	}
+>;
+
+/** Whether `parent` may have `child` under it, with stations kept one level deep. */
+function mayTake(
+	stations: Stations,
+	{parent, parentKind, child}: Taking,
+): Ruling<TakeRefusal> {
+	const refused = (reason: TakeRefusal) => ({kind: 'refused', reason}) as const;
+	const lead = mayLeadStation(stations, parent);
+	if (lead.kind === 'refused') return refused(PARENT_REFUSALS[lead.reason]);
+	if (parentKind === 'space' && !stations.open.has(parent))
+		return refused({kind: 'parent-not-open'});
+	if (isRecordedParent(stations, child))
+		return refused({kind: 'child-is-parent'});
+	return {kind: 'allowed'};
+}
+
+/** Whether any link, its child open or closed, names `key` as the parent. */
+export function isRecordedParent(stations: Stations, key: string): boolean {
+	return [...stations.parents.values()].some(link => link.parent === key);
+}
+
+export type MoveCallerRefusal = {kind: 'not-a-parent'};
+
+/**
+ * Whether `caller` may move spaces between stations. The chef, main and a
+ * space that runs a station may, and any of them may move any space: the chef
+ * wanted parents to rearrange the kitchen, not only their own stations.
+ */
+export function mayMoveSpaces(
+	caller: Caller,
+	callerIs: {stationChef: boolean; partner: boolean},
+	stations: Stations,
+): Ruling<MoveCallerRefusal> {
+	if (caller.kind === 'user') return {kind: 'allowed'};
+	if (
+		caller.kind === 'space' &&
+		(caller.key === MAIN_WORKTREE_KEY ||
+			callerIs.stationChef ||
+			callerIs.partner ||
+			isRecordedParent(stations, caller.key))
+	)
+		return {kind: 'allowed'};
+	return {kind: 'refused', reason: {kind: 'not-a-parent'}};
+}
+
+/** A space or partner agent a space is opened or moved under. */
+export type NamedParent = {key: string; kind: ParentKind};
+
+export type MoveRequest = {
+	target: string;
+	/** Null detaches the target from its parent. */
+	to: NamedParent | null;
+	/** Whether the target's key has a space, open or closed. */
+	targetHasSpace: boolean;
+	/** A partner agent is in no registry: the config names it. */
+	targetIsPartner: boolean;
+};
+
+export type MoveRefusal =
+	| {kind: 'target-is-main'}
+	| {kind: 'target-is-partner'}
+	| {kind: 'target-starting'}
+	| {kind: 'no-space'}
+	| {kind: 'own-parent'}
+	| {kind: 'parent-is-main'}
+	| {kind: 'parent-not-open'}
+	| {kind: 'parent-is-child'; grandparent: string}
+	| {
+			kind: 'child-is-parent';
+			children: Array<{key: string; open: boolean}>;
+	  };
+
+export type MovePlan =
+	| {kind: 'move'; from: SpaceParent | null}
+	| {kind: 'unchanged'}
+	| {kind: 'refused'; reason: MoveRefusal};
+
+/**
+ * What moving `target` to `to` would do. A detach needs only the link, so a
+ * child whose first open failed before its space was made can still be let
+ * go. A space still being set up is left alone, as a close leaves it.
+ */
+export function planMove(
+	stations: Stations,
+	{target, to, targetHasSpace, targetIsPartner}: MoveRequest,
+): MovePlan {
+	const refused = (reason: MoveRefusal) => ({kind: 'refused', reason}) as const;
+	if (target === MAIN_WORKTREE_KEY) return refused({kind: 'target-is-main'});
+	if (targetIsPartner) return refused({kind: 'target-is-partner'});
+	if (stations.starting.has(target)) return refused({kind: 'target-starting'});
+	const from = stations.parents.get(target) ?? null;
+	if (to === null) {
+		if (from) return {kind: 'move', from};
+		return targetHasSpace ? {kind: 'unchanged'} : refused({kind: 'no-space'});
+	}
+
+	if (to.key === target) return refused({kind: 'own-parent'});
+	if (!targetHasSpace) return refused({kind: 'no-space'});
+	if (from?.parent === to.key && from.kind === to.kind)
+		return {kind: 'unchanged'};
+	const taken = mayTake(stations, {
+		parent: to.key,
+		parentKind: to.kind,
+		child: target,
+	});
+	if (taken.kind === 'allowed') return {kind: 'move', from};
+	switch (taken.reason.kind) {
+		case 'parent-is-child': {
+			return refused({
+				kind: 'parent-is-child',
+				grandparent: stations.parents.get(to.key)!.parent,
+			});
+		}
+
+		case 'child-is-parent': {
+			return refused({
+				kind: 'child-is-parent',
+				children: [...stations.parents.values()]
+					.filter(link => link.parent === target)
+					.map(link => ({
+						key: link.key,
+						open:
+							stations.open.has(link.key) || stations.starting.has(link.key),
+					})),
+			});
+		}
+
+		case 'parent-is-main':
+		case 'parent-not-open': {
+			return refused({kind: taken.reason.kind});
+		}
+	}
 }
 
 /**

@@ -16,6 +16,7 @@ import {viewIssue} from '../popup/issue-viewer.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
+import {trackerWrite} from './tracker-write.ts';
 import type {
 	IssueLineage,
 	IssueLineageLookup,
@@ -23,6 +24,7 @@ import type {
 	TrackerIssue,
 	TrackerState,
 	TrackerProviderName,
+	TrackerWrite,
 } from './types.ts';
 
 const log = createLogger('beads-provider');
@@ -664,6 +666,26 @@ export class BeadsProvider implements IssueTrackerProvider {
 			);
 			return false;
 		}
+	}
+
+	async setIssueParent(
+		issueKey: string,
+		parentKey: string,
+	): Promise<TrackerWrite> {
+		return this.update(issueKey, `--parent=${parentKey}`);
+	}
+
+	async makeIssueEpic(issueKey: string): Promise<TrackerWrite> {
+		return this.update(issueKey, '--type=epic');
+	}
+
+	private async update(issueKey: string, flag: string): Promise<TrackerWrite> {
+		const written = await trackerWrite(
+			async () => this.runBd(['update', flag, '--', issueKey], 30_000),
+			'bd',
+		);
+		if (written.kind === 'written') this.issueCache.delete(issueKey);
+		return written;
 	}
 
 	async createComment(issueKey: string, body: string): Promise<boolean> {

@@ -91,7 +91,10 @@ const agentKeys = keyNames.describe(`${KEY_NAMES_HINT}, pressed in order`);
  * reads the config, and space_open and space_close because a space that runs
  * a station opens and closes its child spaces as the work goes, with nobody
  * at its prompt, and space_station_chef because it changes only how the space's
- * own agent launches. companion_run,
+ * own agent launches. space_reparent and space_promote also write the tracker
+ * (an issue's parent, an issue's type) and change which space supervises
+ * another; they are approved for the same reason as space_open, since a
+ * station is rearranged as the work goes. companion_run,
  * companion_type and companion_press_keys can run any shell line in a pane,
  * so this gives an agent Bash's power without a Bash prompt; the companion
  * workflow was judged worth that. space_answer stays safe unprompted because
@@ -128,6 +131,8 @@ export const AUTO_APPROVED_TOOLS = [
 	'space_unschedule',
 	'space_open',
 	'space_station_chef',
+	'space_reparent',
+	'space_promote',
 	'agent_profiles_list',
 	'config_check',
 	'space_close',
@@ -708,7 +713,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 				.string()
 				.optional()
 				.describe(
-					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker. A partner agent has no issue, so under one input is any issue key or a description",
+					"The space to open this one under as its child space: your own key, since a space opens children only under itself (the sous-chef may name any space). input must be the key of an issue that is a child of the parent's issue in the tracker. A partner agent has no issue, so under one input is any issue key or a description. A space already open, or another's child, is moved with space_reparent instead",
 				),
 			station_chef: z
 				.boolean()
@@ -749,6 +754,42 @@ export const MCP_TOOLS: readonly McpTool[] = [
 			"Mark a space a station chef, whose agent coordinates its issue through child spaces: from then on its agent opens on the /station-chef flow at every launch. Marks your own space unless key names another, which only the sous-chef may. The main checkout and a child space can't be one",
 		inputSchema: {key: key.optional()},
 		toCli: ({key}) => ({args: ['station-chef', ...(key ? [key] : [])]}),
+	}),
+	defineTool({
+		name: 'space_reparent',
+		description:
+			"Move spaces between stations: under parent, a space or a partner agent, whether each is another's child now or has no parent (it is adopted), or with detach, out from under its parent. Under a space, each issue's tracker parent is set to the parent's issue first; Jira can't take a parent this way, so set it in Jira by hand and call this again. The chef, the sous-chef and any space that runs a station may move any space. Stations stay one level deep: a parent is never a child, and a space with children never becomes one. An adopted station chef stops being one. Branches are never rewritten: a moved space is told when its branch carries commits its new base lacks, and rebasing it is its own call. The moved spaces and the supervisors they left and joined are told",
+		inputSchema: {
+			keys: z.array(z.string()).min(1).describe('The spaces to move'),
+			parent: z
+				.string()
+				.optional()
+				.describe('The space or partner agent to move them under'),
+			detach: z
+				.boolean()
+				.optional()
+				.describe('Leave them with no parent, answered by the sous-chef'),
+		},
+		toCli({keys, parent, detach}) {
+			const named = parent?.trim() || undefined;
+			if ((named === undefined) === !detach)
+				throw new Error('space_reparent takes either parent or detach');
+			return {
+				args: [
+					'reparent',
+					...(named === undefined ? ['--detach'] : [`--parent=${named}`]),
+					'--',
+					...keys,
+				],
+			};
+		},
+	}),
+	defineTool({
+		name: 'space_promote',
+		description:
+			"Promote a space to a station chef: its issue is made an epic in the tracker (Linear has no epic type, so there only the space is marked), then the space is marked as space_station_chef marks it. Promotes your own space unless key names another, which only the sous-chef may. A child space can't be promoted until space_reparent detaches it. Message a promoted space other than your own to run /station-chef",
+		inputSchema: {key: key.optional()},
+		toCli: ({key}) => ({args: ['promote', ...(key ? [key] : [])]}),
 	}),
 	defineTool({
 		name: 'agent_profiles_list',

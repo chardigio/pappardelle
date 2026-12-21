@@ -126,11 +126,12 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		dbPath,
 	});
 	const spaceIdentities = new SqliteSpaceIdentityDao(openDb, identityDefaults);
+	const spaceState = new SqliteSpaceStateDao(openDb, repo, clock);
 	return {
 		registry: new SqliteSpaceRegistryDao(openDb, repo, spaceIdentities),
 		spaceIdentities,
-		spaceParents: new SqliteSpaceParentDao(openDb, repo),
-		spaceState: new SqliteSpaceStateDao(openDb, repo, clock),
+		spaceParents: new SqliteSpaceParentDao(openDb, repo, spaceState),
+		spaceState,
 		issueMeta: new SqliteIssueMetaDao(openDb, repo, clock),
 		highlight: new SqliteHighlightDao(openDb, dbPath, repo, clock),
 		stateColors: new SqliteStateColorDao(openDb, repo),

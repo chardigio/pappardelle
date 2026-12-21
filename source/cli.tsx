@@ -88,6 +88,7 @@ import {
 import {
 	CLI_HELP,
 	CliUsageError,
+	PROMOTE_USAGE,
 	STATION_CHEF_USAGE,
 	parseCli,
 	parseSendArgs,
@@ -100,18 +101,21 @@ import {
 	recordSupervision,
 } from './supervise-log.ts';
 import {isSuperviseVerb} from './supervise-args.ts';
+import type {NamedParent} from './station.ts';
 import {
 	confirmNewIssue,
 	decideOpen,
-	type NamedParent,
 	defaultConfirmNewIssueDeps,
 	idowOpenFlags,
 	markStationChef,
+	promoteSpace,
 	runGit,
 	runOpenSpaceCommand,
 } from './open-space-command.ts';
 import {
 	describeChildOpened,
+	describePromotion,
+	describePromotionRefusal,
 	describeStationChefMarkRefusal,
 	describeOpenRefusal,
 	describePartnerAsChild,
@@ -411,7 +415,7 @@ async function main(): Promise<number> {
 	// (--keys, --message) would otherwise be read as Pappardelle's own.
 	if (isSuperviseVerb(process.argv[2])) {
 		const checkout = await requireUsableConfig(repoConfig, lookup);
-		const {daos} = await bootstrapRepo(await repoConfig(), checkout);
+		const {daos, providers} = await bootstrapRepo(await repoConfig(), checkout);
 		const [{runSuperviseCommand}, {defaultSuperviseDeps}] = await Promise.all([
 			import('./supervise-command.ts'),
 			import('./supervise-runtime.ts'),
@@ -425,6 +429,7 @@ async function main(): Promise<number> {
 				daos,
 				await repoConfig(),
 				checkout,
+				providers.tracker,
 			),
 		);
 	}
@@ -725,11 +730,12 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cli.input[0] === 'station-chef') {
-		const caller = callerFromEnv(process.env);
-		const rawKey = cli.input[1];
+	if (cli.input[0] === 'station-chef' || cli.input[0] === 'promote') {
+		const [verb, rawKey] = cli.input;
 		if (cli.input.length > 2) {
-			console.error(`Usage: ${STATION_CHEF_USAGE}`);
+			console.error(
+				`Usage: ${verb === 'promote' ? PROMOTE_USAGE : STATION_CHEF_USAGE}`,
+			);
 			return 2;
 		}
 
@@ -748,6 +754,32 @@ async function main(): Promise<number> {
 		if (key === undefined) {
 			console.error('Not in a Pappardelle space; pass a KEY');
 			return 2;
+		}
+
+		const caller = callerFromEnv(process.env);
+		if (verb === 'promote') {
+			const promoted = await promoteSpace(caller, key, {
+				daos,
+				tracker: providers.tracker,
+			});
+			if (promoted.kind === 'promoted') {
+				console.log(describePromotion(promoted, key));
+				if (
+					promoted.stationChef === 'marked' &&
+					(caller.kind !== 'space' || caller.key !== key)
+				)
+					console.log(
+						`Message ${key} to run /station-chef, so its agent takes the station on now`,
+					);
+				return 0;
+			}
+
+			console.error(
+				promoted.kind === 'refused'
+					? describePromotionRefusal(promoted.reason, key)
+					: spacesUnreadable(promoted.error),
+			);
+			return 1;
 		}
 
 		const mark = await markStationChef(caller, key, {daos});

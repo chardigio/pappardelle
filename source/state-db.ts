@@ -290,8 +290,9 @@ const MIGRATIONS: string[] = [
 	) STRICT`,
 	`ALTER TABLE highlight_targets ADD COLUMN until_listed INTEGER NOT NULL
 		DEFAULT 0 CHECK (until_listed IN (0, 1))`,
-	// The space a space was opened under. Rows are never deleted: a child
-	// opened again is still its parent's. Main is no one's child or parent.
+	// The space a space was opened under. A row outlives both of its spaces,
+	// so a child opened again is still its parent's, until a move replaces or
+	// removes it. Main is no one's child or parent.
 	`CREATE TABLE space_parents (
 		repo TEXT NOT NULL,
 		key TEXT NOT NULL,

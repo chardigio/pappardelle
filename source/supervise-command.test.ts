@@ -27,6 +27,8 @@ import type {OuterTmuxRunner} from './tmux.ts';
 import type {ProgramStatusDao} from './program-status-monitor.ts';
 import {readStations} from './space-parents-sqlite.ts';
 import type {Caller} from './station.ts';
+import type {MoveDeps} from './move.ts';
+import {exited} from '../test/helpers/process-outcome.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
 import {questionScreen} from '../test/helpers/relay-screens.ts';
 import {idowIdentities, testState} from '../test/helpers/state.ts';
@@ -95,7 +97,10 @@ async function harness(
 		resolveKey,
 		prompts,
 		dialog,
+		moving,
 	}: {
+		/** What a move reads and writes. */
+		moving?: Pick<SuperviseDeps, 'moves' | 'sousChefMode' | 'reportToSousChef'>;
 		/**
 		 * A question dialog's steps, one screen each, shown in place of
 		 * `screens`: Left and Right move between them, stopping at either end,
@@ -191,6 +196,7 @@ async function harness(
 		...(messageChannel ? {messageChannel} : {}),
 		...(messageSender ? {messageSender} : {}),
 		...(resolveKey ? {resolveKey} : {}),
+		...moving,
 		runner,
 		now: () => new Date(clock),
 		async sleep(ms) {
@@ -2808,4 +2814,175 @@ test('watch --wake is refused outside a space, which has no agent to wake', asyn
 	expect(k.err.at(-1)).toBe(
 		'watch --wake wakes the agent of the space it runs in; run it from a space',
 	);
+});
+
+/** STA-1 and STA-5 are open, neither under a parent; STA-5 is on sd-STA-5. */
+async function moving() {
+	const state = await testState({spaces: ['STA-1', 'STA-5']});
+	const moves: MoveDeps = {
+		daos: state.daos,
+		tracker: {
+			getIssueLineage: async () => ({
+				kind: 'lineage',
+				lineage: {kind: 'issue', parent: null},
+			}),
+			setIssueParent: async () => ({kind: 'written'}),
+		},
+		git: async (_cwd, args) =>
+			args[0] === 'symbolic-ref' ? exited(0, '', 'sd-STA-5\n') : exited(1),
+		isPartnerAgent: async () => false,
+		defaultBase: async () => 'main',
+	};
+	return {
+		state,
+		moving: {
+			moves: () => moves,
+			sousChefMode: () => false,
+			reportToSousChef: async () => unreachable('not in sous-chef mode'),
+		},
+	};
+}
+
+const MOVED_NOTE =
+	"[from pappardelle] the chef moved this space under STA-5 (had no parent). STA-5 alone answers your prompts now. Update `STA-5` when blocked, done, opening a PR or changing plan. This space's PR/MR now goes into sd-STA-5.";
+
+test('reparent moves a space, logs the move and tells the moved space', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(0);
+	expect(h.out[0]).toBe(
+		'STA-1 moved under STA-5 (had no parent); its tracker parent is now STA-5',
+	);
+	expect(h.sent[0]).toStrictEqual({text: MOVED_NOTE});
+	expect(h.logged).toStrictEqual([
+		{
+			action: 'reparent',
+			key: 'STA-1',
+			detail:
+				'from no parent to STA-5 on sd-STA-5; tracker parent set (was none)',
+		},
+	]);
+	expect(readStations(m.state.daos)).toMatchObject({
+		stations: {
+			parents: new Map([
+				[
+					'STA-1',
+					{
+						key: 'STA-1',
+						parent: 'STA-5',
+						kind: 'space',
+						baseBranch: 'sd-STA-5',
+					},
+				],
+			]),
+		},
+	});
+});
+
+test('a move whose station changed after the tracker write logs the tracker parent it set', async () => {
+	const m = await moving();
+	const {tracker} = m.moving.moves();
+	tracker.setIssueParent = async () => {
+		await m.state.daos.spaceParents.record({
+			key: 'STA-9',
+			parent: 'STA-1',
+			kind: 'partner',
+		});
+		return {kind: 'written'};
+	};
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(1);
+	expect(h.err).toStrictEqual([
+		'STA-1 was not moved: its station changed while it was being moved, so run this again to see why. Its tracker parent is already STA-5 (it had none)',
+	]);
+	expect(h.logged).toStrictEqual([
+		{
+			action: 'reparent',
+			key: 'STA-1',
+			detail: 'tracker parent set to STA-5 (was none), link not changed',
+		},
+	]);
+});
+
+test('a note the space could not take is printed for the caller to pass on, and the move still succeeds', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	h.sendGets('draft');
+	expect(await h.run('reparent', 'STA-1', '--parent', 'STA-5')).toBe(0);
+	expect(h.err).toContainEqual(
+		expect.stringContaining(`Pass this on to STA-1 yourself: ${MOVED_NOTE}`),
+	);
+});
+
+test('a refused move exits 1 and moves nothing', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'user'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'main', 'STA-1', '--parent', 'STA-5')).toBe(1);
+	expect(h.err).toStrictEqual([
+		'main: The main checkout is never a child space. Nothing was moved',
+	]);
+	expect(h.sent).toStrictEqual([]);
+	expect(h.logged).toStrictEqual([]);
+});
+
+test('a worker moves no space', async () => {
+	const m = await moving();
+	const h = await harness([fixture('claude-idle')], {
+		caller: {kind: 'space', key: 'STA-1'},
+		moving: m.moving,
+	});
+	expect(await h.run('reparent', 'STA-5', '--detach')).toBe(1);
+	expect(h.err[0]).toMatch(
+		/^Only the chef, the sous-chef or a space that runs a station/,
+	);
+});
+
+test('reparent takes keys after --, and exactly one of --parent and --detach', () => {
+	expect(
+		parseSuperviseArgs([
+			'reparent',
+			'--parent',
+			'STA-5',
+			'--',
+			'-weird-1',
+			'STA-2',
+		]),
+	).toStrictEqual({
+		verb: 'reparent',
+		keys: ['-weird-1', 'STA-2'],
+		parent: 'STA-5',
+	});
+	expect(
+		parseSuperviseArgs(['reparent', '--detach', '--', 'STA-2']),
+	).toStrictEqual({
+		verb: 'reparent',
+		keys: ['STA-2'],
+		parent: null,
+	});
+	for (const argv of [
+		['reparent', '--detach'],
+		['reparent', 'STA-2'],
+		['reparent', 'STA-2', '--detach', '--parent', 'STA-5'],
+		['reparent', 'STA-2', '--parent', 'STA-5', '--force'],
+		['reparent', 'STA-2', '--parent', ''],
+		['reparent', 'STA-2', '--parent', ' '],
+	])
+		expect(() => parseSuperviseArgs(argv)).toThrow(SuperviseUsageError);
+});
+
+test('reparent usage errors exit 2', async () => {
+	const h = await harness([]);
+	expect(await h.run('reparent', 'STA-1')).toBe(2);
 });

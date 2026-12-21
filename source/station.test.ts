@@ -3,15 +3,19 @@ import {
 	actsFor,
 	admitChild,
 	childrenOf,
+	isRecordedParent,
 	mayLeadStation,
 	mayLinkChild,
+	mayMoveSpaces,
 	mayRelay,
 	mayResolveHold,
 	maySettle,
 	parentOf,
+	planMove,
 	stationOf,
 	supervisorOf,
 	type ChildAdmission,
+	type MoveRequest,
 	type Stations,
 } from './station.ts';
 
@@ -368,4 +372,155 @@ test("a partner agent's child opens no children of its own", () => {
 		kind: 'refused',
 		reason: 'child',
 	});
+});
+
+test('a space is a parent while any link names it, its children open or closed', () => {
+	expect(isRecordedParent(kitchen(), 'EPIC-1')).toBe(true);
+	expect(isRecordedParent(kitchen(), 'EPIC-2')).toBe(true);
+	expect(isRecordedParent(kitchen(), 'SOLO-1')).toBe(false);
+	expect(isRecordedParent(kitchen(), 'KID-1')).toBe(false);
+});
+
+const plain = {stationChef: false, partner: false};
+
+test('the chef, main and any parent move spaces', () => {
+	for (const caller of [
+		{kind: 'user'},
+		space('main'),
+		space('EPIC-2'),
+	] as const)
+		expect(mayMoveSpaces(caller, plain, kitchen())).toStrictEqual({
+			kind: 'allowed',
+		});
+	expect(
+		mayMoveSpaces(space('SOLO-1'), {...plain, stationChef: true}, kitchen()),
+	).toStrictEqual({kind: 'allowed'});
+	expect(
+		mayMoveSpaces(space('ops'), {...plain, partner: true}, kitchen()),
+	).toStrictEqual({kind: 'allowed'});
+});
+
+test('a worker, a child and a timer move no space', () => {
+	const refused = {kind: 'refused', reason: {kind: 'not-a-parent'}} as const;
+	expect(mayMoveSpaces(space('SOLO-1'), plain, kitchen())).toStrictEqual(
+		refused,
+	);
+	expect(mayMoveSpaces(space('KID-1'), plain, kitchen())).toStrictEqual(
+		refused,
+	);
+	expect(
+		mayMoveSpaces({kind: 'timer', id: 't1'}, plain, kitchen()),
+	).toStrictEqual(refused);
+});
+
+const move = (rest: Partial<MoveRequest> = {}): MoveRequest => ({
+	target: 'SOLO-1',
+	to: {key: 'EPIC-1', kind: 'space'},
+	targetHasSpace: true,
+	targetIsPartner: false,
+	...rest,
+});
+
+test('a child moves to another parent, a space or a partner', () => {
+	expect(planMove(kitchen(), move({target: 'ORPHAN-1'}))).toStrictEqual({
+		kind: 'move',
+		from: {
+			key: 'ORPHAN-1',
+			parent: 'EPIC-2',
+			kind: 'space',
+			baseBranch: 'EPIC-2',
+		},
+	});
+	expect(
+		planMove(
+			kitchen(),
+			move({target: 'KID-3', to: {key: 'ops', kind: 'partner'}}),
+		),
+	).toStrictEqual({
+		kind: 'move',
+		from: {key: 'KID-3', parent: 'EPIC-1', kind: 'space', baseBranch: 'EPIC-1'},
+	});
+});
+
+test('a space with no parent is adopted', () => {
+	expect(planMove(kitchen(), move())).toStrictEqual({kind: 'move', from: null});
+});
+
+test('a child is detached, whether or not its space was ever made', () => {
+	expect(planMove(kitchen(), move({target: 'KID-3', to: null}))).toStrictEqual({
+		kind: 'move',
+		from: {key: 'KID-3', parent: 'EPIC-1', kind: 'space', baseBranch: 'EPIC-1'},
+	});
+	expect(
+		planMove(
+			kitchen(),
+			move({target: 'KID-3', to: null, targetHasSpace: false}),
+		),
+	).toMatchObject({kind: 'move'});
+});
+
+test('a space already where it is asked to go is unchanged', () => {
+	expect(planMove(kitchen(), move({target: 'KID-1'}))).toStrictEqual({
+		kind: 'unchanged',
+	});
+	expect(planMove(kitchen(), move({to: null}))).toStrictEqual({
+		kind: 'unchanged',
+	});
+});
+
+test('main, a partner and a space still being set up are never moved', () => {
+	const refusal = (request: MoveRequest) => {
+		const plan = planMove(kitchen(), request);
+		return plan.kind === 'refused' ? plan.reason.kind : plan.kind;
+	};
+
+	expect(refusal(move({target: 'main'}))).toBe('target-is-main');
+	expect(refusal(move({target: 'ops', targetIsPartner: true}))).toBe(
+		'target-is-partner',
+	);
+	expect(refusal(move({target: 'KID-2', to: null}))).toBe('target-starting');
+	expect(refusal(move({target: 'SOLO-9', targetHasSpace: false}))).toBe(
+		'no-space',
+	);
+	expect(
+		refusal(move({target: 'SOLO-9', to: null, targetHasSpace: false})),
+	).toBe('no-space');
+	expect(refusal(move({target: 'EPIC-1'}))).toBe('own-parent');
+});
+
+test('a move keeps stations one level deep', () => {
+	expect(
+		planMove(kitchen(), move({to: {key: 'main', kind: 'space'}})),
+	).toStrictEqual({kind: 'refused', reason: {kind: 'parent-is-main'}});
+	expect(
+		planMove(kitchen(), move({to: {key: 'KID-1', kind: 'space'}})),
+	).toStrictEqual({
+		kind: 'refused',
+		reason: {kind: 'parent-is-child', grandparent: 'EPIC-1'},
+	});
+	expect(
+		planMove(kitchen(), move({to: {key: 'EPIC-2', kind: 'space'}})),
+	).toStrictEqual({kind: 'refused', reason: {kind: 'parent-not-open'}});
+	expect(
+		planMove(
+			kitchen(),
+			move({target: 'EPIC-1', to: {key: 'SOLO-1', kind: 'space'}}),
+		),
+	).toStrictEqual({
+		kind: 'refused',
+		reason: {
+			kind: 'child-is-parent',
+			children: [
+				{key: 'KID-1', open: true},
+				{key: 'KID-2', open: true},
+				{key: 'KID-3', open: false},
+			],
+		},
+	});
+});
+
+test('a partner takes a child whatever is open', () => {
+	expect(
+		planMove(kitchen(), move({to: {key: 'ops', kind: 'partner'}})),
+	).toStrictEqual({kind: 'move', from: null});
 });

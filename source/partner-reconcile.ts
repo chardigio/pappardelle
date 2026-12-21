@@ -30,7 +30,7 @@ export function heldLine(name: string): string {
 }
 
 export function closedLine(name: string): string {
-	return `${name} closed: its last child space closed`;
+	return `${name} closed: it has no open child spaces left`;
 }
 
 export class PartnerReconciler {

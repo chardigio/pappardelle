@@ -3,12 +3,14 @@ import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
 import {StateColorCache} from './state-color-cache.ts';
+import {trackerWrite} from './tracker-write.ts';
 import type {
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
 	TrackerIssue,
 	TrackerProviderName,
+	TrackerWrite,
 } from './types.ts';
 
 const log = createLogger('linear-provider');
@@ -372,6 +374,28 @@ export class LinearProvider implements IssueTrackerProvider {
 		}
 
 		return results;
+	}
+
+	async setIssueParent(
+		issueKey: string,
+		parentKey: string,
+	): Promise<TrackerWrite> {
+		return trackerWrite(
+			async () =>
+				this.runLinctl(
+					['issue', 'update', issueKey, '--parent', parentKey],
+					30_000,
+					'linctl binary not found on PATH — Linear issue parents cannot be set.',
+				),
+			'linctl',
+		);
+	}
+
+	async makeIssueEpic(issueKey: string): Promise<TrackerWrite> {
+		return {
+			kind: 'unsupported',
+			how: `Linear has no epic type, so ${issueKey}'s issue is unchanged`,
+		};
 	}
 
 	async createComment(issueKey: string, body: string): Promise<boolean> {

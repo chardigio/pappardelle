@@ -838,15 +838,21 @@ export default function App({
 		};
 	}, [configMemo, repoName, setSpaces, workspaceStatuses, firstRailPaint]);
 
-	// A space opened or closed by another process, such as `pappardelle <prompt>`,
-	// shows without waiting for the next refresh.
-	useEffect(
-		() =>
-			registry.watch(() => {
-				void workspaceRefresh.current?.refresh();
-			}),
-		[registry],
-	);
+	// A space opened, closed or moved to another station by another process,
+	// such as `pappardelle <prompt>` or `pappardelle reparent`, shows without
+	// waiting for the next refresh.
+	useEffect(() => {
+		const refresh = () => {
+			void workspaceRefresh.current?.refresh();
+		};
+
+		const stopRegistry = registry.watch(refresh);
+		const stopParents = daos.spaceParents.watch(refresh);
+		return () => {
+			stopRegistry();
+			stopParents();
+		};
+	}, [registry, daos]);
 
 	// Warm the skill list once the rail has painted, so the first new-session
 	// prompt can offer completions without waiting on a scan of its own.
@@ -3020,9 +3026,12 @@ export default function App({
 		follow();
 		const stopConfig = repository.observe(follow);
 		const stopRegistry = registry.watch(follow);
+		// A partner held for its children lets go once a move takes the last away.
+		const stopParents = daos.spaceParents.watch(follow);
 		return () => {
 			stopConfig();
 			stopRegistry();
+			stopParents();
 		};
 	}, [repository, registry, daos, repoName, mainRoot, backend.runtime]);
 
