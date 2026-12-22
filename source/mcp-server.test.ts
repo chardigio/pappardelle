@@ -9,6 +9,7 @@ import {testState} from '../test/helpers/state.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {
 	callerHarness,
+	callerKey,
 	claimWake,
 	createMcpServer,
 	wakeOnFirstChild,
@@ -20,10 +21,14 @@ import {
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
 import type {SpaceParent} from './space-parents.ts';
+import type {SpaceRole} from './space-role.ts';
 import {encodeCursor} from './space-watch.ts';
 import {parseWatchAck, wakeNote} from './supervisor-wake.ts';
 import type {CliCall} from './mcp-tools.ts';
 import {wakeLockPath} from './tui-marker.ts';
+
+/** The main checkout's session in sous-chef mode. */
+const MAIN_SOUS_CHEF = {sousChef: true, role: 'sous-chef'} as const;
 
 async function connect(
 	options: {
@@ -31,6 +36,7 @@ async function connect(
 		space?: string;
 		sender?: string;
 		sousChef?: boolean;
+		role?: SpaceRole;
 		runCli?: RunCli;
 		onWatchResult?: (stdout: string) => void;
 	} = {},
@@ -42,6 +48,7 @@ async function connect(
 		space: 'space' in options ? options.space : 'STA-1',
 		...(options.sender !== undefined ? {sender: options.sender} : {}),
 		...(options.sousChef !== undefined ? {sousChef: options.sousChef} : {}),
+		...(options.role !== undefined ? {role: options.role} : {}),
 		repoName: 'repo',
 		...(options.onWatchResult ? {onWatchResult: options.onWatchResult} : {}),
 		runCli:
@@ -88,7 +95,7 @@ test('space_message sends as the calling space, main included, and a session in 
 	const main = await connect({
 		space: undefined,
 		sender: 'main',
-		sousChef: true,
+		...MAIN_SOUS_CHEF,
 	});
 	await main.client.callTool({
 		name: 'space_message',
@@ -149,7 +156,7 @@ test('a Claude caller is told SendMessage for Claude spaces and space_message fo
 	expect(noSousChef).not.toMatch(/`main`/);
 
 	const coordinator = workspaceInstructions(undefined, 'repo', {
-		sousChef: true,
+		...MAIN_SOUS_CHEF,
 		caller: 'other',
 	});
 	expect(coordinator).not.toMatch(/SendMessage/);
@@ -188,7 +195,7 @@ test('callerHarness reads the profile the calling space runs, and a session in n
 
 test('a sous-chef outside Claude Code without wake-ups is told to check at the start of each turn, not to keep a background watch', () => {
 	const main = workspaceInstructions(undefined, 'repo', {
-		sousChef: true,
+		...MAIN_SOUS_CHEF,
 		caller: 'other',
 	});
 	expect(main).toContain('start each turn by calling `space_watch`');
@@ -323,7 +330,7 @@ test('instructions fit before Claude Code truncates them', () => {
 	}
 	expect(
 		workspaceInstructions(undefined, 'repo', {
-			sousChef: true,
+			...MAIN_SOUS_CHEF,
 			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
 		}).length < 3000,
 	).toBe(true);
@@ -444,9 +451,13 @@ test('only an opted-in session outside a space is told to coordinate', () => {
 	expect(workspaceInstructions(undefined, 'repo')).not.toMatch(
 		/Sous-chef mode/,
 	);
-	expect(workspaceInstructions(undefined, 'repo', {sousChef: true})).toMatch(
+	expect(workspaceInstructions(undefined, 'repo', MAIN_SOUS_CHEF)).toMatch(
 		/Sous-chef mode is on/,
 	);
+	// A linked worktree that is no space.
+	expect(
+		workspaceInstructions(undefined, 'repo', {sousChef: true}),
+	).not.toMatch(/Sous-chef mode/);
 	const inSpace = workspaceInstructions('STA-1', 'repo', {
 		sousChef: true,
 		mainTakesSendMessage: true,
@@ -465,29 +476,29 @@ test('a space is told to reach a non-Claude sous-chef with space_message', () =>
 test('the coordinator is pointed at SOUS-CHEF.md only in sous-chef mode', () => {
 	const sousChefFile = '/repo/SOUS-CHEF.md';
 	expect(
-		workspaceInstructions(undefined, 'repo', {sousChef: true, sousChefFile}),
+		workspaceInstructions(undefined, 'repo', {...MAIN_SOUS_CHEF, sousChefFile}),
 	).toMatch(/instructions for the sous-chef are in \/repo\/SOUS-CHEF\.md/);
 	expect(workspaceInstructions(undefined, 'repo', {sousChefFile})).not.toMatch(
 		/SOUS-CHEF\.md/,
 	);
-	expect(
-		workspaceInstructions(undefined, 'repo', {sousChef: true}),
-	).not.toMatch(/SOUS-CHEF\.md/);
+	expect(workspaceInstructions(undefined, 'repo', MAIN_SOUS_CHEF)).not.toMatch(
+		/SOUS-CHEF\.md/,
+	);
 });
 
 test('a sous-chef that Pappardelle wakes is told to run nothing between turns', () => {
 	const woken = workspaceInstructions(undefined, 'repo', {
-		sousChef: true,
+		...MAIN_SOUS_CHEF,
 		wakes: true,
 	});
 	expect(woken).toMatch(/Between turns run nothing in the background/);
 	expect(woken).not.toMatch(/keep a `pappardelle watch` running/);
-	expect(workspaceInstructions(undefined, 'repo', {sousChef: true})).toMatch(
+	expect(workspaceInstructions(undefined, 'repo', MAIN_SOUS_CHEF)).toMatch(
 		/keep a `pappardelle watch` running in the background/,
 	);
 	expect(
 		workspaceInstructions(undefined, 'repo', {
-			sousChef: true,
+			...MAIN_SOUS_CHEF,
 			wakes: true,
 			sousChefFile: `/${'long-directory/'.repeat(12)}SOUS-CHEF.md`,
 		}).length < 3000,
@@ -498,7 +509,7 @@ test("only the session's successful space_watch results reach its wake-ups", asy
 	const seen: string[] = [];
 	const {client, result} = await connect({
 		space: undefined,
-		sousChef: true,
+		...MAIN_SOUS_CHEF,
 		onWatchResult: stdout => seen.push(stdout),
 	});
 	result.stdout = '{"result":"changed","changes":[],"cursor":"e30"}\n';
@@ -610,7 +621,7 @@ test('a partner agent is told who it is and where task work goes, within the lim
 });
 
 test('the sous-chef is told partners are never opened, closed or nudged', () => {
-	expect(workspaceInstructions(undefined, 'repo', {sousChef: true})).toMatch(
+	expect(workspaceInstructions(undefined, 'repo', MAIN_SOUS_CHEF)).toMatch(
 		/partner agents.*never open, close or nudge them/,
 	);
 });
@@ -710,13 +721,13 @@ test("the sous-chef is told a child space is its parent's, and how a note marks 
 	const marked = wakeNote([{key: 'KID-1', state: 'idle', parent: 'KEY'}], {});
 	expect(marked).toContain('KID-1 idle (child of KEY)');
 	const woken = workspaceInstructions(undefined, 'repo', {
-		sousChef: true,
+		...MAIN_SOUS_CHEF,
 		wakes: true,
 	});
 	expect(woken).toContain('only through its parent');
 	expect(woken).toContain('`(child of KEY)`');
 	expect(woken).toContain('instead of answering');
-	const unwoken = workspaceInstructions(undefined, 'repo', {sousChef: true});
+	const unwoken = workspaceInstructions(undefined, 'repo', MAIN_SOUS_CHEF);
 	expect(unwoken).toContain('only through its parent');
 	expect(unwoken).not.toContain('(child of KEY)');
 });
@@ -728,13 +739,14 @@ const toolNames = async (options: Parameters<typeof connect>[0]) => {
 };
 
 test('only the sous-chef is offered the partner tools; every agent gets config_check', async () => {
-	const sousChef = await toolNames({space: undefined, sousChef: true});
+	const sousChef = await toolNames({space: undefined, ...MAIN_SOUS_CHEF});
 	expect(sousChef).toContain('partner_add');
 	expect(sousChef).toContain('partner_remove');
 	for (const options of [
 		{space: 'STA-1', sousChef: true},
 		{space: 'trotbot', sousChef: true},
 		{space: undefined, sousChef: false},
+		{space: undefined, sousChef: true},
 	]) {
 		const names = await toolNames(options);
 		expect(names).not.toContain('partner_add');
@@ -744,7 +756,7 @@ test('only the sous-chef is offered the partner tools; every agent gets config_c
 });
 
 test('partner_add passes free text as one --flag=value word each', async () => {
-	const {client, calls} = await connect({space: undefined, sousChef: true});
+	const {client, calls} = await connect({space: undefined, ...MAIN_SOUS_CHEF});
 	await client.callTool({
 		name: 'partner_add',
 		arguments: {
@@ -769,4 +781,18 @@ test('partner_add passes free text as one --flag=value word each', async () => {
 			],
 		},
 	]);
+});
+
+test("a session in no space is main's in the main checkout, recorded or not, and nobody's in a linked worktree", async () => {
+	const mainRoot = tempDir('papp-main-');
+	const linked = tempDir('papp-linked-');
+	const checkout = (repoRoot: string) => ({
+		kind: 'checkout' as const,
+		checkout: {repoName: 'repo', repoRoot, mainRoot},
+	});
+	expect(await callerKey({kind: 'none'}, checkout(mainRoot))).toBe('main');
+	expect(await callerKey({kind: 'none'}, checkout(linked))).toBeUndefined();
+	expect(await callerKey({kind: 'env', key: 'STA-1'}, checkout(linked))).toBe(
+		'STA-1',
+	);
 });

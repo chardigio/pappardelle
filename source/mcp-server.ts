@@ -30,6 +30,7 @@ import {
 import {findPartnerAgent} from './partner-agents.ts';
 import {MCP_TOOLS, watchCall, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
+import {sameFile} from './same-file.ts';
 import {
 	callerSpace,
 	mainRootOf,
@@ -119,7 +120,7 @@ const stationChefReport = (target: string, channel: string) =>
 
 export type InstructionOptions = {
 	sousChef?: boolean;
-	/** What the calling space is: a worker when absent. */
+	/** What the calling space is; absent for a session in no space. */
 	role?: SpaceRole;
 	/** The space a child reports to. */
 	parent?: string;
@@ -163,14 +164,6 @@ function stationRules(
 		: undefined;
 }
 
-/** The main checkout's agent in sous-chef mode, which gets the sous-chef's routine and tools. */
-export function isSousChefMain(
-	space: string | undefined,
-	options: Pick<InstructionOptions, 'sousChef'>,
-): boolean {
-	return space === undefined && options.sousChef === true;
-}
-
 export function workspaceInstructions(
 	space: string | undefined,
 	repoName: string | undefined,
@@ -195,10 +188,10 @@ export function workspaceInstructions(
 	if (!space) {
 		return [
 			"This repo uses Pappardelle, which gives each issue a git worktree, an agent session and a companion pane. This session isn't in a space, so pass `space` to the companion tools. Use this server's tools rather than tmux. The pappardelle-agent skill covers updating and restarting Pappardelle.",
-			...(isSousChefMain(space, options)
+			...(options.role === 'sous-chef'
 				? [sousChefRoutine(options.wakes ?? false, claude)]
 				: []),
-			...(isSousChefMain(space, options) && options.sousChefFile
+			...(options.role === 'sous-chef' && options.sousChefFile
 				? [
 						`The user's own instructions for the sous-chef are in ${options.sousChefFile}. Read it before anything else, and follow it where it differs from this routine.`,
 					]
@@ -263,7 +256,7 @@ export function createMcpServer(
 	// An invalid config still gets the one tool that says what is wrong with it.
 	const offered = MCP_TOOLS.filter(tool =>
 		awareness.kind === 'on'
-			? tool.audience === undefined || isSousChefMain(space, options)
+			? tool.audience === undefined || options.role === tool.audience
 			: awareness.kind === 'invalid-config' && tool.name === 'config_check',
 	);
 	for (const tool of offered) {
@@ -554,6 +547,20 @@ async function superviseStation(
 	};
 }
 
+/**
+ * The key of the space a session is in, or undefined in a linked worktree
+ * that is no space. The main checkout is main's before any TUI recorded it.
+ */
+export async function callerKey(
+	caller: CallerSpace,
+	checkout: CheckoutLookup,
+): Promise<string | undefined> {
+	if (caller.kind !== 'none') return caller.key;
+	if (checkout.kind !== 'checkout') return undefined;
+	const {repoRoot, mainRoot} = checkout.checkout;
+	return (await sameFile(repoRoot, mainRoot)) ? MAIN_WORKTREE_KEY : undefined;
+}
+
 async function findSousChefFile(
 	checkout: CheckoutLookup,
 ): Promise<string | undefined> {
@@ -643,11 +650,12 @@ export async function runMcpServer(
 		space !== undefined && stations?.kind === 'stations'
 			? parentOf(stations.stations, space)
 			: null;
+	const key = await callerKey(caller, checkout);
 	const role =
-		space === undefined
+		key === undefined
 			? undefined
-			: spaceRole(space, sousChef, {
-					stationChef: daos?.spaceState.read(space)?.stationChef === true,
+			: spaceRole(key, sousChef, {
+					stationChef: daos?.spaceState.read(key)?.stationChef === true,
 					parent,
 				});
 	const mainTakesSendMessage =
@@ -681,7 +689,7 @@ export async function runMcpServer(
 		mainTakesSendMessage,
 		wakes: wake !== null,
 		sousChefFile:
-			sousChef && !space ? await findSousChefFile(checkout) : undefined,
+			role === 'sous-chef' ? await findSousChefFile(checkout) : undefined,
 		caller: harness,
 		// A partner agent's space key is its name. An attached one (a bot that
 		// runs outside Pappardelle) exports PAPPARDELLE_SPACE itself.
