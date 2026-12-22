@@ -243,6 +243,7 @@ import {isWorktreeDirty} from './git-status.ts';
 import {
 	BOX_FRAME_ROWS,
 	NATIVE_CHROME_ROWS,
+	STATUS_ROWS,
 	agentCountLabel,
 	agentWindow,
 	firstSpaceLines,
@@ -3651,13 +3652,30 @@ export default function App({
 		height: railRowHeight(row, linesPerItem),
 		isSpace: isSpaceRow(row),
 	}));
+	const nativeDiagnosticsBadge = nativeBorders
+		? [
+				isStandalone ? 'Standalone' : '',
+				errorCount > 0
+					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
+					: '',
+				noticeCount > 0
+					? `${noticeCount} notice${noticeCount === 1 ? '' : 's'}`
+					: '',
+			]
+				.filter(Boolean)
+				.join(' · ')
+		: '';
+	const statusShown = nativeBorders
+		? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
+		: !stackedLayout || isSearching || headerMessage !== '';
+	// A message or error count takes a short rail's row before the divider does.
 	const agentsDivider =
 		nativeBorders &&
 		!isMerged &&
 		optionalRowFits(
 			paneRows,
 			bannerHeight,
-			NATIVE_CHROME_ROWS + agentCount,
+			NATIVE_CHROME_ROWS + agentCount + (statusShown ? STATUS_ROWS : 0),
 			firstSpaceLines(spaceHeights, linesPerItem),
 			0,
 		);
@@ -3685,19 +3703,6 @@ export default function App({
 			.map((row, index) =>
 				renderRow(row, agentsShown.scrollOffset + index === allCursor),
 			);
-	const nativeDiagnosticsBadge = nativeBorders
-		? [
-				isStandalone ? 'Standalone' : '',
-				errorCount > 0
-					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
-					: '',
-				noticeCount > 0
-					? `${noticeCount} notice${noticeCount === 1 ? '' : 's'}`
-					: '',
-			]
-				.filter(Boolean)
-				.join(' · ')
-		: '';
 	const listCursor = allCursor - agentRowCount;
 	const {statusFits, listRows, scrollOffset, visibleCount} = railWindow({
 		merged: isMerged,
@@ -3708,9 +3713,7 @@ export default function App({
 		agentRows: agentsShown.visibleCount + (nativeBorders ? chromeRows : 0),
 		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? NATIVE_CHROME_ROWS : 0) : undefined,
-		statusShown: nativeBorders
-			? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
-			: !stackedLayout || isSearching || headerMessage !== '',
+		statusShown,
 	});
 	const visibleRows = split.spaces.slice(
 		scrollOffset,

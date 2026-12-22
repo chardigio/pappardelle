@@ -8,6 +8,7 @@ import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
 import type {TerminalBackend} from '../source/backend-port.ts';
+import {clearRecentErrors} from '../source/logger.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {
 	readCheckout,
@@ -282,6 +283,7 @@ try {
 	// divider, then the empty list's text, before an agent row.
 	const nativeRail = async (height: number, rows: string[]) => {
 		await mount({width: 40, height, nativeBorders: true});
+		clearRecentErrors();
 		await expectFrame(
 			`a ${height}-row native-border rail draws ${rows.join(', ')}`,
 			lines => rows.every((row, index) => lines[index]?.includes(row)),
@@ -298,8 +300,6 @@ try {
 	await nativeRail(4, [title, main, rail]);
 	await nativeRail(5, [title, agents, main, rail]);
 
-	// A partner agent's children sit under its row in the workspace box, out of
-	// the rail box's groups and count.
 	writeFileSync(
 		path.join(harness.root, '.pappardelle.yml'),
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n  ops:\n    description: Keeps the deploys moving\n',
@@ -312,6 +312,19 @@ try {
 	await seed(3);
 	await nativeRail(6, [title, main, partner, rail, 'In Progress', 'fixture-3']);
 	await nativeRail(7, [title, agents, main, partner, rail, 'In Progress']);
+	writeFileSync(
+		path.join(harness.root, '.pappardelle.yml'),
+		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n  ops:\n    description: Keeps the deploys going\n',
+	);
+	await services!.config.refresh();
+	const message = 'Config reloaded';
+	await expectFrame(
+		"a message takes the agents divider's row in a 7-row native-border rail",
+		lines =>
+			[title, message, main, partner, rail, 'In Progress', 'fixture-3'].every(
+				(row, index) => lines[index]?.includes(row),
+			),
+	);
 
 	// Eight rows hold the group header or the status row beside a space, not
 	// both.
@@ -327,6 +340,8 @@ try {
 		lines => topBorder(lines, 'rail') === 4 && lines[6]!.includes('fixture-7'),
 	);
 
+	// A partner agent's children sit under its row in the workspace box, out of
+	// the rail box's groups and count.
 	await seed(3);
 	for (const key of ['fixture-1', 'fixture-3'])
 		await daos.spaceParents.record({key, parent: 'ops', kind: 'partner'});

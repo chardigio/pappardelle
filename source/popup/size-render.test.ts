@@ -408,6 +408,7 @@ for (const [ability, tracker, hint] of [
 				expect(rows.at(-3), at).toContain(hint);
 				const listed = rows.filter(row => row.includes('kid-')).length;
 				const inside = rows.slice(2, -2);
+				// A child, its "+N more" and the list's margin take three rows.
 				if (children > 0 && listed === 0)
 					expect(
 						inside.filter(row => blankRow.test(row)).length,
