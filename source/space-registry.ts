@@ -62,11 +62,6 @@ export interface SpaceRegistryDao {
 	markClosing(key: string): Promise<void>;
 	/** Undo `markClosing` when the sessions could not be killed. */
 	reopen(key: string): Promise<void>;
-	/**
-	 * Drop each start whose process died before the space had names, so before
-	 * it had sessions.
-	 */
-	dropDeadStarts(): Promise<void>;
 	/** Finish what a process started and did not see through. */
 	settle(deps: SettleDeps): Promise<void>;
 

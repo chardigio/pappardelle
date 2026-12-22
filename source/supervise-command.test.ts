@@ -2830,6 +2830,7 @@ async function moving() {
 		},
 		git: async (_cwd, args) =>
 			args[0] === 'symbolic-ref' ? exited(0, '', 'sd-STA-5\n') : exited(1),
+		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
 		isPartnerAgent: async () => false,
 		defaultBase: async () => 'main',
 	};

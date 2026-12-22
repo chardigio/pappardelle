@@ -572,6 +572,7 @@ export async function defaultSuperviseDeps(
 			daos: {registry, spaceIdentities, spaceState, spaceParents},
 			tracker,
 			git: runGit,
+			liveSpaces: async () => runtime.liveSpaces(repoName),
 			isPartnerAgent: async key => (await partnerOf(key)) !== undefined,
 			defaultBase: async cwd => resolveBase(cwd),
 		}),
