@@ -1,7 +1,15 @@
 // `pappardelle partner dry-run`: runs a partner's automation once by hand and
 // prints what would be sent to the partner, sending nothing.
 
-import {cp, lstat, mkdtemp, rm} from 'node:fs/promises';
+import {
+	cp,
+	lstat,
+	mkdtemp,
+	readlink,
+	rm,
+	symlink,
+	unlink,
+} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import type {ScriptGroups} from './automation-groups.ts';
@@ -45,15 +53,23 @@ const UNRECORDED: ScriptGroups = {
 
 /** A socket or a pipe the running script made there can't be copied, and the copy's script makes its own. */
 async function copyState(from: string, to: string): Promise<void> {
+	const links: string[] = [];
 	await cp(from, to, {
 		recursive: true,
-		// Else a relative link in the copy points into `from`.
-		verbatimSymlinks: true,
-		async filter(source) {
+		async filter(source, destination) {
 			const stat = await lstat(source);
+			if (stat.isSymbolicLink()) links.push(destination);
 			return !stat.isSocket() && !stat.isFIFO();
 		},
 	});
+	// The copied links lead where the originals do, so one that leads into
+	// `from` would let the script write there.
+	for (const link of links) {
+		const target = path.relative(from, await readlink(link));
+		if (target.split(path.sep)[0] === '..') continue;
+		await unlink(link);
+		await symlink(path.join(to, target), link);
+	}
 }
 
 /** Exit codes: 0 when the script did well or was stopped, else 1. */

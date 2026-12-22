@@ -349,7 +349,7 @@ test('a long-lived script is on its first run until it has stayed up for a minut
 
 test('lines that match ignore are not sent, and one that leaves nothing sends nothing', async () => {
 	const h = harness();
-	const ignore = ['^atlantis: ', '\\bskip\\b'];
+	const ignore = ['^atlantis: ', '\\bskip\\b', '^done$'];
 	h.runner.reconcile(
 		config({
 			reviewer: [
@@ -359,7 +359,9 @@ test('lines that match ignore are not sent, and one that leaves nothing sends no
 		}),
 	);
 	await h.settle(h.started({runs: 1, streams: 1}));
-	h.runs[0]!.finish(exited(0, 'atlantis: plan\nnew MR !42\nplease skip\n'));
+	h.runs[0]!.finish(
+		exited(0, 'atlantis: plan\ndone\r\nnew MR !42\nplease skip\n'),
+	);
 	await h.settle();
 	h.streams[0]!.line('atlantis: apply');
 	h.streams[0]!.line('ann: atlantis: is down');

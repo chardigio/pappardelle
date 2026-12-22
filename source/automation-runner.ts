@@ -146,9 +146,11 @@ export function deliveryText(
 	{ignore}: Pick<PartnerAutomation, 'ignore'>,
 	stdout: string,
 ): string {
-	const kept = stdout
-		.split('\n')
-		.filter(line => !ignore.some(pattern => pattern.test(line)));
+	const kept = stdout.split('\n').filter(line => {
+		// Else `$` never matches a line that ends in CRLF.
+		const text = line.replace(/\r$/, '');
+		return !ignore.some(pattern => pattern.test(text));
+	});
 	return cutOutput(kept.join('\n').trim());
 }
 

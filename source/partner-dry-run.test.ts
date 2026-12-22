@@ -59,17 +59,27 @@ test('a dry run prints what would be sent, and what the script remembers stays a
 	expect(fs.readFileSync(path.join(h.stateDir, 'seen'), 'utf8')).toBe('41');
 });
 
-test('a dry run that writes through a link in its state folder leaves the real file alone', async () => {
+test('links in the state folder lead into the copy, and links out of it still work', async () => {
 	const h = harness();
-	fs.mkdirSync(h.stateDir, {recursive: true});
-	fs.writeFileSync(path.join(h.stateDir, 'today'), '41');
-	fs.symlinkSync('today', path.join(h.stateDir, 'latest'));
+	const file = (...names: string[]) => path.join(h.stateDir, ...names);
+	fs.mkdirSync(file('days'), {recursive: true});
+	fs.writeFileSync(file('days', 'mon'), 'kept');
+	fs.writeFileSync(file('days', 'tue'), 'kept');
+	fs.writeFileSync(file('..', 'shared'), 'shared');
+	fs.symlinkSync('mon', file('days', 'relative'));
+	fs.symlinkSync(file('days', 'tue'), file('absolute'));
+	fs.symlinkSync('../shared', file('outside'));
+	fs.symlinkSync('days', file('folder'));
+	fs.symlinkSync(file('days', 'tue'), file('days', 'inner'));
+	fs.symlinkSync('.', file('self'));
 	const code = await h.run({
-		run: 'cd "$PAPPARDELLE_AUTOMATION_STATE_DIR"; echo 42 > latest; cat today',
+		run: 'cd "$PAPPARDELLE_AUTOMATION_STATE_DIR"; echo new > days/relative; echo new > absolute; cat days/mon days/tue outside',
 		every: '5m',
 	});
-	expect({code, out: h.out}).toEqual({code: 0, out: ['42']});
-	expect(fs.readFileSync(path.join(h.stateDir, 'today'), 'utf8')).toBe('41');
+	expect({code, out: h.out}).toEqual({code: 0, out: ['new\nnew\nshared']});
+	expect(fs.readFileSync(file('days', 'mon'), 'utf8')).toBe('kept');
+	expect(fs.readFileSync(file('days', 'tue'), 'utf8')).toBe('kept');
+	expect(fs.readlinkSync(file('days', 'inner'))).toBe(file('days', 'tue'));
 });
 
 test('a dry run before any good run is a first run, and leaves no state folder behind', async () => {
