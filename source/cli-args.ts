@@ -1,3 +1,5 @@
+import {isSuperviseVerb} from './supervise-args.ts';
+
 export const CLI_HELP = `
   Usage
     $ pappardelle [--profile <name>] [--yes] [prompt]
@@ -375,6 +377,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	const input: string[] = [];
 	const flags: Record<string, unknown> = {};
 	const repeated = new Set<Flag>();
+	const negated = new Set<Flag>();
 
 	const set = (flag: Flag, value: unknown) => {
 		const key = camelCase(flag);
@@ -386,8 +389,8 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			return;
 		}
 
-		if (flagTypes[flag] !== 'boolean' && previous !== undefined)
-			repeated.add(flag);
+		// `--help` twice can only ask for help.
+		if (previous !== undefined && flag !== 'help') repeated.add(flag);
 		flags[key] = value;
 	};
 
@@ -423,6 +426,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			spelling === arg ? undefined : arg.slice(spelling.length + 1);
 		const type = flagTypes[spelled.flag];
 		if (type === 'boolean') {
+			if (spelled.negated) negated.add(spelled.flag);
 			set(
 				spelled.flag,
 				!spelled.negated && (inline === undefined || inline === 'true'),
@@ -465,7 +469,9 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	);
 	if (once !== undefined) {
 		throw new CliUsageError(
-			`The flag --${camelCase(once)} can only be set once.`,
+			negated.has(once) && args.includes(`--${once}`)
+				? `--${once} and --no-${once} can't be combined.`
+				: `The flag --${once} can only be set once.`,
 		);
 	}
 
@@ -651,6 +657,35 @@ export function unexpectedSubcommandArgs(
 	}
 
 	return `Unknown command pappardelle ${input.join(' ')}\nUsage: ${subcommands[name].usage}`;
+}
+
+const FIRST_WORD_COMMANDS: ReadonlySet<string> = new Set([
+	...Object.keys(subcommands).map(name => name.split(' ', 1)[0]!),
+	'space',
+	'agent-profile',
+	'config',
+	'partner',
+	'companion',
+]);
+
+/**
+ * Why a command line with a flag before its command is refused. These commands
+ * are found, and their flags checked, by the first word, so with a flag there
+ * they would run unchecked or open a space on the words as a prompt. After
+ * `--` the words are a prompt.
+ */
+export function flagsBeforeCommand(
+	argv: readonly string[],
+	input: readonly string[],
+): string | null {
+	const command = input[0];
+	if (command === undefined || command === argv[0]) return null;
+	if (!FIRST_WORD_COMMANDS.has(command) && !isSuperviseVerb(command))
+		return null;
+	const separator = argv.indexOf('--');
+	if (separator !== -1 && input.length === argv.length - separator - 1)
+		return null;
+	return `Flags go after ${command}: pappardelle ${command} ...\nTo open a space on a prompt that starts with ${command}, quote the whole prompt or put -- before it.`;
 }
 
 export type SubcommandGate =

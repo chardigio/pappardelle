@@ -90,6 +90,7 @@ import {
 	CliUsageError,
 	PROMOTE_USAGE,
 	STATION_CHEF_USAGE,
+	flagsBeforeCommand,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -481,6 +482,12 @@ async function main(): Promise<number> {
 	const unexpectedArgs = unexpectedSubcommandArgs(cli.input);
 	if (unexpectedArgs !== null) {
 		console.error(unexpectedArgs);
+		return 2;
+	}
+
+	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli.input);
+	if (misplacedFlags !== null) {
+		console.error(misplacedFlags);
 		return 2;
 	}
 
