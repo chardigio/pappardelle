@@ -281,8 +281,16 @@ try {
 			),
 	);
 	const opsRow = station.findIndex(line => line.includes('ops +2'));
-	assert.match(station[opsRow + 1]!, /├─.*fixture-3/, 'first child under ops');
-	assert.match(station[opsRow + 2]!, /└─.*fixture-1/, 'last child under ops');
+	assert.match(
+		station[opsRow + 1]!,
+		/├─\S+ 3 Rail fixture 3/,
+		'first child under ops',
+	);
+	assert.match(
+		station[opsRow + 2]!,
+		/└─\S+ 1 Rail fixture 1/,
+		'last child under ops',
+	);
 	assert.match(
 		station[opsRow + 3]!,
 		/^╰─+╯$/,
