@@ -160,7 +160,7 @@ fi
 RESUME_CHAIN=""
 if [[ -n "$AGENT_RESUME_STR" ]]; then
     # shellcheck disable=SC2016  # expanded by the pane shell, not here
-    RESUME_CHAIN='$AGENT_RESUME'"${PROMPT_SEG} || { printf '\\033[A\\033[2K'; false; } || ${AGENT_CMD_WORD}"
+    RESUME_CHAIN='$AGENT_RESUME'"${PROMPT_SEG} || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || ${AGENT_CMD_WORD}"
 fi
 
 AGENT_PREFIX="${FLAGS_ASSIGN}cd $(quoted_form "$WORKTREE") && printf '\\033]0;%s\\007' $(quoted_form "$ISSUE_KEY") && ${TMUX_L} new-session -A -s $(quoted_form "$TMUX_SESSION") \"${AGENT_CMD_WORD}${RESUME_CHAIN}"

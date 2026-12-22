@@ -170,7 +170,7 @@ test('idow launches a station chef on its skill under its own key, a reopened on
 		return command;
 	};
 
-	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /station-chef\ test-abc || { printf '\033[A\033[2K'; false; } || claude --model main-model --name test-abc /station-chef\ test-abc`;
+	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /station-chef\ test-abc || { printf '\033[A\033[2K'; [ ! -t 0 ]; } || claude --model main-model --name test-abc /station-chef\ test-abc`;
 
 	await fixture.run({stationChef: true});
 	expect(launched()).toBe(onItsSkill);

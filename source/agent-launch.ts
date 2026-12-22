@@ -50,6 +50,7 @@ import {
 	quoteLaunchValue,
 	renderAgentLaunchFlags,
 	renderAgentPrompt,
+	resumeOrLaunch,
 } from './config-launch-flags.ts';
 import {reportWhileInvalid} from './config-report.ts';
 import {codexRemoteArgs} from './codex-daemon.ts';
@@ -243,9 +244,8 @@ export function launchArgv(
 
 /**
  * Build the shell command for starting the agent pane's agent with a
- * resume-then-launch fallback. Tries to resume the space's own conversation
- * (see bindResumeArgs), falling back to a fresh launch if that fails.
- * The ANSI escape clears the "No conversation found" error line on failure.
+ * resume-then-launch fallback (see resumeOrLaunch). Tries to resume the
+ * space's own conversation (see bindResumeArgs).
  *
  * Claude agent profiles (the default when `agentProfile` is omitted) get the
  * claude-specific injections: `--name <sessionName>` on both branches so the
@@ -294,7 +294,10 @@ export function buildAgentResumeCommand(
 	if (!resumeArgs) {
 		return `${base}${prompt}`;
 	}
-	return `${base} ${resumeArgs}${prompt} || { printf '\\033[A\\033[2K'; false; } || ${base}${prompt}`;
+	return resumeOrLaunch(
+		`${base} ${resumeArgs}${prompt}`,
+		`${base}${prompt}`,
+	);
 }
 
 // Two spaces launched together would each write the file back without the

@@ -216,7 +216,7 @@ test('a recorded session resumes by id and falls back to a fresh launch', () => 
 			initializationCommand: '/review-queue',
 		}),
 	).toBe(
-		"claude --name reviewer --resume abc-123 || { printf '\\033[A\\033[2K'; false; } || claude --name reviewer '/review-queue'",
+		"claude --name reviewer --resume abc-123 || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name reviewer '/review-queue'",
 	);
 });
 
