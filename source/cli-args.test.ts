@@ -410,7 +410,13 @@ test('a value flag given twice is an error', () => {
 });
 
 test('a boolean flag given twice is an error', () => {
-	for (const flag of ['--yes', '--wait', '--resume', '--station-chef']) {
+	for (const flag of [
+		'--yes',
+		'--wait',
+		'--resume',
+		'--no-resume',
+		'--station-chef',
+	]) {
 		expect(() => parseCli([flag, flag, 'STA-1'])).toThrow(
 			`The flag ${flag} can only be set once.`,
 		);

@@ -468,10 +468,11 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		repeated.has(flag),
 	);
 	if (once !== undefined) {
+		const no = negated.has(once);
 		throw new CliUsageError(
-			negated.has(once) && args.includes(`--${once}`)
+			no && args.includes(`--${once}`)
 				? `--${once} and --no-${once} can't be combined.`
-				: `The flag --${once} can only be set once.`,
+				: `The flag --${no ? 'no-' : ''}${once} can only be set once.`,
 		);
 	}
 
