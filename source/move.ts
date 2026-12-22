@@ -6,6 +6,8 @@
 
 import type {IssueTrackerProvider} from './providers/types.ts';
 import {checkedOutBranch, type GitRunner} from './open-space-command.ts';
+import type {LiveSpaces} from './backend-port.ts';
+import {createLogger} from './logger.ts';
 import {readStations} from './space-parents-sqlite.ts';
 import {
 	baseBranchOf,
@@ -30,12 +32,15 @@ import {succeeded} from './subprocess.ts';
 import {reportToRules} from './companion-rules.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
 
+const log = createLogger('move');
+
 export type MoveDeps = {
 	daos: Pick<StateDaos, 'registry' | 'spaceIdentities' | 'spaceState'> & {
 		spaceParents: Pick<SpaceParentDao, 'list' | 'replace' | 'remove'>;
 	};
 	tracker: Pick<IssueTrackerProvider, 'getIssueLineage' | 'setIssueParent'>;
 	git: GitRunner;
+	liveSpaces: () => Promise<LiveSpaces>;
 	/** Whether a key names a partner agent (`agents:` in the config). */
 	isPartnerAgent: (key: string) => Promise<boolean>;
 	/** The repo's default branch, as the worktree at `cwd` names it. */
@@ -117,6 +122,16 @@ export async function moveSpaces(
 	deps: MoveDeps,
 ): Promise<MoveResult> {
 	const {daos} = deps;
+	// A failed open leaves its start behind, and no TUI may be running to
+	// settle it.
+	await daos.registry
+		.settle({closing: new Set(), liveSpaces: deps.liveSpaces})
+		.catch((error: unknown) => {
+			log.warn(
+				'Could not settle unfinished spaces',
+				error instanceof Error ? error : undefined,
+			);
+		});
 	const read = readStations(daos);
 	if (read.kind === 'unreadable') return read;
 	const before = read.stations;

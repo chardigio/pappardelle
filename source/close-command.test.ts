@@ -448,6 +448,22 @@ test('a parent is not closed while a child is still being set up', async () => {
 	]);
 });
 
+test('a parent is not closed when a child opened while the confirm waited', async () => {
+	const stores = await parentStores();
+	const {deps, events} = fakeDeps({
+		...stores,
+		isTTY: true,
+		async confirm() {
+			await stores.registry.reserveStart('STA-2', process.ppid);
+			return true;
+		},
+	});
+	expect(await runCloseCommand({key: 'STA-1', yes: false}, deps)).toBe(1);
+	expect(events).toStrictEqual([
+		'print STA-1 still has child spaces: STA-2; close them first',
+	]);
+});
+
 test('a close that the registry cannot record ends no sessions and says why', async () => {
 	for (const close of closes) {
 		const {deps, events} = fakeDeps();

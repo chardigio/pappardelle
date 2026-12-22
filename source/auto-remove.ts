@@ -1,6 +1,7 @@
 // Auto-remove spaces from the ticket rail when their tracker issue
 // reaches a terminal state (completed or canceled). Triggered by the
 // top-level `auto_remove_when_done` config flag.
+import {childrenOf, type Stations} from './station.ts';
 import type {SpaceData} from './types.ts';
 
 /**
@@ -22,19 +23,22 @@ export const AUTO_REMOVE_STATE_TYPES = new Set(['completed', 'canceled']);
  * rows are excluded because they are placeholders for a workspace that does
  * not exist on disk yet. A space with no issue attached is left alone: an
  * absent issue is unknown state, not terminal state. A parent waits for its
- * children: its close is refused while one is open, and a refused auto-remove
- * is not tried again.
+ * children: its close is refused while one is open or starting, and a refused
+ * auto-remove is not tried again. The stations say so, since a starting child
+ * has no row.
  *
  * Shared with the `K` shortcut (STA-2111), which closes the same set on
  * demand. Keeping one predicate means the flag and the key can never disagree
  * about what "done" means.
  */
-export function findDoneSpaces(spaces: SpaceData[]): SpaceData[] {
-	const parents = new Set(spaces.map(space => space.parent));
+export function findDoneSpaces(
+	spaces: SpaceData[],
+	stations: Stations,
+): SpaceData[] {
 	return spaces.filter(space => {
 		if (space.isMainWorktree) return false;
 		if (space.isPending) return false;
-		if (parents.has(space.name)) return false;
+		if (childrenOf(stations, space.name).length > 0) return false;
 		const issue = space.trackerIssue ?? space.linearIssue;
 		if (!issue) return false;
 		return AUTO_REMOVE_STATE_TYPES.has(issue.state.type);
@@ -54,7 +58,8 @@ export function findDoneSpaces(spaces: SpaceData[]): SpaceData[] {
 export function findSpacesToAutoRemove(
 	spaces: SpaceData[],
 	autoRemoveWhenDone: boolean | undefined,
+	stations: Stations,
 ): SpaceData[] {
 	if (!autoRemoveWhenDone) return [];
-	return findDoneSpaces(spaces);
+	return findDoneSpaces(spaces, stations);
 }

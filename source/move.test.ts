@@ -1,7 +1,7 @@
 import os from 'node:os';
 import {expect, test} from 'bun:test';
 import {exited} from '../test/helpers/process-outcome.ts';
-import {testState} from '../test/helpers/state.ts';
+import {recordIdentities, testState} from '../test/helpers/state.ts';
 import {
 	moveNotes,
 	moveSpaces,
@@ -100,6 +100,7 @@ async function kitchen(
 
 			return exited(1);
 		},
+		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
 		isPartnerAgent: async key => key === PARTNER,
 		defaultBase: async () => 'main',
 	};
@@ -174,6 +175,38 @@ test('a move under a partner asks neither the tracker nor git', async () => {
 	});
 	expect(k.asked).toStrictEqual([]);
 	expect(k.gitCalls).toStrictEqual([]);
+});
+
+test('a child whose open failed can be let go, its first open or a later one, and one still being set up cannot', async () => {
+	const k = await kitchen();
+	const {registry, spaceParents} = k.state.daos;
+	const link: SpaceParent = {
+		key: 'STA-9',
+		parent: EPIC,
+		kind: 'space',
+		baseBranch: branchOf(EPIC),
+	};
+	await spaceParents.record(link);
+	await registry.reserveStart('STA-9', process.ppid);
+	expect(await k.move(['STA-9'], null)).toMatchObject({
+		kind: 'refused',
+		refusals: [{key: 'STA-9', reason: {kind: 'target-starting'}}],
+	});
+
+	await registry.remove('STA-9');
+	const letGo = async () => {
+		// Above any pid_max, so no process has it.
+		await registry.reserveStart('STA-9', 99_999_999);
+		expect(outcomes(await k.move(['STA-9'], null))).toMatchObject([
+			{kind: 'moved', key: 'STA-9', from: link, to: null},
+		]);
+		expect(k.links()).toStrictEqual([kidLink]);
+	};
+
+	await letGo();
+	await recordIdentities(k.state, ['STA-9']);
+	await spaceParents.record(link);
+	await letGo();
 });
 
 test('one refused key moves no key, and asks the tracker to write nothing', async () => {

@@ -55,7 +55,7 @@ export interface SpaceRegistryDao {
 	/**
 	 * Record a space before its sessions exist, owned by the process setting
 	 * it up, so a failure here stops setup instead of leaving sessions that
-	 * belong to nothing.
+	 * belong to nothing. Takes over a start whose process died.
 	 */
 	reserveStart(key: string, ownerPid: number): Promise<void>;
 	/** Record that this process is tearing the space down. */

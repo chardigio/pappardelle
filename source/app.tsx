@@ -207,7 +207,12 @@ import {
 	startDetached,
 	succeeded,
 } from './subprocess.ts';
-import {decideOpen, idowOpenFlags, runGit} from './open-space-command.ts';
+import {
+	decideOpen,
+	idowOpenFlags,
+	recordChildStart,
+	runGit,
+} from './open-space-command.ts';
 import {describeOpenRefusal, describeOrdinaryOpen} from './supervise-format.ts';
 import {LatestTask} from './latest-task.ts';
 import {
@@ -774,6 +779,8 @@ export default function App({
 		await workspaceRefresh.current?.refresh();
 	}, []);
 
+	/** Closes the spaces that may close now that their issue is done. */
+	const removeDoneSpaces = useRef(() => {});
 	const earlyWorkspaces = useRef(initialWorkspaces);
 	useEffect(() => {
 		const early = earlyWorkspaces.current;
@@ -838,7 +845,11 @@ export default function App({
 		workspaceRefresh.current = refresh;
 		void refresh.refresh();
 		const interval = setInterval(() => {
-			void refresh.refresh();
+			// A child whose start failed never had a row, so its parent may close
+			// though no row changed.
+			void refresh.refresh().then(() => {
+				removeDoneSpaces.current();
+			});
 		}, 10_000);
 		return () => {
 			clearInterval(interval);
@@ -2344,7 +2355,16 @@ export default function App({
 			// Shift+K closes every done/canceled space at once (STA-2111).
 			// Checked before the switch below so it can't be shadowed by the
 			// lowercase `k` navigation branch above.
-			const targets = findDoneSpaces(currentSelection().spaces);
+			const read = readStations(daos);
+			if (read.kind === 'unreadable') {
+				setHeaderWithTimeout(
+					'Could not read the space registry, so nothing was closed',
+					5000,
+				);
+				return;
+			}
+
+			const targets = findDoneSpaces(currentSelection().spaces, read.stations);
 			if (targets.length === 0) {
 				setHeaderWithTimeout(KILL_DONE_EMPTY_MESSAGE, 2000);
 			} else {
@@ -2521,6 +2541,13 @@ export default function App({
 						cwd: checkout.repoRoot,
 						env: buildSpawnEnv(checkout.repoRoot, mainRoot, backend.name),
 						detached: true,
+						onStarted(idowPid) {
+							void recordChildStart(
+								decision,
+								{key: pending.name, idowPid},
+								registry,
+							);
+						},
 					});
 					if (!succeeded(result)) {
 						if (result.kind !== 'exited' && result.kind !== 'signaled')
@@ -2822,10 +2849,10 @@ export default function App({
 				closeHooksDeps(repository, checkout),
 			);
 			if (deinit.kind === 'failed') {
-				setHeaderWithTimeout(
-					`Deinit failed: ${deinit.failedCommand ?? 'unknown'} — deletion aborted`,
-					5000,
-				);
+				const failed = `${deinit.failedCommand ?? 'deinit hook'} failed`;
+				// The header has room for little more than the key.
+				log.warn(`${space.name} is still open: ${failed}`);
+				setHeaderWithTimeout(`${space.name} still open: ${failed}`, 5000);
 				return false;
 			}
 
@@ -3117,61 +3144,54 @@ export default function App({
 	// Auto-remove spaces whose tracker issue has reached a terminal state
 	// (completed / canceled). Opt-in via top-level `auto_remove_when_done`.
 	// Off by default; legacy behavior is preserved when the flag is absent.
-	// Piggybacks on the 10s loadSpaces refresh so newly-Done tickets
-	// disappear within a poll cycle. The in-flight ref prevents the same
-	// space from being scheduled for removal twice while its deinit is
+	// Runs when the rows change and after each 10s refresh, so newly-Done
+	// tickets disappear within a poll cycle. The in-flight ref prevents the
+	// same space from being scheduled for removal twice while its deinit is
 	// still running; the failed ref blocks retry storms when a space's
 	// pre_workspace_deinit hook keeps failing — the tracker state stays
 	// terminal across polls, so without this we'd re-fire deinit every cycle.
 	const autoRemoveInFlightRef = useRef(new Set<string>());
 	const autoRemoveFailedRef = useRef(new Set<string>());
-	useEffect(() => {
-		const autoRemoveWhenDone = configMemo
-			? getAutoRemoveWhenDone(configMemo)
-			: false;
-		if (!autoRemoveWhenDone) return;
-		let superseded = false;
-		void (async () => {
-			// Nobody asked for these closes, so they wait for a config that can
-			// say which deinit commands to run.
-			const load = reportedConfigLoad();
-			if (load.kind === 'invalid') return;
-			// A later refresh may have taken an issue out of its done state.
-			if (superseded) return;
-			removeDoneSpaces();
-		})();
-		return () => {
-			superseded = true;
-		};
-
-		function removeDoneSpaces() {
-			const candidates = findSpacesToAutoRemove(spaces, true);
-			for (const space of candidates) {
-				if (autoRemoveInFlightRef.current.has(space.name)) continue;
-				if (autoRemoveFailedRef.current.has(space.name)) continue;
-				autoRemoveInFlightRef.current.add(space.name);
-				const stateName =
-					space.trackerIssue?.state.name ??
-					space.linearIssue?.state.name ??
-					'done';
-				log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
-				deleteSpace(space)
-					.then(ok => {
-						if (!ok) {
-							autoRemoveFailedRef.current.add(space.name);
-							return;
-						}
-						setHeaderWithTimeout(
-							`Auto-removed ${space.name} (${stateName})`,
-							4000,
-						);
-					})
-					.finally(() => {
-						autoRemoveInFlightRef.current.delete(space.name);
-					});
-			}
+	removeDoneSpaces.current = () => {
+		if (!configMemo || !getAutoRemoveWhenDone(configMemo)) return;
+		// Nobody asked for these closes, so they wait for a config that can
+		// say which deinit commands to run.
+		if (repository.current().load.kind === 'invalid') return;
+		const read = readStations(daos);
+		if (read.kind === 'unreadable') return;
+		const candidates = findSpacesToAutoRemove(
+			spacesRef.current,
+			true,
+			read.stations,
+		);
+		for (const space of candidates) {
+			if (autoRemoveInFlightRef.current.has(space.name)) continue;
+			if (autoRemoveFailedRef.current.has(space.name)) continue;
+			autoRemoveInFlightRef.current.add(space.name);
+			const stateName =
+				space.trackerIssue?.state.name ??
+				space.linearIssue?.state.name ??
+				'done';
+			log.info(`Auto-removing ${space.name} (tracker state: ${stateName})`);
+			deleteSpace(space)
+				.then(ok => {
+					if (!ok) {
+						autoRemoveFailedRef.current.add(space.name);
+						return;
+					}
+					setHeaderWithTimeout(
+						`Auto-removed ${space.name} (${stateName})`,
+						4000,
+					);
+				})
+				.finally(() => {
+					autoRemoveInFlightRef.current.delete(space.name);
+				});
 		}
-	}, [spaces, configMemo, deleteSpace, setHeaderWithTimeout]);
+	};
+	useEffect(() => {
+		removeDoneSpaces.current();
+	}, [spaces, configMemo]);
 
 	const {vcs} = providers;
 	const hasRailTargets = spaces.some(

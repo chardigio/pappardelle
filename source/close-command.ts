@@ -82,6 +82,12 @@ export async function runCloseCommand(
 			`Close ${key}? Runs pre_workspace_deinit hooks and ends its agent and companion sessions. [y/N] `,
 		);
 		if (!ok) return 0;
+		// A child may have opened while the question waited.
+		const since = await closeRefusal(key, deps);
+		if (since) {
+			deps.print(since);
+			return 1;
+		}
 	}
 
 	const trackerIssue = await deps.getIssue(key).catch(() => null);

@@ -140,6 +140,28 @@ export const AUTO_APPROVED_TOOLS = [
 	'tui_focus_log',
 ] as const;
 
+export function watchCall({
+	keys = [],
+	until = [],
+	since,
+	timeout,
+}: {
+	keys?: string[];
+	until?: WatchTarget[];
+	since?: string;
+	timeout?: number;
+}): CliCall {
+	return {
+		args: [
+			'watch',
+			...until.flatMap(state => ['--until', state]),
+			...flags({since, timeout}),
+			'--json',
+			...(keys.length > 0 ? ['--', ...keys] : []),
+		],
+	};
+}
+
 export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'companion_run',
@@ -503,15 +525,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
 					'Defaults to 50, under the 60 seconds Codex gives a tool call. Raise it only if your client allows longer',
 				),
 		},
-		toCli: ({keys, until, since, timeout_seconds: timeout}) => ({
-			args: [
-				'watch',
-				...(until ?? []).flatMap(state => ['--until', state]),
-				...flags({since, timeout}),
-				'--json',
-				...(keys?.length ? ['--', ...keys] : []),
-			],
-		}),
+		toCli: ({keys, until, since, timeout_seconds: timeout}) =>
+			watchCall({keys, until, since, timeout}),
 	}),
 	defineTool({
 		name: 'space_answer',

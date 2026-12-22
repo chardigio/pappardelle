@@ -20,6 +20,7 @@ const CHECKS = [
 	'popup-close',
 	'status-report',
 	'rail-boxes',
+	'auto-remove',
 ];
 
 const repoRoot = path.resolve(import.meta.dir, '..');
