@@ -499,9 +499,8 @@ test('getBulkRailStatus: partial GraphQL errors warn and still return available 
 	expect(result.get('STA-2')!.pipeline).toBe(null);
 
 	// Warning was emitted for the errors field — the headline is a short,
-	// stable string and the dynamic error bodies live in `entry.error` so
-	// the TUI clip path (`clipLogEntryForDisplay`) bounds the rendered size
-	// even when many aliases fail at once.
+	// stable string and the dynamic error bodies live in `entry.error`, so
+	// one entry stays short however many aliases fail at once.
 	const warnings = getRecentErrors().filter(
 		e =>
 			e.level === 'warn' &&
