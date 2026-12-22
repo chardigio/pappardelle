@@ -160,7 +160,9 @@ setInterval(() => {}, 1000);`,
 			await waitForAttachedClient();
 		};
 
-		expect(await restartRepo('itest', deps), printed.join('\n')).toBe(0);
+		expect(await restartRepo('itest', deps), printed.join('\n')).toStrictEqual({
+			kind: 'restarted',
+		});
 		await assertRestarted();
 
 		addViewers();
@@ -170,7 +172,7 @@ setInterval(() => {}, 1000);`,
 				restartRepo('itest', deps),
 			]),
 			printed.join('\n'),
-		).toStrictEqual([0, 0]);
+		).toStrictEqual([{kind: 'restarted'}, {kind: 'restarted'}]);
 		await assertRestarted();
 
 		expect(

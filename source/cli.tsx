@@ -28,6 +28,7 @@ import {
 	processBackendDeps,
 	railToolsFor,
 	readSettings,
+	withRailRexServer,
 	type Settings,
 } from './backends.ts';
 import {layoutInputs} from './layout-plan.ts';
@@ -35,7 +36,6 @@ import {listOpenSpaces} from './space-registry.ts';
 import {rendererOutput, type RendererOutput} from './renderer-output.ts';
 import {StatusReporter, statusReportWriter} from './status-report.ts';
 import {
-	getDefaultHomeConfigDir,
 	configPathsOf,
 	checkAgentProfile,
 	unknownAgentProfileMessage,
@@ -50,6 +50,7 @@ import {
 	currentConfig,
 	configExists,
 	fileConfigSource,
+	missingConfigMessage,
 	openConfig,
 	providerSettings,
 	resolveBackend,
@@ -65,6 +66,7 @@ import {
 
 // Capture stderr early so OpenTUI/React rendering errors go to the log file
 captureStderr();
+import {loadRepoEnvrc} from './envrc.ts';
 import {bootstrapRepo} from './repo-bootstrap.ts';
 import {normalizeIssueIdentifier} from './issue-checker.ts';
 import {isLinearIssueUrl, spaceKeyTyped} from './issue-utils.ts';
@@ -217,16 +219,7 @@ async function requireUsableConfig(
 	if (lookup.kind !== 'checkout') throw notInRepo();
 
 	if (!configExists(await currentConfig(repoConfig))) {
-		throw unusable(
-			'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
-			'',
-			'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
-			'',
-			`Create .pappardelle.yml at: ${lookup.checkout.repoRoot}/.pappardelle.yml`,
-			`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
-			'',
-			'See https://github.com/chardigio/pappardelle for the configuration schema.',
-		);
+		throw unusable(missingConfigMessage(lookup.checkout.repoRoot));
 	}
 
 	return lookup.checkout;
@@ -259,13 +252,7 @@ async function main(): Promise<number> {
 
 	// A subcommand's modules load when it runs, so starting the TUI doesn't pay
 	// for them.
-	if (process.argv[2] === 'mcp' && process.argv[3] === 'install') {
-		const {defaultMcpInstallDeps, installMcpServer} =
-			await import('./mcp-install.ts');
-		return installMcpServer(await defaultMcpInstallDeps());
-	}
-
-	if (process.argv[2] === 'mcp') {
+	if (process.argv[2] === 'mcp' && process.argv[3] !== 'install') {
 		await import('./mcp-cli.ts');
 		return 0;
 	}
@@ -280,6 +267,14 @@ async function main(): Promise<number> {
 	) {
 		process.chdir(mainRootOf(lookup));
 		lookup = readCheckout(process.env);
+	}
+
+	await loadRepoEnvrc(lookup);
+
+	if (process.argv[2] === 'mcp') {
+		const {defaultMcpInstallDeps, installMcpServer} =
+			await import('./mcp-install.ts');
+		return installMcpServer(await defaultMcpInstallDeps());
 	}
 
 	const repoNameHere = () => {
@@ -624,13 +619,24 @@ async function main(): Promise<number> {
 
 	if (isRestart && cli.flags.hard) {
 		const settings = await readSettings(process.env);
-		const tools = railToolsFor(backendName, repoNameHere, settings);
+		await prepareStateDb({settings: settings.state});
+		const repo = repoNameOf(lookup);
+		const rail =
+			repo === undefined
+				? null
+				: createStateDaos({settings: settings.state, repo}).tuiMarker.read();
+		const tools = railToolsFor(
+			backendName,
+			repoNameHere,
+			withRailRexServer(settings, rail),
+		);
 		if (!tools?.hardRestart) {
-			console.log(railNotSupported('pappardelle restart --hard', backendName));
+			console.error(
+				railNotSupported('pappardelle restart --hard', backendName),
+			);
 			return 1;
 		}
 
-		await prepareStateDb({settings: settings.state});
 		const res = await tools.hardRestart(cli.flags.yes ?? false);
 		if (res.kind === 'failed') {
 			console.error(res.reason);
@@ -697,7 +703,7 @@ async function main(): Promise<number> {
 
 	if (isRestart) {
 		return restartRail(await terminalBackend({settings, daos}), line => {
-			console.log(line);
+			console.error(line);
 		});
 	}
 

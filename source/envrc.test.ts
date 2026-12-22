@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {loadEnvrcIntoProcessEnv, parseEnvrc} from './envrc.ts';
+import {loadEnvrcIntoProcessEnv, loadRepoEnvrc, parseEnvrc} from './envrc.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 
 function makeTmpRepo(envrc: string | null): string {
@@ -83,6 +83,23 @@ test('parseEnvrc: value containing = signs (e.g. base64 padding)', () => {
 	expect(parseEnvrc('export FOO=bar=baz==')).toStrictEqual({FOO: 'bar=baz=='});
 });
 
+test('parseEnvrc: skips a value only a shell can expand', () => {
+	for (const value of [
+		'$(op read op://dev/linear)',
+		'"$HOME/state.db"',
+		'${HOME}/state.db',
+		'`pwd`/state.db',
+		'~/state.db',
+	]) {
+		expect(parseEnvrc(`export FOO=${value}`)).toStrictEqual({});
+	}
+});
+
+test('parseEnvrc: keeps a $ the shell takes as written', () => {
+	expect(parseEnvrc("export FOO='pa$$word'")).toStrictEqual({FOO: 'pa$$word'});
+	expect(parseEnvrc('export FOO=price$')).toStrictEqual({FOO: 'price$'});
+});
+
 // ============================================================================
 // loadEnvrcIntoProcessEnv — file + env integration
 // ============================================================================
@@ -119,4 +136,15 @@ test('loadEnvrcIntoProcessEnv: skips unsupported direnv stdlib calls', async () 
 	const env: NodeJS.ProcessEnv = {};
 	await loadEnvrcIntoProcessEnv(repo, env);
 	expect(env['LINCTL_API_KEY']).toBe('lin_api_xyz');
+});
+
+test("loadRepoEnvrc: a worktree's .envrc wins, and the main checkout's fills the rest", async () => {
+	const repoRoot = makeTmpRepo('export BOTH=worktree');
+	const mainRoot = makeTmpRepo('export BOTH=main\nexport MAIN_ONLY=main');
+	const env: NodeJS.ProcessEnv = {};
+	await loadRepoEnvrc(
+		{kind: 'checkout', checkout: {repoName: 'app', repoRoot, mainRoot}},
+		env,
+	);
+	expect(env).toStrictEqual({BOTH: 'worktree', MAIN_ONLY: 'main'});
 });

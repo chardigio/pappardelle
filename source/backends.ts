@@ -390,6 +390,25 @@ function spacesRexServer(
 	return {kind: 'known', server: rail.backendEnv['REX_SERVER'] ?? null};
 }
 
+function onRexServer(backend: BackendEnv, server: string | null): BackendEnv {
+	return {...backend, rex: {...backend.rex, server}};
+}
+
+/**
+ * The settings `restart --hard` reaches the rails with: on the Rex server
+ * `restart` would ask, and unchanged where neither the env nor a rail names
+ * one, since a hard restart runs from any directory.
+ */
+export function withRailRexServer(
+	settings: Settings,
+	rail: TuiMarker | null,
+): Settings {
+	const rexServer = spacesRexServer(settings.backend.rex.server, rail);
+	return rexServer.kind === 'known'
+		? {...settings, backend: onRexServer(settings.backend, rexServer.server)}
+		: settings;
+}
+
 /**
  * This process's real tmux servers, core, herdr and window, from its settings.
  * The rail passes `rail`: it starts the program status monitors (see
@@ -429,9 +448,7 @@ export async function processBackendDeps(
 		? {kind: 'known' as const, server: own.rex.server}
 		: spacesRexServer(own.rex.server, daos.tuiMarker.read());
 	const env: BackendEnv =
-		rexServer.kind === 'known'
-			? {...own, rex: {...own.rex, server: rexServer.server}}
-			: own;
+		rexServer.kind === 'known' ? onRexServer(own, rexServer.server) : own;
 	return {
 		settings: {state, backend: env},
 		spaces,

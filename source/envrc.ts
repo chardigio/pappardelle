@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {createLogger} from './logger.ts';
+import type {CheckoutLookup} from './space-target.ts';
 
 const log = createLogger('envrc');
 
@@ -8,7 +9,9 @@ const log = createLogger('envrc');
  * `export KEY=VALUE` lines, with optional surrounding single or double quotes
  * on the value. Lines that aren't `export KEY=VALUE` are ignored (so things
  * like direnv stdlib calls — `dotenv`, `use node`, `source_up` — are simply
- * skipped instead of breaking pappardelle).
+ * skipped instead of breaking pappardelle). So are values only a shell can
+ * expand, such as `$(op read …)`: taken literally they would hide the
+ * credential or path a command falls back to without the variable.
  *
  * Returning a plain map (not mutating process.env) keeps this pure and lets
  * the loader decide whether to overwrite existing vars.
@@ -36,10 +39,36 @@ export function parseEnvrc(content: string): Record<string, string> {
 			if (hashIndex !== -1) value = value.slice(0, hashIndex).trim();
 		}
 
+		if (needsShell(value, quoted?.[1])) continue;
 		result[key] = value;
 	}
 
 	return result;
+}
+
+/** Whether bash would expand the value rather than take it as written. */
+function needsShell(value: string, quote: string | undefined): boolean {
+	if (quote === "'") return false;
+	return (
+		/(?<!\\)(?:\$[\w({]|`)/.test(value) || (!quote && value.startsWith('~'))
+	);
+}
+
+/**
+ * Loads the `.envrc` of the checkout the process runs in, then the main
+ * checkout's for what is still unset: an untracked `.envrc` isn't in a space's
+ * worktree. Called before anything reads the environment, so credentials,
+ * the backend and the state settings are the same for every command, even when
+ * Pappardelle was started from a shell or tmux server without direnv.
+ */
+export async function loadRepoEnvrc(
+	lookup: CheckoutLookup,
+	env: NodeJS.ProcessEnv = process.env,
+): Promise<void> {
+	if (lookup.kind !== 'checkout') return;
+	const {repoRoot, mainRoot} = lookup.checkout;
+	await loadEnvrcIntoProcessEnv(repoRoot, env);
+	if (mainRoot !== repoRoot) await loadEnvrcIntoProcessEnv(mainRoot, env);
 }
 
 /**

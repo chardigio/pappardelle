@@ -8,7 +8,6 @@ import {inlineConfigErrors} from './config-errors.ts';
 import {errorMessage} from './error-message.ts';
 import {reportConfigEvent, reportWhileInvalid} from './config-report.ts';
 import {isDeepStrictEqual} from './deep-equal.ts';
-import {loadEnvrcIntoProcessEnv} from './envrc.ts';
 import {
 	createProviders,
 	type Providers,
@@ -30,15 +29,6 @@ export async function bootstrapRepo(
 	providers: Providers;
 	issues: IssueReads;
 }> {
-	// Load $REPO_ROOT/.envrc (plain `export KEY=VAL` lines) into process.env so
-	// per-repo Linear credentials and similar reach the providers even when
-	// pappardelle was launched from a shell or tmux server that didn't have
-	// direnv hooked. Mirrors STA-1422's idow-level fix one layer up so the TUI's
-	// bulk GraphQL fetch — which reads LINCTL_API_KEY from process.env — uses
-	// the right workspace's key instead of falling back to ~/.linctl-auth.json.
-	// Existing process.env values win; .envrc only fills gaps.
-	await loadEnvrcIntoProcessEnv(checkout.repoRoot);
-
 	// Initialize per-repo state directories so state is kept separate
 	// from other repos that may also use pappardelle.
 	const {repoName, mainRoot} = checkout;

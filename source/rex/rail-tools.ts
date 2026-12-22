@@ -238,14 +238,24 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 		},
 
 		async hardRestart(yes) {
+			const server = place.server
+				? `the Rex server at ${place.server}`
+				: 'the default Rex server';
 			const sessionsRes = await listSessions(client);
 			if (!sessionsRes.ok) {
-				return {kind: 'failed', reason: describeFailure(sessionsRes.failure)};
+				return {
+					kind: 'failed',
+					reason: `Couldn't ask ${server}: ${describeFailure(sessionsRes.failure)}`,
+				};
 			}
 
 			const pappaSessions = sessionsRes.value.filter(s =>
 				s.label.startsWith(DEDICATED_PREFIX),
 			);
+			if (pappaSessions.length === 0) {
+				deps.print(`No Pappardelle sessions on ${server}`);
+				return {kind: 'restarted'};
+			}
 
 			type SessionTarget = {
 				sessionId: string;
@@ -319,9 +329,13 @@ export function rexRailTools(deps: RexRailToolsDeps): RailTools {
 						? ''
 						: ` and restart ${runningTuis.length} ${plural(runningTuis.length, 'TUI')} (${runningTuis.map(t => t.label).join(', ')})`;
 				const ok = await deps.confirm(
-					`End ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} (agents resume their conversations)${restartPart}? [y/N] `,
+					`On ${server}, end ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} (agents resume their conversations)${restartPart}? [y/N] `,
 				);
 				if (!ok) return {kind: 'restarted'};
+			} else {
+				deps.print(
+					`On ${server}, ending ${totalSpaceBlocks} agent/companion ${plural(totalSpaceBlocks, 'block')} and restarting ${runningTuis.length} ${plural(runningTuis.length, 'TUI')}`,
+				);
 			}
 
 			for (const target of targets)

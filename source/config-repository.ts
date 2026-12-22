@@ -331,6 +331,20 @@ export function configExists(snapshot: ConfigSnapshot): boolean {
 	);
 }
 
+/** What the TUI and idow print for a repo with no config in any layer. */
+export function missingConfigMessage(repoRoot: string): string {
+	return [
+		'\x1b[31mError: No .pappardelle.yml found for this repo.\x1b[0m',
+		'',
+		'\x1b[33mPappardelle requires a configuration file to operate.\x1b[0m',
+		'',
+		`Create .pappardelle.yml at: ${repoRoot}/.pappardelle.yml`,
+		`Or set machine-wide defaults in: ${getDefaultHomeConfigDir()}/.pappardelle.yml`,
+		'',
+		'See https://github.com/chardigio/pappardelle for the configuration schema.',
+	].join('\n');
+}
+
 export type ProviderSettings = {
 	issue_tracker?: IssueTrackerConfig;
 	vcs_host?: VcsHostConfig;
