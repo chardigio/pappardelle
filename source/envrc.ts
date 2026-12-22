@@ -31,7 +31,7 @@ export function parseEnvrc(content: string): Record<string, string> {
 		// Strip a trailing inline comment when the value isn't quoted.
 		// Quoted values can legitimately contain '#' so we only strip in the
 		// unquoted case.
-		const quoted = /^(['"])(.*)\1$/.exec(value);
+		const quoted = /^(['"])(.*?)\1(?:\s+#.*)?$/.exec(value);
 		if (quoted) {
 			value = quoted[2]!;
 		} else {

@@ -67,6 +67,12 @@ test('parseEnvrc: preserves # inside quoted values', () => {
 	});
 });
 
+test('parseEnvrc: strips a trailing comment after a quoted value', () => {
+	expect(parseEnvrc('export FOO="/a # b/c.db" # moved')).toStrictEqual({
+		FOO: '/a # b/c.db',
+	});
+});
+
 test('parseEnvrc: tolerates leading whitespace on lines', () => {
 	expect(parseEnvrc('    export FOO=bar')).toStrictEqual({FOO: 'bar'});
 });
