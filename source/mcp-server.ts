@@ -612,7 +612,7 @@ export async function runMcpServer(
 		).isClaude;
 	// Only the agent Pappardelle launched in the space's own pane, the
 	// supervisor itself; a session started by hand in its checkout lacks that
-	// environment, and so does one whose harness filters it (Codex, OpenCode).
+	// environment, and so does a Codex or OpenCode one that isn't a partner.
 	const launchedAs = callerFromEnv(process.env);
 	const wake =
 		daos !== null &&

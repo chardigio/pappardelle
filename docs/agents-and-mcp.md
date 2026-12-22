@@ -94,7 +94,7 @@ A station chef is a space whose agent coordinates an epic end to end with the [`
 - `pappardelle --station-chef STE-20`, `pappardelle station-chef [KEY]` or `/station-chef` typed in a space marks any other space a station chef
 - It first launches on the agent profile [`station_chef.agent_profile`](../pappardelle-config.md#station-chefs) names, or on the space's usual one when that is unset. `--agent-profile` picks another for one open
 - Its first prompt is `<skill_prefix>station-chef`, on resume too
-- Pappardelle wakes a Claude Code parent when one of its children blocks, goes idle or closes, as it wakes the sous-chef. For a parent it can't wake, such as one running Codex or OpenCode, the note goes to the sous-chef, which passes it on. With sous-chef mode off, that parent checks its children at the start of each turn
+- Pappardelle wakes a Claude Code parent when one of its children blocks, goes idle or closes, as it wakes the sous-chef. For a parent it can't wake, such as a space running Codex or OpenCode, the note goes to the sous-chef, which passes it on. A [partner](../pappardelle-config.md#partner-agents) is woken itself, whatever it runs. With sous-chef mode off, that parent checks its children at the start of each turn
 
 ## Approval guardrails and supervision
 
@@ -118,7 +118,7 @@ Agents receive rules telling them to keep the companion showing their work (`scr
 | Pi                    | `--append-system-prompt` at launch                                                                                                                                              |
 | Antigravity           | `.agents/rules/pappardelle.md`, written into the worktree at launch and git-excluded                                                                                            |
 
-Before launching a Codex agent, Pappardelle starts Codex's app-server daemon (`codex app-server daemon start` in the agent's `CODEX_HOME`) and attaches the TUI with `--remote` so `space_state` and `space_answer` use the daemon API. If the daemon does not start within 15 seconds, or the repo already has its own `.codex/config.toml`, Codex falls back to in-process launch and screen-based prompt handling.
+Before launching a Codex agent, Pappardelle starts Codex's app-server daemon (`codex app-server daemon start` in the agent's `CODEX_HOME`) and attaches the TUI with `--remote` so `space_state` and `space_answer` use the daemon API. If the daemon does not start within 15 seconds, or the repo already has its own `.codex/config.toml`, Codex falls back to in-process launch and screen-based prompt handling. A Codex [partner](../pappardelle-config.md#partner-agents) always launches in-process.
 
 ## Agent hooks
 

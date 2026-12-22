@@ -6,11 +6,10 @@
 import {mkdir, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {codexHome, MCP_SERVER, registeredServer} from './codex-config.ts';
 import {pathExists} from './path-exists.ts';
 import {AUTO_APPROVED_TOOLS} from './mcp-tools.ts';
 import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
-
-const SERVER = 'pappardelle';
 
 export type McpInstallDeps = {
 	run: (command: string, args: string[]) => ProcessOutcome;
@@ -27,22 +26,20 @@ export type McpInstallDeps = {
 async function approveInCodex(deps: McpInstallDeps): Promise<void> {
 	const file = path.join(deps.codexHome, 'config.toml');
 	let config = (await deps.readFile(file)) ?? '';
-	let parsed: {mcp_servers?: Record<string, {tools?: Record<string, unknown>}>};
+	let approved: Record<string, unknown>;
 	try {
-		parsed = Bun.TOML.parse(config) as typeof parsed;
+		approved = registeredServer(config)?.tools ?? {};
 	} catch {
 		deps.print(
-			`Could not parse ${file}; approve ${SERVER}'s companion and supervision tools there by hand.`,
+			`Could not parse ${file}; approve ${MCP_SERVER}'s companion and supervision tools there by hand.`,
 		);
 		return;
 	}
 
-	// Read through a parser, since TOML spells one table many ways and a
-	// second header for it makes Codex reject the file.
-	const approved = parsed.mcp_servers?.[SERVER]?.tools ?? {};
+	// A second header for the same table makes Codex reject the file.
 	for (const tool of AUTO_APPROVED_TOOLS) {
 		if (!(tool in approved))
-			config += `\n[mcp_servers.${SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
+			config += `\n[mcp_servers.${MCP_SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
 	}
 
 	await deps.writeFile(file, config);
@@ -61,13 +58,13 @@ async function approveInAgy(deps: McpInstallDeps): Promise<void> {
 		settings = current === undefined ? {} : JSON.parse(current);
 	} catch {
 		deps.print(
-			`Could not parse ${file}; allow mcp(${SERVER}/companion_run) and the other companion tools by hand.`,
+			`Could not parse ${file}; allow mcp(${MCP_SERVER}/companion_run) and the other companion tools by hand.`,
 		);
 		return;
 	}
 
 	const allow = settings.permissions?.allow ?? [];
-	const rules = AUTO_APPROVED_TOOLS.map(tool => `mcp(${SERVER}/${tool})`);
+	const rules = AUTO_APPROVED_TOOLS.map(tool => `mcp(${MCP_SERVER}/${tool})`);
 	settings.permissions = {
 		...settings.permissions,
 		allow: [...allow, ...rules.filter(rule => !allow.includes(rule))],
@@ -86,7 +83,7 @@ type Agent = {
 const AGENTS: Agent[] = [
 	{
 		binary: 'codex',
-		addArgs: command => ['mcp', 'add', SERVER, '--', command, 'mcp'],
+		addArgs: command => ['mcp', 'add', MCP_SERVER, '--', command, 'mcp'],
 		approve: approveInCodex,
 	},
 	{
@@ -95,7 +92,7 @@ const AGENTS: Agent[] = [
 			'mcp',
 			'add',
 			'--global',
-			SERVER,
+			MCP_SERVER,
 			'--',
 			command,
 			'mcp',
@@ -103,7 +100,7 @@ const AGENTS: Agent[] = [
 	},
 	{
 		binary: 'agy',
-		addArgs: command => ['mcp', 'add', SERVER, command, 'mcp'],
+		addArgs: command => ['mcp', 'add', MCP_SERVER, command, 'mcp'],
 		approve: approveInAgy,
 	},
 	{
@@ -113,7 +110,7 @@ const AGENTS: Agent[] = [
 		addArgs: command => [
 			'mcp',
 			'add',
-			SERVER,
+			MCP_SERVER,
 			'--exposure',
 			'direct',
 			'--',
@@ -156,7 +153,7 @@ export async function defaultMcpInstallDeps(): Promise<McpInstallDeps> {
 	const shim = path.join(home, '.local', 'bin', 'pappardelle');
 	return {
 		home,
-		codexHome: process.env['CODEX_HOME'] ?? path.join(home, '.codex'),
+		codexHome: codexHome(process.env),
 		serverCommand: (await pathExists(shim)) ? shim : 'pappardelle',
 		run(command, args) {
 			return runProcessSync(command, args, {output: 'ignore'});

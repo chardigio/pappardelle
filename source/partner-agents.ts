@@ -11,6 +11,8 @@ import {
 } from './config.ts';
 import {
 	bindResumeArgs,
+	hasOwnOpencodeServer,
+	isOpencodeCommand,
 	quoteLaunchValue,
 	renderAgentLaunchFlags,
 	renderAgentPrompt,
@@ -463,16 +465,27 @@ function partnerDir(repoName: string, name: string, home: string): string {
 /**
  * The agent profile a partner runs: its own, else the top-level one. An
  * attach partner is started elsewhere, so nothing records what it last ran.
+ * OpenCode's shared service runs one MCP server for the main checkout, which
+ * answers a partner there as the main space, so a launched partner's OpenCode
+ * gets a server of its own.
  */
 export function partnerAgentProfile(
 	config: PappardelleConfig,
 	agent: PartnerAgent,
 ): ResolvedAgentProfile {
 	// An empty string falls back, as `agent_profile: ''` does on a profile.
-	return getNamedAgentProfile(
+	const profile = getNamedAgentProfile(
 		config,
 		agent.agent_profile || resolveAgentProfileName(config),
 	);
+	return !agent.attach &&
+		isOpencodeCommand(profile.command) &&
+		!hasOwnOpencodeServer(profile)
+		? {
+				...profile,
+				args: profile.args ? `--standalone ${profile.args}` : '--standalone',
+			}
+		: profile;
 }
 
 /** A partner's row in the rail. */
@@ -488,7 +501,7 @@ export type PartnerAgentRow = {
 export type PartnerLaunch = {
 	/**
 	 * The whole launch line: the agent, or the attach loop. `launched` is the
-	 * profile with what its CLI needs at this start, such as Codex's daemon.
+	 * profile with what its CLI needs at this start, such as Codex's MCP settings.
 	 */
 	command: (launched?: ResolvedAgentProfile) => string;
 	/** True for an attach partner: nothing of the agent's own is started. */

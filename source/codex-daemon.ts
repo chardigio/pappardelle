@@ -7,6 +7,7 @@
 
 import path from 'node:path';
 import {codexControlSocket} from './codex-app-server.ts';
+import {codexHome, MCP_SERVER, registeredServer} from './codex-config.ts';
 import {quoteLaunchValue, unwrapCommand} from './config-launch-flags.ts';
 import {createLogger} from './logger.ts';
 import {processFailure, runProcess, succeeded} from './subprocess.ts';
@@ -67,4 +68,38 @@ export async function codexRemoteArgs(
 	}
 
 	return `--remote ${quoteLaunchValue(`unix://${codexControlSocket(daemonEnv)}`)}`;
+}
+
+/**
+ * The args that hand a Codex partner's PAPPARDELLE_* variables to its
+ * Pappardelle MCP server, or '' where Codex has no such server: it refuses to
+ * start on settings for one it doesn't know. Codex passes a server none of
+ * them by itself, and a partner runs in the main checkout, so without its name
+ * the server would answer it as the main space. They keep Codex in-process:
+ * the daemon runs one server for every thread.
+ */
+export async function codexPartnerArgs(
+	command: string,
+	env: NodeJS.ProcessEnv,
+): Promise<string> {
+	const file = path.join(
+		codexHome({...env, ...unwrapCommand(command)?.env}),
+		'config.toml',
+	);
+	try {
+		if (!registeredServer(await Bun.file(file).text())) return '';
+	} catch (error) {
+		log.warn(
+			`Could not read ${file}, so this partner's MCP server takes it for the main space`,
+			error instanceof Error ? error : undefined,
+		);
+		return '';
+	}
+
+	const names = Object.keys(env).filter(name =>
+		name.startsWith('PAPPARDELLE_'),
+	);
+	return `-c ${quoteLaunchValue(
+		`mcp_servers.${MCP_SERVER}.env_vars=${JSON.stringify(names)}`,
+	)}`;
 }

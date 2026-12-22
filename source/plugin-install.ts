@@ -1,6 +1,7 @@
 import {lstat, mkdir, readlink, rm, symlink, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
+import {codexHome} from './codex-config.ts';
 import {runProcessSync, succeeded, type ProcessOutcome} from './subprocess.ts';
 
 // Claude Code and agy load the plugin in place from the install this runs
@@ -384,11 +385,10 @@ export function defaultPluginInstallDeps(
 ): PluginInstallDeps {
 	const claudeDir =
 		process.env['CLAUDE_CONFIG_DIR'] ?? path.join(homedir(), '.claude');
-	const codexDir = process.env['CODEX_HOME'] ?? path.join(homedir(), '.codex');
 	return {
 		repoDir: pappardelleDir,
 		settingsPath: path.join(claudeDir, 'settings.json'),
-		codexHooksPath: path.join(codexDir, 'hooks.json'),
+		codexHooksPath: path.join(codexHome(process.env), 'hooks.json'),
 		agyConfigDir: path.join(homedir(), '.gemini', 'config'),
 		run(command, args, quiet) {
 			return runProcessSync(command, args, {
