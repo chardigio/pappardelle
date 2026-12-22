@@ -3648,7 +3648,7 @@ export default function App({
 	// The agent rows, with the partner agents' children under them.
 	const agentRowCount = split.agents.length;
 	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
-	const agentsDivider = nativeBorders && !isMerged && agentCount > 1;
+	const agentsDivider = nativeBorders && !isMerged;
 	const paneRows = paneDimensions.rows;
 	const spaceHeights = split.spaces.map(row => ({
 		height: railRowHeight(row, linesPerItem),
