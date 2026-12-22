@@ -2,6 +2,7 @@ import {test, expect} from 'bun:test';
 import {
 	CLI_HELP,
 	CliUsageError,
+	flagsBeforeCommand,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -417,9 +418,59 @@ test('a value flag given twice is an error', () => {
 		'The flag --profile can only be set once.',
 	);
 	expect(() => parseCli(['--agent-profile=a', '--agent-profile=b'])).toThrow(
-		'The flag --agentProfile can only be set once.',
+		'The flag --agent-profile can only be set once.',
 	);
-	expect(parseCli(['--yes', '--yes', 'STA-1']).flags.yes).toBe(true);
+});
+
+test('a boolean flag given twice is an error', () => {
+	for (const flag of [
+		'--yes',
+		'--wait',
+		'--resume',
+		'--no-resume',
+		'--station-chef',
+	]) {
+		expect(() => parseCli([flag, flag, 'STA-1'])).toThrow(
+			`The flag ${flag} can only be set once.`,
+		);
+	}
+
+	for (const pair of [
+		['--resume', '--no-resume'],
+		['--no-resume', '--resume'],
+	]) {
+		expect(() => parseCli([...pair, 'STA-1'])).toThrow(
+			"--resume and --no-resume can't be combined.",
+		);
+	}
+});
+
+test('a flag before a command is refused, naming the command', () => {
+	for (const argv of [
+		['--yes', 'station-chef', 'STA-1'],
+		['--parent', 'STA-1', 'station-chef', 'STA-2'],
+		['--yes', 'close', 'STA-1'],
+		['--yes', 'reparent', 'STA-2', '--parent', 'STA-1'],
+		['--yes', 'plugin', 'install'],
+		['--resume', 'space', 'list'],
+	]) {
+		const {input} = parseCli(argv);
+		expect(flagsBeforeCommand(argv, input)).toStartWith(
+			`Flags go after ${input[0]}: `,
+		);
+	}
+});
+
+test('a flag after its command, or before a prompt, an issue key, words after -- or a command outside the check, is not refused', () => {
+	for (const argv of [
+		['close', 'STA-1', '--yes'],
+		['--yes', 'STA-1'],
+		['--yes', 'close the door on login'],
+		['--profile', 'mcp', '--', 'mcp', 'is', 'slow'],
+		['--json', 'spaces'],
+	]) {
+		expect(flagsBeforeCommand(argv, parseCli(argv).input)).toBe(null);
+	}
 });
 
 test('--help and -h ask for help anywhere, unless --help= gives another value than true', () => {

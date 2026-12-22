@@ -373,7 +373,7 @@ test('a station chef launches on its skill and its key, under its own key, a res
 	const prepared = agent.kind === 'start' ? await agent.prepare() : undefined;
 
 	expect(prepared?.kind === 'prepared' && prepared.launch.command).toBe(
-		"claude --name K-1 --resume sess-1 '/station-chef K-1' || { printf '\\033[A\\033[2K'; false; } || claude --name K-1 '/station-chef K-1'",
+		"claude --name K-1 --resume sess-1 '/station-chef K-1' || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name K-1 '/station-chef K-1'",
 	);
 });
 

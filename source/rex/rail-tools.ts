@@ -18,7 +18,6 @@ import {
 	listSessions,
 	readBlockProcess,
 	resolveRepoSession,
-	REX_TERMINAL_FLAVOR,
 	type RexPlace,
 } from './blocks.ts';
 import {
@@ -34,6 +33,7 @@ import {
 	type RexSessionView,
 	type RexViewWindow,
 } from './layout-tree.ts';
+import {railBlock, rexWindowTitle} from './rail-block.ts';
 
 const DEDICATED_PREFIX = 'pappardelle-';
 const READY_TIMEOUT_MS = 10_000;
@@ -91,10 +91,6 @@ export type RexRailToolsDeps = {
 	sleep: (ms: number) => Promise<void>;
 };
 
-function rexWindowTitle(repo: string): string {
-	return `🍝 ${repo}`;
-}
-
 function findRailInView(
 	view: RexSessionView,
 	repo: string,
@@ -150,28 +146,14 @@ async function restartOneRepoRail(
 			? (procRes.value.foreground?.cwd ?? procRes.value.child?.cwd)
 			: null) ?? process.cwd();
 
-	const envArgs = [
-		'PAPPARDELLE_BACKEND=rex',
-		...(process.env['PATH'] ? [`PATH=${process.env['PATH']}`] : []),
-	];
 	const created = await client.call<{block_id?: string}>(
 		'session.new_block',
-		{
-			flavor: REX_TERMINAL_FLAVOR,
-			label: rexWindowTitle(repo),
-			options: {
-				shell: 'none',
-				login: false,
-				cwd,
-				command: [
-					'/usr/bin/env',
-					...envArgs,
-					'/bin/sh',
-					'-c',
-					await deps.launchCommand(),
-				],
-			},
-		},
+		railBlock({
+			title: rexWindowTitle(repo),
+			cwd,
+			command: await deps.launchCommand(),
+			server: deps.place.server,
+		}),
 		{sessionId},
 	);
 	if (!created.ok || !created.value.block_id) {

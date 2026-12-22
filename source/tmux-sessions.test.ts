@@ -251,7 +251,7 @@ test('buildAgentResumeCommand includes ANSI escape to clear error line', () => {
 // claude's --continue only looks in the space's own directory.
 test('buildAgentResumeCommand without a recorded session continues claude', () => {
 	expect(buildAgentResumeCommand('STA-806')).toBe(
-		"claude --name STA-806 --continue || { printf '\\033[A\\033[2K'; false; } || claude --name STA-806",
+		"claude --name STA-806 --continue || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name STA-806",
 	);
 });
 
@@ -373,7 +373,7 @@ const codexAgentProfile: ResolvedAgentProfile = {
 test('non-claude agent with resume args gets the fallback chain', () => {
 	const cmd = buildAgentResumeCommand('STA-1', false, codexAgentProfile);
 	expect(cmd).toBe(
-		`codex --yolo resume --last || { printf '\\033[A\\033[2K'; false; } || codex --yolo`,
+		`codex --yolo resume --last || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || codex --yolo`,
 	);
 });
 
@@ -397,7 +397,7 @@ test('model and effort flags precede the resume args', () => {
 	});
 	const base = `codex --yolo -m gpt-5.5 -c model_reasoning_effort=high`;
 	expect(cmd).toBe(
-		`${base} resume abc || { printf '\\033[A\\033[2K'; false; } || ${base}`,
+		`${base} resume abc || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || ${base}`,
 	);
 });
 

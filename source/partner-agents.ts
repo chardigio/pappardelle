@@ -14,6 +14,7 @@ import {
 	quoteLaunchValue,
 	renderAgentLaunchFlags,
 	renderAgentPrompt,
+	resumeOrLaunch,
 } from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
 import {pathExists} from './path-exists.ts';
@@ -307,7 +308,7 @@ export function buildPartnerLaunchCommand(
 		? bindResumeArgs(agentProfile, options.sessionId)
 		: undefined;
 	if (!resumeArgs) return launch;
-	return `${base} ${resumeArgs} || { printf '\\033[A\\033[2K'; false; } || ${launch}`;
+	return resumeOrLaunch(`${base} ${resumeArgs}`, launch);
 }
 
 /**

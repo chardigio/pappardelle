@@ -411,6 +411,21 @@ test('CLI forwards an explicit profile before a workspace description', async ()
 	}
 });
 
+test('CLI refuses a flag before a command instead of opening a space on it', async () => {
+	const f = await fixture();
+	for (const args of [
+		['--yes', 'station-chef', 'STE-20'],
+		['--yes', 'reparent', 'STE-20', '--parent', 'STE-19'],
+	]) {
+		const result = await f.run(args);
+		expect(result.code).toBe(2);
+		expect(result.stderr).toStartWith(`Flags go after ${args[1]}: `);
+	}
+
+	expect(fs.existsSync(f.record)).toBe(false);
+	expect(f.readRegistry()).toStrictEqual([]);
+});
+
 test('CLI orders resume before the forced profile for an existing worktree', async () => {
 	const f = await fixture();
 	f.worktreeOnly('STE-20');

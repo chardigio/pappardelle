@@ -80,13 +80,13 @@ test("Codex's rules come before the resume subcommand, on both launch paths", ()
 	const rules = rulesFlagsFor('codex');
 	expect(rules).not.toBe('');
 	expect(command).toBe(
-		`codex${rules} resume --last || { printf '\\033[A\\033[2K'; false; } || codex${rules}`,
+		`codex${rules} resume --last || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || codex${rules}`,
 	);
 });
 
 test('an agent launched without workspace awareness gets no rules', () => {
 	expect(buildAgentResumeCommand('STA-1', false, codexProfile)).toBe(
-		"codex resume --last || { printf '\\033[A\\033[2K'; false; } || codex",
+		"codex resume --last || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || codex",
 	);
 });
 

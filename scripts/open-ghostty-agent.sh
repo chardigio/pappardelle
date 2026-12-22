@@ -309,7 +309,7 @@ on run argv
         if agentPrompt is not equal to "" then
             set resumeAttempt to resumeAttempt & promptSeg
         end if
-        set resumeChain to resumeAttempt & " || { printf '\\033[A\\033[2K'; false; } || " & agentCmd
+        set resumeChain to resumeAttempt & " || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || " & agentCmd
     end if
     set agentPrefix to flagsAssign & "cd " & quoted form of worktreePath & " && printf '\\033]0;%s\\007' " & quoted form of issueKey & " && " & tmuxL & " new-session -A -s " & quoted form of tmuxSession & " \"" & agentCmd & resumeChain
     if agentPrompt is equal to "" then

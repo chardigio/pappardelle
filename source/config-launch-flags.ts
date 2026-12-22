@@ -159,6 +159,17 @@ export function bindResumeArgs(
 }
 
 /**
+ * The shell line that tries `resume` and, when it fails, clears its "No
+ * conversation found" line and runs `fresh`. An agent whose terminal went away
+ * (its tmux server ended) fails too, and must not be started again, so `fresh`
+ * needs a terminal. start-agent-session.sh and the open-*-agent.sh launchers
+ * write the same line; keep them in sync.
+ */
+export function resumeOrLaunch(resume: string, fresh: string): string {
+	return `${resume} || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || ${fresh}`;
+}
+
+/**
  * Whether a command string gets claude treatment (pre-trust, --name/model/
  * effort/dsp injection): basename of the first whitespace-separated token
  * equals 'claude'. String inspection only — no probing the binary — so the

@@ -90,6 +90,7 @@ import {
 	CliUsageError,
 	PROMOTE_USAGE,
 	STATION_CHEF_USAGE,
+	flagsBeforeCommand,
 	parseCli,
 	parseSendArgs,
 	subcommandGate,
@@ -484,6 +485,12 @@ async function main(): Promise<number> {
 		return 2;
 	}
 
+	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli.input);
+	if (misplacedFlags !== null) {
+		console.error(misplacedFlags);
+		return 2;
+	}
+
 	if (
 		cli.flags.profile !== undefined &&
 		(!cli.flags.profile.trim() || cli.input.length === 0)
@@ -619,20 +626,20 @@ async function main(): Promise<number> {
 			if (providers.layerErrors.length > 0)
 				throw new Error(formatConfigErrors(providers.layerErrors));
 			await prepareStateDb();
-			const result = await linkPr(
-				cli.input[1]!,
-				process.cwd(),
-				cli.flags.workspace
-					? path.resolve(cli.flags.workspace)
-					: requireCheckout(lookup).repoRoot,
-				{
-					daosFor: repo => createStateDaos({repo}),
-					gitlabHost: providers.vcs_host?.host,
-				},
-			);
+			const workspace = cli.flags.workspace
+				? path.resolve(cli.flags.workspace)
+				: requireCheckout(lookup).repoRoot;
+			const result = await linkPr(cli.input[1]!, process.cwd(), workspace, {
+				daosFor: repo => createStateDaos({repo}),
+				gitlabHost: providers.vcs_host?.host,
+			});
 			console.log(
 				`Linked ${result.link.url} (${result.link.remoteBranch}) to ${result.issueKey}`,
 			);
+			if (!result.inOpenSpace)
+				console.log(
+					`No open space holds ${workspace}, so no row shows this link. From a repository nested in a space, pass --workspace <the space's worktree>`,
+				);
 		} catch (error) {
 			console.error(error instanceof Error ? error.message : String(error));
 			return 1;

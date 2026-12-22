@@ -1,7 +1,11 @@
 import {providerSettings, type ConfigRepository} from './config-repository.ts';
 import {inlineConfigErrors} from './config-errors.ts';
 import {loadEnvrcIntoProcessEnv} from './envrc.ts';
-import {createProviders, type Providers} from './providers/index.ts';
+import {
+	createProviders,
+	type Providers,
+	type ProviderStores,
+} from './providers/index.ts';
 import {IssueReads} from './tracker.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
@@ -38,18 +42,18 @@ export async function bootstrapRepo(
 	// from other repos that may also use pappardelle.
 	const {repoName, mainRoot} = checkout;
 	await prepareStateDb({mainRoot: () => mainRoot});
-	const daosByRepo = stateDaosByRepo({mainRoot: () => mainRoot});
-	const daos = daosByRepo(repoName);
+	const daos = stateDaosByRepo({mainRoot: () => mainRoot})(repoName);
 	initTmuxState(daos, config, checkout);
-	const stores = {
+	const stores: ProviderStores = {
 		mainRoot,
 		stateColors: daos.stateColors,
 		prLinkStamp: daos.prLinkStamp,
-		workspaceDiscovery: async (directory: string, host: string) =>
+		workspaceDiscovery: async (directory, host, spaceKey) =>
 			discoverWorkspaceRepositories(
 				directory,
 				host,
-				repo => daosByRepo(repo).spaceState,
+				spaceKey,
+				key => daos.spaceState.read(key)?.prLinks ?? [],
 			),
 	};
 

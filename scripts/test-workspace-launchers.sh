@@ -29,6 +29,10 @@ run_under_tmux_guard "$0" "$@"
 # idow exports the space's socket from `pappardelle space get`.
 export PAPPARDELLE_TMUX_SOCKET=pappardelle_inner
 
+# The pane gives the agent's command a terminal, and a failed resume launches
+# afresh only on one.
+in_terminal() { python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' "$@" < /dev/null > /dev/null 2>&1 || true; }
+
 # Runs anywhere: the default-terminal agent line, executed with tmux swapped
 # for sh, hands agy the prompt as one literal word through both shell parses,
 # behind -i with prompt_args and as a bare word without.
@@ -54,7 +58,7 @@ SHIM
         --agent-prompt-args "$prompt_args" --print-command | head -1)
     # shellcheck disable=SC2001 # a regex replace over one line
     RUNNABLE=$(sed -E "s#tmux -L [^ ]+ new-session -A -s '[^']*'( -e \"[^\"]*\")* #sh -c #" <<< "$PROMPT_LINE")
-    PATH="$PROMPT_TMP/bin:$PATH" sh -c "$RUNNABLE" >/dev/null 2>&1 || true
+    PATH="$PROMPT_TMP/bin:$PATH" in_terminal sh -c "$RUNNABLE"
     PROMPT_ARGV="${prompt_args:+<-i>}<$PROMPT_TEXT>"
     assert_eq "resume attempt" "<--model><m1><--conversation><RESUME_FAIL>$PROMPT_ARGV" "$(sed -n 1p "$PROMPT_TMP/argv")"
     assert_eq "fresh launch" "<--model><m1>$PROMPT_ARGV" "$(sed -n 2p "$PROMPT_TMP/argv")"
@@ -103,7 +107,7 @@ assert_eq "sessions get the names they are given" \
     "agent-bob's dad's app-$PATH_KEY"$'\n'"companion-bob's dad's app-$PATH_KEY" \
     "$(cat "$PATH_TMP/session" 2>/dev/null)"
 # tmux runs the session command through sh -c in the worktree.
-(cd "$PATH_WT" && PATH="$PATH_TMP/bin:$PATH" sh -c "$(cat "$PATH_TMP/agent-command" 2>/dev/null)" >/dev/null 2>&1) || true
+(cd "$PATH_WT" && PATH="$PATH_TMP/bin:$PATH" in_terminal sh -c "$(cat "$PATH_TMP/agent-command" 2>/dev/null)")
 assert_eq "claude gets the key as one --name word" \
     "<--name><$PATH_KEY><--continue>"$'\n'"<--name><$PATH_KEY>" "$(cat "$PATH_TMP/argv" 2>/dev/null)"
 assert_eq "nothing in the inputs ran" "no" \

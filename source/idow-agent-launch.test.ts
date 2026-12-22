@@ -170,7 +170,7 @@ test('idow launches a station chef on its skill under its own key, a reopened on
 		return command;
 	};
 
-	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /station-chef\ test-abc || { printf '\033[A\033[2K'; false; } || claude --model main-model --name test-abc /station-chef\ test-abc`;
+	const onItsSkill = String.raw`claude --model main-model --name test-abc --continue /station-chef\ test-abc || { printf '\033[A\033[2K'; [ ! -t 0 ]; } || claude --model main-model --name test-abc /station-chef\ test-abc`;
 
 	await fixture.run({stationChef: true});
 	expect(launched()).toBe(onItsSkill);
@@ -492,7 +492,9 @@ test('--agent-profile on a space whose agent is running says it was not applied'
 	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
 
 	const stdout = await fixture.run({agentProfile: 'codex'});
-	expect(stdout).toMatch(/Agent session already running/);
+	expect(stdout).toContain(
+		'Agent session already running, so the agent profile override was not applied',
+	);
 	expect(idowSkippedAgentOverride(stdout)).toBe(true);
 	const {daos} = await idowState(fixture);
 	expect(daos.spaceState.read('test-abc')).not.toBe(null);
@@ -585,10 +587,33 @@ test("--agent-profile not applied to a running station chef leaves the messages 
 	);
 
 	const onCodex = running({agent_profile: 'codex'});
-	const {daos} = await idowState(onCodex);
-	await daos.spaceState.write('test-abc', {stationChef: true});
-	expect(await onCodex.run({agentProfile: 'claude'})).toContain(
-		'Agent session ready with $station-chef.',
+	expect(
+		await onCodex.run({stationChef: true, agentProfile: 'claude'}),
+	).toContain(
+		'test-abc is a station chef. Its running agent takes up the flow at its next launch, or when $station-chef is run in it.',
+	);
+});
+
+// It was started on an earlier open and handed nothing by this one.
+test('a reopen whose agent is running says so, and names no command', async () => {
+	const fixture = setup();
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.local.yml'),
+		stringify({
+			initialization_command: 'address-issue',
+			agent_profiles: {codex: {command: 'codex'}},
+		}),
+	);
+	writeScript(path.join(fixture.bin, 'tmux'), 'exit 0');
+
+	for (const agentProfile of [undefined, 'codex']) {
+		const stdout = await fixture.run({agentProfile});
+		expect(stdout).toMatch(/^Agent session already running: agent-/m);
+		expect(stdout).not.toContain('address-issue');
+	}
+
+	expect(await fixture.run({open: true})).toContain(
+		'opened with the agent (already running)',
 	);
 });
 

@@ -1,5 +1,5 @@
-// Closing a space on tmux against a real tmux server on its own socket, never
-// the user's servers.
+// Closing a space on tmux, and ending the server under it, against a real tmux
+// server on its own socket, never the user's servers.
 import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -92,6 +92,17 @@ tmuxTest(
 				run: async args => tmuxResult(await tmuxOnSocket(args.slice(2))),
 			}),
 		).toEqual({kind: 'killed'});
+		await delay(1000);
+		expect(launches()).toEqual(['--name STA-1 --continue']);
+	},
+);
+
+// `restart --hard`, or a kill-server by hand.
+tmuxTest(
+	'ending the server ends the agent without starting it again fresh',
+	async () => {
+		const {tmux, launches} = await startAgentSession();
+		await tmux('kill-server');
 		await delay(1000);
 		expect(launches()).toEqual(['--name STA-1 --continue']);
 	},
