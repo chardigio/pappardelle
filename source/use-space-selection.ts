@@ -119,23 +119,6 @@ export function useSpaceSelection(drawRail: DrawRail) {
 		[update],
 	);
 
-	// Resolved against the rows the update lands on: a refresh can still be
-	// queued, not yet drawn, when a key moves the selection.
-	const moveSelection = useCallback(
-		(step: -1 | 1) => {
-			update(prev => {
-				const selectedIndex = Math.max(
-					0,
-					Math.min(prev.selectedIndex + step, prev.spaces.length - 1),
-				);
-				return selectedIndex === prev.selectedIndex
-					? prev
-					: {...prev, selectedIndex};
-			});
-		},
-		[update],
-	);
-
 	const selectSpace = useCallback(
 		(name: string) => {
 			update(prev => withSelected(prev, name));
@@ -187,7 +170,6 @@ export function useSpaceSelection(drawRail: DrawRail) {
 		...state,
 		current,
 		setSpaces,
-		moveSelection,
 		selectSpace,
 		selectWhenListed,
 		setViewed,

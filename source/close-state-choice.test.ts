@@ -201,10 +201,10 @@ test('every child space has a row when the rows are there', () => {
 test('child spaces that do not fit give their last row to a count of the rest', () => {
 	expect(closeChildRows(5, 9)).toStrictEqual({kind: 'some', shown: 4, more: 5});
 	expect(closeChildRows(2, 3)).toStrictEqual({kind: 'some', shown: 1, more: 2});
-	expect(closeChildRows(1, 2)).toStrictEqual({kind: 'some', shown: 0, more: 2});
 });
 
-test('with no row to spare no child space is listed', () => {
+test('with no row for a child space above the count, neither is listed', () => {
+	expect(closeChildRows(1, 2)).toStrictEqual({kind: 'none'});
 	expect(closeChildRows(0, 2)).toStrictEqual({kind: 'none'});
 	expect(closeChildRows(-1, 2)).toStrictEqual({kind: 'none'});
 });

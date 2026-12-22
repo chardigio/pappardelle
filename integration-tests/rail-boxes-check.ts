@@ -7,6 +7,7 @@ import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
+import type {TerminalBackend} from '../source/backend-port.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {
 	readCheckout,
@@ -57,9 +58,32 @@ async function seed(count: number, reviewEvery = 0) {
 	for (const key of keys) await registry.add(key);
 }
 
-// App sizes the rail from stdout, which is 80x40 when it is not a terminal.
-async function mount(width = 80, height = 40) {
+/** The tmux backend, with a host that draws the pane borders itself, as Rex does. */
+function withNativeBorders(backend: TerminalBackend): TerminalBackend {
+	return {
+		...backend,
+		layout: Object.create(backend.layout, {nativeBorders: {value: true}}),
+	};
+}
+
+// App sizes the rail from stdout.
+async function mount({
+	width = 80,
+	height = 40,
+	nativeBorders = false,
+}: {width?: number; height?: number; nativeBorders?: boolean} = {}) {
 	view?.unmount();
+	Object.defineProperties(process.stdout, {
+		columns: {value: width, configurable: true},
+		rows: {value: height, configurable: true},
+	});
+	const backend = createBackend(
+		'tmux',
+		await processBackendDeps(daos!, {
+			config: services!.config,
+			checkout: checkout!,
+		}),
+	);
 	view = await render(
 		React.createElement(
 			TuiServicesProvider,
@@ -69,13 +93,7 @@ async function mount(width = 80, height = 40) {
 					services!.config.current().layers,
 				),
 				daos: daos!,
-				backend: createBackend(
-					'tmux',
-					await processBackendDeps(daos!, {
-						config: services!.config,
-						checkout: checkout!,
-					}),
-				),
+				backend: nativeBorders ? withNativeBorders(backend) : backend,
 				layout: null,
 				isStandalone: false,
 				commitSha: 'fixture',
@@ -212,13 +230,12 @@ try {
 	await seed(60);
 	await mount();
 	await expectFrame('a long list shows its range in the rail border', lines =>
-		lines.some(line => /^╭─ rail.* 1-\d+ of 60 ─╮$/.test(line)),
+		lines.some(line => /^╭─ rail.* 1-\d+\/60 ─╮$/.test(line)),
 	);
 	for (let step = 0; step < 50; step++) await view!.stdin.write('j');
 	const scrolled = await expectFrame(
 		'scrolling moves the range and keeps the agent rows in view',
-		lines =>
-			lines.some(line => /^╭─ rail.* (?!1-)\d+-\d+ of 60 ─╮$/.test(line)),
+		lines => lines.some(line => /^╭─ rail.* (?!1-)\d+-\d+\/60 ─╮$/.test(line)),
 	);
 	assert.match(scrolled[2]!, /main/, 'sous-chef row stays put while scrolling');
 
@@ -261,6 +278,26 @@ try {
 		'fixture-3',
 	);
 
+	// A native-border rail too short for everything gives up the agents
+	// divider, then the empty list's text, before an agent row.
+	const nativeRail = async (height: number, rows: string[]) => {
+		await mount({width: 40, height, nativeBorders: true});
+		await expectFrame(
+			`a ${height}-row native-border rail draws ${rows.join(', ')}`,
+			lines => rows.every((row, index) => lines[index]?.includes(row)),
+		);
+	};
+	const [title, agents, main, partner, rail] = [
+		'🍝',
+		'agents',
+		'main',
+		'ops',
+		'rail',
+	];
+	await seed(0);
+	await nativeRail(4, [title, main, rail]);
+	await nativeRail(5, [title, agents, main, rail]);
+
 	// A partner agent's children sit under its row in the workspace box, out of
 	// the rail box's groups and count.
 	writeFileSync(
@@ -268,6 +305,28 @@ try {
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n  ops:\n    description: Keeps the deploys moving\n',
 	);
 	await services!.config.refresh();
+
+	await nativeRail(4, [title, main, partner, rail]);
+	await nativeRail(5, [title, main, partner, rail]);
+	await nativeRail(6, [title, agents, main, partner, rail]);
+	await seed(3);
+	await nativeRail(6, [title, main, partner, rail, 'In Progress', 'fixture-3']);
+	await nativeRail(7, [title, agents, main, partner, rail, 'In Progress']);
+
+	// Eight rows hold the group header or the status row beside a space, not
+	// both.
+	await seed(8);
+	await mount({width: 40, height: 8});
+	await expectFrame(
+		'an 8-row pane has no status row with the selection on main',
+		lines => topBorder(lines, 'rail') === 4 && lines[6]!.includes('fixture-8'),
+	);
+	await view!.stdin.write('jjj');
+	await expectFrame(
+		'an 8-row pane keeps its rows as the selection enters the rail box',
+		lines => topBorder(lines, 'rail') === 4 && lines[6]!.includes('fixture-7'),
+	);
+
 	await seed(3);
 	for (const key of ['fixture-1', 'fixture-3'])
 		await daos.spaceParents.record({key, parent: 'ops', kind: 'partner'});
@@ -393,10 +452,10 @@ try {
 		});
 	await mount();
 	const railRange = (lines: string[]) =>
-		lines.some(line => /^╭─ rail.* 1-\d+ of 30 ─╮$/.test(line));
+		lines.some(line => /^╭─ rail.* 1-\d+\/30 ─╮$/.test(line));
 	const tall = await expectFrame(
 		'a station taller than its share shows its range and leaves the rail box its rows',
-		lines => lines[0]!.endsWith(' 1-17 of 32 ─╮') && railRange(lines),
+		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
 	);
 	assert.match(tall[2]!, /main/, 'the box starts at its top');
 	assert.equal(
@@ -407,7 +466,13 @@ try {
 	for (let step = 0; step < 20; step++) await view!.stdin.write('j');
 	await expectFrame(
 		'the workspace box scrolls with a selection among the children',
-		lines => / (?!1-)\d+-\d+ of 32 ─╮$/.test(lines[0]!) && railRange(lines),
+		lines => / (?!1-)\d+-\d+\/32 ─╮$/.test(lines[0]!) && railRange(lines),
+	);
+
+	await mount({width: 22});
+	await expectFrame(
+		'a 22-column rail still shows both ranges',
+		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
 	);
 
 	writeFileSync(

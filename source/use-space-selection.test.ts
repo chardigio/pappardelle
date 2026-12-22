@@ -1,7 +1,5 @@
 import React, {useEffect} from 'react';
-import {flushSync, useKeyboard} from '@opentui/react';
 import {render} from '../test/helpers/render.ts';
-import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {until} from '../test/helpers/wait.ts';
@@ -110,7 +108,7 @@ for (const [description, names, expected] of [
 test('concurrent closes preserve navigation made while teardown was pending', async () => {
 	const harness = await setup();
 	await harness.update(() => {
-		harness.selection.moveSelection(1);
+		harness.selection.selectSpace('STA-2');
 		harness.selection.setSpaces(current =>
 			current.filter(space => space.name !== 'STA-4'),
 		);
@@ -148,67 +146,6 @@ test('reopening a closed workspace does not steal selection back', async () => {
 	);
 	expect(harness.view.lastFrame()).toBe('STA-2');
 	expect(harness.attachments).toStrictEqual(['STA-2']);
-});
-
-test('keys in one input write see the selection the previous key made', async () => {
-	function Rail() {
-		const selection = useSpaceSelection(flatRailRows);
-		const {spaces: rows, selectedIndex, setSpaces, selectSpace} = selection;
-		useEffect(() => {
-			setSpaces(spaces(['main', 'STA-4', 'STA-3', 'STA-2', 'STA-1']));
-			selectSpace('STA-4');
-		}, [setSpaces, selectSpace]);
-		useKeyboard(key => {
-			if (key.name === 'j') selection.moveSelection(1);
-		});
-		return React.createElement(
-			'text',
-			{},
-			rows[selectedIndex]?.name ?? 'empty',
-		);
-	}
-
-	const view = await render(React.createElement(Rail));
-	teardown(async () => {
-		await view.unmount();
-	});
-	await view.stdin.write('');
-	expect(view.lastFrame()).toBe('STA-4');
-	await view.stdin.write('jj');
-	expect(view.lastFrame()).toBe('STA-2');
-});
-
-test('a key acts on rows a refresh queued but has not drawn yet', async () => {
-	let selection!: ReturnType<typeof useSpaceSelection>;
-	function Rail() {
-		selection = useSpaceSelection(flatRailRows);
-		useKeyboard(key => {
-			if (key.name === 'j') selection.moveSelection(1);
-		});
-		return React.createElement(
-			'text',
-			{},
-			selection.spaces[selection.selectedIndex]?.name ?? 'empty',
-		);
-	}
-
-	const view = await render(React.createElement(Rail));
-	teardown(async () => {
-		await view.unmount();
-	});
-	flushSync(() => {
-		selection.setSpaces(spaces(['main', 'STA-4', 'STA-3', 'STA-2', 'STA-1']));
-		selection.selectSpace('STA-2');
-	});
-	// A refresh lands outside any key, so React has not rendered it when the
-	// key in the same tick runs.
-	selection.setSpaces(current =>
-		current.filter(space => space.name !== 'STA-4'),
-	);
-	await view.stdin.write('j');
-	await delay(50);
-	await view.stdin.write('');
-	expect(view.lastFrame()).toBe('STA-1');
 });
 
 const allSpaces = spaces(['main', 'STA-5', 'STA-4', 'STA-3', 'STA-2', 'STA-1']);
@@ -255,7 +192,7 @@ test('a space asked for while the user moves the selection is selected once list
 		async () => refreshed.promise,
 	);
 	await rail.update(() => {
-		rail.selection.moveSelection(1);
+		rail.selection.selectSpace('STA-2');
 	});
 	expect(rail.view.lastFrame()).toBe('STA-2');
 	await rail.update(() => {
