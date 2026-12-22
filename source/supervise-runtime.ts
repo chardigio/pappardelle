@@ -25,7 +25,7 @@ import type {IssueTrackerProvider} from './providers/types.ts';
 import {resolveBase} from './spaces-command.ts';
 import type {Checkout} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
-import {isAgyCommand} from './config-launch-flags.ts';
+import {isAgyCommand, isCodexCommand} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {agentEndpoint} from './agent-endpoint.ts';
 import {
@@ -442,9 +442,17 @@ export async function defaultSuperviseDeps(
 	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
 	const endpointOf = async (config: PappardelleConfig, key: string) => {
 		const profile = profileOf(config, key);
+		// `codex queue` hands a message to the recorded thread, and Codex records
+		// the one a `/new` opened only at its first turn. A partner may hear from
+		// nobody but Pappardelle, so its messages are typed into the thread shown.
+		const typedOnly =
+			isCodexCommand(profile.command) &&
+			findPartnerAgent(config, key) !== undefined;
 		return agentEndpoint({
 			profile,
-			session: agentSessions.sessionRecord(key, profile.name),
+			session: typedOnly
+				? undefined
+				: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
 			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? mainRoot,
 		});

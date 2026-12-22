@@ -7,6 +7,7 @@ import {test, expect} from 'bun:test';
 import {connection, terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {publishSnapshot, snapshotOf} from '../test/helpers/program-status.ts';
 import {
+	recordAgentSessions,
 	testState,
 	writeClaudeStatus,
 	testCheckout,
@@ -25,6 +26,8 @@ import {
 	timerEnv,
 } from './supervise-runtime.ts';
 import {sanitizedSideEnv} from './side-command.ts';
+import {systemProcesses} from './process-tree.ts';
+import {stateDbPath} from './state-db.ts';
 
 const NO_TRACKER = {
 	getIssueLineage: async () => unreachable('the tracker is not stubbed'),
@@ -67,6 +70,35 @@ test('a space reports to a sous-chef that is not Claude with space_message', asy
 	expect(await deps.reportToSousChef('STA-1')).toBe(
 		'Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
 	);
+});
+
+test("a message goes on a Codex space's queue, and is typed to a Codex partner, whose recorded thread may not be the one it shows", async () => {
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'codex',
+				agent_profiles: {codex: {command: 'codex'}},
+				agents: {bot: {description: 'A partner'}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	const {started} = systemProcesses.processes().get(process.pid)!;
+	for (const key of ['STA-1', 'bot'])
+		recordAgentSessions(stateDbPath(state.stateDir), state.repo, key, {
+			codex: {sessionId: `thread-${key}`, pid: process.pid, started},
+		});
+
+	expect(await deps.messageChannel?.('STA-1', 'main')).toMatchObject({
+		name: 'codex-queue',
+	});
+	expect(await deps.messageChannel?.('bot', 'main')).toBeNull();
 });
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
