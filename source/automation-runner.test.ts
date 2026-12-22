@@ -2,6 +2,7 @@ import {expect, test} from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until} from '../test/helpers/wait.ts';
 import {
 	AutomationRunner,
 	cutOutput,
@@ -10,6 +11,7 @@ import {
 	type ScriptSpec,
 } from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
+import {RAN_MARKER} from './partner-agents.ts';
 import type {AutomationConfig} from './partner-automations.ts';
 import type {ProcessOutcome} from './subprocess.ts';
 
@@ -107,14 +109,15 @@ function harness(lastRun?: number) {
 			},
 		},
 	});
-	const settle = async () => {
-		// A file read of its own each time, so on a busy machine it waits as
-		// long as the runner's own reads and writes do.
-		for (let i = 0; i < 10; i++) {
-			await fs.promises.stat(home);
-			await Bun.sleep(1);
-		}
+	/** Waits for `done`, then gives what should not happen a moment to. */
+	const settle = async (done?: () => boolean) => {
+		if (done) await until(done, {what: done.toString()});
+		for (let i = 0; i < 5; i++) await Bun.sleep(1);
 	};
+
+	/** A script starts only after reads and writes of its state folder. */
+	const started = (count: {runs?: number; streams?: number}) => () =>
+		runs.length >= (count.runs ?? 0) && streams.length >= (count.streams ?? 0);
 
 	return {
 		home,
@@ -126,11 +129,12 @@ function harness(lastRun?: number) {
 		last,
 		failures,
 		settle,
-		async advance(ms: number) {
+		started,
+		async advance(ms: number, done?: () => boolean) {
 			await settle();
 			now += ms;
 			runner.tick();
-			await settle();
+			await settle(done);
 		},
 	};
 }
@@ -151,7 +155,7 @@ const poll: AutomationConfig = {
 test('a scheduled automation runs at once, then every interval, and skips a run while the last goes on', async () => {
 	const h = harness();
 	h.runner.reconcile(config({reviewer: [poll]}));
-	await h.settle();
+	await h.settle(h.started({runs: 1}));
 	expect(h.runs).toHaveLength(1);
 	expect(h.runs[0]!.spec.cwd).toBe('/main');
 	expect(h.runs[0]!.timeoutMs).toBe(5 * MINUTE);
@@ -161,7 +165,7 @@ test('a scheduled automation runs at once, then every interval, and skips a run 
 	expect(h.runs).toHaveLength(1);
 
 	h.runs[0]!.finish(exited(0));
-	await h.advance(5 * MINUTE);
+	await h.advance(5 * MINUTE, h.started({runs: 2}));
 	expect(h.runs).toHaveLength(2);
 });
 
@@ -172,7 +176,7 @@ test('a run waits out what is left of its interval from the last run before a re
 	expect(h.runs).toHaveLength(0);
 	await h.advance(4 * MINUTE - 1000);
 	expect(h.runs).toHaveLength(0);
-	await h.advance(1000);
+	await h.advance(1000, h.started({runs: 1}));
 	expect(h.runs).toHaveLength(1);
 });
 
@@ -185,16 +189,16 @@ test('outside its window a run waits for the window to open', async () => {
 	expect(h.runs).toHaveLength(0);
 	await h.advance(59 * MINUTE);
 	expect(h.runs).toHaveLength(0);
-	await h.advance(MINUTE);
+	await h.advance(MINUTE, h.started({runs: 1}));
 	expect(h.runs).toHaveLength(1);
 });
 
 test('what a run prints is its output, nothing is sent for silence, and a long print is cut', async () => {
 	const h = harness();
 	h.runner.reconcile(config({reviewer: [poll]}));
-	await h.settle();
+	await h.settle(h.started({runs: 1}));
 	h.runs[0]!.finish(exited(0, '  2 new comments on !42\n'));
-	await h.advance(5 * MINUTE);
+	await h.advance(5 * MINUTE, h.started({runs: 2}));
 	h.runs[1]!.finish(exited(0, '\n  \n'));
 	await h.settle();
 	expect(h.outputs).toEqual([
@@ -206,13 +210,13 @@ test('what a run prints is its output, nothing is sent for silence, and a long p
 test('a failed run shows on the rail until a run succeeds', async () => {
 	const h = harness();
 	h.runner.reconcile(config({reviewer: [poll]}));
-	await h.settle();
+	await h.settle(h.started({runs: 1}));
 	h.runs[0]!.finish(exited(2, '', 'glab: 401 Unauthorized\n'));
 	await h.settle();
 	expect([...h.rail]).toEqual([
 		'reviewer: automation poll failed (exit 2): glab: 401 Unauthorized',
 	]);
-	await h.advance(5 * MINUTE);
+	await h.advance(5 * MINUTE, h.started({runs: 2}));
 	h.runs[1]!.finish({
 		kind: 'timed-out',
 		timeoutMs: 300_000,
@@ -223,7 +227,7 @@ test('a failed run shows on the rail until a run succeeds', async () => {
 	expect([...h.rail]).toEqual([
 		'reviewer: automation poll failed (timed out after 300s)',
 	]);
-	await h.advance(5 * MINUTE);
+	await h.advance(5 * MINUTE, h.started({runs: 3}));
 	h.runs[2]!.finish(exited(0));
 	await h.settle();
 	expect(h.rail.size).toBe(0);
@@ -236,7 +240,7 @@ test('why a run failed is recorded until a run does well, whichever TUI it faile
 	h.failures.set('reviewer/poll', 'exit 1');
 	h.failures.set('reviewer/inbox', 'exit 1');
 	h.runner.reconcile(config({reviewer: [poll, inbox]}));
-	await h.settle();
+	await h.settle(h.started({runs: 1, streams: 1}));
 	h.runs[0]!.finish(exited(0));
 	await h.advance(MINUTE);
 	expect(h.failures.size).toBe(0);
@@ -244,9 +248,9 @@ test('why a run failed is recorded until a run does well, whichever TUI it faile
 	h.streams[0]!.end(exited(1));
 	await h.settle();
 	expect(h.failures.size).toBe(0);
-	await h.advance(1000);
+	await h.advance(1000, h.started({streams: 2}));
 	h.streams[1]!.end(exited(3, '', 'boom\n'));
-	await h.advance(4 * MINUTE);
+	await h.advance(4 * MINUTE, h.started({runs: 2}));
 	h.runs[1]!.finish(exited(2, '', 'glab: 401 Unauthorized\n'));
 	await h.settle();
 	expect(Object.fromEntries(h.failures)).toEqual({
@@ -262,7 +266,7 @@ test('an edit or a removal drops a failure, and quitting keeps it', async () => 
 			reviewer: [poll, {...poll, name: 'gone'}, {...poll, name: 'same'}],
 		}),
 	);
-	await h.settle();
+	await h.settle(h.started({runs: 3}));
 	for (const run of h.runs) run.finish(exited(2));
 	await h.settle();
 	expect(h.failures.size).toBe(3);
@@ -285,16 +289,16 @@ test('a script is on its first run until one has done well, and again once its s
 	h.runner.reconcile(config({reviewer: [poll]}));
 	const firstRun = (index: number) =>
 		h.runs[index]!.spec.env['PAPPARDELLE_AUTOMATION_FIRST_RUN'];
-	await h.settle();
+	await h.settle(h.started({runs: 1}));
 	h.runs[0]!.finish(exited(1));
-	await h.advance(5 * MINUTE);
+	await h.advance(5 * MINUTE, h.started({runs: 2}));
+	const stateDir = h.runs[1]!.spec.env['PAPPARDELLE_AUTOMATION_STATE_DIR']!;
 	h.runs[1]!.finish(exited(0));
-	await h.advance(5 * MINUTE);
+	await h.settle(() => fs.existsSync(path.join(stateDir, RAN_MARKER)));
+	await h.advance(5 * MINUTE, h.started({runs: 3}));
 	h.runs[2]!.finish(exited(0));
-	fs.rmSync(h.runs[2]!.spec.env['PAPPARDELLE_AUTOMATION_STATE_DIR']!, {
-		recursive: true,
-	});
-	await h.advance(5 * MINUTE);
+	fs.rmSync(stateDir, {recursive: true});
+	await h.advance(5 * MINUTE, h.started({runs: 4}));
 	expect([0, 1, 2, 3].map(index => firstRun(index))).toEqual([
 		'1',
 		'1',
@@ -308,12 +312,19 @@ test('a long-lived script is on its first run until it has stayed up for a minut
 	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
 	const firstRun = (index: number) =>
 		h.streams[index]!.spec.env['PAPPARDELLE_AUTOMATION_FIRST_RUN'];
-	await h.settle();
+	await h.settle(h.started({streams: 1}));
 	h.streams[0]!.end(exited(0));
-	await h.advance(1000);
-	await h.advance(MINUTE);
+	await h.advance(1000, h.started({streams: 2}));
+	await h.advance(MINUTE, () =>
+		fs.existsSync(
+			path.join(
+				h.streams[1]!.spec.env['PAPPARDELLE_AUTOMATION_STATE_DIR']!,
+				RAN_MARKER,
+			),
+		),
+	);
 	h.streams[1]!.end(exited(1));
-	await h.advance(1000);
+	await h.advance(1000, h.started({streams: 3}));
 	expect([0, 1, 2].map(index => firstRun(index))).toEqual([
 		'1',
 		'1',
@@ -332,12 +343,12 @@ test('lines that match ignore are not sent, and one that leaves nothing sends no
 			],
 		}),
 	);
-	await h.settle();
+	await h.settle(h.started({runs: 1, streams: 1}));
 	h.runs[0]!.finish(exited(0, 'atlantis: plan\nnew MR !42\nplease skip\n'));
 	await h.settle();
 	h.streams[0]!.line('atlantis: apply');
 	h.streams[0]!.line('ann: atlantis: is down');
-	await h.advance(5 * MINUTE);
+	await h.advance(5 * MINUTE, h.started({runs: 2}));
 	h.runs[1]!.finish(exited(0, 'atlantis: plan\n'));
 	await h.settle();
 	expect(h.outputs.map(output => output.text)).toEqual([
@@ -350,9 +361,9 @@ test('a changed ignore starts the automation again with it', async () => {
 	const h = harness();
 	const inbox: AutomationConfig = {name: 'inbox', run: 'tail -F x'};
 	h.runner.reconcile(config({reviewer: [{...inbox, ignore: ['a']}]}));
-	await h.settle();
+	await h.settle(h.started({streams: 1}));
 	h.runner.reconcile(config({reviewer: [{...inbox, ignore: ['b']}]}));
-	await h.settle();
+	await h.settle(h.started({streams: 2}));
 	expect(h.streams).toHaveLength(2);
 	h.streams[1]!.line('a');
 	h.streams[1]!.line('b');
@@ -362,7 +373,7 @@ test('a changed ignore starts the automation again with it', async () => {
 test('a long-lived automation sends each line, and one that keeps ending restarts slower and shows on the rail', async () => {
 	const h = harness();
 	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
-	await h.settle();
+	await h.settle(h.started({streams: 1}));
 	expect(h.streams).toHaveLength(1);
 	h.streams[0]!.line('first');
 	h.streams[0]!.line('   ');
@@ -376,13 +387,13 @@ test('a long-lived automation sends each line, and one that keeps ending restart
 	]);
 	await h.advance(999);
 	expect(h.streams).toHaveLength(1);
-	await h.advance(1);
+	await h.advance(1, h.started({streams: 2}));
 	expect(h.streams).toHaveLength(2);
 
 	h.streams[1]!.end(exited(1, '', 'boom\n'));
 	await h.advance(1000);
 	expect(h.streams).toHaveLength(2);
-	await h.advance(1000);
+	await h.advance(1000, h.started({streams: 3}));
 	expect(h.streams).toHaveLength(3);
 
 	// A run that lasted is healthy: the line goes and the next wait is short.
@@ -390,7 +401,7 @@ test('a long-lived automation sends each line, and one that keeps ending restart
 	h.streams[2]!.end(exited(1));
 	await h.settle();
 	expect(h.rail.size).toBe(0);
-	await h.advance(1000);
+	await h.advance(1000, h.started({streams: 4}));
 	expect(h.streams).toHaveLength(4);
 });
 
@@ -400,7 +411,7 @@ test('reconcile stops what was removed, restarts what changed and leaves the res
 	h.runner.reconcile(
 		config({reviewer: [poll, inbox], bot: [{name: 'feed', run: 'feed'}]}),
 	);
-	await h.settle();
+	await h.settle(h.started({runs: 1, streams: 2}));
 	expect(h.streams).toHaveLength(2);
 	expect(h.runs).toHaveLength(1);
 
@@ -413,7 +424,7 @@ test('reconcile stops what was removed, restarts what changed and leaves the res
 	await h.advance(10 * MINUTE);
 	expect(h.runs).toHaveLength(1);
 	h.runs[0]!.finish(ABORTED);
-	await h.settle();
+	await h.settle(h.started({runs: 2}));
 	expect(h.runs).toHaveLength(2);
 	expect(h.runs[1]!.timeoutMs).toBe(10 * MINUTE);
 	expect(
@@ -426,7 +437,7 @@ test('stop ends every script and resolves once they have ended', async () => {
 	h.runner.reconcile(
 		config({reviewer: [poll, {name: 'inbox', run: 'tail -F x'}]}),
 	);
-	await h.settle();
+	await h.settle(h.started({runs: 1, streams: 1}));
 	let stopped = false;
 	const stopping = h.runner.stop().then(() => {
 		stopped = true;
@@ -445,11 +456,11 @@ test('stop ends every script and resolves once they have ended', async () => {
 test('a long-lived automation that runs well again leaves the rail while it runs', async () => {
 	const h = harness();
 	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
-	await h.settle();
+	await h.settle(h.started({streams: 1}));
 	h.streams[0]!.end(exited(1, '', 'x'.repeat(5000)));
 	await h.settle();
 	expect([...h.rail].map(line => line.length < 300)).toEqual([true]);
-	await h.advance(1000);
+	await h.advance(1000, h.started({streams: 2}));
 	expect(h.streams).toHaveLength(2);
 	await h.advance(MINUTE - 1);
 	expect(h.rail.size).toBe(1);
@@ -462,11 +473,11 @@ test('a long-lived automation whose state folder cannot be made shows on the rai
 	const blocker = path.join(h.home, '.pappardelle');
 	fs.writeFileSync(blocker, '');
 	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
-	await h.settle();
+	await h.settle(() => h.rail.size === 1);
 	expect(h.streams).toHaveLength(0);
 	expect(h.rail.size).toBe(1);
 	fs.rmSync(blocker);
-	await h.advance(1000);
+	await h.advance(1000, h.started({streams: 1}));
 	expect(h.streams).toHaveLength(1);
 });
 
