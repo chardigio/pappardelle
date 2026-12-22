@@ -2,8 +2,19 @@
 // inner tmux server.
 
 import path from 'node:path';
-import {statusSocket} from './program-status-monitor.ts';
 import {defaultStateDbPath, statusSocketPath} from './state-db.ts';
+
+// Dedicated tmux socket for per-issue claude/companion sessions. The root
+// `pappardelle-{repo}` session and its layout panes stay on the default
+// socket; everything the viewer panes attach to lives here. Routing inner
+// sessions onto a distinct socket lets the nested attach succeed without
+// `TMUX=`, which in turn lets `$TMUX` propagate correctly to subprocesses
+// like Claude Code's Agent Teams feature.
+export const INNER_SOCKET = 'pappardelle_inner';
+
+export function readInnerSocket(env: NodeJS.ProcessEnv): string {
+	return env['PAPPARDELLE_TMUX_SOCKET'] ?? INNER_SOCKET;
+}
 
 export type StateSettings = {
 	/** The database: PAPPARDELLE_STATE_DB, else the default one. */
@@ -31,6 +42,6 @@ export function readStateSettings(env: NodeJS.ProcessEnv): StateSettings {
 		statusSocket:
 			env['PAPPARDELLE_STATUS_SOCKET'] ||
 			statusSocketPath(path.dirname(dbPath)),
-		innerSocket: statusSocket(env),
+		innerSocket: readInnerSocket(env),
 	};
 }

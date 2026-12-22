@@ -11,7 +11,7 @@ import {
 	setupPappardellLayout,
 	tmuxViewer,
 } from './tmux.ts';
-import {INNER_SOCKET} from './program-status-monitor.ts';
+import {INNER_SOCKET} from './state-env.ts';
 
 const exec = promisify(execFile);
 

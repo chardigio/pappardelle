@@ -1,7 +1,6 @@
 // What a process does before its first read of the state database.
 
 import {homedir} from 'node:os';
-import {INNER_SOCKET} from './program-status-monitor.ts';
 import type {IdentityDefaults} from './space-identity.ts';
 import {findMainConfig} from './space-identity-sqlite.ts';
 import {
@@ -11,7 +10,7 @@ import {
 	stateDbPath,
 	statusSocketPath,
 } from './state-db.ts';
-import type {StateSettings} from './state-env.ts';
+import {INNER_SOCKET, type StateSettings} from './state-env.ts';
 import {importJsonState} from './state-import.ts';
 import {mainRootOf, readCheckout} from './space-target.ts';
 

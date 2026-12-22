@@ -18,7 +18,6 @@ import type {PendingPrompt} from './pending-prompt.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {
 	parseStatusPane,
-	statusSocket,
 	type ProgramStatusSnapshot,
 } from './program-status-monitor.ts';
 import {
@@ -27,6 +26,7 @@ import {
 	type OuterTmuxRunner,
 } from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
+import {INNER_SOCKET} from './state-env.ts';
 
 /** One live agent session, `agent-repo-STA-1`, showing `screen`. */
 function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
@@ -270,10 +270,7 @@ test('dead pane and exited-to-shell panes classify as exited, not idle or permis
 	expect(unmonitoredDead.permission).toBe(null);
 
 	// Alive pane back at login shell after OSC 133;A cleared idle classifies as exited.
-	const pane = parseStatusPane(
-		'%1\t42\t0\t1\t42.marker',
-		statusSocket(process.env),
-	)!;
+	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', INNER_SOCKET)!;
 	const target = {repo: 'repo', key: 'STA-1', pane};
 	const shellAfterOsc = await state(
 		'[user@host qa-a1]$ ',
@@ -329,10 +326,7 @@ test('dead pane and exited-to-shell panes classify as exited, not idle or permis
 });
 
 test("a pane back at the shell after the wrapper's exit mark is exited, whatever the agent left on screen", async () => {
-	const pane = parseStatusPane(
-		'%1\t42\t0\t1\t42.marker',
-		statusSocket(process.env),
-	)!;
+	const pane = parseStatusPane('%1\t42\t0\t1\t42.marker', INNER_SOCKET)!;
 	const target = {repo: 'repo', key: 'STA-1', pane};
 	// agy's /quit leaves its last frame, its `>` composer included, above the
 	// shell prompt.

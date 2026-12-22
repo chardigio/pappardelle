@@ -3,7 +3,6 @@ import {fixedConfig} from './memory-config-source.ts';
 import os from 'node:os';
 import {isDeepStrictEqual} from '../../source/deep-equal.ts';
 import type {ClaudeSessionState} from '../../source/claude-status.ts';
-import {INNER_SOCKET} from '../../source/program-status-monitor.ts';
 import {
 	newSpaceIdentity,
 	worktreePathFor,
@@ -18,7 +17,7 @@ import {
 	stateDbPath,
 	statusSocketPath,
 } from '../../source/state-db.ts';
-import {readStateSettings} from '../../source/state-env.ts';
+import {INNER_SOCKET, readStateSettings} from '../../source/state-env.ts';
 import {tmuxSpaces, type TmuxSpaces} from '../../source/tmux.ts';
 import type {PappardelleConfig} from '../../source/config.ts';
 import type {Checkout} from '../../source/space-target.ts';

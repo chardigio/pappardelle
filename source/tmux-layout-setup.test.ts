@@ -25,7 +25,7 @@ import {
 import {closeTuiLayout} from './tui-sessions.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 import {runProcess} from './subprocess.ts';
-import {INNER_SOCKET} from './program-status-monitor.ts';
+import {INNER_SOCKET} from './state-env.ts';
 
 const exec = promisify(execFile);
 

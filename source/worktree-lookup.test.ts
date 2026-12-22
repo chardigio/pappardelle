@@ -4,7 +4,7 @@ import {afterAll, beforeAll, expect, test} from 'bun:test';
 import {testState, type TestState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {statusSocket} from './program-status-monitor.ts';
+import {INNER_SOCKET} from './state-env.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {lookUpWorktree} from './tmux.ts';
 
@@ -23,7 +23,7 @@ async function storedAt(key: string, worktreePath: string): Promise<void> {
 			repo: state.repo,
 			key,
 			worktreePath,
-			socket: statusSocket(process.env),
+			socket: INNER_SOCKET,
 		}),
 	);
 }

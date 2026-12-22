@@ -264,12 +264,15 @@ const verbs: Record<string, Verb> = {
 		);
 		const {defaultSpaceCommandDeps, runSpaceCommand} =
 			await import('./space-command.ts');
-		const {readSettings} = await import('./backends.ts');
+		const {readBackendEnv} = await import('./backends.ts');
 		await prepareStateDb({settings});
 		return runSpaceCommand(
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
-				settings: await readSettings(process.env),
+				settings: {
+					state: settings,
+					backend: await readBackendEnv(process.env),
+				},
 				repo,
 				checkout: lookupHere(),
 				env: process.env,

@@ -35,7 +35,7 @@ import {
 	type OuterTmuxRunner,
 	tmuxSpaces,
 } from './tmux.ts';
-import {INNER_SOCKET} from './program-status-monitor.ts';
+import {INNER_SOCKET} from './state-env.ts';
 
 // Reaping a space's sessions also removes its status snapshots, which the
 // stores place.

@@ -11,7 +11,7 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
-import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
+import {runStatusTmux} from './program-status-monitor.ts';
 import {confirm} from './confirm.ts';
 import type {RepoOfProcess} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
@@ -46,7 +46,11 @@ import {
 } from './restart-command.ts';
 import {cliFilePath} from './runtime.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
-import {readStateSettings, type StateSettings} from './state-env.ts';
+import {
+	readInnerSocket,
+	readStateSettings,
+	type StateSettings,
+} from './state-env.ts';
 import {
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
@@ -110,7 +114,7 @@ export async function readBackendEnv(
 			socket: tmuxSocket || null,
 			pane: value('TMUX_PANE'),
 			tmpdir: value('TMUX_TMPDIR'),
-			onInner: await isOnInnerServer(env, statusSocket(env)),
+			onInner: await isOnInnerServer(env, readInnerSocket(env)),
 			onDefault: await isOnDefaultServer(env),
 		},
 		core: {
