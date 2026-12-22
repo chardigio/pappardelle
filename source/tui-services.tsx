@@ -2,6 +2,7 @@ import {Provider} from 'jotai/react';
 import type {Store} from 'jotai/vanilla';
 import {createContext, useContext, type ReactNode} from 'react';
 import type {ConfigRepository} from './config-repository.ts';
+import type {ErrorLog} from './logger.ts';
 import type {Providers} from './providers/index.ts';
 import type {Checkout} from './space-target.ts';
 import type {IssueReads} from './tracker.ts';
@@ -16,6 +17,8 @@ export type TuiServices = {
 	/** Built once at start-up from the config's tracker and VCS host settings. */
 	providers: Providers;
 	issues: IssueReads;
+	/** What the rail's error count and list show. */
+	errors: ErrorLog;
 };
 
 const ServicesContext = createContext<TuiServices | null>(null);

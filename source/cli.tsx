@@ -54,6 +54,7 @@ import {
 	captureStderr,
 	setStderrTerminalPassthrough,
 	createLogger,
+	errorLog,
 } from './logger.ts';
 
 // Capture stderr early so OpenTUI/React rendering errors go to the log file
@@ -1484,7 +1485,14 @@ async function main(): Promise<number> {
 	);
 	const {renderer, rerender} = await renderTui(app(), {
 		renderer: {exitOnCtrlC: false, exitSignals: rendererExitSignals},
-		services: {store, config: tuiConfig, checkout, providers, issues},
+		services: {
+			store,
+			config: tuiConfig,
+			checkout,
+			providers,
+			issues,
+			errors: errorLog,
+		},
 		onFailedViewClose(renderer) {
 			void quitTui(renderer, layout, statusReporter);
 		},

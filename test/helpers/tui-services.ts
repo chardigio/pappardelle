@@ -1,6 +1,7 @@
 import {createStore} from 'jotai/vanilla';
 import {configPathsOf} from '../../source/config.ts';
 import {fileConfigSource, openConfig} from '../../source/config-repository.ts';
+import {errorLog} from '../../source/logger.ts';
 import {createProviders, type Providers} from '../../source/providers/index.ts';
 import type {SpaceStateDao} from '../../source/space-state.ts';
 import type {Checkout} from '../../source/space-target.ts';
@@ -26,5 +27,6 @@ export async function fileTuiServices(
 		checkout,
 		providers,
 		issues: new IssueReads(providers.tracker, titles),
+		errors: errorLog,
 	};
 }

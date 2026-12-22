@@ -43,10 +43,6 @@ import {
 } from './rail-input.ts';
 import {
 	createLogger,
-	subscribeToErrors,
-	clearRecentErrors,
-	dismissRecentErrors,
-	getRecentErrors,
 	isErrorEntry,
 	setStderrTerminalPassthrough,
 	type LogEntry,
@@ -387,7 +383,13 @@ export default function App({
 	updateCheckPromise,
 	statusReporter,
 }: AppProps) {
-	const {config: repository, checkout, providers, issues} = useTuiServices();
+	const {
+		config: repository,
+		checkout,
+		providers,
+		issues,
+		errors,
+	} = useTuiServices();
 	const {
 		registry,
 		claudeStatus,
@@ -996,9 +998,9 @@ export default function App({
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
-		const unsubscribe = subscribeToErrors(setRecentErrors);
+		const unsubscribe = errors.subscribe(setRecentErrors);
 		return unsubscribe;
-	}, []);
+	}, [errors]);
 
 	// Auto-clear pending session when the new space appears in the list
 	useEffect(() => {
@@ -2166,7 +2168,7 @@ export default function App({
 
 					const {layers} = await repository.refresh();
 					if (dismissResolvedDeprecationWarnings(layers)) {
-						dismissRecentErrors(entry => entry.message === warning);
+						errors.dismiss(entry => entry.message === warning);
 					}
 				},
 			},
@@ -2472,10 +2474,10 @@ export default function App({
 				case 'e': {
 					if (recentErrors.length > 0) {
 						showDialog(
-							{kind: 'errors', props: {errors: getRecentErrors()}},
+							{kind: 'errors', props: {errors: errors.current()}},
 							{
-								onClearErrors: clearRecentErrors,
-								subscribeErrors: subscribeToErrors,
+								onClearErrors: errors.clear,
+								subscribeErrors: errors.subscribe,
 							},
 							() => {
 								setShowErrorDialog(true);
@@ -3074,7 +3076,7 @@ export default function App({
 				},
 				raise: line => partnerLog.notice(line),
 				dismiss(line) {
-					dismissRecentErrors(entry => entry.message === line);
+					errors.dismiss(entry => entry.message === line);
 				},
 				added(key) {
 					if (selectedSpaceNameRef.current === key)
@@ -3105,7 +3107,7 @@ export default function App({
 				}
 
 				case 'dismiss': {
-					dismissRecentErrors(entry => entry.message === event.line);
+					errors.dismiss(entry => entry.message === event.line);
 					break;
 				}
 
@@ -3151,7 +3153,15 @@ export default function App({
 			stopParents();
 			automations?.stop();
 		};
-	}, [repository, registry, daos, repoName, mainRoot, backend.runtime]);
+	}, [
+		repository,
+		registry,
+		daos,
+		errors,
+		repoName,
+		mainRoot,
+		backend.runtime,
+	]);
 
 	const deleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> =>
@@ -4022,7 +4032,7 @@ export default function App({
 					errors={recentErrors}
 					onClose={() => setShowErrorDialog(false)}
 					onClear={() => {
-						clearRecentErrors();
+						errors.clear();
 						setShowErrorDialog(false);
 					}}
 				/>
