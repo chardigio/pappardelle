@@ -85,7 +85,6 @@ import {
 	type WatchAck,
 } from './supervisor-wake.ts';
 import {readCompanionPane} from './companion.ts';
-import path from 'node:path';
 import {encodeAutomationEvent} from './automation-events.ts';
 import {
 	runAutomations,
@@ -93,6 +92,8 @@ import {
 } from './automations-child.ts';
 import type {PappardelleConfig} from './config.ts';
 import {
+	automationFailuresPath,
+	automationGroupsPath,
 	automationLastRunsPath,
 	automationLockPath,
 	DEFAULT_REPO_STATE_ROOT,
@@ -1768,11 +1769,8 @@ function automationDeps(deps: SuperviseDeps): AutomationsChildDeps {
 			},
 		},
 		lastRunsFile: automationLastRunsPath(DEFAULT_REPO_STATE_ROOT, repo),
-		groupsFile: path.join(
-			DEFAULT_REPO_STATE_ROOT,
-			repo,
-			'automation-groups.json',
-		),
+		failuresFile: automationFailuresPath(DEFAULT_REPO_STATE_ROOT, repo),
+		groupsFile: automationGroupsPath(DEFAULT_REPO_STATE_ROOT, repo),
 		emit: event => deps.out(encodeAutomationEvent(event)),
 		sleep: deps.sleep,
 		waitForChange: deps.waitForStatusChange,

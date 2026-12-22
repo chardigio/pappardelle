@@ -277,7 +277,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'spaces_list',
 		description:
-			"List every open space: agent status, minutes since the last update, issue title, PR, commits ahead and diff size against the base branch, pipeline, unresolved comments, recap. partners lists the partner agents apart from the spaces: permanent agents beside the main checkout's, with no issue, worktree or PR, each with its role, status, whether it is running, its last exchange and its automations: their schedule and when a scheduled one last started. The space tools take a partner's name as its key",
+			"List every open space: agent status, minutes since the last update, issue title, PR, commits ahead and diff size against the base branch, pipeline, unresolved comments, recap. partners lists the partner agents apart from the spaces: permanent agents beside the main checkout's, with no issue, worktree or PR, each with its role, status, whether it is running, its last exchange and its automations: their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing. The space tools take a partner's name as its key",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['spaces', '--json']}),

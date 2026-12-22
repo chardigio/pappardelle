@@ -10,6 +10,7 @@ import type {PappardelleConfig} from './config.ts';
 import type {AgentFacts} from './backend-port.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
 import {newSpaceIdentity} from './space-identity.ts';
+import {processStarted} from './process-tree.ts';
 import {stateDbPath} from './state-db.ts';
 import {claudeProjectDir} from './space-state.ts';
 import {
@@ -1027,16 +1028,33 @@ test('the board lists partner agents beside the spaces: their kind, hook status,
 	);
 });
 
-test("a partner's automations are listed with their schedule, and when a scheduled one last started", async () => {
+test("a partner's automations are listed with their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing", async () => {
 	const home = await tempHome();
 	const now = Date.now();
-	writeJson(
-		path.join(home, '.pappardelle', 'repos', REPO, 'automations.json'),
-		JSON.stringify({
-			'reviewer/new-prs': now - 3 * 60_000,
-			'other/digest': now,
-		}),
-	);
+	const record = (name: string, content: unknown) => {
+		writeJson(
+			path.join(home, '.pappardelle', 'repos', REPO, name),
+			JSON.stringify(content),
+		);
+	};
+
+	record('automations.json', {
+		'reviewer/new-prs': now - 3 * 60_000,
+		'other/digest': now,
+	});
+	record('automation-failures.json', {
+		'reviewer/new-prs': 'exit 2: glab: 401',
+		'reviewer/feed': 'exit 1',
+		'other/digest': 'exit 1',
+	});
+	record('automation-groups.json', {
+		[process.pid]: {
+			key: 'reviewer/inbox',
+			started: await processStarted(process.pid),
+		},
+		// Left by a child that was killed, its pid since given to another process.
+		[process.ppid]: {key: 'reviewer/feed', started: 'before a reboot'},
+	});
 	const report = await gatherSpaces({
 		repoName: REPO,
 		...spacesDeps(home),
@@ -1052,6 +1070,7 @@ test("a partner's automations are listed with their schedule, and when a schedul
 						},
 						{name: 'digest', run: 'b', every: '1h'},
 						{name: 'inbox', run: 'c'},
+						{name: 'feed', run: 'd'},
 					],
 				},
 			},
@@ -1070,12 +1089,14 @@ test("a partner's automations are listed with their schedule, and when a schedul
 			when: 'weekdays 09:00-18:00',
 			lastRun: now - 3 * 60_000,
 			minutesAgo: 3,
+			failure: 'exit 2: glab: 401',
 		},
 		{name: 'digest', kind: 'scheduled', every: '1h'},
-		{name: 'inbox', kind: 'long-lived'},
+		{name: 'inbox', kind: 'long-lived', running: true},
+		{name: 'feed', kind: 'long-lived', running: false, failure: 'exit 1'},
 	]);
 	expect(formatSpaces(report)).toContain(
-		'automations: new-prs (every 5m, weekdays 09:00-18:00, ran 3m ago), digest (every 1h, not run yet), inbox (long-lived)',
+		'automations: new-prs (every 5m, weekdays 09:00-18:00, ran 3m ago, failing: exit 2: glab: 401), digest (every 1h, not run yet), inbox (long-lived, running), feed (long-lived, not running, failing: exit 1)',
 	);
 });
 

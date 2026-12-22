@@ -18,6 +18,7 @@ export const CLI_HELP = `
     $ pappardelle config check [--json]
     $ pappardelle partner add <name> --layer local|project --description=<text> ...
     $ pappardelle partner remove <name>
+    $ pappardelle partner dry-run <name> <automation>
     $ pappardelle read <issue-key> [--turns N] [--json]
     $ pappardelle companion <command...>
     $ pappardelle update [--restart-tuis | --no-restart-tuis]
@@ -66,9 +67,10 @@ export const CLI_HELP = `
                      --agent-profile (--json with the files defining each)
     config check     Whether the config loads, and each config file's state
                      (--json). Exits 1 when it is invalid
-    partner add|remove
-                     Add, replace or remove a partner agent under agents:.
-                     See pappardelle partner --help
+    partner add|remove|dry-run
+                     Add, replace or remove a partner agent under agents:,
+                     or run one of its automations without sending what it
+                     prints. See pappardelle partner --help
     read <key>       Print the last turns of a space's conversation
                      (--turns N, default 5; --json)
     screen|state|wait|answer <key>
@@ -210,12 +212,16 @@ export const CONFIG_HELP = `
 `;
 
 export const PARTNER_USAGE =
-	'Usage: pappardelle partner add <name> --layer local|project --description=<text> [--agent-profile=<name>] [--emoji=<e>] [--initialization-command=<text> | --attach-socket=<s> --attach-session=<s> [--attach-tmux=<path>] [--attach-resize]]\n       pappardelle partner remove <name>';
+	'Usage: pappardelle partner add <name> --layer local|project --description=<text> [--agent-profile=<name>] [--emoji=<e>] [--initialization-command=<text> | --attach-socket=<s> --attach-session=<s> [--attach-tmux=<path>] [--attach-resize]]\n       pappardelle partner remove <name>\n       pappardelle partner dry-run <name> <automation> [--for=<duration>]';
+
+/** How long `partner dry-run` runs a long-lived automation without `--for`: an agent can't press Ctrl-C. */
+export const DRY_RUN_SECONDS = 30;
 
 export const PARTNER_HELP = `
 	Usage
 	  $ pappardelle partner add <name> --layer local|project --description=<text> [options]
 	  $ pappardelle partner remove <name>
+	  $ pappardelle partner dry-run <name> <automation> [--for=<duration>]
 
 	add: writes the partner's whole entry under agents: in the main checkout's
 	.pappardelle.local.yml (local) or .pappardelle.yml (project), replacing one
@@ -226,6 +232,13 @@ export const PARTNER_HELP = `
 
 	remove: takes the partner out of the main checkout's config files. A
 	running TUI closes it, or keeps it until its last child space closes.
+
+	dry-run: runs one of the partner's automations once, from the main
+	checkout, and prints what would be sent to the partner; nothing is sent.
+	The script really runs, so what it does elsewhere happens; its state
+	folder is a copy, and its variables come from this shell, not the TUI's.
+	A long-lived one is stopped after ${DRY_RUN_SECONDS}s, or --for. Exits 1 when the script
+	fails.
 
 	Options (add)
 	  --layer                   local or project

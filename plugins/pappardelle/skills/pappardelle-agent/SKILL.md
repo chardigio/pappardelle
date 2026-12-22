@@ -50,6 +50,7 @@ If you don't have the tools, either the repo's config doesn't set `workspace_awa
 | `config_check`               | `pappardelle config check [--json]`                                                                                                                |
 | `partner_add`                | `pappardelle partner add <name> --layer local\|project --description=<text> [...]`                                                                 |
 | `partner_remove`             | `pappardelle partner remove <name>`                                                                                                                |
+| (no tool)                    | `pappardelle partner dry-run <name> <automation>`                                                                                                  |
 | `space_screen`               | `pappardelle screen KEY [--companion [--pane NAME]] [--lines N]`                                                                                   |
 | `space_state`                | `pappardelle state KEY --json`, `--tabs` for `space_question_tabs`                                                                                 |
 | `space_wait`                 | `pappardelle wait KEY --until STATE [--timeout S] --json`                                                                                          |

@@ -2,6 +2,7 @@
 // `agents.<name>.automations`. What one prints is sent to the partner, so a
 // script holds only its own logic: no target to name and no wake-up call.
 
+import {errorMessage} from './error-message.ts';
 import {parseDuration} from './schedule.ts';
 
 /** An automation as written in the config. */
@@ -13,6 +14,8 @@ export type AutomationConfig = {
 	every?: string;
 	/** When a scheduled automation may run: `[DAYS] [HH:MM-HH:MM]`. */
 	when?: string;
+	/** Regular expressions; a line of output that matches one is not sent. */
+	ignore?: string[];
 };
 
 /** The days of the week, as `Date.getDay` numbers them (0 is Sunday). */
@@ -34,6 +37,7 @@ export type PartnerAutomation = {
 	name: string;
 	run: string;
 	schedule: AutomationSchedule;
+	ignore: readonly RegExp[];
 };
 
 export const MIN_EVERY_SECONDS = 10;
@@ -126,6 +130,27 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function ignoreErrors(value: unknown, at: string): string[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) return [`${at}: must be a list`];
+	return value.flatMap((pattern: unknown, index) => {
+		const entry = `${at}[${index}]`;
+		if (typeof pattern !== 'string' || pattern === '')
+			return [`${entry}: required non-empty regular expression`];
+		// It compiles, and never matches a line.
+		if (/\p{Cc}/u.test(pattern))
+			return [
+				`${entry}: has a control character, as "\\b" gives in double quotes; use single quotes`,
+			];
+		try {
+			void new RegExp(pattern);
+			return [];
+		} catch (error) {
+			return [`${entry}: ${errorMessage(error)}`];
+		}
+	});
+}
+
 /** The errors in a partner's `automations:`, under `prefix` (`agents.x`). */
 export function validateAutomations(value: unknown, prefix: string): string[] {
 	if (value === undefined) return [];
@@ -140,7 +165,7 @@ export function validateAutomations(value: unknown, prefix: string): string[] {
 			continue;
 		}
 
-		const {name, run, every, when} = raw;
+		const {name, run, every, when, ignore} = raw;
 		if (typeof name !== 'string' || !NAME_PATTERN.test(name))
 			errors.push(
 				`${entry}.name: required: lowercase letters, digits, - or _, starting with a letter`,
@@ -176,6 +201,8 @@ export function validateAutomations(value: unknown, prefix: string): string[] {
 						: `${entry}.when: [daily|weekdays|weekends|mon,tue,...] [HH:MM-HH:MM], such as "weekdays 09:00-17:00"`,
 				);
 		}
+
+		errors.push(...ignoreErrors(ignore, `${entry}.ignore`));
 	}
 
 	return errors;
@@ -196,5 +223,6 @@ export function parseAutomation(config: AutomationConfig): PartnerAutomation {
 						everySeconds,
 						window: config.when ? parseWindow(config.when) : null,
 					},
+		ignore: (config.ignore ?? []).map(pattern => new RegExp(pattern)),
 	};
 }

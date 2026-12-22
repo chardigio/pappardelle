@@ -3,8 +3,6 @@
 // TUI. One per repo runs them, whichever holds the lock; another waits.
 
 import {Buffer} from 'node:buffer';
-import {mkdir, rename, writeFile} from 'node:fs/promises';
-import path from 'node:path';
 import {
 	AutomationDelivery,
 	DELIVERY_POLL_MS,
@@ -12,19 +10,21 @@ import {
 	type PartnerKind,
 } from './automation-delivery.ts';
 import type {AutomationEvent} from './automation-events.ts';
+import {takeOverScriptGroups, type ScriptGroups} from './automation-groups.ts';
 import {
 	automationKey,
 	AutomationRunner,
 	MAX_OUTPUT_BYTES,
+	parseFailure,
+	parseLastRun,
 	type AutomationRunnerDeps,
-	type LastRuns,
 	type LongLivedRun,
 	type ScriptSpec,
 } from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
+import {openFileRecord} from './file-record.ts';
 import {createLogger} from './logger.ts';
 import {findPartnerAgent} from './partner-agents.ts';
-import {processStarted} from './process-tree.ts';
 import {
 	endGroup,
 	runProcess,
@@ -55,6 +55,7 @@ export type AutomationsChildDeps = {
 		| 'raise'
 		| 'dismiss'
 		| 'lastRuns'
+		| 'failures'
 		| 'runScheduled'
 		| 'startLongLived'
 	>;
@@ -63,6 +64,7 @@ export type AutomationsChildDeps = {
 		'raise' | 'dismiss' | 'requestStart' | 'partnerKind' | 'now'
 	>;
 	lastRunsFile: string;
+	failuresFile: string;
 	/** The process groups of the scripts running, for a child that took over after this one was killed. */
 	groupsFile: string;
 	emit: (event: AutomationEvent) => void;
@@ -79,93 +81,8 @@ export function partnerKind(
 	return agent.attach ? 'attached' : 'launched';
 }
 
-async function readRecord<T>(file: string): Promise<Record<string, T>> {
-	try {
-		return (await Bun.file(file).json()) as Record<string, T>;
-	} catch {
-		return {};
-	}
-}
-
-/** Writes a JSON file whole, one write at a time, the last one winning. */
-function recordWriter(file: string, what: string) {
-	let writing = Promise.resolve();
-	return async (content: unknown) => {
-		const text = JSON.stringify(content);
-		writing = writing
-			.then(async () => {
-				await mkdir(path.dirname(file), {recursive: true});
-				const staged = `${file}.${process.pid}`;
-				await writeFile(staged, text);
-				await rename(staged, file);
-			})
-			.catch((error: unknown) => {
-				log.warn(`Could not record ${what}`, error as Error);
-			});
-		return writing;
-	};
-}
-
-/** Last run times in one JSON file, written whole on each change. */
-export async function fileLastRuns(file: string): Promise<LastRuns> {
-	// None recorded yet, or unreadable: every automation runs at once.
-	let runs = await readRecord<number>(file);
-	const write = recordWriter(file, "the automations' last runs");
-	return {
-		get: key => runs[key],
-		set(key, at) {
-			runs = {...runs, [key]: at};
-			void write(runs);
-		},
-	};
-}
-
-/** The process groups of running scripts, by pid, with their leaders' start times. */
-export type ScriptGroups = {
-	started(pid: number): void;
-	ended(pid: number): void;
-};
-
-/**
- * Ends the script groups a child that was killed left running, so the
- * scripts don't run twice, then records the groups this child starts.
- */
-export async function takeOverScriptGroups(
-	file: string,
-): Promise<ScriptGroups> {
-	const left = await readRecord<string>(file);
-	await Promise.all(
-		Object.entries(left).map(async ([pid, started]) => {
-			// A pid given to another process since is left alone.
-			if ((await processStarted(Number(pid))) !== started) return;
-			log.warn(
-				`Ending automation script group ${pid}, left by a child that was killed`,
-			);
-			await endGroup(Number(pid));
-		}),
-	);
-
-	let groups: Record<string, string> = {};
-	const ended = new Set<number>();
-	const write = recordWriter(file, "the automations' script groups");
-	await write(groups);
-	return {
-		started(pid) {
-			void processStarted(pid).then(started => {
-				if (started === undefined || ended.has(pid)) return;
-				groups = {...groups, [pid]: started};
-				void write(groups);
-			});
-		},
-		ended(pid) {
-			ended.add(pid);
-			if (!(pid in groups)) return;
-			const {[pid]: _, ...rest} = groups;
-			groups = rest;
-			void write(groups);
-		},
-	};
-}
+const scriptKey = (spec: ScriptSpec) =>
+	automationKey(spec.partner, spec.automation.name);
 
 export async function runScheduledScript(
 	spec: ScriptSpec,
@@ -183,7 +100,7 @@ export async function runScheduledScript(
 		maxOutputBytes: RUN_OUTPUT_LIMIT_BYTES,
 		onStarted(started) {
 			pid = started;
-			groups.started(started);
+			groups.started(started, scriptKey(spec));
 		},
 	});
 	if (pid !== undefined) groups.ended(pid);
@@ -204,7 +121,7 @@ export function startLongLivedScript(
 	});
 	if (started.kind !== 'started') return started;
 	const child = started.process;
-	groups.started(child.pid);
+	groups.started(child.pid, scriptKey(spec));
 	const closing = new AbortController();
 	const readLines = async () => {
 		let partial = '';
@@ -229,10 +146,7 @@ export function startLongLivedScript(
 		for await (const chunk of textChunks(child.stderr, closing.signal)) {
 			tail = (tail + chunk).slice(-STDERR_TAIL_BYTES);
 			for (const line of chunk.split('\n'))
-				if (line.trim())
-					log.info(
-						`${automationKey(spec.partner, spec.automation.name)} stderr: ${line.trim()}`,
-					);
+				if (line.trim()) log.info(`${scriptKey(spec)} stderr: ${line.trim()}`);
 		}
 
 		return tail;
@@ -259,6 +173,7 @@ export function startLongLivedScript(
 			await child.exited;
 			// Something that left the group can still hold the pipes.
 			closing.abort();
+			await ended;
 		},
 	} satisfies LongLivedRun;
 }
@@ -305,13 +220,24 @@ export async function runAutomations(
 			dismiss: line => deps.emit({kind: 'dismiss', line}),
 		});
 		const groups = await takeOverScriptGroups(deps.groupsFile);
+		const lastRuns = await openFileRecord(
+			deps.lastRunsFile,
+			"the automations' last runs",
+			parseLastRun,
+		);
+		const failures = await openFileRecord(
+			deps.failuresFile,
+			"the automations' failures",
+			parseFailure,
+		);
 		const runner = new AutomationRunner({
 			...deps.runner,
 			runScheduled: async (spec, timeoutMs, signal) =>
 				runScheduledScript(spec, timeoutMs, signal, groups),
 			startLongLived: (spec, onLine) =>
 				startLongLivedScript(spec, onLine, groups),
-			lastRuns: await fileLastRuns(deps.lastRunsFile),
+			lastRuns,
+			failures,
 			output: output => delivery.enqueue(output),
 			raise: line => deps.emit({kind: 'raise', line}),
 			dismiss: line => deps.emit({kind: 'dismiss', line}),
@@ -333,6 +259,12 @@ export async function runAutomations(
 		} finally {
 			stopObserving();
 			await runner.stop();
+			// The child that takes the lock next reads them.
+			await Promise.all([
+				lastRuns.written(),
+				failures.written(),
+				groups.written(),
+			]);
 		}
 	} finally {
 		await lock.release();

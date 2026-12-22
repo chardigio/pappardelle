@@ -1155,6 +1155,7 @@ agents?: Record<string, {
 		run: string;
 		every?: string; // absent: long-lived
 		when?: string;
+		ignore?: string[]; // regular expressions
 	}[];
 }>;
 ```
@@ -1179,7 +1180,7 @@ Memory: Claude Code gives every session in a repo one auto memory folder, so a p
 
 With `workspace_aware_agents: true`, partners work with the MCP tools:
 
-- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs, its last exchange and its automations, with their schedule and when a scheduled one last started. Whether an automation is failing shows only in the TUI
+- `spaces_list` (`pappardelle spaces`) lists the partners under `partners`, apart from the spaces, with each one's role, status, whether it runs, its last exchange and its automations: their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing
 - Every space tool takes a partner's name as its key, such as `space_read`, `space_state`, `space_watch`, `space_answer` and `space_send`. For an attach partner they act on its session on its own tmux server under every backend, and never end it. A watch of every space includes the attach partners that run
 - `space_read` finds a partner's conversation by the session id in its status file, since the partners and the sous-chef share the main checkout's transcript folder
 - `space_open` with a partner's name starts a launched partner that isn't running, and files no issue. It never starts an attach partner. `space_close` refuses a partner
@@ -1199,6 +1200,7 @@ agents:
         run: scripts/new-prs.sh # sh -c, from the main repo root
         every: 5m # 10s to 24h
         when: weekdays 09:00-18:00 # optional: [daily|weekdays|weekends|mon,tue,...] [HH:MM-HH:MM]
+        ignore: ['^bot: ', '\bskip-review\b'] # optional: lines not to send
       - name: inbox
         run: tail -F ~/inbox.log # no every: long-lived
 ```
@@ -1211,7 +1213,10 @@ agents:
 - Delivery is at most once: output that was handed over and may not have arrived is not sent again, and output still queued when the TUI quits is lost
 - Automations run only while the TUI does, one set per repo however many TUIs are open. Quitting the TUI stops them, and their scripts with everything they started
 - Scripts run with `PAPPARDELLE_PARTNER`, `PAPPARDELLE_AUTOMATION` and `PAPPARDELLE_AUTOMATION_STATE_DIR`, a folder kept between runs (`~/.pappardelle/repos/<repo>/agents/<partner>/automations/<name>`) for what a script needs to remember, such as what it reported last. Pappardelle never deletes it
-- A failed run, or a long-lived automation that keeps ending, raises a notice (the count in the rail's header, listed under `e`) with its last stderr line; the next good run clears it. What a failed run printed on stdout is not sent
+- `PAPPARDELLE_AUTOMATION_FIRST_RUN=1` is set until a run has done well: a scheduled one that exits 0, a long-lived one that stays up for a minute. A script can take it to record what is there now and print nothing. A long-lived one stopped within its first minute gets it again. Pappardelle remembers it with a `.pappardelle-ran` file in the state folder, so deleting the folder starts over
+- `ignore:` is a list of JavaScript regular expressions. A line of output that matches one is not sent, and a run with no other lines sends nothing. Quote them in single quotes: YAML reads `"\b"` in double quotes as a backspace
+- A failed run, or a long-lived automation that keeps ending, raises a notice (the count in the rail's header, listed under `e`) with its last stderr line, and `spaces_list` says why it is failing; the next good run clears both, and so does editing or removing the automation while the TUI runs. `spaces_list` still says so after a TUI restart. What a failed run printed on stdout is not sent
+- `pappardelle partner dry-run <partner> <automation>` runs one from the config once, outside its `when:` too, and prints what would be sent without sending it. The script really runs, so what it does elsewhere happens, but it gets a copy of its state folder, so what it remembers there is unchanged. It runs with your shell's variables, not the TUI's. A long-lived one is stopped after 30 seconds, or `--for 5m`
 - Edits apply to a running TUI: an added automation starts, a removed one is stopped, a changed one is stopped and started again, and removing the partner stops all of its automations. A later config layer that sets a partner's `automations:` replaces the whole list. `partner_add` keeps the automations of the entry it replaces
 
 ## Terminal backend
@@ -1403,7 +1408,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - `pappardelle space get` reads a space's stored values. Scripts and hooks should use it rather than reading the database
 - The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
-- Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, `supervise.jsonl`, logs and config stay files
+- Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, what a repo's automations record (`automations.json`, `automation-failures.json`, `automation-groups.json`), `supervise.jsonl`, logs and config stay files
 - `PAPPARDELLE_STATE_DB` moves the database and `PAPPARDELLE_STATUS_SOCKET` moves the status daemon's socket. Both exist for tests
 
 ### Upgrading from state kept in files
