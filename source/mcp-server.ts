@@ -44,19 +44,11 @@ import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {onStateDbChange} from './state-db-watch.ts';
 import {childrenOf, parentOf} from './station.ts';
 import {prepareStateDb} from './state-prepare.ts';
-import {
-	commandFailedMessage,
-	processFailure,
-	runProcess,
-	startProcess,
-	textChunks,
-	writeStdin,
-} from './subprocess.ts';
-import {LineReader} from './line-socket.ts';
+import {commandFailedMessage, runProcess} from './subprocess.ts';
+import {keepChild} from './kept-child.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {callerFromEnv} from './supervise-log.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
-import {restartBackoff} from './restart-backoff.ts';
 import {decodeCursor} from './space-watch.ts';
 import {
 	DEFAULT_REPO_STATE_ROOT,
@@ -391,91 +383,41 @@ export type WakeLoop = {
 	stop: () => Promise<void>;
 };
 
-const WAKE_RESPAWN_MS = 5000;
-const WAKE_RESPAWN_MAX_MS = 60_000;
-
-type WakeChild = Bun.Subprocess<'pipe', 'pipe', 'ignore'>;
-
 /**
  * Runs `watch --wake` for as long as this server, starting it again when it
  * ends: the supervisor was told Pappardelle wakes it, so nothing else would
  * notice. Its stdin carries the supervisor's `space_watch` results, and
  * closes with this process; each line it prints is its baseline, which the
- * next one takes up from so news it held isn't lost. A result a child
- * refuses is not sent again: that child is exiting.
+ * next one takes up from so news it held isn't lost.
  */
 function startWake(): WakeLoop {
-	let child: WakeChild | null = null;
-	let stopped = false;
-	const backoff = restartBackoff({
-		initialMs: WAKE_RESPAWN_MS,
-		maxMs: WAKE_RESPAWN_MAX_MS,
-		resetAfterMs: WAKE_RESPAWN_MAX_MS,
-	});
 	let baseline: string | null = null;
-	// Results while no child runs, for the next one.
-	let waiting: string[] = [];
-	const follow = async (output: ReadableStream<Uint8Array>) => {
-		const reader = new LineReader();
-		try {
-			for await (const chunk of textChunks(output)) {
-				for (const line of reader.feed(chunk)) {
-					// Only a cursor may go to --since: anything else would fail
-					// every restart.
-					if (decodeCursor(line.trim())) baseline = line.trim();
-				}
-			}
-		} catch {
-			// A read that fails as the child dies ends like a close: its exit
-			// still schedules the restart.
-		}
-	};
-
-	const startAgain = (started: number, why: string) => {
-		if (stopped) return;
-		const wait = backoff.delay(Date.now() - started);
-		log.warn(`Wake-ups ${why}; starting them again in ${wait / 1000}s`);
-		setTimeout(() => {
-			if (!stopped) start();
-		}, wait).unref();
-	};
-
-	const start = () => {
-		const started = Date.now();
-		const launched = startProcess(
+	const loop = keepChild({
+		name: 'Wake-ups',
+		command: () => [
 			process.execPath,
-			cliArgv(['watch', '--wake', ...(baseline ? ['--since', baseline] : [])]),
-			{stdin: 'pipe', stdout: 'pipe'},
-		);
-		if (launched.kind !== 'started') {
-			startAgain(started, `could not start: ${processFailure(launched)}`);
-			return;
-		}
-
-		const next = launched.process;
-		child = next;
-		for (const line of waiting) void writeStdin(next.stdin, line);
-		waiting = [];
-		// Results that come once it has exited wait for the next one.
-		void next.exited.then(() => {
-			child = null;
-		});
-		void Promise.all([next.exited, follow(next.stdout)]).then(() => {
-			startAgain(started, `exited (${next.signalCode ?? next.exitCode})`);
-		});
-	};
-
-	start();
+			...cliArgv([
+				'watch',
+				'--wake',
+				...(baseline ? ['--since', baseline] : []),
+			]),
+		],
+		onLine(line) {
+			// Only a cursor may go to --since: anything else would fail every
+			// restart.
+			if (decodeCursor(line.trim())) baseline = line.trim();
+		},
+		// One left to finish its pass could send a note that the loop of the
+		// supervisor's next session sends too.
+		stopBy: 'kill',
+	});
 	return {
 		seen(stdout) {
 			const line = stdout.trim();
-			if (!line) return;
-			if (child) void writeStdin(child.stdin, `${line}\n`);
-			else waiting.push(`${line}\n`);
+			if (line) loop.write(line);
 		},
 		async stop() {
-			stopped = true;
-			child?.kill();
+			loop.stop();
 		},
 	};
 }

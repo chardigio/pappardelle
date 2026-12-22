@@ -4,6 +4,7 @@
 
 import {isEndedAgentState, type AgentStateReport} from './agent-state.ts';
 import {createLogger} from './logger.ts';
+import {unwrapped} from './pending-prompt.ts';
 import type {SendOutcome} from './schedule.ts';
 
 const log = createLogger('space-message');
@@ -57,6 +58,26 @@ export type SpaceMessageDeps = {
  */
 export function formatSpaceMessage(sender: string, text: string): string {
 	return `[from @${sender}] ${text} (reply to @${sender} with space_message)`;
+}
+
+/**
+ * Whether Pappardelle's own text may be typed into an agent's input box: it
+ * is idle, or holds exactly the text it last failed to submit, which `force`
+ * replaces. Anything a person added makes it their draft.
+ */
+export function deliverable(
+	report: AgentStateReport,
+	unsent: string | null,
+): {force: boolean} | null {
+	if (report.state === 'idle') return {force: false};
+	if (
+		report.state === 'draft' &&
+		unsent !== null &&
+		report.composer !== null &&
+		unwrapped(report.composer) === unwrapped(unsent)
+	)
+		return {force: true};
+	return null;
 }
 
 export async function deliverSpaceMessage(
