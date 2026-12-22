@@ -422,10 +422,12 @@ User input: "update homepage"
 ### Missing Config File
 
 ```
-Error: No .pappardelle.yml found at repository root.
+Error: No .pappardelle.yml found for this repo.
 
 Pappardelle requires a configuration file to operate.
-Please create .pappardelle.yml at: /path/to/repo/.pappardelle.yml
+
+Create .pappardelle.yml at: /path/to/repo/.pappardelle.yml
+Or set machine-wide defaults in: ~/.pappardelle/.pappardelle.yml
 
 See https://github.com/chardigio/pappardelle for the configuration schema.
 ```
@@ -652,9 +654,6 @@ The bash scripts will be updated to:
 ```bash
 # Load config
 CONFIG_PATH="$(git rev-parse --show-toplevel)/.pappardelle.yml"
-if [[ ! -f "$CONFIG_PATH" ]]; then
-    error "No .pappardelle.yml found at repository root"
-fi
 
 # Select profile based on input
 select_profile() {
@@ -1414,7 +1413,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
 - Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, what a repo's automations record (`automations.json`, `automation-failures.json`, `automation-groups.json`), `supervise.jsonl`, logs and config stay files
-- `PAPPARDELLE_STATE_DB` moves the database and `PAPPARDELLE_STATUS_SOCKET` moves the status daemon's socket. Both exist for tests
+- `PAPPARDELLE_STATE_DB` moves the database, `PAPPARDELLE_STATUS_SOCKET` the status daemon's socket and `PAPPARDELLE_TMUX_SOCKET` the inner tmux server's. They exist for tests. The repo's `.envrc` may set them as plain values, and an empty value means unset
 
 ### Upgrading from state kept in files
 

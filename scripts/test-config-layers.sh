@@ -230,6 +230,18 @@ assert_eq "agent_command" "codex" "$(jq -r '.agent_command' <<<"$RESOLVED")"
 assert_eq "init_cmd" "/init-workspace" "$(jq -r '.init_cmd' <<<"$RESOLVED")"
 assert_eq "workspace_aware" "true" "$(jq -r '.workspace_aware' <<<"$RESOLVED")"
 
+section "resolve-agent-config.sh needs one layer, not the project's"
+write_config_layers "" "" "version: 1
+initialization_command: /init-workspace"
+rm -f "$(layer_file project)" "$(layer_file local)"
+RESOLVED=$("$SCRIPT_DIR/resolve-agent-config.sh" \
+    --config "$(layer_file project)" \
+    --home-config "$(layer_file home)")
+assert_eq "home config alone" "/init-workspace" "$(jq -r '.init_cmd' <<<"$RESOLVED")"
+rm "$(layer_file home)"
+assert_eq "no config at all" "Error: No config file found: $(layer_file project)" \
+    "$("$SCRIPT_DIR/resolve-agent-config.sh" --config "$(layer_file project)" --home-config "$(layer_file home)" 2>&1 || true)"
+
 # ==========================================================================
 
 section "a layer whose top level is a scalar or a list fails, naming the file"

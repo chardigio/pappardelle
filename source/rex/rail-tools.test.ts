@@ -166,16 +166,23 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 		backendEnv: null,
 	};
 	let ticks = 0;
+	const printed: string[] = [];
 	const tools = rexRailTools({
 		client: fake.client,
-		place: {server: null, sessionId: null, blockId: selfRes.value.block_id},
+		place: {
+			server: '/run/rex-other.sock',
+			sessionId: null,
+			blockId: selfRes.value.block_id,
+		},
 		repo: () => 'demo',
 		tuiMarker: () => ({read: () => marker}),
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,
 		launchCommand: async () => 'pappardelle',
 		isTTY: false,
 		confirm: async () => false,
-		print() {},
+		print(line) {
+			printed.push(line);
+		},
 		now: () => new Date(1_700_000_000_000 + ticks * 100),
 		async sleep() {
 			ticks++;
@@ -200,6 +207,9 @@ test('rexRailTools.hardRestart closes space blocks and restarts every pappardell
 
 	// With --yes closes agent block and replaces the rail block.
 	expect(await tools.hardRestart!(true)).toEqual({kind: 'restarted'});
+	expect(printed.at(-1)).toBe(
+		'On the Rex server at /run/rex-other.sock, ending 2 agent/companion blocks and restarting 1 TUI',
+	);
 	const blocksAfter = await listBlocks(sessionId, fake.client);
 	expect(blocksAfter.ok).toBe(true);
 	if (!blocksAfter.ok) return;

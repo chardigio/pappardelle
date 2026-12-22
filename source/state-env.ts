@@ -13,7 +13,8 @@ import {defaultStateDbPath, statusSocketPath} from './state-db.ts';
 export const INNER_SOCKET = 'pappardelle_inner';
 
 export function readInnerSocket(env: NodeJS.ProcessEnv): string {
-	return env['PAPPARDELLE_TMUX_SOCKET'] ?? INNER_SOCKET;
+	// An empty value means unset, as for the variables below.
+	return env['PAPPARDELLE_TMUX_SOCKET'] || INNER_SOCKET;
 }
 
 export type StateSettings = {

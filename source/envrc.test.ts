@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {loadEnvrcIntoProcessEnv, parseEnvrc} from './envrc.ts';
+import {loadEnvrcIntoProcessEnv, loadRepoEnvrc, parseEnvrc} from './envrc.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 
 function makeTmpRepo(envrc: string | null): string {
@@ -67,6 +67,12 @@ test('parseEnvrc: preserves # inside quoted values', () => {
 	});
 });
 
+test('parseEnvrc: strips a trailing comment after a quoted value', () => {
+	expect(parseEnvrc('export FOO="/a # b/c.db" # moved')).toStrictEqual({
+		FOO: '/a # b/c.db',
+	});
+});
+
 test('parseEnvrc: tolerates leading whitespace on lines', () => {
 	expect(parseEnvrc('    export FOO=bar')).toStrictEqual({FOO: 'bar'});
 });
@@ -81,6 +87,23 @@ test('parseEnvrc: value containing = signs (e.g. base64 padding)', () => {
 	// strings) round-trip intact. Pinning this so a future regex tweak
 	// can't silently break it.
 	expect(parseEnvrc('export FOO=bar=baz==')).toStrictEqual({FOO: 'bar=baz=='});
+});
+
+test('parseEnvrc: skips a value only a shell can expand', () => {
+	for (const value of [
+		'$(op read op://dev/linear)',
+		'"$HOME/state.db"',
+		'${HOME}/state.db',
+		'`pwd`/state.db',
+		'~/state.db',
+	]) {
+		expect(parseEnvrc(`export FOO=${value}`)).toStrictEqual({});
+	}
+});
+
+test('parseEnvrc: keeps a $ the shell takes as written', () => {
+	expect(parseEnvrc("export FOO='pa$$word'")).toStrictEqual({FOO: 'pa$$word'});
+	expect(parseEnvrc('export FOO=price$')).toStrictEqual({FOO: 'price$'});
 });
 
 // ============================================================================
@@ -119,4 +142,32 @@ test('loadEnvrcIntoProcessEnv: skips unsupported direnv stdlib calls', async () 
 	const env: NodeJS.ProcessEnv = {};
 	await loadEnvrcIntoProcessEnv(repo, env);
 	expect(env['LINCTL_API_KEY']).toBe('lin_api_xyz');
+});
+
+test("loadRepoEnvrc: a worktree's .envrc wins, and the main checkout's fills the rest", async () => {
+	const repoRoot = makeTmpRepo('export BOTH=worktree');
+	const mainRoot = makeTmpRepo('export BOTH=main\nexport MAIN_ONLY=main');
+	const env: NodeJS.ProcessEnv = {};
+	await loadRepoEnvrc(
+		{
+			kind: 'checkout',
+			checkout: {repoName: path.basename(mainRoot), repoRoot, mainRoot},
+		},
+		env,
+	);
+	expect(env).toStrictEqual({BOTH: 'worktree', MAIN_ONLY: 'main'});
+});
+
+test("loadRepoEnvrc: a command run in another repo from inside a space doesn't get the space's .envrc", async () => {
+	const repoRoot = makeTmpRepo('export OWN=yes');
+	const mainRoot = makeTmpRepo('export LINCTL_API_KEY=other-repo');
+	const env: NodeJS.ProcessEnv = {};
+	await loadRepoEnvrc(
+		{
+			kind: 'checkout',
+			checkout: {repoName: path.basename(repoRoot), repoRoot, mainRoot},
+		},
+		env,
+	);
+	expect(env).toStrictEqual({OWN: 'yes'});
 });

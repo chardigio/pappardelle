@@ -315,7 +315,7 @@ test("launch-agent records the agent profile a space's agent session starts with
 	expect(launch().status).toBe(2);
 });
 
-test('check-config passes a valid or missing config and fails an invalid one with its errors', () => {
+test('check-config passes a config in any one layer and fails a missing or invalid one, saying why', () => {
 	const home = tempDir('papp-state-cli-');
 	const project = path.join(home, 'project');
 	fs.mkdirSync(project);
@@ -326,7 +326,18 @@ test('check-config passes a valid or missing config and fails an invalid one wit
 		);
 
 	const missing = check();
-	expect(missing.status, `stderr: ${missing.stderr}`).toBe(0);
+	expect(missing.status).toBe(1);
+	expect(missing.stderr).toContain('No .pappardelle.yml found for this repo');
+
+	const homeLayer = path.join(home, '.pappardelle', '.pappardelle.yml');
+	const localLayer = path.join(project, '.pappardelle.local.yml');
+	for (const layer of [homeLayer, localLayer]) {
+		fs.mkdirSync(path.dirname(layer), {recursive: true});
+		fs.writeFileSync(layer, 'version: 1\nprofiles: {}\n');
+		const alone = check();
+		expect(alone.status, `stderr: ${alone.stderr}`).toBe(0);
+		fs.rmSync(layer);
+	}
 
 	fs.writeFileSync(
 		path.join(project, '.pappardelle.yml'),
