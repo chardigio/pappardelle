@@ -15,13 +15,25 @@ const TEST_TIMEOUT_MS = 60_000;
 async function repoWithEnvrc(exported: Record<string, string> = {}) {
 	const root = tempDir('cli-envrc-');
 	const home = path.join(root, 'home');
+	const bin = path.join(root, 'bin');
 	const main = path.join(root, 'repo');
 	const worktree = path.join(root, 'STE-1');
 	fs.mkdirSync(home);
+	fs.mkdirSync(bin);
+	fs.writeFileSync(
+		path.join(bin, 'gh'),
+		`#!/bin/sh\necho '${JSON.stringify({
+			state: 'open',
+			number: 7,
+			head: {ref: 'feat', repo: {full_name: 'o/r'}},
+		})}'\n`,
+		{mode: 0o755},
+	);
 	fs.mkdirSync(main);
 	const git = (...args: string[]) =>
 		execFileSync('git', ['-C', main, ...args], {stdio: 'pipe'});
-	git('init', '--quiet');
+	git('init', '--quiet', '--initial-branch=trunk');
+	git('remote', 'add', 'origin', 'https://github.com/o/r.git');
 	fs.writeFileSync(
 		path.join(main, '.pappardelle.yml'),
 		'version: 1\nteam_prefix: STE\n',
@@ -56,35 +68,50 @@ async function repoWithEnvrc(exported: Record<string, string> = {}) {
 		main,
 		worktree,
 		daos,
-		env: {HOME: home},
+		env: {HOME: home, PATH: `${bin}:${process.env['PATH']}`},
 		defaultDb: path.join(home, '.pappardelle', 'state.db'),
 	};
 }
 
-for (const from of ['main', 'worktree'] as const) {
+for (const [from, branch] of [
+	['main', 'trunk'],
+	['worktree', 'STE-1'],
+] as const) {
 	test(
 		`each command run in the ${from === 'main' ? 'main checkout' : "space's worktree"} uses the state the .envrc names`,
 		async () => {
-			const {env, defaultDb, ...repo} = await repoWithEnvrc();
-			for (const argv of [
-				cli('space', 'list'),
+			const {env, defaultDb, daos, ...repo} = await repoWithEnvrc();
+			const runHere = async (argv: string[]) =>
+				run(argv, {cwd: repo[from], env});
+
+			const listed = await runHere(cli('space', 'list'));
+			expect(listed.stdout).toContain('STE-1');
+			const linked = await runHere(
 				cli('link-pr', 'https://github.com/o/r/pull/7'),
-				cli('restart', '--hard', '--yes'),
-				cli('mcp'),
+			);
+			expect(linked.code, linked.stderr).toBe(0);
+			expect(daos.spaceState.read(branch)?.prLinks).toHaveLength(1);
+
+			for (const [argv, code] of [
+				[cli('restart', '--hard', '--yes'), 0],
+				[cli('mcp'), 0],
+				// 1: the space has no agent running.
 				[
-					...internalEntryCommand('--internal-runtime', 'runtime-cli'),
-					'agent-live',
-					'--repo',
-					'repo',
-					'STE-1',
+					[
+						...internalEntryCommand('--internal-runtime', 'runtime-cli'),
+						'agent-live',
+						'--repo',
+						'repo',
+						'STE-1',
+					],
+					1,
 				],
-			]) {
-				const result = await run(argv, {cwd: repo[from], env});
-				const command = argv.join(' ');
-				expect(fs.existsSync(defaultDb), command).toBe(false);
-				if (command.includes('space list'))
-					expect(result.stdout).toContain('STE-1');
+			] as const) {
+				const result = await runHere([...argv]);
+				expect(result.code, `${argv.join(' ')}: ${result.stderr}`).toBe(code);
 			}
+
+			expect(fs.existsSync(defaultDb)).toBe(false);
 		},
 		TEST_TIMEOUT_MS,
 	);
@@ -120,7 +147,7 @@ test(
 		const {bin, servers} = stubRex();
 		const result = await run(cli('restart', '--hard', '--yes'), {
 			cwd: main,
-			env: {...env, PATH: `${bin}:${process.env['PATH']}`},
+			env: {...env, PATH: `${bin}:${env.PATH}`},
 		});
 		expect(servers()).toStrictEqual([server]);
 		expect(result.stdout).toContain(

@@ -239,7 +239,8 @@ async function waitForTuiMarker(
 			paneId,
 			'#{pane_dead}',
 		]);
-		if (pane.status !== 0 || pane.stdout.trim() === '1') {
+		// tmux answers for a pane that is gone too, with an empty line.
+		if (pane.status !== 0 || pane.stdout.trim() !== '0') {
 			return {status: 'exited'};
 		}
 

@@ -2,7 +2,12 @@
 // restarting across all `pappardelle-*` Rex sessions, listing rail panes, and
 // logging focus changes.
 
-import type {Failed, HostOutcome, RailTools} from '../backend-port.ts';
+import type {
+	Failed,
+	HostOutcome,
+	RailTools,
+	RestartOutcome,
+} from '../backend-port.ts';
 import {plural} from '../tui-sessions.ts';
 import type {TuiMarkerDao} from '../tui-marker.ts';
 import type {RestoredSpacesDao} from '../restored-spaces.ts';
@@ -118,7 +123,7 @@ async function restartOneRepoRail(
 	sessionId: string,
 	deps: RexRailToolsDeps,
 	options: {waitForReady: boolean},
-): Promise<{kind: 'restarted'} | Failed> {
+): Promise<RestartOutcome> {
 	const {client} = deps;
 	const prevMarker = deps.tuiMarker(repo).read();
 	const viewRes = await client.call<RexSessionView>('session.view', undefined, {

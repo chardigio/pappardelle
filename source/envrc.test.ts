@@ -149,8 +149,25 @@ test("loadRepoEnvrc: a worktree's .envrc wins, and the main checkout's fills the
 	const mainRoot = makeTmpRepo('export BOTH=main\nexport MAIN_ONLY=main');
 	const env: NodeJS.ProcessEnv = {};
 	await loadRepoEnvrc(
-		{kind: 'checkout', checkout: {repoName: 'app', repoRoot, mainRoot}},
+		{
+			kind: 'checkout',
+			checkout: {repoName: path.basename(mainRoot), repoRoot, mainRoot},
+		},
 		env,
 	);
 	expect(env).toStrictEqual({BOTH: 'worktree', MAIN_ONLY: 'main'});
+});
+
+test("loadRepoEnvrc: a command run in another repo from inside a space doesn't get the space's .envrc", async () => {
+	const repoRoot = makeTmpRepo('export OWN=yes');
+	const mainRoot = makeTmpRepo('export LINCTL_API_KEY=other-repo');
+	const env: NodeJS.ProcessEnv = {};
+	await loadRepoEnvrc(
+		{
+			kind: 'checkout',
+			checkout: {repoName: path.basename(repoRoot), repoRoot, mainRoot},
+		},
+		env,
+	);
+	expect(env).toStrictEqual({OWN: 'yes'});
 });
