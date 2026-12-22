@@ -7,6 +7,7 @@ import {
 } from '../components/help-rows.ts';
 import {formatVersionLine} from '../help-version-line.ts';
 import {
+	canPickCloseState,
 	closeLayout,
 	closeSpaceContent,
 	STATE_ROW_ONE_LINE_COLS,
@@ -75,6 +76,10 @@ function confirmHeight(
 	return VERTICAL_CHROME + confirmTextRows(props, inner, hint) + gaps;
 }
 
+function closeHint(picksState: boolean): string {
+	return picksState ? CLOSE_SPACE_HINT : CONFIRM_HINT;
+}
+
 function closeStateRows(inner: number): number {
 	return inner < STATE_ROW_ONE_LINE_COLS ? 2 : 1;
 }
@@ -86,26 +91,31 @@ export function dialogRowWidth(area: PopupSize): number {
 
 /**
  * How a Close Space dialog drawn in `area` lists its `children` child spaces
- * and spaces its sections. Counted as the popup is sized, for the state row
- * either way.
+ * and spaces its sections. `picksState` is whether it has an issue state row.
  */
 export function closeSpaceLayout(
 	content: ConfirmPopupProps,
 	children: number,
 	area: PopupSize,
+	picksState: boolean,
 ): CloseLayout {
 	return closeLayout(
-		area.height - closeControlRows(content, dialogRowWidth(area)),
+		area.height - closeControlRows(content, dialogRowWidth(area), picksState),
 		children,
+		picksState,
 	);
 }
 
 /** A Close Space dialog's rows besides its child list and blank rows. */
-function closeControlRows(content: ConfirmPopupProps, inner: number): number {
+function closeControlRows(
+	content: ConfirmPopupProps,
+	inner: number,
+	picksState: boolean,
+): number {
 	return (
 		VERTICAL_CHROME +
-		confirmTextRows(content, inner, CLOSE_SPACE_HINT) +
-		closeStateRows(inner)
+		confirmTextRows(content, inner, closeHint(picksState)) +
+		(picksState ? closeStateRows(inner) : 0)
 	);
 }
 
@@ -121,23 +131,31 @@ export function popupSize(spec: PopupSpec, client: ClientSize): PopupSize {
 		case 'close-space': {
 			const width = Math.min(CONFIRM_MAX_WIDTH, client.cols - 4);
 			const inner = width - HORIZONTAL_CHROME;
-			const {spaceName, childSpaces} = spec.props;
+			const {spaceName, childSpaces, tracker} = spec.props;
+			const picksState = canPickCloseState(tracker);
 			const content = closeSpaceContent(spaceName, childSpaces);
 			// One row for each child, then their margin.
 			const childRows = childSpaces.length > 0 ? childSpaces.length + 1 : 0;
-			// The tracker's ability to pick a state is only known inside the
-			// popup, so it is sized for the state row and its margin either way.
+			// The issue state row, then its margin.
+			const stateRows = picksState ? closeStateRows(inner) + 1 : 0;
 			const height =
-				confirmHeight(content, inner, CLOSE_SPACE_HINT) +
+				confirmHeight(content, inner, closeHint(picksState)) +
 				childRows +
-				closeStateRows(inner) +
-				1;
+				stateRows;
 			const size = clamp({width, height}, client);
-			const layout = closeSpaceLayout(content, childSpaces.length, size);
+			const layout = closeSpaceLayout(
+				content,
+				childSpaces.length,
+				size,
+				picksState,
+			);
 			// Without its blank rows, a list that fits whole leaves rows over.
 			return layout.gaps || layout.children.kind !== 'all'
 				? size
-				: {...size, height: closeControlRows(content, inner) + childRows};
+				: {
+						...size,
+						height: closeControlRows(content, inner, picksState) + childRows,
+					};
 		}
 
 		case 'help': {

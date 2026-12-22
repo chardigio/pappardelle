@@ -2,10 +2,10 @@ import {test, expect} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
+import {pickingTracker, plainTracker} from '../../test/helpers/trackers.ts';
 import {until} from '../../test/helpers/wait.ts';
 import CloseSpaceDialog from '../components/CloseSpaceDialog.tsx';
 import HelpOverlay from '../components/HelpOverlay.tsx';
-import type {IssueTrackerProvider} from '../providers/types.ts';
 import ConfirmDialog from '../components/ConfirmDialog.tsx';
 import type {ConfirmPopupProps} from './spec.ts';
 import {popupSize} from './size.ts';
@@ -61,12 +61,6 @@ for (const {cols, props} of cases) {
 		expect(size.height).toBe(view.lastFrame().split('\n').length);
 	});
 }
-
-const pickingTracker = {
-	listStates: async () => [],
-	setIssueState: async () => true,
-	closeIssue: async () => true,
-} as unknown as IssueTrackerProvider;
 
 const closePopups = [30, 80].flatMap(cols =>
 	[[], ['bd-2'], ['bd-2', 'bd-3', 'bd-4']].map(keys => ({
@@ -373,6 +367,61 @@ test("a Close Space popup writes each child's key and title on one row, a long t
 		'',
 	]);
 });
+
+const blankRow = /^║ +║$/;
+
+for (const [ability, tracker, hint] of [
+	['picks an issue state', pickingTracker, 'n/Esc cancel'],
+	['has no issue state to pick', plainTracker, 'n or Esc to cancel'],
+] as const) {
+	test(`a Close Space popup that ${ability} is as tall as its rows, and it lists no child only where none fits`, async () => {
+		for (const children of [0, 2, 9]) {
+			const childSpaces = Array.from({length: children}, (_, i) => ({
+				key: `kid-${i + 1}`,
+				title: null,
+			}));
+			const props = {
+				spaceName: 'bd-1',
+				currentIssue: null,
+				childSpaces,
+				tracker,
+			};
+			for (let clientRows = 14; clientRows <= 28; clientRows++) {
+				const at = `${children} children, ${clientRows} rows`;
+				const size = popupSize(
+					{kind: 'close-space', props},
+					{cols: 200, rows: clientRows},
+				);
+				const view = await render(
+					React.createElement(CloseSpaceDialog, {
+						...props,
+						area: size,
+						isFullHeight: true,
+						onConfirm: noop,
+						onCancel: noop,
+					}),
+					{width: size.width, height: size.height},
+				);
+				const rows = view.lastFrame().split('\n');
+				await view.unmount();
+				// The border, then the dialog's padding, then the hint.
+				expect(rows.at(-3), at).toContain(hint);
+				const listed = rows.filter(row => row.includes('kid-')).length;
+				const inside = rows.slice(2, -2);
+				// A child, its "+N more" and the list's margin take three rows.
+				if (children > 0 && listed === 0)
+					expect(
+						inside.filter(row => blankRow.test(row)).length,
+						`${at} lists no child`,
+					).toBeLessThan(3);
+				expect(
+					rows.some(row => row.includes('more')),
+					at,
+				).toBe(listed > 0 && listed < children);
+			}
+		}
+	});
+}
 
 test('the help popup is wide enough for a custom command with soft hyphens, which OpenTUI draws a cell each', async () => {
 	const customKeybindings = [

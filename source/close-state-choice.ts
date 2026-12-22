@@ -23,6 +23,19 @@ export const STATE_ROW_ONE_LINE_COLS = 40;
 /** A child space that closes with its parent; `title` is its issue's, when known. */
 export type ChildSpace = {key: string; title: string | null};
 
+export function canPickCloseState(
+	tracker: IssueTrackerProvider | null,
+): tracker is IssueTrackerProvider &
+	Required<
+		Pick<IssueTrackerProvider, 'listStates' | 'setIssueState' | 'closeIssue'>
+	> {
+	return (
+		typeof tracker?.listStates === 'function' &&
+		typeof tracker.setIssueState === 'function' &&
+		typeof tracker.closeIssue === 'function'
+	);
+}
+
 /** `childSpaces` are the child spaces that close with it. */
 export function closeSpaceContent(
 	spaceName: string,
@@ -55,11 +68,11 @@ export type ChildRows =
 /**
  * The child rows that fit in `available` rows. The question gives their
  * number either way, so the list gives way before the issue state, the note
- * and the keys do.
+ * and the keys do, and a count with no child above it is left out.
  */
 export function closeChildRows(available: number, children: number): ChildRows {
 	if (children <= available) return {kind: 'all'};
-	if (available < 1) return {kind: 'none'};
+	if (available < 2) return {kind: 'none'};
 	const shown = available - 1;
 	return {kind: 'some', shown, more: children - shown};
 }
@@ -71,8 +84,10 @@ export function closeChildRows(available: number, children: number): ChildRows {
  */
 export type CloseLayout = {children: ChildRows; gaps: boolean};
 
-// Under the title, the question, the issue state and the note.
-const SECTION_GAPS = 4;
+// Under the title, the question and the note, and under the issue state where
+// the dialog has one.
+const SECTION_GAPS = 3;
+const STATE_GAP = 1;
 
 /**
  * The layout that fits in `available` rows besides the dialog's text. With a
@@ -81,9 +96,14 @@ const SECTION_GAPS = 4;
  * list stays whenever it shows, or the issue state reads as one more child. A
  * dialog that lists none is spaced as a lone space's.
  */
-export function closeLayout(available: number, children: number): CloseLayout {
+export function closeLayout(
+	available: number,
+	children: number,
+	picksState: boolean,
+): CloseLayout {
 	if (children === 0) return {children: {kind: 'all'}, gaps: true};
-	const spaced = closeChildRows(available - SECTION_GAPS - 1, children);
+	const gaps = SECTION_GAPS + (picksState ? STATE_GAP : 0);
+	const spaced = closeChildRows(available - gaps - 1, children);
 	if (spaced.kind !== 'none') return {children: spaced, gaps: true};
 	const tight = closeChildRows(available - 1, children);
 	return {children: tight, gaps: tight.kind === 'none'};

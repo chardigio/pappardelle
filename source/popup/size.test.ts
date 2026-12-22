@@ -6,7 +6,7 @@ import {
 } from '../components/help-rows.ts';
 import {closeSpaceContent} from '../close-state-choice.ts';
 import {wrappedLineCount, POPUP_WIDTH_METHOD} from '../text-measure.ts';
-import {plainTracker} from '../../test/helpers/trackers.ts';
+import {pickingTracker, plainTracker} from '../../test/helpers/trackers.ts';
 import {closeSpaceLayout, popupSize} from './size.ts';
 
 const client = {cols: 200, rows: 50};
@@ -127,7 +127,7 @@ test('a close-space popup leaves room for the state row', () => {
 				spaceName: 'bd-a1b2',
 				currentIssue: null,
 				childSpaces: [],
-				tracker: plainTracker,
+				tracker: pickingTracker,
 			},
 		},
 		client,
@@ -135,6 +135,23 @@ test('a close-space popup leaves room for the state row', () => {
 
 	// The confirm above, plus the state row and its margin.
 	expect(size).toStrictEqual({width: 72, height: 13});
+});
+
+test('a close-space popup has no room for a state row a tracker cannot fill', () => {
+	const size = popupSize(
+		{
+			kind: 'close-space',
+			props: {
+				spaceName: 'STA-12',
+				currentIssue: null,
+				childSpaces: [],
+				tracker: plainTracker,
+			},
+		},
+		client,
+	);
+
+	expect(size).toStrictEqual({width: 72, height: 11});
 });
 
 // A child's row never wraps, so a title longer than the popup adds no row.
@@ -145,7 +162,7 @@ test('a close-space popup grows a row for each child, whatever its title, and on
 			props: {
 				spaceName: 'bd-a1b2',
 				currentIssue: null,
-				tracker: plainTracker,
+				tracker: pickingTracker,
 				childSpaces: [
 					{key: 'bd-c3d4', title: 'Export invoices '.repeat(12)},
 					{key: 'bd-e5f6', title: null},
@@ -178,7 +195,7 @@ const twelveChildren = closeSpaceContent(
 // blank row and lists fewer children.
 test('a Close Space dialog too short for every child keeps its blank rows and lists fewer children', () => {
 	const layout = (height: number) =>
-		closeSpaceLayout(twelveChildren, 12, {width: 72, height});
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height}, true);
 	expect([22, 23, 24, 25].map(height => layout(height))).toStrictEqual(
 		[7, 8, 9, 10].map(shown => ({
 			children: {kind: 'some', shown, more: 12 - shown},
@@ -191,7 +208,7 @@ test('a Close Space dialog too short for every child keeps its blank rows and li
 			props: {
 				spaceName: 'qa-big',
 				currentIssue: null,
-				tracker: plainTracker,
+				tracker: pickingTracker,
 				childSpaces: Array.from({length: 12}, (_, i) => ({
 					key: `qa-m${i + 1}`,
 					title: null,
@@ -208,17 +225,21 @@ test('a Close Space dialog too short for every child keeps its blank rows and li
 
 test('a Close Space dialog with no room for a child row besides its blank rows gives them all up, but the one under the list, and one with no list is spaced as without children', () => {
 	expect(
-		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 14}),
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 14}, true),
 	).toStrictEqual({children: {kind: 'some', shown: 3, more: 9}, gaps: false});
 	expect(
-		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 10}),
+		closeSpaceLayout(twelveChildren, 12, {width: 72, height: 10}, true),
 	).toStrictEqual({children: {kind: 'none'}, gaps: true});
 	const lone = closeSpaceContent('qa-big', []);
-	expect(closeSpaceLayout(lone, 0, {width: 72, height: 13})).toStrictEqual({
+	expect(
+		closeSpaceLayout(lone, 0, {width: 72, height: 13}, true),
+	).toStrictEqual({
 		children: {kind: 'all'},
 		gaps: true,
 	});
-	expect(closeSpaceLayout(lone, 0, {width: 72, height: 12})).toStrictEqual({
+	expect(
+		closeSpaceLayout(lone, 0, {width: 72, height: 12}, true),
+	).toStrictEqual({
 		children: {kind: 'all'},
 		gaps: true,
 	});
@@ -233,7 +254,7 @@ test('a Close Space popup too short for its blank rows is as tall as the rows it
 			props: {
 				spaceName: 'qa-solo',
 				currentIssue: null,
-				tracker: plainTracker,
+				tracker: pickingTracker,
 				childSpaces: [{key: 'qa-s1', title: 'Child one'}],
 			},
 		},

@@ -5,6 +5,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {
 	buildStateChoices,
+	canPickCloseState,
 	choiceKey,
 	choiceLabel,
 	closeChildRow,
@@ -29,19 +30,6 @@ import {maybeStripSkinTones, useTmuxSkinToneWide} from '../tmux-skin-tone.ts';
 import ConfirmDialog from './ConfirmDialog.tsx';
 import Gap from './Gap.tsx';
 import {useWidthMethod} from './use-width-method.ts';
-
-export function canPickCloseState(
-	tracker: IssueTrackerProvider | null,
-): tracker is IssueTrackerProvider &
-	Required<
-		Pick<IssueTrackerProvider, 'listStates' | 'setIssueState' | 'closeIssue'>
-	> {
-	return (
-		typeof tracker?.listStates === 'function' &&
-		typeof tracker.setIssueState === 'function' &&
-		typeof tracker.closeIssue === 'function'
-	);
-}
 
 /**
  * Loaded by the dialog itself rather than passed in: inside a tmux popup the
@@ -135,7 +123,7 @@ export default function CloseSpaceDialog({
 	});
 
 	const content = closeSpaceContent(spaceName, childSpaces);
-	const layout = closeSpaceLayout(content, childSpaces.length, area);
+	const layout = closeSpaceLayout(content, childSpaces.length, area, pickable);
 	const rows = layout.children;
 	const widthMethod = useWidthMethod();
 	const skinToneWide = useTmuxSkinToneWide();

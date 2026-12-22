@@ -247,8 +247,12 @@ import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
 import {
 	BOX_FRAME_ROWS,
+	NATIVE_CHROME_ROWS,
+	STATUS_ROWS,
 	agentCountLabel,
 	agentWindow,
+	firstSpaceLines,
+	optionalRowFits,
 	railWindow,
 	spaceCountLabel,
 } from './list-view-sizing.ts';
@@ -426,7 +430,6 @@ export default function App({
 		spaces,
 		setSpaces,
 		selectedIndex,
-		moveSelection,
 		selectSpace,
 		selectWhenListed,
 		current: currentSelection,
@@ -2237,7 +2240,7 @@ export default function App({
 		}
 
 		const rail = railNow();
-		if (rail && rail.rows.length > 0) {
+		if (rail) {
 			const {rows, cursor} = rail;
 			const step =
 				event.name === 'up' || input === 'k'
@@ -2253,11 +2256,7 @@ export default function App({
 		}
 
 		// Non-overridable built-in shortcuts
-		if (event.name === 'up' || input === 'k') {
-			moveSelection(-1);
-		} else if (event.name === 'down' || input === 'j') {
-			moveSelection(1);
-		} else if (isFocusAgentKey(event)) {
+		if (isFocusAgentKey(event)) {
 			handleFocusAgent();
 		} else if (input === 'n') {
 			promptDialogOpening.current = true;
@@ -3668,34 +3667,11 @@ export default function App({
 	// The agent rows, with the partner agents' children under them.
 	const agentRowCount = split.agents.length;
 	const agentCount = spaces.filter(space => isAgentSpace(space)).length;
-	const agentsDivider = nativeBorders && !isMerged;
 	const paneRows = paneDimensions.rows;
 	const spaceHeights = split.spaces.map(row => ({
 		height: railRowHeight(row, linesPerItem),
 		isSpace: isSpaceRow(row),
 	}));
-	const agentsShown = agentWindow({
-		rows: agentRowCount,
-		agents: split.agents.filter(
-			row => isSpaceRow(row) && isAgentSpace(row.space),
-		).length,
-		cursorRow: allCursor,
-		railLines: spaceHeights.reduce((sum, row) => sum + row.height, 0),
-		paneRows,
-		bannerHeight,
-		// Rex: the repo title row, the rail divider and the agents divider.
-		chromeRows: nativeBorders ? (agentsDivider ? 3 : 2) : 2 * BOX_FRAME_ROWS,
-	});
-	const agentsLabel = agentCountLabel(agentCount, agentsShown, agentRowCount);
-	const agentRowElements = () =>
-		split.agents
-			.slice(
-				agentsShown.scrollOffset,
-				agentsShown.scrollOffset + agentsShown.visibleCount,
-			)
-			.map((row, index) =>
-				renderRow(row, agentsShown.scrollOffset + index === allCursor),
-			);
 	const nativeDiagnosticsBadge = nativeBorders
 		? [
 				isStandalone ? 'Standalone' : '',
@@ -3709,6 +3685,44 @@ export default function App({
 				.filter(Boolean)
 				.join(' · ')
 		: '';
+	const statusShown = nativeBorders
+		? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
+		: !stackedLayout || isSearching || headerMessage !== '';
+	// A message or error count takes a short rail's row before the divider does.
+	const agentsDivider =
+		nativeBorders &&
+		!isMerged &&
+		optionalRowFits(
+			paneRows,
+			bannerHeight,
+			NATIVE_CHROME_ROWS + agentCount + (statusShown ? STATUS_ROWS : 0),
+			firstSpaceLines(spaceHeights, linesPerItem),
+			0,
+		);
+	const chromeRows = nativeBorders
+		? NATIVE_CHROME_ROWS + (agentsDivider ? 1 : 0)
+		: 2 * BOX_FRAME_ROWS;
+	const agentsShown = agentWindow({
+		rows: agentRowCount,
+		agents: split.agents.filter(
+			row => isSpaceRow(row) && isAgentSpace(row.space),
+		).length,
+		cursorRow: allCursor,
+		railLines: spaceHeights.reduce((sum, row) => sum + row.height, 0),
+		paneRows,
+		bannerHeight,
+		chromeRows,
+	});
+	const agentsLabel = agentCountLabel(agentCount, agentsShown, agentRowCount);
+	const agentRowElements = () =>
+		split.agents
+			.slice(
+				agentsShown.scrollOffset,
+				agentsShown.scrollOffset + agentsShown.visibleCount,
+			)
+			.map((row, index) =>
+				renderRow(row, agentsShown.scrollOffset + index === allCursor),
+			);
 	const listCursor = allCursor - agentRowCount;
 	const {statusFits, listRows, scrollOffset, visibleCount} = railWindow({
 		merged: isMerged,
@@ -3716,18 +3730,10 @@ export default function App({
 		cursorRow: listCursor,
 		paneRows,
 		bannerHeight,
-		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
-		agentRows:
-			agentsShown.visibleCount +
-			(nativeBorders && !isMerged ? 1 : 0) +
-			(nativeBorders ? 1 : 0) +
-			(agentsDivider ? 1 : 0),
+		agentRows: agentsShown.visibleCount + (nativeBorders ? chromeRows : 0),
 		linesPerItem,
-		// Rex's merged list has the repo title row and the rail divider above it.
-		frameRows: nativeBorders ? (isMerged ? 2 : 0) : undefined,
-		statusShown: nativeBorders
-			? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
-			: !stackedLayout || isSearching || headerMessage !== '',
+		frameRows: nativeBorders ? (isMerged ? NATIVE_CHROME_ROWS : 0) : undefined,
+		statusShown,
 	});
 	const visibleRows = split.spaces.slice(
 		scrollOffset,
@@ -4027,7 +4033,10 @@ export default function App({
 						isActive={isRailFocused}
 					/>
 				)}
-				{!isMerged && agentRowElements()}
+				{/* The body gives up its rows before the agents do. */}
+				<box flexDirection="column" flexShrink={0}>
+					{!isMerged && agentRowElements()}
+				</box>
 				<RailDivider
 					title="rail"
 					trailing={dividerTrailing}
