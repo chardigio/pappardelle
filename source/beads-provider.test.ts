@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {test, expect} from 'bun:test';
-import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
+import {exited, NOT_FOUND, TIMED_OUT} from '../test/helpers/process-outcome.ts';
 import type {ProcessOutcome} from './subprocess.ts';
 import {
 	BeadsProvider,
@@ -1029,6 +1029,16 @@ test('getIssueLineage reports an issue bd has none of, after one attempt', async
 		kind: 'not-found',
 	});
 	expect(calls.length).toBe(1);
+});
+
+test('getIssueLineage does not wait for bd again after a timeout, and getIssue does', async () => {
+	const {provider, calls} = providerReturning(TIMED_OUT);
+	expect(await provider.getIssueLineage('pappardelle-jijn')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(calls.length).toBe(1);
+	await provider.getIssue('pappardelle-jijn');
+	expect(calls.length).toBe(1 + MAX_RETRIES);
 });
 
 test('getIssueLineage is unavailable without bd, after one attempt', async () => {

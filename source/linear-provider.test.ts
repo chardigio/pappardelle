@@ -1,5 +1,5 @@
 import {test, expect} from 'bun:test';
-import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
+import {exited, NOT_FOUND, TIMED_OUT} from '../test/helpers/process-outcome.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
@@ -1075,6 +1075,25 @@ test('getIssueLineage is unavailable when linctl keeps failing', async () => {
 		kind: 'unavailable',
 	});
 	expect(callCount).toBe(MAX_RETRIES);
+});
+
+test('getIssueLineage does not wait for linctl again after a timeout, and getIssue does', async () => {
+	let callCount = 0;
+	const provider = new LinearProvider(
+		async () => {
+			callCount++;
+			return TIMED_OUT;
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('STA-700')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(1);
+	await provider.getIssue('STA-700');
+	expect(callCount).toBe(1 + MAX_RETRIES);
 });
 
 test('getIssueLineage is unavailable without linctl, after one attempt', async () => {

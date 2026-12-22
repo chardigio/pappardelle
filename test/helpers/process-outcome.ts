@@ -8,6 +8,13 @@ export function exited(code: number, stderr = '', stdout = ''): ProcessOutcome {
 
 export const NOT_FOUND: ProcessOutcome = {kind: 'not-found'};
 
+export const TIMED_OUT: ProcessOutcome = {
+	kind: 'timed-out',
+	timeoutMs: 1,
+	stdout: '',
+	stderr: '',
+};
+
 /** tmux refusing a command, as a `tmux` process answers it. */
 export function tmuxRefused(stderr = ''): TmuxResult {
 	return tmuxResult(exited(1, stderr));

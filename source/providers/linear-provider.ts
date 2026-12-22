@@ -1,13 +1,19 @@
 // Linear issue tracker provider — wraps linctl CLI
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {
+	isTimeout,
+	runProcess,
+	stdoutOf,
+	type ProcessOutcome,
+} from '../subprocess.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
+	OnTimeout,
 	TrackerIssue,
 	TrackerProviderName,
 	TrackerWrite,
@@ -148,6 +154,7 @@ export class LinearProvider implements IssueTrackerProvider {
 	 */
 	private async readIssue(
 		issueKey: string,
+		onTimeout: OnTimeout,
 		missingWarning: string,
 	): Promise<Record<string, unknown> | undefined> {
 		for (let attempt = 1; ; attempt++) {
@@ -162,6 +169,7 @@ export class LinearProvider implements IssueTrackerProvider {
 					: (JSON.parse(output) as Record<string, unknown>);
 			} catch (err) {
 				if (attempt === MAX_RETRIES) throw err;
+				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
 				log.debug(
 					`linctl issue get ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
 				);
@@ -190,6 +198,7 @@ export class LinearProvider implements IssueTrackerProvider {
 		try {
 			const raw = await this.readIssue(
 				issueKey,
+				'retry',
 				'linctl binary not found on PATH — Linear issue fetching disabled. Install linctl or check your PATH.',
 			);
 			if (raw) {
@@ -214,6 +223,7 @@ export class LinearProvider implements IssueTrackerProvider {
 		try {
 			const raw = await this.readIssue(
 				issueKey,
+				'give-up',
 				'linctl binary not found on PATH — Linear lineage reading disabled. Install linctl or check your PATH.',
 			);
 			if (!raw) return {kind: 'unavailable'};

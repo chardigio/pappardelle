@@ -1,7 +1,12 @@
 // Jira issue tracker provider — wraps acli (Atlassian CLI)
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {
+	isTimeout,
+	runProcess,
+	stdoutOf,
+	type ProcessOutcome,
+} from '../subprocess.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
@@ -9,6 +14,7 @@ import type {
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
+	OnTimeout,
 	TrackerIssue,
 	TrackerProviderName,
 	TrackerWrite,
@@ -275,6 +281,7 @@ export class JiraProvider implements IssueTrackerProvider {
 	private async viewWorkItem(
 		issueKey: string,
 		fields: string,
+		onTimeout: OnTimeout,
 		missingWarning: string,
 	): Promise<Record<string, unknown> | undefined> {
 		const args = [
@@ -299,6 +306,7 @@ export class JiraProvider implements IssueTrackerProvider {
 				);
 			} catch (err) {
 				if (attempt === MAX_RETRIES) throw err;
+				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
 				log.debug(
 					`View Jira issue ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
 				);
@@ -328,6 +336,7 @@ export class JiraProvider implements IssueTrackerProvider {
 			const raw = await this.viewWorkItem(
 				issueKey,
 				ACLI_VIEW_FIELDS,
+				'retry',
 				'acli binary not found on PATH — Jira issue fetching disabled. Install acli or check your PATH.',
 			);
 			if (raw) {
@@ -351,6 +360,7 @@ export class JiraProvider implements IssueTrackerProvider {
 			const raw = await this.viewWorkItem(
 				issueKey,
 				ACLI_LINEAGE_FIELDS,
+				'give-up',
 				'acli binary not found on PATH — Jira lineage reading disabled. Install acli or check your PATH.',
 			);
 			if (!raw) return {kind: 'unavailable'};
