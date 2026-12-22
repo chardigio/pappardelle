@@ -738,6 +738,17 @@ test('resolveSpaceKey reads @KEY, the way messages name a space, as the key', ()
 	expect(resolveSpaceKey('@sous-chef', 'STA', 'linear', [])).toBe('main');
 });
 
+test('resolveSpaceKey reads a Linear issue URL as its key', () => {
+	expect(
+		resolveSpaceKey(
+			'https://linear.app/acme/issue/STA-696/slug',
+			'STA',
+			'linear',
+			[],
+		),
+	).toBe('STA-696');
+});
+
 test('resolveSpaceKey keeps a key outside the tracker grammar as typed', () => {
 	expect(resolveSpaceKey(' pappardelle-tqq ', 'STA', 'linear', [])).toBe(
 		'pappardelle-tqq',

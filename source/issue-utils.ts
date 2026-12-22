@@ -55,8 +55,12 @@ const LINEAR_URL_ISSUE_KEY =
 const IDOW_LINEAR_URL_ISSUE_KEY =
 	/^https:\/\/linear\.app\/.*\/issue\/([A-Z][A-Z0-9]*-\d+)/;
 
+function linearUrlIssueKey(input: string): string | null {
+	return input.match(IDOW_LINEAR_URL_ISSUE_KEY)?.[1] ?? null;
+}
+
 export function isLinearIssueUrl(input: string): boolean {
-	return IDOW_LINEAR_URL_ISSUE_KEY.test(input);
+	return linearUrlIssueKey(input) !== null;
 }
 
 /**
@@ -79,6 +83,7 @@ export function issueKeyTeamPrefix(input: string): string | null {
  *   - Bare numbers: '400' -> 'STA-400' (uses teamPrefix)
  *   - Lowercase keys: 'sta-123' -> 'STA-123'
  *   - Mixed case: 'Sta-456' -> 'STA-456'
+ *   - Linear issue URLs, when Linear is the tracker
  * Returns null if input is not a valid issue identifier
  *
  * `provider` selects the key grammar. Beads IDs fold to lowercase rather than
@@ -114,8 +119,7 @@ export function normalizeIssueIdentifier(
 		return trimmed.toUpperCase();
 	}
 
-	// Not an issue identifier
-	return null;
+	return provider === 'linear' ? linearUrlIssueKey(input) : null;
 }
 
 /** A space key without the `@` that messages and prompts write it with. */
