@@ -755,7 +755,7 @@ test('createComment gives up immediately when bd is missing', async () => {
 
 // Misc surface
 
-test('openIssue popup is pinned to the main repo root', () => {
+test('the issue popup is pinned to the main repo root', () => {
 	// A popup launched from a worktree pane would otherwise read that worktree's
 	// checked-out .beads/ copy instead of the database the rail is showing.
 	const argv = buildIssuePopupArgv(REPO_ROOT, 'bd-a1b2');

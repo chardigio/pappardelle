@@ -3,6 +3,7 @@ import type {Store} from 'jotai/vanilla';
 import {createContext, useContext, type ReactNode} from 'react';
 import type {ConfigRepository} from './config-repository.ts';
 import type {ErrorLog} from './logger.ts';
+import type {PopupLayer} from './popup/host.ts';
 import type {Providers} from './providers/index.ts';
 import type {Checkout} from './space-target.ts';
 import type {IssueReads} from './tracker.ts';
@@ -19,6 +20,7 @@ export type TuiServices = {
 	issues: IssueReads;
 	/** What the rail's error count and list show. */
 	errors: ErrorLog;
+	popups: PopupLayer;
 };
 
 const ServicesContext = createContext<TuiServices | null>(null);

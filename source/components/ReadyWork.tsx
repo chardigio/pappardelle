@@ -10,7 +10,9 @@ import {useWidthMethod} from './use-width-method.ts';
 import {maybeStripSkinTones, useTmuxSkinToneWide} from '../tmux-skin-tone.ts';
 import {focusFrame} from '../profile-picker.ts';
 import {openIssueForKey} from '../open-issue.ts';
+import {viewIssue} from '../popup/issue-viewer.ts';
 import type {IssueTrackerProvider, TrackerIssue} from '../providers/types.ts';
+import {useTuiServices} from '../tui-services.tsx';
 import {
 	INPUT_INDEX,
 	canCloseHighlightedRow,
@@ -47,6 +49,7 @@ export function useReadyWork(
 	isActive: boolean,
 	popupAvailable: boolean,
 ): ReadyWork {
+	const services = useTuiServices();
 	const [issues, setIssues] = useState<TrackerIssue[]>([]);
 	// Resolved up front so trackers without a ready query never flash a loading
 	// row on their way to rendering nothing.
@@ -122,11 +125,15 @@ export function useReadyWork(
 		if (openKeyActive && input === OPEN_KEY) {
 			// Read-only, so the cursor stays where it is: the popup is a detour
 			// on the way to picking this row up, not a replacement for it.
-			void openIssueForKey(issue.identifier, {tracker, popupAvailable}).then(
-				result => {
-					setErrorMessage(result.ok ? null : result.message);
+			void openIssueForKey(issue.identifier, {
+				tracker,
+				popupAvailable,
+				showIssue(shown) {
+					viewIssue(services, shown);
 				},
-			);
+			}).then(result => {
+				setErrorMessage(result.ok ? null : result.message);
+			});
 		}
 	});
 

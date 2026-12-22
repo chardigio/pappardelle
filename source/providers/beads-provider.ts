@@ -13,7 +13,6 @@ import {
 	succeeded,
 	type ProcessOutcome,
 } from '../subprocess.ts';
-import {viewIssue} from '../popup/issue-viewer.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
@@ -498,7 +497,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 	/**
 	 * Beads issues are local — there is nothing to open in a browser. The rail's
-	 * `o` key goes through `openIssue()` instead; this stays empty so any caller
+	 * `o` key goes through `issuePopup()` instead; this stays empty so any caller
 	 * that still reaches for a URL degrades to "no link" rather than launching a
 	 * browser at a bogus address.
 	 */
@@ -506,8 +505,11 @@ export class BeadsProvider implements IssueTrackerProvider {
 		return '';
 	}
 
-	openIssue(issueKey: string): void {
-		viewIssue(buildIssuePopupArgv(this.resolveCwd(), issueKey), issueKey);
+	issuePopup(issueKey: string): {argv: string[]; title: string} {
+		return {
+			argv: buildIssuePopupArgv(this.resolveCwd(), issueKey),
+			title: issueKey,
+		};
 	}
 
 	async searchAssignedIssues(

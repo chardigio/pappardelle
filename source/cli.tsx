@@ -1492,6 +1492,7 @@ async function main(): Promise<number> {
 			providers,
 			issues,
 			errors: errorLog,
+			popups: {host: layout?.popup ?? null, shown: new Set()},
 		},
 		onFailedViewClose(renderer) {
 			void quitTui(renderer, layout, statusReporter);

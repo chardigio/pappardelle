@@ -7,6 +7,25 @@ import type {SpaceStateDao} from '../../source/space-state.ts';
 import type {Checkout} from '../../source/space-target.ts';
 import {IssueReads} from '../../source/tracker.ts';
 import type {TuiServices} from '../../source/tui-services.tsx';
+import {fixedConfig} from './memory-config-source.ts';
+
+/** Services with no config, for a component that asks for them without reading more. */
+export function memoryTuiServices(
+	providers: Providers = createProviders({}),
+): TuiServices {
+	return {
+		store: createStore(),
+		config: fixedConfig(),
+		checkout: {repoName: 'repo', repoRoot: '/project', mainRoot: '/project'},
+		providers,
+		issues: new IssueReads(providers.tracker, {
+			read() {},
+			async write() {},
+		} as unknown as SpaceStateDao),
+		errors: errorLog,
+		popups: {host: null, shown: new Set()},
+	};
+}
 
 /**
  * The TUI's services over the config files of `checkout`, read once, with
@@ -28,5 +47,6 @@ export async function fileTuiServices(
 		providers,
 		issues: new IssueReads(providers.tracker, titles),
 		errors: errorLog,
+		popups: {host: null, shown: new Set()},
 	};
 }

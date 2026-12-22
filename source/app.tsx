@@ -81,9 +81,9 @@ import {
 	closeShownPopups,
 	openPopup,
 	runCommandPopup,
-	setActivePopupHost,
 	type PopupHandlers,
 } from './popup/host.ts';
+import {viewIssue} from './popup/issue-viewer.ts';
 import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
@@ -383,13 +383,15 @@ export default function App({
 	updateCheckPromise,
 	statusReporter,
 }: AppProps) {
+	const services = useTuiServices();
 	const {
 		config: repository,
 		checkout,
 		providers,
 		issues,
 		errors,
-	} = useTuiServices();
+		popups,
+	} = services;
 	const {
 		registry,
 		claudeStatus,
@@ -1029,13 +1031,6 @@ export default function App({
 	const shownSpaceRef = useRef<string | null>(null);
 
 	useEffect(() => {
-		setActivePopupHost(layout?.popup ?? null);
-		return () => {
-			setActivePopupHost(null);
-		};
-	}, [layout]);
-
-	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
 		const dbPath = stateDbPath();
@@ -1114,10 +1109,10 @@ export default function App({
 
 		quitOnCtrlC(renderer, quit);
 		quitOnSignals(() => {
-			closeShownPopups();
+			closeShownPopups(popups);
 			quit();
 		});
-	}, [renderer, layout, statusReporter]);
+	}, [renderer, layout, statusReporter, popups]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
 	if (dialogRequest.current.zoomed !== railInputBlocked) {
@@ -1777,6 +1772,9 @@ export default function App({
 		void openIssueForKey(space.name, {
 			tracker: providers.tracker,
 			popupAvailable: backend.layout.popupAvailable(),
+			showIssue(issue) {
+				viewIssue(services, issue);
+			},
 		}).then(result => {
 			setHeaderWithTimeout(result.message, 3000);
 		});
@@ -2125,7 +2123,7 @@ export default function App({
 
 		popupBusy.current = true;
 		popupOpening.current = true;
-		void openPopup(spec, {
+		void openPopup(services, spec, {
 			...handlers,
 			onShown() {
 				popupOpening.current = false;
@@ -2149,6 +2147,7 @@ export default function App({
 		log.warn(warning);
 		if (!backend.layout.popupAvailable()) return;
 		openPopup(
+			services,
 			{kind: 'confirm', props: buildConfigFixConfirmContent(reason)},
 			{
 				closeBeforeConfirm: true,
@@ -2156,7 +2155,7 @@ export default function App({
 					const exitCode = await runConfigFix(
 						reason,
 						async command =>
-							runCommandPopup(command, {
+							runCommandPopup(popups, command, {
 								cwd: process.cwd(),
 								title: ' Fix pappardelle config ',
 							}),
@@ -3153,15 +3152,7 @@ export default function App({
 			stopParents();
 			automations?.stop();
 		};
-	}, [
-		repository,
-		registry,
-		daos,
-		errors,
-		repoName,
-		mainRoot,
-		backend.runtime,
-	]);
+	}, [repository, registry, daos, errors, repoName, mainRoot, backend.runtime]);
 
 	const deleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> =>

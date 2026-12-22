@@ -3,6 +3,9 @@ import {spawnSync} from 'node:child_process';
 import {closeShownPopups, openPopup, type ShowPopup} from './host.ts';
 import type {PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
+import {memoryTuiServices} from '../../test/helpers/tui-services.ts';
+
+const services = memoryTuiServices();
 
 const CONFIRM: PopupSpec = {
 	kind: 'confirm',
@@ -86,6 +89,7 @@ const tick = async (ms = 20) =>
 
 test('a popup that cannot be shown is unavailable', async () => {
 	const outcome = await openPopup(
+		services,
 		CONFIRM,
 		{},
 		deps(async () => undefined),
@@ -96,7 +100,7 @@ test('a popup that cannot be shown is unavailable', async () => {
 
 test('the dialog is sized for the client', async () => {
 	const tmux = fakeTmux();
-	const result = openPopup(CONFIRM, {}, deps(tmux.show));
+	const result = openPopup(services, CONFIRM, {}, deps(tmux.show));
 	const dialog = await tmux.dialog;
 
 	expect(dialog.size.width).toBe(72);
@@ -114,6 +118,7 @@ test('the popup closes only after the confirm handler finishes', async () => {
 	});
 	let handlerRan = false;
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{
 			async onConfirm() {
@@ -140,6 +145,7 @@ test('the popup closing before an answer is a cancel, and no handler runs', asyn
 	const tmux = fakeTmux();
 	let handlerRan = false;
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{
 			onConfirm() {
@@ -163,6 +169,7 @@ test('the popup closing mid-action does not resolve until the action finishes', 
 	});
 	let resolved = false;
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{onConfirm: async () => deleting},
 		deps(tmux.show),
@@ -188,6 +195,7 @@ test('closeBeforeConfirm runs the action only after the popup has closed', async
 	const tmux = fakeTmux();
 	const order: string[] = [];
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{
 			closeBeforeConfirm: true,
@@ -209,6 +217,7 @@ test('clearing errors runs the handler, then closes the popup', async () => {
 	const tmux = fakeTmux();
 	let cleared = false;
 	const result = openPopup(
+		services,
 		{kind: 'errors', props: {errors: []}},
 		{
 			onClearErrors() {
@@ -229,6 +238,7 @@ test('the payload the dialog confirms with reaches the handler', async () => {
 	const tmux = fakeTmux();
 	let received: unknown;
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{
 			onConfirm(payload) {
@@ -256,6 +266,7 @@ test('onShown fires once the popup is on screen, not before', async () => {
 	});
 	const tmux = fakeTmux();
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{
 			onShown() {
@@ -281,6 +292,7 @@ test('a quitting TUI closes the popup on screen, and one already closed is left 
 	const tmux = fakeTmux();
 	let handlerRan = false;
 	const result = openPopup(
+		services,
 		CONFIRM,
 		{
 			onConfirm() {
@@ -294,10 +306,10 @@ test('a quitting TUI closes the popup on screen, and one already closed is left 
 	await new Promise(resolve => {
 		setTimeout(resolve, 0);
 	});
-	closeShownPopups();
+	closeShownPopups(services.popups);
 	expect(await result).toBe('cancelled');
 	expect(dialog.closes()).toBe(1);
 	expect(handlerRan).toBe(false);
-	closeShownPopups();
+	closeShownPopups(services.popups);
 	expect(dialog.closes()).toBe(1);
 });

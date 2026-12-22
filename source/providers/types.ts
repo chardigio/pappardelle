@@ -166,8 +166,8 @@ export interface IssueTrackerProvider {
 	/** Build the web URL for an issue */
 	buildIssueUrl(issueKey: string): string;
 
-	/** Show the issue to the user in place, in a popup over the rail. */
-	openIssue?(issueKey: string): void;
+	/** The command that shows the issue in place, in a popup over the rail, and the popup's title. */
+	issuePopup?(issueKey: string): {argv: string[]; title: string};
 
 	/** Post a comment on an issue */
 	createComment(issueKey: string, body: string): Promise<boolean>;
