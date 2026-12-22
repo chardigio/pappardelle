@@ -14,7 +14,8 @@ import {pathSegment} from './program-status-monitor.ts';
 // can tell which build came up in the pane it respawned.
 // ~/.pappardelle/repos/<repo>/restart.lock keeps two restarts of one repo's
 // TUI from overlapping, and wake/<supervisor>.lock two sessions in one
-// supervisor's environment from both waking it.
+// supervisor's environment from both waking it. wake/<supervisor>.loop.lock
+// says that a wake loop covers the supervisor's station.
 
 export const DEFAULT_REPO_STATE_ROOT = path.join(
 	homedir(),
@@ -99,6 +100,23 @@ export function wakeLockPath(
 		repo,
 		'wake',
 		`${pathSegment(supervisor)}.lock`,
+	);
+}
+
+/**
+ * Held by a space's `watch --wake` itself, not by the server that starts it,
+ * so it goes as soon as the loop does and main covers the station meanwhile.
+ */
+export function wakeLoopLockPath(
+	repoStateRoot: string,
+	repo: string,
+	supervisor: string,
+): string {
+	return path.join(
+		repoStateRoot,
+		repo,
+		'wake',
+		`${pathSegment(supervisor)}.loop.lock`,
 	);
 }
 

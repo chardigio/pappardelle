@@ -21,11 +21,14 @@ import {
 	targetStates,
 	type WatchCursor,
 } from './space-watch.ts';
+import type {createLogger} from './logger.ts';
+import {isNotAsked, notAskedMessage, type NotAsked} from './not-asked.ts';
 import {unwrapped} from './pending-prompt.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
 import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
 import {parentOf, supervisorOf, type Stations} from './station.ts';
+import type {PidLock} from './tui-marker.ts';
 
 const TARGETS = targetStates(['blocked', 'idle'])!;
 const WAITS_ON_A_PERSON = targetStates(['blocked'])!;
@@ -33,6 +36,8 @@ const WAITS_ON_A_PERSON = targetStates(['blocked'])!;
 const POLL_MS = 2000;
 /** A burst of changes goes out as one note. */
 export const COALESCE_MS = 3000;
+/** How long the loop fails to cover its station before the log says so: one slow read is no outage. */
+const OUTAGE_MS = 10_000;
 
 /** What one of the supervisor's `space_watch` calls showed it. */
 export type WatchAck = {keys: string[]; cursor: WatchCursor};
@@ -162,18 +167,23 @@ export async function withoutRestingPartners(
 }
 
 export type SupervisorWakeDeps = {
-	/** Who supervises whom, or null when the state database could not be read. */
-	stations: () => Stations | null;
-	/** Whether a space's own loop runs: a running process holds its wake lock. */
-	wakeLockHeld: (key: string) => Promise<boolean>;
+	/** Who supervises whom. */
+	stations: () => Stations | NotAsked;
+	/** Whether a space's own loop covers its station: a running process holds its loop lock. */
+	wakeLoopRuns: (key: string) => Promise<boolean>;
+	/**
+	 * Takes the lock that tells main this loop covers its station, for as long
+	 * as this process runs. Absent for main, whose station is nobody else's.
+	 */
+	takeLoopLock?: () => Promise<PidLock>;
 	/**
 	 * The spaces with an agent, and those of `also` that are gone, that
-	 * `covered` takes, or null when the runtime could not be asked.
+	 * `covered` takes.
 	 */
 	readSpaces: (
 		covered: (key: string) => boolean,
 		also: readonly string[],
-	) => Promise<AgentStateReport[] | null>;
+	) => Promise<AgentStateReport[] | NotAsked>;
 	readSupervisor: () => Promise<AgentStateReport | null>;
 	/**
 	 * Types into the supervisor's input box. `force` replaces a note of ours
@@ -199,6 +209,8 @@ export type SupervisorWakeDeps = {
 		via: NativeChannel['name'] | 'input';
 		reason?: string;
 	}) => void;
+	/** Told when the loop stops covering its station, and when it is back. */
+	logger: Pick<ReturnType<typeof createLogger>, 'info' | 'warn'>;
 	now: () => Date;
 	/** Resolves early when a reported status changes, else after `ms`. */
 	waitForChange: (ms: number) => Promise<void>;
@@ -264,6 +276,38 @@ function acknowledge(
 	return Object.fromEntries(next);
 }
 
+/**
+ * What a restart's cursor says of an open space the loop left to another: the
+ * supervisor saw nothing of it. It reads as a cursor entry like any other, so
+ * it passes through a server that only checks that the cursor decodes.
+ */
+const LEFT_TO_ANOTHER = 'idle:left';
+
+function withLeft(baseline: WatchCursor, left: ReadonlySet<string>) {
+	return {
+		...baseline,
+		...Object.fromEntries([...left].map(key => [key, LEFT_TO_ANOTHER])),
+	};
+}
+
+/** The baseline a cursor of `withLeft` holds, and the spaces left to another loop. */
+function splitLeft(cursor: WatchCursor): {
+	baseline: WatchCursor;
+	left: ReadonlySet<string>;
+} {
+	const entries = Object.entries(cursor);
+	return {
+		baseline: Object.fromEntries(
+			entries.filter(([, seen]) => seen !== LEFT_TO_ANOTHER),
+		),
+		left: new Set(
+			entries
+				.filter(([, seen]) => seen === LEFT_TO_ANOTHER)
+				.map(([key]) => key),
+		),
+	};
+}
+
 /** How long a note posted to the inbox has to start a turn. */
 const TURN_STARTS_MS = 10_000;
 const TURN_POLL_MS = 500;
@@ -308,7 +352,8 @@ export async function wakeSupervisor(
 	supervisor: string,
 	deps: SupervisorWakeDeps,
 ): Promise<void> {
-	let baseline: WatchCursor | null = deps.since ?? null;
+	const since = deps.since ? splitLeft(deps.since) : null;
+	let baseline = since?.baseline ?? null;
 	let reported: string | null = null;
 	let pendingSince: number | null = null;
 	let lastOutcome: SendOutcome | undefined;
@@ -317,12 +362,28 @@ export async function wakeSupervisor(
 	/** A note a channel may have taken: never sent again, typed or otherwise. */
 	let held: string | null = null;
 	/** The open spaces the last pass left to another loop. */
-	let uncovered: ReadonlySet<string> = new Set();
-	const settle = async (next: WatchCursor) => {
+	let uncovered = since?.left ?? new Set<string>();
+	/** Absent once taken. */
+	let takeLock = deps.takeLoopLock;
+	/** The passes in a row that could not cover the station. */
+	let outage = null as {since: number; told: boolean} | null;
+	const settle = async (next: WatchCursor, left: ReadonlySet<string>) => {
 		baseline = next;
-		const cursor = encodeCursor(next);
+		uncovered = left;
+		const cursor = encodeCursor(withLeft(next, left));
 		if (cursor !== reported) deps.reportBaseline(cursor);
 		reported = cursor;
+		await deps.waitForChange(POLL_MS);
+	};
+
+	const waitOutOutage = async (why: string) => {
+		const now = deps.now().getTime();
+		outage ??= {since: now, told: false};
+		if (!outage.told && now - outage.since >= OUTAGE_MS) {
+			outage.told = true;
+			deps.logger.warn(`Wake-ups for ${supervisor} are off: ${why}`);
+		}
+
 		await deps.waitForChange(POLL_MS);
 	};
 
@@ -331,8 +392,8 @@ export async function wakeSupervisor(
 		const acks = deps.takeAcks();
 		if (baseline !== null) baseline = acknowledge(baseline, acks);
 		const stations = deps.stations();
-		if (stations === null) {
-			await deps.waitForChange(POLL_MS);
+		if (isNotAsked(stations)) {
+			await waitOutOutage(notAskedMessage(stations));
 			continue;
 		}
 
@@ -342,10 +403,10 @@ export async function wakeSupervisor(
 				[...stations.open].flatMap(key => parentOf(stations, key) ?? []),
 			),
 		];
-		const locked = await Promise.all(
-			parents.map(async key => deps.wakeLockHeld(key)),
+		const loops = await Promise.all(
+			parents.map(async key => deps.wakeLoopRuns(key)),
 		);
-		const looping = new Set(parents.filter((_, index) => locked[index]));
+		const looping = new Set(parents.filter((_, index) => loops[index]));
 		const cover = coverOf(stations, supervisor, looping);
 		// A closed space is asked after no more, so it is forgotten once the
 		// runtime stops listing it.
@@ -355,14 +416,33 @@ export async function wakeSupervisor(
 				.filter(([, seen]) => stateOf(seen) !== 'no_session')
 				.map(([key]) => key),
 		);
-		if (reports === null) {
-			await deps.waitForChange(POLL_MS);
+		if (isNotAsked(reports)) {
+			await waitOutOutage(notAskedMessage(reports));
 			continue;
 		}
 
 		const seen = snapshot(reports);
 		// What a new supervisor finds is its On Invocation routine's to read.
 		baseline ??= advance({}, seen, new Set());
+		// Taken only once a pass has read the station, or main would leave the
+		// children to a loop that can't.
+		if (takeLock) {
+			const lock = await takeLock();
+			if (!lock.held) {
+				const holder =
+					lock.holder === null ? 'another process' : `process ${lock.holder}`;
+				await waitOutOutage(
+					`could not take its loop lock: ${lock.error ?? `${holder} holds it`}`,
+				);
+				continue;
+			}
+
+			takeLock = undefined;
+		}
+
+		if (outage?.told) deps.logger.info(`Wake-ups for ${supervisor} are back`);
+		outage = null;
+
 		// A parent whose own loop runs goes idle after every note about a
 		// child, so its idle tells its supervisor nothing. And an open space
 		// this loop starts to cover, a child whose parent's loop stopped, is
@@ -374,12 +454,12 @@ export async function wakeSupervisor(
 			reports,
 			key => takenOver.has(key) || looping.has(key),
 		);
-		uncovered = new Set(
+		const left = new Set(
 			[...stations.open].filter(key => cover(key).kind === 'none'),
 		);
 		if (news.length === 0) {
 			pendingSince = null;
-			await settle(advance(baseline, seen, new Set()));
+			await settle(advance(baseline, seen, new Set()), left);
 			continue;
 		}
 
@@ -475,6 +555,6 @@ export async function wakeSupervisor(
 			}
 		}
 
-		await settle(advance(baseline, seen, newsKeys));
+		await settle(advance(baseline, seen, newsKeys), left);
 	}
 }

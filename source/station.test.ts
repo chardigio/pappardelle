@@ -271,7 +271,7 @@ test('the relayer of an open relay may still settle it', () => {
 test("an open relay is its relayer's alone to relay again", () => {
 	const reopened = kitchen();
 	const stations = {...reopened, open: new Set([...reopened.open, 'EPIC-2'])};
-	const held = {relayer: 'main'};
+	const held = {relayer: 'main', relayerIsPartner: false};
 	expect(mayRelay(space('EPIC-2'), 'ORPHAN-1', stations, held)).toStrictEqual({
 		kind: 'refused',
 		reason: {kind: 'relay-held', relayer: 'main'},
@@ -284,11 +284,30 @@ test("an open relay is its relayer's alone to relay again", () => {
 	});
 	// A relay the chef runs is main's, so it would replace the parent's too.
 	expect(
-		mayRelay({kind: 'user'}, 'KID-1', kitchen(), {relayer: 'EPIC-1'}),
+		mayRelay({kind: 'user'}, 'KID-1', kitchen(), {
+			relayer: 'EPIC-1',
+			relayerIsPartner: false,
+		}),
 	).toStrictEqual({
 		kind: 'refused',
 		reason: {kind: 'relay-held', relayer: 'EPIC-1'},
 	});
+});
+
+test('a relay whose relayer closed no longer blocks another', () => {
+	const relay = (
+		relayer: string,
+		stations = kitchen(),
+		relayerIsPartner = false,
+	) =>
+		mayRelay(space('main'), 'ORPHAN-1', stations, {relayer, relayerIsPartner})
+			.kind;
+	expect(relay('EPIC-2')).toBe('allowed');
+	expect(relay('EPIC-1')).toBe('refused');
+	// A partner agent is never open. One whose last child moved away is known
+	// by the config, and one taken out of it by its children.
+	expect(relay('ops', kitchen(), true)).toBe('refused');
+	expect(relay('ops', partnerKitchen())).toBe('refused');
 });
 
 test("a relay outside the caller's station is refused as an answer is", () => {

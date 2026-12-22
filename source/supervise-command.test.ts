@@ -2564,6 +2564,10 @@ async function kitchen(
 			await daos.registry.add(key);
 			screens[key] = screen;
 		},
+		async closes(key: string) {
+			await daos.registry.remove(key);
+			Reflect.deleteProperty(screens, key);
+		},
 		run,
 		async watch(caller: Caller, ...argv: string[]): Promise<WatchResult> {
 			await run(caller, 'watch', '--until', 'blocked', '--json', ...argv);
@@ -2678,6 +2682,30 @@ test("a reopened parent cannot relay a prompt main already relayed, and main's r
 	expect(k.spawned).toHaveLength(2);
 });
 
+test('main relays a child whose parent relayed it and closed, unless a partner agent relayed it', async () => {
+	const k = await kitchen({'KID-1': toppings}, {'KID-1': 'EPIC-1'});
+	await k.opens('EPIC-1', fixture('claude-idle'));
+	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
+	await k.closes('EPIC-1');
+	// A partner agent is never open, so its dialog may still be up.
+	expect(
+		await runSuperviseCommand(['relay', 'KID-1'], {
+			...k.deps,
+			caller: MAIN,
+			isPartnerAgent: async key => key === 'EPIC-1',
+		}),
+	).toBe(POLICY_REFUSED_EXIT);
+	expect(k.relays.get('KID-1')?.relayer).toBe('EPIC-1');
+
+	expect(await k.run(MAIN, 'relay', 'KID-1')).toBe(0);
+	expect(k.relays.get('KID-1')).toMatchObject({
+		relayer: 'main',
+		state: {kind: 'open'},
+	});
+	expect(await k.run(MAIN, 'answer', 'KID-1', '--option', '1')).toBe(0);
+	expect(k.pressed).toStrictEqual([['KID-1', '1']]);
+});
+
 test("a parent's hold says to pass it to the sous-chef, and only main or the chef approves it", async () => {
 	const k = await kitchen(
 		{
@@ -2761,7 +2789,7 @@ async function wakes(
 	k: Awaited<ReturnType<typeof kitchen>>,
 	caller: Caller,
 	change: () => void,
-	{wakeLocks = []}: {wakeLocks?: string[]} = {},
+	{looping = []}: {looping?: string[]} = {},
 ) {
 	const sent: Array<[key: string, note: string]> = [];
 	let polls = 0;
@@ -2772,7 +2800,11 @@ async function wakes(
 		followStdin(_onLine, closed) {
 			close = closed;
 		},
-		wakeLockHeld: async key => wakeLocks.includes(key),
+		wakeLoopRuns: async key => looping.includes(key),
+		async takeWakeLoopLock(key) {
+			looping.push(key);
+			return {held: true, async release() {}};
+		},
 		async waitForStatusChange(ms) {
 			if (++polls === 1) change();
 			if (polls === 6) close();
@@ -2797,14 +2829,47 @@ test('watch --wake wakes the space it runs in about its own station', async () =
 		k.screens['SOLO-1'] = crust;
 	};
 
-	expect(await wakes(k, space('EPIC-1'), asks)).toStrictEqual([
+	const looping: string[] = [];
+	expect(await wakes(k, space('EPIC-1'), asks, {looping})).toStrictEqual([
 		['EPIC-1', '[from pappardelle] KID-1 question'],
 	]);
+	expect(looping).toStrictEqual(['EPIC-1']);
 
 	k.screens['KID-1'] = idle;
 	k.screens['SOLO-1'] = idle;
-	expect(await wakes(k, MAIN, asks, {wakeLocks: ['EPIC-1']})).toStrictEqual([
+	expect(await wakes(k, MAIN, asks, {looping})).toStrictEqual([
 		['main', '[from pappardelle] SOLO-1 question'],
+	]);
+	expect(looping).toStrictEqual(['EPIC-1']);
+});
+
+test("watch --wake that cannot reach the agents logs the runtime's reason, and leaves its lock to no one", async () => {
+	const k = await kitchen(
+		{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings},
+		{'KID-1': 'EPIC-1'},
+	);
+	const warned: string[] = [];
+	let polls = 0;
+	let close = () => {};
+	await runSuperviseCommand(['watch', '--wake'], {
+		...k.deps,
+		caller: space('EPIC-1'),
+		runtime: {
+			...k.deps.runtime,
+			liveSpaces: async () => ({kind: 'unavailable', reason: 'no tmux'}),
+		},
+		followStdin(_onLine, closed) {
+			close = closed;
+		},
+		wakeLoopRuns: async () => false,
+		logger: {info() {}, warn: message => warned.push(message)},
+		async waitForStatusChange(ms) {
+			if (++polls === 10) close();
+			await k.deps.waitForStatusChange(ms);
+		},
+	});
+	expect(warned).toStrictEqual([
+		"Wake-ups for EPIC-1 are off: Could not reach the spaces' agents: no tmux",
 	]);
 });
 

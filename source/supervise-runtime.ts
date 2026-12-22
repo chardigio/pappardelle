@@ -75,7 +75,8 @@ import {callerFromEnv, recordSupervision} from './supervise-log.ts';
 import {
 	DEFAULT_REPO_STATE_ROOT,
 	pidLockHeld,
-	wakeLockPath,
+	tryPidLock,
+	wakeLoopLockPath,
 } from './tui-marker.ts';
 import {createLogger} from './logger.ts';
 import {firstChange} from './status-client.ts';
@@ -588,8 +589,11 @@ export async function defaultSuperviseDeps(
 			return reportToRules(target, channel);
 		},
 		stations: () => readStations({registry, spaceParents}),
-		wakeLockHeld: async key =>
-			pidLockHeld(wakeLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),
+		wakeLoopRuns: async key =>
+			pidLockHeld(wakeLoopLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),
+		takeWakeLoopLock: async key =>
+			tryPidLock(wakeLoopLockPath(DEFAULT_REPO_STATE_ROOT, repoName, key)),
+		logger: log,
 		readStdin: readPipedStdin,
 		config: lastGood,
 		observeConfig: listener =>

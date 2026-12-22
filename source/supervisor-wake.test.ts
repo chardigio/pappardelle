@@ -13,6 +13,7 @@ import {
 import type {SendOutcome} from './schedule.ts';
 import type {ChannelResult} from './space-message.ts';
 import type {Stations} from './station.ts';
+import type {PidLock} from './tui-marker.ts';
 
 const space = (key: string, state: AgentState): AgentStateReport =>
 	reportOf(key, '', state);
@@ -41,6 +42,13 @@ const stationsOf = (
 	),
 });
 
+const NO_TMUX = {
+	kind: 'unavailable',
+	what: "the spaces' agents",
+	reason: 'tmux not found',
+} as const;
+const TAKEN: PidLock = {held: true, async release() {}};
+
 /**
  * A wake loop over scripted polls, 2 s apart: `ticks` gives each open
  * space's state at each poll and `mains` the supervisor's, the last one
@@ -62,6 +70,10 @@ function harness(options: {
 	acks?: Record<number, WatchAck[]>;
 	polls?: number;
 	since?: WatchCursor;
+	/** The polls at which the runtime can't be asked. */
+	unreadable?: (poll: number) => boolean;
+	/** Each try at the loop lock, the last repeating; none to take when absent. */
+	loopLock?: PidLock[];
 	/** Each post's outcome, the last repeating; no inbox when absent. */
 	posts?: boolean[];
 	/** Whether a post the inbox took starts a turn in main. Default true. */
@@ -89,6 +101,10 @@ function harness(options: {
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	const polls = options.polls ?? options.ticks.length + 3;
 	const baselines: string[] = [];
+	const acks = new Map(Object.entries(options.acks ?? {}));
+	const said: string[] = [];
+	const lockTries: number[] = [];
+	const loopLock = [...(options.loopLock ?? [])];
 	let arrived: WatchAck[] = [];
 	return {
 		sent,
@@ -96,6 +112,10 @@ function harness(options: {
 		queuedNotes,
 		logged,
 		baselines,
+		/** What the log was told: `warn: …` and `info: …`. */
+		said,
+		/** The polls at which the loop tried to take its lock. */
+		lockTries,
 		run: async () =>
 			wakeSupervisor(options.supervisor ?? 'main', {
 				stations: () =>
@@ -107,11 +127,25 @@ function harness(options: {
 						options.parents,
 						options.partners,
 					),
-				wakeLockHeld: async key =>
+				wakeLoopRuns: async key =>
 					(options.locks ?? []).includes(key) &&
 					(options.locksLostAt === undefined || tick < options.locksLostAt),
+				...(options.loopLock
+					? {
+							async takeLoopLock() {
+								lockTries.push(tick);
+								return loopLock.length > 1 ? loopLock.shift()! : loopLock[0]!;
+							},
+						}
+					: {}),
+				logger: {
+					info: message => said.push(`info: ${message}`),
+					warn: message => said.push(`warn: ${message}`),
+				},
 				async readSpaces(covered, also) {
-					arrived.push(...(options.acks?.[tick] ?? []));
+					if (options.unreadable?.(tick)) return NO_TMUX;
+					arrived.push(...(acks.get(String(tick)) ?? []));
+					acks.delete(String(tick));
 					const shown = at(options.ticks);
 					const gone = also.filter(key => !(key in shown));
 					return withoutRestingPartners(
@@ -399,10 +433,11 @@ test('an unreadable runtime or state database is retried', async () => {
 	const sent: string[] = [];
 	let tick = 0;
 	await wakeSupervisor('main', {
-		stations: () => (tick === 2 ? null : stationsOf(['STE-59'])),
-		wakeLockHeld: async () => false,
+		stations: () => (tick === 2 ? NO_TMUX : stationsOf(['STE-59'])),
+		wakeLoopRuns: async () => false,
+		logger: {info() {}, warn() {}},
 		async readSpaces() {
-			if (tick === 1) return null;
+			if (tick === 1) return NO_TMUX;
 			return [space('STE-59', tick === 0 ? 'working' : 'idle')];
 		},
 		readSupervisor: async () => main('idle'),
@@ -497,6 +532,22 @@ test("children main takes over when their parent's loop stops are not news as it
 	expect(wake.sent.map(send => send.text)).toEqual([
 		`${FROM_PAPPARDELLE} KID-2 idle (child of EPIC-1)`,
 	]);
+});
+
+test('an ack read in the pass that takes children over leaves their idle no news', async () => {
+	const wake = harness({
+		...STATION,
+		locks: ['EPIC-1'],
+		locksLostAt: 3,
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'SOLO-1': 'working'},
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'SOLO-1': 'idle'},
+		],
+		acks: {3: [{keys: ['SOLO-1'], cursor: {'SOLO-1': 'idle'}}]},
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
 });
 
 test("a child waiting on a person when its parent's loop stops is reported to main", async () => {
@@ -619,6 +670,115 @@ test('a restarted loop delivers the news its last run held', async () => {
 	await second.run();
 	expect(second.sent.map(send => send.text.split('.')[0])).toEqual([
 		`${FROM_PAPPARDELLE} STE-59 question`,
+	]);
+});
+
+/** What main's loop reports for a restart while EPIC-1's loop covers its children. */
+async function baselineWhileParentLoops(): Promise<WatchCursor> {
+	const wake = harness({
+		...STATION,
+		locks: ['EPIC-1'],
+		ticks: [{'EPIC-1': 'working', 'KID-1': 'idle', 'KID-2': 'working'}],
+	});
+	await wake.run();
+	return decodeCursor(wake.baselines.at(-1)!)!;
+}
+
+test('a restarted loop finds the children of a parent whose loop stopped meanwhile as a running one would: idle is no news, a question is', async () => {
+	const wake = harness({
+		...STATION,
+		since: await baselineWhileParentLoops(),
+		ticks: [{'EPIC-1': 'working', 'KID-1': 'idle', 'KID-2': 'question'}],
+	});
+	await wake.run();
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${FROM_PAPPARDELLE} KID-2 question (child of EPIC-1)`,
+	]);
+	// It never showed the supervisor KID-2, so it claims no earlier state of it.
+	expect(cursorIn(wake.sent[0]!.text)).toEqual({});
+});
+
+test('a restarted loop does not call a child closed that another loop covered and that has no session', async () => {
+	const wake = harness({
+		...STATION,
+		since: await baselineWhileParentLoops(),
+		ticks: [{'EPIC-1': 'working'}],
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
+test('a loop that cannot read its station takes no lock, and says so once after a while', async () => {
+	const wake = harness({
+		...EPIC,
+		supervisor: 'EPIC-1',
+		ticks: [{'EPIC-1': 'idle', 'KID-1': 'question'}],
+		loopLock: [TAKEN],
+		unreadable: () => true,
+		polls: 20,
+	});
+	await wake.run();
+	expect(wake.lockTries).toEqual([]);
+	expect(wake.said).toEqual([
+		"warn: Wake-ups for EPIC-1 are off: Could not reach the spaces' agents: tmux not found",
+	]);
+});
+
+test('a loop that can read again says it is back and delivers what changed meanwhile', async () => {
+	const wake = harness({
+		...EPIC,
+		supervisor: 'EPIC-1',
+		ticks: [
+			{'EPIC-1': 'idle', 'KID-1': 'working'},
+			{'EPIC-1': 'idle', 'KID-1': 'question'},
+		],
+		loopLock: [TAKEN],
+		unreadable: poll => poll > 0 && poll < 10,
+		polls: 16,
+	});
+	await wake.run();
+	expect(wake.lockTries).toEqual([0]);
+	expect(wake.said.map(line => line.split(':')[0])).toEqual(['warn', 'info']);
+	expect(wake.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${FROM_PAPPARDELLE} KID-1 question`,
+	]);
+});
+
+test('reads that fail now and then are not worth a log line', async () => {
+	const wake = harness({
+		ticks: [{'STE-59': 'working'}],
+		unreadable: poll => poll % 4 !== 0,
+		polls: 24,
+	});
+	await wake.run();
+	expect(wake.said).toEqual([]);
+});
+
+test('a loop whose lock another process holds wakes no one until it can take it', async () => {
+	const refused: PidLock = {held: false, holder: 4242};
+	const blocked = {
+		...EPIC,
+		supervisor: 'EPIC-1',
+		ticks: [
+			{'EPIC-1': 'idle', 'KID-1': 'working'},
+			{'EPIC-1': 'idle', 'KID-1': 'question'},
+		] satisfies Tick[],
+		polls: 14,
+	};
+	const wake = harness({...blocked, loopLock: [refused]});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+	expect(wake.said).toEqual([
+		'warn: Wake-ups for EPIC-1 are off: could not take its loop lock: process 4242 holds it',
+	]);
+
+	const freed = harness({
+		...blocked,
+		loopLock: [refused, TAKEN],
+	});
+	await freed.run();
+	expect(freed.sent.map(send => send.text.split('.')[0])).toEqual([
+		`${FROM_PAPPARDELLE} KID-1 question`,
 	]);
 });
 
