@@ -33,6 +33,7 @@ import {
 } from './space-state.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceIdentity, SpaceIdentityDao} from './space-identity.ts';
+import {readFileRecord} from './file-record.ts';
 import {readJsonFile} from './json-file.ts';
 import {parentOf} from './station.ts';
 import type {IssueReads} from './tracker.ts';
@@ -40,7 +41,11 @@ import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 import type {AutomationConfig} from './partner-automations.ts';
 import {runningAutomations} from './automation-groups.ts';
-import {automationKey} from './automation-runner.ts';
+import {
+	automationKey,
+	parseFailure,
+	parseLastRun,
+} from './automation-runner.ts';
 import {
 	automationFailuresPath,
 	automationGroupsPath,
@@ -263,8 +268,8 @@ async function withTimeout<T>(
 
 /** What the automations child records about a repo's automations, by `automationKey`. */
 type AutomationRecords = {
-	lastRuns: unknown;
-	failures: unknown;
+	lastRuns: ReadonlyMap<string, number>;
+	failures: ReadonlyMap<string, string>;
 	running: ReadonlySet<string>;
 };
 
@@ -274,8 +279,8 @@ async function readAutomationRecords(
 ): Promise<AutomationRecords> {
 	const root = path.join(home, '.pappardelle', 'repos');
 	const [lastRuns, failures, running] = await Promise.all([
-		readJsonFile(automationLastRunsPath(root, repoName)),
-		readJsonFile(automationFailuresPath(root, repoName)),
+		readFileRecord(automationLastRunsPath(root, repoName), parseLastRun),
+		readFileRecord(automationFailuresPath(root, repoName), parseFailure),
 		runningAutomations(automationGroupsPath(root, repoName)),
 	]);
 	return {lastRuns, failures, running};
@@ -288,19 +293,19 @@ function automationEntry(
 	now: number,
 ): AutomationEntry {
 	const key = automationKey(partner, name);
-	const failure = isRecord(failures) ? failures[key] : undefined;
-	const failing = typeof failure === 'string' ? {failure} : {};
+	const failure = failures.get(key);
+	const failing = failure === undefined ? {} : {failure};
 	if (every === undefined)
 		return {name, kind: 'long-lived', running: running.has(key), ...failing};
-	const lastRun = isRecord(lastRuns) ? lastRuns[key] : undefined;
+	const lastRun = lastRuns.get(key);
 	return {
 		name,
 		kind: 'scheduled',
 		every,
 		...(when ? {when} : {}),
-		...(typeof lastRun === 'number'
-			? {lastRun, minutesAgo: roundTenth((now - lastRun) / 60_000)}
-			: {}),
+		...(lastRun === undefined
+			? {}
+			: {lastRun, minutesAgo: roundTenth((now - lastRun) / 60_000)}),
 		...failing,
 	};
 }

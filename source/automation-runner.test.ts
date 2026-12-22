@@ -6,6 +6,7 @@ import {until} from '../test/helpers/wait.ts';
 import {
 	AutomationRunner,
 	cutOutput,
+	failureText,
 	scriptEnv,
 	type AutomationOutput,
 	type ScriptSpec,
@@ -101,6 +102,7 @@ function harness(lastRun?: number) {
 			},
 		},
 		failures: {
+			entries: () => [...failures],
 			set(key, why) {
 				failures.set(key, why);
 			},
@@ -234,6 +236,17 @@ test('a failed run shows on the rail until a run succeeds', async () => {
 	expect(h.outputs).toEqual([]);
 });
 
+test('a failure is one plain line, whatever the script drew on its terminal', () => {
+	const failed = (stderr: string) => failureText(exited(1, '', stderr));
+	expect(failed('fatal: \u001B[1;31mlost\u001B[0m\n')).toBe(
+		'exit 1: fatal: lost',
+	);
+	expect(failed('10%\r50%\rconnection\tlost\r\n\u001B[0m\n')).toBe(
+		'exit 1: connection lost',
+	);
+	expect(failed('\n')).toBe('exit 1');
+});
+
 test('why a run failed is recorded until a run does well, whichever TUI it failed under', async () => {
 	const h = harness();
 	const inbox: AutomationConfig = {name: 'inbox', run: 'tail -F x'};
@@ -261,12 +274,14 @@ test('why a run failed is recorded until a run does well, whichever TUI it faile
 
 test('an edit or a removal drops a failure, and quitting keeps it', async () => {
 	const h = harness();
+	h.failures.set('reviewer/removed-while-no-tui-ran', 'exit 1');
 	h.runner.reconcile(
 		config({
 			reviewer: [poll, {...poll, name: 'gone'}, {...poll, name: 'same'}],
 		}),
 	);
 	await h.settle(h.started({runs: 3}));
+	expect(h.failures.size).toBe(0);
 	for (const run of h.runs) run.finish(exited(2));
 	await h.settle();
 	expect(h.failures.size).toBe(3);
@@ -491,6 +506,7 @@ test('a script runs as no space, with its partner, name and state folder', () =>
 				REX_BLOCK: 'b',
 				PAPPARDELLE_SPACE: 'STA-1',
 				PAPPARDELLE_REPO: 'r',
+				PAPPARDELLE_AUTOMATION_FIRST_RUN: '1',
 			},
 			{
 				partner: 'reviewer',

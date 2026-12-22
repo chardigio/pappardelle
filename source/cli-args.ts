@@ -214,6 +214,9 @@ export const CONFIG_HELP = `
 export const PARTNER_USAGE =
 	'Usage: pappardelle partner add <name> --layer local|project --description=<text> [--agent-profile=<name>] [--emoji=<e>] [--initialization-command=<text> | --attach-socket=<s> --attach-session=<s> [--attach-tmux=<path>] [--attach-resize]]\n       pappardelle partner remove <name>\n       pappardelle partner dry-run <name> <automation> [--for=<duration>]';
 
+/** How long `partner dry-run` runs a long-lived automation without `--for`: an agent can't press Ctrl-C. */
+export const DRY_RUN_SECONDS = 30;
+
 export const PARTNER_HELP = `
 	Usage
 	  $ pappardelle partner add <name> --layer local|project --description=<text> [options]
@@ -234,7 +237,7 @@ export const PARTNER_HELP = `
 	checkout, and prints what would be sent to the partner; nothing is sent.
 	The script really runs, so what it does elsewhere happens; its state
 	folder is a copy, and its variables come from this shell, not the TUI's.
-	A long-lived one is stopped after 30s, or --for. Exits 1 when the script
+	A long-lived one is stopped after ${DRY_RUN_SECONDS}s, or --for. Exits 1 when the script
 	fails.
 
 	Options (add)

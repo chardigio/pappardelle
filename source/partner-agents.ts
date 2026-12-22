@@ -415,6 +415,10 @@ export function automationStateDir(
  */
 export const RAN_MARKER = '.pappardelle-ran';
 
+export async function isFirstRun(stateDir: string): Promise<boolean> {
+	return !(await pathExists(path.join(stateDir, RAN_MARKER)));
+}
+
 function partnerDir(repoName: string, name: string, home: string): string {
 	return path.join(home, '.pappardelle', 'repos', repoName, 'agents', name);
 }

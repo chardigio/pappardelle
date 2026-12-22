@@ -4,7 +4,7 @@
 
 import {parseArgs} from 'node:util';
 import {errorMessage} from './error-message.ts';
-import {PARTNER_HELP, PARTNER_USAGE} from './cli-args.ts';
+import {DRY_RUN_SECONDS, PARTNER_HELP, PARTNER_USAGE} from './cli-args.ts';
 import {formatConfigErrors} from './config-errors.ts';
 import {loadOf, type ConfigRead} from './config-repository.ts';
 import type {ConfigFileWrite} from './config-write.ts';
@@ -205,9 +205,6 @@ async function runRemove(
 		}
 	}
 }
-
-/** How long a long-lived automation runs without `--for`: an agent can't press Ctrl-C. */
-const DRY_RUN_SECONDS = 30;
 
 async function runDryRun(
 	args: string[],

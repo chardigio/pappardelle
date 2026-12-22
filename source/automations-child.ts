@@ -15,6 +15,8 @@ import {
 	automationKey,
 	AutomationRunner,
 	MAX_OUTPUT_BYTES,
+	parseFailure,
+	parseLastRun,
 	type AutomationRunnerDeps,
 	type LongLivedRun,
 	type ScriptSpec,
@@ -221,12 +223,12 @@ export async function runAutomations(
 		const lastRuns = await openFileRecord(
 			deps.lastRunsFile,
 			"the automations' last runs",
-			value => (typeof value === 'number' ? value : undefined),
+			parseLastRun,
 		);
 		const failures = await openFileRecord(
 			deps.failuresFile,
 			"the automations' failures",
-			value => (typeof value === 'string' ? value : undefined),
+			parseFailure,
 		);
 		const runner = new AutomationRunner({
 			...deps.runner,

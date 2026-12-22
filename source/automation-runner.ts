@@ -6,10 +6,12 @@
 import {Buffer} from 'node:buffer';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
+import {stripVTControlCharacters} from 'node:util';
 import type {FileRecord} from './file-record.ts';
 import {createLogger} from './logger.ts';
 import {
 	automationStateDir,
+	isFirstRun,
 	listPartnerAgents,
 	RAN_MARKER,
 } from './partner-agents.ts';
@@ -19,7 +21,6 @@ import {
 	type PartnerAutomation,
 } from './partner-automations.ts';
 import type {PappardelleConfig} from './config.ts';
-import {pathExists} from './path-exists.ts';
 import {restartBackoff, type RestartBackoff} from './restart-backoff.ts';
 import {processFailure, type ProcessOutcome} from './subprocess.ts';
 
@@ -86,7 +87,7 @@ export type AutomationRunnerDeps = {
 	/** When each automation's last scheduled run started, by `automationKey`, kept across restarts. */
 	lastRuns: Pick<FileRecord<number>, 'get' | 'set'>;
 	/** Why each failing automation failed, by `automationKey`, kept across restarts. */
-	failures: Pick<FileRecord<string>, 'set' | 'delete'>;
+	failures: Pick<FileRecord<string>, 'entries' | 'set' | 'delete'>;
 	home?: string;
 };
 
@@ -119,6 +120,14 @@ type Running = {
 export function automationKey(partner: string, automation: string): string {
 	return `${partner}/${automation}`;
 }
+
+/** A last run as its file holds it. */
+export const parseLastRun = (value: unknown): number | undefined =>
+	typeof value === 'number' ? value : undefined;
+
+/** A failure as its file holds it. */
+export const parseFailure = (value: unknown): string | undefined =>
+	typeof value === 'string' ? value : undefined;
 
 /** Output past `MAX_OUTPUT_BYTES` is cut, saying how much was left out. */
 export function cutOutput(text: string, maxBytes = MAX_OUTPUT_BYTES): string {
@@ -153,6 +162,8 @@ const SPACE_VARIABLES = new Set([
 	'PAPPARDELLE_REPO',
 ]);
 
+const FIRST_RUN_VARIABLE = 'PAPPARDELLE_AUTOMATION_FIRST_RUN';
+
 /** The variables an automation's script runs with. */
 export function scriptEnv(
 	base: NodeJS.ProcessEnv,
@@ -164,16 +175,19 @@ export function scriptEnv(
 	},
 ): NodeJS.ProcessEnv {
 	// The child runs in the rail's pane, and a script is in no space: these
-	// would point its tmux or pappardelle calls at the rail or at a space.
+	// would point its tmux or pappardelle calls at the rail or at a space. A
+	// first-run flag exported to try a script by hand would make every run one.
 	const env = Object.fromEntries(
-		Object.entries(base).filter(([name]) => !SPACE_VARIABLES.has(name)),
+		Object.entries(base).filter(
+			([name]) => !SPACE_VARIABLES.has(name) && name !== FIRST_RUN_VARIABLE,
+		),
 	);
 	return {
 		...env,
 		PAPPARDELLE_PARTNER: spec.partner,
 		PAPPARDELLE_AUTOMATION: spec.automation,
 		PAPPARDELLE_AUTOMATION_STATE_DIR: spec.stateDir,
-		...(spec.firstRun ? {PAPPARDELLE_AUTOMATION_FIRST_RUN: '1'} : {}),
+		...(spec.firstRun ? {[FIRST_RUN_VARIABLE]: '1'} : {}),
 		// Python holds what it prints to a pipe until a buffer fills.
 		PYTHONUNBUFFERED: '1',
 	};
@@ -204,19 +218,25 @@ function describe(outcome: ProcessOutcome): string {
 	}
 }
 
-/** The last line of what `outcome` wrote to stderr, short enough for the rail. */
-function lastStderrLine(outcome: ProcessOutcome): string {
+/**
+ * `: ` and the last line of what `outcome` wrote to stderr, short enough for
+ * the rail and with no colours or other control characters, or nothing.
+ */
+function stderrDetail(outcome: ProcessOutcome): string {
 	if (!('stderr' in outcome)) return '';
-	const line = outcome.stderr.trim().split('\n').at(-1)?.trim() ?? '';
+	const line = stripVTControlCharacters(outcome.stderr)
+		.split(/[\r\n]/)
+		.map(line => line.replaceAll(/\p{Cc}+/gu, ' ').trim())
+		.findLast(line => line !== '');
+	if (!line) return '';
 	return line.length > MAX_DETAIL_CHARS
-		? `${line.slice(0, MAX_DETAIL_CHARS)}...`
-		: line;
+		? `: ${line.slice(0, MAX_DETAIL_CHARS)}...`
+		: `: ${line}`;
 }
 
 /** Why a run failed, on one line, such as `exit 2: 401 Unauthorized`. */
 export function failureText(outcome: ProcessOutcome): string {
-	const detail = lastStderrLine(outcome);
-	return `${describe(outcome)}${detail ? `: ${detail}` : ''}`;
+	return `${describe(outcome)}${stderrDetail(outcome)}`;
 }
 
 /** How long a scheduled run may take before it is ended as stuck. */
@@ -269,6 +289,10 @@ export class AutomationRunner {
 			this.stopOne(entry);
 			this.deps.failures.delete(key);
 		}
+
+		// Removed while no TUI ran.
+		for (const [key] of this.deps.failures.entries())
+			if (!wanted.has(key)) this.deps.failures.delete(key);
 
 		for (const [key, next] of wanted)
 			if (!this.running.has(key) && !this.ending.has(key)) this.add(key, next);
@@ -395,6 +419,14 @@ export class AutomationRunner {
 		);
 	}
 
+	private fail(entry: Running, verb: string, outcome: ProcessOutcome): void {
+		this.deps.failures.set(entry.key, failureText(outcome));
+		this.setRaised(
+			entry,
+			`${entry.partner}: automation ${entry.automation.name} ${verb} (${describe(outcome)})${stderrDetail(outcome)}`,
+		);
+	}
+
 	private stateDir(entry: Running): string {
 		return automationStateDir(
 			this.deps.repoName,
@@ -407,7 +439,7 @@ export class AutomationRunner {
 	private async spec(entry: Running): Promise<ScriptSpec> {
 		const stateDir = this.stateDir(entry);
 		await mkdir(stateDir, {recursive: true});
-		entry.firstRun = !(await pathExists(path.join(stateDir, RAN_MARKER)));
+		entry.firstRun = await isFirstRun(stateDir);
 		return {
 			partner: entry.partner,
 			automation: entry.automation,
@@ -451,14 +483,8 @@ export class AutomationRunner {
 			return;
 		}
 
-		const why = describe(outcome);
-		const detail = lastStderrLine(outcome);
 		log.warn(`${entry.key} failed: ${failureText(outcome)}`);
-		this.deps.failures.set(entry.key, failureText(outcome));
-		this.setRaised(
-			entry,
-			`${entry.partner}: automation ${entry.automation.name} failed (${why})${detail ? `: ${detail}` : ''}`,
-		);
+		this.fail(entry, 'failed', outcome);
 	}
 
 	private output(entry: Running, stdout: string): void {
@@ -507,10 +533,8 @@ export class AutomationRunner {
 		const ran = now - entry.startedAt;
 		const wait = entry.backoff.delay(ran);
 		entry.restartAt = now + wait;
-		const why = describe(outcome);
-		const detail = lastStderrLine(outcome);
 		log.warn(
-			`${entry.key} ended after ${Math.round(ran / 1000)}s (${why}); starting it again in ${wait / 1000}s`,
+			`${entry.key} ended after ${Math.round(ran / 1000)}s (${describe(outcome)}); starting it again in ${wait / 1000}s`,
 		);
 		if (ran >= HEALTHY_RUN_MS) {
 			this.didWell(entry);
@@ -519,10 +543,6 @@ export class AutomationRunner {
 
 		// One that ends soon after it starts, even cleanly, is not doing its job:
 		// a scheduled script missing `every:` looks just like this.
-		this.deps.failures.set(entry.key, failureText(outcome));
-		this.setRaised(
-			entry,
-			`${entry.partner}: automation ${entry.automation.name} keeps ending (${why})${detail ? `: ${detail}` : ''}`,
-		);
+		this.fail(entry, 'keeps ending', outcome);
 	}
 }

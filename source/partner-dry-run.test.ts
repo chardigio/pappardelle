@@ -59,6 +59,19 @@ test('a dry run prints what would be sent, and what the script remembers stays a
 	expect(fs.readFileSync(path.join(h.stateDir, 'seen'), 'utf8')).toBe('41');
 });
 
+test('a dry run that writes through a link in its state folder leaves the real file alone', async () => {
+	const h = harness();
+	fs.mkdirSync(h.stateDir, {recursive: true});
+	fs.writeFileSync(path.join(h.stateDir, 'today'), '41');
+	fs.symlinkSync('today', path.join(h.stateDir, 'latest'));
+	const code = await h.run({
+		run: 'cd "$PAPPARDELLE_AUTOMATION_STATE_DIR"; echo 42 > latest; cat today',
+		every: '5m',
+	});
+	expect({code, out: h.out}).toEqual({code: 0, out: ['42']});
+	expect(fs.readFileSync(path.join(h.stateDir, 'today'), 'utf8')).toBe('41');
+});
+
 test('a dry run before any good run is a first run, and leaves no state folder behind', async () => {
 	const h = harness();
 	const code = await h.run({

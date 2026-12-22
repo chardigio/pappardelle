@@ -63,6 +63,8 @@ export async function takeOverScriptGroups(
 	const ended = new Set<number>();
 	return {
 		started(pid, key) {
+			// The system gives an ended script's pid out again.
+			ended.delete(pid);
 			void processStarted(pid).then(started => {
 				if (started === undefined || ended.has(pid)) return;
 				record.set(String(pid), {key, started});

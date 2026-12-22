@@ -15,7 +15,7 @@ import {
 import {runScheduledScript, startLongLivedScript} from './automations-child.ts';
 import {
 	automationStateDir,
-	RAN_MARKER,
+	isFirstRun,
 	type PartnerAgent,
 } from './partner-agents.ts';
 import {parseAutomation, type AutomationConfig} from './partner-automations.ts';
@@ -47,6 +47,8 @@ const UNRECORDED: ScriptGroups = {
 async function copyState(from: string, to: string): Promise<void> {
 	await cp(from, to, {
 		recursive: true,
+		// Else a relative link in the copy points into `from`.
+		verbatimSymlinks: true,
 		async filter(source) {
 			const stat = await lstat(source);
 			return !stat.isSocket() && !stat.isFIFO();
@@ -76,7 +78,7 @@ export async function dryRunAutomation(
 			deps.home,
 		);
 		if (await pathExists(kept)) await copyState(kept, stateDir);
-		const firstRun = !(await pathExists(path.join(stateDir, RAN_MARKER)));
+		const firstRun = await isFirstRun(stateDir);
 		if (firstRun)
 			deps.err('No run has done well yet: PAPPARDELLE_AUTOMATION_FIRST_RUN=1');
 		const spec: ScriptSpec = {

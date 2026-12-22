@@ -4,7 +4,7 @@ import path from 'node:path';
 import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {until} from '../test/helpers/wait.ts';
+import {until, untilValue} from '../test/helpers/wait.ts';
 import {runningAutomations, takeOverScriptGroups} from './automation-groups.ts';
 import {
 	runAutomations,
@@ -242,6 +242,19 @@ test('a child stopped while it waits for the lock ends without it', async () => 
 	child.stop();
 	await running;
 	expect(child.released()).toBe(false);
+});
+
+test("a script given an ended one's pid is recorded as running", async () => {
+	const file = path.join(tempDir('automations-child-'), 'groups.json');
+	const groups = await takeOverScriptGroups(file);
+	groups.ended(process.pid);
+	groups.started(process.pid, 'reviewer/inbox');
+	const running = await untilValue(
+		async () => runningAutomations(file),
+		keys => keys.size > 0,
+		{what: 'the record'},
+	);
+	expect([...running]).toEqual(['reviewer/inbox']);
 });
 
 test('a child that takes over ends the script groups a killed one left, and only those', async () => {
