@@ -58,9 +58,10 @@ function needsShell(value: string, quote: string | undefined): boolean {
  * Loads the `.envrc` of the checkout the process runs in, then the main
  * checkout's for what is still unset: an untracked `.envrc` isn't in a space's
  * worktree. `mainRoot` can be the one this space's environment names, so it
- * counts only for a command run in that same repo. Called before anything reads the environment, so credentials,
- * the backend and the state settings are the same for every command, even when
- * Pappardelle was started from a shell or tmux server without direnv.
+ * counts only for a command run in that same repo. Called before anything reads
+ * the environment, so credentials, the backend and the state settings are the
+ * same for every command, even when Pappardelle was started from a shell or
+ * tmux server without direnv.
  */
 export async function loadRepoEnvrc(
 	lookup: CheckoutLookup,
