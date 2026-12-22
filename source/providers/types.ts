@@ -129,12 +129,12 @@ export type TrackerWrite =
 	| {kind: 'unsupported'; how: string}
 	| {kind: 'failed'; detail: string};
 
-/**
- * Issue tracker provider interface (Linear, Jira, etc.)
- */
 /** The command that shows an issue, and its popup's title. */
 export type IssuePopup = {argv: string[]; title: string};
 
+/**
+ * Issue tracker provider interface (Linear, Jira, etc.)
+ */
 export interface IssueTrackerProvider {
 	readonly name: TrackerProviderName;
 
