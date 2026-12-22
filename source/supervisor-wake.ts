@@ -23,10 +23,13 @@ import {
 } from './space-watch.ts';
 import type {createLogger} from './logger.ts';
 import {isNotAsked, notAskedMessage, type NotAsked} from './not-asked.ts';
-import {unwrapped} from './pending-prompt.ts';
 import {FROM_PAPPARDELLE} from './question-relays.ts';
 import type {SendOutcome} from './schedule.ts';
-import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
+import {
+	deliverable,
+	deliverSpaceMessage,
+	type NativeChannel,
+} from './space-message.ts';
 import {parentOf, supervisorOf, type Stations} from './station.ts';
 import type {PidLock} from './tui-marker.ts';
 
@@ -220,25 +223,6 @@ export type SupervisorWakeDeps = {
 	/** The baseline as it changes, for a restarted loop to take up from. */
 	reportBaseline: (cursor: string) => void;
 };
-
-/**
- * Whether the supervisor can take a note: idle, or holding exactly the note
- * it last failed to submit. Anything a person added makes it their draft.
- */
-export function deliverable(
-	supervisor: AgentStateReport,
-	unsent: string | null,
-): {force: boolean} | null {
-	if (supervisor.state === 'idle') return {force: false};
-	if (
-		supervisor.state === 'draft' &&
-		unsent !== null &&
-		supervisor.composer !== null &&
-		unwrapped(supervisor.composer) === unwrapped(unsent)
-	)
-		return {force: true};
-	return null;
-}
 
 /**
  * The cursor of what the supervisor has seen: each space as it last showed,

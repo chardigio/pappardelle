@@ -8,8 +8,12 @@ import {Buffer} from 'node:buffer';
 import type {AgentStateRead} from './agent-state.ts';
 import type {AutomationOutput} from './automation-runner.ts';
 import type {SendOutcome} from './schedule.ts';
-import {deliverSpaceMessage, type NativeChannel} from './space-message.ts';
-import {COALESCE_MS, deliverable} from './supervisor-wake.ts';
+import {
+	deliverable,
+	deliverSpaceMessage,
+	type NativeChannel,
+} from './space-message.ts';
+import {COALESCE_MS} from './supervisor-wake.ts';
 
 /** What a partner's queue holds at most; the oldest output goes first. */
 export const MAX_QUEUED_BYTES = 64 * 1024;
