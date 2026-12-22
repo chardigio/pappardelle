@@ -99,6 +99,7 @@ const partner = fields<PartnerAgentConfig>({
 	description: value,
 	agent_profile: value,
 	initialization_command: value,
+	instructions_file: value,
 	attach: fields<PartnerAgentAttach>({
 		socket: value,
 		session: value,

@@ -124,6 +124,24 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 	).toBe(true);
 });
 
+test('an instructions file is one path, for a launched partner only', () => {
+	const errors = (agent: Record<string, unknown>) =>
+		validatePartnerAgents({bot: agent}, REFERENCES);
+	expect(errors({instructions_file: '~/notes/bot.md'})).toEqual([]);
+	for (const instructions_file of ['', ' ', 'a.md\nb.md'])
+		expect(errors({instructions_file})).toEqual([
+			'agents.bot.instructions_file: must be a path on one line',
+		]);
+	expect(
+		errors({
+			instructions_file: 'bot.md',
+			attach: {socket: 'bot', session: 'bot'},
+		}),
+	).toEqual([
+		'agents.bot: instructions_file does not apply to an attach agent',
+	]);
+});
+
 test('isPartnerAgentName only takes lowercase slugs other than main', () => {
 	expect(isPartnerAgentName('trotbot')).toBe(true);
 	expect(isPartnerAgentName('code-review_2')).toBe(true);
@@ -221,6 +239,27 @@ test('a recorded session resumes by id and falls back to a fresh launch', () => 
 	).toBe(
 		"claude --name reviewer --resume abc-123 || { printf '\\033[A\\033[2K'; false; } || claude --name reviewer '/review-queue'",
 	);
+});
+
+test('the instructions file is in the prompt of a fresh launch and of a resume', () => {
+	const read =
+		'Read your standing instructions in agents/reviewer.md before anything else, and follow them.';
+	const launch = (options: {
+		initializationCommand?: string;
+		sessionId?: string;
+	}) =>
+		buildPartnerLaunchCommand('reviewer', CLAUDE, {
+			skipPermissions: false,
+			instructionsFile: 'agents/reviewer.md',
+			...options,
+		});
+	expect(launch({})).toBe(`claude --name reviewer '${read}'`);
+	const [resume, , fresh] = launch({
+		sessionId: 'abc-123',
+		initializationCommand: 'review-queue',
+	}).split(' || ');
+	expect(resume).toBe(`claude --name reviewer --resume abc-123 '${read}'`);
+	expect(fresh).toBe(`claude --name reviewer '/review-queue ${read}'`);
 });
 
 test('a non-claude agent uses its prompt_args and gets no --name', () => {
@@ -332,6 +371,14 @@ test('a partner restarts when what it launches with changes', () => {
 	expect(
 		keyOf(launchConfig({attach: {socket: 'bot', session: 'bot'}})),
 	).not.toBe(keyOf(launchConfig({attach: {socket: 'bot', session: 'other'}})));
+});
+
+test('a partner restarts when it is given another instructions file', () => {
+	const withFile = (instructions_file: string) =>
+		keyOf(launchConfig({instructions_file}));
+	expect(withFile('a.md')).not.toBe(keyOf(launchConfig()));
+	expect(withFile('a.md')).not.toBe(withFile('b.md'));
+	expect(withFile('~/a.md')).toBe(withFile('/home/a.md'));
 });
 
 test("a partner restarts when its profile's env changes", () => {

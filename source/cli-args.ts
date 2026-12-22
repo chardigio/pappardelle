@@ -228,7 +228,7 @@ export const PARTNER_HELP = `
 
 	add: writes the partner's whole entry under agents: in the main checkout's
 	.pappardelle.local.yml (local) or .pappardelle.yml (project), replacing one
-	of that name there. Refused when another config file defines the name, or
+	of that name there, whose automations and instructions_file stay. Refused when another config file defines the name, or
 	when the config would not load; nothing is written then. A running TUI
 	starts a new launched partner at once, and starts one fresh when its
 	initialization_command changes.
