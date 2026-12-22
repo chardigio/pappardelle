@@ -4,7 +4,7 @@ import {createContext, useContext, type ReactNode} from 'react';
 import type {Settings} from './backends.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import type {ErrorLog} from './logger.ts';
-import type {PopupLayer} from './popup/host.ts';
+import type {PopupLayer} from './popup/layer.ts';
 import type {Providers} from './providers/index.ts';
 import type {Checkout} from './space-target.ts';
 import type {IssueReads} from './tracker.ts';

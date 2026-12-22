@@ -1,4 +1,3 @@
-import type {PopupHost} from '../backend-port.ts';
 import type {TuiServices} from '../tui-services.tsx';
 import {createLogger, type LogEntry} from '../logger.ts';
 import {neverStarted, ProcessError, runProcess} from '../subprocess.ts';
@@ -11,16 +10,10 @@ import {
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
+import type {PopupLayer, ShownPopup} from './layer.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
 const log = createLogger('popup');
-
-/** Where the TUI's popups go, and those on screen now. */
-export type PopupLayer = {
-	/** The layout session's own popups; null opens tmux popups. */
-	host: PopupHost | null;
-	shown: Set<ShownPopup>;
-};
 
 export type PopupOutcome = 'confirmed' | 'cancelled' | 'unavailable';
 
@@ -36,13 +29,6 @@ export type PopupHandlers = {
 	/** The popup is on screen, so the client's keys now go to it. */
 	onShown?: () => void;
 	subscribeErrors?: (push: (errors: LogEntry[]) => void) => () => void;
-};
-
-/** A popup on screen. */
-export type ShownPopup = {
-	/** Resolves once the popup has closed, whoever closed it. */
-	closed: Promise<void>;
-	close: () => void;
 };
 
 /**

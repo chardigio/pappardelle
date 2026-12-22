@@ -5,7 +5,11 @@ import type {ConfigSnapshot} from '../config-repository.ts';
 import type {LogEntry} from '../logger.ts';
 import type {Checkout} from '../space-target.ts';
 import type {HelpRow} from '../components/help-rows.ts';
-import type {IssueTrackerProvider, TrackerIssue} from '../providers/types.ts';
+import type {
+	IssuePopup,
+	IssueTrackerProvider,
+	TrackerIssue,
+} from '../providers/types.ts';
 
 export type ConfirmPopupProps = {
 	title: string;
@@ -33,8 +37,6 @@ export type HelpPopupProps = {
 
 export type ErrorsPopupProps = {errors: LogEntry[]};
 
-export type IssuePopupProps = {argv: string[]; title: string};
-
 export type PromptPopupProps = {
 	/** The config read when the dialog was asked for. */
 	snapshot: ConfigSnapshot;
@@ -59,7 +61,7 @@ export type PopupSpec =
 	| {kind: 'close-space'; props: CloseSpacePopupProps}
 	| {kind: 'help'; props: HelpPopupProps}
 	| {kind: 'errors'; props: ErrorsPopupProps}
-	| {kind: 'issue'; props: IssuePopupProps}
+	| {kind: 'issue'; props: IssuePopup}
 	| {kind: 'agent-profile'; props: AgentProfileRequest}
 	| {kind: 'prompt'; props: PromptPopupProps};
 

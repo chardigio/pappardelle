@@ -3887,9 +3887,6 @@ function forgetViewerClient(viewer: TmuxViewer, paneId: string): void {
 	}
 }
 
-/**
- * Get the currently viewing space (for state tracking)
- */
 export function getCurrentlyViewingSpace(viewer: TmuxViewer): string | null {
 	return viewer.currentlyViewingSpace;
 }

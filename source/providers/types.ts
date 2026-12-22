@@ -132,6 +132,9 @@ export type TrackerWrite =
 /**
  * Issue tracker provider interface (Linear, Jira, etc.)
  */
+/** The command that shows an issue, and its popup's title. */
+export type IssuePopup = {argv: string[]; title: string};
+
 export interface IssueTrackerProvider {
 	readonly name: TrackerProviderName;
 
@@ -166,8 +169,8 @@ export interface IssueTrackerProvider {
 	/** Build the web URL for an issue */
 	buildIssueUrl(issueKey: string): string;
 
-	/** The command that shows the issue in place, in a popup over the rail, and the popup's title. */
-	issuePopup?(issueKey: string): {argv: string[]; title: string};
+	/** Set when the issue is shown in place, in a popup over the rail. */
+	issuePopup?(issueKey: string): IssuePopup;
 
 	/** Post a comment on an issue */
 	createComment(issueKey: string, body: string): Promise<boolean>;

@@ -1,5 +1,4 @@
-import type {IssueTrackerProvider} from './providers/types.ts';
-import type {IssuePopupProps} from './popup/spec.ts';
+import type {IssuePopup, IssueTrackerProvider} from './providers/types.ts';
 import {startDetached} from './subprocess.ts';
 
 /** The slice of the provider this needs, so callers can stub it in tests. */
@@ -10,7 +9,7 @@ export interface OpenIssueDeps {
 	/** Whether the layout can show a popup over the rail, as the backend says. */
 	popupAvailable: boolean;
 	tracker: OpenableTracker;
-	showIssue: (issue: IssuePopupProps) => void;
+	showIssue: (issue: IssuePopup) => void;
 	openUrl?: (url: string) => void;
 }
 

@@ -18,6 +18,7 @@ import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
+	IssuePopup,
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
@@ -207,13 +208,6 @@ export function beadsLineage(
 		kind: issueType === EPIC_ISSUE_TYPE ? 'epic' : 'issue',
 		parent: stringField(raw, 'parent') || null,
 	};
-}
-
-export function buildIssuePopupArgv(
-	mainRoot: string,
-	issueKey: string,
-): string[] {
-	return ['bd', '-C', mainRoot, 'show', `--id=${issueKey}`, '--long'];
 }
 
 export type CliExecutor = (
@@ -505,9 +499,16 @@ export class BeadsProvider implements IssueTrackerProvider {
 		return '';
 	}
 
-	issuePopup(issueKey: string): {argv: string[]; title: string} {
+	issuePopup(issueKey: string): IssuePopup {
 		return {
-			argv: buildIssuePopupArgv(this.resolveCwd(), issueKey),
+			argv: [
+				'bd',
+				'-C',
+				this.resolveCwd(),
+				'show',
+				`--id=${issueKey}`,
+				'--long',
+			],
 			title: issueKey,
 		};
 	}
