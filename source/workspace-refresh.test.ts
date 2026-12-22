@@ -425,6 +425,22 @@ test('a space that left the list comes back without the issue it left with', asy
 	expect(shown()).not.toContain('completed');
 });
 
+test('a space listed for the first time shows the issue already cached for it', async () => {
+	let names = ['STA-1'];
+	const issues = tracker({'STA-1': 'started', 'STA-2': 'started'});
+	await issues.deps.fetchIssues(['STA-2']);
+	const h = setup({readRegistry: async () => names, ...issues.deps});
+	await h.settle();
+
+	issues.hold(new Promise(() => {}));
+	names = ['STA-1', 'STA-2'];
+	await h.refresh.refresh();
+	expect(
+		h.publications.at(-1)?.find(space => space.name === 'STA-2')?.linearIssue
+			?.state.type,
+	).toBe('started');
+});
+
 test('a fetch still running as a space left does not bring its old issue back', async () => {
 	let names = ['STA-1', 'STA-2'];
 	const issues = tracker({'STA-1': 'completed', 'STA-2': 'started'});

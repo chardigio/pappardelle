@@ -84,13 +84,14 @@ function reuseArray(previous: SpaceData[], next: SpaceData[]): SpaceData[] {
 export class WorkspaceRefresh {
 	private stopped = false;
 	private listGeneration = 0;
-	/** Undefined until the first list. */
-	private names: string[] | undefined;
+	private names: string[] = [];
+	/** Names that left the list and are not back. */
+	private readonly left = new Set<string>();
 	/**
-	 * Names new to the list whose cached issue may be from before they last
-	 * left it, such as the done issue of an auto-removed space since reopened.
+	 * Names back on the list whose cached issue may be from before they left,
+	 * such as the done issue of an auto-removed space since reopened.
 	 */
-	private readonly arrived = new Set<string>();
+	private readonly returned = new Set<string>();
 	private readonly statusVersions = new Map<string, number>();
 	private readStatus: StatusReader;
 	private readonly list: RefreshLoop;
@@ -194,14 +195,15 @@ export class WorkspaceRefresh {
 		}
 
 		const {stations} = read;
-		const listed = this.names;
+		const previousNames = this.names;
 		this.names = [...new Set(names)]
 			.filter(name => name !== MAIN_WORKTREE_KEY && !partnerNames.has(name))
 			.sort(compareSpaceNames);
 		const orderedNames = this.names;
-		if (listed)
-			for (const name of orderedNames)
-				if (!listed.includes(name)) this.arrived.add(name);
+		for (const name of previousNames)
+			if (!orderedNames.includes(name)) this.left.add(name);
+		for (const name of orderedNames)
+			if (this.left.delete(name)) this.returned.add(name);
 		const statusKeys = new Map(
 			await Promise.all(
 				orderedNames.map(
@@ -227,6 +229,9 @@ export class WorkspaceRefresh {
 								statusKey: statusKeys.get(name),
 								worktreePath: null,
 								programStatus: {status: 'unknown'},
+								linearIssue: this.returned.has(name)
+									? undefined
+									: (this.deps.getCachedIssue(name) ?? undefined),
 								parent,
 							},
 				);
@@ -295,10 +300,10 @@ export class WorkspaceRefresh {
 
 	private async refreshIssues(): Promise<void> {
 		if (this.deps.detailReady) await this.deps.detailReady;
-		if (this.stopped || !this.names?.length) return;
+		if (this.stopped || this.names.length === 0) return;
 		const {names} = this;
-		for (const name of this.arrived) this.deps.forgetIssue(name);
-		this.arrived.clear();
+		for (const name of this.returned) this.deps.forgetIssue(name);
+		this.returned.clear();
 		await this.publishIssues(names);
 		if (this.stopped) return;
 		await this.deps.fetchIssues(names);
@@ -308,7 +313,7 @@ export class WorkspaceRefresh {
 	private async publishIssues(names: string[]): Promise<void> {
 		const results = await pLimit(
 			names.map(key => async () => {
-				if (this.stopped || this.arrived.has(key)) return undefined;
+				if (this.stopped || this.returned.has(key)) return undefined;
 				const issue = this.deps.getCachedIssue(key);
 				const [emoji] = await Promise.allSettled([
 					this.deps.readEmoji(key, issue),
