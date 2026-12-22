@@ -287,6 +287,15 @@ test('a prompt keeps its flag-shaped words after its first word, and a quoted on
 	expect(parseCli(['STE-20', '-h']).flags.help).toBe(true);
 });
 
+test('--flag=value keeps the whitespace in its value, and a quoted prompt that starts with a flag is text', () => {
+	const cli = parseCli(['--profile=Mobile App', '--parent=-eird-1', 'STA-1']);
+	expect(cli.flags.profile).toBe('Mobile App');
+	expect(cli.flags.parent).toBe('-eird-1');
+	expect(cli.input).toStrictEqual(['STA-1']);
+	for (const prompt of ['--profile is ignored', '--yes=no is read as yes'])
+		expect(parseCli([prompt]).input).toStrictEqual([prompt]);
+});
+
 test('an unknown flag before the input and a flag given twice are usage errors', () => {
 	expect(() => parseCli(['--cwd=/does/not/exist', 'fix it'])).toThrow(
 		new CliUsageError('Unknown flag --cwd'),

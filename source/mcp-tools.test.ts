@@ -237,6 +237,19 @@ test('space_open passes parent and station_chef to the CLI as --parent and --sta
 		);
 });
 
+test('space_open hands the CLI a dash-led parent and a profile with a space in it as their values', () => {
+	expect(
+		cli('space_open', {
+			input: 'STA-1',
+			parent: '-eird-xyz',
+			profile: 'Mobile App',
+		}),
+	).toMatchObject({
+		positional: ['STA-1'],
+		flags: {parent: '-eird-xyz', profile: 'Mobile App'},
+	});
+});
+
 test('space_station_chef marks the named space, or the calling one when none is named', () => {
 	expect(cli('space_station_chef', {key: 'STA-1'}).positional).toStrictEqual([
 		'station-chef',
@@ -411,6 +424,11 @@ test('link_pr runs from the source repository and passes the workspace on', () =
 	const {input, flags} = parseCli(args);
 	expect(input).toStrictEqual(['link-pr', 'https://github.com/o/r/pull/7']);
 	expect(flags.workspace).toBe('/work');
+	const spaced = parseCli(
+		call('link_pr', {url: 'https://x', workspace: '/My Projects/app'}).args,
+	);
+	expect(spaced.input).toStrictEqual(['link-pr', 'https://x']);
+	expect(spaced.flags.workspace).toBe('/My Projects/app');
 	expect(call('link_pr', {url: 'https://x'}).cwd).toBe(undefined);
 });
 
