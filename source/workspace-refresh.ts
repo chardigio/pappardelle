@@ -201,7 +201,12 @@ export class WorkspaceRefresh {
 			.sort(compareSpaceNames);
 		const orderedNames = this.names;
 		for (const name of previousNames)
-			if (!orderedNames.includes(name)) this.left.add(name);
+			if (!orderedNames.includes(name)) {
+				this.left.add(name);
+				// Also here, since a config reload starts a new WorkspaceRefresh.
+				this.deps.forgetIssue(name);
+			}
+
 		for (const name of orderedNames)
 			if (this.left.delete(name)) this.returned.add(name);
 		const statusKeys = new Map(

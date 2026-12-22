@@ -425,6 +425,27 @@ test('a space that left the list comes back without the issue it left with', asy
 	expect(shown()).not.toContain('completed');
 });
 
+test('a space that left before a config reload comes back without its old issue', async () => {
+	let names = ['STA-1', 'STA-2'];
+	const issues = tracker({'STA-1': 'completed', 'STA-2': 'started'});
+	const before = setup({readRegistry: async () => names, ...issues.deps});
+	await before.settle();
+	names = ['STA-2'];
+	await before.settle();
+	before.refresh.stop();
+
+	names = ['STA-1', 'STA-2'];
+	issues.states['STA-1'] = 'started';
+	const after = setup({readRegistry: async () => names, ...issues.deps});
+	await after.settle();
+	const shown = after.publications.map(
+		spaces =>
+			spaces.find(space => space.name === 'STA-1')?.linearIssue?.state.type,
+	);
+	expect(shown.at(-1)).toBe('started');
+	expect(shown).not.toContain('completed');
+});
+
 test('a space listed for the first time shows the issue already cached for it', async () => {
 	let names = ['STA-1'];
 	const issues = tracker({'STA-1': 'started', 'STA-2': 'started'});
