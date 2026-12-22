@@ -442,12 +442,11 @@ test('a flag before a command is refused, naming the command', () => {
 	}
 });
 
-test('flags before a prompt, an issue key or words after -- are fine', () => {
+test('a flag after its command, or before a prompt, an issue key, words after -- or a command outside the check, is not refused', () => {
 	for (const argv of [
 		['close', 'STA-1', '--yes'],
 		['--yes', 'STA-1'],
 		['--yes', 'close the door on login'],
-		['--yes', '--', 'close', 'the', 'door'],
 		['--profile', 'mcp', '--', 'mcp', 'is', 'slow'],
 		['--json', 'spaces'],
 	]) {

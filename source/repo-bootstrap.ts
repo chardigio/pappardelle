@@ -1,7 +1,11 @@
 import {providerSettings, type ConfigRepository} from './config-repository.ts';
 import {inlineConfigErrors} from './config-errors.ts';
 import {loadEnvrcIntoProcessEnv} from './envrc.ts';
-import {createProviders, type Providers} from './providers/index.ts';
+import {
+	createProviders,
+	type Providers,
+	type ProviderStores,
+} from './providers/index.ts';
 import {IssueReads} from './tracker.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
@@ -40,15 +44,11 @@ export async function bootstrapRepo(
 	await prepareStateDb({mainRoot: () => mainRoot});
 	const daos = stateDaosByRepo({mainRoot: () => mainRoot})(repoName);
 	initTmuxState(daos, config, checkout);
-	const stores = {
+	const stores: ProviderStores = {
 		mainRoot,
 		stateColors: daos.stateColors,
 		prLinkStamp: daos.prLinkStamp,
-		workspaceDiscovery: async (
-			directory: string,
-			host: string,
-			spaceKey: string,
-		) =>
+		workspaceDiscovery: async (directory, host, spaceKey) =>
 			discoverWorkspaceRepositories(
 				directory,
 				host,

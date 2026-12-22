@@ -671,8 +671,8 @@ const FIRST_WORD_COMMANDS: ReadonlySet<string> = new Set([
 /**
  * Why a command line with a flag before its command is refused. These commands
  * are found, and their flags checked, by the first word, so with a flag there
- * they would run unchecked or open a space on the words as a prompt. After
- * `--` the words are a prompt.
+ * they would run unchecked or open a space on the words as a prompt. Input that
+ * all follows `--` is let through: `space_open` sends `--yes -- <description>`.
  */
 export function flagsBeforeCommand(
 	argv: readonly string[],
@@ -685,7 +685,7 @@ export function flagsBeforeCommand(
 	const separator = argv.indexOf('--');
 	if (separator !== -1 && input.length === argv.length - separator - 1)
 		return null;
-	return `Flags go after ${command}: pappardelle ${command} ...\nTo open a space on a prompt that starts with ${command}, quote the whole prompt or put -- before it.`;
+	return `Flags go after ${command}: pappardelle ${command} ...\nTo open a space on a prompt that starts with ${command}, quote the whole prompt.`;
 }
 
 export type SubcommandGate =

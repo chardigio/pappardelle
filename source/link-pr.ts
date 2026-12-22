@@ -2,6 +2,7 @@ import path from 'node:path';
 import type {StateDaos} from './state-daos.ts';
 import {readRemoteUrls, remoteProjects} from './git-remotes.ts';
 import {readCurrentBranch} from './git-status.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {runProcess, stdoutOf, type ProcessOutcome} from './subprocess.ts';
 
 export type LinkExecutor = (
@@ -148,12 +149,12 @@ export async function linkPr(
 	);
 	const space = await spaceIdentities.atPath(workspace);
 	if (space.kind === 'unreadable') throw space.error;
-	const issueKey =
-		space.kind === 'identity'
-			? space.identity.key
-			: await readCurrentBranch(async args =>
-					read(run, 'git', args, workspace),
-				);
+	// No row follows a PR of the main checkout.
+	const inOpenSpace =
+		space.kind === 'identity' && space.identity.key !== MAIN_WORKTREE_KEY;
+	const issueKey = inOpenSpace
+		? space.identity.key
+		: await readCurrentBranch(async args => read(run, 'git', args, workspace));
 	const link = {
 		host,
 		project,
@@ -164,5 +165,5 @@ export async function linkPr(
 	};
 	await spaceState.addPrLink(issueKey, link);
 	await prLinkStamp.touch();
-	return {issueKey, link, inOpenSpace: space.kind === 'identity'};
+	return {issueKey, link, inOpenSpace};
 }

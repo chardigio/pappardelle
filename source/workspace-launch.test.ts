@@ -39,7 +39,8 @@ case "$3" in
     new-session)
         while (( $# > 0 )); do
             if [[ "$1" == /bin/sh && "\${2:-}" == -c && "\${3:-}" == *'-ic'* ]]; then
-                /bin/bash -c "$6"
+                # A pane's command has a terminal.
+                python3 -c 'import pty, sys; pty.spawn(sys.argv[1:])' /bin/bash -c "$6" < /dev/null
                 exit
             fi
             shift
