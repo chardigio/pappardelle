@@ -23,7 +23,7 @@ async function storedAt(key: string, worktreePath: string): Promise<void> {
 			repo: state.repo,
 			key,
 			worktreePath,
-			socket: statusSocket(),
+			socket: statusSocket(process.env),
 		}),
 	);
 }

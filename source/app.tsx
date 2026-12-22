@@ -261,7 +261,6 @@ import {
 	partnerAgentRows,
 	recordPartnerIdentities,
 } from './partner-agents.ts';
-import {statusSocket} from './program-status-monitor.ts';
 import {
 	filterSpaces,
 	highlightedIndex,
@@ -293,7 +292,6 @@ import {
 	highlightShellCommand,
 	parseHighlightAction,
 } from './highlight.ts';
-import {stateDbPath} from './state-db.ts';
 import {skillRoots, skillSnapshot} from './skill-completion.ts';
 import {startupTrace} from './startup-trace.ts';
 import type {SpaceData} from './types.ts';
@@ -386,6 +384,7 @@ export default function App({
 	const services = useTuiServices();
 	const {
 		config: repository,
+		settings,
 		checkout,
 		providers,
 		issues,
@@ -1034,7 +1033,7 @@ export default function App({
 	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
-		const dbPath = stateDbPath();
+		const {dbPath} = daos;
 		if (layout.bindGlobalKeys) {
 			void layout.bindGlobalKeys(
 				[
@@ -1099,7 +1098,7 @@ export default function App({
 				mode: 'focus',
 			}),
 		);
-	}, [layout, configMemo, repoName]);
+	}, [layout, configMemo, repoName, daos]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
@@ -1450,6 +1449,7 @@ export default function App({
 								mainRepoRoot: () => mainRoot,
 								worktreePath: async key =>
 									getWorktreePath(daos.spaceIdentities, key),
+								stateDb: daos.dbPath,
 								states: spaceState,
 							},
 						),
@@ -3096,7 +3096,7 @@ export default function App({
 			await recordPartnerIdentities(daos.spaceIdentities, config, {
 				repo: repoName,
 				mainRoot,
-				socket: statusSocket(process.env),
+				socket: settings.state.innerSocket,
 			});
 			await reconciler.reconcile(config);
 		};
@@ -3156,7 +3156,16 @@ export default function App({
 			stopParents();
 			automations?.stop();
 		};
-	}, [repository, registry, daos, errors, repoName, mainRoot, backend.runtime]);
+	}, [
+		repository,
+		settings,
+		registry,
+		daos,
+		errors,
+		repoName,
+		mainRoot,
+		backend.runtime,
+	]);
 
 	const deleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> =>

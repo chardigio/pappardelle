@@ -30,6 +30,7 @@ import {
 import type {RestoredSpacesDao} from './restored-spaces.ts';
 import type {SpaceIdentityDao} from './space-identity.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {liveSpaceKeys} from './tmux-runtime.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
@@ -199,16 +200,18 @@ async function markTakenDown(
 	}
 }
 
-export async function defaultRestartCommandDeps(): Promise<RestartCommandDeps> {
+export async function defaultRestartCommandDeps(
+	settings: StateSettings,
+): Promise<RestartCommandDeps> {
 	const cliPath = cliFilePath();
 	// A hard restart reaches every repo's TUI, from any directory.
-	await prepareStateDb();
-	const daosFor = stateDaosByRepo();
+	await prepareStateDb({settings});
+	const daosFor = stateDaosByRepo({settings});
 	return {
 		tmux: defaultServerTmuxRunner,
 		innerTmux: defaultInnerTmuxRunner,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-		knownRepos: async () => listKnownRepos(),
+		knownRepos: async () => listKnownRepos(settings.dbPath),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
 		identities: repo => daosFor(repo).spaceIdentities,
 		restoredSpaces: repo => daosFor(repo).restoredSpaces,

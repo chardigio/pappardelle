@@ -58,6 +58,7 @@ import {
 	agentStartPolicy,
 	companionStartPolicy,
 } from '../test/helpers/tmux-attach.ts';
+import {readStateSettings} from '../source/state-env.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -86,7 +87,7 @@ try {
 			repo,
 			key,
 			worktreePath: worktree,
-			socket: statusSocket(),
+			socket: statusSocket(process.env),
 		}),
 	);
 	await daos.registry.add(key);
@@ -246,7 +247,7 @@ try {
 	// `restart --hard` ends the server; the records outlive it.
 	assert.equal(
 		await hardRestart(true, {
-			...(await defaultRestartCommandDeps()),
+			...(await defaultRestartCommandDeps(readStateSettings(process.env))),
 			tmux: inner,
 			innerTmux: inner,
 			knownRepos: async () => [],

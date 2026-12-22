@@ -1,6 +1,7 @@
 import {Provider} from 'jotai/react';
 import type {Store} from 'jotai/vanilla';
 import {createContext, useContext, type ReactNode} from 'react';
+import type {Settings} from './backends.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import type {ErrorLog} from './logger.ts';
 import type {PopupLayer} from './popup/host.ts';
@@ -15,6 +16,8 @@ export type TuiServices = {
 	config: ConfigRepository;
 	/** The checkout the TUI runs in, read once at start-up. */
 	checkout: Checkout;
+	/** Read once at start-up, after the repo's .envrc. */
+	settings: Pick<Settings, 'state'>;
 	/** Built once at start-up from the config's tracker and VCS host settings. */
 	providers: Providers;
 	issues: IssueReads;

@@ -18,6 +18,7 @@ import {
 	stateDbPath,
 	statusSocketPath,
 } from '../../source/state-db.ts';
+import {readStateSettings} from '../../source/state-env.ts';
 import {tmuxSpaces, type TmuxSpaces} from '../../source/tmux.ts';
 import type {PappardelleConfig} from '../../source/config.ts';
 import type {Checkout} from '../../source/space-target.ts';
@@ -66,10 +67,11 @@ export async function testState(
 		options.stateDir ?? fs.realpathSync(fs.mkdtempSync(stateDirPrefix()));
 	fs.mkdirSync(stateDir, {recursive: true});
 	serveTestHub(statusSocketPath(stateDir), cleanup);
+	const innerSocket = statusSocket(options.env ?? process.env);
 	const place = {
 		stateDir,
 		home: options.home,
-		env: options.env,
+		innerSocket,
 		mainRoot: options.mainRoot,
 	};
 	await prepareStateDb(place);
@@ -91,7 +93,7 @@ export async function testState(
 						repo,
 						key,
 					),
-					socket: statusSocket(options.env),
+					socket: innerSocket,
 				}),
 			),
 		);
@@ -186,8 +188,9 @@ export async function testTmuxState({
 export function spacesNamedBy(
 	spaceIdentities: Pick<SpaceIdentityDao, 'get' | 'list'>,
 ): TmuxSpaces {
+	const {dbPath} = readStateSettings(process.env);
 	return tmuxSpaces({
-		daos: {spaceIdentities} as unknown as TmuxSpaces['daos'],
+		daos: {spaceIdentities, dbPath} as unknown as TmuxSpaces['daos'],
 		config: fixedConfig(),
 		checkout: testCheckout(),
 	});
@@ -208,7 +211,7 @@ export async function recordIdentities(
 				repo: state.repo,
 				key,
 				worktreePath: worktreePathFor(home, state.repo, key),
-				socket: statusSocket(),
+				socket: statusSocket(process.env),
 			}),
 		);
 	}

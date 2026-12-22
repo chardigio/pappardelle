@@ -7,7 +7,11 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import {
 	TerminalStatusParser,
 	type ProgramReport,
@@ -64,7 +68,7 @@ try {
 			repo,
 			key,
 			worktreePath: harness.root,
-			socket: statusSocket(),
+			socket: statusSocket(process.env),
 		}),
 	);
 	await daos.registry.add(key);
@@ -118,6 +122,7 @@ try {
 				backend: createBackend(
 					'tmux',
 					await processBackendDeps(daos, {
+						settings: await readSettings(process.env),
 						config: services!.config,
 						checkout: checkout!,
 					}),

@@ -29,8 +29,17 @@ export const runStatusTmux: StatusTmuxRunner = async args =>
 		}),
 	);
 
-export function statusSocket(env: NodeJS.ProcessEnv = process.env): string {
-	return env['PAPPARDELLE_TMUX_SOCKET'] ?? 'pappardelle_inner';
+// Dedicated tmux socket for per-issue claude/companion sessions. The root
+// `pappardelle-{repo}` session and its layout panes stay on the default
+// socket; everything the viewer panes attach to lives here. Routing inner
+// sessions onto a distinct socket lets the nested attach succeed without
+// `TMUX=`, which in turn lets `$TMUX` propagate correctly to subprocesses
+// like Claude Code's Agent Teams feature. Must match PAPPARDELLE_TMUX_SOCKET
+// in _dev/scripts/dow/*.sh — the two sides have to agree.
+export const INNER_SOCKET = 'pappardelle_inner';
+
+export function statusSocket(env: NodeJS.ProcessEnv): string {
+	return env['PAPPARDELLE_TMUX_SOCKET'] ?? INNER_SOCKET;
 }
 /** tmux's flag for a socket: a path, or a name under tmux's own directory. */
 export function statusSocketFlag(socket: string): '-S' | '-L' {
@@ -39,7 +48,7 @@ export function statusSocketFlag(socket: string): '-S' | '-L' {
 
 export function statusTmuxArgs(
 	args: string[],
-	socket = statusSocket(),
+	socket = statusSocket(process.env),
 ): string[] {
 	return [statusSocketFlag(socket), socket, ...args];
 }
@@ -275,7 +284,7 @@ export function parseStatusListing(
 
 /** Every session's status pane in one call; none when tmux can't answer. */
 export async function listStatusPanes(
-	socket = statusSocket(),
+	socket = statusSocket(process.env),
 	run: StatusTmuxRunner = runStatusTmux,
 ): Promise<Map<string, LocatedStatusPane>> {
 	const listed = await run(

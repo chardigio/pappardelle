@@ -3,6 +3,7 @@ import {
 	type ConfigRepository,
 	type ProviderSettings,
 } from './config-repository.ts';
+import {readSettings, type Settings} from './backends.ts';
 import {inlineConfigErrors} from './config-errors.ts';
 import {errorMessage} from './error-message.ts';
 import {reportConfigEvent, reportWhileInvalid} from './config-report.ts';
@@ -15,7 +16,7 @@ import {
 } from './providers/index.ts';
 import {IssueReads} from './tracker.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
-import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
+import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import type {Checkout} from './space-target.ts';
 
@@ -24,6 +25,7 @@ export async function bootstrapRepo(
 	config: ConfigRepository,
 	checkout: Checkout,
 ): Promise<{
+	settings: Settings;
 	daos: StateDaos;
 	providers: Providers;
 	issues: IssueReads;
@@ -40,8 +42,10 @@ export async function bootstrapRepo(
 	// Initialize per-repo state directories so state is kept separate
 	// from other repos that may also use pappardelle.
 	const {repoName, mainRoot} = checkout;
-	await prepareStateDb({mainRoot: () => mainRoot});
-	const daos = stateDaosByRepo({mainRoot: () => mainRoot})(repoName);
+	const settings = await readSettings(process.env);
+	const place = {settings: settings.state, mainRoot: () => mainRoot};
+	await prepareStateDb(place);
+	const daos = createStateDaos({...place, repo: repoName});
 	const stores: ProviderStores = {
 		mainRoot,
 		stateColors: daos.stateColors,
@@ -58,15 +62,15 @@ export async function bootstrapRepo(
 	// Built once: a change to issue_tracker or vcs_host needs a restart. The
 	// provider settings survive validation errors in unrelated sections (e.g.
 	// profiles), so the tracker still works while those are broken.
-	const settings = providerSettings(config.current());
-	if (settings.layerErrors.length > 0)
+	const configured = providerSettings(config.current());
+	if (configured.layerErrors.length > 0)
 		reportWhileInvalid(
-			`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(settings.layerErrors)}`,
+			`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(configured.layerErrors)}`,
 		);
-	let builtFrom: ProviderChoice = settings;
+	let builtFrom: ProviderChoice = configured;
 	let providers: Providers;
 	try {
-		providers = createProviders(settings, stores);
+		providers = createProviders(configured, stores);
 	} catch (error) {
 		reportWhileInvalid(
 			`Could not set up the tracker and VCS host; using the defaults: ${errorMessage(error)}`,
@@ -79,6 +83,7 @@ export async function bootstrapRepo(
 		reportProvidersOutdated(config, builtFrom);
 
 	return {
+		settings,
 		daos,
 		providers,
 		issues: new IssueReads(providers.tracker, daos.spaceState),

@@ -8,6 +8,7 @@ import type {Checkout} from '../../source/space-target.ts';
 import {IssueReads} from '../../source/tracker.ts';
 import type {TuiServices} from '../../source/tui-services.tsx';
 import {fixedConfig} from './memory-config-source.ts';
+import {readStateSettings} from '../../source/state-env.ts';
 
 /** Services with no config, for a component that asks for them without reading more. */
 export function memoryTuiServices(
@@ -16,6 +17,7 @@ export function memoryTuiServices(
 	return {
 		store: createStore(),
 		config: fixedConfig(),
+		settings: {state: readStateSettings(process.env)},
 		checkout: {repoName: 'repo', repoRoot: '/project', mainRoot: '/project'},
 		providers,
 		issues: new IssueReads(providers.tracker, {
@@ -43,6 +45,7 @@ export async function fileTuiServices(
 			fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 			store,
 		),
+		settings: {state: readStateSettings(process.env)},
 		checkout,
 		providers,
 		issues: new IssueReads(providers.tracker, titles),

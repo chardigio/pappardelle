@@ -44,6 +44,7 @@ import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {onStateDbChange} from './state-db-watch.ts';
 import {childrenOf, parentOf} from './station.ts';
+import {readStateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
 import {keepChild} from './kept-child.ts';
@@ -547,10 +548,11 @@ export async function runMcpServer(
 	repository: Pick<ConfigRepository, 'current'>,
 	checkout: CheckoutLookup,
 ): Promise<void> {
-	await prepareStateDb();
+	const settings = readStateSettings(process.env);
+	await prepareStateDb({settings});
 	const repoName = repoNameOf(checkout);
 	const daos =
-		repoName === undefined ? null : createStateDaos({repo: repoName});
+		repoName === undefined ? null : createStateDaos({settings, repo: repoName});
 	const caller = await callerSpace({
 		env: process.env,
 		cwd: process.cwd(),
@@ -558,7 +560,7 @@ export async function runMcpServer(
 		identities: repo =>
 			repo === repoName && daos
 				? daos.spaceIdentities
-				: createStateDaos({repo}).spaceIdentities,
+				: createStateDaos({settings, repo}).spaceIdentities,
 	});
 	// The main checkout's session gets the instructions for a session in no
 	// space, which are where the sous-chef's routine is given.

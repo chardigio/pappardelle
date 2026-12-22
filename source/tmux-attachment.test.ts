@@ -119,7 +119,7 @@ await derived.daos.spaceIdentities.record(
 		repo: TEST_REPO,
 		key: 'main',
 		worktreePath: emptyRepository,
-		socket: statusSocket(),
+		socket: statusSocket(process.env),
 	}),
 );
 const viewer = tmuxViewer(derived.spaces);

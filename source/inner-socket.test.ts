@@ -25,7 +25,6 @@ import {
 	type ProtectedSessions,
 } from './space-identity.ts';
 import {
-	INNER_SOCKET,
 	companionLaunchArgs,
 	cleanupOrphanedInnerSessions,
 	migrateLegacyAgentSessions,
@@ -36,6 +35,7 @@ import {
 	type OuterTmuxRunner,
 	tmuxSpaces,
 } from './tmux.ts';
+import {INNER_SOCKET} from './program-status-monitor.ts';
 
 // Reaping a space's sessions also removes its status snapshots, which the
 // stores place.

@@ -7,11 +7,11 @@ import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {
-	INNER_SOCKET,
 	enableTmuxControlClients,
 	setupPappardellLayout,
 	tmuxViewer,
 } from './tmux.ts';
+import {INNER_SOCKET} from './program-status-monitor.ts';
 
 const exec = promisify(execFile);
 

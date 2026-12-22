@@ -13,7 +13,7 @@ import {
 import {systemProcesses} from '../process-tree.ts';
 import {loadPty, PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
 import {inheritedResumeToken} from '../resume-token/register.ts';
-import {statusSocketPath} from '../state-db.ts';
+import {readStateSettings} from '../state-env.ts';
 import {StatusClient} from '../status-client.ts';
 import {raceTimeout} from '../sleep.ts';
 import {resumeRelay, type ResumeRelay} from './resume-relay.ts';
@@ -33,7 +33,9 @@ async function filterStatus(): Promise<void> {
 	const blockId = process.env['REX_BLOCK'] ?? `rex-pid-${process.pid}`;
 	const pane = rexStatusPane(blockId, String(process.pid));
 	const store = new ProgramStatusStore();
-	const client = new StatusClient(statusSocketPath(), {start: true});
+	const client = new StatusClient(readStateSettings(process.env).statusSocket, {
+		start: true,
+	});
 	let latestSnapshot: ProgramStatusSnapshot | undefined;
 	let atShell = false;
 	let lastSend: Promise<void> = Promise.resolve();

@@ -72,7 +72,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 		key: string,
 		session: string,
 		located: LocatedStatusPane | undefined,
-		socket = statusSocket(),
+		socket = statusSocket(process.env),
 		run: StatusTmuxRunner = runStatusTmux,
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null> {

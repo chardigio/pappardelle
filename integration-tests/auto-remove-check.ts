@@ -5,7 +5,11 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import {planConfigMigrations} from '../source/config-migration.ts';
 import type {TrackerIssue} from '../source/providers/types.ts';
 import {newSpaceIdentity} from '../source/space-identity.ts';
@@ -14,8 +18,7 @@ import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {requireStarted, startProcess} from '../source/subprocess.ts';
-import {runStatusTmux} from '../source/program-status-monitor.ts';
-import {INNER_SOCKET} from '../source/tmux.ts';
+import {runStatusTmux, INNER_SOCKET} from '../source/program-status-monitor.ts';
 import {TuiServicesProvider} from '../source/tui-services.tsx';
 import {fileTuiServices} from '../test/helpers/tui-services.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
@@ -94,7 +97,11 @@ try {
 				daos,
 				backend: createBackend(
 					'tmux',
-					await processBackendDeps(daos, {config: services.config, checkout}),
+					await processBackendDeps(daos, {
+						settings: await readSettings(process.env),
+						config: services.config,
+						checkout,
+					}),
 				),
 				layout: null,
 				isStandalone: false,

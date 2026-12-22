@@ -39,7 +39,6 @@ import {
 } from '../layout-plan.ts';
 import {createLogger} from '../logger.ts';
 import {startupTrace} from '../startup-trace.ts';
-import {stateDbPath} from '../state-db.ts';
 import {isTuiDead, type TuiMarkerDao} from '../tui-marker.ts';
 import {
 	deleteBlockMeta,
@@ -165,6 +164,8 @@ export type RexHostDeps = {
 	runtime: TerminalRuntime;
 	client: RexClient;
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
+	/** The state database, for the commands the session's keys run. */
+	stateDb: string;
 	/** Called when entering a dedicated session without Remote Control focus. */
 	print?: (line: string) => void;
 	/** Writes to the terminal this process runs in. */
@@ -594,6 +595,7 @@ export function rexLayoutHost(deps: RexHostDeps): LayoutHost {
 				place: {...place, sessionId},
 				runtime: deps.runtime,
 				client,
+				stateDb: deps.stateDb,
 				resubscribeMs: deps.resubscribeMs ?? REX_RESUBSCRIBE_MS,
 			});
 
@@ -784,10 +786,19 @@ function rexLayoutSession(init: {
 	place: RexPlace;
 	runtime: TerminalRuntime;
 	client: RexClient;
+	stateDb: string;
 	resubscribeMs: number;
 }): LayoutSession {
-	const {sessionId, windowId, railBlockId, railTitle, place, runtime, client} =
-		init;
+	const {
+		sessionId,
+		windowId,
+		railBlockId,
+		railTitle,
+		place,
+		runtime,
+		client,
+		stateDb,
+	} = init;
 
 	let plan = init.initialPlan;
 	let geometry = init.initialGeometry;
@@ -2767,7 +2778,7 @@ function rexLayoutSession(init: {
 				{
 					repo: railTitle,
 					cwd: process.cwd(),
-					dbPath: stateDbPath(),
+					dbPath: stateDb,
 					railBlockId,
 				},
 			);
@@ -2785,7 +2796,7 @@ function rexLayoutSession(init: {
 				{
 					repo: railTitle,
 					cwd: process.cwd(),
-					dbPath: stateDbPath(),
+					dbPath: stateDb,
 					railBlockId,
 					...(labels?.sousChefEmoji === undefined
 						? {}

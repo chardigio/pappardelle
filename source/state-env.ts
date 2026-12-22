@@ -1,19 +1,36 @@
-// The environment variables that move Pappardelle's state, read in one place.
+// Where the environment puts Pappardelle's state, its status daemon and its
+// inner tmux server.
 
-export type StateEnv = {
-	/** PAPPARDELLE_STATE_DB: the database to use in place of the default one. */
-	dbPath: string | undefined;
+import path from 'node:path';
+import {statusSocket} from './program-status-monitor.ts';
+import {defaultStateDbPath, statusSocketPath} from './state-db.ts';
+
+export type StateSettings = {
+	/** The database: PAPPARDELLE_STATE_DB, else the default one. */
+	dbPath: string;
+	/** PAPPARDELLE_STATE_DB, whose directory may not be Pappardelle's own. */
+	movedDbPath: string | undefined;
 	/**
-	 * PAPPARDELLE_STATUS_SOCKET: the status daemon's socket, in place of the
-	 * one beside the database. The hook reads the same variable.
+	 * The status daemon's socket: PAPPARDELLE_STATUS_SOCKET, else beside the
+	 * database, so whatever moves the database moves the daemon with it. The
+	 * hook reads the same variables.
 	 */
-	statusSocket: string | undefined;
+	statusSocket: string;
+	/** The inner tmux server's socket: PAPPARDELLE_TMUX_SOCKET, else its default. */
+	innerSocket: string;
 };
 
-// An empty value means unset, as it does to install.sh and the hooks.
-export function readStateEnv(env: NodeJS.ProcessEnv = process.env): StateEnv {
+/** Read once, after anything that adds to the environment, such as an .envrc. */
+export function readStateSettings(env: NodeJS.ProcessEnv): StateSettings {
+	// An empty value means unset, as it does to install.sh and the hooks.
+	const movedDbPath = env['PAPPARDELLE_STATE_DB'] || undefined;
+	const dbPath = movedDbPath ?? defaultStateDbPath();
 	return {
-		dbPath: env['PAPPARDELLE_STATE_DB'] || undefined,
-		statusSocket: env['PAPPARDELLE_STATUS_SOCKET'] || undefined,
+		dbPath,
+		movedDbPath,
+		statusSocket:
+			env['PAPPARDELLE_STATUS_SOCKET'] ||
+			statusSocketPath(path.dirname(dbPath)),
+		innerSocket: statusSocket(env),
 	};
 }

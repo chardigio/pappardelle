@@ -327,7 +327,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 	// agent by its `agent-` name, so a send from a CLI verb run before the TUI
 	// restarted still finds it.
 	const migrateOnce = async (repo: string) => {
-		migration ??= listKnownRepos().then(known =>
+		migration ??= listKnownRepos(spaces.daos.dbPath).then(known =>
 			migrateLegacyAgentSessions(repo, runners.inner, known),
 		);
 		await migration;
@@ -517,7 +517,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			const cleared = cleanupOrphanedOuterSessions(repo, runners.outer);
 			const listing = sharedSessionListingRunner(runners.inner);
 			startupListing = listing;
-			const renaming = listKnownRepos().then(known =>
+			const renaming = listKnownRepos(spaces.daos.dbPath).then(known =>
 				migrateLegacyAgentSessions(repo, listing, known),
 			);
 			migration = renaming;
@@ -557,7 +557,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 					{names, keys: keep},
 					repo,
 					runner,
-					await listKnownRepos(),
+					await listKnownRepos(spaces.daos.dbPath),
 				),
 			};
 		},

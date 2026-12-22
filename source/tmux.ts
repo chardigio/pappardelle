@@ -403,17 +403,8 @@ export function spaceSessionNames(
 	return identity && sessionNamesOf(identity);
 }
 
-// Dedicated tmux socket for per-issue claude/companion sessions. The root
-// `pappardelle-{repo}` session and its layout panes stay on the default
-// socket; everything the viewer panes attach to lives here. Routing inner
-// sessions onto a distinct socket lets the nested attach succeed without
-// `TMUX=`, which in turn lets `$TMUX` propagate correctly to subprocesses
-// like Claude Code's Agent Teams feature. Must match PAPPARDELLE_TMUX_SOCKET
-// in _dev/scripts/dow/*.sh — the two sides have to agree.
-export const INNER_SOCKET = 'pappardelle_inner';
-
 /**
- * Prefix `['-L', INNER_SOCKET, ...]` onto a tmux argv. Every inner-session
+ * Prefix `['-L', <the inner socket>, ...]` onto a tmux argv. Every inner-session
  * call site must route through this helper so the -L flag can't be forgotten.
  */
 export function innerTmuxArgs(args: readonly string[]): string[] {
@@ -4404,6 +4395,7 @@ function launchContext(spaces: TmuxSpaces): LaunchContext {
 		mainRepoRoot: () => spaces.checkout.mainRoot,
 		worktreePath: async key =>
 			getWorktreePath(spaces.daos.spaceIdentities, key),
+		stateDb: spaces.daos.dbPath,
 	};
 }
 
@@ -4467,7 +4459,7 @@ async function attachStartupMonitor(
 		const pane = await spaces.daos.programStatus.attach(
 			issueKey,
 			session,
-			statusSocket(),
+			statusSocket(process.env),
 			run,
 			launch?.monitorTokenFile,
 		);

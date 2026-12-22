@@ -21,7 +21,7 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from './backend-port.ts';
-import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
+import {createBackend, readSettings, type BackendDeps} from './backends.ts';
 import {runStatusTmux} from './program-status-monitor.ts';
 import {
 	defaultInnerTmuxRunner,
@@ -52,7 +52,7 @@ async function tmuxHarness() {
 		tmux: Omit<BackendDeps['tmux'], 'status'>,
 		env: NodeJS.ProcessEnv = {},
 	): Promise<BackendDeps> => ({
-		env: await readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
+		settings: await readSettings({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
 		checkout: {repoName: state.repo},
 		spaces: state.spaces,
 		tmux: {

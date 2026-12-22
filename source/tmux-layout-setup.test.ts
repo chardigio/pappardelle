@@ -12,7 +12,6 @@ import {testTmuxState} from '../test/helpers/state.ts';
 import {
 	defaultOuterTmuxRunner,
 	focusHookIndex,
-	INNER_SOCKET,
 	readTerminalFocus,
 	SYNC_TERMINAL_FEATURE,
 	reconcilePaneLayout,
@@ -26,6 +25,7 @@ import {
 import {closeTuiLayout} from './tui-sessions.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 import {runProcess} from './subprocess.ts';
+import {INNER_SOCKET} from './program-status-monitor.ts';
 
 const exec = promisify(execFile);
 

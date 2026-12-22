@@ -5,8 +5,8 @@ import {openStateDb, prepareConnection} from '../../source/state-db.ts';
  * import, as a test of the database itself or a build from before the import
  * left it.
  */
-export async function openBareStateDb(dbPath: string) {
-	await prepareConnection(dbPath, async () => {});
+export async function openBareStateDb(dbPath: string, movedDbPath?: string) {
+	await prepareConnection({dbPath, movedDbPath}, async () => {});
 	return openStateDb(dbPath);
 }
 

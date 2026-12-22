@@ -1,5 +1,5 @@
 import type {TerminalBackend} from '../../source/backend-port.ts';
-import {createBackend, readBackendEnv} from '../../source/backends.ts';
+import {createBackend, readSettings} from '../../source/backends.ts';
 import type {
 	ProgramStatusDao,
 	StatusTmuxRunner,
@@ -61,7 +61,7 @@ export async function tmuxBackendOver(
 	read?: ProgramStatusDao['read'],
 ): Promise<TerminalBackend> {
 	return createBackend('tmux', {
-		env: await readBackendEnv({}),
+		settings: await readSettings({}),
 		checkout: {repoName: TEST_REPO},
 		spaces: spacesNamedBy(identities),
 		tuiMarker: {read: () => unreachable('no rail is entered')},

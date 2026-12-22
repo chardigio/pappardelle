@@ -21,7 +21,7 @@ import {
 } from '../test/helpers/state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import type {ConfigLoad} from './config.ts';
-import {createBackend, readBackendEnv} from './backends.ts';
+import {createBackend, readSettings} from './backends.ts';
 import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {
 	AGENT_PANE_FORMAT,
@@ -598,7 +598,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 		},
 	]);
 	const backend = createBackend('herdr', {
-		env: await readBackendEnv({}),
+		settings: await readSettings({}),
 		checkout: {repoName: state.repo},
 		spaces: spacesNamedBy(state.daos.spaceIdentities),
 		tuiMarker: {read: () => unreachable('no rail is entered')},

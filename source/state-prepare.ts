@@ -1,7 +1,7 @@
 // What a process does before its first read of the state database.
 
 import {homedir} from 'node:os';
-import {statusSocket} from './program-status-monitor.ts';
+import {INNER_SOCKET} from './program-status-monitor.ts';
 import type {IdentityDefaults} from './space-identity.ts';
 import {findMainConfig} from './space-identity-sqlite.ts';
 import {
@@ -9,33 +9,47 @@ import {
 	prepareConnection,
 	type StateDbPreparation,
 	stateDbPath,
+	statusSocketPath,
 } from './state-db.ts';
+import type {StateSettings} from './state-env.ts';
 import {importJsonState} from './state-import.ts';
 import {mainRootOf, readCheckout} from './space-target.ts';
 
 /** Where a process keeps its state, for the stores and `prepareStateDb`. */
 export type StatePlace = {
-	/** Where the state files and the database live. */
-	stateDir?: string;
 	/** The home whose `~/.worktrees` holds the spaces idow creates. */
 	home?: string;
-	/** The environment that names the inner tmux socket. */
-	env?: NodeJS.ProcessEnv;
 	/** The main checkout's root. Throws outside a git checkout. */
 	mainRoot?: () => string;
-};
+} & (
+	| {settings: StateSettings}
+	/** A directory that holds the state files, the database and the status socket. */
+	| {stateDir: string; innerSocket?: string}
+);
 
-export function placeOf(options: StatePlace): {
+export function placeOf(options: StatePlace): Omit<
+	StateSettings,
+	'innerSocket'
+> & {
 	stateDir: string;
-	dbPath: string;
 	identity: Omit<IdentityDefaults, 'repo'>;
 } {
+	const {stateDir, innerSocket, ...paths} =
+		'settings' in options
+			? {stateDir: DEFAULT_STATE_DIR, ...options.settings}
+			: {
+					stateDir: options.stateDir,
+					dbPath: stateDbPath(options.stateDir),
+					movedDbPath: undefined,
+					statusSocket: statusSocketPath(options.stateDir),
+					innerSocket: options.innerSocket ?? INNER_SOCKET,
+				};
 	return {
-		stateDir: options.stateDir ?? DEFAULT_STATE_DIR,
-		dbPath: stateDbPath(options.stateDir),
+		stateDir,
+		...paths,
 		identity: {
 			home: options.home ?? homedir(),
-			socket: statusSocket(options.env),
+			socket: innerSocket,
 			// Read when asked: most processes never seed main's identity.
 			mainRoot:
 				options.mainRoot ?? (() => mainRootOf(readCheckout(process.env))),
@@ -53,11 +67,15 @@ export function placeOf(options: StatePlace): {
  * started it.
  */
 export async function prepareStateDb(
-	options: StatePlace & {dbPath?: string} = {},
+	options: StatePlace & {dbPath?: string},
 ): Promise<StateDbPreparation> {
 	const place = placeOf(options);
 	await findMainConfig(place.identity.mainRoot);
-	return prepareConnection(options.dbPath ?? place.dbPath, async state =>
-		importJsonState(state, place.stateDir, place.identity),
+	return prepareConnection(
+		{
+			dbPath: options.dbPath ?? place.dbPath,
+			movedDbPath: place.movedDbPath,
+		},
+		async state => importJsonState(state, place.stateDir, place.identity),
 	);
 }

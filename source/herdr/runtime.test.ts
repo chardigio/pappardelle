@@ -19,7 +19,7 @@ import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
-import {createBackend, readBackendEnv} from '../backends.ts';
+import {createBackend, readSettings} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
 import {watchAgentReports} from './report-watch.ts';
@@ -29,7 +29,9 @@ import {findTerminalsByLabels, KIND_LABEL, SPACE_LABEL} from './terminals.ts';
 
 async function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	return createBackend('herdr', {
-		env: await readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
+		settings: await readSettings(
+			terminalId ? {HC_TERMINAL_ID: terminalId} : {},
+		),
 		checkout: {repoName: 'repo'},
 		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),

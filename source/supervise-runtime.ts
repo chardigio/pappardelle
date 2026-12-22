@@ -64,7 +64,7 @@ import {
 	typeAnswerText,
 } from './agent-send.ts';
 import type {SpaceRef, TerminalBackend} from './backend-port.ts';
-import {createBackend, processBackendDeps} from './backends.ts';
+import {createBackend, processBackendDeps, type Settings} from './backends.ts';
 import {
 	SEND_LOCK_TIMEOUT_MS,
 	SendLockTimeout,
@@ -366,6 +366,7 @@ export async function defaultSuperviseDeps(
 	repository: Pick<ConfigRepository, 'current' | 'observe' | 'watch' | 'close'>,
 	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
 	tracker: Pick<IssueTrackerProvider, 'getIssueLineage' | 'setIssueParent'>,
+	settings: Settings,
 ): Promise<SuperviseDeps> {
 	const {repoName, mainRoot} = checkout;
 	// Last good, so an invalid edit leaves the classifier and channels as they were.
@@ -386,7 +387,7 @@ export async function defaultSuperviseDeps(
 				stateDir,
 				dbPath,
 			},
-			{supervised: true, config: repository, checkout},
+			{supervised: true, settings, config: repository, checkout},
 		),
 	);
 	const {runtime} = backend;

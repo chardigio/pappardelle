@@ -27,7 +27,12 @@ import type {
 	StartPolicy,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
+import {
+	createBackend,
+	readBackendEnv,
+	readSettings,
+	type BackendDeps,
+} from './backends.ts';
 import {
 	MAIN_PANE,
 	MIN_MAIN_PANE,
@@ -91,7 +96,7 @@ async function herdrDeps(
 	herdrApp: AppCli,
 ): Promise<BackendDeps> {
 	return {
-		env: await readBackendEnv({
+		settings: await readSettings({
 			HERDR_PANE_ID: 'h0',
 			HERDR_TAB_ID: 'tab1',
 			HERDR_WORKSPACE_ID: 'ws1',

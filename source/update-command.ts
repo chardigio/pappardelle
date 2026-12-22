@@ -16,6 +16,7 @@ import {
 	restartTuis,
 } from './tui-sessions.ts';
 import {stateDaosByRepo} from './state-daos.ts';
+import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {DEFAULT_REPO_STATE_ROOT, type TuiMarkerDao} from './tui-marker.ts';
 import {resolveDisplayVersion, runUpdateScript} from './update-check.ts';
@@ -111,17 +112,18 @@ export async function runUpdateCommand(
 export async function defaultUpdateCommandDeps(
 	pappardelleDir: string,
 	rail: RailChoice,
+	settings: StateSettings,
 ): Promise<UpdateCommandDeps> {
 	const {version, isDev} = await resolveDisplayVersion(pappardelleDir);
-	await prepareStateDb();
-	const daosFor = stateDaosByRepo();
+	await prepareStateDb({settings});
+	const daosFor = stateDaosByRepo({settings});
 	return {
 		installedVersion: version && isDev ? `${version}-dev` : version,
 		rail,
 		runInstaller: () => runUpdateScript({waitOnFailure: false}),
 		tmux: defaultServerTmuxRunner,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
-		knownRepos: async () => listKnownRepos(),
+		knownRepos: async () => listKnownRepos(settings.dbPath),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
 		launchCommand: async () =>
 			installedLaunchCommand({

@@ -43,11 +43,7 @@ import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {SqliteSpaceStateDao} from './space-state-sqlite.ts';
-import {
-	checkpointOutsideWrites,
-	openStateDb,
-	statusSocketPath,
-} from './state-db.ts';
+import {checkpointOutsideWrites, openStateDb} from './state-db.ts';
 import {placeOf, type StatePlace} from './state-prepare.ts';
 import {StatusClient} from './status-client.ts';
 import type {TuiMarkerDao} from './tui-marker.ts';
@@ -105,7 +101,12 @@ export type StateDaoOptions = StatePlace & {
 
 export function createStateDaos(options: StateDaoOptions): StateDaos {
 	const {repo} = options;
-	const {stateDir, dbPath, identity} = placeOf(options);
+	const {
+		stateDir,
+		dbPath,
+		statusSocket: socketPath,
+		identity,
+	} = placeOf(options);
 	const identityDefaults: IdentityDefaults = {repo, ...identity};
 	const clock = options.clock ?? (() => new Date());
 	// Applied when a store opens the connection, so a database that could not
@@ -116,7 +117,6 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
 		if (checkpointsDeferred) checkpointOutsideWrites(state);
 		return state;
 	};
-	const socketPath = statusSocketPath(options.stateDir);
 	const statusClient = new StatusClient(socketPath, {repo});
 	const programStatus = createProgramStatusDao({
 		repo,
@@ -168,7 +168,7 @@ export function createStateDaos(options: StateDaoOptions): StateDaos {
  * per repo.
  */
 export function stateDaosByRepo(
-	options: Omit<StateDaoOptions, 'repo'> = {},
+	options: StatePlace & {clock?: () => Date},
 ): (repo: string) => StateDaos {
 	const built = new Map<string, StateDaos>();
 	return repo => {

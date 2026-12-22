@@ -5,7 +5,6 @@
 import './resume-token/register.ts';
 import {homedir} from 'node:os';
 import {parseArgs} from 'node:util';
-import {statusSocket} from './program-status-monitor.ts';
 import {
 	mainIdentity,
 	newSpaceIdentity,
@@ -37,13 +36,15 @@ import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
-import {stateDbPath} from './state-db.ts';
+import {readStateSettings} from './state-env.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
 
+const settings = readStateSettings(process.env);
+
 async function preparedDaos(repo: string): Promise<StateDaos> {
-	await prepareStateDb();
-	return createStateDaos({repo});
+	await prepareStateDb({settings});
+	return createStateDaos({settings, repo});
 }
 
 /** The config of the checkout idow runs for, read once. */
@@ -155,13 +156,13 @@ const verbs: Record<string, Verb> = {
 				repo,
 				key,
 				worktreePath: worktree,
-				socket: statusSocket(process.env),
+				socket: settings.innerSocket,
 			}),
 		);
 		// Only a TUI start moves main: this idow may run under another socket
 		// or from another clone of the repo.
 		await daos.spaceIdentities.record(
-			mainIdentity({repo, mainRoot, env: process.env}),
+			mainIdentity({repo, mainRoot, socket: settings.innerSocket}),
 		);
 
 		// Before the registry lists the key, so the rail never shows it as a
@@ -263,10 +264,12 @@ const verbs: Record<string, Verb> = {
 		);
 		const {defaultSpaceCommandDeps, runSpaceCommand} =
 			await import('./space-command.ts');
-		await prepareStateDb();
+		const {readSettings} = await import('./backends.ts');
+		await prepareStateDb({settings});
 		return runSpaceCommand(
 			args.filter((_, index) => !repoArgs.has(index)),
 			defaultSpaceCommandDeps({
+				settings: await readSettings(process.env),
 				repo,
 				checkout: lookupHere(),
 				env: process.env,
@@ -398,8 +401,8 @@ const verbs: Record<string, Verb> = {
 		const {positionals} = parseArgs({args, allowPositionals: true});
 		if (positionals.length > 1)
 			return usage('migrate takes at most one database path');
-		const dbPath = positionals[0] ?? stateDbPath();
-		const preparation = await prepareStateDb({dbPath});
+		const dbPath = positionals[0] ?? settings.dbPath;
+		const preparation = await prepareStateDb({settings, dbPath});
 		if (preparation.kind === 'failed') {
 			const {error} = preparation;
 			// SQLite's errors leave out the path, and install.sh no longer knows it.

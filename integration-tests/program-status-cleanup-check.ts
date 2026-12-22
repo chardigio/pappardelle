@@ -7,7 +7,11 @@ import {
 	runCloseCommand,
 	runCloseTeardown,
 } from '../source/close-command.ts';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import {configPathsOf} from '../source/config.ts';
 import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {fileConfigSource, openConfig} from '../source/config-repository.ts';
@@ -80,7 +84,7 @@ try {
 				repo,
 				key,
 				worktreePath: harness.root,
-				socket: statusSocket(),
+				socket: statusSocket(process.env),
 			}),
 		);
 		// Every creator sets the space on its sessions, which is how the reaper
@@ -124,7 +128,11 @@ try {
 					daos,
 					createBackend(
 						'tmux',
-						await processBackendDeps(daos, {config, checkout}),
+						await processBackendDeps(daos, {
+							settings: await readSettings(process.env),
+							config,
+							checkout,
+						}),
 					).runtime,
 					config,
 					{getIssue: async () => null},
@@ -170,7 +178,7 @@ try {
 			repo,
 			key,
 			worktreePath: harness.root,
-			socket: statusSocket(),
+			socket: statusSocket(process.env),
 		}),
 	);
 	for (const session of [sessions.agent, sessions.companion])

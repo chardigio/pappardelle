@@ -50,7 +50,7 @@ await daos.spaceIdentities.record(
 		repo,
 		key,
 		worktreePath: harness.root,
-		socket: statusSocket(),
+		socket: statusSocket(process.env),
 	}),
 );
 

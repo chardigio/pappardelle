@@ -6,7 +6,11 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import type {TerminalBackend} from '../source/backend-port.ts';
 import {clearRecentErrors} from '../source/logger.ts';
 import {StatusReporter} from '../source/status-report.ts';
@@ -80,6 +84,7 @@ async function mount({
 	const backend = createBackend(
 		'tmux',
 		await processBackendDeps(daos!, {
+			settings: await readSettings(process.env),
 			config: services!.config,
 			checkout: checkout!,
 		}),

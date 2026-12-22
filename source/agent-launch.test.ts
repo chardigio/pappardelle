@@ -87,6 +87,7 @@ function launchDeps(overrides: Partial<AgentLaunchDeps> = {}) {
 		backend: 'herdr',
 		mainRepoRoot: () => undefined,
 		worktreePath: async () => null,
+		stateDb: '/state.db',
 		states: {
 			async write(key, patch) {
 				recorded.set(key, patch.agentProfile);

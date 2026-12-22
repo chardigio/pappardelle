@@ -14,7 +14,7 @@ import type {
 	AgentFactsLookup,
 	ReportedStatus,
 } from './backend-port.ts';
-import {createBackend, readBackendEnv} from './backends.ts';
+import {createBackend, readSettings} from './backends.ts';
 import type {ClaudeSessionState} from './claude-status.ts';
 
 async function fixture() {
@@ -226,7 +226,7 @@ test('an exited agent, an ended report, a hook-only status or an unknown status 
 test('under herdr-core, an agent whose OSC report is newer than the open confirms its start', async () => {
 	const {core, terminals} = await terminalCore();
 	const {runtime} = createBackend('herdr', {
-		env: await readBackendEnv({}),
+		settings: await readSettings({}),
 		checkout: {repoName: 'repo'},
 		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),

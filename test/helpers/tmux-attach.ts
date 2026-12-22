@@ -37,6 +37,7 @@ function launchContext({daos, checkout}: TmuxSpaces): LaunchContext {
 		backend: 'tmux',
 		mainRepoRoot: () => checkout.mainRoot,
 		worktreePath: async key => getWorktreePath(daos.spaceIdentities, key),
+		stateDb: daos.dbPath,
 	};
 }
 
