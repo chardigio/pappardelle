@@ -9,11 +9,11 @@ import type {PrLinkStampDao} from '../pr-link-stamp.ts';
 import type {SpaceStateDao} from '../space-state.ts';
 import {StateColorCache, type StateColorDao} from './state-color-cache.ts';
 import type {
+	IssueTrackerConfig,
 	IssueTrackerProvider,
 	TrackerIssue,
-	TrackerProviderName,
+	VcsHostConfig,
 	VcsHostProvider,
-	VcsProviderName,
 } from './types.ts';
 import type {RepositoryDiscovery} from './workspace-repositories.ts';
 
@@ -25,21 +25,13 @@ export type {
 	PRLink,
 	PipelineStatus,
 	RailStatus,
+	IssueTrackerConfig,
 	IssueTrackerProvider,
 	TrackerProviderName,
+	VcsHostConfig,
 	VcsHostProvider,
 	VcsProviderName,
 } from './types.ts';
-
-export interface IssueTrackerConfig {
-	provider: TrackerProviderName;
-	base_url?: string; // Required for Jira
-}
-
-export interface VcsHostConfig {
-	provider: VcsProviderName;
-	host?: string; // For self-hosted GitLab
-}
 
 /** What the providers keep between runs, and how the VCS host finds a workspace's repositories. */
 export type ProviderStores = {

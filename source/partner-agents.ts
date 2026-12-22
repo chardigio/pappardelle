@@ -16,6 +16,12 @@ import {
 	renderAgentPrompt,
 } from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
+import {
+	mayBeElsewhere,
+	WHOLE_CONFIG,
+	type ConfigChecks,
+	type References,
+} from './config-validation.ts';
 import {pathExists} from './path-exists.ts';
 import {
 	validateAutomations,
@@ -138,7 +144,8 @@ function isNonEmptyString(value: unknown): value is string {
 
 export function validatePartnerAgents(
 	value: unknown,
-	agentProfileNames: ReadonlySet<string>,
+	references: References,
+	checks: ConfigChecks = WHOLE_CONFIG,
 ): string[] {
 	if (value === undefined) return [];
 	if (!isRecord(value)) return ['agents: must be an object'];
@@ -181,7 +188,7 @@ export function validatePartnerAgents(
 		if (
 			typeof profile === 'string' &&
 			profile !== '' &&
-			!agentProfileNames.has(profile)
+			!references.agentProfiles.has(profile)
 		)
 			errors.push(
 				`${prefix}.agent_profile: agent profile "${profile}" not found in agent_profiles`,
@@ -201,7 +208,10 @@ export function validatePartnerAgents(
 		}
 
 		for (const field of ['socket', 'session'] as const) {
-			if (!isNonEmptyString(attach[field]))
+			if (
+				!isNonEmptyString(attach[field]) &&
+				!mayBeElsewhere(attach[field], checks)
+			)
 				errors.push(`${prefix}.attach.${field}: required non-empty string`);
 		}
 

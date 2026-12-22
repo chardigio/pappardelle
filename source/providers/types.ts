@@ -5,6 +5,18 @@ export type TrackerProviderName = 'linear' | 'jira' | 'beads';
 
 export type VcsProviderName = 'github' | 'gitlab';
 
+export interface IssueTrackerConfig {
+	provider: TrackerProviderName;
+	base_url?: string; // Required for jira
+	/** The type of an issue idow creates. Read by scripts/provider-helpers.sh. */
+	default_issue_type?: string;
+}
+
+export interface VcsHostConfig {
+	provider: VcsProviderName;
+	host?: string; // For self-hosted GitLab
+}
+
 /**
  * Provider-agnostic issue representation.
  * Maps to LinearIssue shape for backwards compatibility.

@@ -442,6 +442,8 @@ Please fix the configuration and try again.
 
 When more than one config file exists, an error that comes from a single file names it, as in `.pappardelle.local.yml: agent_profiles.opus.model: must be a string`.
 
+`pappardelle config check` prints these errors without starting anything. When one file can't be read or parsed, it still checks the others, and marks each error `(checked without <file>)`, since that file may settle it. It also lists the keys Pappardelle doesn't know, usually misspelled ones: Pappardelle ignores them, so they don't make the config invalid.
+
 A config that fails validation, fails to parse, has a layer whose top level isn't a map or can't be read is invalid, never treated as a missing one, so nothing falls back to the built-in defaults in its place:
 
 - The TUI still starts, and the rail shows `.pappardelle.yml is invalid: …` until the file loads. The exception is a layer that can't be read or parsed, or whose top level isn't a map, when no readable layer names `backend:` and `PAPPARDELLE_BACKEND` is unset: the broken file may be the one naming the backend, so the TUI and the verbs that need a backend exit 2 with `The backend is unknown: …` rather than start spaces on the wrong one. Fix the file, or set `PAPPARDELLE_BACKEND`, to get past it. An edit that breaks a file the TUI already loaded keeps the rail on the last config that loaded; one the TUI started on leaves keybindings, watchlists and rail settings off until the file loads. Either way, fixing the file brings everything back with no restart

@@ -481,7 +481,7 @@ With sous-chef mode on, a space first opened on an epic launches its agent as a 
 
 - **Always read the existing config before editing** — use the Read tool to get current state
 - **Use `AskUserQuestion` liberally** — don't guess what the user wants, ask
-- **Validate after editing** — run `pappardelle config check` (the `config_check` tool), which prints the config's validation errors, not just YAML syntax
+- **Validate after editing** — run `pappardelle config check` (the `config_check` tool), which prints the config's validation errors, not just YAML syntax, and the keys Pappardelle doesn't know. It ignores those and still loads, so fix each one you wrote
 - **Shared vs personal**: changes to `.pappardelle.yml` affect everyone on the team; `.pappardelle.local.yml` is gitignored and personal
 - **Reserved keybinding keys**: `j`, `k`, `n`, `q`, `?` — never assign these. `g`, `i`, `d`, `o`, `e`, `p`, `K`, `s`, `x` are assignable, but each replaces a built-in default; say which default the user is giving up
 - **Command fields**: every command needs `name` (string) and `run` (string). Optional: `continue_on_error` (bool), `background` (bool)

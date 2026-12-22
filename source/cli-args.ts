@@ -205,10 +205,13 @@ export const CONFIG_HELP = `
 
 	check: whether the config loads. Prints each config file (home, project,
 	local) as present, missing or unreadable, then the config's validation
-	errors, or that it is valid. Exits 1 when the config is invalid.
+	errors, or that it is valid, then the keys Pappardelle doesn't know and
+	ignores. Exits 1 when the config is invalid; an unknown key doesn't make it
+	so. Outside a repo it checks what the home file alone can get wrong.
 
 	Options
-	  --json  {config: valid|missing|invalid, errors, layers: [{label, path, state}]}
+	  --json  {config: valid|missing|invalid, errors,
+	           layers: [{label, path, state, unknownKeys}]}
 `;
 
 export const PARTNER_USAGE =

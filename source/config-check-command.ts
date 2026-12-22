@@ -1,12 +1,19 @@
 // `pappardelle config check`: whether the config loads, for an agent that
 // just edited it. Validation runs on the merged layers, so its errors are
-// one list; each file only says whether it was there and could be read.
+// one list; each file says whether it was there and could be read, and which of
+// its keys mean nothing to Pappardelle.
 
 import {parseArgs} from 'node:util';
 import {errorMessage} from './error-message.ts';
 import {CONFIG_HELP, CONFIG_USAGE} from './cli-args.ts';
-import {layerErrors, type ConfigLayerFile, type ConfigLoad} from './config.ts';
+import {
+	layerErrors,
+	partialConfigErrors,
+	type ConfigLayerFile,
+	type ConfigLoad,
+} from './config.ts';
 import {formatConfigErrors} from './config-errors.ts';
+import {unknownKeys} from './config-keys.ts';
 import type {ConfigSnapshot} from './config-repository.ts';
 
 export type ConfigCheckDeps = {
@@ -18,24 +25,75 @@ export type ConfigCheckDeps = {
 
 type LayerState = 'present' | 'missing' | 'unreadable';
 
-function layerReport(file: ConfigLayerFile): {
+type LayerReport = {
 	label: string;
 	path: string | null;
 	state: LayerState;
-} {
+	/** The paths of the keys it sets that Pappardelle doesn't read. */
+	unknownKeys: string[];
+};
+
+function layerReport(file: ConfigLayerFile): LayerReport {
+	const {label} = file;
 	switch (file.kind) {
 		case 'read': {
-			return {label: file.label, path: file.path, state: 'present'};
+			return {
+				label,
+				path: file.path,
+				state: 'present',
+				unknownKeys: unknownKeys(file),
+			};
 		}
 
 		case 'invalid': {
-			return {label: file.label, path: file.path || null, state: 'unreadable'};
+			return {
+				label,
+				path: file.path || null,
+				state: 'unreadable',
+				unknownKeys: [],
+			};
 		}
 
 		case 'missing': {
-			return {label: file.label, path: null, state: 'missing'};
+			return {label, path: null, state: 'missing', unknownKeys: []};
 		}
 	}
+}
+
+/**
+ * Why the config doesn't load, and what else is wrong in the files that could
+ * be read when one couldn't: that file may still settle those, so each says
+ * it was checked without it. Outside a repo the home file is never the whole
+ * config, so only what no project could settle counts.
+ */
+function errorsOf({scope, layers, load}: ConfigSnapshot): string[] {
+	const unreadable = layerErrors(layers);
+	if (scope.kind === 'home-only')
+		return [
+			...unreadable,
+			...partialConfigErrors(layers, {requiredKeys: false, references: false}),
+		];
+	if (load.kind !== 'invalid') return [];
+	if (unreadable.length === 0) return load.errors;
+	const without = layers
+		.filter(file => file.kind === 'invalid')
+		.map(file => file.label)
+		.join(' and ');
+	return [
+		...load.errors,
+		...partialConfigErrors(layers, {requiredKeys: false, references: true}).map(
+			error => `${error} (checked without ${without})`,
+		),
+	];
+}
+
+function unknownKeyLines(reports: readonly LayerReport[]): string[] {
+	const keys = reports.flatMap(({label, unknownKeys}) =>
+		unknownKeys.map(key => `  - ${label}: ${key}`),
+	);
+	return keys.length > 0
+		? ["Keys Pappardelle doesn't know and ignores:", ...keys]
+		: [];
 }
 
 function usage(deps: ConfigCheckDeps, message?: string): number {
@@ -69,17 +127,11 @@ export async function runConfigCommand(
 		return usage(deps, errorMessage(error));
 	}
 
-	const {scope, layers, load} = await deps.snapshot();
-	// Outside a repo only the home file is read, and nothing validates it as a
-	// whole config, so all that can be said is whether it parses.
+	const snapshot = await deps.snapshot();
+	const {scope, layers, load} = snapshot;
 	const outside = scope.kind === 'home-only';
-	const errors = outside
-		? layerErrors(layers)
-		: load.kind === 'invalid'
-			? load.errors
-			: [];
-	const verdict: ConfigLoad['kind'] =
-		errors.length > 0 ? 'invalid' : outside ? 'missing' : load.kind;
+	const errors = errorsOf(snapshot);
+	const verdict: ConfigLoad['kind'] = errors.length > 0 ? 'invalid' : load.kind;
 	const reports = layers.map(file => layerReport(file));
 	if (json) {
 		deps.out(
@@ -99,6 +151,7 @@ export async function runConfigCommand(
 						: verdict === 'valid'
 							? 'The config is valid'
 							: 'No config file: Pappardelle uses its built-in defaults',
+				...unknownKeyLines(reports),
 			].join('\n'),
 		);
 	}

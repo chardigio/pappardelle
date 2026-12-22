@@ -20,10 +20,13 @@ import type {SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 
-const PROFILES = new Set(['claude', 'codex']);
+const REFERENCES = {
+	agentProfiles: new Set(['claude', 'codex']),
+	workspaceAware: true,
+};
 
 test('no agents key validates and lists nothing (off by default)', () => {
-	expect(validatePartnerAgents(undefined, PROFILES)).toEqual([]);
+	expect(validatePartnerAgents(undefined, REFERENCES)).toEqual([]);
 	expect(listPartnerAgents({})).toEqual([]);
 });
 
@@ -50,13 +53,13 @@ test('validatePartnerAgents accepts a normal agent and an attach agent', () => {
 				trotbot: {attach: {socket: 'trotbot', session: 'trotbot'}},
 				scribe: {},
 			},
-			PROFILES,
+			REFERENCES,
 		),
 	).toEqual([]);
 });
 
 test('validatePartnerAgents rejects a non-object map', () => {
-	expect(validatePartnerAgents(['a'], PROFILES)).toEqual([
+	expect(validatePartnerAgents(['a'], REFERENCES)).toEqual([
 		'agents: must be an object',
 	]);
 });
@@ -64,7 +67,7 @@ test('validatePartnerAgents rejects a non-object map', () => {
 test('validatePartnerAgents rejects names that could collide with a space', () => {
 	const errors = validatePartnerAgents(
 		{main: {}, 'STA-1': {}, 'has space': {}},
-		PROFILES,
+		REFERENCES,
 	);
 	expect(errors.some(error => error.startsWith('agents.main:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.STA-1:'))).toBe(true);
@@ -81,7 +84,7 @@ test('validatePartnerAgents checks field types and profile references', () => {
 			c: {initialization_command: 7},
 			d: 'x',
 		},
-		PROFILES,
+		REFERENCES,
 	);
 	expect(errors.includes('agents.a.emoji: must be a string')).toBe(true);
 	expect(
@@ -106,7 +109,7 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 				initialization_command: '/go',
 			},
 		},
-		PROFILES,
+		REFERENCES,
 	);
 	expect(
 		errors.includes('agents.a.attach.session: required non-empty string'),
