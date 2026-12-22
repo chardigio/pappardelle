@@ -294,10 +294,7 @@ export function buildAgentResumeCommand(
 	if (!resumeArgs) {
 		return `${base}${prompt}`;
 	}
-	return resumeOrLaunch(
-		`${base} ${resumeArgs}${prompt}`,
-		`${base}${prompt}`,
-	);
+	return resumeOrLaunch(`${base} ${resumeArgs}${prompt}`, `${base}${prompt}`);
 }
 
 // Two spaces launched together would each write the file back without the

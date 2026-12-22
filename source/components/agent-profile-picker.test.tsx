@@ -25,8 +25,10 @@ async function rowsAt(width: number) {
 }
 
 test('a source that does not fit ends in an ellipsis', async () => {
-	const row = (await rowsAt(50)).find(line => line.includes('❯'));
-	expect(row).toBe("│ ❯ profile's agent (default) whichever the iss… │");
+	const rows = await rowsAt(50);
+	expect(rows.find(line => line.includes('❯'))).toBe(
+		"│ ❯ profile's agent (default) whichever the iss… │",
+	);
 });
 
 test('sources that fit line up in one column', async () => {

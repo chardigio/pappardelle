@@ -105,7 +105,7 @@ test('a restarted rail stays on the Rex server it was restarted on', async () =>
 		confirm: async () => true,
 		print() {},
 		now: () => new Date(ticks++ * 20_000),
-		sleep: async () => {},
+		async sleep() {},
 	});
 
 	await tools.restart();
