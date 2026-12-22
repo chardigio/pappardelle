@@ -190,17 +190,17 @@ const twelveChildren = closeSpaceContent(
 	Array.from({length: 12}, (_, i) => ({key: `qa-m${i + 1}`, title: null})),
 );
 
-// Measured in QA: the popup at 100x25 and 100x27, and the rail's inline
-// dialog at 100x28 and 100x30, are 23, 25, 22 and 24 rows. Each keeps every
-// blank row and lists fewer children.
-test('a Close Space dialog too short for every child keeps its blank rows and lists fewer children', () => {
+test('a Close Space dialog too short for every child keeps its blank rows and lists fewer children, until giving them up lists them all', () => {
 	const layout = (height: number) =>
 		closeSpaceLayout(twelveChildren, 12, {width: 72, height}, true);
-	expect([22, 23, 24, 25].map(height => layout(height))).toStrictEqual(
-		[7, 8, 9, 10].map(shown => ({
+	expect([20, 21].map(height => layout(height))).toStrictEqual(
+		[5, 6].map(shown => ({
 			children: {kind: 'some', shown, more: 12 - shown},
 			gaps: true,
 		})),
+	);
+	expect([22, 25].map(height => layout(height))).toStrictEqual(
+		[22, 25].map(() => ({children: {kind: 'all'}, gaps: false})),
 	);
 	const full = popupSize(
 		{

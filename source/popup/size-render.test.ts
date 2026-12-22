@@ -276,7 +276,7 @@ test('a Close Space popup too short for every child keeps a blank row between ea
 		key: `bd-${i + 2}`,
 		title: null,
 	}));
-	const area = {width: 72, height: 23};
+	const area = {width: 72, height: 21};
 	const view = await render(
 		React.createElement(CloseSpaceDialog, {
 			spaceName: 'bd-1',
@@ -301,13 +301,13 @@ test('a Close Space popup too short for every child keeps a blank row between ea
 		.lastFrame()
 		.split('\n')
 		.map(row => row.replaceAll(/[║ ]/g, ''));
-	expect(rows.slice(2, 21)).toStrictEqual([
+	expect(rows.slice(2, 19)).toStrictEqual([
 		'CloseSpace',
 		'',
 		'Closespacebd-1andits12childspaces?',
 		'',
-		...childSpaces.slice(0, 8).map(child => child.key),
-		'+4more',
+		...childSpaces.slice(0, 6).map(child => child.key),
+		'+6more',
 		'',
 		'Issuestate:‹Closed›',
 		'',

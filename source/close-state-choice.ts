@@ -91,10 +91,11 @@ const STATE_GAP = 1;
 
 /**
  * The layout that fits in `available` rows besides the dialog's text. With a
- * list, the blank rows go together, and only once the list is down to none:
- * spacing dropped here and there beside it reads as uneven. The one under the
- * list stays whenever it shows, or the issue state reads as one more child. A
- * dialog that lists none is spaced as a lone space's.
+ * list, the blank rows go together, and only where that lists every child or a
+ * spaced list would show none: spacing dropped here and there beside it reads
+ * as uneven. The one under the list stays whenever it shows, or the issue state
+ * reads as one more child. A dialog that lists none is spaced as a lone
+ * space's.
  */
 export function closeLayout(
 	available: number,
@@ -104,8 +105,9 @@ export function closeLayout(
 	if (children === 0) return {children: {kind: 'all'}, gaps: true};
 	const gaps = SECTION_GAPS + (picksState ? STATE_GAP : 0);
 	const spaced = closeChildRows(available - gaps - 1, children);
-	if (spaced.kind !== 'none') return {children: spaced, gaps: true};
 	const tight = closeChildRows(available - 1, children);
+	if (spaced.kind === 'all' || (spaced.kind === 'some' && tight.kind !== 'all'))
+		return {children: spaced, gaps: true};
 	return {children: tight, gaps: tight.kind === 'none'};
 }
 
