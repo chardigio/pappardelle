@@ -2,7 +2,7 @@
 // time it ends, talked to through its stdin and stdout, a line at a time.
 
 import {LineReader} from './line-socket.ts';
-import {createLogger} from './logger.ts';
+import type {createLogger} from './logger.ts';
 import {restartBackoff, type RestartBackoffPolicy} from './restart-backoff.ts';
 import {
 	processFailure,
@@ -10,8 +10,6 @@ import {
 	textChunks,
 	writeStdin,
 } from './subprocess.ts';
-
-const log = createLogger('kept-child');
 
 const RESTART: RestartBackoffPolicy = {
 	initialMs: 5000,
@@ -33,8 +31,9 @@ export type KeptChild = {
 };
 
 export function keepChild(options: {
-	/** Names it in the log. */
+	/** Names it in `log`, whose tag the rail shows beside a warning. */
 	name: string;
+	log: Pick<ReturnType<typeof createLogger>, 'warn'>;
 	/** Called for each start, so its arguments can follow what was read. */
 	command: () => readonly [string, ...string[]];
 	cwd?: string;
@@ -47,6 +46,7 @@ export function keepChild(options: {
 }): KeptChild {
 	const {
 		name,
+		log,
 		command,
 		cwd,
 		onLine,

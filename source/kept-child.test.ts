@@ -18,6 +18,7 @@ function keep(
 	const starts: number[] = [];
 	const kept = keepChild({
 		name: 'Test',
+		log: {warn() {}},
 		command() {
 			starts.push(starts.length + 1);
 			const script = scripts[starts.length - 1] ?? scripts.at(-1)!;
@@ -142,6 +143,7 @@ test.each([
 		`import {keepChild} from ${JSON.stringify(path.join(import.meta.dir, 'kept-child.ts'))};
 const kept = keepChild({
 	name: 'Test',
+	log: {warn() {}},
 	command: () => ['sh', '-c', ${JSON.stringify(script)}],
 	onLine(line) {
 		console.log(line);

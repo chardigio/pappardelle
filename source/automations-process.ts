@@ -29,6 +29,7 @@ export function keepAutomationsChild(options: {
 	const raised = new Set<string>();
 	return keepChild({
 		name: 'Automations',
+		log,
 		command: () => [
 			process.execPath,
 			...selfLaunchArgs(),

@@ -394,6 +394,7 @@ function startWake(): WakeLoop {
 	let baseline: string | null = null;
 	const loop = keepChild({
 		name: 'Wake-ups',
+		log,
 		command: () => [
 			process.execPath,
 			...cliArgv([
