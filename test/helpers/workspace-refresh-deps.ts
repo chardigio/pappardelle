@@ -16,6 +16,7 @@ export function workspaceRefreshDeps(
 		readDirty: async () => false,
 		statusKey: async key => key,
 		getCachedIssue: () => null,
+		forgetIssue() {},
 		async fetchIssues() {},
 		readEmoji: async () => undefined,
 		readMainEmoji: () => undefined,

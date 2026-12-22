@@ -829,6 +829,9 @@ export default function App({
 				);
 			},
 			getCachedIssue: key => providers.tracker.getIssueCached(key),
+			forgetIssue(key) {
+				providers.tracker.forgetIssue(key);
+			},
 			fetchIssues: async keys => issues.getIssues(keys),
 			async readEmoji(issueKey, cachedIssue) {
 				return resolveSpaceEmoji({
@@ -2880,10 +2883,9 @@ export default function App({
 			const deinit = await runCloseHooks(
 				{
 					name: space.name,
-					worktreePath: space.worktreePath,
 					trackerIssue: space.trackerIssue ?? space.linearIssue,
 				},
-				closeHooksDeps(repository, checkout),
+				closeHooksDeps(repository, checkout, daos.spaceIdentities),
 			);
 			if (deinit.kind === 'failed') {
 				const failed = `${deinit.failedCommand ?? 'deinit hook'} failed`;

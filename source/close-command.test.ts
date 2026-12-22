@@ -55,10 +55,9 @@ function fakeDeps(overrides: Partial<CloseCommandDeps> = {}) {
 		async getIssue() {
 			return ISSUE;
 		},
-		worktreePath: async key => `/wt/${key}`,
 		async runHooks(space) {
 			events.push(
-				`hooks ${space.name} ${space.worktreePath} ${space.trackerIssue?.identifier ?? 'no-issue'}`,
+				`hooks ${space.name} ${space.trackerIssue?.identifier ?? 'no-issue'}`,
 			);
 			return {kind: 'ran'};
 		},
@@ -101,7 +100,7 @@ test('--yes runs hooks, then kills before unregistering', async () => {
 	expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(0);
 	expect(events).toStrictEqual([
 		'print Running pre_workspace_deinit hooks...',
-		'hooks STA-1 /wt/STA-1 STA-1',
+		'hooks STA-1 STA-1',
 		'print Ending sessions...',
 		'closing STA-1',
 		'kill STA-1',
@@ -215,7 +214,7 @@ test('a tracker failure warns and still runs the global hooks', async () => {
 		expect(events.slice(0, 3)).toStrictEqual([
 			"print Couldn't load STA-1 from the tracker; skipping profile pre_workspace_deinit hooks",
 			'print Running pre_workspace_deinit hooks...',
-			'hooks STA-1 /wt/STA-1 no-issue',
+			'hooks STA-1 no-issue',
 		]);
 		expect(events.includes('unregister STA-1')).toBe(true);
 	}
@@ -229,7 +228,7 @@ test('closing the space this process runs in hands teardown to a detached child'
 		expect(await runCloseCommand({key: 'STA-1', yes: true}, deps)).toBe(0);
 		expect(events).toStrictEqual([
 			'print Running pre_workspace_deinit hooks...',
-			'hooks STA-1 /wt/STA-1 STA-1',
+			'hooks STA-1 STA-1',
 			'print Ending this session; teardown finishes in the background',
 			'spawn STA-1 /repo',
 		]);

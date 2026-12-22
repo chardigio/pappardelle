@@ -163,6 +163,9 @@ export interface IssueTrackerProvider {
 	/** Look up a workflow state color by state name */
 	getWorkflowStateColor(stateName: string): string | null;
 
+	/** Drop an issue from the cache, so nothing shows it until it is fetched again. */
+	forgetIssue(issueKey: string): void;
+
 	/** Clear all caches */
 	clearCache(): void;
 

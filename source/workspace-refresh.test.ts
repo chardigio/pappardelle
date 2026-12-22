@@ -376,6 +376,81 @@ test("main's row takes the main emoji, and spaces their profile's", async () => 
 	);
 });
 
+/** A tracker whose cache the test can read, over issues it can change. */
+function tracker(states: Record<string, string>) {
+	const cache = new Map<string, TrackerIssue>();
+	let gate: Promise<unknown> = Promise.resolve();
+	return {
+		states,
+		hold(until: Promise<unknown>) {
+			gate = until;
+		},
+		deps: {
+			getCachedIssue: (key: string) => cache.get(key) ?? null,
+			forgetIssue(key: string) {
+				cache.delete(key);
+			},
+			async fetchIssues(keys: string[]) {
+				const read = keys.map(key => [key, states[key]!] as const);
+				await gate;
+				for (const [key, type] of read)
+					cache.set(key, {
+						...issue(key),
+						state: {name: type, type, color: ''},
+					});
+			},
+		},
+	};
+}
+
+test('a space that left the list comes back without the issue it left with', async () => {
+	let names = ['STA-1'];
+	const issues = tracker({'STA-1': 'completed'});
+	const h = setup({readRegistry: async () => names, ...issues.deps});
+	const shown = () =>
+		h.publications.map(
+			spaces =>
+				spaces.find(space => space.name === 'STA-1')?.linearIssue?.state.type,
+		);
+	await h.settle();
+	expect(shown().at(-1)).toBe('completed');
+
+	names = [];
+	await h.settle();
+	h.publications.length = 0;
+	names = ['STA-1'];
+	issues.states['STA-1'] = 'started';
+	await h.settle();
+	expect(shown().at(-1)).toBe('started');
+	expect(shown()).not.toContain('completed');
+});
+
+test('a fetch still running as a space left does not bring its old issue back', async () => {
+	let names = ['STA-1', 'STA-2'];
+	const issues = tracker({'STA-1': 'completed', 'STA-2': 'started'});
+	const h = setup({readRegistry: async () => names, ...issues.deps});
+	await h.settle();
+
+	const slow = deferred<void>();
+	issues.hold(slow.promise);
+	await h.refresh.refresh();
+	await nextTurn();
+	names = ['STA-2'];
+	await h.refresh.refresh();
+	h.publications.length = 0;
+	names = ['STA-1', 'STA-2'];
+	issues.states['STA-1'] = 'started';
+	await h.refresh.refresh();
+	slow.resolve();
+	await h.refresh.idle();
+	const shown = h.publications.map(
+		spaces =>
+			spaces.find(space => space.name === 'STA-1')?.linearIssue?.state.type,
+	);
+	expect(shown.at(-1)).toBe('started');
+	expect(shown).not.toContain('completed');
+});
+
 test('stop suppresses late disk, tracker and hook publications', async () => {
 	const h = setup();
 	await h.settle();

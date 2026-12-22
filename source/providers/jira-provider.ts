@@ -468,6 +468,10 @@ export class JiraProvider implements IssueTrackerProvider {
 		);
 	}
 
+	forgetIssue(issueKey: string): void {
+		this.issueCache.delete(issueKey);
+	}
+
 	clearCache(): void {
 		this.issueCache.clear();
 	}
