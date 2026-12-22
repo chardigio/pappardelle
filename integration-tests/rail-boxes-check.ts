@@ -17,7 +17,6 @@ import {
 } from '../source/space-target.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
-import {initTmuxState} from '../source/tmux.ts';
 import {
 	TuiServicesProvider,
 	type TuiServices,
@@ -137,7 +136,6 @@ try {
 	await prepareStateDb({stateDir});
 	daos = createStateDaos({repo, stateDir});
 	services = await fileTuiServices(daos.spaceState, checkout);
-	initTmuxState(daos, services.config, checkout);
 	const {tracker, vcs} = services.providers;
 	tracker.getIssue = async key => issues.get(key) ?? null;
 	tracker.getIssueCached = key => issues.get(key) ?? null;

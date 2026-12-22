@@ -13,6 +13,7 @@ import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {snapshotOf} from '../../test/helpers/program-status.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import {named} from '../agent-keys.ts';
@@ -42,10 +43,10 @@ async function rexRuntimeOn(
 	return createBackend('rex', {
 		env: await readBackendEnv(envOverrides),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('rex runs no tmux'),
 			outer: () => unreachable('rex runs no tmux'),

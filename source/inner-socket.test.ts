@@ -12,11 +12,10 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
-import {teardown} from '../test/helpers/teardown.ts';
 import {
 	testCheckout,
 	testTmuxState,
-	type TestState,
+	type TestTmuxState,
 } from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {buildShellLaunchArgs, launchArgv} from './agent-launch.ts';
@@ -29,19 +28,19 @@ import {
 	INNER_SOCKET,
 	companionLaunchArgs,
 	cleanupOrphanedInnerSessions,
-	initTmuxState,
 	migrateLegacyAgentSessions,
 	sharedSessionListingRunner,
 	cleanupOrphanedOuterSessions,
 	exactSessionTarget,
 	innerTmuxArgs,
 	type OuterTmuxRunner,
+	tmuxSpaces,
 } from './tmux.ts';
 
 // Reaping a space's sessions also removes its status snapshots, which the
 // stores place.
 const stateTeardowns: Array<() => unknown> = [];
-let state: TestState;
+let state: TestTmuxState;
 beforeAll(async () => {
 	state = await testTmuxState({cleanup: fn => stateTeardowns.push(fn)});
 });
@@ -123,7 +122,7 @@ test('new-session for per-issue sessions routes through innerTmuxArgs', () => {
 	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\[\s*['"]new-session['"]/);
 	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\s*companionSessionArgs\(/);
 	expect(TMUX_RUNTIME_SOURCE).toMatch(
-		/const send: SendTmuxRunner = runners\.send \?\? runners\.inner;[^]*?tmuxCompanionPanes\(\{identities, run: send\}\)/,
+		/const send: SendTmuxRunner = runners\.send \?\? runners\.inner;[^]*?tmuxCompanionPanes\(\{spaces, run: send\}\)/,
 	);
 });
 
@@ -492,8 +491,8 @@ test('cleanupOrphanedOuterSessions counts only successful kills', () => {
 
 test("reaping a space's sessions clears its program status unless one of them survived", () => {
 	const removed: string[] = [];
-	initTmuxState(
-		{
+	const spaces = tmuxSpaces({
+		daos: {
 			...state.daos,
 			programStatus: {
 				...state.daos.programStatus,
@@ -502,11 +501,8 @@ test("reaping a space's sessions clears its program status unless one of them su
 				},
 			},
 		},
-		fixedConfig(),
-		testCheckout(state.repo),
-	);
-	teardown(() => {
-		initTmuxState(state.daos, fixedConfig(), testCheckout(state.repo));
+		config: fixedConfig(),
+		checkout: testCheckout(state.repo),
 	});
 	const {runner} = makeFakeRunner({
 		listSessionsStdout: [
@@ -529,7 +525,7 @@ test("reaping a space's sessions clears its program status unless one of them su
 		killStatus: name => (name === '=companion-repo-stuck:' ? 1 : 0),
 	});
 	expect(
-		cleanupOrphanedInnerSessions(stored(['STA-1']), 'repo', runner, []),
+		cleanupOrphanedInnerSessions(spaces, stored(['STA-1']), 'repo', runner, []),
 	).toBe(5);
 	expect(removed).toStrictEqual(['GONE-1']);
 });
@@ -538,7 +534,9 @@ test('cleanupOrphanedInnerSessions returns 0 when no sessions match', () => {
 	const {runner, calls} = makeFakeRunner({
 		listSessionsStdout: 'pappardelle-repo\nsome-other-session\n',
 	});
-	expect(cleanupOrphanedInnerSessions(stored(), 'repo', runner, [])).toBe(0);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, stored(), 'repo', runner, []),
+	).toBe(0);
 	expect(calls.length).toBe(1);
 	expect(calls[0]).toStrictEqual(['list-sessions', '-F', '#{session_name}']);
 });
@@ -548,7 +546,9 @@ test('cleanupOrphanedInnerSessions returns 0 when list-sessions errors', () => {
 		listSessionsStatus: 1,
 		listSessionsStdout: '',
 	});
-	expect(cleanupOrphanedInnerSessions(stored(), 'repo', runner, [])).toBe(0);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, stored(), 'repo', runner, []),
+	).toBe(0);
 	expect(calls.length).toBe(1);
 });
 
@@ -556,7 +556,9 @@ test('cleanupOrphanedInnerSessions returns 0 when list-sessions throws', () => {
 	const {runner, calls} = makeFakeRunner({
 		listSessionsError: new Error('tmux not found'),
 	});
-	expect(cleanupOrphanedInnerSessions(stored(), 'repo', runner, [])).toBe(0);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, stored(), 'repo', runner, []),
+	).toBe(0);
 	expect(calls.length).toBe(1);
 });
 
@@ -569,7 +571,13 @@ test('cleanupOrphanedInnerSessions keeps the splits of a registered space and re
 		].join('\n'),
 	});
 	expect(
-		cleanupOrphanedInnerSessions(stored(['STA-1']), 'repo', runner, []),
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored(['STA-1']),
+			'repo',
+			runner,
+			[],
+		),
 	).toBe(1);
 	expect(
 		calls.filter(c => c[0] === 'kill-session').map(c => c[2]),
@@ -590,7 +598,13 @@ test('cleanupOrphanedInnerSessions kills orphans (not in registry, not main)', (
 		].join('\n'),
 	});
 	expect(
-		cleanupOrphanedInnerSessions(stored(['STA-1']), 'repo', runner, []),
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored(['STA-1']),
+			'repo',
+			runner,
+			[],
+		),
 	).toBe(2);
 
 	const killed = calls
@@ -612,10 +626,13 @@ test('cleanupOrphanedInnerSessions leaves a sibling repo named with this one as 
 		].join('\n'),
 	});
 	expect(
-		cleanupOrphanedInnerSessions(stored([], 'proj'), 'proj', runner, [
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored([], 'proj'),
 			'proj',
-			'proj-x',
-		]),
+			runner,
+			['proj', 'proj-x'],
+		),
 	).toBe(1);
 	expect(
 		calls.filter(c => c[0] === 'kill-session').map(c => c[2]),
@@ -630,10 +647,13 @@ test('cleanupOrphanedInnerSessions knows a sibling repo by its tmux spelling', (
 		].join('\n'),
 	});
 	expect(
-		cleanupOrphanedInnerSessions(stored([], 'a.b'), 'a.b', runner, [
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored([], 'a.b'),
 			'a.b',
-			'a_b-c',
-		]),
+			runner,
+			['a.b', 'a_b-c'],
+		),
 	).toBe(1);
 	expect(
 		calls.filter(c => c[0] === 'kill-session').map(c => c[2]),
@@ -653,6 +673,7 @@ test('cleanupOrphanedInnerSessions keeps a stored session whatever its name, and
 	});
 	expect(
 		cleanupOrphanedInnerSessions(
+			state.spaces,
 			{
 				names: new Set(['agent-repo-hand.named', 'companion-repo-other']),
 				keys: new Set(),
@@ -671,7 +692,9 @@ test('cleanupOrphanedInnerSessions reaps main once main is not among the stored 
 	const {runner} = makeFakeRunner({
 		listSessionsStdout: ['agent-repo-main', 'companion-repo-main'].join('\n'),
 	});
-	expect(cleanupOrphanedInnerSessions(NOTHING, 'repo', runner, [])).toBe(2);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, NOTHING, 'repo', runner, []),
+	).toBe(2);
 });
 
 test('cleanupOrphanedInnerSessions sweeps legacy lazygit-{repo}-* orphans (STA-1464 upgrade)', () => {
@@ -689,7 +712,13 @@ test('cleanupOrphanedInnerSessions sweeps legacy lazygit-{repo}-* orphans (STA-1
 		].join('\n'),
 	});
 	expect(
-		cleanupOrphanedInnerSessions(stored(['STA-1']), 'repo', runner, []),
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored(['STA-1']),
+			'repo',
+			runner,
+			[],
+		),
 	).toBe(1);
 
 	const killed = calls.filter(c => c[0] === 'kill-session').map(c => c[2]);
@@ -701,7 +730,9 @@ test('cleanupOrphanedInnerSessions never touches main-worktree sessions', () => 
 	const {runner, calls} = makeFakeRunner({
 		listSessionsStdout: ['claude-repo-main', 'companion-repo-main'].join('\n'),
 	});
-	expect(cleanupOrphanedInnerSessions(stored(), 'repo', runner, [])).toBe(0);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, stored(), 'repo', runner, []),
+	).toBe(0);
 	const killAttempts = calls.filter(c => c[0] === 'kill-session');
 	expect(killAttempts.length).toBe(0);
 });
@@ -716,7 +747,9 @@ test('cleanupOrphanedInnerSessions counts only successful kills', () => {
 		killStatus: name => (name === '=claude-repo-STA-2:' ? 1 : 0),
 	});
 	// 3 orphans (empty registry), 1 kill fails → return 2.
-	expect(cleanupOrphanedInnerSessions(stored(), 'repo', runner, [])).toBe(2);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, stored(), 'repo', runner, []),
+	).toBe(2);
 });
 
 test('cleanupOrphanedInnerSessions handles a partial pair (only claude or companion)', () => {
@@ -725,7 +758,9 @@ test('cleanupOrphanedInnerSessions handles a partial pair (only claude or compan
 	const {runner, calls} = makeFakeRunner({
 		listSessionsStdout: ['claude-repo-STA-999'].join('\n'),
 	});
-	expect(cleanupOrphanedInnerSessions(stored(), 'repo', runner, [])).toBe(1);
+	expect(
+		cleanupOrphanedInnerSessions(state.spaces, stored(), 'repo', runner, []),
+	).toBe(1);
 	const killed = calls.filter(c => c[0] === 'kill-session').map(c => c[2]);
 	expect(killed).toStrictEqual(['=claude-repo-STA-999:']);
 });
@@ -832,7 +867,13 @@ test('startup maintenance lists the inner sessions once when the migration chang
 
 	expect(migrateLegacyAgentSessions('repo', shared, ['repo'])).toBe(0);
 	expect(
-		cleanupOrphanedInnerSessions(stored(['STA-1']), 'repo', shared, ['repo']),
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored(['STA-1']),
+			'repo',
+			shared,
+			['repo'],
+		),
 	).toBe(1);
 
 	expect(listings(server.calls)).toBe(1);
@@ -851,7 +892,13 @@ test('the reaping pass sees a session the migration just renamed', () => {
 		'agent-repo-STA-1',
 	]);
 	expect(
-		cleanupOrphanedInnerSessions(stored(['STA-1']), 'repo', shared, ['repo']),
+		cleanupOrphanedInnerSessions(
+			state.spaces,
+			stored(['STA-1']),
+			'repo',
+			shared,
+			['repo'],
+		),
 	).toBe(1);
 
 	expect(listings(server.calls)).toBe(2);

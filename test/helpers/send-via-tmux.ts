@@ -10,7 +10,7 @@ import type {
 	StatusPane,
 	StatusTmuxRunner,
 } from '../../source/program-status-monitor.ts';
-import {storedIdentity, type SendTmuxRunner} from '../../source/tmux.ts';
+import type {SendTmuxRunner, TmuxSpaces} from '../../source/tmux.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
 import {defaultInnerSendRunner} from '../../source/tmux-send.ts';
 import {innerServerOver} from './tmux-command-list.ts';
@@ -33,17 +33,12 @@ function statusOver(runner: SendTmuxRunner): StatusTmuxRunner {
  * reaches it. The server holds no legacy sessions to rename.
  */
 function runtimeOver(
+	spaces: TmuxSpaces,
 	runner: SendTmuxRunner,
 	readSnapshot?: SnapshotReader,
 ): TerminalRuntime {
 	return tmuxRuntime({
-		identities: {
-			get(key) {
-				const identity = storedIdentity(key);
-				return identity ? {kind: 'identity', identity} : {kind: 'unknown'};
-			},
-			list: () => unreachable('a send reads one space'),
-		},
+		spaces,
 		runners: {
 			// Asked only for legacy sessions to rename.
 			inner: () => ({status: 0, stdout: ''}),
@@ -65,8 +60,8 @@ function runtimeOver(
 	});
 }
 
-function spaceOf(key: string): SpaceRef {
-	return {repo: storedIdentity(key)?.repo ?? 'unknown', key};
+function spaceOf(spaces: TmuxSpaces, key: string): SpaceRef {
+	return {repo: spaces.checkout.repoName, key};
 }
 
 /**
@@ -86,7 +81,8 @@ function fakeServer(
 }
 
 /** `pappardelle send KEY TEXT` under tmux, through the shared send rule. */
-export async function sendToSpaceAgent(
+async function sendToSpaceAgent(
+	spaces: TmuxSpaces,
 	key: string,
 	text: string,
 	options: {
@@ -101,10 +97,11 @@ export async function sendToSpaceAgent(
 ): Promise<SendResult> {
 	return submitPrompt(
 		runtimeOver(
+			spaces,
 			fakeServer(options.runner, options.tmuxCalls),
 			options.readSnapshot,
 		),
-		spaceOf(key),
+		spaceOf(spaces, key),
 		text,
 		{
 			force: options.force,
@@ -115,7 +112,8 @@ export async function sendToSpaceAgent(
 }
 
 /** `pappardelle send KEY --keys …` under tmux, through the shared send rule. */
-export async function sendKeysToSpaceAgent(
+async function sendKeysToSpaceAgent(
+	spaces: TmuxSpaces,
 	key: string,
 	names: readonly string[],
 	options: {
@@ -130,8 +128,8 @@ export async function sendKeysToSpaceAgent(
 	const parsed = parseAgentKeys(names);
 	if (parsed.kind === 'invalid') throw new Error(parsed.hint);
 	const result = await pressAgentKeys(
-		runtimeOver(fakeServer(options.runner), options.readSnapshot),
-		spaceOf(key),
+		runtimeOver(spaces, fakeServer(options.runner), options.readSnapshot),
+		spaceOf(spaces, key),
 		parsed.keys,
 		{
 			answering: options.answering,
@@ -145,4 +143,23 @@ export async function sendKeysToSpaceAgent(
 	}
 
 	return result.kind;
+}
+
+type WithoutSpaces<Send> = Send extends (
+	spaces: TmuxSpaces,
+	...args: infer Args
+) => infer Result
+	? (...args: Args) => Result
+	: never;
+
+/** The two sends to the agents of `spaces`, which is read on each one. */
+export function sendViaTmux(spaces: () => TmuxSpaces): {
+	sendToSpaceAgent: WithoutSpaces<typeof sendToSpaceAgent>;
+	sendKeysToSpaceAgent: WithoutSpaces<typeof sendKeysToSpaceAgent>;
+} {
+	return {
+		sendToSpaceAgent: async (...args) => sendToSpaceAgent(spaces(), ...args),
+		sendKeysToSpaceAgent: async (...args) =>
+			sendKeysToSpaceAgent(spaces(), ...args),
+	};
 }

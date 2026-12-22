@@ -1,6 +1,5 @@
 // With claude and companion widths configured, the claude width sizes the rail. Selecting a space with its own
 // companion width drops the claude width, so the rail must stay where it was.
-// Runs in its own file: the configured widths are module state in tmux.ts.
 import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
@@ -14,6 +13,7 @@ import {
 	reconcilePaneLayout,
 	setSpaceCompanionWidth,
 	type AsyncTmuxRunner,
+	tmuxViewer,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
@@ -41,15 +41,15 @@ tmuxTest(
 			);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
-		await testTmuxState({
+		const {spaces} = await testTmuxState({
 			config: {
 				version: 1,
 				profiles: {},
 				layout: {claude_width: 90, companion_width: 50},
 			},
 		});
+		const viewer = tmuxViewer(spaces);
 		teardown(async () => {
-			setSpaceCompanionWidth(null);
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
@@ -72,7 +72,7 @@ tmuxTest(
 		await run(['set-option', '-g', 'status', 'off']);
 		const paneOutput = await run(['display-message', '-p', '#{pane_id}']);
 		const pane = paneOutput.trim();
-		const rebuilt = await rebuildLayout(pane, '', '', tmuxRun);
+		const rebuilt = await rebuildLayout(viewer, pane, '', '', tmuxRun);
 		const layout = rebuilt?.layout;
 		if (!layout) {
 			expect.unreachable('layout');
@@ -81,11 +81,11 @@ tmuxTest(
 
 		const cols = async (id: string) => paneWidth(id, run);
 
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		const rail = await cols(pane);
 
-		setSpaceCompanionWidth({key: 'A', width: 30});
-		await reconcilePaneLayout(layout, false, tmuxRun);
+		setSpaceCompanionWidth(viewer, {key: 'A', width: 30});
+		await reconcilePaneLayout(viewer, layout, false, tmuxRun);
 		expect(await cols(layout.companionViewerPaneId)).toBe(30);
 		expect(await cols(pane)).toBe(rail);
 	},

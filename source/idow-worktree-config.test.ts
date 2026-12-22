@@ -16,8 +16,8 @@ import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
 import {
 	cleanupOrphanedInnerSessions,
-	initTmuxState,
 	type OuterTmuxRunner,
+	tmuxSpaces,
 } from './tmux.ts';
 import {setup, writeScript} from '../test/helpers/idow-fixture.ts';
 import {IDOW_REPO, idowState} from '../test/helpers/idow-state.ts';
@@ -199,7 +199,7 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		daos.disconnectStatusDaemon();
 		await closeStateDb(stateDbPath(stateDir));
 	});
-	initTmuxState(daos, fixedConfig(), checkout);
+	const spaces = tmuxSpaces({daos, config: fixedConfig(), checkout});
 	const owned = protectedSessionNames(daos.registry, daos.spaceIdentities);
 	if (owned.kind !== 'names') {
 		expect.unreachable(`the reap would be skipped: ${JSON.stringify(owned)}`);
@@ -220,7 +220,9 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 			stdout: args[0] === 'list-sessions' ? live.join('\n') : '',
 		};
 	};
-	expect(cleanupOrphanedInnerSessions(owned, repo, runner, [repo])).toBe(1);
+	expect(
+		cleanupOrphanedInnerSessions(spaces, owned, repo, runner, [repo]),
+	).toBe(1);
 	expect(killed).toStrictEqual(['=agent-main checkout-gone-1:']);
 });
 

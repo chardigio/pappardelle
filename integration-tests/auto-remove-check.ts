@@ -15,7 +15,7 @@ import {prepareStateDb} from '../source/state-prepare.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {requireStarted, startProcess} from '../source/subprocess.ts';
 import {runStatusTmux} from '../source/program-status-monitor.ts';
-import {INNER_SOCKET, initTmuxState} from '../source/tmux.ts';
+import {INNER_SOCKET} from '../source/tmux.ts';
 import {TuiServicesProvider} from '../source/tui-services.tsx';
 import {fileTuiServices} from '../test/helpers/tui-services.ts';
 import {StatusHarness, untilSeen} from './program-status-harness.ts';
@@ -71,7 +71,6 @@ try {
 	await daos.registry.reserveStart(child, setup.pid);
 
 	const services = await fileTuiServices(daos.spaceState, checkout);
-	initTmuxState(daos, services.config, checkout);
 	const issue: TrackerIssue = {
 		identifier: parent,
 		title: 'Done parent',

@@ -68,8 +68,6 @@ beforeAll(() => {
 	tmux('new-session', '-d', '-s', AGENT, '-c', dir, 'sleep 600');
 });
 
-// tmux.ts names a space's sessions from the stores, as idow names them when
-// it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
 let panes: CompanionPanes;
 beforeAll(async () => {
@@ -79,7 +77,7 @@ beforeAll(async () => {
 		spaces: ['KEY-1'],
 	});
 	panes = tmuxCompanionPanes({
-		identities: state.daos.spaceIdentities,
+		spaces: state.spaces,
 		run: runner,
 	});
 });

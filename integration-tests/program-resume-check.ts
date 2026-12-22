@@ -38,12 +38,10 @@ import {prepareStateDb} from '../source/state-prepare.ts';
 import {resumeDir} from '../source/resume-launch.ts';
 import {buildResumeReport} from '../source/program-resume.ts';
 import {
-	agentStartPolicy,
-	companionStartPolicy,
 	ensureAgentSession,
 	ensureCompanionSession,
-	initTmuxState,
 	socketTmuxRunner,
+	tmuxSpaces,
 } from '../source/tmux.ts';
 import {tmuxCompanionPanes} from '../source/tmux-companion-panes.ts';
 import {
@@ -56,6 +54,10 @@ import {
 	untilSeen,
 } from './program-status-harness.ts';
 import {execFileSync, spawnSync} from 'node:child_process';
+import {
+	agentStartPolicy,
+	companionStartPolicy,
+} from '../test/helpers/tmux-attach.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -70,13 +72,13 @@ try {
 	const repo = checkout.repoName;
 	await prepareStateDb({stateDir: harness.stateDir});
 	const daos = createStateDaos({repo, stateDir: harness.stateDir});
-	initTmuxState(
+	const spaces = tmuxSpaces({
 		daos,
-		await openConfig(
+		config: await openConfig(
 			fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 		),
 		checkout,
-	);
+	});
 	const key = 'qa-resume';
 	const sessions = sessionNamesFor(key, repo);
 	await daos.spaceIdentities.record(
@@ -140,14 +142,15 @@ try {
 	const space = {repo, key};
 	const inner = socketTmuxRunner(harness.socket);
 	const panes = tmuxCompanionPanes({
-		identities: daos.spaceIdentities,
+		spaces,
 		run: inner,
 	});
 	const startAgent = async (command: string) =>
 		ensuredRunning(
 			await ensureAgentSession(
+				spaces,
 				key,
-				agentStartPolicy(key, {
+				agentStartPolicy(spaces, key, {
 					worktreePath: worktree,
 					skipPermissions: false,
 					profile: profile(command),
@@ -157,8 +160,9 @@ try {
 	const startCompanion = async (command: string) =>
 		ensuredRunning(
 			await ensureCompanionSession(
+				spaces,
 				key,
-				companionStartPolicy(key, {worktreePath: worktree, command}),
+				companionStartPolicy(spaces, key, {worktreePath: worktree, command}),
 			),
 		);
 

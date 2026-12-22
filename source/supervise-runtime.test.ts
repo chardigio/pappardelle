@@ -10,6 +10,7 @@ import {
 	testState,
 	writeClaudeStatus,
 	testCheckout,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import {setTestEnv} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -267,10 +268,10 @@ test('a timer started under herdr reaches the same backend and core', async () =
 	const backend = createBackend('herdr', {
 		env: await readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),
 			outer: () => unreachable('herdr runs no tmux'),
@@ -299,10 +300,10 @@ test('a timer started under tmux reaches the tmux servers this process reaches',
 			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
 		}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('no tmux runs'),
 			outer: () => unreachable('no tmux runs'),

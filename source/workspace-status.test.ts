@@ -10,7 +10,11 @@ import {
 	snapshotFile,
 	snapshotOf,
 } from '../test/helpers/program-status.ts';
-import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {
+	testState,
+	writeClaudeStatus,
+	spacesNamedBy,
+} from '../test/helpers/state.ts';
 import {until} from '../test/helpers/wait.ts';
 import {workspaceRefreshDeps} from '../test/helpers/workspace-refresh-deps.ts';
 import {OUTSIDE_TMUX} from '../test/helpers/tmux-status.ts';
@@ -68,7 +72,7 @@ function railStatuses(
 		}),
 	};
 	const runtime = tmuxRuntime({
-		identities,
+		spaces: spacesNamedBy(identities),
 		runners: {
 			inner: () => unreachable('statuses are read without blocking'),
 			outer: () => unreachable('statuses are read on the inner server'),

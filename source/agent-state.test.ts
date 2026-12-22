@@ -1,6 +1,6 @@
 import {agentScreenFixture as fixture} from '../test/helpers/agent-screens.ts';
 import {snapshotOf} from '../test/helpers/program-status.ts';
-import {idowIdentities} from '../test/helpers/state.ts';
+import {idowIdentities, spacesNamedBy} from '../test/helpers/state.ts';
 import {OUTSIDE_TMUX, readStatus} from '../test/helpers/tmux-status.ts';
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
@@ -48,7 +48,7 @@ function runner(screen: string | null, paneListing?: string): OuterTmuxRunner {
 function tmuxOver(tmux: OuterTmuxRunner, snapshot?: ProgramStatusSnapshot) {
 	return {
 		runtime: tmuxRuntime({
-			identities: idowIdentities('repo', () => ['STA-1']),
+			spaces: spacesNamedBy(idowIdentities('repo', () => ['STA-1'])),
 			runners: {
 				inner: innerServerOver(tmux),
 				outer: () => ({status: 1, stdout: ''}),

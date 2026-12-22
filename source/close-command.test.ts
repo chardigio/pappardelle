@@ -488,7 +488,6 @@ test('a space the registry cannot remove is reported as closed but still registe
 	}
 });
 
-// tmux.ts reads one set of stores for the whole process.
 test('close kills the sessions stored for the space, and knows its own session by them', async () => {
 	const state = await testTmuxState();
 	await state.daos.spaceIdentities.record({
@@ -508,7 +507,7 @@ test('close kills the sessions stored for the space, and knows its own session b
 	});
 
 	const {deps} = fakeDeps({
-		killSpaceSessions: async key => killSpaceSessions(key, {run}),
+		killSpaceSessions: async key => killSpaceSessions(state.spaces, key, {run}),
 	});
 	expect(await runCloseTeardown('STA-1', deps)).toBe(0);
 	expect(killed).toStrictEqual([
@@ -518,7 +517,7 @@ test('close kills the sessions stored for the space, and knows its own session b
 	]);
 
 	const runtime = tmuxRuntime({
-		identities: state.daos.spaceIdentities,
+		spaces: state.spaces,
 		runners: {
 			inner: args =>
 				args[0] === 'display-message'
@@ -536,9 +535,8 @@ test('close kills the sessions stored for the space, and knows its own session b
 	expect(inside.events.includes('spawn STA-1 /repo')).toBe(true);
 });
 
-// tmux.ts reads one set of stores for the whole process.
 test('a space with no stored names closes with no sessions to end', async () => {
-	await testTmuxState();
+	const {spaces} = await testTmuxState();
 	const calls: string[][] = [];
 	const run: AsyncTmuxRunner = answering(async args => {
 		calls.push(args);
@@ -546,7 +544,7 @@ test('a space with no stored names closes with no sessions to end', async () => 
 	});
 
 	const {deps, events} = fakeDeps({
-		killSpaceSessions: async key => killSpaceSessions(key, {run}),
+		killSpaceSessions: async key => killSpaceSessions(spaces, key, {run}),
 	});
 	expect(await runCloseTeardown('STA-1', deps)).toBe(0);
 	expect(calls).toStrictEqual([]);

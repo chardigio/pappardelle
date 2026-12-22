@@ -34,6 +34,10 @@ export async function resolveTargetSpace(options: {
  */
 export type Checkout = {repoName: string; repoRoot: string; mainRoot: string};
 
+/** The repo a process runs for, and its main checkout when the process runs in it. */
+export type RepoOfProcess = Pick<Checkout, 'repoName'> &
+	Partial<Pick<Checkout, 'mainRoot'>>;
+
 /** Where the process runs: a checkout, a bare repository, which has no working tree, or outside git. */
 export type CheckoutLookup =
 	| {kind: 'checkout'; checkout: Checkout}

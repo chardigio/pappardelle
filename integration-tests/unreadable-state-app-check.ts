@@ -12,7 +12,6 @@ import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {closeStateDb, stateDbPath} from '../source/state-db.ts';
-import {initTmuxState} from '../source/tmux.ts';
 import {
 	TuiServicesProvider,
 	type TuiServices,
@@ -59,7 +58,6 @@ try {
 	await prepareStateDb({stateDir});
 	const daos = createStateDaos({repo, stateDir});
 	services = await fileTuiServices(daos.spaceState, checkout);
-	initTmuxState(daos, services.config, checkout);
 	const issue: TrackerIssue = {
 		identifier: key,
 		title: 'Unreadable state fixture',

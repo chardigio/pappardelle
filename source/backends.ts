@@ -13,7 +13,7 @@ import type {TerminalBackendName} from './backend.ts';
 import type {RailTools, TerminalBackend} from './backend-port.ts';
 import {runStatusTmux, statusSocket} from './program-status-monitor.ts';
 import {confirm} from './confirm.ts';
-import type {Checkout} from './space-target.ts';
+import type {RepoOfProcess} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import {herdrAppCliFor, type AppCli} from './herdr/app.ts';
 import {appLayoutHost} from './herdr/app-host.ts';
@@ -39,24 +39,24 @@ import {
 	type RexProgramStatusSource,
 	type RexResume,
 } from './rex/runtime.ts';
-import {ResumePanes} from './resume-panes.ts';
 import {
 	defaultRestartCommandDeps,
 	hardRestart,
 	restartRepo,
 } from './restart-command.ts';
 import {cliFilePath} from './runtime.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import {
 	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
+	tmuxSpaces,
 	isOnDefaultServer,
 	isOnInnerServer,
 	supervisedInnerTmuxRunner,
 	supervisedServerTmuxRunner,
 	type OuterTmuxRunner,
+	type TmuxSpaces,
 } from './tmux.ts';
 import {tmuxDetails} from './tmux-details.ts';
 import {tmuxLayoutHost} from './tmux-host.ts';
@@ -144,7 +144,8 @@ export async function readBackendEnv(
 
 export type BackendDeps = {
 	env: BackendEnv;
-	identities: Pick<SpaceIdentityDao, 'get' | 'list'>;
+	/** The repo's spaces, as tmux.ts reads them. */
+	spaces: TmuxSpaces;
 	/** The rail's ready marker, which says whether a TUI still runs. */
 	tuiMarker: Pick<TuiMarkerDao, 'read'>;
 	/** `server`: the user's own tmux server, where the rails' sessions are. */
@@ -163,12 +164,8 @@ export type BackendDeps = {
 	resume?: RexResume;
 	/** The attach partner behind a space key; none when absent. */
 	attachPartners?: AttachLookup;
-	/** The repo this process runs for, and its main checkout when the process runs in it. */
 	checkout: RepoOfProcess;
 };
-
-export type RepoOfProcess = Pick<Checkout, 'repoName'> &
-	Partial<Pick<Checkout, 'mainRoot'>>;
 
 /** What reaches the rail from outside the TUI, or null where nothing can. */
 export function railToolsFor(
@@ -272,12 +269,13 @@ function bareBackend(
 			return {
 				name,
 				runtime: tmuxRuntime({
-					identities: deps.identities,
+					spaces: deps.spaces,
 					runners: deps.tmux,
 					place: deps.env.tmux,
 					status: deps.tmux.status,
 				}),
 				layout: tmuxLayoutHost({
+					spaces: deps.spaces,
 					place: deps.env.tmux,
 					tuiMarker: deps.tuiMarker,
 					repo: deps.checkout.repoName,
@@ -288,7 +286,7 @@ function bareBackend(
 					deps.tmux.server,
 				),
 				tmuxDetails: tmuxDetails({
-					identities: deps.identities,
+					identities: deps.spaces.daos.spaceIdentities,
 					runner: deps.tmux.inner,
 				}),
 			};
@@ -395,6 +393,8 @@ function spacesRexServer(
 export async function processBackendDeps(
 	daos: Pick<
 		StateDaos,
+		| 'registry'
+		| 'spaceState'
 		| 'spaceIdentities'
 		| 'tuiMarker'
 		| 'programStatus'
@@ -409,6 +409,11 @@ export async function processBackendDeps(
 		rail?: boolean;
 	},
 ): Promise<BackendDeps> {
+	const spaces = tmuxSpaces({
+		daos,
+		config: options.config,
+		checkout: options.checkout,
+	});
 	const own = await readBackendEnv(process.env);
 	const rexServer = options.rail
 		? {kind: 'known' as const, server: own.rex.server}
@@ -419,7 +424,7 @@ export async function processBackendDeps(
 			: own;
 	return {
 		env,
-		identities: daos.spaceIdentities,
+		spaces,
 		tuiMarker: daos.tuiMarker,
 		herdr: herdrRpc(env.herdr.socket),
 		herdrApp: herdrAppCliFor(env.herdrApp.home, env.inherited),
@@ -430,7 +435,7 @@ export async function processBackendDeps(
 						'REX_SERVER is unset and no Pappardelle TUI of this repo has recorded the Rex server its spaces run on',
 					),
 		programStatus: daos.programStatus,
-		resume: {panes: new ResumePanes(daos), mirror: Boolean(options.rail)},
+		resume: {panes: spaces.resumePanes, mirror: Boolean(options.rail)},
 		attachPartners: configuredAttachPartners(options.config),
 		checkout: options.checkout,
 		tmux: {

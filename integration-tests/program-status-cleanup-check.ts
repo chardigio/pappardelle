@@ -23,7 +23,7 @@ import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	cleanupOrphanedInnerSessions,
 	defaultInnerTmuxRunner,
-	initTmuxState,
+	tmuxSpaces,
 } from '../source/tmux.ts';
 import {runProcessSync} from '../source/subprocess.ts';
 import {tmuxResult} from '../source/tmux-result.ts';
@@ -42,7 +42,7 @@ try {
 	const config = await openConfig(
 		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 	);
-	initTmuxState(daos, config, checkout);
+	const spaces = tmuxSpaces({daos, config, checkout});
 	const bin = path.join(harness.root, 'bin');
 	mkdirSync(bin);
 	const xcrun = "#!/bin/sh\nprintf '%s\\n' '{\"devices\":{}}'\n";
@@ -108,7 +108,13 @@ try {
 		assert.ok(await published(key));
 		if (mode === 'orphan') {
 			assert.equal(
-				cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
+				cleanupOrphanedInnerSessions(
+					spaces,
+					nothing,
+					repo,
+					defaultInnerTmuxRunner,
+					[],
+				),
 				1,
 			);
 		} else {
@@ -188,6 +194,7 @@ try {
 	const lease = `${programStatusPath(harness.statusDir(repo), key, pane.generation)}.lease`;
 	assert.equal(
 		cleanupOrphanedInnerSessions(
+			spaces,
 			nothing,
 			repo,
 			args => {
@@ -205,7 +212,13 @@ try {
 	assert.ok(await published(key));
 	assert.ok(existsSync(lease));
 	assert.equal(
-		cleanupOrphanedInnerSessions(nothing, repo, defaultInnerTmuxRunner, []),
+		cleanupOrphanedInnerSessions(
+			spaces,
+			nothing,
+			repo,
+			defaultInnerTmuxRunner,
+			[],
+		),
 		1,
 	);
 	await untilSeen(

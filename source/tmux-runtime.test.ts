@@ -12,6 +12,7 @@ import {
 	testState,
 	testTmuxState,
 	TEST_REPO,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -53,7 +54,7 @@ async function tmuxHarness() {
 	): Promise<BackendDeps> => ({
 		env: await readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
 		checkout: {repoName: state.repo},
-		identities: state.daos.spaceIdentities,
+		spaces: state.spaces,
 		tmux: {
 			...tmux,
 			status: {
@@ -144,7 +145,7 @@ test("inside a space's agent, companion or still-unrenamed claude session, the c
 	const {agentSession, companionSession} = lookup.identity.tmux;
 	const inSession = (session: string) =>
 		tmuxRuntime({
-			identities: state.daos.spaceIdentities,
+			spaces: spacesNamedBy(state.daos.spaceIdentities),
 			runners: {
 				inner: args =>
 					args[0] === 'display-message' && args[3] === '%7'

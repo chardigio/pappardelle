@@ -11,11 +11,7 @@ import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
-import {
-	agentStartPolicy,
-	ensureAgentSession,
-	initTmuxState,
-} from '../source/tmux.ts';
+import {ensureAgentSession, tmuxSpaces} from '../source/tmux.ts';
 import {
 	shellQuoteStatus,
 	statusSocket,
@@ -30,6 +26,7 @@ import {
 	projectRoot,
 	untilSeen,
 } from './program-status-harness.ts';
+import {agentStartPolicy} from '../test/helpers/tmux-attach.ts';
 
 const harness = new StatusHarness();
 const checkout = requireCheckout(readCheckout(process.env));
@@ -40,13 +37,13 @@ const launchMarker = path.join(harness.root, 'launch-marker');
 // The launch names the space's agent-sessions file, which the stores place.
 await prepareStateDb({stateDir: harness.stateDir});
 const daos = createStateDaos({repo, stateDir: harness.stateDir});
-initTmuxState(
+const spaces = tmuxSpaces({
 	daos,
-	await openConfig(
+	config: await openConfig(
 		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 	),
 	checkout,
-);
+});
 // As idow records the space before it starts the space's sessions.
 await daos.spaceIdentities.record(
 	newSpaceIdentity({
@@ -59,8 +56,9 @@ await daos.spaceIdentities.record(
 
 try {
 	const launched = await ensureAgentSession(
+		spaces,
 		key,
-		agentStartPolicy(key, {
+		agentStartPolicy(spaces, key, {
 			worktreePath: harness.root,
 			skipPermissions: false,
 			profile: DEFAULT_RESOLVED_AGENT_PROFILE,

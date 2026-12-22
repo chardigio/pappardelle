@@ -14,6 +14,7 @@ import {isDeepStrictEqual} from '../source/deep-equal.ts';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
+import {spacesNamedBy} from '../test/helpers/state.ts';
 import {untilValue} from '../test/helpers/wait.ts';
 import {sendHookEvent, subscribeRaw} from '../test/helpers/status-daemon.ts';
 import type {
@@ -252,11 +253,11 @@ export class StatusHarness {
 			},
 		};
 		const runtime = tmuxRuntime({
-			identities: {
+			spaces: spacesNamedBy({
 				get: wanted =>
 					wanted === key ? {kind: 'identity', identity} : {kind: 'unknown'},
 				list: () => ({kind: 'identities', identities: [identity]}),
-			},
+			}),
 			runners: {
 				inner() {
 					throw new Error('statuses are read without blocking');

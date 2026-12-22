@@ -1,6 +1,7 @@
 // The runtime contract against a fake core, and against a real isolated core
 // when the run found a real `hc`.
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {expect, test} from 'bun:test';
@@ -30,10 +31,10 @@ async function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	return createBackend('herdr', {
 		env: await readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),
 			outer: () => unreachable('herdr runs no tmux'),

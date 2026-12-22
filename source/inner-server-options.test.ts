@@ -5,15 +5,20 @@ import {sessionNamesFor} from './space-identity.ts';
 import {expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
-import {testTmuxState, TEST_REPO} from '../test/helpers/state.ts';
+import {ensureCompanionSession} from './tmux.ts';
+import {companionStartPolicy} from '../test/helpers/tmux-attach.ts';
+import {
+	testTmuxState,
+	TEST_REPO,
+	type TestTmuxState,
+} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {killProcessesNaming, stopPids} from '../test/helpers/processes.ts';
 
-// tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
+let state: TestTmuxState;
 beforeAll(async () => {
-	await testTmuxState({
+	state = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: TEST_REPO,
 		spaces: ['KEEP-1', 'KEEP-2', 'HASH-1', 'EMPTY-1', 'EMPTY-2'],
@@ -75,14 +80,22 @@ tmuxTest(
 
 		expect(
 			await ensureCompanionSession(
+				state.spaces,
 				'KEEP-1',
-				companionStartPolicy('KEEP-1', {worktreePath: root, command: ''}),
+				companionStartPolicy(state.spaces, 'KEEP-1', {
+					worktreePath: root,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 		expect(
 			await ensureCompanionSession(
+				state.spaces,
 				'KEEP-2',
-				companionStartPolicy('KEEP-2', {worktreePath: root, command: ''}),
+				companionStartPolicy(state.spaces, 'KEEP-2', {
+					worktreePath: root,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 
@@ -103,8 +116,12 @@ tmuxTest(
 
 		expect(
 			await ensureCompanionSession(
+				state.spaces,
 				'HASH-1',
-				companionStartPolicy('HASH-1', {worktreePath: worktree, command: ''}),
+				companionStartPolicy(state.spaces, 'HASH-1', {
+					worktreePath: worktree,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 
@@ -127,8 +144,12 @@ tmuxTest(
 		const {root, tmux} = privateInnerServer();
 		expect(
 			await ensureCompanionSession(
+				state.spaces,
 				'EMPTY-1',
-				companionStartPolicy('EMPTY-1', {worktreePath: root, command: ''}),
+				companionStartPolicy(state.spaces, 'EMPTY-1', {
+					worktreePath: root,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 		const pid = tmux('display-message', '-p', '#{pid}').stdout.trim();
@@ -145,8 +166,12 @@ tmuxTest(
 		expect(listed.stdout).toBe('');
 		expect(
 			await ensureCompanionSession(
+				state.spaces,
 				'EMPTY-2',
-				companionStartPolicy('EMPTY-2', {worktreePath: root, command: ''}),
+				companionStartPolicy(state.spaces, 'EMPTY-2', {
+					worktreePath: root,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 		expect(tmux('display-message', '-p', '#{pid}').stdout.trim()).toBe(pid);

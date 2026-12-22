@@ -239,15 +239,11 @@ function defaultBranch(worktree: string): string | null {
 		: null;
 }
 
-const worktreeOf = async (key: string) =>
-	key === MAIN_WORKTREE_KEY ? null : getWorktreePath(key);
-
 /** What is inside a space on this machine. */
 async function approvalPolicy(
-	key: string,
+	worktree: string | null,
 	mainRoot: string,
 ): Promise<ApprovalPolicy> {
-	const worktree = await worktreeOf(key);
 	const claude = `claude-${userInfo().uid}`;
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
@@ -374,11 +370,15 @@ export async function defaultSuperviseDeps(
 	const {repoName, mainRoot} = checkout;
 	// Last good, so an invalid edit leaves the classifier and channels as they were.
 	const lastGood = () => repository.current().config;
+	const worktreeOf = async (key: string) =>
+		key === MAIN_WORKTREE_KEY ? null : getWorktreePath(spaceIdentities, key);
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
 		await processBackendDeps(
 			{
+				registry,
+				spaceState,
 				spaceIdentities,
 				tuiMarker,
 				programStatus,
@@ -550,7 +550,7 @@ export async function defaultSuperviseDeps(
 				},
 			);
 		},
-		policy: async key => approvalPolicy(key, mainRoot),
+		policy: async key => approvalPolicy(await worktreeOf(key), mainRoot),
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId,

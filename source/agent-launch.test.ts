@@ -528,7 +528,7 @@ function tmuxStart(args: readonly string[]) {
 
 test('tmux and herdr start the same prepared launch, and only tmux hands it a resume token', async () => {
 	const repo = TEST_REPO;
-	await testTmuxSpaces(repo, ['K-1']);
+	const {spaces} = await testTmuxSpaces(repo, ['K-1']);
 	const launch: PreparedLaunch = {
 		command: 'codex',
 		reportExit: true,
@@ -546,7 +546,7 @@ test('tmux and herdr start the same prepared launch, and only tmux hands it a re
 		if (args.includes('has-session')) return tmuxRefused('no session');
 		return '';
 	});
-	expect(await ensureAgentSession('K-1', policy, run)).toEqual({
+	expect(await ensureAgentSession(spaces, 'K-1', policy, run)).toEqual({
 		kind: 'started',
 	});
 	const {runs, core} = await recordingCore();

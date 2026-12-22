@@ -25,18 +25,18 @@ esac
 	const attachUrl = new URL('../test/helpers/tmux-attach.ts', import.meta.url)
 		.href;
 	const script = `
-import {initTmuxState} from ${JSON.stringify(moduleUrl)};
+import {tmuxSpaces, tmuxViewer} from ${JSON.stringify(moduleUrl)};
 import {attachToSpace} from ${JSON.stringify(attachUrl)};
 import {newSpaceIdentity} from ${JSON.stringify(new URL('space-identity.ts', import.meta.url).href)};
 import {createStateDaos} from ${JSON.stringify(new URL('state-daos.ts', import.meta.url).href)};
 import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
 await prepareStateDb({stateDir: ${JSON.stringify(path.join(dir, 'state'))}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(path.join(dir, 'state'))}});
-initTmuxState(daos, undefined, {repoName: 'repo', repoRoot: process.cwd(), mainRoot: process.cwd()});
+const viewer = tmuxViewer(tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}}));
 await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-SLOW', worktreePath: '/w/TEST-SLOW', socket: 'pappardelle_inner'}));
 let ticks = 0;
 const timer = setInterval(() => ticks++, 10);
-const success = await attachToSpace('%1', '%2', 'TEST-SLOW', '%0', undefined, undefined, {configLoad: {kind: 'missing'}});
+const success = await attachToSpace({viewer, daos}, '%1', '%2', 'TEST-SLOW', '%0', undefined, undefined, {configLoad: {kind: 'missing'}});
 clearInterval(timer);
 console.log(JSON.stringify({success, ticks}));
 `;

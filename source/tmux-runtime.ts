@@ -26,11 +26,7 @@ import {
 	type StatusPane,
 	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
-import {
-	legacyAgentSession,
-	type SpaceIdentity,
-	type SpaceIdentityDao,
-} from './space-identity.ts';
+import {legacyAgentSession, type SpaceIdentity} from './space-identity.ts';
 import {listKnownRepos} from './state-db.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
@@ -47,6 +43,7 @@ import {
 	type AsyncTmuxRunner,
 	type OuterTmuxRunner,
 	type SendTmuxRunner,
+	type TmuxSpaces,
 } from './tmux.ts';
 import {answeredStdout, tmuxFailure} from './tmux-result.ts';
 import {pasteIntoPane, pressInPane, failureOnTarget} from './tmux-send.ts';
@@ -91,7 +88,7 @@ export type TmuxStatus = {
 };
 
 export type TmuxRuntimeDeps = {
-	identities: Pick<SpaceIdentityDao, 'get' | 'list'>;
+	spaces: TmuxSpaces;
 	runners: TmuxRunners;
 	place: TmuxPlace;
 	status: TmuxStatus;
@@ -315,7 +312,8 @@ export function liveSpaceKeys(
 }
 
 export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
-	const {identities, runners, place, status} = deps;
+	const {spaces, runners, place, status} = deps;
+	const identities = spaces.daos.spaceIdentities;
 	const sleep = deps.sleep ?? Bun.sleep;
 	const send: SendTmuxRunner = runners.send ?? runners.inner;
 	// The rail's last look at each space's status pane, by space key.
@@ -482,20 +480,20 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			if (start.kind === 'start' && start.relaunch) {
 				const lookup = await currentAgentFacts(space);
 				if (lookup.kind === 'agent' && !agentRuns(lookup.facts)) {
-					const ended = await endAgentSession(space.key, runners.run);
+					const ended = await endAgentSession(spaces, space.key, runners.run);
 					if (ended.kind !== 'killed') return ended;
 				}
 			}
 
-			return ensureAgentSession(space.key, start, runners.run);
+			return ensureAgentSession(spaces, space.key, start, runners.run);
 		},
 
 		async ensureCompanion(space, start) {
-			return ensureCompanionSession(space.key, start, runners.run);
+			return ensureCompanionSession(spaces, space.key, start, runners.run);
 		},
 
 		async kill(space) {
-			return killSpaceSessions(space.key, {run: runners.run});
+			return killSpaceSessions(spaces, space.key, {run: runners.run});
 		},
 
 		async liveSpaces(): Promise<LiveSpaces> {
@@ -555,6 +553,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 			return {
 				kind: 'done',
 				changed: cleanupOrphanedInnerSessions(
+					spaces,
 					{names, keys: keep},
 					repo,
 					runner,
@@ -670,6 +669,6 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 
 		sendLeaseMs: TMUX_SEND_LEASE_MS,
 
-		companionPanes: tmuxCompanionPanes({identities, run: send}),
+		companionPanes: tmuxCompanionPanes({spaces, run: send}),
 	};
 }

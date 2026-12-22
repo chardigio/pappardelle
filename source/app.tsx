@@ -218,7 +218,6 @@ import {
 	getWorktreePath,
 	lookUpWorktree,
 	getMainWorktreeInfo,
-	deleteQaSimulator,
 	runningAgentProfile,
 	spaceAgentName,
 	storeLaunchedAgentProfiles,
@@ -269,6 +268,7 @@ import {
 	searchKeyStep,
 	type RailSearch,
 } from './rail-search.ts';
+import {qaSimulatorCleanup} from './qa-simulator.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
@@ -810,7 +810,7 @@ export default function App({
 			readStations: () => readStations(daos),
 			statusReader: () => workspaceStatuses.reader(),
 			async readWorktreePath(key) {
-				const found = await lookUpWorktree(key);
+				const found = await lookUpWorktree(daos.spaceIdentities, key);
 				// The refresh keeps the path it had for a worktree it can't read.
 				if (found.kind === 'unreadable') throw found.error;
 				return found.kind === 'found' ? found.path : null;
@@ -1013,6 +1013,7 @@ export default function App({
 		}
 	}, [spaces, pendingSession]);
 
+	const simulators = useMemo(() => qaSimulatorCleanup(registry), [registry]);
 	const startupQueue = useMemo(() => new StartupQueue(2), []);
 	const attachmentTask = useMemo(() => new LatestTask(), []);
 	const viewSettleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -1411,7 +1412,7 @@ export default function App({
 			const stored = () => storedLaunchOf(target.key, daos);
 			const viewerTitle = (load: ConfigLoad) =>
 				agentFrameTitle(
-					spaceAgentName(load, target.key, target.issueTitle),
+					spaceAgentName(spaceState, load, target.key, target.issueTitle),
 					target.label ?? target.key,
 				);
 			let started: ConfigLoad | undefined;
@@ -1447,7 +1448,8 @@ export default function App({
 							{
 								backend: backend.name,
 								mainRepoRoot: () => mainRoot,
-								worktreePath: getWorktreePath,
+								worktreePath: async key =>
+									getWorktreePath(daos.spaceIdentities, key),
 								states: spaceState,
 							},
 						),
@@ -2040,6 +2042,7 @@ export default function App({
 		if (kb.send_skill) {
 			if (!space || !configMemo) return;
 			const agentProfile = runningAgentProfile(
+				spaceState,
 				configMemo,
 				space.name,
 				space.trackerIssue?.title ?? space.linearIssue?.title,
@@ -2913,7 +2916,7 @@ export default function App({
 						},
 						async cleanup(key) {
 							await forgetClosedSpace(daos, repoName, key);
-							return deleteQaSimulator(key);
+							return simulators.delete(key);
 						},
 						onKillFailure: key =>
 							setHeaderWithTimeout(
@@ -2988,6 +2991,7 @@ export default function App({
 			registry,
 			daos,
 			killSessions,
+			simulators,
 			layout,
 			stationsForClose,
 			refuseClose,
@@ -3296,7 +3300,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = await getWorktreePath(name);
+				const worktreePath = await getWorktreePath(daos.spaceIdentities, name);
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({

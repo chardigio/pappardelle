@@ -10,6 +10,7 @@ import {
 	INNER_SOCKET,
 	enableTmuxControlClients,
 	setupPappardellLayout,
+	tmuxViewer,
 } from './tmux.ts';
 
 const exec = promisify(execFile);
@@ -48,7 +49,7 @@ exec '${tmux}' "$@"
 		TMUX_PANE: process.env['TMUX_PANE'],
 		TMUX_TMPDIR: process.env['TMUX_TMPDIR'],
 	};
-	await testTmuxState();
+	const {spaces} = await testTmuxState();
 	teardown(async () => {
 		for (const [name, value] of Object.entries(saved)) {
 			if (value === undefined) Reflect.deleteProperty(process.env, name);
@@ -90,6 +91,6 @@ exec '${tmux}' "$@"
 	process.env['TMUX_TMPDIR'] = dir;
 
 	enableTmuxControlClients();
-	expect(await setupPappardellLayout()).toBeTruthy();
+	expect(await setupPappardellLayout(tmuxViewer(spaces))).toBeTruthy();
 	expect(await run(['show-option', '-gqv', '@attached_at_split'])).toBe('1');
 });

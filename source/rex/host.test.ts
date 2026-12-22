@@ -22,6 +22,7 @@ import {setTestEnv, teardown} from '../../test/helpers/teardown.ts';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_REX} from '../../test/helpers/test-run-env.ts';
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import {until} from '../../test/helpers/wait.ts';
 import type {ShowRequest, SpaceRef, StartPolicy} from '../backend-port.ts';
@@ -102,10 +103,10 @@ async function rexBackendOn(
 	return createBackend('rex', {
 		env: await readBackendEnv(envOverrides),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('rex names blocks by label'),
 			list: () => unreachable('rex names blocks by label'),
-		},
+		}),
 		tuiMarker: {read: () => marker},
 		tmux: {
 			inner: () => unreachable('rex runs no tmux'),

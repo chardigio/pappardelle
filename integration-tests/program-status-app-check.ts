@@ -24,7 +24,6 @@ import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
-import {initTmuxState} from '../source/tmux.ts';
 import {
 	TuiServicesProvider,
 	type TuiServices,
@@ -59,7 +58,6 @@ try {
 		0,
 		'Full app verification requires no automatic watchlists',
 	);
-	initTmuxState(daos, services.config, checkout);
 	// As idow records a space before it opens it.
 	await daos.spaceIdentities.record(
 		newSpaceIdentity({

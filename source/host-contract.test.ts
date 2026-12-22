@@ -12,7 +12,11 @@ import {
 	readySession,
 	type HostHarness,
 } from '../test/helpers/host-contract.ts';
-import {testTmuxSpaces, TEST_REPO} from '../test/helpers/state.ts';
+import {
+	testTmuxSpaces,
+	TEST_REPO,
+	spacesNamedBy,
+} from '../test/helpers/state.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
@@ -38,7 +42,7 @@ import type {HerdrRpc} from './herdr/rpc.ts';
 import {terminalName, VIEWER_ROLE_LABEL, type Core} from './herdr/terminals.ts';
 import type {Geometry} from './layout-plan.ts';
 import {sessionNamesFor} from './space-identity.ts';
-import {clearCurrentlyViewingSpace, type AsyncTmuxRunner} from './tmux.ts';
+import {type AsyncTmuxRunner, tmuxViewer} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import type {TuiMarker} from './tui-marker.ts';
@@ -94,10 +98,10 @@ async function herdrDeps(
 			HC_TERMINAL_ID: 't1',
 		}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
-		},
+		}),
 		tuiMarker: {read: () => unreachable('the rail is not entered')},
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),
@@ -187,8 +191,6 @@ hostContract('herdr-app', async (): Promise<HostHarness> => {
 
 hostContract('tmux', async (): Promise<HostHarness> => {
 	const key = 'HC-TMUX';
-	// No client found by an earlier test's show, which would skip the start.
-	clearCurrentlyViewingSpace();
 	const state = await testTmuxSpaces(TEST_REPO, [key]);
 	const calls: string[][] = [];
 	// Every session exists and both viewers have a client attached.
@@ -202,7 +204,7 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 	});
 
 	const runtime = tmuxRuntime({
-		identities: state.daos.spaceIdentities,
+		spaces: state.spaces,
 		runners: {
 			inner: () => unreachable('the inner server is reached through run'),
 			outer: () => unreachable('no outer server is asked'),
@@ -214,6 +216,7 @@ hostContract('tmux', async (): Promise<HostHarness> => {
 	const session = tmuxLayoutSession(
 		{listPaneId: '%0', agentViewerPaneId: '%1', companionViewerPaneId: '%2'},
 		{
+			viewer: tmuxViewer(state.spaces),
 			repo: state.repo,
 			closeLayout: {
 				currentSession: () => unreachable('the layout is not closed'),

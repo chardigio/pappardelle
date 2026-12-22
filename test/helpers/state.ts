@@ -18,7 +18,7 @@ import {
 	stateDbPath,
 	statusSocketPath,
 } from '../../source/state-db.ts';
-import {initTmuxState} from '../../source/tmux.ts';
+import {tmuxSpaces, type TmuxSpaces} from '../../source/tmux.ts';
 import type {PappardelleConfig} from '../../source/config.ts';
 import type {Checkout} from '../../source/space-target.ts';
 import {sendHookEvent, serveTestHub} from './status-daemon.ts';
@@ -162,16 +162,35 @@ export async function writeClaudeStatus(
 	);
 }
 
-/** `testState`, also handed to tmux.ts for the functions that read stores. */
+/** `testState`, with what tmux.ts reads of its spaces. */
+export type TestTmuxState = TestState & {spaces: TmuxSpaces};
+
 export async function testTmuxState({
 	config = null,
 	...options
 }: Parameters<typeof testState>[0] & {
 	config?: PappardelleConfig | null;
-} = {}): Promise<TestState> {
+} = {}): Promise<TestTmuxState> {
 	const state = await testState(options);
-	initTmuxState(state.daos, fixedConfig(config), testCheckout(state.repo));
-	return state;
+	return {
+		...state,
+		spaces: tmuxSpaces({
+			daos: state.daos,
+			config: fixedConfig(config),
+			checkout: testCheckout(state.repo),
+		}),
+	};
+}
+
+/** What tmux.ts reads of spaces when a test needs only their names. */
+export function spacesNamedBy(
+	spaceIdentities: Pick<SpaceIdentityDao, 'get' | 'list'>,
+): TmuxSpaces {
+	return tmuxSpaces({
+		daos: {spaceIdentities} as unknown as TmuxSpaces['daos'],
+		config: fixedConfig(),
+		checkout: testCheckout(),
+	});
 }
 
 /**
@@ -197,13 +216,13 @@ export async function recordIdentities(
 
 /**
  * `testTmuxState` for a test file whose spaces were opened by idow, for its
- * `beforeAll`: tmux.ts reads one set of stores for the whole file.
+ * `beforeAll`.
  */
 export async function testTmuxSpaces(
 	repo: string,
 	keys: readonly string[],
 	cleanup?: Cleanup,
-): Promise<TestState> {
+): Promise<TestTmuxState> {
 	const state = await testTmuxState({repo, cleanup});
 	await recordIdentities(state, keys);
 	return state;

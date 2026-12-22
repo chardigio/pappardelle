@@ -8,7 +8,7 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {rebuildLayout, type AsyncTmuxRunner} from './tmux.ts';
+import {rebuildLayout, type AsyncTmuxRunner, tmuxViewer} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 import {runProcess} from './subprocess.ts';
@@ -27,6 +27,7 @@ async function wideSession() {
 	const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 	const state = await testTmuxState();
+	const viewer = tmuxViewer(state.spaces);
 	teardown(async () => {
 		await exec('tmux', ['-S', socket, 'kill-server']).catch(() => undefined);
 	});
@@ -45,10 +46,11 @@ async function wideSession() {
 	await run(['set-option', '-g', 'status', 'off']);
 	const shown = await run(['display-message', '-p', '#{pane_id}']);
 	const pane = shown.trim();
-	const built = await rebuildLayout(pane, '', '', tmuxRun);
+	const built = await rebuildLayout(viewer, pane, '', '', tmuxRun);
 	if (!built) throw new Error('no layout was built');
 
 	const session = tmuxLayoutSession(built.layout, {
+		viewer,
 		repo: state.repo,
 		closeLayout: {
 			currentSession: () => unreachable('the layout is not closed'),

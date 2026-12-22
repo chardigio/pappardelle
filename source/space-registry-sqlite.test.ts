@@ -16,6 +16,7 @@ import {
 	recordIdentities,
 	testState,
 	testTmuxState,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import {listOpenSpaces, type SettleDeps} from './space-registry.ts';
 import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
@@ -236,7 +237,7 @@ test('settle opens a starting space whose stored session is live and drops one w
 	}
 
 	const runtime = tmuxRuntime({
-		identities: spaceIdentities,
+		spaces: spacesNamedBy(spaceIdentities),
 		runners: {
 			inner: () => unreachable('the rail settles without blocking on tmux'),
 			send: async () => ({
@@ -288,7 +289,7 @@ tmuxTest(
 			{stdio: 'ignore'},
 		);
 		const runtime = tmuxRuntime({
-			identities: state.daos.spaceIdentities,
+			spaces: state.spaces,
 			runners: {inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
 			place: OUTSIDE_TMUX,
 			status: readStatus(),

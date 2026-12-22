@@ -2,7 +2,7 @@ import {test, expect, beforeAll, afterAll} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {tearDownSpace} from './space-utils.ts';
 import {innerKillSession, killSpaceSessions, innerTmuxArgs} from './tmux.ts';
-import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
 import {tmuxResult} from './tmux-result.ts';
 import {
 	answering,
@@ -10,10 +10,10 @@ import {
 	tmuxRefused,
 } from '../test/helpers/process-outcome.ts';
 
-// tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
+let state: TestTmuxState;
 beforeAll(async () => {
-	await testTmuxSpaces('fixture', ['A'], fn => stateTeardowns.push(fn));
+	state = await testTmuxSpaces('fixture', ['A'], fn => stateTeardowns.push(fn));
 });
 afterAll(async () => {
 	for (const step of stateTeardowns.reverse()) await step();
@@ -79,7 +79,7 @@ test('a failed session kill does not schedule simulator cleanup', async () => {
 		async markClosing() {},
 		async reopen() {},
 		async killSpaceSessions(key) {
-			return killSpaceSessions(key, {
+			return killSpaceSessions(state.spaces, key, {
 				run: answering(async args => {
 					calls.push(args);
 					if (args.includes('=companion-fixture-A:'))

@@ -80,15 +80,15 @@ async function startAgentSession() {
 	for (let attempt = 0; attempt < 200 && launches().length === 0; attempt++)
 		await delay(50);
 	expect(launches()).toEqual(['--name STA-1 --continue']);
-	return {tmux, tmuxOnSocket, launches};
+	return {tmux, tmuxOnSocket, launches, spaces: state.spaces};
 }
 
 tmuxTest(
 	'closing a space ends the agent without starting it again fresh',
 	async () => {
-		const {tmuxOnSocket, launches} = await startAgentSession();
+		const {tmuxOnSocket, launches, spaces} = await startAgentSession();
 		expect(
-			await killSpaceSessions('STA-1', {
+			await killSpaceSessions(spaces, 'STA-1', {
 				run: async args => tmuxResult(await tmuxOnSocket(args.slice(2))),
 			}),
 		).toEqual({kind: 'killed'});

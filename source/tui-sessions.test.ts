@@ -13,8 +13,9 @@ import {
 	restarted,
 	tuiStateRoot,
 } from '../test/helpers/fake-tui-tmux.ts';
+import {idowIdentities, spacesNamedBy} from '../test/helpers/state.ts';
 import {restartLockPath} from './tui-marker.ts';
-import type {PaneLayout} from './tmux.ts';
+import {tmuxViewer, type PaneLayout} from './tmux.ts';
 import {tmuxLayoutSession} from './tmux-host.ts';
 import {
 	installedLaunchCommand,
@@ -438,6 +439,7 @@ async function quit(
 	viewers: PaneLayout = layout,
 ) {
 	await tmuxLayoutSession(viewers, {
+		viewer: tmuxViewer(spacesNamedBy(idowIdentities('app', () => []))),
 		repo: 'app',
 		closeLayout: deps,
 		relaunch: deps,

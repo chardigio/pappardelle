@@ -7,13 +7,18 @@ import {expect, beforeAll, afterAll} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
-import {companionStartPolicy, ensureCompanionSession} from './tmux.ts';
-import {testTmuxState, TEST_REPO} from '../test/helpers/state.ts';
+import {ensureCompanionSession} from './tmux.ts';
+import {companionStartPolicy} from '../test/helpers/tmux-attach.ts';
+import {
+	testTmuxState,
+	TEST_REPO,
+	type TestTmuxState,
+} from '../test/helpers/state.ts';
 
-// tmux.ts names a space's sessions from the stores.
 const stateTeardowns: Array<() => unknown> = [];
+let state: TestTmuxState;
 beforeAll(async () => {
-	await testTmuxState({
+	state = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
 		repo: TEST_REPO,
 		spaces: ['BAR-1'],
@@ -58,8 +63,12 @@ tmuxTest(
 
 		expect(
 			await ensureCompanionSession(
+				state.spaces,
 				'BAR-1',
-				companionStartPolicy('BAR-1', {worktreePath: root, command: ''}),
+				companionStartPolicy(state.spaces, 'BAR-1', {
+					worktreePath: root,
+					command: '',
+				}),
 			),
 		).toEqual({kind: 'started'});
 

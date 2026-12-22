@@ -1,6 +1,10 @@
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {
+	testState,
+	writeClaudeStatus,
+	spacesNamedBy,
+} from '../test/helpers/state.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
@@ -224,10 +228,10 @@ test('under herdr-core, an agent whose OSC report is newer than the open confirm
 	const {runtime} = createBackend('herdr', {
 		env: await readBackendEnv({}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
-		},
+		}),
 		tmux: {
 			inner() {
 				throw new Error('herdr runs no tmux');

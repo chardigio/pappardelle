@@ -882,7 +882,7 @@ async function main(): Promise<number> {
 			: undefined;
 		return runReadCommand({
 			issueKey,
-			worktree: await getWorktreePath(issueKey),
+			worktree: await getWorktreePath(daos.spaceIdentities, issueKey),
 			spaceState: daos.spaceState,
 			agentSessions: daos.agentSessions,
 			config,
@@ -978,7 +978,8 @@ async function main(): Promise<number> {
 							{
 								backend: backendName,
 								mainRepoRoot: () => mainRoot,
-								worktreePath: getWorktreePath,
+								worktreePath: async key =>
+									getWorktreePath(daos.spaceIdentities, key),
 								states: daos.spaceState,
 							},
 						);
@@ -1119,7 +1120,10 @@ async function main(): Promise<number> {
 			highlight: cli.flags.select ? daos.highlight : undefined,
 			waitForAgent: cli.flags.wait
 				? async (issueKey, since) => {
-						const worktree = await getWorktreePath(issueKey);
+						const worktree = await getWorktreePath(
+							daos.spaceIdentities,
+							issueKey,
+						);
 						const {runtime} = await terminalBackend(daos);
 						return (
 							worktree !== null &&

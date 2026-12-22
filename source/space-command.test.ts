@@ -17,6 +17,7 @@ import {
 	writeClaudeStatus,
 	type TestState,
 	recordAgentSessions,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import type {ClaudeStatusInfo} from './claude-status.ts';
 import type {ConfigLoad} from './config.ts';
@@ -599,7 +600,7 @@ test('an unregistered key with a live agent under herdr-core is starting, with n
 	const backend = createBackend('herdr', {
 		env: await readBackendEnv({}),
 		checkout: {repoName: state.repo},
-		identities: state.daos.spaceIdentities,
+		spaces: spacesNamedBy(state.daos.spaceIdentities),
 		tuiMarker: {read: () => unreachable('no rail is entered')},
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),

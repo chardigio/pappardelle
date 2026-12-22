@@ -17,7 +17,6 @@ import {IssueReads} from './tracker.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
-import {initTmuxState} from './tmux.ts';
 import type {Checkout} from './space-target.ts';
 
 /** Per-repo process setup shared by the TUI and the CLI verbs that reach a repo's spaces. */
@@ -43,7 +42,6 @@ export async function bootstrapRepo(
 	const {repoName, mainRoot} = checkout;
 	await prepareStateDb({mainRoot: () => mainRoot});
 	const daos = stateDaosByRepo({mainRoot: () => mainRoot})(repoName);
-	initTmuxState(daos, config, checkout);
 	const stores: ProviderStores = {
 		mainRoot,
 		stateColors: daos.stateColors,
