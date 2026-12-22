@@ -64,8 +64,6 @@ export type TmuxPlace = {
 	/** The server this process runs in, if any. */
 	socket: string | null;
 	pane: string | null;
-	/** The inner server, as `PAPPARDELLE_TMUX_SOCKET` names it. */
-	innerSocket: string;
 	/** `TMUX_TMPDIR`: where tmux keeps the sockets of servers named without a path. */
 	tmpdir: string | null;
 	/** This process runs in a pane of the inner server: a space's own. */
@@ -358,14 +356,14 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 					'-F',
 					AGENT_LISTING_FORMAT,
 				],
-				place.innerSocket,
+				spaces.innerSocket,
 			),
 		);
 		if (listed.status === null)
 			return {kind: 'unavailable', reason: tmuxFailure(listed)};
 		// tmux exits with a code when the session or the server is not there.
 		return listed.status === 0
-			? parseAgentPanes(listed.stdout, place.innerSocket)
+			? parseAgentPanes(listed.stdout, spaces.innerSocket)
 			: new Map();
 	};
 
@@ -379,7 +377,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 					key,
 					session,
 					agent.located,
-					place.innerSocket,
+					spaces.innerSocket,
 					status.run,
 				)
 			: agent.located.pane;
@@ -570,7 +568,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 
 		detachedEnv() {
 			return {
-				PAPPARDELLE_TMUX_SOCKET: place.innerSocket,
+				PAPPARDELLE_TMUX_SOCKET: spaces.innerSocket,
 				...(place.tmpdir ? {TMUX_TMPDIR: place.tmpdir} : {}),
 			};
 		},

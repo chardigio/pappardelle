@@ -32,7 +32,7 @@ import {createStateDaos} from ${JSON.stringify(new URL('state-daos.ts', import.m
 import {prepareStateDb} from ${JSON.stringify(new URL('state-prepare.ts', import.meta.url).href)};
 await prepareStateDb({stateDir: ${JSON.stringify(path.join(dir, 'state'))}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(path.join(dir, 'state'))}});
-const viewer = tmuxViewer(tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}}));
+const viewer = tmuxViewer(tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}, innerSocket: 'pappardelle_inner'}));
 await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-SLOW', worktreePath: '/w/TEST-SLOW', socket: 'pappardelle_inner'}));
 let ticks = 0;
 const timer = setInterval(() => ticks++, 10);

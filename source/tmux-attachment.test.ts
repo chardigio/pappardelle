@@ -11,7 +11,6 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {newSpaceIdentity, sessionNamesFor} from './space-identity.ts';
-import {statusSocket} from './program-status-monitor.ts';
 import {test, expect, afterAll, beforeEach} from 'bun:test';
 import {answering, tmuxRefused} from '../test/helpers/process-outcome.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
@@ -119,7 +118,7 @@ await derived.daos.spaceIdentities.record(
 		repo: TEST_REPO,
 		key: 'main',
 		worktreePath: emptyRepository,
-		socket: statusSocket(process.env),
+		socket: derived.innerSocket,
 	}),
 );
 const viewer = tmuxViewer(derived.spaces);
@@ -550,12 +549,10 @@ test('failed cold respawn discards cached ttys before a recycled pty can target 
 
 for (const selected of ['qa-custom', "/tmp/socket with ' quotes"]) {
 	test(`cold viewers attach to the selected socket ${selected}`, async () => {
-		const previous = process.env['PAPPARDELLE_TMUX_SOCKET'];
-		process.env['PAPPARDELLE_TMUX_SOCKET'] = selected;
-		teardown(() => {
-			if (previous === undefined) delete process.env['PAPPARDELLE_TMUX_SOCKET'];
-			else process.env['PAPPARDELLE_TMUX_SOCKET'] = previous;
-		});
+		const onSelected = {
+			viewer: tmuxViewer({...derived.spaces, innerSocket: selected}),
+			daos: derived.daos,
+		};
 		const fake = fakeTmux();
 		const run: AsyncTmuxRunner = answering(async args => {
 			if (args.includes('list-clients')) {
@@ -566,7 +563,7 @@ for (const selected of ['qa-custom', "/tmp/socket with ' quotes"]) {
 		});
 		expect(
 			await attachToSpace(
-				rail,
+				onSelected,
 				'%1',
 				'%2',
 				'TEST-SOCKET',

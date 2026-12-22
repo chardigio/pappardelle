@@ -30,7 +30,7 @@ afterAll(async () => {
 
 /**
  * A private inner server for one test: HOME (whose .tmux.conf the server
- * loads) and PAPPARDELLE_TMUX_SOCKET point into a temp dir.
+ * loads) and its socket are in a temp dir.
  */
 function privateInnerServer(tmuxConf = '') {
 	const root = tempDir('inner-options-');
@@ -39,11 +39,9 @@ function privateInnerServer(tmuxConf = '') {
 	const saved = {
 		HOME: process.env['HOME'],
 		XDG_CONFIG_HOME: process.env['XDG_CONFIG_HOME'],
-		PAPPARDELLE_TMUX_SOCKET: process.env['PAPPARDELLE_TMUX_SOCKET'],
 	};
 	process.env['HOME'] = root;
 	delete process.env['XDG_CONFIG_HOME'];
-	process.env['PAPPARDELLE_TMUX_SOCKET'] = socket;
 	teardown(async () => {
 		for (const [key, value] of Object.entries(saved)) {
 			if (value === undefined) Reflect.deleteProperty(process.env, key);
@@ -68,21 +66,21 @@ function privateInnerServer(tmuxConf = '') {
 	});
 	const tmux = (...args: string[]) =>
 		spawnSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
-	return {root, tmux};
+	return {root, tmux, spaces: {...state.spaces, innerSocket: socket}};
 }
 
 tmuxTest(
 	'space sessions survive a tmux.conf that destroys unattached sessions and exits the unattached server',
 	async () => {
-		const {root, tmux} = privateInnerServer(
+		const {root, tmux, spaces} = privateInnerServer(
 			'set -g destroy-unattached on\nset -g exit-unattached on\n',
 		);
 
 		expect(
 			await ensureCompanionSession(
-				state.spaces,
+				spaces,
 				'KEEP-1',
-				companionStartPolicy(state.spaces, 'KEEP-1', {
+				companionStartPolicy(spaces, 'KEEP-1', {
 					worktreePath: root,
 					command: '',
 				}),
@@ -90,9 +88,9 @@ tmuxTest(
 		).toEqual({kind: 'started'});
 		expect(
 			await ensureCompanionSession(
-				state.spaces,
+				spaces,
 				'KEEP-2',
-				companionStartPolicy(state.spaces, 'KEEP-2', {
+				companionStartPolicy(spaces, 'KEEP-2', {
 					worktreePath: root,
 					command: '',
 				}),
@@ -110,15 +108,15 @@ tmuxTest(
 tmuxTest(
 	'a space whose worktree path reads as a tmux format starts in that worktree',
 	async () => {
-		const {root, tmux} = privateInnerServer();
+		const {root, tmux, spaces} = privateInnerServer();
 		const worktree = path.join(root, 'pasta#S');
 		mkdirSync(worktree);
 
 		expect(
 			await ensureCompanionSession(
-				state.spaces,
+				spaces,
 				'HASH-1',
-				companionStartPolicy(state.spaces, 'HASH-1', {
+				companionStartPolicy(spaces, 'HASH-1', {
 					worktreePath: worktree,
 					command: '',
 				}),
@@ -141,12 +139,12 @@ tmuxTest(
 tmuxTest(
 	'the inner server outlives its last session, and the next space starts on it',
 	async () => {
-		const {root, tmux} = privateInnerServer();
+		const {root, tmux, spaces} = privateInnerServer();
 		expect(
 			await ensureCompanionSession(
-				state.spaces,
+				spaces,
 				'EMPTY-1',
-				companionStartPolicy(state.spaces, 'EMPTY-1', {
+				companionStartPolicy(spaces, 'EMPTY-1', {
 					worktreePath: root,
 					command: '',
 				}),
@@ -166,9 +164,9 @@ tmuxTest(
 		expect(listed.stdout).toBe('');
 		expect(
 			await ensureCompanionSession(
-				state.spaces,
+				spaces,
 				'EMPTY-2',
-				companionStartPolicy(state.spaces, 'EMPTY-2', {
+				companionStartPolicy(spaces, 'EMPTY-2', {
 					worktreePath: root,
 					command: '',
 				}),

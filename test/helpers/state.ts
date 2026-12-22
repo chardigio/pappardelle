@@ -3,7 +3,7 @@ import {fixedConfig} from './memory-config-source.ts';
 import os from 'node:os';
 import {isDeepStrictEqual} from '../../source/deep-equal.ts';
 import type {ClaudeSessionState} from '../../source/claude-status.ts';
-import {statusSocket} from '../../source/program-status-monitor.ts';
+import {INNER_SOCKET} from '../../source/program-status-monitor.ts';
 import {
 	newSpaceIdentity,
 	worktreePathFor,
@@ -39,6 +39,8 @@ export type TestState = {
 	daos: StateDaos;
 	repo: string;
 	stateDir: string;
+	/** The inner server the spaces' names are on. */
+	innerSocket: string;
 };
 
 /**
@@ -55,7 +57,7 @@ export async function testState(
 		spaces?: string[];
 		clock?: () => Date;
 		home?: string;
-		env?: NodeJS.ProcessEnv;
+		innerSocket?: string;
 		mainRoot?: () => string;
 		/** Where to undo it, for state a whole file shares; the test's end by default. */
 		cleanup?: Cleanup;
@@ -67,7 +69,7 @@ export async function testState(
 		options.stateDir ?? fs.realpathSync(fs.mkdtempSync(stateDirPrefix()));
 	fs.mkdirSync(stateDir, {recursive: true});
 	serveTestHub(statusSocketPath(stateDir), cleanup);
-	const innerSocket = statusSocket(options.env ?? process.env);
+	const innerSocket = options.innerSocket ?? INNER_SOCKET;
 	const place = {
 		stateDir,
 		home: options.home,
@@ -99,7 +101,7 @@ export async function testState(
 		);
 	}
 
-	return {daos, repo, stateDir};
+	return {daos, repo, stateDir, innerSocket};
 }
 
 /**
@@ -180,6 +182,7 @@ export async function testTmuxState({
 			daos: state.daos,
 			config: fixedConfig(config),
 			checkout: testCheckout(state.repo),
+			innerSocket: state.innerSocket,
 		}),
 	};
 }
@@ -187,12 +190,14 @@ export async function testTmuxState({
 /** What tmux.ts reads of spaces when a test needs only their names. */
 export function spacesNamedBy(
 	spaceIdentities: Pick<SpaceIdentityDao, 'get' | 'list'>,
+	innerSocket = INNER_SOCKET,
 ): TmuxSpaces {
 	const {dbPath} = readStateSettings(process.env);
 	return tmuxSpaces({
 		daos: {spaceIdentities, dbPath} as unknown as TmuxSpaces['daos'],
 		config: fixedConfig(),
 		checkout: testCheckout(),
+		innerSocket,
 	});
 }
 
@@ -211,7 +216,7 @@ export async function recordIdentities(
 				repo: state.repo,
 				key,
 				worktreePath: worktreePathFor(home, state.repo, key),
-				socket: statusSocket(process.env),
+				socket: state.innerSocket,
 			}),
 		);
 	}

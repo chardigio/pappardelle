@@ -24,6 +24,7 @@ test('kill targets exact inner sessions without probing first', async () => {
 	expect(
 		await innerKillSession(
 			'claude-repo-A',
+			'pappardelle_inner',
 			answering(async args => {
 				calls.push(args);
 				return '';
@@ -31,7 +32,10 @@ test('kill targets exact inner sessions without probing first', async () => {
 		),
 	).toEqual({kind: 'killed'});
 	expect(calls).toStrictEqual([
-		innerTmuxArgs(['kill-session', '-t', '=claude-repo-A:']),
+		innerTmuxArgs(
+			['kill-session', '-t', '=claude-repo-A:'],
+			'pappardelle_inner',
+		),
 	]);
 });
 
@@ -44,7 +48,9 @@ for (const stderr of [
 ]) {
 	test(`already absent sessions close successfully: ${stderr}`, async () => {
 		expect(
-			await innerKillSession('claude-repo-A', async () => tmuxRefused(stderr)),
+			await innerKillSession('claude-repo-A', 'pappardelle_inner', async () =>
+				tmuxRefused(stderr),
+			),
 		).toEqual({kind: 'killed'});
 	});
 }
@@ -68,7 +74,11 @@ for (const [name, result, kind] of [
 	],
 ] as const) {
 	test(`real kill failures are reported: ${name}`, async () => {
-		const killed = await innerKillSession('claude-repo-A', async () => result);
+		const killed = await innerKillSession(
+			'claude-repo-A',
+			'pappardelle_inner',
+			async () => result,
+		);
 		expect(killed.kind).toBe(kind);
 	});
 }

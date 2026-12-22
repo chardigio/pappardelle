@@ -12,7 +12,7 @@ import type {
 } from '../../source/program-status-monitor.ts';
 import type {SendTmuxRunner, TmuxSpaces} from '../../source/tmux.ts';
 import {tmuxRuntime} from '../../source/tmux-runtime.ts';
-import {defaultInnerSendRunner} from '../../source/tmux-send.ts';
+import {innerSendRunner} from '../../source/tmux-send.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
@@ -69,10 +69,11 @@ function spaceOf(spaces: TmuxSpaces, key: string): SpaceRef {
  * `tmuxCalls` gets each call tmux itself would have been run with.
  */
 function fakeServer(
+	{innerSocket}: TmuxSpaces,
 	runner: SendTmuxRunner | undefined,
 	tmuxCalls?: string[][],
 ): SendTmuxRunner {
-	if (!runner) return defaultInnerSendRunner;
+	if (!runner) return innerSendRunner(innerSocket);
 	const commands = innerServerOver(runner);
 	return async (args, input) => {
 		tmuxCalls?.push([...args]);
@@ -98,7 +99,7 @@ async function sendToSpaceAgent(
 	return submitPrompt(
 		runtimeOver(
 			spaces,
-			fakeServer(options.runner, options.tmuxCalls),
+			fakeServer(spaces, options.runner, options.tmuxCalls),
 			options.readSnapshot,
 		),
 		spaceOf(spaces, key),
@@ -128,7 +129,11 @@ async function sendKeysToSpaceAgent(
 	const parsed = parseAgentKeys(names);
 	if (parsed.kind === 'invalid') throw new Error(parsed.hint);
 	const result = await pressAgentKeys(
-		runtimeOver(spaces, fakeServer(options.runner), options.readSnapshot),
+		runtimeOver(
+			spaces,
+			fakeServer(spaces, options.runner),
+			options.readSnapshot,
+		),
 		spaceOf(spaces, key),
 		parsed.keys,
 		{

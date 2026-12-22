@@ -135,7 +135,7 @@ import {statusSocket} from ${JSON.stringify(Bun.pathToFileURL(path.join(project,
 const profile = ${JSON.stringify(profile)};
 await prepareStateDb({stateDir: ${JSON.stringify(stateDir)}});
 const daos = createStateDaos({repo: 'repo', stateDir: ${JSON.stringify(stateDir)}});
-const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}});
+const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'repo', mainRoot: process.cwd()}, innerSocket: statusSocket(process.env)});
 await daos.spaceIdentities.record(newSpaceIdentity({repo: 'repo', key: 'TEST-1', worktreePath: process.cwd(), socket: statusSocket(process.env)}));
 if (${JSON.stringify(launcher)} === 'tui') {
   const launched = await ensureAgentSession(spaces, 'TEST-1', agentStartPolicy(spaces, 'TEST-1', {worktreePath: process.cwd(), skipPermissions: false, profile}));

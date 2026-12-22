@@ -12,10 +12,7 @@ import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {ensureAgentSession, tmuxSpaces} from '../source/tmux.ts';
-import {
-	shellQuoteStatus,
-	statusSocket,
-} from '../source/program-status-monitor.ts';
+import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {
 	legacyAgentSession,
 	newSpaceIdentity,
@@ -43,6 +40,7 @@ const spaces = tmuxSpaces({
 		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 	),
 	checkout,
+	innerSocket: harness.socket,
 });
 // As idow records the space before it starts the space's sessions.
 await daos.spaceIdentities.record(
@@ -50,7 +48,7 @@ await daos.spaceIdentities.record(
 		repo,
 		key,
 		worktreePath: harness.root,
-		socket: statusSocket(process.env),
+		socket: harness.socket,
 	}),
 );
 
@@ -231,7 +229,7 @@ try {
 	);
 	await Promise.all(
 		Array.from({length: 8}, async () =>
-			harness.programStatus(repo).attach(key, session),
+			harness.programStatus(repo).attach(key, session, harness.socket),
 		),
 	);
 	await harness.fixture(session);
@@ -299,7 +297,9 @@ try {
 		`=${unrelated}:`,
 		`cat > ${shellQuoteStatus(path.join(harness.root, 'unrelated.log'))}`,
 	]);
-	const pane = await harness.programStatus('other').attach('other', unrelated);
+	const pane = await harness
+		.programStatus('other')
+		.attach('other', unrelated, harness.socket);
 	assert.equal(pane?.marker, '');
 	harness.checks.push({
 		label: 'unrelated pipe remains owned by its original command',

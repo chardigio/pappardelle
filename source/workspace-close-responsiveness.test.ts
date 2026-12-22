@@ -57,7 +57,7 @@ import {QaSimulatorCleanup} from ${JSON.stringify(simulatorUrl)};
 await prepareStateDb({stateDir: process.env.CLOSE_STATE_DIR});
 const daos = createStateDaos({repo: 'fixture', stateDir: process.env.CLOSE_STATE_DIR});
 const {registry} = daos;
-const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'fixture', mainRoot: process.cwd()}});
+const spaces = tmuxSpaces({daos, config: undefined, checkout: {repoName: 'fixture', mainRoot: process.cwd()}, innerSocket: 'pappardelle_inner'});
 for (const key of ['A', 'B'])
   await daos.spaceIdentities.record(newSpaceIdentity({repo: 'fixture', key, worktreePath: '/w/' + key, socket: 'pappardelle_inner'}));
 await registry.add('A');
@@ -202,10 +202,10 @@ tmuxTest(
 			'fixture-AB',
 			'sleep 60',
 		]);
-		expect(await innerKillSession('fixture-A', run)).toEqual({
+		expect(await innerKillSession('fixture-A', socket, run)).toEqual({
 			kind: 'killed',
 		});
-		expect(await innerKillSession('fixture-A', run)).toEqual({
+		expect(await innerKillSession('fixture-A', socket, run)).toEqual({
 			kind: 'killed',
 		});
 		const {stdout} = await execFileAsync('tmux', [
@@ -216,10 +216,10 @@ tmuxTest(
 			'#{session_name}',
 		]);
 		expect(stdout.trim()).toBe('fixture-AB');
-		expect(await innerKillSession('fixture-AB', run)).toEqual({
+		expect(await innerKillSession('fixture-AB', socket, run)).toEqual({
 			kind: 'killed',
 		});
-		expect(await innerKillSession('fixture-AB', run)).toEqual({
+		expect(await innerKillSession('fixture-AB', socket, run)).toEqual({
 			kind: 'killed',
 		});
 	},

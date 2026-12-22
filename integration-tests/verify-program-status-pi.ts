@@ -119,7 +119,7 @@ try {
 		'/bin/bash',
 		'-l',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	await harness.mount(repo, key, session);
 	console.log(`Fixture ${harness.root}; Pi ${version}; model=${model}`);
 	await launch('fresh launch');

@@ -83,7 +83,7 @@ test('INNER_SOCKET is pappardelle_inner', () => {
 
 test('innerTmuxArgs prefixes -L INNER_SOCKET', () => {
 	expect(
-		innerTmuxArgs(['has-session', '-t', 'claude-repo-STA-1']),
+		innerTmuxArgs(['has-session', '-t', 'claude-repo-STA-1'], INNER_SOCKET),
 	).toStrictEqual([
 		'-L',
 		'pappardelle_inner',
@@ -94,12 +94,15 @@ test('innerTmuxArgs prefixes -L INNER_SOCKET', () => {
 });
 
 test('innerTmuxArgs with empty args still includes -L prefix', () => {
-	expect(innerTmuxArgs([])).toStrictEqual(['-L', 'pappardelle_inner']);
+	expect(innerTmuxArgs([], INNER_SOCKET)).toStrictEqual([
+		'-L',
+		'pappardelle_inner',
+	]);
 });
 
 test('innerTmuxArgs does not mutate the input array', () => {
 	const input = ['list-sessions'];
-	innerTmuxArgs(input);
+	innerTmuxArgs(input, INNER_SOCKET);
 	expect(input).toStrictEqual(['list-sessions']);
 });
 
@@ -119,7 +122,7 @@ const COMPANION_BUILDER =
 	/function companionSessionArgs\([^]*?\n}\n/.exec(TMUX_SOURCE)?.[0] ?? '';
 
 test('new-session for per-issue sessions routes through innerTmuxArgs', () => {
-	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\[\s*['"]new-session['"]/);
+	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\s*\[\s*['"]new-session['"]/);
 	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\s*companionSessionArgs\(/);
 	expect(TMUX_RUNTIME_SOURCE).toMatch(
 		/const send: SendTmuxRunner = runners\.send \?\? runners\.inner;[^]*?tmuxCompanionPanes\(\{spaces, run: send\}\)/,
@@ -133,7 +136,8 @@ test('every per-issue new-session carries the space session environment', () => 
 	// chardigio/pappardelle#22 holds only until the next reboot.
 	// The placeholders frames wait on, idle, belong to no space.
 	const agent = (
-		TMUX_SOURCE.match(/innerTmuxArgs\(\[\s*['"]new-session['"][^\]]*\]/g) ?? []
+		TMUX_SOURCE.match(/innerTmuxArgs\(\s*\[\s*['"]new-session['"][^\]]*\]/g) ??
+		[]
 	).filter(args => !args.includes("'tail -f /dev/null'"));
 	expect(agent.length).toBe(1);
 	expect(agent[0]!.includes('...envFlags(launch.env)')).toBe(true);
@@ -239,11 +243,11 @@ test('switch-client and list-clients route through innerTmuxArgs', () => {
 	expect(
 		TMUX_SOURCE,
 		'list-clients must be routed through innerTmuxArgs',
-	).toMatch(/innerTmuxArgs\(\[\s*['"]list-clients['"]/);
+	).toMatch(/innerTmuxArgs\(\s*\[\s*['"]list-clients['"]/);
 	expect(
 		TMUX_SOURCE,
 		'switch-client must be routed through innerTmuxArgs',
-	).toMatch(/innerTmuxArgs\(\[\s*['"]switch-client['"]/);
+	).toMatch(/innerTmuxArgs\(\s*\[\s*['"]switch-client['"]/);
 });
 
 test('has-session routes through innerTmuxArgs', () => {
@@ -259,17 +263,17 @@ test('has-session routes through innerTmuxArgs', () => {
 	expect(
 		TMUX_SOURCE,
 		'innerSessionExistsAsync must route has-session through innerTmuxArgs',
-	).toMatch(/innerTmuxArgs\(\[\s*['"]has-session['"]/);
+	).toMatch(/innerTmuxArgs\(\s*\[\s*['"]has-session['"]/);
 });
 
 test('session lookups and kills by name use exact targets', () => {
 	// A bare name falls back to tmux prefix matching when no session has it
 	// exactly, so checking or killing STA-1 would hit STA-12.
 	expect(TMUX_SOURCE).toMatch(
-		/innerTmuxArgs\(\[\s*'has-session',\s*'-t',\s*exactSessionTarget\(/,
+		/innerTmuxArgs\(\s*\[\s*'has-session',\s*'-t',\s*exactSessionTarget\(/,
 	);
 	expect(TMUX_SOURCE).toMatch(
-		/innerTmuxArgs\(\[\s*'kill-session',\s*'-t',\s*exactSessionTarget\(/,
+		/innerTmuxArgs\(\s*\[\s*'kill-session',\s*'-t',\s*exactSessionTarget\(/,
 	);
 	expect(TMUX_SOURCE).toMatch(
 		/defaultOuterTmuxRunner\(\[\s*'has-session',\s*'-t',\s*exactSessionTarget\(/,
@@ -316,7 +320,7 @@ test('kill-session for per-issue sessions routes through innerTmuxArgs', () => {
 	expect(
 		TMUX_SOURCE,
 		'innerKillSession must route kill-session through innerTmuxArgs',
-	).toMatch(/innerTmuxArgs\(\[\s*['"]kill-session['"]/);
+	).toMatch(/innerTmuxArgs\(\s*\[\s*['"]kill-session['"]/);
 
 	// Count bare `'tmux', [ 'kill-session'`. Only
 	// `cleanupOrphanedOuterSessions` should contain that shape, and only
@@ -336,10 +340,10 @@ test('pappardelle send resolves and pastes on the inner socket by default', () =
 	// production must use the inner-socket runner or relays land on the default
 	// socket, where no per-issue session exists.
 	expect(TMUX_SEND_SOURCE).toMatch(
-		/const defaultInnerSendRunner = spawnTmuxRunnerAsync\(innerTmuxArgs\)/,
+		/spawnTmuxRunnerAsync\(args => innerTmuxArgs\(args, innerSocket\)\)/,
 	);
 	expect(BACKENDS_SOURCE).toMatch(
-		/export async function processBackendDeps[\s\S]*?send: defaultInnerSendRunner/,
+		/export async function processBackendDeps[\s\S]*?send: innerSendRunner\(innerSocket\)/,
 	);
 });
 
@@ -503,6 +507,7 @@ test("reaping a space's sessions clears its program status unless one of them su
 		},
 		config: fixedConfig(),
 		checkout: testCheckout(state.repo),
+		innerSocket: state.innerSocket,
 	});
 	const {runner} = makeFakeRunner({
 		listSessionsStdout: [

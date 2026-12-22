@@ -30,7 +30,6 @@ import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	type ResolvedAgentProfile,
 } from '../source/config.ts';
-import {statusSocket} from '../source/program-status-monitor.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {forgetClosedSpace} from '../source/space-cleanup.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -79,6 +78,7 @@ try {
 			fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 		),
 		checkout,
+		innerSocket: harness.socket,
 	});
 	const key = 'qa-resume';
 	const sessions = sessionNamesFor(key, repo);
@@ -87,7 +87,7 @@ try {
 			repo,
 			key,
 			worktreePath: worktree,
-			socket: statusSocket(process.env),
+			socket: harness.socket,
 		}),
 	);
 	await daos.registry.add(key);

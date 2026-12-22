@@ -6,7 +6,7 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
+import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
@@ -21,7 +21,7 @@ import {
 import {listOpenSpaces, type SettleDeps} from './space-registry.ts';
 import {SqliteSpaceRegistryDao} from './space-registry-sqlite.ts';
 import {tearDownSpace} from './space-utils.ts';
-import {defaultInnerTmuxRunner, defaultOuterTmuxRunner} from './tmux.ts';
+import {defaultOuterTmuxRunner, innerTmuxRunner} from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
 import {openStateDb, stateDbPath} from './state-db.ts';
 import {WorkspaceCloseTasks} from './workspace-close.ts';
@@ -266,11 +266,10 @@ tmuxTest(
 	'a space whose setup died, with only a legacy-named agent running, stays open across startup',
 	async () => {
 		const socket = path.join(tempDir('legacy-'), 's');
-		setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
 		teardown(() => {
 			spawnSync('tmux', ['-S', socket, 'kill-server']);
 		});
-		const state = await testTmuxState();
+		const state = await testTmuxState({innerSocket: socket});
 		await recordIdentities(state, ['OLD-1']);
 		await state.daos.registry.reserveStart('OLD-1', 99_999_999);
 		spawnSync(
@@ -290,7 +289,7 @@ tmuxTest(
 		);
 		const runtime = tmuxRuntime({
 			spaces: state.spaces,
-			runners: {inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+			runners: {inner: innerTmuxRunner(socket), outer: defaultOuterTmuxRunner},
 			place: OUTSIDE_TMUX,
 			status: readStatus(),
 		});

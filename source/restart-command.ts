@@ -6,10 +6,10 @@ import {homedir} from 'node:os';
 import {
 	attachOuterSession,
 	currentDefaultServerSession,
-	defaultInnerTmuxRunner,
 	defaultServerTmuxEnv,
 	defaultServerTmuxRunner,
 	innerTmuxArgs,
+	innerTmuxRunner,
 	isInTmux,
 	isOnInnerServer,
 	type OuterTmuxRunner,
@@ -57,6 +57,7 @@ export type RestartCommandDeps = {
 	timing?: Partial<RestartTiming>;
 	currentSession: () => Promise<string | null>;
 	onInnerServer: boolean;
+	innerSocket: string;
 	inTmux: boolean;
 	attach: (sessionName: string) => number;
 	runDetached: (steps: string[][]) => void;
@@ -168,7 +169,10 @@ export async function hardRestart(
 				'TUI',
 			)}...`,
 		);
-		deps.runDetached([innerTmuxArgs(['kill-server']), ...restarts]);
+		deps.runDetached([
+			innerTmuxArgs(['kill-server'], deps.innerSocket),
+			...restarts,
+		]);
 		return restarts.length === running.length ? 0 : 1;
 	}
 
@@ -209,7 +213,8 @@ export async function defaultRestartCommandDeps(
 	const daosFor = stateDaosByRepo({settings});
 	return {
 		tmux: defaultServerTmuxRunner,
-		innerTmux: defaultInnerTmuxRunner,
+		innerTmux: innerTmuxRunner(settings.innerSocket),
+		innerSocket: settings.innerSocket,
 		repoStateRoot: DEFAULT_REPO_STATE_ROOT,
 		knownRepos: async () => listKnownRepos(settings.dbPath),
 		tuiMarker: repo => daosFor(repo).tuiMarker,
@@ -223,7 +228,7 @@ export async function defaultRestartCommandDeps(
 		}),
 		cliPath,
 		currentSession: async () => currentDefaultServerSession(process.env),
-		onInnerServer: await isOnInnerServer(process.env),
+		onInnerServer: await isOnInnerServer(process.env, settings.innerSocket),
 		inTmux: isInTmux(),
 		attach(sessionName) {
 			return exitCode(attachOuterSession(sessionName)) ?? 1;

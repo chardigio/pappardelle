@@ -299,15 +299,15 @@ test('a timer started under herdr reaches the same backend and core', async () =
 
 test('a timer started under tmux reaches the tmux servers this process reaches', async () => {
 	const backend = createBackend('tmux', {
-		settings: await readSettings({
-			TMUX_TMPDIR: '/run/tmux-dir',
-			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
-		}),
+		settings: await readSettings({TMUX_TMPDIR: '/run/tmux-dir'}),
 		checkout: {repoName: 'repo'},
-		spaces: spacesNamedBy({
-			get: () => unreachable('no space is read'),
-			list: () => unreachable('no space is read'),
-		}),
+		spaces: spacesNamedBy(
+			{
+				get: () => unreachable('no space is read'),
+				list: () => unreachable('no space is read'),
+			},
+			'inner-test',
+		),
 		tmux: {
 			inner: () => unreachable('no tmux runs'),
 			outer: () => unreachable('no tmux runs'),

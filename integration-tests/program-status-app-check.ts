@@ -24,7 +24,6 @@ import {
 	type Checkout,
 } from '../source/space-target.ts';
 import {requireConfig} from '../source/config-repository.ts';
-import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
@@ -68,7 +67,7 @@ try {
 			repo,
 			key,
 			worktreePath: harness.root,
-			socket: statusSocket(process.env),
+			socket: harness.socket,
 		}),
 	);
 	await daos.registry.add(key);
@@ -99,7 +98,7 @@ try {
 		'/bin/bash',
 		'-l',
 	]);
-	await daos.programStatus.attach(key, session);
+	await daos.programStatus.attach(key, session, harness.socket);
 	await harness.fixture(session);
 	// What the App reports to its terminal, read back the way a terminal would.
 	const reported: ProgramReport[] = [];

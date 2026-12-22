@@ -253,11 +253,14 @@ export class StatusHarness {
 			},
 		};
 		const runtime = tmuxRuntime({
-			spaces: spacesNamedBy({
-				get: wanted =>
-					wanted === key ? {kind: 'identity', identity} : {kind: 'unknown'},
-				list: () => ({kind: 'identities', identities: [identity]}),
-			}),
+			spaces: spacesNamedBy(
+				{
+					get: wanted =>
+						wanted === key ? {kind: 'identity', identity} : {kind: 'unknown'},
+					list: () => ({kind: 'identities', identities: [identity]}),
+				},
+				this.socket,
+			),
 			runners: {
 				inner() {
 					throw new Error('statuses are read without blocking');
@@ -269,7 +272,6 @@ export class StatusHarness {
 			place: {
 				socket: null,
 				pane: null,
-				innerSocket: this.socket,
 				tmpdir: null,
 				onInner: false,
 				onDefault: false,

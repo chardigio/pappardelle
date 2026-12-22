@@ -348,9 +348,7 @@ test('session names and targets encode dots and underscores, and name main', asy
 });
 
 test('a socket path is passed with -S', async () => {
-	const state = await stateOf({
-		env: {PAPPARDELLE_TMUX_SOCKET: '/tmp/inner.sock'},
-	});
+	const state = await stateOf({innerSocket: '/tmp/inner.sock'});
 	await openSpace(state, 'STA-1', {socket: '/tmp/inner.sock'});
 	const result = await run(
 		['get', 'STA-1', '--field', 'tmux.socketFlag', '--field', 'tmux.socket'],

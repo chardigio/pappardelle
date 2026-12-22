@@ -49,11 +49,7 @@ tmuxTest(
 			'-s',
 			'keepalive',
 		]);
-		const previous = process.env['PAPPARDELLE_TMUX_SOCKET'];
-		process.env['PAPPARDELLE_TMUX_SOCKET'] = socket;
 		teardown(() => {
-			if (previous === undefined) delete process.env['PAPPARDELLE_TMUX_SOCKET'];
-			else process.env['PAPPARDELLE_TMUX_SOCKET'] = previous;
 			spawnSync('tmux', ['-S', socket, 'kill-server']);
 			// The companion's resume monitor still starting would write under
 			// the state directory after it is removed.
@@ -61,11 +57,12 @@ tmuxTest(
 			rmSync(root, {recursive: true, force: true});
 		});
 
+		const spaces = {...state.spaces, innerSocket: socket};
 		expect(
 			await ensureCompanionSession(
-				state.spaces,
+				spaces,
 				'BAR-1',
-				companionStartPolicy(state.spaces, 'BAR-1', {
+				companionStartPolicy(spaces, 'BAR-1', {
 					worktreePath: root,
 					command: '',
 				}),

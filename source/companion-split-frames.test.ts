@@ -30,15 +30,15 @@ import {
 	tmuxViewer,
 	type TmuxViewer,
 } from './tmux.ts';
-import {defaultInnerSendRunner} from './tmux-send.ts';
+import {innerSendRunner} from './tmux-send.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 import {runProcess} from './subprocess.ts';
 
 const dir = fs.realpathSync(fs.mkdtempSync(`${tmpdir()}/pcs-`));
 const outer = `${dir}/o`;
 const inner = `${dir}/i`;
-const env = {...process.env, SHELL: '/bin/sh', PAPPARDELLE_TMUX_SOCKET: inner};
-Object.assign(process.env, {SHELL: '/bin/sh', PAPPARDELLE_TMUX_SOCKET: inner});
+const env = {...process.env, SHELL: '/bin/sh'};
+process.env['SHELL'] = '/bin/sh';
 
 // Inner calls already carry `-S inner` from innerTmuxArgs, which wins over
 // the leading `-S outer`.
@@ -112,7 +112,7 @@ async function startSpace(
 			viewer.spaces,
 			storedIdentity(viewer.spaces.daos.spaceIdentities, key)!,
 			{...split, command: 'sleep 600'},
-			defaultInnerSendRunner,
+			innerSendRunner(inner),
 		);
 		if (!created.ok) throw new Error(created.reason);
 		// Creation order is by the millisecond.
@@ -135,6 +135,7 @@ tmuxTest(
 		const state = await testTmuxState({
 			repo: TEST_REPO,
 			spaces: ['KEY-A', 'KEY-B', 'KEY-C'],
+			innerSocket: inner,
 		});
 		viewer = tmuxViewer(state.spaces);
 		// The panes' monitors outlive the test on the file's server and write
@@ -420,7 +421,7 @@ tmuxTest(
 			viewer.spaces,
 			storedIdentity(viewer.spaces.daos.spaceIdentities, a)!,
 			{name: 'dev', split: 'down', command: 'sleep 600'},
-			defaultInnerSendRunner,
+			innerSendRunner(inner),
 		);
 		expect(dev.ok).toBe(true);
 		await run(['resize-pane', '-Z', '-t', pane]);
@@ -466,7 +467,7 @@ tmuxTest(
 				viewer.spaces,
 				storedIdentity(viewer.spaces.daos.spaceIdentities, c)!,
 				{name, split: 'right', command: 'sleep 600'},
-				defaultInnerSendRunner,
+				innerSendRunner(inner),
 			);
 			expect(cell.ok).toBe(true);
 			// Creation order is by the millisecond.

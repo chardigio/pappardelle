@@ -474,9 +474,10 @@ test('agy trust, /artifact review, and plan-approval OSC blocked states classify
 });
 
 test('the supervision runners refuse to end any tmux session', () => {
+	const inner = supervisedInnerTmuxRunner('pappardelle_inner');
 	for (const verb of ['kill-server', 'kill-session', 'kill-pane']) {
 		{
-			const error = thrownBy(() => supervisedInnerTmuxRunner([verb]));
+			const error = thrownBy(() => inner([verb]));
 			expect(error.message).toBe(`Supervision never runs tmux ${verb}`);
 		}
 		expect(() => supervisedServerTmuxRunner([verb, '-t', 'x'])).toThrow();

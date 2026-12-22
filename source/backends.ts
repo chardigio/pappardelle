@@ -48,11 +48,11 @@ import {cliFilePath} from './runtime.ts';
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import {readStateSettings, type StateSettings} from './state-env.ts';
 import {
-	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
 	defaultServerTmuxRunner,
 	tmuxSpaces,
 	isOnDefaultServer,
+	innerTmuxRunner,
 	isOnInnerServer,
 	supervisedInnerTmuxRunner,
 	supervisedServerTmuxRunner,
@@ -62,7 +62,7 @@ import {
 import {tmuxDetails} from './tmux-details.ts';
 import {tmuxLayoutHost} from './tmux-host.ts';
 import {tmuxRailTools} from './tmux-rail-tools.ts';
-import {defaultInnerSendRunner} from './tmux-send.ts';
+import {innerSendRunner} from './tmux-send.ts';
 import {
 	tmuxRuntime,
 	type TmuxPlace,
@@ -109,9 +109,8 @@ export async function readBackendEnv(
 		tmux: {
 			socket: tmuxSocket || null,
 			pane: value('TMUX_PANE'),
-			innerSocket: statusSocket(env),
 			tmpdir: value('TMUX_TMPDIR'),
-			onInner: await isOnInnerServer(env),
+			onInner: await isOnInnerServer(env, statusSocket(env)),
 			onDefault: await isOnDefaultServer(env),
 		},
 		core: {
@@ -414,12 +413,14 @@ export async function processBackendDeps(
 		rail?: boolean;
 	},
 ): Promise<BackendDeps> {
+	const {state, backend: own} = options.settings;
+	const {innerSocket} = state;
 	const spaces = tmuxSpaces({
 		daos,
 		config: options.config,
 		checkout: options.checkout,
+		innerSocket,
 	});
-	const {state, backend: own} = options.settings;
 	const rexServer = options.rail
 		? {kind: 'known' as const, server: own.rex.server}
 		: spacesRexServer(own.rex.server, daos.tuiMarker.read());
@@ -446,16 +447,16 @@ export async function processBackendDeps(
 		tmux: {
 			...(options.supervised
 				? {
-						inner: supervisedInnerTmuxRunner,
+						inner: supervisedInnerTmuxRunner(innerSocket),
 						outer: supervisedServerTmuxRunner,
 						server: supervisedServerTmuxRunner,
 					}
 				: {
-						inner: defaultInnerTmuxRunner,
+						inner: innerTmuxRunner(innerSocket),
 						outer: defaultOuterTmuxRunner,
 						server: defaultServerTmuxRunner,
 					}),
-			send: defaultInnerSendRunner,
+			send: innerSendRunner(innerSocket),
 			status: {
 				snapshots: daos.programStatus,
 				monitors: options.rail ? 'start' : 'read',

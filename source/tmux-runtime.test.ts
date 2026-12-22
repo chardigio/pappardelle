@@ -24,8 +24,8 @@ import type {SpaceRef, StartPolicy} from './backend-port.ts';
 import {createBackend, readSettings, type BackendDeps} from './backends.ts';
 import {runStatusTmux} from './program-status-monitor.ts';
 import {
-	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
+	innerTmuxRunner,
 	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
@@ -37,8 +37,8 @@ const missingTmux: AsyncTmuxRunner = async () => tmuxResult(NOT_FOUND);
 async function tmuxHarness() {
 	const root = tempDir('tmux-runtime-');
 	const socket = path.join(root, 's');
-	setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
-	const state = await testTmuxState({repo: TEST_REPO});
+	const state = await testTmuxState({repo: TEST_REPO, innerSocket: socket});
+	const inner = innerTmuxRunner(socket);
 	// The panes' monitors write to the state and start a status daemon of
 	// their own when the state's goes, so they end first. kill-server returns
 	// before they have.
@@ -84,7 +84,7 @@ async function tmuxHarness() {
 		runtime: createBackend(
 			'tmux',
 			await deps({
-				inner: defaultInnerTmuxRunner,
+				inner,
 				outer: defaultOuterTmuxRunner,
 			}),
 		).runtime,
@@ -109,11 +109,11 @@ async function tmuxHarness() {
 				`=${lookup.identity.tmux.agentSession}:`,
 				'#{pane_id}',
 			];
-			const pane = tmuxStdout(read, defaultInnerTmuxRunner(read)).trim();
+			const pane = tmuxStdout(read, inner(read)).trim();
 			return createBackend(
 				'tmux',
 				await deps(
-					{inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+					{inner, outer: defaultOuterTmuxRunner},
 					{TMUX: `${socket},1,0`, TMUX_PANE: pane},
 				),
 			).runtime;

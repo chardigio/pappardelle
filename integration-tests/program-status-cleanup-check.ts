@@ -17,7 +17,6 @@ import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {
 	programStatusPath,
-	statusSocket,
 	statusTmuxArgs,
 } from '../source/program-status-monitor.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
@@ -26,7 +25,7 @@ import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {
 	cleanupOrphanedInnerSessions,
-	defaultInnerTmuxRunner,
+	innerTmuxRunner,
 	tmuxSpaces,
 } from '../source/tmux.ts';
 import {runProcessSync} from '../source/subprocess.ts';
@@ -46,7 +45,12 @@ try {
 	const config = await openConfig(
 		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 	);
-	const spaces = tmuxSpaces({daos, config, checkout});
+	const spaces = tmuxSpaces({
+		daos,
+		config,
+		checkout,
+		innerSocket: harness.socket,
+	});
 	const bin = path.join(harness.root, 'bin');
 	mkdirSync(bin);
 	const xcrun = "#!/bin/sh\nprintf '%s\\n' '{\"devices\":{}}'\n";
@@ -84,7 +88,7 @@ try {
 				repo,
 				key,
 				worktreePath: harness.root,
-				socket: statusSocket(process.env),
+				socket: harness.socket,
 			}),
 		);
 		// Every creator sets the space on its sessions, which is how the reaper
@@ -100,7 +104,7 @@ try {
 			`PAPPARDELLE_SPACE=${key}`,
 			'/bin/bash',
 		]);
-		const pane = await daos.programStatus.attach(key, session);
+		const pane = await daos.programStatus.attach(key, session, harness.socket);
 		assert.ok(pane);
 		await harness.fixture(session);
 		await untilSeen(
@@ -116,7 +120,7 @@ try {
 					spaces,
 					nothing,
 					repo,
-					defaultInnerTmuxRunner,
+					innerTmuxRunner(harness.socket),
 					[],
 				),
 				1,
@@ -178,7 +182,7 @@ try {
 			repo,
 			key,
 			worktreePath: harness.root,
-			socket: statusSocket(process.env),
+			socket: harness.socket,
 		}),
 	);
 	for (const session of [sessions.agent, sessions.companion])
@@ -191,7 +195,11 @@ try {
 			`PAPPARDELLE_SPACE=${key}`,
 			'/bin/bash',
 		]);
-	const pane = await daos.programStatus.attach(key, sessions.agent);
+	const pane = await daos.programStatus.attach(
+		key,
+		sessions.agent,
+		harness.socket,
+	);
 	assert.ok(pane);
 	await harness.fixture(sessions.agent);
 	await untilSeen(
@@ -211,7 +219,9 @@ try {
 					args.includes(`=${sessions.companion}:`)
 				)
 					return {status: 1, stdout: '', stderr: 'injected kill failure'};
-				return tmuxResult(runProcessSync('tmux', statusTmuxArgs([...args])));
+				return tmuxResult(
+					runProcessSync('tmux', statusTmuxArgs([...args], harness.socket)),
+				);
 			},
 			[],
 		),
@@ -224,7 +234,7 @@ try {
 			spaces,
 			nothing,
 			repo,
-			defaultInnerTmuxRunner,
+			innerTmuxRunner(harness.socket),
 			[],
 		),
 		1,

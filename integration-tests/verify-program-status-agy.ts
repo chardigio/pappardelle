@@ -74,7 +74,7 @@ try {
 		shellStartup,
 		'-i',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	const statuses = await harness.mount(repo, key, session);
 	const args = [agent, '--effort', 'low', '--mode', 'plan'];
 	console.log(`Fixture ${harness.root}; ${agent} ${version}`);

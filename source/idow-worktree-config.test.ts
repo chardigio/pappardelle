@@ -199,7 +199,12 @@ test('a space idow opened from a linked worktree survives the reap of a TUI star
 		daos.disconnectStatusDaemon();
 		await closeStateDb(stateDbPath(stateDir));
 	});
-	const spaces = tmuxSpaces({daos, config: fixedConfig(), checkout});
+	const spaces = tmuxSpaces({
+		daos,
+		config: fixedConfig(),
+		checkout,
+		innerSocket: 'pappardelle_inner',
+	});
 	const owned = protectedSessionNames(daos.registry, daos.spaceIdentities);
 	if (owned.kind !== 'names') {
 		expect.unreachable(`the reap would be skipped: ${JSON.stringify(owned)}`);

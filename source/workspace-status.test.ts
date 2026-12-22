@@ -72,27 +72,20 @@ function railStatuses(
 		}),
 	};
 	const runtime = tmuxRuntime({
-		spaces: spacesNamedBy(identities),
+		spaces: spacesNamedBy(identities, 'test-status'),
 		runners: {
 			inner: () => unreachable('statuses are read without blocking'),
 			outer: () => unreachable('statuses are read on the inner server'),
 		},
-		place: {...OUTSIDE_TMUX, innerSocket: 'test-status'},
+		place: OUTSIDE_TMUX,
 		status: {snapshots: programStatus, monitors: 'start', run: options.run},
 	});
 	return new WorkspaceStatuses('repo', runtime, claudeStatus);
 }
 
 async function setup() {
-	const oldSocket = process.env['PAPPARDELLE_TMUX_SOCKET'];
-	process.env['PAPPARDELLE_TMUX_SOCKET'] = 'test-status';
 	const state = await testState();
 	const {claudeStatus, programStatus} = state.daos;
-	teardown(() => {
-		if (oldSocket === undefined)
-			Reflect.deleteProperty(process.env, 'PAPPARDELLE_TMUX_SOCKET');
-		else process.env['PAPPARDELLE_TMUX_SOCKET'] = oldSocket;
-	});
 	let paneOutput = '%1\t12\t0\t1\t12.owner';
 	let queries = 0;
 	const status = railStatuses(programStatus, claudeStatus, {

@@ -46,10 +46,7 @@ export function statusSocketFlag(socket: string): '-S' | '-L' {
 	return socket.startsWith('/') ? '-S' : '-L';
 }
 
-export function statusTmuxArgs(
-	args: string[],
-	socket = statusSocket(process.env),
-): string[] {
+export function statusTmuxArgs(args: string[], socket: string): string[] {
 	return [statusSocketFlag(socket), socket, ...args];
 }
 export function shellQuoteStatus(value: string): string {
@@ -284,7 +281,7 @@ export function parseStatusListing(
 
 /** Every session's status pane in one call; none when tmux can't answer. */
 export async function listStatusPanes(
-	socket = statusSocket(process.env),
+	socket: string,
 	run: StatusTmuxRunner = runStatusTmux,
 ): Promise<Map<string, LocatedStatusPane>> {
 	const listed = await run(
@@ -307,7 +304,7 @@ export interface ProgramStatusDao {
 	attach(
 		key: string,
 		session: string,
-		socket?: string,
+		socket: string,
 		run?: StatusTmuxRunner,
 		/**
 		 * The launch's one-shot token file for the pane's resume records.
@@ -320,7 +317,7 @@ export interface ProgramStatusDao {
 		key: string,
 		session: string,
 		located: LocatedStatusPane | undefined,
-		socket?: string,
+		socket: string,
 		run?: StatusTmuxRunner,
 		monitorTokenFile?: string,
 	): Promise<StatusPane | null>;
