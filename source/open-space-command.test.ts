@@ -1240,6 +1240,47 @@ test("CLI opens a child space from its parent's branch and says who answers it",
 	expect(result.stdout).not.toContain(WAKES_PARENT);
 });
 
+// idow records the space only after it has fetched the issue and made the
+// worktree, and it runs on when whoever opened the child is gone.
+test("a child's parent stays open while its idow runs, even without its opener, and closes once that idow died", async () => {
+	const f = await epicOpen();
+	const pidFile = path.join(f.root, 'idow.pid');
+	const env = stubBd(f, [BEADS_CHILD]);
+	const opener = f.start(['--parent', 'ste-a1b2', 'ste-a1b2.1'], {
+		...env,
+		IDOW_TEST_PID_FILE: pidFile,
+		IDOW_TEST_KEEP_ALIVE: '1',
+	});
+	opener.stdin.end();
+	opener.stderr.resume();
+	// Its last output: a write to the dead opener's pipe would end idow.
+	let output = '';
+	opener.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+		output += chunk;
+	});
+	await until(() => output.includes('is ready!'));
+	const idow = Number(fs.readFileSync(pidFile, 'utf8'));
+	teardown(() => {
+		if (isAlive(idow)) process.kill(idow, 'SIGKILL');
+	});
+	const closeParent = async () => f.run(['close', 'ste-a1b2', '--yes'], env);
+
+	opener.kill('SIGKILL');
+	await once(opener, 'exit');
+	expect(isAlive(idow)).toBe(true);
+	const refused = await closeParent();
+	expect(refused.code, refused.stderr).toBe(1);
+	expect(refused.stdout).toContain(
+		'ste-a1b2 still has child spaces: ste-a1b2.1; close them first',
+	);
+
+	process.kill(idow, 'SIGKILL');
+	await until(() => !isAlive(idow));
+	const closed = await closeParent();
+	expect(closed.code, closed.stdout + closed.stderr).toBe(0);
+	expect(f.readRegistry()).toStrictEqual([]);
+}, 30_000);
+
 // Any Pappardelle-launched Claude space holds its wake lock, station chef or
 // not, and only a station chef's instructions say what that means.
 test('CLI tells a parent whose session holds its wake lock that Pappardelle wakes it about the child', async () => {
@@ -1669,6 +1710,20 @@ test('a child is refused, and no link recorded, when its parent may not take it'
 		}),
 	).toStrictEqual(refusedAs({kind: 'not-own-space'}));
 	expect(unrelated.links()).toStrictEqual([]);
+});
+
+test('a child is refused, and no link recorded, when its parent closed while the tracker answered', async () => {
+	const {state, deps, open, links} = await opening({lineage: CHILD_ISSUE});
+	deps.tracker = {
+		async getIssueLineage() {
+			await state.daos.registry.remove(PARENT);
+			return CHILD_ISSUE;
+		},
+	};
+	expect(await open({parent: PARENT})).toStrictEqual(
+		refusedAs({kind: 'parent-not-open'}),
+	);
+	expect(links()).toStrictEqual([]);
 });
 
 test('a station chef cannot have a parent, named with it or recorded before', async () => {

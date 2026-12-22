@@ -7,11 +7,18 @@ import {
 	KILL_DONE_EMPTY_MESSAGE,
 } from './kill-done-spaces.ts';
 import type {TrackerIssue} from './providers/types.ts';
+import type {Stations} from './station.ts';
 import type {SpaceData} from './types.ts';
 
 // ============================================================================
 // Helpers
 // ============================================================================
+
+const NO_CHILDREN: Stations = {
+	open: new Set(),
+	starting: new Set(),
+	parents: new Map(),
+};
 
 function makeIssue(stateType: string, stateName = stateType): TrackerIssue {
 	return trackerIssue({
@@ -28,7 +35,9 @@ test('picks spaces whose tracker state.type is completed', () => {
 		spaceData('STA-10', {trackerIssue: makeIssue('completed', 'Done')}),
 		spaceData('STA-20', {trackerIssue: makeIssue('started', 'In Progress')}),
 	];
-	expect(findDoneSpaces(spaces).map(s => s.name)).toStrictEqual(['STA-10']);
+	expect(findDoneSpaces(spaces, NO_CHILDREN).map(s => s.name)).toStrictEqual([
+		'STA-10',
+	]);
 });
 
 test('picks spaces whose tracker state.type is canceled', () => {
@@ -36,14 +45,18 @@ test('picks spaces whose tracker state.type is canceled', () => {
 		spaceData('STA-10', {trackerIssue: makeIssue('canceled', 'Cancelled')}),
 		spaceData('STA-20', {trackerIssue: makeIssue('unstarted', 'Todo')}),
 	];
-	expect(findDoneSpaces(spaces).map(s => s.name)).toStrictEqual(['STA-10']);
+	expect(findDoneSpaces(spaces, NO_CHILDREN).map(s => s.name)).toStrictEqual([
+		'STA-10',
+	]);
 });
 
 test('falls back to the deprecated linearIssue field', () => {
 	const spaces: SpaceData[] = [
 		spaceData('STA-10', {linearIssue: makeIssue('completed', 'Done')}),
 	];
-	expect(findDoneSpaces(spaces).map(s => s.name)).toStrictEqual(['STA-10']);
+	expect(findDoneSpaces(spaces, NO_CHILDREN).map(s => s.name)).toStrictEqual([
+		'STA-10',
+	]);
 });
 
 test('never picks the main worktree, even when its issue reads done', () => {
@@ -53,7 +66,7 @@ test('never picks the main worktree, even when its issue reads done', () => {
 			trackerIssue: makeIssue('completed', 'Done'),
 		}),
 	];
-	expect(findDoneSpaces(spaces)).toStrictEqual([]);
+	expect(findDoneSpaces(spaces, NO_CHILDREN)).toStrictEqual([]);
 });
 
 test('never picks a pending row', () => {
@@ -63,15 +76,15 @@ test('never picks a pending row', () => {
 			trackerIssue: makeIssue('completed', 'Done'),
 		}),
 	];
-	expect(findDoneSpaces(spaces)).toStrictEqual([]);
+	expect(findDoneSpaces(spaces, NO_CHILDREN)).toStrictEqual([]);
 });
 
 test('never picks a space with no issue attached', () => {
-	expect(findDoneSpaces([spaceData('STA-10')])).toStrictEqual([]);
+	expect(findDoneSpaces([spaceData('STA-10')], NO_CHILDREN)).toStrictEqual([]);
 });
 
 test('returns an empty array for an empty list', () => {
-	expect(findDoneSpaces([])).toStrictEqual([]);
+	expect(findDoneSpaces([], NO_CHILDREN)).toStrictEqual([]);
 });
 
 test('preserves rail order across a mixed list', () => {
@@ -81,7 +94,7 @@ test('preserves rail order across a mixed list', () => {
 		spaceData('STA-20', {trackerIssue: makeIssue('started', 'In Progress')}),
 		spaceData('STA-30', {trackerIssue: makeIssue('canceled', 'Cancelled')}),
 	];
-	expect(findDoneSpaces(spaces).map(s => s.name)).toStrictEqual([
+	expect(findDoneSpaces(spaces, NO_CHILDREN).map(s => s.name)).toStrictEqual([
 		'STA-10',
 		'STA-30',
 	]);

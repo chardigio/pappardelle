@@ -8,6 +8,7 @@ import {
 	IDOW_SKIPPED_AGENT_OVERRIDE,
 } from './session-routing.ts';
 import type {HighlightDao} from './highlight.ts';
+import {createLogger} from './logger.ts';
 import {readStations} from './space-parents-sqlite.ts';
 import {
 	baseBranchOf,
@@ -59,9 +60,13 @@ export interface OpenSpaceCommandOptions {
 	/** Resolves false when the space's agent didn't start after `since`. */
 	waitForAgent?: (issueKey: string, since: number) => Promise<boolean>;
 	registry: Pick<SpaceRegistryDao, 'add'>;
+	/** Called with idow's pid once it runs, before its output is read. */
+	onStarted?: (idowPid: number) => Promise<void>;
 	/** Asks a running TUI to select the space once it lists it. */
 	highlight?: Pick<HighlightDao, 'request'>;
 }
+
+const log = createLogger('open-space');
 
 const errorMessage = (error: unknown) =>
 	error instanceof Error ? error.message : String(error);
@@ -343,6 +348,22 @@ export async function decideOpen(
 	}
 
 	if (linked.kind === 'new') {
+		if (link.kind === 'space') {
+			// The tracker and git took a while to answer, and the parent may have
+			// closed since.
+			const lookup = deps.daos.registry.phase(link.parent);
+			if (lookup.kind === 'unreadable') return lookup;
+			if (lookup.kind === 'unknown' || lookup.phase !== 'open')
+				return {
+					kind: 'refused',
+					reason: {
+						kind: 'child',
+						parent: parent.key,
+						reason: {kind: 'parent-not-open'},
+					},
+				};
+		}
+
 		const recorded = await deps.daos.spaceParents.record(link);
 		if (recorded.kind === 'refused')
 			return {
@@ -502,6 +523,29 @@ export function idowOpenFlags(open: OpenKind): {
 	};
 }
 
+/**
+ * Count a child as starting from the moment its idow runs, so its parent stays
+ * open. idow records the start itself only once it has fetched the issue and
+ * made the worktree. The start is idow's from here on, under its pid: it lasts
+ * as long as idow does, whatever becomes of this process.
+ */
+export async function recordChildStart(
+	open: OpenKind,
+	child: {key: string; idowPid: number},
+	registry: Pick<SpaceRegistryDao, 'reserveStart'>,
+): Promise<void> {
+	if (open.kind !== 'child') return;
+	try {
+		await registry.reserveStart(child.key, child.idowPid);
+	} catch (error) {
+		// idow records it again and stops if it can't.
+		log.warn(
+			`Could not record that ${child.key} is starting`,
+			error instanceof Error ? error : undefined,
+		);
+	}
+}
+
 export async function runOpenSpaceCommand(
 	options: OpenSpaceCommandOptions,
 ): Promise<number> {
@@ -550,6 +594,7 @@ export async function runOpenSpaceCommand(
 			throw new ProcessError(options.command, args, started);
 		child = started.process;
 		const idow = child;
+		await options.onStarted?.(idow.pid);
 		// Each write is awaited, so a reader slower than idow slows idow down
 		// instead of filling this process's memory.
 		const forward = async () => {

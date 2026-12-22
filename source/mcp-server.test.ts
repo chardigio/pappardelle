@@ -508,6 +508,32 @@ test("only the session's successful space_watch results reach its wake-ups", asy
 	expect(seen).toEqual(['{"result":"changed","changes":[],"cursor":"e30"}\n']);
 });
 
+test('a space the session closed reaches its wake-ups as seen, and one it could not close does not', async () => {
+	const seen: string[] = [];
+	const closed = '{"result":"changed","changes":[{"key":"STA-2"}]}';
+	let closeCode = 0;
+	const {client} = await connect({
+		onWatchResult: stdout => seen.push(stdout),
+		async runCli({args}) {
+			if (args[0] === 'close')
+				return {code: closeCode, stdout: 'Ending sessions...', stderr: ''};
+			return {
+				code: 0,
+				stdout: args[0] === 'watch' && args.at(-1) === '@STA-2' ? closed : '',
+				stderr: '',
+			};
+		},
+	});
+	const close = async () =>
+		client.callTool({name: 'space_close', arguments: {key: '@STA-2'}});
+	expect(text(await close())).toBe('Ending sessions...');
+	expect(seen).toEqual([closed]);
+
+	closeCode = 1;
+	expect(await close()).toMatchObject({isError: true});
+	expect(seen).toEqual([closed]);
+});
+
 test("only the first session in a supervisor's pane wakes it, until it ends", async () => {
 	const root = tempDir('papp-wake-lock-');
 	const sousChef = await claimWake(root, 'repo', 'main');

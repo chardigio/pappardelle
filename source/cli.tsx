@@ -109,6 +109,7 @@ import {
 	idowOpenFlags,
 	markStationChef,
 	promoteSpace,
+	recordChildStart,
 	runGit,
 	runOpenSpaceCommand,
 } from './open-space-command.ts';
@@ -1068,6 +1069,14 @@ async function main(): Promise<number> {
 			cwd: repoRoot,
 			env: buildSpawnEnv(repoRoot, mainRoot, backendName),
 			registry: daos.registry,
+			async onStarted(idowPid) {
+				if (normalizedIssueKey === null) return;
+				await recordChildStart(
+					decision,
+					{key: normalizedIssueKey, idowPid},
+					daos.registry,
+				);
+			},
 			highlight: cli.flags.select ? daos.highlight : undefined,
 			waitForAgent: cli.flags.wait
 				? async (issueKey, since) => {

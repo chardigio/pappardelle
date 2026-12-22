@@ -104,6 +104,20 @@ test('setting up a space that is already open leaves it open', async () => {
 	expect(f.states()).toStrictEqual({'OPEN-1': 'open'});
 });
 
+// A retry after an interrupted open: settling the dead start would leave the
+// new one with no row.
+test("a start takes over one whose process died, and never a live process's", async () => {
+	const f = await fixture();
+	await f.mine.reserveStart('NEW-1', DEAD);
+	await f.mine.reserveStart('NEW-1', ALIVE);
+	await f.mine.settle(settle([]));
+	expect(f.states()).toStrictEqual({'NEW-1': 'starting'});
+
+	await f.mine.reserveStart('NEW-1', DEAD);
+	await f.mine.settle(settle([]));
+	expect(f.states()).toStrictEqual({'NEW-1': 'starting'});
+});
+
 // ============================================================================
 // Closing: recorded before its sessions are killed
 // ============================================================================
@@ -293,7 +307,7 @@ tmuxTest(
 	},
 );
 
-test('nothing is settled while a space being set up or torn down has no stored names', async () => {
+test('nothing is settled while a space being torn down has no stored names', async () => {
 	const state = await testState();
 	const {registry, spaceIdentities} = state.daos;
 	await spaceIdentities.record({
@@ -308,7 +322,8 @@ test('nothing is settled while a space being set up or torn down has no stored n
 	});
 	// Above any pid_max, so no process has it.
 	await registry.reserveStart('NAMED-1', 99_999_999);
-	await registry.reserveStart('UNNAMED-1', 99_999_999);
+	await registry.add('UNNAMED-1');
+	await registry.markClosing('UNNAMED-1');
 	await registry.settle({
 		closing: new Set(),
 		liveSpaces: async () => ({kind: 'live', keys: new Set()}),
@@ -319,8 +334,34 @@ test('nothing is settled while a space being set up or torn down has no stored n
 	});
 	expect(registry.phase('UNNAMED-1')).toStrictEqual({
 		kind: 'phase',
+		phase: 'closing',
+	});
+});
+
+// A child's start is recorded as its idow begins, before it has any names.
+// It has no sessions, so it goes even when tmux can't say what runs.
+test('a start that died before its names were stored is dropped, and holds up nothing else', async () => {
+	const state = await testState();
+	const {registry} = state.daos;
+	await recordIdentities(state, ['NAMED-1']);
+	// Above any pid_max, so no process has it.
+	await registry.reserveStart('NAMED-1', 99_999_999);
+	await registry.reserveStart('UNNAMED-1', 99_999_999);
+	await registry.settle({
+		closing: new Set(),
+		liveSpaces: async () => ({kind: 'unavailable', reason: 'no tmux'}),
+	});
+	expect(registry.phase('UNNAMED-1')).toStrictEqual({kind: 'unknown'});
+	expect(registry.phase('NAMED-1')).toStrictEqual({
+		kind: 'phase',
 		phase: 'starting',
 	});
+
+	await registry.settle({
+		closing: new Set(),
+		liveSpaces: async () => ({kind: 'live', keys: new Set(['NAMED-1'])}),
+	});
+	expect(registry.openSpaces()).toStrictEqual(['NAMED-1']);
 });
 
 test('nothing is settled when tmux cannot say which sessions are alive', async () => {

@@ -230,7 +230,10 @@ export function createMcpServer(
 		sender?: string;
 		repoName?: string;
 		runCli: RunCli;
-		/** Each `space_watch` result this session got, as the CLI printed it. */
+		/**
+		 * Each `space_watch` result this session got, as the CLI printed it, and
+		 * one for each space it closed.
+		 */
 		onWatchResult?: (stdout: string) => void;
 	},
 ): McpServer {
@@ -278,6 +281,25 @@ export function createMcpServer(
 				const call = tool.toCli(input, {sender});
 				const {code, stdout, stderr} = await runCli(call, extra.signal);
 				if (tool.name === 'space_watch' && code === 0) onWatchResult?.(stdout);
+				// Its own close is no news to the closer: a watch of the closed space
+				// tells its wake-ups it has seen it.
+				if (tool.name === 'space_close' && code === 0 && onWatchResult) {
+					const watched = await runCli(
+						{
+							args: [
+								'watch',
+								'--timeout',
+								'1',
+								'--json',
+								'--',
+								String(input['key']),
+							],
+						},
+						extra.signal,
+					);
+					if (watched.code === 0) onWatchResult(watched.stdout);
+				}
+
 				// Separate blocks, so a warning on stderr can't corrupt JSON on stdout.
 				const output = [stdout, stderr]
 					.map(text => text.trim())
