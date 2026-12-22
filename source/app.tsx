@@ -1629,6 +1629,7 @@ export default function App({
 				log.warn(
 					`Companion splits of ${target.key} not all started; tried again when shown: ${seeded.reason}`,
 				);
+			return agent;
 		},
 		[backend.runtime, repoName, showRequest],
 	);
@@ -1852,11 +1853,18 @@ export default function App({
 
 	/** Starts a partner whose agent is back at its shell again, which showing it never does. */
 	const relaunchExitedPartner = async (key: string) => {
-		await startSessions({...partnerStartTarget(key), relaunch: true});
+		const agent = await startSessions({
+			...partnerStartTarget(key),
+			relaunch: true,
+		});
+		if (selectedSpaceNameRef.current !== key) return;
 		// The viewer's attach ended with the session a relaunch replaced, this
 		// one or `pappardelle <name>`. Committed now so the show it queues is
 		// ahead of the focus.
-		if (selectedSpaceNameRef.current === key) flushSync(reshowSelected);
+		flushSync(() => {
+			if (agent.kind === 'started') reshowSelected();
+			else setAttachmentRevision(revision => revision + 1);
+		});
 	};
 
 	// Focus the Claude viewer pane (Enter or right arrow)

@@ -20,7 +20,7 @@ export type References = {
 	workspaceAware: boolean;
 };
 
-/** Whether a required setting is only missing from the files that were read. An empty key reads as null, and any other file overrides it. */
+/** Whether a required setting is only missing from the files that were read. An empty key reads as null, which a later file may fill. */
 export function mayBeElsewhere(value: unknown, checks: ConfigChecks): boolean {
 	return (value ?? undefined) === undefined && !checks.requiredKeys;
 }

@@ -1146,6 +1146,17 @@ async function innerClientTtys(run: AsyncTmuxRunner): Promise<Set<string>> {
 }
 
 /**
+ * Whether the agent viewer's client has ended, as it does with a session
+ * replaced from outside the TUI. A listing that failed counts as ended: the
+ * attach that follows reports why.
+ */
+async function agentViewerLost(run: AsyncTmuxRunner): Promise<boolean> {
+	if (!agentViewerHasClient || !agentViewerTty) return false;
+	const ttys = await innerClientTtys(run).catch(() => new Set<string>());
+	return !ttys.has(agentViewerTty);
+}
+
+/**
  * Switch a tmux client to a different session.
  * The client lives on the inner socket (it was created by our `tmux -L
  * pappardelle_inner attach …`), and switch-client can only move a client
@@ -2458,7 +2469,10 @@ export async function showInViewers(
 		clearCurrentlyViewingSpace();
 		viewerPaneIds = paneIds;
 	}
-	if (currentlyViewingSpace === issueKey) {
+	if (
+		currentlyViewingSpace === issueKey &&
+		!(await agentViewerLost(request.run ?? runTmux))
+	) {
 		traceDone?.();
 		return {kind: 'shown'};
 	}

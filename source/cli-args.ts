@@ -207,7 +207,8 @@ export const CONFIG_HELP = `
 	local) as present, missing or unreadable, then the config's validation
 	errors, or that it is valid, then the keys Pappardelle doesn't know and
 	ignores: fix those, they are usually misspelled. Exits 1 when the config is
-	invalid; an unknown key doesn't make it so. Outside a repo it checks what the home file alone can get wrong.
+	invalid; an unknown key doesn't make it so. Outside a repo it checks what
+	the home file alone can get wrong.
 
 	Options
 	  --json  {config: valid|missing|invalid, errors,
@@ -228,10 +229,11 @@ export const PARTNER_HELP = `
 
 	add: writes the partner's whole entry under agents: in the main checkout's
 	.pappardelle.local.yml (local) or .pappardelle.yml (project), replacing one
-	of that name there, whose automations and instructions_file stay. Refused
-	when another config file defines the name, or when the config would not
-	load; nothing is written then. A running TUI starts a new launched partner
-	at once, and starts one fresh when its initialization_command changes.
+	of that name there, whose automations stay, as does its instructions_file
+	unless it becomes an attach partner. Refused when another config file
+	defines the name, or when the config would not load; nothing is written
+	then. A running TUI starts a new launched partner at once, and starts one
+	fresh when its initialization_command changes.
 
 	remove: takes the partner out of the main checkout's config files. A
 	running TUI closes it, or keeps it until its last child space closes.
