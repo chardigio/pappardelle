@@ -176,6 +176,31 @@ test('a move under a partner asks neither the tracker nor git', async () => {
 	expect(k.gitCalls).toStrictEqual([]);
 });
 
+test('a child whose first open failed can be let go, and one still being set up cannot', async () => {
+	const k = await kitchen();
+	const {registry, spaceParents} = k.state.daos;
+	const link: SpaceParent = {
+		key: 'STA-9',
+		parent: EPIC,
+		kind: 'space',
+		baseBranch: branchOf(EPIC),
+	};
+	await spaceParents.record(link);
+	await registry.reserveStart('STA-9', process.ppid);
+	expect(await k.move(['STA-9'], null)).toMatchObject({
+		kind: 'refused',
+		refusals: [{key: 'STA-9', reason: {kind: 'target-starting'}}],
+	});
+
+	await registry.remove('STA-9');
+	// Above any pid_max, so no process has it.
+	await registry.reserveStart('STA-9', 99_999_999);
+	expect(outcomes(await k.move(['STA-9'], null))).toMatchObject([
+		{kind: 'moved', key: 'STA-9', from: link, to: null},
+	]);
+	expect(k.links()).toStrictEqual([kidLink]);
+});
+
 test('one refused key moves no key, and asks the tracker to write nothing', async () => {
 	const k = await kitchen();
 	const result = await k.move([SOLO, 'main', EPIC], OTHER_EPIC);

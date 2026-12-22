@@ -2849,10 +2849,10 @@ export default function App({
 				closeHooksDeps(repository, checkout),
 			);
 			if (deinit.kind === 'failed') {
-				setHeaderWithTimeout(
-					`${space.name} still open: ${deinit.failedCommand ?? 'deinit hook'} failed`,
-					5000,
-				);
+				const failed = `${deinit.failedCommand ?? 'deinit hook'} failed`;
+				// The header has room for little more than the key.
+				log.warn(`${space.name} is still open: ${failed}`);
+				setHeaderWithTimeout(`${space.name} still open: ${failed}`, 5000);
 				return false;
 			}
 

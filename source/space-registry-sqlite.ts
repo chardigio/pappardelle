@@ -139,6 +139,21 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 		await this.add(key);
 	}
 
+	async dropDeadStarts(): Promise<void> {
+		// prepare-space stores the names before any session exists.
+		const nameless = () =>
+			this.rows().filter(
+				row =>
+					row.state === 'starting' &&
+					!this.ownerRuns(row) &&
+					this.identities.get(row.key).kind === 'unknown',
+			);
+		if (nameless().length === 0) return;
+		await this.openDb().write(() => {
+			for (const row of nameless()) this.drop(row.key);
+		});
+	}
+
 	async settle(deps: SettleDeps): Promise<void> {
 		const unsettled = () =>
 			this.rows().filter(row => {
@@ -150,20 +165,7 @@ export class SqliteSpaceRegistryDao implements SpaceRegistryDao {
 
 				return !this.ownerRuns(row);
 			});
-		// A start with no names has no sessions, whatever is running:
-		// prepare-space stores the names before any session exists.
-		const nameless = () =>
-			unsettled().filter(
-				row =>
-					row.state === 'starting' &&
-					this.identities.get(row.key).kind === 'unknown',
-			);
-		if (nameless().length > 0) {
-			await this.openDb().write(() => {
-				for (const row of nameless()) this.drop(row.key);
-			});
-		}
-
+		await this.dropDeadStarts();
 		if (unsettled().length === 0) return;
 		// Without its names a space's sessions can't be told apart from none,
 		// and dropping its row would hand them to the reaper.

@@ -317,17 +317,14 @@ export async function decideOpen(
 
 	const identity = deps.daos.spaceIdentities.get(issueKey);
 	if (identity.kind === 'unreadable') return identity;
-	const linked = await linkChild(
-		stations,
-		{
-			opener: request.opener,
-			parent: parent.key,
-			parentKind: parent.kind,
-			child: issueKey,
-			childHasSpace: identity.kind === 'identity',
-		},
-		deps,
-	);
+	const admission: ChildAdmission = {
+		opener: request.opener,
+		parent: parent.key,
+		parentKind: parent.kind,
+		child: issueKey,
+		childHasSpace: identity.kind === 'identity',
+	};
+	const linked = await linkChild(stations, admission, deps);
 	if (linked.kind === 'unreadable') return linked;
 	if (linked.kind === 'refused')
 		return {
@@ -348,21 +345,16 @@ export async function decideOpen(
 	}
 
 	if (linked.kind === 'new') {
-		if (link.kind === 'space') {
-			// The tracker and git took a while to answer, and the parent may have
-			// closed since.
-			const lookup = deps.daos.registry.phase(link.parent);
-			if (lookup.kind === 'unreadable') return lookup;
-			if (lookup.kind === 'unknown' || lookup.phase !== 'open')
-				return {
-					kind: 'refused',
-					reason: {
-						kind: 'child',
-						parent: parent.key,
-						reason: {kind: 'parent-not-open'},
-					},
-				};
-		}
+		// The tracker and git took a while to answer, and the parent may have
+		// closed since.
+		const fresh = readStations(deps.daos);
+		if (fresh.kind === 'unreadable') return fresh;
+		const again = admitChild(fresh.stations, admission);
+		if (again.kind === 'refused')
+			return {
+				kind: 'refused',
+				reason: {kind: 'child', parent: parent.key, reason: again.reason},
+			};
 
 		const recorded = await deps.daos.spaceParents.record(link);
 		if (recorded.kind === 'refused')

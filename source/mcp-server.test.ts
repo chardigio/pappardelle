@@ -20,7 +20,8 @@ import {
 } from './mcp-server.ts';
 import type {PappardelleConfig} from './config.ts';
 import type {SpaceParent} from './space-parents.ts';
-import {wakeNote} from './supervisor-wake.ts';
+import {encodeCursor} from './space-watch.ts';
+import {parseWatchAck, wakeNote} from './supervisor-wake.ts';
 import type {CliCall} from './mcp-tools.ts';
 import {wakeLockPath} from './tui-marker.ts';
 
@@ -510,7 +511,11 @@ test("only the session's successful space_watch results reach its wake-ups", asy
 
 test('a space the session closed reaches its wake-ups as seen, and one it could not close does not', async () => {
 	const seen: string[] = [];
-	const closed = '{"result":"changed","changes":[{"key":"STA-2"}]}';
+	const closed = JSON.stringify({
+		result: 'changed',
+		changes: [{key: 'STA-2'}],
+		cursor: encodeCursor({'STA-2': 'no_session'}),
+	});
 	let closeCode = 0;
 	const {client} = await connect({
 		onWatchResult: stdout => seen.push(stdout),
@@ -527,11 +532,13 @@ test('a space the session closed reaches its wake-ups as seen, and one it could 
 	const close = async () =>
 		client.callTool({name: 'space_close', arguments: {key: '@STA-2'}});
 	expect(text(await close())).toBe('Ending sessions...');
-	expect(seen).toEqual([closed]);
+	expect(seen.map(line => parseWatchAck(line))).toEqual([
+		{keys: ['STA-2'], cursor: {'STA-2': 'no_session'}},
+	]);
 
 	closeCode = 1;
 	expect(await close()).toMatchObject({isError: true});
-	expect(seen).toEqual([closed]);
+	expect(seen).toHaveLength(1);
 });
 
 test("only the first session in a supervisor's pane wakes it, until it ends", async () => {

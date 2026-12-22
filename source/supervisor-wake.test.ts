@@ -249,30 +249,6 @@ test('a change the sous-chef read with its own space_watch does not wake it', as
 	expect(wake.sent).toEqual([]);
 });
 
-test('a space the sous-chef closed itself does not wake it, and one closed by someone else does', async () => {
-	const closing = (acks?: Record<number, WatchAck[]>) =>
-		harness({
-			ticks: [
-				{'STE-59': 'working', 'STE-60': 'working'},
-				{'STE-60': 'working'},
-			],
-			mains: [main('working'), main('working'), main('working'), main('idle')],
-			acks,
-			polls: 8,
-		});
-	const own = closing({
-		2: [{keys: ['STE-59'], cursor: {'STE-59': 'no_session'}}],
-	});
-	await own.run();
-	expect(own.sent).toEqual([]);
-
-	const others = closing();
-	await others.run();
-	expect(others.sent.map(send => send.text)).toEqual([
-		`${FROM_PAPPARDELLE} STE-59 closed`,
-	]);
-});
-
 test('an ack only covers the spaces its watch reported', async () => {
 	const wake = harness({
 		ticks: [

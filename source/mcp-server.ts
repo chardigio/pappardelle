@@ -28,7 +28,7 @@ import {
 	sousChefContact,
 } from './companion-rules.ts';
 import {findPartnerAgent} from './partner-agents.ts';
-import {MCP_TOOLS, type CliCall} from './mcp-tools.ts';
+import {MCP_TOOLS, watchCall, type CliCall} from './mcp-tools.ts';
 import {bunIsolationArgs, isStandalone} from './runtime.ts';
 import {
 	callerSpace,
@@ -285,16 +285,7 @@ export function createMcpServer(
 				// tells its wake-ups it has seen it.
 				if (tool.name === 'space_close' && code === 0 && onWatchResult) {
 					const watched = await runCli(
-						{
-							args: [
-								'watch',
-								'--timeout',
-								'1',
-								'--json',
-								'--',
-								String(input['key']),
-							],
-						},
+						watchCall({keys: [String(input['key'])], timeout: 1}),
 						extra.signal,
 					);
 					if (watched.code === 0) onWatchResult(watched.stdout);

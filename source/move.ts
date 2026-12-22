@@ -117,6 +117,9 @@ export async function moveSpaces(
 	deps: MoveDeps,
 ): Promise<MoveResult> {
 	const {daos} = deps;
+	// A child whose first open failed can be let go, and no TUI may be running
+	// to drop the start it left. A registry this can't write says so below.
+	await daos.registry.dropDeadStarts().catch(() => undefined);
 	const read = readStations(daos);
 	if (read.kind === 'unreadable') return read;
 	const before = read.stations;

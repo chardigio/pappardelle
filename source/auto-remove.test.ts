@@ -1,5 +1,9 @@
 import {test, expect} from 'bun:test';
-import {spaceData, trackerIssue} from '../test/helpers/space-fixtures.ts';
+import {
+	NO_CHILDREN,
+	spaceData,
+	trackerIssue,
+} from '../test/helpers/space-fixtures.ts';
 import {
 	AUTO_REMOVE_STATE_TYPES,
 	findDoneSpaces,
@@ -7,18 +11,11 @@ import {
 } from './auto-remove.ts';
 import {mapJiraIssue} from './providers/jira-provider.ts';
 import type {TrackerIssue} from './providers/types.ts';
-import type {Stations} from './station.ts';
 import type {SpaceData} from './types.ts';
 
 // ============================================================================
 // Helpers
 // ============================================================================
-
-const NO_CHILDREN: Stations = {
-	open: new Set(),
-	starting: new Set(),
-	parents: new Map(),
-};
 
 function makeIssue(stateType: string, stateName = stateType): TrackerIssue {
 	return trackerIssue({
