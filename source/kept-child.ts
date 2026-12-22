@@ -59,17 +59,20 @@ export function keepChild(options: {
 	let running: Bun.Subprocess<'pipe', 'pipe', 'ignore'> | null = null;
 	// Something the child started can hold its output open after it exits, so
 	// the read is let go on its own.
-	let reading = new AbortController();
+	let reading: AbortController | null = null;
 	let waiting: string[] = [];
 
-	const follow = async (output: ReadableStream<Uint8Array>) => {
+	const follow = async (
+		output: ReadableStream<Uint8Array>,
+		signal: AbortSignal,
+	) => {
 		const lines = new LineReader();
 		try {
-			for await (const chunk of textChunks(output, reading.signal))
+			for await (const chunk of textChunks(output, signal))
 				for (const line of lines.feed(chunk)) if (!stopped) onLine(line);
 		} catch (error) {
 			// A read can fail as the child dies; its exit still starts it again.
-			log.warn(`${name}: could not read its output`, error as Error);
+			log.warn(`${name}: stopped reading its output`, error as Error);
 		}
 	};
 
@@ -102,11 +105,13 @@ export function keepChild(options: {
 		const exited = child.exited.then(() => {
 			running = null;
 		});
-		void Promise.all([exited, follow(child.stdout)]).then(() => {
-			if (stopped) return;
-			onEnd?.();
-			startAgain(startedAt, `ended (${child.signalCode ?? child.exitCode})`);
-		});
+		void Promise.all([exited, follow(child.stdout, reading.signal)]).then(
+			() => {
+				if (stopped) return;
+				onEnd?.();
+				startAgain(startedAt, `ended (${child.signalCode ?? child.exitCode})`);
+			},
+		);
 	};
 
 	start();
@@ -121,7 +126,7 @@ export function keepChild(options: {
 			if (stopBy === 'kill') running?.kill();
 			else void running?.stdin.end();
 			running?.unref();
-			reading.abort();
+			reading?.abort();
 		},
 	};
 }

@@ -80,12 +80,31 @@ test('a command that cannot start is tried again', async () => {
 });
 
 test('a child stopped while it waits to start again stays down', async () => {
-	const {kept, events, starts} = keep(['echo up']);
+	const {kept, events, starts} = keep(['echo up'], {
+		restart: {initialMs: 200, maxMs: 200, resetAfterMs: 60_000},
+	});
 	await until(() => events.includes('ended'), {what: 'the end'});
-	const before = starts.length;
 	kept.stop();
-	await Bun.sleep(100);
-	expect(starts).toHaveLength(before);
+	await Bun.sleep(400);
+	expect(starts).toHaveLength(1);
+});
+
+test('a child that keeps ending waits longer each time', async () => {
+	const startedAt: number[] = [];
+	keep([], {
+		command() {
+			startedAt.push(performance.now());
+			return ['true'];
+		},
+		restart: {initialMs: 40, maxMs: 160, resetAfterMs: 60_000},
+	});
+	await until(() => startedAt.length === 4, {what: 'the starts'});
+	const gaps = startedAt.slice(1).map((at, index) => at - startedAt[index]!);
+	expect(gaps.map((gap, index) => gap >= [40, 80, 160][index]! - 1)).toEqual([
+		true,
+		true,
+		true,
+	]);
 });
 
 test('stopping by closing stdin lets the child finish, and it is not started again', async () => {

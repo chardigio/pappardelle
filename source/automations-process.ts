@@ -53,7 +53,6 @@ export function keepAutomationsChild(options: {
 			for (const line of raised) options.onEvent({kind: 'dismiss', line});
 			raised.clear();
 		},
-		// So it ends its scripts before it exits.
 		stopBy: 'close-stdin',
 	});
 }
