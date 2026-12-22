@@ -374,7 +374,7 @@ for (const [ability, tracker, hint] of [
 	['picks an issue state', pickingTracker, 'n/Esc cancel'],
 	['has no issue state to pick', plainTracker, 'n or Esc to cancel'],
 ] as const) {
-	test(`a Close Space popup that ${ability} is as tall as its rows, and blank rows never stand in for children it could list`, async () => {
+	test(`a Close Space popup that ${ability} is as tall as its rows, and it lists no child only where none fits`, async () => {
 		for (const children of [0, 2, 9]) {
 			const childSpaces = Array.from({length: children}, (_, i) => ({
 				key: `kid-${i + 1}`,
