@@ -82,6 +82,45 @@ test('rexRailTools.restart respawns the rail block in place and waits for the ne
 	expect(blocksAfter.value).toHaveLength(1);
 });
 
+test('a restarted rail stays on the Rex server it was restarted on', async () => {
+	const fake = fakeRex();
+	const {railBlockId} = fake.createRailSession(dedicatedSessionLabel('demo'));
+	const marker: TuiMarker = {
+		pid: 100,
+		cliPath: '/old/pappardelle',
+		sha: 'old',
+		paneId: railBlockId,
+		startedAt: 1_700_000_000_000,
+		backendEnv: null,
+	};
+	let ticks = 0;
+	const tools = rexRailTools({
+		client: fake.client,
+		place: {server: '/run/rex-other.sock', sessionId: null, blockId: null},
+		repo: () => 'demo',
+		tuiMarker: () => ({read: () => marker}),
+		restoredSpaces: () => unreachable('only a hard restart records spaces'),
+		launchCommand: async () => 'pappardelle',
+		isTTY: true,
+		confirm: async () => true,
+		print() {},
+		now: () => new Date(ticks++ * 20_000),
+		sleep: async () => {},
+	});
+
+	await tools.restart();
+
+	expect(
+		fake.calls.find(call => call.method === 'session.new_block'),
+	).toMatchObject({
+		args: {
+			options: {
+				env: {REX_SERVER: '/run/rex-other.sock', PAPPARDELLE_BACKEND: 'rex'},
+			},
+		},
+	});
+});
+
 test('rexRailTools.hardRestart closes space blocks and restarts every pappardelle-* rail', async () => {
 	const fake = fakeRex({windowCols: 180, windowRows: 50});
 	const {sessionId, railBlockId} = fake.createRailSession(

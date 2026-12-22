@@ -1747,6 +1747,31 @@ test('close() and relaunch() detach floated space blocks without killing them', 
 	).toEqual(['REX-1', 'main']);
 });
 
+test('relaunch() keeps the rail on its Rex server', async () => {
+	const fake = fakeRex();
+	const {sessionId, railBlockId} = fake.createRailSession(
+		dedicatedSessionLabel(space.repo),
+	);
+	const {layout} = await rexBackendOn(fake.client, {
+		REX_SERVER: '/run/rex-other.sock',
+		REX_SESSION: sessionId,
+		REX_BLOCK: railBlockId,
+	});
+	const session = await readySession(layout);
+
+	expect(await session.relaunch('pappardelle')).toEqual({kind: 'rerun'});
+
+	expect(
+		fake.calls.findLast(call => call.method === 'session.new_block'),
+	).toMatchObject({
+		args: {
+			options: {
+				env: {REX_SERVER: '/run/rex-other.sock', PAPPARDELLE_BACKEND: 'rex'},
+			},
+		},
+	});
+});
+
 test('toggleFloatingSpace rolls back move_block via detach_block when float_block fails', async () => {
 	const fake = fakeRex({windowCols: 200, windowRows: 50});
 	const {sessionId, railBlockId} = fake.createRailSession(
