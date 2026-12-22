@@ -150,7 +150,8 @@ export class LinearProvider implements IssueTrackerProvider {
 
 	/**
 	 * One issue as `linctl issue get` prints it, or undefined when linctl
-	 * isn't installed. Throws once the retries are spent.
+	 * isn't installed. Throws once the retries are spent, or at the first
+	 * timeout when `onTimeout` is `give-up`.
 	 */
 	private async readIssue(
 		issueKey: string,

@@ -396,11 +396,11 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			arg.startsWith('--') || spelling === arg
 				? flagSpelled(spelling)
 				: undefined;
-		const takesValue =
-			spelled !== undefined && flagTypes[spelled.flag] !== 'boolean';
+		const takesText =
+			spelled !== undefined && flagTypes[spelled.flag] === 'string';
 		// A word with whitespace in it was quoted as text, unless the whitespace
-		// is in a flag's value: `--profile="Mobile App"`.
-		if (/\s/.test(arg) && !takesValue) {
+		// is in a string flag's value: `--profile="Mobile App"`.
+		if (/\s/.test(arg) && !takesText) {
 			input.push(arg);
 			continue;
 		}

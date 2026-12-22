@@ -327,7 +327,10 @@ export class BeadsProvider implements IssueTrackerProvider {
 		);
 	}
 
-	/** What `bd show` gave for one issue. Throws once the retries are spent. */
+	/**
+	 * What `bd show` gave for one issue. Throws once the retries are spent, or
+	 * at the first timeout when `onTimeout` is `give-up`.
+	 */
 	private async showIssue(
 		issueKey: string,
 		onTimeout: OnTimeout,

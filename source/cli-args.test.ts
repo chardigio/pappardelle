@@ -292,7 +292,11 @@ test('--flag=value keeps the whitespace in its value, and a quoted prompt that s
 	expect(cli.flags.profile).toBe('Mobile App');
 	expect(cli.flags.parent).toBe('-eird-1');
 	expect(cli.input).toStrictEqual(['STA-1']);
-	for (const prompt of ['--profile is ignored', '--yes=no is read as yes'])
+	for (const prompt of [
+		'--profile is ignored',
+		'--yes=no is read as yes',
+		'--turns=3 is ignored',
+	])
 		expect(parseCli([prompt]).input).toStrictEqual([prompt]);
 });
 

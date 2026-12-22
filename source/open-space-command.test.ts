@@ -1043,15 +1043,26 @@ test('CLI rejects restart and update with extra positional args even when --yes 
 	}
 });
 
+/** An executable `name` holding `script`, first on the PATH it returns. */
+function stubCommand(
+	f: Awaited<ReturnType<typeof fixture>>,
+	name: string,
+	script: string,
+): NodeJS.ProcessEnv {
+	const bin = path.join(f.root, 'bin');
+	fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(bin, name), script, {mode: 0o755});
+	return {PATH: [bin, process.env['PATH']].join(path.delimiter)};
+}
+
 /** A `bd` that answers `show` with these rows, first on the PATH it returns. */
 function stubBd(
 	f: Awaited<ReturnType<typeof fixture>>,
 	rows: Array<Record<string, unknown>>,
 ): NodeJS.ProcessEnv {
-	const bin = path.join(f.root, 'bin');
-	fs.mkdirSync(bin);
-	fs.writeFileSync(
-		path.join(bin, 'bd'),
+	return stubCommand(
+		f,
+		'bd',
 		`#!${process.execPath}
 const rows = ${JSON.stringify(rows)};
 if (process.argv[2] === 'update') {
@@ -1068,9 +1079,7 @@ if (found.length === 0) {
 }
 console.log(JSON.stringify(found));
 `,
-		{mode: 0o755},
 	);
-	return {PATH: [bin, process.env['PATH']].join(path.delimiter)};
 }
 
 const BEADS_EPIC = {id: 'ste-a1b2', issue_type: 'epic'};
@@ -1131,16 +1140,13 @@ const LINEAR_EPIC_URL = 'https://linear.app/team/issue/STE-99/big-epic';
 
 /** A `linctl` that has an epic for any key, first on the PATH it returns. */
 function stubLinctl(f: Awaited<ReturnType<typeof fixture>>): NodeJS.ProcessEnv {
-	const bin = path.join(f.root, 'bin');
-	fs.mkdirSync(bin);
-	fs.writeFileSync(
-		path.join(bin, 'linctl'),
+	return stubCommand(
+		f,
+		'linctl',
 		`#!/bin/sh
 echo '{"identifier":"STE-99","parent":null,"children":{"nodes":[{"identifier":"STE-100"}]}}'
 `,
-		{mode: 0o755},
 	);
-	return {PATH: [bin, process.env['PATH']].join(path.delimiter)};
 }
 
 test('CLI opens a Linear epic by URL as it does by key: a station chef in sous-chef mode', async () => {
@@ -1173,18 +1179,15 @@ test('CLI takes a Linear URL wherever it takes an issue key: to resume a worktre
 
 test('CLI says it is reading the tracker while the tracker has not answered, and only when it asks', async () => {
 	const f = await withSousChef('beads');
-	const bin = path.join(f.root, 'bin');
 	const answer = path.join(f.root, 'answer');
-	fs.mkdirSync(bin);
-	fs.writeFileSync(
-		path.join(bin, 'bd'),
+	const env = stubCommand(
+		f,
+		'bd',
 		`#!/bin/sh
 while [ ! -e '${answer}' ]; do sleep 0.05; done
 echo '[{"id":"ste-a1b2","issue_type":"task"}]'
 `,
-		{mode: 0o755},
 	);
-	const env = {PATH: [bin, process.env['PATH']].join(path.delimiter)};
 	const child = f.start(['ste-a1b2'], env);
 	child.stdin.end();
 	const closed = once(child, 'close');

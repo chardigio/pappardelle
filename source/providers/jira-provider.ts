@@ -276,7 +276,8 @@ export class JiraProvider implements IssueTrackerProvider {
 
 	/**
 	 * One work item as `acli … view` prints it, or undefined when acli isn't
-	 * installed. Throws once the retries are spent.
+	 * installed. Throws once the retries are spent, or at the first timeout
+	 * when `onTimeout` is `give-up`.
 	 */
 	private async viewWorkItem(
 		issueKey: string,
