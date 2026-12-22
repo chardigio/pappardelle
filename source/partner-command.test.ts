@@ -121,6 +121,24 @@ test('add replacing an entry keeps what is written by hand', async () => {
 	);
 });
 
+test('add replacing a launched partner with an attach one drops the instructions file, which it cannot have', async () => {
+	const where = checkout({
+		project: `${PROJECT}agents:\n  bot:\n    instructions_file: bot.md\n`,
+	});
+	const result = await run(where, [
+		'add',
+		'bot',
+		'--layer=project',
+		'--description=Chat bot',
+		'--attach-socket=bot',
+		'--attach-session=bot',
+	]);
+	expect(result.code).toBe(0);
+	expect(read(path.join(where.main, '.pappardelle.yml'))).not.toContain(
+		'instructions_file',
+	);
+});
+
 test('add refuses a name another config file defines, since the files merge', async () => {
 	const local = 'agents:\n  bot:\n    description: Mine\n';
 	const where = checkout({project: PROJECT, local});

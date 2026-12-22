@@ -112,8 +112,12 @@ export function planPartnerAdd(
 			kind: 'invalid-config',
 			errors: [`${label}: agents: must be a map of partner agents`],
 		};
-	// These are written by hand, not by this tool, so a replace keeps them.
-	const kept = ['instructions_file', 'automations'].map(
+	// These are written by hand, not by this tool, so a replace keeps them. An
+	// attach partner takes no instructions file.
+	const byHand = entry.attach
+		? ['automations']
+		: ['instructions_file', 'automations'];
+	const kept = byHand.map(
 		key => [key, document.getIn(['agents', name, key], true)] as const,
 	);
 	document.setIn(['agents', name], document.createNode(entryNode(entry)));

@@ -18,6 +18,13 @@ import {
 	LAUNCH_FIELDS,
 	PROMPT_PLACEHOLDER,
 } from './config-launch-flags.ts';
+import {
+	mayBeElsewhere,
+	WHOLE_CONFIG,
+	type ConfigChecks,
+	type References,
+} from './config-checks.ts';
+import {isRecord} from './is-record.ts';
 import {isPaneWidth} from './layout-sizing.ts';
 import {validatePartnerAgents} from './partner-agents.ts';
 import {BACKEND_NAMES, parseBackendName} from './backend.ts';
@@ -101,33 +108,6 @@ export function validateConfig(
 	if (errors.length > 0) {
 		throw new ConfigValidationError(errors);
 	}
-}
-
-/**
- * The checks a config file that wasn't read could settle, off where one is
- * missing from what is checked.
- */
-export type ConfigChecks = {
-	/** A setting that must be there is. */
-	requiredKeys: boolean;
-	/** What one setting needs of another is there, like the agent profile it names. */
-	references: boolean;
-};
-
-export const WHOLE_CONFIG: ConfigChecks = {
-	requiredKeys: true,
-	references: true,
-};
-
-/** What settings refer to elsewhere in the config; everything, when references aren't checked. */
-export type References = {
-	agentProfiles: Pick<ReadonlySet<string>, 'has'>;
-	workspaceAware: boolean;
-};
-
-/** Whether a required setting is only missing from the files that were read. */
-export function mayBeElsewhere(value: unknown, checks: ConfigChecks): boolean {
-	return value === undefined && !checks.requiredKeys;
 }
 
 /**
@@ -477,48 +457,14 @@ export function configErrors(
 			cfg['post_workspace_init'] !== undefined
 				? 'post_workspace_init'
 				: 'post_worktree_init';
-		if (!Array.isArray(globalPostInit)) {
-			errors.push(`${label}: must be an array`);
-		} else {
-			const cmds = globalPostInit as Array<Record<string, unknown>>;
-			for (let i = 0; i < cmds.length; i++) {
-				const cmd = cmds[i]!;
-				if (typeof cmd['run'] !== 'string') {
-					errors.push(`${label}[${i}].run: required string field`);
-				}
-				if (
-					cmd['continue_on_error'] !== undefined &&
-					typeof cmd['continue_on_error'] !== 'boolean'
-				) {
-					errors.push(`${label}[${i}].continue_on_error: must be a boolean`);
-				}
-			}
-		}
+		errors.push(...validateCommands(globalPostInit, label));
 	}
 
 	// Check pre_workspace_deinit (optional)
 	if (cfg['pre_workspace_deinit'] !== undefined) {
-		if (!Array.isArray(cfg['pre_workspace_deinit'])) {
-			errors.push('pre_workspace_deinit: must be an array');
-		} else {
-			const cmds = cfg['pre_workspace_deinit'] as Array<
-				Record<string, unknown>
-			>;
-			for (let i = 0; i < cmds.length; i++) {
-				const cmd = cmds[i]!;
-				if (typeof cmd['run'] !== 'string') {
-					errors.push(`pre_workspace_deinit[${i}].run: required string field`);
-				}
-				if (
-					cmd['continue_on_error'] !== undefined &&
-					typeof cmd['continue_on_error'] !== 'boolean'
-				) {
-					errors.push(
-						`pre_workspace_deinit[${i}].continue_on_error: must be a boolean`,
-					);
-				}
-			}
-		}
+		errors.push(
+			...validateCommands(cfg['pre_workspace_deinit'], 'pre_workspace_deinit'),
+		);
 	}
 
 	// Check hooks (optional)
@@ -531,16 +477,10 @@ export function configErrors(
 				if (!Array.isArray(hooks['post_workspace_create'])) {
 					errors.push('hooks.post_workspace_create: must be an array');
 				} else {
-					const cmds = hooks['post_workspace_create'] as Array<
-						Record<string, unknown>
-					>;
-					for (let i = 0; i < cmds.length; i++) {
-						const cmd = cmds[i]!;
-						if (typeof cmd['run'] !== 'string') {
-							errors.push(
-								`hooks.post_workspace_create[${i}].run: required string field`,
-							);
-						}
+					for (const [i, cmd] of hooks['post_workspace_create'].entries()) {
+						errors.push(
+							...missingRun(cmd, `hooks.post_workspace_create[${i}]`),
+						);
 					}
 				}
 			}
@@ -887,6 +827,27 @@ function validateInitializationCommandField(
 	return errors;
 }
 
+/** An entry left empty in the file is null, so it has no `run` either. */
+function missingRun(command: unknown, label: string): string[] {
+	return isRecord(command) && typeof command['run'] === 'string'
+		? []
+		: [`${label}.run: required string field`];
+}
+
+function validateCommands(value: unknown, label: string): string[] {
+	if (!Array.isArray(value)) return [`${label}: must be an array`];
+	return value.flatMap((command: unknown, i) => {
+		const errors = missingRun(command, `${label}[${i}]`);
+		if (
+			isRecord(command) &&
+			command['continue_on_error'] !== undefined &&
+			typeof command['continue_on_error'] !== 'boolean'
+		)
+			errors.push(`${label}[${i}].continue_on_error: must be a boolean`);
+		return errors;
+	});
+}
+
 function validateSousChef(value: unknown, references: References): string[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
 		return ['sous_chef: must be a map (enabled, agent_profile, key, emoji)'];
@@ -1158,73 +1119,22 @@ function validateProfile(
 			p['post_workspace_init'] !== undefined
 				? 'post_workspace_init'
 				: 'post_worktree_init';
-		if (!Array.isArray(profilePostInit)) {
-			errors.push(`${prefix}.${label}: must be an array`);
-		} else {
-			const cmds = profilePostInit as Array<Record<string, unknown>>;
-			for (let i = 0; i < cmds.length; i++) {
-				const cmd = cmds[i]!;
-				if (typeof cmd['run'] !== 'string') {
-					errors.push(`${prefix}.${label}[${i}].run: required string field`);
-				}
-				if (
-					cmd['continue_on_error'] !== undefined &&
-					typeof cmd['continue_on_error'] !== 'boolean'
-				) {
-					errors.push(
-						`${prefix}.${label}[${i}].continue_on_error: must be a boolean`,
-					);
-				}
-			}
-		}
+		errors.push(...validateCommands(profilePostInit, `${prefix}.${label}`));
 	}
 
 	// Optional per-profile pre_workspace_deinit
 	if (p['pre_workspace_deinit'] !== undefined) {
-		if (!Array.isArray(p['pre_workspace_deinit'])) {
-			errors.push(`${prefix}.pre_workspace_deinit: must be an array`);
-		} else {
-			const cmds = p['pre_workspace_deinit'] as Array<Record<string, unknown>>;
-			for (let i = 0; i < cmds.length; i++) {
-				const cmd = cmds[i]!;
-				if (typeof cmd['run'] !== 'string') {
-					errors.push(
-						`${prefix}.pre_workspace_deinit[${i}].run: required string field`,
-					);
-				}
-				if (
-					cmd['continue_on_error'] !== undefined &&
-					typeof cmd['continue_on_error'] !== 'boolean'
-				) {
-					errors.push(
-						`${prefix}.pre_workspace_deinit[${i}].continue_on_error: must be a boolean`,
-					);
-				}
-			}
-		}
+		errors.push(
+			...validateCommands(
+				p['pre_workspace_deinit'],
+				`${prefix}.pre_workspace_deinit`,
+			),
+		);
 	}
 
 	// Optional commands array
 	if (p['commands'] !== undefined) {
-		if (!Array.isArray(p['commands'])) {
-			errors.push(`${prefix}.commands: must be an array`);
-		} else {
-			const commands = p['commands'] as Array<Record<string, unknown>>;
-			for (let i = 0; i < commands.length; i++) {
-				const cmd = commands[i]!;
-				if (typeof cmd['run'] !== 'string') {
-					errors.push(`${prefix}.commands[${i}].run: required string field`);
-				}
-				if (
-					cmd['continue_on_error'] !== undefined &&
-					typeof cmd['continue_on_error'] !== 'boolean'
-				) {
-					errors.push(
-						`${prefix}.commands[${i}].continue_on_error: must be a boolean`,
-					);
-				}
-			}
-		}
+		errors.push(...validateCommands(p['commands'], `${prefix}.commands`));
 	}
 
 	// Optional per-profile issue_watchlist (same shape as the top-level one)

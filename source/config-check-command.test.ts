@@ -153,3 +153,17 @@ profiles: {web: {agent_profile: team, github: {}}}
 	expect(out).not.toContain('is valid');
 	expect(code).toBe(0);
 });
+
+test('an empty entry in a command list is reported with the other errors', async () => {
+	const {code, out} = await checkOutside(
+		'post_workspace_init:\n  -\ndefault_emoji: 1\n',
+	);
+	expect(code).toBe(1);
+	expect(out).toContain('post_workspace_init[0].run: required string field');
+	expect(out).toContain('default_emoji: must be a string when specified');
+});
+
+test('outside a repo an empty key a project would fill is no error', async () => {
+	const {code} = await checkOutside('version: 1\nprofiles:\n');
+	expect(code).toBe(0);
+});

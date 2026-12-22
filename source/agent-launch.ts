@@ -16,8 +16,7 @@ import {
 	writeFile,
 } from 'node:fs/promises';
 import {homedir} from 'node:os';
-import path from 'node:path';
-import {dirname, join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
@@ -715,10 +714,7 @@ export async function prepareAgentLaunch(
 	}
 
 	const instructionsFile = inputs.partner?.instructionsFile;
-	if (
-		instructionsFile &&
-		!(await pathExists(path.resolve(cwd, instructionsFile)))
-	)
+	if (instructionsFile && !(await pathExists(resolve(cwd, instructionsFile))))
 		log.warn(
 			`${space.key} starts without its standing instructions: ${instructionsFile} does not exist`,
 		);

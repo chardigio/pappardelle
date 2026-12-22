@@ -1850,17 +1850,16 @@ export default function App({
 		setHeaderWithTimeout(`Opening IDE for ${space.name}`, 3000);
 	};
 
-	// Focus the Claude viewer pane (Enter or right arrow)
 	/** Starts a partner whose agent is back at its shell again, which showing it never does. */
 	const relaunchExitedPartner = async (key: string) => {
-		const lookup = await backend.runtime.agentFacts({repo: repoName, key});
-		if (lookup.kind !== 'agent' || agentRuns(lookup.facts)) return;
 		await startSessions({...partnerStartTarget(key), relaunch: true});
-		// The viewer's attach ended with the session the relaunch replaced.
-		// Committed now so the show it queues is ahead of the focus.
+		// The viewer's attach ended with the session a relaunch replaced, this
+		// one or `pappardelle <name>`. Committed now so the show it queues is
+		// ahead of the focus.
 		if (selectedSpaceNameRef.current === key) flushSync(reshowSelected);
 	};
 
+	// Focus the Claude viewer pane (Enter or right arrow)
 	const handleFocusAgent = () => {
 		const target = selectedSpaceNow();
 		if (!layout || !target) return;
@@ -1884,7 +1883,8 @@ export default function App({
 				);
 			})
 			.then(async () => {
-				if (selectedSpaceNow()?.name === target.name) await focus();
+				if (selectedSpaceNow()?.name === target.name && !railInputBlockedNow())
+					await focus();
 			});
 	};
 

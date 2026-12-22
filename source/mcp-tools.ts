@@ -817,7 +817,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'config_check',
 		description:
-			"Whether Pappardelle's config loads: each config file (home, project, local) as present, missing or unreadable, the config's validation errors, and each file's unknownKeys, which Pappardelle ignores and are usually misspelled. Call it after editing a config file",
+			"Whether Pappardelle's config loads: each config file (home, project, local) as present, missing or unreadable, the config's validation errors, and each file's unknownKeys, which Pappardelle ignores: fix them, they are usually misspelled. Call it after editing a config file",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['config', 'check', '--json']}),

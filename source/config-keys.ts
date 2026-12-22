@@ -112,6 +112,7 @@ const partner = fields<PartnerAgentConfig>({
 			run: value,
 			every: value,
 			when: value,
+			ignore: value,
 		}),
 	),
 });

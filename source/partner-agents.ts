@@ -18,11 +18,11 @@ import {
 import {agentRulesFlags} from './companion-rules.ts';
 import {
 	mayBeElsewhere,
-	WHOLE_CONFIG,
 	type ConfigChecks,
 	type References,
-} from './config-validation.ts';
+} from './config-checks.ts';
 import {expandHome} from './expand-home.ts';
+import {isRecord} from './is-record.ts';
 import {pathExists} from './path-exists.ts';
 import {
 	validateAutomations,
@@ -140,10 +140,6 @@ export function attachedPartnerSessions(
 	);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isNonEmptyString(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
@@ -151,7 +147,7 @@ function isNonEmptyString(value: unknown): value is string {
 export function validatePartnerAgents(
 	value: unknown,
 	references: References,
-	checks: ConfigChecks = WHOLE_CONFIG,
+	checks: ConfigChecks,
 ): string[] {
 	if (value === undefined) return [];
 	if (!isRecord(value)) return ['agents: must be an object'];

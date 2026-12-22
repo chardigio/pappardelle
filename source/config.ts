@@ -44,11 +44,8 @@ import {
 	supportsSousChefPrompt,
 	type LaunchField,
 } from './config-launch-flags.ts';
-import {
-	configErrors,
-	WHOLE_CONFIG,
-	type ConfigChecks,
-} from './config-validation.ts';
+import {WHOLE_CONFIG, type ConfigChecks} from './config-checks.ts';
+import {configErrors} from './config-validation.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {
 	DEFAULT_STATUS_NOTIFICATIONS,
