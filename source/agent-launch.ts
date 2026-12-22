@@ -61,7 +61,6 @@ import {readStations} from './space-parents-sqlite.ts';
 import {spaceRole} from './space-role.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import type {StateDaos} from './state-daos.ts';
-import {stateDbPath} from './state-db.ts';
 import {parentOf} from './station.ts';
 import {
 	lastRunAgentProfile,
@@ -100,6 +99,8 @@ export type LaunchContext = {
 	mainRepoRoot(): string | undefined;
 	/** A space's stored worktree, or null when it has none or it is gone. */
 	worktreePath(key: string): Promise<string | null>;
+	/** The state database, which the agent's hook writes to. */
+	stateDb: string;
 };
 
 export type AgentLaunchDeps = LaunchContext & {
@@ -741,7 +742,7 @@ export async function prepareAgentLaunch(
 	const env = {
 		...sessionEnv(space.key, space.repo, deps.mainRepoRoot(), deps.backend),
 		...agentSessionEnv(profile.env, {
-			stateDb: stateDbPath(),
+			stateDb: deps.stateDb,
 			userHome: homedir(),
 		}),
 	};

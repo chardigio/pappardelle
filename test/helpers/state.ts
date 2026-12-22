@@ -3,7 +3,6 @@ import {fixedConfig} from './memory-config-source.ts';
 import os from 'node:os';
 import {isDeepStrictEqual} from '../../source/deep-equal.ts';
 import type {ClaudeSessionState} from '../../source/claude-status.ts';
-import {statusSocket} from '../../source/program-status-monitor.ts';
 import {
 	newSpaceIdentity,
 	worktreePathFor,
@@ -18,7 +17,8 @@ import {
 	stateDbPath,
 	statusSocketPath,
 } from '../../source/state-db.ts';
-import {initTmuxState} from '../../source/tmux.ts';
+import {INNER_SOCKET, readStateSettings} from '../../source/state-env.ts';
+import {tmuxSpaces, type TmuxSpaces} from '../../source/tmux.ts';
 import type {PappardelleConfig} from '../../source/config.ts';
 import type {Checkout} from '../../source/space-target.ts';
 import {sendHookEvent, serveTestHub} from './status-daemon.ts';
@@ -38,6 +38,8 @@ export type TestState = {
 	daos: StateDaos;
 	repo: string;
 	stateDir: string;
+	/** The inner server the spaces' names are on. */
+	innerSocket: string;
 };
 
 /**
@@ -54,7 +56,7 @@ export async function testState(
 		spaces?: string[];
 		clock?: () => Date;
 		home?: string;
-		env?: NodeJS.ProcessEnv;
+		innerSocket?: string;
 		mainRoot?: () => string;
 		/** Where to undo it, for state a whole file shares; the test's end by default. */
 		cleanup?: Cleanup;
@@ -66,10 +68,11 @@ export async function testState(
 		options.stateDir ?? fs.realpathSync(fs.mkdtempSync(stateDirPrefix()));
 	fs.mkdirSync(stateDir, {recursive: true});
 	serveTestHub(statusSocketPath(stateDir), cleanup);
+	const innerSocket = options.innerSocket ?? INNER_SOCKET;
 	const place = {
 		stateDir,
 		home: options.home,
-		env: options.env,
+		innerSocket,
 		mainRoot: options.mainRoot,
 	};
 	await prepareStateDb(place);
@@ -91,13 +94,13 @@ export async function testState(
 						repo,
 						key,
 					),
-					socket: statusSocket(options.env),
+					socket: innerSocket,
 				}),
 			),
 		);
 	}
 
-	return {daos, repo, stateDir};
+	return {daos, repo, stateDir, innerSocket};
 }
 
 /**
@@ -162,16 +165,39 @@ export async function writeClaudeStatus(
 	);
 }
 
-/** `testState`, also handed to tmux.ts for the functions that read stores. */
+/** `testState`, with what tmux.ts reads of its spaces. */
+export type TestTmuxState = TestState & {spaces: TmuxSpaces};
+
 export async function testTmuxState({
 	config = null,
 	...options
 }: Parameters<typeof testState>[0] & {
 	config?: PappardelleConfig | null;
-} = {}): Promise<TestState> {
+} = {}): Promise<TestTmuxState> {
 	const state = await testState(options);
-	initTmuxState(state.daos, fixedConfig(config), testCheckout(state.repo));
-	return state;
+	return {
+		...state,
+		spaces: tmuxSpaces({
+			daos: state.daos,
+			config: fixedConfig(config),
+			checkout: testCheckout(state.repo),
+			innerSocket: state.innerSocket,
+		}),
+	};
+}
+
+/** What tmux.ts reads of spaces when a test needs only their names. */
+export function spacesNamedBy(
+	spaceIdentities: Pick<SpaceIdentityDao, 'get' | 'list'>,
+	innerSocket = INNER_SOCKET,
+): TmuxSpaces {
+	const {dbPath} = readStateSettings(process.env);
+	return tmuxSpaces({
+		daos: {spaceIdentities, dbPath} as unknown as TmuxSpaces['daos'],
+		config: fixedConfig(),
+		checkout: testCheckout(),
+		innerSocket,
+	});
 }
 
 /**
@@ -189,7 +215,7 @@ export async function recordIdentities(
 				repo: state.repo,
 				key,
 				worktreePath: worktreePathFor(home, state.repo, key),
-				socket: statusSocket(),
+				socket: state.innerSocket,
 			}),
 		);
 	}
@@ -197,13 +223,13 @@ export async function recordIdentities(
 
 /**
  * `testTmuxState` for a test file whose spaces were opened by idow, for its
- * `beforeAll`: tmux.ts reads one set of stores for the whole file.
+ * `beforeAll`.
  */
 export async function testTmuxSpaces(
 	repo: string,
 	keys: readonly string[],
 	cleanup?: Cleanup,
-): Promise<TestState> {
+): Promise<TestTmuxState> {
 	const state = await testTmuxState({repo, cleanup});
 	await recordIdentities(state, keys);
 	return state;

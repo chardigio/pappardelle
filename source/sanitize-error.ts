@@ -44,7 +44,7 @@ function clip(text: string): string {
 	if (text.length <= MAX_CHARS) return text;
 	// Keep the tail — the most recent stderr lines are usually the load-bearing
 	// ones. Reserve one char for the leading ellipsis so total length is exactly
-	// MAX_CHARS (matches the convention in clip-error-text.ts).
+	// MAX_CHARS.
 	return '…' + text.slice(text.length - (MAX_CHARS - 1));
 }
 

@@ -64,7 +64,7 @@ import {
 	typeAnswerText,
 } from './agent-send.ts';
 import type {SpaceRef, TerminalBackend} from './backend-port.ts';
-import {createBackend, processBackendDeps} from './backends.ts';
+import {createBackend, processBackendDeps, type Settings} from './backends.ts';
 import {
 	SEND_LOCK_TIMEOUT_MS,
 	SendLockTimeout,
@@ -239,15 +239,11 @@ function defaultBranch(worktree: string): string | null {
 		: null;
 }
 
-const worktreeOf = async (key: string) =>
-	key === MAIN_WORKTREE_KEY ? null : getWorktreePath(key);
-
 /** What is inside a space on this machine. */
 async function approvalPolicy(
-	key: string,
+	worktree: string | null,
 	mainRoot: string,
 ): Promise<ApprovalPolicy> {
-	const worktree = await worktreeOf(key);
 	const claude = `claude-${userInfo().uid}`;
 	const tmuxTmpdir = process.env['TMUX_TMPDIR'];
 	return {
@@ -370,15 +366,20 @@ export async function defaultSuperviseDeps(
 	repository: Pick<ConfigRepository, 'current' | 'observe' | 'watch' | 'close'>,
 	checkout: Pick<Checkout, 'repoName' | 'mainRoot'>,
 	tracker: Pick<IssueTrackerProvider, 'getIssueLineage' | 'setIssueParent'>,
+	settings: Settings,
 ): Promise<SuperviseDeps> {
 	const {repoName, mainRoot} = checkout;
 	// Last good, so an invalid edit leaves the classifier and channels as they were.
 	const lastGood = () => repository.current().config;
+	const worktreeOf = async (key: string) =>
+		key === MAIN_WORKTREE_KEY ? null : getWorktreePath(spaceIdentities, key);
 	const now = () => new Date();
 	const backend = createBackend(
 		backendName,
 		await processBackendDeps(
 			{
+				registry,
+				spaceState,
 				spaceIdentities,
 				tuiMarker,
 				programStatus,
@@ -386,7 +387,7 @@ export async function defaultSuperviseDeps(
 				stateDir,
 				dbPath,
 			},
-			{supervised: true, config: repository, checkout},
+			{supervised: true, settings, config: repository, checkout},
 		),
 	);
 	const {runtime} = backend;
@@ -550,7 +551,7 @@ export async function defaultSuperviseDeps(
 				},
 			);
 		},
-		policy: async key => approvalPolicy(key, mainRoot),
+		policy: async key => approvalPolicy(await worktreeOf(key), mainRoot),
 		store: () => schedules,
 		holds: () => holds,
 		newHoldId,

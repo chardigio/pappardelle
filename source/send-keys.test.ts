@@ -9,16 +9,19 @@ import {pressInPane} from './tmux-send.ts';
 import type {SendTmuxRunner} from './tmux.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
 import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
-import {testTmuxSpaces} from '../test/helpers/state.ts';
+import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
-import {sendKeysToSpaceAgent} from '../test/helpers/send-via-tmux.ts';
+import {sendViaTmux} from '../test/helpers/send-via-tmux.ts';
 import {tmuxResult} from './tmux-result.ts';
 import {runProcessSync} from './subprocess.ts';
 
-// tmux.ts names a space's sessions from the stores, as idow recorded them.
 const stateTeardowns: Array<() => unknown> = [];
+let state: TestTmuxState;
+const {sendKeysToSpaceAgent} = sendViaTmux(() => state.spaces);
 beforeAll(async () => {
-	await testTmuxSpaces('repo', ['STA-1'], fn => stateTeardowns.push(fn));
+	state = await testTmuxSpaces('repo', ['STA-1'], fn =>
+		stateTeardowns.push(fn),
+	);
 });
 afterAll(async () => {
 	for (const step of stateTeardowns.reverse()) await step();

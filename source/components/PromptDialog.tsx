@@ -59,6 +59,7 @@ import {
 	cutAgentProfileName,
 	withAgentProfilePick,
 } from '../agent-profile-picker.ts';
+import {useTuiServices} from '../tui-services.tsx';
 import {ReadyWorkList, useReadyWork} from './ReadyWork.tsx';
 import {INPUT_INDEX, resolveSubmission} from './ready-picker.ts';
 import {promptDialogLayout} from './prompt-dialog-layout.ts';
@@ -110,6 +111,7 @@ export default function PromptDialog({
 	availableHeight,
 	hasPopup,
 }: Props) {
+	const services = useTuiServices();
 	const [prompt, setPrompt] = useState('');
 	// Both boxes are always on screen; this is purely which one has focus.
 	const [isPicking, setIsPicking] = useState(false);
@@ -410,6 +412,7 @@ export default function PromptDialog({
 				agentProfileSources(openedWith),
 			);
 			name = await pickAgentProfileInPopup(
+				services,
 				agentProfileRequest(
 					agentProfiles,
 					option.kind === 'profile'

@@ -11,23 +11,31 @@ import {
 	parseResumeWatchArgv,
 	watchResume,
 } from './resume-monitor.ts';
-import {DEFAULT_STATE_DIR, stateDbPath, statusSocketPath} from './state-db.ts';
+import {DEFAULT_STATE_DIR} from './state-db.ts';
+import {readStateSettings} from './state-env.ts';
 import {StatusClient} from './status-client.ts';
 
 // This entry runs once per agent launch and stays up for the life of each
 // agent pane, and once per companion pane for its resume records.
 
+const settings = readStateSettings(process.env);
+
 async function attach(args: string[]): Promise<number> {
 	const [repo, key, session, socket, monitorTokenFile] = args;
 	if (!repo || !key || !session) return 1;
-	const socketPath = statusSocketPath();
 	await createProgramStatusDao({
 		repo,
 		stateDir: DEFAULT_STATE_DIR,
-		socketPath,
-		statusClient: new StatusClient(socketPath),
-		dbPath: stateDbPath(),
-	}).attach(key, session, socket, undefined, monitorTokenFile);
+		socketPath: settings.statusSocket,
+		statusClient: new StatusClient(settings.statusSocket),
+		dbPath: settings.dbPath,
+	}).attach(
+		key,
+		session,
+		socket ?? settings.innerSocket,
+		undefined,
+		monitorTokenFile,
+	);
 	return 0;
 }
 
@@ -43,7 +51,7 @@ async function watch(args: string[]): Promise<number> {
 		JSON.parse(Buffer.from(pane, 'base64').toString('utf8')) as StatusPane,
 		daemonPublisher({dir, socketPath: statusSocket}),
 		traceDir || undefined,
-		resume && (await watchResume(resume)),
+		resume && (await watchResume(resume, settings)),
 	);
 	return 0;
 }
@@ -55,7 +63,7 @@ async function resumeWatch(args: string[]): Promise<number> {
 	const resume =
 		repo && key ? parseResumeWatchArgv(repo, key, resumeArgs) : undefined;
 	if (!resume) return 1;
-	monitorResumePane(await watchResume(resume), resume.panePid);
+	monitorResumePane(await watchResume(resume, settings), resume.panePid);
 	return 0;
 }
 
@@ -81,6 +89,7 @@ switch (command ?? '') {
 		process.exitCode = await runLaunchVerb(
 			command === 'prepare' ? 'prepare' : 'commit',
 			args,
+			settings,
 		);
 		break;
 	}

@@ -8,7 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {expect, afterAll, beforeEach} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {READ_WINDOW, tmuxRuntime} from './tmux-runtime.ts';
-import {idowIdentities} from '../test/helpers/state.ts';
+import {idowIdentities, spacesNamedBy} from '../test/helpers/state.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
 import type {OuterTmuxRunner} from './tmux.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
@@ -28,7 +28,7 @@ const on =
 
 const runner = on(inner);
 const runtime = tmuxRuntime({
-	identities: idowIdentities('itest', () => ['KEY-1']),
+	spaces: spacesNamedBy(idowIdentities('itest', () => ['KEY-1'])),
 	runners: {inner: runner, outer: on(viewer)},
 	place: OUTSIDE_TMUX,
 	status: readStatus(),

@@ -43,10 +43,6 @@ import {
 } from './rail-input.ts';
 import {
 	createLogger,
-	subscribeToErrors,
-	clearRecentErrors,
-	dismissRecentErrors,
-	getRecentErrors,
 	isErrorEntry,
 	setStderrTerminalPassthrough,
 	type LogEntry,
@@ -85,9 +81,9 @@ import {
 	closeShownPopups,
 	openPopup,
 	runCommandPopup,
-	setActivePopupHost,
 	type PopupHandlers,
 } from './popup/host.ts';
+import {viewIssue} from './popup/issue-viewer.ts';
 import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
 	routeSession,
@@ -99,7 +95,6 @@ import {
 	type PendingSession,
 } from './session-routing.ts';
 import {
-	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
 	SOUS_CHEF_NAME,
 	getMainEmoji,
@@ -223,7 +218,6 @@ import {
 	getWorktreePath,
 	lookUpWorktree,
 	getMainWorktreeInfo,
-	deleteQaSimulator,
 	runningAgentProfile,
 	spaceAgentName,
 	storeLaunchedAgentProfiles,
@@ -267,13 +261,13 @@ import {
 	partnerAgentRows,
 	recordPartnerIdentities,
 } from './partner-agents.ts';
-import {statusSocket} from './program-status-monitor.ts';
 import {
 	filterSpaces,
 	highlightedIndex,
 	searchKeyStep,
 	type RailSearch,
 } from './rail-search.ts';
+import {qaSimulatorCleanup} from './qa-simulator.ts';
 import {listOpenSpaces} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {forgetClosedSpace} from './space-cleanup.ts';
@@ -298,7 +292,6 @@ import {
 	highlightShellCommand,
 	parseHighlightAction,
 } from './highlight.ts';
-import {stateDbPath} from './state-db.ts';
 import {skillRoots, skillSnapshot} from './skill-completion.ts';
 import {startupTrace} from './startup-trace.ts';
 import type {SpaceData} from './types.ts';
@@ -388,7 +381,16 @@ export default function App({
 	updateCheckPromise,
 	statusReporter,
 }: AppProps) {
-	const {config: repository, checkout, providers, issues} = useTuiServices();
+	const services = useTuiServices();
+	const {
+		config: repository,
+		settings,
+		checkout,
+		providers,
+		issues,
+		errors,
+		popups,
+	} = services;
 	const {
 		registry,
 		claudeStatus,
@@ -408,7 +410,7 @@ export default function App({
 		(input: string, config: PappardelleConfig | null) => {
 			const key = resolveSpaceKey(
 				input,
-				config ? getTeamPrefix(config) : 'STA',
+				getTeamPrefix(config),
 				providers.tracker.name,
 				config ? getBeadsPrefixes(config, readBeadsIssuePrefix(mainRoot)) : [],
 			);
@@ -807,7 +809,7 @@ export default function App({
 			readStations: () => readStations(daos),
 			statusReader: () => workspaceStatuses.reader(),
 			async readWorktreePath(key) {
-				const found = await lookUpWorktree(key);
+				const found = await lookUpWorktree(daos.spaceIdentities, key);
 				// The refresh keeps the path it had for a worktree it can't read.
 				if (found.kind === 'unreadable') throw found.error;
 				return found.kind === 'found' ? found.path : null;
@@ -997,9 +999,9 @@ export default function App({
 
 	// Subscribe to error count for header badge
 	useEffect(() => {
-		const unsubscribe = subscribeToErrors(setRecentErrors);
+		const unsubscribe = errors.subscribe(setRecentErrors);
 		return unsubscribe;
-	}, []);
+	}, [errors]);
 
 	// Auto-clear pending session when the new space appears in the list
 	useEffect(() => {
@@ -1010,6 +1012,7 @@ export default function App({
 		}
 	}, [spaces, pendingSession]);
 
+	const simulators = useMemo(() => qaSimulatorCleanup(registry), [registry]);
 	const startupQueue = useMemo(() => new StartupQueue(2), []);
 	const attachmentTask = useMemo(() => new LatestTask(), []);
 	const viewSettleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -1028,16 +1031,9 @@ export default function App({
 	const shownSpaceRef = useRef<string | null>(null);
 
 	useEffect(() => {
-		setActivePopupHost(layout?.popup ?? null);
-		return () => {
-			setActivePopupHost(null);
-		};
-	}, [layout]);
-
-	useEffect(() => {
 		if (!layout) return;
 		const key = getSousChefKey(configMemo);
-		const dbPath = stateDbPath();
+		const {dbPath} = daos;
 		if (layout.bindGlobalKeys) {
 			void layout.bindGlobalKeys(
 				[
@@ -1102,7 +1098,7 @@ export default function App({
 				mode: 'focus',
 			}),
 		);
-	}, [layout, configMemo, repoName]);
+	}, [layout, configMemo, repoName, daos]);
 
 	// Not undone on unmount: quitting unmounts App, and a signal arriving during
 	// that teardown must still find a listener.
@@ -1113,10 +1109,10 @@ export default function App({
 
 		quitOnCtrlC(renderer, quit);
 		quitOnSignals(() => {
-			closeShownPopups();
+			closeShownPopups(popups);
 			quit();
 		});
-	}, [renderer, layout, statusReporter]);
+	}, [renderer, layout, statusReporter, popups]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
 	if (dialogRequest.current.zoomed !== railInputBlocked) {
@@ -1415,7 +1411,7 @@ export default function App({
 			const stored = () => storedLaunchOf(target.key, daos);
 			const viewerTitle = (load: ConfigLoad) =>
 				agentFrameTitle(
-					spaceAgentName(load, target.key, target.issueTitle),
+					spaceAgentName(spaceState, load, target.key, target.issueTitle),
 					target.label ?? target.key,
 				);
 			let started: ConfigLoad | undefined;
@@ -1451,7 +1447,9 @@ export default function App({
 							{
 								backend: backend.name,
 								mainRepoRoot: () => mainRoot,
-								worktreePath: getWorktreePath,
+								worktreePath: async key =>
+									getWorktreePath(daos.spaceIdentities, key),
+								stateDb: daos.dbPath,
 								states: spaceState,
 							},
 						),
@@ -1776,6 +1774,9 @@ export default function App({
 		void openIssueForKey(space.name, {
 			tracker: providers.tracker,
 			popupAvailable: backend.layout.popupAvailable(),
+			showIssue(issue) {
+				viewIssue(services, issue);
+			},
 		}).then(result => {
 			setHeaderWithTimeout(result.message, 3000);
 		});
@@ -2041,6 +2042,7 @@ export default function App({
 		if (kb.send_skill) {
 			if (!space || !configMemo) return;
 			const agentProfile = runningAgentProfile(
+				spaceState,
 				configMemo,
 				space.name,
 				space.trackerIssue?.title ?? space.linearIssue?.title,
@@ -2124,7 +2126,7 @@ export default function App({
 
 		popupBusy.current = true;
 		popupOpening.current = true;
-		void openPopup(spec, {
+		void openPopup(services, spec, {
 			...handlers,
 			onShown() {
 				popupOpening.current = false;
@@ -2148,6 +2150,7 @@ export default function App({
 		log.warn(warning);
 		if (!backend.layout.popupAvailable()) return;
 		openPopup(
+			services,
 			{kind: 'confirm', props: buildConfigFixConfirmContent(reason)},
 			{
 				closeBeforeConfirm: true,
@@ -2155,7 +2158,7 @@ export default function App({
 					const exitCode = await runConfigFix(
 						reason,
 						async command =>
-							runCommandPopup(command, {
+							runCommandPopup(popups, command, {
 								cwd: process.cwd(),
 								title: ' Fix pappardelle config ',
 							}),
@@ -2167,7 +2170,7 @@ export default function App({
 
 					const {layers} = await repository.refresh();
 					if (dismissResolvedDeprecationWarnings(layers)) {
-						dismissRecentErrors(entry => entry.message === warning);
+						errors.dismiss(entry => entry.message === warning);
 					}
 				},
 			},
@@ -2473,10 +2476,10 @@ export default function App({
 				case 'e': {
 					if (recentErrors.length > 0) {
 						showDialog(
-							{kind: 'errors', props: {errors: getRecentErrors()}},
+							{kind: 'errors', props: {errors: errors.current()}},
 							{
-								onClearErrors: clearRecentErrors,
-								subscribeErrors: subscribeToErrors,
+								onClearErrors: errors.clear,
+								subscribeErrors: errors.subscribe,
 							},
 							() => {
 								setShowErrorDialog(true);
@@ -2913,7 +2916,7 @@ export default function App({
 						},
 						async cleanup(key) {
 							await forgetClosedSpace(daos, repoName, key);
-							return deleteQaSimulator(key);
+							return simulators.delete(key);
 						},
 						onKillFailure: key =>
 							setHeaderWithTimeout(
@@ -2988,6 +2991,7 @@ export default function App({
 			registry,
 			daos,
 			killSessions,
+			simulators,
 			layout,
 			stationsForClose,
 			refuseClose,
@@ -3075,7 +3079,7 @@ export default function App({
 				},
 				raise: line => partnerLog.notice(line),
 				dismiss(line) {
-					dismissRecentErrors(entry => entry.message === line);
+					errors.dismiss(entry => entry.message === line);
 				},
 				added(key) {
 					if (selectedSpaceNameRef.current === key)
@@ -3092,7 +3096,7 @@ export default function App({
 			await recordPartnerIdentities(daos.spaceIdentities, config, {
 				repo: repoName,
 				mainRoot,
-				socket: statusSocket(process.env),
+				socket: settings.state.innerSocket,
 			});
 			await reconciler.reconcile(config);
 		};
@@ -3106,7 +3110,7 @@ export default function App({
 				}
 
 				case 'dismiss': {
-					dismissRecentErrors(entry => entry.message === event.line);
+					errors.dismiss(entry => entry.message === event.line);
 					break;
 				}
 
@@ -3152,7 +3156,16 @@ export default function App({
 			stopParents();
 			automations?.stop();
 		};
-	}, [repository, registry, daos, repoName, mainRoot, backend.runtime]);
+	}, [
+		repository,
+		settings,
+		registry,
+		daos,
+		errors,
+		repoName,
+		mainRoot,
+		backend.runtime,
+	]);
 
 	const deleteSpace = useCallback(
 		async (space: SpaceData): Promise<boolean> =>
@@ -3296,7 +3309,7 @@ export default function App({
 			// Transcript reads yield to input; unchanged files reuse cached recaps.
 			const entries: Array<{key: string; patch: RailStatusPatch}> = [];
 			for (const [name, rail] of lookup) {
-				const worktreePath = await getWorktreePath(name);
+				const worktreePath = await getWorktreePath(daos.spaceIdentities, name);
 				const state = spaceState.read(name);
 				const {kind} = resolveSpaceAgentKind(name, state, configMemo);
 				const transcript = await findSpaceTranscript({
@@ -3399,7 +3412,7 @@ export default function App({
 
 		const config = load.kind === 'valid' ? load.config : null;
 
-		const teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
+		const teamPrefix = getTeamPrefix(config);
 		const normalizedIssueKey = inputIsIssueKey
 			? input.trim()
 			: normalizeIssueIdentifier(
@@ -4023,7 +4036,7 @@ export default function App({
 					errors={recentErrors}
 					onClose={() => setShowErrorDialog(false)}
 					onClear={() => {
-						clearRecentErrors();
+						errors.clear();
 						setShowErrorDialog(false);
 					}}
 				/>

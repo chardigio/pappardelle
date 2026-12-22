@@ -105,7 +105,7 @@ A terminal backend runs each space's agent, companion and splits, and shows them
 
 - `source/backend.ts` holds the names (`BACKEND_NAMES`) and picks one from the config and `PAPPARDELLE_BACKEND`
 - `source/backend-port.ts` holds the types everything above the backends uses. Code above the port never names a session, pane id, terminal address or host env var, and every outcome is a closed union where `unavailable` means the backend could not be asked, never that the thing is absent
-- `source/backends.ts` is the only place a name becomes adapters (`createBackend`, `railToolsFor`), and `processBackendDeps` the only place the host env is read for them (`readBackendEnv`)
+- `source/backends.ts` is the only place a name becomes adapters (`createBackend`, `railToolsFor`), and the only place the host env is read for them (`readBackendEnv`). Each process reads it once, with where its state is, into the `Settings` it hands on (`readSettings`)
 
 A `TerminalBackend` has three parts:
 

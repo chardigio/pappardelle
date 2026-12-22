@@ -73,7 +73,7 @@ export async function renderTui(
 		ready = Promise.resolve(),
 	}: {
 		renderer?: CliRendererConfig;
-		/** Given to every component under the root; a popup that reads none passes none. */
+		/** Given to every component under the root. */
 		services?: TuiServices;
 		onFailedViewClose?: (renderer: CliRenderer) => void;
 		ready?: Promise<void>;

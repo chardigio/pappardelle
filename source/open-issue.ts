@@ -1,14 +1,15 @@
-import type {IssueTrackerProvider} from './providers/types.ts';
+import type {IssuePopup, IssueTrackerProvider} from './providers/types.ts';
 import {startDetached} from './subprocess.ts';
 
 /** The slice of the provider this needs, so callers can stub it in tests. */
 type OpenableTracker = Pick<IssueTrackerProvider, 'buildIssueUrl'> &
-	Partial<Pick<IssueTrackerProvider, 'openIssue'>>;
+	Partial<Pick<IssueTrackerProvider, 'issuePopup'>>;
 
 export interface OpenIssueDeps {
 	/** Whether the layout can show a popup over the rail, as the backend says. */
 	popupAvailable: boolean;
 	tracker: OpenableTracker;
+	showIssue: (issue: IssuePopup) => void;
 	openUrl?: (url: string) => void;
 }
 
@@ -33,10 +34,10 @@ export async function openIssueForKey(
 	const openUrl = deps.openUrl ?? launchBrowser;
 
 	try {
-		if (tracker.openIssue) {
+		if (tracker.issuePopup) {
 			if (!deps.popupAvailable)
 				return {ok: false, message: 'Cannot show issue outside tmux'};
-			tracker.openIssue(issueKey);
+			deps.showIssue(tracker.issuePopup(issueKey));
 			return {ok: true, message: `Showing ${issueKey}`};
 		}
 

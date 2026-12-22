@@ -12,7 +12,7 @@ import type {ProgramStatusDao} from '../../source/program-status-monitor.ts';
 import type {SpaceIdentityDao} from '../../source/space-identity.ts';
 import type {OuterTmuxRunner} from '../../source/tmux.ts';
 import {memoryRelays} from './memory-relays.ts';
-import {idowIdentities} from './state.ts';
+import {idowIdentities, spacesNamedBy} from './state.ts';
 import {innerServerOver} from './tmux-command-list.ts';
 import {OUTSIDE_TMUX, readStatus} from './tmux-status.ts';
 import {unreachable} from './unreachable.ts';
@@ -63,7 +63,7 @@ export function superviseDeps(
 		}),
 		// The agent's screen is read through the runtime, over the same tmux.
 		runtime: tmuxRuntime({
-			identities,
+			spaces: spacesNamedBy(identities),
 			runners: {
 				inner: innerServerOver(runner),
 				outer: () => unreachable('supervise never reaches the default server'),

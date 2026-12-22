@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testState} from '../test/helpers/state.ts';
-import {processBackendDeps, readBackendEnv} from './backends.ts';
+import {processBackendDeps, readBackendEnv, readSettings} from './backends.ts';
 
 async function sockets(env: NodeJS.ProcessEnv) {
 	const {core, herdr} = await readBackendEnv(env);
@@ -36,6 +36,7 @@ test('a supervised backend never ends a tmux server or session, on any server it
 	const {daos} = await testState();
 	const {tmux} = await processBackendDeps(daos, {
 		supervised: true,
+		settings: await readSettings({}),
 		config: fixedConfig(),
 		checkout: {repoName: 'repo'},
 	});

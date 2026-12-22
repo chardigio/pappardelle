@@ -64,11 +64,17 @@ export const REX_LOCK_TIMEOUT_MS = 3 * REX_CALL_TIMEOUT_MS;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const WORKER_IDLE_MS = 60_000;
 
-const realClients = new WeakSet<RexClient>();
+/** The state database each client of a real Rex server was given. */
+const realClients = new WeakMap<RexClient, string>();
 
 /** Whether `client` talks to a real Rex server (as opposed to an in-memory test fake). */
 export function isRealRexClient(client: RexClient): boolean {
 	return realClients.has(client);
+}
+
+/** The database that remembers each repo's session, or undefined for an in-memory test fake. */
+export function rexStateDb(client: RexClient): string | undefined {
+	return realClients.get(client);
 }
 
 /**
@@ -83,6 +89,7 @@ export type RexCliOptions = {
 	/** Explicit Rex server endpoint or host label, e.g. `unix:///tmp/rex.sock`. */
 	server: string | null;
 	env: NodeJS.ProcessEnv;
+	stateDb: string;
 };
 
 /**
@@ -612,6 +619,6 @@ export function rexCliClient(options: RexCliOptions): RexClient {
 			};
 		},
 	};
-	realClients.add(client);
+	realClients.set(client, options.stateDb);
 	return client;
 }

@@ -30,7 +30,6 @@ import {
 	DEFAULT_RESOLVED_AGENT_PROFILE,
 	type ResolvedAgentProfile,
 } from '../source/config.ts';
-import {statusSocket} from '../source/program-status-monitor.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
 import {forgetClosedSpace} from '../source/space-cleanup.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -38,12 +37,10 @@ import {prepareStateDb} from '../source/state-prepare.ts';
 import {resumeDir} from '../source/resume-launch.ts';
 import {buildResumeReport} from '../source/program-resume.ts';
 import {
-	agentStartPolicy,
-	companionStartPolicy,
 	ensureAgentSession,
 	ensureCompanionSession,
-	initTmuxState,
 	socketTmuxRunner,
+	tmuxSpaces,
 } from '../source/tmux.ts';
 import {tmuxCompanionPanes} from '../source/tmux-companion-panes.ts';
 import {
@@ -56,6 +53,11 @@ import {
 	untilSeen,
 } from './program-status-harness.ts';
 import {execFileSync, spawnSync} from 'node:child_process';
+import {
+	agentStartPolicy,
+	companionStartPolicy,
+} from '../test/helpers/tmux-attach.ts';
+import {readStateSettings} from '../source/state-env.ts';
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
@@ -70,13 +72,14 @@ try {
 	const repo = checkout.repoName;
 	await prepareStateDb({stateDir: harness.stateDir});
 	const daos = createStateDaos({repo, stateDir: harness.stateDir});
-	initTmuxState(
+	const spaces = tmuxSpaces({
 		daos,
-		await openConfig(
+		config: await openConfig(
 			fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 		),
 		checkout,
-	);
+		innerSocket: harness.socket,
+	});
 	const key = 'qa-resume';
 	const sessions = sessionNamesFor(key, repo);
 	await daos.spaceIdentities.record(
@@ -84,7 +87,7 @@ try {
 			repo,
 			key,
 			worktreePath: worktree,
-			socket: statusSocket(),
+			socket: harness.socket,
 		}),
 	);
 	await daos.registry.add(key);
@@ -140,14 +143,15 @@ try {
 	const space = {repo, key};
 	const inner = socketTmuxRunner(harness.socket);
 	const panes = tmuxCompanionPanes({
-		identities: daos.spaceIdentities,
+		spaces,
 		run: inner,
 	});
 	const startAgent = async (command: string) =>
 		ensuredRunning(
 			await ensureAgentSession(
+				spaces,
 				key,
-				agentStartPolicy(key, {
+				agentStartPolicy(spaces, key, {
 					worktreePath: worktree,
 					skipPermissions: false,
 					profile: profile(command),
@@ -157,8 +161,9 @@ try {
 	const startCompanion = async (command: string) =>
 		ensuredRunning(
 			await ensureCompanionSession(
+				spaces,
 				key,
-				companionStartPolicy(key, {worktreePath: worktree, command}),
+				companionStartPolicy(spaces, key, {worktreePath: worktree, command}),
 			),
 		);
 
@@ -242,7 +247,7 @@ try {
 	// `restart --hard` ends the server; the records outlive it.
 	assert.equal(
 		await hardRestart(true, {
-			...(await defaultRestartCommandDeps()),
+			...(await defaultRestartCommandDeps(readStateSettings(process.env))),
 			tmux: inner,
 			innerTmux: inner,
 			knownRepos: async () => [],

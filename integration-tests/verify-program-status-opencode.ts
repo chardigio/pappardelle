@@ -70,7 +70,7 @@ try {
 		shellStartup,
 		'-i',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	await harness.mount(repo, key, session);
 	const args = [agent, '--standalone', '--prompt', task];
 	console.log(`Fixture ${harness.root}; ${agent} ${version}`);

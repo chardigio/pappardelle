@@ -49,6 +49,7 @@ test('appends rather than assigns, so user-configured features survive', () => {
 test('the inner-socket call keeps the -L flag', async () => {
 	const calls: string[][] = [];
 	await enableInnerSynchronizedOutput(
+		'pappardelle_inner',
 		answering(async args => {
 			calls.push(args);
 			return '';
@@ -65,7 +66,7 @@ test('a failing tmux never breaks layout setup', async () => {
 	// nicety; an old tmux that rejects the option must not cost the user their
 	// panes.
 	expect(
-		await enableInnerSynchronizedOutput(async () => {
+		await enableInnerSynchronizedOutput('pappardelle_inner', async () => {
 			throw new Error('tmux not found');
 		}),
 	).toBeUndefined();
@@ -127,7 +128,7 @@ test('setupPappardellLayout enables synchronized output on both sockets', () => 
 	);
 	for (const call of [
 		'...synchronizedOutputArgs()',
-		'enableInnerSynchronizedOutput()',
+		'enableInnerSynchronizedOutput(viewer.spaces.innerSocket)',
 	])
 		expect(layoutBody.indexOf(call)).not.toBe(-1);
 });

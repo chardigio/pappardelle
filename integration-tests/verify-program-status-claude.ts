@@ -172,7 +172,7 @@ try {
 		'/bin/bash',
 		'-l',
 	]);
-	await harness.programStatus(repo).attach(key, session);
+	await harness.programStatus(repo).attach(key, session, harness.socket);
 	await harness.mount(repo, key, session);
 	await launch();
 	await turn(

@@ -12,6 +12,7 @@ import {
 	testState,
 	testTmuxState,
 	TEST_REPO,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -20,11 +21,11 @@ import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {REAL_TMUX_TIMEOUT_MS} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from './backend-port.ts';
-import {createBackend, readBackendEnv, type BackendDeps} from './backends.ts';
+import {createBackend, readSettings, type BackendDeps} from './backends.ts';
 import {runStatusTmux} from './program-status-monitor.ts';
 import {
-	defaultInnerTmuxRunner,
 	defaultOuterTmuxRunner,
+	innerTmuxRunner,
 	type AsyncTmuxRunner,
 } from './tmux.ts';
 import {tmuxRuntime} from './tmux-runtime.ts';
@@ -36,8 +37,8 @@ const missingTmux: AsyncTmuxRunner = async () => tmuxResult(NOT_FOUND);
 async function tmuxHarness() {
 	const root = tempDir('tmux-runtime-');
 	const socket = path.join(root, 's');
-	setTestEnv('PAPPARDELLE_TMUX_SOCKET', socket);
-	const state = await testTmuxState({repo: TEST_REPO});
+	const state = await testTmuxState({repo: TEST_REPO, innerSocket: socket});
+	const inner = innerTmuxRunner(socket);
 	// The panes' monitors write to the state and start a status daemon of
 	// their own when the state's goes, so they end first. kill-server returns
 	// before they have.
@@ -51,9 +52,9 @@ async function tmuxHarness() {
 		tmux: Omit<BackendDeps['tmux'], 'status'>,
 		env: NodeJS.ProcessEnv = {},
 	): Promise<BackendDeps> => ({
-		env: await readBackendEnv({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
+		settings: await readSettings({PAPPARDELLE_TMUX_SOCKET: socket, ...env}),
 		checkout: {repoName: state.repo},
-		identities: state.daos.spaceIdentities,
+		spaces: state.spaces,
 		tmux: {
 			...tmux,
 			status: {
@@ -83,7 +84,7 @@ async function tmuxHarness() {
 		runtime: createBackend(
 			'tmux',
 			await deps({
-				inner: defaultInnerTmuxRunner,
+				inner,
 				outer: defaultOuterTmuxRunner,
 			}),
 		).runtime,
@@ -108,11 +109,11 @@ async function tmuxHarness() {
 				`=${lookup.identity.tmux.agentSession}:`,
 				'#{pane_id}',
 			];
-			const pane = tmuxStdout(read, defaultInnerTmuxRunner(read)).trim();
+			const pane = tmuxStdout(read, inner(read)).trim();
 			return createBackend(
 				'tmux',
 				await deps(
-					{inner: defaultInnerTmuxRunner, outer: defaultOuterTmuxRunner},
+					{inner, outer: defaultOuterTmuxRunner},
 					{TMUX: `${socket},1,0`, TMUX_PANE: pane},
 				),
 			).runtime;
@@ -144,7 +145,7 @@ test("inside a space's agent, companion or still-unrenamed claude session, the c
 	const {agentSession, companionSession} = lookup.identity.tmux;
 	const inSession = (session: string) =>
 		tmuxRuntime({
-			identities: state.daos.spaceIdentities,
+			spaces: spacesNamedBy(state.daos.spaceIdentities),
 			runners: {
 				inner: args =>
 					args[0] === 'display-message' && args[3] === '%7'

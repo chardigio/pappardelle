@@ -6,7 +6,11 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import type {TerminalBackend} from '../source/backend-port.ts';
 import {clearRecentErrors} from '../source/logger.ts';
 import {StatusReporter} from '../source/status-report.ts';
@@ -17,7 +21,6 @@ import {
 } from '../source/space-target.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
-import {initTmuxState} from '../source/tmux.ts';
 import {
 	TuiServicesProvider,
 	type TuiServices,
@@ -81,6 +84,7 @@ async function mount({
 	const backend = createBackend(
 		'tmux',
 		await processBackendDeps(daos!, {
+			settings: await readSettings(process.env),
 			config: services!.config,
 			checkout: checkout!,
 		}),
@@ -137,7 +141,6 @@ try {
 	await prepareStateDb({stateDir});
 	daos = createStateDaos({repo, stateDir});
 	services = await fileTuiServices(daos.spaceState, checkout);
-	initTmuxState(daos, services.config, checkout);
 	const {tracker, vcs} = services.providers;
 	tracker.getIssue = async key => issues.get(key) ?? null;
 	tracker.getIssueCached = key => issues.get(key) ?? null;

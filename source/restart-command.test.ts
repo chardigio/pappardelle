@@ -89,6 +89,7 @@ async function harness(
 	h.deps = {
 		tmux,
 		innerTmux,
+		innerSocket: 'pappardelle_inner',
 		repoStateRoot,
 		knownRepos: async () => options.repos ?? [],
 		tuiMarker,

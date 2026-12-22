@@ -3,6 +3,8 @@ import path from 'node:path';
 import {test, expect} from 'bun:test';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
+import {memoryTuiServices} from '../../test/helpers/tui-services.ts';
+import {TuiServicesProvider} from '../tui-services.tsx';
 import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {teardown} from '../../test/helpers/teardown.ts';
 import {plainTracker} from '../../test/helpers/trackers.ts';
@@ -42,15 +44,19 @@ async function dialogFrame(
 	}
 
 	const view = await render(
-		React.createElement(PromptDialog, {
-			snapshot: repository.current(),
-			tracker: {...plainTracker, name: tracker},
-			checkout: {repoName: 'repo', repoRoot: root, mainRoot: root},
-			onSubmit() {},
-			onCancel() {},
-			availableWidth: 100,
-			hasPopup: false,
-		}),
+		React.createElement(
+			TuiServicesProvider,
+			{services: memoryTuiServices()},
+			React.createElement(PromptDialog, {
+				snapshot: repository.current(),
+				tracker: {...plainTracker, name: tracker},
+				checkout: {repoName: 'repo', repoRoot: root, mainRoot: root},
+				onSubmit() {},
+				onCancel() {},
+				availableWidth: 100,
+				hasPopup: false,
+			}),
+		),
 	);
 	teardown(async () => view.unmount());
 	const line = () =>

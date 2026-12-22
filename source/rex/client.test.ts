@@ -46,7 +46,11 @@ test("a rex run's stderr decides what failed", () => {
 });
 
 const noRex = () =>
-	rexCliClient({server: null, env: {...process.env, PATH: '/nonexistent'}});
+	rexCliClient({
+		stateDb: '/unused/state.db',
+		server: null,
+		env: {...process.env, PATH: '/nonexistent'},
+	});
 
 test('a call with no rex installed fails as rex_missing', async () => {
 	const result = await noRex().call('session.list');
@@ -74,6 +78,7 @@ test('a call the gone worker cannot take failed as a closed connection', async (
 	writeFileSync(rex, '#!/bin/sh\nread -r _\nexec 0<&-\nsleep 3\n');
 	chmodSync(rex, 0o755);
 	const client = rexCliClient({
+		stateDb: '/unused/state.db',
 		server: null,
 		env: {...process.env, PATH: `${bin}:/usr/bin:/bin`},
 	});
@@ -95,6 +100,7 @@ test('a worker that closed its stdin fails what it was sent and what it cannot t
 	);
 	chmodSync(rex, 0o755);
 	const client = rexCliClient({
+		stateDb: '/unused/state.db',
 		server: null,
 		env: {...process.env, PATH: `${bin}:/usr/bin:/bin`},
 	});

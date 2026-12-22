@@ -12,7 +12,7 @@ import type {
 	TmuxSessions,
 	Unavailable,
 } from './backend-port.ts';
-import {createBackend, processBackendDeps} from './backends.ts';
+import {createBackend, processBackendDeps, type Settings} from './backends.ts';
 import {SPACE_HELP, SPACE_USAGE} from './cli-args.ts';
 import {
 	checkAgentProfile,
@@ -718,6 +718,7 @@ function namedRepo(
 }
 
 export function defaultSpaceCommandDeps(options: {
+	settings: Settings;
 	/** The repo to answer for, in place of the one the checkout names. */
 	repo?: string;
 	resolveKey: (raw: string) => Promise<string>;
@@ -728,10 +729,11 @@ export function defaultSpaceCommandDeps(options: {
 	checkout: CheckoutLookup;
 	env: NodeJS.ProcessEnv;
 }): SpaceCommandDeps {
-	const {repo, resolveKey, backendName, config, checkout, env} = options;
+	const {settings, repo, resolveKey, backendName, config, checkout, env} =
+		options;
 	const mainRoot =
 		checkout.kind === 'not-in-a-repo' ? undefined : mainRootOf(checkout);
-	const daos = stateDaosByRepo();
+	const daos = stateDaosByRepo({settings: settings.state});
 	const backends = new Map<string, Promise<SpaceBackend>>();
 	let load: Promise<ConfigLoad> | undefined;
 	return {
@@ -756,6 +758,7 @@ export function defaultSpaceCommandDeps(options: {
 				createBackend(
 					await backendName(),
 					await processBackendDeps(daos(forRepo), {
+						settings,
 						config: await config(),
 						checkout: {repoName: forRepo, mainRoot},
 					}),

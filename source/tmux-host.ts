@@ -57,7 +57,10 @@ import {
 	watchStatusResync,
 	watchTerminalFocus,
 	type AsyncTmuxRunner,
+	tmuxViewer,
 	type PaneLayout,
+	type TmuxSpaces,
+	type TmuxViewer,
 } from './tmux.ts';
 import type {TmuxPlace} from './tmux-runtime.ts';
 import {
@@ -84,6 +87,7 @@ import {tmuxArgv} from './tmux-argv.ts';
 const log = createLogger('tmux-host');
 
 export type TmuxHostDeps = {
+	spaces: TmuxSpaces;
 	/** The tmux server and pane this process runs in. */
 	place: TmuxPlace;
 	/** The rail's ready marker, which says whether a TUI still runs in its session. */
@@ -92,6 +96,7 @@ export type TmuxHostDeps = {
 };
 
 export type TmuxSessionDeps = {
+	viewer: TmuxViewer;
 	repo: string;
 	closeLayout: CloseLayoutDeps;
 	/** What a rerun after an install needs besides closing the layout. */
@@ -188,6 +193,7 @@ function waitForKey(): void {
 
 export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 	const {place} = deps;
+	const viewer = tmuxViewer(deps.spaces);
 	return {
 		async enter(launch) {
 			// Checked before the session is made, where the message stays on
@@ -211,8 +217,8 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 			enableTmuxControlClients();
 			// The viewer frames start with the layout, and their command line
 			// says whether the terminal reads image files.
-			await prepareCompanionGraphics();
-			const layout = await setupPappardellLayout(inputs);
+			await prepareCompanionGraphics(viewer);
+			const layout = await setupPappardellLayout(viewer, inputs);
 			void removeStaleParking();
 			if (!layout) {
 				return {
@@ -228,6 +234,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 			return {
 				kind: 'ready',
 				layout: tmuxLayoutSession(layout, {
+					viewer,
 					repo: deps.repo,
 					closeLayout: {
 						currentSession: () =>
@@ -236,7 +243,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 								: null,
 						killSession,
 						layoutTmux: defaultOuterTmuxRunner,
-						splitPanes: companionSplitPaneIds,
+						splitPanes: () => companionSplitPaneIds(viewer),
 						parkingSession,
 					},
 					relaunch: {
@@ -261,7 +268,9 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 			return place.socket ? TUI_TMUX_DEPTH : 0;
 		},
 
-		dropDraggedWidths,
+		dropDraggedWidths() {
+			dropDraggedWidths(viewer);
+		},
 
 		companionWidth: {kind: 'adjustable'},
 	};
@@ -272,6 +281,7 @@ export function tmuxLayoutSession(
 	initial: PaneLayout,
 	deps: TmuxSessionDeps,
 ): LayoutSession {
+	const {viewer} = deps;
 	let layout = initial;
 	let shownKey: string | null = null;
 	const paneOf = (role: PaneRole): string =>
@@ -304,7 +314,7 @@ export function tmuxLayoutSession(
 
 		async show(space, request) {
 			shownKey = space.key;
-			return showInViewers(layout, space.key, {
+			return showInViewers(viewer, layout, space.key, {
 				signal: request.signal,
 				run: deps.run,
 				title: request.label ?? space.key,
@@ -314,13 +324,13 @@ export function tmuxLayoutSession(
 		},
 
 		forget(space) {
-			forgetViewedSpace(space.key);
+			forgetViewedSpace(viewer, space.key);
 		},
 
 		async syncSplits(space): Promise<SyncOutcome> {
 			if (!layout.companionViewerPaneId) return {kind: 'no-pane'};
 			try {
-				const synced = await syncCompanionSplits(layout, space.key, {
+				const synced = await syncCompanionSplits(viewer, layout, space.key, {
 					run: deps.run,
 				});
 				return {kind: synced};
@@ -334,7 +344,7 @@ export function tmuxLayoutSession(
 		},
 
 		async closeSplits() {
-			await closeCompanionSplitPanes(deps.run);
+			await closeCompanionSplitPanes(viewer, deps.run);
 			return {kind: 'done'};
 		},
 
@@ -344,28 +354,29 @@ export function tmuxLayoutSession(
 		},
 
 		async showMessage(role, message) {
-			await displayMessageInPaneAsync(paneOf(role), message, deps.run);
+			await displayMessageInPaneAsync(viewer, paneOf(role), message, deps.run);
 			return {kind: 'done'};
 		},
 
 		async reconcile(zoomed, inputs): Promise<ReconcileOutcome> {
-			setSpaceCompanionWidth(spaceWidth(inputs));
+			setSpaceCompanionWidth(viewer, spaceWidth(inputs));
 			try {
 				const previous = layout;
 				const reconciled = await reconcilePaneLayout(
+					viewer,
 					layout,
 					zoomed,
 					deps.run,
 					inputs,
 				);
 				if (reconciled.layout === layout) {
-					const viewing = getCurrentlyViewingSpace();
-					if (!zoomed && takePendingSplitSync() && viewing)
-						await syncCompanionSplits(layout, viewing, {run: deps.run});
+					const viewing = getCurrentlyViewingSpace(viewer);
+					if (!zoomed && takePendingSplitSync(viewer) && viewing)
+						await syncCompanionSplits(viewer, layout, viewing, {run: deps.run});
 				} else {
 					layout = reconciled.layout;
 					// The new viewers show the space again, splits included.
-					takePendingSplitSync();
+					takePendingSplitSync(viewer);
 				}
 
 				const companionColumns = companionColumnWidth(
@@ -397,11 +408,11 @@ export function tmuxLayoutSession(
 				events.resync();
 				events.relayout?.();
 			});
-			setSpaceCompanionDragHandler(events.drag ?? null);
+			setSpaceCompanionDragHandler(viewer, events.drag ?? null);
 			return () => {
 				stopFocus();
 				stopResync();
-				setSpaceCompanionDragHandler(null);
+				setSpaceCompanionDragHandler(viewer, null);
 			};
 		},
 

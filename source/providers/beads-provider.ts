@@ -13,12 +13,12 @@ import {
 	succeeded,
 	type ProcessOutcome,
 } from '../subprocess.ts';
-import {viewIssue} from '../popup/issue-viewer.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
+	IssuePopup,
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
@@ -208,13 +208,6 @@ export function beadsLineage(
 		kind: issueType === EPIC_ISSUE_TYPE ? 'epic' : 'issue',
 		parent: stringField(raw, 'parent') || null,
 	};
-}
-
-export function buildIssuePopupArgv(
-	mainRoot: string,
-	issueKey: string,
-): string[] {
-	return ['bd', '-C', mainRoot, 'show', `--id=${issueKey}`, '--long'];
 }
 
 export type CliExecutor = (
@@ -498,7 +491,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 
 	/**
 	 * Beads issues are local — there is nothing to open in a browser. The rail's
-	 * `o` key goes through `openIssue()` instead; this stays empty so any caller
+	 * `o` key goes through `issuePopup()` instead; this stays empty so any caller
 	 * that still reaches for a URL degrades to "no link" rather than launching a
 	 * browser at a bogus address.
 	 */
@@ -506,8 +499,18 @@ export class BeadsProvider implements IssueTrackerProvider {
 		return '';
 	}
 
-	openIssue(issueKey: string): void {
-		viewIssue(buildIssuePopupArgv(this.resolveCwd(), issueKey), issueKey);
+	issuePopup(issueKey: string): IssuePopup {
+		return {
+			argv: [
+				'bd',
+				'-C',
+				this.resolveCwd(),
+				'show',
+				`--id=${issueKey}`,
+				'--long',
+			],
+			title: issueKey,
+		};
 	}
 
 	async searchAssignedIssues(

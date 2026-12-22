@@ -20,13 +20,12 @@ import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {
 	testState,
 	testTmuxState,
-	type TestState,
+	spacesNamedBy,
+	type TestTmuxState,
 } from '../test/helpers/state.ts';
 
-// tmux.ts names a space's sessions from the stores, as idow names them when
-// it opens a space.
 const stateTeardowns: Array<() => unknown> = [];
-let derived: TestState;
+let derived: TestTmuxState;
 beforeAll(async () => {
 	derived = await testTmuxState({
 		cleanup: fn => stateTeardowns.push(fn),
@@ -177,7 +176,7 @@ function fakeTmux(
 	};
 
 	const companionPanes: CompanionPanes = tmuxCompanionPanes({
-		identities: derived.daos.spaceIdentities,
+		spaces: derived.spaces,
 		run: runner,
 	});
 	return {runner, calls, panes, splits, companionPanes};
@@ -249,7 +248,7 @@ test('a split made after one with a later order still comes after it', async () 
 test('a restart tmux never answered is unavailable, not a failed command', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
 	const panes = tmuxCompanionPanes({
-		identities: derived.daos.spaceIdentities,
+		spaces: derived.spaces,
 		// A tmux stopped at its timeout exits with no status.
 		run: async args =>
 			args.includes('respawn-pane')
@@ -279,7 +278,7 @@ test('a restart tmux never answered is unavailable, not a failed command', async
 test('a listing tmux never answered is unavailable, not a space without a companion', async () => {
 	const tmux = fakeTmux([{id: '%1', name: 'main'}]);
 	const panes = tmuxCompanionPanes({
-		identities: derived.daos.spaceIdentities,
+		spaces: derived.spaces,
 		run: async args =>
 			args.includes('list-sessions')
 				? {
@@ -543,7 +542,7 @@ test('the companion verbs target the companion session stored for the space', as
 					: '',
 	});
 	const panes = tmuxCompanionPanes({
-		identities: stored.daos.spaceIdentities,
+		spaces: spacesNamedBy(stored.daos.spaceIdentities),
 		run: runner,
 	});
 	const listed = await listCompanion(panes, SPACE);

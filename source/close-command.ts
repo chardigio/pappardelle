@@ -26,7 +26,8 @@ import type {SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import {MAIN_WORKTREE_KEY, tearDownSpace} from './space-utils.ts';
 import {childrenOf} from './station.ts';
-import {deleteQaSimulator, getWorktreePath} from './tmux.ts';
+import {qaSimulatorCleanup} from './qa-simulator.ts';
+import {getWorktreePath} from './tmux.ts';
 import type {IssueReads} from './tracker.ts';
 
 // `pappardelle close <space>`: the CLI twin of pressing x in the TUI, for
@@ -224,10 +225,11 @@ export function defaultCloseCommandDeps(
 	checkout: Checkout,
 ): CloseCommandDeps {
 	const repo = checkout.repoName;
+	const simulators = qaSimulatorCleanup(daos.registry);
 	return {
 		registry: daos.registry,
 		getIssue: async key => issues.getIssue(key),
-		worktreePath: getWorktreePath,
+		worktreePath: async key => getWorktreePath(daos.spaceIdentities, key),
 		async runHooks(space) {
 			return runCloseHooks(space, closeHooksDeps(config, checkout));
 		},
@@ -236,7 +238,7 @@ export function defaultCloseCommandDeps(
 		},
 		async cleanup(key) {
 			await forgetClosedSpace(daos, repo, key);
-			return deleteQaSimulator(key);
+			return simulators.delete(key);
 		},
 		liveSpaces: async () => runtime.liveSpaces(repo),
 		async isPartnerAgent(key) {

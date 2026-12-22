@@ -5,14 +5,17 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {closeStateDb, stateDbPath} from '../source/state-db.ts';
-import {initTmuxState} from '../source/tmux.ts';
 import {
 	TuiServicesProvider,
 	type TuiServices,
@@ -59,7 +62,6 @@ try {
 	await prepareStateDb({stateDir});
 	const daos = createStateDaos({repo, stateDir});
 	services = await fileTuiServices(daos.spaceState, checkout);
-	initTmuxState(daos, services.config, checkout);
 	const issue: TrackerIssue = {
 		identifier: key,
 		title: 'Unreadable state fixture',
@@ -87,7 +89,11 @@ try {
 				daos,
 				backend: createBackend(
 					'tmux',
-					await processBackendDeps(daos, {config: services!.config, checkout}),
+					await processBackendDeps(daos, {
+						settings: await readSettings(process.env),
+						config: services!.config,
+						checkout,
+					}),
 				),
 				layout: null,
 				isStandalone: false,

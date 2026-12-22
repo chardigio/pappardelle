@@ -32,7 +32,7 @@ test('a pane whose launch lock another process holds is not started, and the fai
 
 	const outcome = await withPaneLock(
 		{server, sessionId: null, blockId: null},
-		rexCliClient({server, env: process.env}),
+		rexCliClient({stateDb: '/unused/state.db', server, env: process.env}),
 		space.repo,
 		space.key,
 		agent,
@@ -63,7 +63,7 @@ test('a pane launch waiting for its lock stops once its show is cancelled', asyn
 
 	const outcome = await withPaneLock(
 		{server, sessionId: null, blockId: null},
-		rexCliClient({server, env: process.env}),
+		rexCliClient({stateDb: '/unused/state.db', server, env: process.env}),
 		space.repo,
 		space.key,
 		agent,

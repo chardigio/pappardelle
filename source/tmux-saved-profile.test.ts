@@ -18,9 +18,9 @@ test('a space runs the agent profile of the profile saved for it', async () => {
 		agent_profiles: {codex: {command: 'codex'}},
 		profiles: {other: {display_name: 'Other', agent_profile: 'codex'}},
 	};
-	expect(runningAgentProfile(config, KEY).name).toBe('claude');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('claude');
 	await daos.spaceState.write(KEY, {profile: 'other'});
-	expect(runningAgentProfile(config, KEY).name).toBe('codex');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('codex');
 });
 
 test('a space runs the agent profile its agent session was last started with', async () => {
@@ -34,12 +34,12 @@ test('a space runs the agent profile its agent session was last started with', a
 		profile: 'other',
 		agentProfile: {name: 'pi', isClaude: false},
 	});
-	expect(runningAgentProfile(config, KEY).name).toBe('pi');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('pi');
 	// The config no longer defines it, so the profile's own runs.
 	await daos.spaceState.write(KEY, {
 		agentProfile: {name: 'gone', isClaude: false},
 	});
-	expect(runningAgentProfile(config, KEY).name).toBe('codex');
+	expect(runningAgentProfile(daos.spaceState, config, KEY).name).toBe('codex');
 });
 
 test('an agent launched before its space stored the agent profile gets the one that started last', async () => {
@@ -97,7 +97,13 @@ test('the agent frame names the agent a space runs, claude without a config, and
 	await daos.spaceState.write(KEY, {
 		agentProfile: {name: 'custom', isClaude: false},
 	});
-	expect(spaceAgentName({kind: 'valid', config}, KEY)).toBe('my-agent');
-	expect(spaceAgentName({kind: 'missing'}, KEY)).toBe('claude');
-	expect(spaceAgentName({kind: 'invalid', errors: ['bad']}, KEY)).toBe('agent');
+	expect(spaceAgentName(daos.spaceState, {kind: 'valid', config}, KEY)).toBe(
+		'my-agent',
+	);
+	expect(spaceAgentName(daos.spaceState, {kind: 'missing'}, KEY)).toBe(
+		'claude',
+	);
+	expect(
+		spaceAgentName(daos.spaceState, {kind: 'invalid', errors: ['bad']}, KEY),
+	).toBe('agent');
 });

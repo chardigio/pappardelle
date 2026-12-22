@@ -1,4 +1,5 @@
 import {createLogger} from './logger.ts';
+import type {SpaceRegistryDao} from './space-registry.ts';
 import {isSimctlUnavailableError} from './simctl-check.ts';
 import {
 	ProcessError,
@@ -106,4 +107,11 @@ export class QaSimulatorCleanup {
 		};
 		return Object.values(data.devices).flat();
 	}
+}
+
+/** Deletes a closed space's simulator, unless the space has opened again by then. */
+export function qaSimulatorCleanup(
+	registry: Pick<SpaceRegistryDao, 'has'>,
+): QaSimulatorCleanup {
+	return new QaSimulatorCleanup(undefined, key => !registry.has(key));
 }

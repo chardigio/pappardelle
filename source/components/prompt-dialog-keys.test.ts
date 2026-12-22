@@ -12,6 +12,8 @@ import {afterAll, beforeAll, test, expect} from 'bun:test';
 import {teardown} from '../../test/helpers/teardown.ts';
 import React from 'react';
 import {render} from '../../test/helpers/render.ts';
+import {memoryTuiServices} from '../../test/helpers/tui-services.ts';
+import {TuiServicesProvider} from '../tui-services.tsx';
 import {skillRoots, skillSnapshot} from '../skill-completion.ts';
 import {configPathsOf} from '../config.ts';
 import {fileConfigSource, readConfigOnce} from '../config-repository.ts';
@@ -61,19 +63,27 @@ afterAll(() => {
 async function renderDialog() {
 	const submitted: Array<[string, string | null]> = [];
 	const view = await render(
-		React.createElement(PromptDialog, {
-			snapshot: await readConfigOnce(
-				fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
-			),
-			tracker: createProviders({}).tracker,
-			checkout: {repoName: 'repo', repoRoot: repository, mainRoot: repository},
-			onSubmit(prompt, profileName) {
-				submitted.push([prompt, profileName]);
-			},
-			onCancel() {},
-			availableWidth: 80,
-			hasPopup: false,
-		}),
+		React.createElement(
+			TuiServicesProvider,
+			{services: memoryTuiServices()},
+			React.createElement(PromptDialog, {
+				snapshot: await readConfigOnce(
+					fileConfigSource({paths: configPathsOf(readCheckout(process.env))}),
+				),
+				tracker: createProviders({}).tracker,
+				checkout: {
+					repoName: 'repo',
+					repoRoot: repository,
+					mainRoot: repository,
+				},
+				onSubmit(prompt, profileName) {
+					submitted.push([prompt, profileName]);
+				},
+				onCancel() {},
+				availableWidth: 80,
+				hasPopup: false,
+			}),
+		),
 	);
 	teardown(async () => view.unmount());
 	return {view, submitted};

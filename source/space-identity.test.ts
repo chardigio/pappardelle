@@ -26,7 +26,7 @@ async function fixture(repo?: string) {
 	const state = await testState({
 		...(repo === undefined ? {} : {repo}),
 		home,
-		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
+		innerSocket: SOCKET,
 		mainRoot: () => mainRoot,
 	});
 	const identity = (key: string): SpaceIdentity =>
@@ -214,7 +214,7 @@ test('open spaces of another repo do not make an unrelated checkout their main',
 	const state = await testState({
 		repo: 'target-repo',
 		home,
-		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
+		innerSocket: SOCKET,
 		mainRoot: () => otherRepo,
 	});
 	await state.daos.registry.add('STA-1');
@@ -236,7 +236,7 @@ test('open spaces read outside a git checkout still seed main on a later read in
 	const state = await testState({
 		repo: 'repo',
 		home,
-		env: {PAPPARDELLE_TMUX_SOCKET: SOCKET},
+		innerSocket: SOCKET,
 		mainRoot() {
 			if (!inCheckout) throw new Error('Not in a git repository');
 			return mainRoot;

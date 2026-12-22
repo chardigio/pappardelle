@@ -1,6 +1,7 @@
 // The runtime contract against a fake core, and against a real isolated core
 // when the run found a real `hc`.
 import {readStatus} from '../../test/helpers/tmux-status.ts';
+import {spacesNamedBy} from '../../test/helpers/state.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {expect, test} from 'bun:test';
@@ -18,7 +19,7 @@ import {tempDir} from '../../test/helpers/temp-dir.ts';
 import {TEST_REAL_HC} from '../../test/helpers/test-run-env.ts';
 import {unreachable} from '../../test/helpers/unreachable.ts';
 import type {SpaceRef, StartPolicy} from '../backend-port.ts';
-import {createBackend, readBackendEnv} from '../backends.ts';
+import {createBackend, readSettings} from '../backends.ts';
 import type {ProgramStatusInfo} from '../program-status.ts';
 import {WorkspaceStatuses} from '../workspace-status.ts';
 import {watchAgentReports} from './report-watch.ts';
@@ -28,12 +29,14 @@ import {findTerminalsByLabels, KIND_LABEL, SPACE_LABEL} from './terminals.ts';
 
 async function herdrRuntimeOn(core: CoreEvents, terminalId?: string) {
 	return createBackend('herdr', {
-		env: await readBackendEnv(terminalId ? {HC_TERMINAL_ID: terminalId} : {}),
+		settings: await readSettings(
+			terminalId ? {HC_TERMINAL_ID: terminalId} : {},
+		),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),
 			outer: () => unreachable('herdr runs no tmux'),

@@ -1,6 +1,10 @@
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {testState, writeClaudeStatus} from '../test/helpers/state.ts';
+import {
+	testState,
+	writeClaudeStatus,
+	spacesNamedBy,
+} from '../test/helpers/state.ts';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
@@ -10,7 +14,7 @@ import type {
 	AgentFactsLookup,
 	ReportedStatus,
 } from './backend-port.ts';
-import {createBackend, readBackendEnv} from './backends.ts';
+import {createBackend, readSettings} from './backends.ts';
 import type {ClaudeSessionState} from './claude-status.ts';
 
 async function fixture() {
@@ -222,12 +226,12 @@ test('an exited agent, an ended report, a hook-only status or an unknown status 
 test('under herdr-core, an agent whose OSC report is newer than the open confirms its start', async () => {
 	const {core, terminals} = await terminalCore();
 	const {runtime} = createBackend('herdr', {
-		env: await readBackendEnv({}),
+		settings: await readSettings({}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('herdr names terminals by key'),
 			list: () => unreachable('herdr names terminals by key'),
-		},
+		}),
 		tmux: {
 			inner() {
 				throw new Error('herdr runs no tmux');

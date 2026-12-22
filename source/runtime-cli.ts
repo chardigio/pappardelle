@@ -16,7 +16,7 @@ import type {
 	StartPolicy,
 	TerminalRuntime,
 } from './backend-port.ts';
-import {createBackend, processBackendDeps} from './backends.ts';
+import {createBackend, processBackendDeps, readSettings} from './backends.ts';
 import {configPathsOf, DEFAULT_COMPANION_COMMAND} from './config.ts';
 import {mainRootOf, readCheckout} from './space-target.ts';
 import {
@@ -26,7 +26,6 @@ import {
 } from './config-repository.ts';
 import {isParseArgsError} from './parse-args-error.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
-import {stateDbPath} from './state-db.ts';
 import {createStateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 
@@ -35,6 +34,7 @@ type Runtimes = {
 	runtime(repo: string): Promise<TerminalRuntime>;
 	/** The main checkout of the repo this process runs in, when it runs in one. */
 	mainRoot: string | undefined;
+	stateDb: string;
 };
 type Verb = (args: string[], runtimes: Runtimes) => Promise<number>;
 
@@ -149,7 +149,7 @@ const verbs: Record<string, Verb> = {
 	 * `--no-agent` leaves shells.
 	 * `--env K=V` is the agent profile's env, given once per variable.
 	 */
-	async 'start-space'(args, {backend, runtime, mainRoot}) {
+	async 'start-space'(args, {backend, runtime, mainRoot, stateDb}) {
 		const {values, positionals} = parseArgs({
 			args,
 			allowPositionals: true,
@@ -187,6 +187,7 @@ const verbs: Record<string, Verb> = {
 			backend,
 			mainRepoRoot: () => mainRoot,
 			worktreePath: async () => worktree,
+			stateDb,
 		};
 		const agent: StartPolicy = {
 			kind: 'start',
@@ -200,7 +201,7 @@ const verbs: Record<string, Verb> = {
 					env: {
 						...sessionEnv(key, repo, context.mainRepoRoot(), backend),
 						...agentSessionEnv(profileEnv, {
-							stateDb: stateDbPath(),
+							stateDb,
 							userHome: homedir(),
 						}),
 					},
@@ -250,17 +251,23 @@ async function run(name: string, verb: Verb, args: string[]): Promise<number> {
 	const backend = chosenBackendName(
 		resolveBackend(process.env, config.current()),
 	);
+	const settings = await readSettings(process.env);
 	return verb(args, {
 		backend,
 		mainRoot,
+		stateDb: settings.state.dbPath,
 		async runtime(repo) {
-			await prepareStateDb();
+			await prepareStateDb({settings: settings.state});
 			return createBackend(
 				backend,
-				await processBackendDeps(createStateDaos({repo}), {
-					config,
-					checkout: {repoName: repo, mainRoot},
-				}),
+				await processBackendDeps(
+					createStateDaos({settings: settings.state, repo}),
+					{
+						settings,
+						config,
+						checkout: {repoName: repo, mainRoot},
+					},
+				),
 			).runtime;
 		},
 	}).catch((error: unknown) => {

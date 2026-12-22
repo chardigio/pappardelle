@@ -13,10 +13,9 @@ test('a tracker that shows issues in place is used instead of the browser', asyn
 		popupAvailable: true,
 		tracker: {
 			...urlTracker,
-			openIssue(issueKey: string) {
-				shown.push(issueKey);
-			},
+			issuePopup: (issueKey: string) => ({argv: ['show'], title: issueKey}),
 		},
+		showIssue: ({title}) => shown.push(title),
 		openUrl: (url: string) => opened.push(url),
 	});
 
@@ -33,10 +32,9 @@ test('an in-place tracker with no popup to show in reports it without falling ba
 		popupAvailable: false,
 		tracker: {
 			...urlTracker,
-			openIssue(issueKey: string) {
-				shown.push(issueKey);
-			},
+			issuePopup: (issueKey: string) => ({argv: ['show'], title: issueKey}),
 		},
+		showIssue: ({title}) => shown.push(title),
 		openUrl: (url: string) => opened.push(url),
 	});
 
@@ -54,6 +52,7 @@ test('a tracker with a web UI opens the issue URL', async () => {
 	const result = await openIssueForKey('STA-123', {
 		popupAvailable: true,
 		tracker: urlTracker,
+		showIssue() {},
 		openUrl: (url: string) => opened.push(url),
 	});
 
@@ -69,6 +68,7 @@ test('a URL that cannot be built fails without throwing', async () => {
 				throw new Error('no base_url');
 			},
 		},
+		showIssue() {},
 		openUrl: () => undefined,
 	});
 

@@ -5,7 +5,6 @@
 import {realpath, stat} from 'node:fs/promises';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
-import {statusSocket} from './program-status-monitor.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import type {SpaceRegistryDao} from './space-registry.ts';
 import type {Unreadable} from './state-db.ts';
@@ -293,12 +292,13 @@ export function protectedSessionNames(
 export function mainIdentity(main: {
 	repo: string;
 	mainRoot: string;
-	env: NodeJS.ProcessEnv;
+	/** The inner tmux server's socket. */
+	socket: string;
 }): SpaceIdentity {
 	return newSpaceIdentity({
 		repo: main.repo,
 		key: MAIN_WORKTREE_KEY,
 		worktreePath: main.mainRoot,
-		socket: statusSocket(main.env),
+		socket: main.socket,
 	});
 }

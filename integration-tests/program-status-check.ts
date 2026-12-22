@@ -11,15 +11,8 @@ import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {fileConfigSource, openConfig} from '../source/config-repository.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
-import {
-	agentStartPolicy,
-	ensureAgentSession,
-	initTmuxState,
-} from '../source/tmux.ts';
-import {
-	shellQuoteStatus,
-	statusSocket,
-} from '../source/program-status-monitor.ts';
+import {ensureAgentSession, tmuxSpaces} from '../source/tmux.ts';
+import {shellQuoteStatus} from '../source/program-status-monitor.ts';
 import {
 	legacyAgentSession,
 	newSpaceIdentity,
@@ -30,6 +23,7 @@ import {
 	projectRoot,
 	untilSeen,
 } from './program-status-harness.ts';
+import {agentStartPolicy} from '../test/helpers/tmux-attach.ts';
 
 const harness = new StatusHarness();
 const checkout = requireCheckout(readCheckout(process.env));
@@ -40,27 +34,29 @@ const launchMarker = path.join(harness.root, 'launch-marker');
 // The launch names the space's agent-sessions file, which the stores place.
 await prepareStateDb({stateDir: harness.stateDir});
 const daos = createStateDaos({repo, stateDir: harness.stateDir});
-initTmuxState(
+const spaces = tmuxSpaces({
 	daos,
-	await openConfig(
+	config: await openConfig(
 		fileConfigSource({paths: configPathsOf({kind: 'checkout', checkout})}),
 	),
 	checkout,
-);
+	innerSocket: harness.socket,
+});
 // As idow records the space before it starts the space's sessions.
 await daos.spaceIdentities.record(
 	newSpaceIdentity({
 		repo,
 		key,
 		worktreePath: harness.root,
-		socket: statusSocket(),
+		socket: harness.socket,
 	}),
 );
 
 try {
 	const launched = await ensureAgentSession(
+		spaces,
 		key,
-		agentStartPolicy(key, {
+		agentStartPolicy(spaces, key, {
 			worktreePath: harness.root,
 			skipPermissions: false,
 			profile: DEFAULT_RESOLVED_AGENT_PROFILE,
@@ -233,7 +229,7 @@ try {
 	);
 	await Promise.all(
 		Array.from({length: 8}, async () =>
-			harness.programStatus(repo).attach(key, session),
+			harness.programStatus(repo).attach(key, session, harness.socket),
 		),
 	);
 	await harness.fixture(session);
@@ -301,7 +297,9 @@ try {
 		`=${unrelated}:`,
 		`cat > ${shellQuoteStatus(path.join(harness.root, 'unrelated.log'))}`,
 	]);
-	const pane = await harness.programStatus('other').attach('other', unrelated);
+	const pane = await harness
+		.programStatus('other')
+		.attach('other', unrelated, harness.socket);
 	assert.equal(pane?.marker, '');
 	harness.checks.push({
 		label: 'unrelated pipe remains owned by its original command',

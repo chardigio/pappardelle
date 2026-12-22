@@ -10,12 +10,13 @@ import {
 	testState,
 	writeClaudeStatus,
 	testCheckout,
+	spacesNamedBy,
 } from '../test/helpers/state.ts';
 import {setTestEnv} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
-import {createBackend, readBackendEnv} from './backends.ts';
+import {createBackend, readSettings} from './backends.ts';
 import {parseStatusPane} from './program-status-monitor.ts';
 import {runSuperviseCommand} from './supervise-command.ts';
 import {
@@ -39,6 +40,7 @@ test("a Claude space reports to a Claude sous-chef with SendMessage under main's
 		fixedConfig(testConfig({sous_chef: {enabled: true}})),
 		testCheckout(state.repo),
 		NO_TRACKER,
+		await readSettings(process.env),
 	);
 	expect(deps.sousChefMode()).toBe(true);
 	expect(await deps.reportToSousChef('STA-1')).toBe(
@@ -60,6 +62,7 @@ test('a space reports to a sous-chef that is not Claude with space_message', asy
 		),
 		testCheckout(state.repo),
 		NO_TRACKER,
+		await readSettings(process.env),
 	);
 	expect(await deps.reportToSousChef('STA-1')).toBe(
 		'Update `sous-chef` with `space_message` when blocked, done, opening a PR or changing plan.',
@@ -75,6 +78,7 @@ test('a supervised wait ends early when a hook status or a native status changes
 		fixedConfig(),
 		testCheckout(state.repo),
 		NO_TRACKER,
+		await readSettings(process.env),
 	);
 	const waited = async (ms: number, change?: () => Promise<void> | void) => {
 		const started = performance.now();
@@ -127,6 +131,7 @@ test("a wait under herdr wakes on the agent's own report, not the next screen po
 			fixedConfig(),
 			testCheckout(state.repo),
 			NO_TRACKER,
+			await readSettings(process.env),
 		)),
 		out(text: string) {
 			out.push(text);
@@ -265,12 +270,12 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 test('a timer started under herdr reaches the same backend and core', async () => {
 	const socket = path.join(tempDir('timer-core-'), 'core.sock');
 	const backend = createBackend('herdr', {
-		env: await readBackendEnv({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
+		settings: await readSettings({HC_SOCKET: socket, HC_SESSION: 'ppt'}),
 		checkout: {repoName: 'repo'},
-		identities: {
+		spaces: spacesNamedBy({
 			get: () => unreachable('no space is read'),
 			list: () => unreachable('no space is read'),
-		},
+		}),
 		tmux: {
 			inner: () => unreachable('herdr runs no tmux'),
 			outer: () => unreachable('herdr runs no tmux'),
@@ -294,15 +299,15 @@ test('a timer started under herdr reaches the same backend and core', async () =
 
 test('a timer started under tmux reaches the tmux servers this process reaches', async () => {
 	const backend = createBackend('tmux', {
-		env: await readBackendEnv({
-			TMUX_TMPDIR: '/run/tmux-dir',
-			PAPPARDELLE_TMUX_SOCKET: 'inner-test',
-		}),
+		settings: await readSettings({TMUX_TMPDIR: '/run/tmux-dir'}),
 		checkout: {repoName: 'repo'},
-		identities: {
-			get: () => unreachable('no space is read'),
-			list: () => unreachable('no space is read'),
-		},
+		spaces: spacesNamedBy(
+			{
+				get: () => unreachable('no space is read'),
+				list: () => unreachable('no space is read'),
+			},
+			'inner-test',
+		),
 		tmux: {
 			inner: () => unreachable('no tmux runs'),
 			outer: () => unreachable('no tmux runs'),
@@ -337,6 +342,7 @@ test('defaultSuperviseDeps refuses concurrent answers on one space and allows di
 		fixedConfig(),
 		testCheckout(state.repo),
 		NO_TRACKER,
+		await readSettings(process.env),
 	);
 	let entered!: () => void;
 	let release!: () => void;

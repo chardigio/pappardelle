@@ -7,7 +7,11 @@ import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
-import {createBackend, processBackendDeps} from '../source/backends.ts';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
 import {
 	TerminalStatusParser,
 	type ProgramReport,
@@ -20,11 +24,9 @@ import {
 	type Checkout,
 } from '../source/space-target.ts';
 import {requireConfig} from '../source/config-repository.ts';
-import {statusSocket} from '../source/program-status-monitor.ts';
 import {createStateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {newSpaceIdentity, sessionNamesFor} from '../source/space-identity.ts';
-import {initTmuxState} from '../source/tmux.ts';
 import {
 	TuiServicesProvider,
 	type TuiServices,
@@ -59,14 +61,13 @@ try {
 		0,
 		'Full app verification requires no automatic watchlists',
 	);
-	initTmuxState(daos, services.config, checkout);
 	// As idow records a space before it opens it.
 	await daos.spaceIdentities.record(
 		newSpaceIdentity({
 			repo,
 			key,
 			worktreePath: harness.root,
-			socket: statusSocket(),
+			socket: harness.socket,
 		}),
 	);
 	await daos.registry.add(key);
@@ -97,7 +98,7 @@ try {
 		'/bin/bash',
 		'-l',
 	]);
-	await daos.programStatus.attach(key, session);
+	await daos.programStatus.attach(key, session, harness.socket);
 	await harness.fixture(session);
 	// What the App reports to its terminal, read back the way a terminal would.
 	const reported: ProgramReport[] = [];
@@ -120,6 +121,7 @@ try {
 				backend: createBackend(
 					'tmux',
 					await processBackendDeps(daos, {
+						settings: await readSettings(process.env),
 						config: services!.config,
 						checkout: checkout!,
 					}),
