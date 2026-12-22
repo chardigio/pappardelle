@@ -2682,11 +2682,21 @@ test("a reopened parent cannot relay a prompt main already relayed, and main's r
 	expect(k.spawned).toHaveLength(2);
 });
 
-test('main relays a child whose parent relayed it and closed', async () => {
+test('main relays a child whose parent relayed it and closed, unless a partner agent relayed it', async () => {
 	const k = await kitchen({'KID-1': toppings}, {'KID-1': 'EPIC-1'});
 	await k.opens('EPIC-1', fixture('claude-idle'));
 	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
 	await k.closes('EPIC-1');
+	// A partner agent is never open, so its dialog may still be up.
+	expect(
+		await runSuperviseCommand(['relay', 'KID-1'], {
+			...k.deps,
+			caller: MAIN,
+			isPartnerAgent: async key => key === 'EPIC-1',
+		}),
+	).toBe(POLICY_REFUSED_EXIT);
+	expect(k.relays.get('KID-1')?.relayer).toBe('EPIC-1');
+
 	expect(await k.run(MAIN, 'relay', 'KID-1')).toBe(0);
 	expect(k.relays.get('KID-1')).toMatchObject({
 		relayer: 'main',
