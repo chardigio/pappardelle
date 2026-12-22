@@ -829,6 +829,9 @@ export default function App({
 				);
 			},
 			getCachedIssue: key => providers.tracker.getIssueCached(key),
+			forgetIssue(key) {
+				providers.tracker.forgetIssue(key);
+			},
 			fetchIssues: async keys => issues.getIssues(keys),
 			async readEmoji(issueKey, cachedIssue) {
 				return resolveSpaceEmoji({
@@ -2880,10 +2883,9 @@ export default function App({
 			const deinit = await runCloseHooks(
 				{
 					name: space.name,
-					worktreePath: space.worktreePath,
 					trackerIssue: space.trackerIssue ?? space.linearIssue,
 				},
-				closeHooksDeps(repository, checkout),
+				closeHooksDeps(repository, checkout, daos.spaceIdentities),
 			);
 			if (deinit.kind === 'failed') {
 				const failed = `${deinit.failedCommand ?? 'deinit hook'} failed`;
@@ -3039,14 +3041,14 @@ export default function App({
 				repoName,
 				readStations: () => readStations(daos),
 				async agentRunning(key) {
-					const lookup = await backend.runtime.agentFacts({
-						repo: repoName,
-						key,
-					});
-					if (lookup.kind !== 'agent') return false;
-					const {facts} = lookup;
+					// Listed now: `agentFacts` may answer from the last refresh,
+					// which can name a shell that has since started the agent.
+					const listing = await backend.runtime.agents(repoName);
+					const facts =
+						listing.kind === 'agents' ? listing.facts.get(key) : undefined;
 					// A shell in front means the agent is gone, mark or no mark.
 					return (
+						facts !== undefined &&
 						agentRuns(facts) &&
 						!facts.reported?.exited &&
 						facts.currentCommand !== null &&
@@ -3085,6 +3087,7 @@ export default function App({
 					if (selectedSpaceNameRef.current === key)
 						partnerSessions.current.reshow();
 				},
+				now: Date.now,
 			},
 			repository.current().config,
 		);

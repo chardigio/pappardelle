@@ -356,6 +356,25 @@ const launchConfig = (
 const keyOf = (config: PappardelleConfig) =>
 	partnerLaunchKey(config, 'repo', 'bot', '/home');
 
+test("a launched OpenCode partner keeps off the shared service, whose MCP server is the main space's", () => {
+	const launched = (args: string | undefined, agent = {}) => {
+		const config = launchConfig(
+			{agent_profile: 'oc', ...agent},
+			{agent_profiles: {oc: {command: 'opencode', ...(args && {args})}}},
+		);
+		return partnerAgentProfile(config, findPartnerAgent(config, 'bot')!).args;
+	};
+	expect(launched(undefined)).toBe('--standalone');
+	expect(launched('--agent plan')).toBe('--standalone --agent plan');
+	expect(launched('--server http://127.0.0.1:4096')).toBe(
+		'--server http://127.0.0.1:4096',
+	);
+	// The program that starts an attach partner reads its profile as written.
+	expect(
+		launched('--agent plan', {attach: {socket: 'bot', session: 'bot'}}),
+	).toBe('--agent plan');
+});
+
 test('a partner restarts when what it launches with changes', () => {
 	const base = keyOf(launchConfig());
 	expect(keyOf(launchConfig({agent_profile: 'agy'}))).not.toBe(base);

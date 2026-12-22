@@ -10,6 +10,7 @@ import {
 	isClaudeCommand,
 	isCodexCommand,
 	isOpencodeCommand,
+	hasOwnOpencodeServer,
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
@@ -78,9 +79,6 @@ export function lastLine(text: string): string {
 	return lines.at(-1) ?? '';
 }
 
-// A TUI started with its own server keeps it to itself.
-const OPENCODE_OWN_SERVER = /(?:^|\s)--(?:standalone|server)(?:[\s=]|$)/;
-
 export type AgentEndpoint =
 	| {kind: 'claude'}
 	/** `threadId` null: no session recorded by the agent that runs now. */
@@ -106,7 +104,7 @@ export function agentEndpoint(target: {
 	cwd: string;
 	baseEnv?: NodeJS.ProcessEnv;
 }): AgentEndpoint {
-	const {command: program, args} = target.profile;
+	const {command: program} = target.profile;
 	if (isClaudeCommand(program)) return {kind: 'claude'};
 	const side = profileSideCommand(target.profile);
 	if (!side) return {kind: 'other'};
@@ -120,7 +118,7 @@ export function agentEndpoint(target: {
 		return {
 			kind: 'opencode',
 			command,
-			ownServer: OPENCODE_OWN_SERVER.test(`${program} ${args}`),
+			ownServer: hasOwnOpencodeServer(target.profile),
 		};
 	if (isCodexCommand(program))
 		return {kind: 'codex', command, threadId: ownedSession()};

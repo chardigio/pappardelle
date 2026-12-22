@@ -714,8 +714,14 @@ test('a launched partner resumes the session recorded under its own key', () => 
 	expect(launch.agent.partner?.command()).toContain('--resume abc-123');
 });
 
-test('a launched Codex partner attaches to its daemon, as a Codex space does', async () => {
+test("a launched Codex partner stays off the daemon, whose MCP server would be the main space's", async () => {
 	const calls = stubCodexOnPath(0);
+	const home = tempDir('alc-home-');
+	writeFileSync(
+		path.join(home, 'config.toml'),
+		'[mcp_servers.pappardelle]\ncommand = "pappardelle"\n',
+	);
+	setTestEnv('CODEX_HOME', home);
 	const launch = resolveSpaceLaunch(
 		'reviewer',
 		undefined,
@@ -737,8 +743,8 @@ test('a launched Codex partner attaches to its daemon, as a Codex space does', a
 		deps,
 	);
 	if (prepared.kind !== 'prepared') throw new Error(prepared.kind);
-	expect(calls()).toBe('app-server daemon start\n');
-	expect(prepared.launch.command).toStartWith(
-		"codex --remote 'unix:///codex-home/app-server-control/app-server-control.sock'",
+	expect(calls()).toBe('');
+	expect(prepared.launch.command).toMatch(
+		/^codex -c 'mcp_servers\.pappardelle\.env_vars=\[.*"PAPPARDELLE_SPACE".*\]'/,
 	);
 });

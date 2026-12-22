@@ -11,6 +11,8 @@ import {
 import type {Checkout} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import type {TrackerIssue} from './providers/types.ts';
+import type {SpaceIdentityDao} from './space-identity.ts';
+import {getWorktreePath} from './tmux.ts';
 import {
 	runPreWorkspaceDeinit,
 	type DeinitContext,
@@ -71,12 +73,12 @@ export function shouldAttach(
 
 export type ClosingSpace = {
 	name: string;
-	worktreePath: string | null;
 	trackerIssue: TrackerIssue | null | undefined;
 };
 
 export type CloseHooksDeps = {
 	config: Pick<ConfigRepository, 'current'>;
+	worktreePath: (key: string) => Promise<string | null>;
 	runDeinit: (
 		commands: CommandConfig[],
 		worktreePath: string,
@@ -88,9 +90,11 @@ export type CloseHooksDeps = {
 export function closeHooksDeps(
 	config: Pick<ConfigRepository, 'current'>,
 	checkout: Checkout,
+	identities: Pick<SpaceIdentityDao, 'get'>,
 ): CloseHooksDeps {
 	return {
 		config,
+		worktreePath: async key => getWorktreePath(identities, key),
 		runDeinit: runPreWorkspaceDeinit,
 		context: () => ({
 			repoRoot: checkout.repoRoot,
@@ -120,10 +124,12 @@ export async function runCloseHooks(
 	const {load} = deps.config.current();
 	if (load.kind === 'invalid')
 		return {kind: 'config-invalid', errors: load.errors};
-	if (load.kind === 'missing' || !space.worktreePath) return {kind: 'ran'};
+	if (load.kind === 'missing') return {kind: 'ran'};
 	const commands = resolveDeinitCommands(load.config, space.trackerIssue);
 	if (commands.length === 0) return {kind: 'ran'};
-	const result = await deps.runDeinit(commands, space.worktreePath, {
+	const worktreePath = await deps.worktreePath(space.name);
+	if (!worktreePath) return {kind: 'ran'};
+	const result = await deps.runDeinit(commands, worktreePath, {
 		issueKey: space.name,
 		...deps.context(),
 	});

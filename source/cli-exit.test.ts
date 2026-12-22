@@ -73,6 +73,28 @@ test(
 );
 
 test(
+	'words after -- run no command, even ones that name it',
+	async () => {
+		// An open stops at an invalid config, so none of these gets as far as
+		// filing an issue.
+		const repo = repoWithConfig('version: 1\nteam_prefix: 7\n');
+		for (const words of [
+			['close', 'STE-1'],
+			['highlight', 'STE-1'],
+			['link-pr'],
+			['promote', 'STE-1'],
+			['restart'],
+			['send'],
+		]) {
+			const result = await run(cli('--yes', '--', ...words), {cwd: repo});
+			expect({words, code: result.code}).toEqual({words, code: 1});
+			expect(result.stderr).toContain('Invalid .pappardelle.yml configuration');
+		}
+	},
+	TEST_TIMEOUT_MS * 2,
+);
+
+test(
 	'a verb that fails inside a callback ends with the code the failure carries',
 	async () => {
 		// team_prefix is needed to resolve "5", and this config is invalid.

@@ -488,13 +488,13 @@ async function main(): Promise<number> {
 	// Neither restart nor update takes positional arguments; reject extra words
 	// here (after parseCli reads flags in any order) so `--yes restart extra` cannot
 	// fall through to the new-issue prompt branch.
-	const unexpectedArgs = unexpectedSubcommandArgs(cli.input);
+	const unexpectedArgs = unexpectedSubcommandArgs(cli);
 	if (unexpectedArgs !== null) {
 		console.error(unexpectedArgs);
 		return 2;
 	}
 
-	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli.input);
+	const misplacedFlags = flagsBeforeCommand(process.argv.slice(2), cli);
 	if (misplacedFlags !== null) {
 		console.error(misplacedFlags);
 		return 2;
@@ -543,11 +543,11 @@ async function main(): Promise<number> {
 
 	const pappardelleDir = installationRoot;
 
-	const isRestart = cli.input.length === 1 && cli.input[0] === 'restart';
+	const isRestart = cli.command === 'restart';
 
 	// Dispatched before requireUsableConfig so these work from any directory, not just a
 	// repo with a .pappardelle.yml.
-	if (cli.input.length === 1 && cli.input[0] === 'update') {
+	if (cli.command === 'update') {
 		const settings = await readSettings(process.env);
 		return runUpdateCommand(
 			{restartTuis: cli.flags.restartTuis},
@@ -591,7 +591,7 @@ async function main(): Promise<number> {
 
 	// The detached half of a self-close. Its cwd is the main repo root and its key
 	// is already resolved, and the worktree it was asked from may be gone.
-	if (cli.input[0] === 'close' && cli.flags.teardownOnly) {
+	if (cli.command === 'close' && cli.flags.teardownOnly) {
 		if (cli.input.length !== 2) return 1;
 		const checkout = requireCheckout(lookup);
 		const {settings, daos, issues} = await bootstrapRepo(
@@ -646,7 +646,7 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cli.input[0] === 'link-pr') {
+	if (cli.command === 'link-pr') {
 		try {
 			if (cli.input.length !== 2)
 				throw new Error(
@@ -708,7 +708,7 @@ async function main(): Promise<number> {
 	}
 
 	// Handle `pappardelle highlight STA-XXX`: record the request and exit
-	if (cli.input[0] === 'highlight') {
+	if (cli.command === 'highlight') {
 		const issueKey = cli.input[1];
 		if (!issueKey) {
 			console.error('Usage: pappardelle highlight <issue-key> [--focus]');
@@ -723,7 +723,7 @@ async function main(): Promise<number> {
 	}
 
 	// Handle `pappardelle send STA-XXX text` — submit a prompt to a space's agent
-	if (cli.input[0] === 'send') {
+	if (cli.command === 'send') {
 		const {
 			key: rawKey,
 			text: argText,
@@ -785,8 +785,9 @@ async function main(): Promise<number> {
 		return 0;
 	}
 
-	if (cli.input[0] === 'station-chef' || cli.input[0] === 'promote') {
-		const [verb, rawKey] = cli.input;
+	if (cli.command === 'station-chef' || cli.command === 'promote') {
+		const {command: verb} = cli;
+		const [, rawKey] = cli.input;
 		if (cli.input.length > 2) {
 			console.error(
 				`Usage: ${verb === 'promote' ? PROMOTE_USAGE : STATION_CHEF_USAGE}`,
@@ -853,7 +854,7 @@ async function main(): Promise<number> {
 		return 1;
 	}
 
-	if (cli.input[0] === 'close') {
+	if (cli.command === 'close') {
 		const rawKey = cli.input[1];
 		if (!rawKey || cli.input.length !== 2) {
 			console.error('Usage: pappardelle close <issue-key> [--yes]');
@@ -874,7 +875,7 @@ async function main(): Promise<number> {
 		);
 	}
 
-	if (cli.input[0] === 'spaces') {
+	if (cli.command === 'spaces') {
 		const {runSpacesCommand} = await import('./spaces-command.ts');
 		const {runtime, tmuxDetails} = await terminalBackend({settings, daos});
 		return runSpacesCommand({
@@ -896,7 +897,7 @@ async function main(): Promise<number> {
 		});
 	}
 
-	if (cli.input[0] === 'read') {
+	if (cli.command === 'read') {
 		const rawKey = cli.input[1];
 		if (!rawKey || cli.input.length > 2) {
 			console.error('Usage: pappardelle read <issue-key> [--turns N] [--json]');

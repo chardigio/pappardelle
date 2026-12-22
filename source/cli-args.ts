@@ -134,6 +134,8 @@ export const CLI_HELP = `
     --no-restart-tuis   After update, leave running TUIs alone and print a hint
     --yes               Skip the confirmation for close, restart --hard, or
                         filing a new issue from a description
+    --                  Take every word after it as the prompt, even one that
+                        names a command
 
   Examples
     $ pappardelle              # Run with tmux layout
@@ -334,7 +336,12 @@ export type CliFlags = {
 	[F in Flag as CamelCase<F>]?: FlagValues[(typeof flagTypes)[F]];
 } & {layout: boolean; help: boolean; version: boolean};
 
-export type Cli = {input: string[]; flags: CliFlags};
+export type Cli = {
+	input: string[];
+	/** The first word of the input, unless it came after `--`, where every word is a prompt's. */
+	command: string | undefined;
+	flags: CliFlags;
+};
 
 /** A command line Pappardelle can't run: print the message and exit 2. */
 export class CliUsageError extends Error {
@@ -380,6 +387,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	// `send` reads its key and text from raw argv (parseSendArgs).
 	const args = argv[0] === 'send' ? ['send'] : [...argv];
 	const input: string[] = [];
+	let promptOnly = false;
 	const flags: Record<string, unknown> = {};
 	const repeated = new Set<Flag>();
 	const negated = new Set<Flag>();
@@ -402,6 +410,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index]!;
 		if (arg === '--') {
+			promptOnly = input.length === 0;
 			input.push(...args.slice(index + 1));
 			break;
 		}
@@ -489,13 +498,15 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 		);
 	}
 
+	const command = promptOnly ? undefined : input[0];
 	return {
 		input,
+		command,
 		flags: {
 			...(flags as Partial<CliFlags>),
 			layout: (flags['layout'] as boolean | undefined) ?? true,
 			// A --help after `send` is text for the agent.
-			help: input[0] !== 'send' && flags['help'] === true,
+			help: command !== 'send' && flags['help'] === true,
 			version: args.length === 1 && args[0] === '--version',
 		},
 	};
@@ -662,15 +673,12 @@ export function parseSendArgs(argv: readonly string[]): {
 	};
 }
 
-export function unexpectedSubcommandArgs(
-	input: readonly string[],
-): string | null {
-	const name = input[0];
-	if ((name !== 'restart' && name !== 'update') || input.length <= 1) {
+export function unexpectedSubcommandArgs({command, input}: Cli): string | null {
+	if ((command !== 'restart' && command !== 'update') || input.length <= 1) {
 		return null;
 	}
 
-	return `Unknown command pappardelle ${input.join(' ')}\nUsage: ${subcommands[name].usage}`;
+	return `Unknown command pappardelle ${input.join(' ')}\nUsage: ${subcommands[command].usage}`;
 }
 
 const FIRST_WORD_COMMANDS: ReadonlySet<string> = new Set([
@@ -685,19 +693,14 @@ const FIRST_WORD_COMMANDS: ReadonlySet<string> = new Set([
 /**
  * Why a command line with a flag before its command is refused. These commands
  * are found, and their flags checked, by the first word, so with a flag there
- * they would run unchecked or open a space on the words as a prompt. Input that
- * all follows `--` is let through: `space_open` sends `--yes -- <description>`.
+ * they would run unchecked or open a space on the words as a prompt.
  */
 export function flagsBeforeCommand(
 	argv: readonly string[],
-	input: readonly string[],
+	{command}: Cli,
 ): string | null {
-	const command = input[0];
 	if (command === undefined || command === argv[0]) return null;
 	if (!FIRST_WORD_COMMANDS.has(command) && !isSuperviseVerb(command))
-		return null;
-	const separator = argv.indexOf('--');
-	if (separator !== -1 && input.length === argv.length - separator - 1)
 		return null;
 	return `Flags go after ${command}: pappardelle ${command} ...\nTo open a space on a prompt that starts with ${command}, quote the whole prompt.`;
 }
