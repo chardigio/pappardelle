@@ -130,7 +130,8 @@ export function spaceKeyTyped(input: string): string {
 /**
  * Resolve what a user typed into the key a space is registered under.
  * `@STA-12` names the space `STA-12`, as messages and prompts write it, and
- * `@sous-chef` the main checkout, whose agent is the sous-chef.
+ * `@sous-chef` the main checkout, whose agent is the sous-chef. On Linear, an
+ * issue's URL names its space.
  * Input `normalizeIssueIdentifier` rejects is kept as typed, so a key outside
  * the configured grammar still reaches a session that exists under that name.
  */
