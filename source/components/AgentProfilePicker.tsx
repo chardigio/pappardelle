@@ -16,6 +16,7 @@ import {
 	filterAgentProfiles,
 	type AgentProfileRequest,
 } from '../agent-profile-picker.ts';
+import TruncatedLine from './TruncatedLine.tsx';
 
 type Props = {
 	request: AgentProfileRequest;
@@ -100,21 +101,17 @@ export default function AgentProfilePicker({
 			{options.slice(start, end).map((option, offset) => {
 				const isSelected = start + offset === state.index;
 				return (
-					<box flexDirection="row" key={option.name}>
-						<box flexDirection="row" flexShrink={0}>
-							<text
-								flexShrink={1}
-								attributes={textAttributes({bold: isSelected})}
-								fg={terminalColor(isSelected ? 'green' : undefined)}
-							>
-								{isSelected ? '❯ ' : '  '}
-								{padToWidth(label(option.name), nameWidth)}{' '}
-							</text>
-						</box>
-						<text {...dimText()} wrapMode="none" height={1}>
-							{option.source}
-						</text>
-					</box>
+					<TruncatedLine
+						key={option.name}
+						runs={[
+							{
+								text: `${isSelected ? '❯ ' : '  '}${padToWidth(label(option.name), nameWidth)} `,
+								attributes: textAttributes({bold: isSelected}),
+								fg: terminalColor(isSelected ? 'green' : undefined),
+							},
+							{text: option.source, ...dimText()},
+						]}
+					/>
 				);
 			})}
 			{list.scrollMarkers && below > 0 && (

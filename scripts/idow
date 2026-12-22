@@ -1132,7 +1132,7 @@ if [[ -z "$RELAUNCH_SESSION_ID" ]] && agent_running; then
         # Read by idowSkippedAgentOverride() in source/session-routing.ts.
         echo "PAPPARDELLE_AGENT_PROFILE_OVERRIDE=skipped"
         # The prompt above was written for the agent profile that was not
-        # launched; what is said below names the running agent's.
+        # launched; what is said and opened below takes the running agent's.
         space_get --field launchPrompt || error "Workspace $ISSUE_KEY was not recorded"
         LAUNCH_PROMPT="$SPACE_GET"
         if [[ -n "$LAUNCH_PROMPT" ]]; then
@@ -1215,6 +1215,9 @@ elif [[ -n "$INIT_CMD" ]]; then
 else
     AGENT_PROMPT="$ISSUE_KEY"
     OPEN_DESCRIPTION="issue key only"
+fi
+if [[ "$AGENT_ALREADY_RUNNING" == true ]]; then
+    OPEN_DESCRIPTION="already running"
 fi
 
 OPENED_APP=""
@@ -1390,6 +1393,8 @@ elif agent_running; then
     if [[ "$STATION_CHEF" == true && "$AGENT_ALREADY_RUNNING" == true ]]; then
         # An agent profile that takes no first prompt has no skill to name.
         echo "$ISSUE_KEY is a station chef. Its running agent takes up the flow at its next launch${LAUNCH_PROMPT:+, or when $LAUNCH_PROMPT is run in it}."
+    elif [[ "$AGENT_ALREADY_RUNNING" == true ]]; then
+        echo "Agent session already running: $AGENT_SESSION_NAME"
     elif [[ "$RESUME_MODE" == true ]]; then
         echo "Agent session ready (resume mode)."
     elif [[ -n "$INIT_CMD" ]]; then
