@@ -1,12 +1,16 @@
-// `pappardelle partner add|remove`: the sous-chef setting up a partner agent
-// with the chef. A running TUI picks the edit up through its config reload.
+// `pappardelle partner add|remove|dry-run`: the sous-chef setting up a partner
+// agent with the chef. A running TUI picks an edit up through its config
+// reload.
 
 import {parseArgs} from 'node:util';
 import {errorMessage} from './error-message.ts';
 import {PARTNER_HELP, PARTNER_USAGE} from './cli-args.ts';
 import {formatConfigErrors} from './config-errors.ts';
-import type {ConfigRead} from './config-repository.ts';
+import {loadOf, type ConfigRead} from './config-repository.ts';
 import type {ConfigFileWrite} from './config-write.ts';
+import {findPartnerAgent, type PartnerAgent} from './partner-agents.ts';
+import type {AutomationConfig} from './partner-automations.ts';
+import {parseDuration} from './schedule.ts';
 import {
 	planPartnerAdd,
 	planPartnerRemove,
@@ -19,6 +23,13 @@ export type PartnerCommandDeps = {
 	read: () => Promise<ConfigRead>;
 	mainRoot: string;
 	write: (writes: readonly ConfigFileWrite[]) => Promise<void>;
+	/** Runs an automation once, sending nothing; resolves to the exit code. */
+	dryRun: (
+		partner: PartnerAgent,
+		automation: AutomationConfig,
+		/** How long a long-lived one runs. */
+		forMs: number,
+	) => Promise<number>;
 	out: (text: string) => void;
 	err: (text: string) => void;
 };
@@ -195,7 +206,59 @@ async function runRemove(
 	}
 }
 
-/** Exit codes: 0 written, 1 refused, 2 usage, 3 when the file can't be written. */
+/** How long a long-lived automation runs without `--for`: an agent can't press Ctrl-C. */
+const DRY_RUN_SECONDS = 30;
+
+async function runDryRun(
+	args: string[],
+	deps: PartnerCommandDeps,
+): Promise<number> {
+	let parsed;
+	try {
+		parsed = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {for: {type: 'string'}},
+		});
+	} catch (error) {
+		return usage(deps, errorMessage(error));
+	}
+
+	const [name, automationName, ...rest] = parsed.positionals;
+	if (!name || !automationName || rest.length > 0) return usage(deps);
+	const given = parsed.values.for;
+	const seconds = given === undefined ? DRY_RUN_SECONDS : parseDuration(given);
+	if (!seconds) return usage(deps, '--for takes a duration such as 30s or 5m');
+	const load = loadOf(await deps.read());
+	if (load.kind === 'invalid') {
+		deps.err(formatConfigErrors(load.errors));
+		return 1;
+	}
+
+	const partner =
+		load.kind === 'valid' ? findPartnerAgent(load.config, name) : undefined;
+	if (!partner) {
+		deps.err(`${name} is not a partner agent in agents:`);
+		return 1;
+	}
+
+	const automations = partner.automations ?? [];
+	const automation = automations.find(({name}) => name === automationName);
+	if (!automation) {
+		deps.err(
+			automations.length > 0
+				? `${name} has no automation ${automationName}; it has ${automations.map(({name}) => name).join(', ')}`
+				: `${name} has no automations`,
+		);
+		return 1;
+	}
+
+	if (given !== undefined && automation.every !== undefined)
+		return usage(deps, '--for is only for a long-lived automation');
+	return deps.dryRun(partner, automation, seconds * 1000);
+}
+
+/** Exit codes: 0 done, 1 refused or a dry run that failed, 2 usage, 3 when the file can't be written. */
 export async function runPartnerCommand(
 	argv: string[],
 	deps: PartnerCommandDeps,
@@ -210,5 +273,6 @@ export async function runPartnerCommand(
 	const [verb, ...args] = argv;
 	if (verb === 'add') return runAdd(args, deps);
 	if (verb === 'remove') return runRemove(args, deps);
+	if (verb === 'dry-run') return runDryRun(args, deps);
 	return usage(deps);
 }

@@ -5,29 +5,15 @@ import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
+import {runningAutomations, takeOverScriptGroups} from './automation-groups.ts';
 import {
-	fileLastRuns,
 	runAutomations,
 	startLongLivedScript,
-	takeOverScriptGroups,
 	type AutomationsChildDeps,
 } from './automations-child.ts';
 import type {ScriptSpec} from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
 import type {PidLock} from './tui-marker.ts';
-
-test('last runs survive a restart of the child', async () => {
-	const file = path.join(
-		tempDir('automations-child-'),
-		'repo',
-		'automations.json',
-	);
-	const first = await fileLastRuns(file);
-	first.set('reviewer/poll', 1234);
-	await until(() => fs.existsSync(file), {what: 'the file'});
-	const reread = await fileLastRuns(file);
-	expect(reread.get('reviewer/poll')).toBe(1234);
-});
 
 test('a long-lived script sends its lines, and stopping it ends what it started too, even what ignores SIGTERM', async () => {
 	const dir = tempDir('automations-child-');
@@ -39,6 +25,7 @@ test('a long-lived script sends its lines, and stopping it ends what it started 
 			name: 'inbox',
 			run: `sh -c 'trap "" TERM; echo $$ > ${pidFile}; while :; do sleep 0.1; done' & echo one; echo two; wait`,
 			schedule: {kind: 'long-lived'},
+			ignore: [],
 		},
 		cwd: dir,
 		env: {PATH: process.env['PATH']},
@@ -47,6 +34,7 @@ test('a long-lived script sends its lines, and stopping it ends what it started 
 	const run = startLongLivedScript(spec, line => lines.push(line), {
 		started() {},
 		ended: pid => ended.push(pid),
+		async written() {},
 	});
 	if (!('ended' in run)) throw new Error('did not start');
 	await until(
@@ -86,12 +74,13 @@ child.unref();
 				name: 'inbox',
 				run: `${process.execPath} ${script}; sleep 30`,
 				schedule: {kind: 'long-lived'},
+				ignore: [],
 			},
 			cwd: dir,
 			env: {PATH: process.env['PATH']},
 		},
 		() => {},
-		{started() {}, ended() {}},
+		{started() {}, ended() {}, async written() {}},
 	);
 	if (!('ended' in run)) throw new Error('did not start');
 	await until(
@@ -148,6 +137,10 @@ function childDeps(
 			log() {},
 		},
 		lastRunsFile: path.join(tempDir('automations-child-'), 'automations.json'),
+		failuresFile: path.join(
+			tempDir('automations-child-'),
+			'automation-failures.json',
+		),
 		groupsFile: path.join(
 			tempDir('automations-child-'),
 			'automation-groups.json',
@@ -176,6 +169,55 @@ test('a child waits while another holds the lock, runs once it has it, and lets 
 	child.stop();
 	await running;
 	expect(child.released()).toBe(true);
+});
+
+test('what a child records is on disk before it lets the lock go, for the next one to read', async () => {
+	const home = tempDir('automations-child-');
+	const base = childDeps([]).deps;
+	const run = async () => {
+		const atRelease: string[] = [];
+		const read = () =>
+			[base.lastRunsFile, base.failuresFile].map(file =>
+				fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '',
+			);
+		const child = childDeps([], {
+			lastRunsFile: base.lastRunsFile,
+			failuresFile: base.failuresFile,
+			async tryLock() {
+				return {
+					held: true,
+					async release() {
+						atRelease.push(...read());
+					},
+				};
+			},
+			runner: {
+				repoName: 'repo',
+				mainRoot: home,
+				now: () => 1234,
+				baseEnv: {PATH: process.env['PATH']},
+				home,
+			},
+			config: () =>
+				({
+					agents: {
+						reviewer: {
+							automations: [{name: 'poll', run: 'exit 7', every: '5m'}],
+						},
+					},
+				}) as unknown as PappardelleConfig,
+		});
+		const running = runAutomations(child.deps);
+		await until(() => read()[1]!.includes('exit 7'), {what: 'the failure'});
+		child.stop();
+		await running;
+		return atRelease;
+	};
+
+	const recorded = ['{"reviewer/poll":1234}', '{"reviewer/poll":"exit 7"}'];
+	expect(await run()).toEqual(recorded);
+	// The next child keeps what it read: the run isn't due and still failed.
+	expect(await run()).toEqual(recorded);
 });
 
 test('a child stopped in the middle of a delivery pass does not wait for the next one', async () => {
@@ -215,7 +257,7 @@ test('a child that takes over ends the script groups a killed one left, and only
 	await until(() => fs.existsSync(pidFile), {what: 'the grandchild'});
 	const grandchild = Number(fs.readFileSync(pidFile, 'utf8').trim());
 	const killedChild = await takeOverScriptGroups(file);
-	killedChild.started(left.pid);
+	killedChild.started(left.pid, 'reviewer/inbox');
 	await until(
 		() =>
 			fs.existsSync(file) &&
@@ -224,13 +266,18 @@ test('a child that takes over ends the script groups a killed one left, and only
 	);
 	const record = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<
 		string,
-		string
+		unknown
 	>;
 	// A pid now run by another process than the one recorded.
-	record[reused.pid] = 'a start time from before a reboot';
+	record[reused.pid] = {
+		key: 'reviewer/feed',
+		started: 'a start time from before a reboot',
+	};
 	fs.writeFileSync(file, JSON.stringify(record));
+	expect([...(await runningAutomations(file))]).toEqual(['reviewer/inbox']);
 
 	await takeOverScriptGroups(file);
+	expect([...(await runningAutomations(file))]).toEqual([]);
 	await until(() => !isAlive(left.pid) && !isAlive(grandchild), {
 		what: 'the left group to end',
 	});

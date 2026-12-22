@@ -409,6 +409,12 @@ export function automationStateDir(
 	);
 }
 
+/**
+ * In an automation's state folder once a run has done well. Until then its
+ * script is told it is on its first run, and deleting the folder starts over.
+ */
+export const RAN_MARKER = '.pappardelle-ran';
+
 function partnerDir(repoName: string, name: string, home: string): string {
 	return path.join(home, '.pappardelle', 'repos', repoName, 'agents', name);
 }
@@ -570,17 +576,26 @@ export async function partnerTranscript(
 	return (await pathExists(file)) ? file : null;
 }
 
-/** An automation in `spaces_list`: what the config says, and when a scheduled one last started. */
+/** An automation in `spaces_list`: what the config says, and how it is doing. */
 export type AutomationEntry =
 	| {
 			name: string;
 			kind: 'scheduled';
 			every: string;
 			when?: string;
+			/** When its last run started. */
 			lastRun?: number;
 			minutesAgo?: number;
+			/** Why its last run failed; absent when it did well. */
+			failure?: string;
 	  }
-	| {name: string; kind: 'long-lived'};
+	| {
+			name: string;
+			kind: 'long-lived';
+			running: boolean;
+			/** Why it keeps ending; absent once it has stayed up. */
+			failure?: string;
+	  };
 
 /**
  * A partner agent on the board that `pappardelle spaces` (spaces_list) shows

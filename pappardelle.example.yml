@@ -74,6 +74,7 @@ team_prefix: ENG
 #         run: scripts/new-prs.sh           # sh -c, from the repo root
 #         every: 5m                         # No every: long-lived, started again when it ends
 #         when: weekdays 09:00-18:00        # Optional
+#         ignore: ['^bot: ']                # Optional: regular expressions for lines not to send
 #   chatbot:
 #     emoji: "🤖"
 #     description: Answers the team chat

@@ -39,8 +39,13 @@ import type {IssueReads} from './tracker.ts';
 import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 import type {AutomationConfig} from './partner-automations.ts';
+import {runningAutomations} from './automation-groups.ts';
 import {automationKey} from './automation-runner.ts';
-import {automationLastRunsPath} from './tui-marker.ts';
+import {
+	automationFailuresPath,
+	automationGroupsPath,
+	automationLastRunsPath,
+} from './tui-marker.ts';
 
 export interface GitSummary {
 	base: string;
@@ -256,16 +261,38 @@ async function withTimeout<T>(
 	}
 }
 
+/** What the automations child records about a repo's automations, by `automationKey`. */
+type AutomationRecords = {
+	lastRuns: unknown;
+	failures: unknown;
+	running: ReadonlySet<string>;
+};
+
+async function readAutomationRecords(
+	home: string,
+	repoName: string,
+): Promise<AutomationRecords> {
+	const root = path.join(home, '.pappardelle', 'repos');
+	const [lastRuns, failures, running] = await Promise.all([
+		readJsonFile(automationLastRunsPath(root, repoName)),
+		readJsonFile(automationFailuresPath(root, repoName)),
+		runningAutomations(automationGroupsPath(root, repoName)),
+	]);
+	return {lastRuns, failures, running};
+}
+
 function automationEntry(
 	partner: string,
 	{name, every, when}: AutomationConfig,
-	lastRuns: unknown,
+	{lastRuns, failures, running}: AutomationRecords,
 	now: number,
 ): AutomationEntry {
-	if (every === undefined) return {name, kind: 'long-lived'};
-	const lastRun = isRecord(lastRuns)
-		? lastRuns[automationKey(partner, name)]
-		: undefined;
+	const key = automationKey(partner, name);
+	const failure = isRecord(failures) ? failures[key] : undefined;
+	const failing = typeof failure === 'string' ? {failure} : {};
+	if (every === undefined)
+		return {name, kind: 'long-lived', running: running.has(key), ...failing};
+	const lastRun = isRecord(lastRuns) ? lastRuns[key] : undefined;
 	return {
 		name,
 		kind: 'scheduled',
@@ -274,6 +301,7 @@ function automationEntry(
 		...(typeof lastRun === 'number'
 			? {lastRun, minutesAgo: roundTenth((now - lastRun) / 60_000)}
 			: {}),
+		...failing,
 	};
 }
 
@@ -285,13 +313,8 @@ async function gatherPartners(
 ): Promise<PartnerEntry[]> {
 	const {config, repoName} = deps;
 	const partners = listPartnerAgents(config);
-	const lastRuns = partners.some(partner => partner.automations?.length)
-		? await readJsonFile(
-				automationLastRunsPath(
-					path.join(deps.home, '.pappardelle', 'repos'),
-					repoName,
-				),
-			)
+	const records = partners.some(partner => partner.automations?.length)
+		? await readAutomationRecords(deps.home, repoName)
 		: null;
 	return Promise.all(
 		partners.map(async (agent): Promise<PartnerEntry> => {
@@ -321,10 +344,10 @@ async function gatherPartners(
 							},
 						}
 					: {}),
-				...(agent.automations?.length
+				...(records && agent.automations?.length
 					? {
 							automations: agent.automations.map(automation =>
-								automationEntry(agent.name, automation, lastRuns, now),
+								automationEntry(agent.name, automation, records, now),
 							),
 						}
 					: {}),
@@ -569,13 +592,18 @@ export async function worktreeGitSummary(
 }
 
 function describeAutomation(automation: AutomationEntry): string {
-	if (automation.kind === 'long-lived')
-		return `${automation.name} (long-lived)`;
-	const last =
-		automation.minutesAgo === undefined
-			? 'not run yet'
-			: `ran ${age(automation.minutesAgo)}`;
-	return `${automation.name} (every ${automation.every}${automation.when ? `, ${automation.when}` : ''}, ${last})`;
+	const facts =
+		automation.kind === 'long-lived'
+			? ['long-lived', automation.running ? 'running' : 'not running']
+			: [
+					`every ${automation.every}`,
+					...(automation.when ? [automation.when] : []),
+					automation.minutesAgo === undefined
+						? 'not run yet'
+						: `ran ${age(automation.minutesAgo)}`,
+				];
+	if (automation.failure) facts.push(`failing: ${automation.failure}`);
+	return `${automation.name} (${facts.join(', ')})`;
 }
 
 function age(minutes: number | undefined): string {

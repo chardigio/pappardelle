@@ -327,7 +327,7 @@ async function main(): Promise<number> {
 	}
 
 	// Dispatched before parseCli for the same reasons as `space`, and with no
-	// backend: they only read and write the config files.
+	// backend: none of them reaches a space.
 	if (process.argv[2] === 'config') {
 		const {runConfigCommand} = await import('./config-check-command.ts');
 		return runConfigCommand(process.argv.slice(3), {
@@ -351,6 +351,21 @@ async function main(): Promise<number> {
 			},
 			mainRoot: mainRootOf(lookup),
 			write: writeConfigFilesAtomically,
+			async dryRun(partner, automation, forMs) {
+				const {dryRunAutomation} = await import('./partner-dry-run.ts');
+				return dryRunAutomation(partner, automation, {
+					repoName: repoNameHere(),
+					mainRoot: mainRootOf(lookup),
+					env: process.env,
+					forMs,
+					onStop(listener) {
+						for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const)
+							process.on(signal, listener);
+					},
+					out: text => console.log(text),
+					err: text => console.error(text),
+				});
+			},
 			out: text => console.log(text),
 			err: text => console.error(text),
 		});

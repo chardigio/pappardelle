@@ -22,7 +22,11 @@ test('a valid list has no errors, and a multi-line run is fine', () => {
 					every: '5m',
 					when: 'weekdays 09:00-17:00',
 				},
-				{name: 'inbox', run: 'tail -F a.log\necho done\n'},
+				{
+					name: 'inbox',
+					run: 'tail -F a.log\necho done\n',
+					ignore: ['^bot: ', '\\d+ skipped'],
+				},
 			],
 			'agents.x',
 		),
@@ -43,6 +47,8 @@ test('each broken field is named', () => {
 				{name: 'stream', run: 'x', when: 'weekdays'},
 				{name: 'odd', run: 'x', every: '1m', when: 'weekdays 17:00-09:00'},
 				{name: '../up', run: 'x'},
+				{name: 'one', run: 'x', ignore: 'bot'},
+				{name: 'some', run: 'x', ignore: ['', '(bot', '\bbot\b', 7]},
 			],
 			'agents.x',
 		),
@@ -57,6 +63,11 @@ test('each broken field is named', () => {
 		'agents.x.automations[7].when: only a scheduled automation (one with every:) takes a window',
 		'agents.x.automations[8].when: the hours must end after they start, on the same day',
 		'agents.x.automations[9].name: required: lowercase letters, digits, - or _, starting with a letter',
+		'agents.x.automations[10].ignore: must be a list',
+		'agents.x.automations[11].ignore[0]: required non-empty regular expression',
+		'agents.x.automations[11].ignore[1]: Invalid regular expression: missing )',
+		'agents.x.automations[11].ignore[2]: has a control character, as "\\b" gives in double quotes; use single quotes',
+		'agents.x.automations[11].ignore[3]: required non-empty regular expression',
 	]);
 	expect(validateAutomations({name: 'x'}, 'agents.x')).toEqual([
 		'agents.x.automations: must be a list',

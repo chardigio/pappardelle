@@ -2,9 +2,10 @@ import {afterEach, expect, test} from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {unreachable} from '../test/helpers/unreachable.ts';
 import {fileConfigSource, openConfig} from './config-repository.ts';
 import {writeConfigFilesAtomically} from './config-write.ts';
-import {runPartnerCommand} from './partner-command.ts';
+import {runPartnerCommand, type PartnerCommandDeps} from './partner-command.ts';
 
 const PROJECT = `# shared settings
 version: 1 # schema
@@ -39,7 +40,11 @@ function checkout(files: {home?: string; project?: string; local?: string}) {
 	return {main, home};
 }
 
-async function run(where: {main: string; home: string}, argv: string[]) {
+async function run(
+	where: {main: string; home: string},
+	argv: string[],
+	dryRun: PartnerCommandDeps['dryRun'] = async () => unreachable('dryRun'),
+) {
 	const repository = await openConfig(
 		fileConfigSource({
 			paths: {
@@ -55,6 +60,7 @@ async function run(where: {main: string; home: string}, argv: string[]) {
 		read: async () => repository.refresh(),
 		mainRoot: where.main,
 		write: writeConfigFilesAtomically,
+		dryRun,
 		out: text => out.push(text),
 		err: text => err.push(text),
 	});
@@ -327,4 +333,55 @@ test('remove keeps the comments of a file left with other entries', async () => 
 	expect(read(path.join(where.main, '.pappardelle.local.yml'))).toBe(
 		'# my partners\nagents:\n  # the reviewer\n  rev:\n    description: Reviews\n',
 	);
+});
+
+test('dry-run runs the automation the config names, and refuses what it does not', async () => {
+	const where = checkout({
+		project: `${PROJECT}agents:
+  bot:
+    automations:
+      - name: poll
+        run: scripts/poll.py
+        ignore: ['^bot: ']
+      - name: digest
+        run: scripts/digest.py
+        every: 1h
+  quiet: {}
+`,
+	});
+	const ran: unknown[] = [];
+	const dryRun = async (...args: Parameters<PartnerCommandDeps['dryRun']>) => {
+		ran.push([args[0].name, args[1], args[2]]);
+		return 1;
+	};
+
+	const result = await run(where, ['dry-run', 'bot', 'poll'], dryRun);
+	expect(result.code).toBe(1);
+	expect(ran).toEqual([
+		['bot', {name: 'poll', run: 'scripts/poll.py', ignore: ['^bot: ']}, 30_000],
+	]);
+
+	const refused = async (...args: string[]) => {
+		const {code, err} = await run(where, ['dry-run', ...args]);
+		return {code, err};
+	};
+
+	expect(await refused('nobody', 'poll')).toEqual({
+		code: 1,
+		err: 'nobody is not a partner agent in agents:',
+	});
+	expect(await refused('bot', 'feed')).toEqual({
+		code: 1,
+		err: 'bot has no automation feed; it has poll, digest',
+	});
+	expect(await refused('quiet', 'poll')).toEqual({
+		code: 1,
+		err: 'quiet has no automations',
+	});
+	const usage = await Promise.all([
+		refused('bot'),
+		refused('bot', 'poll', '--for=soon'),
+		refused('bot', 'digest', '--for=5m'),
+	]);
+	expect(usage.map(({code}) => code)).toEqual([2, 2, 2]);
 });

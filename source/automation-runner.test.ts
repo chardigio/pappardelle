@@ -56,6 +56,7 @@ function harness(lastRun?: number) {
 	const outputs: AutomationOutput[] = [];
 	const rail = new Set<string>();
 	const last = new Map<string, number>();
+	const failures = new Map<string, string>();
 	if (lastRun !== undefined) last.set('reviewer/poll', lastRun);
 	const runner = new AutomationRunner({
 		repoName: 'repo',
@@ -97,9 +98,22 @@ function harness(lastRun?: number) {
 				last.set(key, at);
 			},
 		},
+		failures: {
+			set(key, why) {
+				failures.set(key, why);
+			},
+			delete(key) {
+				failures.delete(key);
+			},
+		},
 	});
 	const settle = async () => {
-		for (let i = 0; i < 5; i++) await Bun.sleep(1);
+		// A file read of its own each time, so on a busy machine it waits as
+		// long as the runner's own reads and writes do.
+		for (let i = 0; i < 10; i++) {
+			await fs.promises.stat(home);
+			await Bun.sleep(1);
+		}
 	};
 
 	return {
@@ -110,6 +124,7 @@ function harness(lastRun?: number) {
 		outputs,
 		rail,
 		last,
+		failures,
 		settle,
 		async advance(ms: number) {
 			await settle();
@@ -213,6 +228,135 @@ test('a failed run shows on the rail until a run succeeds', async () => {
 	await h.settle();
 	expect(h.rail.size).toBe(0);
 	expect(h.outputs).toEqual([]);
+});
+
+test('why a run failed is recorded until a run does well, whichever TUI it failed under', async () => {
+	const h = harness();
+	const inbox: AutomationConfig = {name: 'inbox', run: 'tail -F x'};
+	h.failures.set('reviewer/poll', 'exit 1');
+	h.failures.set('reviewer/inbox', 'exit 1');
+	h.runner.reconcile(config({reviewer: [poll, inbox]}));
+	await h.settle();
+	h.runs[0]!.finish(exited(0));
+	await h.advance(MINUTE);
+	expect(h.failures.size).toBe(0);
+
+	h.streams[0]!.end(exited(1));
+	await h.settle();
+	expect(h.failures.size).toBe(0);
+	await h.advance(1000);
+	h.streams[1]!.end(exited(3, '', 'boom\n'));
+	await h.advance(4 * MINUTE);
+	h.runs[1]!.finish(exited(2, '', 'glab: 401 Unauthorized\n'));
+	await h.settle();
+	expect(Object.fromEntries(h.failures)).toEqual({
+		'reviewer/poll': 'exit 2: glab: 401 Unauthorized',
+		'reviewer/inbox': 'exit 3: boom',
+	});
+});
+
+test('an edit or a removal drops a failure, and quitting keeps it', async () => {
+	const h = harness();
+	h.runner.reconcile(
+		config({
+			reviewer: [poll, {...poll, name: 'gone'}, {...poll, name: 'same'}],
+		}),
+	);
+	await h.settle();
+	for (const run of h.runs) run.finish(exited(2));
+	await h.settle();
+	expect(h.failures.size).toBe(3);
+	h.runner.reconcile(
+		config({
+			reviewer: [
+				{...poll, every: '10m'},
+				{...poll, name: 'same'},
+			],
+		}),
+	);
+	await h.settle();
+	expect([...h.failures.keys()]).toEqual(['reviewer/same']);
+	await h.runner.stop();
+	expect([...h.failures.keys()]).toEqual(['reviewer/same']);
+});
+
+test('a script is on its first run until one has done well, and again once its state folder is deleted', async () => {
+	const h = harness();
+	h.runner.reconcile(config({reviewer: [poll]}));
+	const firstRun = (index: number) =>
+		h.runs[index]!.spec.env['PAPPARDELLE_AUTOMATION_FIRST_RUN'];
+	await h.settle();
+	h.runs[0]!.finish(exited(1));
+	await h.advance(5 * MINUTE);
+	h.runs[1]!.finish(exited(0));
+	await h.advance(5 * MINUTE);
+	h.runs[2]!.finish(exited(0));
+	fs.rmSync(h.runs[2]!.spec.env['PAPPARDELLE_AUTOMATION_STATE_DIR']!, {
+		recursive: true,
+	});
+	await h.advance(5 * MINUTE);
+	expect([0, 1, 2, 3].map(index => firstRun(index))).toEqual([
+		'1',
+		'1',
+		undefined,
+		'1',
+	]);
+});
+
+test('a long-lived script is on its first run until it has stayed up for a minute', async () => {
+	const h = harness();
+	h.runner.reconcile(config({reviewer: [{name: 'inbox', run: 'tail -F x'}]}));
+	const firstRun = (index: number) =>
+		h.streams[index]!.spec.env['PAPPARDELLE_AUTOMATION_FIRST_RUN'];
+	await h.settle();
+	h.streams[0]!.end(exited(0));
+	await h.advance(1000);
+	await h.advance(MINUTE);
+	h.streams[1]!.end(exited(1));
+	await h.advance(1000);
+	expect([0, 1, 2].map(index => firstRun(index))).toEqual([
+		'1',
+		'1',
+		undefined,
+	]);
+});
+
+test('lines that match ignore are not sent, and one that leaves nothing sends nothing', async () => {
+	const h = harness();
+	const ignore = ['^atlantis: ', '\\bskip\\b'];
+	h.runner.reconcile(
+		config({
+			reviewer: [
+				{...poll, ignore},
+				{name: 'inbox', run: 'tail -F x', ignore},
+			],
+		}),
+	);
+	await h.settle();
+	h.runs[0]!.finish(exited(0, 'atlantis: plan\nnew MR !42\nplease skip\n'));
+	await h.settle();
+	h.streams[0]!.line('atlantis: apply');
+	h.streams[0]!.line('ann: atlantis: is down');
+	await h.advance(5 * MINUTE);
+	h.runs[1]!.finish(exited(0, 'atlantis: plan\n'));
+	await h.settle();
+	expect(h.outputs.map(output => output.text)).toEqual([
+		'new MR !42',
+		'ann: atlantis: is down',
+	]);
+});
+
+test('a changed ignore starts the automation again with it', async () => {
+	const h = harness();
+	const inbox: AutomationConfig = {name: 'inbox', run: 'tail -F x'};
+	h.runner.reconcile(config({reviewer: [{...inbox, ignore: ['a']}]}));
+	await h.settle();
+	h.runner.reconcile(config({reviewer: [{...inbox, ignore: ['b']}]}));
+	await h.settle();
+	expect(h.streams).toHaveLength(2);
+	h.streams[1]!.line('a');
+	h.streams[1]!.line('b');
+	expect(h.outputs.map(output => output.text)).toEqual(['a']);
 });
 
 test('a long-lived automation sends each line, and one that keeps ending restarts slower and shows on the rail', async () => {
@@ -341,6 +485,7 @@ test('a script runs as no space, with its partner, name and state folder', () =>
 				partner: 'reviewer',
 				automation: 'poll',
 				stateDir: '/s',
+				firstRun: false,
 			},
 		),
 	).toEqual({
