@@ -101,6 +101,7 @@ function harness(options: {
 	const at = <T>(list: T[]) => list[Math.min(tick, list.length - 1)]!;
 	const polls = options.polls ?? options.ticks.length + 3;
 	const baselines: string[] = [];
+	const acks = new Map(Object.entries(options.acks ?? {}));
 	const said: string[] = [];
 	const lockTries: number[] = [];
 	const loopLock = [...(options.loopLock ?? [])];
@@ -143,7 +144,8 @@ function harness(options: {
 				},
 				async readSpaces(covered, also) {
 					if (options.unreadable?.(tick)) return NO_TMUX;
-					arrived.push(...(options.acks?.[tick] ?? []));
+					arrived.push(...(acks.get(String(tick)) ?? []));
+					acks.delete(String(tick));
 					const shown = at(options.ticks);
 					const gone = also.filter(key => !(key in shown));
 					return withoutRestingPartners(
@@ -532,6 +534,22 @@ test("children main takes over when their parent's loop stops are not news as it
 	]);
 });
 
+test('an ack read in the pass that takes children over leaves their idle no news', async () => {
+	const wake = harness({
+		...STATION,
+		locks: ['EPIC-1'],
+		locksLostAt: 3,
+		ticks: [
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'SOLO-1': 'working'},
+			{'EPIC-1': 'working', 'KID-1': 'idle', 'SOLO-1': 'idle'},
+		],
+		acks: {3: [{keys: ['SOLO-1'], cursor: {'SOLO-1': 'idle'}}]},
+		polls: 8,
+	});
+	await wake.run();
+	expect(wake.sent).toEqual([]);
+});
+
 test("a child waiting on a person when its parent's loop stops is reported to main", async () => {
 	const wake = harness({
 		...STATION,
@@ -756,7 +774,6 @@ test('a loop whose lock another process holds wakes no one until it can take it'
 
 	const freed = harness({
 		...blocked,
-		since: {'KID-1': 'working'},
 		loopLock: [refused, TAKEN],
 	});
 	await freed.run();

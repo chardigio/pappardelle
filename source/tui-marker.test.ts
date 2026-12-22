@@ -273,7 +273,13 @@ test("each supervisor's wake lock is its own file, whatever its key holds", asyn
 			wakeLockPath(dir, 'app', 'main.loop'),
 		].map(async file => tryPidLock(file)),
 	);
-	expect(locks.every(lock => lock.held)).toBe(true);
+	expect(locks.map(lock => lock.held)).toStrictEqual([
+		true,
+		true,
+		true,
+		true,
+		true,
+	]);
 });
 
 test('a lock is held while the process that took it lives', async () => {

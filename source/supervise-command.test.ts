@@ -2833,6 +2833,36 @@ test('watch --wake wakes the space it runs in about its own station', async () =
 	expect(looping).toStrictEqual(['EPIC-1']);
 });
 
+test("watch --wake that cannot reach the agents logs the runtime's reason, and leaves its lock to no one", async () => {
+	const k = await kitchen(
+		{'EPIC-1': fixture('claude-idle'), 'KID-1': toppings},
+		{'KID-1': 'EPIC-1'},
+	);
+	const warned: string[] = [];
+	let polls = 0;
+	let close = () => {};
+	await runSuperviseCommand(['watch', '--wake'], {
+		...k.deps,
+		caller: space('EPIC-1'),
+		runtime: {
+			...k.deps.runtime,
+			liveSpaces: async () => ({kind: 'unavailable', reason: 'no tmux'}),
+		},
+		followStdin(_onLine, closed) {
+			close = closed;
+		},
+		wakeLoopRuns: async () => false,
+		logger: {info() {}, warn: message => warned.push(message)},
+		async waitForStatusChange(ms) {
+			if (++polls === 10) close();
+			await k.deps.waitForStatusChange(ms);
+		},
+	});
+	expect(warned).toStrictEqual([
+		"Wake-ups for EPIC-1 are off: Could not reach the spaces' agents: no tmux",
+	]);
+});
+
 test('watch --wake is refused outside a space, which has no agent to wake', async () => {
 	const k = await kitchen({'SOLO-1': fixture('claude-idle')});
 	expect(await k.run(CHEF, 'watch', '--wake')).toBe(2);

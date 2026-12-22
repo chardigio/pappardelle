@@ -798,7 +798,12 @@ async function refuseSettle(
 			caller,
 			target,
 			stations,
-			relay && counts(relay, deps.now()) ? relay : null,
+			relay && counts(relay, deps.now())
+				? {
+						relayer: relay.relayer,
+						relayerIsPartner: await deps.isPartnerAgent(relay.relayer),
+					}
+				: null,
 		);
 		if (ruling.kind === 'refused') {
 			deps.err(describeSettleRefusal(ruling.reason, target));
@@ -1794,7 +1799,6 @@ function wakeDeps(
 	return {
 		stations: () => currentStations(deps),
 		wakeLoopRuns: deps.wakeLoopRuns,
-		// Nobody covers main's station for it, so none reads a lock of its loop.
 		...(supervisor === MAIN_WORKTREE_KEY
 			? {}
 			: {takeLoopLock: async () => deps.takeWakeLoopLock(supervisor)}),

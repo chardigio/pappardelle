@@ -336,13 +336,23 @@ export type RelayRefusal =
 	| SettleRefusal
 	| {kind: 'relay-held'; relayer: string};
 
+export type OpenRelay = {
+	relayer: string;
+	/** Whether the config names the relayer as a partner agent. */
+	relayerIsPartner: boolean;
+};
+
 /**
- * Whether a relayer still has a dialog to answer from. A space that closed
- * has none, and its relay's row can outlive it. A partner agent is in no
- * registry: the links under it name it.
+ * Whether a relay's dialog can still be up. A space that closed has none,
+ * though the relay's row can outlive it. A partner agent is never open: the
+ * config names it, or the links under it once it is taken out of `agents:`.
  */
-const relayerStands = (stations: Stations, relayer: string) =>
+const mayHaveDialog = (
+	stations: Stations,
+	{relayer, relayerIsPartner}: OpenRelay,
+) =>
 	relayer === MAIN_WORKTREE_KEY ||
+	relayerIsPartner ||
 	stations.open.has(relayer) ||
 	[...stations.parents.values()].some(
 		link => link.kind === 'partner' && link.parent === relayer,
@@ -357,13 +367,13 @@ export function mayRelay(
 	caller: Caller,
 	target: string,
 	stations: Stations,
-	openRelay: {relayer: string} | null,
+	openRelay: OpenRelay | null,
 ): Ruling<RelayRefusal> {
 	const settle = maySettle(caller, target, stations, openRelay);
 	if (settle.kind === 'refused') return settle;
 	return openRelay !== null &&
 		openRelay.relayer !== relayerOf(caller) &&
-		relayerStands(stations, openRelay.relayer)
+		mayHaveDialog(stations, openRelay)
 		? {
 				kind: 'refused',
 				reason: {kind: 'relay-held', relayer: openRelay.relayer},

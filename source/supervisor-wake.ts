@@ -363,18 +363,20 @@ export async function wakeSupervisor(
 	let held: string | null = null;
 	/** The open spaces the last pass left to another loop. */
 	let uncovered = since?.left ?? new Set<string>();
-	let locked = deps.takeLoopLock === undefined;
+	/** Absent once taken. */
+	let takeLock = deps.takeLoopLock;
 	/** The passes in a row that could not cover the station. */
 	let outage = null as {since: number; told: boolean} | null;
-	const settle = async (next: WatchCursor) => {
+	const settle = async (next: WatchCursor, left: ReadonlySet<string>) => {
 		baseline = next;
-		const cursor = encodeCursor(withLeft(next, uncovered));
+		uncovered = left;
+		const cursor = encodeCursor(withLeft(next, left));
 		if (cursor !== reported) deps.reportBaseline(cursor);
 		reported = cursor;
 		await deps.waitForChange(POLL_MS);
 	};
 
-	const tryAgain = async (why: string) => {
+	const waitOutOutage = async (why: string) => {
 		const now = deps.now().getTime();
 		outage ??= {since: now, told: false};
 		if (!outage.told && now - outage.since >= OUTAGE_MS) {
@@ -391,7 +393,7 @@ export async function wakeSupervisor(
 		if (baseline !== null) baseline = acknowledge(baseline, acks);
 		const stations = deps.stations();
 		if (isNotAsked(stations)) {
-			await tryAgain(notAskedMessage(stations));
+			await waitOutOutage(notAskedMessage(stations));
 			continue;
 		}
 
@@ -415,30 +417,32 @@ export async function wakeSupervisor(
 				.map(([key]) => key),
 		);
 		if (isNotAsked(reports)) {
-			await tryAgain(notAskedMessage(reports));
+			await waitOutOutage(notAskedMessage(reports));
 			continue;
 		}
 
+		const seen = snapshot(reports);
+		// What a new supervisor finds is its On Invocation routine's to read.
+		baseline ??= advance({}, seen, new Set());
 		// Taken only once a pass has read the station, or main would leave the
 		// children to a loop that can't.
-		if (!locked && deps.takeLoopLock) {
-			const lock = await deps.takeLoopLock();
+		if (takeLock) {
+			const lock = await takeLock();
 			if (!lock.held) {
-				await tryAgain(
-					`could not take its loop lock: ${lock.error ?? `process ${lock.holder ?? 'unknown'} holds it`}`,
+				const holder =
+					lock.holder === null ? 'another process' : `process ${lock.holder}`;
+				await waitOutOutage(
+					`could not take its loop lock: ${lock.error ?? `${holder} holds it`}`,
 				);
 				continue;
 			}
 
-			locked = true;
+			takeLock = undefined;
 		}
 
 		if (outage?.told) deps.logger.info(`Wake-ups for ${supervisor} are back`);
 		outage = null;
 
-		const seen = snapshot(reports);
-		// What a new supervisor finds is its On Invocation routine's to read.
-		baseline ??= advance({}, seen, new Set());
 		// A parent whose own loop runs goes idle after every note about a
 		// child, so its idle tells its supervisor nothing. And an open space
 		// this loop starts to cover, a child whose parent's loop stopped, is
@@ -450,12 +454,12 @@ export async function wakeSupervisor(
 			reports,
 			key => takenOver.has(key) || looping.has(key),
 		);
-		uncovered = new Set(
+		const left = new Set(
 			[...stations.open].filter(key => cover(key).kind === 'none'),
 		);
 		if (news.length === 0) {
 			pendingSince = null;
-			await settle(advance(baseline, seen, new Set()));
+			await settle(advance(baseline, seen, new Set()), left);
 			continue;
 		}
 
@@ -551,6 +555,6 @@ export async function wakeSupervisor(
 			}
 		}
 
-		await settle(advance(baseline, seen, newsKeys));
+		await settle(advance(baseline, seen, newsKeys), left);
 	}
 }
