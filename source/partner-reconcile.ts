@@ -24,8 +24,12 @@ export type PartnerReconcileDeps = {
 	dismiss: (line: string) => void;
 	/** A partner that is in `agents:` again or for the first time. */
 	added: (key: string) => void;
+	now: () => number;
 	home?: string;
 };
+
+/** How long a started partner may take before its agent can be seen running. */
+export const LAUNCH_MS = 30_000;
 
 export function heldLine(name: string): string {
 	return `${name} was removed from agents: and closes after its children`;
@@ -38,6 +42,7 @@ export function closedLine(name: string): string {
 export class PartnerReconciler {
 	private config: PappardelleConfig | null;
 	private held = new Set<string>();
+	private readonly startedAt = new Map<string, number>();
 	private queue: Promise<void> = Promise.resolve();
 
 	constructor(
@@ -73,13 +78,27 @@ export class PartnerReconciler {
 			// An agent back at its shell still has its session, so it reads as running.
 			if (why === 'no-session' && (await this.deps.agentRunning(name))) return;
 			log.info(`Starting partner ${name} for its automations: ${why}`);
-			await this.deps.startSessions(
-				name,
-				why === 'exited' ? {relaunch: true} : undefined,
-			);
+			await this.start(name, why === 'exited' ? {relaunch: true} : undefined);
 		});
 		this.queue = run.catch(() => undefined);
 		return run;
+	}
+
+	private async start(name: string, options?: {relaunch: true}): Promise<void> {
+		await this.deps.startSessions(name, options);
+		this.startedAt.set(name, this.deps.now());
+	}
+
+	/**
+	 * Whether a changed launch restarts the partner. One started a moment ago
+	 * counts: until its agent is up it has no terminal, or one with a shell in
+	 * front, as a stopped partner does.
+	 */
+	private async runs(name: string): Promise<boolean> {
+		const startedAt = this.startedAt.get(name);
+		if (startedAt !== undefined && this.deps.now() - startedAt < LAUNCH_MS)
+			return true;
+		return this.deps.agentRunning(name);
 	}
 
 	private async step(next: PappardelleConfig | null): Promise<void> {
@@ -122,7 +141,7 @@ export class PartnerReconciler {
 			if (!was) {
 				if (!agent?.attach) {
 					log.info(`Starting partner ${name}: it was added to agents:`);
-					await this.deps.startSessions(name);
+					await this.start(name);
 				}
 
 				continue;
@@ -133,12 +152,12 @@ export class PartnerReconciler {
 				!was.attach &&
 				agent?.initialization_command !== was.initialization_command
 			) {
-				const running = await this.deps.agentRunning(name);
+				const running = await this.runs(name);
 				if (running) await this.deps.closeSessions(name);
 				await this.deps.forgetConversation(name);
 				if (running) {
 					log.info(`Starting partner ${name} fresh: its first prompt changed`);
-					await this.deps.startSessions(name);
+					await this.start(name);
 				}
 
 				continue;
@@ -160,10 +179,10 @@ export class PartnerReconciler {
 			// An attach partner's viewer follows its target whether or not that
 			// session is up yet.
 			const attach = Boolean(was.attach ?? agent?.attach);
-			if (!attach && !(await this.deps.agentRunning(name))) continue;
+			if (!attach && !(await this.runs(name))) continue;
 			log.info(`Restarting partner ${name}: its launch changed`);
 			await this.deps.closeSessions(name);
-			await this.deps.startSessions(name);
+			await this.start(name);
 		}
 	}
 }
