@@ -38,18 +38,22 @@ export async function bootstrapRepo(
 	// from other repos that may also use pappardelle.
 	const {repoName, mainRoot} = checkout;
 	await prepareStateDb({mainRoot: () => mainRoot});
-	const daosByRepo = stateDaosByRepo({mainRoot: () => mainRoot});
-	const daos = daosByRepo(repoName);
+	const daos = stateDaosByRepo({mainRoot: () => mainRoot})(repoName);
 	initTmuxState(daos, config, checkout);
 	const stores = {
 		mainRoot,
 		stateColors: daos.stateColors,
 		prLinkStamp: daos.prLinkStamp,
-		workspaceDiscovery: async (directory: string, host: string) =>
+		workspaceDiscovery: async (
+			directory: string,
+			host: string,
+			spaceKey: string,
+		) =>
 			discoverWorkspaceRepositories(
 				directory,
 				host,
-				repo => daosByRepo(repo).spaceState,
+				spaceKey,
+				key => daos.spaceState.read(key)?.prLinks ?? [],
 			),
 	};
 

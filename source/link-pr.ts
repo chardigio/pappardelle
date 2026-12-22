@@ -21,19 +21,21 @@ async function read(
 	return stdoutOf(command, args, await run(command, args, cwd)).trim();
 }
 
-export async function workspaceIdentity(directory: string, run = execute) {
+async function repoNameAt(directory: string, run: LinkExecutor) {
 	const common = await read(
 		run,
 		'git',
 		['rev-parse', '--path-format=absolute', '--git-common-dir'],
 		directory,
 	);
-	const branch = await readCurrentBranch(async args =>
-		read(run, 'git', args, directory),
-	);
-	return {repoName: path.basename(path.dirname(common)), issueKey: branch};
+	return path.basename(path.dirname(common));
 }
 
+/**
+ * Records the PR for the open space whose worktree is `workspace`. Where no
+ * open space holds it, the link goes under the branch's name, where the rail
+ * finds it once a space opens there.
+ */
 export async function linkPr(
 	urlString: string,
 	directory: string,
@@ -42,7 +44,7 @@ export async function linkPr(
 		/** The stores of the repo the workspace belongs to. */
 		daosFor: (
 			repoName: string,
-		) => Pick<StateDaos, 'spaceState' | 'prLinkStamp'>;
+		) => Pick<StateDaos, 'spaceIdentities' | 'spaceState' | 'prLinkStamp'>;
 		run?: LinkExecutor;
 		gitlabHost?: string;
 	},
@@ -141,7 +143,17 @@ export async function linkPr(
 	const localBranch = await readCurrentBranch(async args =>
 		read(run, 'git', args, directory),
 	);
-	const {repoName, issueKey} = await workspaceIdentity(workspace, run);
+	const {spaceIdentities, spaceState, prLinkStamp} = options.daosFor(
+		await repoNameAt(workspace, run),
+	);
+	const space = await spaceIdentities.atPath(workspace);
+	if (space.kind === 'unreadable') throw space.error;
+	const issueKey =
+		space.kind === 'identity'
+			? space.identity.key
+			: await readCurrentBranch(async args =>
+					read(run, 'git', args, workspace),
+				);
 	const link = {
 		host,
 		project,
@@ -150,8 +162,7 @@ export async function linkPr(
 		url: urlString,
 		number: Number(id),
 	};
-	const {spaceState, prLinkStamp} = options.daosFor(repoName);
 	await spaceState.addPrLink(issueKey, link);
 	await prLinkStamp.touch();
-	return {issueKey, link};
+	return {issueKey, link, inOpenSpace: space.kind === 'identity'};
 }

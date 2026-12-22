@@ -65,14 +65,14 @@ for (const provider of ['github', 'gitlab'] as const) {
 		const {vcs} = createProviders(
 			{vcs_host: {provider}},
 			{
-				async workspaceDiscovery(directory) {
-					asked.push(directory);
+				async workspaceDiscovery(directory, _host, spaceKey) {
+					asked.push(`${spaceKey} ${directory}`);
 					return [];
 				},
 			},
 		);
 		await vcs.getBulkRailStatus(['KEY-1'], new Map([['KEY-1', '/workspace']]));
-		expect(asked).toStrictEqual(['/workspace']);
+		expect(asked).toStrictEqual(['KEY-1 /workspace']);
 	});
 }
 

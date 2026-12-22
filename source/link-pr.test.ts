@@ -6,19 +6,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {testState} from '../test/helpers/state.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {exited} from '../test/helpers/process-outcome.ts';
 import {linkPr, type LinkExecutor} from './link-pr.ts';
 import {discoverWorkspaceRepositories} from './providers/workspace-repositories.ts';
+import {worktreePathFor} from './space-identity.ts';
 
 const ok = (stdout: string) => exited(0, '', stdout);
 
 /** Stores for the repo named `workspace`, which every workspace here is in. */
-async function stores() {
-	const {daos, stateDir} = await testState({repo: 'workspace'});
-	const spaceStateFor = (repoName: string) => {
-		expect(repoName).toBe('workspace');
-		return daos.spaceState;
-	};
+async function stores(options: {home?: string; spaces?: string[]} = {}) {
+	const {daos, stateDir} = await testState({repo: 'workspace', ...options});
 
 	return {
 		spaceState: daos.spaceState,
@@ -31,7 +29,12 @@ async function stores() {
 			},
 		},
 		discover: async (directory: string) =>
-			discoverWorkspaceRepositories(directory, 'github.com', spaceStateFor),
+			discoverWorkspaceRepositories(
+				directory,
+				'github.com',
+				'STE-24',
+				key => daos.spaceState.read(key)?.prLinks ?? [],
+			),
 	};
 }
 
@@ -84,6 +87,75 @@ test('links a fork PR, preserves state, replaces repeated links and follows the 
 	git(['symbolic-ref', 'HEAD', 'refs/heads/other']);
 	expect(await discover(workspace)).toStrictEqual([
 		{project: 'user/fork', branch: 'other'},
+	]);
+});
+
+/** STE-24's worktree, on a branch that isn't named after it. */
+async function renamedSpace() {
+	const home = tempDir('link-pr-space-');
+	const main = path.join(home, 'workspace');
+	fs.mkdirSync(main);
+	const worktree = worktreePathFor(home, 'workspace', 'STE-24');
+	const git = (cwd: string, args: string[]) =>
+		execFileSync('git', args, {cwd, encoding: 'utf-8', stdio: 'pipe'}).trim();
+	git(main, ['init', '-b', 'main']);
+	git(main, ['remote', 'add', 'origin', 'git@github.com:user/repo.git']);
+	git(main, [
+		'-c',
+		'user.name=Test',
+		'-c',
+		'user.email=test@example.com',
+		'commit',
+		'--allow-empty',
+		'-m',
+		'fixture',
+	]);
+	git(main, ['worktree', 'add', '-b', 'sd-renamed', worktree]);
+	const run: LinkExecutor = async (command, args, cwd) =>
+		ok(
+			command === 'git'
+				? git(cwd, args)
+				: JSON.stringify({
+						state: 'open',
+						number: 28,
+						head: {ref: 'published', repo: {full_name: 'user/repo'}},
+					}),
+		);
+	return {home, worktree, run};
+}
+
+test("links a PR to the space that holds the worktree, not to its branch's name", async () => {
+	const {home, worktree, run} = await renamedSpace();
+	const {spaceState, options, discover} = await stores({
+		home,
+		spaces: ['STE-24'],
+	});
+
+	expect(
+		await linkPr('https://github.com/user/repo/pull/28', worktree, worktree, {
+			...options,
+			run,
+		}),
+	).toMatchObject({issueKey: 'STE-24', inOpenSpace: true});
+	expect(spaceState.read('STE-24')?.prLinks).toMatchObject([{number: 28}]);
+	expect(spaceState.read('sd-renamed')).toBe(null);
+	expect(await discover(worktree)).toStrictEqual([
+		{project: 'user/repo', branch: 'published'},
+	]);
+});
+
+test('a link filed under the branch before its space was opened still leads the rail', async () => {
+	const {home, worktree, run} = await renamedSpace();
+	const {options, discover} = await stores({home});
+
+	expect(
+		await linkPr('https://github.com/user/repo/pull/28', worktree, worktree, {
+			...options,
+			run,
+		}),
+	).toMatchObject({issueKey: 'sd-renamed', inOpenSpace: false});
+	expect(await discover(worktree)).toStrictEqual([
+		{project: 'user/repo', branch: 'published'},
 	]);
 });
 
