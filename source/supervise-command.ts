@@ -77,6 +77,7 @@ import {
 	type RelayState,
 } from './question-relays.ts';
 import {watchRelayGroup, type RelayWatchDeps} from './question-relay-watch.ts';
+import {isNotAsked, notAskedMessage, type NotAsked} from './not-asked.ts';
 import {
 	parseWatchAck,
 	wakeSupervisor,
@@ -98,6 +99,7 @@ import {
 	automationLockPath,
 	DEFAULT_REPO_STATE_ROOT,
 	tryPidLock,
+	type PidLock,
 } from './tui-marker.ts';
 import {
 	fireJob,
@@ -258,8 +260,12 @@ export type SuperviseDeps = {
 	reportToSousChef: (key: string) => Promise<string>;
 	/** Which spaces are open and whose child each is, read for each verb. */
 	stations: () => StationsLookup;
-	/** Whether a space's own wake loop runs: a running process holds its wake lock. */
-	wakeLockHeld: (key: string) => Promise<boolean>;
+	/** Whether a space's own wake loop covers its station: a running process holds its loop lock. */
+	wakeLoopRuns: (key: string) => Promise<boolean>;
+	/** Takes a space's loop lock for as long as this process runs. */
+	takeWakeLoopLock: (key: string) => Promise<PidLock>;
+	/** The daily log, for a command nobody watches the output of. */
+	logger: SupervisorWakeDeps['logger'];
 	readStdin: () => Promise<string | undefined>;
 	/** The last config that loaded, or null when none has. */
 	config: () => PappardelleConfig | null;
@@ -328,20 +334,11 @@ function withDeferredSchedules(
 	return deferredSchedules.length > 0 ? {...report, deferredSchedules} : report;
 }
 
-/**
- * Why a verb stops: `what`, the backend's runtime or the state database,
- * could not be asked.
- */
-type NotAsked = {kind: 'unavailable'; what: string; reason: string};
-
 const notAsked = (key: string, {reason}: {reason: string}): NotAsked => ({
 	kind: 'unavailable',
 	what: `${key}'s agent`,
 	reason,
 });
-
-const notAskedMessage = ({what, reason}: NotAsked) =>
-	`Could not reach ${what}: ${reason}`;
 
 function reportNotAsked(read: NotAsked, deps: SuperviseDeps): number {
 	deps.err(notAskedMessage(read));
@@ -401,15 +398,6 @@ async function readReport(
 ): Promise<AgentStateReport | NotAsked> {
 	const read = await readState(key, deps, options);
 	return read.kind === 'report' ? read.report : notAsked(key, read);
-}
-
-function isNotAsked<T>(read: T | NotAsked): read is NotAsked {
-	return (
-		typeof read === 'object' &&
-		read !== null &&
-		'kind' in read &&
-		read.kind === 'unavailable'
-	);
 }
 
 /** The agent's screen, or null when it has no session. */
@@ -1804,20 +1792,21 @@ function wakeDeps(
 	};
 
 	return {
-		stations() {
-			const stations = currentStations(deps);
-			return isNotAsked(stations) ? null : stations;
-		},
-		wakeLockHeld: deps.wakeLockHeld,
+		stations: () => currentStations(deps),
+		wakeLoopRuns: deps.wakeLoopRuns,
+		// Nobody covers main's station for it, so none reads a lock of its loop.
+		...(supervisor === MAIN_WORKTREE_KEY
+			? {}
+			: {takeLoopLock: async () => deps.takeWakeLoopLock(supervisor)}),
 		async readSpaces(covered, also) {
 			const live = await liveSpaces(also, deps);
-			if (isNotAsked(live)) return null;
+			if (isNotAsked(live)) return live;
 			const reports = await readAgents(
 				live.filter(key => covered(key)),
 				deps,
 			);
 			return isNotAsked(reports)
-				? null
+				? reports
 				: withoutRestingPartners(reports, deps.isPartnerAgent);
 		},
 		readSupervisor: async () => read(supervisor),
@@ -1839,6 +1828,7 @@ function wakeDeps(
 				deps.now(),
 			);
 		},
+		logger: deps.logger,
 		now: deps.now,
 		waitForChange: deps.waitForStatusChange,
 		running: () => open,

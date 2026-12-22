@@ -337,6 +337,18 @@ export type RelayRefusal =
 	| {kind: 'relay-held'; relayer: string};
 
 /**
+ * Whether a relayer still has a dialog to answer from. A space that closed
+ * has none, and its relay's row can outlive it. A partner agent is in no
+ * registry: the links under it name it.
+ */
+const relayerStands = (stations: Stations, relayer: string) =>
+	relayer === MAIN_WORKTREE_KEY ||
+	stations.open.has(relayer) ||
+	[...stations.parents.values()].some(
+		link => link.kind === 'partner' && link.parent === relayer,
+	);
+
+/**
  * Whether `caller` may relay `target`'s prompt. An open relay stays its
  * relayer's after the supervisor changed: the chef may be answering it in
  * that relayer's dialog, and a second relay would take the answer from it.
@@ -349,7 +361,9 @@ export function mayRelay(
 ): Ruling<RelayRefusal> {
 	const settle = maySettle(caller, target, stations, openRelay);
 	if (settle.kind === 'refused') return settle;
-	return openRelay !== null && openRelay.relayer !== relayerOf(caller)
+	return openRelay !== null &&
+		openRelay.relayer !== relayerOf(caller) &&
+		relayerStands(stations, openRelay.relayer)
 		? {
 				kind: 'refused',
 				reason: {kind: 'relay-held', relayer: openRelay.relayer},

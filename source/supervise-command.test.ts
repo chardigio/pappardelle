@@ -2564,6 +2564,10 @@ async function kitchen(
 			await daos.registry.add(key);
 			screens[key] = screen;
 		},
+		async closes(key: string) {
+			await daos.registry.remove(key);
+			Reflect.deleteProperty(screens, key);
+		},
 		run,
 		async watch(caller: Caller, ...argv: string[]): Promise<WatchResult> {
 			await run(caller, 'watch', '--until', 'blocked', '--json', ...argv);
@@ -2678,6 +2682,20 @@ test("a reopened parent cannot relay a prompt main already relayed, and main's r
 	expect(k.spawned).toHaveLength(2);
 });
 
+test('main relays a child whose parent relayed it and closed', async () => {
+	const k = await kitchen({'KID-1': toppings}, {'KID-1': 'EPIC-1'});
+	await k.opens('EPIC-1', fixture('claude-idle'));
+	expect(await k.run(space('EPIC-1'), 'relay', 'KID-1')).toBe(0);
+	await k.closes('EPIC-1');
+	expect(await k.run(MAIN, 'relay', 'KID-1')).toBe(0);
+	expect(k.relays.get('KID-1')).toMatchObject({
+		relayer: 'main',
+		state: {kind: 'open'},
+	});
+	expect(await k.run(MAIN, 'answer', 'KID-1', '--option', '1')).toBe(0);
+	expect(k.pressed).toStrictEqual([['KID-1', '1']]);
+});
+
 test("a parent's hold says to pass it to the sous-chef, and only main or the chef approves it", async () => {
 	const k = await kitchen(
 		{
@@ -2761,7 +2779,7 @@ async function wakes(
 	k: Awaited<ReturnType<typeof kitchen>>,
 	caller: Caller,
 	change: () => void,
-	{wakeLocks = []}: {wakeLocks?: string[]} = {},
+	{looping = []}: {looping?: string[]} = {},
 ) {
 	const sent: Array<[key: string, note: string]> = [];
 	let polls = 0;
@@ -2772,7 +2790,11 @@ async function wakes(
 		followStdin(_onLine, closed) {
 			close = closed;
 		},
-		wakeLockHeld: async key => wakeLocks.includes(key),
+		wakeLoopRuns: async key => looping.includes(key),
+		async takeWakeLoopLock(key) {
+			looping.push(key);
+			return {held: true, async release() {}};
+		},
 		async waitForStatusChange(ms) {
 			if (++polls === 1) change();
 			if (polls === 6) close();
@@ -2797,15 +2819,18 @@ test('watch --wake wakes the space it runs in about its own station', async () =
 		k.screens['SOLO-1'] = crust;
 	};
 
-	expect(await wakes(k, space('EPIC-1'), asks)).toStrictEqual([
+	const looping: string[] = [];
+	expect(await wakes(k, space('EPIC-1'), asks, {looping})).toStrictEqual([
 		['EPIC-1', '[from pappardelle] KID-1 question'],
 	]);
+	expect(looping).toStrictEqual(['EPIC-1']);
 
 	k.screens['KID-1'] = idle;
 	k.screens['SOLO-1'] = idle;
-	expect(await wakes(k, MAIN, asks, {wakeLocks: ['EPIC-1']})).toStrictEqual([
+	expect(await wakes(k, MAIN, asks, {looping})).toStrictEqual([
 		['main', '[from pappardelle] SOLO-1 question'],
 	]);
+	expect(looping).toStrictEqual(['EPIC-1']);
 });
 
 test('watch --wake is refused outside a space, which has no agent to wake', async () => {

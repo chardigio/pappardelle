@@ -13,6 +13,7 @@ import {
 	tryPidLock,
 	tryRestartLock,
 	wakeLockPath,
+	wakeLoopLockPath,
 } from './tui-marker.ts';
 import {createStateDaos} from './state-daos.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -262,12 +263,17 @@ test("each supervisor's wake lock is its own file, whatever its key holds", asyn
 	const escape = wakeLockPath(dir, 'app', '../main');
 	for (const file of [branch, escape])
 		expect(path.dirname(file)).toBe(path.join(dir, 'app', 'wake'));
+	// A session holds its lock before any loop runs, and beads keys have dots.
 	const locks = await Promise.all(
-		[branch, escape, wakeLockPath(dir, 'app', 'main')].map(async file =>
-			tryPidLock(file),
-		),
+		[
+			branch,
+			escape,
+			wakeLockPath(dir, 'app', 'main'),
+			wakeLoopLockPath(dir, 'app', 'main'),
+			wakeLockPath(dir, 'app', 'main.loop'),
+		].map(async file => tryPidLock(file)),
 	);
-	expect(locks.map(lock => lock.held)).toStrictEqual([true, true, true]);
+	expect(locks.every(lock => lock.held)).toBe(true);
 });
 
 test('a lock is held while the process that took it lives', async () => {

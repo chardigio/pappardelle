@@ -115,7 +115,12 @@ export function superviseDeps(
 			kind: 'stations',
 			stations: {open: new Set(), starting: new Set(), parents: new Map()},
 		}),
-		wakeLockHeld: () => unreachable('wakeLockHeld is not stubbed'),
+		wakeLoopRuns: () => unreachable('wakeLoopRuns is not stubbed'),
+		takeWakeLoopLock: () => unreachable('takeWakeLoopLock is not stubbed'),
+		logger: {
+			info: () => unreachable('logger.info is not stubbed'),
+			warn: () => unreachable('logger.warn is not stubbed'),
+		},
 		readStdin: async () => undefined,
 		followStdin: () => unreachable('followStdin is not stubbed'),
 		config: () => null,

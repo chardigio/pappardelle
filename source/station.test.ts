@@ -291,6 +291,15 @@ test("an open relay is its relayer's alone to relay again", () => {
 	});
 });
 
+test('a relay whose relayer closed no longer blocks another', () => {
+	const relay = (relayer: string, stations: Stations) =>
+		mayRelay(space('main'), 'ORPHAN-1', stations, {relayer}).kind;
+	expect(relay('EPIC-2', kitchen())).toBe('allowed');
+	expect(relay('EPIC-1', kitchen())).toBe('refused');
+	// A partner agent is in no registry, open or not.
+	expect(relay('ops', partnerKitchen())).toBe('refused');
+});
+
 test("a relay outside the caller's station is refused as an answer is", () => {
 	expect(mayRelay(space('SOLO-1'), 'KID-1', kitchen(), null)).toStrictEqual({
 		kind: 'refused',
