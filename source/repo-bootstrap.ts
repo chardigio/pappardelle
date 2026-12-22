@@ -20,11 +20,7 @@ import {prepareStateDb} from './state-prepare.ts';
 import {initTmuxState} from './tmux.ts';
 import type {Checkout} from './space-target.ts';
 
-/**
- * Per-repo process setup shared by the TUI and its popup child. The popup is
- * a fresh Bun process, so anything the TUI set up at startup is missing
- * there until this runs again.
- */
+/** Per-repo process setup shared by the TUI and the CLI verbs that reach a repo's spaces. */
 export async function bootstrapRepo(
 	config: ConfigRepository,
 	checkout: Checkout,

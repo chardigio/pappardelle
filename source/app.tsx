@@ -99,7 +99,6 @@ import {
 	type PendingSession,
 } from './session-routing.ts';
 import {
-	DEFAULT_TEAM_PREFIX,
 	sousChefLaunch,
 	SOUS_CHEF_NAME,
 	getMainEmoji,
@@ -408,7 +407,7 @@ export default function App({
 		(input: string, config: PappardelleConfig | null) => {
 			const key = resolveSpaceKey(
 				input,
-				config ? getTeamPrefix(config) : 'STA',
+				getTeamPrefix(config),
 				providers.tracker.name,
 				config ? getBeadsPrefixes(config, readBeadsIssuePrefix(mainRoot)) : [],
 			);
@@ -3399,7 +3398,7 @@ export default function App({
 
 		const config = load.kind === 'valid' ? load.config : null;
 
-		const teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
+		const teamPrefix = getTeamPrefix(config);
 		const normalizedIssueKey = inputIsIssueKey
 			? input.trim()
 			: normalizeIssueIdentifier(

@@ -31,7 +31,6 @@ import {StatusReporter, statusReportWriter} from './status-report.ts';
 import {
 	getDefaultHomeConfigDir,
 	configPathsOf,
-	DEFAULT_TEAM_PREFIX,
 	checkAgentProfile,
 	unknownAgentProfileMessage,
 	getBeadsPrefixes,
@@ -1008,7 +1007,7 @@ async function main(): Promise<number> {
 			);
 		}
 
-		let teamPrefix = config ? getTeamPrefix(config) : DEFAULT_TEAM_PREFIX;
+		let teamPrefix = getTeamPrefix(config);
 		const profile = cli.flags.profile
 			? config?.profiles[cli.flags.profile]
 			: undefined;
