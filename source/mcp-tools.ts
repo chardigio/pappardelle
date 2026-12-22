@@ -818,7 +818,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'config_check',
 		description:
-			"Whether Pappardelle's config loads: each config file (home, project, local) as present, missing or unreadable, and the config's validation errors. Call it after editing a config file",
+			"Whether Pappardelle's config loads: each config file (home, project, local) as present, missing or unreadable, the config's validation errors, and each file's unknownKeys, which Pappardelle ignores: fix them, they are usually misspelled. Call it after editing a config file",
 		readOnly: true,
 		inputSchema: {},
 		toCli: () => ({args: ['config', 'check', '--json']}),
@@ -826,7 +826,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'partner_add',
 		description:
-			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once. A changed initialization_command drops its conversation, so its next start runs the new first prompt; a running one restarts fresh at once. A replaced entry keeps its automations. Then call config_check",
+			"Add a partner agent under agents:, or replace one of that name, in the main checkout's local or project config file. Agree every field with the chef first. Refused when another config file defines the name, or when the config would not load. A running TUI starts a new launched partner at once. A changed initialization_command drops its conversation, so its next start runs the new first prompt; a running one restarts fresh at once. A replaced entry keeps its automations, and its instructions_file unless it becomes an attach partner; both are written by hand. Then call config_check",
 		audience: 'sous-chef',
 		inputSchema: {
 			name: z

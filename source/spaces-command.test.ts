@@ -1028,6 +1028,46 @@ test('the board lists partner agents beside the spaces: their kind, hook status,
 	);
 });
 
+test('a partner whose agent is back at its shell is not running', async () => {
+	const home = await tempHome();
+	const report = await gatherSpaces({
+		repoName: REPO,
+		...spacesDeps(home),
+		runtime: {
+			agents: async () => ({
+				kind: 'agents' as const,
+				facts: new Map<string, AgentFacts>([
+					[
+						'reviewer',
+						{
+							reported: {
+								info: {status: 'idle'},
+								authoritative: true,
+								exited: false,
+								atShell: true,
+								generation: 'g',
+								updatedAt: 0,
+							},
+							cwd: home,
+							currentCommand: 'zsh',
+							exited: false,
+							startedAtMs: null,
+							pid: 1,
+						},
+					],
+				]),
+			}),
+		},
+		config: testConfig({agents: {reviewer: {}}}),
+		home,
+		now: Date.now(),
+		fetchTitles: async () => new Map(),
+		gitSummary: async () => null,
+	});
+	if ('error' in report) throw new Error(report.error);
+	expect(report.partners?.[0]?.running).toBe(false);
+});
+
 test("a partner's automations are listed with their schedule, when a scheduled one last started, whether a long-lived one runs, and why one is failing", async () => {
 	const home = await tempHome();
 	const now = Date.now();

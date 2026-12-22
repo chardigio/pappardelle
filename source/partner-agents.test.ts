@@ -13,17 +13,23 @@ import {
 	partnerMemoryDir,
 	recordPartnerIdentities,
 	resolvePartnerLaunch,
-	validatePartnerAgents,
+	validatePartnerAgents as validatePartners,
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
 import type {SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
+import {WHOLE_CONFIG} from './config-checks.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 
-const PROFILES = new Set(['claude', 'codex']);
+const REFERENCES = {
+	agentProfiles: new Set(['claude', 'codex']),
+	workspaceAware: true,
+};
+const validatePartnerAgents = (agents: unknown) =>
+	validatePartners(agents, REFERENCES, WHOLE_CONFIG);
 
 test('no agents key validates and lists nothing (off by default)', () => {
-	expect(validatePartnerAgents(undefined, PROFILES)).toEqual([]);
+	expect(validatePartnerAgents(undefined)).toEqual([]);
 	expect(listPartnerAgents({})).toEqual([]);
 });
 
@@ -40,32 +46,28 @@ test('listPartnerAgents keeps config order', () => {
 
 test('validatePartnerAgents accepts a normal agent and an attach agent', () => {
 	expect(
-		validatePartnerAgents(
-			{
-				reviewer: {
-					emoji: '🔍',
-					agent_profile: 'codex',
-					initialization_command: '/review-queue',
-				},
-				trotbot: {attach: {socket: 'trotbot', session: 'trotbot'}},
-				scribe: {},
+		validatePartnerAgents({
+			reviewer: {
+				emoji: '🔍',
+				agent_profile: 'codex',
+				initialization_command: '/review-queue',
 			},
-			PROFILES,
-		),
+			trotbot: {attach: {socket: 'trotbot', session: 'trotbot'}},
+			scribe: {},
+		}),
 	).toEqual([]);
 });
 
 test('validatePartnerAgents rejects a non-object map', () => {
-	expect(validatePartnerAgents(['a'], PROFILES)).toEqual([
-		'agents: must be an object',
-	]);
+	expect(validatePartnerAgents(['a'])).toEqual(['agents: must be an object']);
 });
 
 test('validatePartnerAgents rejects names that could collide with a space', () => {
-	const errors = validatePartnerAgents(
-		{main: {}, 'STA-1': {}, 'has space': {}},
-		PROFILES,
-	);
+	const errors = validatePartnerAgents({
+		main: {},
+		'STA-1': {},
+		'has space': {},
+	});
 	expect(errors.some(error => error.startsWith('agents.main:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.STA-1:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.has space:'))).toBe(
@@ -74,15 +76,12 @@ test('validatePartnerAgents rejects names that could collide with a space', () =
 });
 
 test('validatePartnerAgents checks field types and profile references', () => {
-	const errors = validatePartnerAgents(
-		{
-			a: {emoji: 3},
-			b: {agent_profile: 'nope'},
-			c: {initialization_command: 7},
-			d: 'x',
-		},
-		PROFILES,
-	);
+	const errors = validatePartnerAgents({
+		a: {emoji: 3},
+		b: {agent_profile: 'nope'},
+		c: {initialization_command: 7},
+		d: 'x',
+	});
 	expect(errors.includes('agents.a.emoji: must be a string')).toBe(true);
 	expect(
 		errors.includes(
@@ -96,18 +95,15 @@ test('validatePartnerAgents checks field types and profile references', () => {
 });
 
 test('validatePartnerAgents rejects a half-set or mixed attach', () => {
-	const errors = validatePartnerAgents(
-		{
-			a: {attach: {socket: 'x'}},
-			b: {attach: {socket: 'x', session: 'y'}, agent_profile: 'codex'},
-			c: {attach: 'x'},
-			d: {
-				attach: {socket: 'x', session: 'y'},
-				initialization_command: '/go',
-			},
+	const errors = validatePartnerAgents({
+		a: {attach: {socket: 'x'}},
+		b: {attach: {socket: 'x', session: 'y'}, agent_profile: 'codex'},
+		c: {attach: 'x'},
+		d: {
+			attach: {socket: 'x', session: 'y'},
+			initialization_command: '/go',
 		},
-		PROFILES,
-	);
+	});
 	expect(
 		errors.includes('agents.a.attach.session: required non-empty string'),
 	).toBe(true);
@@ -119,6 +115,24 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 			'agents.d: initialization_command does not apply to an attach agent',
 		),
 	).toBe(true);
+});
+
+test('an instructions file is one path, for a launched partner only', () => {
+	const errors = (agent: Record<string, unknown>) =>
+		validatePartnerAgents({bot: agent});
+	expect(errors({instructions_file: '~/notes/bot.md'})).toEqual([]);
+	for (const instructions_file of ['', ' ', 'a.md\nb.md'])
+		expect(errors({instructions_file})).toEqual([
+			'agents.bot.instructions_file: must be a path on one line',
+		]);
+	expect(
+		errors({
+			instructions_file: 'bot.md',
+			attach: {socket: 'bot', session: 'bot'},
+		}),
+	).toEqual([
+		'agents.bot: instructions_file does not apply to an attach agent',
+	]);
 });
 
 test('isPartnerAgentName only takes lowercase slugs other than main', () => {
@@ -218,6 +232,27 @@ test('a recorded session resumes by id and falls back to a fresh launch', () => 
 	).toBe(
 		"claude --name reviewer --resume abc-123 || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || claude --name reviewer '/review-queue'",
 	);
+});
+
+test('the instructions file is in the prompt of a fresh launch and of a resume', () => {
+	const read =
+		'Read your standing instructions in agents/reviewer.md before anything else, and follow them.';
+	const launch = (options: {
+		initializationCommand?: string;
+		sessionId?: string;
+	}) =>
+		buildPartnerLaunchCommand('reviewer', CLAUDE, {
+			skipPermissions: false,
+			instructionsFile: 'agents/reviewer.md',
+			...options,
+		});
+	expect(launch({})).toBe(`claude --name reviewer '${read}'`);
+	const [resume, , fresh] = launch({
+		sessionId: 'abc-123',
+		initializationCommand: 'review-queue',
+	}).split(' || ');
+	expect(resume).toBe(`claude --name reviewer --resume abc-123 '${read}'`);
+	expect(fresh).toBe(`claude --name reviewer '/review-queue ${read}'`);
 });
 
 test('a non-claude agent uses its prompt_args and gets no --name', () => {
@@ -329,6 +364,14 @@ test('a partner restarts when what it launches with changes', () => {
 	expect(
 		keyOf(launchConfig({attach: {socket: 'bot', session: 'bot'}})),
 	).not.toBe(keyOf(launchConfig({attach: {socket: 'bot', session: 'other'}})));
+});
+
+test('a partner restarts when it is given another instructions file', () => {
+	const withFile = (instructions_file: string) =>
+		keyOf(launchConfig({instructions_file}));
+	expect(withFile('a.md')).not.toBe(keyOf(launchConfig()));
+	expect(withFile('a.md')).not.toBe(withFile('b.md'));
+	expect(withFile('~/a.md')).toBe(withFile('/home/a.md'));
 });
 
 test("a partner restarts when its profile's env changes", () => {

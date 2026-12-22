@@ -69,6 +69,7 @@ team_prefix: ENG
 #     description: Reviews every open PR    # One line: its role
 #     agent_profile: codex                  # Default: the top-level agent_profile
 #     initialization_command: review-queue  # First launch only
+#     instructions_file: agents/reviewer.md # Read at every launch
 #     automations:                          # Scripts whose output is sent to it
 #       - name: new-prs
 #         run: scripts/new-prs.sh           # sh -c, from the repo root

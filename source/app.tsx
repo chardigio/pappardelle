@@ -1632,6 +1632,7 @@ export default function App({
 				log.warn(
 					`Companion splits of ${target.key} not all started; tried again when shown: ${seeded.reason}`,
 				);
+			return agent;
 		},
 		[backend.runtime, repoName, showRequest],
 	);
@@ -1853,15 +1854,49 @@ export default function App({
 		setHeaderWithTimeout(`Opening IDE for ${space.name}`, 3000);
 	};
 
+	/** Starts a partner whose agent is back at its shell again, which showing it never does. */
+	const relaunchExitedPartner = async (key: string) => {
+		const agent = await startSessions({
+			...partnerStartTarget(key),
+			relaunch: true,
+		});
+		if (selectedSpaceNameRef.current !== key) return;
+		// The viewer's attach ended with the session a relaunch replaced, this
+		// one or `pappardelle <name>`. Committed now so the show it queues is
+		// ahead of the focus.
+		flushSync(() => {
+			if (agent.kind === 'started') reshowSelected();
+			else setAttachmentRevision(revision => revision + 1);
+		});
+	};
+
 	// Focus the Claude viewer pane (Enter or right arrow)
 	const handleFocusAgent = () => {
-		const targetSpace = selectedSpaceNow()?.name;
-		if (!layout || !targetSpace) return;
+		const target = selectedSpaceNow();
+		if (!layout || !target) return;
 
 		// Attaching ends by selecting the rail pane, so focus goes after it.
-		void attachmentTask.exclusive(async () => {
-			await layout.focus('agent');
-		});
+		const focus = async () =>
+			attachmentTask.exclusive(async () => {
+				await layout.focus('agent');
+			});
+		if (!target.isPartnerAgent) {
+			void focus();
+			return;
+		}
+
+		void attachmentTask
+			.exclusive(async () => relaunchExitedPartner(target.name))
+			.catch((error: unknown) => {
+				log.error(
+					`Could not start partner ${target.name}`,
+					error instanceof Error ? error : undefined,
+				);
+			})
+			.then(async () => {
+				if (selectedSpaceNow()?.name === target.name && !railInputBlockedNow())
+					await focus();
+			});
 	};
 
 	// While a dialog or prompt is open, the rail owns the keyboard.

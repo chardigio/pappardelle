@@ -14,7 +14,11 @@ import {
 	issueKeyPrefix,
 	issueKeyTeamPrefix,
 } from './issue-utils.ts';
-import type {TrackerProviderName, VcsProviderName} from './providers/types.ts';
+import type {
+	IssueTrackerConfig,
+	TrackerProviderName,
+	VcsHostConfig,
+} from './providers/types.ts';
 import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
 import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
 import {logger} from './logger.ts';
@@ -40,6 +44,7 @@ import {
 	supportsSousChefPrompt,
 	type LaunchField,
 } from './config-launch-flags.ts';
+import {WHOLE_CONFIG, type ConfigChecks} from './config-checks.ts';
 import {configErrors} from './config-validation.ts';
 import type {TerminalBackendName} from './backend.ts';
 import {
@@ -213,14 +218,8 @@ export interface VcsConfig {
 	label: string;
 }
 
-export interface IssueTrackerConfig {
-	provider: TrackerProviderName;
-	base_url?: string; // Required for jira
-}
-
-export interface VcsHostConfig {
-	provider: VcsProviderName;
-	host?: string; // For self-hosted GitLab
+export interface JiraConfig {
+	issue_type?: string;
 }
 
 export interface IssueWatchlistConfig {
@@ -318,6 +317,8 @@ export interface Profile {
 	github?: GitHubConfig;
 	/** Provider-agnostic VCS config; falls back to `github` if absent. */
 	vcs?: VcsConfig;
+	/** Overrides `issue_tracker.default_issue_type`. Read by scripts/idow. */
+	jira?: JiraConfig;
 	links?: LinkConfig[];
 	apps?: AppConfig[];
 	/** Commands to run after worktree creation, after global post_workspace_init. */
@@ -738,36 +739,72 @@ function unshareAliases(value: unknown): unknown {
  * configLayerFiles lists them). The layers are modified in place.
  */
 export function buildConfigFromLayers(
-	layers: Array<{label: string; layer: Record<string, unknown> | null}>,
+	layers: ParsedLayer[],
 ): PappardelleConfig {
-	// The two initialization_command spellings are only ambiguous within one
-	// file. Across layers, whichever spelling a file uses, the more specific
-	// layer must win, so each layer is rewritten to the new spelling before the
-	// merge and ordinary layer precedence applies. The conflict check therefore
-	// runs per layer too: a home config still on the deprecated spelling must
-	// not brick a project that has migrated.
-	const conflictErrors = layers.flatMap(({layer, label}) =>
-		layer ? initializationCommandConflictErrors(layer, label) : [],
-	);
+	const conflictErrors = commandSpellingConflicts(layers);
 	if (conflictErrors.length > 0) {
 		throw new ConfigValidationError(conflictErrors);
 	}
 
 	const agentProfiles = mergedAgentProfiles(layers.map(({layer}) => layer));
 	for (const {layer, label} of layers) {
-		if (layer) {
-			warnDeprecatedClaudeFields(layer, label, agentProfiles);
-			renameDeprecatedInitializationCommand(layer);
-		}
+		if (layer) warnDeprecatedClaudeFields(layer, label, agentProfiles);
 	}
 
-	const merged = mergeConfigLayers(layers.map(({layer}) => layer));
-	const errors = configErrors(merged);
-	if (errors.length > 0) {
-		throw new ConfigValidationError(labelErrorsByLayer(errors, layers));
-	}
-
+	const {merged, errors} = checkedMerge(layers, WHOLE_CONFIG);
+	if (errors.length > 0) throw new ConfigValidationError(errors);
 	return merged as unknown as PappardelleConfig;
+}
+
+/**
+ * What is wrong with the files that could be read, when one that can't be or
+ * wasn't read keeps the config from being built. Each error names its file
+ * where one file explains it.
+ */
+export function partialConfigErrors(
+	files: ConfigLayerFile[],
+	checks: ConfigChecks,
+): string[] {
+	const layers = structuredClone(parsedLayers(files)).filter(
+		({layer}) => layer,
+	);
+	const conflictErrors = commandSpellingConflicts(layers);
+	if (conflictErrors.length > 0) return conflictErrors;
+	const {errors} = checkedMerge(layers, checks);
+	return layers.length === 1
+		? errors.map(error => `${layers[0]!.label}: ${error}`)
+		: errors;
+}
+
+type ParsedLayer = {label: string; layer: Record<string, unknown> | null};
+
+/**
+ * The two initialization_command spellings are only ambiguous within one
+ * file. Across layers, whichever spelling a file uses, the more specific
+ * layer must win, so each layer is rewritten to the new spelling before the
+ * merge and ordinary layer precedence applies. The conflict check therefore
+ * runs per layer too: a home config still on the deprecated spelling must
+ * not brick a project that has migrated.
+ */
+function commandSpellingConflicts(layers: ParsedLayer[]): string[] {
+	return layers.flatMap(({layer, label}) =>
+		layer ? initializationCommandConflictErrors(layer, label) : [],
+	);
+}
+
+function checkedMerge(
+	layers: ParsedLayer[],
+	checks: ConfigChecks,
+): {merged: Record<string, unknown>; errors: string[]} {
+	for (const {layer} of layers)
+		if (layer) renameDeprecatedInitializationCommand(layer);
+	const merged = mergeConfigLayers(layers.map(({layer}) => layer));
+	const errors = configErrors(merged, checks);
+	return {
+		merged,
+		errors:
+			errors.length > 0 ? labelErrorsByLayer(errors, layers, checks) : errors,
+	};
 }
 
 /**
@@ -783,7 +820,8 @@ export function buildConfigFromLayers(
  */
 function labelErrorsByLayer(
 	errors: string[],
-	layers: Array<{label: string; layer: Record<string, unknown> | null}>,
+	layers: ParsedLayer[],
+	checks: ConfigChecks,
 ): string[] {
 	const files = layers.filter(({layer}) => layer);
 	if (files.length < 2) return errors;
@@ -799,7 +837,7 @@ function labelErrorsByLayer(
 	const merged = mergeCopies();
 	const errorsWithout = files.map(({label}) => ({
 		label,
-		errors: new Set(configErrors(mergeCopies(label))),
+		errors: new Set(configErrors(mergeCopies(label), checks)),
 	}));
 	return errors.map(error => {
 		const sources = errorsWithout.filter(({errors}) => !errors.has(error));
@@ -973,9 +1011,7 @@ export function layerErrors(files: ConfigLayerFile[]): string[] {
 	return files.flatMap(file => (file.kind === 'invalid' ? file.errors : []));
 }
 
-export function parsedLayers(
-	files: ConfigLayerFile[],
-): Array<{label: string; layer: Record<string, unknown> | null}> {
+export function parsedLayers(files: ConfigLayerFile[]): ParsedLayer[] {
 	return files.map(file => ({label: file.label, layer: layerOf(file)}));
 }
 

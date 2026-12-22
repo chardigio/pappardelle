@@ -1,5 +1,12 @@
-import {providerSettings, type ConfigRepository} from './config-repository.ts';
+import {
+	providerSettings,
+	type ConfigRepository,
+	type ProviderSettings,
+} from './config-repository.ts';
 import {inlineConfigErrors} from './config-errors.ts';
+import {errorMessage} from './error-message.ts';
+import {reportConfigEvent, reportWhileInvalid} from './config-report.ts';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {loadEnvrcIntoProcessEnv} from './envrc.ts';
 import {
 	createProviders,
@@ -11,10 +18,7 @@ import {discoverWorkspaceRepositories} from './providers/workspace-repositories.
 import {stateDaosByRepo, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {initTmuxState} from './tmux.ts';
-import {createLogger} from './logger.ts';
 import type {Checkout} from './space-target.ts';
-
-const log = createLogger('repo-bootstrap');
 
 /**
  * Per-repo process setup shared by the TUI and its popup child. The popup is
@@ -60,25 +64,59 @@ export async function bootstrapRepo(
 	// Built once: a change to issue_tracker or vcs_host needs a restart. The
 	// provider settings survive validation errors in unrelated sections (e.g.
 	// profiles), so the tracker still works while those are broken.
+	const settings = providerSettings(config.current());
+	if (settings.layerErrors.length > 0)
+		reportWhileInvalid(
+			`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(settings.layerErrors)}`,
+		);
+	let builtFrom: ProviderChoice = settings;
 	let providers: Providers;
 	try {
-		const settings = providerSettings(config.current());
-		if (settings.layerErrors.length > 0)
-			log.error(
-				`The tracker and VCS host settings of a config file that can't be used are ignored: ${inlineConfigErrors(settings.layerErrors)}`,
-			);
 		providers = createProviders(settings, stores);
 	} catch (error) {
-		log.error(
-			'Could not set up the tracker and VCS host; using the defaults',
-			error instanceof Error ? error : undefined,
+		reportWhileInvalid(
+			`Could not set up the tracker and VCS host; using the defaults: ${errorMessage(error)}`,
 		);
+		builtFrom = {};
 		providers = createProviders({}, stores);
 	}
+
+	if (config.current().load.kind === 'invalid')
+		reportProvidersOutdated(config, builtFrom);
 
 	return {
 		daos,
 		providers,
 		issues: new IssueReads(providers.tracker, daos.spaceState),
 	};
+}
+
+type ProviderChoice = Pick<ProviderSettings, 'issue_tracker' | 'vcs_host'>;
+
+/**
+ * Once the config loads again, says whether it names other providers than the
+ * ones built: the lines about the broken config go then, and the TUI would keep
+ * using the wrong tracker in silence.
+ */
+function reportProvidersOutdated(
+	config: ConfigRepository,
+	builtFrom: ProviderChoice,
+): void {
+	const stop = config.observe(snapshot => {
+		if (snapshot.load.kind === 'invalid') return;
+		stop();
+		const {issue_tracker, vcs_host} = providerSettings(snapshot);
+		if (
+			!isDeepStrictEqual(
+				{issue_tracker, vcs_host},
+				{
+					issue_tracker: builtFrom.issue_tracker,
+					vcs_host: builtFrom.vcs_host,
+				},
+			)
+		)
+			reportConfigEvent(
+				'The tracker and VCS host settings changed since Pappardelle started; restart it to use them',
+			);
+	});
 }

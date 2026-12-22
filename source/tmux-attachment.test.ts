@@ -993,6 +993,30 @@ test('a switch whose viewer client left with its ended session falls back withou
 	expect(getRecentErrors()).toStrictEqual([]);
 });
 
+test("showing the space on screen again attaches it anew only when its viewer's client is gone", async () => {
+	const fake = fakeTmux();
+	let clientGone = false;
+	const run: AsyncTmuxRunner = answering(async args => {
+		const output = await fake.run(args);
+		if (!clientGone) return output;
+		if (isSwitchBatch(args))
+			return tmuxRefused("can't find client: /dev/claude\n");
+		return args.includes('list-clients') ? '/dev/companion\n' : output;
+	});
+	const show = async () => {
+		fake.calls.length = 0;
+		await attachToSpace('%1', '%2', 'TEST-A', '%0', undefined, undefined, {
+			configLoad: {kind: 'missing'},
+			run,
+		});
+		return fake.calls.some(args => ttyQueryPane(args) === '%1');
+	};
+	await show();
+	expect(await show()).toBe(false);
+	clientGone = true;
+	expect(await show()).toBe(true);
+});
+
 test('a missing companion session says the companion, not the agent, is not running', async () => {
 	const fake = fakeTmux();
 	const {companion} = sessionNamesFor('TEST-C', TEST_REPO);

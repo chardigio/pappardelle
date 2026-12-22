@@ -4,9 +4,9 @@
 // without the agent pane's PAPPARDELLE_* and TMUX* variables.
 
 import {homedir} from 'node:os';
-import path from 'node:path';
 import {unwrapCommand} from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
+import {expandHome} from './expand-home.ts';
 
 /** A profile's command word with the environment its command line sets. */
 export type SideCommandTarget = {
@@ -57,11 +57,8 @@ export function sideCommandSpawn(
 			([name]) => !dropped.has(name),
 		),
 	);
-	return {executable: expandLeadingTilde(target.command, env), env};
-}
-
-function expandLeadingTilde(command: string, env: NodeJS.ProcessEnv): string {
-	if (!command.startsWith('~/')) return command;
-	const home = env['HOME'] || homedir();
-	return path.join(home, command.slice(2));
+	return {
+		executable: expandHome(target.command, env['HOME'] || homedir()),
+		env,
+	};
 }

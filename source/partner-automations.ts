@@ -3,6 +3,7 @@
 // script holds only its own logic: no target to name and no wake-up call.
 
 import {errorMessage} from './error-message.ts';
+import {isRecord} from './is-record.ts';
 import {parseDuration} from './schedule.ts';
 
 /** An automation as written in the config. */
@@ -124,10 +125,6 @@ function endsBeforeStart(text: string): boolean {
 	const start = clockMinutes(range[1]!);
 	const end = clockMinutes(range[2]!);
 	return start !== null && end !== null && end <= start;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function ignoreErrors(value: unknown, at: string): string[] {

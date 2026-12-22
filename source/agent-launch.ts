@@ -16,7 +16,7 @@ import {
 	writeFile,
 } from 'node:fs/promises';
 import {homedir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import type {TerminalBackendName} from './backend.ts';
 import type {
 	EnsureOutcome,
@@ -70,6 +70,7 @@ import {
 } from './space-state.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {resolvePartnerLaunch, type PartnerLaunch} from './partner-agents.ts';
+import {pathExists} from './path-exists.ts';
 
 const log = createLogger('agent-launch');
 
@@ -113,7 +114,7 @@ export type AgentLaunchInputs = {
 	sessionId?: string;
 	launch?: AgentLaunch;
 	/** A partner agent's launch line, in place of the one built from the profile. */
-	partner?: Pick<PartnerLaunch, 'command' | 'attached'>;
+	partner?: Pick<PartnerLaunch, 'command' | 'attached' | 'instructionsFile'>;
 };
 
 export type CompanionLaunchInputs = {
@@ -576,7 +577,11 @@ export function resolveSpaceLaunch(
 						skipPermissions: partner.skipPermissions,
 						profile: partner.profile,
 						launch: {rules: partner.rules},
-						partner: {command: partner.command, attached: partner.attached},
+						partner: {
+							command: partner.command,
+							attached: partner.attached,
+							instructionsFile: partner.instructionsFile,
+						},
 					},
 					companionCommand: partner.companionCommand,
 				};
@@ -707,6 +712,12 @@ export async function prepareAgentLaunch(
 			);
 		}
 	}
+
+	const instructionsFile = inputs.partner?.instructionsFile;
+	if (instructionsFile && !(await pathExists(resolve(cwd, instructionsFile))))
+		log.warn(
+			`${space.key} starts without its standing instructions: ${instructionsFile} does not exist`,
+		);
 
 	if (launch?.undefinedLastRun) {
 		log.warn(

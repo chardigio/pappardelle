@@ -17,6 +17,13 @@ import {
 	resumeOrLaunch,
 } from './config-launch-flags.ts';
 import {agentRulesFlags} from './companion-rules.ts';
+import {
+	mayBeElsewhere,
+	type ConfigChecks,
+	type References,
+} from './config-checks.ts';
+import {expandHome} from './expand-home.ts';
+import {isRecord} from './is-record.ts';
 import {pathExists} from './path-exists.ts';
 import {
 	validateAutomations,
@@ -77,6 +84,11 @@ export interface PartnerAgentConfig {
 	agent_profile?: string;
 	/** Prompt for the first launch only; a resume does not run it again. */
 	initialization_command?: string;
+	/**
+	 * A file of standing instructions the partner is told to read at every
+	 * launch: a path in the main checkout, `~/…` or absolute.
+	 */
+	instructions_file?: string;
 	/** Show this external session in place of launching an agent. */
 	attach?: PartnerAgentAttach;
 	/** Scripts whose output Pappardelle sends to this partner. */
@@ -129,17 +141,14 @@ export function attachedPartnerSessions(
 	);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isNonEmptyString(value: unknown): value is string {
 	return typeof value === 'string' && value.trim().length > 0;
 }
 
 export function validatePartnerAgents(
 	value: unknown,
-	agentProfileNames: ReadonlySet<string>,
+	references: References,
+	checks: ConfigChecks,
 ): string[] {
 	if (value === undefined) return [];
 	if (!isRecord(value)) return ['agents: must be an object'];
@@ -160,6 +169,7 @@ export function validatePartnerAgents(
 			'description',
 			'agent_profile',
 			'initialization_command',
+			'instructions_file',
 		] as const) {
 			if (raw[field] !== undefined && typeof raw[field] !== 'string')
 				errors.push(`${prefix}.${field}: must be a string`);
@@ -182,7 +192,7 @@ export function validatePartnerAgents(
 		if (
 			typeof profile === 'string' &&
 			profile !== '' &&
-			!agentProfileNames.has(profile)
+			!references.agentProfiles.has(profile)
 		)
 			errors.push(
 				`${prefix}.agent_profile: agent profile "${profile}" not found in agent_profiles`,
@@ -191,6 +201,13 @@ export function validatePartnerAgents(
 		const init = raw['initialization_command'];
 		if (typeof init === 'string' && /[\r\n]/.test(init.trimEnd()))
 			errors.push(`${prefix}.initialization_command: must be a single line`);
+
+		const instructions = raw['instructions_file'];
+		if (
+			typeof instructions === 'string' &&
+			(!instructions.trim() || /[\r\n]/.test(instructions.trim()))
+		)
+			errors.push(`${prefix}.instructions_file: must be a path on one line`);
 
 		errors.push(...validateAutomations(raw['automations'], prefix));
 
@@ -202,7 +219,10 @@ export function validatePartnerAgents(
 		}
 
 		for (const field of ['socket', 'session'] as const) {
-			if (!isNonEmptyString(attach[field]))
+			if (
+				!isNonEmptyString(attach[field]) &&
+				!mayBeElsewhere(attach[field], checks)
+			)
 				errors.push(`${prefix}.attach.${field}: required non-empty string`);
 		}
 
@@ -211,13 +231,16 @@ export function validatePartnerAgents(
 		if (attach['resize'] !== undefined && typeof attach['resize'] !== 'boolean')
 			errors.push(`${prefix}.attach.resize: must be a boolean`);
 
-		// Pappardelle launches nothing for an attach agent, so a first prompt
+		// Pappardelle launches nothing for an attach agent, so a launch prompt
 		// would silently do nothing. An agent_profile stays: the program that
 		// starts the agent reads its flags (`agent-profile flags`).
-		if (raw['initialization_command'] !== undefined)
-			errors.push(
-				`${prefix}: initialization_command does not apply to an attach agent`,
-			);
+		for (const field of [
+			'initialization_command',
+			'instructions_file',
+		] as const) {
+			if (raw[field] !== undefined)
+				errors.push(`${prefix}: ${field} does not apply to an attach agent`);
+		}
 	}
 
 	return errors;
@@ -230,7 +253,15 @@ export function attachTmuxBinary(
 ): string | undefined {
 	const binary = attach.tmux?.trim();
 	if (!binary) return undefined;
-	return binary.startsWith('~/') ? path.join(home, binary.slice(2)) : binary;
+	return expandHome(binary, home);
+}
+
+function partnerInstructionsFile(
+	agent: PartnerAgentConfig,
+	home: string,
+): string | undefined {
+	const file = agent.instructions_file?.trim();
+	return file && expandHome(file, home);
 }
 
 /** The `-L name` or `-S path` words that name an attach partner's server. */
@@ -276,6 +307,8 @@ export function buildPartnerLaunchCommand(
 		skipPermissions: boolean;
 		sessionId?: string;
 		initializationCommand?: string;
+		/** Read at every launch, so it is in the prompt of a resume too. */
+		instructionsFile?: string;
 		/** Pass the companion rules at launch, as workspace_aware_agents does. */
 		rules?: boolean;
 		/** Claude's auto memory folder for this partner; see partnerMemoryDir. */
@@ -294,21 +327,23 @@ export function buildPartnerLaunchCommand(
 	if (agentProfile.isClaude && options.memoryDir)
 		base += ` --settings ${shellQuote(JSON.stringify({autoMemoryDirectory: options.memoryDir}))}`;
 
+	const prompt = (...parts: Array<string | undefined>) => {
+		const text = parts.filter(Boolean).join(' ');
+		return text ? renderAgentPrompt(text, agentProfile.promptArgs) : '';
+	};
+	const instructions =
+		options.instructionsFile &&
+		`Read your standing instructions in ${options.instructionsFile} before anything else, and follow them.`;
 	const init = options.initializationCommand?.trim();
-	let launch = base;
-	if (init) {
-		const prefix = agentProfile.skillPrefix;
-		launch = `${base}${renderAgentPrompt(
-			init.startsWith(prefix) ? init : prefix + init,
-			agentProfile.promptArgs,
-		)}`;
-	}
+	const prefix = agentProfile.skillPrefix;
+	const command = init && (init.startsWith(prefix) ? init : prefix + init);
+	const launch = base + prompt(command, instructions);
 
 	const resumeArgs = options.sessionId
 		? bindResumeArgs(agentProfile, options.sessionId)
 		: undefined;
 	if (!resumeArgs) return launch;
-	return resumeOrLaunch(`${base} ${resumeArgs}`, launch);
+	return resumeOrLaunch(`${base} ${resumeArgs}${prompt(instructions)}`, launch);
 }
 
 /**
@@ -368,6 +403,7 @@ export function partnerLaunchKey(
 	return JSON.stringify({
 		launch: buildPartnerLaunchCommand(name, profile, {
 			skipPermissions: getDangerouslySkipPermissions(config),
+			instructionsFile: partnerInstructionsFile(agent, home),
 			rules: workspaceAwareAgents(config),
 			memoryDir: partnerMemoryDir(repoName, name, home),
 		}),
@@ -461,6 +497,8 @@ export type PartnerLaunch = {
 	skipPermissions: boolean;
 	rules: boolean;
 	companionCommand: string;
+	/** The file its launch prompt names, relative to the main checkout or absolute. */
+	instructionsFile?: string;
 };
 
 /** Undefined when `name` is not a configured partner agent. */
@@ -490,14 +528,17 @@ export function resolvePartnerLaunch(
 			command: () => buildAttachCommand(name, attach, home),
 		};
 	const recorded = sessionId(profile.name);
+	const instructionsFile = partnerInstructionsFile(agent, home);
 	return {
 		...base,
 		attached: false,
+		instructionsFile,
 		command: (launched = profile) =>
 			buildPartnerLaunchCommand(name, launched, {
 				skipPermissions,
 				sessionId: recorded,
 				initializationCommand: agent.initialization_command,
+				instructionsFile,
 				rules,
 				memoryDir: partnerMemoryDir(repoName, name, home),
 			}),

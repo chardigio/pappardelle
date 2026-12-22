@@ -103,11 +103,11 @@ test('add replaces an entry in place and keeps the rest of the file and its comm
 	);
 });
 
-test('add replacing an entry keeps the automations written by hand', async () => {
-	const automations =
-		'    automations:\n      - name: poll\n        run: scripts/poll.py\n        every: 5m\n';
+test('add replacing an entry keeps what is written by hand', async () => {
+	const byHand =
+		'    instructions_file: agents/bot.md\n    automations:\n      - name: poll\n        run: scripts/poll.py\n        every: 5m\n';
 	const where = checkout({
-		project: `${PROJECT}agents:\n  bot:\n    description: Old role\n${automations}`,
+		project: `${PROJECT}agents:\n  bot:\n    description: Old role\n${byHand}`,
 	});
 	const result = await run(where, [
 		'add',
@@ -117,7 +117,25 @@ test('add replacing an entry keeps the automations written by hand', async () =>
 	]);
 	expect(result.code).toBe(0);
 	expect(read(path.join(where.main, '.pappardelle.yml'))).toBe(
-		`${PROJECT}agents:\n  bot:\n    description: New role\n${automations}`,
+		`${PROJECT}agents:\n  bot:\n    description: New role\n${byHand}`,
+	);
+});
+
+test('add replacing a launched partner with an attach one drops the instructions file, which it cannot have', async () => {
+	const where = checkout({
+		project: `${PROJECT}agents:\n  bot:\n    instructions_file: bot.md\n`,
+	});
+	const result = await run(where, [
+		'add',
+		'bot',
+		'--layer=project',
+		'--description=Chat bot',
+		'--attach-socket=bot',
+		'--attach-session=bot',
+	]);
+	expect(result.code).toBe(0);
+	expect(read(path.join(where.main, '.pappardelle.yml'))).not.toContain(
+		'instructions_file',
 	);
 });
 

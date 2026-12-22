@@ -16,6 +16,7 @@ import {
 	type KeyPressResult,
 } from './agent-send.ts';
 import {keyName, parseAgentKeys} from './agent-keys.ts';
+import {agentRuns} from './agent-state.ts';
 import type {
 	LayoutSession,
 	SetupOutcome,
@@ -955,7 +956,7 @@ async function main(): Promise<number> {
 				{
 					async running() {
 						const lookup = await runtime.agentFacts(space);
-						return lookup.kind === 'agent' && !lookup.facts.exited;
+						return lookup.kind === 'agent' && agentRuns(lookup.facts);
 					},
 					async start(fresh) {
 						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
@@ -982,7 +983,12 @@ async function main(): Promise<number> {
 							},
 						);
 						return ensuredRunning(
-							await runtime.ensureAgent(space, policies.agent),
+							await runtime.ensureAgent(
+								space,
+								policies.agent.kind === 'start'
+									? {...policies.agent, relaunch: true}
+									: policies.agent,
+							),
 						);
 					},
 					async waitForAgent(since) {
