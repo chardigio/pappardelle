@@ -122,6 +122,28 @@ test("a Codex partner's MCP server is handed the partner's own variables", async
 		args,
 	);
 	expect(await codexPartnerArgs(`CODEX_HOME=${home} codex`, env)).toBe(args);
+	expect(
+		await codexPartnerArgs(`CODEX_HOME=~/${path.basename(home)} codex`, {
+			...env,
+			HOME: path.dirname(home),
+		}),
+	).toBe(args);
+});
+
+test("a Codex partner's MCP server keeps the variables the user gave it", async () => {
+	const home = tempDir('cxd-home-');
+	writeFileSync(
+		path.join(home, 'config.toml'),
+		'[mcp_servers.pappardelle]\ncommand = "pappardelle"\nenv_vars = ["JIRA_TOKEN"]\n',
+	);
+	expect(
+		await codexPartnerArgs('codex', {
+			CODEX_HOME: home,
+			PAPPARDELLE_SPACE: 'bot',
+		}),
+	).toBe(
+		`-c 'mcp_servers.pappardelle.env_vars=["JIRA_TOKEN","PAPPARDELLE_SPACE"]'`,
+	);
 });
 
 test('a Codex without the Pappardelle MCP server gets no settings for it, which would stop it starting', async () => {

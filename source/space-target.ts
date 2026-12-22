@@ -136,8 +136,8 @@ export type CallerSpace =
  * worktree holds `cwd`. Codex starts MCP servers with a filtered environment
  * and OpenCode from a shared service, so PAPPARDELLE_SPACE reaches them only
  * for a partner, which is launched so that it does, and an agent started by
- * hand in a worktree never had it; all of them run in the space's directory. Outside a git checkout only PAPPARDELLE_SPACE names
- * a space.
+ * hand in a worktree never had it; all of them run in the space's directory.
+ * Outside a git checkout only PAPPARDELLE_SPACE names a space.
  */
 export async function callerSpace(options: {
 	env: NodeJS.ProcessEnv;

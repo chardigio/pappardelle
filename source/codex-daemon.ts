@@ -9,7 +9,9 @@ import path from 'node:path';
 import {codexControlSocket} from './codex-app-server.ts';
 import {codexHome, MCP_SERVER, registeredServer} from './codex-config.ts';
 import {quoteLaunchValue, unwrapCommand} from './config-launch-flags.ts';
+import {expandHome} from './expand-home.ts';
 import {createLogger} from './logger.ts';
+import {pathExists} from './path-exists.ts';
 import {processFailure, runProcess, succeeded} from './subprocess.ts';
 
 const log = createLogger('codex-daemon');
@@ -82,12 +84,15 @@ export async function codexPartnerArgs(
 	command: string,
 	env: NodeJS.ProcessEnv,
 ): Promise<string> {
-	const file = path.join(
+	const home = expandHome(
 		codexHome({...env, ...unwrapCommand(command)?.env}),
-		'config.toml',
+		env['HOME'],
 	);
+	const file = path.join(home, 'config.toml');
+	if (!(await pathExists(file))) return '';
+	let server;
 	try {
-		if (!registeredServer(await Bun.file(file).text())) return '';
+		server = registeredServer(await Bun.file(file).text());
 	} catch (error) {
 		log.warn(
 			`Could not read ${file}, so this partner's MCP server takes it for the main space`,
@@ -96,10 +101,13 @@ export async function codexPartnerArgs(
 		return '';
 	}
 
-	const names = Object.keys(env).filter(name =>
-		name.startsWith('PAPPARDELLE_'),
-	);
+	if (!server) return '';
+	// The override replaces the list the user gave the server.
+	const names = new Set([
+		...(server.env_vars ?? []).filter(name => typeof name === 'string'),
+		...Object.keys(env).filter(name => name.startsWith('PAPPARDELLE_')),
+	]);
 	return `-c ${quoteLaunchValue(
-		`mcp_servers.${MCP_SERVER}.env_vars=${JSON.stringify(names)}`,
+		`mcp_servers.${MCP_SERVER}.env_vars=${JSON.stringify([...names])}`,
 	)}`;
 }
