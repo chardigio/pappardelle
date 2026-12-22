@@ -10,6 +10,7 @@ import {
 	type AutomationEntry,
 	type PartnerEntry,
 } from './partner-agents.ts';
+import {agentRuns} from './agent-state.ts';
 import {readRecentTurns} from './read-command.ts';
 import path from 'node:path';
 import {pathExists} from './path-exists.ts';
@@ -340,7 +341,7 @@ async function gatherPartners(
 								agent.agent_profile || resolveAgentProfileName(config),
 						}),
 				...spaceStatusFields(stored, facts),
-				running: facts !== null && !facts.exited,
+				running: facts !== null && agentRuns(facts),
 				...(agent.attach
 					? {
 							tmux: {

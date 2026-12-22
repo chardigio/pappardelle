@@ -1851,14 +1851,41 @@ export default function App({
 	};
 
 	// Focus the Claude viewer pane (Enter or right arrow)
+	/** Starts a partner whose agent is back at its shell again, which showing it never does. */
+	const relaunchExitedPartner = async (key: string) => {
+		const lookup = await backend.runtime.agentFacts({repo: repoName, key});
+		if (lookup.kind !== 'agent' || agentRuns(lookup.facts)) return;
+		await startSessions({...partnerStartTarget(key), relaunch: true});
+		// The viewer's attach ended with the session the relaunch replaced.
+		// Committed now so the show it queues is ahead of the focus.
+		if (selectedSpaceNameRef.current === key) flushSync(reshowSelected);
+	};
+
 	const handleFocusAgent = () => {
-		const targetSpace = selectedSpaceNow()?.name;
-		if (!layout || !targetSpace) return;
+		const target = selectedSpaceNow();
+		if (!layout || !target) return;
 
 		// Attaching ends by selecting the rail pane, so focus goes after it.
-		void attachmentTask.exclusive(async () => {
-			await layout.focus('agent');
-		});
+		const focus = async () =>
+			attachmentTask.exclusive(async () => {
+				await layout.focus('agent');
+			});
+		if (!target.isPartnerAgent) {
+			void focus();
+			return;
+		}
+
+		void attachmentTask
+			.exclusive(async () => relaunchExitedPartner(target.name))
+			.catch((error: unknown) => {
+				log.error(
+					`Could not start partner ${target.name}`,
+					error instanceof Error ? error : undefined,
+				);
+			})
+			.then(async () => {
+				if (selectedSpaceNow()?.name === target.name) await focus();
+			});
 	};
 
 	// While a dialog or prompt is open, the rail owns the keyboard.
