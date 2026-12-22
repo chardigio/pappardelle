@@ -348,6 +348,11 @@ export class ProcessError extends Error {
 	}
 }
 
+/** Whether an error is a command that was stopped at its timeout. */
+export function isTimeout(error: unknown): boolean {
+	return error instanceof ProcessError && error.outcome.kind === 'timed-out';
+}
+
 /** The stdout of a command that exited 0. Anything else throws a ProcessError. */
 export async function readProcess(
 	command: string,

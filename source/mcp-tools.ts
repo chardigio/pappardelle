@@ -42,9 +42,10 @@ function defineTool<Shape extends z.ZodRawShape>(tool: {
 	};
 }
 
+// One word per flag, so a value that starts with a dash stays a value.
 function flags(values: Record<string, string | number | undefined>): string[] {
 	return Object.entries(values).flatMap(([name, value]) =>
-		value === undefined ? [] : [`--${name}`, String(value)],
+		value === undefined ? [] : [`--${name}=${value}`],
 	);
 }
 

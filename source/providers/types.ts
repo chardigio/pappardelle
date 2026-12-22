@@ -103,6 +103,12 @@ export type IssueLineageLookup =
 	| {kind: 'unavailable'};
 
 /**
+ * What a read does once the tracker's CLI has timed out. An open waits for the
+ * lineage read, so that one gives up: a CLI that hung is likely to hang again.
+ */
+export type OnTimeout = 'retry' | 'give-up';
+
+/**
  * How a write to the tracker went. `unsupported`: this tracker has no way to
  * make it, and `how` says what the user can do instead.
  */

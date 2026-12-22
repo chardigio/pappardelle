@@ -1043,15 +1043,26 @@ test('CLI rejects restart and update with extra positional args even when --yes 
 	}
 });
 
+/** An executable `name` holding `script`, first on the PATH it returns. */
+function stubCommand(
+	f: Awaited<ReturnType<typeof fixture>>,
+	name: string,
+	script: string,
+): NodeJS.ProcessEnv {
+	const bin = path.join(f.root, 'bin');
+	fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(bin, name), script, {mode: 0o755});
+	return {PATH: [bin, process.env['PATH']].join(path.delimiter)};
+}
+
 /** A `bd` that answers `show` with these rows, first on the PATH it returns. */
 function stubBd(
 	f: Awaited<ReturnType<typeof fixture>>,
 	rows: Array<Record<string, unknown>>,
 ): NodeJS.ProcessEnv {
-	const bin = path.join(f.root, 'bin');
-	fs.mkdirSync(bin);
-	fs.writeFileSync(
-		path.join(bin, 'bd'),
+	return stubCommand(
+		f,
+		'bd',
 		`#!${process.execPath}
 const rows = ${JSON.stringify(rows)};
 if (process.argv[2] === 'update') {
@@ -1068,9 +1079,7 @@ if (found.length === 0) {
 }
 console.log(JSON.stringify(found));
 `,
-		{mode: 0o755},
 	);
-	return {PATH: [bin, process.env['PATH']].join(path.delimiter)};
 }
 
 const BEADS_EPIC = {id: 'ste-a1b2', issue_type: 'epic'};
@@ -1115,6 +1124,91 @@ test('CLI refuses a child space before idow runs, recording no link', async () =
 			parents: [],
 		});
 	}
+});
+
+/** A fixture in sous-chef mode, whose first opens ask the tracker. */
+async function withSousChef(provider: string) {
+	const f = await fixture(provider);
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'sous_chef:\n  enabled: true\n',
+	);
+	return f;
+}
+
+const LINEAR_EPIC_URL = 'https://linear.app/team/issue/STE-99/big-epic';
+
+/** A `linctl` that has an epic for any key, first on the PATH it returns. */
+function stubLinctl(f: Awaited<ReturnType<typeof fixture>>): NodeJS.ProcessEnv {
+	return stubCommand(
+		f,
+		'linctl',
+		`#!/bin/sh
+echo '{"identifier":"STE-99","parent":null,"children":{"nodes":[{"identifier":"STE-100"}]}}'
+`,
+	);
+}
+
+test('CLI opens a Linear epic by URL as it does by key: a station chef in sous-chef mode', async () => {
+	const f = await withSousChef('linear');
+	const result = await f.run([LINEAR_EPIC_URL], stubLinctl(f));
+	expect(result.code, result.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual([
+		'--station-chef',
+		'--issue-key',
+		'STE-99',
+	]);
+	expect(f.readRegistry()).toStrictEqual(['STE-99']);
+});
+
+test('CLI takes a Linear URL wherever it takes an issue key: to resume a worktree, and under a parent', async () => {
+	const f = await fixture('linear');
+	await f.existingWorktree('STE-99');
+	const reopened = await f.run([LINEAR_EPIC_URL]);
+	expect(reopened.code, reopened.stderr).toBe(0);
+	expect(f.readRecord().args).toStrictEqual([
+		'--resume',
+		'--issue-key',
+		'STE-99',
+	]);
+
+	const child = await f.run(['--parent', 'STE-1', LINEAR_EPIC_URL]);
+	expect(child.code).toBe(1);
+	expect(child.stderr).toMatch(/STE-1 is not open/);
+});
+
+test('CLI says it is reading the tracker while the tracker has not answered, and only when it asks', async () => {
+	const f = await withSousChef('beads');
+	const answer = path.join(f.root, 'answer');
+	const env = stubCommand(
+		f,
+		'bd',
+		`#!/bin/sh
+while [ ! -e '${answer}' ]; do sleep 0.05; done
+echo '[{"id":"ste-a1b2","issue_type":"task"}]'
+`,
+	);
+	const child = f.start(['ste-a1b2'], env);
+	child.stdin.end();
+	const closed = once(child, 'close');
+	let stdout = '';
+	child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+		stdout += chunk;
+	});
+	await until(() => stdout.includes('Reading ste-a1b2 from the tracker'), {
+		what: 'the line about the tracker',
+		frame: () => stdout,
+		timeoutMs: 20_000,
+	});
+	expect(fs.existsSync(f.record)).toBe(false);
+	fs.writeFileSync(answer, '');
+	await closed;
+	expect(f.readRecord().args).toStrictEqual(['--issue-key', 'ste-a1b2']);
+
+	await f.existingWorktree('ste-c3d4');
+	const reopened = await f.run(['ste-c3d4'], env);
+	expect(reopened.code, reopened.stderr).toBe(0);
+	expect(reopened.stdout).not.toMatch(/from the tracker/);
 });
 
 /** A beads fixture whose config names the partner agent ops. */

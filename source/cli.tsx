@@ -1046,7 +1046,18 @@ async function main(): Promise<number> {
 				stationChef: cli.flags.stationChef === true,
 				sousChefEnabled: config?.sous_chef?.enabled === true,
 			},
-			{daos, tracker: providers.tracker, git: runGit},
+			{
+				daos,
+				tracker: {
+					// A slow tracker CLI holds the open up here, before anything
+					// else is printed.
+					async getIssueLineage(key) {
+						console.log(`Reading ${key} from the tracker…`);
+						return providers.tracker.getIssueLineage(key);
+					},
+				},
+				git: runGit,
+			},
 		);
 		if (decision.kind === 'unreadable') {
 			console.error(spacesUnreadable(decision.error));

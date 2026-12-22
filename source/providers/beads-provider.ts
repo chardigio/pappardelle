@@ -7,6 +7,7 @@ import {createLogger, dismissRecentErrors} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {
 	ProcessError,
+	isTimeout,
 	runProcess,
 	stdoutOf,
 	succeeded,
@@ -21,6 +22,7 @@ import type {
 	IssueLineage,
 	IssueLineageLookup,
 	IssueTrackerProvider,
+	OnTimeout,
 	TrackerIssue,
 	TrackerState,
 	TrackerProviderName,
@@ -325,8 +327,14 @@ export class BeadsProvider implements IssueTrackerProvider {
 		);
 	}
 
-	/** What `bd show` gave for one issue. Throws once the retries are spent. */
-	private async showIssue(issueKey: string): Promise<ShownIssue> {
+	/**
+	 * What `bd show` gave for one issue. Throws once the retries are spent, or
+	 * at the first timeout when `onTimeout` is `give-up`.
+	 */
+	private async showIssue(
+		issueKey: string,
+		onTimeout: OnTimeout,
+	): Promise<ShownIssue> {
 		for (let attempt = 1; ; attempt++) {
 			try {
 				// `--id=` rather than a positional: an ID whose prefix starts with
@@ -343,6 +351,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 				return row ? {kind: 'row', row} : {kind: 'no-row'};
 			} catch (err) {
 				if (bdFoundNoIssue(err) || attempt === MAX_RETRIES) throw err;
+				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
 				log.debug(
 					`bd show ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
 				);
@@ -367,7 +376,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 		}
 
 		try {
-			const shown = await this.showIssue(issueKey);
+			const shown = await this.showIssue(issueKey, 'retry');
 			if (shown.kind === 'bd-missing') return this.getIssueCached(issueKey);
 			if (shown.kind === 'row') {
 				const issue = mapBeadsIssue(shown.row);
@@ -394,7 +403,7 @@ export class BeadsProvider implements IssueTrackerProvider {
 	async getIssueLineage(issueKey: string): Promise<IssueLineageLookup> {
 		if (this.bdStillMissing()) return {kind: 'unavailable'};
 		try {
-			const shown = await this.showIssue(issueKey);
+			const shown = await this.showIssue(issueKey, 'give-up');
 			if (shown.kind === 'bd-missing') return {kind: 'unavailable'};
 			const lineage = shown.kind === 'row' ? beadsLineage(shown.row) : null;
 			if (lineage) return {kind: 'lineage', lineage};

@@ -1,5 +1,5 @@
 import {test, expect} from 'bun:test';
-import {exited, NOT_FOUND} from '../test/helpers/process-outcome.ts';
+import {exited, NOT_FOUND, TIMED_OUT} from '../test/helpers/process-outcome.ts';
 import type {ProcessOutcome} from './subprocess.ts';
 import {testState} from '../test/helpers/state.ts';
 import {
@@ -1453,6 +1453,26 @@ test('getIssueLineage is unavailable when acli keeps failing', async () => {
 		kind: 'unavailable',
 	});
 	expect(callCount).toBe(MAX_RETRIES);
+});
+
+test('getIssueLineage does not wait for acli again after a timeout, and getIssue does', async () => {
+	let callCount = 0;
+	const provider = new JiraProvider(
+		'https://example.com',
+		async () => {
+			callCount++;
+			return TIMED_OUT;
+		},
+		noopSleep,
+		tempCache(),
+	);
+
+	expect(await provider.getIssueLineage('KAN-1')).toStrictEqual({
+		kind: 'unavailable',
+	});
+	expect(callCount).toBe(1);
+	await provider.getIssue('KAN-1');
+	expect(callCount).toBe(1 + MAX_RETRIES);
 });
 
 test('getIssueLineage is unavailable without acli, after one attempt', async () => {

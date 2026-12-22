@@ -398,8 +398,7 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			break;
 		}
 
-		// A word with whitespace in it was quoted as text.
-		if (!arg.startsWith('-') || arg === '-' || /\s/.test(arg)) {
+		if (!arg.startsWith('-') || arg === '-') {
 			input.push(arg);
 			continue;
 		}
@@ -410,6 +409,15 @@ export function parseCli(argv: readonly string[] = process.argv.slice(2)): Cli {
 			arg.startsWith('--') || spelling === arg
 				? flagSpelled(spelling)
 				: undefined;
+		const takesText =
+			spelled !== undefined && flagTypes[spelled.flag] === 'string';
+		// A word with whitespace in it was quoted as text, unless the whitespace
+		// is in a string flag's value: `--profile="Mobile App"`.
+		if (/\s/.test(arg) && !takesText) {
+			input.push(arg);
+			continue;
+		}
+
 		if (!spelled) {
 			if (input.length === 0)
 				throw new CliUsageError(
