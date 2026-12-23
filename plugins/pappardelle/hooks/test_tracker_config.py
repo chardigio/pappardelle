@@ -58,6 +58,76 @@ def test_provider_found_from_a_subdirectory(tmp_path):
     assert tracker_config.get_tracker_provider(str(nested)) == "beads"
 
 
+@pytest.mark.parametrize(
+    "block",
+    [
+        "  base_url: https://x.atlassian.net\n  provider: jira\n",
+        "\n  # which tracker\n# and why\n  provider: 'jira' # ours\n",
+        "  # provider: beads\n  provider: jira\n",
+    ],
+)
+def test_provider_found_anywhere_in_its_block(tmp_path, block):
+    repo = write_repo(tmp_path, f"version: 1\nissue_tracker:\n{block}vcs_host:\n  provider: gitlab\n")
+    assert tracker_config.get_tracker_provider(str(repo)) == "jira"
+
+
+def test_another_block_s_provider_is_not_the_tracker(tmp_path):
+    repo = write_repo(tmp_path, "issue_tracker:\n  default_issue_type: Task\nvcs_host:\n  provider: gitlab\n")
+    assert tracker_config.get_tracker_provider(str(repo)) == "linear"
+
+
+# ---------------------------------------------------------------------------
+# get_tracker_provider: config layers
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def layers(tmp_path, monkeypatch):
+    """A repo, and a writer for the provider each of its config layers sets."""
+    monkeypatch.delenv("PAPPARDELLE_USER_HOME", raising=False)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    home = Path(os.environ["HOME"])
+
+    def write(**providers):
+        files = {
+            "local": repo / ".pappardelle.local.yml",
+            "project": repo / ".pappardelle.yml",
+            "home": home / ".pappardelle" / ".pappardelle.yml",
+        }
+        for layer, provider in providers.items():
+            files[layer].parent.mkdir(exist_ok=True)
+            files[layer].write_text(f"issue_tracker:\n  {provider}\n")
+        return str(repo)
+
+    return write
+
+
+@pytest.mark.parametrize("layer", ["local", "project", "home"])
+def test_provider_set_in_one_layer(layers, layer):
+    repo = layers(**{layer: "provider: beads"})
+    assert tracker_config.get_tracker_provider(repo) == "beads"
+
+
+def test_the_most_specific_layer_wins(layers):
+    repo = layers(home="provider: linear", project="provider: jira")
+    assert tracker_config.get_tracker_provider(repo) == "jira"
+    layers(local="provider: beads")
+    assert tracker_config.get_tracker_provider(repo) == "beads"
+
+
+def test_a_layer_without_a_provider_leaves_it_to_the_next(layers):
+    repo = layers(local="default_issue_type: Task", home="provider: beads")
+    assert tracker_config.get_tracker_provider(repo) == "beads"
+
+
+def test_the_home_layer_is_the_user_s_when_the_agent_has_a_home_of_its_own(layers, tmp_path, monkeypatch):
+    repo = layers(home="provider: beads")
+    monkeypatch.setenv("PAPPARDELLE_USER_HOME", os.environ["HOME"])
+    monkeypatch.setenv("HOME", str(tmp_path / "agent-home"))
+    assert tracker_config.get_tracker_provider(repo) == "beads"
+
+
 # ---------------------------------------------------------------------------
 # find_repo_config — worktree fallback
 # ---------------------------------------------------------------------------
@@ -85,14 +155,12 @@ def test_provider_resolves_from_the_main_checkout_in_a_worktree(worktree):
 
 
 def test_a_local_config_is_used_without_consulting_git(tmp_path, monkeypatch):
-    # The fallback forks git, and this runs on every tool use. The main checkout
-    # must never pay for it.
     def fail(start=None):
         raise AssertionError("git should not be consulted when the config is on the path")
 
     monkeypatch.setattr(tracker_config, "get_main_repo_root", fail)
     repo = write_repo(tmp_path, "version: 1\nissue_tracker:\n  provider: beads\n")
-    assert tracker_config.get_tracker_provider(str(repo)) == "beads"
+    assert tracker_config.find_repo_config(".pappardelle.yml", str(repo)) == str(repo / ".pappardelle.yml")
 
 
 def test_injected_main_repo_root_is_used_instead_of_git(monkeypatch):

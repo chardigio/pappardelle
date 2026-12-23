@@ -154,17 +154,47 @@ PROJECT_CONFIG_PATH=$(resolve_repo_config .pappardelle.yml)
 # getDefaultHomeConfigDir() in source/config.ts, which is what the TUI reads.
 HOME_CONFIG_PATH="$HOME/.pappardelle/.pappardelle.yml"
 
-# Source $REPO_ROOT/.envrc if present so per-repo env vars (e.g. a non-default
-# LINCTL_API_KEY for a separate Linear workspace) reach downstream tools like
-# linctl. Mirrors what direnv does, but works even when pappardelle was
-# launched from a shell or long-running tmux server that didn't have direnv
-# hooked. Plain `export FOO=bar` only; the direnv stdlib is not supported.
-if [[ -f "$REPO_ROOT/.envrc" ]]; then
-    set +e
-    # shellcheck source=/dev/null
-    source "$REPO_ROOT/.envrc"
-    set -e
+# shellcheck source=scripts/state-cli.sh
+source "$SCRIPT_DIR/state-cli.sh"
+
+# Per-repo env vars (e.g. a non-default LINCTL_API_KEY for a separate Linear
+# workspace) from the checkout's .envrc, then the main checkout's, so they reach
+# downstream tools like linctl even when pappardelle was launched from a shell
+# or long-running tmux server that didn't have direnv hooked. What is already
+# set wins. The binary reads them first, so idow and every pappardelle command
+# are on the same database and backend.
+ENVRC_EXPORTS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
+eval "$ENVRC_EXPORTS"
+# Bash then adds what the binary can't read, such as $(op read ...) or a sourced
+# file; the direnv stdlib is not supported. It runs in a subshell, which hands
+# back its environment however the .envrc ends.
+ENVRC_DIRS=("$REPO_ROOT")
+if [[ "$MAIN_REPO_ROOT" != "$REPO_ROOT" ]]; then
+    ENVRC_DIRS+=("$MAIN_REPO_ROOT")
 fi
+for ENVRC_DIR in "${ENVRC_DIRS[@]}"; do
+    [[ -f "$ENVRC_DIR/.envrc" ]] || continue
+    ENVRC_ALREADY_SET=$'\n'"$(compgen -e)"$'\n'
+    while IFS= read -r -d '' ENVRC_ENTRY; do
+        ENVRC_NAME="${ENVRC_ENTRY%%=*}"
+        # An .envrc adds to PATH, which is always set.
+        if [[ "$ENVRC_NAME" != PATH && "$ENVRC_ALREADY_SET" == *$'\n'"$ENVRC_NAME"$'\n'* ]]; then
+            continue
+        fi
+        if [[ "$ENVRC_NAME" == PAPPARDELLE_* ]]; then
+            print_warning "$ENVRC_DIR/.envrc: ignored $ENVRC_NAME, which takes a shell to read. Set it on an export line of its own, with the value written out or using only \$NAME and ~"
+            continue
+        fi
+        export "${ENVRC_NAME}=${ENVRC_ENTRY#*=}"
+    done < <(
+        cd "$ENVRC_DIR" || exit
+        unset OLDPWD
+        trap 'compgen -e | while IFS= read -r name; do printf "%s=%s\0" "$name" "${!name}"; done' EXIT
+        set +e
+        # shellcheck source=/dev/null
+        source ./.envrc >&2
+    )
+done
 
 # Check for yq (YAML processor)
 if ! command -v yq &> /dev/null; then
@@ -305,8 +335,6 @@ resolve_agent_launch_config() {
 # Source provider-agnostic helpers
 # shellcheck source=provider-helpers.sh
 source "$SCRIPT_DIR/provider-helpers.sh"
-# shellcheck source=scripts/state-cli.sh
-source "$SCRIPT_DIR/state-cli.sh"
 
 # space_get <flags...>: sets SPACE_GET to what `pappardelle space get` reports
 # for the issue's space. Returns 1 for a space Pappardelle has never recorded.

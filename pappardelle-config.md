@@ -1401,6 +1401,15 @@ status_notifications?: 'sous_chef' | 'all' | 'off';
 | `all`       | Every space with its real state, so any of them can notify                                                                                                                                                            |
 | `off`       | Nothing                                                                                                                                                                                                               |
 
+## Repo `.envrc`
+
+Pappardelle reads the `export NAME=value` lines of the repo's `.envrc`, with or without direnv, so a repo can have its own `LINCTL_API_KEY`, `PAPPARDELLE_BACKEND` and so on. `idow` and every `pappardelle` command read it the same way.
+
+- What the environment already sets wins, so `PAPPARDELLE_BACKEND=tmux pappardelle` is a one-run override of the `.envrc` too. Next is the `.envrc` of the checkout the command runs in, then the main checkout's, for a space's worktree with none of its own or one that sets less
+- A value is read as bash reads it: quotes, backslashes, `~`, `$NAME` and `${NAME}`. `$PWD` is the directory of the `.envrc`
+- Pappardelle runs nothing to read a value, such as `$(op read …)` or `${NAME:-default}`. It leaves the variable unset and lists a notice in the rail's errors (`e`), unless direnv has already set it
+- `idow` also sources the file in bash, so a space's setup commands and the tracker CLI get those values too. The exception is a `PAPPARDELLE_*` variable: `idow` and the commands all ignore one that takes a shell to read, and say so, so that they stay on the same database and backend
+
 ## State Database
 
 Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, shared by every repo. Claude hook status and program status are the exception: they are stored nowhere and go through the [status daemon](#status-daemon).
@@ -1414,7 +1423,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
 - Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, what a repo's automations record (`automations.json`, `automation-failures.json`, `automation-groups.json`), `supervise.jsonl`, logs and config stay files
-- `PAPPARDELLE_STATE_DB` moves the database, `PAPPARDELLE_STATUS_SOCKET` the status daemon's socket and `PAPPARDELLE_TMUX_SOCKET` the inner tmux server's. They exist for tests. The repo's `.envrc` may set them as plain values, and an empty value means unset
+- `PAPPARDELLE_STATE_DB` moves the database, `PAPPARDELLE_STATUS_SOCKET` the status daemon's socket and `PAPPARDELLE_TMUX_SOCKET` the inner tmux server's. They exist for tests. The repo's [`.envrc`](#repo-envrc) may set them, and an empty value means unset
 
 ### Upgrading from state kept in files
 
