@@ -110,20 +110,21 @@ test('parseEnvrc: gives null for a Pappardelle setting only a shell can tell is 
 	const input = `
 # PAPPARDELLE_BACKEND=rex
 export A=1 # PAPPARDELLE_BACKEND=rex
-PAPPARDELLE_STATE_DB=/x.db
 export PAPPARDELLE_TMUX_SOCKET=a
 [[ -d /tmp ]] && export PAPPARDELLE_TMUX_SOCKET=b
 export TOKEN=$(cmd) PAPPARDELLE_STATUS_SOCKET=/x.sock
 if [[ $OSTYPE == darwin* ]]; then
   export PAPPARDELLE_REPO=mac
   export IN_BLOCK=yes
+  cat x | while read -r l; do echo "$l"; done
+elif false; then
+  export PAPPARDELLE_REPO=other
 fi
 if true; then export PAPPARDELLE_SPACE=one-line; fi
 export PAPPARDELLE_BUN=/bun
 `;
 	expect(parse(input)).toStrictEqual({
 		A: '1',
-		PAPPARDELLE_STATE_DB: null,
 		PAPPARDELLE_TMUX_SOCKET: null,
 		TOKEN: null,
 		PAPPARDELLE_STATUS_SOCKET: null,
@@ -131,6 +132,30 @@ export PAPPARDELLE_BUN=/bun
 		IN_BLOCK: 'yes',
 		PAPPARDELLE_SPACE: null,
 		PAPPARDELLE_BUN: '/bun',
+	});
+});
+
+test('parseEnvrc: a Pappardelle setting is read whatever else the file mentions or defines', () => {
+	const input = `
+export PAPPARDELLE_STATE_DB=/data/x.db PAPPARDELLE_BACKEND=rex # PAPPARDELLE_BACKEND=tmux
+echo "for a scratch run: PAPPARDELLE_STATE_DB=/tmp/x.db pappardelle"
+alias pt='PAPPARDELLE_BACKEND=tmux pappardelle'
+use nix # export PAPPARDELLE_BACKEND=tmux
+# load {
+load() {
+  source ./x.env; }
+cat <<'EOF'
+for help, ask in chat
+EOF
+case "$HOST" in
+  mac) echo mac ;;
+esac
+export PAPPARDELLE_TMUX_SOCKET=x
+`;
+	expect(parse(input)).toStrictEqual({
+		PAPPARDELLE_STATE_DB: '/data/x.db',
+		PAPPARDELLE_BACKEND: 'rex',
+		PAPPARDELLE_TMUX_SOCKET: 'x',
 	});
 });
 

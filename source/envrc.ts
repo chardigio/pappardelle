@@ -9,8 +9,13 @@ export function isOwnSetting(name: string): boolean {
 	return name.startsWith('PAPPARDELLE_');
 }
 
-const OPENS_BLOCK = /^\s*(?:if|case|for|while|until)\b|\{\s*$/;
-const CLOSES_BLOCK = /(?:^|;)\s*(?:fi|esac|done)\b|^\s*\}/;
+/** Where the body of an `if`, a loop, a `case` or a function starts on a line, and where one ends. */
+const BODY_STARTS =
+	/(?:^|;)\s*(?:then|do)\b|^\s*case\s.*\sin\s*$|(?:^|[)\s])\{\s*$/g;
+const BODY_ENDS = /(?:^|;)\s*(?:(?:fi|done|esac)\b|\})/g;
+/** An export after another command on its line, such as `[[ … ]] && export A=b`. */
+const EXPORT_COMMAND =
+	/(?:^|[;&|{]|\b(?:then|do|else)\s)\s*export(\s[^;&|#]*)/g;
 
 /**
  * What the `export NAME=value` lines of an `.envrc` set, each value as bash
@@ -26,24 +31,28 @@ export function parseEnvrc(
 	const exported = new Map<string, string | null>();
 	const lookup = (name: string) => env[name] ?? exported.get(name) ?? undefined;
 	let depth = 0;
-	for (const line of content.split('\n')) {
-		if (OPENS_BLOCK.test(line)) depth++;
-		let rest = line.trimEnd();
-		const start = /^\s*export(?=\s)/.exec(rest);
-		if (start) rest = rest.slice(start[0].length);
-		while (start) {
-			const assignment = /^\s+([A-Za-z_]\w*)=(.*)$/.exec(rest);
+	for (const rawLine of content.split('\n')) {
+		const line = rawLine.trim();
+		if (line.startsWith('#')) continue;
+		let unread = line;
+		for (;;) {
+			const assignment = /^export\s+([A-Za-z_]\w*)=(.*)$/.exec(unread);
 			if (!assignment || (depth > 0 && isOwnSetting(assignment[1]!))) break;
 			const word = readWord(assignment[2]!, lookup);
 			exported.set(assignment[1]!, word?.value ?? null);
 			if (!word) break;
-			({rest} = word);
+			unread = `export${word.rest}`;
 		}
 
-		if (CLOSES_BLOCK.test(line)) depth = Math.max(0, depth - 1);
-		if (/^\s*#/.test(rest)) continue;
-		for (const [, name] of rest.matchAll(/(?<![\w$])(PAPPARDELLE_\w+)=/g))
-			exported.set(name!, null);
+		for (const [, assignments] of unread.matchAll(EXPORT_COMMAND))
+			for (const [, name] of assignments!.matchAll(/\s(PAPPARDELLE_\w+)(?==)/g))
+				exported.set(name!, null);
+		// The `then` of an elif starts no further body.
+		const starts = line.startsWith('elif')
+			? 0
+			: [...line.matchAll(BODY_STARTS)].length;
+		depth += starts - [...line.matchAll(BODY_ENDS)].length;
+		depth = Math.max(0, depth);
 	}
 
 	return exported;

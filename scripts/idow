@@ -189,10 +189,11 @@ done
 REPO_ROOT="${ENVRC_ROOTS[0]}"
 MAIN_REPO_ROOT="${ENVRC_ROOTS[1]}"
 
-# Sourcing changes no setting. One it adds came from a file the .envrc sources.
+# Sourcing changes no setting. One it adds, from a file the .envrc sources say, is
+# one the commands never read.
 while IFS= read -r ENVRC_NAME; do
     if [[ " ${ENVRC_KEPT[*]%%=*} " != *" $ENVRC_NAME "* ]]; then
-        print_warning "Ignored $ENVRC_NAME, which the .envrc gets from another file. Set it in the .envrc itself"
+        print_warning "Ignored $ENVRC_NAME, which the .envrc does not set on an export line of its own, as NAME=value"
         unset "$ENVRC_NAME"
     fi
 done < <(compgen -e PAPPARDELLE_)
