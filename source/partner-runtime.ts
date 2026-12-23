@@ -20,8 +20,8 @@ import {
 	attachServerArgs,
 	attachTmuxBinary,
 	attachedPartnerSessions,
-	type PartnerAgentAttach,
 } from './partner-agents.ts';
+import type {PartnerAgentAttach} from './partner-agent-config.ts';
 import {runProcess} from './subprocess.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 import {tmuxFailure, tmuxResult} from './tmux-result.ts';

@@ -13,7 +13,10 @@ import {
 } from './config.ts';
 import {loadOf, type ConfigRead} from './config-repository.ts';
 import type {ConfigFileWrite} from './config-write.ts';
-import {isPartnerAgentName, type PartnerAgentAttach} from './partner-agents.ts';
+import {
+	isPartnerAgentName,
+	type PartnerAgentAttach,
+} from './partner-agent-config.ts';
 
 /** The files a partner may be written to: `agents:` belongs to one repo, so never the home file. */
 export type PartnerLayer = 'local' | 'project';

@@ -51,7 +51,7 @@ import {
 	DEFAULT_STATUS_NOTIFICATIONS,
 	type StatusNotificationsMode,
 } from './status-notifications.ts';
-import {type PartnerAgentConfig} from './partner-agents.ts';
+import type {PartnerAgentConfig} from './partner-agent-config.ts';
 
 // ============================================================================
 // Types
@@ -438,7 +438,7 @@ export interface PappardelleConfig {
 	 * Partner agents: permanent rows under the main agent in the top section
 	 * of the rail, keyed by name. They have no issue and no worktree; each runs
 	 * in the main repo root, or shows an external tmux session (`attach`).
-	 * Absent ⇒ only the main row, identical to master. See partner-agents.ts.
+	 * Absent ⇒ only the main row, identical to master. See partner-agent-config.ts.
 	 */
 	agents?: Record<string, PartnerAgentConfig>;
 	/**
