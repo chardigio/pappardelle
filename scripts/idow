@@ -223,7 +223,7 @@ resume_agent_profile() {
     if [[ "$IS_NEW_ISSUE" == true ]]; then
         this_open+=(--created-issue)
     fi
-    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "${this_open[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
+    json=$(pappardelle_state resume-agent-profile --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT" --repo "$REPO_NAME" --profile "$1" "${this_open[@]}" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
         error "Could not look up the agent profile $ISSUE_KEY last ran: $(cat "$STATE_CLI_ERRORS")"
     jq -e 'has("kind") and has("name")' <<< "$json" >/dev/null 2>&1 ||
         error "Could not read the agent profile $ISSUE_KEY last ran from: $json"
@@ -347,7 +347,7 @@ source "$SCRIPT_DIR/provider-helpers.sh"
 # taken for a space with no saved profile and launch the default agent.
 space_get() {
     local status=0
-    SPACE_GET=$(pappardelle_state space get --repo "$REPO_NAME" "$@" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") || status=$?
+    SPACE_GET=$(pappardelle_state space get --repo "$REPO_NAME" "$@" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") || status=$?
     case "$status" in
         0) ;;
         1) return 1 ;;
@@ -931,7 +931,7 @@ var_is_set() {
 
 # Step 5: Create or find worktree
 print_step 5 "Setting up git worktree..."
-WORKTREE_PATH=$(pappardelle_state worktree-path --repo "$REPO_NAME" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
+WORKTREE_PATH=$(pappardelle_state worktree-path --repo "$REPO_NAME" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS") ||
     error "Could not look up the worktree of $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 FRESH_WORKSPACE=false
 
@@ -988,7 +988,7 @@ if [[ -n "$PARTNER_PARENT" ]]; then
 fi
 # The sessions are named and found through the stores, so a space they don't
 # know can't be started. There is nothing to undo yet.
-pappardelle_state prepare-space --repo "$REPO_NAME" "${STATE_ARGS[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
+pappardelle_state prepare-space --repo "$REPO_NAME" "${STATE_ARGS[@]}" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
     error "Could not record workspace $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 
 if [[ "$WORKTREE_CREATED" == true ]]; then
@@ -1118,7 +1118,7 @@ AGENT_SESSION_ARGS+=(--backend "$BACKEND")
 # launch or start a second agent.
 agent_live() {
     local status=0
-    pappardelle_runtime agent-live --repo "$REPO_NAME" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" || status=$?
+    pappardelle_runtime agent-live --repo "$REPO_NAME" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" || status=$?
     case "$status" in
         0) return 0 ;;
         1) return 1 ;;
@@ -1170,7 +1170,7 @@ else
         AGENT_LAUNCH_ARGS+=(--claude)
     fi
     # The agent's hook records its session id under this agent profile.
-    pappardelle_state launch-agent "${AGENT_LAUNCH_ARGS[@]}" "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
+    pappardelle_state launch-agent "${AGENT_LAUNCH_ARGS[@]}" -- "$ISSUE_KEY" 2>"$STATE_CLI_ERRORS" ||
         error "Could not record the agent profile of $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
 fi
 if [[ "$BACKEND" == tmux ]]; then
@@ -1228,15 +1228,13 @@ if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
 fi
 LAUNCHER_ARGS+=("${AGENT_FLAG_ARGS[@]}")
 
-# In resume mode, start the agent without any prompt; otherwise use configured init command
 if [[ "$RESUME_MODE" == true ]]; then
-    AGENT_PROMPT=""
+    LAUNCHER_ARGS+=(--no-prompt)
     OPEN_DESCRIPTION="resume mode"
 elif [[ -n "$INIT_CMD" ]]; then
-    AGENT_PROMPT="$INIT_CMD $ISSUE_KEY"
+    LAUNCHER_ARGS+=(--init-cmd "$INIT_CMD")
     OPEN_DESCRIPTION="$INIT_CMD"
 else
-    AGENT_PROMPT="$ISSUE_KEY"
     OPEN_DESCRIPTION="issue key only"
 fi
 if [[ "$AGENT_ALREADY_RUNNING" == true ]]; then
@@ -1249,7 +1247,7 @@ if [[ "$TERMINAL_APP" == "Ghostty" ]]; then
     if [[ -n "$GHOSTTY_WINDOW_ID" ]]; then
         GHOSTTY_ARGS+=(--window-id "$GHOSTTY_WINDOW_ID")
     fi
-    if "$SCRIPT_DIR/open-ghostty-agent.sh" "${GHOSTTY_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-ghostty-agent.sh" "${GHOSTTY_ARGS[@]}"; then
         OPENED_APP="Ghostty"
     else
         # Automation permission denied, a pre-1.3 Ghostty, or the AppleScript
@@ -1260,7 +1258,7 @@ if [[ "$TERMINAL_APP" == "Ghostty" ]]; then
 fi
 
 if [[ -z "$OPENED_APP" && ("$TERMINAL_APP" == "iTerm" || "$TERMINAL_APP" == "Ghostty") ]]; then
-    if "$SCRIPT_DIR/open-iterm-agent.sh" "${LAUNCHER_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-iterm-agent.sh" "${LAUNCHER_ARGS[@]}"; then
         OPENED_APP="iTerm"
     fi
 fi
@@ -1273,7 +1271,7 @@ if [[ -z "$OPENED_APP" ]]; then
     if [[ "$TERMINAL_APP" != "iTerm" && "$TERMINAL_APP" != "Ghostty" ]]; then
         print_warning "Terminal '$TERMINAL_APP' is not driven directly; opening via the default terminal"
     fi
-    if "$SCRIPT_DIR/open-default-terminal-agent.sh" "${LAUNCHER_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-default-terminal-agent.sh" "${LAUNCHER_ARGS[@]}"; then
         OPENED_APP="The default terminal"
     fi
 fi

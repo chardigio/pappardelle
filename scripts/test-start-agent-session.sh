@@ -1233,7 +1233,7 @@ off_tmux_session() {
 
 assert_eq "exits 0" "0" "$(off_tmux_session --init-cmd /idow --agent-resume-args '' >/dev/null 2>&1; echo $?)"
 assert_eq "the binary starts the space with the launch command" \
-    "$(printf '%s\n' --internal-runtime start-space --repo "$TEST_REPO" --key OFF-1 \
+    "$(printf '%s\n' --internal-runtime start-space --repo "$TEST_REPO" --key=OFF-1 \
         --worktree "$OFF_DIR/worktree" --companion-command 'GIT_OPTIONAL_LOCKS=0 gitui' \
         --env "A=b c" -- "claude --name OFF-1 /idow\\ OFF-1")" \
     "$(cat "$OFF_ARGS" 2>/dev/null)"
