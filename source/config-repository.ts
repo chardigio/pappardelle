@@ -26,7 +26,10 @@ import {
 	ConfigNotFoundError,
 	ConfigValidationError,
 	NotInGitRepoError,
+	thrownConfigErrors,
+	type ConfigError,
 } from './config-errors.ts';
+import {isDeepStrictEqual} from './deep-equal.ts';
 import {watchConfigFiles, type WatchDeps} from './config-watch.ts';
 import type {
 	IssueTrackerConfig,
@@ -180,7 +183,7 @@ async function readFrom(source: ConfigSource): Promise<ConfigRead> {
 					kind: 'invalid',
 					label: '.pappardelle.yml',
 					path: '',
-					errors: [error instanceof Error ? error.message : String(error)],
+					errors: thrownConfigErrors(error),
 				},
 			],
 		};
@@ -210,7 +213,7 @@ function sameLayer(a: ConfigLayerFile, b: ConfigLayerFile): boolean {
 			return (
 				b.kind === 'invalid' &&
 				a.path === b.path &&
-				a.errors.join('\n') === b.errors.join('\n')
+				isDeepStrictEqual(a.errors, b.errors)
 			);
 		}
 	}
@@ -245,12 +248,7 @@ export function loadOf({scope, layers}: ConfigRead): ConfigLoad {
 	try {
 		return {kind: 'valid', config: buildConfigFromLayers(parsed)};
 	} catch (error) {
-		if (error instanceof ConfigValidationError)
-			return {kind: 'invalid', errors: error.errors};
-		return {
-			kind: 'invalid',
-			errors: [error instanceof Error ? error.message : String(error)],
-		};
+		return {kind: 'invalid', errors: thrownConfigErrors(error)};
 	}
 }
 
@@ -349,7 +347,7 @@ export type ProviderSettings = {
 	issue_tracker?: IssueTrackerConfig;
 	vcs_host?: VcsHostConfig;
 	/** Why a layer that exists was skipped; its providers are missing from the result. */
-	layerErrors: string[];
+	layerErrors: ConfigError[];
 };
 
 /**

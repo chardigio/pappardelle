@@ -1,6 +1,6 @@
 import {test, expect} from 'bun:test';
 import {thrownBy} from '../test/helpers/thrown.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {configErrorText, ConfigValidationError} from './config-errors.ts';
 import {
 	DEFAULT_KEYBINDING_KEYS,
 	NON_OVERRIDABLE_KEYS,
@@ -802,9 +802,11 @@ test('validation still rejects disabled keybinding with reserved key', () => {
 		keybindings: [{key: 'j', disabled: true}],
 	};
 	const err = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(err!.errors.some(e => e.includes('"j" conflicts with built-in'))).toBe(
-		true,
-	);
+	expect(
+		err!.errors.some(e =>
+			configErrorText(e).includes('"j" conflicts with built-in'),
+		),
+	).toBe(true);
 });
 
 test('validation still rejects disabled keybinding with invalid key', () => {
@@ -816,9 +818,11 @@ test('validation still rejects disabled keybinding with invalid key', () => {
 		keybindings: [{key: 'ab', disabled: true}],
 	};
 	const err = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(err!.errors.some(e => e.includes('must be a single character'))).toBe(
-		true,
-	);
+	expect(
+		err!.errors.some(e =>
+			configErrorText(e).includes('must be a single character'),
+		),
+	).toBe(true);
 });
 
 // ============================================================================
@@ -851,7 +855,9 @@ test('validateConfig rejects profile with non-string claude.initialization_comma
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('claude.initialization_command: must be a string'),
+			configErrorText(e).includes(
+				'claude.initialization_command: must be a string',
+			),
 		),
 	).toBe(true);
 });
@@ -867,9 +873,11 @@ test('validateConfig rejects profile with non-object claude section', () => {
 		},
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(error!.errors.some(e => e.includes('claude: must be an object'))).toBe(
-		true,
-	);
+	expect(
+		error!.errors.some(e =>
+			configErrorText(e).includes('claude: must be an object'),
+		),
+	).toBe(true);
 });
 
 test('validateConfig accepts profile with valid post_worktree_init array', () => {
@@ -900,7 +908,9 @@ test('validateConfig rejects profile with non-array post_worktree_init', () => {
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
-		error!.errors.some(e => e.includes('post_worktree_init: must be an array')),
+		error!.errors.some(e =>
+			configErrorText(e).includes('post_worktree_init: must be an array'),
+		),
 	).toBe(true);
 });
 
@@ -917,7 +927,9 @@ test('validateConfig rejects profile post_worktree_init entry missing run', () =
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('post_worktree_init[0].run: required string field'),
+			configErrorText(e).includes(
+				'post_worktree_init[0].run: required string field',
+			),
 		),
 	).toBe(true);
 });
@@ -956,8 +968,8 @@ test('validateConfig rejects both post_workspace_init and post_worktree_init at 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
-				'post_workspace_init and post_worktree_init cannot both be specified',
+			configErrorText(e).includes(
+				'post_workspace_init: cannot be specified together with post_worktree_init',
 			),
 		),
 	).toBe(true);
@@ -990,8 +1002,8 @@ test('validateConfig rejects both post_workspace_init and post_worktree_init at 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
-				'post_workspace_init and post_worktree_init cannot both be specified',
+			configErrorText(e).includes(
+				'post_workspace_init: cannot be specified together with post_worktree_init',
 			),
 		),
 	).toBe(true);
@@ -1025,7 +1037,7 @@ test('validateConfig rejects global non-array pre_workspace_deinit', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit: must be an array'),
+			configErrorText(e).includes('pre_workspace_deinit: must be an array'),
 		),
 	).toBe(true);
 });
@@ -1039,7 +1051,9 @@ test('validateConfig rejects global pre_workspace_deinit entry missing run', () 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit[0].run: required string field'),
+			configErrorText(e).includes(
+				'pre_workspace_deinit[0].run: required string field',
+			),
 		),
 	).toBe(true);
 });
@@ -1070,7 +1084,7 @@ test('validateConfig rejects profile non-array pre_workspace_deinit', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit: must be an array'),
+			configErrorText(e).includes('pre_workspace_deinit: must be an array'),
 		),
 	).toBe(true);
 });
@@ -1088,7 +1102,9 @@ test('validateConfig rejects profile pre_workspace_deinit entry missing run', ()
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('pre_workspace_deinit[0].run: required string field'),
+			configErrorText(e).includes(
+				'pre_workspace_deinit[0].run: required string field',
+			),
 		),
 	).toBe(true);
 });
@@ -1141,7 +1157,9 @@ test('validateConfig rejects non-boolean continue_on_error in global post_worksp
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('post_workspace_init[0].continue_on_error: must be a boolean'),
+			configErrorText(e).includes(
+				'post_workspace_init[0].continue_on_error: must be a boolean',
+			),
 		),
 	).toBe(true);
 });
@@ -1157,7 +1175,7 @@ test('validateConfig rejects non-boolean continue_on_error in global pre_workspa
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes(
+			configErrorText(e).includes(
 				'pre_workspace_deinit[0].continue_on_error: must be a boolean',
 			),
 		),
@@ -1179,7 +1197,9 @@ test('validateConfig rejects non-boolean continue_on_error in profile commands',
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('commands[0].continue_on_error: must be a boolean'),
+			configErrorText(e).includes(
+				'commands[0].continue_on_error: must be a boolean',
+			),
 		),
 	).toBe(true);
 });
@@ -1196,7 +1216,9 @@ test('validation detects duplicate keys even if one is disabled', () => {
 		],
 	};
 	const err = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(err!.errors.some(e => e.includes('"b" is already bound'))).toBe(true);
+	expect(
+		err!.errors.some(e => configErrorText(e).includes('"b" is already bound')),
+	).toBe(true);
 });
 
 // ============================================================================
@@ -2036,7 +2058,9 @@ test('validateConfig rejects profile with non-array tracker_projects', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('tracker_projects: must be an array when specified'),
+			configErrorText(e).includes(
+				'tracker_projects: must be an array when specified',
+			),
 		),
 	).toBe(true);
 });
@@ -2054,7 +2078,7 @@ test('validateConfig rejects profile with non-string tracker_projects entries', 
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error!.errors.some(e =>
-			e.includes('tracker_projects[1]: must be a string'),
+			configErrorText(e).includes('tracker_projects[1]: must be a string'),
 		),
 	).toBe(true);
 });
@@ -2140,7 +2164,7 @@ test('validateConfig rejects an unknown color name', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error?.message.includes(
-			'state_colors."Done": must be a hex color (#rgb or #rrggbb) or an ANSI color name',
+			'state_colors.Done: must be a hex color (#rgb or #rrggbb) or an ANSI color name',
 		),
 	).toBeTruthy();
 });
@@ -2152,7 +2176,7 @@ test('validateConfig rejects malformed hex', () => {
 		state_colors: {Done: '#12345'},
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(error?.message.includes('state_colors."Done"')).toBeTruthy();
+	expect(error?.message.includes('state_colors.Done')).toBeTruthy();
 });
 
 test('validateConfig rejects a non-string color value', () => {
@@ -2162,7 +2186,7 @@ test('validateConfig rejects a non-string color value', () => {
 		state_colors: {Done: 123},
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
-	expect(error?.message.includes('state_colors."Done"')).toBeTruthy();
+	expect(error?.message.includes('state_colors.Done')).toBeTruthy();
 });
 
 test('validateConfig rejects an empty state name', () => {
@@ -2600,7 +2624,8 @@ test('validateConfig rejects invalid, non-string, or multi-line agy mode', () =>
 		expect(
 			error?.errors.some(
 				e =>
-					e.includes('agent_profiles.agy.mode:') && e.includes(expectedError),
+					configErrorText(e).includes('agent_profiles.agy.mode:') &&
+					configErrorText(e).includes(expectedError),
 			),
 		).toBe(true);
 	}
@@ -2672,8 +2697,8 @@ test('validateConfig rejects combining an effort-suffixed agy model id with effo
 		expect(
 			error?.errors.some(
 				e =>
-					e.includes(`agent_profiles.agy: model "${model}"`) &&
-					e.includes('already includes an effort suffix'),
+					configErrorText(e).includes(`agent_profiles.agy: model "${model}"`) &&
+					configErrorText(e).includes('already includes an effort suffix'),
 			),
 		).toBe(true);
 	}
@@ -2941,7 +2966,7 @@ test('validateConfig rejects invalid approval_classifier configs', () => {
 			() => validateConfig(withApprovalClassifier({model: 'haiku'})),
 			ConfigValidationError,
 		)?.message.includes(
-			'approval_classifier.model requires approval_classifier.command',
+			'approval_classifier.model: requires approval_classifier.command',
 		),
 	).toBe(true);
 });

@@ -5,7 +5,7 @@ import {
 	type ConfigLayerFile,
 	type PappardelleConfig,
 } from '../../source/config.ts';
-import {ConfigValidationError} from '../../source/config-errors.ts';
+import {thrownConfigErrors} from '../../source/config-errors.ts';
 import type {
 	ConfigRead,
 	ConfigRepository,
@@ -103,10 +103,7 @@ function layerFile(
 			kind: 'invalid',
 			label,
 			path,
-			errors:
-				error instanceof ConfigValidationError
-					? error.errors
-					: [`${label}: ${String(error)}`],
+			errors: thrownConfigErrors(error, label),
 		};
 	}
 }

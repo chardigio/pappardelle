@@ -18,6 +18,7 @@ import {
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
 import type {SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
+import {configErrorText} from './config-errors.ts';
 import {WHOLE_CONFIG} from './config-checks.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 
@@ -26,7 +27,9 @@ const REFERENCES = {
 	workspaceAware: true,
 };
 const validatePartnerAgents = (agents: unknown) =>
-	validatePartners(agents, REFERENCES, WHOLE_CONFIG);
+	validatePartners(agents, REFERENCES, WHOLE_CONFIG).map(error =>
+		configErrorText(error),
+	);
 
 test('no agents key validates and lists nothing (off by default)', () => {
 	expect(validatePartnerAgents(undefined)).toEqual([]);
@@ -70,7 +73,7 @@ test('validatePartnerAgents rejects names that could collide with a space', () =
 	});
 	expect(errors.some(error => error.startsWith('agents.main:'))).toBe(true);
 	expect(errors.some(error => error.startsWith('agents.STA-1:'))).toBe(true);
-	expect(errors.some(error => error.startsWith('agents.has space:'))).toBe(
+	expect(errors.some(error => error.startsWith('agents."has space":'))).toBe(
 		true,
 	);
 });

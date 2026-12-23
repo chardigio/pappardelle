@@ -10,7 +10,13 @@ import {
 	BUILTIN_AGENTS,
 } from './builtin-agents.ts';
 import type {AgentProfileConfig, PappardelleConfig} from './config.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {
+	configError,
+	ConfigValidationError,
+	formatKeyPath,
+	type ConfigError,
+	type KeyPath,
+} from './config-errors.ts';
 import {STATUS_NOTIFICATIONS_MODES} from './status-notifications.ts';
 import {
 	AGENT_PROFILE_LAUNCH_FIELDS,
@@ -117,18 +123,18 @@ export function validateConfig(
 export function configErrors(
 	config: unknown,
 	checks: ConfigChecks = WHOLE_CONFIG,
-): string[] {
-	const errors: string[] = [];
+): ConfigError[] {
+	const errors: ConfigError[] = [];
 
 	if (!config || typeof config !== 'object') {
-		return ['Config must be an object'];
+		return [configError([], 'Config must be an object')];
 	}
 
 	const cfg = config as Record<string, unknown>;
 
 	// Check version
 	if (cfg['version'] !== 1 && !mayBeElsewhere(cfg['version'], checks)) {
-		errors.push('version: must be 1');
+		errors.push(configError(['version'], 'must be 1'));
 	}
 
 	// Check default_profile (optional — falls back to first profile)
@@ -137,7 +143,12 @@ export function configErrors(
 		(typeof cfg['default_profile'] !== 'string' ||
 			(cfg['default_profile'] as string).length === 0)
 	) {
-		errors.push('default_profile: must be a non-empty string when specified');
+		errors.push(
+			configError(
+				['default_profile'],
+				'must be a non-empty string when specified',
+			),
+		);
 	}
 
 	// Check default_emoji (optional)
@@ -148,7 +159,9 @@ export function configErrors(
 		cfg['default_emoji'] !== undefined &&
 		typeof cfg['default_emoji'] !== 'string'
 	) {
-		errors.push('default_emoji: must be a string when specified');
+		errors.push(
+			configError(['default_emoji'], 'must be a string when specified'),
+		);
 	}
 
 	// Check issue_tracker (optional)
@@ -157,7 +170,7 @@ export function configErrors(
 			typeof cfg['issue_tracker'] !== 'object' ||
 			cfg['issue_tracker'] === null
 		) {
-			errors.push('issue_tracker: must be an object');
+			errors.push(configError(['issue_tracker'], 'must be an object'));
 		} else {
 			const it = cfg['issue_tracker'] as Record<string, unknown>;
 			const {provider} = it;
@@ -168,14 +181,22 @@ export function configErrors(
 				!mayBeElsewhere(provider, checks)
 			) {
 				errors.push(
-					'issue_tracker.provider: must be "linear", "jira", or "beads"',
+					configError(
+						['issue_tracker', 'provider'],
+						'must be "linear", "jira", or "beads"',
+					),
 				);
 			} else if (
 				provider === 'jira' &&
 				typeof it['base_url'] !== 'string' &&
 				!mayBeElsewhere(it['base_url'], checks)
 			) {
-				errors.push('issue_tracker.base_url: required when provider is "jira"');
+				errors.push(
+					configError(
+						['issue_tracker', 'base_url'],
+						'required when provider is "jira"',
+					),
+				);
 			}
 		}
 	}
@@ -183,7 +204,7 @@ export function configErrors(
 	// Check vcs_host (optional)
 	if (cfg['vcs_host'] !== undefined) {
 		if (typeof cfg['vcs_host'] !== 'object' || cfg['vcs_host'] === null) {
-			errors.push('vcs_host: must be an object');
+			errors.push(configError(['vcs_host'], 'must be an object'));
 		} else {
 			const vh = cfg['vcs_host'] as Record<string, unknown>;
 			const {provider} = vh;
@@ -192,7 +213,9 @@ export function configErrors(
 				provider !== 'gitlab' &&
 				!mayBeElsewhere(provider, checks)
 			) {
-				errors.push('vcs_host.provider: must be "github" or "gitlab"');
+				errors.push(
+					configError(['vcs_host', 'provider'], 'must be "github" or "gitlab"'),
+				);
 			}
 		}
 	}
@@ -200,27 +223,34 @@ export function configErrors(
 	// Check claude (optional)
 	if (cfg['claude'] !== undefined) {
 		if (typeof cfg['claude'] !== 'object' || cfg['claude'] === null) {
-			errors.push('claude: must be an object');
+			errors.push(configError(['claude'], 'must be an object'));
 		} else {
 			const cl = cfg['claude'] as Record<string, unknown>;
 			if (
 				cl['initialization_command'] !== undefined &&
 				typeof cl['initialization_command'] !== 'string'
 			) {
-				errors.push('claude.initialization_command: must be a string');
+				errors.push(
+					configError(['claude', 'initialization_command'], 'must be a string'),
+				);
 			}
 			if (
 				cl['dangerously_skip_permissions'] !== undefined &&
 				typeof cl['dangerously_skip_permissions'] !== 'boolean'
 			) {
-				errors.push('claude.dangerously_skip_permissions: must be a boolean');
+				errors.push(
+					configError(
+						['claude', 'dangerously_skip_permissions'],
+						'must be a boolean',
+					),
+				);
 			}
-			errors.push(...validateClaudeLaunchFields(cl, 'claude'));
+			errors.push(...validateClaudeLaunchFields(cl, ['claude']));
 		}
 	}
 
 	// Check initialization_command (optional)
-	errors.push(...validateInitializationCommandField(cfg, ''));
+	errors.push(...validateInitializationCommandField(cfg, []));
 
 	// Check agent_profiles (optional map of named agent profiles)
 	const agentProfileNames = new Set<string>(['claude']);
@@ -230,14 +260,16 @@ export function configErrors(
 			cfg['agent_profiles'] === null ||
 			Array.isArray(cfg['agent_profiles'])
 		) {
-			errors.push('agent_profiles: must be an object');
+			errors.push(configError(['agent_profiles'], 'must be an object'));
 		} else {
 			for (const [name, def] of Object.entries(
 				cfg['agent_profiles'] as Record<string, unknown>,
 			)) {
 				agentProfileNames.add(name);
 				if (typeof def !== 'object' || def === null) {
-					errors.push(`agent_profiles.${name}: must be an object`);
+					errors.push(
+						configError(['agent_profiles', name], 'must be an object'),
+					);
 					continue;
 				}
 				const agentProfile = def as Record<string, unknown>;
@@ -247,7 +279,10 @@ export function configErrors(
 					!mayBeElsewhere(agentProfile['command'], checks)
 				) {
 					errors.push(
-						`agent_profiles.${name}.command: required non-empty string`,
+						configError(
+							['agent_profiles', name, 'command'],
+							'required non-empty string',
+						),
 					);
 				}
 				for (const field of AGENT_PROFILE_STRING_FIELDS) {
@@ -255,7 +290,9 @@ export function configErrors(
 						agentProfile[field] !== undefined &&
 						typeof agentProfile[field] !== 'string'
 					) {
-						errors.push(`agent_profiles.${name}.${field}: must be a string`);
+						errors.push(
+							configError(['agent_profiles', name, field], 'must be a string'),
+						);
 					}
 				}
 				// The fields are typed into the pane as one launch line.
@@ -263,7 +300,10 @@ export function configErrors(
 					const value = agentProfile[field];
 					if (typeof value === 'string' && /[\r\n]/.test(value.trimEnd())) {
 						errors.push(
-							`agent_profiles.${name}.${field}: must be a single line`,
+							configError(
+								['agent_profiles', name, field],
+								'must be a single line',
+							),
 						);
 					}
 				}
@@ -271,7 +311,12 @@ export function configErrors(
 					agentProfile['is_claude'] !== undefined &&
 					typeof agentProfile['is_claude'] !== 'boolean'
 				) {
-					errors.push(`agent_profiles.${name}.is_claude: must be a boolean`);
+					errors.push(
+						configError(
+							['agent_profiles', name, 'is_claude'],
+							'must be a boolean',
+						),
+					);
 				}
 				errors.push(
 					...validateAgentProfileEnv(name, agentProfile['env']),
@@ -299,19 +344,19 @@ export function configErrors(
 		errors.push(
 			...validateAgentProfileReference(
 				cfg['agent_profile'],
-				'agent_profile',
+				['agent_profile'],
 				references,
 			),
 		);
 	}
 
 	// Check issue_watchlist (optional). Same shape is also accepted per-profile,
-	// so the field checks live in a shared helper keyed by an error-message prefix.
+	// so the field checks live in a shared helper keyed by the block's path.
 	if (cfg['issue_watchlist'] !== undefined) {
 		errors.push(
 			...validateIssueWatchlist(
 				cfg['issue_watchlist'],
-				'issue_watchlist',
+				['issue_watchlist'],
 				checks,
 			),
 		);
@@ -327,7 +372,7 @@ export function configErrors(
 		cfg['auto_remove_when_done'] !== undefined &&
 		typeof cfg['auto_remove_when_done'] !== 'boolean'
 	) {
-		errors.push('auto_remove_when_done: must be a boolean');
+		errors.push(configError(['auto_remove_when_done'], 'must be a boolean'));
 	}
 
 	const {backend} = cfg;
@@ -335,7 +380,9 @@ export function configErrors(
 		backend !== undefined &&
 		(typeof backend !== 'string' || parseBackendName(backend) === null)
 	) {
-		errors.push(`backend: must be one of ${BACKEND_NAMES.join(', ')}`);
+		errors.push(
+			configError(['backend'], `must be one of ${BACKEND_NAMES.join(', ')}`),
+		);
 	}
 
 	if (cfg['sous_chef'] !== undefined) {
@@ -350,7 +397,7 @@ export function configErrors(
 		cfg['workspace_aware_agents'] !== undefined &&
 		typeof cfg['workspace_aware_agents'] !== 'boolean'
 	) {
-		errors.push('workspace_aware_agents: must be a boolean');
+		errors.push(configError(['workspace_aware_agents'], 'must be a boolean'));
 	}
 	if (
 		cfg['status_notifications'] !== undefined &&
@@ -359,7 +406,10 @@ export function configErrors(
 		)
 	) {
 		errors.push(
-			`status_notifications: must be one of ${STATUS_NOTIFICATIONS_MODES.join(', ')}`,
+			configError(
+				['status_notifications'],
+				`must be one of ${STATUS_NOTIFICATIONS_MODES.join(', ')}`,
+			),
 		);
 	}
 
@@ -372,7 +422,7 @@ export function configErrors(
 	// Check list_view (optional; an absent layout defers to the tracker default)
 	if (cfg['list_view'] !== undefined) {
 		if (typeof cfg['list_view'] !== 'object' || cfg['list_view'] === null) {
-			errors.push('list_view: must be an object');
+			errors.push(configError(['list_view'], 'must be an object'));
 		} else {
 			const listView = cfg['list_view'] as Record<string, unknown>;
 			if (
@@ -380,7 +430,12 @@ export function configErrors(
 				listView['layout'] !== 'single_line' &&
 				listView['layout'] !== 'two_line'
 			) {
-				errors.push('list_view.layout: must be "single_line" or "two_line"');
+				errors.push(
+					configError(
+						['list_view', 'layout'],
+						'must be "single_line" or "two_line"',
+					),
+				);
 			}
 
 			if (
@@ -388,14 +443,16 @@ export function configErrors(
 				listView['primary'] !== 'key' &&
 				listView['primary'] !== 'title'
 			) {
-				errors.push('list_view.primary: must be "key" or "title"');
+				errors.push(
+					configError(['list_view', 'primary'], 'must be "key" or "title"'),
+				);
 			}
 
 			if (
 				listView['group_by'] !== undefined &&
 				listView['group_by'] !== 'status'
 			) {
-				errors.push('list_view.group_by: must be "status"');
+				errors.push(configError(['list_view', 'group_by'], 'must be "status"'));
 			}
 
 			if (listView['groups'] !== undefined) {
@@ -407,14 +464,17 @@ export function configErrors(
 	// Check layout (optional pane widths)
 	if (cfg['layout'] !== undefined) {
 		if (typeof cfg['layout'] !== 'object' || cfg['layout'] === null) {
-			errors.push('layout: must be an object');
+			errors.push(configError(['layout'], 'must be an object'));
 		} else {
 			const layout = cfg['layout'] as Record<string, unknown>;
 			for (const key of ['rail_width', 'claude_width', 'companion_width']) {
 				const value = layout[key];
 				if (value !== undefined && !isPaneWidth(value)) {
 					errors.push(
-						`layout.${key}: must be a positive whole number of columns or a percentage like "25%"`,
+						configError(
+							['layout', key],
+							'must be a positive whole number of columns or a percentage like "25%"',
+						),
 					);
 				}
 			}
@@ -427,10 +487,14 @@ export function configErrors(
 		cfg['companion_command'] !== undefined &&
 		typeof cfg['companion_command'] !== 'string'
 	) {
-		errors.push('companion_command: must be a string');
+		errors.push(configError(['companion_command'], 'must be a string'));
 	}
 
-	validateCompanionSplits(cfg['companion_splits'], 'companion_splits', errors);
+	validateCompanionSplits(
+		cfg['companion_splits'],
+		['companion_splits'],
+		errors,
+	);
 
 	// Check ide_command (optional, free-form shell command). Any string is
 	// accepted — including the empty string, which disables the `d` key.
@@ -438,7 +502,7 @@ export function configErrors(
 		cfg['ide_command'] !== undefined &&
 		typeof cfg['ide_command'] !== 'string'
 	) {
-		errors.push('ide_command: must be a string');
+		errors.push(configError(['ide_command'], 'must be a string'));
 	}
 
 	// Check post_workspace_init / post_worktree_init (optional, mutually exclusive)
@@ -446,9 +510,7 @@ export function configErrors(
 		cfg['post_workspace_init'] !== undefined &&
 		cfg['post_worktree_init'] !== undefined
 	) {
-		errors.push(
-			'post_workspace_init and post_worktree_init cannot both be specified (use post_workspace_init)',
-		);
+		errors.push(postInitConflict([]));
 	}
 	const globalPostInit =
 		cfg['post_workspace_init'] ?? cfg['post_worktree_init'];
@@ -457,29 +519,33 @@ export function configErrors(
 			cfg['post_workspace_init'] !== undefined
 				? 'post_workspace_init'
 				: 'post_worktree_init';
-		errors.push(...validateCommands(globalPostInit, label));
+		errors.push(...validateCommands(globalPostInit, [label]));
 	}
 
 	// Check pre_workspace_deinit (optional)
 	if (cfg['pre_workspace_deinit'] !== undefined) {
 		errors.push(
-			...validateCommands(cfg['pre_workspace_deinit'], 'pre_workspace_deinit'),
+			...validateCommands(cfg['pre_workspace_deinit'], [
+				'pre_workspace_deinit',
+			]),
 		);
 	}
 
 	// Check hooks (optional)
 	if (cfg['hooks'] !== undefined) {
 		if (typeof cfg['hooks'] !== 'object' || cfg['hooks'] === null) {
-			errors.push('hooks: must be an object');
+			errors.push(configError(['hooks'], 'must be an object'));
 		} else {
 			const hooks = cfg['hooks'] as Record<string, unknown>;
 			if (hooks['post_workspace_create'] !== undefined) {
 				if (!Array.isArray(hooks['post_workspace_create'])) {
-					errors.push('hooks.post_workspace_create: must be an array');
+					errors.push(
+						configError(['hooks', 'post_workspace_create'], 'must be an array'),
+					);
 				} else {
 					for (const [i, cmd] of hooks['post_workspace_create'].entries()) {
 						errors.push(
-							...missingRun(cmd, `hooks.post_workspace_create[${i}]`),
+							...missingRun(cmd, ['hooks', 'post_workspace_create', i]),
 						);
 					}
 				}
@@ -490,14 +556,14 @@ export function configErrors(
 	// Check keybindings (optional)
 	if (cfg['keybindings'] !== undefined) {
 		if (!Array.isArray(cfg['keybindings'])) {
-			errors.push('keybindings: must be an array');
+			errors.push(configError(['keybindings'], 'must be an array'));
 		} else {
 			const bindings = cfg['keybindings'] as Array<Record<string, unknown>>;
 			const seenKeys = new Set<string>();
 			for (let i = 0; i < bindings.length; i++) {
 				const binding = bindings[i]!;
 				if (!binding || typeof binding !== 'object') {
-					errors.push(`keybindings[${i}]: must be a map`);
+					errors.push(configError(['keybindings', i], 'must be a map'));
 					continue;
 				}
 
@@ -505,16 +571,26 @@ export function configErrors(
 					typeof binding['key'] !== 'string' ||
 					(binding['key'] as string).length !== 1
 				) {
-					errors.push(`keybindings[${i}].key: must be a single character`);
+					errors.push(
+						configError(
+							['keybindings', i, 'key'],
+							'must be a single character',
+						),
+					);
 				} else {
 					const k = binding['key'] as string;
 					if (NON_OVERRIDABLE_KEYS.has(k)) {
 						errors.push(
-							`keybindings[${i}].key: "${k}" conflicts with built-in shortcut`,
+							configError(
+								['keybindings', i, 'key'],
+								`"${k}" conflicts with built-in shortcut`,
+							),
 						);
 					}
 					if (seenKeys.has(k)) {
-						errors.push(`keybindings[${i}].key: "${k}" is already bound`);
+						errors.push(
+							configError(['keybindings', i, 'key'], `"${k}" is already bound`),
+						);
 					}
 					seenKeys.add(k);
 				}
@@ -524,14 +600,19 @@ export function configErrors(
 					continue;
 				}
 				if (typeof binding['name'] !== 'string') {
-					errors.push(`keybindings[${i}].name: required string field`);
+					errors.push(
+						configError(['keybindings', i, 'name'], 'required string field'),
+					);
 				}
 				const actions = ['run', 'send_to_claude', 'send_skill'].filter(
 					action => typeof binding[action] === 'string',
 				);
 				if (actions.length !== 1) {
 					errors.push(
-						`keybindings[${i}]: must have exactly one of 'run', 'send_to_claude' or 'send_skill'`,
+						configError(
+							['keybindings', i],
+							"must have exactly one of 'run', 'send_to_claude' or 'send_skill'",
+						),
 					);
 				}
 			}
@@ -541,7 +622,7 @@ export function configErrors(
 	// Check profiles
 	if (!cfg['profiles'] || typeof cfg['profiles'] !== 'object') {
 		if (!mayBeElsewhere(cfg['profiles'], checks))
-			errors.push('profiles: required object field');
+			errors.push(configError(['profiles'], 'required object field'));
 	} else {
 		const profiles = cfg['profiles'] as Record<string, unknown>;
 
@@ -553,7 +634,10 @@ export function configErrors(
 			!profiles[cfg['default_profile']]
 		) {
 			errors.push(
-				`default_profile: profile "${cfg['default_profile']}" not found in profiles`,
+				configError(
+					['default_profile'],
+					`profile "${cfg['default_profile']}" not found in profiles`,
+				),
 			);
 		}
 
@@ -589,25 +673,32 @@ const AGY_EFFORT_SUFFIX_PATTERN = /-(?:low|medium|high|xhigh|max)$/;
 
 const ENV_NAME_PATTERN = /^[A-Za-z_]\w*$/;
 
-function validateAgentProfileEnv(name: string, env: unknown): string[] {
+function validateAgentProfileEnv(name: string, env: unknown): ConfigError[] {
 	if (env === undefined) return [];
 	if (typeof env !== 'object' || env === null || Array.isArray(env)) {
 		return [
-			`agent_profiles.${name}.env: must be a map of variable names to strings`,
+			configError(
+				['agent_profiles', name, 'env'],
+				'must be a map of variable names to strings',
+			),
 		];
 	}
 
 	return Object.entries(env).flatMap(([key, value]) => {
-		const prefix = `agent_profiles.${name}.env.${key}`;
+		const path = ['agent_profiles', name, 'env', key];
 		if (!ENV_NAME_PATTERN.test(key)) {
-			return [`${prefix}: must be an environment variable name`];
+			return [configError(path, 'must be an environment variable name')];
 		}
 
 		if (key.startsWith('PAPPARDELLE_')) {
-			return [`${prefix}: PAPPARDELLE_ variables are set by pappardelle`];
+			return [
+				configError(path, 'PAPPARDELLE_ variables are set by pappardelle'),
+			];
 		}
 
-		return typeof value === 'string' ? [] : [`${prefix}: must be a string`];
+		return typeof value === 'string'
+			? []
+			: [configError(path, 'must be a string')];
 	});
 }
 
@@ -620,9 +711,9 @@ function validateAgentLaunchTemplates(
 	name: string,
 	agentProfile: Partial<AgentProfileConfig>,
 	checks: ConfigChecks,
-): string[] {
+): ConfigError[] {
 	if (typeof agentProfile.command !== 'string') return [];
-	const errors: string[] = [];
+	const errors: ConfigError[] = [];
 	const builtin = builtinAgentDefaults({
 		command: agentProfile.command,
 		is_claude: agentProfile.is_claude,
@@ -633,7 +724,10 @@ function validateAgentLaunchTemplates(
 		const placeholder = `{${field}}`;
 		if (typeof template === 'string' && !template.includes(placeholder)) {
 			errors.push(
-				`agent_profiles.${name}.${templateField}: must contain ${placeholder}`,
+				configError(
+					['agent_profiles', name, templateField],
+					`must contain ${placeholder}`,
+				),
 			);
 		}
 		const value = agentProfile[field];
@@ -645,7 +739,10 @@ function validateAgentLaunchTemplates(
 			builtin[templateField] === undefined
 		) {
 			errors.push(
-				`agent_profiles.${name}.${field}: "${agentProfile.command}" has no built-in ${field} flag; set ${templateField}`,
+				configError(
+					['agent_profiles', name, field],
+					`"${agentProfile.command}" has no built-in ${field} flag; set ${templateField}`,
+				),
 			);
 		}
 	}
@@ -658,7 +755,10 @@ function validateAgentLaunchTemplates(
 		promptArgs.split(PROMPT_PLACEHOLDER).length !== 2
 	) {
 		errors.push(
-			`agent_profiles.${name}.prompt_args: must contain ${PROMPT_PLACEHOLDER} exactly once`,
+			configError(
+				['agent_profiles', name, 'prompt_args'],
+				`must contain ${PROMPT_PLACEHOLDER} exactly once`,
+			),
 		);
 	}
 	return errors;
@@ -667,13 +767,16 @@ function validateAgentLaunchTemplates(
 function validateAgyAgentProfile(
 	name: string,
 	agentProfile: Partial<AgentProfileConfig>,
-): string[] {
-	const errors: string[] = [];
+): ConfigError[] {
+	const errors: ConfigError[] = [];
 	if (typeof agentProfile.mode === 'string') {
 		const mode = agentProfile.mode.trimEnd();
 		if (mode !== '' && !AGY_MODES.has(mode)) {
 			errors.push(
-				`agent_profiles.${name}.mode: must be "accept-edits", "auto", or "plan"`,
+				configError(
+					['agent_profiles', name, 'mode'],
+					'must be "accept-edits", "auto", or "plan"',
+				),
 			);
 		}
 	}
@@ -688,7 +791,10 @@ function validateAgyAgentProfile(
 		AGY_EFFORT_SUFFIX_PATTERN.test(model)
 	) {
 		errors.push(
-			`agent_profiles.${name}: model "${model}" already includes an effort suffix; remove effort or use the base model name`,
+			configError(
+				['agent_profiles', name],
+				`model "${model}" already includes an effort suffix; remove effort or use the base model name`,
+			),
 		);
 	}
 	return errors;
@@ -708,15 +814,15 @@ function validateAgyAgentProfile(
  */
 function validateClaudeLaunchFields(
 	claudeBlock: Record<string, unknown>,
-	prefix: string,
-): string[] {
-	const errors: string[] = [];
+	prefix: KeyPath,
+): ConfigError[] {
+	const errors: ConfigError[] = [];
 	for (const field of LAUNCH_FIELDS) {
 		if (
 			claudeBlock[field] !== undefined &&
 			typeof claudeBlock[field] !== 'string'
 		) {
-			errors.push(`${prefix}.${field}: must be a string`);
+			errors.push(configError([...prefix, field], 'must be a string'));
 		}
 	}
 	const extraArgs = claudeBlock['extra_args'];
@@ -727,7 +833,9 @@ function validateClaudeLaunchFields(
 			extraArgs.every(arg => typeof arg === 'string')
 		)
 	) {
-		errors.push(`${prefix}.extra_args: must be a list of strings`);
+		errors.push(
+			configError([...prefix, 'extra_args'], 'must be a list of strings'),
+		);
 	}
 	return errors;
 }
@@ -735,46 +843,51 @@ function validateClaudeLaunchFields(
 /**
  * Validate a single issue_watchlist block. Shared by the top-level
  * `issue_watchlist` and each profile's `issue_watchlist` so their field rules
- * and error messages can never drift. `prefix` is the dotted path used in error
- * messages (e.g. `issue_watchlist` or `profiles.chaz.issue_watchlist`).
+ * and error messages can never drift. `prefix` is the block's path.
  */
 function validateIssueWatchlist(
 	value: unknown,
-	prefix: string,
+	prefix: KeyPath,
 	checks: ConfigChecks,
-): string[] {
-	const errors: string[] = [];
+): ConfigError[] {
+	const errors: ConfigError[] = [];
 
 	if (typeof value !== 'object' || value === null) {
-		errors.push(`${prefix}: must be an object`);
+		errors.push(configError(prefix, 'must be an object'));
 		return errors;
 	}
 
 	const wl = value as Record<string, unknown>;
 	if (wl['assignee'] !== undefined && typeof wl['assignee'] !== 'string') {
-		errors.push(`${prefix}.assignee: must be a string`);
+		errors.push(configError([...prefix, 'assignee'], 'must be a string'));
 	}
 
 	if (!Array.isArray(wl['statuses']) || wl['statuses'].length === 0) {
 		if (!mayBeElsewhere(wl['statuses'], checks))
-			errors.push(`${prefix}.statuses: required non-empty array`);
+			errors.push(
+				configError([...prefix, 'statuses'], 'required non-empty array'),
+			);
 	} else {
 		const statuses = wl['statuses'] as unknown[];
 		for (let i = 0; i < statuses.length; i++) {
 			if (typeof statuses[i] !== 'string') {
-				errors.push(`${prefix}.statuses[${i}]: must be a string`);
+				errors.push(
+					configError([...prefix, 'statuses', i], 'must be a string'),
+				);
 			}
 		}
 	}
 
 	if (wl['labels'] !== undefined) {
 		if (!Array.isArray(wl['labels'])) {
-			errors.push(`${prefix}.labels: must be an array`);
+			errors.push(configError([...prefix, 'labels'], 'must be an array'));
 		} else {
 			const labels = wl['labels'] as unknown[];
 			for (let i = 0; i < labels.length; i++) {
 				if (typeof labels[i] !== 'string') {
-					errors.push(`${prefix}.labels[${i}]: must be a string`);
+					errors.push(
+						configError([...prefix, 'labels', i], 'must be a string'),
+					);
 				}
 			}
 		}
@@ -782,15 +895,19 @@ function validateIssueWatchlist(
 
 	if (wl['key_prefixes'] !== undefined) {
 		if (!Array.isArray(wl['key_prefixes'])) {
-			errors.push(`${prefix}.key_prefixes: must be an array`);
+			errors.push(configError([...prefix, 'key_prefixes'], 'must be an array'));
 		} else {
 			const prefixes = wl['key_prefixes'] as unknown[];
 			for (let i = 0; i < prefixes.length; i++) {
 				const p = prefixes[i];
 				if (typeof p !== 'string') {
-					errors.push(`${prefix}.key_prefixes[${i}]: must be a string`);
+					errors.push(
+						configError([...prefix, 'key_prefixes', i], 'must be a string'),
+					);
 				} else if (p.trim() === '') {
-					errors.push(`${prefix}.key_prefixes[${i}]: must not be empty`);
+					errors.push(
+						configError([...prefix, 'key_prefixes', i], 'must not be empty'),
+					);
 				}
 			}
 		}
@@ -799,7 +916,9 @@ function validateIssueWatchlist(
 	if (wl['max_workspaces'] !== undefined) {
 		const max = wl['max_workspaces'];
 		if (typeof max !== 'number' || !Number.isInteger(max) || max < 1) {
-			errors.push(`${prefix}.max_workspaces: must be an integer >= 1`);
+			errors.push(
+				configError([...prefix, 'max_workspaces'], 'must be an integer >= 1'),
+			);
 		}
 	}
 
@@ -808,65 +927,86 @@ function validateIssueWatchlist(
 
 /**
  * Type-check `initialization_command` on one container (top level or profile).
- * Shared by validateConfig and validateProfile, keyed by an error-message
- * prefix (`''` at the top level, `profiles.<name>.` per profile) like
- * validateIssueWatchlist. Both-spellings conflicts are rejected per file in
+ * Shared by validateConfig and validateProfile, keyed by the container's path
+ * like validateIssueWatchlist. Both-spellings conflicts are rejected per file in
  * buildConfigFromLayers, before layers merge.
  */
 function validateInitializationCommandField(
 	container: Record<string, unknown>,
-	prefix: string,
-): string[] {
-	const errors: string[] = [];
+	prefix: KeyPath,
+): ConfigError[] {
+	const errors: ConfigError[] = [];
 	if (
 		container['initialization_command'] !== undefined &&
 		typeof container['initialization_command'] !== 'string'
 	) {
-		errors.push(`${prefix}initialization_command: must be a string`);
+		errors.push(
+			configError([...prefix, 'initialization_command'], 'must be a string'),
+		);
 	}
 	return errors;
 }
 
-/** An entry left empty in the file is null, so it has no `run` either. */
-function missingRun(command: unknown, label: string): string[] {
-	return isRecord(command) && typeof command['run'] === 'string'
-		? []
-		: [`${label}.run: required string field`];
+function postInitConflict(prefix: KeyPath): ConfigError {
+	return configError(
+		[...prefix, 'post_workspace_init'],
+		'cannot be specified together with post_worktree_init (use post_workspace_init)',
+	);
 }
 
-function validateCommands(value: unknown, label: string): string[] {
-	if (!Array.isArray(value)) return [`${label}: must be an array`];
+/** An entry left empty in the file is null, so it has no `run` either. */
+function missingRun(command: unknown, path: KeyPath): ConfigError[] {
+	return isRecord(command) && typeof command['run'] === 'string'
+		? []
+		: [configError([...path, 'run'], 'required string field')];
+}
+
+function validateCommands(value: unknown, path: KeyPath): ConfigError[] {
+	if (!Array.isArray(value)) return [configError(path, 'must be an array')];
 	return value.flatMap((command: unknown, i) => {
-		const errors = missingRun(command, `${label}[${i}]`);
+		const errors = missingRun(command, [...path, i]);
 		if (
 			isRecord(command) &&
 			command['continue_on_error'] !== undefined &&
 			typeof command['continue_on_error'] !== 'boolean'
 		)
-			errors.push(`${label}[${i}].continue_on_error: must be a boolean`);
+			errors.push(
+				configError([...path, i, 'continue_on_error'], 'must be a boolean'),
+			);
 		return errors;
 	});
 }
 
-function validateSousChef(value: unknown, references: References): string[] {
+function validateSousChef(
+	value: unknown,
+	references: References,
+): ConfigError[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return ['sous_chef: must be a map (enabled, agent_profile, key, emoji)'];
+		return [
+			configError(
+				['sous_chef'],
+				'must be a map (enabled, agent_profile, key, emoji)',
+			),
+		];
 	}
 	const sousChef = value as Record<string, unknown>;
-	const errors: string[] = [];
+	const errors: ConfigError[] = [];
 	const {enabled, key} = sousChef;
 	if (enabled !== undefined && typeof enabled !== 'boolean') {
-		errors.push('sous_chef.enabled: must be a boolean');
+		errors.push(configError(['sous_chef', 'enabled'], 'must be a boolean'));
 	} else if (enabled === true && !references.workspaceAware) {
 		errors.push(
-			'sous_chef.enabled: needs workspace_aware_agents: true, since the sous-chef works through its tools',
+			configError(
+				['sous_chef', 'enabled'],
+				'needs workspace_aware_agents: true, since the sous-chef works through its tools',
+			),
 		);
 	}
 	if (sousChef['agent_profile'] !== undefined) {
 		errors.push(
 			...validateAgentProfileReference(
 				sousChef['agent_profile'],
-				'sous_chef.agent_profile',
+				['sous_chef', 'agent_profile'],
 				references,
 			),
 		);
@@ -878,28 +1018,36 @@ function validateSousChef(value: unknown, references: References): string[] {
 		(typeof key !== 'string' || key.trim() === '')
 	) {
 		errors.push(
-			"sous_chef.key: must be a tmux key name, or false or '' to turn it off",
+			configError(
+				['sous_chef', 'key'],
+				"must be a tmux key name, or false or '' to turn it off",
+			),
 		);
 	}
 	if (
 		sousChef['emoji'] !== undefined &&
 		typeof sousChef['emoji'] !== 'string'
 	) {
-		errors.push('sous_chef.emoji: must be a string when specified');
+		errors.push(
+			configError(['sous_chef', 'emoji'], 'must be a string when specified'),
+		);
 	}
 	return errors;
 }
 
-function validateStationChef(value: unknown, references: References): string[] {
+function validateStationChef(
+	value: unknown,
+	references: References,
+): ConfigError[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return ['station_chef: must be a map (agent_profile)'];
+		return [configError(['station_chef'], 'must be a map (agent_profile)')];
 	}
 	const agentProfile = (value as Record<string, unknown>)['agent_profile'];
 	return agentProfile === undefined
 		? []
 		: validateAgentProfileReference(
 				agentProfile,
-				'station_chef.agent_profile',
+				['station_chef', 'agent_profile'],
 				references,
 			);
 }
@@ -910,53 +1058,62 @@ function validateStationChef(value: unknown, references: References): string[] {
  */
 function validateAgentProfileReference(
 	value: unknown,
-	label: string,
+	path: KeyPath,
 	{agentProfiles}: References,
-): string[] {
+): ConfigError[] {
 	if (typeof value !== 'string') {
-		return [`${label}: must be a string`];
+		return [configError(path, 'must be a string')];
 	}
 	if (value !== '' && !agentProfiles.has(value)) {
-		return [`${label}: agent profile "${value}" not found in agent_profiles`];
+		return [
+			configError(path, `agent profile "${value}" not found in agent_profiles`),
+		];
 	}
 	return [];
 }
 
 function validateCompanionSplits(
 	value: unknown,
-	path: string,
-	errors: string[],
+	path: KeyPath,
+	errors: ConfigError[],
 ): void {
 	if (value === undefined) return;
 	if (!Array.isArray(value)) {
-		errors.push(`${path}: must be a list of splits`);
+		errors.push(configError(path, 'must be a list of splits'));
 		return;
 	}
 
 	const names = new Set<string>();
 	for (const [index, entry] of value.entries()) {
-		const at = `${path}[${index}]`;
+		const at = [...path, index];
 		if (typeof entry !== 'object' || entry === null) {
-			errors.push(`${at}: must be an object with name and command`);
+			errors.push(configError(at, 'must be an object with name and command'));
 			continue;
 		}
 
 		const split = entry as Record<string, unknown>;
 		if (!isPaneName(split['name']) || split['name'] === MAIN_PANE) {
-			errors.push(`${at}.name: must be ${PANE_NAME_RULE}, and not main`);
+			errors.push(
+				configError([...at, 'name'], `must be ${PANE_NAME_RULE}, and not main`),
+			);
 		} else if (names.has(split['name'])) {
-			errors.push(`${at}.name: ${split['name']} is listed twice`);
+			errors.push(
+				configError([...at, 'name'], `${split['name']} is listed twice`),
+			);
 		} else {
 			names.add(split['name']);
 		}
 
 		if (typeof split['command'] !== 'string')
-			errors.push(`${at}.command: must be a string`);
+			errors.push(configError([...at, 'command'], 'must be a string'));
 		if (split['split'] !== undefined && !isSplitDirection(split['split']))
-			errors.push(`${at}.split: must be right or down`);
+			errors.push(configError([...at, 'split'], 'must be right or down'));
 		if (split['size'] !== undefined && !isPaneWidth(split['size']))
 			errors.push(
-				`${at}.size: must be a positive whole number of cells or a percentage like "30%"`,
+				configError(
+					[...at, 'size'],
+					'must be a positive whole number of cells or a percentage like "30%"',
+				),
 			);
 	}
 }
@@ -966,19 +1123,21 @@ function validateProfile(
 	profile: unknown,
 	references: References,
 	checks: ConfigChecks,
-): string[] {
-	const errors: string[] = [];
-	const prefix = `profiles.${name}`;
+): ConfigError[] {
+	const errors: ConfigError[] = [];
+	const prefix = ['profiles', name];
 
 	if (!profile || typeof profile !== 'object') {
-		return [`${prefix}: must be an object`];
+		return [configError(prefix, 'must be an object')];
 	}
 
 	const p = profile as Record<string, unknown>;
 
 	// keywords (optional — defaults to empty array)
 	if (p['keywords'] !== undefined && !Array.isArray(p['keywords'])) {
-		errors.push(`${prefix}.keywords: must be an array when specified`);
+		errors.push(
+			configError([...prefix, 'keywords'], 'must be an array when specified'),
+		);
 	} else if (p['keywords'] === undefined) {
 		(p as Record<string, unknown>)['keywords'] = [];
 	}
@@ -987,13 +1146,18 @@ function validateProfile(
 	if (p['tracker_projects'] !== undefined) {
 		if (!Array.isArray(p['tracker_projects'])) {
 			errors.push(
-				`${prefix}.tracker_projects: must be an array when specified`,
+				configError(
+					[...prefix, 'tracker_projects'],
+					'must be an array when specified',
+				),
 			);
 		} else {
 			const projects = p['tracker_projects'] as unknown[];
 			for (let i = 0; i < projects.length; i++) {
 				if (typeof projects[i] !== 'string') {
-					errors.push(`${prefix}.tracker_projects[${i}]: must be a string`);
+					errors.push(
+						configError([...prefix, 'tracker_projects', i], 'must be a string'),
+					);
 				}
 			}
 		}
@@ -1003,19 +1167,23 @@ function validateProfile(
 		typeof p['display_name'] !== 'string' &&
 		!mayBeElsewhere(p['display_name'], checks)
 	) {
-		errors.push(`${prefix}.display_name: required string field`);
+		errors.push(
+			configError([...prefix, 'display_name'], 'required string field'),
+		);
 	}
 
 	// Optional emoji. Empty string is allowed (renders as a blank slot that
 	// still reserves the emoji width — useful for keeping rows aligned when
 	// some profiles have an emoji and others don't).
 	if (p['emoji'] !== undefined && typeof p['emoji'] !== 'string') {
-		errors.push(`${prefix}.emoji: must be a string when specified`);
+		errors.push(
+			configError([...prefix, 'emoji'], 'must be a string when specified'),
+		);
 	}
 
 	// Optional team_prefix
 	if (p['team_prefix'] !== undefined && typeof p['team_prefix'] !== 'string') {
-		errors.push(`${prefix}.team_prefix: must be a string`);
+		errors.push(configError([...prefix, 'team_prefix'], 'must be a string'));
 	}
 
 	// Optional per-profile companion_command override (any string, incl. empty)
@@ -1023,34 +1191,39 @@ function validateProfile(
 		p['companion_command'] !== undefined &&
 		typeof p['companion_command'] !== 'string'
 	) {
-		errors.push(`${prefix}.companion_command: must be a string`);
+		errors.push(
+			configError([...prefix, 'companion_command'], 'must be a string'),
+		);
 	}
 
 	validateCompanionSplits(
 		p['companion_splits'],
-		`${prefix}.companion_splits`,
+		[...prefix, 'companion_splits'],
 		errors,
 	);
 
 	// Optional per-profile ide_command override (any string, incl. empty)
 	if (p['ide_command'] !== undefined && typeof p['ide_command'] !== 'string') {
-		errors.push(`${prefix}.ide_command: must be a string`);
+		errors.push(configError([...prefix, 'ide_command'], 'must be a string'));
 	}
 
 	// Optional vars
 	if (p['vars'] !== undefined) {
 		if (typeof p['vars'] !== 'object' || p['vars'] === null) {
-			errors.push(`${prefix}.vars: must be an object`);
+			errors.push(configError([...prefix, 'vars'], 'must be an object'));
 		} else {
 			const vars = p['vars'] as Record<string, unknown>;
 			for (const [k, v] of Object.entries(vars)) {
 				if (typeof v !== 'string') {
-					errors.push(`${prefix}.vars.${k}: must be a string`);
+					errors.push(configError([...prefix, 'vars', k], 'must be a string'));
 				}
 
 				if (RESERVED_VAR_NAMES.has(k)) {
 					errors.push(
-						`${prefix}.vars.${k}: reserved name (collides with built-in template variable or shell variable)`,
+						configError(
+							[...prefix, 'vars', k],
+							'reserved name (collides with built-in template variable or shell variable)',
+						),
 					);
 				}
 			}
@@ -1060,14 +1233,16 @@ function validateProfile(
 	// Optional GitHub config
 	if (p['github'] !== undefined) {
 		if (typeof p['github'] !== 'object' || p['github'] === null) {
-			errors.push(`${prefix}.github: must be an object`);
+			errors.push(configError([...prefix, 'github'], 'must be an object'));
 		} else {
 			const gh = p['github'] as Record<string, unknown>;
 			if (
 				typeof gh['label'] !== 'string' &&
 				!mayBeElsewhere(gh['label'], checks)
 			) {
-				errors.push(`${prefix}.github.label: required string field`);
+				errors.push(
+					configError([...prefix, 'github', 'label'], 'required string field'),
+				);
 			}
 		}
 	}
@@ -1075,7 +1250,7 @@ function validateProfile(
 	// Optional per-profile claude config
 	if (p['claude'] !== undefined) {
 		if (typeof p['claude'] !== 'object' || p['claude'] === null) {
-			errors.push(`${prefix}.claude: must be an object`);
+			errors.push(configError([...prefix, 'claude'], 'must be an object'));
 		} else {
 			const cl = p['claude'] as Record<string, unknown>;
 			if (
@@ -1083,10 +1258,13 @@ function validateProfile(
 				typeof cl['initialization_command'] !== 'string'
 			) {
 				errors.push(
-					`${prefix}.claude.initialization_command: must be a string`,
+					configError(
+						[...prefix, 'claude', 'initialization_command'],
+						'must be a string',
+					),
 				);
 			}
-			errors.push(...validateClaudeLaunchFields(cl, `${prefix}.claude`));
+			errors.push(...validateClaudeLaunchFields(cl, [...prefix, 'claude']));
 		}
 	}
 
@@ -1095,23 +1273,21 @@ function validateProfile(
 		errors.push(
 			...validateAgentProfileReference(
 				p['agent_profile'],
-				`${prefix}.agent_profile`,
+				[...prefix, 'agent_profile'],
 				references,
 			),
 		);
 	}
 
 	// Optional per-profile initialization_command
-	errors.push(...validateInitializationCommandField(p, `${prefix}.`));
+	errors.push(...validateInitializationCommandField(p, prefix));
 
 	// Optional per-profile post_workspace_init / post_worktree_init (mutually exclusive)
 	if (
 		p['post_workspace_init'] !== undefined &&
 		p['post_worktree_init'] !== undefined
 	) {
-		errors.push(
-			`${prefix}.post_workspace_init and post_worktree_init cannot both be specified (use post_workspace_init)`,
-		);
+		errors.push(postInitConflict(prefix));
 	}
 	const profilePostInit = p['post_workspace_init'] ?? p['post_worktree_init'];
 	if (profilePostInit !== undefined) {
@@ -1119,22 +1295,22 @@ function validateProfile(
 			p['post_workspace_init'] !== undefined
 				? 'post_workspace_init'
 				: 'post_worktree_init';
-		errors.push(...validateCommands(profilePostInit, `${prefix}.${label}`));
+		errors.push(...validateCommands(profilePostInit, [...prefix, label]));
 	}
 
 	// Optional per-profile pre_workspace_deinit
 	if (p['pre_workspace_deinit'] !== undefined) {
 		errors.push(
-			...validateCommands(
-				p['pre_workspace_deinit'],
-				`${prefix}.pre_workspace_deinit`,
-			),
+			...validateCommands(p['pre_workspace_deinit'], [
+				...prefix,
+				'pre_workspace_deinit',
+			]),
 		);
 	}
 
 	// Optional commands array
 	if (p['commands'] !== undefined) {
-		errors.push(...validateCommands(p['commands'], `${prefix}.commands`));
+		errors.push(...validateCommands(p['commands'], [...prefix, 'commands']));
 	}
 
 	// Optional per-profile issue_watchlist (same shape as the top-level one)
@@ -1142,7 +1318,7 @@ function validateProfile(
 		errors.push(
 			...validateIssueWatchlist(
 				p['issue_watchlist'],
-				`${prefix}.issue_watchlist`,
+				[...prefix, 'issue_watchlist'],
 				checks,
 			),
 		);
@@ -1158,11 +1334,11 @@ function validateProfile(
  * string — the rail matches case-insensitively, so `In Progress` and
  * `in progress` would otherwise be an unresolvable tie decided by key order.
  */
-function validateStateColors(value: unknown): string[] {
-	const errors: string[] = [];
+function validateStateColors(value: unknown): ConfigError[] {
+	const errors: ConfigError[] = [];
 
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		errors.push('state_colors: must be an object');
+		errors.push(configError(['state_colors'], 'must be an object'));
 		return errors;
 	}
 
@@ -1170,10 +1346,15 @@ function validateStateColors(value: unknown): string[] {
 	for (const [name, color] of Object.entries(value)) {
 		const normalized = normalizeStateName(name);
 		if (normalized.length === 0) {
-			errors.push('state_colors: state names must not be empty');
+			errors.push(
+				configError(['state_colors'], 'state names must not be empty'),
+			);
 		} else if (seen.has(normalized)) {
 			errors.push(
-				`state_colors: duplicate state name "${normalized}" (names are matched case-insensitively)`,
+				configError(
+					['state_colors'],
+					`duplicate state name "${normalized}" (names are matched case-insensitively)`,
+				),
 			);
 		} else {
 			seen.add(normalized);
@@ -1181,9 +1362,12 @@ function validateStateColors(value: unknown): string[] {
 
 		if (!isValidStateColor(color)) {
 			errors.push(
-				`state_colors."${name}": must be a hex color (#rgb or #rrggbb) or an ANSI color name (${[
-					...ANSI_COLOR_NAMES,
-				].join(', ')})`,
+				configError(
+					['state_colors', name],
+					`must be a hex color (#rgb or #rrggbb) or an ANSI color name (${[
+						...ANSI_COLOR_NAMES,
+					].join(', ')})`,
+				),
 			);
 		}
 	}
@@ -1191,41 +1375,44 @@ function validateStateColors(value: unknown): string[] {
 	return errors;
 }
 
-function validateRailGroups(value: unknown): string[] {
+function validateRailGroups(value: unknown): ConfigError[] {
 	if (!Array.isArray(value) || value.length === 0) {
-		return ['list_view.groups: must be a non-empty list'];
+		return [configError(['list_view', 'groups'], 'must be a non-empty list')];
 	}
 
-	const errors: string[] = [];
+	const errors: ConfigError[] = [];
 	const names = new Set<string>();
-	const statusOwners = new Map<string, string>();
+	const statusOwners = new Map<string, number>();
 	for (const [index, item] of value.entries()) {
-		const at = `list_view.groups[${index}]`;
+		const at = ['list_view', 'groups', index];
 		if (typeof item !== 'object' || item === null) {
-			errors.push(`${at}: must be an object`);
+			errors.push(configError(at, 'must be an object'));
 			continue;
 		}
 
 		const group = item as Record<string, unknown>;
 		const {name, color, statuses, categories} = group;
 		if (typeof name !== 'string' || name.trim().length === 0) {
-			errors.push(`${at}.name: must be a non-empty string`);
+			errors.push(configError([...at, 'name'], 'must be a non-empty string'));
 		} else if (names.has(railGroupId(name))) {
-			errors.push(`${at}.name: duplicate group "${name}"`);
+			errors.push(configError([...at, 'name'], `duplicate group "${name}"`));
 		} else {
 			names.add(railGroupId(name));
 		}
 
 		if (!isValidStateColor(color)) {
 			errors.push(
-				`${at}.color: must be a hex color (#rgb or #rrggbb) or an ANSI color name`,
+				configError(
+					[...at, 'color'],
+					'must be a hex color (#rgb or #rrggbb) or an ANSI color name',
+				),
 			);
 		}
 
 		const isEmpty = (list: unknown) =>
 			list === undefined || (Array.isArray(list) && list.length === 0);
 		if (isEmpty(statuses) && isEmpty(categories)) {
-			errors.push(`${at}: needs statuses, categories or both`);
+			errors.push(configError(at, 'needs statuses, categories or both'));
 		}
 
 		if (statuses !== undefined) {
@@ -1233,16 +1420,23 @@ function validateRailGroups(value: unknown): string[] {
 				!Array.isArray(statuses) ||
 				statuses.some(s => typeof s !== 'string' || s.trim().length === 0)
 			) {
-				errors.push(`${at}.statuses: must be a list of status names`);
+				errors.push(
+					configError([...at, 'statuses'], 'must be a list of status names'),
+				);
 			} else {
 				for (const status of statuses as string[]) {
 					const key = normalizeStateName(status);
 					const owner = statusOwners.get(key);
-					if (owner !== undefined && owner !== at) {
-						errors.push(`${at}.statuses: "${status}" is already in ${owner}`);
+					if (owner !== undefined && owner !== index) {
+						errors.push(
+							configError(
+								[...at, 'statuses'],
+								`"${status}" is already in ${formatKeyPath(['list_view', 'groups', owner])}`,
+							),
+						);
 					}
 
-					statusOwners.set(key, at);
+					statusOwners.set(key, index);
 				}
 			}
 		}
@@ -1255,7 +1449,10 @@ function validateRailGroups(value: unknown): string[] {
 				))
 		) {
 			errors.push(
-				`${at}.categories: must be a list of ${STATUS_CATEGORIES.map(c => `"${c}"`).join(', ')}`,
+				configError(
+					[...at, 'categories'],
+					`must be a list of ${STATUS_CATEGORIES.map(c => `"${c}"`).join(', ')}`,
+				),
 			);
 		}
 	}
@@ -1274,22 +1471,28 @@ function isSingleLineString(value: unknown): value is string {
 function validateApprovalClassifier(
 	value: unknown,
 	checks: ConfigChecks,
-): string[] {
+): ConfigError[] {
 	if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-		return ['approval_classifier: must be an object'];
+		return [configError(['approval_classifier'], 'must be an object')];
 	}
 
-	const errors: string[] = [];
+	const errors: ConfigError[] = [];
 	const cfg = value as Record<string, unknown>;
 	if (cfg['command'] !== undefined) {
 		const {command} = cfg;
 		if (!isSingleLineString(command)) {
 			errors.push(
-				'approval_classifier.command: must be a non-empty single-line string',
+				configError(
+					['approval_classifier', 'command'],
+					'must be a non-empty single-line string',
+				),
 			);
 		} else if (!classifierBackend(command)) {
 			errors.push(
-				'approval_classifier.command: must be claude, agy, or an absolute path to one',
+				configError(
+					['approval_classifier', 'command'],
+					'must be claude, agy, or an absolute path to one',
+				),
 			);
 		}
 	}
@@ -1297,11 +1500,17 @@ function validateApprovalClassifier(
 	if (cfg['model'] !== undefined) {
 		if (!isSingleLineString(cfg['model'])) {
 			errors.push(
-				'approval_classifier.model: must be a non-empty single-line string',
+				configError(
+					['approval_classifier', 'model'],
+					'must be a non-empty single-line string',
+				),
 			);
 		} else if (checks.references && cfg['command'] === undefined) {
 			errors.push(
-				'approval_classifier.model requires approval_classifier.command',
+				configError(
+					['approval_classifier', 'model'],
+					'requires approval_classifier.command',
+				),
 			);
 		}
 	}

@@ -164,7 +164,13 @@ test('an invalid config closes the space and says the deinit commands were skipp
 		async runHooks() {
 			return {
 				kind: 'config-invalid',
-				errors: ['agent_profiles.opus.model: must be a string'],
+				errors: [
+					{
+						file: '.pappardelle.local.yml',
+						path: ['agent_profiles', 'opus', 'model'],
+						message: 'must be a string',
+					},
+				],
 			};
 		},
 	});
@@ -172,7 +178,7 @@ test('an invalid config closes the space and says the deinit commands were skipp
 	expect(events.includes('unregister STA-1')).toBe(true);
 	expect(
 		events.includes(
-			'print Skipped the deinit commands of STA-1: the config is invalid\nInvalid .pappardelle.yml configuration:\n  - agent_profiles.opus.model: must be a string',
+			'print Skipped the deinit commands of STA-1: the config is invalid\nInvalid .pappardelle.local.yml configuration:\n  - agent_profiles.opus.model: must be a string',
 		),
 	).toBe(true);
 });
