@@ -11,18 +11,16 @@ import {
 } from './automation-delivery.ts';
 import type {AutomationEvent} from './automation-events.ts';
 import {takeOverScriptGroups, type ScriptGroups} from './automation-groups.ts';
+import {keepRecord, type AutomationRecordsDao} from './automation-records.ts';
 import {
 	automationKey,
 	AutomationRunner,
 	MAX_OUTPUT_BYTES,
-	parseFailure,
-	parseLastRun,
 	type AutomationRunnerDeps,
 	type LongLivedRun,
 	type ScriptSpec,
 } from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
-import {openFileRecord} from './file-record.ts';
 import {createLogger} from './logger.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 import {
@@ -38,6 +36,8 @@ const log = createLogger('automations');
 
 /** How often a waiting child tries the lock another holds. */
 const LOCK_RETRY_MS = 5000;
+/** How often a child whose records can't be opened tries them again. */
+const RECORDS_RETRY_MS = 5000;
 /** Kept for the rail line of a long-lived script that ends. */
 const STDERR_TAIL_BYTES = 4096;
 /** What a scheduled run may print before it is ended; the runner cuts what it sends far shorter. */
@@ -63,10 +63,11 @@ export type AutomationsChildDeps = {
 		AutomationDeliveryDeps,
 		'raise' | 'dismiss' | 'requestStart' | 'partnerKind' | 'now'
 	>;
-	lastRunsFile: string;
-	failuresFile: string;
-	/** The process groups of the scripts running, for a child that took over after this one was killed. */
-	groupsFile: string;
+	/**
+	 * What the child before this one recorded, whichever build it was. Called
+	 * once this one holds the lock, so no other still writes it.
+	 */
+	openRecords: () => Promise<AutomationRecordsDao>;
 	emit: (event: AutomationEvent) => void;
 	sleep: (ms: number) => Promise<void>;
 	waitForChange: (ms: number) => Promise<void>;
@@ -178,6 +179,14 @@ export function startLongLivedScript(
 	} satisfies LongLivedRun;
 }
 
+async function keepRecords(records: AutomationRecordsDao) {
+	return {
+		groups: await takeOverScriptGroups(records.scriptGroups),
+		lastRuns: keepRecord(records.lastRuns, "the automations' last runs"),
+		failures: keepRecord(records.failures, "the automations' failures"),
+	};
+}
+
 /** Runs the automations until stopped, then ends their scripts and lets the lock go. */
 export async function runAutomations(
 	deps: AutomationsChildDeps,
@@ -219,17 +228,23 @@ export async function runAutomations(
 			raise: line => deps.emit({kind: 'raise', line}),
 			dismiss: line => deps.emit({kind: 'dismiss', line}),
 		});
-		const groups = await takeOverScriptGroups(deps.groupsFile);
-		const lastRuns = await openFileRecord(
-			deps.lastRunsFile,
-			"the automations' last runs",
-			parseLastRun,
-		);
-		const failures = await openFileRecord(
-			deps.failuresFile,
-			"the automations' failures",
-			parseFailure,
-		);
+		// Without them a script that still runs would be started again.
+		let kept: Awaited<ReturnType<typeof keepRecords>> | undefined;
+		while (!kept && !state.stopped) {
+			try {
+				kept = await keepRecords(await deps.openRecords());
+			} catch (error) {
+				log.warn(
+					`Could not open the automations' records; trying again in ${RECORDS_RETRY_MS / 1000}s`,
+					error as Error,
+				);
+				await orStopped(deps.sleep(RECORDS_RETRY_MS));
+			}
+		}
+
+		// Stopped meanwhile: a due run would count as run without having run.
+		if (!kept || state.stopped) return;
+		const {groups, lastRuns, failures} = kept;
 		const runner = new AutomationRunner({
 			...deps.runner,
 			runScheduled: async (spec, timeoutMs, signal) =>
@@ -260,11 +275,7 @@ export async function runAutomations(
 			stopObserving();
 			await runner.stop();
 			// The child that takes the lock next reads them.
-			await Promise.all([
-				lastRuns.written(),
-				failures.written(),
-				groups.written(),
-			]);
+			await Promise.all([lastRuns.saved(), failures.saved(), groups.saved()]);
 		}
 	} finally {
 		await lock.release();
