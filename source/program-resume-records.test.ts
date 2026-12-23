@@ -219,7 +219,7 @@ test('a listing that failed says nothing about the owners, so no record is dropp
 	expect(saves.at(-1)!.records).toStrictEqual([]);
 });
 
-test('a monitor that could not list the processes keeps the stored records until it can', () => {
+test('a monitor that could not list the processes keeps the stored records until it can check them', () => {
 	const stored = (pid: number): ResumeRecord => ({
 		pid,
 		started: 'a',
@@ -229,14 +229,15 @@ test('a monitor that could not list the processes keeps the stored records until
 		argv: [String(pid)],
 		cwdSource: 'report',
 	});
-	const {records, timers, saves, setListable} = setup(
-		{records: [stored(200), stored(999)], times: {}},
+	const {records, tree, saves, setListable} = setup(
+		{records: [stored(200), stored(400), stored(999)], times: {}},
 		false,
 	);
+	// Left over from the pane's last run, and still alive outside it.
+	tree.set(400, {pid: 400, ppid: 1, uid: UID, started: 'a'});
 	expect(saves).toStrictEqual([]);
 	setListable(true);
 	records.checkOwners();
-	timers.fire();
 	expect(saves.at(-1)!.records.map(record => record.pid)).toStrictEqual([200]);
 });
 

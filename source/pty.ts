@@ -366,9 +366,10 @@ export class PtyProcess {
 	}
 
 	/**
-	 * Names `input` as where what is written comes from. From then on it is not
-	 * read while the program is far behind on it: the rest stays in the kernel, and whoever
-	 * sends it waits, instead of this process holding all of it.
+	 * Names `input` as where what is written comes from. From then on it is
+	 * not read while the program is far behind on it: the rest stays in the
+	 * kernel, and whoever sends it waits, instead of this process holding all
+	 * of it.
 	 */
 	holdBack(input: NodeJS.ReadStream): void {
 		this.input = input;
