@@ -1166,7 +1166,18 @@ agy_trusted_in "a HOME in the command wins over the profile's" "$AGY_HOME/work" 
 agy_trusted_in 'a $HOME in the command is the shell'"'"'s, whatever is set before it' "$AGY_HOME/other" \
     --agent-command 'CONF=~/.config/agy HOME="$HOME/other" agy' --agent-env "HOME=$AGY_HOME"
 
-for k in agy1 agy2 agy3 agy4 agy5 agy6; do
+# shellcheck disable=SC2016 # the pane's shell expands it
+agy_trusted_in 'quotes around $HOME alone are not part of the path' "$AGY_HOME/quoted" \
+    --agent-command 'HOME="$HOME"/quoted agy' --agent-env "HOME=$AGY_HOME"
+
+AGY_WT4="$TMPDIR_ROOT/agy-wt4"
+mkdir -p "$AGY_WT4"
+# shellcheck disable=SC2016 # only the pane's shell knows it
+start_session --issue-key "${TEST_PREFIX}-agy7" --repo-name "$TEST_REPO" --worktree "$AGY_WT4" \
+    --agent-command 'HOME=$AGY_ROOT/work agy' --agent-is-claude false --no-agent --companion-command '' 2>/dev/null
+assert_eq "an agy home only the pane's shell can name leaves nothing in the worktree" "" "$(ls -A "$AGY_WT4")"
+
+for k in agy1 agy2 agy3 agy4 agy5 agy6 agy7; do
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=agent-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
 done

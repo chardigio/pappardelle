@@ -144,7 +144,7 @@ test('isClaudeCommand matches bare names and paths, not wrappers', () => {
 	expect(isClaudeCommand('my-claude-wrapper')).toBe(false);
 });
 
-test('unwrapCommand given a home expands ~/ where the shell does', () => {
+test('unwrapCommand given a home expands ~ and $HOME where the shell does', () => {
 	expect(
 		unwrapCommand(
 			`A=~/a HOME=~/work CODEX_HOME=~/.codex QUOTED="~/q" ~/bin/codex`,
@@ -162,7 +162,7 @@ test('unwrapCommand given a home expands ~/ where the shell does', () => {
 	});
 	expect(
 		unwrapCommand(
-			`A=$HOME/a B="${'$'}{HOME}/b" C='$HOME/c' D=$HOMEWORK/d codex`,
+			`A=$HOME/a B="${'$'}{HOME}/b" C='$HOME/c' D=$HOMEWORK/d E="$HOME"/e codex`,
 			'/home/me',
 		)?.env,
 	).toStrictEqual({
@@ -170,6 +170,7 @@ test('unwrapCommand given a home expands ~/ where the shell does', () => {
 		B: '/home/me/b',
 		C: '$HOME/c',
 		D: '$HOMEWORK/d',
+		E: '/home/me/e',
 	});
 	// The shell expands env's arguments before env sets HOME.
 	expect(

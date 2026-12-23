@@ -227,7 +227,7 @@ export type UnwrappedCommand = {
 };
 
 /** A home at the start of a command's word: `~`, or `$HOME`, which double quotes don't stop. */
-const LEADING_HOME = /^(?:~|("?)\$(?:HOME|{HOME}))(?=["/]|$)/;
+const LEADING_HOME = /^(?:~|"?\$(?:HOME|{HOME}))(?=["/]|$)/;
 
 function stripOuterQuotes(value: string): string {
 	return value.length >= 2 &&
@@ -250,10 +250,10 @@ export function unwrapCommand(
 	const tokens = command.trim().split(/\s+/).filter(Boolean);
 	const env = new Map<string, string>();
 	const unset: string[] = [];
-	const expand = (value: string, from = home) =>
-		home === undefined
-			? value
-			: value.replace(LEADING_HOME, (_, quote = '') => `${quote}${from}`);
+	const underHome = (word: string, from = home) =>
+		home !== undefined && LEADING_HOME.test(word)
+			? `${from}${word.replace(LEADING_HOME, '').replaceAll('"', '')}`
+			: undefined;
 	let inEnv = false;
 
 	for (let index = 0; index < tokens.length; index++) {
@@ -262,9 +262,10 @@ export function unwrapCommand(
 			const eq = token.indexOf('=');
 			// The shell expands env's arguments before env sets anything.
 			const shellHome = inEnv ? home : env.get('HOME');
+			const value = token.slice(eq + 1);
 			env.set(
 				token.slice(0, eq),
-				stripOuterQuotes(expand(token.slice(eq + 1), shellHome)),
+				underHome(value, shellHome) ?? stripOuterQuotes(value),
 			);
 			continue;
 		}
@@ -286,7 +287,11 @@ export function unwrapCommand(
 			continue;
 		}
 
-		return {word: expand(token), env: Object.fromEntries(env), unset};
+		return {
+			word: underHome(token) ?? token,
+			env: Object.fromEntries(env),
+			unset,
+		};
 	}
 
 	return null;

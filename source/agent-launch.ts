@@ -699,7 +699,12 @@ export async function prepareAgentLaunch(
 		await pretrustDirectoryForClaude(cwd);
 	} else if (isAgyCommand(profile.command)) {
 		const agyEnv = profileSideCommand(profile)?.env ?? {};
-		await pretrustDirectoryForAgy(cwd, agySettingsPath(agentHome(agyEnv, cwd)));
+		// A variable other than HOME is the pane's shell's to expand.
+		if (!agyEnv['HOME']?.includes('$'))
+			await pretrustDirectoryForAgy(
+				cwd,
+				agySettingsPath(agentHome(agyEnv, cwd)),
+			);
 	}
 
 	if (launch?.rules) {

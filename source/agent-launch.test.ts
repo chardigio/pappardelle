@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startFakeCore} from '../test/helpers/fake-hc.ts';
@@ -189,6 +189,23 @@ test("an agy agent's worktree is trusted in the home agy runs with", async () =>
 			),
 		).toStrictEqual({trustedWorkspaces: [worktree]});
 	}
+});
+
+test("an agy home only the pane's shell can name is left untrusted, with nothing in the worktree", async () => {
+	const {deps} = launchDeps();
+	const worktree = tempDir('wt-');
+
+	await prepareAgentLaunch(
+		SPACE,
+		{
+			worktreePath: worktree,
+			skipPermissions: false,
+			profile: {...CODEX, name: 'agy', command: 'HOME=$AGY_ROOT/work agy'},
+		},
+		deps,
+	);
+
+	expect(readdirSync(worktree)).toStrictEqual([]);
 });
 
 // The agent's hook records session ids under the stored agent profile.

@@ -243,7 +243,8 @@ source "$SCRIPT_DIR/agent-helpers.sh"
 # Pre-trust the worktree directory for Antigravity CLI (agy).
 # agy stores workspace trust in ~/.gemini/antigravity-cli/settings.json under trustedWorkspaces,
 # in the HOME its profile gives it.
-if is_agy_command "$AGENT_COMMAND"; then
+if is_agy_command "$AGENT_COMMAND" &&
+    AGY_HOME="$(agy_home "$AGENT_COMMAND" "$WORKTREE_PATH" "${AGENT_PROFILE_ENV[@]}")"; then
     python3 -c '
 import json, os, stat, sys, tempfile
 
@@ -293,7 +294,7 @@ except Exception:
     except OSError:
         pass
     raise
-' "$WORKTREE_PATH" "$(agy_home "$AGENT_COMMAND" "$WORKTREE_PATH" "${AGENT_PROFILE_ENV[@]}")" 2>/dev/null || true
+' "$WORKTREE_PATH" "$AGY_HOME" 2>/dev/null || true
 fi
 
 # Codex is attached to its app-server daemon, so its prompts are read and
