@@ -1144,7 +1144,40 @@ PAPPARDELLE_AGY_SETTINGS_PATH="$AGY_BOM" \
 assert_eq "agy settings.json with a byte order mark is trusted and kept" "vim|$AGY_WT3" \
     "$(read_agy_settings "$AGY_BOM" with-mode)"
 
-for k in agy1 agy2 agy3 agy4 agy5; do
+# The trust goes where agy reads it: the HOME its command or profile sets.
+# agy_trusted_in <label> <home> [start-agent-session.sh args...]
+agy_trusted_in() {
+    local label="$1" home="$2"
+    shift 2
+    start_session --issue-key "${TEST_PREFIX}-agy6" --repo-name "$TEST_REPO" --worktree "$AGY_WT3" \
+        --agent-is-claude false --no-agent --companion-command '' "$@" 2>/dev/null
+    assert_eq "$label" "$AGY_WT3" \
+        "$(read_agy_settings "$home/.gemini/antigravity-cli/settings.json")"
+}
+AGY_HOME="$TMPDIR_ROOT/agy home"
+agy_trusted_in "agy without a HOME of its own is trusted in this one" "$HOME" --agent-command agy
+agy_trusted_in "agy is trusted in its profile's HOME" "$AGY_HOME" \
+    --agent-command agy --agent-env "FOO=1" --agent-env "HOME=$AGY_HOME"
+agy_trusted_in "a relative profile HOME is under the worktree" "$AGY_WT3/.agy-home" \
+    --agent-command agy --agent-env "HOME=.agy-home"
+agy_trusted_in "a HOME in the command wins over the profile's" "$AGY_HOME/work" \
+    --agent-command "HOME=~/work agy" --agent-env "HOME=$AGY_HOME"
+# shellcheck disable=SC2016 # the pane's shell expands it
+agy_trusted_in 'a $HOME in the command is the shell'"'"'s, whatever is set before it' "$AGY_HOME/other" \
+    --agent-command 'CONF=~/.config/agy HOME="$HOME/other" agy' --agent-env "HOME=$AGY_HOME"
+
+# shellcheck disable=SC2016 # the pane's shell expands it
+agy_trusted_in 'quotes around $HOME alone are not part of the path' "$AGY_HOME/quoted" \
+    --agent-command 'HOME="$HOME"/quoted agy' --agent-env "HOME=$AGY_HOME"
+
+AGY_WT4="$TMPDIR_ROOT/agy-wt4"
+mkdir -p "$AGY_WT4"
+# shellcheck disable=SC2016 # only the pane's shell knows it
+start_session --issue-key "${TEST_PREFIX}-agy7" --repo-name "$TEST_REPO" --worktree "$AGY_WT4" \
+    --agent-command 'HOME=$AGY_ROOT/work agy' --agent-is-claude false --no-agent --companion-command '' 2>/dev/null
+assert_eq "an agy home only the pane's shell can name leaves nothing in the worktree" "" "$(ls -A "$AGY_WT4")"
+
+for k in agy1 agy2 agy3 agy4 agy5 agy6 agy7; do
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=agent-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=companion-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true
 done

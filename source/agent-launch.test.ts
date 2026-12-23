@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {existsSync, readFileSync, writeFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {expect, test} from 'bun:test';
 import {startFakeCore} from '../test/helpers/fake-hc.ts';
@@ -149,6 +149,63 @@ test('a herdr agent pretrusts its worktree for agy', async () => {
 	expect(JSON.parse(readFileSync(settings, 'utf8'))).toStrictEqual({
 		trustedWorkspaces: [worktree],
 	});
+});
+
+test("an agy agent's worktree is trusted in the home agy runs with", async () => {
+	const {deps} = launchDeps();
+	const profileHome = tempDir('agy-home-');
+	const worktree = tempDir('wt-');
+	for (const {profile, home} of [
+		{profile: {command: 'agy', env: {HOME: profileHome}}, home: profileHome},
+		{
+			profile: {command: 'HOME=~/work agy', env: {HOME: profileHome}},
+			home: path.join(profileHome, 'work'),
+		},
+		{
+			profile: {command: 'HOME=$HOME/other agy', env: {HOME: profileHome}},
+			home: path.join(profileHome, 'other'),
+		},
+		{
+			profile: {command: 'agy', env: {HOME: '.agy-home'}},
+			home: path.join(worktree, '.agy-home'),
+		},
+	]) {
+		await prepareAgentLaunch(
+			SPACE,
+			{
+				worktreePath: worktree,
+				skipPermissions: false,
+				profile: {...CODEX, name: 'agy', ...profile},
+			},
+			deps,
+		);
+
+		expect(
+			JSON.parse(
+				readFileSync(
+					path.join(home, '.gemini/antigravity-cli/settings.json'),
+					'utf8',
+				),
+			),
+		).toStrictEqual({trustedWorkspaces: [worktree]});
+	}
+});
+
+test("an agy home only the pane's shell can name is left untrusted, with nothing in the worktree", async () => {
+	const {deps} = launchDeps();
+	const worktree = tempDir('wt-');
+
+	await prepareAgentLaunch(
+		SPACE,
+		{
+			worktreePath: worktree,
+			skipPermissions: false,
+			profile: {...CODEX, name: 'agy', command: 'HOME=$AGY_ROOT/work agy'},
+		},
+		deps,
+	);
+
+	expect(readdirSync(worktree)).toStrictEqual([]);
 });
 
 // The agent's hook records session ids under the stored agent profile.
