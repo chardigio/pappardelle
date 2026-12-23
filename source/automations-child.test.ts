@@ -164,6 +164,29 @@ test('a child waits while another holds the lock, runs once it has it, and lets 
 	expect(child.released()).toBe(true);
 });
 
+test('a child whose records cannot be opened keeps the lock and runs once they can be', async () => {
+	const {automationRecords} = (await testState()).daos;
+	let opens = 0;
+	let waits = 0;
+	const child = childDeps([{held: true, async release() {}}], {
+		async openRecords() {
+			if (++opens < 3) throw new Error('database is locked');
+			return automationRecords;
+		},
+		async waitForChange() {
+			waits++;
+			await Bun.sleep(1);
+		},
+	});
+	const running = runAutomations(child.deps);
+	await until(() => waits > 0, {what: 'a pass of the running child'});
+	expect(opens).toBe(3);
+	expect(child.released()).toBe(false);
+	child.stop();
+	await running;
+	expect(child.released()).toBe(true);
+});
+
 test('what a child records is stored before it lets the lock go, for the next one to read', async () => {
 	const home = tempDir('automations-child-');
 	const {automationRecords} = (await testState()).daos;

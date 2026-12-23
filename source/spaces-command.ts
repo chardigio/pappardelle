@@ -41,7 +41,7 @@ import {readProcess} from './subprocess.ts';
 import {mergeProgramStatus} from './workspace-status.ts';
 import type {AutomationConfig} from './partner-automations.ts';
 import {runningAutomations} from './automation-groups.ts';
-import type {AutomationRecordsDao} from './automation-records.ts';
+import type {AutomationRecordReads} from './automation-records.ts';
 import {automationKey} from './automation-runner.ts';
 
 export interface GitSummary {
@@ -106,7 +106,7 @@ export interface SpacesDeps {
 	spaceState: Pick<SpaceStateDao, 'read'>;
 	issueMeta: Pick<IssueMetaDao, 'read'>;
 	agentSessions?: Pick<AgentSessionsDao, 'read'>;
-	automationRecords: AutomationRecordsDao;
+	automationRecords: AutomationRecordReads;
 	config?: PappardelleConfig | null;
 	home: string;
 	/** Claude's projects folder, where a partner's transcript is read. */
@@ -267,7 +267,7 @@ type AutomationRecords = {
 };
 
 async function readAutomationRecords(
-	records: AutomationRecordsDao,
+	records: AutomationRecordReads,
 ): Promise<AutomationRecords> {
 	return {
 		lastRuns: records.lastRuns.read(),

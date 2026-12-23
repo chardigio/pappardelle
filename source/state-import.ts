@@ -42,8 +42,8 @@ const log = createLogger('state-import');
 type LegacyFile = {
 	file: string;
 	/**
-	 * Replace the rows this file holds from its content, or from `null` when
-	 * the file is gone. Throws when the content is not what the store wrote.
+	 * Bring the rows this file holds up to date with its content, or with
+	 * `null` when the file is gone. Throws when the content is not what the store wrote.
 	 */
 	importRows(content: string | null): void;
 	/**
@@ -73,14 +73,10 @@ export async function importJsonState(
 	const legacy = ownsFiles
 		? await legacyFiles(state, stateDir, defaults)
 		: {files: [], dropped: []};
-	const reads = await Promise.all(
-		legacy.files.map(async file => readWithSignature(file.file)),
-	);
+	const reads = await readFiles(legacy.files);
 	const files = state.writeOnOpen(() => {
 		if (!hasJsonToImport(state)) return [];
-		const done = legacy.files
-			.filter((file, index) => importFile(state, file, reads[index]!))
-			.map(file => file.file);
+		const done = importFiles(state, reads);
 		state.db.run('DELETE FROM json_sync');
 		state.db
 			.query('INSERT INTO json_import (imported_at) VALUES (?)')
@@ -134,17 +130,9 @@ export async function importAutomationRecords(
 			},
 		},
 	];
-	const reads = await Promise.all(
-		legacy.map(async ({file}) => readWithSignature(file)),
-	);
-	if (reads.every(read => read.kind === 'gone')) return;
-	await deleteImported(
-		await state.write(() =>
-			legacy
-				.filter((file, index) => importFile(state, file, reads[index]!))
-				.map(({file}) => file),
-		),
-	);
+	const reads = await readFiles(legacy);
+	if (reads.every(({reading}) => reading.kind === 'gone')) return;
+	await deleteImported(await state.write(() => importFiles(state, reads)));
 }
 
 /** Whether `state` is the database of the files under `stateDir`, not one moved away from them. */
@@ -414,6 +402,29 @@ async function reposToImport(
 	}
 
 	return [...repos].sort();
+}
+
+type ReadLegacyFile = {legacy: LegacyFile; reading: LegacyRead};
+
+async function readFiles(
+	files: readonly LegacyFile[],
+): Promise<ReadLegacyFile[]> {
+	return Promise.all(
+		files.map(async legacy => ({
+			legacy,
+			reading: await readWithSignature(legacy.file),
+		})),
+	);
+}
+
+/** Imports each file and returns those that can go. For a caller inside a write transaction. */
+function importFiles(
+	state: StateDb,
+	files: readonly ReadLegacyFile[],
+): string[] {
+	return files
+		.filter(({legacy, reading}) => importFile(state, legacy, reading))
+		.map(({legacy}) => legacy.file);
 }
 
 type FileSignature = {ino: string; size: number; mtimeNs: string};

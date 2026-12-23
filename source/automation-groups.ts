@@ -4,6 +4,7 @@
 
 import {
 	keepRecord,
+	type AutomationRecordReads,
 	type AutomationRecordsDao,
 	type ScriptGroup,
 } from './automation-records.ts';
@@ -16,7 +17,7 @@ const log = createLogger('automations');
 export type ScriptGroups = {
 	started(pid: number, key: string): void;
 	ended(pid: number): void;
-	/** Resolves once the changes made so far are stored. */
+	/** `KeptRecord.saved`, for the groups recorded so far. */
 	saved(): Promise<void>;
 };
 
@@ -65,7 +66,7 @@ export async function takeOverScriptGroups(
 
 /** The `automationKey`s of the automations whose scripts run now. */
 export async function runningAutomations(
-	table: Pick<AutomationRecordsDao['scriptGroups'], 'read'>,
+	table: AutomationRecordReads['scriptGroups'],
 ): Promise<ReadonlySet<string>> {
 	const running = await Promise.all(
 		[...table.read()].map(async ([pid, group]) =>

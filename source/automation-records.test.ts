@@ -1,8 +1,11 @@
+import {Database} from 'bun:sqlite';
 import {expect, test} from 'bun:test';
 import {testState} from '../test/helpers/state.ts';
+import {teardown} from '../test/helpers/teardown.ts';
 import {until} from '../test/helpers/wait.ts';
-import {keepRecord, type RecordTable} from './automation-records.ts';
+import {keepRecord} from './automation-records.ts';
 import {createStateDaos} from './state-daos.ts';
+import {stateDbPath} from './state-db.ts';
 
 test("a repo's records come back as they were left, and another repo's are not among them", async () => {
 	const {daos, stateDir} = await testState();
@@ -21,32 +24,43 @@ test("a repo's records come back as they were left, and another repo's are not a
 	expect([...other.failures.read()]).toEqual([['reviewer/poll', 'exit 1']]);
 });
 
-test('changes a save could not store go with the next one, under what changed since', async () => {
-	const stored = new Map<string, number>();
-	let locked = true;
-	let refused = 0;
-	const table: RecordTable<string, number> = {
-		read: () => new Map(),
-		async save(changes) {
-			await Bun.sleep(1);
-			if (locked) {
-				refused++;
-				throw new Error('database is locked');
-			}
-
-			for (const [key, value] of changes)
-				if (value === undefined) stored.delete(key);
-				else stored.set(key, value);
-		},
-	};
-	const record = keepRecord(table, 'last runs');
+// The write lock is held for longer than a save waits for it.
+test('changes the database refused are stored once it takes them, with no change after them', async () => {
+	const {daos, stateDir} = await testState();
+	const table = daos.automationRecords.lastRuns;
+	const other = new Database(stateDbPath(stateDir));
+	teardown(() => {
+		other.close();
+	});
+	const record = keepRecord(table, 'last runs', 10);
+	other.run('BEGIN IMMEDIATE');
 	record.set('a', 1);
 	record.set('b', 1);
-	await until(() => refused > 0, {what: 'a refused save'});
-	await record.saved();
-	locked = false;
+	// Made while the first save waits.
 	record.set('b', 2);
 	await record.saved();
+	expect(table.read().size).toBe(0);
 
-	expect(Object.fromEntries(stored)).toEqual({a: 1, b: 2});
-});
+	other.run('COMMIT');
+	await until(() => table.read().size > 0, {what: 'the changes'});
+	expect(Object.fromEntries(table.read())).toEqual({a: 1, b: 2});
+}, 15_000);
+
+test('changes made while a save waits are tried before the record counts as saved', async () => {
+	const {daos, stateDir} = await testState();
+	const table = daos.automationRecords.lastRuns;
+	const other = new Database(stateDbPath(stateDir));
+	teardown(() => {
+		other.close();
+	});
+	const record = keepRecord(table, 'last runs');
+	other.run('BEGIN IMMEDIATE');
+	record.set('a', 1);
+	record.set('b', 1);
+	// Past the first save's deadline, and within the next one's.
+	setTimeout(() => {
+		other.run('COMMIT');
+	}, 3000);
+	await record.saved();
+	expect(Object.fromEntries(table.read())).toEqual({a: 1, b: 1});
+}, 15_000);
