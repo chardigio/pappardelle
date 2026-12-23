@@ -702,7 +702,7 @@ function watchedCommand(command: string): string {
 }
 
 /** A report without how its prompt was laid out, which only the gate reads. */
-function reportJson(report: AgentStateReport): string {
+function reportJson<T extends AgentStateReport>(report: T): string {
 	if (!report.permission) return JSON.stringify(report, null, 2);
 	const {drawn: _drawn, width: _width, ...permission} = report.permission;
 	return JSON.stringify({...report, permission}, null, 2);
