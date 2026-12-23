@@ -594,6 +594,12 @@ export default function App({
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
+	/** The same for a search, which draws no groups. */
+	const flatRailNow = useCallback(() => {
+		const {spaces, selectedIndex} = currentSelection();
+		const rows = flatRailRows(spaces);
+		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
+	}, [currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
@@ -925,14 +931,9 @@ export default function App({
 				case 'next-space':
 				case 'prev-space': {
 					if (dialogOpenRef.current) return;
-					const current = currentSelection();
-					const rows = isSearchingRef.current
-						? flatRailRows(current.spaces)
-						: railNow().rows;
-					const cursor = resolveCursorRow(
-						rows,
-						current.spaces[current.selectedIndex],
-					);
+					const {rows, cursor} = isSearchingRef.current
+						? flatRailNow()
+						: railNow();
 					const targetKey =
 						action.kind === 'next-fire'
 							? findNextFireSpaceKey(rows, cursor)
@@ -977,7 +978,7 @@ export default function App({
 		layout,
 		repoName,
 		railNow,
-		currentSelection,
+		flatRailNow,
 	]);
 
 	// Subscribe to error count for header badge
@@ -3246,8 +3247,14 @@ export default function App({
 				})),
 			);
 			const worktreePaths = new Map<string, string>();
-			for (const {name, worktree} of worktrees)
+			for (const {name, worktree} of worktrees) {
 				if (worktree.kind === 'found') worktreePaths.set(name, worktree.path);
+				if (worktree.kind === 'unreadable')
+					log.warn(
+						`Could not read the worktree of ${name} for its rail status`,
+						worktree.error instanceof Error ? worktree.error : undefined,
+					);
+			}
 
 			// Single bulk GraphQL request for all workspaces — one API call
 			// instead of N parallel calls, avoiding GitHub rate-limit pressure.

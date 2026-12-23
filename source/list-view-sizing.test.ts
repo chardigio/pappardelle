@@ -807,7 +807,7 @@ for (const [linesPerItem, listRows, first, visible] of [
 	[2, 2, 1, 1],
 	[2, 3, 0, 2],
 ] as const) {
-	test(`a grouped list of ${linesPerItem}-line spaces with ${listRows} rows gives up its header before its first space`, () => {
+	test(`a grouped list of ${linesPerItem}-line spaces with ${listRows} rows shows its header only with a space under it`, () => {
 		const window = railWindow({
 			merged: false,
 			rows: [
