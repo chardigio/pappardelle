@@ -38,7 +38,7 @@ export async function foregroundCommand(tty: string): Promise<string | null> {
 /**
  * Whether the program that owns `tty`, such as a shell at its prompt, is in
  * its foreground rather than something it runs. True too when nothing is left
- * on it.
+ * on it, and false when `ps` didn't say.
  */
 export async function ttyLeaderInFront(tty: string): Promise<boolean> {
 	const result = await runProcess('ps', [
@@ -47,7 +47,8 @@ export async function ttyLeaderInFront(tty: string): Promise<boolean> {
 		'-t',
 		tty.replace(/^\/dev\//, ''),
 	]);
-	const stats = result.kind === 'exited' ? result.stdout.trim() : '';
+	if (result.kind !== 'exited') return false;
+	const stats = result.stdout.trim();
 	if (!stats) return true;
 	// `s` marks the leader and `+` the foreground, on Linux and macOS.
 	return stats

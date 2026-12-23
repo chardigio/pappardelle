@@ -236,6 +236,24 @@ tmuxTest(
 		await Bun.sleep(1500);
 		expect(replaced).toBe(0);
 
+		// Ended again while the user's program runs: nothing to attach to.
+		runOuter('send-keys', '-t', agentViewer, 'sleep 3', 'Enter');
+		runInner(...gate, '');
+		await Bun.sleep(1500);
+		runInner('kill-session', '-t', `=${agent}:`);
+		await Bun.sleep(3000);
+		expect(replaced).toBe(0);
+
+		runInner(
+			'new-session',
+			'-d',
+			'-s',
+			agent,
+			'sleep 600',
+			';',
+			...gate,
+			'held',
+		);
 		const finished = path.join(dir, 'finished');
 		runOuter(
 			'send-keys',

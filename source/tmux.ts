@@ -1748,25 +1748,22 @@ export function watchAgentReplaced(
 	const {innerSocket, daos} = viewer.spaces;
 	const watch = new AbortController();
 	let known = new Map<string, string>();
-	const check = async (
-		before: ReadonlyMap<string, string>,
-		now: ReadonlyMap<string, string>,
-	) => {
+	const check = async (before: ReadonlyMap<string, string>) => {
 		// A session replaced during a show may have ended the client it attached.
 		await viewer.showing;
 		const key = viewer.currentlyViewingSpace;
 		if (key === null) return;
 		const agent = spaceSessionNames(daos.spaceIdentities, key)?.agent;
-		const id = agent && now.get(agent);
+		const id = agent && known.get(agent);
 		if (!id || id === before.get(agent)) return;
-		while (
+		const stillWanted = () =>
 			!watch.signal.aborted &&
 			viewer.currentlyViewingSpace === key &&
-			(await agentViewerLost(viewer, run))
-		) {
+			known.get(agent) === id;
+		while (stillWanted() && (await agentViewerLost(viewer, run))) {
 			const tty = viewer.agentViewerTty;
 			if (!tty || (await ttyLeaderInFront(tty))) {
-				if (viewer.currentlyViewingSpace === key) onReplaced();
+				if (stillWanted()) onReplaced();
 				return;
 			}
 
@@ -1780,7 +1777,7 @@ export function watchAgentReplaced(
 		listing => {
 			const before = known;
 			known = startedSessions(listing);
-			void check(before, known);
+			void check(before);
 		},
 	);
 	return () => {
