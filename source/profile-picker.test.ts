@@ -508,7 +508,15 @@ test('resolvePromptSubmit ignores blank input', () => {
 
 test('resolvePromptSubmit starts nothing while the config is invalid', () => {
 	const result = resolvePromptSubmit(
-		{kind: 'invalid', errors: ['agent_profiles.opus.model: must be a string']},
+		{
+			kind: 'invalid',
+			errors: [
+				{
+					path: ['agent_profiles', 'opus', 'model'],
+					message: 'must be a string',
+				},
+			],
+		},
 		'123',
 	);
 	expect(result.kind).toBe('none');

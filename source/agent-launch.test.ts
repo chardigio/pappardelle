@@ -245,7 +245,7 @@ test('an invalid config holds a space back', () => {
 		resolveSpaceLaunch(
 			'K-1',
 			undefined,
-			{kind: 'invalid', errors: ['bad']},
+			{kind: 'invalid', errors: [{path: [], message: 'bad'}]},
 			NEVER_RAN,
 		).kind,
 	).toBe('held-back');
