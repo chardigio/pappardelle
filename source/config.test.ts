@@ -68,7 +68,7 @@ import {
 	listAgentProfiles,
 	checkAgentProfile,
 } from './config.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {configErrorText, ConfigValidationError} from './config-errors.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {setTestEnv} from '../test/helpers/teardown.ts';
 import {
@@ -3877,7 +3877,7 @@ test('a config file with broken YAML is reported with the file and line', () => 
 			),
 		ConfigValidationError,
 	);
-	expect(error!.errors[0]!).toMatch(
+	expect(configErrorText(error!.errors[0]!)).toMatch(
 		/^\.pappardelle\.yml: .*at line \d+, column \d+/,
 	);
 });
@@ -3907,7 +3907,7 @@ test('an unknown YAML tag in a config file is reported with the file and line', 
 		ConfigValidationError,
 	);
 	expect(error!.errors.length).toBe(1);
-	expect(error!.errors[0]!).toMatch(
+	expect(configErrorText(error!.errors[0]!)).toMatch(
 		/^\.pappardelle\.local\.yml: Unresolved tag: !foo at line 2, column \d+/,
 	);
 });
@@ -3917,7 +3917,9 @@ test('an undefined YAML alias in a config file is reported with the file', () =>
 		() => parseConfigLayer('.pappardelle.yml', 'emoji: *nope\n'),
 		ConfigValidationError,
 	);
-	expect(error!.errors[0]!).toMatch(/^\.pappardelle\.yml: .*nope/);
+	expect(configErrorText(error!.errors[0]!)).toMatch(
+		/^\.pappardelle\.yml: .*nope/,
+	);
 });
 
 // ============================================================================

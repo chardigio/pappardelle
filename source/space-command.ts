@@ -25,7 +25,7 @@ import {
 	type ConfigLoad,
 	type PappardelleConfig,
 } from './config.ts';
-import {inlineConfigErrors} from './config-errors.ts';
+import {invalidConfigLine} from './config-errors.ts';
 import {currentConfig, type ConfigRepository} from './config-repository.ts';
 import {readCurrentBranch} from './git-status.ts';
 import type {ProgramStatusInfo} from './program-status.ts';
@@ -741,9 +741,7 @@ export function defaultSpaceCommandDeps(options: {
 			load ??= (async () => {
 				const {load: read} = await currentConfig(config);
 				if (read.kind === 'invalid')
-					console.error(
-						`.pappardelle.yml is invalid: ${inlineConfigErrors(read.errors)}`,
-					);
+					console.error(invalidConfigLine(read.errors));
 				return read;
 			})();
 			return load;

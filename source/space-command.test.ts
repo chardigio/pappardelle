@@ -554,7 +554,10 @@ storeTest(
 		await openSpace(state, 'STA-2');
 		await state.daos.spaceState.write('STA-1', {stationChef: true});
 		expect(
-			await launchFields(state, 'STA-1', {kind: 'invalid', errors: ['bad']}),
+			await launchFields(state, 'STA-1', {
+				kind: 'invalid',
+				errors: [{path: [], message: 'bad'}],
+			}),
 		).toStrictEqual({role: 'station-chef', launchPrompt: null});
 
 		expect(

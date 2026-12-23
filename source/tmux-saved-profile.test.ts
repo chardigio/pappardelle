@@ -104,6 +104,10 @@ test('the agent frame names the agent a space runs, claude without a config, and
 		'claude',
 	);
 	expect(
-		spaceAgentName(daos.spaceState, {kind: 'invalid', errors: ['bad']}, KEY),
+		spaceAgentName(
+			daos.spaceState,
+			{kind: 'invalid', errors: [{path: [], message: 'bad'}]},
+			KEY,
+		),
 	).toBe('agent');
 });
