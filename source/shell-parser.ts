@@ -68,7 +68,7 @@ export type ShellNode =
 	| {kind: 'not'; node: ShellNode}
 	| {kind: 'subshell' | 'group'; script: Script}
 	| {kind: 'redirected'; node: ShellNode; redirects: Redirect[]}
-	| {kind: 'if'; condition: Script; then: Script; otherwise: Script}
+	| {kind: 'if'; condition: Script; body: Script; otherwise: Script}
 	| {kind: 'loop'; until: boolean; condition: Script; body: Script}
 	/** Null `words`: the positional parameters, or what a person picks. */
 	| {kind: 'for'; name: string; words: Word[] | null; body: Script}
@@ -190,6 +190,11 @@ class Parser {
 		return this.source.startsWith(text, this.at);
 	}
 
+	private matches(pattern: RegExp): boolean {
+		return this.match(pattern) !== null;
+	}
+
+	/** `pattern`, which must be sticky, where it is now. */
 	private match(pattern: RegExp): RegExpExecArray | null {
 		pattern.lastIndex = this.at;
 		return pattern.exec(this.source);
@@ -473,14 +478,14 @@ class Parser {
 	private conditional(): ShellNode {
 		const condition = this.block('then');
 		this.expect('then');
-		const then = this.block('elif', 'else', 'fi');
+		const body = this.block('elif', 'else', 'fi');
 		let otherwise: Script = [];
 		if (this.reserved() === 'elif') {
 			this.expect('elif');
 			return {
 				kind: 'if',
 				condition,
-				then,
+				body,
 				otherwise: [
 					{node: this.nested(() => this.conditional()), background: false},
 				],
@@ -493,7 +498,7 @@ class Parser {
 		}
 
 		this.expect('fi');
-		return {kind: 'if', condition, then, otherwise};
+		return {kind: 'if', condition, body, otherwise};
 	}
 
 	private forLoop(selects: boolean): ShellNode {
@@ -573,7 +578,7 @@ class Parser {
 		for (;;) {
 			this.lines();
 			if (this.at >= this.source.length) this.refuse('a [[ that never closes');
-			if (this.match(/\]\](?=[\s;&|()<>]|$)/y)) {
+			if (this.matches(/\]\](?=[\s;&|()<>]|$)/y)) {
 				this.at += 2;
 				return {kind: 'test', words};
 			}
@@ -620,7 +625,7 @@ class Parser {
 
 			if (
 				this.at >= this.source.length ||
-				(ENDS_WORD.has(this.char) && !this.match(/[<>]\(/y))
+				(ENDS_WORD.has(this.char) && !this.matches(/[<>]\(/y))
 			)
 				break;
 			const assigns = this.match(ASSIGNS);
@@ -709,7 +714,7 @@ class Parser {
 	/** What follows NAME=, which may be nothing. */
 	private value(): Word {
 		return this.at >= this.source.length ||
-			(ENDS_WORD.has(this.char) && !this.match(/[<>]\(/y))
+			(ENDS_WORD.has(this.char) && !this.matches(/[<>]\(/y))
 			? {source: '', parts: []}
 			: this.word();
 	}
@@ -719,7 +724,7 @@ class Parser {
 		const parts: WordPart[] = [];
 		while (this.at < this.source.length) {
 			const {char} = this;
-			if (this.match(/[<>]\(/y)) {
+			if (this.matches(/[<>]\(/y)) {
 				this.at += 2;
 				parts.push({kind: 'process', script: this.substitution()});
 				continue;
@@ -786,21 +791,35 @@ class Parser {
 	/** One piece of a double-quoted string or a heredoc body. */
 	private quotedPart(parts: WordPart[]) {
 		const {char} = this;
-		if (char === '') this.refuse('a quote that never closes');
 		if (char === '\n' && this.heredocs.length > 0)
 			this.fail('a heredoc around a line break');
-		if (char === '$') {
-			this.dollar(parts, true);
-		} else if (char === '`') {
-			parts.push(this.backticks(true));
-		} else if (char === '\\') {
-			const next = this.source[this.at + 1] ?? '';
-			if (/[$`"\\]/.test(next)) addText(parts, next, true);
-			else if (next !== '\n') addText(parts, `\\${next}`, true);
-			this.at += 2;
-		} else {
-			addText(parts, char, true);
-			this.at++;
+		switch (char) {
+			case '': {
+				return this.refuse('a quote that never closes');
+			}
+
+			case '$': {
+				this.dollar(parts, true);
+				break;
+			}
+
+			case '`': {
+				parts.push(this.backticks(true));
+				break;
+			}
+
+			case '\\': {
+				const next = this.source[this.at + 1] ?? '';
+				if (/[$`"\\]/.test(next)) addText(parts, next, true);
+				else if (next !== '\n') addText(parts, `\\${next}`, true);
+				this.at += 2;
+				break;
+			}
+
+			default: {
+				addText(parts, char, true);
+				this.at++;
+			}
 		}
 	}
 
@@ -844,14 +863,22 @@ class Parser {
 		if (this.looking('((')) {
 			this.at += 2;
 			parts.push(...this.arithmetic().parts);
-		} else if (char === '(') {
+			return;
+		}
+
+		if (char === '(') {
 			this.at++;
 			parts.push({kind: 'substitution', script: this.substitution(), quoted});
-		} else if (char === '{') {
+			return;
+		}
+
+		if (char === '{') {
 			parts.push(this.braced(quoted));
-		} else if (char === '[') {
-			this.fail('a $[ expansion');
-		} else if (char === "'" && !quoted) {
+			return;
+		}
+
+		if (char === '[') this.fail('a $[ expansion');
+		if (char === "'" && !quoted) {
 			// Its escapes can spell any character.
 			for (this.at++; this.char !== "'"; this.at++) {
 				if (this.char === '\\') this.at++;
@@ -874,7 +901,7 @@ class Parser {
 			this.at += name.length;
 			// zsh reads $D[1] and $D:h as part of the expansion.
 			parts.push(
-				this.char === '[' || this.match(/:[a-zA-Z&]/y)
+				this.char === '[' || this.matches(/:[a-zA-Z&]/y)
 					? opaque([])
 					: {kind: 'parameter', name, quoted},
 			);
@@ -917,27 +944,41 @@ class Parser {
 	private arithmetic(): Word {
 		const start = this.at;
 		const inner: WordPart[] = [];
-		let depth = 0;
-		for (;;) {
-			const {char} = this;
-			if (char === '' || char === ';' || char === "'") {
+		let depth = 1;
+		while (depth > 0) {
+			switch (this.char) {
+				case '':
+				case "'": {
+					return this.fail('a (( that never closes');
+				}
+
 				// The ; of for ((i = 0; i < 3; i++)).
-				if (char !== ';') this.fail('a (( that never closes');
-				this.at++;
-			} else if (char === '(') {
-				depth++;
-				this.at++;
-			} else if (char === ')') {
-				this.at++;
-				if (depth-- > 0) continue;
-				// $((a) | (b)) runs commands.
-				if (this.char !== ')') this.fail('a (( that may be two subshells');
-				this.at++;
-				break;
-			} else {
-				this.quotedPart(inner);
+				case ';': {
+					this.at++;
+					break;
+				}
+
+				case '(': {
+					depth++;
+					this.at++;
+					break;
+				}
+
+				case ')': {
+					depth--;
+					this.at++;
+					break;
+				}
+
+				default: {
+					this.quotedPart(inner);
+				}
 			}
 		}
+
+		// $((a) | (b)) runs commands.
+		if (this.char !== ')') this.fail('a (( that may be two subshells');
+		this.at++;
 
 		const source = this.source.slice(start, this.at - 2);
 		const part = opaque(inner);

@@ -290,7 +290,7 @@ class Check {
 		if (name === 'git') return this.git(words);
 		if (TMUX.has(name)) return this.tmux(name, words);
 		if (DELETES.has(name)) return this.deletes(name, args);
-		if (name === 'find') return this.find(args, chain);
+		if (name === 'find') return this.finds(args, chain);
 		if (EDITORS.has(name))
 			// :!cmd runs cmd.
 			return this.anywhere.scripts(
@@ -490,7 +490,7 @@ class Check {
 		);
 	}
 
-	private async find(
+	private async finds(
 		args: readonly ExpandedWord[],
 		chain: number,
 	): Promise<ApprovalVerdict> {
@@ -605,29 +605,35 @@ class Check {
 			}
 
 			for (const value of values) {
-				if (value === '' || (!value.startsWith('/') && !this.cwd)) {
-					if (value !== '' && namesAgentConfig(value)) return held;
+				if (value === '') continue;
+				const targets = this.absolute([value]);
+				if (!targets) {
+					if (namesAgentConfig(value)) return held;
 					continue;
 				}
 
-				for (const target of this.absolute([value])!) {
-					const absolute = path.posix.normalize(target);
-					// Through a link such as c -> .claude, the real path is written.
-					for (const where of [
-						absolute,
-						await resolveReal(absolute, this.policy),
-					]) {
-						const relative = roots
-							.map(root => below(where, root))
-							.find(inside => inside !== null);
-						if (relative && mayBeAgentConfig(relative.replace(/\/+$/, '')))
-							return held;
-					}
-				}
+				for (const target of targets)
+					if (await this.isAgentConfig(target, roots)) return held;
 			}
 		}
 
 		return approve;
+	}
+
+	private async isAgentConfig(
+		target: string,
+		roots: readonly string[],
+	): Promise<boolean> {
+		const absolute = path.posix.normalize(target);
+		// Through a link such as c -> .claude, the real path is written.
+		return [absolute, await resolveReal(absolute, this.policy)].some(where => {
+			const relative = roots
+				.map(root => below(where, root))
+				.find(inside => inside !== null);
+			return (
+				Boolean(relative) && mayBeAgentConfig(relative!.replace(/\/+$/, ''))
+			);
+		});
 	}
 }
 
@@ -758,6 +764,7 @@ function filesWritten(
 			: [...outputs, ...files];
 	}
 
+	const options = args.flatMap(word => optionValues(word));
 	const inPlace = args.some(({spelled}) => WRITES_IN_PLACE.test(spelled));
 	if (READERS.has(name) && !inPlace) {
 		const named = args.findIndex(({spelled}) =>
@@ -765,14 +772,15 @@ function filesWritten(
 		);
 		return [
 			// sed 'w file' and awk '{print > "file"}'
-			...args.filter(({spelled}) => /\s/.test(spelled)).flatMap(scriptWords),
+			...args
+				.filter(({spelled}) => /\s/.test(spelled))
+				.flatMap(word => scriptWords(word)),
 			...(named === -1 ? [] : args.slice(named + 1, named + 2)),
-			...(name === 'sort' ? args.flatMap(optionValues) : []),
+			...(name === 'sort' ? options : []),
 		];
 	}
 
 	if (TAKES_TEXT.has(name) && name !== 'yq') return [];
-	const options = args.flatMap(word => optionValues(word));
 	if (WRITES_LAST.has(name) || MOVES_FILES.has(name)) {
 		// cp -rt dir file, but rsync's t keeps times.
 		const into =
@@ -814,7 +822,7 @@ function filesWritten(
 		...operands,
 		...options,
 		...(name === 'patch' ? [HERE] : []),
-		...(EDITORS.has(name) ? args.flatMap(scriptWords) : []),
+		...(EDITORS.has(name) ? args.flatMap(word => scriptWords(word)) : []),
 	];
 }
 

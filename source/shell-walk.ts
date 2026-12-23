@@ -84,23 +84,26 @@ function union(left: Values, right: Values): Values {
 }
 
 function join(...states: Array<State | null>): State | null {
-	const reached = states.filter(state => state !== null);
-	if (reached.length === 0) return null;
-	return reached.reduce((left, right) => {
-		if (left === right) return left;
-		const variables = new Map<string, readonly string[]>();
-		for (const [name, values] of left.variables) {
-			const both = union(values, right.variables.get(name) ?? null);
-			if (both) variables.set(name, both);
-		}
+	let joined: State | null = null;
+	for (const state of states)
+		joined = joined && state ? joinTwo(joined, state) : (joined ?? state);
+	return joined;
+}
 
-		return {
-			variables,
-			unfollowed: new Set([...left.unfollowed, ...right.unfollowed]),
-			lost: left.lost || right.lost,
-			cwd: union(left.cwd, right.cwd),
-		};
-	});
+function joinTwo(left: State, right: State): State {
+	if (left === right) return left;
+	const variables = new Map<string, readonly string[]>();
+	for (const [name, values] of left.variables) {
+		const both = union(values, right.variables.get(name) ?? null);
+		if (both) variables.set(name, both);
+	}
+
+	return {
+		variables,
+		unfollowed: new Set([...left.unfollowed, ...right.unfollowed]),
+		lost: left.lost || right.lost,
+		cwd: union(left.cwd, right.cwd),
+	};
 }
 
 function same(left: State, right: State): boolean {
@@ -129,8 +132,11 @@ function assign(state: State, name: string, values: Values): State {
 	return {...state, variables};
 }
 
-const forget = (state: State, names: Iterable<string>): State =>
-	[...names].reduce((left, name) => assign(left, name, null), state);
+function forget(state: State, names: Iterable<string>): State {
+	let left = state;
+	for (const name of names) left = assign(left, name, null);
+	return left;
+}
 
 const loseAll = (state: State): State => ({
 	...state,
@@ -278,7 +284,7 @@ function insideOf(node: ShellNode): {nodes: ShellNode[]; words: Word[]} {
 
 		case 'if': {
 			return {
-				nodes: of(node.condition, node.then, node.otherwise),
+				nodes: of(node.condition, node.body, node.otherwise),
 				words: [],
 			};
 		}
@@ -325,10 +331,8 @@ type Changes = {
 	moves: boolean;
 };
 
-function changesIn(
-	node: ShellNode,
-	changes: Changes = {names: new Set(), all: false, moves: false},
-): Changes {
+function changesIn(node: ShellNode, before?: Changes): Changes {
+	const changes = before ?? {names: new Set(), all: false, moves: false};
 	const {nodes, words} = insideOf(node);
 	const set = [...setByExpanding(words)];
 	if (node.kind === 'for') set.push(node.name);
@@ -525,7 +529,7 @@ class Walker {
 
 			case 'if': {
 				const condition = this.script(node.condition, state);
-				const then = this.script(node.then, condition.ok);
+				const then = this.script(node.body, condition.ok);
 				const otherwise = this.script(node.otherwise, condition.failed);
 				return {
 					ok: join(then.ok, otherwise.ok),
@@ -703,10 +707,7 @@ class Walker {
 			fed: this.fed || node.redirects.some(redirect => feeds(redirect)),
 		});
 		// D=x f sets D for f, and in some shells after it.
-		const inner = node.assignments.reduce(
-			(left, each) => assign(left, each.name, this.assigned(each, left)),
-			state,
-		);
+		const inner = this.assignAll(node, state);
 		const names = node.assignments.map(({name}) => name);
 		const outcome = this.shellsOwn(node.words, words, inner, names.length > 0);
 		return names.length === 0
@@ -717,17 +718,28 @@ class Walker {
 				};
 	}
 
+	private assignAll(
+		{assignments}: SimpleCommand,
+		state: State,
+		substitution?: Ended,
+	): State {
+		let after = state;
+		for (const each of assignments)
+			after = assign(
+				after,
+				each.name,
+				this.assigned(each, after, substitution),
+			);
+		return after;
+	}
+
 	/** A command made only of assignments, which the shell keeps. */
 	private assignments(node: SimpleCommand, state: State): Outcome {
 		const runs = node.assignments.filter(({value}) =>
 			value.parts.some(part => scriptsOf(part).length > 0),
 		);
 		const after = (substitution: Ended) =>
-			node.assignments.reduce(
-				(left, each) =>
-					assign(left, each.name, this.assigned(each, left, substitution)),
-				state,
-			);
+			this.assignAll(node, state, substitution);
 		// It fails only when the last $(…) in it does.
 		if (runs.length === 0)
 			return {
@@ -837,7 +849,7 @@ class Walker {
 				// These change what a later word runs.
 				if (
 					args.some(({spelled}) => /=|^-p/.test(spelled)) ||
-					/able$/.test(program)
+					program.endsWith('able')
 				)
 					throw new UnreadableShell(
 						`${program} changes what a later word runs`,
@@ -873,7 +885,9 @@ class Walker {
 		const options = args.filter(({source}) => /^[-+]/.test(source));
 		const plain = options.every(({source}) => /^-[xgp]+$/.test(source));
 		if (
-			options.some(({source}) => !/^[-+]\w+$/.test(source) || /n/.test(source))
+			options.some(
+				({source}) => !/^[-+]\w+$/.test(source) || source.includes('n'),
+			)
 		)
 			return loseAll(start);
 		let state = start;
