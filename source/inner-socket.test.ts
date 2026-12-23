@@ -123,7 +123,9 @@ const COMPANION_BUILDER =
 
 test('new-session for per-issue sessions routes through innerTmuxArgs', () => {
 	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\s*\[\s*['"]new-session['"]/);
-	expect(TMUX_SOURCE).toMatch(/innerTmuxArgs\(\s*\[\s*\.\.\.companionSessionArgs\(/);
+	expect(TMUX_SOURCE).toMatch(
+		/innerTmuxArgs\(\s*\[\s*\.\.\.companionSessionArgs\(/,
+	);
 	expect(TMUX_RUNTIME_SOURCE).toMatch(
 		/const send: SendTmuxRunner = runners\.send \?\? runners\.inner;[^]*?tmuxCompanionPanes\(\{spaces, run: send\}\)/,
 	);
