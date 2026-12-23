@@ -154,17 +154,52 @@ PROJECT_CONFIG_PATH=$(resolve_repo_config .pappardelle.yml)
 # getDefaultHomeConfigDir() in source/config.ts, which is what the TUI reads.
 HOME_CONFIG_PATH="$HOME/.pappardelle/.pappardelle.yml"
 
-# Source $REPO_ROOT/.envrc if present so per-repo env vars (e.g. a non-default
-# LINCTL_API_KEY for a separate Linear workspace) reach downstream tools like
-# linctl. Mirrors what direnv does, but works even when pappardelle was
-# launched from a shell or long-running tmux server that didn't have direnv
-# hooked. Plain `export FOO=bar` only; the direnv stdlib is not supported.
-if [[ -f "$REPO_ROOT/.envrc" ]]; then
+# shellcheck source=scripts/state-cli.sh
+source "$SCRIPT_DIR/state-cli.sh"
+
+# The PAPPARDELLE_* settings of the checkout's .envrc and the main checkout's,
+# as every pappardelle command reads them, so the space is recorded in the
+# database the commands read. What is already set wins.
+if [[ -f "$REPO_ROOT/.envrc" || -f "$MAIN_REPO_ROOT/.envrc" ]]; then
+    ENVRC_SETTINGS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
+    eval "$ENVRC_SETTINGS"
+fi
+ENVRC_KEPT=()
+while IFS= read -r ENVRC_NAME; do
+    ENVRC_KEPT+=("$ENVRC_NAME=${!ENVRC_NAME}")
+done < <(compgen -e PAPPARDELLE_)
+
+# Then source both, so per-repo env vars (e.g. a non-default LINCTL_API_KEY for
+# a separate Linear workspace) reach downstream tools like linctl. Mirrors what
+# direnv does, but works even when pappardelle was launched from a shell or
+# long-running tmux server that didn't have direnv hooked. The direnv stdlib is
+# not supported. The checkout's comes last, so that it wins.
+ENVRC_DIRS=("$REPO_ROOT")
+if [[ ! "$MAIN_REPO_ROOT" -ef "$REPO_ROOT" ]]; then
+    ENVRC_DIRS=("$MAIN_REPO_ROOT" "$REPO_ROOT")
+fi
+ENVRC_ROOTS=("$REPO_ROOT" "$MAIN_REPO_ROOT")
+for ENVRC_DIR in "${ENVRC_DIRS[@]}"; do
+    [[ -f "$ENVRC_DIR/.envrc" ]] || continue
+    pushd "$ENVRC_DIR" >/dev/null
     set +e
     # shellcheck source=/dev/null
-    source "$REPO_ROOT/.envrc"
+    source ./.envrc
     set -e
-fi
+    popd >/dev/null
+done
+REPO_ROOT="${ENVRC_ROOTS[0]}"
+MAIN_REPO_ROOT="${ENVRC_ROOTS[1]}"
+
+# Sourcing changes no setting. One it adds, from a file the .envrc sources say, is
+# one the commands never read.
+while IFS= read -r ENVRC_NAME; do
+    if [[ " ${ENVRC_KEPT[*]%%=*} " != *" $ENVRC_NAME "* ]]; then
+        print_warning "Ignored $ENVRC_NAME, which the .envrc does not set on an export line of its own, as NAME=value"
+        unset "$ENVRC_NAME"
+    fi
+done < <(compgen -e PAPPARDELLE_)
+export "${ENVRC_KEPT[@]}"
 
 # Check for yq (YAML processor)
 if ! command -v yq &> /dev/null; then
@@ -305,8 +340,6 @@ resolve_agent_launch_config() {
 # Source provider-agnostic helpers
 # shellcheck source=provider-helpers.sh
 source "$SCRIPT_DIR/provider-helpers.sh"
-# shellcheck source=scripts/state-cli.sh
-source "$SCRIPT_DIR/state-cli.sh"
 
 # space_get <flags...>: sets SPACE_GET to what `pappardelle space get` reports
 # for the issue's space. Returns 1 for a space Pappardelle has never recorded.

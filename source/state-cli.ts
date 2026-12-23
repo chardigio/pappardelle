@@ -34,6 +34,8 @@ import {
 import {chosenBackendName} from './backend.ts';
 import {cliExitCode} from './cli-exit.ts';
 import {formatConfigErrors} from './config-errors.ts';
+import {isOwnSetting, readRepoEnvrc, reportUnread} from './envrc.ts';
+import {shellQuote} from './shell-quote.ts';
 import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
@@ -346,6 +348,39 @@ const verbs: Record<string, Verb> = {
 		});
 		const {profile: launched, ...facts} = resume;
 		console.log(JSON.stringify({...facts, name: launched.name}));
+		return 0;
+	},
+
+	/**
+	 * The Pappardelle settings that the `.envrc` of the checkout idow runs for,
+	 * then the main checkout's, add to its environment, as `export` lines for
+	 * bash to eval. One that can't be read is reported and exported empty, which
+	 * means unset, so no command idow runs reads it either. Takes the same roots
+	 * as `check-agent-profile`.
+	 */
+	async envrc(args) {
+		const {values} = parseArgs({
+			args,
+			options: {
+				'project-root': {type: 'string'},
+				'main-root': {type: 'string'},
+			},
+		});
+		const {'project-root': projectRoot, 'main-root': mainRoot} = values;
+		if (!projectRoot || !mainRoot)
+			return usage('envrc needs --project-root <dir> and --main-root <dir>');
+		const {added, unread} = await readRepoEnvrc(
+			[projectRoot, mainRoot],
+			process.env,
+		);
+		const unreadSettings = unread.filter(({name}) => isOwnSetting(name));
+		reportUnread(unreadSettings);
+		const exports = [
+			...Object.entries(added).filter(([name]) => isOwnSetting(name)),
+			...unreadSettings.map(({name}) => [name, ''] as const),
+		];
+		for (const [name, value] of exports)
+			console.log(`export ${name}=${shellQuote(value)}`);
 		return 0;
 	},
 
