@@ -7,16 +7,14 @@
 # project. That worked for Linear only: the inline jq read `.project.name`
 # (linctl's shape), while Jira's `acli jira workitem view --json` nests the
 # project at `.fields.project` — AND acli's default field set omits `project`
-# entirely, so the fetch must request `--fields '*all'` (as the TS provider
-# already does).
+# entirely, so the fetch must request `--fields '*all'` (tested in
+# source/state-cli.test.ts).
 #
 # What this exercises:
 # - extract_issue_project_candidates (provider dispatch: Linear name;
 #   Jira name + key)
 # - match_profile_by_tracker_project (candidate loop over the yq filter,
 #   case-insensitive, first profile wins)
-# - fetch_issue_json passes --fields '*all' to acli (shadowed binary records
-#   its argv; without this flag the project field never arrives)
 #
 # Usage: ./test-extract-issue-project.sh
 
@@ -167,27 +165,6 @@ assert_eq "empty candidates → empty" "" "$result"
 
 # ==========================================================================
 
-section "fetch_issue_json requests --fields '*all' from acli"
-# acli's default view field set (assignee, description, issuetype, status,
-# summary) omits `project`; without '*all' the candidates above never exist.
-FAKE_BIN="$TMPDIR_ROOT/bin"
-mkdir -p "$FAKE_BIN"
-cat > "$FAKE_BIN/acli" <<EOF
-#!/bin/bash
-printf '%s\n' "\$@" > "$TMPDIR_ROOT/acli-argv.txt"
-echo '$JIRA_ISSUE_JSON'
-EOF
-chmod +x "$FAKE_BIN/acli"
-
-result=$(PATH="$FAKE_BIN:$PATH" fetch_issue_json "KAN-9" "$TMPDIR_ROOT/.pappardelle-jira.yml")
-assert_contains "fetch returns acli stdout" '"key":"KAN-9"' "$result"
-
-argv=$(cat "$TMPDIR_ROOT/acli-argv.txt" 2>/dev/null || echo "MISSING")
-assert_contains "acli argv includes --fields" "--fields" "$argv"
-assert_contains "acli argv includes *all" "*all" "$argv"
-
-# ==========================================================================
-
 section "extract_issue_project_candidates — beads uses the ID prefix"
 BEADS_CONFIG="$TMPDIR_ROOT/.pappardelle-beads.yml"
 
@@ -263,6 +240,8 @@ section "create_issue — beads argv and output"
 # Shadow bd so the test never touches a real database. create_issue asks for
 # --json and reduces the payload with beads_first_issue, so the fake answers in
 # the envelope shape beads 2.0 makes its default.
+FAKE_BIN="$TMPDIR_ROOT/bin"
+mkdir -p "$FAKE_BIN"
 cat > "$FAKE_BIN/bd" <<EOF
 #!/bin/bash
 printf '%s\n' "\$@" > "$TMPDIR_ROOT/bd-argv.txt"

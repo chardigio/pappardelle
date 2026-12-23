@@ -184,35 +184,24 @@ get_gitlab_host() {
     yq -r '.vcs_host.host // ""' "$config_path" 2>/dev/null
 }
 
-# Fetch issue JSON from the configured tracker
+# Fetch issue JSON from the configured tracker. The binary runs the tracker's
+# CLI, which can hang: it stops one that takes too long, and one still running
+# when idow is cancelled. Needs pappardelle_state from state-cli.sh.
 # Args: $1=issue_key, $2=config_path
-# Outputs: JSON to stdout
+# Outputs: JSON to stdout, why it failed to stderr
 fetch_issue_json() {
     local issue_key="$1"
     local config_path="$2"
-    local provider
+    local provider json
     provider=$(get_issue_tracker_provider "$config_path")
 
-    case "$provider" in
-        linear)
-            linctl issue get "$issue_key" --json 2>/dev/null
-            ;;
-        jira)
-            # --fields '*all' matches the TS provider: acli's default view
-            # field set (assignee, description, issuetype, status, summary)
-            # omits `project`, which profile matching needs (STA-1649).
-            acli jira workitem view "$issue_key" --fields '*all' --json 2>/dev/null
-            ;;
-        beads)
-            # --id= rather than a positional: beads IDs can start with a run of
-            # characters the flag parser would otherwise claim.
-            run_bd show --id="$issue_key" --json 2>/dev/null | beads_first_issue
-            ;;
-        *)
-            echo "Error: Unknown issue tracker provider: $provider" >&2
-            return 1
-            ;;
-    esac
+    if [[ "$provider" != beads ]]; then
+        pappardelle_state tracker-issue --provider "$provider" -- "$issue_key"
+        return
+    fi
+    json=$(cd "$(beads_repo_root)" &&
+        BD_JSON_ENVELOPE=1 pappardelle_state tracker-issue --provider beads -- "$issue_key") || return
+    beads_first_issue <<< "$json"
 }
 
 issue_field_jq() {

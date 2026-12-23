@@ -794,7 +794,8 @@ if [[ "$IS_NEW_ISSUE" == true ]]; then
 else
     # Fetch existing issue via provider
     print_step 3 "Fetching issue ($TRACKER_PROVIDER)..."
-    ISSUE_JSON=$(fetch_issue_json "$ISSUE_KEY" "$CONFIG_PATH") || error "Failed to fetch issue $ISSUE_KEY"
+    ISSUE_JSON=$(fetch_issue_json "$ISSUE_KEY" "$CONFIG_PATH" 2>"$STATE_CLI_ERRORS") ||
+        error "Failed to fetch issue $ISSUE_KEY: $(cat "$STATE_CLI_ERRORS")"
     TITLE=$(extract_issue_title "$ISSUE_JSON" "$CONFIG_PATH")
     DESCRIPTION=$(extract_issue_description "$ISSUE_JSON" "$CONFIG_PATH")
     ISSUE_URL=$(extract_issue_url "$ISSUE_JSON" "$CONFIG_PATH" "$ISSUE_KEY")

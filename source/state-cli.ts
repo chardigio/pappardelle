@@ -1,5 +1,5 @@
-// `--internal-state <verb>`: state changes that bash asks the binary to make,
-// so that scripts never write state files or SQL themselves.
+// `--internal-state <verb>`: what bash asks the binary to do, so that scripts
+// never write state files or SQL, or run a tracker CLI that can hang them.
 
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 import './resume-token/register.ts';
@@ -38,7 +38,9 @@ import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
+import {IDOW_ISSUE_READ_TIMEOUT_MS, issueRead} from './providers/issue-read.ts';
 import {readStateSettings} from './state-env.ts';
+import {commandFailedMessage, runTiedProcess, succeeded} from './subprocess.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
 
@@ -381,6 +383,39 @@ const verbs: Record<string, Verb> = {
 		console.log(
 			chosenBackendName(resolveBackend(process.env, await idowConfig(paths))),
 		);
+		return 0;
+	},
+
+	/**
+	 * An issue as the CLI of the tracker `--provider <name>` prints it, read in
+	 * this directory with this environment.
+	 */
+	async 'tracker-issue'(args) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {provider: {type: 'string'}},
+		});
+		const [key] = positionals;
+		const {provider} = values;
+		if (
+			(provider !== 'linear' && provider !== 'jira' && provider !== 'beads') ||
+			!key ||
+			positionals.length !== 1
+		)
+			return usage(
+				'tracker-issue needs --provider linear, jira or beads and one issue key',
+			);
+		const read = issueRead[provider](key);
+		const outcome = await runTiedProcess(read.command, read.args, {
+			timeoutMs: IDOW_ISSUE_READ_TIMEOUT_MS,
+		});
+		if (!succeeded(outcome)) {
+			console.error(commandFailedMessage(read.command, read.args, outcome));
+			return 1;
+		}
+
+		console.log(outcome.stdout);
 		return 0;
 	},
 

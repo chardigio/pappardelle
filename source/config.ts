@@ -28,7 +28,7 @@ import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
 import {
 	processFailure,
-	runProcess,
+	runTiedProcess,
 	succeeded,
 	type ProcessOutcome,
 } from './subprocess.ts';
@@ -1338,7 +1338,11 @@ const bdIssuePrefixOptions = (root: string) => ({
 async function loadBdIssuePrefix(root: string): Promise<string | undefined> {
 	return bdIssuePrefix(
 		root,
-		await runProcess('bd', BD_ISSUE_PREFIX_ARGS, bdIssuePrefixOptions(root)),
+		await runTiedProcess(
+			'bd',
+			BD_ISSUE_PREFIX_ARGS,
+			bdIssuePrefixOptions(root),
+		),
 	);
 }
 
