@@ -376,17 +376,20 @@ export function storedIdentity(
 ): SpaceIdentity | null {
 	const lookup = identities.get(issueKey);
 	if (lookup.kind === 'identity') return lookup.identity;
-	if (lookup.kind === 'unknown') {
-		// The rail asks again on every refresh.
-		if (!reportedUnknown.has(issueKey))
-			log.warn(`No stored identity for ${issueKey}`);
-		reportedUnknown.add(issueKey);
-	} else
+	if (lookup.kind === 'unknown') logUnknownIdentity(issueKey);
+	else
 		log.warn(
 			`Could not read the stored identity of ${issueKey}`,
 			lookup.error instanceof Error ? lookup.error : undefined,
 		);
 	return null;
+}
+
+function logUnknownIdentity(issueKey: string): void {
+	// The rail asks again on every refresh.
+	if (!reportedUnknown.has(issueKey))
+		log.warn(`No stored identity for ${issueKey}`);
+	reportedUnknown.add(issueKey);
 }
 
 function sessionNamesOf(identity: SpaceIdentity): SpaceSessionNames {
@@ -4386,12 +4389,18 @@ export async function lookUpWorktree(
 	identities: Pick<SpaceIdentityDao, 'get'>,
 	issueKey: string,
 ): Promise<WorktreeLookup> {
-	const identity = storedIdentity(identities, issueKey);
-	if (!identity) return {kind: 'gone'};
+	const stored = identities.get(issueKey);
+	if (stored.kind === 'unreadable') return stored;
+	if (stored.kind === 'unknown') {
+		logUnknownIdentity(issueKey);
+		return {kind: 'gone'};
+	}
+
+	const {worktreePath} = stored.identity;
 	try {
-		const stats = await Bun.file(identity.worktreePath).stat();
+		const stats = await Bun.file(worktreePath).stat();
 		return stats.isDirectory()
-			? {kind: 'found', path: identity.worktreePath}
+			? {kind: 'found', path: worktreePath}
 			: {kind: 'gone'};
 	} catch (error) {
 		return ['ENOENT', 'ENOTDIR'].includes(
@@ -4408,6 +4417,11 @@ export async function getWorktreePath(
 	issueKey: string,
 ): Promise<string | null> {
 	const found = await lookUpWorktree(identities, issueKey);
+	if (found.kind === 'unreadable')
+		log.warn(
+			`Could not read the worktree of ${issueKey}`,
+			found.error instanceof Error ? found.error : undefined,
+		);
 	return found.kind === 'found' ? found.path : null;
 }
 

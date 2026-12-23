@@ -68,3 +68,10 @@ test.skipIf(process.getuid?.() === 0)(
 		expect(lookup.kind).toBe('unreadable');
 	},
 );
+
+test('a space whose stored worktree cannot be read is unreadable, not gone', async () => {
+	const error = new Error('locked');
+	expect(
+		await lookUpWorktree({get: () => ({kind: 'unreadable', error})}, 'WT-6'),
+	).toStrictEqual({kind: 'unreadable', error});
+});
