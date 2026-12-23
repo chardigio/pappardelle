@@ -118,6 +118,39 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 	return {kind: 'call', input: permission.command};
 }
 
+// More breaks than this that may be wraps make too many readings to check.
+const MAX_UNCERTAIN_BREAKS = 6;
+/** At most what the margins around a command take from the pane's width. */
+const MARGINS = 8;
+
+/**
+ * Every command the lines on screen may be. An agent wraps a line where the
+ * next word, or the next piece of one, didn't fit, with nothing to show it. So
+ * a break is one the command has unless the word after it could have run past
+ * the room for a line, which is no less than its longest line takes; then it
+ * may also stand for a space, or for nothing. Null when there are too many to
+ * check.
+ */
+export function screenReadings(permission: PermissionPrompt): string[] | null {
+	const lines = permission.command.split('\n');
+	const ends = (permission.drawn ?? lines).map(line => Bun.stringWidth(line));
+	const room = Math.max(...ends, (permission.width ?? 0) - MARGINS);
+	let readings = [lines[0]!];
+	let uncertain = 0;
+	for (const [index, line] of lines.slice(1).entries()) {
+		const word = Bun.stringWidth(/^\s*\S*/.exec(line)![0]);
+		// A wide character that doesn't fit leaves a column empty.
+		const mayWrap = line !== '' && ends[index]! + 1 + word >= room;
+		if (mayWrap && ++uncertain > MAX_UNCERTAIN_BREAKS) return null;
+		const gaps = mayWrap ? ['\n', ' ', ''] : ['\n'];
+		readings = readings.flatMap(reading =>
+			gaps.map(gap => reading + gap + (gap === '' ? line.trimStart() : line)),
+		);
+	}
+
+	return readings;
+}
+
 function screenQuestions(question: QuestionDialog): AskedQuestion[] {
 	if (onReviewStep(question.options)) return [];
 	return [

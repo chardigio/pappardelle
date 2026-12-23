@@ -20,6 +20,7 @@ import {checkApproval, placeOf, type ApprovalPolicy} from './approve-policy.ts';
 import {holdFor, type HeldPrompt, type Hold} from './holds.ts';
 import {
 	screenAction,
+	screenReadings,
 	unwrapped,
 	type ApprovalAction,
 } from './pending-prompt.ts';
@@ -463,6 +464,19 @@ export async function decideAnswer(
 		case 'command': {
 			for (const command of [action.joined, action.command]) {
 				if (command === null) continue;
+				const verdict = await checkApproval(command, policy, {
+					startDir: action.cwd,
+				});
+				if (verdict.kind === 'hold') return hold(verdict.reason);
+			}
+
+			if (structured) break;
+			const readings = screenReadings(permission);
+			if (!readings)
+				return hold(
+					"it wraps on screen, and its wraps can't be told from its line breaks",
+				);
+			for (const command of readings) {
 				const verdict = await checkApproval(command, policy, {
 					startDir: action.cwd,
 				});
