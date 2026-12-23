@@ -288,10 +288,11 @@ export class PartnerReconciler {
 			agent?.initialization_command !== was.initialization_command;
 		const launchKey = (config: PappardelleConfig) =>
 			partnerLaunchKey(config, this.deps.repoName, name, this.deps.home);
+		// Where what it runs on isn't known, only a viewer restarts: that
+		// interrupts no turn.
 		const newLaunch =
 			ran !== undefined &&
-			was !== undefined &&
-			launchKey(ran) !== launchKey(next);
+			(was ? launchKey(ran) !== launchKey(next) : Boolean(agent?.attach));
 		if (!this.unclosed.has(name) && !newFirstPrompt && !newLaunch) {
 			if (added && !agent?.attach) {
 				if (ran) {

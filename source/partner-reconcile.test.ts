@@ -599,6 +599,15 @@ test('a partner held since before the TUI started is started when added back if 
 	}
 });
 
+test('an attach partner held since before the TUI started is shown on the session it is added back with', async () => {
+	const k = await heldKitchen(withAgents({}));
+	await k.reconciler.reconcile(withAgents({}));
+	await k.reconciler.reconcile(
+		withAgents({bot: {attach: {socket: 'bot', session: 'new'}}}),
+	);
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
+});
+
 test('a held partner whose close failed partway is started when it is added back unchanged', async () => {
 	const k = await heldKitchen();
 	await k.reconciler.reconcile(withAgents({}));
