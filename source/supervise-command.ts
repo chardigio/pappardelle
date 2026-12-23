@@ -2948,7 +2948,7 @@ function messageProblem(
 				}
 
 				case 'unconfirmed': {
-					return `Not confirmed: the message was pasted into ${key} but not seen in its input box, so it may still be there. Check \`pappardelle screen ${key}\` before sending again`;
+					return `Not confirmed: the message was pasted into ${key}, but not seen to go through, so it may still be in its input box. Check \`pappardelle screen ${key}\` before sending again`;
 				}
 
 				case 'failed':

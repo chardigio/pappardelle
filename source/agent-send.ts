@@ -55,11 +55,11 @@ export type AgentSendResult =
 	| 'unsubmitted'
 	/**
 	 * The text was pasted but never seen in the input box, say because a dialog
-	 * took its place, or a key after the paste failed. It may be in the box, so
-	 * sending it again could deliver it twice.
+	 * took its place, or a call after or during the paste failed. It may be in
+	 * the box, so sending it again could deliver it twice.
 	 */
 	| 'unconfirmed'
-	/** The text did not go in. */
+	/** Nothing shows that the text went in. */
 	| 'failed';
 
 /** What a send came to: nothing was typed when the runtime was unavailable. */
@@ -70,6 +70,15 @@ export type SendResultName = AgentSendResult | 'unavailable';
 
 export function resultName(result: SendResult): SendResultName {
 	return typeof result === 'string' ? result : result.kind;
+}
+
+/** Whether the text is in the agent or may be, so it must not be sent again. */
+export function mayHaveGoneIn(
+	result: SendResultName,
+): result is 'sent' | 'unsubmitted' | 'unconfirmed' {
+	return (
+		result === 'sent' || result === 'unsubmitted' || result === 'unconfirmed'
+	);
 }
 
 /** What a key press came to. `unsupported`: nothing was typed. */
@@ -95,8 +104,8 @@ export type KeyPressResult =
 // rounds per press keeps a margin. Presses also can't pile up: Claude 2.1.357
 // takes every key while at most 6 presses (96 bytes) wait for it, and from 7 on
 // drops some, which left long drafts half cleared (pappardelle-r10m.5). So a
-// box that can be read gets its next press once the last one shows in it, and
-// only one that can't gets a fixed number of rounds.
+// box that can be read gets its next press once the last one shows in it, or
+// after 0.25 s, and only one that can't gets a fixed number of rounds.
 export const CLEAR_COMPOSER_ROUNDS = 200;
 export const CLEAR_COMPOSER_ROUNDS_PER_CALL = 4;
 const clearChunk = (keys: readonly AgentKey[]) =>
@@ -120,7 +129,7 @@ const CLEAR_COMPOSER_CALLS =
 // A send reads the agent's screen every 50 ms. Clearing a draft takes Claude
 // about 0.1 s for 4 lines, and a Codex session that has taken no prompt yet
 // works through the clear keys at about 100 a second (pappardelle-hrdr), so a
-// box has up to 12 s to read empty. A press that changed nothing in 0.5 s is
+// box has up to 12 s to read empty. A press that changed nothing in 0.25 s is
 // repeated: rows that all read the same hide that some of them went. An agy box
 // that stays the same for 2 s is in vim normal mode, which ignores the clear
 // keys. A paste into an empty box showed within 100 ms; 3 s is margin. Then up
@@ -128,8 +137,9 @@ const CLEAR_COMPOSER_CALLS =
 // reads, a send's hold on the send lock stays under the tmux runtime's lease.
 const SCREEN_POLL_MS = 50;
 const CLEARED_POLLS = 240;
-const CLEAR_AGAIN_POLLS = 10;
-const AGY_NORMAL_MODE_POLLS = 40;
+const CLEAR_AGAIN_POLLS = 5;
+// A multiple of the above, so the `i` goes in with a press.
+const AGY_NORMAL_MODE_POLLS = 8 * CLEAR_AGAIN_POLLS;
 const PASTE_SHOWN_POLLS = 60;
 const ENTER_TAKEN_POLLS = 40;
 // Claude's SessionStart hook, which a caller may have waited for, runs some
@@ -230,9 +240,9 @@ const emptied = (screen: AgentScreen) =>
 
 /**
  * Clear an input box that can be read until it reads empty. In Claude and
- * OpenCode, that also leaves shell mode. Each press waits until the box reads
- * the same twice after the last one, so presses never pile up in the agent,
- * and none goes to a dialog that takes the box's place.
+ * OpenCode, that also leaves shell mode. A press waits for the last one to show
+ * in the box, so they don't pile up in the agent, and none goes to a dialog that
+ * takes the box's place.
  */
 async function clearComposer(
 	agent: Agent,
@@ -248,7 +258,13 @@ async function clearComposer(
 		if (poll > 0) await agent.sleep(SCREEN_POLL_MS);
 		const screen = await readScreen(agent);
 		if (typeof screen?.composer !== 'string' || showsPrompt(screen)) continue;
-		if (emptied(screen)) return 'cleared';
+		if (emptied(screen)) {
+			// Blank rows read as empty; one more press takes any the draft began with.
+			return !force || (await pressed(agent, clearKeys(before)))
+				? 'cleared'
+				: 'failed';
+		}
+
 		if (!force && draftIn(screen) !== null) return 'draft';
 		const now = reading(screen);
 		unchanged = now === previous ? unchanged + 1 : 0;
@@ -293,7 +309,13 @@ async function pasteAndSubmit(
 		if (cleared !== 'cleared') return cleared;
 	}
 
-	if (!(await paste(text))) return 'failed';
+	if (!(await paste(text))) {
+		// Rex pastes a long text in pieces, and a call can time out after it typed.
+		// The box was empty, so what it holds now is the text.
+		const left = watched ? await readScreen(agent) : null;
+		return left?.composer ? 'unconfirmed' : 'failed';
+	}
+
 	// The text went in, so from here on no outcome may read as if it hadn't.
 	const enter = async () => pressed(agent, [named('Enter')]);
 	if (!watched) return (await enter()) ? 'sent' : 'unconfirmed';

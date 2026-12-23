@@ -3,7 +3,7 @@
 // when it sits idle. An OS user timer runs `pappardelle schedule fire ID` for
 // each job.
 
-import type {SendResultName} from './agent-send.ts';
+import {mayHaveGoneIn, type SendResultName} from './agent-send.ts';
 import {
 	isEndedAgentState,
 	type AgentStateRead,
@@ -49,7 +49,7 @@ export type FireResult =
 	| 'skipped_draft'
 	/** The message is in the agent's input box but did not submit. */
 	| 'unsubmitted'
-	/** The message was pasted but not seen in the agent's input box. */
+	/** The message was pasted but may not have reached the agent's input box. */
 	| 'unconfirmed'
 	| 'exited'
 	| 'no_session'
@@ -135,15 +135,6 @@ export function isDismissableDialog(report: AgentStateReport): boolean {
 	);
 }
 
-/** Whether the text went into the agent, submitted or not, as far as is known. */
-function wentIn(
-	outcome: SendOutcome,
-): outcome is 'sent' | 'unsubmitted' | 'unconfirmed' {
-	return (
-		outcome === 'sent' || outcome === 'unsubmitted' || outcome === 'unconfirmed'
-	);
-}
-
 async function sendNext(
 	job: Job,
 	text: string,
@@ -156,8 +147,8 @@ async function sendNext(
 
 	const queued = deps.store.queued(job.key);
 	const outcome = await deps.send(job.key, queued ?? text);
-	// Only once it went in, so a refused send keeps it for the next try.
-	if (wentIn(outcome) && queued !== null) {
+	// Only once it may have gone in, so a refused send keeps it for the next try.
+	if (mayHaveGoneIn(outcome) && queued !== null) {
 		await deps.store.clearQueued(job.key);
 	}
 
@@ -226,7 +217,7 @@ async function fireOneShot(
 	const outcome = await sendNext(job, job.message, report, deps);
 	// Text left in the agent's box is not sent again: a retry would find its own
 	// text there as a draft, or deliver it twice once a person submits it.
-	if (wentIn(outcome)) {
+	if (mayHaveGoneIn(outcome)) {
 		await finish(job, deps);
 		return outcome;
 	}
@@ -246,7 +237,7 @@ async function fireOneShot(
 }
 
 function nudgeResult(outcome: SendOutcome): FireResult {
-	if (wentIn(outcome) || outcome === 'unavailable') return outcome;
+	if (mayHaveGoneIn(outcome) || outcome === 'unavailable') return outcome;
 	return outcome === 'draft' ? 'skipped_draft' : 'waiting';
 }
 

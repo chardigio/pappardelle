@@ -478,6 +478,31 @@ test.each([
 	},
 );
 
+test('a forced send leaves none of the blank rows a draft began with', async () => {
+	const {runner, rows} = claudeWithDraft(['', '', '', 'foo', 'bar']);
+	expect(
+		await sendToSpaceAgent('STA-1', '/compact', {
+			runner,
+			lockDir,
+			sleep,
+			force: true,
+		}),
+	).toBe('sent');
+	expect(rows).toStrictEqual([]);
+});
+
+test('a paste that fails with text in the box is unconfirmed', async () => {
+	const {runner} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		failOn: args => args[0] === 'paste-buffer',
+		screen: ({pasted}) =>
+			agentScreenFixture(pasted ? 'claude-357-draft-scrolled' : 'codex-sent'),
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'unconfirmed',
+	);
+});
+
 test('no clearing key goes to a dialog that replaces the box while a forced send clears it', async () => {
 	const {runner, calls} = makeRunner({
 		sessions: ['agent-r-STA-1'],

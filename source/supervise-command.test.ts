@@ -390,7 +390,9 @@ test('a hold whose message was not seen in the box says to check for it first', 
 	const h = await harness([permission('doctl account get')]);
 	h.sendGets('unconfirmed');
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
-	expect(h.out[0]!).toMatch(/may still be there\. Check it with space_screen/);
+	expect(h.out[0]!).toMatch(
+		/may still be in its input box\. Check it with space_screen/,
+	);
 	expect(h.out[0]!).not.toMatch(/didn't reach/);
 });
 

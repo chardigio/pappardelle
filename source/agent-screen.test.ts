@@ -1665,7 +1665,7 @@ test('OpenCode reads its boxed input: the grey placeholder and an empty box are 
 	expect(draftIn(screen('opencode-draft'))).toBe('half typed draft');
 	expect(draftIn(screen('opencode-placeholder'))).toBe(null);
 	// Scrolled to blank rows, the draft is off the screen but still there.
-	expect(draftIn(screen('opencode-draft-scrolled-blank'))).not.toBeNull();
+	expect(draftIn(screen('opencode-draft-scrolled-blank'))).toBe('…');
 	expect(screen('opencode-idle').shellMode).toBe(false);
 	expect(screen('opencode-shell')).toMatchObject({
 		composer: '',

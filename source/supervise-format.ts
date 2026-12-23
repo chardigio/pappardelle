@@ -342,7 +342,7 @@ export function holdDelivery(
 		];
 	if (sent === 'unconfirmed')
 		return [
-			`The message was pasted into ${key} but not seen in its input box, so it may still be there. Check it with space_screen before sending it with space_send:`,
+			`The message was pasted into ${key}, but not seen to go through, so it may still be in its input box. Check it with space_screen before sending it with space_send:`,
 			message,
 		];
 	return [

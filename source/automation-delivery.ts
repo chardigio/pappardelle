@@ -7,6 +7,7 @@
 import {Buffer} from 'node:buffer';
 import type {AgentStateRead} from './agent-state.ts';
 import type {AutomationOutput} from './automation-runner.ts';
+import {mayHaveGoneIn} from './agent-send.ts';
 import type {SendOutcome} from './schedule.ts';
 import {
 	deliverable,
@@ -319,11 +320,7 @@ export class AutomationDelivery {
 			case 'refused': {
 				this.putBack(partner, queue, batch);
 				// What may now sit in the input box is ours to type over next time.
-				if (
-					outcome.reason === 'unsubmitted' ||
-					outcome.reason === 'unconfirmed' ||
-					outcome.reason === 'failed'
-				)
+				if (mayHaveGoneIn(outcome.reason) || outcome.reason === 'failed')
 					queue.unsent = body;
 				this.record(queue, {
 					key: partner,
