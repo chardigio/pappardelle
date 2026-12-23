@@ -41,6 +41,7 @@ import {
 	holdPlan,
 	keysShown,
 	matchesSubagentManage,
+	noteOpenMessage,
 	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
@@ -1389,6 +1390,11 @@ async function holdPrompt(
 		return 1;
 	}
 
+	if (now.permission?.noteOpen) {
+		deps.err(noteOpenMessage(key));
+		return POLICY_REFUSED_EXIT;
+	}
+
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
 	const keys = (permission && deny && optionKeys(permission, deny.number)) ?? [
@@ -2109,6 +2115,11 @@ async function answerSpace(
 			return 1;
 		}
 
+		if (judged.permission?.noteOpen) {
+			deps.err(noteOpenMessage(key));
+			return POLICY_REFUSED_EXIT;
+		}
+
 		allowed = verdict.reason ?? '';
 		entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
 	} else {
@@ -2122,8 +2133,13 @@ async function answerSpace(
 			return 1;
 		}
 
-		// promptShown excludes `selected`, so recheck the cursor on plan
-		// approvals in case it moved onto the feedback row before pressing.
+		// promptShown excludes `selected`, so recheck the cursor in case it moved
+		// back into a note, or on a plan approval onto the feedback row.
+		if (current.permission?.noteOpen && command.options[0] !== undefined) {
+			deps.err(noteOpenMessage(key));
+			return POLICY_REFUSED_EXIT;
+		}
+
 		if (
 			current.permission?.kind === 'plan_approval' &&
 			!command.force &&

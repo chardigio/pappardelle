@@ -51,6 +51,11 @@ export type PermissionPrompt = {
 	/** Plan file path shown in ExitPlanMode's `ctrl+g to edit` footer. */
 	planPath?: string;
 	/**
+	 * The cursor is in a note after Claude's Yes or No, opened with Tab. A digit
+	 * is typed into it instead of choosing an option.
+	 */
+	noteOpen?: true;
+	/**
 	 * The prompt is taller than the agent's screen and its top is cut off (or
 	 * agy hid lines inside the command block): the full call cannot be read.
 	 */
@@ -196,7 +201,16 @@ const RULE = /^\s*[─━]{8,}\s*$/;
 // `──────── pappardelle-061n ─`.
 const INPUT_RULE = /^\s*[─━]{8,}/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
-const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) /;
+// Below 25 columns the first line of a question ends at `to`.
+const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to)(?:\s|$)/;
+/** What a file prompt asks, up to the file's name. */
+export const FILE_QUESTION =
+	/^Do you want to (?:create|make this edit to|overwrite) /;
+// The rule under a prompt in a named session. A narrow pane leaves it a few
+// dashes: `─────── qa-named-space ─`.
+const SESSION_RULE = /^─+(?: .+ ─)?\s*$/;
+// Codex's highlighted option, the one row of a prompt drawn at the left edge.
+const CODEX_SELECTED = /^›\s*\d+\.\s/;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
 // Claude 2.1.341 heads ExitPlanMode with `Ready to code?` over the plan, and
 // asks `Would you like to proceed?` under the rule below it.
@@ -1215,13 +1229,13 @@ function wrapGap(
 	return '';
 }
 
+// The longest a permission question wraps, in the narrowest pane Claude draws.
+const PROMPT_QUESTION_LINES = 3;
+
 /**
  * Claude's permission question, which a narrow pane wraps before its `?`
  * (`Do you want to make this edit to` over `README.md?`).
  */
-// The longest a permission question wraps, in the narrowest pane Claude draws.
-const PROMPT_QUESTION_LINES = 3;
-
 function promptQuestion(
 	lines: readonly string[],
 	width: number | undefined,
@@ -1252,6 +1266,52 @@ function promptQuestion(
 	return null;
 }
 
+/**
+ * Whether the prompt whose options start at `from` is the one on screen. It
+ * is indented, with nothing under it but the session's rule. One quoted in the
+ * transcript has a message, the input box or another dialog under it, at the
+ * left edge or in OpenCode's gutter.
+ */
+function isOnScreen(lines: readonly string[], from: number): boolean {
+	const below = lines.slice(from).filter(line => line.trim() !== '');
+	const edge = below.findIndex(
+		line =>
+			OPENCODE_GUTTER.test(line) ||
+			(/^\S/.test(line) && !CODEX_SELECTED.test(line)),
+	);
+	return (
+		edge === -1 ||
+		(edge === below.length - 1 && SESSION_RULE.test(below[edge]!))
+	);
+}
+
+/**
+ * Tab on the Yes or No of a tool or file prompt opens a note after it (`Yes,
+ * and tell Claude what to do next` until the chef types), which the row keeps
+ * once the cursor leaves. A Yes with a note still approves only this call.
+ * Other prompts have such rows of their own, like Fetch's `No, and tell Claude
+ * what to do differently`.
+ */
+function readNotes(
+	question: string,
+	options: PromptOption[],
+): Pick<PermissionPrompt, 'options' | 'noteOpen'> {
+	if (question !== 'Do you want to proceed?' && !FILE_QUESTION.test(question))
+		return {options};
+	const hasNote = ({number, label}: PromptOption) =>
+		label.startsWith(number === 1 ? 'Yes, ' : 'No, ');
+	return {
+		options: options.map(option =>
+			option.number === 1 && hasNote(option)
+				? {...option, kind: 'approve_once'}
+				: option,
+		),
+		...(options.some(option => option.selected && hasNote(option))
+			? {noteOpen: true}
+			: {}),
+	};
+}
+
 function parsePermission(
 	lines: string[],
 	raw: string[],
@@ -1266,7 +1326,7 @@ function parsePermission(
 	if (planApproval) return planApproval;
 	const width = paneWidth(lines);
 	const prompt = promptQuestion(lines, width);
-	if (!prompt) return null;
+	if (!prompt || !isOnScreen(lines, prompt.end + 1)) return null;
 	const {at: questionAt, question} = prompt;
 	const options = readOptions(lines, prompt.end + 1, {
 		joinWrapped: true,
@@ -1312,7 +1372,7 @@ function parsePermission(
 				{boxed: true},
 			),
 			question,
-			options,
+			...readNotes(question, options),
 			choose: 'digit',
 			cutOff: true,
 		};
@@ -1331,7 +1391,7 @@ function parsePermission(
 			? text(body.slice(boxStart + 1, boxEnd), {boxed: true})
 			: text(body.slice(headerAt + 1)),
 		question,
-		options,
+		...readNotes(question, options),
 		choose: 'digit',
 		cutOff: false,
 	};

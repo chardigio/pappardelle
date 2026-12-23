@@ -28,6 +28,10 @@ import type {ActionEntry} from './supervise-log.ts';
 
 export const POLICY_REFUSED_EXIT = 3;
 
+/** Why no option is chosen on a prompt whose `noteOpen` is set. */
+export const noteOpenMessage = (key: string) =>
+	`A note is open on ${key}'s prompt, and a number would be typed into it; nothing was pressed. The chef can finish or close it in the pane`;
+
 /** A call the rules can't place, for the model check. */
 export type CheckRequest = {
 	tool: string;
@@ -314,6 +318,13 @@ export async function decideAnswer(
 	}
 
 	const entry = {...base, sent: `${option.number}. ${option.label}`};
+	if (permission.noteOpen)
+		return {
+			kind: 'error',
+			exit: POLICY_REFUSED_EXIT,
+			message: noteOpenMessage(key),
+			entry: {...entry, verdict: 'refused: a note is open'},
+		};
 	const keys = optionKeys(permission, chosen);
 	if (!keys) {
 		return {
