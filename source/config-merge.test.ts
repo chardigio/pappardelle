@@ -1572,6 +1572,18 @@ test('a wrong required setting is labelled with its file, though leaving it out 
 	).toStrictEqual(['.pappardelle.yml: version: must be 1']);
 });
 
+test('a setting wrong in two files is labelled with the one in effect', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': 'default_emoji: 1\n',
+			'project/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': 'default_emoji: 1\n',
+		}),
+	).toStrictEqual([
+		'.pappardelle.local.yml: default_emoji: must be a string when specified',
+	]);
+});
+
 test('a bad value shadowed by a good one in a higher file is no error', async () => {
 	expect(
 		await schemaErrors({

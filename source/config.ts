@@ -817,12 +817,13 @@ function checkedMerge(
  * Name the file an error comes from: the one file whose absence from the
  * merge makes the error go away, when that file's value is also the one the
  * merged config holds at the error's key, or at the nearest key around it
- * when the key itself is missing (a jira tracker with no base_url). An error
- * that no single file explains, like a duplicate spread over two files, one
- * whose wording depends on another file (a keybinding's index), or one that
- * only goes away because a file holds what the key is checked against (the
- * profiles a default_profile names), names no file. A single-file config's
- * errors are all about that file.
+ * when the key itself is missing (a jira tracker with no base_url). A value
+ * that is as wrong without the file that sets it, set wrong in two files or
+ * required, is that file's too. An error that no single file explains, like a
+ * duplicate spread over two files, one whose wording depends on another file
+ * (a keybinding's index), or one that only goes away because a file holds
+ * what the key is checked against (the profiles a default_profile names),
+ * names no file. A single-file config's errors are all about that file.
  */
 function withFiles(
 	errors: ConfigError[],
@@ -843,7 +844,6 @@ function withFiles(
 	const merged = mergeCopies();
 	const errorsWithout = layers.map(({label}) => ({
 		label,
-		rest: mergeCopies(label),
 		errors: new Set(
 			configErrors(mergeCopies(label), checks).map(error =>
 				configErrorText(error),
@@ -855,14 +855,9 @@ function withFiles(
 		layers.filter(({layer}) => layer?.['keybindings'] !== undefined).length > 1;
 	return errors.map(error => {
 		const text = configErrorText(error);
-		// A wrong value and a missing key can read the same ("version: must be 1").
-		const sources = errorsWithout.filter(
-			({rest, errors}) =>
-				!errors.has(text) ||
-				(hasKeyPath(merged, error.path) && !hasKeyPath(rest, error.path)),
-		);
+		const sources = errorsWithout.filter(({errors}) => !errors.has(text));
 		if (
-			sources.length !== 1 ||
+			sources.length > 1 ||
 			(keybindingsReindexed &&
 				error.path[0] === 'keybindings' &&
 				error.path.length > 1)
@@ -871,10 +866,21 @@ function withFiles(
 		const keys = existingKeys(merged, error.path);
 		if (keys.length === 0) return error;
 		const winner = layers.findLast(({layer}) => hasKeyPath(layer, keys));
-		return winner?.label === sources[0]!.label
-			? {...error, file: winner.label}
-			: error;
+		const isExplained =
+			sources.length === 1
+				? winner?.label === sources[0]!.label
+				: isSetWhole(merged, error.path);
+		return isExplained ? {...error, file: winner?.label} : error;
 	});
+}
+
+/** Whether `path` holds a value the last file to set it gave whole, not a map merged from several. */
+function isSetWhole(config: unknown, path: KeyPath): boolean {
+	const value = valueAt(config, path);
+	return (
+		value !== undefined &&
+		(value === null || typeof value !== 'object' || Array.isArray(value))
+	);
 }
 
 /** The start of `path` that `config` holds. */
@@ -885,15 +891,19 @@ function existingKeys(config: unknown, path: KeyPath): KeyPath {
 	return missing === -1 ? path : path.slice(0, missing);
 }
 
-function hasKeyPath(value: unknown, keys: KeyPath): boolean {
-	let node = value;
+function hasKeyPath(config: unknown, keys: KeyPath): boolean {
+	return valueAt(config, keys) !== undefined;
+}
+
+function valueAt(config: unknown, keys: KeyPath): unknown {
+	let node = config;
 	for (const key of keys) {
 		if (!node || typeof node !== 'object' || !Object.hasOwn(node, key))
-			return false;
+			return undefined;
 		node = (node as Record<string, unknown>)[key];
 	}
 
-	return true;
+	return node;
 }
 
 /** The agent_profiles of raw layers, merged as the config merges them. */
