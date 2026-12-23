@@ -48,7 +48,10 @@ export function brokenConfigName(errors: readonly ConfigError[]): string {
 
 /** Each error for text that names the broken file, if there is one, so they don't repeat it. */
 function errorTexts(errors: readonly ConfigError[]): string[] {
-	return errors.map(brokenFile(errors) ? errorText : configErrorText);
+	const isFileNamed = brokenFile(errors) !== undefined;
+	return errors.map(error =>
+		isFileNamed ? errorText(error) : configErrorText(error),
+	);
 }
 
 export function formatConfigErrors(errors: readonly ConfigError[]): string {
