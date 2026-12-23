@@ -21,7 +21,8 @@ const quits = new WeakMap<CliRenderer, Promise<void>>();
  * first, and the clear has to go out before the layout closes: that can kill
  * the session that owns this pty. The renderer resets the terminal next, for
  * the same reason, and finishes that only after `destroy` returns. Quitting
- * runs once however many ways it is asked for.
+ * runs once however many ways it is asked for, and what fails on the way is
+ * logged: a terminal that is gone still leaves a layout to close.
  */
 export async function quitTui(
 	renderer: CliRenderer,
@@ -33,7 +34,13 @@ export async function quitTui(
 	if (running) return running;
 	const quit = (async () => {
 		if (statusReporter.clear())
-			await raceTimeout(rendererOutput(renderer)?.idle(), QUIT_REPORT_DRAIN_MS);
+			await raceTimeout(
+				// Fails with the error `closed` gives below.
+				rendererOutput(renderer)
+					?.idle()
+					.catch(() => undefined),
+				QUIT_REPORT_DRAIN_MS,
+			);
 		if (!renderer.isDestroyed) renderer.destroy();
 		await renderer.closed.catch((error: unknown) => {
 			log.warn(
@@ -42,11 +49,18 @@ export async function quitTui(
 			);
 		});
 		if (!layout) return;
-		const closed = await raceTimeout(layout.close(), closeTimeoutMs);
-		if (closed === TIMED_OUT)
-			log.warn(`The layout did not close within ${closeTimeoutMs} ms`);
-		else if (closed.kind !== 'done')
-			log.warn(`Failed to close the layout: ${closed.reason}`);
+		try {
+			const closed = await raceTimeout(layout.close(), closeTimeoutMs);
+			if (closed === TIMED_OUT)
+				log.warn(`The layout did not close within ${closeTimeoutMs} ms`);
+			else if (closed.kind !== 'done')
+				log.warn(`Failed to close the layout: ${closed.reason}`);
+		} catch (error) {
+			log.warn(
+				'Failed to close the layout',
+				error instanceof Error ? error : undefined,
+			);
+		}
 	})();
 	quits.set(renderer, quit);
 	return quit;
@@ -54,14 +68,15 @@ export async function quitTui(
 
 /**
  * Resolves once the renderer has closed and, when that was a quit, the
- * layout has closed too: exiting earlier would leave viewers behind.
+ * layout has closed too: exiting earlier would leave viewers behind. Rejects
+ * when the renderer failed with nothing quitting.
  */
 export async function tuiClosed(renderer: CliRenderer): Promise<void> {
-	await renderer.closed;
-	await quits.get(renderer)?.catch((error: unknown) => {
-		log.warn(
-			'Failed to close the layout',
-			error instanceof Error ? error : undefined,
-		);
-	});
+	try {
+		await renderer.closed;
+	} catch (error) {
+		if (!quits.has(renderer)) throw error;
+	}
+
+	await quits.get(renderer);
 }
