@@ -171,7 +171,8 @@ try {
 	await untilRestarted('bot', bot, 'the edit is applied once they can be read');
 	console.log('PASS actual App: an edit waits until the partners can be read');
 
-	const ops = await start('ops', 'sh');
+	// Not sh, which macOS lists as bash.
+	const ops = await start('ops', 'bash');
 	writeConfig({bot: 'two', ops: 'two'});
 	await services.config.refresh();
 	await untilRestarted('ops', ops, 'the partner still launching is restarted');
