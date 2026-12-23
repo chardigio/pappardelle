@@ -33,11 +33,11 @@ import {parseAgentScreen} from '../source/agent-screen.ts';
 import {agyPrompts} from '../source/agy-prompts.ts';
 import {fileCallsDao, PENDING_CALLS_DIR} from '../source/pending-calls.ts';
 import type {PendingPrompt} from '../source/pending-prompt.ts';
-import {findAgy} from './agy-binary.ts';
+import {installedAgent} from './installed-agent.ts';
 
 assert.ok(process.argv.includes('--live'), 'Pass --live to run a real agy');
 
-const binary = findAgy();
+const binary = process.env['PAPPARDELLE_AGY_BIN'] ?? installedAgent('agy');
 assert.ok(binary, 'agy is not installed');
 const hook = path.resolve('plugins/pappardelle/hooks/record-pending-call.py');
 const root = realpathSync(mkdtempSync('/tmp/prompts-ag-'));

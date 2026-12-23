@@ -1,6 +1,6 @@
-// Canary for agy's message inbox, whose files `agyInboxChannel` writes. The
-// format is agy's own and undocumented, so this fails when an agy release
-// reads or writes the inbox differently.
+// Checks the format of agy's message inbox, whose files `agyInboxChannel`
+// writes. The format is agy's own and undocumented, so this fails when an agy
+// release reads or writes the inbox differently.
 //
 //   bun integration-tests/verify-inbox-agy.ts
 //
@@ -32,7 +32,7 @@ import {
 } from '../source/subprocess.ts';
 import {makeThrowawayHome} from '../test/helpers/env.ts';
 import {reportOf} from '../test/helpers/relay-screens.ts';
-import {findAgy} from './agy-binary.ts';
+import {installedAgent} from './installed-agent.ts';
 
 type ReplyPart =
 	| {text: string}
@@ -168,9 +168,9 @@ async function checkTurn(
 	const delivery = await agyInboxChannel({
 		brainDir,
 		conversationId,
-		sender: 'canary',
+		sender: 'check',
 		newId: () => dropped.id,
-	}).deliver(dropped.text, reportOf('canary', '', 'working'));
+	}).deliver(dropped.text, reportOf('check', '', 'working'));
 	assert.deepEqual(delivery, {kind: 'delivered'});
 
 	// agy reads its inbox before it ends the turn.
@@ -188,9 +188,11 @@ async function checkTurn(
 			args: {Recipient: conversationId, Message: sent},
 		},
 	});
+	let answers = '';
 	for (;;) {
 		const call = await calls.read();
 		if (call.done) break;
+		answers += call.value.contents;
 		call.value.reply({text: 'Done.'});
 	}
 
@@ -205,9 +207,13 @@ async function checkTurn(
 
 	const known = new Set([`${dropped.id}.json`, 'read.json', 'undelivered']);
 	const added = readdirSync(messages).filter(name => !known.has(name));
-	assert.equal(added.length, 1, `agy's own message is not one file: ${added}`);
+	assert.equal(
+		added.length,
+		1,
+		`agy's own message is not one file: ${added}\nagy after send_message: ${answers}`,
+	);
 	const sentId = path.basename(added[0]!, '.json');
-	// Which tool call sent it, which the channel has none of.
+	// `sourceMetadata` names the tool call that sent it. The channel has none.
 	const {sourceMetadata: _, ...written} = readMessage(sentId);
 	const ours = readMessage(dropped.id);
 	assert.deepEqual(
@@ -229,7 +235,7 @@ async function checkTurn(
 	);
 }
 
-const agy = findAgy();
+const agy = process.env['PAPPARDELLE_AGY_BIN'] ?? installedAgent('agy');
 if (agy) {
 	const home = makeThrowawayHome();
 	try {
