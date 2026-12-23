@@ -3,7 +3,7 @@ import {test, expect} from 'bun:test';
 import {until} from '../../test/helpers/wait.ts';
 import {openConfig} from '../config-repository.ts';
 import {memoryConfigSource} from '../../test/helpers/memory-config-source.ts';
-import {closeShownPopups} from './host.ts';
+import {closePopupLayer} from './layer.ts';
 import {presentPopup} from './present.tsx';
 import type {PopupActions, PopupSpec} from './spec.ts';
 import type {PopupTerminal} from './terminal.ts';
@@ -188,7 +188,7 @@ agent_profiles:
 	expect(titles).toStrictEqual(['Agent profile']);
 	expect(services.popups.shown.size).toBe(1);
 
-	closeShownPopups(services.popups);
+	closePopupLayer(services.popups);
 	await until(() => nested.closes() === 1);
 	expect(outer.closes()).toBe(0);
 	close();
