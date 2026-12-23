@@ -1,13 +1,24 @@
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {writeFileSync} from 'node:fs';
+import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
 	depthBelow,
+	endSession,
 	parsePsListing,
 	systemProcesses,
 	parseChildForeground,
 } from './process-tree.ts';
+
+/** A directory with one command, a shell script of `body`. */
+function stubBin(name: string, body: string): string {
+	const dir = tempDir('process-tree-bin-');
+	writeFileSync(path.join(dir, name), `#!/bin/sh\n${body}\n`, {mode: 0o755});
+	return dir;
+}
 
 test('a child process is found with its parent, user, start time and directory', async () => {
 	const dir = tempDir('process-tree-');
@@ -16,7 +27,7 @@ test('a child process is found with its parent, user, start time and directory',
 	await new Promise(resolve => {
 		child.once('spawn', resolve);
 	});
-	const info = systemProcesses.processes().get(child.pid!);
+	const info = systemProcesses.processes()!.get(child.pid!);
 	expect(info).toMatchObject({
 		pid: child.pid,
 		ppid: process.pid,
@@ -24,13 +35,37 @@ test('a child process is found with its parent, user, start time and directory',
 	});
 	expect(info!.started).toMatch(/\d{2}:\d{2}:\d{2}/);
 	expect(await systemProcesses.cwd(child.pid!)).toBe(dir);
-	expect(depthBelow(systemProcesses.processes(), child.pid!, process.pid)).toBe(
-		1,
-	);
+	expect(
+		depthBelow(systemProcesses.processes()!, child.pid!, process.pid),
+	).toBe(1);
 });
 
 test('a process that is gone has no directory', async () => {
 	expect(await systemProcesses.cwd(2 ** 22 + 7)).toBeUndefined();
+});
+
+test('a listing that failed is not an empty one', () => {
+	const {PATH} = process.env;
+	teardown(() => {
+		process.env['PATH'] = PATH;
+	});
+	process.env['PATH'] = stubBin('ps', 'exit 1');
+	expect(systemProcesses.processes()).toBeUndefined();
+});
+
+test('ending a session goes on after a listing that failed', async () => {
+	const leader = spawn('sleep', ['30'], {detached: true, stdio: 'ignore'});
+	teardown(() => leader.kill('SIGKILL'));
+	const ended = once(leader, 'exit');
+	await once(leader, 'spawn');
+	let listings = 0;
+	await endSession(leader.pid!, 'SIGHUP', {
+		...systemProcesses,
+		processes: () =>
+			listings++ === 0 ? undefined : systemProcesses.processes(),
+	});
+	const [, signal] = (await ended) as [number | null, NodeJS.Signals | null];
+	expect(signal).toBe('SIGHUP');
 });
 
 test('ps lines parse with the start time kept whole', () => {

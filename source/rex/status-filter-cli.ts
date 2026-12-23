@@ -11,7 +11,13 @@ import {
 	type ProgramStatusSnapshot,
 } from '../program-status-monitor.ts';
 import {systemProcesses} from '../process-tree.ts';
-import {loadPty, PtyProcess, setTerminalModes, windowSize} from '../pty.ts';
+import {
+	loadPty,
+	PtyProcess,
+	setTerminalModes,
+	windowSize,
+	writeTerminal,
+} from '../pty.ts';
 import {inheritedResumeToken} from '../resume-token/register.ts';
 import {readStateSettings} from '../state-env.ts';
 import {StatusClient} from '../status-client.ts';
@@ -117,7 +123,7 @@ async function filterStatus(): Promise<void> {
 	const program = new PtyProcess(
 		command,
 		windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-		bytes => {
+		async bytes => {
 			try {
 				parser.feed(bytes);
 			} catch {
@@ -125,9 +131,7 @@ async function filterStatus(): Promise<void> {
 			}
 
 			const filtered = filter.transform(bytes);
-			if (filtered.length > 0) {
-				process.stdout.write(filtered);
-			}
+			if (filtered.length > 0) await writeTerminal(filtered);
 		},
 		{...process.env, OSC7577_TOKEN: agentToken},
 	);

@@ -3,6 +3,8 @@ import {spawnSync} from 'node:child_process';
 import {closeSync, createReadStream, writeSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {teardown} from '../test/helpers/teardown.ts';
+import {until} from '../test/helpers/wait.ts';
 import {
 	exitStatus,
 	loadPty,
@@ -109,6 +111,81 @@ test("input a program isn't reading doesn't stop its output being read", () => {
 		killSignal: 'SIGKILL',
 	});
 	expect(Number(stdout)).toBeGreaterThan(0);
+});
+
+/** Starts a program in raw mode, so its output comes as it wrote it. */
+function start(
+	script: string,
+	onData: (bytes: Buffer) => Promise<void> | void,
+) {
+	const program = new PtyProcess(
+		['/bin/sh', '-c', `stty raw -echo; ${script}`],
+		size,
+		onData,
+	);
+	teardown(async () => {
+		await program.kill('SIGKILL');
+		await program.close();
+	});
+	return program;
+}
+
+test('a program that exits leaves none of its output behind, however slowly it is taken', async () => {
+	let output = '';
+	const take = (bytes: Buffer) => {
+		output += bytes.toString();
+	};
+
+	// A write to a terminal blocks this process, one to a pipe is waited for.
+	const terminals: Array<(bytes: Buffer) => Promise<void> | void> = [
+		bytes => {
+			Bun.sleepSync(60);
+			take(bytes);
+		},
+		async bytes => {
+			await delay(60);
+			take(bytes);
+		},
+	];
+	for (const terminal of terminals) {
+		output = '';
+		const program = start(
+			"head -c 60000 /dev/zero | tr '\\0' x; printf END; exit 3",
+			terminal,
+		);
+		expect(await program.exited).toBe(3);
+		expect(output).toHaveLength(60_003);
+		expect(output.endsWith('END')).toBe(true);
+	}
+});
+
+test('something left running in the background does not hold up the exit', async () => {
+	for (const background of [
+		'while :; do echo tick; sleep 0.02; done',
+		'exec yes',
+	]) {
+		const program = start(`(${background}) & sleep 0.3; exit 3`, async () =>
+			delay(5),
+		);
+		const startedAt = performance.now();
+		expect(await program.exited).toBe(3);
+		expect(performance.now() - startedAt).toBeLessThan(5000);
+	}
+});
+
+test('no more output is read while what was read is still being taken', async () => {
+	let read = 0;
+	const taken = Promise.withResolvers<void>();
+	start('exec yes', async bytes => {
+		read += bytes.length;
+		return taken.promise;
+	});
+	await until(() => read > 0);
+	const first = read;
+	await delay(300);
+	expect(read).toBe(first);
+	taken.resolve();
+	await until(() => read > first + 1_000_000);
 });
 
 test("the pty is the program's controlling terminal, so Ctrl-C interrupts it", async () => {

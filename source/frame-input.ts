@@ -58,6 +58,14 @@ export class FrameInputRouter {
 		return held;
 	}
 
+	/**
+	 * Reading starts again after a stop, which doesn't count towards how long
+	 * a reply may stay unfinished.
+	 */
+	readAgain(now = performance.now()): void {
+		this.carriedSince = now;
+	}
+
 	route(read: Uint8Array, now = performance.now()): InputSegment[] {
 		let chunk = read;
 		if (this.held) {
