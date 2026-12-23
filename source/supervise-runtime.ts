@@ -481,14 +481,15 @@ export async function defaultSuperviseDeps(
 	};
 	const endpointOf = async (config: PappardelleConfig, key: string) => {
 		const profile = profileOf(config, key);
+		const isPartner = partnerIn(config, key).kind !== 'none';
 		// `codex queue` hands a message to the recorded thread, and Codex records
 		// the one a `/new` opened only at its first turn. A partner may hear from
 		// nobody but Pappardelle, so its messages are typed into the thread shown.
-		const typedOnly =
-			isCodexCommand(profile.command) && partnerIn(config, key).kind !== 'none';
+		const typedOnly = isCodexCommand(profile.command) && isPartner;
 		const facts = await agentFactsOf(key);
 		const cwd = facts?.cwd ?? (await worktreeOf(key)) ?? mainRoot;
-		const inMainCheckout = key === MAIN_WORKTREE_KEY || facts?.cwd === mainRoot;
+		const inMainCheckout =
+			key === MAIN_WORKTREE_KEY || (isPartner && cwd === mainRoot);
 		return agentEndpoint({
 			profile,
 			session: typedOnly
