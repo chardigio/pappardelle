@@ -1,6 +1,7 @@
 import {test, expect} from 'bun:test';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {testState} from '../test/helpers/state.ts';
+import type {AgentFacts, AgentListing} from './backend-port.ts';
 import type {PappardelleConfig} from './config.ts';
 import {
 	closedLine,
@@ -22,13 +23,23 @@ const withAgents = (
 		...extra,
 	});
 
-/** A reconciler over `daos` whose sessions are a set the test can read. */
+const RUNNING: AgentFacts = {
+	reported: null,
+	cwd: null,
+	currentCommand: 'codex',
+	exited: false,
+	startedAtMs: -LAUNCH_MS,
+	pid: null,
+};
+
+/** A reconciler over `daos` whose sessions are a map the test can read. */
 function kitchen(
 	daos: StateDaos,
 	config: PappardelleConfig | null,
 	up: string[],
 ) {
-	const sessions = new Set(up);
+	const sessions = new Map(up.map(name => [name, RUNNING]));
+	const runtime = {listed: true, kills: true};
 	const starts: string[] = [];
 	const forgot: string[] = [];
 	const lines: string[] = [];
@@ -38,13 +49,18 @@ function kitchen(
 		{
 			repoName: 'repo',
 			readStations: () => readStations(daos),
-			agentRunning: async key => sessions.has(key),
+			agents: async (): Promise<AgentListing> =>
+				runtime.listed
+					? {kind: 'agents', facts: sessions}
+					: {kind: 'unavailable', reason: 'no server'},
 			async closeSessions(key) {
+				if (!runtime.kills) return {kind: 'unavailable', reason: 'no server'};
 				sessions.delete(key);
+				return {kind: 'killed'};
 			},
 			async startSessions(key, options) {
 				starts.push(options?.relaunch ? `${key} (relaunch)` : key);
-				sessions.add(key);
+				if (!sessions.has(key)) sessions.set(key, RUNNING);
 			},
 			async forgetConversation(key) {
 				forgot.push(key);
@@ -53,7 +69,8 @@ function kitchen(
 				lines.push(line);
 			},
 			dismiss(line) {
-				lines.splice(lines.indexOf(line), 1);
+				const index = lines.indexOf(line);
+				if (index !== -1) lines.splice(index, 1);
 			},
 			added(key) {
 				added.push(key);
@@ -63,7 +80,16 @@ function kitchen(
 		},
 		config,
 	);
-	return {reconciler, sessions, starts, forgot, lines, added, clock};
+	return {
+		reconciler,
+		sessions,
+		runtime,
+		starts,
+		forgot,
+		lines,
+		added,
+		clock,
+	};
 }
 
 test('a stopped launched partner is started for its automations, an exited one relaunched', async () => {
@@ -111,7 +137,7 @@ test('a partner taken out of agents: closes', async () => {
 	const {daos} = await testState();
 	const k = kitchen(daos, withAgents({bot: {}, other: {}}), ['bot', 'other']);
 	await k.reconciler.reconcile(withAgents({other: {}}));
-	expect([...k.sessions]).toEqual(['other']);
+	expect([...k.sessions.keys()]).toEqual(['other']);
 	expect(k.lines).toEqual([]);
 });
 
@@ -122,16 +148,16 @@ test('a removed partner with an open child is held until its last child closes',
 	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
 
 	await k.reconciler.reconcile(withAgents({}));
-	expect([...k.sessions]).toEqual(['bot']);
+	expect([...k.sessions.keys()]).toEqual(['bot']);
 	expect(k.lines).toEqual([heldLine('bot')]);
 
 	await daos.registry.remove('KID-1');
 	await k.reconciler.reconcile(withAgents({}));
-	expect([...k.sessions]).toEqual(['bot']);
+	expect([...k.sessions.keys()]).toEqual(['bot']);
 
 	await daos.registry.remove('KID-2');
 	await k.reconciler.reconcile(withAgents({}));
-	expect([...k.sessions]).toEqual([]);
+	expect([...k.sessions.keys()]).toEqual([]);
 	expect(k.lines).toEqual([closedLine('bot')]);
 });
 
@@ -140,7 +166,7 @@ test('a running partner whose launch changed is up again after a restart', async
 	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
 	await k.reconciler.reconcile(withAgents({bot: {agent_profile: 'agy'}}));
 	expect(k.starts).toEqual(['bot']);
-	expect([...k.sessions]).toEqual(['bot']);
+	expect([...k.sessions.keys()]).toEqual(['bot']);
 });
 
 test('a stopped partner whose launch changed stays down', async () => {
@@ -148,7 +174,7 @@ test('a stopped partner whose launch changed stays down', async () => {
 	const k = kitchen(daos, withAgents({bot: {}}), []);
 	await k.reconciler.reconcile(withAgents({bot: {agent_profile: 'agy'}}));
 	expect(k.starts).toEqual([]);
-	expect([...k.sessions]).toEqual([]);
+	expect([...k.sessions.keys()]).toEqual([]);
 });
 
 test('an edit made while a restarted partner is still launching restarts it again', async () => {
@@ -184,12 +210,162 @@ test('a first prompt changed while a restarted partner is still launching runs a
 	expect(k.forgot).toEqual(['bot']);
 });
 
+// How a partner looks however it was started: by its row being shown, by
+// Enter, or by another process.
+const listedAs: Array<[string, Partial<AgentFacts>, boolean]> = [
+	['its agent in front', {}, true],
+	['a shell in front', {currentCommand: 'zsh'}, false],
+	['nothing in front', {currentCommand: null}, false],
+	['its terminal ended', {exited: true}, false],
+	[
+		'its agent reported as ended',
+		{
+			reported: {
+				info: {status: 'idle'},
+				authoritative: true,
+				exited: true,
+				atShell: false,
+				generation: 'g',
+				updatedAt: 0,
+			},
+		},
+		false,
+	],
+	[
+		'a shell in front of a terminal made a moment ago',
+		{currentCommand: 'zsh', startedAtMs: 1},
+		true,
+	],
+	[
+		'a shell in front of a terminal of unknown age',
+		{currentCommand: 'zsh', startedAtMs: null},
+		false,
+	],
+];
+for (const [what, facts, restarts] of listedAs) {
+	test(`an edit ${restarts ? 'restarts' : 'leaves down'} a partner with ${what}`, async () => {
+		const {daos} = await testState();
+		const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+		k.sessions.set('bot', {...RUNNING, ...facts});
+		k.clock.now = LAUNCH_MS;
+		await k.reconciler.reconcile(withAgents({bot: {description: 'two'}}));
+		expect(k.starts).toEqual(restarts ? ['bot'] : []);
+	});
+}
+
+test('edits made while the agents cannot be listed wait until they can', async () => {
+	const {daos} = await testState();
+	const k = kitchen(
+		daos,
+		withAgents({bot: {}, fresh: {}, stopped: {}, undone: {}}),
+		['bot', 'fresh', 'undone'],
+	);
+	k.runtime.listed = false;
+	expect(
+		await k.reconciler.reconcile(
+			withAgents({
+				bot: {description: 'two'},
+				fresh: {initialization_command: 'triage'},
+				stopped: {description: 'two'},
+				undone: {description: 'two'},
+			}),
+		),
+	).toBe('retry');
+	const latest = withAgents({
+		bot: {description: 'two'},
+		fresh: {initialization_command: 'triage'},
+		stopped: {description: 'two'},
+		undone: {},
+	});
+	expect(await k.reconciler.reconcile(latest)).toBe('retry');
+	expect(k.starts).toEqual([]);
+
+	k.runtime.listed = true;
+	expect(await k.reconciler.reconcile(latest)).toBe('settled');
+	expect(k.starts).toEqual(['bot', 'fresh']);
+	expect(k.forgot).toEqual(['fresh']);
+	expect(await k.reconciler.reconcile(latest)).toBe('settled');
+	expect(k.starts).toHaveLength(2);
+});
+
+test('an edit whose old session could not be closed is applied once it can be', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	const edited = withAgents({bot: {initialization_command: 'triage'}});
+	k.runtime.kills = false;
+	expect(await k.reconciler.reconcile(edited)).toBe('retry');
+	expect(k.starts).toEqual([]);
+	expect(k.forgot).toEqual([]);
+
+	k.runtime.kills = true;
+	expect(await k.reconciler.reconcile(edited)).toBe('settled');
+	expect(k.starts).toEqual(['bot']);
+	expect(k.forgot).toEqual(['bot']);
+});
+
+test('a removed partner that could not be closed is closed on a later run', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	k.runtime.kills = false;
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('retry');
+	expect(k.lines).toEqual([]);
+
+	k.runtime.kills = true;
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('settled');
+	expect([...k.sessions.keys()]).toEqual([]);
+});
+
+test('an edit is applied after a run that failed partway', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({one: {}, two: {}}), ['one', 'two']);
+	const edited = withAgents({
+		one: {description: 'new'},
+		two: {description: 'new'},
+	});
+	const {get} = k.sessions;
+	k.sessions.get = () => {
+		throw new Error('database is locked');
+	};
+
+	await expect(k.reconciler.reconcile(edited)).rejects.toThrow('locked');
+	k.sessions.get = get;
+	expect(await k.reconciler.reconcile(edited)).toBe('settled');
+	expect(k.starts).toEqual(['one', 'two']);
+});
+
+test('a partner is started for its automations when the agents cannot be listed', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), []);
+	k.runtime.listed = false;
+	await k.reconciler.ensureRunning('bot', 'no-session');
+	expect(k.starts).toEqual(['bot']);
+});
+
+test('a partner held for a child still starting asks to be looked at again, and closes once that start is gone', async () => {
+	const {daos} = await testState({spaces: ['KID-1']});
+	for (const key of ['KID-1', 'KID-2'])
+		await daos.spaceParents.record({key, parent: 'bot', kind: 'partner'});
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	// An open child is watched, so nothing has to look again for it.
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('settled');
+
+	await daos.registry.reserveStart('KID-2', process.pid);
+	await daos.registry.remove('KID-1');
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('retry');
+	expect([...k.sessions.keys()]).toEqual(['bot']);
+
+	await daos.registry.remove('KID-2');
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('settled');
+	expect([...k.sessions.keys()]).toEqual([]);
+	expect(k.lines).toEqual([closedLine('bot')]);
+});
+
 test('an emoji edit leaves a running partner alone', async () => {
 	const {daos} = await testState();
 	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
 	await k.reconciler.reconcile(withAgents({bot: {emoji: '🐴'}}));
 	expect(k.starts).toEqual([]);
-	expect([...k.sessions]).toEqual(['bot']);
+	expect([...k.sessions.keys()]).toEqual(['bot']);
 });
 
 test('a removed attach partner loses the viewer Pappardelle ran for it', async () => {
@@ -200,7 +376,7 @@ test('a removed attach partner loses the viewer Pappardelle ran for it', async (
 		['trotbot'],
 	);
 	await k.reconciler.reconcile(withAgents({}));
-	expect([...k.sessions]).toEqual([]);
+	expect([...k.sessions.keys()]).toEqual([]);
 });
 
 test('an attach partner pointed at a session not up yet is shown again', async () => {
@@ -233,7 +409,7 @@ test('an invalid edit read as the same config changes nothing', async () => {
 	const k = kitchen(daos, config, ['bot']);
 	await k.reconciler.reconcile(config);
 	expect(k.starts).toEqual([]);
-	expect([...k.sessions]).toEqual(['bot']);
+	expect([...k.sessions.keys()]).toEqual(['bot']);
 });
 
 test('re-adding a held partner takes its removed line down and has it shown again', async () => {
@@ -249,7 +425,7 @@ test('re-adding a held partner takes its removed line down and has it shown agai
 	await k.reconciler.reconcile(withAgents({bot: {}}));
 	expect(k.lines).toEqual([]);
 	expect(k.added).toEqual(['bot']);
-	expect([...k.sessions]).toEqual(['bot']);
+	expect([...k.sessions.keys()]).toEqual(['bot']);
 });
 
 test('a launched partner added to agents: starts at once', async () => {
