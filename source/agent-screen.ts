@@ -21,6 +21,8 @@ export type PromptOption = {
 	shortcut?: string;
 };
 
+export type PromptTextField = 'note' | 'allow_rule';
+
 export type PermissionPrompt = {
 	/** The box's header, such as `Bash command` or `Edit file`. */
 	tool: string;
@@ -51,10 +53,11 @@ export type PermissionPrompt = {
 	/** Plan file path shown in ExitPlanMode's `ctrl+g to edit` footer. */
 	planPath?: string;
 	/**
-	 * The cursor is in a note after Claude's Yes or No, opened with Tab. A digit
-	 * is typed into it instead of choosing an option.
+	 * The text field the cursor is in, where a digit is typed instead of choosing
+	 * an option: a note after Claude's Yes or No, opened with Tab, or the rule in
+	 * its `Yes, and don't ask again for: npm run *` row.
 	 */
-	noteOpen?: true;
+	textField?: PromptTextField;
 	/**
 	 * The prompt is taller than the agent's screen and its top is cut off (or
 	 * agy hid lines inside the command block): the full call cannot be read.
@@ -224,6 +227,9 @@ export const FILE_QUESTION =
 // A Yes or No with a note. A narrow pane loses the space after the comma of an
 // empty one (`Yes,and tell Claude…`), then wraps the comma to the next line.
 const NOTED = /^(?:Yes|No)(?:,|and |tell )/;
+// The row whose rule can be edited. A narrow pane draws the rule in a column of
+// its own, so its text can land between the row's words.
+const ALLOW_RULE_ROW = /^Yes\b.*\bdon[’']t\b.*\bfor:/;
 /** What a tool prompt asks; Fetch and the rest word their own. */
 const TOOL_QUESTION = 'Do you want to proceed?';
 // Codex's highlighted option, the one row of a prompt drawn at the left edge.
@@ -242,6 +248,11 @@ const PLAN_APPROVAL_ONCE = /^Yes,\s+(?:proceed|manually approve edits)$/i;
 const PLAN_APPROVAL_HINT = /^\s*shift\+tab\b/i;
 const PLAN_APPROVAL_FOOTER = /^\s*ctrl\+g to edit\b/i;
 const OPTION = /^\s*(❯\s*)?(\d+)\.\s+(.+?)\s*$/;
+// In a pane shorter than its permission prompt, Claude leaves out options away
+// from the cursor, with an arrow in the cursor's column of the one next to them,
+// and counts the prompt's rows off the top of the screen under the options.
+const FOLDED_OPTION = /^\s*(?:(❯)|[↑↓])?\s*(\d+)\.\s+(.+?)\s*$/;
+const HIDDEN_ROWS = /^ ↑ \d+ more\b/;
 // Claude's working line: `* Caramelizing… (5s · thinking)`, and for its
 // first seconds just `· Warping…`. The line after a turn, `✻ Cogitated for
 // 17s · done`, has neither the timer nor the ellipsis.
@@ -406,8 +417,9 @@ function readOptions(
 	}: {
 		joinWrapped: boolean;
 		/**
-		 * The footer's line, where the caller found it. A line above it that
-		 * reads like a footer (`enter to deploy`) is an option's.
+		 * The line under the options, where the caller found it: the footer, or
+		 * Claude's count of hidden rows. A line above it that reads like a footer
+		 * (`enter to deploy`) is an option's.
 		 */
 		end?: number;
 		optionPattern?: RegExp;
@@ -1308,25 +1320,31 @@ function isOnScreen(lines: readonly string[], from: number): boolean {
  * and tell Claude what to do next` until the chef types), which the row keeps
  * once the cursor leaves. A Yes with a note still approves only this call.
  * Other prompts have such rows of their own, like Fetch's `No, and tell Claude
- * what to do differently`.
+ * what to do differently`. The rule row takes text whenever the cursor is on it.
  */
-function readNotes(
+function readTextFields(
 	question: string,
 	options: PromptOption[],
-): Pick<PermissionPrompt, 'options' | 'noteOpen'> {
+): Pick<PermissionPrompt, 'options' | 'textField'> {
 	if (question !== TOOL_QUESTION && !FILE_QUESTION.test(question))
 		return {options};
 	const hasNote = ({number, label}: PromptOption) =>
 		NOTED.test(label) && label.startsWith(number === 1 ? 'Yes' : 'No');
+	const selected = options.find(option => option.selected);
+	const textField =
+		selected &&
+		(hasNote(selected)
+			? 'note'
+			: ALLOW_RULE_ROW.test(selected.label)
+				? 'allow_rule'
+				: undefined);
 	return {
 		options: options.map(option =>
 			option.number === 1 && hasNote(option)
 				? {...option, kind: 'approve_once'}
 				: option,
 		),
-		...(options.some(option => option.selected && hasNote(option))
-			? {noteOpen: true}
-			: {}),
+		...(textField ? {textField} : {}),
 	};
 }
 
@@ -1346,12 +1364,29 @@ function parsePermission(
 	const prompt = promptQuestion(lines, width);
 	if (!prompt || !isOnScreen(lines, prompt.end + 1)) return null;
 	const {at: questionAt, question} = prompt;
+	const hiddenRowsAt = lines.findIndex(
+		(line, index) => index > prompt.end && HIDDEN_ROWS.test(line),
+	);
 	const options = readOptions(lines, prompt.end + 1, {
 		joinWrapped: true,
+		optionPattern: FOLDED_OPTION,
 		width,
+		...(hiddenRowsAt === -1 ? {} : {end: hiddenRowsAt}),
 	});
 	if (options.length === 0) return null;
-	const ruleAt = lastIndex(lines.slice(0, questionAt), line => RULE.test(line));
+	// A draft can read like a prompt, and a short pane cuts off the rule under
+	// its box. A rule typed in the draft is indented; Claude's own is not.
+	const inputAt = claudeInputAt(lines.slice(0, questionAt + 1));
+	if (
+		inputAt >
+		lastIndex(lines.slice(0, questionAt), line => COL0_RULE.test(line))
+	)
+		return null;
+	// With its first rows hidden, a rule over the question is the command's.
+	const ruleAt =
+		hiddenRowsAt === -1
+			? lastIndex(lines.slice(0, questionAt), line => RULE.test(line))
+			: -1;
 	const body = lines.slice(ruleAt + 1, questionAt);
 	const boxStart = body.findIndex(line => DASHED_RULE.test(line));
 	const boxEnd = lastIndex(body, line => DASHED_RULE.test(line));
@@ -1377,20 +1412,23 @@ function parsePermission(
 	// Claude's rule sits over the header, and its box opens below it. A
 	// command's own lines can draw a rule too, so a box that only closes is
 	// the surer sign. Codex draws neither.
-	if ((boxEnd !== -1 && boxStart === boxEnd) || (ruleAt === -1 && hasBox)) {
+	const isCodex = lines
+		.slice(prompt.end + 1)
+		.some(line => CODEX_SELECTED.test(line));
+	if ((ruleAt === -1 && !isCodex) || (boxEnd !== -1 && boxStart === boxEnd)) {
+		// Without the box's top, every line above its bottom is command.
+		const boxed = hasBox
+			? body.slice(boxStart + 1, boxEnd)
+			: boxEnd === -1
+				? []
+				: lines.slice(0, ruleAt + 1 + boxEnd);
 		return {
 			tool: '',
 			subagent: null,
 			description: '',
-			// Without the box's top, every line above its bottom is command.
-			command: text(
-				hasBox
-					? body.slice(boxStart + 1, boxEnd)
-					: lines.slice(0, ruleAt + 1 + boxEnd),
-				{boxed: true},
-			),
+			command: text(boxed, {boxed: true}),
 			question,
-			...readNotes(question, options),
+			...readTextFields(question, options),
 			choose: 'digit',
 			cutOff: true,
 		};
@@ -1409,7 +1447,7 @@ function parsePermission(
 			? text(body.slice(boxStart + 1, boxEnd), {boxed: true})
 			: text(body.slice(headerAt + 1)),
 		question,
-		...readNotes(question, options),
+		...readTextFields(question, options),
 		choose: 'digit',
 		cutOff: false,
 	};
@@ -2252,14 +2290,9 @@ function codexBoxStart(line: string, divider: number | null): number {
 	return nearest === undefined ? 0 : nearest + 2;
 }
 
-/**
- * The input line: Codex's `›`, Claude's `❯` (`!` in shell mode) between two
- * rules, agy's `>` between two rules, or OpenCode's boxed input.
- */
-function composerLine(lines: string[], raw: string[]): InputLine | null {
-	const box = codexBox(lines, raw);
-	const codex = box?.at ?? -1;
-	const claude = lastIndex(lines, (line, index) => {
+/** The first line of Claude's input box on screen, -1 without one. */
+function claudeInputAt(lines: readonly string[]): number {
+	return lastIndex(lines, (line, index) => {
 		const above = lines[index - 1] ?? '';
 		// A scrolled draft's first line, and the `❯` before it, is off the screen.
 		if (SCROLLED_INPUT_RULE.test(above)) return true;
@@ -2270,6 +2303,16 @@ function composerLine(lines: string[], raw: string[]): InputLine | null {
 				NAMED_INPUT_RULE.test(above.trimEnd()))
 		);
 	});
+}
+
+/**
+ * The input line: Codex's `›`, Claude's `❯` (`!` in shell mode) between two
+ * rules, agy's `>` between two rules, or OpenCode's boxed input.
+ */
+function composerLine(lines: string[], raw: string[]): InputLine | null {
+	const box = codexBox(lines, raw);
+	const codex = box?.at ?? -1;
+	const claude = claudeInputAt(lines);
 	const agy = lastIndex(
 		lines,
 		(line, index) =>
