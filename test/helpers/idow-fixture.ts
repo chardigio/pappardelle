@@ -4,7 +4,7 @@ import {execFile, execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {stringify} from 'yaml';
+import {parse, stringify} from 'yaml';
 import {teardown} from './teardown.ts';
 
 const scriptsDir = path.resolve(import.meta.dirname, '../../scripts');
@@ -214,6 +214,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 	);
 
 	return {
+		root,
 		main,
 		linked,
 		workspace,
@@ -312,5 +313,56 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 				child.once('exit', onExit);
 			});
 		},
+	};
+}
+
+/**
+ * Points a fixture's project config at Jira, with `overrides` over its
+ * top-level keys (undefined leaves one out). Its acli shows any issue it is
+ * asked for and files every new one as ENG-42; `acliCalls` is the argv of each
+ * call.
+ */
+export function useJira(
+	fixture: ReturnType<typeof setup>,
+	overrides: Record<string, unknown> = {},
+) {
+	const calls = path.join(fixture.root, 'acli-calls');
+	fs.mkdirSync(calls);
+	writeScript(
+		path.join(fixture.bin, 'acli'),
+		`printf '%s\\n' "$@" > "$(mktemp ${JSON.stringify(path.join(calls, 'XXXXXX'))})"
+case "$3" in
+create) echo '✓ Work item ENG-42 created' ;;
+view) jq -n --arg key "$4" '{key: $key, fields: {summary: "Test issue", description: ""}}' ;;
+esac`,
+	);
+	// create_issue converts the description with the plugin's converter, which
+	// it finds beside the scripts.
+	const converter = 'plugins/pappardelle/hooks/markdown_to_adf.py';
+	fs.mkdirSync(path.dirname(path.join(fixture.root, converter)), {
+		recursive: true,
+	});
+	fs.copyFileSync(
+		path.join(scriptsDir, '..', converter),
+		path.join(fixture.root, converter),
+	);
+	fs.writeFileSync(
+		path.join(fixture.main, '.pappardelle.yml'),
+		stringify({
+			...(parse(fixture.config('Main config')) as Record<string, unknown>),
+			issue_tracker: {
+				provider: 'jira',
+				base_url: 'https://example.atlassian.net',
+			},
+			...overrides,
+		}),
+	);
+	return {
+		acliCalls: () =>
+			fs
+				.readdirSync(calls)
+				.map(call =>
+					fs.readFileSync(path.join(calls, call), 'utf8').trimEnd().split('\n'),
+				),
 	};
 }
