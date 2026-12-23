@@ -71,26 +71,22 @@ test('sends to one session run one after another', async () => {
 
 test('sends to different sessions do not wait for each other', async () => {
 	const dir = lockDir();
-	const events: string[] = [];
-	await Promise.all([
+	// Each send ends only once both have started, so if they waited for each
+	// other the second would give up on the lock.
+	const bothStarted = Promise.withResolvers<void>();
+	let started = 0;
+	const send = async (key: string) =>
 		withSendLock(
-			{repo: 'r', key: 'STA-1'},
-			async () => recordSend(events, 'a'),
-			{
-				dir,
-				leaseMs,
+			{repo: 'r', key},
+			async () => {
+				started++;
+				if (started === 2) bothStarted.resolve();
+				await bothStarted.promise;
 			},
-		),
-		withSendLock(
-			{repo: 'r', key: 'STA-2'},
-			async () => recordSend(events, 'b'),
-			{
-				dir,
-				leaseMs,
-			},
-		),
-	]);
-	expect(events.slice(0, 2).sort()).toStrictEqual(['a start', 'b start']);
+			{dir, leaseMs},
+		);
+	await Promise.all([send('STA-1'), send('STA-2')]);
+	expect().pass();
 });
 
 test('a failed send releases the lock', async () => {

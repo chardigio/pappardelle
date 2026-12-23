@@ -58,6 +58,9 @@ export async function terminalView(
 		services,
 		ready,
 	});
+	// React commits a first render from a task of its own, which on a busy
+	// machine can come after the wait in flush() is over.
+	flushSync(() => view.rerender(node));
 	const flush = async () => {
 		await Bun.sleep(30);
 		await view.renderer.idle();

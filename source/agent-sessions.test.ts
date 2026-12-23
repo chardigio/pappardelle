@@ -223,6 +223,9 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("agent_session", sys.argv[1])
 agent_session = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent_session)
+# A hook gives up on a held write lock after 100 ms, less than a busy machine
+# can leave the renaming process paused inside a transaction.
+agent_session.state_db.BUSY_TIMEOUT_SECONDS = 30
 table = {
     100: (99, "python3 record-agent-session.py"),
     99: (98, "sh -c python3 record-agent-session.py"),
