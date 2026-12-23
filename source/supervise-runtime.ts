@@ -594,11 +594,12 @@ export async function defaultSuperviseDeps(
 			return typeAnswerText(runtime, space(key), text);
 		},
 		async classify(key, request) {
+			const facts = request.cwd ? null : await agentFactsOf(key);
 			return classifyWithConfig(
 				{
 					...request,
 					worktree: await worktreeOf(key),
-					cwd: request.cwd ?? (await agentFactsOf(key))?.cwd ?? null,
+					cwd: request.cwd ?? facts?.cwd ?? null,
 					tempRoots: tempRoots(),
 				},
 				{
