@@ -12,7 +12,8 @@ import {
 } from './confirm-dialog-input.ts';
 
 interface Props {
-	title: string;
+	/** Left out by a dialog with no row for it. */
+	title?: string;
 	message: string;
 	detail?: string;
 	/**
@@ -41,6 +42,8 @@ interface Props {
 	 * for them all leaves them out together. On by default.
 	 */
 	hasGaps?: boolean;
+	/** Draw a blank row inside the frame's top and bottom. On by default. */
+	hasPadding?: boolean;
 	/**
 	 * The confirmed action removes something: closing or deleting a space, or
 	 * discarding work. Only these get the red frame, so it keeps meaning
@@ -60,6 +63,7 @@ export default function ConfirmDialog({
 	children,
 	hint,
 	hasGaps = true,
+	hasPadding = true,
 	isDestructive,
 }: Props) {
 	// Snapshot the dialog's text when entering processing state. The parent's
@@ -69,7 +73,7 @@ export default function ConfirmDialog({
 	// ticket]…" for one frame before the dialog unmounts. Freezing on entry
 	// keeps the user's mental model honest about which ticket is closing.
 	const [processingFrame, setProcessingFrame] = useState<{
-		title: string;
+		title?: string;
 		message: string;
 		detail?: string;
 		status: string;
@@ -142,36 +146,43 @@ export default function ConfirmDialog({
 			flexGrow={isFullHeight ? 1 : 0}
 			overflow="hidden"
 			paddingX={2}
-			paddingY={1}
+			paddingY={hasPadding ? 1 : 0}
 		>
-			<box flexDirection="row" flexShrink={0}>
-				<text
-					flexShrink={1}
-					attributes={textAttributes({bold: true})}
-					fg={terminalColor(isDestructive ? 'red' : undefined)}
-				>
-					{shown.title}
-				</text>
+			{/* Where the rows run out, these are cut before the keys are. */}
+			<box flexDirection="column" flexShrink={1} overflow="hidden">
+				{shown.title && (
+					<>
+						<box flexDirection="row" flexShrink={0}>
+							<text
+								flexShrink={1}
+								attributes={textAttributes({bold: true})}
+								fg={terminalColor(isDestructive ? 'red' : undefined)}
+							>
+								{shown.title}
+							</text>
+						</box>
+						{hasGaps && <Gap />}
+					</>
+				)}
+
+				<box flexDirection="row" flexShrink={0}>
+					<text fg={terminalColor()} flexShrink={1}>
+						{shown.message}
+					</text>
+				</box>
+				{hasGaps && <Gap />}
+
+				{children}
+
+				{shown.detail && (
+					<>
+						<box flexDirection="row" flexShrink={0}>
+							<text {...dimText()}>{shown.detail}</text>
+						</box>
+						{hasGaps && <Gap />}
+					</>
+				)}
 			</box>
-			{hasGaps && <Gap />}
-
-			<box flexDirection="row" flexShrink={0}>
-				<text fg={terminalColor()} flexShrink={1}>
-					{shown.message}
-				</text>
-			</box>
-			{hasGaps && <Gap />}
-
-			{children}
-
-			{shown.detail && (
-				<>
-					<box flexDirection="row" flexShrink={0}>
-						<text {...dimText()}>{shown.detail}</text>
-					</box>
-					{hasGaps && <Gap />}
-				</>
-			)}
 
 			{processingFrame ? (
 				<box flexDirection="row" flexShrink={0}>

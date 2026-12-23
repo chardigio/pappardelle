@@ -13,6 +13,8 @@ import {
 	openPopupTerminal,
 	type PopupTerminal,
 } from '../source/popup/terminal.ts';
+import {runCommandPopup} from '../source/popup/host.ts';
+import {createPopupLayer} from '../source/popup/layer.ts';
 import {shellQuote} from '../source/shell-quote.ts';
 import {requireTmuxGuard} from '../test/helpers/tmux-guard-check.ts';
 import {until} from '../test/helpers/wait.ts';
@@ -43,7 +45,7 @@ process.env['PATH'] = `${root}:${process.env['PATH'] ?? ''}`;
 const tmux = (args: string[]) =>
 	execFileSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
 
-async function settles(promise: Promise<void>, ms: number) {
+async function settles(promise: Promise<unknown>, ms: number) {
 	return Promise.race([
 		promise.then(() => true),
 		Bun.sleep(ms).then(() => false),
@@ -146,6 +148,37 @@ try {
 	second.close();
 	assert.ok(await settles(second.closed, 3000), 'second popup stayed open');
 	console.log('PASS a popup opened right after a close stays open');
+
+	// A command popup runs whatever the user's default-shell is.
+	tmux(['set-option', '-g', 'default-shell', Bun.which('false')!]);
+	const failing = runCommandPopup(
+		createPopupLayer(null),
+		"echo 'no such model'; exit 3",
+		{cwd: root, title: ' check '},
+	);
+	const shown = (text: string) => async () => clientOutput.includes(text);
+	await until(shown('press Enter to close'), {
+		what: 'the failed command to wait for Enter',
+		frame: () => JSON.stringify(clientOutput.slice(-600)),
+	});
+	assert.ok(clientOutput.includes('no such model'));
+	assert.equal(
+		await settles(failing, 500),
+		false,
+		'the popup of a failed command closed before its output could be read',
+	);
+	client.terminal!.write('\r');
+	assert.equal(await failing, 3);
+	// A popup still on the client would take the key.
+	client.terminal!.write('typed after the popup\r');
+	await until(
+		() => tmux(['capture-pane', '-p', '-t', 'host']).includes('typed after'),
+		{
+			what: 'a key to reach the pane once the popup has closed',
+			frame: () => JSON.stringify(clientOutput.slice(-600)),
+		},
+	);
+	console.log("PASS a failed command's popup closes on Enter");
 } finally {
 	try {
 		tmux(['kill-server']);

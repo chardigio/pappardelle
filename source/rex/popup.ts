@@ -12,6 +12,7 @@ import path from 'node:path';
 import type tty from 'node:tty';
 import type {PopupHost} from '../backend-port.ts';
 import {createLogger} from '../logger.ts';
+import {heldCommandScript} from '../popup/held-command.ts';
 import {
 	buildPopupReadyScript,
 	killPopupShell,
@@ -20,7 +21,6 @@ import {
 	waitForPopupReady,
 	type PopupTerminal,
 } from '../popup/terminal.ts';
-import {shellQuote} from '../shell-quote.ts';
 import {runProcess, succeeded} from '../subprocess.ts';
 import {
 	readBlockProcess,
@@ -341,13 +341,7 @@ export function rexPopupHost(deps: RexPopupDeps): PopupHost {
 		async runCommand(command, {cwd, title}): Promise<number | undefined> {
 			const dir = await mkdtemp(path.join(tmpdir(), 'pappardelle-rex-cmd-'));
 			const statusPath = path.join(dir, 'exit-code');
-			const script = [
-				`sh -c ${shellQuote(command)}`,
-				'code=$?',
-				`printf '%s' "$code" > ${shellQuote(statusPath)}`,
-				'if [ "$code" -ne 0 ]; then printf "\\n[exited %s — press Enter to close]" "$code"; read -r _; fi',
-				'exit "$code"',
-			].join('; ');
+			const script = heldCommandScript(command, statusPath);
 
 			const envPairs = process.env['PATH']
 				? [`PATH=${process.env['PATH']}`]

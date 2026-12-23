@@ -10,6 +10,7 @@ import {
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
+import {heldCommandScript} from './held-command.ts';
 import type {PopupLayer, ShownPopup} from './layer.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
@@ -41,15 +42,6 @@ export type ShowPopup = (
 	actions: PopupActions,
 	client: string[],
 ) => Promise<ShownPopup | undefined>;
-
-/**
- * Close every popup on screen. An open popup keeps a read pending on its
- * terminal, which would keep a quitting TUI's process running and the popup
- * on the client, taking its keys.
- */
-export function closeShownPopups({shown}: PopupLayer): void {
-	for (const popup of shown) popup.close();
-}
 
 export type PopupDeps = {
 	show?: ShowPopup;
@@ -103,19 +95,20 @@ const showInTmux =
  * can be read. Resolves with the command's exit code.
  */
 export async function runCommandPopup(
-	{host}: PopupLayer,
+	popups: PopupLayer,
 	command: string,
 	{cwd, title}: {cwd: string; title: string},
 ): Promise<number | undefined> {
-	if (host) {
-		return host.runCommand(command, {cwd, title});
+	if (popups.isClosed) return undefined;
+	if (popups.host) {
+		return popups.host.runCommand(command, {cwd, title});
 	}
 
 	const client = await findPopupClient();
 	const args = [
 		'display-popup',
 		...client.args,
-		'-EE',
+		'-E',
 		'-w',
 		'90%',
 		'-h',
@@ -126,9 +119,14 @@ export async function runCommandPopup(
 		cwd,
 		'-e',
 		`PATH=${process.env['PATH'] ?? ''}`,
-		command,
+		// Separate arguments, which tmux runs without the user's default-shell:
+		// fish reads quotes nested this deep differently.
+		'/bin/sh',
+		'-c',
+		heldCommandScript(command),
 	];
 	await popupClosesLanded();
+	if (popups.isClosed) return undefined;
 	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
 	if (neverStarted(popup)) {
 		log.warn(
@@ -194,6 +192,7 @@ export async function openPopup(
 	const client: PopupClient = host
 		? {args: [], size: await host.clientSize()}
 		: await (deps.client ?? findPopupClient)();
+	if (popups.isClosed) return 'cancelled';
 	const show: ShowPopup = host
 		? async (popupSpec, size, popupActions) =>
 				showInTerminal(
@@ -279,7 +278,7 @@ export async function openPopup(
 				popup = shown;
 				popups.shown.add(shown);
 				handlers.onShown?.();
-				if (closeRequested) shown.close();
+				if (closeRequested || popups.isClosed) shown.close();
 				void shown.closed.then(() => {
 					popups.shown.delete(shown);
 					markPopupClosed();

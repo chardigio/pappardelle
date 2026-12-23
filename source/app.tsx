@@ -77,12 +77,7 @@ import {
 } from './close-state-choice.ts';
 import CloseSpaceDialog from './components/CloseSpaceDialog.tsx';
 import {buildGlobalHelpRows} from './components/help-rows.ts';
-import {
-	closeShownPopups,
-	openPopup,
-	runCommandPopup,
-	type PopupHandlers,
-} from './popup/host.ts';
+import {openPopup, runCommandPopup, type PopupHandlers} from './popup/host.ts';
 import {viewIssue} from './popup/issue-viewer.ts';
 import type {CloseSpacePopupProps, PopupSpec} from './popup/spec.ts';
 import {
@@ -1088,14 +1083,11 @@ export default function App({
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			void quitTui(renderer, layout, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		};
 
 		quitOnCtrlC(renderer, quit);
-		quitOnSignals(() => {
-			closeShownPopups(popups);
-			quit();
-		});
+		quitOnSignals(quit);
 	}, [renderer, layout, statusReporter, popups]);
 
 	const dialogRequest = useRef({zoomed: railInputBlocked, revision: 0});
@@ -2398,7 +2390,7 @@ export default function App({
 					break;
 				}
 				case 'q': {
-					void quitTui(renderer, layout, statusReporter);
+					void quitTui(renderer, {layout, popups, statusReporter});
 					break;
 				}
 				case '?': {

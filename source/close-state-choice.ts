@@ -18,7 +18,12 @@ export type StateChoice =
 // tmux can't resize an open popup, so the Close Space state row never wraps.
 // A popup narrower than this puts the choice on its own row under the label,
 // and is sized one row taller for it.
-export const STATE_ROW_ONE_LINE_COLS = 40;
+const STATE_ROW_ONE_LINE_COLS = 40;
+
+/** Whether the Close Space state row takes two rows in `width` cells. */
+export function isStateRowSplit(width: number): boolean {
+	return width < STATE_ROW_ONE_LINE_COLS;
+}
 
 /** A child space that closes with its parent; `title` is its issue's, when known. */
 export type ChildSpace = {key: string; title: string | null};
