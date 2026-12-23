@@ -130,13 +130,17 @@ section "the default-terminal viewer is rebuilt in place"
 test_tmpdir VIEW_TMP
 REAL_TMUX=$(command -v tmux)
 mkdir -p "$VIEW_TMP/bin" "$VIEW_TMP/home" "$VIEW_TMP/wt"
+: > "$VIEW_TMP/tmux.conf"
 cat > "$VIEW_TMP/bin/tmux" <<SHIM
 #!/bin/bash
 # The panes' attach to the inner server is recorded and stood in for by a sleep.
 if [[ "\$1" == -L ]]; then printf '%s\n' "\$*" >> "$VIEW_TMP/inner"; exec sleep 600; fi
-# attach needs a terminal.
+# attach needs a terminal, and so does a session made attached, for which a
+# control client stands in.
 [[ "\$1" == attach ]] && exit 0
-exec env -u TMUX -u TMUX_PANE "$REAL_TMUX" -f /dev/null -S "$TMUX_TMPDIR/view" "\$@"
+control=()
+[[ "\$1" == new-session && "\$2" != -d ]] && control=(-C)
+exec env -u TMUX -u TMUX_PANE "$REAL_TMUX" "\${control[@]}" -f "$VIEW_TMP/tmux.conf" -S "$TMUX_TMPDIR/view" "\$@"
 SHIM
 cat > "$VIEW_TMP/bin/open" <<'SHIM'
 #!/bin/bash
@@ -166,8 +170,14 @@ assert_eq "both panes attach to the inner sessions" \
 assert_eq "the agent pane is the active one" "1" \
     "$(vtmux display-message -p -t "$VIEWER" '#{pane_start_command}' | grep -c 'agent-testrepo-QA-1' || true)"
 vtmux kill-server 2>/dev/null || true
-open_viewer
-assert_eq "a missing viewer is created with both panes" "2" "$(vtmux list-panes -t "$VIEWER" 2>/dev/null | wc -l | tr -d ' ')"
+echo 'set -g destroy-unattached on' > "$VIEW_TMP/tmux.conf"
+# The control client stays attached until its input ends.
+open_viewer < <(sleep 10) &
+# shellcheck disable=SC2329  # invoked through wait_until
+viewer_has_both_panes() { [[ "$(vtmux list-panes -t "$VIEWER" 2>/dev/null | wc -l | tr -d ' ')" == 2 ]]; }
+wait_until viewer_has_both_panes || true
+assert_eq "a missing viewer is created with both panes, also where tmux destroys unattached sessions" "2" \
+    "$(vtmux list-panes -t "$VIEWER" 2>/dev/null | wc -l | tr -d ' ')"
 vtmux kill-server 2>/dev/null || true
 
 if ! command -v osascript >/dev/null 2>&1; then
