@@ -16,6 +16,7 @@ import {
 	layerErrors,
 	layerOf,
 	mergeConfigLayers,
+	parsedLayers,
 	readConfigLayers,
 	type ConfigLayerFile,
 	type ConfigLoad,
@@ -240,10 +241,7 @@ export function loadOf({scope, layers}: ConfigRead): ConfigLoad {
 	if (errors.length > 0) return {kind: 'invalid', errors};
 	// The build rewrites deprecated keys in place; the snapshot keeps the
 	// layers as the files hold them, for the migration planner.
-	const parsed = layers.map(file => ({
-		label: file.label,
-		layer: structuredClone(layerOf(file)),
-	}));
+	const parsed = structuredClone(parsedLayers(layers));
 	if (parsed.every(({layer}) => !layer)) return {kind: 'missing'};
 	try {
 		return {kind: 'valid', config: buildConfigFromLayers(parsed)};

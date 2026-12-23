@@ -1548,6 +1548,18 @@ test('an error no single file causes stays unlabelled', async () => {
 	).toStrictEqual(['version: must be 1']);
 });
 
+test('a setting missing everywhere is not blamed on the only file that is not empty', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': 'ide_command: 1\nprofiles: {}\n',
+			'project/.pappardelle.yml': '# nothing yet\n',
+		}),
+	).toStrictEqual([
+		'version: must be 1',
+		'~/.pappardelle/.pappardelle.yml: ide_command: must be a string',
+	]);
+});
+
 test('a bad value shadowed by a good one in a higher file is no error', async () => {
 	expect(
 		await schemaErrors({

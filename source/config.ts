@@ -782,6 +782,7 @@ export function partialConfigErrors(
 	return checkedMerge(layers, checks).errors;
 }
 
+/** A file that exists; its layer is null when it holds no document. */
 type ParsedLayer = {label: string; layer: Record<string, unknown> | null};
 
 /**
@@ -828,9 +829,8 @@ function withFiles(
 	layers: ParsedLayer[],
 	checks: ConfigChecks,
 ): ConfigError[] {
-	const files = layers.filter(({layer}) => layer);
-	if (files.length < 2)
-		return errors.map(error => ({...error, file: files[0]?.label}));
+	if (layers.length < 2)
+		return errors.map(error => ({...error, file: layers[0]?.label}));
 	// configErrors fills in defaults, so each merge gets its own copies.
 	const mergeCopies = (without?: string) =>
 		mergeConfigLayers(
@@ -841,7 +841,7 @@ function withFiles(
 			),
 		);
 	const merged = mergeCopies();
-	const errorsWithout = files.map(({label}) => ({
+	const errorsWithout = layers.map(({label}) => ({
 		label,
 		errors: new Set(
 			configErrors(mergeCopies(label), checks).map(error =>
@@ -851,7 +851,7 @@ function withFiles(
 	}));
 	// Lists from more than one file are merged into one, so its indexes name no file's entries.
 	const keybindingsReindexed =
-		files.filter(({layer}) => layer?.['keybindings'] !== undefined).length > 1;
+		layers.filter(({layer}) => layer?.['keybindings'] !== undefined).length > 1;
 	return errors.map(error => {
 		const text = configErrorText(error);
 		const sources = errorsWithout.filter(({errors}) => !errors.has(text));
@@ -864,7 +864,7 @@ function withFiles(
 			return error;
 		const keys = existingKeys(merged, error.path);
 		if (keys.length === 0) return error;
-		const winner = files.findLast(({layer}) => hasKeyPath(layer, keys));
+		const winner = layers.findLast(({layer}) => hasKeyPath(layer, keys));
 		return winner?.label === sources[0]!.label
 			? {...error, file: winner.label}
 			: error;
@@ -1001,7 +1001,9 @@ export function layerErrors(files: ConfigLayerFile[]): ConfigError[] {
 }
 
 export function parsedLayers(files: ConfigLayerFile[]): ParsedLayer[] {
-	return files.map(file => ({label: file.label, layer: layerOf(file)}));
+	return files
+		.filter(file => file.kind !== 'missing')
+		.map(file => ({label: file.label, layer: layerOf(file)}));
 }
 
 // ============================================================================
