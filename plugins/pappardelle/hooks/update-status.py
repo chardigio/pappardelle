@@ -21,7 +21,6 @@ Status values:
 import importlib.util
 import json
 import os
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -166,18 +165,17 @@ def track_pending_call(input_data: dict[str, Any], workspace: str) -> None:
         pending_calls.clear_calls(directory)
 
 
-PERMISSION_PROMPT_TOOL = re.compile(r"permission to use (\S+)")
-
-
-def permission_prompt_tool(message: Optional[str]) -> Optional[str]:
-    """Read the tool name out of a permission_prompt message.
-
-    The Notification event has no tool_name field. Its message reads
-    "Claude needs your permission to use <Tool>", and the UI needs the tool to
-    tell an AskUserQuestion dialog from a real permission prompt.
-    """
-    match = PERMISSION_PROMPT_TOOL.search(message or "")
-    return match.group(1).rstrip(".") if match else None
+def prompting_tool(input_data: dict[str, Any], workspace: Optional[str]) -> Optional[str]:
+    """The tool a permission_prompt notification is for, as far as it can be told."""
+    directory = pending_calls.pending_calls_dir(hook_scratch_dir(), workspace) if workspace else None
+    transcript = input_data.get("transcript_path")
+    try:
+        return pending_calls.prompting_tool(
+            input_data.get("message"), directory, Path(transcript) if transcript else None
+        )
+    except (OSError, ValueError, KeyError) as e:
+        log_debug(f"Reading the pending calls failed: {e}")
+        return None
 
 
 def main() -> None:
@@ -195,6 +193,9 @@ def main() -> None:
         record_agent_session(input_data, is_claude_hook=True)
     except Exception as e:
         log_debug(f"Recording the agent session failed: {e}")
+
+    cwd = input_data.get("cwd")
+    workspace = get_workspace_name(cwd)
 
     # Determine status from command line args or hook event
     if len(sys.argv) > 1:
@@ -235,10 +236,11 @@ def main() -> None:
             notification_type = input_data.get("notification_type")
             # The plugin has no PermissionRequest hook (STA-3151): Claude Code ignores
             # CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS while one exists. This
-            # notification marks the same moment, and names the tool only in its text.
+            # notification comes some 6 s after a dialog opens, and the UI tells a
+            # question from a permission by the tool.
             if notification_type == "permission_prompt":
                 status = "waiting_for_approval"
-                tool_name = permission_prompt_tool(input_data.get("message"))
+                tool_name = prompting_tool(input_data, workspace)
             elif notification_type == "idle_prompt":
                 status = "waiting_for_input"
             else:
@@ -249,8 +251,6 @@ def main() -> None:
 
     session_id = input_data.get("session_id", os.environ.get("CLAUDE_SESSION_ID"))
     event_name = input_data.get("hook_event_name")
-    cwd = input_data.get("cwd")
-    workspace = get_workspace_name(cwd)
     if workspace is not None:
         try:
             track_pending_call(input_data, workspace)

@@ -23,7 +23,11 @@ import type {
 	TerminalRuntime,
 	Unavailable,
 } from './backend-port.ts';
-import {hasReadableComposer, isBackAtShell} from './agent-state.ts';
+import {
+	hasReadableComposer,
+	isBackAtShell,
+	isStaleClaudeBlock,
+} from './agent-state.ts';
 import {createLogger} from './logger.ts';
 import {
 	SendLockTimeout,
@@ -352,7 +356,11 @@ async function reportsBlocked(
 	const {facts} = lookup;
 	const {reported, currentCommand} = facts;
 	if (isBackAtShell(reported?.atShell, currentCommand)) return {kind: 'exited'};
-	if (!reported?.authoritative || reported.info.status !== 'blocked')
+	if (
+		!reported?.authoritative ||
+		reported.info.status !== 'blocked' ||
+		isStaleClaudeBlock(reported.info, screen)
+	)
 		return {kind: 'clear', facts};
 	// Agy modal prompts hide the `>` composer; an open composer without an inline
 	// approval banner means `blocked` is either the non-modal artifact strip or

@@ -87,6 +87,50 @@ test('a key press without answering is refused while the agent reports itself bl
 	expect(agent.pressed).toStrictEqual([{name, keys: ['esc']}]);
 });
 
+test('Claude reporting itself blocked refuses a send only while its input box is off the screen', async () => {
+	const send = async (screen: string, app: string) => {
+		const agent = await herdrAgent({screen: plain(screen)});
+		const runtime = {
+			...agent.runtime,
+			agentFacts: async () =>
+				({
+					kind: 'agent',
+					facts: {
+						reported: {
+							info: {status: 'blocked', kind: 'permission', app},
+							authoritative: true,
+							exited: false,
+							atShell: false,
+							generation: 'g1',
+							updatedAt: 0,
+						},
+						cwd: null,
+						currentCommand: 'claude',
+						exited: false,
+						startedAtMs: null,
+						pid: null,
+					},
+				}) as const,
+		};
+		const result = await submitPrompt(runtime, space, 'hello', {lock: lock()});
+		return {result, sent: agent.sent.length};
+	};
+
+	expect(await send('claude-357-approved-running', 'claude-code')).toEqual({
+		result: 'sent',
+		sent: 1,
+	});
+	expect(await send('claude-357-model-picker', 'claude-code')).toEqual({
+		result: 'prompt',
+		sent: 0,
+	});
+	// Codex's box can stay up while it is blocked.
+	expect(await send('codex-draft', 'codex')).toEqual({
+		result: 'prompt',
+		sent: 0,
+	});
+});
+
 test("when the agent's status cannot be asked, a send or a key press types nothing and says so", async () => {
 	const agent = await herdrAgent({screen: 'a prompt the parser does not know'});
 	const runtime = {
