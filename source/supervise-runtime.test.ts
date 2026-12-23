@@ -226,39 +226,51 @@ test("main's prompts are not looked up in the session a removed OpenCode partner
 	expect(await lookup()).toMatchObject({kind: 'unavailable'});
 });
 
-test("an attach partner's prompts are not looked up in main's OpenCode session", async () => {
-	const state = await testState();
-	const checkout = testCheckout(state.repo);
-	const {command, dir, list} = stubOpencode();
-	const tmux = path.join(dir, 'tmux');
-	writeFileSync(
-		tmux,
-		`#!/bin/sh
-printf '0\\t42\\t1700000000\\topencode\\t%s\\n' '${checkout.mainRoot}'
+test.each([
+	[
+		'running in the main checkout',
+		(root: string) =>
+			`printf '0\\t42\\t1700000000\\topencode\\t%s\\n' '${root}'`,
+	],
+	["whose tmux can't be read", () => 'exit 1'],
+])(
+	"prompts of an attach partner %s are not looked up in main's OpenCode session",
+	async (_, script) => {
+		const state = await testState();
+		const checkout = testCheckout(state.repo);
+		const {command, dir, list} = stubOpencode();
+		const tmux = path.join(dir, 'tmux');
+		writeFileSync(
+			tmux,
+			`#!/bin/sh
+${script(checkout.mainRoot)}
 `,
-		{mode: 0o755},
-	);
-	const deps = await defaultSuperviseDeps(
-		async raw => raw,
-		'tmux',
-		state.daos,
-		fixedConfig(
-			testConfig({
-				agent_profile: 'oc',
-				agent_profiles: {oc: {command}},
-				agents: {bot: {attach: {socket: 'bots', session: 'bot', tmux}}},
-			}),
-		),
-		checkout,
-		NO_TRACKER,
-		await readSettings(process.env),
-	);
-	list({id: 'ses_main', directory: checkout.mainRoot, at: Date.now()});
-	const prompts = await deps.prompts('bot');
-	expect(await prompts.read({permission: null, question: null})).toMatchObject({
-		kind: 'unavailable',
-	});
-});
+			{mode: 0o755},
+		);
+		const deps = await defaultSuperviseDeps(
+			async raw => raw,
+			'tmux',
+			state.daos,
+			fixedConfig(
+				testConfig({
+					agent_profile: 'oc',
+					agent_profiles: {oc: {command}},
+					agents: {bot: {attach: {socket: 'bots', session: 'bot', tmux}}},
+				}),
+			),
+			checkout,
+			NO_TRACKER,
+			await readSettings(process.env),
+		);
+		list({id: 'ses_main', directory: checkout.mainRoot, at: Date.now()});
+		const prompts = await deps.prompts('bot');
+		expect(
+			await prompts.read({permission: null, question: null}),
+		).toMatchObject({
+			kind: 'unavailable',
+		});
+	},
+);
 
 test("a held Claude partner's prompt is read from its own transcript, not the newest in the main checkout's folder", async () => {
 	const state = await testState({spaces: ['STA-1']});
