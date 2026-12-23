@@ -251,7 +251,6 @@ import {
 	SESSION_KINDS,
 	type SpaceIdentity,
 	type SpaceIdentityDao,
-	type SpaceIdentityLookup,
 	type SpaceSessionNames,
 } from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -377,24 +376,20 @@ export function storedIdentity(
 ): SpaceIdentity | null {
 	const lookup = identities.get(issueKey);
 	if (lookup.kind === 'identity') return lookup.identity;
-	logNoIdentity(issueKey, lookup);
-	return null;
-}
-
-function logNoIdentity(
-	issueKey: string,
-	lookup: Exclude<SpaceIdentityLookup, {kind: 'identity'}>,
-): void {
-	if (lookup.kind === 'unknown') {
-		// The rail asks again on every refresh.
-		if (!reportedUnknown.has(issueKey))
-			log.warn(`No stored identity for ${issueKey}`);
-		reportedUnknown.add(issueKey);
-	} else
+	if (lookup.kind === 'unknown') logUnknownIdentity(issueKey);
+	else
 		log.warn(
 			`Could not read the stored identity of ${issueKey}`,
 			lookup.error instanceof Error ? lookup.error : undefined,
 		);
+	return null;
+}
+
+function logUnknownIdentity(issueKey: string): void {
+	// The rail asks again on every refresh.
+	if (!reportedUnknown.has(issueKey))
+		log.warn(`No stored identity for ${issueKey}`);
+	reportedUnknown.add(issueKey);
 }
 
 function sessionNamesOf(identity: SpaceIdentity): SpaceSessionNames {
@@ -4395,11 +4390,10 @@ export async function lookUpWorktree(
 	issueKey: string,
 ): Promise<WorktreeLookup> {
 	const stored = identities.get(issueKey);
-	if (stored.kind !== 'identity') {
-		logNoIdentity(issueKey, stored);
-		return stored.kind === 'unreadable'
-			? {kind: 'unreadable', error: stored.error}
-			: {kind: 'gone'};
+	if (stored.kind === 'unreadable') return stored;
+	if (stored.kind === 'unknown') {
+		logUnknownIdentity(issueKey);
+		return {kind: 'gone'};
 	}
 
 	const {worktreePath} = stored.identity;
@@ -4423,6 +4417,11 @@ export async function getWorktreePath(
 	issueKey: string,
 ): Promise<string | null> {
 	const found = await lookUpWorktree(identities, issueKey);
+	if (found.kind === 'unreadable')
+		log.warn(
+			`Could not read the worktree of ${issueKey}`,
+			found.error instanceof Error ? found.error : undefined,
+		);
 	return found.kind === 'found' ? found.path : null;
 }
 
