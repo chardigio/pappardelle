@@ -54,7 +54,7 @@ SHIM
 chmod +x "$CLAUDE_SHIM_DIR/claude"
 export PATH="$CLAUDE_SHIM_DIR:$PATH"
 
-# Shims for the cases that check an agent's argv go here, on PATH only there.
+# Holds the argv-logging shims. Only the cases that use them put it on PATH.
 SHIM_DIR="$TMPDIR_ROOT/shim"
 mkdir -p "$SHIM_DIR"
 

@@ -78,17 +78,16 @@ write_config_layers() {
 	fi
 }
 
-# wait_until cmd...: runs cmd every 0.1 s until it succeeds, for up to
+# wait_until cmd...: runs cmd every 0.1 s until it succeeds, giving up after
 # WAIT_UNTIL_SECS (15). A command typed into a tmux pane runs in an interactive
 # shell that sources the user's rc files first, so a fixed sleep is flaky under
 # load.
 wait_until() {
-	local _
-	for _ in $(seq 1 $((${WAIT_UNTIL_SECS:-15} * 10))); do
-		"$@" && return 0
+	local deadline=$((SECONDS + ${WAIT_UNTIL_SECS:-15}))
+	until "$@"; do
+		((SECONDS < deadline)) || return 1
 		sleep 0.1
 	done
-	return 1
 }
 
 # drop_space_env: unsets the PAPPARDELLE_* a run inside a space inherits, which

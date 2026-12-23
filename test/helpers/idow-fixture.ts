@@ -317,14 +317,18 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 }
 
 /**
- * Points a fixture's project config at Jira, with `overrides` over its
- * top-level keys (undefined leaves one out). Its acli shows any issue it is
+ * Points a fixture's project config at Jira, with `issueTracker` added to its
+ * issue_tracker and `overrides` over its other top-level keys (undefined leaves
+ * one out). Its acli shows any issue it is
  * asked for and files every new one as ENG-42; `acliCalls` is the argv of each
  * call.
  */
 export function useJira(
 	fixture: ReturnType<typeof setup>,
-	overrides: Record<string, unknown> = {},
+	{
+		issue_tracker: issueTracker = {},
+		...overrides
+	}: {issue_tracker?: Record<string, unknown>; [key: string]: unknown} = {},
 ) {
 	const calls = path.join(fixture.root, 'acli-calls');
 	fs.mkdirSync(calls);
@@ -353,6 +357,7 @@ esac`,
 			issue_tracker: {
 				provider: 'jira',
 				base_url: 'https://example.atlassian.net',
+				...issueTracker,
 			},
 			...overrides,
 		}),

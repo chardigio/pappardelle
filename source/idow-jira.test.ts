@@ -32,11 +32,7 @@ for (const [name, profile, project, type] of [
 		const fixture = setup();
 		const {acliCalls} = useJira(fixture, {
 			team_prefix: 'eng',
-			issue_tracker: {
-				provider: 'jira',
-				base_url: 'https://example.atlassian.net',
-				default_issue_type: 'Story',
-			},
+			issue_tracker: {default_issue_type: 'Story'},
 			profiles: {dev: {display_name: 'Dev', ...profile}},
 		});
 		await fixture.run({input: 'Make workspace startup faster'});
