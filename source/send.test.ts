@@ -649,6 +649,10 @@ test("a send into a dialog Pappardelle doesn't recognise types nothing, even for
 		['2.1.357', picker],
 		['claude', `› Message from @sous-chef: hi\n\n● Hello.\n\n${picker}`],
 		['codex', agentScreenFixture('codex-179-status-after-turn')],
+		// A draft taller than its box, scrolled past the `❯`.
+		['claude', agentScreenFixture('claude-357-draft-scrolled')],
+		// A permission prompt whose question a 24x12 pane cuts off.
+		['claude', agentScreenFixture('claude-357-permission-cut-24x12')],
 	] as const) {
 		for (const force of [false, true]) {
 			const {runner, calls} = makeAgentRunner(command, screen);
