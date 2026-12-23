@@ -24,16 +24,18 @@ import {StatusHarness, untilSeen} from './program-status-harness.ts';
 
 // Edits to `agents:` under a running TUI: one made while the partners could
 // not be read is applied once they can, one made while a partner another
-// process started is still at its shell restarts it, and a removed partner
-// closes once the start of its last child has failed.
+// process started is still at its shell restarts it, a removed partner closes
+// once the start of its last child has failed, and one held for a child runs
+// the entry it is added back with.
 
 const harness = new StatusHarness();
 const originalDirectory = process.cwd();
 const child = 'kid-1';
 let view: Awaited<ReturnType<typeof render>> | undefined;
 
-// Stands for the child's idow.
+// Stand for the children's idow.
 const setup = requireStarted(startProcess('sleep', ['600']));
+const opsSetup = requireStarted(startProcess('sleep', ['600']));
 
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
@@ -195,11 +197,60 @@ try {
 	console.log(
 		'PASS actual App: a held partner goes once that start has failed',
 	);
+
+	const running = await run('ops');
+	await daos.spaceParents.record({
+		key: 'kid-2',
+		parent: 'ops',
+		kind: 'partner',
+	});
+	await daos.registry.reserveStart('kid-2', opsSetup.pid);
+	const holdOps = async () => {
+		const held = () =>
+			getRecentErrors().some(entry =>
+				entry.message.startsWith('ops was removed'),
+			);
+		writeConfig({});
+		await services.config.refresh();
+		await untilSeen(held, Boolean, 'the removed partner is held for its child');
+	};
+
+	await holdOps();
+	// The partner after it starts once ops has been looked at.
+	writeConfig({ops: 'two', last: 'one'});
+	await services.config.refresh();
+	await untilRestarted('last', null, 'the partner added with it starts');
+	assert.equal(await run('ops'), running);
+	console.log(
+		'PASS actual App: a held partner added back unchanged is left be',
+	);
+
+	await holdOps();
+	writeConfig({ops: 'three'});
+	await services.config.refresh();
+	await untilRestarted('ops', running, 'the partner runs its new entry');
+	console.log(
+		'PASS actual App: a held partner added back changed is restarted',
+	);
+
+	const stopped = await run('ops');
+	await harness.tmux(['send-keys', '-t', `=${session('ops')}:`, 'C-d']);
+	await untilSeen(
+		async () => run('ops'),
+		seen => seen !== null && !seen.endsWith(' cat'),
+		'the agent of ops is back at its shell',
+	);
+	await holdOps();
+	writeConfig({ops: 'three'});
+	await services.config.refresh();
+	await untilRestarted('ops', stopped, 'the stopped partner is started');
+	console.log('PASS actual App: a held partner that stopped is started');
 } catch (error) {
 	console.error(view?.lastFrame());
 	throw error;
 } finally {
 	setup.kill();
+	opsSetup.kill();
 	view?.unmount();
 	process.chdir(originalDirectory);
 	await harness.cleanup();
