@@ -78,6 +78,18 @@ export function setTerminalModes(...modes: string[]): void {
 	runProcessSync('stty', modes, {stdin: 'inherit', output: 'ignore'});
 }
 
+/**
+ * Writes to the terminal a proxy runs in. Resolves once the terminal has
+ * taken the bytes, or has failed, which stdout's error event reports.
+ */
+export async function writeTerminal(bytes: Uint8Array): Promise<void> {
+	return new Promise(resolve => {
+		process.stdout.write(bytes, () => {
+			resolve();
+		});
+	});
+}
+
 /** `name` is the program's side, such as /dev/ttys012. */
 export type Pty = {master: number; slave: number; name: string};
 
@@ -152,10 +164,6 @@ export function exitStatus(pid: number): number | undefined {
 	return status < 0 ? undefined : status;
 }
 
-/**
- * A program running on a pty of its own, read and written like Bun's
- * terminal-backed subprocess but with the pixel size kept in its window size.
- */
 async function writeAll(fd: number, bytes: Uint8Array): Promise<void> {
 	let offset = 0;
 	try {
@@ -188,6 +196,20 @@ async function writeAsync(
 	});
 }
 
+/** How much input a program may be behind on before its terminal's is left unread. */
+const MAX_UNTAKEN_INPUT = 64 * 1024;
+/** How long an exited program's pty has nothing to read before its output is through. */
+const LAST_OUTPUT_MS = 50;
+/**
+ * More than a pty and its reader can hold. Output past this much after the
+ * exit is from something the program left running, which may never stop.
+ */
+const LAST_OUTPUT_BYTES = 256 * 1024;
+
+/**
+ * A program running on a pty of its own, read and written like Bun's
+ * terminal-backed subprocess but with the pixel size kept in its window size.
+ */
 export class PtyProcess {
 	readonly pid: number;
 	/** The pty's side the program has, such as /dev/ttys012. */
@@ -196,18 +218,29 @@ export class PtyProcess {
 	readonly exited: Promise<number>;
 	private readonly pty: Pty;
 	private readonly output: ReturnType<typeof createReadStream>;
+	private passedOnBytes = 0;
+	// Time spent with nothing to read, and since when that has been so: unset
+	// while a chunk is being passed on.
+	private waitedMs = 0;
+	private waitingSince: number | undefined = performance.now();
 	// A program that isn't reading its input fills the pty, and a write then
 	// blocks. Off the event loop, its output is still read meanwhile, which
 	// is what a program blocked writing output needs before it reads again.
 	private writing: Promise<void> = Promise.resolve();
+	private untakenInput = 0;
 	private readonly exitPoll: ReturnType<typeof setInterval>;
 	private input: NodeJS.ReadStream | undefined;
 	private closed = false;
 
+	/**
+	 * `onData` gets the program's output. No more is read until the promise it
+	 * returns, if any, resolves, so a terminal that isn't reading stops the
+	 * program instead of filling this process.
+	 */
 	constructor(
 		argv: string[],
 		size: WindowSize,
-		onData: (bytes: Buffer) => void,
+		onData: (bytes: Buffer) => Promise<void> | void,
 		env?: Record<string, string | undefined>,
 	) {
 		this.pty = openPty(size);
@@ -219,7 +252,7 @@ export class PtyProcess {
 			highWaterMark: 65_536,
 		});
 		this.output.on('data', chunk => {
-			onData(chunk as Buffer);
+			this.passOn(chunk as Buffer, onData);
 		});
 		// A master read fails once the program has closed its side; its exit
 		// is read from waitpid.
@@ -231,19 +264,70 @@ export class PtyProcess {
 			const status = exitStatus(this.pid);
 			if (status === undefined) return;
 			clearInterval(this.exitPoll);
-			// Lets the last of the program's output through first.
-			setTimeout(() => {
+			void this.lastOutput().then(() => {
 				exit.resolve(status);
-			}, 50);
+			});
 		}, 50);
+	}
+
+	private passOn(
+		chunk: Buffer,
+		onData: (bytes: Buffer) => Promise<void> | void,
+	): void {
+		this.waitedMs = this.waited();
+		this.waitingSince = undefined;
+		const passedOn = () => {
+			this.passedOnBytes += chunk.length;
+			this.waitingSince = performance.now();
+		};
+
+		const passing = onData(chunk);
+		if (!passing) {
+			passedOn();
+			return;
+		}
+
+		this.output.pause();
+		void passing.then(() => {
+			passedOn();
+			if (!this.closed) this.output.resume();
+		});
+	}
+
+	private waited(): number {
+		return this.waitingSince === undefined
+			? this.waitedMs
+			: this.waitedMs + performance.now() - this.waitingSince;
+	}
+
+	/**
+	 * Resolves once an exited program's output is through, however slowly the
+	 * terminal takes it. What the pty still held is there to read at once, so
+	 * only time spent waiting for more counts: a program left running in the
+	 * background can print a line now and then for as long as it likes.
+	 */
+	private async lastOutput(): Promise<void> {
+		const waitLimit = this.waited() + LAST_OUTPUT_MS;
+		const byteLimit = this.passedOnBytes + LAST_OUTPUT_BYTES;
+		while (
+			!this.closed &&
+			this.waited() < waitLimit &&
+			this.passedOnBytes < byteLimit
+		)
+			await Bun.sleep(10);
 	}
 
 	/** Resolves once the program's pty has taken `data` and all before it. */
 	async write(data: string | Uint8Array): Promise<void> {
 		const bytes = typeof data === 'string' ? Buffer.from(data) : data;
-		this.writing = this.writing.then(async () =>
-			writeAll(this.pty.master, bytes),
-		);
+		this.untakenInput += bytes.length;
+		if (this.untakenInput > MAX_UNTAKEN_INPUT) this.input?.pause();
+		this.writing = this.writing.then(async () => {
+			await writeAll(this.pty.master, bytes);
+			this.untakenInput -= bytes.length;
+			if (this.untakenInput <= MAX_UNTAKEN_INPUT && !this.closed)
+				this.input?.resume();
+		});
 		return this.writing;
 	}
 
@@ -282,17 +366,20 @@ export class PtyProcess {
 	}
 
 	/**
-	 * Passes `input` on to the program, reading no more of it while a write is
-	 * pending: a program that isn't reading leaves the rest in the kernel, and
-	 * the writer waits, instead of this process holding all of it.
+	 * Names `input` as where what is written comes from. From then on it is
+	 * not read while the program is far behind on it: the rest stays in the
+	 * kernel, and whoever sends it waits, instead of this process holding all
+	 * of it.
 	 */
-	pipeFrom(input: NodeJS.ReadStream): void {
+	holdBack(input: NodeJS.ReadStream): void {
 		this.input = input;
+	}
+
+	/** Passes `input` on to the program, holding it back as `holdBack` does. */
+	pipeFrom(input: NodeJS.ReadStream): void {
+		this.holdBack(input);
 		input.on('data', (chunk: Buffer) => {
-			input.pause();
-			void this.write(chunk).then(() => {
-				if (!this.closed) input.resume();
-			});
+			void this.write(chunk);
 		});
 	}
 }

@@ -14,6 +14,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {afterAll, expect, test} from 'bun:test';
+import {unreadOutput} from '../test/helpers/unread-output.ts';
 import {internalEntryCommand} from './runtime.ts';
 
 const tmuxTest = spawnSync('tmux', ['-V']).status === 0 ? test : test.skip;
@@ -231,6 +232,20 @@ test(
 			spawnSync('pkill', ['-KILL', '-f', marker]);
 			feeder.kill('SIGKILL');
 		}
+	},
+	PROXY_TEST_TIMEOUT_MS,
+);
+
+test(
+	'a program waits for a terminal that is not reading, instead of its output piling up in the proxy',
+	async () => {
+		const proxied = unreadOutput(
+			internalEntryCommand('--internal-graphics-proxy', 'graphics-proxy-cli'),
+		);
+		await proxied.started();
+		await delay(1500);
+		expect(proxied.isAllWritten()).toBe(false);
+		await proxied.read();
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );

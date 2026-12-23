@@ -3,7 +3,11 @@
 
 import {Buffer} from 'node:buffer';
 import {decodeText, hasControlCharacter} from './program-status.ts';
-import {depthBelow, type ProcessInspector} from './process-tree.ts';
+import {
+	depthBelow,
+	type ProcessInfo,
+	type ProcessInspector,
+} from './process-tree.ts';
 
 /** One of a space's panes that can hold records. */
 export type ResumePane =
@@ -250,6 +254,8 @@ export class ResumeRecords {
 	private readonly drops = new Map<number, () => void>();
 	// Accepted reports waiting for their owner's directory from the OS, by pid.
 	private readonly pendingCwd = new Map<number, symbol>();
+	/** Whether the stored records have been checked against a listing. */
+	private storedChecked: boolean;
 
 	constructor(
 		private readonly options: {
@@ -261,22 +267,33 @@ export class ResumeRecords {
 			initial?: ResumeState;
 		},
 	) {
-		// A monitor starts with its pane, a moment before the launch clears the
-		// records of the pane's last run, so it keeps only those whose owner
-		// still runs under this pane.
-		const initial = options.initial?.records ?? [];
-		const processes =
-			initial.length > 0 ? options.inspector.processes() : undefined;
-		for (const record of initial)
-			if (
-				processes?.get(record.pid)?.started === record.started &&
-				depthBelow(processes, record.pid, options.panePid) !== undefined
-			)
-				this.records.set(record.pid, record);
+		for (const record of options.initial?.records ?? [])
+			this.records.set(record.pid, record);
 		for (const [pid, time] of Object.entries(options.initial?.times ?? {}))
 			this.times.set(Number(pid), time);
-		// A monitor attached again has no launch to clear what it skipped.
-		if (this.records.size < initial.length) this.save();
+		this.storedChecked = this.records.size === 0;
+		if (this.storedChecked) return;
+		const processes = options.inspector.processes();
+		// Without a listing they are kept until checkOwners gets one.
+		if (processes) this.checkStored(processes);
+	}
+
+	/**
+	 * A monitor starts with its pane, a moment before the launch clears the
+	 * records of the pane's last run, so it keeps only those whose owner still
+	 * runs under this pane.
+	 */
+	private checkStored(processes: Map<number, ProcessInfo>): void {
+		this.storedChecked = true;
+		const stored = this.records.size;
+		for (const {pid, started} of this.records.values())
+			if (
+				processes.get(pid)?.started !== started ||
+				depthBelow(processes, pid, this.options.panePid) === undefined
+			)
+				this.records.delete(pid);
+		// A monitor attached again has no launch to clear what it dropped.
+		if (this.records.size < stored) this.save();
 	}
 
 	handle(report: ResumeReport): ResumeOutcome {
@@ -301,12 +318,13 @@ export class ResumeRecords {
 		}
 
 		const processes = this.options.inspector.processes();
-		const owner = processes.get(pid);
-		const depth = owner && depthBelow(processes, pid, this.options.panePid);
+		const owner = processes?.get(pid);
+		const depth = processes && depthBelow(processes, pid, this.options.panePid);
 		if (!owner || owner.uid !== this.options.uid || depth === undefined) {
+			// The record it had goes too: its owner has said it is out of date.
 			this.records.delete(pid);
 			this.save();
-			return 'rejected: owner';
+			return processes ? 'rejected: owner' : 'rejected: no process listing';
 		}
 		const record = {
 			pid,
@@ -347,6 +365,8 @@ export class ResumeRecords {
 	checkOwners(): void {
 		if (this.records.size === 0) return;
 		const processes = this.options.inspector.processes();
+		if (!processes) return;
+		if (!this.storedChecked) this.checkStored(processes);
 		for (const record of this.records.values()) {
 			const owner = processes.get(record.pid);
 			if (owner?.started === record.started || this.drops.has(record.pid))
