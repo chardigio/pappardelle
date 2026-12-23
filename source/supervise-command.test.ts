@@ -2310,6 +2310,15 @@ test('a message refused over a draft says to retry later, never to force it', as
 	expect(h.err[0]!).not.toMatch(/--force/);
 });
 
+// Such a space already reads idle, so waiting for idle returns at once.
+test('a message refused for a missing input box says to retry later, not after space_wait', async () => {
+	const h = await harness([fixture('claude-357-model-picker')]);
+	h.sendGets('no-composer');
+	expect(await h.run('message', 'STA-1', '--from', 'STA-2', 'hi')).toBe(1);
+	expect(h.err[0]!).toMatch(/retry/);
+	expect(h.err[0]!).not.toMatch(/space_wait/);
+});
+
 test('a message to a space with no agent session sends nothing', async () => {
 	const h = await harness([]);
 	h.noSession();

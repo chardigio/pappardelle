@@ -175,8 +175,8 @@ export type AgentScreen = {
 	 */
 	composer: Composer;
 	/**
-	 * Claude's input box is in shell mode (`!`), where Enter runs the box as a
-	 * shell command. Clearing the box leaves it.
+	 * Claude's or OpenCode's input box is in shell mode (`!`), where Enter runs
+	 * the box as a shell command. Clearing the box leaves it.
 	 */
 	shellMode: boolean;
 	/** Agy's `>` input box state (null when not showing an agy composer). */
@@ -195,6 +195,9 @@ const RULE = /^\s*[─━]{8,}\s*$/;
 // Claude names the session inside the rule over its input box:
 // `──────── pappardelle-061n ─`.
 const INPUT_RULE = /^\s*[─━]{8,}/;
+// In a narrow pane a long name leaves few dashes before it, or none:
+// ` repo-sous-chef-with-a-rather-long-na… ─`.
+const NAMED_INPUT_RULE = /^[─━]* \S.* [─━]$/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
 const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) /;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
@@ -2054,13 +2057,35 @@ function parseUsageLimit(
 // the input, a padding line, the agent and model, then a `╹▀▀▀` edge. A
 // permission prompt or question takes the box's place.
 const OPENCODE_EDGE = /^\s*╹▀/;
-const OPENCODE_FOOTER = /^\s*┃\s+\S.* · \S/;
 const OPENCODE_GUTTER = /^\s*┃/;
+const OPENCODE_FOOTER = /^\s*┃\s+\S.* · \S/;
+const OPENCODE_PADDING = /^\s*┃\s*$/;
+const OPENCODE_SHELL_FOOTER = /^\s*┃\s+Shell\s*$/;
+// What Codex (`•`, `■`) and Claude (`●`, on macOS `⏺`) start a transcript
+// entry with. The input box is under every entry, so a `›` line above one
+// echoes a message sent earlier, all that is left when a dialog hides the box.
+const TRANSCRIPT_MARK = /^[•■●⏺] /;
 
-/** The first line of OpenCode's input, inside its box. */
+// Codex's box beside its Command Center, whose hint names the key that moves
+// to the sidebar only while the box has the keyboard.
+const CODEX_SIDEBAR_HINT = /^\s*\S.* focus Command Center\s+│/;
+const CODEX_SIDEBAR_RULE = /│ ─{8,}\s*$/;
+const CODEX_SIDEBAR_INPUT = /│ ›(?: |$)/;
+
+/**
+ * The first line of OpenCode's input, inside its box. The box ends on a footer:
+ * the agent and model (`Build · GPT`) or, under a padding line, the model alone
+ * in a narrow pane or `Shell`.
+ */
 function opencodeInput(lines: string[]): number {
 	const edge = lastIndex(lines, line => OPENCODE_EDGE.test(line));
-	if (edge < 2 || !OPENCODE_FOOTER.test(lines[edge - 1]!)) return -1;
+	if (edge < 2) return -1;
+	const [padding, footer] = [lines[edge - 2]!, lines[edge - 1]!];
+	const isBareFooter =
+		OPENCODE_GUTTER.test(footer) &&
+		!OPENCODE_PADDING.test(footer) &&
+		OPENCODE_PADDING.test(padding);
+	if (!OPENCODE_FOOTER.test(footer) && !isBareFooter) return -1;
 	let top = edge - 1;
 	while (top > 0 && OPENCODE_GUTTER.test(lines[top - 1]!)) top--;
 	return top + 1 < edge - 2 ? top + 1 : -1;
@@ -2074,11 +2099,22 @@ function composerLine(
 	lines: string[],
 	raw: string[],
 ): {at: number; glyph: ComposerGlyph} | null {
-	const codex = lastIndex(lines, line => line.startsWith('› ') || line === '›');
+	const echoed = lastIndex(lines, line => TRANSCRIPT_MARK.test(line));
+	const besideSidebar = lines.some(line => CODEX_SIDEBAR_HINT.test(line));
+	const codex = lastIndex(
+		lines,
+		(line, index) =>
+			(index > echoed && (line.startsWith('› ') || line === '›')) ||
+			(besideSidebar &&
+				CODEX_SIDEBAR_INPUT.test(line) &&
+				CODEX_SIDEBAR_RULE.test(lines[index - 1] ?? '')),
+	);
 	const claude = lastIndex(
 		lines,
 		(line, index) =>
-			/^[❯!]/.test(line) && INPUT_RULE.test(lines[index - 1] ?? ''),
+			/^[❯!]/.test(line) &&
+			(INPUT_RULE.test(lines[index - 1] ?? '') ||
+				NAMED_INPUT_RULE.test((lines[index - 1] ?? '').trimEnd())),
 	);
 	const agy = lastIndex(
 		lines,
@@ -2249,14 +2285,17 @@ function parseComposer(
 	if (glyph === '┃') return parseOpencodeComposer(raw, lines, at);
 	// Claude and Codex draw their placeholder dim (SGR 2); agy draws it grey
 	// (SGR 90 in 16-color themes, or 256-color/truecolor grey such as 38;5;246).
-	const line = raw[at]!;
-	const afterPrompt = line
-		.slice(line.indexOf(glyph) + 1)
+	const afterGlyph = (line: string) => {
+		// The Command Center beside Codex's box marks its own row with `›` too.
+		const box = glyph === '›' && !lines[at]!.startsWith('›') ? '│' : glyph;
+		return line.slice(line.indexOf(glyph, line.indexOf(box)) + 1);
+	};
+	const afterPrompt = afterGlyph(raw[at]!)
 		.replace(RESET_SGR_PREFIX, '')
 		.replace(/^[ \u00A0]/, '')
 		.replace(RESET_SGR_PREFIX, '');
 	if (isPlaceholderStyle(afterPrompt, glyph)) return '';
-	const draft = [lines[at]!.slice(lines[at]!.indexOf(glyph) + 1)];
+	const draft = [afterGlyph(lines[at]!)];
 	if (glyph !== '›') {
 		// A long Claude or agy draft wraps onto more lines inside the box.
 		for (const next of lines.slice(at + 1)) {
@@ -2455,7 +2494,12 @@ export function parseAgentScreen(
 		question,
 		usageLimit: parseUsageLimit(raw, lines, now, {input, agyDialog}),
 		composer,
-		shellMode: input?.glyph === '!',
+		shellMode:
+			input?.glyph === '!' ||
+			(input?.glyph === '┃' &&
+				OPENCODE_SHELL_FOOTER.test(
+					lines[lastIndex(lines, line => OPENCODE_EDGE.test(line)) - 1]!,
+				)),
 		agyComposer: parseAgyComposer(lines, input),
 		codexDialog,
 		agyDialog,

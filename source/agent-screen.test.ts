@@ -250,6 +250,19 @@ test("a command typed in Claude's shell mode is a draft that starts with !", () 
 	expect(screen('claude-shell-empty-history').composer).toBe('');
 });
 
+// As Claude 2.1.357 drew them at 38 and 40 columns.
+test("Claude's input box is found under a rule a long session name nearly fills", () => {
+	for (const rule of [
+		'─────── payments-platforms-sous-chef ─',
+		' repo-sous-chef-with-a-rather-long-na… ─',
+	]) {
+		const narrow = [rule, '❯ hello', '─'.repeat(rule.length)].join('\n');
+		expect(parseAgentScreen(narrow, NOW, {styled: true}).composer, rule).toBe(
+			'hello',
+		);
+	}
+});
+
 test("a message echoed into Claude's transcript is not taken for Codex's composer", () => {
 	const echo =
 		'\u001B[2m\u001B[37m›\u001B[0m \u001B[2m\u001B[37mMessage from @sous-chef\u001B[3m: keep going\u001B[0m';
@@ -262,6 +275,12 @@ test("a message echoed into Claude's transcript is not taken for Codex's compose
 		true,
 	);
 	expect(lines.some(line => line.includes("what's in calc.py"))).toBe(false);
+});
+
+test("Codex's input box is found beside its Command Center, unless that has the keyboard", () => {
+	expect(screen('codex-179-sidebar').composer).toBe('');
+	expect(screen('codex-179-sidebar-draft').composer).toBe('half typed draft');
+	expect(screen('codex-179-sidebar-list').composer).toBeNull();
 });
 
 test("a Codex dialog holds the keyboard, so there's no composer to read", () => {
@@ -1527,6 +1546,16 @@ test('OpenCode reads its boxed input: the grey placeholder and an empty box are 
 	expect(screen('opencode-draft').composer).toBe('half typed draft');
 	expect(draftIn(screen('opencode-draft'))).toBe('half typed draft');
 	expect(draftIn(screen('opencode-placeholder'))).toBe(null);
+	expect(screen('opencode-idle').shellMode).toBe(false);
+	expect(screen('opencode-shell')).toMatchObject({
+		composer: '',
+		shellMode: true,
+	});
+	// Under 44 columns the footer is the model's name alone.
+	expect(screen('opencode-narrow').composer).toBe('');
+	expect(screen('opencode-narrow-draft').composer).toBe('half typed draft');
+	// Its sidebar's rows read as a draft, which `--force` sends over.
+	expect(screen('opencode-sidebar').composer).not.toBeNull();
 });
 
 test("OpenCode's agent and model line and the user's past prompts are never read as its input", () => {
