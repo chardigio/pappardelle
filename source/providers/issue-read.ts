@@ -4,7 +4,11 @@ import type {TrackerProviderName} from './types.ts';
 // fields asked for.
 export const ACLI_TIMEOUT_MS = 60_000;
 
-/** The tracker CLI command that prints one issue as JSON, and how long it may take. */
+// idow needs the issue to go on, and reads it once. bd has taken over 20s on a
+// loaded machine.
+export const IDOW_ISSUE_READ_TIMEOUT_MS = 60_000;
+
+/** The tracker CLI command that prints one issue as JSON, and how long the providers give it. */
 export type IssueRead = {command: string; args: string[]; timeoutMs: number};
 
 /** How each tracker's issue is read, by the providers here and by idow. */

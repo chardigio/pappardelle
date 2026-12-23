@@ -1,8 +1,10 @@
 import {test, expect} from 'bun:test';
 import {Database} from 'bun:sqlite';
-import {spawnSync} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {testState} from '../test/helpers/state.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
@@ -634,7 +636,7 @@ function trackerIssue(
 	);
 }
 
-test("tracker-issue prints the issue as the tracker's CLI does", () => {
+test("tracker-issue asks each tracker's CLI for the issue and prints its answer", () => {
 	const args = 'for arg in "$@"; do echo "$arg"; done';
 	const asked = (provider: string, command: string, key: string) => {
 		const result = trackerIssue(provider, key, {command, script: args});
@@ -665,27 +667,61 @@ test("tracker-issue prints the issue as the tracker's CLI does", () => {
 	]);
 });
 
-// idow reads bd's 1 as "no such issue", so no answer must not look like it.
-test('tracker-issue tells a CLI that said no from one that never answered', () => {
-	const no = trackerIssue('beads', 'pap-1', {
+test('tracker-issue says why it has no issue', () => {
+	const refused = trackerIssue('beads', 'pap-1', {
 		command: 'bd',
-		script: 'echo "no such issue" >&2; echo "{}"; exit 4',
+		script: 'echo "database is locked" >&2; echo "{}"; exit 4',
 	});
-	expect(no.status).toBe(1);
-	expect(no.stdout.trim()).toBe('{}');
-	expect(no.stderr).toMatch(/no such issue/);
-
-	const stopped = trackerIssue('beads', 'pap-1', {
-		command: 'bd',
-		script: 'kill -KILL $$',
-	});
-	expect(stopped.status).toBe(3);
-	expect(stopped.stderr).toMatch(/bd show --id=pap-1 --json/);
+	expect(refused.status).toBe(1);
+	expect(refused.stdout).toBe('');
+	expect(refused.stderr).toMatch(/database is locked/);
 
 	const missing = trackerIssue('linear', 'STA-1');
-	expect(missing.status).toBe(3);
+	expect(missing.status).toBe(1);
 	expect(missing.stderr).toMatch(/not found.*linctl/);
 });
+
+// idow is cancelled by a signal to its process group, which the tracker CLI
+// is not in.
+test('tracker-issue takes a hung CLI along when it is signalled', async () => {
+	const home = tempDir('papp-state-cli-');
+	const pidFile = path.join(home, 'pids');
+	fs.writeFileSync(
+		path.join(home, 'bd'),
+		`#!/bin/sh
+sleep 300 &
+echo "$$ $!" > '${pidFile}.new'
+mv '${pidFile}.new' '${pidFile}'
+wait
+`,
+		{mode: 0o755},
+	);
+	const child = spawn(
+		process.execPath,
+		[stateCli, 'tracker-issue', '--provider', 'beads', '--', 'pap-1'],
+		{
+			env: {
+				...process.env,
+				HOME: home,
+				PATH: [home, process.env['PATH']].join(path.delimiter),
+			},
+			stdio: 'ignore',
+		},
+	);
+	teardown(() => child.kill('SIGKILL'));
+	const exited = once(child, 'exit');
+	await until(() => fs.existsSync(pidFile), {
+		what: 'the hung bd',
+		timeoutMs: 20_000,
+	});
+	const pids = fs.readFileSync(pidFile, 'utf8').trim().split(' ').map(Number);
+	teardown(async () => stopPids(pids, 0));
+	child.kill('SIGTERM');
+	expect(await exited).toStrictEqual([null, 'SIGTERM']);
+	await until(() => !pids.some(pid => isAlive(pid)), {
+		what: 'the hung bd to end',
+	});
+}, 30_000);
 
 test("prepare-space --fresh forgets the agent profile the key's earlier issue ran", async () => {
 	const home = tempDir('papp-state-cli-');

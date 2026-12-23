@@ -192,7 +192,7 @@ get_gitlab_host() {
 fetch_issue_json() {
     local issue_key="$1"
     local config_path="$2"
-    local provider json status=0
+    local provider json
     provider=$(get_issue_tracker_provider "$config_path")
 
     if [[ "$provider" != beads ]]; then
@@ -200,9 +200,7 @@ fetch_issue_json() {
         return
     fi
     json=$(cd "$(beads_repo_root)" &&
-        BD_JSON_ENVELOPE=1 pappardelle_state tracker-issue --provider beads -- "$issue_key") || status=$?
-    # 1 is bd's own answer: it has no such issue, which the caller reports.
-    [[ "$status" -le 1 ]] || return "$status"
+        BD_JSON_ENVELOPE=1 pappardelle_state tracker-issue --provider beads -- "$issue_key") || return
     beads_first_issue <<< "$json"
 }
 

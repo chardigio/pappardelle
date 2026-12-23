@@ -377,6 +377,13 @@ console.log(outcome.kind, outcome.stdout.trim());`);
 	expect(output.stdout).toBe('ready\nhandled\nexited kept\n');
 });
 
+test('a tied command is stopped at its limit with what it started', async () => {
+	const {kind} = await runTiedProcess('sh', ['-c', 'sleep 60 & wait'], {
+		timeoutMs: 200,
+	});
+	expect(kind).toBe('timed-out');
+});
+
 test('a tied command leaves no signal listener behind', async () => {
 	const listeners = () => process.listenerCount('SIGTERM');
 	const before = listeners();

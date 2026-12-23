@@ -1,5 +1,5 @@
-// `--internal-state <verb>`: state changes that bash asks the binary to make,
-// so that scripts never write state files or SQL themselves.
+// `--internal-state <verb>`: what bash asks the binary to do, so that scripts
+// never write state files or SQL, or run a tracker CLI that can hang them.
 
 // First, so nothing this process starts inherits the terminal's OSC 7577 token.
 import './resume-token/register.ts';
@@ -38,7 +38,7 @@ import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
-import {issueRead} from './providers/issue-read.ts';
+import {IDOW_ISSUE_READ_TIMEOUT_MS, issueRead} from './providers/issue-read.ts';
 import {readStateSettings} from './state-env.ts';
 import {commandFailedMessage, runTiedProcess, succeeded} from './subprocess.ts';
 
@@ -388,9 +388,7 @@ const verbs: Record<string, Verb> = {
 
 	/**
 	 * An issue as the CLI of the tracker `--provider <name>` prints it, read in
-	 * this directory with this environment. Exits 1 when the CLI answered with a
-	 * failure, and 3 when it gave no answer: not installed, or stopped once it
-	 * had the time the providers give it.
+	 * this directory with this environment.
 	 */
 	async 'tracker-issue'(args) {
 		const {values, positionals} = parseArgs({
@@ -410,12 +408,15 @@ const verbs: Record<string, Verb> = {
 			);
 		const read = issueRead[provider](key);
 		const outcome = await runTiedProcess(read.command, read.args, {
-			timeoutMs: read.timeoutMs,
+			timeoutMs: IDOW_ISSUE_READ_TIMEOUT_MS,
 		});
-		if (outcome.kind === 'exited') console.log(outcome.stdout);
-		if (succeeded(outcome)) return 0;
-		console.error(commandFailedMessage(read.command, read.args, outcome));
-		return outcome.kind === 'exited' ? 1 : 3;
+		if (!succeeded(outcome)) {
+			console.error(commandFailedMessage(read.command, read.args, outcome));
+			return 1;
+		}
+
+		console.log(outcome.stdout);
+		return 0;
 	},
 
 	/** `pappardelle highlight` for the sous-chef key: `--repo <name> <key> [--focus]`. */
