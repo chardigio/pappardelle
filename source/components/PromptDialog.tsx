@@ -210,6 +210,7 @@ export default function PromptDialog({
 		hasPopup,
 	);
 	const widthMethod = useWidthMethod();
+	const skinToneWide = useTmuxSkinToneWide();
 	const errorMessage =
 		configLoad.kind === 'invalid'
 			? truncateToWidth(
@@ -481,7 +482,7 @@ export default function PromptDialog({
 			<ConfirmDialog
 				title="Close Issue"
 				message={`Close ${identifier}?`}
-				detail={title}
+				detail={maybeStripSkinTones(title, skinToneWide)}
 				processingMessage={`Closing ${identifier}…`}
 				isDestructive={false}
 				onConfirm={ready.confirmClose}
