@@ -227,16 +227,17 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 				place.pane ? panePid(place.pane) : undefined,
 			]);
 			void removeStaleParking();
-			if (railPid === undefined)
-				log.warn(
-					"tmux did not name the rail pane's pid; a restart may end its own new session",
-				);
 			if (!layout) {
 				return {
 					kind: 'standalone',
 					reason: 'Failed to set up tmux pane layout',
 				};
 			}
+
+			if (place.pane && railPid === undefined)
+				log.warn(
+					"tmux did not name the rail pane's pid; a restart may end its own new session",
+				);
 
 			return {
 				kind: 'ready',

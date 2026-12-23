@@ -102,7 +102,8 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 					);
 				return pane;
 			}
-			const attachable = respawned
+			// `!:` needs tmux 3.6, so the unpiped check is spelled with `==:`.
+			const attachCondition = respawned
 				? `#{==:#{${STATUS_MONITOR_OPTION}},${pane.marker}}`
 				: '#{==:#{pane_pipe},0}';
 			const marker = statusMarker(pane.pid);
@@ -158,8 +159,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 			// The tmux command queue keeps the pin, marker and pipe owned by the
 			// same attachment, and the read that follows sees what it left. tmux
 			// resolves a closed pane's id without error, so the condition checks
-			// the pane still exists before pinning the session to it. `!:` needs
-			// tmux 3.6, so the unpiped check is spelled with `==:`.
+			// the pane still exists before pinning the session to it.
 			const attached = parseStatusPane(
 				await readTmux(
 					run,
@@ -169,7 +169,7 @@ export class DaemonProgramStatusDao implements ProgramStatusDao {
 							'-F',
 							'-t',
 							pane.id,
-							`#{&&:#{pane_id},${attachable}}`,
+							`#{&&:#{pane_id},${attachCondition}}`,
 							commands,
 							';',
 							'display-message',

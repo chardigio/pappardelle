@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {writeFileSync} from 'node:fs';
+import {existsSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
@@ -159,7 +159,7 @@ exec '${Bun.which('tmux')}' "$@"
 		const {runOuter, rail, session, panes} = await laidOut();
 		const before = panes();
 		runOuter('respawn-pane', '-k', '-t', rail, 'sleep 600');
-		// Long enough for a lookup still under way to be answered.
+		// Longer than the tmux above takes to answer a pid lookup.
 		await Bun.sleep(700);
 
 		await session.close();
@@ -170,7 +170,7 @@ exec '${Bun.which('tmux')}' "$@"
 );
 
 tmuxTest(
-	'an agent session replaced from outside is attached again where the focus was, and one that only ended is not',
+	'an agent session replaced from outside is attached again, once what the user runs there ends and with the focus where it was, and one that only ended is not',
 	async () => {
 		const {dir, state, runInner, runOuter, session, panes} = await laidOut();
 		const start: StartPolicy = {
@@ -180,7 +180,7 @@ tmuxTest(
 				launch: {command: 'sleep 600', reportExit: false, cwd: dir, env: {}},
 			}),
 		};
-		const show = async () =>
+		const show = async (signal?: AbortSignal) =>
 			session.show(
 				{repo: state.repo, key: KEY},
 				{
@@ -190,6 +190,7 @@ tmuxTest(
 						companion: start,
 						title: () => KEY,
 					}),
+					signal,
 				},
 			);
 		let replaced = 0;
@@ -207,7 +208,7 @@ tmuxTest(
 		const viewers = () =>
 			runInner('list-clients', '-F', '#{session_name}').split('\n');
 		expect(viewers()).toContain(agent);
-		const companion = panes()[2]!;
+		const [, agentViewer, companion] = panes() as [string, string, string];
 		runOuter('select-pane', '-t', companion);
 
 		runInner('kill-session', '-t', `=${agent}:`);
@@ -234,11 +235,27 @@ tmuxTest(
 		);
 		await Bun.sleep(1500);
 		expect(replaced).toBe(0);
+
+		const finished = path.join(dir, 'finished');
+		runOuter(
+			'send-keys',
+			'-t',
+			agentViewer,
+			`sleep 4; touch '${finished}'`,
+			'Enter',
+		);
 		runInner(...gate, '');
 		await until(() => replaced > 0, {
 			what: 'the replaced agent to be noticed',
 			timeoutMs: 10_000,
 		});
+		expect(existsSync(finished)).toBe(true);
+		const newer = new AbortController();
+		const cutShort = show(newer.signal);
+		setTimeout(() => {
+			newer.abort();
+		}, 0);
+		expect(await cutShort).toEqual({kind: 'cancelled'});
 		expect(await show()).toEqual({kind: 'shown'});
 		expect(viewers()).toContain(agent);
 		await Bun.sleep(1500);

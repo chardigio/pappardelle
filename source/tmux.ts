@@ -263,6 +263,7 @@ import {
 	type PlannedLayout,
 } from './layout-plan.ts';
 import {nextSizeOverride, type WindowSize} from './pane-drag.ts';
+import {ttyLeaderInFront} from './proxied-program.ts';
 import {statusTmuxArgs} from './program-status-monitor.ts';
 import type {ResumePane} from './program-resume.ts';
 import {
@@ -432,6 +433,13 @@ export type PaneLayout = {
 export type TmuxViewer = {
 	spaces: TmuxSpaces;
 	currentlyViewingSpace: string | null;
+	/**
+	 * The space the viewers last showed. Unlike `currentlyViewingSpace` it is
+	 * kept while a show runs and when one is cut short.
+	 */
+	lastShownSpace: string | null;
+	/** Settles, and never rejects, once the last show asked for has ended. */
+	showing: Promise<unknown>;
 	/** Whether each pane has a nested tmux client, rather than just a shell. */
 	agentViewerHasClient: boolean;
 	companionViewerHasClient: boolean;
@@ -502,6 +510,8 @@ export function tmuxViewer(spaces: TmuxSpaces): TmuxViewer {
 	return {
 		spaces,
 		currentlyViewingSpace: null,
+		lastShownSpace: null,
+		showing: Promise.resolve(),
 		agentViewerHasClient: false,
 		companionViewerHasClient: false,
 		agentViewerTty: null,
@@ -1639,7 +1649,37 @@ async function setInnerDefaultSize(
 	}
 }
 
-const AGENT_VIEWER_SIZE = 'agent-viewer-size';
+/**
+ * Calls `onValue` with what `format` gives on `target`, at first and each
+ * time it changes, over the server's control client. Following `name` again
+ * replaces what followed it before. Without a control client nothing is
+ * followed.
+ */
+function followFormat(
+	server: string[],
+	{name, target, format}: {name: string; target: string; format: string},
+	onValue: (value: string) => void,
+): () => void {
+	const client = controlClientsEnabled ? controlClient(server) : undefined;
+	if (!client) return () => {};
+	client.onSubscription(name, onValue);
+	// Not a caller's runner: tmux reports to the client that subscribed.
+	void readTmux(runTmux, [
+		...server,
+		'refresh-client',
+		'-B',
+		`${name}:${target}:${format}`,
+	]).catch((error: unknown) => {
+		log.warn(
+			`Could not follow ${name}`,
+			error instanceof Error ? error : undefined,
+		);
+	});
+	return () => {
+		client.onSubscription(name, null);
+	};
+}
+
 // Empty while a pane is zoomed: a zoomed agent viewer is as large as the
 // window only until it is unzoomed.
 const AGENT_VIEWER_SIZE_FORMAT =
@@ -1656,33 +1696,24 @@ export function watchAgentViewerSize(
 	agentViewerPaneId: string,
 	run: AsyncTmuxRunner = runTmux,
 ): () => void {
-	const client = controlClientsEnabled ? controlClient([]) : undefined;
-	if (!client) return () => {};
-	client.onSubscription(AGENT_VIEWER_SIZE, size => {
-		const [cols = 0, rows = 0] = size.split(' ').map(Number);
-		// Beside a companion no layout makes it narrower, so it was dragged nearly shut.
-		if (cols >= MIN_CLAUDE_WIDTH)
-			void setInnerDefaultSize({cols, rows}, viewer.spaces.innerSocket, run);
-	});
-	// Not `run`: tmux reports to the client that subscribed.
-	void readTmux(runTmux, [
-		'refresh-client',
-		'-B',
-		`${AGENT_VIEWER_SIZE}:${agentViewerPaneId}:${AGENT_VIEWER_SIZE_FORMAT}`,
-	]).catch((error: unknown) => {
-		log.warn(
-			"Could not follow the agent viewer's size",
-			error instanceof Error ? error : undefined,
-		);
-	});
-	return () => {
-		client.onSubscription(AGENT_VIEWER_SIZE, null);
-	};
+	return followFormat(
+		[],
+		{
+			name: 'agent-viewer-size',
+			target: agentViewerPaneId,
+			format: AGENT_VIEWER_SIZE_FORMAT,
+		},
+		size => {
+			const [cols = 0, rows = 0] = size.split(' ').map(Number);
+			// Beside a companion no layout makes it narrower, so it was dragged nearly shut.
+			if (cols >= MIN_CLAUDE_WIDTH)
+				void setInnerDefaultSize({cols, rows}, viewer.spaces.innerSocket, run);
+		},
+	);
 }
 
 const STARTUP_GATE_OPTION = '@pappardelle_startup_gate';
 
-const INNER_SESSIONS = 'inner-sessions';
 // Neither a session's name nor its id holds a colon.
 const INNER_SESSIONS_FORMAT = `#{S:#{session_name}:#{session_id}:#{${STARTUP_GATE_OPTION}}:}`;
 
@@ -1699,12 +1730,15 @@ function startedSessions(listing: string): Map<string, string> {
 	return started;
 }
 
+const VIEWER_SHELL_POLL_MS = 1000;
+
 /**
  * Calls `onReplaced` when something outside the TUI ended the agent session of
  * the space on screen and made it again, which ended its viewer's client. A
  * session that only ends leaves its viewer alone, as does a client the user
- * detached. Watching again replaces the last watch. Without a control client
- * the viewer stays ended until the space is shown again.
+ * detached. What the user runs in the shell the viewer left is waited for, as
+ * attaching again ends it. Watching again replaces the last watch. Without a
+ * control client the viewer stays ended until the space is shown again.
  */
 export function watchAgentReplaced(
 	viewer: TmuxViewer,
@@ -1712,38 +1746,46 @@ export function watchAgentReplaced(
 	run: AsyncTmuxRunner = runTmux,
 ): () => void {
 	const {innerSocket, daos} = viewer.spaces;
-	const client = controlClientsEnabled
-		? controlClient(innerTmuxArgs([], innerSocket))
-		: undefined;
-	if (!client) return () => {};
+	const watch = new AbortController();
 	let known = new Map<string, string>();
-	client.onSubscription(INNER_SESSIONS, listing => {
-		const before = known;
-		known = startedSessions(listing);
+	const check = async (
+		before: ReadonlyMap<string, string>,
+		now: ReadonlyMap<string, string>,
+	) => {
+		// A session replaced during a show may have ended the client it attached.
+		await viewer.showing;
 		const key = viewer.currentlyViewingSpace;
 		if (key === null) return;
 		const agent = spaceSessionNames(daos.spaceIdentities, key)?.agent;
-		const id = agent && known.get(agent);
+		const id = agent && now.get(agent);
 		if (!id || id === before.get(agent)) return;
-		void agentViewerLost(viewer, run).then(lost => {
-			if (lost && viewer.currentlyViewingSpace === key) onReplaced();
-		});
-	});
-	// Not `run`: tmux reports to the client that subscribed.
-	void readTmux(
-		runTmux,
-		innerTmuxArgs(
-			['refresh-client', '-B', `${INNER_SESSIONS}::${INNER_SESSIONS_FORMAT}`],
-			innerSocket,
-		),
-	).catch((error: unknown) => {
-		log.warn(
-			'Could not follow the inner sessions',
-			error instanceof Error ? error : undefined,
-		);
-	});
+		while (
+			!watch.signal.aborted &&
+			viewer.currentlyViewingSpace === key &&
+			(await agentViewerLost(viewer, run))
+		) {
+			const tty = viewer.agentViewerTty;
+			if (!tty || (await ttyLeaderInFront(tty))) {
+				if (viewer.currentlyViewingSpace === key) onReplaced();
+				return;
+			}
+
+			await Bun.sleep(VIEWER_SHELL_POLL_MS);
+		}
+	};
+
+	const stop = followFormat(
+		innerTmuxArgs([], innerSocket),
+		{name: 'inner-sessions', target: '', format: INNER_SESSIONS_FORMAT},
+		listing => {
+			const before = known;
+			known = startedSessions(listing);
+			void check(before, known);
+		},
+	);
 	return () => {
-		client.onSubscription(INNER_SESSIONS, null);
+		watch.abort();
+		stop();
 	};
 }
 
@@ -2592,6 +2634,17 @@ export async function showInViewers(
 	issueKey: string,
 	request: ViewerRequest,
 ): Promise<ShowOutcome> {
+	const show = attachViewers(viewer, layout, issueKey, request);
+	viewer.showing = Promise.allSettled([show]);
+	return show;
+}
+
+async function attachViewers(
+	viewer: TmuxViewer,
+	layout: PaneLayout,
+	issueKey: string,
+	request: ViewerRequest,
+): Promise<ShowOutcome> {
 	const {agentViewerPaneId} = layout;
 	const companionViewerPaneId = viewer.closedCompanionPanes.has(
 		layout.companionViewerPaneId,
@@ -2625,8 +2678,8 @@ export async function showInViewers(
 	}
 	// A viewer attached again for the space on screen leaves the focus where the
 	// user has it, which may be the companion.
-	const listPaneId =
-		viewer.currentlyViewingSpace === issueKey ? undefined : layout.listPaneId;
+	const focusPaneId =
+		viewer.lastShownSpace === issueKey ? undefined : layout.listPaneId;
 	// An interrupted switch may have moved only one pane. Never let the
 	// previous space's cache short-circuit the next request in that case.
 	viewer.currentlyViewingSpace = null;
@@ -2706,7 +2759,7 @@ export async function showInViewers(
 			const listing = tmuxStdout(switchArgs, switched);
 			await readTmux(
 				run,
-				agentTitleAndFocusArgs(agentViewerPaneId, fastAgentTitle, listPaneId),
+				agentTitleAndFocusArgs(agentViewerPaneId, fastAgentTitle, focusPaneId),
 			);
 			// Not cut short by a newer selection once the companion has left for
 			// the placeholder: it would stay there, blank, under this space.
@@ -2755,6 +2808,7 @@ export async function showInViewers(
 			}
 
 			viewer.currentlyViewingSpace = issueKey;
+			viewer.lastShownSpace = issueKey;
 			let shown: ShowOutcome;
 			try {
 				shown = await syncSplitsAfterAttach(listing);
@@ -2948,7 +3002,7 @@ export async function showInViewers(
 
 			await readTmux(
 				run,
-				agentTitleAndFocusArgs(agentViewerPaneId, agentTitle, listPaneId),
+				agentTitleAndFocusArgs(agentViewerPaneId, agentTitle, focusPaneId),
 			);
 			({attached: viewer.agentViewerHasClient, tty: viewer.agentViewerTty} =
 				agentAttachment.value);
@@ -2967,6 +3021,7 @@ export async function showInViewers(
 			throw error;
 		}
 		viewer.currentlyViewingSpace = issueKey;
+		viewer.lastShownSpace = issueKey;
 		const shown = await syncSplitsAfterAttach(splitListing);
 		traceDone?.(shown.kind === 'shown' ? undefined : 'cancelled');
 		return shown;
@@ -4003,6 +4058,7 @@ export function getCurrentlyViewingSpace(viewer: TmuxViewer): string | null {
 
 /** After `issueKey`'s sessions were killed, so showing it again re-attaches. */
 export function forgetViewedSpace(viewer: TmuxViewer, issueKey: string): void {
+	if (viewer.lastShownSpace === issueKey) viewer.lastShownSpace = null;
 	if (viewer.currentlyViewingSpace !== issueKey) return;
 	viewer.currentlyViewingSpace = null;
 	viewer.agentViewerHasClient = false;
@@ -4116,6 +4172,7 @@ export async function rebuildLayout(
 		viewer.agentViewerTty = null;
 		viewer.companionViewerTty = null;
 		viewer.currentlyViewingSpace = null;
+		viewer.lastShownSpace = null;
 
 		const cwd = process.cwd();
 

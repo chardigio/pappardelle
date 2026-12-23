@@ -372,9 +372,10 @@ export class PtyProcess {
 	}
 
 	/**
-	 * Ends the write in flight, if any. One that waits for a program that
-	 * stopped reading holds the master open, and closing the program's side
-	 * does not reliably wake it, so what it waits behind is dropped.
+	 * Ends the write in flight. One that waits for a program that stopped
+	 * reading holds the master open, and closing the program's side does not
+	 * reliably wake it, so what it waits behind is dropped, again and again as
+	 * the write puts more there.
 	 */
 	private async endWrite(): Promise<void> {
 		const ended = this.writing.then(() => true);
