@@ -46,7 +46,7 @@ export type SimpleCommand = {
 	redirects: Redirect[];
 };
 
-export type CaseBranch = {
+type CaseBranch = {
 	patterns: Word[];
 	body: Script;
 	/** ;& and ;;& can go on to the next branch. */
@@ -75,7 +75,7 @@ export type ShellFunction = {
 	body: ShellNode;
 };
 
-export type Statement = {node: ShellNode; background: boolean};
+type Statement = {node: ShellNode; background: boolean};
 export type Script = Statement[];
 
 const NAME = /[A-Za-z_]\w*/y;

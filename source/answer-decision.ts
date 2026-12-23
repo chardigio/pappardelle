@@ -161,6 +161,21 @@ export function optionKeys(
 const ANSWERS_PROMPTS =
 	/(?:\b|__)(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
+/** Why the first of the readings of a command that must be held is, or null. */
+async function firstHold(
+	readings: ReadonlyArray<string | null>,
+	policy: ApprovalPolicy,
+	startDir: string | null,
+): Promise<string | null> {
+	for (const command of new Set(readings)) {
+		if (command === null) continue;
+		const verdict = await checkApproval(command, policy, {startDir});
+		if (verdict.kind === 'hold') return verdict.reason;
+	}
+
+	return null;
+}
+
 export async function decideAnswer(
 	command: Extract<SuperviseCommand, {verb: 'answer'}>,
 	key: string,
@@ -427,14 +442,14 @@ export async function decideAnswer(
 	// A record is checked with what the screen shows, so one matched to the
 	// wrong prompt can't make it look safer than it is.
 	const onScreen = structured ? screenAction(permission) : null;
-	if (onScreen?.kind === 'command')
-		for (const command of [onScreen.joined, onScreen.command]) {
-			if (command === null) continue;
-			const verdict = await checkApproval(command, policy, {
-				startDir: action.kind === 'command' ? action.cwd : null,
-			});
-			if (verdict.kind === 'hold') return hold(verdict.reason);
-		}
+	if (onScreen?.kind === 'command') {
+		const held = await firstHold(
+			[onScreen.joined, onScreen.command],
+			policy,
+			action.kind === 'command' ? action.cwd : null,
+		);
+		if (held) return hold(held);
+	}
 
 	if (onScreen?.kind === 'files') {
 		for (const file of onScreen.files) {
@@ -462,27 +477,17 @@ export async function decideAnswer(
 		}
 
 		case 'command': {
-			for (const command of [action.joined, action.command]) {
-				if (command === null) continue;
-				const verdict = await checkApproval(command, policy, {
-					startDir: action.cwd,
-				});
-				if (verdict.kind === 'hold') return hold(verdict.reason);
-			}
-
-			if (structured) break;
-			const readings = screenReadings(permission);
+			const readings = structured ? [] : screenReadings(permission);
 			if (!readings)
 				return hold(
 					"it wraps on screen, and its wraps can't be told from its line breaks",
 				);
-			for (const command of readings) {
-				const verdict = await checkApproval(command, policy, {
-					startDir: action.cwd,
-				});
-				if (verdict.kind === 'hold') return hold(verdict.reason);
-			}
-
+			const held = await firstHold(
+				[action.joined, action.command, ...readings],
+				policy,
+				action.cwd,
+			);
+			if (held) return hold(held);
 			break;
 		}
 

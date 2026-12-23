@@ -13,12 +13,15 @@ import {
 	bare,
 	below,
 	DELETES,
+	entersLink,
 	GIT_ELSEWHERE,
 	gitSubcommand,
+	globsThroughLinks,
 	hardStop,
 	hold,
 	invocationStart,
 	isAgentConfig,
+	isIsolatedSocket,
 	KILL,
 	mayClimb,
 	movesBranch,
@@ -30,6 +33,7 @@ import {
 	RUNS_INPUT,
 	SHARED_GIT,
 	shellScriptAt,
+	TMUX,
 	TMUX_RUNS,
 	TYPES_INTO,
 	type ApprovalPolicy,
@@ -346,20 +350,7 @@ async function isolatedTmux(
 	// tmux takes the last -S it is given.
 	const socket = args.slice(0, Math.max(action, 0)).lastIndexOf('-S');
 	const socketPath = unquote(args[socket + 1] ?? '');
-	if (socket === -1 || !socketPath.startsWith('/') || mayClimb(socketPath))
-		return false;
-	const real = await resolveReal(socketPath, policy);
-	for (const root of policy.roots) {
-		const relative = below(real, await resolveReal(root, policy));
-		if (
-			relative !== null &&
-			relative.startsWith('q-') &&
-			relative.includes('/')
-		)
-			return true;
-	}
-
-	return false;
+	return socket !== -1 && isIsolatedSocket(socketPath, policy);
 }
 
 const LEADING_VARIABLE = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/;
@@ -451,14 +442,8 @@ async function checkTargets(
 			return hold(
 				`${what} of ${unquote(word)}, which can't be placed inside the space`,
 			);
-		// rm -rf link/ and find link/. -delete reach what the link points at.
-		const followLast = /\/\.?$/.test(unquote(word));
-		// */x and */ can pass through a link the glob matches.
-		const parts = unquote(word).replace(/\/+$/, '').split('/');
-		if (
-			parts.slice(0, -1).some(part => /[*?[]/.test(part)) ||
-			(followLast && /[*?[]/.test(parts.at(-1) ?? ''))
-		)
+		const followLast = entersLink(unquote(word));
+		if (globsThroughLinks(unquote(word)))
 			return hold(
 				`${what} of ${unquote(word)}, a glob that can pass through a link`,
 			);
@@ -686,7 +671,7 @@ async function checkText(
 		const kill = KILL.exec(segment);
 		if (kill && !(await isolatedTmux(words, word => KILL.test(word), policy)))
 			return hold(`${kill[0]} outside an isolated socket`);
-		const tmux = ['tmux', 'qtmux', 'qenv'].includes(words[0] ?? '');
+		const tmux = TMUX.has(words[0] ?? '');
 		// These run a shell command, or a config file of commands, which can
 		// reach the user's server whatever socket they start on.
 		if (tmux && words.some(word => TMUX_RUNS.test(word)))

@@ -707,6 +707,8 @@ function watchedPermission({
 	files,
 	choose: _choose,
 	subagentBanner: _banner,
+	drawn: _drawn,
+	width: _width,
 	...rest
 }: PermissionPrompt): WatchedPermission {
 	return {

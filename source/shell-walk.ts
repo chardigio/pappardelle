@@ -49,7 +49,7 @@ export type Invocation = {
 	fed: boolean;
 };
 
-export type WalkOptions = {
+type WalkOptions = {
 	cwd: Values;
 	/** Where mktemp makes its files; null when that isn't known. */
 	tempDir: string | null;
@@ -379,7 +379,8 @@ function setByBuiltin(
 	return mayNameAny ? null : known;
 }
 
-type Frame = {breaks: State[]; returns: State[]};
+/** How the last $(…) of an assignment ended, where that decides the path. */
+type Ended = 'ok' | 'failed' | 'either';
 
 class Walker {
 	readonly invocations: Invocation[] = [];
@@ -393,8 +394,10 @@ class Walker {
 	private readonly splitsAnywhere: boolean;
 	private readonly mentionsCdpath: boolean;
 	private readonly mentionsTmpdir: boolean;
-	private loop: Frame | null = null;
-	private call: Frame | null = null;
+	/** The states a break or continue leaves the loop with. */
+	private breaks: State[] | null = null;
+	/** The states a return leaves the function with. */
+	private returns: State[] | null = null;
 	private calls = 0;
 	private steps = 0;
 
@@ -596,21 +599,22 @@ class Walker {
 		start: State,
 		pass: (head: State) => {next: State | null; done: State | null},
 	): Outcome {
-		const outer = this.loop;
-		this.loop = {breaks: [], returns: []};
+		const outer = this.breaks;
+		const breaks: State[] = [];
+		this.breaks = breaks;
 		let head = start;
 		let done: State | null = null;
 		for (let index = 0; ; index++) {
 			const traps = this.traps.size;
 			const result = pass(head);
-			done = join(result.done, ...this.loop.breaks);
-			const next = join(head, result.next, ...this.loop.breaks)!;
+			done = join(result.done, ...breaks);
+			const next = join(head, result.next, ...breaks)!;
 			// A trap set in one pass can run in any state of the next.
 			if (same(next, head) && this.traps.size === traps) break;
 			head = index < MAX_LOOP_PASSES ? next : loseAll(next);
 		}
 
-		this.loop = outer;
+		this.breaks = outer;
 		return either(done);
 	}
 
@@ -619,15 +623,15 @@ class Walker {
 	 * own traps, and then reads those.
 	 */
 	private isolated(run: () => Outcome): Outcome {
-		const {loop, call, traps, fed} = this;
-		this.loop = null;
-		this.call = null;
+		const {breaks, returns, traps, fed} = this;
+		this.breaks = null;
+		this.returns = null;
 		this.traps = new Map();
 		const outcome = run();
 		for (const [script, state] of this.traps)
 			this.isolated(() => this.script(parseShell(script), state));
-		this.loop = loop;
-		this.call = call;
+		this.breaks = breaks;
+		this.returns = returns;
 		this.traps = traps;
 		this.fed = fed;
 		return outcome;
@@ -636,17 +640,17 @@ class Walker {
 	private inCall(run: () => Outcome): Outcome {
 		if (++this.calls > MAX_CALL_DEPTH)
 			throw new UnreadableShell('a function that calls itself');
-		const {loop, call} = this;
-		const frame: Frame = {breaks: [], returns: []};
-		this.loop = null;
-		this.call = frame;
+		const {breaks, returns} = this;
+		const returned: State[] = [];
+		this.breaks = null;
+		this.returns = returned;
 		const {ok, failed} = run();
-		this.loop = loop;
-		this.call = call;
+		this.breaks = breaks;
+		this.returns = returns;
 		this.calls--;
 		return {
-			ok: join(ok, ...frame.returns),
-			failed: join(failed, ...frame.returns),
+			ok: join(ok, ...returned),
+			failed: join(failed, ...returned),
 		};
 	}
 
@@ -693,10 +697,8 @@ class Walker {
 		const words = node.words.map(word => this.expand(word, state));
 		this.invocations.push({
 			words,
-			redirects: node.redirects.map(({op, target}) => ({
-				op,
-				target: this.expand(target, state),
-			})),
+			// redirects() recorded them.
+			redirects: [],
 			cwd: state.cwd,
 			fed: this.fed || node.redirects.some(redirect => feeds(redirect)),
 		});
@@ -720,7 +722,7 @@ class Walker {
 		const runs = node.assignments.filter(({value}) =>
 			value.parts.some(part => scriptsOf(part).length > 0),
 		);
-		const after = (substitution: 'ok' | 'failed' | 'either') =>
+		const after = (substitution: Ended) =>
 			node.assignments.reduce(
 				(left, each) =>
 					assign(left, each.name, this.assigned(each, left, substitution)),
@@ -739,7 +741,7 @@ class Walker {
 	private assigned(
 		{partial, value}: Assignment,
 		state: State,
-		substitution: 'ok' | 'failed' | 'either' = 'either',
+		substitution: Ended = 'either',
 	): Values {
 		return partial
 			? null
@@ -799,15 +801,15 @@ class Walker {
 
 			case 'return': {
 				// Outside a function bash reports an error and goes on.
-				if (!this.call) return either(state);
-				this.call.returns.push(state);
+				if (!this.returns) return either(state);
+				this.returns.push(state);
 				return either(null);
 			}
 
 			case 'break':
 			case 'continue': {
-				if (!this.loop) return either(state);
-				this.loop.breaks.push(state);
+				if (!this.breaks) return either(state);
+				this.breaks.push(state);
 				return either(null);
 			}
 
@@ -944,7 +946,7 @@ class Walker {
 		{
 			assigns = false,
 			substitution = 'either',
-		}: {assigns?: boolean; substitution?: 'ok' | 'failed' | 'either'} = {},
+		}: {assigns?: boolean; substitution?: Ended} = {},
 	): ExpandedWord {
 		let values: Values = [''];
 		let spelled = '';
@@ -1035,7 +1037,7 @@ class Walker {
 	private made(
 		{script}: Extract<WordPart, {kind: 'substitution'}>,
 		state: State,
-		substitution: 'ok' | 'failed' | 'either',
+		substitution: Ended,
 	): Values {
 		const [only, ...more] = script;
 		if (
@@ -1152,15 +1154,25 @@ function keepsMeaning(program: string, args: ReadonlyArray<string | null>) {
 	return true;
 }
 
+export type Reading =
+	| {kind: 'read'; invocations: readonly Invocation[]}
+	| {kind: 'unreadable'; reason: string};
+
 /**
  * Every command the shell can run for `command`, more than once where it can
- * run in more than one state. Throws UnreadableShell for one it can't follow.
+ * run in more than one state, or why it can't be followed.
  */
-export function invocationsOf(
-	command: string,
-	options: WalkOptions,
-): Invocation[] {
-	const walker = new Walker(command, options);
-	walker.walk(parseShell(command));
-	return walker.invocations;
+export function invocationsOf(command: string, options: WalkOptions): Reading {
+	try {
+		const walker = new Walker(command, options);
+		walker.walk(parseShell(command));
+		return {kind: 'read', invocations: walker.invocations};
+	} catch (error) {
+		if (error instanceof UnreadableShell)
+			return {kind: 'unreadable', reason: error.message};
+		// Nested or chained past the stack.
+		if (error instanceof RangeError)
+			return {kind: 'unreadable', reason: 'too deep to follow'};
+		throw error;
+	}
 }

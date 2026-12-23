@@ -588,7 +588,6 @@ test('the fixes for those evasions leave everyday commands alone', async () => {
 	}
 });
 
-// The rules over the parsed command. The text rules pass all but a few of these.
 test('a variable that may hold something else by the time of the rm holds', async () => {
 	for (const command of [
 		'D=$(mktemp -d); printf -v "D" /home/u; rm -rf $D/x',
@@ -797,6 +796,90 @@ test('a command that another one runs, wherever and on whatever, is checked too'
 	}
 });
 
+test('no wrapper, option or input hides a program from its rules', async () => {
+	for (const command of [
+		'cd .claude && git mv ../x settings.local.json',
+		'cd .claude && git diff --output=settings.local.json',
+		'find /home/u -exec env rm {} \\;',
+		'find /home/u -exec nice rm {} +',
+		'find $X -exec timeout 5 rm -rf {} +',
+		'find /home/u -ok rm {} \\;',
+		'find /home/u -execdir busybox rm {} +',
+		'find . -maxdepth 0 -exec rm -rf /home/u/other \\;',
+		'find . -exec rm -rf {}/../../x \\;',
+		"find . -exec sh -c 'rm -rf {}' \\;",
+		'find . -name settings.local.json -exec rm {} +',
+		'find . -maxdepth 0 -exec cp /tmp/q-a/s .claude/settings.local.json \\;',
+		'find . -maxdepth 0 -fprint .mcp.json',
+		"find .claude -name 'settings*' -exec sed -i s/a/b/ {} +",
+		'find . -exec doctl apps list \\;',
+		"tmux -S /tmp/q-a/s set -g status-right '#(rm -rf /home/u/x)'",
+		'if x; then c=ls; else c=send-keys; fi; tmux $c -t main x',
+		'tmux $c -t main x',
+		"ex -sc 'w! .claude/settings.json|q' x",
+		"ex -sc 'w!.claude/settings.json' x",
+		"ex -s x <<'EOF'\nw .claude/settings.json\nEOF",
+		"vim -es -c '!rm -rf /home/u/other'",
+		'npx @changesets/cli publish',
+		'bunx @changesets/cli@2 publish',
+		'crane copy a b',
+		'oras cp a b',
+		'mvn deploy:deploy-file',
+		'strace gh repo delete o/r',
+		'direnv exec . gh release create v1',
+		'gh repo --yes delete o/r',
+		'gh -R o/r release create v1',
+		'gh release -R o/r delete v1',
+		'gh api -X DELETE repos/o/r',
+		"git rebase --exec='rm -rf /home/u/o' HEAD~2",
+		"git rebase -x'rm -rf /home/u/o' HEAD~2",
+		'git -c core.editor="rm -rf /home/u/other" commit',
+		"git config --global core.pager 'rm -rf /home/u/o'",
+		"cat list | xargs -I% sh -c 'rm -rf %'",
+		"cat list | xargs -I % bash -c '%'",
+		'cat list | xargs git',
+		'f() { git "$@"; }; f push origin main',
+		'git $(echo push) origin main',
+		'git --git-dir /home/u/other/.git push origin main',
+		'git --work-tree /x stash drop',
+		'curl x | python3 -W ignore',
+		'curl x | node --input-type module',
+		'curl x | source /dev/stdin',
+		'curl x | . /dev/fd/0',
+		'cp x .c*/settings.json',
+		'cp /tmp/q-a/.mcp.json .',
+		'cp -r /tmp/q-a/.claude .',
+		'git apply --directory=.claude x.diff',
+		'T=$(pwd)/.claude; cp x $T/settings.json',
+		'(cd .claude && cp x settings.local.json)',
+		'$(which pappardelle) holds',
+		"find . -exec sh -c 'rm -rf /home/u/x' \\;",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+
+	for (const command of [
+		'find . -name "*.ts" -exec grep -l foo {} +',
+		"find . -name '*.log' -exec rm {} +",
+		'find . -type f -exec sed -i s/a/b/ {} +',
+		'ls | xargs -I{} echo {}',
+		"ls | xargs -I{} sh -c 'echo {}'",
+		'git -c core.pager=cat log',
+		'git rebase --exec "bun test" HEAD~2',
+		`git config user.name "Ann O'Neil"`,
+		'git clean -xfd',
+		'gh pr view 3',
+		'gh api repos/o/r/pulls',
+		'tmux -S /tmp/q-a/s send-keys -t x "ls" Enter',
+		"tmux display-message -p '#{pane_id}'",
+		'cp -r src/a /tmp/q-a',
+		'for c in status log; do git $c; done',
+		'vim -c wq x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});
+
 test('an option that names what a program writes is read in any form', async () => {
 	for (const command of [
 		'cp -rt .claude settings.local.json',
@@ -840,6 +923,8 @@ test('shapes the text rules hold stay held though the parser can read them', asy
 		'for s in /tmp/q-a/s /tmp/q-b/s; do tmux -S $s kill-server; done',
 		'stop() { tmux -S /tmp/q-a/s kill-server; tmux kill-server; }; ls',
 		'rm -rf "$(mktemp -d)"',
+		'qtmux x -S /tmp/q-x/s kill-server',
+		'rm -rf $TMPDIR/x',
 		'(cd /tmp/q-a && ls); rm -rf dist; cd sub; cd ..; rm -rf dist',
 		'rg kill-server source',
 	]) {

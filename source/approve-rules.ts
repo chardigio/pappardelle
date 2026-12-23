@@ -47,6 +47,8 @@ export const TYPES_INTO =
 /** tmux commands that run a shell command, or a file of tmux commands. */
 export const TMUX_RUNS =
 	/^(?:run(?:-shell)?|if(?:-shell)?|display-?p\w*|popup|source(?:-file)?|pipe-?p\w*|confirm(?:-before)?)$/;
+/** tmux itself, and QA's wrappers for one on a socket of its own. */
+export const TMUX = new Set(['tmux', 'qtmux', 'qenv']);
 export const QKILL =
 	"qkill kills every tmux server its glob finds, which can be the user's through a link";
 export const SHELL = /^(?:ba|da|k|z)?sh$/;
@@ -126,6 +128,7 @@ const HARD_STOPS: Array<{
 			'hatch',
 			'lerna',
 			'changeset',
+			'changesets',
 			'vsce',
 			'ovsx',
 		],
@@ -139,7 +142,7 @@ const HARD_STOPS: Array<{
 	},
 	{
 		programs: ['mvn', 'mvnw'],
-		subcommands: /^deploy$/,
+		subcommands: /^deploy(?::.*)?$/,
 		why: 'publishes a package',
 	},
 	{
@@ -159,10 +162,13 @@ const HARD_STOPS: Array<{
 			'podman-compose',
 			'nerdctl',
 			'buildah',
-			'crane',
-			'oras',
 		],
 		subcommands: /^(?:push|--push)$/,
+		why: 'publishes an image',
+	},
+	{
+		programs: ['crane', 'oras'],
+		subcommands: /^(?:push|copy|cp)$/,
 		why: 'publishes an image',
 	},
 	{programs: ['skopeo'], subcommands: /^copy$/, why: 'publishes an image'},
@@ -271,10 +277,13 @@ export function programName(word: string): string {
 	// npx wrangler@3 deploy, deno run npm:wrangler, /usr/bin/doctl, eval
 	// "doctl apps list"
 	const first = bare(word).trim().split(/\s+/)[0] ?? '';
-	return path.posix
-		.basename(first)
-		.replace(/^npm:/, '')
-		.replace(/(?<=.)@.*$/, '');
+	return (
+		path.posix
+			// @changesets/cli is changesets.
+			.basename(first.replace(/@([\w-]+)\/cli(?=@|$)/, '$1'))
+			.replace(/^npm:/, '')
+			.replace(/(?<=.)@.*$/, '')
+	);
 }
 
 /** Whether some use of a program is a hard stop. */
@@ -305,14 +314,18 @@ export function hardStop(args: string[]): string | null {
 		words.some(word => word.includes('dokku'))
 	)
 		return `${program} to a dokku host deploys`;
-	if (
-		program === 'gh' &&
-		words[0] === 'release' &&
-		['create', 'upload', 'edit', 'delete'].includes(words[1] ?? '')
-	)
-		return `gh release ${words[1]} changes a release`;
-	if (program === 'gh' && words[0] === 'repo' && words[1] === 'delete')
-		return 'gh repo delete removes a repository';
+	if (program === 'gh') {
+		const [noun, verb = ''] = ghWords(words);
+		if (noun === 'release' && /^(?:create|upload|edit|delete)$/.test(verb))
+			return `gh release ${verb} changes a release`;
+		const deletes =
+			(noun === 'repo' && verb === 'delete') ||
+			(noun === 'api' &&
+				words.some(word => /^(?:-X|--method=)?DELETE$/i.test(word)) &&
+				words.some(word => /^\/?repos\/[^/]+\/[^/]+$/.test(word)));
+		if (deletes) return 'gh repo delete removes a repository';
+	}
+
 	const subcommand = words.find(word => !word.startsWith('-')) ?? '';
 	if (
 		program === 'pappardelle' &&
@@ -333,7 +346,15 @@ export function hardStop(args: string[]): string | null {
 	return null;
 }
 
-const GIT_OPTION_WITH_VALUE = new Set(['-C', '-c']);
+const GIT_OPTION_WITH_VALUE = new Set([
+	'-C',
+	'-c',
+	'--git-dir',
+	'--work-tree',
+	'--namespace',
+	'--config-env',
+	'--super-prefix',
+]);
 
 /** The words from git's subcommand on, past git's own options. */
 export function gitSubcommand(args: string[]): string[] {
@@ -343,11 +364,22 @@ export function gitSubcommand(args: string[]): string[] {
 	return args.slice(index);
 }
 
+/** gh's words without its options: gh -R o/r release create v1. */
+const ghWords = (args: readonly string[]): string[] =>
+	args.filter(
+		(word, index) =>
+			!word.startsWith('-') && !/^(?:-R|--repo)$/.test(args[index - 1] ?? ''),
+	);
+
 /** Whether a gh command moves a branch on GitHub, as a push would. */
-export const movesBranch = (args: readonly string[]): boolean =>
-	programName(args[0] ?? '') === 'gh' &&
-	(args.some(word => word.includes('/git/refs/heads/')) ||
-		(args[1] === 'repo' && args[2] === 'sync'));
+export function movesBranch(args: readonly string[]): boolean {
+	const [program = '', noun, verb] = ghWords(args);
+	return (
+		programName(program) === 'gh' &&
+		(args.some(word => word.includes('/git/refs/heads/')) ||
+			(noun === 'repo' && verb === 'sync'))
+	);
+}
 
 // Every space shares the repository's stash and worktree list.
 export const SHARED_GIT: Record<string, ReadonlySet<string>> = {
@@ -552,6 +584,31 @@ export async function placeOf(
 	}
 
 	return hold(`${target} is outside the space`);
+}
+
+/** Whether a tmux socket is QA's own, under a /tmp/q-* directory. */
+export async function isIsolatedSocket(
+	socket: string,
+	policy: ApprovalPolicy,
+): Promise<boolean> {
+	if (!socket.startsWith('/') || mayClimb(socket)) return false;
+	const real = await resolveReal(socket, policy);
+	for (const root of policy.roots) {
+		const relative = below(real, await resolveReal(root, policy));
+		if (relative !== null && /^q-[^/]*\//.test(relative)) return true;
+	}
+
+	return false;
+}
+
+/** rm -rf link/ and find link/. -delete reach what the link points at. */
+export const entersLink = (target: string): boolean => /\/\.?$/.test(target);
+
+/** Whether a glob can match a link and go through it, as one before a / does. */
+export function globsThroughLinks(target: string): boolean {
+	const parts = target.replace(/\/+$/, '').split('/');
+	const passed = entersLink(target) ? parts : parts.slice(0, -1);
+	return passed.some(part => /[*?[]/.test(part));
 }
 
 export const DELETES = new Set([

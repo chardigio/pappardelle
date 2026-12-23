@@ -1,15 +1,20 @@
 import {test, expect} from 'bun:test';
 import {invocationsOf} from './shell-walk.ts';
 
+function read(command: string) {
+	const reading = invocationsOf(command, {cwd: ['/w'], tempDir: '/tmp'});
+	if (reading.kind === 'unreadable') throw new Error(reading.reason);
+	return reading.invocations;
+}
+
 /** What the last word of each `rm` can be, and where it can run. */
 function targets(command: string) {
-	return invocationsOf(command, {cwd: ['/w'], tempDir: '/tmp'})
+	return read(command)
 		.filter(({words}) => words[0]?.spelled === 'rm')
 		.map(({words}) => words.at(-1)!.values);
 }
 
-const places = (command: string) =>
-	invocationsOf(command, {cwd: ['/w'], tempDir: '/tmp'}).at(-1)!.cwd;
+const places = (command: string) => read(command).at(-1)!.cwd;
 
 test('a word is every string the paths to it allow', () => {
 	expect(targets('D=/a; rm $D/x')).toStrictEqual([['/a/x']]);

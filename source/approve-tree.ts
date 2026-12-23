@@ -8,12 +8,15 @@ import {
 	approvedPlace,
 	below,
 	DELETES,
+	entersLink,
 	GIT_ELSEWHERE,
 	gitSubcommand,
+	globsThroughLinks,
 	hardStop,
 	hold,
 	invocationStart,
 	isAgentConfig,
+	isIsolatedSocket,
 	KILL,
 	mayClimb,
 	movesBranch,
@@ -27,12 +30,12 @@ import {
 	SHARED_GIT,
 	SHELL,
 	shellScriptAt,
+	TMUX,
 	TMUX_RUNS,
 	TYPES_INTO,
 	type ApprovalPolicy,
 	type ApprovalVerdict,
 } from './approve-rules.ts';
-import {UnreadableShell} from './shell-parser.ts';
 import {
 	invocationsOf,
 	scriptIn,
@@ -120,9 +123,8 @@ const TAKES_TEXT = new Set([
 ]);
 const ONLY_LOOKS_UP = new Set(['type', 'which', 'whereis']);
 const READS_INPUT = new Set(['xargs', 'parallel']);
-/** Take code of their own as an argument, which isn't shell. */
-const TAKES_CODE =
-	/^(?:psql|sqlite3|mysql|python[\d.]*|node|bun|deno|perl|ruby|php|osascript|[gm]?awk|sed)$/;
+/** Take code of their own as an argument, besides the interpreters. */
+const TAKES_CODE = /^(?:psql|sqlite3|mysql|[gm]?awk|sed)$/;
 // Of the programs in TAKES_TEXT, those that write files they are given.
 const WRITES_OPTION = new Set(['gh', 'git', 'glab']);
 const WRITES_IN_PLACE = /^(?:-[A-Za-z]*i|--in-?place)/;
@@ -145,7 +147,6 @@ const READERS = new Set([
 const EDITORS = new Set(['vi', 'vim', 'nvim', 'ex', 'ed', 'emacs']);
 /** Write only their last argument, or the directory an option names. */
 const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'scp']);
-const TMUX = new Set(['tmux', 'qtmux', 'qenv']);
 // tmux commands that keep another command to run later.
 const KEEPS_COMMAND = /^set-h[\w-]*$/;
 
@@ -166,22 +167,16 @@ export async function checkTree(
 ): Promise<ApprovalVerdict> {
 	if (depth > MAX_NESTING)
 		return hold('shells inside shells, too deep to read');
-	let invocations: Invocation[];
-	try {
-		invocations = invocationsOf(command, {
-			cwd,
-			fed,
-			tempDir: policy.roots[0] ?? null,
-		});
-	} catch (error) {
-		// A RangeError is a command nested or chained past the stack.
-		if (!(error instanceof UnreadableShell || error instanceof RangeError))
-			throw error;
-		return hold(`it can't be read for certain: ${error.message}`);
-	}
+	const reading = invocationsOf(command, {
+		cwd,
+		fed,
+		tempDir: policy.roots[0] ?? null,
+	});
+	if (reading.kind === 'unreadable')
+		return hold(`it can't be read for certain: ${reading.reason}`);
 
 	const checked = new Set<string>();
-	for (const invocation of invocations) {
+	for (const invocation of reading.invocations) {
 		// A loop runs the same command in the same state more than once.
 		const seen = JSON.stringify(invocation);
 		if (checked.has(seen)) continue;
@@ -194,7 +189,7 @@ export async function checkTree(
 }
 
 class Check {
-	private cwd: Values;
+	private readonly cwd: Values;
 
 	constructor(
 		private readonly policy: ApprovalPolicy,
@@ -203,6 +198,16 @@ class Check {
 		private readonly depth: number,
 	) {
 		this.cwd = invocation.cwd;
+	}
+
+	/** The same checks for a command that can run in any directory. */
+	private get anywhere(): Check {
+		return new Check(
+			this.policy,
+			{...this.invocation, cwd: null},
+			this.whole,
+			this.depth,
+		);
 	}
 
 	async run(): Promise<ApprovalVerdict> {
@@ -221,14 +226,15 @@ class Check {
 			return approve;
 		const start = invocationStart(spelled);
 		const wrappers = spelled.slice(0, start);
-		if (wrappers.some(word => MOVES_FIRST.test(word))) this.cwd = null;
+		const moved = wrappers.some(word => MOVES_FIRST.test(word));
+		const at: Check = moved ? this.anywhere : this;
 		const wraps = words.slice(0, start).map(word => envScript(word));
-		const verdict = await this.scripts(wraps.filter(script => script !== null));
+		const verdict = await at.scripts(wraps.filter(script => script !== null));
 		if (verdict.kind === 'hold') return verdict;
 		const program = words.slice(start);
-		return this.program(
+		return at.program(
 			wrappers.some(word => READS_INPUT.has(programName(word)))
-				? [...program, FROM_INPUT]
+				? [...withInput(program, placeholder(wrappers)), FROM_INPUT]
 				: program,
 		);
 	}
@@ -262,25 +268,35 @@ class Check {
 			return hold('it moves a branch on GitHub directly');
 		if (runsItsInput(name, args, this.invocation.fed))
 			return hold(`${name} runs a script from its input`);
-		if (['source', '.'].includes(name) && args[0]?.fromCommand)
+		const [sourced] = ['source', '.'].includes(name) ? args : [];
+		if (sourced?.fromCommand || STDIN.test(sourced?.spelled ?? ''))
 			return hold(`${name} runs a script made by another command`);
 
-		const checks = [
-			name === 'git' ? this.git(words) : null,
-			TMUX.has(name) ? this.tmux(name, words) : null,
-			DELETES.has(name) ? this.deletes(name, args) : null,
-			name === 'gio' && spelled[1] === 'trash'
-				? this.deletes('gio trash', args.slice(1))
-				: null,
-			name === 'find' ? this.find(args) : null,
-			this.writesConfig(name, args),
-		];
-		for (const check of checks) {
-			const verdict = await check;
-			if (verdict?.kind === 'hold') return verdict;
-		}
+		const own = await this.ownRules(name, words, chain);
+		if (own.kind === 'hold') return own;
+		const written = await this.writes(filesWritten(name, args), name);
+		return written.kind === 'hold' ? written : this.inner(name, words, chain);
+	}
 
-		return this.inner(name, words, chain);
+	/** The rules for the programs that have some of their own. */
+	private async ownRules(
+		name: string,
+		words: readonly ExpandedWord[],
+		chain: number,
+	): Promise<ApprovalVerdict> {
+		const args = words.slice(1);
+		if (name === 'git') return this.git(words);
+		if (TMUX.has(name)) return this.tmux(name, words);
+		if (DELETES.has(name)) return this.deletes(name, args);
+		if (name === 'find') return this.find(args, chain);
+		if (EDITORS.has(name))
+			// :!cmd runs cmd.
+			return this.anywhere.scripts(
+				args.flatMap(({spelled}) => spelled.split('!').slice(1)),
+			);
+		return name === 'gio' && args[0]?.spelled === 'trash'
+			? this.deletes('gio trash', args.slice(1))
+			: approve;
 	}
 
 	private async git(words: readonly ExpandedWord[]): Promise<ApprovalVerdict> {
@@ -292,6 +308,12 @@ class Check {
 
 		const rest = gitSubcommand(spelled);
 		const [sub = '', action = ''] = rest;
+		const subs = words[words.length - rest.length]?.values;
+		if (
+			rest.length > 0 &&
+			(!subs || (subs.length > 1 && subs.some(each => GIT_CHECKED.test(each))))
+		)
+			return hold("a git command that can't be read");
 		if (SHARED_GIT[sub]?.has(action))
 			return hold(`git ${sub} ${action} reaches state every space shares`);
 		if (sub === 'push') {
@@ -303,15 +325,7 @@ class Check {
 				return hold(`a push with ${unread.source}, which can't be read`);
 		}
 
-		// -c alias.x='!cmd' and config alias.x '!cmd' keep a command to run.
-		const settings =
-			sub === 'config' ? spelled : spelled.slice(0, -rest.length || undefined);
-		this.cwd = null;
-		return this.scripts(
-			settings
-				.map(word => /^(?:[\w.-]+=)?!(.+)$/s.exec(word)?.[1])
-				.filter(script => script !== undefined),
-		);
+		return this.anywhere.scripts(gitScripts(spelled, rest));
 	}
 
 	private async scripts(scripts: readonly string[]): Promise<ApprovalVerdict> {
@@ -345,24 +359,24 @@ class Check {
 
 		if (takesText(name, spelled)) return approve;
 		// tmux -c, uv --directory: programs that run another can move it first.
-		this.cwd = null;
+		const {anywhere} = this;
 		// qenv NAME tmux … was checked as that tmux.
 		const from = name === 'qenv' && spelled[2] === 'tmux' ? 3 : 1;
 		for (const [index, word] of words.entries()) {
 			if (index < from) continue;
 			const isScript = /\s/.test(word.spelled.trim());
 			const named = programName(word.spelled);
-			// find -exec rm was checked by where find starts.
-			if (name === 'find' && !isScript && DELETES.has(named)) continue;
 			if (isScript) {
-				const names = TAKES_CODE.test(name)
+				const code =
+					TAKES_CODE.test(name) || (RUNS_INPUT.test(name) && !SHELL.test(name));
+				const names = code
 					? [named]
 					: word.spelled.split(/[\s;&|()`]+/).map(each => programName(each));
 				if (!names.some(each => runsWhenNamed(each))) continue;
-				const verdict = await this.scripts([word.spelled]);
+				const verdict = await anywhere.scripts([word.spelled]);
 				if (verdict.kind === 'hold') return verdict;
 			} else if (runsWhenNamed(named)) {
-				const verdict = await this.program(words.slice(index), chain + 1);
+				const verdict = await anywhere.program(words.slice(index), chain + 1);
 				// That read the words after it too, unless they are its text.
 				if (verdict.kind === 'hold' || !TAKES_TEXT.has(named)) return verdict;
 			}
@@ -381,14 +395,26 @@ class Check {
 		const spelled = args.map(word => word.spelled);
 		if (spelled.some(word => KEEPS_COMMAND.test(word)))
 			return hold('a tmux hook, which runs a command later');
-		const acts = spelled.find(word => KILL.test(word) || TYPES_INTO.test(word));
-		if (spelled.some(word => TMUX_RUNS.test(word)))
+		// What each word can be: c=send-keys on one branch, c=ls on another.
+		const candidates = args.map(word => word.values ?? [word.spelled]);
+		const at = candidates.findIndex(values =>
+			values.some(value => KILL.test(value) || TYPES_INTO.test(value)),
+		);
+		// status-right '#(cmd)' runs cmd.
+		if (
+			candidates
+				.flat()
+				.some(value => TMUX_RUNS.test(value) || value.includes('#('))
+		)
 			return hold('a tmux command that runs a shell command');
-		if (acts === undefined) return approve;
+		const {sockets, command} = tmuxOptions(args);
+		if (name === 'tmux' && command && !command.values)
+			return hold("a tmux command that can't be read");
+		if (at === -1) return approve;
+		const acts = spelled[at]!;
 		// $A or {-S,/x} before the command can name another socket.
-		if (args.slice(0, spelled.indexOf(acts)).some(word => word.several))
+		if (args.slice(0, at).some(word => word.several))
 			return hold(`${acts} on a socket that can't be read`);
-		const sockets = tmuxSockets(args);
 		const isolated =
 			sockets.length === 0
 				? name !== 'tmux'
@@ -399,18 +425,8 @@ class Check {
 	/** Whether every value of a socket is under a /tmp/q-* directory. */
 	private async isolated(sockets: Values): Promise<boolean> {
 		if (!sockets) return false;
-		for (const socket of sockets) {
-			if (!socket.startsWith('/') || mayClimb(socket)) return false;
-			const real = await resolveReal(socket, this.policy);
-			const places = await Promise.all(
-				this.policy.roots.map(async root =>
-					below(real, await resolveReal(root, this.policy)),
-				),
-			);
-			if (!places.some(place => place !== null && /^q-[^/]*\//.test(place)))
-				return false;
-		}
-
+		for (const socket of sockets)
+			if (!(await isIsolatedSocket(socket, this.policy))) return false;
 		return true;
 	}
 
@@ -443,17 +459,13 @@ class Check {
 			);
 		for (const target of paths) {
 			if (mayClimb(target)) return hold(`${what} of ${source} may climb out`);
-			// rm -rf link/ and find link/. -delete reach what the link points at.
-			const followLast = /\/\.?$/.test(target);
-			const parts = target.replace(/\/+$/, '').split('/');
-			if (
-				parts.slice(0, -1).some(part => /[*?[]/.test(part)) ||
-				(followLast && /[*?[]/.test(parts.at(-1) ?? ''))
-			)
+			if (globsThroughLinks(target))
 				return hold(
 					`${what} of ${source}, a glob that can pass through a link`,
 				);
-			const place = await placeOf(target, this.policy, {followLast});
+			const place = await placeOf(target, this.policy, {
+				followLast: entersLink(target),
+			});
 			if (place.kind === 'hold') return hold(`${what}: ${place.reason}`);
 		}
 
@@ -471,7 +483,10 @@ class Check {
 		);
 	}
 
-	private async find(args: readonly ExpandedWord[]): Promise<ApprovalVerdict> {
+	private async find(
+		args: readonly ExpandedWord[],
+		chain: number,
+	): Promise<ApprovalVerdict> {
 		const spelled = args.map(word => word.spelled);
 		// find's own options come before the start paths.
 		let from = 0;
@@ -482,41 +497,58 @@ class Check {
 		);
 		const given = args.slice(from, first === -1 ? undefined : first);
 		const starts = given.length > 0 ? given : [HERE];
-		const removes =
-			spelled.includes('-delete') ||
-			spelled.some(
-				(word, index) =>
-					/^-(?:exec|ok)(?:dir)?$/.test(word) &&
-					DELETES.has(programName(spelled[index + 1] ?? '')),
+		// {} is anything under a start, which may be the whole worktree.
+		const deletes: string[] = [];
+		for (const command of findCommands(args)) {
+			// A script, such as sh -c's, is read as one below.
+			const names = command.map(({spelled}) =>
+				/\s/.test(spelled.trim()) ? '' : programName(spelled),
 			);
-		if (
-			removes &&
-			spelled.some(word => /^-(?:L|H|follow|files0-from)$/.test(word))
-		)
+			// Behind any wrapper: -exec nice rm {} +.
+			const at = takesText(names[0] ?? '', names)
+				? -1
+				: names.findIndex(name => DELETES.has(name));
+			if (at === -1) {
+				for (const start of starts) {
+					const verdict = await this.program(
+						withInput(command, '{}', start),
+						chain + 1,
+					);
+					if (verdict.kind === 'hold') return verdict;
+				}
+
+				continue;
+			}
+
+			deletes.push(names[at]!);
+			const others = command
+				.slice(at + 1)
+				.filter(({spelled}) => spelled !== '{}' && !spelled.startsWith('-'));
+			if (others.length === 0) continue;
+			const verdict = await this.anywhere.deletes(names[at]!, others);
+			if (verdict.kind === 'hold') return verdict;
+		}
+
+		const isDelete = spelled.includes('-delete');
+		if (!isDelete && deletes.length === 0) return approve;
+		if (spelled.some(word => /^-(?:L|H|follow|files0-from)$/.test(word)))
 			return hold(
 				'a find that deletes and follows links or reads its paths from a file',
 			);
-		if (spelled.includes('-delete')) {
-			for (const start of starts) {
+		const config = spelled.find(word => namesAgentConfig(word));
+		if (config)
+			return hold(`a find that deletes ${config}, agent configuration`);
+		for (const start of starts) {
+			if (isDelete) {
 				const verdict = await this.target('find -delete', start);
 				if (verdict.kind === 'hold') return verdict;
 			}
-		}
 
-		for (const [index, word] of spelled.entries()) {
-			if (!/^-(?:exec|ok)(?:dir)?$/.test(word)) continue;
-			const rest = args.slice(index + 1);
-			const end = rest.findIndex(({spelled}) => /^[;+]$/.test(spelled));
-			const command = end === -1 ? rest : rest.slice(0, end);
-			if (!DELETES.has(programName(command[0]?.spelled ?? ''))) continue;
-			// {} is anything under the starts, which may be the whole worktree.
-			for (const start of starts) {
-				const paths = start.values && this.absolute(start.values);
-				if (!paths || !(await this.allInside(paths)))
-					return hold(
-						`find -exec ${command[0]!.spelled} under ${start.source}, which can't be placed inside the space`,
-					);
-			}
+			const paths = start.values && this.absolute(start.values);
+			if (deletes.length > 0 && !(paths && (await this.allInside(paths))))
+				return hold(
+					`find -exec ${deletes[0]} under ${start.source}, which can't be placed inside the space`,
+				);
 		}
 
 		return approve;
@@ -535,82 +567,6 @@ class Check {
 		return true;
 	}
 
-	private async writesConfig(
-		name: string,
-		args: readonly ExpandedWord[],
-	): Promise<ApprovalVerdict> {
-		if (DELETES.has(name) || name === 'find') return approve;
-		return this.writes(this.written(name, args), name);
-	}
-
-	/** The words that can name a file a program writes. */
-	private written(
-		name: string,
-		args: readonly ExpandedWord[],
-	): readonly ExpandedWord[] {
-		const operands = args.filter(({spelled}) => !spelled.startsWith('-'));
-		if (WRITES_OPTION.has(name)) {
-			const outputs = args.flatMap(({spelled}, index) =>
-				/^(?:-[ODo]|--(?:output|dir))$/.test(spelled)
-					? args.slice(index + 1, index + 2)
-					: /^--(?:output|dir)=/.test(spelled)
-						? optionValues(args[index]!)
-						: [],
-			);
-			const moves =
-				name === 'git' &&
-				operands.some(({spelled}) => /^(?:mv|checkout|restore)$/.test(spelled));
-			return moves ? [...outputs, ...operands] : outputs;
-		}
-
-		const inPlace = args.some(({spelled}) => WRITES_IN_PLACE.test(spelled));
-		if (READERS.has(name) && !inPlace) {
-			const named = args.findIndex(({spelled}) =>
-				/^(?:-o|--output)$/.test(spelled),
-			);
-			return [
-				// sed 'w file' and awk '{print > "file"}'
-				...args.filter(({spelled}) => /\s/.test(spelled)).flatMap(inside),
-				...(named === -1 ? [] : args.slice(named + 1, named + 2)),
-				...(name === 'sort' ? args.flatMap(optionValues) : []),
-			];
-		}
-
-		if (TAKES_TEXT.has(name) && name !== 'yq') return [];
-		const options = args.flatMap(word => optionValues(word));
-		if (WRITES_LAST.has(name)) {
-			// cp -rt dir file, but rsync's t keeps times.
-			const into =
-				name === 'cp' || name === 'install'
-					? args.findIndex(({spelled}) =>
-							/^(?:-[A-Za-z]*t|--t[\w-]*)$/.test(spelled),
-						)
-					: -1;
-			return [
-				...(into === -1 ? operands.slice(-1) : args.slice(into + 1, into + 2)),
-				...options,
-			];
-		}
-
-		if (name === 'tar') {
-			const extracts = args.some(({spelled}, index) =>
-				(index === 0
-					? /^(?:-?[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
-					: /^(?:-[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
-				).test(spelled),
-			);
-			// It writes names of its own where it runs.
-			return extracts ? [...operands, ...options, HERE] : options;
-		}
-
-		return [
-			...operands,
-			...options,
-			...(name === 'patch' ? [HERE] : []),
-			...(EDITORS.has(name) ? args.flatMap(inside) : []),
-		];
-	}
-
 	/** Holds when one of `words` is agent configuration in the worktree. */
 	private async writes(
 		words: readonly ExpandedWord[],
@@ -623,13 +579,14 @@ class Check {
 			const held = hold(`${what} writes ${source}, agent configuration`);
 			if (!values) {
 				// What follows the last expansion is the path inside what it names.
-				if (isAgentConfig(spelled.replace(/^.*[$)}][^/]*\/+/, ''))) return held;
+				if (namesAgentConfig(spelled.replace(/^.*[$)}][^/]*\/+/, '')))
+					return held;
 				continue;
 			}
 
 			for (const value of values) {
 				if (value === '' || (!value.startsWith('/') && !this.cwd)) {
-					if (value !== '' && isAgentConfig(value)) return held;
+					if (value !== '' && namesAgentConfig(value)) return held;
 					continue;
 				}
 
@@ -643,7 +600,7 @@ class Check {
 						const relative = roots
 							.map(root => below(where, root))
 							.find(inside => inside !== null);
-						if (relative && isAgentConfig(relative.replace(/\/+$/, '')))
+						if (relative && mayBeAgentConfig(relative.replace(/\/+$/, '')))
 							return held;
 					}
 				}
@@ -662,17 +619,194 @@ const HERE: ExpandedWord = {
 	several: false,
 };
 
+/** Settings whose value git runs as a command. */
+const GIT_RUNS =
+	/^(?:core\.(?:editor|pager|sshcommand|askpass|fsmonitor)|sequence\.editor|pager\..+|diff\.external|.+\.(?:cmd|textconv|clean|smudge|process|driver|helper))$/i;
+/** The subcommands that have rules of their own. */
+const GIT_CHECKED = /^(?:push|stash|worktree|config|rebase|bisect|submodule)$/;
+
+/** The commands git runs from a setting, an alias or rebase's --exec. */
+function gitScripts(
+	spelled: readonly string[],
+	subcommand: readonly string[],
+): string[] {
+	const [sub = '', ...args] = subcommand;
+	const before = spelled.slice(0, spelled.length - subcommand.length);
+	const settings =
+		sub === 'config'
+			? args.map((word, index) => `${args[index - 1] ?? ''}=${word}`)
+			: before;
+	const kept = settings.flatMap(setting => {
+		const [, name, value] = /^([^=]*)=(.*)$/s.exec(setting) ?? [];
+		if (!name || !value) return [];
+		if (value.startsWith('!')) return [value.slice(1)];
+		return GIT_RUNS.test(name) ? [value] : [];
+	});
+	const attached =
+		sub === 'rebase'
+			? args.flatMap(word => /^(?:--exec=|-x)(.+)$/s.exec(word)?.[1] ?? [])
+			: [];
+	return [...kept, ...attached];
+}
+
+/** The word xargs or parallel puts its input in place of. */
+function placeholder(wrappers: readonly string[]): string {
+	for (const [index, word] of wrappers.entries()) {
+		const given = /^(?:-[Ii]|--replace=?)(.*)$/.exec(word)?.[1];
+		if (given) return given;
+		if (word === '-I') return wrappers[index + 1] ?? '{}';
+	}
+
+	return '{}';
+}
+
+/** `words` with `mark` standing for what a program reads or finds. */
+const withInput = (
+	words: readonly ExpandedWord[],
+	mark: string,
+	input = FROM_INPUT,
+): ExpandedWord[] =>
+	words.map(word => {
+		if (word.spelled === mark) return input;
+		if (!word.spelled.includes(mark)) return word;
+		const spelled = word.spelled.replaceAll(mark, FROM_INPUT.spelled);
+		return {...word, spelled, values: null, several: true};
+	});
+
+/** The command of each -exec, -execdir, -ok and -okdir. */
+function findCommands(args: readonly ExpandedWord[]): ExpandedWord[][] {
+	return args.flatMap((word, index) => {
+		if (!/^-(?:exec|ok)(?:dir)?$/.test(word.spelled)) return [];
+		const rest = args.slice(index + 1);
+		const end = rest.findIndex(({spelled}) => /^[;+]$/.test(spelled));
+		return [end === -1 ? rest : rest.slice(0, end)];
+	});
+}
+
+/** Where a file copied into a directory lands. */
+function landing(file: ExpandedWord, directory: ExpandedWord): ExpandedWord {
+	const into = (left: string, right: string) =>
+		`${left}/${path.posix.basename(right)}`;
+	return {
+		...file,
+		spelled: into(directory.spelled, file.spelled),
+		values:
+			directory.values &&
+			file.values &&
+			directory.values.flatMap(left =>
+				file.values!.map(right => into(left, right)),
+			),
+	};
+}
+
+/** The words that can name a file a program writes. */
+function filesWritten(
+	name: string,
+	args: readonly ExpandedWord[],
+): readonly ExpandedWord[] {
+	if (DELETES.has(name)) return [];
+	if (name === 'find')
+		return args.filter((_, index) =>
+			/^-f(?:print0?|printf|ls)$/.test(args[index - 1]?.spelled ?? ''),
+		);
+	const operands = args.filter(({spelled}) => !spelled.startsWith('-'));
+	if (WRITES_OPTION.has(name)) {
+		const outputs = args.flatMap(({spelled}, index) =>
+			/^(?:-[ODo]|--(?:output|dir|directory))$/.test(spelled)
+				? args.slice(index + 1, index + 2)
+				: /^--(?:output|dir|directory)=/.test(spelled)
+					? optionValues(args[index]!)
+					: [],
+		);
+		const moves =
+			name === 'git' &&
+			operands.some(({spelled}) => /^(?:mv|checkout|restore)$/.test(spelled));
+		return moves ? [...outputs, ...operands] : outputs;
+	}
+
+	const inPlace = args.some(({spelled}) => WRITES_IN_PLACE.test(spelled));
+	if (READERS.has(name) && !inPlace) {
+		const named = args.findIndex(({spelled}) =>
+			/^(?:-o|--output)$/.test(spelled),
+		);
+		return [
+			// sed 'w file' and awk '{print > "file"}'
+			...args.filter(({spelled}) => /\s/.test(spelled)).flatMap(scriptWords),
+			...(named === -1 ? [] : args.slice(named + 1, named + 2)),
+			...(name === 'sort' ? args.flatMap(optionValues) : []),
+		];
+	}
+
+	if (TAKES_TEXT.has(name) && name !== 'yq') return [];
+	const options = args.flatMap(word => optionValues(word));
+	if (WRITES_LAST.has(name)) {
+		// cp -rt dir file, but rsync's t keeps times.
+		const into =
+			name === 'cp' || name === 'install'
+				? args.findIndex(({spelled}) =>
+						/^(?:-[A-Za-z]*t|--t[\w-]*)$/.test(spelled),
+					)
+				: -1;
+		const [target] =
+			into === -1 ? operands.slice(-1) : args.slice(into + 1, into + 2);
+		return target
+			? [
+					target,
+					...options,
+					...operands
+						.filter(operand => operand !== target)
+						.map(operand => landing(operand, target)),
+				]
+			: options;
+	}
+
+	if (name === 'tar') {
+		const extracts = args.some(({spelled}, index) =>
+			(index === 0
+				? /^(?:-?[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
+				: /^(?:-[A-Za-z]*x[A-Za-z]*|--(?:extract|get))$/
+			).test(spelled),
+		);
+		// It writes names of its own where it runs.
+		return extracts ? [...operands, ...options, HERE] : options;
+	}
+
+	return [
+		...operands,
+		...options,
+		...(name === 'patch' ? [HERE] : []),
+		...(EDITORS.has(name) ? args.flatMap(scriptWords) : []),
+	];
+}
+
 // env -C dir and the like run the command somewhere else, and systemd-run
 // starts it outside the shell's directory.
 const MOVES_FIRST =
 	/^(?:-\w*C|--(?:chdir|cwd|dir|wd|working-directory)|(?:.*\/)?systemd-run$)/;
+
+/** isAgentConfig for a path whose first part may be a glob, such as .c*. */
+function mayBeAgentConfig(relative: string): boolean {
+	const [first = '', ...rest] = relative.split('/');
+	// A glob matches a leading dot only by naming it.
+	if (!/^\..*[*?[]/.test(first)) return isAgentConfig(relative);
+	const glob = new Bun.Glob(first);
+	return ['.claude', '.codex', '.git', '.mcp.json'].some(
+		name => glob.match(name) && isAgentConfig([name, ...rest].join('/')),
+	);
+}
+
+/** The same for a path from a directory that isn't known. */
+const namesAgentConfig = (relative: string): boolean =>
+	mayBeAgentConfig(relative) || /^settings[\w.*-]*\.json$/.test(relative);
 
 /** Whether a program is worth checking wherever an argument names it. */
 const runsWhenNamed = (name: string) =>
 	DELETES.has(name) ||
 	TMUX.has(name) ||
 	SHELL.test(name) ||
-	['find', 'git', 'qkill'].includes(name) ||
+	['find', 'gh', 'git', 'pappardelle', 'qkill', 'rsync', 'scp', 'ssh'].includes(
+		name,
+	) ||
 	namesHardStop(name);
 
 function takesText(name: string, spelled: readonly string[]): boolean {
@@ -680,6 +814,8 @@ function takesText(name: string, spelled: readonly string[]): boolean {
 	if (name === 'mise') return !/^(?:x|exec|run|r)$/.test(spelled[1] ?? '');
 	if (/^(?:npm|pnpm|yarn|bun|docker|podman)$/.test(name))
 		return spelled[1] === 'rm';
+	// find() checked what it runs.
+	if (name === 'find') return true;
 	if (!TAKES_TEXT.has(name)) return false;
 	// pappardelle companion run, git bisect run, git submodule foreach and git
 	// rebase -x run a command.
@@ -691,12 +827,18 @@ function takesText(name: string, spelled: readonly string[]): boolean {
 	);
 }
 
+const STDIN = /^(?:-|\/dev\/(?:stdin|fd\/.*)|\/proc\/.*)$/;
+/** Interpreter options that take a value, besides a shell's -o. */
+const TAKES_VALUE =
+	/^(?:-[WXrI]|--(?:input-type|import|require|loader|env-file))$/;
+
 /** Whether an interpreter's program is its input or another command's. */
 function runsItsInput(
 	name: string,
 	args: readonly ExpandedWord[],
 	fed: boolean,
 ): boolean {
+	if (EDITORS.has(name)) return fed;
 	if (!RUNS_INPUT.test(name)) return false;
 	const shell = SHELL.test(name);
 	const spelled = args.map(word => word.spelled);
@@ -704,22 +846,24 @@ function runsItsInput(
 	const at = spelled.findIndex(
 		(word, index) =>
 			!/^[-+]./.test(word) &&
-			!(shell && /^[-+]\w*[oO]$/.test(spelled[index - 1] ?? '')),
+			!(shell ? /^[-+]\w*[oO]$/ : TAKES_VALUE).test(spelled[index - 1] ?? ''),
 	);
 	const script = spelled[at];
 	if (script?.startsWith('<(')) return true;
-	if (script && /^(?:-|\/dev\/(?:stdin|fd\/.*)|\/proc\/.*)$/.test(script))
-		return true;
+	if (script && STDIN.test(script)) return true;
 	const options = at === -1 ? spelled : spelled.slice(0, at);
 	return (
 		fed && (at === -1 || (shell && options.some(word => /^-\w*s/.test(word))))
 	);
 }
 
-/** The words a script in an argument, such as sed's or vim's, is made of. */
-const inside = (word: ExpandedWord): ExpandedWord[] =>
+/** The words of a script in an argument, such as sed's or vim's. */
+const scriptWords = (word: ExpandedWord): ExpandedWord[] =>
 	word.spelled
-		.split(/[\s"'{}();]+/)
+		// vim's w!file is a write too.
+		.split(/[\s"'{}();|]+|\bw(?:rite)?!/)
+		// .* is a pattern there, not a glob.
+		.filter(spelled => !/[*?[]/.test(spelled))
 		.map(spelled => ({...word, spelled, values: [spelled]}));
 
 /** The command in env -S'cmd' or --split-string=cmd. */
@@ -742,11 +886,19 @@ function optionValues(word: ExpandedWord): ExpandedWord[] {
 	}));
 }
 
-/** What each -S names, in any of the forms getopt takes: -S x, -Sx, -uSx. */
-function tmuxSockets(args: readonly ExpandedWord[]): Values[] {
+/**
+ * tmux's own options as getopt reads them: what each -S names (-S x, -Sx,
+ * -uSx), and the command after them.
+ */
+function tmuxOptions(args: readonly ExpandedWord[]): {
+	sockets: Values[];
+	command: ExpandedWord | undefined;
+} {
 	const sockets: Values[] = [];
-	for (let index = 0; index < args.length; index++) {
+	let index = 0;
+	for (; index < args.length; index++) {
 		const {spelled, values} = args[index]!;
+		if (spelled === '--') index++;
 		if (!spelled.startsWith('-') || spelled === '--') break;
 		const option = /^-[^cfLST]*([cfLST])(.*)$/s.exec(spelled);
 		if (!option) continue;
@@ -758,5 +910,5 @@ function tmuxSockets(args: readonly ExpandedWord[]): Values[] {
 		if (letter === 'S') sockets.push(given);
 	}
 
-	return sockets;
+	return {sockets, command: args[index]};
 }
