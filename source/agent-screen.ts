@@ -200,6 +200,9 @@ const RULE = /^\s*[─━]{8,}\s*$/;
 // Claude names the session inside the rule over its input box:
 // `──────── pappardelle-061n ─`.
 const INPUT_RULE = /^\s*[─━]{8,}/;
+// In a narrow pane a long name leaves few dashes before it, or none:
+// ` repo-sous-chef-with-a-rather-long-na… ─`.
+const NAMED_INPUT_RULE = /^[─━]* \S.* [─━]$/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
 // Below 25 columns the first line of a question ends at `to`.
 const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to)(?:\s|$)/;
@@ -214,9 +217,6 @@ export const FILE_QUESTION =
 const NOTED = /^(?:Yes|No)(?:,|and |tell )/;
 /** What a tool prompt asks; Fetch and the rest word their own. */
 const TOOL_QUESTION = 'Do you want to proceed?';
-// The rule under a prompt in a named session, a few dashes long in a narrow
-// pane: `─────── qa-named-space ─`. The input box's rule has no name.
-const SESSION_RULE = /^─+ .+ ─\s*$/;
 // Codex's highlighted option, the one row of a prompt drawn at the left edge.
 const CODEX_SELECTED = /^›\s*\d+\.\s/;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
@@ -1276,9 +1276,10 @@ function promptQuestion(
 
 /**
  * Whether the prompt whose options start at `from` is the one on screen. It
- * is indented, with nothing under it but the session's rule. One quoted in the
- * transcript has a message, the input box or another dialog under it, at the
- * left edge or in OpenCode's gutter.
+ * is indented, with nothing under it but a rule naming the session, which the
+ * rule under the input box doesn't. One quoted in the transcript has a message,
+ * the input box or another dialog under it, at the left edge or in OpenCode's
+ * gutter.
  */
 function isOnScreen(lines: readonly string[], from: number): boolean {
 	const below = lines.slice(from).filter(line => line.trim() !== '');
@@ -1289,7 +1290,7 @@ function isOnScreen(lines: readonly string[], from: number): boolean {
 	);
 	return (
 		edge === -1 ||
-		(edge === below.length - 1 && SESSION_RULE.test(below[edge]!))
+		(edge === below.length - 1 && NAMED_INPUT_RULE.test(below[edge]!.trimEnd()))
 	);
 }
 
