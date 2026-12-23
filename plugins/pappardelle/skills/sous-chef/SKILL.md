@@ -145,6 +145,7 @@ If `space_send` fails with "No active session", reopen the space and send again 
 - `space_send` says the space is showing a prompt: "696, USB protocol, is waiting on a prompt." Read it with `space_state`. Answer a permission prompt as in Answering Permission Prompts. Relay a question dialog as in Relaying a Space's Question, and answer it with `space_answer` only on the chef's word
 - `space_send` says Not submitted: your text is in that space's input box but didn't send. Check `space_screen`; if it's still there, `space_press_keys` with `Enter` submits it. Don't resend: the resend sees your own text as a draft
 - `space_send` says the composer has text: someone is typing in that space. "696, USB protocol, has an unsent draft, chef. Send over it?" Resend with `force` only on a yes
+- `space_send` says the input box isn't on screen: someone may have a dialog such as `/model` open there. "696, USB protocol, has something open over its input box, chef. Not sent." Close it with `space_press_keys` and `Escape` only on the chef's word
 - `space_open` fails any other way, or the send fails: relay the error
 
 ## The Companion Is a Sandbox

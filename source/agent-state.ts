@@ -162,6 +162,32 @@ export function agentRuns(
 	);
 }
 
+// What the agents whose input box `parseAgentScreen` reads report as their app
+// or run as. Claude under tmux reports no app.
+const COMPOSER_AGENTS = new Set([
+	'claude',
+	'claude-code',
+	'codex',
+	'agy',
+	'antigravity',
+	'opencode',
+	'opencode2',
+]);
+// macOS names the native Claude install's process by its version.
+const CLAUDE_VERSION = /^\d+\.\d+\.\d+$/;
+
+/** Whether a screen of this agent without an input box has something else in its place. */
+export function hasReadableComposer(
+	facts: Pick<AgentFacts, 'reported' | 'currentCommand'>,
+): boolean {
+	const command = normalizeCommandName(facts.currentCommand);
+	return (
+		COMPOSER_AGENTS.has(facts.reported?.info.app ?? '') ||
+		COMPOSER_AGENTS.has(command) ||
+		CLAUDE_VERSION.test(command)
+	);
+}
+
 export function classifyAgent(
 	status: ProgramStatusInfo | null,
 	screen: AgentScreen | null,

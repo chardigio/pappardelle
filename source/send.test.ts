@@ -18,7 +18,10 @@ import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxCommands} from '../test/helpers/tmux-command-list.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
-import {agyBlockedSnapshot} from '../test/helpers/program-status.ts';
+import {
+	agyBlockedSnapshot,
+	snapshotOf,
+} from '../test/helpers/program-status.ts';
 import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
 import {terminalLabels, terminalName} from './herdr/terminals.ts';
 import {resolveSpaceKey} from './issue-utils.ts';
@@ -106,6 +109,21 @@ function makeRunner(options: {
 	};
 
 	return {runner, calls, inputs};
+}
+
+type Screen = NonNullable<Parameters<typeof makeRunner>[0]['screen']>;
+
+/** A runner whose agent pane runs `command`. */
+function makeAgentRunner(command: string, screen: Screen) {
+	const {runner, calls} = makeRunner({sessions: ['agent-r-STA-1'], screen});
+	const listing = `agent-r-STA-1\t1\t\t%1\t42\t0\t1\t42.marker\t${command}\t/w\t0\n`;
+	return {
+		calls,
+		runner: (async (args, input) =>
+			args[0] === 'list-panes'
+				? {status: 0, stdout: listing}
+				: runner(args, input)) satisfies SendTmuxRunner,
+	};
 }
 
 const sleep = async () => {};
@@ -622,6 +640,91 @@ test('an agent whose input box is not read gets the paste and one Enter, unwatch
 	expect(reads).toBe(1);
 });
 
+// pappardelle-d3rp: Enter in Claude's /model picker saves a default model.
+test("a send into a dialog Pappardelle doesn't recognise types nothing, even forced", async () => {
+	const picker = agentScreenFixture('claude-357-model-picker');
+	for (const [command, screen] of [
+		['claude', picker],
+		// macOS names the native install's process by its version.
+		['2.1.357', picker],
+		['claude', `› Message from @sous-chef: hi\n\n● Hello.\n\n${picker}`],
+		['codex', agentScreenFixture('codex-179-status-after-turn')],
+	] as const) {
+		for (const force of [false, true]) {
+			const {runner, calls} = makeAgentRunner(command, screen);
+			expect(
+				await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep, force}),
+				command,
+			).toBe('no-composer');
+			expect(calls, command).toStrictEqual([]);
+		}
+	}
+});
+
+test('an agent that reports its app is known under any launcher', async () => {
+	const {runner, calls} = makeAgentRunner('node', 'a dialog');
+	expect(
+		await sendToSpaceAgent('STA-1', 'hi', {
+			runner,
+			lockDir,
+			sleep,
+			readSnapshot: async (key, pane) =>
+				snapshotOf({repo: 'r', key, pane}, [
+					{state: 'idle', id: '', app: 'codex'},
+				]),
+		}),
+	).toBe('no-composer');
+	expect(calls).toStrictEqual([]);
+});
+
+test('an agent whose input box Pappardelle cannot read still takes a send', async () => {
+	const {runner, calls} = makeAgentRunner(
+		'pi',
+		agentScreenFixture('claude-357-model-picker'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'sent',
+	);
+	expect(enters(calls)).toBe(1);
+});
+
+/** Claude drawing nothing for its first reads, then `shown`. */
+function startingClaude(shown: Exclude<Screen, string>) {
+	let reads = 0;
+	return makeAgentRunner('claude', sent => (reads++ < 3 ? '' : shown(sent)));
+}
+
+// Claude's SessionStart hook, which `space_open` waits for, runs before the
+// box is drawn.
+test('a send to an agent that is still drawing its input box waits for it', async () => {
+	const {runner, calls} = startingClaude(submitsOnEnter(1));
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'sent',
+	);
+	expect(enters(calls)).toBe(1);
+});
+
+test('a prompt that opens while a send waits for the input box is not typed into', async () => {
+	const {runner, calls} = startingClaude(() =>
+		agentScreenFixture('claude-permission-bash'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'prompt',
+	);
+	expect(calls).toStrictEqual([]);
+});
+
+test("Escape still reaches a dialog Pappardelle doesn't recognise", async () => {
+	const {runner, calls} = makeAgentRunner(
+		'claude',
+		agentScreenFixture('claude-357-model-picker'),
+	);
+	expect(await sendKeysToSpaceAgent('STA-1', ['Escape'], {runner})).toBe(
+		'sent',
+	);
+	expect(calls.at(-1)?.at(-1)).toBe('Escape');
+});
+
 test('sendToSpaceAgent stops before pasting or pressing Enter when load-buffer fails', async () => {
 	const {runner, calls} = makeRunner({
 		sessions: ['agent-r-STA-1'],
@@ -1018,21 +1121,7 @@ test('sendToSpaceAgent blocks on agy trust dialog, /artifact review, /config, /m
 		expect(calls, name).toStrictEqual([]);
 	}
 
-	const paneListing =
-		'agent-r-STA-1\t1\t\t%1\t42\t0\t1\t42.marker\tagy\t/w\t0\n';
-	const makeOscSendRunner = (
-		screen:
-			| string
-			| ((sent: {cleared: boolean; pasted: boolean; enters: number}) => string),
-	) => {
-		const base = makeRunner({sessions: ['agent-r-STA-1'], screen});
-		const runner: SendTmuxRunner = async (args, input) => {
-			if (args[0] === 'list-panes') return {status: 0, stdout: paneListing};
-			return base.runner(args, input);
-		};
-
-		return {runner, calls: base.calls};
-	};
+	const makeOscSendRunner = (screen: Screen) => makeAgentRunner('agy', screen);
 
 	const blockedSnapshot = async (message: string, authoritative = true) =>
 		agyBlockedSnapshot(message, {repo: 'r', authoritative});

@@ -2056,6 +2056,10 @@ function parseUsageLimit(
 const OPENCODE_EDGE = /^\s*╹▀/;
 const OPENCODE_FOOTER = /^\s*┃\s+\S.* · \S/;
 const OPENCODE_GUTTER = /^\s*┃/;
+// What Codex (`•`, `■`) and Claude (`●`, on macOS `⏺`) start a transcript
+// entry with. The input box is under every entry, so a `›` line above one
+// echoes a message sent earlier, all that is left when a dialog hides the box.
+const TRANSCRIPT_MARK = /^[•■●⏺] /;
 
 /** The first line of OpenCode's input, inside its box. */
 function opencodeInput(lines: string[]): number {
@@ -2074,7 +2078,11 @@ function composerLine(
 	lines: string[],
 	raw: string[],
 ): {at: number; glyph: ComposerGlyph} | null {
-	const codex = lastIndex(lines, line => line.startsWith('› ') || line === '›');
+	const echoed = lastIndex(lines, line => TRANSCRIPT_MARK.test(line));
+	const codex = lastIndex(
+		lines,
+		(line, index) => index > echoed && (line.startsWith('› ') || line === '›'),
+	);
 	const claude = lastIndex(
 		lines,
 		(line, index) =>

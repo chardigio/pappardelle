@@ -17,12 +17,13 @@ import {
 	type AgyComposerState,
 } from './agent-screen.ts';
 import type {
+	AgentFacts,
 	PressOutcome,
 	SpaceRef,
 	TerminalRuntime,
 	Unavailable,
 } from './backend-port.ts';
-import {isBackAtShell} from './agent-state.ts';
+import {hasReadableComposer, isBackAtShell} from './agent-state.ts';
 import {createLogger} from './logger.ts';
 import {
 	SendLockTimeout,
@@ -41,6 +42,11 @@ export type AgentSendResult =
 	/** The agent ended and its pane is back at the shell, whatever its last frame shows. */
 	| 'exited'
 	| 'busy'
+	/**
+	 * The agent's input box isn't on screen, so what shows instead, such as
+	 * Claude's `/model` picker, would take the keys.
+	 */
+	| 'no-composer'
 	/** The text showed in the input box and was still there after two Enters. */
 	| 'unsubmitted'
 	| 'failed';
@@ -113,6 +119,9 @@ const CLEARED_POLLS = 240;
 const AGY_CLEARED_POLLS = 40;
 const PASTE_SHOWN_POLLS = 60;
 const ENTER_TAKEN_POLLS = 40;
+// Claude's SessionStart hook, which a caller may have waited for, runs some
+// 60 ms before its box is drawn; 2 s is margin for a loaded machine.
+const COMPOSER_DRAWN_POLLS = 40;
 // The bead's report was that the key after a lost Enter submitted the text.
 const ENTER_ATTEMPTS = 2;
 
@@ -295,6 +304,14 @@ async function pasteAndSubmit(
 	return 'unsubmitted';
 }
 
+const showsPrompt = (screen: AgentScreen) =>
+	Boolean(
+		screen.permission ||
+		screen.question ||
+		screen.codexDialog ||
+		screen.agyDialog,
+	);
+
 /**
  * Why the agent's screen stops a send. A permission prompt or question takes
  * the keys as an answer, which must go through `pappardelle answer` and its
@@ -305,13 +322,7 @@ function sendBlocker(
 	screen: AgentScreen,
 	force: boolean,
 ): 'draft' | 'prompt' | null {
-	if (
-		screen.permission ||
-		screen.question ||
-		screen.codexDialog ||
-		screen.agyDialog
-	)
-		return 'prompt';
+	if (showsPrompt(screen)) return 'prompt';
 	return draftIn(screen) !== null && !force ? 'draft' : null;
 }
 
@@ -328,25 +339,61 @@ async function reportsBlocked(
 	{runtime, space}: Agent,
 	screen: AgentScreen,
 ): Promise<
-	{kind: 'blocked'} | {kind: 'exited'} | {kind: 'clear'} | Unavailable
+	| {kind: 'blocked'}
+	| {kind: 'exited'}
+	| {kind: 'clear'; facts: AgentFacts | null}
+	| Unavailable
 > {
 	const lookup = await runtime.agentFacts(space);
 	if (lookup.kind === 'unavailable') return lookup;
-	if (lookup.kind !== 'agent') return {kind: 'clear'};
-	const {reported, currentCommand} = lookup.facts;
+	if (lookup.kind !== 'agent') return {kind: 'clear', facts: null};
+	const {facts} = lookup;
+	const {reported, currentCommand} = facts;
 	if (isBackAtShell(reported?.atShell, currentCommand)) return {kind: 'exited'};
 	if (!reported?.authoritative || reported.info.status !== 'blocked')
-		return {kind: 'clear'};
+		return {kind: 'clear', facts};
 	// Agy modal prompts hide the `>` composer; an open composer without an inline
 	// approval banner means `blocked` is either the non-modal artifact strip or
 	// has not cleared yet after a deny.
 	return screen.agyComposer && !screen.agyComposer.inlineApproval
-		? {kind: 'clear'}
+		? {kind: 'clear', facts}
 		: {kind: 'blocked'};
 }
 
+/** The screen a send may type into, or why it may not. */
+async function checkSend(
+	agent: Agent,
+	force: boolean,
+): Promise<
+	| {kind: 'open'; screen: AgentScreen}
+	| {
+			kind: 'refused';
+			result: Exclude<SendResult, 'sent'>;
+	  }
+> {
+	const refused = (result: Exclude<SendResult, 'sent'>) =>
+		({kind: 'refused', result}) as const;
+	const seen = await look(agent);
+	if (seen.kind === 'no-session') return refused('no-session');
+	// Unread, the screen may hold a prompt the keys would answer.
+	if (seen.kind === 'unavailable') return refused(seen);
+	const {screen} = seen;
+	const blocker = sendBlocker(screen, force);
+	if (blocker === 'prompt') return refused('prompt');
+	const blocked = await reportsBlocked(agent, screen);
+	if (blocked.kind === 'exited') return refused('exited');
+	if (blocked.kind === 'blocked') return refused('prompt');
+	if (blocked.kind === 'unavailable') return refused(blocked);
+	if (blocker) return refused(blocker);
+	return screen.composer === null &&
+		blocked.facts &&
+		hasReadableComposer(blocked.facts)
+		? refused('no-composer')
+		: {kind: 'open', screen};
+}
+
 export type PromptOptions = {
-	/** Send over a draft in the input box. Never over a prompt. */
+	/** Send over a draft in the input box. Never over a prompt or another dialog. */
 	force?: boolean;
 	lock?: Omit<SendLockOptions, 'leaseMs'>;
 	sleep?: (ms: number) => Promise<void>;
@@ -375,19 +422,21 @@ export async function submitPrompt(
 			async () => {
 				// Checked under the lock, so no other send changes the screen
 				// between the check and the paste.
-				const seen = await look(agent);
-				if (seen.kind === 'no-session') return 'no-session';
-				// Unread, the screen may hold a prompt the keys would answer.
-				if (seen.kind === 'unavailable') return seen;
-				const {screen} = seen;
-				const blocker = sendBlocker(screen, options.force ?? false);
-				if (blocker === 'prompt') return 'prompt';
-				const blocked = await reportsBlocked(agent, screen);
-				if (blocked.kind === 'exited') return 'exited';
-				if (blocked.kind === 'blocked') return 'prompt';
-				if (blocked.kind === 'unavailable') return blocked;
-				if (blocker) return blocker;
-				return submit(agent, text, screen);
+				const force = options.force ?? false;
+				let check = await checkSend(agent, force);
+				if (
+					check.kind === 'refused' &&
+					check.result === 'no-composer' &&
+					(await waitForScreen(
+						agent,
+						COMPOSER_DRAWN_POLLS,
+						screen => screen.composer !== null || showsPrompt(screen),
+					))
+				)
+					check = await checkSend(agent, force);
+				return check.kind === 'open'
+					? submit(agent, text, check.screen)
+					: check.result;
 			},
 			{...options.lock, leaseMs: runtime.sendLeaseMs},
 		);
