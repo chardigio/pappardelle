@@ -2,63 +2,48 @@
 // pids: for a child that takes over from a killed one, and for
 // `pappardelle spaces` to say which long-lived automations run.
 
-import {openFileRecord, readFileRecord} from './file-record.ts';
+import {
+	keepRecord,
+	type AutomationRecordsDao,
+	type ScriptGroup,
+} from './automation-records.ts';
 import {createLogger} from './logger.ts';
 import {processStarted} from './process-tree.ts';
 import {endGroup} from './subprocess.ts';
 
 const log = createLogger('automations');
 
-type ScriptGroup = {
-	/** The automation's `automationKey`. */
-	key: string;
-	/** The leader's start time, which tells it from a process given its pid since. */
-	started: string;
-};
-
 export type ScriptGroups = {
 	started(pid: number, key: string): void;
 	ended(pid: number): void;
-	/** Resolves once the changes made so far are on disk. */
-	written(): Promise<void>;
+	/** Resolves once the changes made so far are stored. */
+	saved(): Promise<void>;
 };
 
-function parseGroup(value: unknown): ScriptGroup | undefined {
-	if (typeof value !== 'object' || value === null) return undefined;
-	const {key, started} = value as Record<string, unknown>;
-	return typeof key === 'string' && typeof started === 'string'
-		? {key, started}
-		: undefined;
-}
-
-const stillRuns = async (pid: string, group: ScriptGroup) =>
-	(await processStarted(Number(pid))) === group.started;
+const stillRuns = async (pid: number, group: ScriptGroup) =>
+	(await processStarted(pid)) === group.started;
 
 /**
  * Ends the script groups a child that was killed left running, so the
  * scripts don't run twice, then records the groups this child starts.
  */
 export async function takeOverScriptGroups(
-	file: string,
+	table: AutomationRecordsDao['scriptGroups'],
 ): Promise<ScriptGroups> {
-	const record = await openFileRecord(
-		file,
-		"the automations' script groups",
-		parseGroup,
-	);
+	const record = keepRecord(table, "the automations' script groups");
 	await Promise.all(
 		record.entries().map(async ([pid, group]) => {
 			if (await stillRuns(pid, group)) {
 				log.warn(
 					`Ending the script of ${group.key}, group ${pid}, left by a child that was killed`,
 				);
-				await endGroup(Number(pid));
+				await endGroup(pid);
 			}
 
 			record.delete(pid);
 		}),
 	);
-	await record.written();
+	await record.saved();
 
 	const ended = new Set<number>();
 	return {
@@ -67,24 +52,23 @@ export async function takeOverScriptGroups(
 			ended.delete(pid);
 			void processStarted(pid).then(started => {
 				if (started === undefined || ended.has(pid)) return;
-				record.set(String(pid), {key, started});
+				record.set(pid, {key, started});
 			});
 		},
 		ended(pid) {
 			ended.add(pid);
-			record.delete(String(pid));
+			record.delete(pid);
 		},
-		written: record.written,
+		saved: record.saved,
 	};
 }
 
 /** The `automationKey`s of the automations whose scripts run now. */
 export async function runningAutomations(
-	file: string,
+	table: Pick<AutomationRecordsDao['scriptGroups'], 'read'>,
 ): Promise<ReadonlySet<string>> {
-	const groups = await readFileRecord(file, parseGroup);
 	const running = await Promise.all(
-		[...groups].map(async ([pid, group]) =>
+		[...table.read()].map(async ([pid, group]) =>
 			(await stillRuns(pid, group)) ? [group.key] : [],
 		),
 	);

@@ -11,18 +11,16 @@ import {
 } from './automation-delivery.ts';
 import type {AutomationEvent} from './automation-events.ts';
 import {takeOverScriptGroups, type ScriptGroups} from './automation-groups.ts';
+import {keepRecord, type AutomationRecordsDao} from './automation-records.ts';
 import {
 	automationKey,
 	AutomationRunner,
 	MAX_OUTPUT_BYTES,
-	parseFailure,
-	parseLastRun,
 	type AutomationRunnerDeps,
 	type LongLivedRun,
 	type ScriptSpec,
 } from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
-import {openFileRecord} from './file-record.ts';
 import {createLogger} from './logger.ts';
 import {findPartnerAgent} from './partner-agents.ts';
 import {
@@ -63,10 +61,11 @@ export type AutomationsChildDeps = {
 		AutomationDeliveryDeps,
 		'raise' | 'dismiss' | 'requestStart' | 'partnerKind' | 'now'
 	>;
-	lastRunsFile: string;
-	failuresFile: string;
-	/** The process groups of the scripts running, for a child that took over after this one was killed. */
-	groupsFile: string;
+	/**
+	 * What the child before this one recorded, whichever build it was. Called
+	 * once this one holds the lock, so no other still writes it.
+	 */
+	openRecords: () => Promise<AutomationRecordsDao>;
 	emit: (event: AutomationEvent) => void;
 	sleep: (ms: number) => Promise<void>;
 	waitForChange: (ms: number) => Promise<void>;
@@ -219,17 +218,10 @@ export async function runAutomations(
 			raise: line => deps.emit({kind: 'raise', line}),
 			dismiss: line => deps.emit({kind: 'dismiss', line}),
 		});
-		const groups = await takeOverScriptGroups(deps.groupsFile);
-		const lastRuns = await openFileRecord(
-			deps.lastRunsFile,
-			"the automations' last runs",
-			parseLastRun,
-		);
-		const failures = await openFileRecord(
-			deps.failuresFile,
-			"the automations' failures",
-			parseFailure,
-		);
+		const records = await deps.openRecords();
+		const groups = await takeOverScriptGroups(records.scriptGroups);
+		const lastRuns = keepRecord(records.lastRuns, "the automations' last runs");
+		const failures = keepRecord(records.failures, "the automations' failures");
 		const runner = new AutomationRunner({
 			...deps.runner,
 			runScheduled: async (spec, timeoutMs, signal) =>
@@ -260,11 +252,7 @@ export async function runAutomations(
 			stopObserving();
 			await runner.stop();
 			// The child that takes the lock next reads them.
-			await Promise.all([
-				lastRuns.written(),
-				failures.written(),
-				groups.written(),
-			]);
+			await Promise.all([lastRuns.saved(), failures.saved(), groups.saved()]);
 		}
 	} finally {
 		await lock.release();

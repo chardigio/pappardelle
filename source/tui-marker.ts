@@ -66,30 +66,6 @@ export function automationLockPath(
 	return path.join(repoStateRoot, repo, 'automations.lock');
 }
 
-/** When each scheduled automation last started, by `automationKey`. */
-export function automationLastRunsPath(
-	repoStateRoot: string,
-	repo: string,
-): string {
-	return path.join(repoStateRoot, repo, 'automations.json');
-}
-
-/** Why each failing automation failed, by `automationKey`. */
-export function automationFailuresPath(
-	repoStateRoot: string,
-	repo: string,
-): string {
-	return path.join(repoStateRoot, repo, 'automation-failures.json');
-}
-
-/** The process groups of the automation scripts that run. */
-export function automationGroupsPath(
-	repoStateRoot: string,
-	repo: string,
-): string {
-	return path.join(repoStateRoot, repo, 'automation-groups.json');
-}
-
 export function wakeLockPath(
 	repoStateRoot: string,
 	repo: string,

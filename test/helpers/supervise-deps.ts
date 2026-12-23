@@ -126,6 +126,8 @@ export function superviseDeps(
 		config: () => null,
 		observeConfig: () => () => {},
 		onStop: () => unreachable('onStop is not stubbed'),
+		openAutomationRecords: () =>
+			unreachable('openAutomationRecords is not stubbed'),
 		mainRoot: () => '/main',
 		scriptBaseEnv: () => ({}),
 		postToSession: null,

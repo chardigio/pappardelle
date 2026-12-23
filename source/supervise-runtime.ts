@@ -55,6 +55,8 @@ import {
 import {readStations} from './space-parents-sqlite.ts';
 import {findSpaceTranscript, type SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
+import {openStateDb} from './state-db.ts';
+import {importAutomationRecords} from './state-import.ts';
 import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
 import {keyName} from './agent-keys.ts';
 import {
@@ -344,6 +346,7 @@ export async function defaultSuperviseDeps(
 		spaceParents,
 		tuiMarker,
 		resumeRecords,
+		automationRecords,
 		stateDir,
 		dbPath,
 	}: Pick<
@@ -360,6 +363,7 @@ export async function defaultSuperviseDeps(
 		| 'spaceParents'
 		| 'tuiMarker'
 		| 'resumeRecords'
+		| 'automationRecords'
 		| 'stateDir'
 		| 'dbPath'
 	>,
@@ -623,6 +627,10 @@ export async function defaultSuperviseDeps(
 			// Handled, so the logger doesn't end the process before the scripts.
 			for (const signal of ['SIGTERM', 'SIGHUP', 'SIGINT'] as const)
 				process.on(signal, stop);
+		},
+		async openAutomationRecords() {
+			await importAutomationRecords(openStateDb(dbPath), stateDir, repoName);
+			return automationRecords;
 		},
 		mainRoot: () => mainRoot,
 		scriptBaseEnv: () => ({...process.env, ...runtime.detachedEnv()}),
