@@ -1560,6 +1560,18 @@ test('a setting missing everywhere is not blamed on the only file that is not em
 	]);
 });
 
+test('a wrong required setting is labelled with its file, though leaving it out reads the same', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml': '# nothing yet\n',
+			'project/.pappardelle.yml': opusProfile.replace(
+				'version: 1',
+				'version: 2',
+			),
+		}),
+	).toStrictEqual(['.pappardelle.yml: version: must be 1']);
+});
+
 test('a bad value shadowed by a good one in a higher file is no error', async () => {
 	expect(
 		await schemaErrors({

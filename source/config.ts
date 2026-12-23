@@ -843,6 +843,7 @@ function withFiles(
 	const merged = mergeCopies();
 	const errorsWithout = layers.map(({label}) => ({
 		label,
+		rest: mergeCopies(label),
 		errors: new Set(
 			configErrors(mergeCopies(label), checks).map(error =>
 				configErrorText(error),
@@ -854,7 +855,12 @@ function withFiles(
 		layers.filter(({layer}) => layer?.['keybindings'] !== undefined).length > 1;
 	return errors.map(error => {
 		const text = configErrorText(error);
-		const sources = errorsWithout.filter(({errors}) => !errors.has(text));
+		// A wrong value and a missing key can read the same ("version: must be 1").
+		const sources = errorsWithout.filter(
+			({rest, errors}) =>
+				!errors.has(text) ||
+				(hasKeyPath(merged, error.path) && !hasKeyPath(rest, error.path)),
+		);
 		if (
 			sources.length !== 1 ||
 			(keybindingsReindexed &&
