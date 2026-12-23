@@ -1,5 +1,6 @@
 import {test, expect} from 'bun:test';
 import {
+	agentRowsShown,
 	twoLineTitleIndent,
 	titleSharesKeyLine,
 	calculateScrollOffset,
@@ -817,4 +818,19 @@ test('borderless native-frame rail uses full pane height and drops idle status r
 	});
 	expect(searching.statusFits).toBe(true);
 	expect(searching.listRows).toBe(24);
+});
+
+test('the workspace box shows its first 3 rows while the selection is in the rail box', () => {
+	expect(agentRowsShown(10, 10)).toBe(3);
+	expect(agentRowsShown(10, 40)).toBe(3);
+	expect(agentRowsShown(10, -1)).toBe(3);
+});
+
+test('the workspace box shows every row while the selection is in it', () => {
+	for (const cursor of [0, 2, 3, 9])
+		expect(agentRowsShown(10, cursor)).toBe(10);
+});
+
+test('a workspace box of 3 rows or fewer never changes', () => {
+	for (const rows of [0, 1, 2, 3]) expect(agentRowsShown(rows, 20)).toBe(rows);
 });

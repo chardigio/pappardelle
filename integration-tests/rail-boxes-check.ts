@@ -7,6 +7,7 @@ import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
 import App from '../source/app.tsx';
 import {createBackend, processBackendDeps} from '../source/backends.ts';
+import type {TerminalBackend} from '../source/backend-port.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {getRepoName, readConfig} from '../source/config.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
@@ -51,15 +52,32 @@ async function seed(count: number, reviewEvery = 0) {
 	for (const key of keys) await registry.add(key);
 }
 
-// App sizes the rail from stdout, which is 80x40 when it is not a terminal.
-async function mount(width = 80, height = 40) {
+/** The tmux backend, with a host that draws the pane borders itself, as Rex does. */
+function withNativeBorders(backend: TerminalBackend): TerminalBackend {
+	return {
+		...backend,
+		layout: Object.create(backend.layout, {nativeBorders: {value: true}}),
+	};
+}
+
+// App sizes the rail from stdout.
+async function mount({
+	width = 80,
+	height = 40,
+	nativeBorders = false,
+}: {width?: number; height?: number; nativeBorders?: boolean} = {}) {
 	view?.unmount();
+	Object.defineProperties(process.stdout, {
+		columns: {value: width, configurable: true},
+		rows: {value: height, configurable: true},
+	});
+	const backend = createBackend('tmux', await processBackendDeps(daos!));
 	view = await render(
 		React.createElement(App, {
 			startupConfig: await readConfig(),
 			startupMigrationPlan: await planConfigMigrations(),
 			daos: daos!,
-			backend: createBackend('tmux', await processBackendDeps(daos!)),
+			backend: nativeBorders ? withNativeBorders(backend) : backend,
 			layout: null,
 			isStandalone: false,
 			commitSha: 'fixture',
@@ -83,6 +101,32 @@ async function expectFrame(
 	frames.push({scenario, frame});
 	console.log(`PASS rail boxes: ${scenario}`);
 	return frame.split('\n');
+}
+
+/**
+ * Unmount, and end the agents the TUI started on the test server: a partner
+ * row the selection passed, or one a fresh mount selected before main was
+ * listed. A start still in flight can outlive one kill, so kill until the
+ * server stays down.
+ */
+async function endAgentSessions() {
+	view?.unmount();
+	view = undefined;
+	let quiet = 0;
+	for (let tries = 0; quiet < 3 && tries < 50; tries++) {
+		let running = true;
+		try {
+			await harness.tmux(['list-sessions']);
+		} catch {
+			running = false;
+		}
+
+		if (running) {
+			quiet = 0;
+			await harness.tmux(['kill-server']).catch(() => undefined);
+		} else quiet++;
+		await Bun.sleep(200);
+	}
 }
 
 const topBorder = (lines: string[], title: string) =>
@@ -215,6 +259,77 @@ try {
 		/^╭─ rail ─+╮$/,
 		'rail border has no count',
 	);
+
+	// Many partner agents: the workspace box shows its first 3 rows while a
+	// ticket is selected, so a phone's rail box keeps its rows, and every row
+	// again with an agent selected. PgUp and PgDown move between the boxes.
+	await endAgentSessions();
+	await seed(6);
+	const bots = ['b1', 'b2', 'b3', 'b4', 'b5'];
+	const pageUp = '\u001B[5~';
+	const pageDown = '\u001B[6~';
+	const shownBots = (lines: string[]) =>
+		bots.filter(name =>
+			lines.some(line => new RegExp(` ${name}\\b`).test(line)),
+		);
+	const isCollapsed = (lines: string[]) =>
+		shownBots(lines).join(',') === 'b1,b2' &&
+		lines.some(line => line.includes(' 6 agents '));
+	for (const [grouping, listView] of [
+		['grouped', 'list_view:\n  group_by: status\n'],
+		['flat', ''],
+	] as const) {
+		await endAgentSessions();
+		writeFileSync(
+			path.join(harness.root, '.pappardelle.yml'),
+			`version: 1\ndefault_profile: fixture\n${listView}profiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${bots
+				.map(name => `  ${name}:\n    description: Bot ${name}\n`)
+				.join('')}`,
+		);
+		for (const nativeBorders of [false, true]) {
+			const box = `${grouping}, ${nativeBorders ? 'native-border' : 'framed'}`;
+			await mount({height: 20, nativeBorders});
+			// PgUp, not k: selecting a launched partner would start it.
+			await view!.stdin.write(pageUp);
+			await expectFrame(
+				`${box}: with main selected, the workspace box shows every agent`,
+				lines => shownBots(lines).length === 5,
+			);
+			await view!.stdin.write(pageDown);
+			const collapsed = await expectFrame(
+				`${box}: PgDown selects a ticket and the workspace box keeps its first 3 rows`,
+				isCollapsed,
+			);
+			assert.ok(
+				collapsed.filter(line => line.includes('fixture-')).length >= 6,
+				'the rail box takes the rows the agents gave up',
+			);
+			await view!.stdin.write('j');
+			await view!.stdin.write('x');
+			const dialog = await expectFrame(`${box}: a ticket is selected`, lines =>
+				lines.some(line => line.includes('Close space fixture-')),
+			);
+			const question = /Close space fixture-\d+\?/.exec(dialog.join('\n'))![0];
+			await view!.stdin.write('\u001B');
+			await expectFrame(`${box}: the dialog closes`, lines =>
+				lines.every(line => !line.includes('Close space')),
+			);
+			await view!.stdin.write(pageUp);
+			await expectFrame(
+				`${box}: PgUp goes back to main and shows every agent again`,
+				lines => shownBots(lines).length === 5,
+			);
+			await view!.stdin.write(pageDown);
+			await view!.stdin.write('x');
+			await expectFrame(
+				`${box}: PgDown goes back to the ticket selected last`,
+				lines => lines.some(line => line.includes(question)),
+			);
+			await view!.stdin.write('\u001B');
+		}
+	}
+
+	await endAgentSessions();
 
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),

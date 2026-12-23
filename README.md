@@ -72,6 +72,7 @@ In the rail:
 | Key               | Action                                    |
 | ----------------- | ----------------------------------------- |
 | `j` / `k`, arrows | Move up and down the rail                 |
+| `PgUp` / `PgDn`   | Move between the agents and the rail      |
 | `Enter` / Right   | Focus the agent pane                      |
 | `n`               | Open a new space                          |
 | `x` / `Delete`    | Close the selected space                  |

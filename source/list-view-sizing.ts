@@ -26,6 +26,22 @@ export const BOX_FRAME_ROWS = 2;
 export const STATUS_ROWS = 1;
 
 /**
+ * The workspace box's rows while the selection is in the rail box. On a
+ * phone, a long list of partner agents would otherwise leave the rail box a
+ * few rows.
+ */
+export const COLLAPSED_AGENT_ROWS = 3;
+
+/**
+ * How many of the workspace box's rows show, from the top. A selection in the
+ * box shows them all, so the selected row is always on screen.
+ */
+export function agentRowsShown(rows: number, cursorRow: number): number {
+	const isInBox = cursorRow >= 0 && cursorRow < rows;
+	return isInBox ? rows : Math.min(rows, COLLAPSED_AGENT_ROWS);
+}
+
+/**
  * Whether the workspace box keeps its status row. In a pane too short for both
  * boxes, the agent rows and one space, the status row gives up its row so the
  * selected space stays on screen.
