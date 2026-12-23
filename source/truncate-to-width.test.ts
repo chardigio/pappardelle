@@ -204,7 +204,9 @@ test('native layouts per cut title do not grow with the title', () => {
 
 const line = (runs: Array<{text: string}>) =>
 	runs.map(run => run.text).join('');
-const badge = [{text: '2 errors (e)', fg: 'red'}];
+const badge: Array<{text: string; fg?: string}> = [
+	{text: '2 errors (e)', fg: 'red'},
+];
 
 test('a trailing group that fits is pushed against the right edge', () => {
 	const out = alignRunsRight([{text: 'stardust-labs'}], badge, 40, 'unicode');
