@@ -1371,7 +1371,7 @@ const isPromptlessBlocked = (report: AgentStateReport): boolean =>
  * Refuses an option when the cursor went into a text field after the prompt was
  * read, which `promptShown` leaves out: the field's row keeps its label.
  */
-async function inTextField(
+async function refuseInTextField(
 	report: AgentStateReport,
 	key: string,
 	entry: ActionEntry,
@@ -1409,7 +1409,8 @@ async function holdPrompt(
 		return 1;
 	}
 
-	if (await inTextField(now, key, entry, deps, log)) return POLICY_REFUSED_EXIT;
+	if (await refuseInTextField(now, key, entry, deps, log))
+		return POLICY_REFUSED_EXIT;
 
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
@@ -2131,7 +2132,7 @@ async function answerSpace(
 			return 1;
 		}
 
-		if (await inTextField(judged, key, entry, deps, log))
+		if (await refuseInTextField(judged, key, entry, deps, log))
 			return POLICY_REFUSED_EXIT;
 
 		allowed = verdict.reason ?? '';
@@ -2149,7 +2150,7 @@ async function answerSpace(
 
 		if (
 			command.options[0] !== undefined &&
-			(await inTextField(current, key, entry, deps, log))
+			(await refuseInTextField(current, key, entry, deps, log))
 		)
 			return POLICY_REFUSED_EXIT;
 

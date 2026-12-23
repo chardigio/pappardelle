@@ -39,7 +39,7 @@ export const textFieldRefusal = (
 			verdict: 'refused: a note is open',
 			message: `A note is open on ${key}'s prompt, and a number would be typed into it; nothing was pressed. The chef can finish or close it in the pane`,
 		},
-		rule: {
+		allow_rule: {
 			verdict: "refused: the cursor is on the don't-ask-again rule",
 			message: `The cursor is on the "don't ask again for" row of ${key}'s prompt, and a number would be typed into its rule; nothing was pressed. The chef can move the cursor to another row in the pane`,
 		},

@@ -21,7 +21,7 @@ export type PromptOption = {
 	shortcut?: string;
 };
 
-export type PromptTextField = 'note' | 'rule';
+export type PromptTextField = 'note' | 'allow_rule';
 
 export type PermissionPrompt = {
 	/** The box's header, such as `Bash command` or `Edit file`. */
@@ -229,7 +229,7 @@ export const FILE_QUESTION =
 const NOTED = /^(?:Yes|No)(?:,|and |tell )/;
 // The row whose rule can be edited. A narrow pane draws the rule in a column of
 // its own, so its text can land between the row's words.
-const RULE_ROW = /^Yes\b.*\bdon[’']t\b.*\bfor:/;
+const ALLOW_RULE_ROW = /^Yes\b.*\bdon[’']t\b.*\bfor:/;
 /** What a tool prompt asks; Fetch and the rest word their own. */
 const TOOL_QUESTION = 'Do you want to proceed?';
 // Codex's highlighted option, the one row of a prompt drawn at the left edge.
@@ -417,8 +417,9 @@ function readOptions(
 	}: {
 		joinWrapped: boolean;
 		/**
-		 * The footer's line, where the caller found it. A line above it that
-		 * reads like a footer (`enter to deploy`) is an option's.
+		 * The line under the options, where the caller found it: the footer, or
+		 * Claude's count of hidden rows. A line above it that reads like a footer
+		 * (`enter to deploy`) is an option's.
 		 */
 		end?: number;
 		optionPattern?: RegExp;
@@ -1334,8 +1335,8 @@ function readTextFields(
 		selected &&
 		(hasNote(selected)
 			? 'note'
-			: RULE_ROW.test(selected.label)
-				? 'rule'
+			: ALLOW_RULE_ROW.test(selected.label)
+				? 'allow_rule'
 				: undefined);
 	return {
 		options: options.map(option =>
@@ -1373,14 +1374,19 @@ function parsePermission(
 		...(hiddenRowsAt === -1 ? {} : {end: hiddenRowsAt}),
 	});
 	if (options.length === 0) return null;
-	// Claude's own rule is at the left edge; one in a command or a draft is
-	// indented.
-	const ruleAt = lastIndex(lines.slice(0, questionAt), line =>
-		COL0_RULE.test(line),
-	);
 	// A draft can read like a prompt, and a short pane cuts off the rule under
-	// its box.
-	if (claudeInputAt(lines.slice(0, questionAt + 1)) > ruleAt) return null;
+	// its box. A rule typed in the draft is indented; Claude's own is not.
+	const inputAt = claudeInputAt(lines.slice(0, questionAt + 1));
+	if (
+		inputAt >
+		lastIndex(lines.slice(0, questionAt), line => COL0_RULE.test(line))
+	)
+		return null;
+	// With its first rows hidden, a rule over the question is the command's.
+	const ruleAt =
+		hiddenRowsAt === -1
+			? lastIndex(lines.slice(0, questionAt), line => RULE.test(line))
+			: -1;
 	const body = lines.slice(ruleAt + 1, questionAt);
 	const boxStart = body.findIndex(line => DASHED_RULE.test(line));
 	const boxEnd = lastIndex(body, line => DASHED_RULE.test(line));
@@ -1403,22 +1409,25 @@ function parsePermission(
 			.join('\n')
 			.replace(/^\n+|\n+$/g, '');
 	};
-	// Claude's rule sits over the header, so without it the prompt's top is off
-	// the screen. A command's own lines can draw a rule too, so a box that only
-	// closes is the surer sign.
-	if (ruleAt === -1 || (boxEnd !== -1 && boxStart === boxEnd)) {
+	// Claude counts the rows off the top of the screen, but not in every version.
+	// Its rule sits over the header, and its box opens below it, so either one
+	// missing says the same. Codex draws neither.
+	if (
+		hiddenRowsAt !== -1 ||
+		(ruleAt === -1 && hasBox) ||
+		(boxEnd !== -1 && boxStart === boxEnd)
+	) {
+		// Without the box's top, every line above its bottom is command.
+		const boxed = hasBox
+			? body.slice(boxStart + 1, boxEnd)
+			: boxEnd === -1
+				? []
+				: lines.slice(0, ruleAt + 1 + boxEnd);
 		return {
 			tool: '',
 			subagent: null,
 			description: '',
-			// Without the box's top, every line above its bottom is command. With
-			// the whole box off the screen, none is.
-			command: text(
-				hasBox
-					? body.slice(boxStart + 1, boxEnd)
-					: lines.slice(0, boxEnd === -1 ? 0 : ruleAt + 1 + boxEnd),
-				{boxed: true},
-			),
+			command: text(boxed, {boxed: true}),
 			question,
 			...readTextFields(question, options),
 			choose: 'digit',

@@ -2448,7 +2448,7 @@ test("the don't-ask-again rule takes text while the cursor is on its row, down t
 		'claude-357-rule-row-24',
 		'claude-357-rule-row-empty-40',
 	])
-		expect(screen(name).permission?.textField, name).toBe('rule');
+		expect(screen(name).permission?.textField, name).toBe('allow_rule');
 	expect(
 		screen('claude-357-rule-row-left').permission?.textField,
 	).toBeUndefined();
@@ -2495,9 +2495,10 @@ test('a Codex approval worded unlike its command and patch prompts is still a pe
 		NOW,
 		{styled: true},
 	);
-	expect(permission?.question).toBe(
-		'Would you like to grant these permissions?',
-	);
+	expect(permission).toMatchObject({
+		question: 'Would you like to grant these permissions?',
+		cutOff: false,
+	});
 });
 
 test('a Yes with a note after it approves only this call, and an open note is told apart from one the cursor left', () => {

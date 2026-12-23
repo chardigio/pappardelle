@@ -2195,6 +2195,9 @@ test("no option is chosen while the cursor is on the don't-ask-again rule, and n
 		expect(h.err[0]).toContain(
 			'The cursor is on the "don\'t ask again for" row of STA-1\'s prompt',
 		);
+		expect(h.logged[0]).toMatchObject({
+			verdict: "refused: the cursor is on the don't-ask-again rule",
+		});
 		expect(h.holds.list()).toStrictEqual([]);
 	};
 
