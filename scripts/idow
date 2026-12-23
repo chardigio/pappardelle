@@ -160,8 +160,10 @@ source "$SCRIPT_DIR/state-cli.sh"
 # The PAPPARDELLE_* settings of the checkout's .envrc and the main checkout's,
 # as every pappardelle command reads them, so the space is recorded in the
 # database the commands read. What is already set wins.
-ENVRC_SETTINGS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
-eval "$ENVRC_SETTINGS"
+if [[ -f "$REPO_ROOT/.envrc" || -f "$MAIN_REPO_ROOT/.envrc" ]]; then
+    ENVRC_SETTINGS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
+    eval "$ENVRC_SETTINGS"
+fi
 ENVRC_KEPT=()
 while IFS= read -r ENVRC_NAME; do
     ENVRC_KEPT+=("$ENVRC_NAME=${!ENVRC_NAME}")
