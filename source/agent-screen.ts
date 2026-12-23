@@ -2058,6 +2058,7 @@ function parseUsageLimit(
 // permission prompt or question takes the box's place.
 const OPENCODE_EDGE = /^\s*╹▀/;
 const OPENCODE_GUTTER = /^\s*┃/;
+const OPENCODE_FOOTER = /^\s*┃\s+\S.* · \S/;
 const OPENCODE_PADDING = /^\s*┃\s*$/;
 const OPENCODE_SHELL_FOOTER = /^\s*┃\s+Shell\s*$/;
 // What Codex (`•`, `■`) and Claude (`●`, on macOS `⏺`) start a transcript
@@ -2072,19 +2073,19 @@ const CODEX_SIDEBAR_RULE = /│ ─{8,}\s*$/;
 const CODEX_SIDEBAR_INPUT = /│ ›(?: |$)/;
 
 /**
- * The first line of OpenCode's input, inside its box. The box ends on a padding
- * line and a footer: the agent and model (`Build · GPT`), the model alone in a
- * narrow pane, or `Shell`.
+ * The first line of OpenCode's input, inside its box. The box ends on a footer:
+ * the agent and model (`Build · GPT`) or, under a padding line, the model alone
+ * in a narrow pane or `Shell`.
  */
 function opencodeInput(lines: string[]): number {
 	const edge = lastIndex(lines, line => OPENCODE_EDGE.test(line));
-	if (
-		edge < 2 ||
-		!OPENCODE_GUTTER.test(lines[edge - 1]!) ||
-		OPENCODE_PADDING.test(lines[edge - 1]!) ||
-		!OPENCODE_PADDING.test(lines[edge - 2]!)
-	)
-		return -1;
+	if (edge < 2) return -1;
+	const [padding, footer] = [lines[edge - 2]!, lines[edge - 1]!];
+	const isBareFooter =
+		OPENCODE_GUTTER.test(footer) &&
+		!OPENCODE_PADDING.test(footer) &&
+		OPENCODE_PADDING.test(padding);
+	if (!OPENCODE_FOOTER.test(footer) && !isBareFooter) return -1;
 	let top = edge - 1;
 	while (top > 0 && OPENCODE_GUTTER.test(lines[top - 1]!)) top--;
 	return top + 1 < edge - 2 ? top + 1 : -1;

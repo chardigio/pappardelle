@@ -1554,6 +1554,8 @@ test('OpenCode reads its boxed input: the grey placeholder and an empty box are 
 	// Under 44 columns the footer is the model's name alone.
 	expect(screen('opencode-narrow').composer).toBe('');
 	expect(screen('opencode-narrow-draft').composer).toBe('half typed draft');
+	// Its sidebar's rows read as a draft, which `--force` sends over.
+	expect(screen('opencode-sidebar').composer).not.toBeNull();
 });
 
 test("OpenCode's agent and model line and the user's past prompts are never read as its input", () => {
