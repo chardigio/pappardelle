@@ -48,7 +48,7 @@ export type DryRunDeps = {
 const UNRECORDED: ScriptGroups = {
 	started() {},
 	ended() {},
-	async written() {},
+	async saved() {},
 };
 
 /** A socket or a pipe the running script made there can't be copied, and the copy's script makes its own. */

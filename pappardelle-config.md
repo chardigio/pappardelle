@@ -1210,7 +1210,7 @@ agents:
         run: tail -F ~/inbox.log # no every: long-lived
 ```
 
-- **Scheduled** (`every:`): run once per interval, and only inside `when:` when it is set. Its stdout, cut to 16 KiB, is one delivery. A run that prints nothing sends nothing. A run that takes longer than the interval (or a minute, if that is longer) is stopped. The last run of each is kept in `~/.pappardelle/repos/<repo>/automations.json`, so a TUI restart doesn't run them all again at once
+- **Scheduled** (`every:`): run once per interval, and only inside `when:` when it is set. Its stdout, cut to 16 KiB, is one delivery. A run that prints nothing sends nothing. A run that takes longer than the interval (or a minute, if that is longer) is stopped. The last run of each is kept in the [state database](#state-database), so a TUI restart doesn't run them all again at once
 - **Long-lived** (no `every:`): started when the TUI starts and each of its stdout lines is a delivery. When it ends it is started again, after a wait that grows from 1 second to 5 minutes while it keeps ending quickly. Many programs buffer stdout when it isn't a terminal: use `stdbuf -oL`, `grep --line-buffered` or the program's own flag. `PYTHONUNBUFFERED=1` is set for Python
 - A delivery opens with `This is from your automation:`, then `[from <automation>] <output>`. Deliveries that arrive while the partner works wait until it is idle with an empty composer, and go as one message. A queue over 64 KiB drops its oldest deliveries and says how many in the next message. A partner that hasn't taken its output for 10 minutes raises a notice
 - A launched partner that isn't running, or whose agent exited, is started to take its output. One that needs starting again soon after is started at growing waits, from 1 minute to 15. An attach partner is never started: its output waits for its session. Under herdr an exited agent can't be told from an idle one, so its output waits until it is started
@@ -1405,7 +1405,7 @@ status_notifications?: 'sous_chef' | 'all' | 'off';
 
 Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, shared by every repo. Claude hook status and program status are the exception: they are stored nowhere and go through the [status daemon](#status-daemon).
 
-- What the database holds: the open spaces and watchlist reservations, each space's identity, its saved profile, issue title, rail status, recap and PR links, issue meta, highlight requests, state colors, agent sessions, companion widths and layout requests, scheduled wake-ups and queued messages, holds, the TUI marker and the update check
+- What the database holds: the open spaces and watchlist reservations, each space's identity, its saved profile, issue title, rail status, recap and PR links, issue meta, highlight requests, state colors, agent sessions, companion widths and layout requests, scheduled wake-ups and queued messages, holds, each automation's last run, failure and running script, the TUI marker and the update check
 - A space's identity is its worktree path, tmux socket and agent and companion session names, stored by `idow` when it creates the space and by the TUI for the main space when it starts. Everything that runs afterwards (the TUI, the CLI commands, the reaper, `supervise` and the hooks) looks them up rather than building them from the issue key. An identity is kept after its space closes, so a key opened again keeps its names
 - The startup reaper keeps a session when its name, or the name its split or legacy session belongs to, is stored for a space that is open, starting or closing, or for main. It reaps nothing when such a space has no stored identity
 - A hook outside a pane names its space from the stored worktree that holds its directory: no git and no tracker config. The main space reports its status under `<repo>-main`. A hook whose directory is in no stored space reports no status
@@ -1413,7 +1413,7 @@ Pappardelle keeps its state in one SQLite database, `~/.pappardelle/state.db`, s
 - `pappardelle space get` reads a space's stored values. Scripts and hooks should use it rather than reading the database
 - The hooks need a Python whose SQLite is 3.37 or newer. A hook that cannot write to the database records nothing, and logs why to `~/.pappardelle/logs/hook-events.log` at most once a minute. Hook status does not use SQLite and is not affected
 - A database that cannot be opened or read does not stop the TUI. The rail keeps running without the spaces and other state it could not read, reports the failed reads in its error list, and reads the database again once it can, with no restart
-- Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, what a repo's automations record (`automations.json`, `automation-failures.json`, `automation-groups.json`), `supervise.jsonl`, logs and config stay files
+- Locks (`restart.lock`, `send-locks/`), the lease files in `program-status/`, `supervise.jsonl`, logs and config stay files
 - `PAPPARDELLE_STATE_DB` moves the database, `PAPPARDELLE_STATUS_SOCKET` the status daemon's socket and `PAPPARDELLE_TMUX_SOCKET` the inner tmux server's. They exist for tests. The repo's `.envrc` may set them as plain values, and an empty value means unset
 
 ### Upgrading from state kept in files
@@ -1422,6 +1422,7 @@ Builds before this one kept this state in JSON files under `~/.pappardelle/repos
 
 - The first time the database is opened, everything in those files that the database doesn't already hold is imported, and the files are deleted. `install.sh` does this, so the files are gone once an update finishes
 - A file that can't be read as state is kept where it is, and the import logs it
+- What a repo's automations recorded (`automations.json`, `automation-failures.json` and `automation-groups.json`) is imported when its TUI next starts, since a TUI on the older build still writes those files. Until then `spaces_list` shows the automations as not run
 - After an update, restart every running Pappardelle TUI. One still on the older build no longer sees the state it kept in files
 - The import writes `~/.pappardelle/state-flag.json` with the flag on, so an agent pane's status monitor started by an older build sends its status to the status daemon within a second
 - `experimental.sqliteState` is ignored. A config that still sets it gets a deprecation warning naming the file to delete it from
