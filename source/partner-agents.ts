@@ -276,7 +276,7 @@ export function validatePartnerAgents(
 		] as const) {
 			if (raw[field] !== undefined)
 				errors.push(
-					configError(prefix, `${field} does not apply to an attach agent`),
+					configError([...prefix, field], 'does not apply to an attach agent'),
 				);
 		}
 	}

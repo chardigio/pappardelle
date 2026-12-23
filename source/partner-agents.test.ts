@@ -115,7 +115,7 @@ test('validatePartnerAgents rejects a half-set or mixed attach', () => {
 	expect(errors.includes('agents.c.attach: must be an object')).toBe(true);
 	expect(
 		errors.includes(
-			'agents.d: initialization_command does not apply to an attach agent',
+			'agents.d.initialization_command: does not apply to an attach agent',
 		),
 	).toBe(true);
 });
@@ -134,7 +134,7 @@ test('an instructions file is one path, for a launched partner only', () => {
 			attach: {socket: 'bot', session: 'bot'},
 		}),
 	).toEqual([
-		'agents.bot: instructions_file does not apply to an attach agent',
+		'agents.bot.instructions_file: does not apply to an attach agent',
 	]);
 });
 

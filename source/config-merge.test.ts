@@ -1615,6 +1615,19 @@ test('an error about a missing key is labelled with the file that sets its paren
 	]);
 });
 
+test('a setting that does not fit an attach partner is labelled with the file that sets it', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml':
+				'agents:\n  bot:\n    initialization_command: go\n    attach: {socket: a, session: b}\n',
+			'project/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': 'agents:\n  bot:\n    emoji: B\n',
+		}),
+	).toStrictEqual([
+		'~/.pappardelle/.pappardelle.yml: agents.bot.initialization_command: does not apply to an attach agent',
+	]);
+});
+
 test('an error under a name with a dot is labelled with its file', async () => {
 	expect(
 		await schemaErrors({

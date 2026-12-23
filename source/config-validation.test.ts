@@ -2697,8 +2697,9 @@ test('validateConfig rejects combining an effort-suffixed agy model id with effo
 		expect(
 			error?.errors.some(
 				e =>
-					configErrorText(e).includes(`agent_profiles.agy: model "${model}"`) &&
-					configErrorText(e).includes('already includes an effort suffix'),
+					configErrorText(e).includes(
+						`agent_profiles.agy.effort: model "${model}"`,
+					) && configErrorText(e).includes('already includes an effort suffix'),
 			),
 		).toBe(true);
 	}

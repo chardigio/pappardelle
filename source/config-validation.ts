@@ -792,7 +792,7 @@ function validateAgyAgentProfile(
 	) {
 		errors.push(
 			configError(
-				['agent_profiles', name],
+				['agent_profiles', name, 'effort'],
 				`model "${model}" already includes an effort suffix; remove effort or use the base model name`,
 			),
 		);

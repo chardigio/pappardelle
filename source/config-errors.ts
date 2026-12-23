@@ -3,7 +3,6 @@ import {errorMessage} from './error-message.ts';
 /** The keys from the config's top level down to a setting; a number is a list index. */
 export type KeyPath = ReadonlyArray<string | number>;
 
-/** One thing wrong with the config. */
 export type ConfigError = {
 	/** The file it comes from, by its layer's label; unset when no one file explains it. */
 	file?: string;
