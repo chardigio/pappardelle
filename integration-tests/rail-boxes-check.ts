@@ -125,6 +125,32 @@ async function expectFrame(
 	return frame.split('\n');
 }
 
+/**
+ * Unmount, and end the agents the TUI started on the test server: a partner
+ * row the selection passed, or one a fresh mount selected before main was
+ * listed. A start still in flight can outlive one kill, so kill until the
+ * server stays down.
+ */
+async function endAgentSessions() {
+	view?.unmount();
+	view = undefined;
+	let quiet = 0;
+	for (let tries = 0; quiet < 3 && tries < 50; tries++) {
+		let running = true;
+		try {
+			await harness.tmux(['list-sessions']);
+		} catch {
+			running = false;
+		}
+
+		if (running) {
+			quiet = 0;
+			await harness.tmux(['kill-server']).catch(() => undefined);
+		} else quiet++;
+		await Bun.sleep(200);
+	}
+}
+
 const topBorder = (lines: string[], title: string) =>
 	lines.findIndex(line => line.startsWith(`╭─ ${title}`));
 
@@ -496,9 +522,9 @@ try {
 	// Many partner agents: the workspace box shows its first 3 rows while a
 	// ticket is selected, so a phone's rail box keeps its rows, and every row
 	// again with main selected. PgUp and PgDown move between the boxes.
-	// Unmounted first: a partner added to a running TUI's config starts.
-	view?.unmount();
-	view = undefined;
+	// Unmounted first: a partner added to a running TUI's config starts. The
+	// j presses above passed ops, which started its agent.
+	await endAgentSessions();
 	for (let n = 1; n <= 30; n++) await daos.spaceParents.remove(`fixture-${n}`);
 	const bots = ['b1', 'b2', 'b3', 'b4', 'b5']
 		.map(name => `  ${name}:\n    description: Bot ${name}\n`)
@@ -552,8 +578,18 @@ try {
 			`${box}: PgDown goes back to the ticket selected last`,
 			ticket,
 		);
+		// The count is the only sign of the hidden agents, so a narrow rail keeps it.
+		await mount({width: 22, height: 20, nativeBorders});
+		await view!.stdin.write(pageDown);
+		await expectFrame(
+			`${box}: a 22-column rail keeps the count of a collapsed box`,
+			lines =>
+				shownBots(lines).join(',') === 'b1,b2' &&
+				lines.some(line => /[ ━]6[ ━]agents[ ━]/.test(line)),
+		);
 	}
 
+	await endAgentSessions();
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),
 		JSON.stringify({frames}, null, 2),
