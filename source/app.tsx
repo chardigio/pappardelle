@@ -4170,6 +4170,10 @@ function sendResultMessage(
 			return `✗ Not sent: ${targetSpace}'s composer has text that would be cleared`;
 		}
 
+		case 'no-composer': {
+			return `✗ Not sent: ${targetSpace} has a dialog open`;
+		}
+
 		case 'unsubmitted': {
 			return `✗ Not submitted: the text is in ${targetSpace}'s composer`;
 		}

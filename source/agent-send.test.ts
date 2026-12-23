@@ -27,7 +27,7 @@ const plain = (fixture: string) =>
 async function herdrAgent(
 	options: {
 		screen?: string;
-		status?: {state: string; kind?: string};
+		status?: {state: string; kind?: string; app?: string};
 		reported?: boolean;
 	} = {},
 ) {
@@ -229,6 +229,31 @@ test('a plain-text box is never taken for a draft: hc waits out a person typing'
 	expect(
 		await submitPrompt(agent.runtime, space, 'hello', {lock: lock()}),
 	).toBe('sent');
+});
+
+// hc types and submits in one call, and its captures carry no styles.
+test("under herdr-core too, a send into Claude's /model picker types nothing", async () => {
+	const claude = async (screen: string) => {
+		const agent = await herdrAgent({
+			screen,
+			status: {state: 'idle', app: 'claude-code'},
+			reported: true,
+		});
+		const result = await submitPrompt(agent.runtime, space, 'hello', {
+			lock: lock(),
+			async sleep() {},
+		});
+		return {result, sent: agent.sent.map(({text}) => text)};
+	};
+
+	expect(await claude(plain('claude-357-model-picker'))).toStrictEqual({
+		result: 'no-composer',
+		sent: [],
+	});
+	expect(await claude(plain('claude-idle'))).toStrictEqual({
+		result: 'sent',
+		sent: ['hello'],
+	});
 });
 
 test('two sends to one agent at once go one after the other', async () => {

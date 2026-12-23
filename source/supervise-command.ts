@@ -2937,6 +2937,10 @@ function messageProblem(
 					return `Not sent: another send to ${key} is still running. ${retry}`;
 				}
 
+				case 'no-composer': {
+					return `Not sent: ${key}'s input box isn't on screen, so a person may have a dialog such as /model open. Leave it to them: carry on, and retry once in a few minutes`;
+				}
+
 				case 'unsubmitted': {
 					return `Not submitted: the message is in ${key}'s input box but two Enters did not send it. Check \`pappardelle screen ${key}\` before sending again`;
 				}

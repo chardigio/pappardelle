@@ -1565,6 +1565,10 @@ function sendRefusal(
 			return `Not sent: ${issueKey}'s input box has text that sending would clear. Check it with \`pappardelle screen ${issueKey}\`, or pass --force`;
 		}
 
+		case 'no-composer': {
+			return `Not sent: ${issueKey}'s input box isn't on screen, so a dialog such as /model may be open. Check it with \`pappardelle screen ${issueKey}\``;
+		}
+
 		case 'unsubmitted': {
 			return `Not submitted: the text is in ${issueKey}'s input box but two Enters did not send it. Check it with \`pappardelle screen ${issueKey}\` before sending again`;
 		}
