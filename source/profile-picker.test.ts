@@ -873,7 +873,12 @@ test('a paste extends an open filter on one line and restarts the match list', (
 	});
 });
 
-test('a paste is ignored until the filter is opened with /', () => {
+test('a paste is ignored while the filter is closed, unless it starts with /', () => {
 	const state = {query: null, index: 2};
 	expect(pasteIntoFilterablePicker(state, 'front')).toBe(state);
+	expect(pasteIntoFilterablePicker(state, '/fw\n')).toStrictEqual({
+		query: 'fw',
+		index: 0,
+		indexBeforeQuery: 2,
+	});
 });

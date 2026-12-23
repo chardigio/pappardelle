@@ -6,6 +6,7 @@ import {
 	NON_OVERRIDABLE_KEYS,
 	RESERVED_KEYS,
 	RESERVED_VAR_NAMES,
+	configErrors,
 	validateConfig,
 } from './config-validation.ts';
 import {
@@ -2766,6 +2767,21 @@ test('validateConfig rejects a flag template without its placeholder', () => {
 			'agent_profiles.codex.effort_args: must contain {effort}',
 		),
 	).toBeTruthy();
+});
+
+test("validateConfig accepts '' as a flag template only while its value is unset", () => {
+	const errors = (codex: Record<string, string>) =>
+		configErrors(
+			agentProfilesConfig({
+				agent_profiles: {codex: {command: 'codex', ...codex}},
+			}),
+		).map(error => configErrorText(error));
+	const cleared = {model_args: '', effort_args: '', mode_args: ''};
+	expect(errors(cleared)).toStrictEqual([]);
+	expect(errors({...cleared, effort: ''})).toStrictEqual([]);
+	expect(errors({...cleared, effort: 'high'})).toStrictEqual([
+		'agent_profiles.codex.effort_args: must contain {effort}',
+	]);
 });
 
 test('validateConfig rejects a top-level agent_profile reference to an unknown name', () => {

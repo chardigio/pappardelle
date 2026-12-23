@@ -704,8 +704,8 @@ function validateAgentProfileEnv(name: string, env: unknown): ConfigError[] {
 
 /**
  * A template must carry its placeholder, or the configured value would be
- * silently dropped; and a value with no template, built in or configured,
- * has no way to reach the CLI.
+ * silently dropped, so `''` is only accepted with no value to drop; and a
+ * value with no template, built in or configured, has no way to reach the CLI.
  */
 function validateAgentLaunchTemplates(
 	name: string,
@@ -722,7 +722,13 @@ function validateAgentLaunchTemplates(
 		const templateField = `${field}_args` as const;
 		const template = agentProfile[templateField];
 		const placeholder = `{${field}}`;
-		if (typeof template === 'string' && !template.includes(placeholder)) {
+		const value = agentProfile[field];
+		const isCleared = template === '' && !value;
+		if (
+			typeof template === 'string' &&
+			!isCleared &&
+			!template.includes(placeholder)
+		) {
 			errors.push(
 				configError(
 					['agent_profiles', name, templateField],
@@ -730,7 +736,6 @@ function validateAgentLaunchTemplates(
 				),
 			);
 		}
-		const value = agentProfile[field];
 		if (
 			checks.references &&
 			typeof value === 'string' &&
