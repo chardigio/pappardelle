@@ -7,7 +7,6 @@ import {createLogger, dismissRecentErrors} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
 import {
 	ProcessError,
-	isTimeout,
 	runProcess,
 	stdoutOf,
 	succeeded,
@@ -15,6 +14,7 @@ import {
 } from '../subprocess.ts';
 import {unwrapBeadsJson} from './beads-json.ts';
 import {pLimit} from './concurrency.ts';
+import {MAX_RETRIES, withRetries, type SleepFn} from './retry.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
@@ -31,8 +31,6 @@ import type {
 
 const log = createLogger('beads-provider');
 const CACHE_TTL_MS = 60_000;
-export const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 500;
 // Long enough that a missing bd isn't spawned on every rail poll.
 const BD_MISSING_RETRY_MS = 30_000;
 const BD_MISSING_WARNING = `bd binary not found on PATH — beads is unavailable until it is, checked every ${BD_MISSING_RETRY_MS / 1000} s. Install beads or check your PATH.`;
@@ -216,8 +214,6 @@ export type CliExecutor = (
 	options: {timeoutMs: number; cwd: string; env: NodeJS.ProcessEnv},
 ) => Promise<ProcessOutcome>;
 
-export type SleepFn = (ms: number) => Promise<void>;
-
 export type BeadsProviderOptions = {
 	execCli?: CliExecutor;
 	sleepFn?: SleepFn;
@@ -328,8 +324,8 @@ export class BeadsProvider implements IssueTrackerProvider {
 		issueKey: string,
 		onTimeout: OnTimeout,
 	): Promise<ShownIssue> {
-		for (let attempt = 1; ; attempt++) {
-			try {
+		return withRetries(
+			async () => {
 				// `--id=` rather than a positional: an ID whose prefix starts with
 				// a dash reaches bd's flag parser as a flag ("unknown shorthand
 				// flag: 'e' in -eird-xyz"). Subcommands with no --id take `--`
@@ -342,15 +338,15 @@ export class BeadsProvider implements IssueTrackerProvider {
 				const rows = unwrapBeadsJson(output);
 				const row = rows.find(r => r['id'] === issueKey) ?? rows[0];
 				return row ? {kind: 'row', row} : {kind: 'no-row'};
-			} catch (err) {
-				if (bdFoundNoIssue(err) || attempt === MAX_RETRIES) throw err;
-				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
-				log.debug(
-					`bd show ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-				);
-				await this.sleepFn(RETRY_DELAY_MS);
-			}
-		}
+			},
+			{
+				what: `bd show ${issueKey}`,
+				log,
+				sleepFn: this.sleepFn,
+				onTimeout,
+				isFinal: bdFoundNoIssue,
+			},
+		);
 	}
 
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
@@ -732,28 +728,23 @@ export class BeadsProvider implements IssueTrackerProvider {
 		}
 
 		try {
-			let lastError: unknown;
-			for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-				try {
-					const posted = await this.runBd(
+			const posted = await withRetries(
+				async () =>
+					this.runBd(
 						['comments', 'add', '-f', bodyPath, '--', issueKey],
 						30_000,
-					);
-					return posted !== undefined;
-				} catch (err) {
-					lastError = err;
-					if (attempt < MAX_RETRIES) {
-						log.debug(
-							`Post comment on beads ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-						);
-						await this.sleepFn(RETRY_DELAY_MS);
-					}
-				}
-			}
-
+					),
+				{
+					what: `Post comment on beads ${issueKey}`,
+					log,
+					sleepFn: this.sleepFn,
+				},
+			);
+			return posted !== undefined;
+		} catch (err) {
 			log.warn(
 				`Failed to post comment on beads ${issueKey} after ${MAX_RETRIES} attempts`,
-				sanitizeSubprocessError(lastError),
+				sanitizeSubprocessError(err),
 			);
 			return false;
 		} finally {

@@ -1,12 +1,8 @@
 // Linear issue tracker provider — wraps linctl CLI
 import {createLogger} from '../logger.ts';
 import {sanitizeSubprocessError} from '../sanitize-error.ts';
-import {
-	isTimeout,
-	runProcess,
-	stdoutOf,
-	type ProcessOutcome,
-} from '../subprocess.ts';
+import {runProcess, stdoutOf, type ProcessOutcome} from '../subprocess.ts';
+import {MAX_RETRIES, withRetries, type SleepFn} from './retry.ts';
 import {StateColorCache} from './state-color-cache.ts';
 import {trackerWrite} from './tracker-write.ts';
 import type {
@@ -74,16 +70,11 @@ export function linearLineage(
 	};
 }
 
-export const MAX_RETRIES = 3;
-const RETRY_DELAY_MS = 500;
-
 export type CliExecutor = (
 	command: string,
 	args: string[],
 	options: {timeoutMs: number},
 ) => Promise<ProcessOutcome>;
-
-export type SleepFn = (ms: number) => Promise<void>;
 
 /**
  * Bulk-fetch issue tracker data through Linear's GraphQL API in a single
@@ -158,8 +149,8 @@ export class LinearProvider implements IssueTrackerProvider {
 		onTimeout: OnTimeout,
 		missingWarning: string,
 	): Promise<Record<string, unknown> | undefined> {
-		for (let attempt = 1; ; attempt++) {
-			try {
+		return withRetries(
+			async () => {
 				const output = await this.runLinctl(
 					['issue', 'get', issueKey, '--json'],
 					10_000,
@@ -168,15 +159,14 @@ export class LinearProvider implements IssueTrackerProvider {
 				return output === undefined
 					? undefined
 					: (JSON.parse(output) as Record<string, unknown>);
-			} catch (err) {
-				if (attempt === MAX_RETRIES) throw err;
-				if (onTimeout === 'give-up' && isTimeout(err)) throw err;
-				log.debug(
-					`linctl issue get ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-				);
-				await this.sleepFn(RETRY_DELAY_MS);
-			}
-		}
+			},
+			{
+				what: `linctl issue get ${issueKey}`,
+				log,
+				sleepFn: this.sleepFn,
+				onTimeout,
+			},
+		);
 	}
 
 	async getIssue(issueKey: string): Promise<TrackerIssue | null> {
@@ -418,30 +408,23 @@ export class LinearProvider implements IssueTrackerProvider {
 			return false;
 		}
 
-		let lastError: unknown;
-		for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-			try {
-				const posted = await this.runLinctl(
-					['comment', 'create', issueKey, '--body', body],
-					30_000,
-					'linctl binary not found on PATH — Linear comment posting disabled.',
-				);
-				return posted !== undefined;
-			} catch (err) {
-				lastError = err;
-				if (attempt < MAX_RETRIES) {
-					log.debug(
-						`Post comment on ${issueKey} failed (attempt ${attempt}/${MAX_RETRIES}), retrying…`,
-					);
-					await this.sleepFn(RETRY_DELAY_MS);
-				}
-			}
+		try {
+			const posted = await withRetries(
+				async () =>
+					this.runLinctl(
+						['comment', 'create', issueKey, '--body', body],
+						30_000,
+						'linctl binary not found on PATH — Linear comment posting disabled.',
+					),
+				{what: `Post comment on ${issueKey}`, log, sleepFn: this.sleepFn},
+			);
+			return posted !== undefined;
+		} catch (err) {
+			log.warn(
+				`Failed to post comment on ${issueKey} after ${MAX_RETRIES} attempts`,
+				sanitizeSubprocessError(err),
+			);
+			return false;
 		}
-
-		log.warn(
-			`Failed to post comment on ${issueKey} after ${MAX_RETRIES} attempts`,
-			sanitizeSubprocessError(lastError),
-		);
-		return false;
 	}
 }

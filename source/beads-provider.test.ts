@@ -4,7 +4,6 @@ import {exited, NOT_FOUND, TIMED_OUT} from '../test/helpers/process-outcome.ts';
 import type {ProcessOutcome} from './subprocess.ts';
 import {
 	BeadsProvider,
-	MAX_RETRIES,
 	beadsIssuePrefix,
 	beadsLineage,
 	beadsStateName,
@@ -13,9 +12,9 @@ import {
 	normalizeBeadsStatus,
 	unreachableReadyStatuses,
 	type CliExecutor,
-	type SleepFn,
 } from './providers/beads-provider.ts';
 import {unwrapBeadsJson} from './providers/beads-json.ts';
+import {MAX_RETRIES, type SleepFn} from './providers/retry.ts';
 import {StateColorCache} from './providers/state-color-cache.ts';
 import {clearRecentErrors, getRecentErrors} from './logger.ts';
 
