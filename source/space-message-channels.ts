@@ -10,6 +10,7 @@
 // which the recipient reads at its next turn or between steps. It is agy's
 // internal format, and a drop doesn't wake an idle agent, so an idle agy with
 // an empty input box is typed into instead.
+// integration-tests/verify-inbox-agy.ts checks the format against a real agy.
 
 import {stripVTControlCharacters} from 'node:util';
 import {mkdir, rename, writeFile} from 'node:fs/promises';
