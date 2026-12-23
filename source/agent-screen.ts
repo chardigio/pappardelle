@@ -2182,8 +2182,8 @@ type CodexBox = {
 	at: number;
 	/** The line under the draft: the box's lower rule, or the end of the screen. */
 	end: number;
-	/** The box is right of the Command Center's `│`, not at the pane's edge. */
-	besideSidebar: boolean;
+	/** The column of the `│` between the Command Center and the box, if it's open. */
+	divider: number | null;
 	/** The box's columns, up to a side panel's `│`; null when it ends the line. */
 	width: number | null;
 };
@@ -2200,10 +2200,11 @@ type InputLine =
  * dims the box while a side panel or the Command Center has the keyboard.
  */
 function codexBox(lines: string[], raw: string[]): CodexBox | null {
-	const besideSidebar = lines.some(line => CODEX_SIDEBAR_HINT.test(line));
-	const rows = lines.map(line =>
-		line.slice(codexBoxStart(line, besideSidebar)),
+	const hint = CODEX_SIDEBAR_HINT.exec(
+		lines.findLast(line => line.trim() !== '') ?? '',
 	);
+	const divider = hint && Bun.stringWidth(hint[0]) - 1;
+	const rows = lines.map(line => line.slice(codexBoxStart(line, divider)));
 	const echoed = lastIndex(rows, row => TRANSCRIPT_MARK.test(row));
 	const at = lastIndex(
 		rows,
@@ -2213,7 +2214,7 @@ function codexBox(lines: string[], raw: string[]): CodexBox | null {
 	const {dim, inverse, colored} = styleAt(
 		raw,
 		at,
-		codexBoxStart(lines[at]!, besideSidebar),
+		codexBoxStart(lines[at]!, divider),
 	);
 	if (dim) return null;
 	const above = rows[at - 1] ?? '';
@@ -2224,7 +2225,7 @@ function codexBox(lines: string[], raw: string[]): CodexBox | null {
 		if (CODEX_DIALOG_HINT.test(rows.join('\n').trimEnd())) return null;
 		const blank = rows.findIndex((row, index) => index > at && !row.trim());
 		const end = blank === -1 ? rows.length : blank;
-		return {at, end, besideSidebar, width: null};
+		return {at, end, divider, width: null};
 	}
 
 	const bottom = rows.findIndex(
@@ -2233,12 +2234,22 @@ function codexBox(lines: string[], raw: string[]): CodexBox | null {
 	const end = bottom === -1 ? rows.length : bottom;
 	if (rows.slice(end).some(row => CODEX_HISTORY_SEARCH.test(row))) return null;
 	const width = above.startsWith('│', rule.length) ? rule.length : null;
-	return {at, end, besideSidebar, width};
+	return {at, end, divider, width};
 }
 
-/** Where a line of Codex's box starts: past the Command Center, if it's open. */
-function codexBoxStart(line: string, besideSidebar: boolean): number {
-	return besideSidebar ? line.indexOf('│') + 2 : 0;
+/**
+ * Where a line of Codex's box starts: past the Command Center, if it's open.
+ * A thread's title there may hold a `│`, or an emoji the terminal draws wider
+ * or narrower than Bun counts it, so the divider is the `│` nearest its column.
+ */
+function codexBoxStart(line: string, divider: number | null): number {
+	if (divider === null) return 0;
+	const offBy = (at: number) =>
+		Math.abs(Bun.stringWidth(line.slice(0, at)) - divider);
+	const [nearest] = [...line.matchAll(/│/g)]
+		.map(match => match.index)
+		.toSorted((a, b) => offBy(a) - offBy(b));
+	return nearest === undefined ? 0 : nearest + 2;
 }
 
 /**
@@ -2545,13 +2556,13 @@ function firstColumns(line: string, width: number): string {
 function parseCodexComposer(
 	raw: string[],
 	lines: string[],
-	{at, end, besideSidebar, width}: CodexBox,
+	{at, end, divider, width}: CodexBox,
 ): string {
 	const draft: string[] = [];
 	let scrolled = false;
 	for (let row = at; row < end; row++) {
 		const line = lines[row]!;
-		const start = codexBoxStart(line, besideSidebar);
+		const start = codexBoxStart(line, divider);
 		const boxed = line.slice(start);
 		// The box's first column holds the `›`.
 		const text = (width === null ? boxed : firstColumns(boxed, width))

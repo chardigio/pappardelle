@@ -338,16 +338,30 @@ test("a Codex draft is read over all its lines, without the box's scroll arrows"
 	).toBe('a draft I have not\nsent yet ↑');
 });
 
-test("Codex's input box is found in a column beside wide characters", () => {
-	const wide = agentScreenFixture('codex-179-sidebar-draft')
-		.split('\n')
-		.map(line =>
-			line.includes('half typed draft') ? line.replace('    ', '⚠️日') : line,
-		)
-		.join('\n');
-	expect(parseAgentScreen(wide, NOW, {styled: true}).composer).toBe(
-		'half typed draft',
-	);
+test("a thread's title in the Command Center does not hide Codex's input box", () => {
+	const capture = agentScreenFixture('codex-179-sidebar-draft');
+	for (const title of ['⚠️日', 'a │ b']) {
+		const beside = capture
+			.split('\n')
+			.map(line =>
+				line.includes('half typed draft') || line.includes('────')
+					? line.replace(' '.repeat(Bun.stringWidth(title)), title)
+					: line,
+			)
+			.join('\n');
+		expect(parseAgentScreen(beside, NOW, {styled: true}).composer, title).toBe(
+			'half typed draft',
+		);
+	}
+});
+
+test("a transcript that shows Codex's Command Center hint does not hide its input box", () => {
+	const capture = agentScreenFixture('codex-179-draft-wrapped');
+	expect(
+		parseAgentScreen(`  ^x a focus Command Center │\n${capture}`, NOW, {
+			styled: true,
+		}).composer,
+	).toBe(screen('codex-179-draft-wrapped').composer);
 });
 
 test('a Claude draft that scrolls in its box, or comes from its history, is a draft', () => {
