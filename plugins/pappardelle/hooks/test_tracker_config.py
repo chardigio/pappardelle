@@ -71,6 +71,12 @@ def test_provider_found_anywhere_in_its_block(tmp_path, block):
     assert tracker_config.get_tracker_provider(str(repo)) == "jira"
 
 
+@pytest.mark.parametrize("fields", ["provider: jira", "base_url: https://x.atlassian.net, provider: jira"])
+def test_provider_in_braces(tmp_path, fields):
+    repo = write_repo(tmp_path, f"version: 1\nissue_tracker: {{{fields}}}\nvcs_host: {{provider: gitlab}}\n")
+    assert tracker_config.get_tracker_provider(str(repo)) == "jira"
+
+
 def test_another_block_s_provider_is_not_the_tracker(tmp_path):
     repo = write_repo(tmp_path, "issue_tracker:\n  default_issue_type: Task\nvcs_host:\n  provider: gitlab\n")
     assert tracker_config.get_tracker_provider(str(repo)) == "linear"

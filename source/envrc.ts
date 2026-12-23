@@ -26,6 +26,11 @@ export function parseEnvrc(
 			if (!word) break;
 			({rest} = word);
 		}
+
+		if (/^\s*#/.test(line)) continue;
+		// One set in any other way, such as after `&&`, isn't skipped unsaid.
+		for (const [, name] of line.matchAll(/\b(PAPPARDELLE_\w+)=/g))
+			if (!exported.has(name!)) exported.set(name!, null);
 	}
 
 	return exported;
@@ -79,6 +84,11 @@ function readWord(
 	}
 
 	return quoted ? null : {value, rest};
+}
+
+/** Whether the variable is a setting of Pappardelle's, which idow leaves to this reader. */
+export function isOwnSetting(name: string): boolean {
+	return name.startsWith('PAPPARDELLE_');
 }
 
 export type RepoEnvrc = {
@@ -156,7 +166,7 @@ export async function loadRepoEnvrc(
 		const message = `${file}: ignored ${name}, whose value takes a shell to read. Write the value out, or use only $NAME and ~ in it`;
 		// Without one of its own, Pappardelle may be on another database or
 		// backend than the file asks for.
-		if (name.startsWith('PAPPARDELLE_')) {
+		if (isOwnSetting(name)) {
 			log.warn(message);
 			console.error(message);
 		} else {

@@ -1407,8 +1407,8 @@ Pappardelle reads the `export NAME=value` lines of the repo's `.envrc`, with or 
 
 - What the environment already sets wins, so `PAPPARDELLE_BACKEND=tmux pappardelle` is a one-run override of the `.envrc` too. Next is the `.envrc` of the checkout the command runs in, then the main checkout's, for a space's worktree with none of its own or one that sets less
 - A value is read as bash reads it: quotes, backslashes, `~`, `$NAME` and `${NAME}`. `$PWD` is the directory of the `.envrc`
-- Pappardelle runs nothing to read a value, such as `$(op read …)` or `${NAME:-default}`. It leaves the variable unset and lists a notice in the rail's errors (`e`), unless direnv has already set it
-- `idow` also sources the file in bash, so a space's setup commands and the tracker CLI get those values too. The exception is a `PAPPARDELLE_*` variable: `idow` and the commands all ignore one that takes a shell to read, and say so, so that they stay on the same database and backend
+- Pappardelle runs nothing to read a value, so not one such as `$(op read …)` or `${NAME:-default}`. It leaves the variable unset and lists a notice in the rail's errors (`e`), unless direnv has already set it
+- `idow` sources the files in bash, so a space's setup commands get those values too. The exception is a `PAPPARDELLE_*` variable: `idow` and the commands all ignore one that takes a shell to read, and say so, so that they stay on the same database and backend
 
 ## State Database
 

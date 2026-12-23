@@ -10,10 +10,11 @@ _MAX_PARENT_WALK = 20
 
 _MAIN_REPO_ROOT_CACHE: dict[str, Optional[str]] = {}
 
-# The provider under a top-level issue_tracker, past the block's other keys,
-# comments and blank lines.
+# The provider under a top-level issue_tracker, past its other keys, comments
+# and blank lines, as a block or in braces.
 _PROVIDER_RE = re.compile(
-    r"^issue_tracker:[^\n]*\n(?:(?:[ \t][^\n]*|#[^\n]*)?\n)*?[ \t]+provider:[ \t]*[\"']?(\w+)",
+    r"^issue_tracker:(?:[ \t]*\{(?:[^}\n]*[ ,])?|[^\n]*\n(?:(?:[ \t][^\n]*|#[^\n]*)?\n)*?[ \t]+)"
+    r"provider:[ \t]*[\"']?(\w+)",
     re.MULTILINE,
 )
 

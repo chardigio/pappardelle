@@ -104,6 +104,21 @@ test('parseEnvrc: gives null for a value that takes a shell to read', () => {
 	}
 });
 
+test('parseEnvrc: gives null for a Pappardelle setting on a line it does not read', () => {
+	const input = `
+# PAPPARDELLE_BACKEND=rex
+PAPPARDELLE_STATE_DB=/x.db
+[[ -d /tmp ]] && export PAPPARDELLE_TMUX_SOCKET=x
+export TOKEN=$(cmd) PAPPARDELLE_STATUS_SOCKET=/x.sock
+`;
+	expect(parse(input)).toStrictEqual({
+		PAPPARDELLE_STATE_DB: null,
+		PAPPARDELLE_TMUX_SOCKET: null,
+		TOKEN: null,
+		PAPPARDELLE_STATUS_SOCKET: null,
+	});
+});
+
 test('parseEnvrc: a value may use the lines above it, and what is already set wins', () => {
 	const input =
 		'export DIR=/file\nexport DB="$DIR/x.db"\nexport DB="$DB.bak"\n';

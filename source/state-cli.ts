@@ -34,7 +34,7 @@ import {
 import {chosenBackendName} from './backend.ts';
 import {cliExitCode} from './cli-exit.ts';
 import {formatConfigErrors} from './config-errors.ts';
-import {readRepoEnvrc} from './envrc.ts';
+import {isOwnSetting, readRepoEnvrc} from './envrc.ts';
 import {shellQuote} from './shell-quote.ts';
 import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
@@ -352,9 +352,10 @@ const verbs: Record<string, Verb> = {
 	},
 
 	/**
-	 * What the `.envrc` of the checkout idow runs for, then the main checkout's,
-	 * add to its environment, as `export` lines for bash to eval. Takes the same
-	 * roots as `check-agent-profile`. idow reports what this can't read.
+	 * The Pappardelle settings that the `.envrc` of the checkout idow runs for,
+	 * then the main checkout's, add to its environment, as `export` lines for
+	 * bash to eval. Takes the same roots as `check-agent-profile`. idow reports
+	 * the ones this can't read.
 	 */
 	async envrc(args) {
 		const {values} = parseArgs({
@@ -369,7 +370,8 @@ const verbs: Record<string, Verb> = {
 			return usage('envrc needs --project-root <dir> and --main-root <dir>');
 		const {added} = await readRepoEnvrc([projectRoot, mainRoot], process.env);
 		for (const [name, value] of Object.entries(added))
-			console.log(`export ${name}=${shellQuote(value)}`);
+			if (isOwnSetting(name))
+				console.log(`export ${name}=${shellQuote(value)}`);
 		return 0;
 	},
 

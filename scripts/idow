@@ -161,26 +161,35 @@ source "$SCRIPT_DIR/state-cli.sh"
 # workspace) from the checkout's .envrc, then the main checkout's, so they reach
 # downstream tools like linctl even when pappardelle was launched from a shell
 # or long-running tmux server that didn't have direnv hooked. What is already
-# set wins. The binary reads them first, so idow and every pappardelle command
-# are on the same database and backend.
-ENVRC_EXPORTS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
-eval "$ENVRC_EXPORTS"
-# Bash then adds what the binary can't read, such as $(op read ...) or a sourced
-# file; the direnv stdlib is not supported. It runs in a subshell, which hands
-# back its environment however the .envrc ends.
+# set wins.
+#
+# The PAPPARDELLE_* settings come from the binary's reader, so idow and every
+# pappardelle command are on the same database and backend.
+ENVRC_SETTINGS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
+eval "$ENVRC_SETTINGS"
+# Bash reads the rest, which may need a shell ($(op read ...), a sourced file);
+# the direnv stdlib is not supported. Each file runs in a subshell, which hands
+# back its environment.
 ENVRC_DIRS=("$REPO_ROOT")
-if [[ "$MAIN_REPO_ROOT" != "$REPO_ROOT" ]]; then
+# The same file, or the worktree's own copy of it, has nothing to add.
+if ! cmp -s "$REPO_ROOT/.envrc" "$MAIN_REPO_ROOT/.envrc"; then
     ENVRC_DIRS+=("$MAIN_REPO_ROOT")
 fi
+ENVRC_KEEPS_PATH=false
 for ENVRC_DIR in "${ENVRC_DIRS[@]}"; do
     [[ -f "$ENVRC_DIR/.envrc" ]] || continue
     ENVRC_ALREADY_SET=$'\n'"$(compgen -e)"$'\n'
+    ENVRC_WAS_READ=false
     while IFS= read -r -d '' ENVRC_ENTRY; do
+        ENVRC_WAS_READ=true
         ENVRC_NAME="${ENVRC_ENTRY%%=*}"
-        # An .envrc adds to PATH, which is always set.
-        if [[ "$ENVRC_NAME" != PATH && "$ENVRC_ALREADY_SET" == *$'\n'"$ENVRC_NAME"$'\n'* ]]; then
-            continue
-        fi
+        case "$ENVRC_NAME" in
+            # Always set; the first .envrc adds to it.
+            PATH) if [[ "$ENVRC_KEEPS_PATH" == true ]]; then continue; fi ;;
+            # What setup commands know the checkouts by, and what bash keeps readonly.
+            REPO_ROOT|MAIN_REPO_ROOT|UID|EUID|PPID) continue ;;
+            *) if [[ "$ENVRC_ALREADY_SET" == *$'\n'"$ENVRC_NAME"$'\n'* ]]; then continue; fi ;;
+        esac
         if [[ "$ENVRC_NAME" == PAPPARDELLE_* ]]; then
             print_warning "$ENVRC_DIR/.envrc: ignored $ENVRC_NAME, which takes a shell to read. Set it on an export line of its own, with the value written out or using only \$NAME and ~"
             continue
@@ -189,11 +198,15 @@ for ENVRC_DIR in "${ENVRC_DIRS[@]}"; do
     done < <(
         cd "$ENVRC_DIR" || exit
         unset OLDPWD
-        trap 'compgen -e | while IFS= read -r name; do printf "%s=%s\0" "$name" "${!name}"; done' EXIT
         set +e
         # shellcheck source=/dev/null
-        source ./.envrc >&2
+        source ./.envrc >&2 || true
+        compgen -e | while IFS= read -r name; do printf '%s=%s\0' "$name" "${!name}"; done
     )
+    if [[ "$ENVRC_WAS_READ" == false ]]; then
+        print_warning "$ENVRC_DIR/.envrc: ended the shell that read it, so only its PAPPARDELLE_ settings are used"
+    fi
+    ENVRC_KEEPS_PATH=true
 done
 
 # Check for yq (YAML processor)
