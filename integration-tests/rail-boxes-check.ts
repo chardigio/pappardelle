@@ -348,7 +348,7 @@ try {
 		'an error count shares the title row of a 7-row native-border rail',
 		lines =>
 			lines[0]!.includes(title) &&
-			/ 1 error \(e\)$/.test(lines[0]!) &&
+			lines[0]!.endsWith(' 1 error (e)') &&
 			[agents, main, partner, rail, 'In Progress'].every((row, index) =>
 				lines[index + 1]?.includes(row),
 			),
