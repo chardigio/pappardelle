@@ -1,6 +1,7 @@
 import type {CliRenderer} from '@opentui/core';
 import type {LayoutSession} from './backend-port.ts';
 import {createLogger} from './logger.ts';
+import {closePopupLayer, type PopupLayer} from './popup/layer.ts';
 import {rendererOutput} from './renderer-output.ts';
 import {raceTimeout, TIMED_OUT} from './sleep.ts';
 import type {StatusReporter} from './status-report.ts';
@@ -20,19 +21,22 @@ const quits = new WeakMap<CliRenderer, Promise<void>>();
  * `done` record after this process exits, so the TUI's records are cleared
  * first, and the clear has to go out before the layout closes: that can kill
  * the session that owns this pty. The renderer resets the terminal next, for
- * the same reason, and finishes that only after `destroy` returns. Quitting
+ * the same reason, and finishes that only after `destroy` returns. Popups
+ * close first, since Ctrl+C can arrive while one is still opening. Quitting
  * runs once however many ways it is asked for, and what fails on the way is
  * logged: a terminal that is gone still leaves a layout to close.
  */
 export async function quitTui(
 	renderer: CliRenderer,
 	layout: Pick<LayoutSession, 'close'> | null,
+	popups: PopupLayer,
 	statusReporter: StatusReporter,
 	closeTimeoutMs = LAYOUT_CLOSE_TIMEOUT_MS,
 ): Promise<void> {
 	const running = quits.get(renderer);
 	if (running) return running;
 	const quit = (async () => {
+		closePopupLayer(popups);
 		if (statusReporter.clear())
 			await raceTimeout(
 				// Fails with the error `closed` gives below.

@@ -3,6 +3,7 @@ import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {createTestRenderer} from '@opentui/core/testing';
 import type {HostOutcome} from './backend-port.ts';
+import {createPopupLayer} from './popup/layer.ts';
 import {loadPty, PtyProcess} from './pty.ts';
 import {StatusReporter} from './status-report.ts';
 import {quitTui, tuiClosed} from './tui-quit.ts';
@@ -51,7 +52,12 @@ const settled = async (promise: Promise<unknown>) =>
 test('the TUI counts as closed only once the layout has closed', async () => {
 	const renderer = await testRenderer();
 	const slow = slowLayout();
-	void quitTui(renderer, slow.layout, new StatusReporter(() => true));
+	void quitTui(
+		renderer,
+		slow.layout,
+		createPopupLayer(null),
+		new StatusReporter(() => true),
+	);
 	const closed = tuiClosed(renderer);
 
 	expect(await settled(closed)).toBe(false);
@@ -75,6 +81,7 @@ test('the layout closes only once the renderer has given the terminal back', asy
 				return {kind: 'done'};
 			},
 		},
+		createPopupLayer(null),
 		new StatusReporter(() => true),
 	);
 	expect(restoredAtClose).toBe(true);
@@ -84,8 +91,8 @@ test('quitting again while the layout closes closes it once', async () => {
 	const renderer = await testRenderer();
 	const slow = slowLayout();
 	const reporter = new StatusReporter(() => true);
-	void quitTui(renderer, slow.layout, reporter);
-	void quitTui(renderer, slow.layout, reporter);
+	void quitTui(renderer, slow.layout, createPopupLayer(null), reporter);
+	void quitTui(renderer, slow.layout, createPopupLayer(null), reporter);
 	await settled(tuiClosed(renderer));
 	expect(slow.closes()).toBe(1);
 	slow.finish();
@@ -94,8 +101,31 @@ test('quitting again while the layout closes closes it once', async () => {
 test('a layout that never answers holds the exit no longer than the timeout', async () => {
 	const renderer = await testRenderer();
 	const slow = slowLayout();
-	void quitTui(renderer, slow.layout, new StatusReporter(() => true), 20);
+	void quitTui(
+		renderer,
+		slow.layout,
+		createPopupLayer(null),
+		new StatusReporter(() => true),
+		20,
+	);
 	expect(await settled(tuiClosed(renderer))).toBe(true);
+});
+
+test('quitting closes the popup on screen before it waits for the layout', async () => {
+	const renderer = await testRenderer();
+	const slow = slowLayout();
+	const popups = createPopupLayer(null);
+	let closes = 0;
+	popups.shown.add({
+		closed: new Promise(() => {}),
+		close() {
+			closes++;
+		},
+	});
+	void quitTui(renderer, slow.layout, popups, new StatusReporter(() => true));
+	await settled(tuiClosed(renderer));
+	expect(closes).toBe(1);
+	slow.finish();
 });
 
 // As `pappardelle restart` does to the TUI it replaces.
@@ -107,6 +137,7 @@ test('hanging up the terminal closes the layout and exits without a crash', asyn
 const {quitOnSignals, rendererExitSignals, renderTui} = await import(${moduleUrl('render-tui.ts')});
 const {rendererOutput} = await import(${moduleUrl('renderer-output.ts')});
 const {StatusReporter, statusReportWriter} = await import(${moduleUrl('status-report.ts')});
+const {createPopupLayer} = await import(${moduleUrl('popup/layer.ts')});
 const {quitTui, tuiClosed} = await import(${moduleUrl('tui-quit.ts')});
 captureStderr();
 setStderrTerminalPassthrough(false);
@@ -121,7 +152,7 @@ const layout = {
 };
 const reporter = new StatusReporter(statusReportWriter(() => rendererOutput(renderer), 1));
 quitOnSignals(() => {
-	void quitTui(renderer, layout, reporter);
+	void quitTui(renderer, layout, createPopupLayer(null), reporter);
 });
 process.stdout.write('ready');
 await tuiClosed(renderer);`;
@@ -159,7 +190,12 @@ test('a layout that throws as it closes does not fail the quit', async () => {
 			throw new Error('no server');
 		},
 	};
-	await quitTui(renderer, layout, new StatusReporter(() => true));
+	await quitTui(
+		renderer,
+		layout,
+		createPopupLayer(null),
+		new StatusReporter(() => true),
+	);
 	expect(await settled(tuiClosed(renderer))).toBe(true);
 });
 

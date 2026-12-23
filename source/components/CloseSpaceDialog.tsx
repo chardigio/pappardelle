@@ -1,7 +1,6 @@
-import type {BoxRenderable} from '@opentui/core';
 import {useKeyboard} from '@opentui/react';
 import {terminalColor, dimText} from '../tui-style.ts';
-import {useEffect, useMemo, useRef, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 
 import {
 	buildStateChoices,
@@ -18,6 +17,7 @@ import {
 } from '../close-state-choice.ts';
 import {
 	closeSpaceLayout,
+	closeSpaceText,
 	dialogRowWidth,
 	type PopupSize,
 } from '../popup/size.ts';
@@ -124,6 +124,7 @@ export default function CloseSpaceDialog({
 
 	const content = closeSpaceContent(spaceName, childSpaces);
 	const layout = closeSpaceLayout(content, childSpaces.length, area, pickable);
+	const text = closeSpaceText(content, area, pickable);
 	const rows = layout.children;
 	const widthMethod = useWidthMethod();
 	const skinToneWide = useTmuxSkinToneWide();
@@ -158,14 +159,13 @@ export default function CloseSpaceDialog({
 				<Gap />
 			</>
 		) : null;
-	const stateRow = useRef<BoxRenderable>(null);
-	const [rowWidth, setRowWidth] = useState<number | undefined>(undefined);
-	const isNarrow = rowWidth !== undefined && rowWidth < STATE_ROW_ONE_LINE_COLS;
+	const isNarrow = dialogRowWidth(area) < STATE_ROW_ONE_LINE_COLS;
 
 	if (!pickable) {
 		return (
 			<ConfirmDialog
 				{...content}
+				{...text}
 				isFullHeight={isFullHeight}
 				hasGaps={layout.gaps}
 				onConfirm={async () => onConfirm()}
@@ -179,6 +179,7 @@ export default function CloseSpaceDialog({
 	return (
 		<ConfirmDialog
 			{...content}
+			{...text}
 			isFullHeight={isFullHeight}
 			hasGaps={layout.gaps}
 			hint={
@@ -194,14 +195,7 @@ export default function CloseSpaceDialog({
 			onCancel={onCancel}
 		>
 			{childRows}
-			<box
-				ref={stateRow}
-				flexDirection={isNarrow ? 'column' : 'row'}
-				flexShrink={0}
-				onSizeChange={() => {
-					if (stateRow.current) setRowWidth(stateRow.current.width);
-				}}
-			>
+			<box flexDirection={isNarrow ? 'column' : 'row'} flexShrink={0}>
 				<text fg={terminalColor()} flexShrink={0} wrapMode="none" height={1}>
 					Issue state:{isNarrow ? '' : ' '}
 				</text>

@@ -27,8 +27,9 @@ export type PopupSize = {width: number; height: number};
 const CONFIRM_MAX_WIDTH = 72;
 // Border (1 each side) plus paddingX={2} on the dialog Box.
 const HORIZONTAL_CHROME = 6;
+const VERTICAL_PADDING = 2;
 // Border (1 each side) plus paddingY={1}.
-const VERTICAL_CHROME = 4;
+const VERTICAL_CHROME = 2 + VERTICAL_PADDING;
 const CONFIRM_HINT = 'Press y or Enter to confirm, n or Esc to cancel';
 const CLOSE_SPACE_HINT = '←/→ change state · y/Enter confirm · n/Esc cancel';
 
@@ -104,6 +105,35 @@ export function closeSpaceLayout(
 		children,
 		picksState,
 	);
+}
+
+/**
+ * What a Close Space dialog drawn in `area` leaves out so its question, issue
+ * state and keys all show: its padding, then its title, which the question
+ * repeats, then its note.
+ */
+export function closeSpaceText(
+	content: ConfirmPopupProps,
+	area: PopupSize,
+	picksState: boolean,
+): {title?: string; detail?: string; hasPadding: boolean} {
+	const {title, detail} = content;
+	const inner = dialogRowWidth(area);
+	let missing = closeControlRows(content, inner, picksState) - area.height;
+	const fits = (rows: number): boolean => {
+		if (missing <= 0) return true;
+		missing -= rows;
+		return false;
+	};
+
+	const hasPadding = fits(VERTICAL_PADDING);
+	const hasTitle = fits(lines(title, inner));
+	const hasDetail = !detail || fits(lines(detail, inner));
+	return {
+		title: hasTitle ? title : undefined,
+		detail: hasDetail ? detail : undefined,
+		hasPadding,
+	};
 }
 
 /** A Close Space dialog's rows besides its child list and blank rows. */

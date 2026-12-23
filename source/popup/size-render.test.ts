@@ -210,6 +210,62 @@ test('a Close Space popup a short client cuts down keeps its controls and counts
 	]);
 });
 
+// The heights are what a rail 12 to 24 rows high leaves an inline dialog, and
+// what a 44x12 client leaves a popup.
+test('a Close Space dialog with too few rows gives up its padding, title and note before its question, issue state or keys', async () => {
+	const three = ['c1', 'c2', 'c3'].map(key => ({key, title: null}));
+	const draw = async (
+		childSpaces: Array<{key: string; title: null}>,
+		area: {width: number; height: number},
+	) => {
+		const rows = await closeRows(childSpaces, area);
+		expect(rows.length).toBeLessThanOrEqual(area.height);
+		return rows.slice(1, -1);
+	};
+
+	const keys = '←/→changestate·y/Enterconfirm·n/Esccancel';
+	const state = 'Issuestate:‹Closed›';
+	const note = 'Theworktreeandgitbranchwillremainondisk.';
+	const question = 'Closespaceqa-o1?';
+	expect(await draw([], {width: 58, height: 7})).toStrictEqual([
+		'CloseSpace',
+		question,
+		state,
+		note,
+		keys,
+	]);
+	expect(await draw([], {width: 58, height: 6})).toStrictEqual([
+		question,
+		state,
+		note,
+		keys,
+	]);
+	expect(await draw(three, {width: 40, height: 10})).toStrictEqual([
+		'Closespaceqa-o1andits3child',
+		'spaces?',
+		'Issuestate:',
+		'‹Closed›',
+		'Theworktreesandbrancheswill',
+		'remainondisk.',
+		'←/→changestate·y/Enterconfirm',
+		'·n/Esccancel',
+	]);
+	expect(await draw([], {width: 26, height: 8})).toStrictEqual([
+		question,
+		'Issuestate:',
+		'‹Closed›',
+		'←/→changestate·',
+		'y/Enterconfirm·n/',
+		'Esccancel',
+	]);
+	// No room even for those: the keys stay whole.
+	expect((await draw(three, {width: 26, height: 7})).slice(-3)).toStrictEqual([
+		'←/→changestate·',
+		'y/Enterconfirm·n/',
+		'Esccancel',
+	]);
+});
+
 /** The rows a Close Space popup of `area` draws, its border and spaces taken out. */
 async function closeRows(
 	childSpaces: Array<{key: string; title: string | null}>,
@@ -231,7 +287,7 @@ async function closeRows(
 	teardown(async () => {
 		await view.unmount();
 	});
-	await until(() => view.lastFrame().includes('‹ Closed ›'), {
+	await until(() => view.lastFrame().includes('cancel'), {
 		frame: () => view.lastFrame(),
 	});
 	return view

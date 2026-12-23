@@ -10,7 +10,9 @@ import {
 	type PopupClient,
 	type PopupTerminal,
 } from './terminal.ts';
+import {heldCommandScript} from './held-command.ts';
 import type {PopupLayer, ShownPopup} from './layer.ts';
+import {shellQuote} from '../shell-quote.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
 const log = createLogger('popup');
@@ -41,15 +43,6 @@ export type ShowPopup = (
 	actions: PopupActions,
 	client: string[],
 ) => Promise<ShownPopup | undefined>;
-
-/**
- * Close every popup on screen. An open popup keeps a read pending on its
- * terminal, which would keep a quitting TUI's process running and the popup
- * on the client, taking its keys.
- */
-export function closeShownPopups({shown}: PopupLayer): void {
-	for (const popup of shown) popup.close();
-}
 
 export type PopupDeps = {
 	show?: ShowPopup;
@@ -115,7 +108,7 @@ export async function runCommandPopup(
 	const args = [
 		'display-popup',
 		...client.args,
-		'-EE',
+		'-E',
 		'-w',
 		'90%',
 		'-h',
@@ -126,7 +119,8 @@ export async function runCommandPopup(
 		cwd,
 		'-e',
 		`PATH=${process.env['PATH'] ?? ''}`,
-		command,
+		// tmux runs it with the user's default-shell, which may be fish or csh.
+		`exec /bin/sh -c ${shellQuote(heldCommandScript(command))}`,
 	];
 	await popupClosesLanded();
 	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
@@ -194,6 +188,7 @@ export async function openPopup(
 	const client: PopupClient = host
 		? {args: [], size: await host.clientSize()}
 		: await (deps.client ?? findPopupClient)();
+	if (popups.isClosed) return 'cancelled';
 	const show: ShowPopup = host
 		? async (popupSpec, size, popupActions) =>
 				showInTerminal(
@@ -279,7 +274,7 @@ export async function openPopup(
 				popup = shown;
 				popups.shown.add(shown);
 				handlers.onShown?.();
-				if (closeRequested) shown.close();
+				if (closeRequested || popups.isClosed) shown.close();
 				void shown.closed.then(() => {
 					popups.shown.delete(shown);
 					markPopupClosed();
