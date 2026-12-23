@@ -194,6 +194,45 @@ export function splitAgentRows(rows: readonly RailRow[]): {
 	return {agents: rows.slice(0, split), spaces: rows.slice(split)};
 }
 
+/** The workspace box (main and the partner agents) or the rail box. */
+export type RailSection = 'agents' | 'spaces';
+
+/** The section a row is in, as `splitAgentRows` cuts the rows. */
+export function railSectionOf(
+	rows: readonly RailRow[],
+	index: number,
+): RailSection {
+	return index < splitAgentRows(rows).agents.length ? 'agents' : 'spaces';
+}
+
+/**
+ * The row PgUp (to the agents) or PgDown (to the tickets) lands on, or -1 when
+ * the selection is in that section already or it has no row to select. Each
+ * section goes back to the space highlighted last in it, so a look at a
+ * partner agent and back keeps the ticket; with none, the section's first row.
+ */
+export function sectionJumpRow(
+	rows: readonly RailRow[],
+	cursor: number,
+	direction: 'up' | 'down',
+	remembered: Partial<Record<RailSection, string>>,
+): number {
+	const target: RailSection = direction === 'up' ? 'agents' : 'spaces';
+	if (railSectionOf(rows, cursor) === target) return -1;
+	const split = splitAgentRows(rows).agents.length;
+	const [start, end] = target === 'agents' ? [0, split] : [split, rows.length];
+	const name = remembered[target];
+	let first = -1;
+	for (let index = start; index < end; index++) {
+		const row = rows[index];
+		if (!isSelectableRow(row) || row?.kind !== 'space') continue;
+		if (row.space.name === name) return index;
+		if (first === -1) first = index;
+	}
+
+	return first;
+}
+
 type SpaceRow = Extract<RailRow, {kind: 'space' | 'pending'}>;
 
 export function isSpaceRow(row: RailRow | undefined): row is SpaceRow {

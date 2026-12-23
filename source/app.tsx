@@ -147,8 +147,11 @@ import {
 	nextSelectableRow,
 	railRowHeight,
 	resolveCursorRow,
+	railSectionOf,
+	sectionJumpRow,
 	splitAgentRows,
 	type RailRow,
+	type RailSection,
 } from './rail-groups.ts';
 import RailGroupHeader from './components/RailGroupHeader.tsx';
 import {findSpacesToAutoRemove} from './auto-remove.ts';
@@ -216,7 +219,11 @@ import {SelectedCompanionWidth} from './selected-companion-width.ts';
 import {spaceStatusReports, type StatusReporter} from './status-report.ts';
 import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
-import {railWindow, spaceCountLabel} from './list-view-sizing.ts';
+import {
+	agentRowsShown,
+	railWindow,
+	spaceCountLabel,
+} from './list-view-sizing.ts';
 import {
 	compareSpaceNames,
 	MAIN_WORKTREE_KEY,
@@ -535,6 +542,15 @@ export default function App({
 		});
 		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
 	}, [railGrouped, railGroups, stackedLayout, currentSelection]);
+	/** The rows PgUp and PgDown move over: the flat rail has both boxes too. */
+	const sectionRail = useCallback(() => {
+		if (searchNow.current) return null;
+		const rail = railNow();
+		if (rail) return rail;
+		const {spaces, selectedIndex} = currentSelection();
+		const rows = flatRailRows(spaces);
+		return {rows, cursor: resolveCursorRow(rows, spaces[selectedIndex])};
+	}, [railNow, currentSelection]);
 	const mainLabel = sousChefLaunch(configMemo) ? SOUS_CHEF_NAME : undefined;
 	/** What the rail shows in place of a space's key, if anything. */
 	const railLabel = useCallback(
@@ -1176,6 +1192,16 @@ export default function App({
 	// registered in.
 	const selectedSpaceNameRef = useRef(selectedSpaceName);
 	selectedSpaceNameRef.current = selectedSpaceName;
+	// The space highlighted last in the workspace box and in the rail box, where
+	// PgUp and PgDown go back to.
+	const sectionMemory = useRef<Partial<Record<RailSection, string>>>({});
+	useEffect(() => {
+		const rail = sectionRail();
+		const row = rail?.rows[rail.cursor];
+		if (rail && row?.kind === 'space')
+			sectionMemory.current[railSectionOf(rail.rows, rail.cursor)] =
+				row.space.name;
+	}, [sectionRail, selectedSpaceName]);
 	const selectedWorktreePath = selectedSpace?.isMainWorktree
 		? (selectedSpace.worktreePath ?? undefined)
 		: undefined;
@@ -2117,6 +2143,22 @@ export default function App({
 				if (row?.kind === 'space') selectSpace(row.space.name);
 				return;
 			}
+		}
+
+		if (event.name === 'pageup' || event.name === 'pagedown') {
+			const sections = sectionRail();
+			if (!sections) return;
+			const row =
+				sections.rows[
+					sectionJumpRow(
+						sections.rows,
+						sections.cursor,
+						event.name === 'pageup' ? 'up' : 'down',
+						sectionMemory.current,
+					)
+				];
+			if (row?.kind === 'space') selectSpace(row.space.name);
+			return;
 		}
 
 		// Non-overridable built-in shortcuts
@@ -3245,12 +3287,17 @@ export default function App({
 		: allRows.findIndex(row => isSpaceRow(row) && row.space === activeSpace);
 
 	// Search and the stacked rail draw one box with every row; otherwise the
-	// workspace box holds the agent rows, which never scroll, above the rail box.
+	// workspace box holds the agent rows, which never scroll, above the rail box:
+	// all of them, or the first few while the selection is in the rail box.
 	const isMerged = isSearching || stackedLayout;
 	const split = isMerged
 		? {agents: [], spaces: allRows}
 		: splitAgentRows(allRows);
 	const agentRowCount = split.agents.length;
+	const shownAgents = split.agents.slice(
+		0,
+		agentRowsShown(agentRowCount, allCursor),
+	);
 	const paneRows = paneDimensions.rows;
 	const spaceHeights = split.spaces.map(row => ({
 		height: railRowHeight(row, linesPerItem),
@@ -3278,7 +3325,7 @@ export default function App({
 		paneRows,
 		bannerHeight,
 		// Native-border mode renders a 1-row `━ rail ━ <count> ━` divider above the list.
-		agentRows: agentRowCount + (nativeBorders && !isMerged ? 1 : 0),
+		agentRows: shownAgents.length + (nativeBorders && !isMerged ? 1 : 0),
 		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? 1 : 0) : undefined,
 		statusShown: nativeBorders
@@ -3557,7 +3604,7 @@ export default function App({
 				{banner}
 				{statusFits && statusRow}
 				{!isMerged &&
-					split.agents.map((row, index) => renderRow(row, index === allCursor))}
+					shownAgents.map((row, index) => renderRow(row, index === allCursor))}
 				<RailDivider
 					title="rail"
 					trailing={dividerTrailing}
@@ -3592,7 +3639,7 @@ export default function App({
 			>
 				{banner}
 				{statusFits && statusRow}
-				{split.agents.map((row, index) => renderRow(row, index === allCursor))}
+				{shownAgents.map((row, index) => renderRow(row, index === allCursor))}
 			</PaneFrame>
 			<PaneFrame
 				isGrowing
