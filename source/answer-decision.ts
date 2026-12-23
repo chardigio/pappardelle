@@ -14,6 +14,7 @@ import type {
 	AgySubagentManageApproval,
 	CodexDialog,
 	PermissionPrompt,
+	PromptTextField,
 } from './agent-screen.ts';
 import type {AgentStateReport} from './agent-state.ts';
 import {checkApproval, placeOf, type ApprovalPolicy} from './approve-policy.ts';
@@ -28,11 +29,21 @@ import type {ActionEntry} from './supervise-log.ts';
 
 export const POLICY_REFUSED_EXIT = 3;
 
-export const NOTE_OPEN_VERDICT = 'refused: a note is open';
-
-/** Why no option is chosen on a prompt whose `noteOpen` is set. */
-export const noteOpenMessage = (key: string) =>
-	`A note is open on ${key}'s prompt, and a number would be typed into it; nothing was pressed. The chef can finish or close it in the pane`;
+/** Why no option is chosen while the cursor is in a prompt's text field. */
+export const textFieldRefusal = (
+	field: PromptTextField,
+	key: string,
+): {verdict: string; message: string} =>
+	({
+		note: {
+			verdict: 'refused: a note is open',
+			message: `A note is open on ${key}'s prompt, and a number would be typed into it; nothing was pressed. The chef can finish or close it in the pane`,
+		},
+		rule: {
+			verdict: "refused: the cursor is on the don't-ask-again rule",
+			message: `The cursor is on the "don't ask again for" row of ${key}'s prompt, and a number would be typed into its rule; nothing was pressed. The chef can move the cursor to another row in the pane`,
+		},
+	})[field];
 
 /** A call the rules can't place, for the model check. */
 export type CheckRequest = {
@@ -320,13 +331,16 @@ export async function decideAnswer(
 	}
 
 	const entry = {...base, sent: `${option.number}. ${option.label}`};
-	if (permission.noteOpen)
+	if (permission.textField) {
+		const {verdict, message} = textFieldRefusal(permission.textField, key);
 		return {
 			kind: 'error',
 			exit: POLICY_REFUSED_EXIT,
-			message: noteOpenMessage(key),
-			entry: {...entry, verdict: NOTE_OPEN_VERDICT},
+			message,
+			entry: {...entry, verdict},
 		};
+	}
+
 	const keys = optionKeys(permission, chosen);
 	if (!keys) {
 		return {

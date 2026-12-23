@@ -2384,6 +2384,66 @@ test("a menu the chef is typing is not a permission prompt when a short pane end
 	expect(screen('claude-357-draft-menu-short').permission).toBe(null);
 });
 
+test('a menu in a scrolled draft is still a draft when a short pane cuts off the rule under the input box', () => {
+	expect(screen('claude-357-draft-menu-11')).toMatchObject({
+		permission: null,
+		composer: 'Do you want to keep it?\n1. Yes\n2. No',
+	});
+	expect(screen('claude-357-draft-menu-9')).toMatchObject({
+		permission: null,
+		composer: 'Do you want to keep it?\n1. Yes',
+	});
+});
+
+test('a prompt with its command off the top of a short pane is cut off, and the count of hidden rows is in no option', () => {
+	const labels = (name: string) =>
+		screen(name).permission?.options.map(({number, label}) => [number, label]);
+
+	expect(screen('claude-357-permission-box-hidden').permission).toMatchObject({
+		tool: '',
+		command: '',
+		cutOff: true,
+	});
+	expect(labels('claude-357-permission-box-hidden')).toStrictEqual([
+		[1, 'Yes'],
+	]);
+	expect(labels('claude-permission-write-long')?.at(-1)).toStrictEqual([
+		3,
+		'No',
+	]);
+});
+
+test('an option is read past the arrow Claude puts on it when a short pane leaves out the ones next to it', () => {
+	expect(screen('claude-357-permission-folded-above').permission).toMatchObject(
+		{
+			command: 'npm run lint',
+			cutOff: true,
+			options: [
+				{number: 3, kind: 'approve_always', selected: false},
+				{number: 4, label: 'No', kind: 'deny', selected: true},
+			],
+		},
+	);
+	expect(
+		screen('claude-357-permission-folded-below').permission?.options,
+	).toMatchObject([
+		{number: 1, label: 'Yes, amend note', selected: true},
+		{number: 2, kind: 'approve_always', selected: false},
+	]);
+});
+
+test("the don't-ask-again rule takes text while the cursor is on its row, down to a pane that draws the rule in a column of its own", () => {
+	for (const name of [
+		'claude-357-rule-row',
+		'claude-357-rule-row-24',
+		'claude-357-rule-row-empty-40',
+	])
+		expect(screen(name).permission?.textField, name).toBe('rule');
+	expect(
+		screen('claude-357-rule-row-left').permission?.textField,
+	).toBeUndefined();
+});
+
 test('a menu in the transcript of Codex or OpenCode is not a permission prompt', () => {
 	const menu = ['  Would you like to continue?', '', '  1. Yes', '  2. No', ''];
 	const codex = [...menu, '› keep my draft', '', '  gpt-6 · ~/x'].join('\n');
@@ -2432,8 +2492,8 @@ test('a Codex approval worded unlike its command and patch prompts is still a pe
 
 test('a Yes with a note after it approves only this call, and an open note is told apart from one the cursor left', () => {
 	const read = (name: string) => {
-		const {options, noteOpen} = screen(name).permission!;
-		return {first: options[0], noteOpen};
+		const {options, textField} = screen(name).permission!;
+		return {first: options[0], textField};
 	};
 
 	expect(read('claude-357-amend-yes-empty')).toMatchObject({
@@ -2441,18 +2501,18 @@ test('a Yes with a note after it approves only this call, and an open note is to
 			label: 'Yes, and tell Claude what to do next',
 			kind: 'approve_once',
 		},
-		noteOpen: true,
+		textField: 'note',
 	});
 	expect(read('claude-357-amend-yes')).toMatchObject({
 		first: {label: 'Yes, amend note', kind: 'approve_once'},
-		noteOpen: true,
+		textField: 'note',
 	});
 	expect(read('claude-357-amend-yes-left')).toMatchObject({
 		first: {label: 'Yes, amend note', kind: 'approve_once'},
-		noteOpen: undefined,
+		textField: undefined,
 	});
 	expect(screen('claude-357-amend-no').permission).toMatchObject({
-		noteOpen: true,
+		textField: 'note',
 		options: [{}, {}, {}, {label: 'No, use bun instead', kind: 'deny'}],
 	});
 });
@@ -2460,12 +2520,12 @@ test('a Yes with a note after it approves only this call, and an open note is to
 test('an empty note is read in a pane too narrow for the space or comma before it', () => {
 	for (const name of ['34', '23']) {
 		const {permission} = screen(`claude-357-amend-yes-empty-${name}`);
-		expect(permission?.noteOpen, name).toBe(true);
+		expect(permission?.textField, name).toBe('note');
 		expect(permission?.options[0]?.kind, name).toBe('approve_once');
 	}
 
-	expect(screen('claude-357-amend-no-empty-34').permission?.noteOpen).toBe(
-		true,
+	expect(screen('claude-357-amend-no-empty-34').permission?.textField).toBe(
+		'note',
 	);
 });
 
@@ -2476,7 +2536,7 @@ test('a note on a file prompt is read where a narrow pane wraps the file name', 
 	]) {
 		const {permission} = screen(name);
 		expect(permission?.tool, name).toBe('Create file');
-		expect(permission?.noteOpen, name).toBe(true);
+		expect(permission?.textField, name).toBe('note');
 		expect(permission?.options[0], name).toMatchObject({
 			label: 'Yes, amend note',
 			kind: 'approve_once',
@@ -2490,7 +2550,7 @@ test("a row Claude words like a note is not one: Fetch's No takes a digit, and a
 		.replace(/ {3}(?=\S*3\. )/, ' ❯ ');
 	const fetch = parseAgentScreen(onNo, NOW, {styled: true}).permission;
 	expect(fetch?.options[2]?.selected).toBe(true);
-	expect(fetch?.noteOpen).toBeUndefined();
+	expect(fetch?.textField).toBeUndefined();
 
 	const plugin = parseAgentScreen(
 		[

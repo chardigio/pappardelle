@@ -41,11 +41,10 @@ import {
 	holdPlan,
 	keysShown,
 	matchesSubagentManage,
-	NOTE_OPEN_VERDICT,
-	noteOpenMessage,
 	numberKeys,
 	optionKeys,
 	POLICY_REFUSED_EXIT,
+	textFieldRefusal,
 	type AnswerDecision,
 	type CheckRequest,
 	type HoldPlan,
@@ -1369,19 +1368,21 @@ const isPromptlessBlocked = (report: AgentStateReport): boolean =>
 		report.state === 'auth');
 
 /**
- * Refuses an option when the cursor went into a note after the prompt was
- * read, which `promptShown` leaves out: the note's row keeps its label.
+ * Refuses an option when the cursor went into a text field after the prompt was
+ * read, which `promptShown` leaves out: the field's row keeps its label.
  */
-async function noteOpened(
+async function inTextField(
 	report: AgentStateReport,
 	key: string,
 	entry: ActionEntry,
 	deps: SuperviseDeps,
 	log: (entry: SuperviseEntry) => Promise<void>,
 ): Promise<boolean> {
-	if (!report.permission?.noteOpen) return false;
-	await log({...entry, verdict: NOTE_OPEN_VERDICT});
-	deps.err(noteOpenMessage(key));
+	const field = report.permission?.textField;
+	if (!field) return false;
+	const {verdict, message} = textFieldRefusal(field, key);
+	await log({...entry, verdict});
+	deps.err(message);
 	return true;
 }
 
@@ -1408,7 +1409,7 @@ async function holdPrompt(
 		return 1;
 	}
 
-	if (await noteOpened(now, key, entry, deps, log)) return POLICY_REFUSED_EXIT;
+	if (await inTextField(now, key, entry, deps, log)) return POLICY_REFUSED_EXIT;
 
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
@@ -2130,7 +2131,7 @@ async function answerSpace(
 			return 1;
 		}
 
-		if (await noteOpened(judged, key, entry, deps, log))
+		if (await inTextField(judged, key, entry, deps, log))
 			return POLICY_REFUSED_EXIT;
 
 		allowed = verdict.reason ?? '';
@@ -2148,7 +2149,7 @@ async function answerSpace(
 
 		if (
 			command.options[0] !== undefined &&
-			(await noteOpened(current, key, entry, deps, log))
+			(await inTextField(current, key, entry, deps, log))
 		)
 			return POLICY_REFUSED_EXIT;
 

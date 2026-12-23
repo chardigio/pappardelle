@@ -2180,6 +2180,50 @@ test('no option is chosen while the cursor is in a note on the prompt, where the
 	expect(escape.pressed).toStrictEqual([['Escape']]);
 });
 
+test("no option is chosen while the cursor is on the don't-ask-again rule, and nothing is held", async () => {
+	const onRule = fixture('claude-357-rule-row');
+	const left = fixture('claude-357-rule-row-left');
+	const pushes = (screen: string) =>
+		screen.replaceAll('npm run lint', 'git push');
+	const refused = async (screens: string[], ...argv: string[]) => {
+		const h = await harness(screens);
+		h.classifierSays({kind: 'hold', reason: 'pushes'});
+		expect(await h.run('answer', 'STA-1', '--option', ...argv)).toBe(
+			POLICY_REFUSED_EXIT,
+		);
+		expect(h.pressed).toStrictEqual([]);
+		expect(h.err[0]).toContain(
+			'The cursor is on the "don\'t ask again for" row of STA-1\'s prompt',
+		);
+		expect(h.holds.list()).toStrictEqual([]);
+	};
+
+	await refused([onRule], '1');
+	await refused([onRule], '4');
+	await refused([onRule], '1', '--force');
+	// The cursor moves onto the row after the prompt was read.
+	await refused([left, onRule], '4');
+	await refused([pushes(left), pushes(onRule)], '1');
+});
+
+test('a prompt whose command is off the top of a short pane is held, never checked without it', async () => {
+	const h = await harness([fixture('claude-357-permission-box-hidden')]);
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.classified).toStrictEqual([]);
+	expect(h.pressed).toStrictEqual([['Escape']]);
+	expect(h.holds.load('h1')?.reason).toMatch(/off the screen/);
+});
+
+test("a prompt half off a short pane is checked by Claude's record of the call, whole", async () => {
+	const h = await harness([fixture('claude-357-permission-header-hidden')]);
+	const command = 'cd app\ntouch y.txt';
+	h.called('Bash', {command});
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.pressed).toStrictEqual([['1']]);
+	expect(h.classified).toHaveLength(1);
+	expect(h.classified[0]).toStartWith(command);
+});
+
 test('a prompt is not held while the cursor is in a note on it', async () => {
 	const pushes = (name: string) =>
 		fixture(name).replaceAll('touch x.txt', 'git push');
