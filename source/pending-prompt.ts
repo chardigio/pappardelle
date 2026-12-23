@@ -125,7 +125,7 @@ const MAX_UNCERTAIN_BREAKS = 6;
 const MARGINS = 8;
 
 /**
- * Every command the lines on screen may be, but those no shell would run. An
+ * Every command the lines on screen may be, as far as a shell would run it. An
  * agent wraps a line where the next word, or the next piece of one, didn't
  * fit, with nothing to show it. So a break is one the command has unless the
  * word after it could have run past the room for a line, which is no less than
@@ -162,8 +162,19 @@ export function screenReadings(permission: PermissionPrompt): string[] | null {
 		);
 	}
 
-	const run = readings.filter(reading => couldRun(reading));
+	const run = readings.flatMap(reading => runnable(reading) ?? []);
 	return run.length > 0 ? run : readings;
+}
+
+/** What a shell runs of a command: bash runs the lines before a syntax error. */
+function runnable(command: string): string | null {
+	const lines = command.split('\n');
+	for (let end = lines.length; end > 0; end--) {
+		const part = lines.slice(0, end).join('\n');
+		if (couldRun(part)) return part;
+	}
+
+	return null;
 }
 
 function screenQuestions(question: QuestionDialog): AskedQuestion[] {

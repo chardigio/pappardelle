@@ -604,8 +604,12 @@ test('a break the pane could have made is read as a break, a space and nothing',
 	expect(readings('cat <<EOF\nrm -rf /tmp/q-a/x', {width: 25})).toContain(
 		'cat <<EOF\nrm -rf /tmp/q-a/x',
 	);
-	// No shell runs a line that starts with a pipe.
+	// bash runs the lines before one it can't read, and no more.
+	expect(
+		readings('echo pppppppp #\nrm -rf /tmp/q-a\n)', {width: 25}),
+	).toContain('echo pppppppp #\nrm -rf /tmp/q-a');
 	expect(readings('cat /tmp/q-a/log.txt\n| head', {width: 25})).toStrictEqual([
+		'cat /tmp/q-a/log.txt',
 		'cat /tmp/q-a/log.txt | head',
 		'cat /tmp/q-a/log.txt| head',
 	]);

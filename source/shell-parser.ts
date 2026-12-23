@@ -316,7 +316,11 @@ class Parser {
 	/** Statements that must be there, up to `ends`, which stays unread. */
 	private block(...ends: string[]): Script {
 		const script = this.script(ends);
-		if (script.length === 0) this.fail('an empty block');
+		if (script.length === 0) {
+			if (this.at >= this.source.length) this.refuse('an unfinished block');
+			this.fail('an empty block');
+		}
+
 		return script;
 	}
 
