@@ -239,6 +239,7 @@ import {
 import {sameFile} from './same-file.ts';
 import {tmuxFormatLiteral} from './tmux-format.ts';
 import {shellQuote} from './shell-quote.ts';
+import {BEFORE_TMUX_3_6} from './tmux-version.ts';
 import {listOpenSpaces, type SpaceRegistryDao} from './space-registry.ts';
 import type {StateDaos} from './state-daos.ts';
 import type {AgentSessionsDao} from './agent-sessions.ts';
@@ -254,7 +255,7 @@ import {
 	type SpaceSessionNames,
 } from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
-import type {PaneWidth} from './layout-sizing.ts';
+import {MIN_CLAUDE_WIDTH, type PaneWidth} from './layout-sizing.ts';
 import {
 	DEFAULT_GEOMETRY,
 	planLayout,
@@ -980,27 +981,27 @@ export function watchStatusResync(
 }
 
 // tmux's dividers become a blank gap between frames. A command of its own,
-// because tmux drops the rest of a command list at the first error and
-// `spaces` only arrived in tmux 3.6. Older releases draw their dividers beside
-// the frames unless the lines are concealed.
+// because tmux drops the rest of a command list at the first error. `spaces`
+// only arrived in tmux 3.6; older releases draw their dividers beside the
+// frames unless the lines are concealed.
 async function hideDividers(listPaneId: string): Promise<void> {
-	try {
-		await readTmux(
-			runTmux,
-			windowOptionArgs(listPaneId, 'pane-border-lines', 'spaces'),
-		);
-		return;
-	} catch (error) {
-		log.info(
-			`Failed to set pane-border-lines on the layout window: ${String(error)}`,
-		);
-	}
-
+	const concealed = [
+		...windowOptionArgs(listPaneId, 'pane-border-style', 'hidden'),
+		';',
+		...windowOptionArgs(listPaneId, 'pane-active-border-style', 'hidden'),
+	].join(' ');
+	const blank = windowOptionArgs(
+		listPaneId,
+		'pane-border-lines',
+		'spaces',
+	).join(' ');
 	try {
 		await readTmux(runTmux, [
-			...windowOptionArgs(listPaneId, 'pane-border-style', 'hidden'),
-			';',
-			...windowOptionArgs(listPaneId, 'pane-active-border-style', 'hidden'),
+			'if-shell',
+			'-F',
+			BEFORE_TMUX_3_6,
+			concealed,
+			blank,
 		]);
 	} catch (error) {
 		log.warn(
@@ -1616,22 +1617,17 @@ export async function enableInnerSynchronizedOutput(
 // hard-wraps its output to the width it started at. Setting it never resizes
 // windows that already exist.
 async function setInnerDefaultSize(
-	geometry: WindowGeometry,
-	agentViewerPaneId: string,
+	{cols, rows}: Pick<PaneGeometry, 'cols' | 'rows'>,
 	innerSocket: string,
 	run: AsyncTmuxRunner,
 ): Promise<void> {
+	// A pane can be dragged down to its frame, and no window is 0 cells wide.
+	const inside = (cells: number) => Math.max(1, cells - PANE_FRAME_SIZE);
 	try {
-		const {cols, rows} = paneGeometry(geometry, agentViewerPaneId);
 		await readTmux(
 			run,
 			innerTmuxArgs(
-				[
-					'set-option',
-					'-g',
-					'default-size',
-					`${cols - PANE_FRAME_SIZE}x${rows - PANE_FRAME_SIZE}`,
-				],
+				['set-option', '-g', 'default-size', `${inside(cols)}x${inside(rows)}`],
 				innerSocket,
 			),
 		);
@@ -1641,6 +1637,47 @@ async function setInnerDefaultSize(
 			error instanceof Error ? error : undefined,
 		);
 	}
+}
+
+const AGENT_VIEWER_SIZE = 'agent-viewer-size';
+// Empty while a pane is zoomed: a zoomed agent viewer is as large as the
+// window only until it is unzoomed.
+const AGENT_VIEWER_SIZE_FORMAT =
+	'#{?window_zoomed_flag,,#{pane_width} #{pane_height}}';
+
+/**
+ * Keeps the inner default-size at the agent viewer's size when the border
+ * between it and the companion moves, which leaves the rail's size alone and
+ * so runs no reconcile. Watching another pane replaces the last. Without a
+ * control client the next reconcile catches up.
+ */
+export function watchAgentViewerSize(
+	viewer: TmuxViewer,
+	agentViewerPaneId: string,
+	run: AsyncTmuxRunner = runTmux,
+): () => void {
+	const client = controlClientsEnabled ? controlClient([]) : undefined;
+	if (!client) return () => {};
+	client.onSubscription(AGENT_VIEWER_SIZE, size => {
+		const [cols = 0, rows = 0] = size.split(' ').map(Number);
+		// Beside a companion no layout makes it narrower, so it was dragged nearly shut.
+		if (cols >= MIN_CLAUDE_WIDTH)
+			void setInnerDefaultSize({cols, rows}, viewer.spaces.innerSocket, run);
+	});
+	// Not `run`: tmux reports to the client that subscribed.
+	void readTmux(runTmux, [
+		'refresh-client',
+		'-B',
+		`${AGENT_VIEWER_SIZE}:${agentViewerPaneId}:${AGENT_VIEWER_SIZE_FORMAT}`,
+	]).catch((error: unknown) => {
+		log.warn(
+			"Could not follow the agent viewer's size",
+			error instanceof Error ? error : undefined,
+		);
+	});
+	return () => {
+		client.onSubscription(AGENT_VIEWER_SIZE, null);
+	};
 }
 
 /**
@@ -2250,8 +2287,7 @@ export async function setupPappardellLayout(
 				companionViewerPaneId,
 			});
 			await setInnerDefaultSize(
-				snapshot,
-				agentViewerPaneId,
+				paneGeometry(snapshot, agentViewerPaneId),
 				viewer.spaces.innerSocket,
 				runTmux,
 			);
@@ -4368,12 +4404,10 @@ export async function reconcilePaneLayout(
 			({geometry, plan} = relaid);
 		}
 
-		await setInnerDefaultSize(
-			geometry,
-			layout.agentViewerPaneId,
-			viewer.spaces.innerSocket,
-			run,
-		);
+		// An agent viewer that closed has no size to give later sessions.
+		const agentViewer = geometry.panes.get(layout.agentViewerPaneId);
+		if (agentViewer)
+			await setInnerDefaultSize(agentViewer, viewer.spaces.innerSocket, run);
 	}
 	const {cols, rows} = paneGeometry(geometry, layout.listPaneId);
 	return {layout, dimensions: {cols, rows}, plan, geometry};
@@ -4531,6 +4565,23 @@ function hideStatusBarArgs(sessionName: string): string[] {
 		exactSessionTarget(sessionName),
 		'status',
 		'off',
+	];
+}
+
+// Below tmux 3.6 a detached new-session starts at the size of some attached
+// client, whatever default-size or its own -x and -y say, so the window is
+// resized as soon as it is made. resize-window pins the window at its size;
+// unset, it follows the next client that shows it. Last in its command list:
+// `run-shell -C` lets the server do other work before what follows it.
+function defaultSizeArgs(sessionName: string): string[] {
+	const resize =
+		'resize-window -t #{window_id} -x #{s/x.*//:default-size} -y #{s/.*x//:default-size} ; set-option -wu -t #{window_id} window-size';
+	return [
+		';',
+		'if-shell',
+		'-F',
+		BEFORE_TMUX_3_6,
+		`run-shell -C -t ${shellQuote(exactSessionTarget(sessionName))} ${shellQuote(resize)}`,
 	];
 }
 
@@ -4710,6 +4761,7 @@ export async function ensureAgentSession(
 					gate,
 					...hideStatusBarArgs(sessionName),
 					...INNER_SERVER_KEEP_ALIVE_ARGS,
+					...defaultSizeArgs(sessionName),
 				],
 				spaces.innerSocket,
 			),
@@ -4930,6 +4982,7 @@ export async function createCompanionSplit(
 		...(split.size === undefined
 			? []
 			: [';', ...splitOptionArgs(session, 'size', split.size)]),
+		...defaultSizeArgs(session),
 	];
 	const created = await runner(createArgs);
 	const ok = created.status === 0;
@@ -4994,13 +5047,16 @@ export async function ensureCompanionSession(
 		await readTmux(
 			run,
 			innerTmuxArgs(
-				companionSessionArgs(
-					spaces,
-					sessionName,
-					identity,
-					prepared.launch,
-					resume,
-				),
+				[
+					...companionSessionArgs(
+						spaces,
+						sessionName,
+						identity,
+						prepared.launch,
+						resume,
+					),
+					...defaultSizeArgs(sessionName),
+				],
 				spaces.innerSocket,
 			),
 		).catch(async (error: unknown) => {
