@@ -161,13 +161,14 @@ export function quitOnCtrlC(renderer: CliRenderer, quit: () => void): void {
 const quitSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
 /**
- * OpenTUI's remaining default exit signals. The quit signals are handled by
- * `quitOnSignals` instead, so they close the layout like `q` does.
+ * OpenTUI's default exit signals but for two kinds. `quitOnSignals` handles the
+ * quit signals, so they close the layout like `q` does. SIGPIPE stays ignored,
+ * as Bun starts with it: a write to a broken pipe is only that write's error,
+ * and once a listener is removed the signal kills the process.
  */
 export const rendererExitSignals: NodeJS.Signals[] = [
 	'SIGQUIT',
 	'SIGABRT',
-	'SIGPIPE',
 	'SIGBREAK',
 	'SIGBUS',
 ];
