@@ -485,13 +485,14 @@ test("Claude Code's approval hook matches the auto-approved tools and no others"
 	const entry = hooks.PreToolUse.find(({hooks}) =>
 		hooks.some(({command}) => command.includes('approve-pappardelle-tool')),
 	);
-	const matcher = new RegExp(`^(${entry!.matcher})$`);
-	const names = MCP_TOOLS.map(tool => tool.name);
+	// Claude Code looks for the pattern anywhere in a tool's name, so without the
+	// anchors a new companion_run_all would be approved before it is listed.
 	expect(
-		names.filter(name =>
-			matcher.test(`mcp__plugin_pappardelle_pappardelle__${name}`),
-		),
-	).toStrictEqual([...AUTO_APPROVED_TOOLS]);
+		entry!.matcher,
+		'hooks.json differs from AUTO_APPROVED_TOOLS. Run: bun scripts/write-approval-matcher.ts',
+	).toBe(
+		`^mcp__plugin_pappardelle_pappardelle__(${AUTO_APPROVED_TOOLS.join('|')})$`,
+	);
 });
 
 test('the approval hook answers allow', () => {
