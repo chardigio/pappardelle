@@ -9,7 +9,7 @@ Set `workspace_aware_agents: true` in `.pappardelle.yml` to let agents in a repo
 - Claude Code gets the `pappardelle-marketplace` marketplace from the install (`~/.pappardelle/repo` or `~/.pappardelle/local`) at user scope and loads skills, hooks, and the MCP server in place. Run `/reload-plugins` in open sessions after an update or local install
 - Codex gets the marketplace plus `codex plugin add` for skills, and its session hook is registered in `~/.codex/hooks.json` pointing at the install so Codex does not re-prompt for trust on every plugin hash change
 - agy gets a symlink from `~/.gemini/config/plugins/pappardelle` to the install. Restart open agy sessions after an update
-- `pappardelle mcp install` registers `pappardelle mcp` in Codex, OpenCode, Antigravity, and Pi through each CLI's own `mcp add` (preserving symlinks and comments in their config files). Run it again if you install one of those CLIs later
+- `pappardelle mcp install` registers `pappardelle mcp` in Codex, OpenCode, Antigravity, and Pi through each CLI's own `mcp add` (preserving symlinks and comments in their config files). In Codex, a server you gave settings of your own, such as a tool's `approval_mode` or `env_vars`, keeps them. Run it again if you install one of those CLIs later
 
 ## MCP tools and CLI
 

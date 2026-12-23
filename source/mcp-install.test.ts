@@ -1,11 +1,15 @@
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {registeredServer} from './codex-config.ts';
 import {installMcpServer, type McpInstallDeps} from './mcp-install.ts';
 import {AUTO_APPROVED_TOOLS} from './mcp-tools.ts';
 
 const HOME = '/home/u';
 const CODEX = path.join(HOME, '.codex', 'config.toml');
 const AGY = path.join(HOME, '.gemini', 'antigravity-cli', 'settings.json');
+
+const REGISTERED =
+	'[mcp_servers.pappardelle]\ncommand = "/shim/pappardelle"\nargs = ["mcp"]\n';
 
 function fixture(
 	options: {
@@ -105,6 +109,7 @@ test('running it again adds no duplicate Codex tables or agy rules', async () =>
 
 test('a Codex table the user spelled another way is not added again', async () => {
 	const mine =
+		REGISTERED +
 		'[ mcp_servers.pappardelle.tools.companion_run ]\napproval_mode = "prompt"\n' +
 		'[mcp_servers."pappardelle".tools."space_send"]\napproval_mode = "prompt"\n';
 	const f = fixture({files: {[CODEX]: mine}});
@@ -132,8 +137,8 @@ test('Codex config that does not parse is left alone', async () => {
 
 test.each([
 	['an inline server', '[mcp_servers]\npappardelle = {command = "x"}\n'],
-	['inline tools', '[mcp_servers.pappardelle]\ntools = {}\n'],
-	['tools that are not a table', '[mcp_servers.pappardelle]\ntools = true\n'],
+	['inline tools', `${REGISTERED}tools = {}\n`],
+	['tools that are not a table', `${REGISTERED}tools = true\n`],
 ])(
 	'Codex config with %s is left as it was, with a word on what to do',
 	async (_, config) => {
@@ -145,6 +150,79 @@ test.each([
 		).toBe(true);
 	},
 );
+
+// Codex 0.179.0's `mcp add` keeps only the command and args of a server.
+const codexAdds = (calls: Array<[string, string[]]>) =>
+	calls.filter(([binary, args]) => binary === 'codex' && args[0] === 'mcp');
+
+test('a tool the user set to prompt and their other settings survive an install', async () => {
+	const mine = `${REGISTERED}env_vars = ["TOKEN"] # mine\n\n[mcp_servers.pappardelle.tools.space_send]\napproval_mode = "prompt"\n`;
+	const f = fixture({files: {[CODEX]: mine}});
+	expect(await installMcpServer(f.deps)).toBe(0);
+	expect(codexAdds(f.calls)).toStrictEqual([]);
+	const config = f.files.get(CODEX)!;
+	expect(config.startsWith(mine)).toBe(true);
+	expect(registeredServer(config)!.tools).toStrictEqual({
+		...Object.fromEntries(
+			AUTO_APPROVED_TOOLS.map(tool => [tool, {approval_mode: 'approve'}]),
+		),
+		space_send: {approval_mode: 'prompt'},
+	});
+});
+
+test.each([
+	[
+		'tables',
+		(command: string, args: string) =>
+			`# command = "/old"\n[mcp_servers.other]\ncommand = "/old"\nargs = ["serve"]\n\n[mcp_servers.pappardelle]\ncommand = ${command} # the shim\nargs = ${args}\nenv_vars = ["TOKEN"]\n\n[mcp_servers.pappardelle.tools.space_send]\napproval_mode = "prompt"\n`,
+	],
+	[
+		'an inline table',
+		(command: string, args: string) =>
+			`[mcp_servers]\nother = {command = "/old", args = ["serve"]}\npappardelle = {command = ${command}, args = ${args}, env_vars = ["TOKEN"]}\n`,
+	],
+])(
+	'a changed server command is registered in %s and nothing else changes',
+	async (_, config) => {
+		const f = fixture({files: {[CODEX]: config("'/old'", '[\n"serve",\n]')}});
+		expect(await installMcpServer(f.deps)).toBe(0);
+		expect(codexAdds(f.calls)).toStrictEqual([]);
+		expect(
+			f.files.get(CODEX)!.startsWith(config('"/shim/pappardelle"', '["mcp"]')),
+		).toBe(true);
+	},
+);
+
+test('a server command that cannot be changed in place is left with a word on what to do', async () => {
+	const mine =
+		'[mcp_servers.pappardelle]\nurl = "http://localhost:1"\n[mcp_servers.pappardelle.tools.space_send]\napproval_mode = "prompt"\n';
+	const f = fixture({files: {[CODEX]: mine}});
+	expect(await installMcpServer(f.deps)).toBe(1);
+	expect(f.files.get(CODEX)).toBe(mine);
+	expect(
+		f.printed.some(
+			line =>
+				line.includes('by hand') &&
+				line.includes(CODEX) &&
+				line.includes('"/shim/pappardelle"'),
+		),
+	).toBe(true);
+});
+
+test('a default approval mode the user set is not overridden tool by tool', async () => {
+	const mine = `${REGISTERED}default_tools_approval_mode = "prompt"\n`;
+	const f = fixture({files: {[CODEX]: mine}});
+	expect(await installMcpServer(f.deps)).toBe(0);
+	expect(f.files.get(CODEX)).toBe(mine);
+});
+
+test('settings left by a Codex that is gone are not touched', async () => {
+	const mine = `${REGISTERED}env_vars = ["TOKEN"]\n`;
+	const f = fixture({missing: ['codex'], files: {[CODEX]: mine}});
+	expect(await installMcpServer(f.deps)).toBe(0);
+	expect(f.files.get(CODEX)).toBe(mine);
+	expect(f.printed.some(line => line.includes('codex'))).toBe(false);
+});
 
 test('agy allows each auto-approved tool and keeps existing settings and rules', async () => {
 	const f = fixture({
