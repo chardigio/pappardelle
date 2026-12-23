@@ -18,116 +18,20 @@
 # Ghostty 1.4. When it breaks, this script exits non-zero and idow falls back to
 # the iTerm launcher.
 #
-# The command assembly below is a verbatim copy of open-iterm-agent.sh, pinned
-# by the byte-equality assertions in scripts/test-workspace-launchers.sh.
-#
 # Exit code: 0 on success, 1 on failure
 
 set -e
 
-# Parse arguments
-WORKTREE=""
-ISSUE_KEY=""
-TMUX_SESSION=""
-COMPANION_SESSION=""
-REPO_NAME=""
-PROMPT=""
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/launch-command.sh
+source "$SCRIPT_DIR/launch-command.sh"
+
 WINDOW_ID=""
-SKIP_PERMISSIONS=false
-# The --agent-* flags follow the same rules as in start-agent-session.sh; see its
-# header.
-AGENT_COMMAND=""
-AGENT_ARGS=""
-AGENT_RESUME_ARGS=""
-AGENT_RESUME_ARGS_SET=false
-AGENT_PROMPT_ARGS=""
-AGENT_IS_CLAUDE=""
-PROFILE_LAUNCH_FLAGS=""
-PRINT_LAUNCH_FLAGS=false
-PRINT_COMMAND=false
-# Default mirrors DEFAULT_COMPANION_COMMAND in pappardelle/source/config.ts.
-# An empty value leaves a plain shell in the split pane.
-COMPANION_COMMAND="GIT_OPTIONAL_LOCKS=0 gitui"
 
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --worktree)
-            WORKTREE="$2"
-            shift 2
-            ;;
-        --issue-key)
-            ISSUE_KEY="$2"
-            shift 2
-            ;;
-        --agent-session)
-            TMUX_SESSION="$2"
-            shift 2
-            ;;
-        --companion-session)
-            COMPANION_SESSION="$2"
-            shift 2
-            ;;
-        --repo-name)
-            REPO_NAME="$2"
-            shift 2
-            ;;
-        --prompt)
-            PROMPT="$2"
-            shift 2
-            ;;
         --window-id)
-            # Ghostty window to place the tab in. idow captures this before the
-            # slow parts of a workspace open, so the tab lands in the TUI's
-            # window rather than whichever window is frontmost at the end.
             WINDOW_ID="$2"
-            shift 2
-            ;;
-        --companion-command)
-            COMPANION_COMMAND="$2"
-            shift 2
-            ;;
-        --skip-permissions)
-            SKIP_PERMISSIONS=true
-            shift
-            ;;
-        --print-launch-flags)
-            # Print the resolved launch flags and exit without opening
-            # Ghostty. Exists so test-claude-model-effort.sh can assert on the
-            # flag string without side effects.
-            PRINT_LAUNCH_FLAGS=true
-            shift
-            ;;
-        --print-command)
-            # Print the two shell command lines the AppleScript would type
-            # (agent pane, then companion pane) and exit without opening
-            # Ghostty. The lines come from the AppleScript itself, so a test can
-            # execute the real bytes rather than a bash-side reimplementation.
-            PRINT_COMMAND=true
-            shift
-            ;;
-        --agent-command)
-            AGENT_COMMAND="$2"
-            shift 2
-            ;;
-        --agent-args)
-            AGENT_ARGS="$2"
-            shift 2
-            ;;
-        --agent-resume-args)
-            AGENT_RESUME_ARGS="$2"
-            AGENT_RESUME_ARGS_SET=true
-            shift 2
-            ;;
-        --agent-is-claude)
-            AGENT_IS_CLAUDE="$2"
-            shift 2
-            ;;
-        --agent-launch-flags)
-            PROFILE_LAUNCH_FLAGS="$2"
-            shift 2
-            ;;
-        --agent-prompt-args)
-            AGENT_PROMPT_ARGS="$2"
             shift 2
             ;;
         --help|-h)
@@ -140,104 +44,12 @@ while [[ $# -gt 0 ]]; do
             exit 0
             ;;
         *)
-            echo "Error: Unknown option: $1" >&2
-            exit 1
+            parse_terminal_option "$@"
+            shift "$OPTION_WORDS"
             ;;
     esac
 done
-
-if [[ -z "$WORKTREE" ]]; then
-    echo "Error: --worktree is required" >&2
-    exit 1
-fi
-
-if [[ -z "$ISSUE_KEY" ]]; then
-    echo "Error: --issue-key is required" >&2
-    exit 1
-fi
-
-if [[ -z "$REPO_NAME" ]]; then
-    echo "Error: --repo-name is required" >&2
-    exit 1
-fi
-
-if [[ -z "$TMUX_SESSION" || -z "$COMPANION_SESSION" ]]; then
-    echo "Error: --agent-session and --companion-session are required" >&2
-    exit 1
-fi
-
-if [[ -z "${PAPPARDELLE_TMUX_SOCKET:-}" ]]; then
-    echo "Error: PAPPARDELLE_TMUX_SOCKET is required: idow exports the space's socket from pappardelle space get" >&2
-    exit 1
-fi
-
-if [[ -z "$AGENT_COMMAND" ]]; then
-    AGENT_COMMAND="claude"
-    AGENT_IS_CLAUDE="true"
-    [[ "$AGENT_RESUME_ARGS_SET" == true ]] || AGENT_RESUME_ARGS="--continue"
-elif [[ "$AGENT_IS_CLAUDE" != "true" && "$AGENT_IS_CLAUDE" != "false" ]]; then
-    echo "Error: --agent-command requires --agent-is-claude true|false" >&2
-    exit 1
-fi
-
-# The prompt is passed directly - the caller should include the skill prefix (e.g., /idow)
-# If empty, the agent will start without any prompt (resume mode)
-# When resume args are set (claude default: --continue), they're tried first to
-# resume an existing conversation
-AGENT_PROMPT="$PROMPT"
-
-# Build the launch-flag string appended to every agent invocation below.
-# Claude agents: --dangerously-skip-permissions → agent args → launch flags
-# (model, effort, extra args), in that order, matching start-agent-session.sh and
-# buildAgentResumeCommand() in source/agent-launch.ts. Non-claude agents get only
-# their free-form args and the agent profile's launch flags, since
-# --dangerously-skip-permissions would be meaningless to them.
-# Leading spaces are intentional: the value is concatenated onto the agent
-# command word, so each space separates its flag cleanly.
-#
-# The string crosses two shells. Agent args (a user-authored multi-flag
-# string like "--yolo --foo bar") and the launch flags (rendered and
-# quoted by resolve-agent-config.sh) arrive as ready-made words for the INNER
-# shell (tmux runs the new-session command through sh -c). `quoted form of` in
-# the AppleScript makes the whole string safe for the OUTER shell Ghostty
-# feeds it to. See the AGENT_FLAGS assignment below.
-LAUNCH_FLAGS=""
-if [[ "$AGENT_IS_CLAUDE" == "true" && "$SKIP_PERMISSIONS" == true ]]; then
-    LAUNCH_FLAGS=" --dangerously-skip-permissions"
-fi
-if [[ -n "$AGENT_ARGS" ]]; then
-    LAUNCH_FLAGS="${LAUNCH_FLAGS} ${AGENT_ARGS}"
-fi
-if [[ -n "$PROFILE_LAUNCH_FLAGS" ]]; then
-    LAUNCH_FLAGS="${LAUNCH_FLAGS} ${PROFILE_LAUNCH_FLAGS}"
-fi
-escaped_quote="'\\''"
-if [[ "$AGENT_IS_CLAUDE" == "true" ]]; then
-    NAME_FLAG=" --name '${ISSUE_KEY//\'/$escaped_quote}'"
-else
-    NAME_FLAG=""
-fi
-
-# Resume args carry their own leading space (concatenated onto the command).
-AGENT_RESUME_STR="${AGENT_RESUME_ARGS:+ $AGENT_RESUME_ARGS}"
-
-# The prompt, single-quoted for the inner shell and wrapped in the
-# prompt_args template's text around {prompt}, goes into one string that
-# crosses the outer shell as $AGENT_PROMPT_WORDS, so a quote or $() in either
-# stays literal.
-PROMPT_WORDS=""
-if [[ -n "$AGENT_PROMPT" ]]; then
-    if [[ -z "$AGENT_PROMPT_ARGS" ]]; then
-        AGENT_PROMPT_ARGS='{prompt}'
-    fi
-    PROMPT_WORDS="${AGENT_PROMPT_ARGS%%\{prompt\}*}'${AGENT_PROMPT//\'/$escaped_quote}'${AGENT_PROMPT_ARGS#*\{prompt\}}"
-fi
-
-if [[ "$PRINT_LAUNCH_FLAGS" == true ]]; then
-    printf '%s\n' "$LAUNCH_FLAGS"
-    exit 0
-fi
-
+prepare_terminal_launch
 
 # Write the AppleScript to a temp file to avoid heredoc escaping issues.
 # Removed via trap because set -e aborts here whenever Ghostty cannot be
@@ -246,105 +58,18 @@ APPLESCRIPT=$(mktemp)
 trap 'rm -f "$APPLESCRIPT"' EXIT
 cat > "$APPLESCRIPT" << 'APPLESCRIPT_END'
 on run argv
-    set issueKey to item 1 of argv
-    set worktreePath to item 2 of argv
-    set tmuxSession to item 3 of argv
-    set agentPrompt to item 4 of argv
-    set repoName to item 5 of argv
-    set launchFlags to item 6 of argv
-    set tmuxSocket to item 7 of argv
-    set companionCommand to item 8 of argv
-    -- "true" => return the assembled command lines instead of driving Ghostty.
-    -- Everything below this point that builds a string runs either way, so the
-    -- printed lines are the exact bytes the surface configuration would carry.
-    set printOnly to item 9 of argv
+    set worktreePath to item 1 of argv
     -- Empty => no window was captured, go straight to the front-window rung.
-    set windowID to item 10 of argv
-    -- Absolute path of the user's shell. Each Ghostty pane runs its line
-    -- through it as `-ilc` instead of typing the line at a prompt, so nothing
-    -- lands in the user's shell history (pappardelle-2i0).
-    set userShell to item 11 of argv
-    set agentCommand to item 12 of argv
-    set nameFlag to item 13 of argv
-    set resumeArgs to item 14 of argv
-    -- The prompt, already quoted for the inner shell and wrapped in any
-    -- prompt_args template (see PROMPT_WORDS). Empty when the prompt is.
-    set promptWords to item 15 of argv
-    set companionSession to item 16 of argv
-
-    -- Build the `tmux -L <socket>` prefix once. Inner sessions (agent /
-    -- companion) live on a dedicated socket so Pappardelle's nested viewer
-    -- pane can attach without TMUX=. See STA-860.
-    set tmuxL to "tmux -L " & tmuxSocket
-
-    -- Command assembly happens up front, outside the `tell application` block,
-    -- so it is reachable (and testable) without automating Ghostty.
-    --
-    -- When resumeArgs is non-empty (claude default: " --continue"), try the
-    -- resume first. If it fails (no prior session or crash), fall back to:
-    --   resume mode (empty prompt): bare agent
-    --   normal mode: agent with the skill prompt
-    -- An empty resumeArgs (non-claude agent with no resume_args) launches
-    -- directly with no fallback chain.
-    --
-    -- agentCommand, launchFlags, nameFlag and resumeArgs are NOT interpolated
-    -- into the double-quoted tmux argument — a quote or space in a config
-    -- value would break the string apart. Instead they're assigned to shell
-    -- variables via `quoted form of` (the same pattern the companion command
-    -- uses) and referenced as $AGENT_CMD / $AGENT_FLAGS / $AGENT_NAME /
-    -- $AGENT_RESUME. The outer shell expands them *after* quote processing,
-    -- so only the inner `sh -c` ever parses the values — and the caller
-    -- already quoted each flag value for exactly that parse. Empty flags
-    -- leave the command word unchanged.
-    set flagsAssign to "AGENT_CMD=" & quoted form of agentCommand & "; AGENT_FLAGS=" & quoted form of launchFlags & "; AGENT_RESUME=" & quoted form of resumeArgs & "; AGENT_NAME=" & quoted form of nameFlag & "; "
-    set promptSeg to ""
-    if promptWords is not equal to "" then
-        set flagsAssign to flagsAssign & "AGENT_PROMPT_WORDS=" & quoted form of promptWords & "; "
-        set promptSeg to " $AGENT_PROMPT_WORDS"
-    end if
-    set agentCmd to "$AGENT_CMD$AGENT_FLAGS$AGENT_NAME"
-    set resumeChain to ""
-    if resumeArgs is not equal to "" then
-        set resumeAttempt to "$AGENT_RESUME"
-        if agentPrompt is not equal to "" then
-            set resumeAttempt to resumeAttempt & promptSeg
-        end if
-        set resumeChain to resumeAttempt & " || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || " & agentCmd
-    end if
-    set agentPrefix to flagsAssign & "cd " & quoted form of worktreePath & " && printf '\\033]0;%s\\007' " & quoted form of issueKey & " && " & tmuxL & " new-session -A -s " & quoted form of tmuxSession & " \"" & agentCmd & resumeChain
-    if agentPrompt is equal to "" then
-        set agentLine to agentPrefix & "\""
-    else
-        set agentLine to agentPrefix & promptSeg & "\""
-    end if
-
-    -- Companion pane: create-or-attach a session on the inner socket (so the
-    -- attach doesn't need TMUX=; different socket => no nesting check). A new
-    -- session runs the companion command with the same wrapper as
-    -- start-agent-session.sh: the user's shell runs it interactively, then a
-    -- login shell takes over when it exits. An empty command leaves a plain
-    -- shell. The companion command is an arbitrary user-authored shell string,
-    -- so route it through a shell variable via `quoted form of` rather than
-    -- embedding it in a single-quoted string; that way an embedded single quote
-    -- (e.g. DESTDIR='/tmp') can't break out.
-    set companionAssign to ""
-    set companionStart to tmuxL & " new-session -A -s " & quoted form of companionSession
-    if companionCommand is not equal to "" then
-        set companionAssign to "COMPANION_CMD=" & quoted form of companionCommand & "; "
-        set companionStart to companionStart & " /bin/sh -c '\"$1\" -ic \"$2$(printf \"\\n:\")\"; exec \"$1\" -l' sh \"${SHELL:-/bin/sh}\" \"$COMPANION_CMD\""
-    end if
-    set companionLine to companionAssign & "cd " & quoted form of worktreePath & " && printf '\\033]0;%s\\007' " & quoted form of issueKey & " && " & companionStart
-
-    if printOnly is equal to "true" then
-        return agentLine & linefeed & companionLine
-    end if
+    set windowID to item 2 of argv
+    set agentPaneCommand to item 3 of argv
+    set companionPaneCommand to item 4 of argv
 
     tell application "Ghostty"
         activate
 
         set cfg to (new surface configuration)
         set initial working directory of cfg to worktreePath
-        set command of cfg to my paneCommand(userShell, agentLine)
+        set command of cfg to agentPaneCommand
 
         -- Three rungs: the window idow captured, whatever window is frontmost
         -- now, and finally a brand new window when Ghostty has none open.
@@ -373,7 +98,7 @@ on run argv
 
             set cfg2 to (new surface configuration)
             set initial working directory of cfg2 to worktreePath
-            set command of cfg2 to my paneCommand(userShell, companionLine)
+            set command of cfg2 to companionPaneCommand
             split agentTerm direction right with configuration cfg2
         on error errMsg
             return "warning: companion pane not opened: " & errMsg
@@ -381,25 +106,9 @@ on run argv
     end tell
     return ""
 end run
-
--- The line travels base64-encoded, the same as the iTerm launcher's, so none
--- of its quoting has to survive Ghostty's parsing of `command`; the user's
--- shell decodes it.
-on paneCommand(userShell, lineText)
-    set encoded to do shell script "printf %s " & quoted form of lineText & " | base64"
-    return userShell & " -ilc 'eval \"$(printf %s " & encoded & " | base64 --decode)\"; exec \"$SHELL\" -l'"
-end paneCommand
 APPLESCRIPT_END
 
-# Run the AppleScript with arguments. Argument 9 is the print-only switch: when
-# true the script returns the assembled command lines and never touches Ghostty.
-USER_SHELL=$(command -v "${SHELL:-zsh}" || echo /bin/zsh)
-OSA_OUTPUT=$(osascript "$APPLESCRIPT" "$ISSUE_KEY" "$WORKTREE" "$TMUX_SESSION" "$AGENT_PROMPT" "$REPO_NAME" "$LAUNCH_FLAGS" "$PAPPARDELLE_TMUX_SOCKET" "$COMPANION_COMMAND" "$PRINT_COMMAND" "$WINDOW_ID" "$USER_SHELL" "$AGENT_COMMAND" "$NAME_FLAG" "$AGENT_RESUME_STR" "$PROMPT_WORDS" "$COMPANION_SESSION")
-
-if [[ "$PRINT_COMMAND" == true ]]; then
-    printf '%s\n' "$OSA_OUTPUT"
-    exit 0
-fi
+OSA_OUTPUT=$(osascript "$APPLESCRIPT" "$WORKTREE_PATH" "$WINDOW_ID" "$(pane_command "$AGENT_LINE")" "$(pane_command "$COMPANION_LINE")")
 
 case "$OSA_OUTPUT" in
     warning:*)

@@ -60,6 +60,7 @@ export function setup(
 	for (const file of [
 		'idow',
 		'agent-helpers.sh',
+		'launch-command.sh',
 		'provider-helpers.sh',
 		'state-cli.sh',
 		'resolve-agent-config.sh',
@@ -238,6 +239,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			stationChef = false,
 			partnerParent,
 			input,
+			issueKey = 'test-abc',
 			cwd,
 		}: {
 			open?: boolean;
@@ -254,6 +256,8 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 			/** The partner agent the space is recorded as a child of. */
 			partnerParent?: string;
 			input?: string;
+			/** The key handed over with --issue-key when there is no input. */
+			issueKey?: string;
 		} = {}): Promise<string> {
 			// A description is a new issue, which idow asks a profile for.
 			const workspaceProfile = profile ?? (input ? 'dev' : undefined);
@@ -279,7 +283,7 @@ jq -n --arg worktree_path "$2" '{worktree_path: $worktree_path}'`,
 						...(base ? ['--base', base] : []),
 						...(stationChef ? ['--station-chef'] : []),
 						...(partnerParent ? ['--partner-parent', partnerParent] : []),
-						...(input ? [input] : ['--issue-key', 'test-abc']),
+						...(input ? [input] : ['--issue-key', issueKey]),
 					],
 					{
 						cwd: cwd ?? (projectRoot ? root : linked),

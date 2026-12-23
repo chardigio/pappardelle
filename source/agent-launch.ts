@@ -262,9 +262,9 @@ export function launchArgv(
  * The model/effort/mode flags sit before `--name` and the resume args, so a
  * subcommand like codex's `resume` still comes after every flag. Flag order
  * (`--dangerously-skip-permissions`, args, model, effort, mode, `--name`) and the
- * agent composition rule are mirrored by start-agent-session.sh and the
- * open-*-agent.sh launchers; keep them in sync so a session created by the TUI
- * and one created by idow are indistinguishable.
+ * agent composition rule are mirrored by scripts/launch-command.sh; keep them in
+ * sync so a session created by the TUI and one created by idow are
+ * indistinguishable.
  */
 export function buildAgentResumeCommand(
 	sessionName: string,
