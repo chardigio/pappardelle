@@ -519,14 +519,14 @@ test('re-adding a held partner takes its removed line down and has it shown agai
 });
 
 /** A partner with an open child, so it is held once it is taken out of agents:. */
-async function heldKitchen(agents: PappardelleConfig['agents'] = {bot: {}}) {
+async function heldKitchen(config = withAgents({bot: {}})) {
 	const {daos} = await testState({spaces: ['KID-1']});
 	await daos.spaceParents.record({
 		key: 'KID-1',
 		parent: 'bot',
 		kind: 'partner',
 	});
-	const k = kitchen(daos, withAgents(agents), []);
+	const k = kitchen(daos, config, []);
 	k.sessions.set('bot', OLD_LAUNCH);
 	return {...k, closeChild: async () => daos.registry.remove('KID-1')};
 }
@@ -586,7 +586,7 @@ test('a partner held since before the TUI started is started when added back if 
 		[OLD_LAUNCH, OLD_LAUNCH],
 		[AT_SHELL, RUNNING],
 	]) {
-		const k = await heldKitchen({});
+		const k = await heldKitchen(withAgents({}));
 		await k.reconciler.reconcile(withAgents({}));
 		k.sessions.set('bot', facts!);
 		k.runtime.listed = false;
