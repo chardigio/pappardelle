@@ -991,11 +991,15 @@ async function main(): Promise<number> {
 						return lookup.kind === 'agent' && agentRuns(lookup.facts);
 					},
 					async start(fresh) {
-						await recordPartnerIdentities(daos.spaceIdentities, load.config, {
-							repo: repoName,
-							mainRoot,
-							socket: settings.state.innerSocket,
-						});
+						await recordPartnerIdentities(
+							async identity => daos.spaceIdentities.record(identity),
+							load.config,
+							{
+								repo: repoName,
+								mainRoot,
+								socket: settings.state.innerSocket,
+							},
+						);
 						const stored = storedLaunchOf(partner.name, daos);
 						const policies = spaceStartPolicies(
 							space,
@@ -1260,7 +1264,7 @@ async function main(): Promise<number> {
 		// The reap below keeps only the programs of spaces with an identity.
 		const identitiesDone = startupTrace.current?.begin('outer-cleanup');
 		await daos.spaceIdentities
-			.moveMain(
+			.moveWithMain(
 				mainIdentity({
 					repo: repoName,
 					mainRoot,
@@ -1276,11 +1280,15 @@ async function main(): Promise<number> {
 		// Partner agents have no idow run to record theirs.
 		const {load: partnerLoad} = await currentConfig(repoConfig);
 		if (partnerLoad.kind === 'valid') {
-			await recordPartnerIdentities(daos.spaceIdentities, partnerLoad.config, {
-				repo: repoName,
-				mainRoot,
-				socket: settings.state.innerSocket,
-			}).catch((error: unknown) => {
+			await recordPartnerIdentities(
+				async identity => daos.spaceIdentities.moveWithMain(identity),
+				partnerLoad.config,
+				{
+					repo: repoName,
+					mainRoot,
+					socket: settings.state.innerSocket,
+				},
+			).catch((error: unknown) => {
 				log.warn(
 					"Could not record the partner agents' identities",
 					error instanceof Error ? error : undefined,

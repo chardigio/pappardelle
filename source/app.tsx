@@ -3096,11 +3096,15 @@ export default function App({
 			if (!config) return;
 			// A partner's sessions are found by these names, before anything
 			// about it can be shown or started.
-			await recordPartnerIdentities(daos.spaceIdentities, config, {
-				repo: repoName,
-				mainRoot,
-				socket: settings.state.innerSocket,
-			});
+			await recordPartnerIdentities(
+				async identity => daos.spaceIdentities.moveWithMain(identity),
+				config,
+				{
+					repo: repoName,
+					mainRoot,
+					socket: settings.state.innerSocket,
+				},
+			);
 			await reconciler.reconcile(config);
 		};
 

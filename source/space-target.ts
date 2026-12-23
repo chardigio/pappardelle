@@ -1,7 +1,10 @@
 import path from 'node:path';
+import {BACKEND_ENV_VAR} from './backend.ts';
 import {NotInGitRepoError} from './config-errors.ts';
-import type {SpaceIdentityDao} from './space-identity.ts';
+import {sameFile} from './same-file.ts';
+import {isUnderWorktree, type SpaceIdentityDao} from './space-identity.ts';
 import {runProcessSync, succeeded} from './subprocess.ts';
+import {callerFromEnv} from './supervise-log.ts';
 
 export class NoTargetSpaceError extends Error {
 	constructor() {
@@ -133,11 +136,10 @@ export type CallerSpace =
 
 /**
  * The space the caller is in: PAPPARDELLE_SPACE, else the space whose
- * worktree holds `cwd`. Codex starts MCP servers with a filtered environment
- * and OpenCode from a shared service, so PAPPARDELLE_SPACE reaches them only
- * for a partner, which is launched so that it does, and an agent started by
- * hand in a worktree never had it; all of them run in the space's directory.
- * Outside a git checkout only PAPPARDELLE_SPACE names a space.
+ * worktree holds `cwd`. Codex starts MCP servers with a filtered environment,
+ * and an agent started by hand in a worktree never had PAPPARDELLE_SPACE; both
+ * run in the space's directory. Outside a git checkout only PAPPARDELLE_SPACE
+ * names a space.
  */
 export async function callerSpace(options: {
 	env: NodeJS.ProcessEnv;
@@ -154,4 +156,46 @@ export async function callerSpace(options: {
 	return found.kind === 'identity'
 		? {kind: 'cwd', key: found.identity.key, checkout}
 		: {kind: 'none'};
+}
+
+/**
+ * Takes another space's variables out of `env`, so the directory names the
+ * space. OpenCode's shared service starts every directory's MCP server with
+ * the environment of the agent that started the service.
+ *
+ * Whose worktree `cwd` is in decides. A partner is recorded in the main
+ * checkout, so its name counts there. Where nobody is recorded the environment
+ * keeps its say within its repo, since a space's agent may start a helper in a
+ * worktree it made, and in a child repo cloned into its worktree. A space with
+ * no identity was not started by Pappardelle, so nothing says it is elsewhere.
+ */
+export async function dropOthersEnv(options: {
+	env: NodeJS.ProcessEnv;
+	cwd: string;
+	checkout: CheckoutLookup;
+	/** The identities of a repo's spaces. */
+	identities: (repo: string) => Pick<SpaceIdentityDao, 'get' | 'atPath'>;
+}): Promise<void> {
+	const {env, cwd, checkout, identities} = options;
+	const named = callerFromEnv(env);
+	if (named.kind !== 'space' || checkout.kind !== 'checkout') return;
+	const {repoName} = checkout.checkout;
+	const namedRepo = env['PAPPARDELLE_REPO']?.trim() || repoName;
+	const own = identities(namedRepo).get(named.key);
+	if (own.kind !== 'identity') return;
+
+	const sameRepo = namedRepo === repoName;
+	const {worktreePath} = own.identity;
+	const here = await identities(repoName).atPath(cwd);
+	const counts =
+		here.kind === 'identity'
+			? sameRepo && (await sameFile(worktreePath, here.identity.worktreePath))
+			: sameRepo || (await isUnderWorktree(worktreePath, cwd));
+	if (counts) return;
+
+	delete env['PAPPARDELLE_SPACE'];
+	delete env['PAPPARDELLE_REPO'];
+	delete env['PAPPARDELLE_MAIN_REPO_ROOT'];
+	// A rail started on another backend for one run hands it to its own repo.
+	if (!sameRepo) Reflect.deleteProperty(env, BACKEND_ENV_VAR);
 }

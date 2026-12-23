@@ -591,16 +591,17 @@ export function partnerAgentRows(
  * Give each configured partner the identity a space gets when idow creates
  * it. A partner has no idow run: without this a runtime that looks a space
  * up by its stored names (tmux) can start nothing for it. A partner that has
- * an identity keeps it, since its session may run under those names.
+ * an identity keeps its names, since its session may run under them.
  */
 export async function recordPartnerIdentities(
-	identities: Pick<SpaceIdentityDao, 'record'>,
+	/** The TUI's moves them with main; a verb may run from another clone. */
+	record: SpaceIdentityDao['record'],
 	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
 	space: {repo: string; mainRoot: string; socket: string},
 ): Promise<void> {
 	for (const agent of listPartnerAgents(config)) {
 		// One at a time: the store takes one writer.
-		await identities.record(
+		await record(
 			newSpaceIdentity({
 				repo: space.repo,
 				key: agent.name,

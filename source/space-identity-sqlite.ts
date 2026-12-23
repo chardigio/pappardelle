@@ -105,7 +105,7 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 		});
 	}
 
-	async moveMain(identity: SpaceIdentity): Promise<void> {
+	async moveWithMain(identity: SpaceIdentity): Promise<void> {
 		await this.openDb().write(() => {
 			this.openDb()
 				.db.query(

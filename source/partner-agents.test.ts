@@ -528,10 +528,8 @@ test('a held partner keeps its row after the configured ones, marked removed', (
 test('each partner gets a stored identity in the main root, since no idow run records one', async () => {
 	const recorded: SpaceIdentity[] = [];
 	await recordPartnerIdentities(
-		{
-			async record(identity) {
-				recorded.push(identity);
-			},
+		async identity => {
+			recorded.push(identity);
 		},
 		{agents: {trotbot: {}, reviewer: {}}},
 		{repo: 'repo', mainRoot: '/repo', socket: 'sock'},

@@ -33,6 +33,22 @@ export function buildSpawnEnv(
 }
 
 /**
+ * The variables that name a space, which `callerFromEnv` reads back. The main
+ * space's PAPPARDELLE_SPACE is empty, set rather than left out so a value the
+ * server running it inherited never names another space: the hook finds main
+ * from its stored worktree.
+ */
+export function spaceEnv(
+	spaceKey: string,
+	repoName: string,
+): Record<string, string> {
+	return {
+		PAPPARDELLE_REPO: repoName,
+		PAPPARDELLE_SPACE: spaceKey === MAIN_WORKTREE_KEY ? '' : spaceKey,
+	};
+}
+
+/**
  * The env of a space's agent, companion and splits. Mirrors SESSION_ENV in
  * start-agent-session.sh, which covers sessions that idow makes; this covers
  * the ones the TUI makes itself (the main space, and any space whose sessions
@@ -45,10 +61,6 @@ export function buildSpawnEnv(
  * PAPPARDELLE_REPO qualifies the hook's status key, since spaces of two repos
  * can share a key. PAPPARDELLE_BACKEND tells anything the program runs which
  * backend holds it, so none resolves one of its own.
- *
- * The main space's PAPPARDELLE_SPACE is empty, set rather than left out so a
- * value the server inherited never names another space: the hook finds main
- * from its stored worktree.
  */
 export function sessionEnv(
 	spaceKey: string,
@@ -57,8 +69,7 @@ export function sessionEnv(
 	backend: TerminalBackendName,
 ): Record<string, string> {
 	return {
-		PAPPARDELLE_REPO: repoName,
-		PAPPARDELLE_SPACE: spaceKey === MAIN_WORKTREE_KEY ? '' : spaceKey,
+		...spaceEnv(spaceKey, repoName),
 		...(mainRepoRoot ? {PAPPARDELLE_MAIN_REPO_ROOT: mainRepoRoot} : {}),
 		[BACKEND_ENV_VAR]: backend,
 	};

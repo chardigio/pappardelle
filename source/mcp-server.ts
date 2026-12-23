@@ -39,12 +39,13 @@ import {
 	type CheckoutLookup,
 } from './space-target.ts';
 import {readStations} from './space-parents-sqlite.ts';
+import {spaceEnv} from './spawn-env.ts';
 import {spaceRole, type SpaceRole} from './space-role.ts';
 import type {SpaceStateDao} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {onStateDbChange} from './state-db-watch.ts';
 import {childrenOf, parentOf} from './station.ts';
-import {readStateSettings} from './state-env.ts';
+import type {StateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
 import {keepChild} from './kept-child.ts';
@@ -305,23 +306,33 @@ export function createMcpServer(
 }
 
 /**
- * Runs the same build as this server, with the space this server worked out.
- * The compiled executable runs its CLI itself; a source run names its entry
- * file, which sits beside this module.
+ * Runs the same build as this server. The compiled executable runs its CLI
+ * itself; a source run names its entry file, which sits beside this module.
  */
 const cliArgv = (args: readonly string[]) =>
 	isStandalone
 		? [...args]
 		: [...bunIsolationArgs, path.join(import.meta.dirname, 'cli.tsx'), ...args];
 
-const spawnCli =
-	(space: string | undefined): RunCli =>
-	async ({args, stdin, cwd}, signal) => {
+/**
+ * Runs each call as the space this server worked out, main included: with
+ * nothing in the environment to name it, the CLI would take main for the chef.
+ */
+const spawnCli = (
+	key: string | undefined,
+	repoName: string | undefined,
+): RunCli => {
+	const repo = process.env['PAPPARDELLE_REPO']?.trim() || repoName;
+	const env =
+		key === undefined || repo === undefined
+			? process.env
+			: {...process.env, ...spaceEnv(key, repo)};
+	return async ({args, stdin, cwd}, signal) => {
 		const cliArgs = cliArgv(args);
 		const result = await runProcess(process.execPath, cliArgs, {
 			signal,
 			cwd,
-			env: space ? {...process.env, PAPPARDELLE_SPACE: space} : process.env,
+			env,
 			input: stdin ?? '',
 		});
 		switch (result.kind) {
@@ -349,6 +360,7 @@ const spawnCli =
 			}
 		}
 	};
+};
 
 /**
  * Every Claude started in a supervisor's pane environment passes the checks
@@ -547,8 +559,8 @@ export function callerHarness(options: {
 export async function runMcpServer(
 	repository: Pick<ConfigRepository, 'current'>,
 	checkout: CheckoutLookup,
+	settings: StateSettings,
 ): Promise<void> {
-	const settings = readStateSettings(process.env);
 	await prepareStateDb({settings});
 	const repoName = repoNameOf(checkout);
 	const daos =
@@ -612,7 +624,8 @@ export async function runMcpServer(
 		).isClaude;
 	// Only the agent Pappardelle launched in the space's own pane, the
 	// supervisor itself; a session started by hand in its checkout lacks that
-	// environment, and so does a Codex or OpenCode one that isn't a partner.
+	// environment, and so does a Codex one that isn't a partner, or an OpenCode
+	// one whose shared service another space's agent started.
 	const launchedAs = callerFromEnv(process.env);
 	const wake =
 		daos !== null &&
@@ -642,7 +655,7 @@ export async function runMcpServer(
 			name: partner.name,
 			...(partner.description ? {description: partner.description} : {}),
 		},
-		runCli: spawnCli(space),
+		runCli: spawnCli(key, repoName),
 		onWatchResult: wake?.seen,
 	});
 	await server.connect(new StdioServerTransport());
