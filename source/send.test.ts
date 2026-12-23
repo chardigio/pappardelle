@@ -665,6 +665,18 @@ test("a send into a dialog Pappardelle doesn't recognise types nothing, even for
 	}
 });
 
+// pappardelle-r10m.4: the `❯` of a draft taller than its box is off the screen.
+test('a send leaves a scrolled Claude draft alone', async () => {
+	const {runner, calls} = makeAgentRunner(
+		'claude',
+		agentScreenFixture('claude-357-draft-scrolled'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'draft',
+	);
+	expect(calls).toStrictEqual([]);
+});
+
 test('an agent that reports its app is known under any launcher', async () => {
 	const {runner, calls} = makeAgentRunner('node', 'a dialog');
 	expect(

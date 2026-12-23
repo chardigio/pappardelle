@@ -203,9 +203,10 @@ const NAMED_INPUT_RULE = /^[─━]* \S.* [─━]$/;
 // ───` above it, `─── ↓ 11 more ───` below.
 const HISTORY_INPUT_RULE = /^─── History \d+\/\d+ ─/;
 const SCROLLED_INPUT_RULE = /^─── ↑ \d+ more ─/;
-// The rule under a Claude or agy box starts at the left edge, where a rule
-// typed into the draft is indented.
-const INPUT_BOTTOM_RULE = /^(?:[─━]{8,}\s*$|─── ↓ \d+ more ─)/;
+const SCROLLED_BOTTOM_RULE = /^─── ↓ \d+ more ─/;
+// What a draft scrolled to blank lines alone reads as: its text is off the
+// screen, and `''` would let a send type into it.
+const BLANK_DRAFT = '…';
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
 const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to) /;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
@@ -280,7 +281,7 @@ const AGY_QUOTA_PANEL_CONTENT =
 // Agy permission footers start with `↑/↓ Navigate` and omit `enter` (unlike
 // questions `enter Select` and trust `enter Confirm`).
 const AGY_PERMISSION_FOOTER = /^\s*↑\/↓ Navigate(?:\s+·\s+(?!enter\b).*)?\s*$/;
-const AGY_COL0_RULE = /^[─━]{8,}\s*$/;
+const COL0_RULE = /^[─━]{8,}\s*$/;
 const AGY_HIDDEN_LINES = /^\s*⋯\s*\(\d+\s+lines?\s+hidden\)\s*$/;
 const AGY_DIFF_LINE = /^\s*(?:\d+\s+[+-]?|@@|[+-]{3}\s|$)/;
 const AGY_TRUNCATED_ARGS = /(?:\.{3}|…)\)?$/;
@@ -743,7 +744,7 @@ function parseAgyPermission(lines: string[]): PermissionPrompt | null {
 	let ruleAt = -1;
 	let headerAt = -1;
 	for (let index = questionAt - 1; index >= 1; index--) {
-		if (!AGY_COL0_RULE.test(lines[index]!)) continue;
+		if (!COL0_RULE.test(lines[index]!)) continue;
 		const candidateAt = lastIndex(
 			lines.slice(0, index),
 			line => line.trim() !== '',
@@ -1995,7 +1996,12 @@ function looksLikeAgyScreen(
 }
 
 function findBottomRule(lines: readonly string[], after: number): number {
-	return lines.findIndex((line, index) => index > after && RULE.test(line));
+	// A rule typed into the draft is indented; the box's own is not.
+	return lines.findIndex(
+		(line, index) =>
+			index > after &&
+			(COL0_RULE.test(line) || SCROLLED_BOTTOM_RULE.test(line)),
+	);
 }
 
 function parseUsageLimit(
@@ -2077,10 +2083,9 @@ const TRANSCRIPT_MARK = /^[•■●⏺] /;
 // Codex's box beside its Command Center, whose hint names the key that moves
 // to the sidebar only while the box has the keyboard.
 const CODEX_SIDEBAR_HINT = /^\s*\S.* focus Command Center\s+│/;
-// The rule over Codex's box, which is as wide as the box: up to the pane's
-// edge or a side panel's, and from the edge or the Command Center's.
+// The rules over and under Codex's box, as wide as the box: up to the pane's
+// edge, or to a side panel's.
 const CODEX_RULE = /^─{8,}(?=│|\s*$)/;
-const CODEX_SIDEBAR_RULE = /(?<=│ )─{8,}(?=\s*$)/;
 // Codex's history search (ctrl+r) reads the keys on a line under the box.
 const CODEX_HISTORY_SEARCH = /^\s*reverse-i-search:/;
 // The keys a Codex dialog takes end with the one that leaves it. A narrow pane
@@ -2111,14 +2116,17 @@ type CodexBox = {
 	at: number;
 	/** The line under the draft: the box's lower rule, or the end of the screen. */
 	end: number;
-	/** The columns the box spans. */
-	left: number;
-	right: number;
+	/** The box is right of the Command Center's `│`, not at the pane's edge. */
+	besideSidebar: boolean;
+	/** The box's columns, up to a side panel's `│`; null when it ends the line. */
+	width: number | null;
 };
 
 type InputLine =
-	| {at: number; glyph: Exclude<ComposerGlyph, '›'>}
-	| {at: number; glyph: '›'; box: CodexBox};
+	| {at: number; glyph: Exclude<ComposerGlyph, '›' | '❯'>}
+	/** `scrolled`: the first line on screen isn't the draft's first, and has no `❯`. */
+	| {at: number; glyph: '❯'; scrolled: boolean}
+	| ({glyph: '›'} & CodexBox);
 
 /**
  * Codex's input box, when it has the keyboard. Its dialogs mark the row or
@@ -2126,57 +2134,45 @@ type InputLine =
  * dims the box while a side panel or the Command Center has the keyboard.
  */
 function codexBox(lines: string[], raw: string[]): CodexBox | null {
-	const echoed = lastIndex(lines, line => TRANSCRIPT_MARK.test(line));
 	const besideSidebar = lines.some(line => CODEX_SIDEBAR_HINT.test(line));
-	const ruleOver = (index: number) => {
-		const above = lines[index - 1] ?? '';
-		const rule =
-			CODEX_RULE.exec(above) ??
-			(besideSidebar ? CODEX_SIDEBAR_RULE.exec(above) : null);
-		if (!rule) return null;
-		const left = Bun.stringWidth(above.slice(0, rule.index));
-		return {left, right: left + rule[0].length};
-	};
-
-	const fromColumn = (line: string, left: number) =>
-		line.slice(offsetOfColumn(line, left));
-	const at = lastIndex(lines, (line, index) => {
-		const left = ruleOver(index)?.left ?? 0;
-		return (
-			/^›(?: |$)/.test(fromColumn(line, left)) && (left > 0 || index > echoed)
-		);
-	});
+	const rows = lines.map(line =>
+		line.slice(codexBoxStart(line, besideSidebar)),
+	);
+	const echoed = lastIndex(rows, row => TRANSCRIPT_MARK.test(row));
+	const at = lastIndex(
+		rows,
+		(row, index) => index > echoed && /^›(?: |$)/.test(row),
+	);
 	if (at === -1) return null;
-	const rule = ruleOver(at);
-	const left = rule?.left ?? 0;
 	const {dim, inverse, colored} = styleAt(
 		raw,
 		at,
-		offsetOfColumn(lines[at]!, left),
+		codexBoxStart(lines[at]!, besideSidebar),
 	);
 	if (dim) return null;
+	const above = rows[at - 1] ?? '';
+	const rule = CODEX_RULE.exec(above)?.[0];
 	if (!rule) {
 		// Codex 0.170 and earlier draw no rules, and a blank line under the box.
 		if (inverse || colored) return null;
-		if (CODEX_DIALOG_HINT.test(lines.join('\n').trimEnd())) return null;
-		const blank = lines.findIndex((line, index) => index > at && !line.trim());
-		return {
-			at,
-			end: blank === -1 ? lines.length : blank,
-			left,
-			right: Number.POSITIVE_INFINITY,
-		};
+		if (CODEX_DIALOG_HINT.test(rows.join('\n').trimEnd())) return null;
+		const blank = rows.findIndex((row, index) => index > at && !row.trim());
+		const end = blank === -1 ? rows.length : blank;
+		return {at, end, besideSidebar, width: null};
 	}
 
-	const bottom = lines.findIndex(
-		(line, index) => index > at && CODEX_RULE.test(fromColumn(line, left)),
+	const bottom = rows.findIndex(
+		(row, index) => index > at && CODEX_RULE.test(row),
 	);
-	const end = bottom === -1 ? lines.length : bottom;
-	return lines
-		.slice(end)
-		.some(line => CODEX_HISTORY_SEARCH.test(fromColumn(line, left)))
-		? null
-		: {at, end, ...rule};
+	const end = bottom === -1 ? rows.length : bottom;
+	if (rows.slice(end).some(row => CODEX_HISTORY_SEARCH.test(row))) return null;
+	const width = above.startsWith('│', rule.length) ? rule.length : null;
+	return {at, end, besideSidebar, width};
+}
+
+/** Where a line of Codex's box starts: past the Command Center, if it's open. */
+function codexBoxStart(line: string, besideSidebar: boolean): number {
+	return besideSidebar ? line.indexOf('│') + 2 : 0;
 }
 
 /**
@@ -2222,9 +2218,14 @@ function composerLine(lines: string[], raw: string[]): InputLine | null {
 	const best = Math.max(effectiveCodex, claude, agy, opencode);
 	if (best === -1) return null;
 	if (opencode === best) return {at: opencode, glyph: '┃'};
-	if (box && effectiveCodex === best) return {at: box.at, glyph: '›', box};
-	if (claude === best)
-		return {at: claude, glyph: lines[claude]!.startsWith('!') ? '!' : '❯'};
+	if (box && effectiveCodex === best) return {glyph: '›', ...box};
+	if (claude === best) {
+		const scrolled = SCROLLED_INPUT_RULE.test(lines[claude - 1]!);
+		return !scrolled && lines[claude]!.startsWith('!')
+			? {at: claude, glyph: '!'}
+			: {at: claude, glyph: '❯', scrolled};
+	}
+
 	return {at: agy, glyph: '>'};
 }
 
@@ -2379,12 +2380,15 @@ function parseComposer(
 	lines: string[],
 	input: InputLine,
 ): string {
-	if (input.glyph === '›') return parseCodexComposer(raw, lines, input.box);
+	if (input.glyph === '›') return parseCodexComposer(raw, lines, input);
 	const {at, glyph} = input;
 	if (glyph === '┃') return parseOpencodeComposer(raw, lines, at);
 	// Claude draws its placeholder dim (SGR 2); agy draws it grey (SGR 90 in
 	// 16-color themes, or 256-color/truecolor grey such as 38;5;246).
-	const afterGlyph = (line: string) => line.slice(line.indexOf(glyph) + 1);
+	const afterGlyph = (line: string) =>
+		glyph === '❯' && input.scrolled
+			? line
+			: line.slice(line.indexOf(glyph) + 1);
 	const afterPrompt = afterGlyph(raw[at]!)
 		.replace(RESET_SGR_PREFIX, '')
 		.replace(/^[ \u00A0]/, '')
@@ -2392,15 +2396,19 @@ function parseComposer(
 	if (isPlaceholderStyle(afterPrompt, glyph)) return '';
 	const draft = [afterGlyph(lines[at]!)];
 	// A long Claude or agy draft wraps onto more lines inside the box.
-	for (const next of lines.slice(at + 1)) {
-		if (INPUT_BOTTOM_RULE.test(next)) break;
-		draft.push(next);
-	}
+	const bottomRule = findBottomRule(lines, at);
+	draft.push(
+		...lines.slice(at + 1, bottomRule === -1 ? undefined : bottomRule),
+	);
 
 	const text = draft
 		.map(text => text.trim())
 		.filter(Boolean)
 		.join('\n');
+	const isScrolled =
+		(glyph === '❯' && input.scrolled) ||
+		SCROLLED_BOTTOM_RULE.test(lines[bottomRule] ?? '');
+	if (!text && isScrolled) return BLANK_DRAFT;
 	return glyph === '!' && text ? `!${text}` : text;
 }
 
@@ -2454,43 +2462,48 @@ function styleAt(rows: readonly string[], row: number, at: number): SgrState {
 	return PLAIN;
 }
 
-/** The offset in a line of the character drawn in a column. */
-function offsetOfColumn(line: string, column: number): number {
-	let offset = 0;
-	let width = 0;
-	for (const char of line) {
-		if (width >= column) break;
-		width += Bun.stringWidth(char);
-		offset += char.length;
+const graphemes = new Intl.Segmenter(undefined, {granularity: 'grapheme'});
+
+/** The start of a line, up to a width in columns. */
+function firstColumns(line: string, width: number): string {
+	let columns = 0;
+	for (const {segment, index} of graphemes.segment(line)) {
+		if (columns >= width) return line.slice(0, index);
+		columns += Bun.stringWidth(segment);
 	}
 
-	return offset;
+	return line;
 }
 
 /** The draft in Codex's box, without the arrows it draws where it scrolls. */
 function parseCodexComposer(
 	raw: string[],
 	lines: string[],
-	{at, end, left, right}: CodexBox,
+	{at, end, besideSidebar, width}: CodexBox,
 ): string {
 	const draft: string[] = [];
+	let scrolled = false;
 	for (let row = at; row < end; row++) {
 		const line = lines[row]!;
+		const start = codexBoxStart(line, besideSidebar);
+		const boxed = line.slice(start);
 		// The box's first column holds the `›`.
-		const from = offsetOfColumn(line, left) + 1;
-		const text = line.slice(from, offsetOfColumn(line, right)).trimEnd();
-		const last = from + text.length - 1;
+		const text = (width === null ? boxed : firstColumns(boxed, width))
+			.slice(1)
+			.trimEnd();
 		const isArrow =
 			((row === at && text.endsWith('↑')) ||
 				(row === end - 1 && text.endsWith('↓'))) &&
-			styleAt(raw, row, last).dim;
+			styleAt(raw, row, start + text.length).dim;
+		scrolled ||= isArrow;
 		const typed = isArrow ? text.slice(0, -1).trimEnd() : text;
 		const lead = typed.length - typed.trimStart().length;
-		if (row === at && typed && styleAt(raw, row, from + lead).dim) return '';
+		if (row === at && typed && styleAt(raw, row, start + 1 + lead).dim)
+			return '';
 		draft.push(typed.trim());
 	}
 
-	return draft.filter(Boolean).join('\n');
+	return draft.filter(Boolean).join('\n') || (scrolled ? BLANK_DRAFT : '');
 }
 
 /** OpenCode's input: the box's lines between its padding, its placeholder grey. */

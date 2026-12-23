@@ -296,14 +296,17 @@ test('a Codex dialog or panel that has the keyboard is not its input box', () =>
 		'codex-179-side',
 		'codex-179-history-search',
 	]) {
-		for (const styled of [true, false]) {
-			// Only styles tell the box a side panel dimmed from one in use.
-			if (!styled && /diff|side/.test(name)) continue;
-			expect(
-				parseAgentScreen(agentScreenFixture(name), NOW, {styled}).composer,
-				`${name}, styled: ${styled}`,
-			).toBeNull();
-		}
+		expect(screen(name).composer, name).toBeNull();
+		// Only its style tells the box a side panel dimmed from one in use.
+		if (name === 'codex-179-diff' || name === 'codex-179-side') continue;
+		expect(
+			parseAgentScreen(
+				stripVTControlCharacters(agentScreenFixture(name)),
+				NOW,
+				{styled: false},
+			).composer,
+			`${name} without styles`,
+		).toBeNull();
 	}
 });
 
@@ -317,6 +320,11 @@ test("a Codex draft is read over all its lines, without the box's scroll arrows"
 	expect(screen('codex-179-draft-scrolled').composer).toBe(
 		Array.from({length: 24}, (_, index) => `line ${index + 16}`).join('\n'),
 	);
+	const blank = agentScreenFixture('codex-179-draft-scrolled').replaceAll(
+		/line \d+/g,
+		'',
+	);
+	expect(draftIn(parseAgentScreen(blank, NOW, {styled: true}))).not.toBeNull();
 	// Codex 0.170 drew no rules around its box.
 	expect(
 		parseAgentScreen(
@@ -334,7 +342,7 @@ test("Codex's input box is found in a column beside wide characters", () => {
 	const wide = agentScreenFixture('codex-179-sidebar-draft')
 		.split('\n')
 		.map(line =>
-			line.includes('half typed draft') ? line.replace('    ', '日本') : line,
+			line.includes('half typed draft') ? line.replace('    ', '⚠️日') : line,
 		)
 		.join('\n');
 	expect(parseAgentScreen(wide, NOW, {styled: true}).composer).toBe(
@@ -348,13 +356,21 @@ test('a Claude draft that scrolls in its box, or comes from its history, is a dr
 			{length: to - from + 1},
 			(_, index) => `draft line ${from + index}`,
 		).join('\n');
+	const scrolled = agentScreenFixture('claude-357-draft-scrolled');
 	expect(screen('claude-357-draft-scrolled').composer).toBe(rows(11, 24));
+	expect(
+		parseAgentScreen(scrolled.replace('line 11', 'row ❯ 11'), NOW, {
+			styled: true,
+		}).composer,
+	).toBe(rows(11, 24).replace('line 11', 'row ❯ 11'));
 	expect(screen('claude-357-draft-scrolled-middle').composer).toBe(rows(6, 20));
 	expect(screen('claude-357-draft-history').composer).toBe('second message');
+	// Its text is off the screen, so a send must still not take it for empty.
+	expect(draftIn(screen('claude-357-draft-scrolled-blank'))).not.toBeNull();
 });
 
 test("Claude's placeholder is not a draft with the cursor drawn on its first letter", () => {
-	expect(screen('claude-357-placeholder-cursor').composer).toBe('');
+	expect(screen('claude-357-queued-hint').composer).toBe('');
 	expect(screen('claude-357-draft-cursor-home').composer).toBe(
 		'typed over the hint',
 	);
