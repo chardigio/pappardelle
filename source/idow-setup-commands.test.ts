@@ -426,11 +426,11 @@ test('idow started by Pappardelle records the space under its own pid before sta
 	const [call, ...rest] = state.calls();
 	// The agent's hook records its session id under this agent profile.
 	expect(rest).toStrictEqual([
-		`--internal-state launch-agent --repo ${path.basename(fixture.main)} --agent-profile claude --claude test-abc`,
+		`--internal-state launch-agent --repo ${path.basename(fixture.main)} --agent-profile claude --claude -- test-abc`,
 	]);
 	expect(call!).toMatch(
 		new RegExp(
-			`^--internal-state prepare-space --repo ${path.basename(fixture.main)} --title=Test issue --worktree ${escapeRegExp(fixture.workspace)} --main-root ${escapeRegExp(fixture.main)} --register --owner \\d+ --profile dev test-abc$`,
+			`^--internal-state prepare-space --repo ${path.basename(fixture.main)} --title=Test issue --worktree ${escapeRegExp(fixture.workspace)} --main-root ${escapeRegExp(fixture.main)} --register --owner \\d+ --profile dev -- test-abc$`,
 		),
 	);
 	expect(fs.existsSync(fixture.launchArgs)).toBe(true);
@@ -453,14 +453,14 @@ test('idow run by hand saves the profile of a new workspace without registering 
 	const repo = path.basename(fixture.main);
 	await fixture.run({extraEnv});
 	expect(state.calls()).toStrictEqual([
-		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} --profile dev test-abc`,
-		`--internal-state launch-agent --repo ${repo} --agent-profile claude --claude test-abc`,
+		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} --profile dev -- test-abc`,
+		`--internal-state launch-agent --repo ${repo} --agent-profile claude --claude -- test-abc`,
 	]);
 	expect(fs.existsSync(fixture.launchArgs)).toBe(true);
 
 	await fixture.run({extraEnv});
 	expect(state.calls().at(-3)).toBe(
-		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} test-abc`,
+		`--internal-state prepare-space --repo ${repo} --title=Test issue --worktree ${fixture.workspace} --main-root ${fixture.main} -- test-abc`,
 	);
 });
 
