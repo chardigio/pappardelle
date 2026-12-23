@@ -26,6 +26,7 @@ import {
 	type StatusPane,
 	type StatusTmuxRunner,
 } from './program-status-monitor.ts';
+import {idsInTurn} from './program-status.ts';
 import {legacyAgentSession, type SpaceIdentity} from './space-identity.ts';
 import {listKnownRepos} from './state-db.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
@@ -176,6 +177,7 @@ function factsOf(
 						atShell: snapshot.atShell,
 						generation: pane.generation,
 						updatedAt: snapshot.updatedAt,
+						sessionsInTurn: idsInTurn(snapshot.records),
 					}
 				: null,
 		cwd: agent.cwd,

@@ -128,6 +128,19 @@ export function parseProgramReport(
 	}
 }
 
+/**
+ * The ids of the records in a turn. An agent that reports each session apart,
+ * such as OpenCode, names it there, a subagent's as `root/child`.
+ */
+export function idsInTurn(
+	records: ReadonlyArray<{state: string; id?: string}>,
+): string[] {
+	return records
+		.filter(({state}) => state === 'working' || state === 'blocked')
+		.flatMap(({id}) => id?.split('/') ?? [])
+		.filter(Boolean);
+}
+
 export const statusPriority: Record<ProgramStatusInfo['status'], number> = {
 	blocked: 5,
 	error: 4,

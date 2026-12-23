@@ -340,18 +340,15 @@ test('a configured partner is never held, nor a space parent', () => {
 	expect(heldPartners({agents: {}}, spaceChild)).toEqual([]);
 });
 
-const sharing = (
-	key: string,
-	{
-		agents,
-		launched,
-		stations = kitchen({}, []),
-	}: {
-		agents?: PappardelleConfig['agents'];
-		launched: Record<string, string>;
-		stations?: Stations;
-	},
-) =>
+const sharing = ({
+	agents,
+	launched,
+	stations = kitchen({}, []),
+}: {
+	agents?: PappardelleConfig['agents'];
+	launched: Record<string, string>;
+	stations?: Stations;
+}) =>
 	sharesOpencodeDirectory(
 		testConfig({
 			agent_profiles: {
@@ -362,35 +359,28 @@ const sharing = (
 			agents,
 		}),
 		stations,
-		key,
 		partner => {
 			const name = launched[partner];
 			return name ? {name, isClaude: name === 'claude'} : undefined;
 		},
 	);
 
-test('main shares its directory with a partner launched on OpenCode, and a worktree space never does', () => {
-	const beside = {agents: {bot: {}}, launched: {bot: 'oc'}};
-	expect(sharing('main', beside)).toBe(true);
-	expect(sharing('STA-1', beside)).toBe(false);
+test('main shares its directory with a partner launched on OpenCode', () => {
+	expect(sharing({agents: {bot: {}}, launched: {bot: 'oc'}})).toBe(true);
 });
 
 test('a partner that never launched, runs another CLI or is attached leaves main alone in its directory', () => {
-	expect(sharing('main', {launched: {}})).toBe(false);
-	expect(sharing('main', {agents: {bot: {}}, launched: {}})).toBe(false);
+	expect(sharing({launched: {}})).toBe(false);
+	expect(sharing({agents: {bot: {}}, launched: {}})).toBe(false);
 	for (const cli of ['claude', 'codex'])
-		expect(sharing('main', {agents: {bot: {}}, launched: {bot: cli}})).toBe(
-			false,
-		);
+		expect(sharing({agents: {bot: {}}, launched: {bot: cli}})).toBe(false);
 	const attach = {socket: 'bots', session: 'bot'};
-	expect(
-		sharing('main', {agents: {bot: {attach}}, launched: {bot: 'oc'}}),
-	).toBe(false);
+	expect(sharing({agents: {bot: {attach}}, launched: {bot: 'oc'}})).toBe(false);
 });
 
 test('a partner counts by what it launched on, not by what the config gives it now', () => {
 	expect(
-		sharing('main', {
+		sharing({
 			agents: {bot: {agent_profile: 'claude'}},
 			launched: {bot: 'oc'},
 		}),
@@ -400,11 +390,9 @@ test('a partner counts by what it launched on, not by what the config gives it n
 test('a held OpenCode partner and main share a directory, even once its agent profile is deleted', () => {
 	const stations = kitchen({'STA-1': 'bot'}, ['STA-1']);
 	for (const profile of ['oc', 'deleted']) {
-		const held = {launched: {bot: profile}, stations};
-		expect(sharing('main', held)).toBe(true);
-		expect(sharing('bot', held)).toBe(true);
+		expect(sharing({launched: {bot: profile}, stations})).toBe(true);
 	}
-	expect(sharing('main', {launched: {bot: 'claude'}, stations})).toBe(false);
+	expect(sharing({launched: {bot: 'claude'}, stations})).toBe(false);
 });
 
 const launchConfig = (

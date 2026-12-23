@@ -187,7 +187,10 @@ try {
 	);
 
 	const prompts = opencodePrompts({
-		service: opencodeService({executable: opencodeBin, env, cwd: project}),
+		service: opencodeService({
+			command: {executable: opencodeBin, env, cwd: project},
+			turn: null,
+		}),
 		cwd: project,
 	});
 	// No session until the first message.

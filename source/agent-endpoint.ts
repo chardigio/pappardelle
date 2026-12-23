@@ -13,6 +13,7 @@ import {
 	hasOwnOpencodeServer,
 } from './config-launch-flags.ts';
 import type {ResolvedAgentProfile} from './config.ts';
+import type {ReportedStatus} from './backend-port.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {commandFailedMessage, runProcess} from './subprocess.ts';
 
@@ -79,6 +80,34 @@ export function lastLine(text: string): string {
 	return lines.at(-1) ?? '';
 }
 
+/** An agent's current or last turn, as its status reports tell it. */
+export type ReportedTurn =
+	/** `sessions`: the ids it gave with the report; empty when none are known. */
+	| {kind: 'running'; sessions: readonly string[]}
+	/** `at`: when its status last changed, in epoch ms. */
+	| {kind: 'ended'; at: number}
+	| {kind: 'unreported'};
+
+export function reportedTurn(reported: ReportedStatus | null): ReportedTurn {
+	if (!reported?.authoritative) return {kind: 'unreported'};
+	switch (reported.info.status) {
+		case 'working':
+		case 'blocked': {
+			return {kind: 'running', sessions: reported.sessionsInTurn ?? []};
+		}
+
+		case 'idle':
+		case 'done':
+		case 'error': {
+			return {kind: 'ended', at: reported.updatedAt};
+		}
+
+		case 'unknown': {
+			return {kind: 'unreported'};
+		}
+	}
+}
+
 export type AgentEndpoint =
 	| {kind: 'claude'}
 	/** `threadId` null: no session recorded by the agent that runs now. */
@@ -88,6 +117,11 @@ export type AgentEndpoint =
 			command: ChannelCommand;
 			/** Why its session can't be reached through OpenCode's service, or null when it can. */
 			unreachable: string | null;
+			/**
+			 * The turn its session must have had, where other agents may have
+			 * sessions in its directory. Null where the directory is its own.
+			 */
+			turn: ReportedTurn | null;
 	  }
 	| {kind: 'agy'; brainDir: string; conversationId: string | null}
 	| {kind: 'other'};
@@ -109,6 +143,8 @@ export function agentEndpoint(target: {
 	cwd: string;
 	/** Whether another OpenCode agent's sessions are in that directory too. */
 	sharesOpencodeDirectory: () => boolean;
+	/** See `AgentEndpoint`'s `turn`. */
+	turn: ReportedTurn | null;
 	baseEnv?: NodeJS.ProcessEnv;
 }): AgentEndpoint {
 	const {command: program} = target.profile;
@@ -130,6 +166,7 @@ export function agentEndpoint(target: {
 				: target.sharesOpencodeDirectory()
 					? "OpenCode's service can't tell its session from another agent's in the same directory"
 					: null,
+			turn: target.turn,
 		};
 	if (isCodexCommand(program))
 		return {kind: 'codex', command, threadId: ownedSession()};

@@ -38,7 +38,7 @@ function service(routes: Record<string, ChannelRunResult>) {
 	return {
 		prompts: opencodePrompts({
 			service: opencodeService(
-				{executable: 'opencode', env: {}, cwd: CWD},
+				{command: {executable: 'opencode', env: {}, cwd: CWD}, turn: null},
 				run,
 			),
 			cwd: CWD,
@@ -140,7 +140,7 @@ test('with no service running the prompts are unavailable, and no service is sta
 	const calls: string[][] = [];
 	const prompts = opencodePrompts({
 		service: opencodeService(
-			{executable: 'opencode', env: {}, cwd: CWD},
+			{command: {executable: 'opencode', env: {}, cwd: CWD}, turn: null},
 			async (_e, args) => {
 				calls.push([...args]);
 				return ok('stopped\n');

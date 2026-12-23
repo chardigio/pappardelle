@@ -1,6 +1,7 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
+import {writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
@@ -72,8 +73,13 @@ test('a space reports to a sous-chef that is not Claude with space_message', asy
 	);
 });
 
-test("a message goes on a Codex space's queue, and is typed to a Codex partner, whose recorded thread may not be the one it shows", async () => {
-	const state = await testState();
+test("a message goes on a Codex space's queue, and is typed to a Codex partner, held ones too, whose recorded thread may not be the one it shows", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'held',
+		kind: 'partner',
+	});
 	const deps = await defaultSuperviseDeps(
 		async raw => raw,
 		'tmux',
@@ -90,7 +96,7 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 		await readSettings(process.env),
 	);
 	const {started} = systemProcesses.processes().get(process.pid)!;
-	for (const key of ['STA-1', 'bot'])
+	for (const key of ['STA-1', 'bot', 'held'])
 		recordAgentSessions(stateDbPath(state.stateDir), state.repo, key, {
 			codex: {sessionId: `thread-${key}`, pid: process.pid, started},
 		});
@@ -99,6 +105,7 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 		name: 'codex-queue',
 	});
 	expect(await deps.messageChannel?.('bot', 'main')).toBeNull();
+	expect(await deps.messageChannel?.('held', 'main')).toBeNull();
 });
 
 test("beside a held OpenCode partner, main and the partner are typed into and read from the screen, not through OpenCode's service", async () => {
@@ -138,6 +145,68 @@ test("beside a held OpenCode partner, main and the partner are typed into and re
 	expect(await prompts.read({permission: null, question: null})).toMatchObject({
 		kind: 'unavailable',
 	});
+});
+
+test("main's prompts are not looked up in the session a removed OpenCode partner left behind", async () => {
+	const state = await testState();
+	const fake = await terminalCore();
+	setTestEnv('HC_SOCKET', fake.socket);
+	const dir = tempDir('main-opencode-');
+	const listing = path.join(dir, 'sessions.json');
+	const opencode = path.join(dir, 'opencode');
+	writeFileSync(
+		opencode,
+		`#!/bin/sh
+case "$*" in
+'service status') echo http://127.0.0.1:4096 ;;
+'api GET /api/session') cat '${listing}' ;;
+*) echo '{"data":[]}' ;;
+esac
+`,
+		{mode: 0o755},
+	);
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'herdr',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: opencode}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	await deps.runtime.ensureAgent(
+		{repo: state.repo, key: 'main'},
+		{
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {command: opencode, reportExit: false, cwd: dir, env: {}},
+			}),
+		},
+	);
+	fake.report(fake.terminals[0]!.address, {state: 'idle', app: 'opencode'});
+	const ended = fake.terminals[0]!.status_ms!;
+	const session = (id: string, at: number) => ({
+		id,
+		location: {directory: dir},
+		time: {updated: at, idle: at, viewed: at},
+	});
+	const lookup = async (...sessions: Array<ReturnType<typeof session>>) => {
+		writeFileSync(listing, JSON.stringify({data: sessions}));
+		const prompts = await deps.prompts('main');
+		return prompts.read({permission: null, question: null});
+	};
+
+	const main = session('ses_main', ended);
+	expect(await lookup(main)).toEqual({kind: 'none'});
+	expect(
+		await lookup(session('ses_partner', ended + 60_000), main),
+	).toMatchObject({kind: 'unavailable'});
 });
 
 test("a configured OpenCode partner's prompts are read from the screen, since it has a server of its own", async () => {

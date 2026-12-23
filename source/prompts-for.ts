@@ -40,7 +40,7 @@ export function promptsFor(
 		case 'opencode': {
 			return endpoint.unreachable === null
 				? opencodePrompts({
-						service: opencodeService(endpoint.command),
+						service: opencodeService(endpoint),
 						cwd: endpoint.command.cwd,
 					})
 				: screenOnly(endpoint.unreachable);

@@ -27,9 +27,11 @@ import type {Checkout} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
 import {isAgyCommand, isCodexCommand} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
-import {agentEndpoint} from './agent-endpoint.ts';
+import {agentEndpoint, reportedTurn} from './agent-endpoint.ts';
 import {
 	findPartnerAgent,
+	heldPartners,
+	launchedPartnerProfile,
 	partnerAgentProfile,
 	partnerTranscript,
 	sharesOpencodeDirectory,
@@ -393,14 +395,21 @@ export async function defaultSuperviseDeps(
 	);
 	const {runtime} = backend;
 	const space = (key: string) => ({repo: repoName, key});
-	const agentCwd = async (key: string) => {
+	const agentFactsOf = async (key: string) => {
 		const lookup = await runtime.agentFacts(space(key));
-		return lookup.kind === 'agent' ? lookup.facts.cwd : null;
+		return lookup.kind === 'agent' ? lookup.facts : null;
 	};
 	const inbox = sessionInboxFromEnv(process.env);
 	const partnerOf = async (key: string) => {
 		const config = lastGood();
 		return config ? findPartnerAgent(config, key) : undefined;
+	};
+	const isHeldPartner = (config: PappardelleConfig | null, key: string) => {
+		const read = readStations({registry, spaceParents});
+		return (
+			read.kind === 'stations' &&
+			heldPartners(config, read.stations).includes(key)
+		);
 	};
 	// Partners and the sous-chef share the main checkout's transcript folder,
 	// so a partner's is found by the session its hook recorded.
@@ -423,9 +432,10 @@ export async function defaultSuperviseDeps(
 		});
 	};
 	const claudeTranscriptOf = async (key: string) => {
-		const transcript = (await partnerOf(key))
-			? await partnerTranscriptOf(key)
-			: await spaceTranscriptOf(key);
+		const transcript =
+			(await partnerOf(key)) || isHeldPartner(lastGood(), key)
+				? await partnerTranscriptOf(key)
+				: await spaceTranscriptOf(key);
 		if (transcript?.format !== 'claude') return null;
 		try {
 			return await Bun.file(transcript.file).text();
@@ -436,25 +446,26 @@ export async function defaultSuperviseDeps(
 	};
 	const profileOf = (config: PappardelleConfig, key: string) => {
 		const partner = findPartnerAgent(config, key);
-		return partner
-			? partnerAgentProfile(config, partner)
-			: getSpaceAgentProfile(config, key, spaceState.read(key));
+		if (partner) return partnerAgentProfile(config, partner);
+		const profile = getSpaceAgentProfile(config, key, spaceState.read(key));
+		return isHeldPartner(config, key)
+			? launchedPartnerProfile(profile)
+			: profile;
 	};
 	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
-	const besideOpencodePartner = (config: PappardelleConfig, key: string) => {
+	const besideOpencodePartner = (config: PappardelleConfig) => {
 		const read = readStations({registry, spaceParents});
 		if (read.kind === 'unreadable') {
 			log.warn(
 				"Main's session may be a partner's: the spaces could not be read",
 				read.error instanceof Error ? read.error : undefined,
 			);
-			return key === MAIN_WORKTREE_KEY;
+			return true;
 		}
 
 		return sharesOpencodeDirectory(
 			config,
 			read.stations,
-			key,
 			partner => spaceState.read(partner)?.agentProfile,
 		);
 	};
@@ -465,15 +476,21 @@ export async function defaultSuperviseDeps(
 		// nobody but Pappardelle, so its messages are typed into the thread shown.
 		const typedOnly =
 			isCodexCommand(profile.command) &&
-			findPartnerAgent(config, key) !== undefined;
+			(findPartnerAgent(config, key) !== undefined ||
+				isHeldPartner(config, key));
+		const isMain = key === MAIN_WORKTREE_KEY;
+		const facts = await agentFactsOf(key);
 		return agentEndpoint({
 			profile,
 			session: typedOnly
 				? undefined
 				: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
-			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? mainRoot,
-			sharesOpencodeDirectory: () => besideOpencodePartner(config, key),
+			cwd: facts?.cwd ?? (await worktreeOf(key)) ?? mainRoot,
+			sharesOpencodeDirectory: () => isMain && besideOpencodePartner(config),
+			// An attach partner, a removed one, one that moved to another CLI or an
+			// OpenCode the user ran by hand may have sessions beside main's.
+			turn: isMain ? reportedTurn(facts?.reported ?? null) : null,
 		});
 	};
 	const pendingCalls = fileCallsDao();
@@ -570,7 +587,7 @@ export async function defaultSuperviseDeps(
 				{
 					...request,
 					worktree: await worktreeOf(key),
-					cwd: request.cwd ?? (await agentCwd(key)),
+					cwd: request.cwd ?? (await agentFactsOf(key))?.cwd ?? null,
 					tempRoots: tempRoots(),
 				},
 				{

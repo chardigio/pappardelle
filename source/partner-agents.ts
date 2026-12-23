@@ -370,20 +370,16 @@ export function heldPartners(
 }
 
 /**
- * Whether `key` runs in the main checkout beside a partner launched on
- * OpenCode, whose service knows a session by its directory alone and could
- * take the partner's for `key`'s. A stopped partner counts: its session stays
- * the last viewed until main's next turn.
+ * Whether a partner launched on OpenCode, in `agents:` or held, has sessions
+ * in the main checkout beside main's.
  */
 export function sharesOpencodeDirectory(
 	config: PappardelleConfig,
 	stations: Stations,
-	key: string,
 	/** What Pappardelle last launched a partner on; an attach partner has none. */
 	lastLaunched: (partner: string) => LaunchedAgentProfile | undefined,
 ): boolean {
 	const held = heldPartners(config, stations);
-	if (key !== MAIN_WORKTREE_KEY && !held.includes(key)) return false;
 	const configured = listPartnerAgents(config)
 		.filter(agent => !agent.attach)
 		.map(agent => agent.name);
@@ -495,9 +491,6 @@ function partnerDir(repoName: string, name: string, home: string): string {
 /**
  * The agent profile a partner runs: its own, else the top-level one. An
  * attach partner is started elsewhere, so nothing records what it last ran.
- * OpenCode's shared service runs one MCP server for the main checkout, which
- * answers a partner there as the main space, so a launched partner's OpenCode
- * gets a server of its own.
  */
 export function partnerAgentProfile(
 	config: PappardelleConfig,
@@ -508,9 +501,18 @@ export function partnerAgentProfile(
 		config,
 		agent.agent_profile || resolveAgentProfileName(config),
 	);
-	return !agent.attach &&
-		isOpencodeCommand(profile.command) &&
-		!hasOwnOpencodeServer(profile)
+	return agent.attach ? profile : launchedPartnerProfile(profile);
+}
+
+/**
+ * `profile` as a partner is launched on it. OpenCode's shared service runs
+ * one MCP server for the main checkout, which answers a partner there as the
+ * main space, so a launched partner's OpenCode gets a server of its own.
+ */
+export function launchedPartnerProfile(
+	profile: ResolvedAgentProfile,
+): ResolvedAgentProfile {
+	return isOpencodeCommand(profile.command) && !hasOwnOpencodeServer(profile)
 		? {
 				...profile,
 				args: profile.args ? `--standalone ${profile.args}` : '--standalone',

@@ -9,6 +9,7 @@
 import {named} from '../agent-keys.ts';
 import {agentRuns} from '../agent-state.ts';
 import type {ProgramStatusDao} from '../program-status-monitor.ts';
+import {idsInTurn} from '../program-status.ts';
 import type {ResumePanes} from '../resume-panes.ts';
 import type {
 	AgentFacts,
@@ -83,6 +84,7 @@ export function agentFactsOf(
 					atShell: false,
 					generation: block.block_id,
 					updatedAt: picked.updatedAt,
+					sessionsInTurn: idsInTurn(records),
 				}
 			: null);
 	return {
@@ -146,6 +148,7 @@ export function rexRuntime(deps: {
 			atShell: snapshot.atShell,
 			generation: snapshot.pane.generation,
 			updatedAt: snapshot.updatedAt,
+			sessionsInTurn: idsInTurn(snapshot.records),
 		};
 	};
 
