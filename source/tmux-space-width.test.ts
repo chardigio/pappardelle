@@ -1,12 +1,11 @@
 // Per-space companion widths in a relayout, on an isolated tmux server.
-import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import fs from 'node:fs';
 import path from 'node:path';
 import {expect} from 'bun:test';
 import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	dropDraggedWidths,
 	rebuildLayout,
@@ -30,7 +29,7 @@ const paneWidth = async (
 tmuxTest(
 	'a space width applies while set, takes drags for its own space, and leaves the global drag override alone',
 	async () => {
-		const dir = fs.mkdtempSync(`${tmpdir()}/psw-`);
+		const dir = tempDir('psw-');
 		const socket = path.join(dir, 's');
 		const tmuxRun = tmuxRunnerOn(socket);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
@@ -41,8 +40,6 @@ tmuxTest(
 			try {
 				await exec('tmux', ['-S', socket, 'kill-server']);
 			} catch {}
-
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 
 		await run([

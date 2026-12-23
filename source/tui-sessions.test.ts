@@ -1,9 +1,9 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {syncTmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {
 	FAKE_CLI_PATH,
 	FAKE_SHA,
@@ -696,12 +696,11 @@ test('a standalone restart invokes the executable once and installed releases us
 tmuxTest(
 	'a pane counts as respawned only while another process runs in it',
 	() => {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-respawn-'));
+		const dir = tempDir('papp-respawn-');
 		const tmux = syncTmuxRunnerOn(path.join(dir, 'outer'));
 
 		teardown(() => {
 			tmux(['kill-server']);
-			fs.rmSync(dir, {recursive: true, force: true});
 		});
 		tmux(['-f', '/dev/null', 'new-session', '-d', '-s', 'fixture', 'sleep 60']);
 		const read = (format: string) => {

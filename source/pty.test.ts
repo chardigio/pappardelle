@@ -28,21 +28,24 @@ async function run(pty: Pty, argv: string[], input?: string) {
 		output += Buffer.from(chunk).toString();
 	});
 	reader.on('error', () => undefined);
-	const pid = spawnOnPty(pty, argv);
-	if (input !== undefined) {
-		await delay(300);
-		writeSync(pty.master, input);
-	}
+	try {
+		const pid = spawnOnPty(pty, argv);
+		if (input !== undefined) {
+			await delay(300);
+			writeSync(pty.master, input);
+		}
 
-	const status = await untilValue(
-		() => exitStatus(pid),
-		value => value !== undefined,
-		{what: 'the program to exit', frame: () => output, intervalMs: 50},
-	);
-	await delay(100);
-	reader.destroy();
-	closeSync(pty.slave);
-	return {output, status};
+		const status = await untilValue(
+			() => exitStatus(pid),
+			value => value !== undefined,
+			{what: 'the program to exit', frame: () => output, intervalMs: 50},
+		);
+		await delay(100);
+		return {output, status};
+	} finally {
+		reader.destroy();
+		closeSync(pty.slave);
+	}
 }
 
 test('a pty carries the pixel size it was opened with, and a resize', () => {

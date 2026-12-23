@@ -5,6 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
+import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import {until} from '../test/helpers/wait.ts';
@@ -312,6 +313,8 @@ touch "$IDOW_TEST_WORKSPACE/background-finished"`,
 	const exit = new Promise<void>(resolve => {
 		exited = resolve;
 	});
+	// A failed check leaves the released hook writing in the workspace.
+	teardown(async () => stopProcessesNaming(hook));
 	// A killed runner never reaches the finally that writes the release file,
 	// so the hook watches the runner instead of polling forever.
 	const result = fixture.run({
