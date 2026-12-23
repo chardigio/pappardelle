@@ -1464,7 +1464,7 @@ state_colors:
 		);
 		expect(error?.errors).toStrictEqual([
 			{
-				path: ['state_colors'],
+				path: ['state_colors', 'in progress'],
 				message:
 					'duplicate state name "in progress" (names are matched case-insensitively)',
 			},
@@ -1625,6 +1625,19 @@ test('a setting that does not fit an attach partner is labelled with the file th
 		}),
 	).toStrictEqual([
 		'~/.pappardelle/.pappardelle.yml: agents.bot.initialization_command: does not apply to an attach agent',
+	]);
+});
+
+test('a state name spelled twice in one file is labelled with it, though another file sets colors too', async () => {
+	expect(
+		await schemaErrors({
+			'home/.pappardelle.yml':
+				'state_colors:\n  In Progress: cyan\n  in progress: red\n',
+			'project/.pappardelle.yml': opusProfile,
+			'project/.pappardelle.local.yml': 'state_colors:\n  Done: green\n',
+		}),
+	).toStrictEqual([
+		'~/.pappardelle/.pappardelle.yml: state_colors."in progress": duplicate state name "in progress" (names are matched case-insensitively)',
 	]);
 });
 

@@ -1347,12 +1347,12 @@ function validateStateColors(value: unknown): ConfigError[] {
 		const normalized = normalizeStateName(name);
 		if (normalized.length === 0) {
 			errors.push(
-				configError(['state_colors'], 'state names must not be empty'),
+				configError(['state_colors', name], 'state names must not be empty'),
 			);
 		} else if (seen.has(normalized)) {
 			errors.push(
 				configError(
-					['state_colors'],
+					['state_colors', name],
 					`duplicate state name "${normalized}" (names are matched case-insensitively)`,
 				),
 			);

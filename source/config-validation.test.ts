@@ -2197,7 +2197,9 @@ test('validateConfig rejects an empty state name', () => {
 	};
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
-		error?.message.includes('state_colors: state names must not be empty'),
+		error?.message.includes(
+			'state_colors."   ": state names must not be empty',
+		),
 	).toBeTruthy();
 });
 
@@ -2210,7 +2212,7 @@ test('validateConfig rejects state names that differ only in case', () => {
 	const error = thrownBy(() => validateConfig(raw), ConfigValidationError);
 	expect(
 		error?.message.includes(
-			'state_colors: duplicate state name "in progress" (names are matched case-insensitively)',
+			'state_colors."in progress": duplicate state name "in progress" (names are matched case-insensitively)',
 		),
 	).toBeTruthy();
 });

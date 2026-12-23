@@ -437,9 +437,7 @@ See https://github.com/chardigio/pappardelle for the configuration schema.
 ```
 Invalid .pappardelle.yml configuration:
   - profiles.stardust-jams.vars.BUNDLE_ID: must be a string
-  - profiles.backend.commands[0].run: must be a string
-
-Please fix the configuration and try again.
+  - profiles.backend.commands[0].run: required string field
 ```
 
 The headline names the broken file: `~/.pappardelle/.pappardelle.yml`, `.pappardelle.yml` or `.pappardelle.local.yml`. When the errors come from several files, or one that no single file explains, it reads `Invalid Pappardelle configuration:` and each error names its file where there is one, as in `.pappardelle.local.yml: agent_profiles.opus.model: must be a string`.
