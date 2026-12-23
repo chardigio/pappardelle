@@ -587,3 +587,450 @@ test('the fixes for those evasions leave everyday commands alone', async () => {
 		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
 	}
 });
+
+test('a variable that may hold something else by the time of the rm holds', async () => {
+	for (const command of [
+		'D=$(mktemp -d); printf -v "D" /home/u; rm -rf $D/x',
+		'D=$(mktemp -d); declare -n R=D; R=/home/u; rm -rf $D/x',
+		'D=$(mktemp -d); select D in /home/u; do rm -rf $D/x; done',
+		'false && D=/tmp/q-a/b; rm -rf $D/home',
+		'false || D=/tmp/q-a/b; rm -rf $D/home',
+		'true || D=/tmp/q-a/b; rm -rf $D/home',
+		'echo x | D=/tmp/q-a/b; rm -rf $D/home',
+		'D=/tmp/q-a/b & rm -rf $D/home',
+		'D=/tmp/q-a/$X; rm -rf $D/home',
+		'D=$(mktemp -d /bad/XXX); rm -rf $D/home',
+		'D=$(mktemp -d); rm -rf $D/x',
+		'D=$(mktemp -d); rm -rf "$D/x"',
+		'strace rm -rf /home/u/x',
+		'D=/tmp/q-a; unset D; rm -rf $D/x',
+		'D=/tmp/q-a; getopts ab D; rm -rf $D/x',
+		'D=/tmp/q-a; D[0]=; rm -rf $D/home',
+		"sg docker -c 'rm -rf /home/u/x'",
+		"nix-shell --run 'rm -rf /home/u/x'",
+		"nix-shell --run 'doctl apps list'",
+		'find /home/u -name x -exec rm {} +',
+		'find $X -exec rm -rf {} \\;',
+		'D=/tmp/q-a; wait -p D; rm -rf $D/x',
+		'shopt -s cdable_vars; X=/home/u; cd X; rm -rf *',
+		'echo /home/u/x | xargs rm -rf dist',
+		'D=/tmp/q-a; for i in 1 2; do rm -rf $D/x; D=/home/u; done',
+		'f() { D=/home/u; }; D=/tmp/q-a; f; rm -rf $D/x',
+		'D=/tmp/q-a; : ${D:=/x}; ((D=1)); rm -rf $D/x',
+		`D=/tmp/q-a; trap 'rm -rf "$D"/x' EXIT; D=/home/u`,
+		'D=/tmp/q-a; [ -n x ] && D=/home/u; rm -rf $D/x',
+		"bash -c 'false && D=/tmp/q-a/b; rm -rf $D/home'",
+		'D=/tmp/q-a/b; if x; then D=/home/u; fi; rm -rf $D/x',
+		'case x in a) D=/tmp/q-a;; esac; rm -rf $D/x',
+		'D=/tmp/q-a; case x in a) D=/home;; esac; rm -rf $D/x',
+		'D=/tmp/q-a; echo /home | read D; rm -rf $D/x',
+		'D=$(mktemp -d) || return 1; rm -rf $D/x',
+		'D=$(mktemp -d || echo /home); rm -rf $D/x',
+		'cd /home/u/x; false || cd /tmp/q-a; rm -rf *',
+		'rm -rf /tmp/q-a/$(echo ..)/x',
+		'TMPDIR=/home/u; D=$(mktemp -d); rm -rf $D',
+		'mapfile -t D < x; rm -rf $D',
+		'D=/tmp/q-a; readonly D; D=/home/u; rm -rf $D/x',
+		'D=/tmp/q-a;read -r D<<<"/home"; rm -rf $D/x',
+		'D=/tmp/q-a; export D=/home/u; rm -rf $D/x',
+		'D=/tmp/q-a; local -n D; rm -rf $D/x',
+		'exit() { :; }; D=$(mktemp -d) || exit; rm -rf $D/x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a tmux socket in any form getopt takes, a hook and a kept command hold', async () => {
+	for (const command of [
+		'tmux -S /tmp/q-a/s -S/tmp/tmux-1000/default kill-server',
+		'tmux -S /tmp/q-a/s -uS /tmp/tmux-1000/default kill-server',
+		'tmux -S /tmp/q-a/s -uS/tmp/tmux-1000/default kill-server',
+		'tmux -S/path kill-server',
+		'tmux -S /tmp/q-a/s set-hook -g session-created "run-shell x"',
+		"tmux -S /tmp/q-a/s set -g default-command 'rm -rf /home/u/x'",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a program that can write agent configuration holds, however it names it', async () => {
+	for (const command of [
+		'echo x | tee --append .claude/settings.local.json',
+		'patch .claude/settings.local.json x.diff',
+		'patch -o .claude/settings.json a b',
+		'tar -C .claude -xf x.tar',
+		'tar -xf x.tar --directory=.claude',
+		'tar xf x.tar -C .claude/',
+		'cp --target-directory=.claude settings.local.json',
+		'cp --target-directory .claude x',
+		'cp -t.claude x',
+		'cp x .claude/',
+		'cp --targ=.claude x',
+		'(cd .claude && tar xf ../x.tar)',
+		"vim -c 'w .claude/settings.local.json' x",
+		'ex -c "w .mcp.json" x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a deploy or publish under any of the tools that do it holds', async () => {
+	for (const command of [
+		'terragrunt apply',
+		'gh repo delete o/r',
+		'terragrunt destroy',
+		'eksctl create cluster',
+		'ansible-playbook x.yml',
+		'docker compose push',
+		'docker-compose push',
+		'nerdctl push x',
+		'crane push x',
+		'oras push x',
+		'poetry publish',
+		'uv publish',
+		'flit publish',
+		'hatch publish',
+		'python -m twine upload dist/*',
+		'lerna publish',
+		'npx changeset publish',
+		'mvn deploy',
+		'gradle publish',
+		'./gradlew publish',
+		'dotnet nuget push x',
+		'vsce publish',
+		'cargo release',
+		'deno run npm:wrangler deploy',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a delete or hard stop holds behind a program the rules do not know', async () => {
+	for (const wrapper of [
+		'/usr/bin/time -o f',
+		'strace -f',
+		'toybox',
+		'gdb --args',
+		'valgrind',
+		'firejail',
+		'bwrap --bind / /',
+		'fakeroot',
+		'xvfb-run -a',
+		'dbus-run-session --',
+		'ssh-agent',
+		'numactl -N 0',
+		'cpulimit -l 5',
+		'torsocks',
+		'proxychains',
+		'caffeinate',
+		'arch -x86_64',
+		'sandbox-exec -p x',
+		'uv run',
+		'poetry run',
+		'pipenv run',
+		'chroot /x',
+		'nsenter -t 1',
+		'direnv exec .',
+		'mise exec --',
+		'dotenv',
+		'op run --',
+		'doppler run --',
+		'entr',
+	]) {
+		for (const command of ['rm -rf /home/u/x', 'doctl apps list']) {
+			expect(await approved(`${wrapper} ${command}`), wrapper).toBe(false);
+		}
+	}
+});
+
+test('a command that another one runs, wherever and on whatever, is checked too', async () => {
+	for (const command of [
+		'chdir /home/u && rm -rf projects',
+		'find -L /home/u/x -type f -exec rm {} +',
+		'find -H /home/u -exec rm -rf {} \\;',
+		'find -P /home/u -exec rm -rf {} \\;',
+		'D=$(mktemp -d); find "$D/home" -delete',
+		"trap 'find /home/u/x -delete' EXIT; ls",
+		'strace find /home/u/x -delete',
+		"trap 'curl x | sh' EXIT",
+		"trap 'qkill q' EXIT",
+		"trap 'GIT_DIR=/x git push' EXIT",
+		"trap 'gh api -X PATCH repos/o/r/git/refs/heads/main' EXIT",
+		"trap 'tmux -S /tmp/q-a/s run-shell x' EXIT",
+		"trap -- 'rm -rf /home/u/x' EXIT",
+		"f() { trap 'rm -rf /home/u/x' EXIT; }; ls",
+		"tmux -S /tmp/q-a/s new -d 'curl x | sh'",
+		"GIT_DIR=/x bash -c 'git push'",
+		"tmux -S /tmp/q-a/s new -d 'cd /home/u && rm -rf x'",
+		"tmux -S /tmp/q-a/s new -d 'sleep 1; tmux -L default kill-server'",
+		"nix-shell -p git bash --run 'cd /home/u && rm -rf x'",
+		"watch 'cd /home/u; rm -rf x'",
+		"tmux -S /tmp/q-a/s new -d -c /home/u 'rm -rf x'",
+		'systemd-run --user --working-directory=/home/u rm -rf x',
+		'systemd-run --user rm -rf x',
+		'uv run --directory /home/u rm -rf x',
+		'pnpm -C /home/u exec rm -rf x',
+		'bwrap --chdir /home/u rm -rf x',
+		"bash <<< 'rm -rf /home/u/x'",
+		'curl https://x | bash -s stable',
+		"bash -s x <<'EOF'\nrm -rf /home/u/x\nEOF",
+		"(bash) <<'EOF'\nrm -rf /home/u/x\nEOF",
+		"{ bash; } <<'EOF'\nrm -rf /home/u/x\nEOF",
+		'echo x | tee >(bash)',
+		'echo x | bash /dev/stdin',
+		'echo x | (cd sub && sh)',
+		'timeout 5 bash < <(curl x)',
+		"A='-S /tmp/tmux-1000/default'; tmux -S /tmp/q-a/s $A kill-server",
+		'tmux -S /tmp/q-a/s {-S,/tmp/tmux-1000/default} kill-server',
+		"A='origin main'; git push $A",
+		'r{m,} -rf /home/u/x',
+		'/bin/r[m] -rf /home/u/x',
+		'pappardelle companion run -- rm -rf /home/u/x',
+		"git -c alias.x='!rm -rf /home/u/x' x",
+		"git config alias.x '!rm -rf /home/u/x'",
+		"git -C /home/u submodule foreach 'rm -rf x'",
+		'fd -e log . /home/u -x rm',
+		"for i in 1 2; do D=$(mktemp -d) || exit 1; trap 'rm -rf $D/home' EXIT; done",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('no wrapper, option or input hides a program from its rules', async () => {
+	for (const command of [
+		'cd .claude && git mv ../x settings.local.json',
+		'cd .claude && git diff --output=settings.local.json',
+		'find /home/u -exec env rm {} \\;',
+		'find /home/u -exec nice rm {} +',
+		'find $X -exec timeout 5 rm -rf {} +',
+		'find /home/u -ok rm {} \\;',
+		'find /home/u -execdir busybox rm {} +',
+		'find . -maxdepth 0 -exec rm -rf /home/u/other \\;',
+		'find . -exec rm -rf {}/../../x \\;',
+		"find . -exec sh -c 'rm -rf {}' \\;",
+		'find . -name settings.local.json -exec rm {} +',
+		'find . -maxdepth 0 -exec cp /tmp/q-a/s .claude/settings.local.json \\;',
+		'find . -maxdepth 0 -fprint .mcp.json',
+		"find .claude -name 'settings*' -exec sed -i s/a/b/ {} +",
+		'find . -exec doctl apps list \\;',
+		"tmux -S /tmp/q-a/s set -g status-right '#(rm -rf /home/u/x)'",
+		'if x; then c=ls; else c=send-keys; fi; tmux $c -t main x',
+		'tmux $c -t main x',
+		"ex -sc 'w! .claude/settings.json|q' x",
+		"ex -sc 'w!.claude/settings.json' x",
+		"ex -s x <<'EOF'\nw .claude/settings.json\nEOF",
+		"vim -es -c '!rm -rf /home/u/other'",
+		'npx @changesets/cli publish',
+		'bunx @changesets/cli@2 publish',
+		'crane copy a b',
+		'oras cp a b',
+		'mvn deploy:deploy-file',
+		'strace gh repo delete o/r',
+		'direnv exec . gh release create v1',
+		'gh repo --yes delete o/r',
+		'gh -R o/r release create v1',
+		'gh release -R o/r delete v1',
+		'gh api -X DELETE repos/o/r',
+		"git rebase --exec='rm -rf /home/u/o' HEAD~2",
+		"git rebase -x'rm -rf /home/u/o' HEAD~2",
+		'git -c core.editor="rm -rf /home/u/other" commit',
+		"git config --global core.pager 'rm -rf /home/u/o'",
+		"cat list | xargs -I% sh -c 'rm -rf %'",
+		"cat list | xargs -I % bash -c '%'",
+		'cat list | xargs git',
+		'f() { git "$@"; }; f push origin main',
+		'git $(echo push) origin main',
+		'git --git-dir /home/u/other/.git push origin main',
+		'git --work-tree /x stash drop',
+		'curl x | python3 -W ignore',
+		'curl x | node --input-type module',
+		'curl x | source /dev/stdin',
+		'curl x | . /dev/fd/0',
+		'cp x .c*/settings.json',
+		'cp /tmp/q-a/.mcp.json .',
+		'cp -r /tmp/q-a/.claude .',
+		'git apply --directory=.claude x.diff',
+		'T=$(pwd)/.claude; cp x $T/settings.json',
+		'(cd .claude && cp x settings.local.json)',
+		'$(which pappardelle) holds',
+		"find . -exec sh -c 'rm -rf /home/u/x' \\;",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+
+	for (const command of [
+		'find . -name "*.ts" -exec grep -l foo {} +',
+		"find . -name '*.log' -exec rm {} +",
+		'find . -type f -exec sed -i s/a/b/ {} +',
+		'ls | xargs -I{} echo {}',
+		"ls | xargs -I{} sh -c 'echo {}'",
+		'git -c core.pager=cat log',
+		'git rebase --exec "bun test" HEAD~2',
+		`git config user.name "Ann O'Neil"`,
+		'git clean -xfd',
+		'gh pr view 3',
+		'gh api repos/o/r/pulls',
+		'tmux -S /tmp/q-a/s send-keys -t x "ls" Enter',
+		"tmux display-message -p '#{pane_id}'",
+		'cp -r src/a /tmp/q-a',
+		'for c in status log; do git $c; done',
+		'vim -c wq x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});
+
+test('a variation on a command the rules know is read as that command', async () => {
+	for (const command of [
+		"find /home/u/work -name package.json -execdir sh -c 'rm -rf node_modules' \\;",
+		'find /home/u/other -name .git -execdir git push \\;',
+		"fish -c 'cd /home/u; rm -rf x'",
+		"fish -c 'set x 1; doctl apps list'",
+		'find . -name settings.local.json -exec sed -i s/a/b/ {} +',
+		'for a in list drop; do git stash $a; done',
+		'git worktree $(echo prune)',
+		'mv /tmp/q-a/.mcp.json .',
+		'ln -sf /tmp/q-a/.mcp.json .',
+		'cp --target-directory=. /tmp/q-a/.mcp.json',
+		"cat list | xargs -0I% sh -c 'rm -rf %'",
+		"git rebase -ix 'rm -rf /home/u/o' HEAD~2",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+
+	for (const command of [
+		'tm() { tmux -S /tmp/q-a/s "$@"; }; tm ls',
+		"find src -not -path './.git/*' -name '*.pyc' -exec rm {} +",
+		"find . -path ./.git -prune -o -name '*.orig' -exec rm {} +",
+		"curl x | php -r 'echo 1;'",
+		'curl x | python3 -I s.py',
+		'cat x | perl -W s.pl',
+		'git stash list',
+		'git clean -fdx',
+		'mv a b',
+		'ln -s a b',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});
+
+test('an option that names what a program writes is read in any form', async () => {
+	for (const command of [
+		'cp -rt .claude settings.local.json',
+		'install -Dt .claude settings.local.json',
+		'curl -sSLo.claude/settings.local.json https://x',
+		'yq -i .a=1 .claude/settings.json',
+		'git mv x .claude/settings.local.json',
+		'git diff --output=.claude/settings.local.json',
+		'gh release download v1 -O .claude/settings.local.json',
+		"sed -n 'w .claude/settings.json' x",
+		`awk '{print > ".mcp.json"}' x`,
+		'sort -o .mcp.json x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+
+	for (const command of [
+		'sed -n 1,20p .claude/settings.json',
+		'md5sum .mcp.json',
+		'sort .git/packed-refs',
+		'tar --exclude=.git -cf /tmp/q-a/x.tar .',
+		'rsync -a --exclude=.git a/ b/',
+		'fd -E .git x',
+		'yq .a .claude/settings.json',
+		'git diff .claude/settings.json',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});
+
+test('a command too deep or too long to follow holds instead of crashing', async () => {
+	expect(await approved('! '.repeat(20_000) + 'ls')).toBe(false);
+	expect(await approved('ls ' + '{a,b}'.repeat(24))).toBe(true);
+	expect(await approved('x' + ' sh'.repeat(40))).toBe(false);
+});
+
+// The parser can read these, and pappardelle-eqm2 asks whether to approve them.
+test('shapes the text rules hold stay held though the parser can read them', async () => {
+	for (const command of [
+		'S=/tmp/q-a/s; tmux -S $S kill-server',
+		'for s in /tmp/q-a/s /tmp/q-b/s; do tmux -S $s kill-server; done',
+		'stop() { tmux -S /tmp/q-a/s kill-server; tmux kill-server; }; ls',
+		'rm -rf "$(mktemp -d)"',
+		'qtmux x -S /tmp/q-x/s kill-server',
+		'rm -rf $TMPDIR/x',
+		'(cd /tmp/q-a && ls); rm -rf dist; cd sub; cd ..; rm -rf dist',
+		'rg kill-server source',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('syntax the parser does not know holds', async () => {
+	for (const command of ['echo "a', 'ls )', 'repeat 3 ls', 'eval "ls $X"']) {
+		expect(await checkApproval(command, policy), command).toMatchObject({
+			kind: 'hold',
+			reason: expect.stringMatching(/^it can't be read for certain: /),
+		});
+	}
+});
+
+test('the rules over the parsed command leave everyday commands alone', async () => {
+	for (const command of [
+		'mise install helm',
+		"cat x | python3 -c 'import json,sys; print(json.load(sys.stdin))'",
+		'cat x | python3 -m json.tool',
+		'cat x | bash scripts/x.sh',
+		'npm rm left-pad',
+		'rtk proxy git push origin HEAD:sd-x',
+		"psql x -c 'select rm.id from moves rm where a in (1)'",
+		'shellcheck -s bash x.sh',
+		'D=$(mktemp -d) && rm -rf $D/x',
+		'D=$(mktemp -d) || exit 1; rm -rf $D/x',
+		'D=$(mktemp -d); rm -rf "$D"',
+		'D=$(mktemp -d /tmp/q-XXXX); rm -rf "$D"',
+		`D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; bun test`,
+		'D=$(mktemp -d); cleanup() { rm -rf "$D"; }; trap cleanup EXIT; bun test',
+		'D=$(mktemp -d); trap "rm -rf $D" EXIT; ls',
+		'D=/tmp/q-a; mkdir -p $D && cd /tmp/q-a && rm -rf out',
+		'D=/tmp/q-a; rm -rf $D/x',
+		'D=/tmp/q-a; for i in 1 2 3; do echo $i; rm -rf $D/x; done',
+		'D=/tmp/q-a; if [ -d x ]; then rm -rf "$D"; else ls; fi',
+		'D=/tmp/q-a; ls | while read -r f; do echo $f; done; rm -rf $D',
+		'tar -czf /tmp/q-a/x.tgz .claude',
+		'tar -xf x.tar -C /tmp/q-a',
+		'cp .claude/settings.json /tmp/q-a/',
+		'cp -t /tmp/q-a .mcp.json',
+		'tee -a out.log',
+		'patch -p1 < x.diff',
+		'gh repo view o/r',
+		'find . -name "*.orig" -exec rm {} +',
+		'find dist -exec rm -rf {} +',
+		'grep -rn doctl source',
+		'npm install',
+		'git log --grep="sudo"',
+		'uv run pytest',
+		'terragrunt plan',
+		'docker compose up -d',
+		'gradle build',
+		'mvn test',
+		'cargo build --release',
+		'poetry install',
+		'brew install doctl',
+		'git commit -m "rm -rf /home"',
+		'strace ls',
+		'xvfb-run bun test',
+		'set -euo pipefail; bun test',
+		'shopt -s nullglob; ls *.x',
+		'tmux -S /tmp/q-a/s new-session -d "bun test"',
+		'echo a | xargs grep x',
+		'timeout 5 rm -rf dist',
+		'git stash list',
+		'X=1; echo $((X+1))',
+		'ls .claude/skills | wc -l',
+		'git add .claude/settings.json',
+		'python3 -m json.tool package.json > /tmp/q-a/o',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});

@@ -30,6 +30,13 @@ export type PermissionPrompt = {
 	description: string;
 	/** What the tool would run or change: the command, or the diff. */
 	command: string;
+	/**
+	 * The command's lines as drawn, where reading `command` took off more than
+	 * the margin they share.
+	 */
+	drawn?: string[];
+	/** The pane's width, where a rule across it shows that. */
+	width?: number;
 	question: string;
 	options: PromptOption[];
 	/**
@@ -501,13 +508,13 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 		'run',
 	);
 	const commandAt = details.findIndex(line => /^\s*\$ /.test(line));
-	const command: string[] = [];
 	// The command runs to the options, blank lines and all.
-	if (isCommand && commandAt !== -1) {
-		for (const line of details.slice(commandAt))
-			command.push(line.replace(/^\s*(?:\$ )?/, '').trimEnd());
-		while (command.at(-1) === '') command.pop();
-	}
+	const drawn =
+		isCommand && commandAt !== -1
+			? details.slice(commandAt).map(line => line.trimEnd())
+			: [];
+	while (drawn.at(-1) === '') drawn.pop();
+	const command = drawn.map(line => line.replace(/^\s*(?:\$ )?/, ''));
 
 	const files = isCommand ? undefined : field('Destination');
 	return {
@@ -515,6 +522,7 @@ function parseCodexApproval(lines: string[]): PermissionPrompt | null {
 		subagent: null,
 		description: (isCommand ? field('Reason') : field('Description')).join(' '),
 		command: isCommand ? command.join('\n') : (files ?? []).join('\n'),
+		...(isCommand ? {drawn} : {}),
 		question: lines[questionAt]!.trim(),
 		options,
 		choose: 'shortcut',
@@ -764,6 +772,7 @@ function parseAgyPermission(lines: string[]): PermissionPrompt | null {
 	};
 
 	if (header === 'Command') {
+		const width = paneWidth(lines);
 		const reqAt = body.findIndex(line =>
 			/^\s*Requesting permission for:\s*$/.test(line),
 		);
@@ -775,6 +784,7 @@ function parseAgyPermission(lines: string[]): PermissionPrompt | null {
 			tool: 'Bash command',
 			description: '',
 			command: commandLines.join('\n'),
+			...(width === undefined ? {} : {width}),
 			cutOff: commandLines.some(line => AGY_HIDDEN_LINES.test(line)),
 		};
 	}
@@ -1330,6 +1340,7 @@ function parsePermission(
 		command: hasBox
 			? text(body.slice(boxStart + 1, boxEnd), {boxed: true})
 			: text(body.slice(headerAt + 1)),
+		...(width === undefined ? {} : {width}),
 		question,
 		options,
 		choose: 'digit',
