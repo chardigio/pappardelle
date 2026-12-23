@@ -16,6 +16,7 @@ set -euo pipefail
 CDPATH=''
 
 private_prefix=/tmp/pt-
+guard_root=/tmp/pappardelle-test-tmux-$(id -u)
 
 if [[ ${1:-} == --finish ]]; then
 	refusals=${2:-}
@@ -46,8 +47,8 @@ if [[ ${1:-} == --finish ]]; then
 	# socket to reach it by.
 	while IFS= read -r socket; do
 		if ! pids=$(tmux -S "$socket" list-panes -a -F '#{pane_pid}' 2>/dev/null); then
-			# A stale socket, or a tmux that can't run here (a version manager's
-			# shim fails under a throwaway HOME). A live server holds its socket.
+			# A stale socket, or a server this tmux can't talk to. A live server
+			# holds its socket.
 			server=$(lsof -t -- "$socket" 2>/dev/null || true)
 			[[ -n $server ]] || continue
 			panes=''
@@ -80,7 +81,7 @@ if [[ ${1:-} == --finish ]]; then
 	# refusals would also have reached the user's tmux.
 	shared=''
 	if [[ -n ${PAPPARDELLE_TEST_TMUX_GUARD:-} && -n ${PAPPARDELLE_TEST_TMUX_SHARED_START:-} ]]; then
-		shared=$(tail -c "+$((PAPPARDELLE_TEST_TMUX_SHARED_START + 1))" -- "$PAPPARDELLE_TEST_TMUX_GUARD/refusals.log" 2>/dev/null || true)
+		shared=$(tail -c "+$((PAPPARDELLE_TEST_TMUX_SHARED_START + 1))" -- "$guard_root/refusals.log" 2>/dev/null || true)
 	fi
 	if [[ -s $refusals || -n $shared ]]; then
 		echo "The test tmux guard refused tmux calls against the live tmux directory. Give each test its own TMUX_TMPDIR or a -S socket:"
@@ -92,17 +93,45 @@ if [[ ${1:-} == --finish ]]; then
 	exit "$status"
 fi
 
-guard_home=/tmp/pappardelle-test-tmux-$(id -u)
-wrapper=$guard_home/bin/tmux
+# Prints the directory of the guard whose wrapper this tmux is, if it is one.
+guard_of() {
+	local wrapper
+	for wrapper in "$guard_root"/*/bin/tmux; do
+		if [[ $1 -ef $wrapper ]]; then
+			printf '%s' "${wrapper%/bin/tmux}"
+			return
+		fi
+	done
+	return 1
+}
 
+# Whether this tmux runs without the caller's HOME, XDG directories and PATH.
+# A version manager's shim finds its config through them, so under a test's
+# throwaway HOME it fails, or runs the next tmux on PATH: the guard itself.
+runs_alone() {
+	env -i HOME=/nonexistent PATH=/nonexistent PAPPARDELLE_TEST_TMUX_REFUSALS=/dev/null "$1" -V >/dev/null 2>&1
+}
+
+outer_guard=''
+shims=''
 real_tmux=''
 while IFS= read -r candidate; do
-	if [[ ! $candidate -ef $wrapper ]]; then
-		real_tmux=$candidate
+	if outer_guard=$(guard_of "$candidate"); then
 		break
 	fi
+	if [[ -z $real_tmux ]]; then
+		if runs_alone "$candidate"; then
+			real_tmux=$candidate
+		else
+			shims="$shims $candidate"
+		fi
+	fi
 done < <(type -ap tmux)
-[[ -n $real_tmux ]] || exit 0
+if [[ -z $outer_guard && -z $real_tmux ]]; then
+	[[ -n $shims ]] || exit 0
+	echo "No tmux on PATH runs without your HOME, as the tests need:$shims. Put a tmux binary on PATH, not a version manager's shim" >&2
+	exit 1
+fi
 
 quote() {
 	printf "'%s'" "${1//\'/\'\\\'\'}"
@@ -110,25 +139,33 @@ quote() {
 
 # A run started under another run (a test that runs a test script) keeps the
 # outer run's wrapper, whose live tmux directory is the user's, not the outer
-# run's private one. Such a run has the wrapper somewhere on PATH or one of
-# those private directories as its TMUX_TMPDIR.
+# run's private one. Such a run has the wrapper somewhere on PATH, or one of
+# those private directories as its TMUX_TMPDIR and the guard in its environment.
 base=$(cd -P -- "${TMUX_TMPDIR:-/tmp}" 2>/dev/null && pwd -P) || base=$(cd -P /tmp && pwd -P)
 # pwd -P keeps a leading //, which tmux resolves as /.
 case $base in //*) base=/${base#//} ;; esac
-nested=''
-while IFS= read -r candidate; do
-	[[ ! $candidate -ef $wrapper ]] || nested=1
-done < <(type -ap tmux)
-[[ $base != "$private_prefix"* && $base != /private"$private_prefix"* ]] || nested=1
+nested=$outer_guard
+if [[ -z $nested && ($base == "$private_prefix"* || $base == /private"$private_prefix"*) ]]; then
+	nested=1
+	outer_guard=${PAPPARDELLE_TEST_TMUX_GUARD:-}
+fi
+
+# The wrapper has a directory for each tmux and version of these scripts, so a
+# run never changes the one another run is using. Every run shares the list of
+# live directories and the log.
+helpers=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+version=$({ echo "$real_tmux" && cat -- "$helpers"/tmux-guard{,-env}.sh; } | cksum)
+guard_home=${outer_guard:-$guard_root/${version%% *}}
+wrapper=$guard_home/bin/tmux
 if [[ -n $nested && ! -x $wrapper ]]; then
 	echo "TMUX_TMPDIR=${TMUX_TMPDIR:-} is a test run's private directory, but there is no tmux guard at $wrapper to keep this run in it; unset TMUX_TMPDIR" >&2
 	exit 1
 fi
 if [[ -z $nested ]]; then
-	mkdir -m 700 "$guard_home" 2>/dev/null || true
+	mkdir -m 700 "$guard_root" 2>/dev/null || true
 	# Anyone can create a directory in /tmp, and this one holds code tests run.
-	if [[ -L $guard_home || ! -O $guard_home ]]; then
-		echo "$guard_home is a symlink or belongs to another user; remove it" >&2
+	if [[ -L $guard_root || ! -O $guard_root ]]; then
+		echo "$guard_root is a symlink or belongs to another user; remove it" >&2
 		exit 1
 	fi
 	mkdir -p "$guard_home/bin"
@@ -136,22 +173,24 @@ if [[ -z $nested ]]; then
 	# the guard refuse too much, which fails loudly, rather than stop guarding
 	# the directory an earlier run found.
 	live=$base/tmux-$(id -u)
-	grep -qxF -- "$live" "$guard_home/live-dirs" 2>/dev/null || echo "$live" >>"$guard_home/live-dirs"
-	# Never removed, and kept apart from the checkout: a server or daemon a
-	# test started can outlive the run and its worktree and still call tmux.
-	next=$(mktemp "$guard_home/.guard.XXXXXX")
-	cp -- "$(dirname -- "${BASH_SOURCE[0]}")/tmux-guard.sh" "$next"
-	mv -f -- "$next" "$guard_home/tmux-guard.sh"
-	next=$(mktemp "$guard_home/bin/.tmux.XXXXXX")
-	{
-		echo '#!/bin/sh'
-		echo "guard_real_tmux=$(quote "$real_tmux")"
-		echo "guard_live_dirs=$(quote "$guard_home/live-dirs")"
-		echo "guard_shared_log=$(quote "$guard_home/refusals.log")"
-		echo ". $(quote "$guard_home/tmux-guard.sh")"
-	} >"$next"
-	chmod 755 "$next"
-	mv -f "$next" "$wrapper"
+	grep -qxF -- "$live" "$guard_root/live-dirs" 2>/dev/null || echo "$live" >>"$guard_root/live-dirs"
+	if [[ ! -x $wrapper || ! -f $guard_home/tmux-guard.sh ]]; then
+		# Never removed, and kept apart from the checkout: a server or daemon a
+		# test started can outlive the run and its worktree and still call tmux.
+		next=$(mktemp "$guard_home/.guard.XXXXXX")
+		cp -- "$helpers/tmux-guard.sh" "$next"
+		mv -f -- "$next" "$guard_home/tmux-guard.sh"
+		next=$(mktemp "$guard_home/bin/.tmux.XXXXXX")
+		{
+			echo '#!/bin/sh'
+			echo "guard_real_tmux=$(quote "$real_tmux")"
+			echo "guard_live_dirs=$(quote "$guard_root/live-dirs")"
+			echo "guard_shared_log=$(quote "$guard_root/refusals.log")"
+			echo ". $(quote "$guard_home/tmux-guard.sh")"
+		} >"$next"
+		chmod 755 "$next"
+		mv -f "$next" "$wrapper"
+	fi
 fi
 
 private=$(mktemp -d "${private_prefix}XXXXXX")
@@ -160,6 +199,6 @@ echo "export TMUX_TMPDIR=$(quote "$private")"
 echo "export PAPPARDELLE_TEST_TMUX_GUARD=$(quote "$guard_home")"
 echo "export PAPPARDELLE_TEST_TMUX_REFUSALS=$(quote "$private/refusals.log")"
 shared_start=0
-[[ ! -f $guard_home/refusals.log ]] || shared_start=$(wc -c <"$guard_home/refusals.log" | tr -d ' ')
+[[ ! -f $guard_root/refusals.log ]] || shared_start=$(wc -c <"$guard_root/refusals.log" | tr -d ' ')
 echo "export PAPPARDELLE_TEST_TMUX_SHARED_START=$(quote "$shared_start")"
 echo 'unset TMUX TMUX_PANE'
