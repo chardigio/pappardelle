@@ -4798,6 +4798,8 @@ export async function ensureAgentSession(
 
 	const {launch} = prepared;
 	// Native agents report at startup, before an ungated monitor could attach.
+	// The pane waits only while its session names the gate, so `respawn-pane`,
+	// which runs the same command again, doesn't wait for a signal long sent.
 	const gate = `pappardelle-status-${crypto.randomUUID()}`;
 	const resume = await spaces.resumePanes.prepare(
 		identity,
@@ -4818,9 +4820,10 @@ export async function ensureAgentSession(
 					...envFlags(launch.env),
 					'/bin/sh',
 					'-c',
-					'tmux "$1" "$2" wait-for "$3"; shift 3; exec "$@"',
+					'tmux "$1" "$2" if-shell -F -t "$TMUX_PANE" "$3" "wait-for $4"; shift 4; exec "$@"',
 					'sh',
 					...innerTmuxArgs([], spaces.innerSocket),
+					`#{==:#{${STARTUP_GATE_OPTION}},${gate}}`,
 					gate,
 					...launchArgv(launch, launchFiles(resume)),
 					';',
