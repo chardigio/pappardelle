@@ -69,12 +69,12 @@ async function registerInCodex(
 
 	try {
 		if (updated === undefined)
-			throw new Error('its entry is written in a way Pappardelle cannot edit');
+			throw new Error('Pappardelle cannot edit it in place');
 		if (updated !== config) await deps.writeFile(file, updated);
 		return 'registered';
 	} catch (error) {
 		deps.print(
-			`Could not change how Codex starts ${MCP_SERVER} without losing your settings for it (${error instanceof Error ? error.message : String(error)}); in ${file}, set its command to ${JSON.stringify(deps.serverCommand)} and its args to ${JSON.stringify(args)} by hand.`,
+			`Left ${MCP_SERVER} in ${file} as it is, since changing it could lose your settings for it (${error instanceof Error ? error.message : String(error)}). Check by hand that it has command = ${JSON.stringify(deps.serverCommand)}, args = ${JSON.stringify(args)} and no url.`,
 		);
 		return 'failed';
 	}
