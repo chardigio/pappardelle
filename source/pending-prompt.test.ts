@@ -600,6 +600,10 @@ test('a break the pane could have made is read as a break, a space and nothing',
 		'git push origin sd-x\nls',
 		'git push origin sd-x ls',
 	]);
+	// A shell may run what comes before a heredoc with no end, so it is judged.
+	expect(readings('cat <<EOF\nrm -rf /tmp/q-a/x', {width: 25})).toContain(
+		'cat <<EOF\nrm -rf /tmp/q-a/x',
+	);
 	// No shell runs a line that starts with a pipe.
 	expect(readings('cat /tmp/q-a/log.txt\n| head', {width: 25})).toStrictEqual([
 		'cat /tmp/q-a/log.txt | head',

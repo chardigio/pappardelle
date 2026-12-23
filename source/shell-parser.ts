@@ -114,18 +114,17 @@ export const DECLARES = new Set([
 	'readonly',
 ]);
 /** Words that only make sense after another. */
-const ENDS_BLOCK = new Set([
-	'then',
-	'else',
-	'elif',
-	'fi',
-	'do',
-	'done',
-	'esac',
-	'}',
-]);
+const ENDS_BLOCK = new Set(['else', 'elif', 'fi', 'do', 'done', 'esac']);
 /** Words that start a syntax of one shell: coproc is bash's, the rest zsh's. */
-const MISPLACED = new Set(['in', 'coproc', 'foreach', 'end', 'repeat']);
+const MISPLACED = new Set([
+	'in',
+	'then',
+	'}',
+	'coproc',
+	'foreach',
+	'end',
+	'repeat',
+]);
 const MAX_DEPTH = 40;
 
 type PendingHeredoc = {
@@ -152,7 +151,7 @@ class Parser {
 	parseAll(): Script {
 		const script = this.script([]);
 		if (this.at < this.source.length) this.unexpected();
-		if (this.heredocs.length > 0) this.refuse('a heredoc that never ends');
+		if (this.heredocs.length > 0) this.fail('a heredoc that never ends');
 		return script;
 	}
 
@@ -178,11 +177,11 @@ class Parser {
 	}
 
 	private unexpected(): never {
-		if (this.char === '') this.refuse('an unfinished command');
+		if (this.char === '') this.fail('an unfinished command');
 		const why = `an unexpected ${this.char === '\n' ? 'line break' : this.char}`;
 		// zsh knows &| and &!, and globs with (.
 		const before = this.source[this.at - 1] ?? '';
-		if (/[|;&)\n]/.test(this.char) && !/[&|]/.test(before)) this.refuse(why);
+		if (/[|&)\n]/.test(this.char) && !/[&|]/.test(before)) this.refuse(why);
 		this.fail(why);
 	}
 
@@ -236,7 +235,7 @@ class Parser {
 				this.fail('a heredoc whose end line is indented');
 		}
 
-		this.refuse('a heredoc that never ends');
+		this.fail('a heredoc that never ends');
 	}
 
 	/** Past spaces and line continuations. */
@@ -270,7 +269,8 @@ class Parser {
 
 	private expect(word: string) {
 		this.lines();
-		if (this.at >= this.source.length) this.refuse(`a command with no ${word}`);
+		if (this.at >= this.source.length && word !== '}')
+			this.refuse(`a command with no ${word}`);
 		// zsh has short forms of if and the loops without them.
 		if (this.reserved() !== word) this.fail(`no ${word} where one belongs`);
 		this.at += word.length;
@@ -734,7 +734,7 @@ class Parser {
 			switch (char) {
 				case '\\': {
 					if (this.at + 1 >= this.source.length)
-						this.refuse('a backslash with nothing after it');
+						this.fail('a backslash with nothing after it');
 					if (!this.looking('\\\n'))
 						addText(parts, this.source[this.at + 1]!, true);
 					this.at += 2;
@@ -829,7 +829,7 @@ class Parser {
 		this.outerWaits ||= this.heredocs.length > 0;
 		this.heredocs = [];
 		const script = this.script([]);
-		if (this.heredocs.length > 0) this.refuse('a heredoc that never ends');
+		if (this.heredocs.length > 0) this.fail('a heredoc that never ends');
 		this.closeParen();
 		this.heredocs = outer.heredocs;
 		this.outerWaits = outer.waits;
