@@ -354,7 +354,11 @@ const sharing = (
 ) =>
 	sharesOpencodeDirectory(
 		testConfig({
-			agent_profiles: {oc: {command: 'opencode'}, claude: {command: 'claude'}},
+			agent_profiles: {
+				oc: {command: 'opencode'},
+				codex: {command: 'codex'},
+				claude: {command: 'claude'},
+			},
 			agents,
 		}),
 		stations,
@@ -374,9 +378,10 @@ test('main shares its directory with a partner launched on OpenCode, and a workt
 test('a partner that never launched, runs another CLI or is attached leaves main alone in its directory', () => {
 	expect(sharing('main', {launched: {}})).toBe(false);
 	expect(sharing('main', {agents: {bot: {}}, launched: {}})).toBe(false);
-	expect(sharing('main', {agents: {bot: {}}, launched: {bot: 'claude'}})).toBe(
-		false,
-	);
+	for (const cli of ['claude', 'codex'])
+		expect(sharing('main', {agents: {bot: {}}, launched: {bot: cli}})).toBe(
+			false,
+		);
 	const attach = {socket: 'bots', session: 'bot'};
 	expect(
 		sharing('main', {agents: {bot: {attach}}, launched: {bot: 'oc'}}),

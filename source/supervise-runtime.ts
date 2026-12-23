@@ -54,7 +54,6 @@ import {
 	type TimerContext,
 } from './schedule-timers.ts';
 import {readStations} from './space-parents-sqlite.ts';
-import {NO_STATIONS} from './station.ts';
 import {findSpaceTranscript, type SpaceStateDao} from './space-state.ts';
 import type {StateDaos} from './state-daos.ts';
 import {BACKEND_ENV_VAR, type TerminalBackendName} from './backend.ts';
@@ -444,14 +443,17 @@ export async function defaultSuperviseDeps(
 	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
 	const besideOpencodePartner = (config: PappardelleConfig, key: string) => {
 		const read = readStations({registry, spaceParents});
-		if (read.kind === 'unreadable')
+		if (read.kind === 'unreadable') {
 			log.warn(
-				'Could not read which removed partners are held',
+				"Main's session may be a partner's: the spaces could not be read",
 				read.error instanceof Error ? read.error : undefined,
 			);
+			return key === MAIN_WORKTREE_KEY;
+		}
+
 		return sharesOpencodeDirectory(
 			config,
-			read.kind === 'stations' ? read.stations : NO_STATIONS,
+			read.stations,
 			key,
 			partner => spaceState.read(partner)?.agentProfile,
 		);

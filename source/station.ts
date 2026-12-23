@@ -12,12 +12,6 @@ export type Stations = {
 	parents: ReadonlyMap<string, SpaceParent>;
 };
 
-export const NO_STATIONS: Stations = {
-	open: new Set(),
-	starting: new Set(),
-	parents: new Map(),
-};
-
 type Ruling<Reason> = {kind: 'allowed'} | {kind: 'refused'; reason: Reason};
 
 /**
