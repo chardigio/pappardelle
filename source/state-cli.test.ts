@@ -609,6 +609,84 @@ test("resume-agent-profile fails on a store it can't read rather than report no 
 	expect(result.stdout).toBe('');
 });
 
+/** Runs `tracker-issue` with a stub `command` as the only tracker CLI. */
+function trackerIssue(
+	provider: string,
+	key: string,
+	stub?: {command: string; script: string},
+) {
+	const home = tempDir('papp-state-cli-');
+	const bin = path.join(home, 'bin');
+	fs.mkdirSync(bin);
+	if (stub)
+		fs.writeFileSync(
+			path.join(bin, stub.command),
+			`#!/bin/sh\n${stub.script}\n`,
+			{mode: 0o755},
+		);
+	return pappardelleState(
+		['tracker-issue', '--provider', provider, '--', key],
+		home,
+		{
+			PATH: [bin, '/usr/bin', '/bin'].join(':'),
+			PAPPARDELLE_BUN: process.execPath,
+		},
+	);
+}
+
+test("tracker-issue prints the issue as the tracker's CLI does", () => {
+	const args = 'for arg in "$@"; do echo "$arg"; done';
+	const asked = (provider: string, command: string, key: string) => {
+		const result = trackerIssue(provider, key, {command, script: args});
+		expect(result.status, `stderr: ${result.stderr}`).toBe(0);
+		return result.stdout.trim().split('\n');
+	};
+
+	expect(asked('linear', 'linctl', 'STA-1')).toStrictEqual([
+		'issue',
+		'get',
+		'STA-1',
+		'--json',
+	]);
+	// acli's default fields leave out the project idow picks the profile by.
+	expect(asked('jira', 'acli', 'KAN-9')).toStrictEqual([
+		'jira',
+		'workitem',
+		'view',
+		'KAN-9',
+		'--fields',
+		'*all',
+		'--json',
+	]);
+	expect(asked('beads', 'bd', '-eird-xyz')).toStrictEqual([
+		'show',
+		'--id=-eird-xyz',
+		'--json',
+	]);
+});
+
+// idow reads bd's 1 as "no such issue", so no answer must not look like it.
+test('tracker-issue tells a CLI that said no from one that never answered', () => {
+	const no = trackerIssue('beads', 'pap-1', {
+		command: 'bd',
+		script: 'echo "no such issue" >&2; echo "{}"; exit 4',
+	});
+	expect(no.status).toBe(1);
+	expect(no.stdout.trim()).toBe('{}');
+	expect(no.stderr).toMatch(/no such issue/);
+
+	const stopped = trackerIssue('beads', 'pap-1', {
+		command: 'bd',
+		script: 'kill -KILL $$',
+	});
+	expect(stopped.status).toBe(3);
+	expect(stopped.stderr).toMatch(/bd show --id=pap-1 --json/);
+
+	const missing = trackerIssue('linear', 'STA-1');
+	expect(missing.status).toBe(3);
+	expect(missing.stderr).toMatch(/not found.*linctl/);
+});
+
 test("prepare-space --fresh forgets the agent profile the key's earlier issue ran", async () => {
 	const home = tempDir('papp-state-cli-');
 	const stateDir = path.join(home, '.pappardelle');

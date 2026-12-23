@@ -38,7 +38,9 @@ import {lastRunAgentProfile} from './space-state.ts';
 import {createStateDaos, type StateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {isParseArgsError} from './parse-args-error.ts';
+import {issueRead} from './providers/issue-read.ts';
 import {readStateSettings} from './state-env.ts';
+import {commandFailedMessage, runTiedProcess, succeeded} from './subprocess.ts';
 
 type Verb = (args: string[]) => number | Promise<number>;
 
@@ -382,6 +384,38 @@ const verbs: Record<string, Verb> = {
 			chosenBackendName(resolveBackend(process.env, await idowConfig(paths))),
 		);
 		return 0;
+	},
+
+	/**
+	 * An issue as the CLI of the tracker `--provider <name>` prints it, read in
+	 * this directory with this environment. Exits 1 when the CLI answered with a
+	 * failure, and 3 when it gave no answer: not installed, or stopped once it
+	 * had the time the providers give it.
+	 */
+	async 'tracker-issue'(args) {
+		const {values, positionals} = parseArgs({
+			args,
+			allowPositionals: true,
+			options: {provider: {type: 'string'}},
+		});
+		const [key] = positionals;
+		const {provider} = values;
+		if (
+			(provider !== 'linear' && provider !== 'jira' && provider !== 'beads') ||
+			!key ||
+			positionals.length !== 1
+		)
+			return usage(
+				'tracker-issue needs --provider linear, jira or beads and one issue key',
+			);
+		const read = issueRead[provider](key);
+		const outcome = await runTiedProcess(read.command, read.args, {
+			timeoutMs: read.timeoutMs,
+		});
+		if (outcome.kind === 'exited') console.log(outcome.stdout);
+		if (succeeded(outcome)) return 0;
+		console.error(commandFailedMessage(read.command, read.args, outcome));
+		return outcome.kind === 'exited' ? 1 : 3;
 	},
 
 	/** `pappardelle highlight` for the sous-chef key: `--repo <name> <key> [--focus]`. */

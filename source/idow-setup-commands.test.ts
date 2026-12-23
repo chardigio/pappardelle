@@ -219,6 +219,38 @@ test('a failing required command still stops setup before Claude starts', async 
 	expect(fs.existsSync(path.join(fixture.workspace, 'unexpected'))).toBe(false);
 });
 
+test('an issue the tracker does not answer for in time stops setup with the reason', async () => {
+	const fixture = setup();
+	const executable = path.join(fixture.bin, 'pappardelle-hung-tracker');
+	writeScript(
+		executable,
+		`if [[ "$2" == tracker-issue ]]; then
+    echo 'bd show timed out after 20 s' >&2
+    exit 3
+fi
+exec "$(dirname "$0")/pappardelle-state" "$@"`,
+	);
+	const {message} = await rejectionOf(
+		fixture.run({extraEnv: {PAPPARDELLE_EXECUTABLE: executable}}),
+	);
+	expect(message).toContain(
+		'Failed to fetch issue test-abc: bd show timed out after 20 s',
+	);
+	expect(fs.existsSync(fixture.workspace)).toBe(false);
+});
+
+test('an issue bd does not have is reported as not found', async () => {
+	const fixture = setup();
+	writeScript(
+		path.join(fixture.bin, 'bd'),
+		`echo '{"data":{"error":"no issues found"},"schema_version":1}'
+exit 1`,
+	);
+	const {message} = await rejectionOf(fixture.run());
+	expect(message).toContain('Issue test-abc not found');
+	expect(fs.existsSync(fixture.workspace)).toBe(false);
+});
+
 test('adding commands does not add YAML parser processes', async () => {
 	const fixture = setup();
 	// Reopening an existing space reads its saved profile, which the first run
@@ -390,11 +422,11 @@ function stateCli(fixture: ReturnType<typeof setup>, exitCode: number) {
 	const executable = path.join(fixture.bin, 'pappardelle-state-stub');
 	writeScript(
 		executable,
-		`if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile ]]; then
+		`if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile && "$2" != tracker-issue ]]; then
     test ! -f "$IDOW_TEST_LAUNCH_ARGS" || echo "after sessions" >> ${JSON.stringify(calls)}
     printf '%s\\n' "$*" >> ${JSON.stringify(calls)}
 fi
-${exitCode === 0 ? '' : `if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile ]]; then\n    echo "no state for you" >&2\n    exit ${exitCode}\nfi\n`}exec ${JSON.stringify(path.join(fixture.bin, 'pappardelle-state'))} "$@"`,
+${exitCode === 0 ? '' : `if [[ "$2" != space && "$2" != worktree-path && "$2" != check-config && "$2" != backend && "$2" != resume-agent-profile && "$2" != tracker-issue ]]; then\n    echo "no state for you" >&2\n    exit ${exitCode}\nfi\n`}exec ${JSON.stringify(path.join(fixture.bin, 'pappardelle-state'))} "$@"`,
 	);
 	return {
 		calls: () => fs.readFileSync(calls, 'utf8').trim().split('\n'),
