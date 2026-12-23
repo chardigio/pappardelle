@@ -28,7 +28,7 @@ import HelpOverlay from './components/HelpOverlay.tsx';
 import ErrorDialog from './components/ErrorDialog.tsx';
 import UpdateBanner from './components/UpdateBanner.tsx';
 import TruncatedLine from './components/TruncatedLine.tsx';
-import {workspaceTitleRuns} from './workspace-title.ts';
+import {diagnosticsBadgeRuns, workspaceTitleRuns} from './workspace-title.ts';
 import {runUpdateScript, type UpdateInfo} from './update-check.ts';
 import {installedLaunchCommand} from './tui-sessions.ts';
 import {DEFAULT_REPO_STATE_ROOT, clearDeadRestartLock} from './tui-marker.ts';
@@ -137,8 +137,11 @@ import {
 	isOneLineRow,
 	railRowHeight,
 	resolveCursorRow,
+	railSectionOf,
+	sectionJumpRow,
 	splitAgentRows,
 	type RailRow,
+	type RailSection,
 } from './rail-groups.ts';
 import RailGroupHeader from './components/RailGroupHeader.tsx';
 import {findSpacesToAutoRemove} from './auto-remove.ts';
@@ -241,6 +244,7 @@ import type {LayoutAck} from './companion-width.ts';
 import {isWorktreeDirty} from './git-status.ts';
 import {
 	BOX_FRAME_ROWS,
+	COLLAPSED_AGENT_ROWS,
 	NATIVE_CHROME_ROWS,
 	STATUS_ROWS,
 	agentCountLabel,
@@ -1268,6 +1272,16 @@ export default function App({
 	// Read by the companion-width callbacks, which outlive the render they were
 	// registered in.
 	const selectedSpaceNameRef = useRef(selectedSpaceName);
+	// The space highlighted last in the workspace box and in the rail box, where
+	// PgUp and PgDown go back to.
+	const sectionMemory = useRef<Partial<Record<RailSection, string>>>({});
+	useEffect(() => {
+		const rail = railNow();
+		const row = rail?.rows[rail.cursor];
+		if (rail && row?.kind === 'space')
+			sectionMemory.current[railSectionOf(rail.rows, rail.cursor)] =
+				row.space.name;
+	}, [railNow, selectedSpaceName]);
 	/** Shows the selected space again, starting what a show may start now. */
 	const reshowSelected = useCallback(() => {
 		// A held-back show still counts the space as on screen.
@@ -2288,6 +2302,20 @@ export default function App({
 						: 0;
 			if (step !== 0) {
 				const row = rows[nextSelectableRow(rows, cursor, step)];
+				if (row?.kind === 'space') selectSpace(row.space.name);
+				return;
+			}
+
+			if (event.name === 'pageup' || event.name === 'pagedown') {
+				const row =
+					rows[
+						sectionJumpRow(
+							rows,
+							cursor,
+							event.name === 'pageup' ? 'up' : 'down',
+							sectionMemory.current,
+						)
+					];
 				if (row?.kind === 'space') selectSpace(row.space.name);
 				return;
 			}
@@ -3720,30 +3748,24 @@ export default function App({
 		height: railRowHeight(row, linesPerItem),
 		isSpace: isSpaceRow(row),
 	}));
-	const nativeDiagnosticsBadge = nativeBorders
-		? [
-				isStandalone ? 'Standalone' : '',
-				errorCount > 0
-					? `${errorCount} error${errorCount === 1 ? '' : 's'}`
-					: '',
-				noticeCount > 0
-					? `${noticeCount} notice${noticeCount === 1 ? '' : 's'}`
-					: '',
-			]
-				.filter(Boolean)
-				.join(' · ')
-		: '';
-	const statusShown = nativeBorders
-		? isSearching || headerMessage !== '' || nativeDiagnosticsBadge !== ''
-		: !stackedLayout || isSearching || headerMessage !== '';
-	// A message or error count takes a short rail's row before the divider does.
+	// The native title row holds the diagnostics at its right end.
+	const statusShown =
+		(!nativeBorders && !stackedLayout) || isSearching || headerMessage !== '';
+	// With the selection in the rail box, the workspace box shows its first
+	// rows only (see `agentWindow`).
+	const agentsCollapsed =
+		!(allCursor >= 0 && allCursor < agentRowCount) &&
+		agentRowCount > COLLAPSED_AGENT_ROWS;
+	// A message takes a short rail's row before the divider does.
 	const agentsDivider =
 		nativeBorders &&
 		!isMerged &&
 		optionalRowFits(
 			paneRows,
 			bannerHeight,
-			NATIVE_CHROME_ROWS + agentCount + (statusShown ? STATUS_ROWS : 0),
+			NATIVE_CHROME_ROWS +
+				(agentsCollapsed ? COLLAPSED_AGENT_ROWS : agentCount) +
+				(statusShown ? STATUS_ROWS : 0),
 			firstSpaceLines(spaceHeights, linesPerItem),
 			0,
 		);
@@ -3955,15 +3977,6 @@ export default function App({
 				<TruncatedLine
 					runs={[{text: headerMessage, fg: terminalColor('yellow')}]}
 				/>
-			) : nativeDiagnosticsBadge !== '' ? (
-				<TruncatedLine
-					runs={[
-						{
-							text: `${nativeDiagnosticsBadge} (e)`,
-							fg: terminalColor(errorCount > 0 ? 'red' : 'yellow'),
-						},
-					]}
-				/>
 			) : (
 				<TruncatedLine runs={[{text: '', fg: terminalColor('yellow')}]} />
 			)}
@@ -4068,6 +4081,11 @@ export default function App({
 							isStandalone: false,
 							errorCount: 0,
 							noticeCount: 0,
+						})}
+						trailing={diagnosticsBadgeRuns({
+							isStandalone,
+							errorCount,
+							noticeCount,
 						})}
 					/>
 				</box>
