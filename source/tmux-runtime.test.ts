@@ -144,20 +144,28 @@ companionPanesContract(
 	tmuxTest,
 );
 
+/** The runtime as the rail has it: it monitors the agents of `server`. */
+function railOn({
+	state,
+	inner,
+}: Pick<Awaited<ReturnType<typeof serverWithSpace>>, 'state' | 'inner'>) {
+	return tmuxRuntime({
+		spaces: state.spaces,
+		runners: {inner, outer: defaultOuterTmuxRunner},
+		place: OUTSIDE_TMUX,
+		status: {
+			snapshots: state.daos.programStatus,
+			monitors: 'start',
+			run: runStatusTmux,
+		},
+	});
+}
+
 tmuxTest(
 	'the rail sends nothing to the shell of an agent that ended since its last refresh',
 	async () => {
 		const {root, state, inner, space} = await serverWithSpace('RT-3');
-		const rail = tmuxRuntime({
-			spaces: state.spaces,
-			runners: {inner, outer: defaultOuterTmuxRunner},
-			place: OUTSIDE_TMUX,
-			status: {
-				snapshots: state.daos.programStatus,
-				monitors: 'start',
-				run: runStatusTmux,
-			},
-		});
+		const rail = railOn({state, inner});
 
 		// As Codex does, the agent draws on the alternate screen, so nothing of
 		// it is left above the shell prompt once it ends.
@@ -213,6 +221,66 @@ tmuxTest(
 		).toBe('exited');
 	},
 	REAL_TMUX_TIMEOUT_MS * 2,
+);
+
+tmuxTest(
+	'an agent started again from its shell is seen to end again',
+	async () => {
+		setTestEnv('SHELL', '/bin/sh');
+		const {root, state, inner, space} = await serverWithSpace('RT-4');
+		const rail = railOn({state, inner});
+		const quit = path.join(root, 'quit');
+		spawnSync('mkfifo', [quit]);
+		const agent = path.join(root, 'agent');
+		writeFileSync(
+			agent,
+			String.raw`#!/bin/sh
+printf '\033]7501;state=idle:app=codex\007'
+exec cat '${quit}'
+`,
+			{mode: 0o755},
+		);
+		const facts = async () => {
+			const lookup = await rail.agentFacts(space);
+			return lookup.kind === 'agent' ? lookup.facts : null;
+		};
+		const running = async () =>
+			untilValue(facts, seen => seen?.reported?.info.status === 'idle', {
+				what: 'the agent to report itself idle',
+				timeoutMs: REAL_TMUX_TIMEOUT_MS,
+				intervalMs: 50,
+			});
+		const end = async () => {
+			writeFileSync(quit, '');
+			await untilValue(facts, seen => seen?.reported?.atShell === true, {
+				what: 'the agent to be seen to end',
+				timeoutMs: REAL_TMUX_TIMEOUT_MS,
+				intervalMs: 50,
+			});
+		};
+
+		await rail.ensureAgent(space, {
+			kind: 'start',
+			prepare: async () => ({
+				kind: 'prepared',
+				launch: {command: agent, reportExit: true, cwd: root, env: {}},
+			}),
+		});
+		await running();
+		await end();
+		for (const _time of ['second', 'third']) {
+			await rail.submitText(space, agent);
+			const again = await running();
+			expect(again?.reported?.atShell).toBe(false);
+			await end();
+			expect(
+				await submitPrompt(rail, space, 'hello', {
+					lock: {dir: path.join(root, 'locks')},
+				}),
+			).toBe('exited');
+		}
+	},
+	REAL_TMUX_TIMEOUT_MS * 3,
 );
 
 test("inside a space's agent, companion or still-unrenamed claude session, the current space is that space", async () => {

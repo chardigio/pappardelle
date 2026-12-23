@@ -2,7 +2,7 @@
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
 import {dlopen, FFIType} from 'bun:ffi';
-import {readlink} from 'node:fs/promises';
+import {readFile, readlink} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {
@@ -144,6 +144,28 @@ export async function processStarted(pid: number): Promise<string | undefined> {
 	return succeeded(result)
 		? parsePsListing(result.stdout).get(pid)?.started
 		: undefined;
+}
+
+/**
+ * The process group in front on the terminal of `pid`, or undefined when the
+ * OS won't say.
+ */
+export async function foregroundGroup(
+	pid: number,
+): Promise<number | undefined> {
+	if (process.platform === 'linux') {
+		try {
+			const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+			// The name, in parentheses, may hold spaces and parentheses. After it:
+			// state, ppid, pgrp, session, tty_nr, tpgid.
+			return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[5]);
+		} catch {
+			return undefined;
+		}
+	}
+
+	const result = await runProcess('ps', ['-o', 'tpgid=', '-p', String(pid)]);
+	return succeeded(result) ? Number(result.stdout) : undefined;
 }
 
 /**
