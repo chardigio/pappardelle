@@ -4,6 +4,7 @@
 import {Buffer} from 'node:buffer';
 import {decodeText, hasControlCharacter} from './program-status.ts';
 import {depthBelow, type ProcessInspector} from './process-tree.ts';
+import {sha256} from './sha256.ts';
 
 /** One of a space's panes that can hold records. */
 export type ResumePane =
@@ -50,10 +51,6 @@ export type ResumeReport =
 	| {type: 'rejected'; reason: string; time: number; pid?: number}
 	| {type: 'set'; pid: number; time: number; argv: string[]; cwd?: string}
 	| {type: 'clear'; pid: number; time: number};
-
-export function sha256(text: string): string {
-	return new Bun.CryptoHasher('sha256').update(text).digest('hex');
-}
 
 function macMatches(signed: string, mac: string, token: string): boolean {
 	return crypto.timingSafeEqual(

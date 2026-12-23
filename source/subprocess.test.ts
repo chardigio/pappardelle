@@ -2,9 +2,10 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
+import {isPidAlive} from './file-lock.ts';
 import {
 	commandFailedMessage,
 	ProcessError,
@@ -306,7 +307,7 @@ test('a detached command that times out or is aborted takes what it started with
 		if (stop === 'abort') abort.abort();
 		const ended = await outcome;
 		expect(ended.kind).toBe(stop === 'timeout' ? 'timed-out' : 'signaled');
-		await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
+		await until(() => !isPidAlive(grandchild), {what: 'the grandchild to end'});
 	}
 });
 

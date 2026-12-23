@@ -2,6 +2,7 @@
 // the pane runs, and decides what happens to them when the monitor stops.
 
 import type {Buffer} from 'node:buffer';
+import {isPidAlive} from './file-lock.ts';
 import {createLogger} from './logger.ts';
 import {
 	signalSession,
@@ -343,11 +344,7 @@ export function monitorResumePane(
 	// respawn-pane -k leaves the pipe open, so no EOF arrives for it.
 	const liveness = setInterval(() => {
 		watcher.tick();
-		try {
-			process.kill(panePid, 0);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'ESRCH') stop('eof');
-		}
+		if (!isPidAlive(panePid)) stop('eof');
 	}, LIVENESS_CHECK_MS);
 	process.stdin.on('data', (bytes: Buffer) => {
 		parser.feed(bytes);

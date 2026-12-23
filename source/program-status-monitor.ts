@@ -11,7 +11,9 @@ import {
 } from './program-status.ts';
 import {createLogger} from './logger.ts';
 import type {MonitorStop, ResumeWatcher} from './resume-monitor.ts';
+import {isPidAlive} from './file-lock.ts';
 import {pathExists} from './path-exists.ts';
+import {sha256} from './sha256.ts';
 import {runProcess} from './subprocess.ts';
 import {tmuxFailure, tmuxResult, type TmuxResult} from './tmux-result.ts';
 import {inOrder} from './in-order.ts';
@@ -118,10 +120,7 @@ export function parseStatusPane(
 		dead: dead === '1',
 		piped: piped === '1',
 		marker,
-		generation: new Bun.CryptoHasher('sha256')
-			.update(`${socket}:${id}:${pid}:${marker}`)
-			.digest('hex')
-			.slice(0, 32),
+		generation: sha256(`${socket}:${id}:${pid}:${marker}`).slice(0, 32),
 	};
 }
 
@@ -498,11 +497,7 @@ export function monitorPane(
 	// gone by then.
 	const liveness = setInterval(() => {
 		resume?.tick();
-		try {
-			process.kill(Number(pane.pid), 0);
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'ESRCH') stop('eof');
-		}
+		if (!isPidAlive(Number(pane.pid))) stop('eof');
 	}, LIVENESS_CHECK_MS);
 	process.stdin.on('data', (bytes: Buffer) => {
 		parser.feed(bytes);

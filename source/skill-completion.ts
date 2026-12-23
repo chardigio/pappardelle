@@ -10,6 +10,7 @@ import {
 	type FileHandle,
 } from 'node:fs/promises';
 import path from 'node:path';
+import {isRecord} from './is-record.ts';
 import {readJsonFile} from './json-file.ts';
 import {typedText, type KeyPress} from './key-press.ts';
 import {runProcess, succeeded} from './subprocess.ts';
@@ -460,10 +461,6 @@ async function scanScope(
 		listCommandCandidates(path.join(claude, 'commands'), limit),
 	]);
 	return readCandidates([...skills, ...commands], source, limit);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

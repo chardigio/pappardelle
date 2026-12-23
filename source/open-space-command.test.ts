@@ -9,6 +9,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
+import {isPidAlive} from './file-lock.ts';
 import {isLinearIssueUrl} from './issue-utils.ts';
 import {
 	confirmNewIssue,
@@ -32,7 +33,6 @@ import {wakeLockPath} from './tui-marker.ts';
 import {recordIdentities, testState} from '../test/helpers/state.ts';
 import {exited} from '../test/helpers/process-outcome.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {isAlive} from '../test/helpers/processes.ts';
 import {sendHookEvent, serveTestDaemon} from '../test/helpers/status-daemon.ts';
 import {until} from '../test/helpers/wait.ts';
 
@@ -641,7 +641,7 @@ test('CLI handles a broken stdout pipe and stops idow before returning failure',
 	child.stdout.once('data', () => child.stdout.destroy());
 	const [code] = await once(child, 'exit');
 	const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-	const idowAlive = isAlive(pid);
+	const idowAlive = isPidAlive(pid);
 	if (idowAlive) process.kill(pid, 'SIGKILL');
 	await closed;
 	expect(code).toBe(1);
@@ -1370,13 +1370,13 @@ test("a child's parent stays open while its idow runs, even without its opener, 
 	await until(() => output.includes('is ready!'));
 	const idow = Number(fs.readFileSync(pidFile, 'utf8'));
 	teardown(() => {
-		if (isAlive(idow)) process.kill(idow, 'SIGKILL');
+		if (isPidAlive(idow)) process.kill(idow, 'SIGKILL');
 	});
 	const closeParent = async () => f.run(['close', 'ste-a1b2', '--yes'], env);
 
 	opener.kill('SIGKILL');
 	await once(opener, 'exit');
-	expect(isAlive(idow)).toBe(true);
+	expect(isPidAlive(idow)).toBe(true);
 	const refused = await closeParent();
 	expect(refused.code, refused.stderr).toBe(1);
 	expect(refused.stdout).toContain(
@@ -1384,7 +1384,7 @@ test("a child's parent stays open while its idow runs, even without its opener, 
 	);
 
 	process.kill(idow, 'SIGKILL');
-	await until(() => !isAlive(idow));
+	await until(() => !isPidAlive(idow));
 	const closed = await closeParent();
 	expect(closed.code, closed.stdout + closed.stderr).toBe(0);
 	expect(f.readRegistry()).toStrictEqual([]);

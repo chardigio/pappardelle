@@ -1,4 +1,5 @@
 import {execFileSync} from 'node:child_process';
+import {isPidAlive} from '../../source/file-lock.ts';
 
 /** The pids of the running processes whose command line has every one of `texts`. */
 export function processesNaming(...texts: string[]): number[] {
@@ -12,15 +13,6 @@ export function processesNaming(...texts: string[]): number[] {
 		.filter(line => texts.every(text => line.includes(text)))
 		.map(line => Number.parseInt(line, 10))
 		.filter(pid => pid !== process.pid);
-}
-
-export function isAlive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
 }
 
 /** Kill what `processesNaming` finds. For a teardown. */
@@ -46,7 +38,7 @@ export async function stopProcessesNaming(
 		await Bun.sleep(50);
 	const left = processesNaming(text);
 	killProcessesNaming(text);
-	while (left.some(pid => isAlive(pid))) await Bun.sleep(20);
+	while (left.some(pid => isPidAlive(pid))) await Bun.sleep(20);
 }
 
 /**
@@ -59,7 +51,7 @@ export async function stopPids(
 	graceMs = 3000,
 ): Promise<void> {
 	const deadline = Date.now() + graceMs;
-	while (pids.some(pid => isAlive(pid)) && Date.now() < deadline)
+	while (pids.some(pid => isPidAlive(pid)) && Date.now() < deadline)
 		await Bun.sleep(50);
 	for (const pid of pids) {
 		try {
@@ -67,5 +59,5 @@ export async function stopPids(
 		} catch {}
 	}
 
-	while (pids.some(pid => isAlive(pid))) await Bun.sleep(20);
+	while (pids.some(pid => isPidAlive(pid))) await Bun.sleep(20);
 }
