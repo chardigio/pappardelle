@@ -361,6 +361,48 @@ test('an edit made while the spaces cannot be read is applied once they can', as
 	expect(k.starts).toEqual(['bot']);
 });
 
+test('a partner whose failed close ended its agent is started again though its edit was undone', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	k.runtime.kills = false;
+	await k.reconciler.reconcile(withAgents({bot: {description: 'two'}}));
+	k.sessions.delete('bot');
+	k.runtime.kills = true;
+	expect(await k.reconciler.reconcile(withAgents({bot: {}}))).toBe('settled');
+	expect(k.starts).toEqual(['bot']);
+});
+
+test('a partner removed and added back before it could be closed is closed first', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	const old = k.sessions.get('bot');
+	k.sessions.set('bot', {...old!, pid: 1});
+	const back = withAgents({bot: {description: 'two'}});
+	k.runtime.kills = false;
+	await k.reconciler.reconcile(withAgents({}));
+	expect(await k.reconciler.reconcile(back)).toBe('retry');
+	expect(k.starts).toEqual([]);
+
+	k.runtime.kills = true;
+	expect(await k.reconciler.reconcile(back)).toBe('settled');
+	expect(k.starts).toEqual(['bot']);
+	expect(k.sessions.get('bot')?.pid).toBeNull();
+});
+
+test('a partner that could not be closed and is then held for its child is left be', async () => {
+	const {daos} = await testState({spaces: ['KID-1']});
+	await daos.spaceParents.record({
+		key: 'KID-1',
+		parent: 'bot',
+		kind: 'partner',
+	});
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	k.runtime.kills = false;
+	await k.reconciler.reconcile(withAgents({bot: {description: 'two'}}));
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('settled');
+	expect(k.lines).toEqual([heldLine('bot')]);
+});
+
 test('an edit is applied after a run that failed partway', async () => {
 	const {daos} = await testState();
 	const k = kitchen(daos, withAgents({one: {}, two: {}}), ['one', 'two']);

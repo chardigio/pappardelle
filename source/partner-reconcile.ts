@@ -70,7 +70,7 @@ export function closedLine(name: string): string {
 export class PartnerReconciler {
 	private config: PappardelleConfig | null;
 	private held = new Set<string>();
-	/** Partners whose close failed, maybe after it had ended their agent. */
+	/** Partners whose close was begun and not seen through, which may have ended their agent. */
 	private readonly unclosed = new Set<string>();
 	/** The config a partner still runs on, while a later one is not applied to it. */
 	private readonly behind = new Map<string, PappardelleConfig>();
@@ -139,7 +139,7 @@ export class PartnerReconciler {
 	 * Whether a changed launch restarts the partner. One started a moment ago,
 	 * by anyone, counts as up: until its agent is, it has no terminal, or one
 	 * with a shell in front, as a stopped partner does. So does one that was up
-	 * when its close failed.
+	 * when a close of it was begun.
 	 */
 	private async launchState(name: string): Promise<PartnerRunState> {
 		if (this.unclosed.has(name) || this.launching(this.startedAt.get(name)))
@@ -168,13 +168,9 @@ export class PartnerReconciler {
 	}
 
 	private async close(name: string): Promise<boolean> {
-		const closed = await this.deps.closeSessions(name);
-		if (closed.kind === 'killed') {
-			this.recovered(name);
-			return true;
-		}
-
 		this.unclosed.add(name);
+		const closed = await this.deps.closeSessions(name);
+		if (closed.kind === 'killed') return true;
 		this.failed(name, `Could not close partner ${name}: ${closed.reason}`);
 		return false;
 	}
@@ -208,8 +204,11 @@ export class PartnerReconciler {
 		const childStarting = [...held].some(name =>
 			childrenOf(stations, name).some(key => stations.starting.has(key)),
 		);
-		for (const name of held)
+		for (const name of held) {
+			this.recovered(name);
 			if (!this.held.has(name)) this.deps.raise(heldLine(name));
+		}
+
 		const wasHeld = this.held;
 		this.held = held;
 		for (const name of wasHeld)
@@ -220,6 +219,7 @@ export class PartnerReconciler {
 		for (const name of gone) {
 			log.info(`Closing partner ${name}: it is no longer in agents:`);
 			const closed = await this.close(name);
+			if (closed) this.recovered(name);
 			if (!wasHeld.has(name)) continue;
 			if (closed) {
 				this.deps.dismiss(heldLine(name));
@@ -253,7 +253,9 @@ export class PartnerReconciler {
 	): Promise<boolean> {
 		const agent = next.agents?.[name];
 		const was = previous.agents?.[name];
+		const unclosed = this.unclosed.has(name);
 		if (!was) {
+			if (unclosed && !(await this.close(name))) return false;
 			if (!agent?.attach) {
 				log.info(`Starting partner ${name}: it was added to agents:`);
 				await this.start(name);
@@ -267,7 +269,8 @@ export class PartnerReconciler {
 			!attach && agent?.initialization_command !== was.initialization_command;
 		const launchKey = (config: PappardelleConfig) =>
 			partnerLaunchKey(config, this.deps.repoName, name, this.deps.home);
-		if (!newFirstPrompt && launchKey(previous) === launchKey(next)) return true;
+		if (!unclosed && !newFirstPrompt && launchKey(previous) === launchKey(next))
+			return true;
 
 		// An attach partner's viewer follows its target whether or not that
 		// session is up yet.
