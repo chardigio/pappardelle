@@ -70,10 +70,8 @@ source "$SCRIPT_DIR/launch-command.sh"
 
 BACKEND="tmux"
 LEGACY_AGENT_SESSION=""
-INIT_CMD=""
 NO_AGENT=false
 RELAUNCH_AGENT_SESSION_ID=""
-NO_PROMPT=false
 AGENT_PROFILE_ENV=()
 RUNTIME_ENV_ARGS=()
 
@@ -87,10 +85,6 @@ while [[ $# -gt 0 ]]; do
             LEGACY_AGENT_SESSION="$2"
             shift 2
             ;;
-        --init-cmd)
-            INIT_CMD="$2"
-            shift 2
-            ;;
         --no-agent)
             NO_AGENT=true
             shift
@@ -98,10 +92,6 @@ while [[ $# -gt 0 ]]; do
         --relaunch-agent)
             RELAUNCH_AGENT_SESSION_ID="$2"
             shift 2
-            ;;
-        --no-prompt)
-            NO_PROMPT=true
-            shift
             ;;
         --agent-env)
             AGENT_PROFILE_ENV+=(-e "$2")
@@ -220,19 +210,11 @@ if [[ "$NO_AGENT" != true ]] && is_codex_command "$AGENT_COMMAND"; then
     fi
 fi
 
-AGENT_PROMPT=""
-if [[ "$NO_PROMPT" != true ]]; then
-    AGENT_PROMPT="${INIT_CMD:+$INIT_CMD }$ISSUE_KEY"
-fi
-build_agent_words bash_quoted "$AGENT_PROMPT"
+build_agent_words bash_quoted
 AGENT_CMD="${AGENT_COMMAND}${LAUNCH_FLAGS}${NAME_FLAG}"
 FINAL_CMD="${AGENT_CMD}${PROMPT_WORDS:+ $PROMPT_WORDS}"
 if [[ -n "$AGENT_RESUME_ARGS" ]]; then
-    RESUME_CMD="${AGENT_CMD} ${AGENT_RESUME_ARGS}"
-    # The key alone says nothing new to a resumed conversation.
-    if [[ -n "$INIT_CMD" ]]; then
-        RESUME_CMD="${RESUME_CMD}${PROMPT_WORDS:+ $PROMPT_WORDS}"
-    fi
+    RESUME_CMD="${AGENT_CMD} ${AGENT_RESUME_ARGS}${RESUME_PROMPT_WORDS:+ $RESUME_PROMPT_WORDS}"
     FINAL_CMD="${RESUME_CMD}${RESUME_FALLBACK}${FINAL_CMD}"
 fi
 
@@ -252,10 +234,8 @@ if [[ "$BACKEND" != tmux ]]; then
     exit 0
 fi
 
-if [[ -z "$AGENT_SESSION" || -z "$COMPANION_SESSION" || -z "$LEGACY_AGENT_SESSION" ]]; then
-    echo "Error: --agent-session, --companion-session and --legacy-agent-session are required" >&2
-    exit 1
-fi
+[[ -n "$AGENT_SESSION" && -n "$COMPANION_SESSION" && -n "$LEGACY_AGENT_SESSION" ]] ||
+    launch_error "--agent-session, --companion-session and --legacy-agent-session are required"
 
 # Session lookups use `=NAME` targets: a bare name falls back to prefix
 # matching when no session has it exactly, so STA-1's checks would find (and
@@ -306,10 +286,6 @@ AGENT_SESSION_ENV+=(
 
 # Launches are handed to tmux as the pane's command rather than typed at a
 # prompt, so they never land in the user's shell history (pappardelle-2i0).
-# The trailing `:` stops the interactive shell from exec'ing its last command
-# in place, so it hands the terminal back when it exits. Without it, bash 3.2
-# (macOS /bin/sh and /bin/bash) starts the login shell outside the terminal's
-# foreground process group, where it spins at 100% CPU and never reads input.
 new_launch_session() {
     local session="$1" command="$2" pane="$3"
     shift 3
@@ -374,8 +350,7 @@ prepare_launch() {
         RESUME_PIPE=""
         # An empty command leaves a plain shell, as without the binary.
         [[ -n "$command" ]] || return 0
-        # shellcheck disable=SC2016 # expanded by the inner sh, not here
-        local handoff='"$1" -ic "$2$(printf "\n:")"; exec "$1" -l'
+        local handoff="$PANE_HANDOFF"
         if [[ "$report_exit" == 1 ]]; then
             # shellcheck disable=SC2016 # expanded by the inner sh, not here
             handoff='"$1" -ic "$2$(printf "\n:")"; printf "\033]133;A\007"; exec "$1" -l'

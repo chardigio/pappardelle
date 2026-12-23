@@ -76,8 +76,7 @@ LAUNCHER_END
 chmod +x "$CMD_FILE"
 
 if ! open "$CMD_FILE"; then
-    echo "Error: could not open $CMD_FILE in a terminal" >&2
-    exit 1
+    launch_error "could not open $CMD_FILE in a terminal"
 fi
 
 echo "Default terminal opened with the agent and companion pane for $ISSUE_KEY"

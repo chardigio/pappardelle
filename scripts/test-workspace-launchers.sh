@@ -47,13 +47,13 @@ SHIM
     PROMPT_TEXT=${PROMPT_RAW//PWNED/$PROMPT_TMP/pwned}
     PROMPT_LINE=$("$SCRIPT_DIR/open-default-terminal-agent.sh" --worktree "$PROMPT_TMP" --issue-key QA-1 \
         --repo-name testrepo --agent-session agent-testrepo-QA-1 --companion-session companion-testrepo-QA-1 \
-        --companion-command "" --prompt "$PROMPT_TEXT" --agent-command agy \
+        --companion-command "" --init-cmd "$PROMPT_TEXT" --agent-command agy \
         --agent-is-claude false --agent-launch-flags "--model m1" --agent-resume-args "--conversation RESUME_FAIL" \
         --agent-prompt-args "$prompt_args" --print-command | head -1)
     # shellcheck disable=SC2001 # a regex replace over one line
     RUNNABLE=$(sed -E "s#tmux -L [^ ]+ new-session -A -s '[^']*'( -e \"[^\"]*\")* #sh -c #" <<< "$PROMPT_LINE")
     PATH="$PROMPT_TMP/bin:$PATH" in_terminal sh -c "$RUNNABLE"
-    PROMPT_ARGV="${prompt_args:+<-i>}<$PROMPT_TEXT>"
+    PROMPT_ARGV="${prompt_args:+<-i>}<$PROMPT_TEXT QA-1>"
     assert_eq "resume attempt" "<--model><m1><--conversation><RESUME_FAIL>$PROMPT_ARGV" "$(sed -n 1p "$PROMPT_TMP/argv")"
     assert_eq "fresh launch" "<--model><m1>$PROMPT_ARGV" "$(sed -n 2p "$PROMPT_TMP/argv")"
     assert_eq "nothing in the prompt ran" "no" "$([[ -e "$PROMPT_TMP/pwned" ]] && echo yes || echo no)"
@@ -88,7 +88,7 @@ chmod +x "$PATH_TMP/bin/tmux" "$PATH_TMP/bin/claude"
 { read -r AGENT_PANE_LINE; read -r COMPANION_PANE_LINE; } < <("$SCRIPT_DIR/open-default-terminal-agent.sh" \
     --worktree "$PATH_WT" --issue-key "$PATH_KEY" --repo-name "bob's dad's app" \
     --agent-session "agent-bob's dad's app-$PATH_KEY" --companion-session "companion-bob's dad's app-$PATH_KEY" \
-    --companion-command "" --prompt "" --print-command)
+    --companion-command "" --no-prompt --print-command)
 PATH_TITLE=$(printf '\033]0;%s\007' "$PATH_KEY")
 # Run from $PATH_TMP so anything that runs before the line's cd lands where the
 # last check looks, not in the checkout.
@@ -112,7 +112,7 @@ assert_eq "nothing in the inputs ran" "no" \
 section "the default-terminal launcher attaches to the names it is given"
 NAMED_LINES=$("$SCRIPT_DIR/open-default-terminal-agent.sh" --worktree /tmp/wt --issue-key QA-1 \
     --repo-name testrepo --agent-session hand.named_agent --companion-session hand-named_companion \
-    --prompt "" --print-command)
+    --no-prompt --print-command)
 assert_eq "agent pane" "1" "$(sed -n 1p <<< "$NAMED_LINES" | grep -c "new-session -A -s 'hand.named_agent'" || true)"
 assert_eq "companion pane" "1" "$(sed -n 2p <<< "$NAMED_LINES" | grep -c "new-session -A -s 'hand-named_companion'" || true)"
 
@@ -131,7 +131,7 @@ while IFS= read -r SOCKET_LINE; do
     PATH="$SOCKET_TMP/bin:$PATH" bash -c "$SOCKET_LINE" > /dev/null
 done < <(PAPPARDELLE_TMUX_SOCKET="$SOCKET_TMP/in ner.sock" "$SCRIPT_DIR/open-default-terminal-agent.sh" \
     --worktree "$SOCKET_TMP" --issue-key QA-1 --repo-name testrepo --agent-session agent-testrepo-QA-1 \
-    --companion-session companion-testrepo-QA-1 --prompt "" --print-command)
+    --companion-session companion-testrepo-QA-1 --no-prompt --print-command)
 SOCKET_ARGV="<-S><$SOCKET_TMP/in ner.sock><new-session><-A><-s>"
 assert_eq "both panes reach the server at that path" "$SOCKET_ARGV"$'\n'"$SOCKET_ARGV" "$(cat "$SOCKET_TMP/argv" 2>/dev/null)"
 
@@ -161,7 +161,7 @@ vtmux() { vrun tmux "$@"; }
 open_viewer() {
     vrun "$SCRIPT_DIR/open-default-terminal-agent.sh" --worktree "$VIEW_TMP/wt" --issue-key QA-1 \
         --repo-name testrepo --agent-session agent-testrepo-QA-1 --companion-session companion-testrepo-QA-1 \
-        --companion-command "" --prompt "" >/dev/null 2>&1 || true
+        --companion-command "" --no-prompt >/dev/null 2>&1 || true
 }
 VIEWER="=pappardelle-view-testrepo-QA-1:"
 vtmux new-session -d -s pappardelle-view-testrepo-QA-1 "sleep 600"
@@ -200,12 +200,19 @@ cd '/tmp/wt' && printf '\033]0;%s\007' 'QA-1' && tmux -L pappardelle_inner new-s
 LINES
 )
 CLAUDE_ARGS=(--skip-permissions --agent-command claude --agent-is-claude true --agent-args --yolo
-    --agent-resume-args --continue --agent-launch-flags "--model 'opus[1m]'" --companion-command lazygit --prompt "/idow QA-1")
-CODEX_ARGS=(--agent-command codex --agent-is-claude false --companion-command "" --prompt "")
+    --agent-resume-args --continue --agent-launch-flags "--model 'opus[1m]'" --companion-command lazygit --init-cmd /idow)
+CODEX_ARGS=(--agent-command codex --agent-is-claude false --companion-command "" --no-prompt)
 assert_eq "claude, with every kind of flag, a resume and a prompt" "$CLAUDE_LINES" \
     "$(launcher default-terminal "${CLAUDE_ARGS[@]}" --print-command)"
 assert_eq "codex, with nothing to resume, no prompt and a plain companion shell" "$CODEX_LINES" \
     "$(launcher default-terminal "${CODEX_ARGS[@]}" --print-command)"
+
+# The key alone says nothing new to a resumed conversation.
+KEY_LINE=$(launcher default-terminal --companion-command "" --print-command | head -1)
+# shellcheck disable=SC2016 # the line is expanded by the pane's shell
+assert_eq "without an init command only the fresh launch gets the key" \
+    '"$AGENT_CMD$AGENT_FLAGS$AGENT_NAME$AGENT_RESUME || { printf '"'"'\033[A\033[2K'"'"'; [ ! -t 0 ]; } || $AGENT_CMD$AGENT_FLAGS$AGENT_NAME $AGENT_PROMPT_WORDS"' \
+    "${KEY_LINE##*"'agent-testrepo-QA-1' "}"
 
 # iTerm and Ghostty start each pane with a command that decodes its line and
 # evals it, so running that command with a stub shell for the login shell

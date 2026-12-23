@@ -140,10 +140,11 @@ test.each(['herdr', 'herdr-app'])(
 	},
 );
 
-// beads takes an ID such as -eird-1, which every command idow runs could read
-// as an option, and idow itself as a description to file.
+// beads takes an ID such as -eird-1, which idow could file as a description and
+// its commands read as an option. The fixture stands in for create-worktree.sh,
+// which refuses it.
 test.each([{issueKey: '-eird-1'}, {input: '-eird-1'}])(
-	'idow opens a beads key that starts with a dash from %p',
+	'idow takes a beads key that starts with a dash as the issue, from %p',
 	async run => {
 		const fixture = setup(false, {realStartAgentSession: true});
 		fs.writeFileSync(

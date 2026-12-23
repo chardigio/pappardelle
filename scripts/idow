@@ -1228,15 +1228,13 @@ if [[ "$SKIP_PERMISSIONS" == "true" ]]; then
 fi
 LAUNCHER_ARGS+=("${AGENT_FLAG_ARGS[@]}")
 
-# In resume mode, start the agent without any prompt; otherwise use configured init command
 if [[ "$RESUME_MODE" == true ]]; then
-    AGENT_PROMPT=""
+    LAUNCHER_ARGS+=(--no-prompt)
     OPEN_DESCRIPTION="resume mode"
 elif [[ -n "$INIT_CMD" ]]; then
-    AGENT_PROMPT="$INIT_CMD $ISSUE_KEY"
+    LAUNCHER_ARGS+=(--init-cmd "$INIT_CMD")
     OPEN_DESCRIPTION="$INIT_CMD"
 else
-    AGENT_PROMPT="$ISSUE_KEY"
     OPEN_DESCRIPTION="issue key only"
 fi
 if [[ "$AGENT_ALREADY_RUNNING" == true ]]; then
@@ -1249,7 +1247,7 @@ if [[ "$TERMINAL_APP" == "Ghostty" ]]; then
     if [[ -n "$GHOSTTY_WINDOW_ID" ]]; then
         GHOSTTY_ARGS+=(--window-id "$GHOSTTY_WINDOW_ID")
     fi
-    if "$SCRIPT_DIR/open-ghostty-agent.sh" "${GHOSTTY_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-ghostty-agent.sh" "${GHOSTTY_ARGS[@]}"; then
         OPENED_APP="Ghostty"
     else
         # Automation permission denied, a pre-1.3 Ghostty, or the AppleScript
@@ -1260,7 +1258,7 @@ if [[ "$TERMINAL_APP" == "Ghostty" ]]; then
 fi
 
 if [[ -z "$OPENED_APP" && ("$TERMINAL_APP" == "iTerm" || "$TERMINAL_APP" == "Ghostty") ]]; then
-    if "$SCRIPT_DIR/open-iterm-agent.sh" "${LAUNCHER_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-iterm-agent.sh" "${LAUNCHER_ARGS[@]}"; then
         OPENED_APP="iTerm"
     fi
 fi
@@ -1273,7 +1271,7 @@ if [[ -z "$OPENED_APP" ]]; then
     if [[ "$TERMINAL_APP" != "iTerm" && "$TERMINAL_APP" != "Ghostty" ]]; then
         print_warning "Terminal '$TERMINAL_APP' is not driven directly; opening via the default terminal"
     fi
-    if "$SCRIPT_DIR/open-default-terminal-agent.sh" "${LAUNCHER_ARGS[@]}" --prompt "$AGENT_PROMPT"; then
+    if "$SCRIPT_DIR/open-default-terminal-agent.sh" "${LAUNCHER_ARGS[@]}"; then
         OPENED_APP="The default terminal"
     fi
 fi

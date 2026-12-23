@@ -394,7 +394,7 @@ section "open-iterm-agent.sh launch flags"
 iterm_flags() {
     PAPPARDELLE_TMUX_SOCKET=pappardelle_inner "$SCRIPT_DIR/open-iterm-agent.sh" --worktree /tmp --issue-key STA-1 \
         --repo-name testrepo --agent-session agent-testrepo-STA-1 --companion-session companion-testrepo-STA-1 \
-        --prompt "" "$@" --print-launch-flags 2>/dev/null
+        --no-prompt "$@" --print-launch-flags 2>/dev/null
 }
 assert_eq "no flags configured → empty" "" "$(iterm_flags)"
 assert_eq "launch flags pass through as rendered" " --model 'claude-opus-5[1m]' --effort high" \
@@ -414,7 +414,7 @@ section "open-iterm-agent.sh assembled command line"
 iterm_command() {
     PAPPARDELLE_TMUX_SOCKET=pappardelle_inner "$SCRIPT_DIR/open-iterm-agent.sh" --worktree /tmp/wt --issue-key QA-1 \
         --repo-name testrepo --agent-session agent-testrepo-QA-1 --companion-session companion-testrepo-QA-1 \
-        --prompt "" "$@" --print-command 2>/dev/null | head -1
+        --no-prompt "$@" --print-command 2>/dev/null | head -1
 }
 
 # The line starts with the assignments; a check of its prefix fails with both.

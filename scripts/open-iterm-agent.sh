@@ -2,13 +2,12 @@
 
 # open-iterm-agent.sh - Open iTerm with tmux, the configured agent, and the companion pane
 #
-# Usage: open-iterm-agent.sh --worktree <path> --issue-key <STA-XXX> --repo-name <name> --agent-session <name> --companion-session <name> --prompt "<prompt>" [--companion-command <CMD>] [--skip-permissions] [--agent-command <CMD>] [--agent-args <ARGS>] [--agent-resume-args <ARGS>] [--agent-prompt-args <ARGS>] [--agent-is-claude <true|false>] [--agent-launch-flags <FLAGS>]
+# Usage: open-iterm-agent.sh --worktree <path> --issue-key <STA-XXX> --repo-name <name> --agent-session <name> --companion-session <name> [--init-cmd <CMD>] [--no-prompt] [--companion-command <CMD>] [--skip-permissions] [--agent-command <CMD>] [--agent-args <ARGS>] [--agent-resume-args <ARGS>] [--agent-prompt-args <ARGS>] [--agent-is-claude <true|false>] [--agent-launch-flags <FLAGS>]
 #
 # Opens a new iTerm window with:
 #   1. A tmux session running the configured agent (default: Claude Code, with
 #      --dangerously-skip-permissions if --skip-permissions is set)
-#   2. The prompt is sent to the agent as-is (caller should include skill prefix like /idow)
-#   3. A split pane running the companion command (default: gitui; see --companion-command)
+#   2. A split pane running the companion command (default: gitui; see --companion-command)
 #
 # The window title is set to include the issue key.
 #
@@ -23,10 +22,10 @@ source "$SCRIPT_DIR/launch-command.sh"
 while [[ $# -gt 0 ]]; do
     case $1 in
         --help|-h)
-            echo "Usage: open-iterm-agent.sh --worktree <path> --issue-key <STA-XXX> --repo-name <name> --agent-session <name> --companion-session <name> --prompt \"<prompt>\" [--companion-command <CMD>] [--skip-permissions] [--agent-command <CMD>] [--agent-args <ARGS>] [--agent-resume-args <ARGS>] [--agent-prompt-args <ARGS>] [--agent-is-claude true|false] [--agent-launch-flags FLAGS]"
+            echo "Usage: open-iterm-agent.sh --worktree <path> --issue-key <STA-XXX> --repo-name <name> --agent-session <name> --companion-session <name> [--init-cmd <CMD>] [--no-prompt] [--companion-command <CMD>] [--skip-permissions] [--agent-command <CMD>] [--agent-args <ARGS>] [--agent-resume-args <ARGS>] [--agent-prompt-args <ARGS>] [--agent-is-claude true|false] [--agent-launch-flags FLAGS]"
             echo ""
             echo "Debug: --print-launch-flags prints the claude flag string; --print-command"
-            echo "prints the two shell lines that would be typed. Neither opens iTerm."
+            echo "prints the two shell lines the panes would run. Neither opens iTerm."
             echo ""
             echo "Opens iTerm with the tmux agent session and the companion pane (default gitui) in split panes."
             exit 0

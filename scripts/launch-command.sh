@@ -14,7 +14,7 @@ COMPANION_SESSION=""
 # leaves a plain shell.
 COMPANION_COMMAND="GIT_OPTIONAL_LOCKS=0 gitui"
 SKIP_PERMISSIONS=false
-# start-agent-session.sh's header says what each --agent-* option means.
+# start-agent-session.sh's header says what these options mean.
 AGENT_COMMAND=""
 AGENT_ARGS=""
 AGENT_RESUME_ARGS=""
@@ -22,9 +22,10 @@ AGENT_RESUME_ARGS_SET=false
 AGENT_PROMPT_ARGS=""
 AGENT_IS_CLAUDE=""
 PROFILE_LAUNCH_FLAGS=""
+INIT_CMD=""
+NO_PROMPT=false
 
 # Only the terminal launchers take these.
-PROMPT=""
 PRINT_LAUNCH_FLAGS=false
 PRINT_COMMAND=false
 
@@ -51,15 +52,16 @@ parse_launch_option() {
         --agent-prompt-args) AGENT_PROMPT_ARGS="$2" ;;
         --agent-is-claude) AGENT_IS_CLAUDE="$2" ;;
         --agent-launch-flags) PROFILE_LAUNCH_FLAGS="$2" ;;
+        --init-cmd) INIT_CMD="$2" ;;
+        --no-prompt) NO_PROMPT=true; OPTION_WORDS=1 ;;
         *) launch_error "Unknown option: $1" ;;
     esac
 }
 
-# The same for a terminal launcher, which also takes the whole prompt and the
-# two options that print what it would launch.
+# The same for a terminal launcher, which also takes the two options that print
+# what it would launch.
 parse_terminal_option() {
     case $1 in
-        --prompt) PROMPT="$2"; OPTION_WORDS=2 ;;
         --print-launch-flags) PRINT_LAUNCH_FLAGS=true; OPTION_WORDS=1 ;;
         --print-command) PRINT_COMMAND=true; OPTION_WORDS=1 ;;
         *) parse_launch_option "$@" ;;
@@ -91,20 +93,23 @@ resolve_tmux_socket() {
     fi
 }
 
-# Always single-quoted.
+# For a word that goes inside a line quoted once more: '...' reads the same in
+# every shell, where %q can write bash's own $'...'.
 single_quoted() {
     local escaped="'\\''"
     printf "'%s'" "${1//\'/$escaped}"
 }
 
-# Quoted only where bash needs it.
+# For the command tmux is given as it is: a word that needs no quotes stays
+# bare, so the command reads as it would be typed.
 bash_quoted() {
     printf '%q' "$1"
 }
 
-# build_agent_words <quoting function> <prompt>: sets the words that follow the
-# agent command, for the shell that runs it. LAUNCH_FLAGS and NAME_FLAG start
-# with a space when they are not empty, and PROMPT_WORDS doesn't.
+# build_agent_words <quoting function>: sets the words that follow the agent
+# command, for the shell that runs it. LAUNCH_FLAGS and NAME_FLAG start with a
+# space when they are not empty. PROMPT_WORDS, a fresh launch's prompt, and
+# RESUME_PROMPT_WORDS, a resume attempt's, don't.
 #
 # The order matches buildAgentResumeCommand() in source/agent-launch.ts:
 # --dangerously-skip-permissions, args, launch flags, --name. Resume args come
@@ -113,7 +118,7 @@ bash_quoted() {
 # findable via /resume and shows in the terminal title. Args and launch flags
 # arrive as ready-made shell words, so they are not quoted again.
 build_agent_words() {
-    local quote="$1" prompt="$2" template="$AGENT_PROMPT_ARGS"
+    local quote="$1" template="$AGENT_PROMPT_ARGS"
     LAUNCH_FLAGS=""
     NAME_FLAG=""
     PROMPT_WORDS=""
@@ -124,18 +129,29 @@ build_agent_words() {
         NAME_FLAG=" --name $("$quote" "$ISSUE_KEY")"
     fi
     LAUNCH_FLAGS="${LAUNCH_FLAGS}${AGENT_ARGS:+ $AGENT_ARGS}${PROFILE_LAUNCH_FLAGS:+ $PROFILE_LAUNCH_FLAGS}"
-    if [[ -n "$prompt" ]]; then
+    if [[ "$NO_PROMPT" != true ]]; then
         [[ -n "$template" ]] || template='{prompt}'
         # Split around {prompt} rather than substituted with ${//}: bash 5.2
         # expands & in a replacement, and quoting the replacement behaves
         # differently in bash 3.2.
-        PROMPT_WORDS="${template%%\{prompt\}*}$("$quote" "$prompt")${template#*\{prompt\}}"
+        PROMPT_WORDS="${template%%\{prompt\}*}$("$quote" "${INIT_CMD:+$INIT_CMD }$ISSUE_KEY")${template#*\{prompt\}}"
     fi
+    # The key alone says nothing new to a resumed conversation.
+    RESUME_PROMPT_WORDS="${INIT_CMD:+$PROMPT_WORDS}"
 }
 
 # Between a resume attempt and the fresh launch that follows when it fails, as
 # resumeOrLaunch() in source/config-launch-flags.ts writes it.
 RESUME_FALLBACK=" || { printf '\\033[A\\033[2K'; [ ! -t 0 ]; } || "
+
+# The script that runs a pane's command, for `sh -c` with the user's shell and
+# the command as arguments: that shell runs it, then a login shell takes over.
+# The trailing `:` stops the interactive shell from exec'ing its last command
+# in place, so it hands the terminal back when it exits. Without it, bash 3.2
+# (macOS /bin/sh and /bin/bash) starts the login shell outside the terminal's
+# foreground process group, where it spins at 100% CPU and never reads input.
+# shellcheck disable=SC2016 # expanded by the pane's sh, not here
+PANE_HANDOFF='"$1" -ic "$2$(printf "\n:")"; exec "$1" -l'
 
 # Checks a terminal launcher's options and sets AGENT_LINE and COMPANION_LINE,
 # the lines its two panes run. With a --print option it prints what was asked
@@ -145,7 +161,7 @@ prepare_terminal_launch() {
     [[ -n "$AGENT_SESSION" && -n "$COMPANION_SESSION" ]] ||
         launch_error "--agent-session and --companion-session are required"
     resolve_tmux_socket
-    build_agent_words single_quoted "$PROMPT"
+    build_agent_words single_quoted
     if [[ "$PRINT_LAUNCH_FLAGS" == true ]]; then
         printf '%s\n' "$LAUNCH_FLAGS"
         exit 0
@@ -172,7 +188,7 @@ attach_line() {
 # value or the prompt is only ever read by the second.
 build_terminal_lines() {
     # shellcheck disable=SC2016 # expanded by the pane's shell, not here
-    local agent='$AGENT_CMD$AGENT_FLAGS$AGENT_NAME' prompt="" resume=""
+    local agent='$AGENT_CMD$AGENT_FLAGS$AGENT_NAME' prompt="" resume_prompt="" resume=""
     local assignments
     assignments="AGENT_CMD=$(single_quoted "$AGENT_COMMAND"); AGENT_FLAGS=$(single_quoted "$LAUNCH_FLAGS"); AGENT_RESUME=$(single_quoted "${AGENT_RESUME_ARGS:+ $AGENT_RESUME_ARGS}"); AGENT_NAME=$(single_quoted "$NAME_FLAG"); "
     if [[ -n "$PROMPT_WORDS" ]]; then
@@ -180,17 +196,18 @@ build_terminal_lines() {
         # shellcheck disable=SC2016 # expanded by the pane's shell, not here
         prompt=' $AGENT_PROMPT_WORDS'
     fi
+    if [[ -n "$RESUME_PROMPT_WORDS" ]]; then
+        resume_prompt="$prompt"
+    fi
     if [[ -n "$AGENT_RESUME_ARGS" ]]; then
-        resume="${agent}\$AGENT_RESUME${prompt}${RESUME_FALLBACK}"
+        resume="${agent}\$AGENT_RESUME${resume_prompt}${RESUME_FALLBACK}"
     fi
     AGENT_LINE="${assignments}$(attach_line "$AGENT_SESSION") \"${resume}${agent}${prompt}\""
 
     COMPANION_LINE="$(attach_line "$COMPANION_SESSION")"
     if [[ -n "$COMPANION_COMMAND" ]]; then
-        # The wrapper start-agent-session.sh runs a pane's command in: the
-        # user's shell runs it, then a login shell takes over.
         # shellcheck disable=SC2016 # expanded by the pane's shell, not here
-        COMPANION_LINE="COMPANION_CMD=$(single_quoted "$COMPANION_COMMAND"); ${COMPANION_LINE}"' /bin/sh -c '"'"'"$1" -ic "$2$(printf "\n:")"; exec "$1" -l'"'"' sh "${SHELL:-/bin/sh}" "$COMPANION_CMD"'
+        COMPANION_LINE="COMPANION_CMD=$(single_quoted "$COMPANION_COMMAND"); ${COMPANION_LINE} /bin/sh -c $(single_quoted "$PANE_HANDOFF")"' sh "${SHELL:-/bin/sh}" "$COMPANION_CMD"'
     fi
 }
 

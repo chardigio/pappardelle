@@ -358,8 +358,7 @@ async function main(): Promise<number> {
 			`agent-pappaverify${process.pid}-VERIFY-4`,
 			'--companion-session',
 			`companion-pappaverify${process.pid}-VERIFY-4`,
-			'--prompt',
-			'',
+			'--no-prompt',
 			'--agent-launch-flags',
 			// Quoted for the inner shell the way resolve-agent-config.sh
 			// renders a value that isn't a bare token.
@@ -381,8 +380,7 @@ async function main(): Promise<number> {
 		PATH: `${shimDir}:${process.env['PATH'] ?? ''}`,
 		HOME: shimHome,
 	};
-	// tmux stands in for iTerm: the line is *typed* into a real shell,
-	// exactly as `write text` would type it.
+	// tmux stands in for iTerm, and the line is typed into its shell.
 	execFileSync(
 		'tmux',
 		['-L', outerSocket, 'new-session', '-d', '-s', 'driver', '-c', tmpRoot],
