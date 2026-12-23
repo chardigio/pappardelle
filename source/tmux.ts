@@ -251,6 +251,7 @@ import {
 	SESSION_KINDS,
 	type SpaceIdentity,
 	type SpaceIdentityDao,
+	type SpaceIdentityLookup,
 	type SpaceSessionNames,
 } from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -376,6 +377,14 @@ export function storedIdentity(
 ): SpaceIdentity | null {
 	const lookup = identities.get(issueKey);
 	if (lookup.kind === 'identity') return lookup.identity;
+	logNoIdentity(issueKey, lookup);
+	return null;
+}
+
+function logNoIdentity(
+	issueKey: string,
+	lookup: Exclude<SpaceIdentityLookup, {kind: 'identity'}>,
+): void {
 	if (lookup.kind === 'unknown') {
 		// The rail asks again on every refresh.
 		if (!reportedUnknown.has(issueKey))
@@ -386,7 +395,6 @@ export function storedIdentity(
 			`Could not read the stored identity of ${issueKey}`,
 			lookup.error instanceof Error ? lookup.error : undefined,
 		);
-	return null;
 }
 
 function sessionNamesOf(identity: SpaceIdentity): SpaceSessionNames {
@@ -4386,12 +4394,19 @@ export async function lookUpWorktree(
 	identities: Pick<SpaceIdentityDao, 'get'>,
 	issueKey: string,
 ): Promise<WorktreeLookup> {
-	const identity = storedIdentity(identities, issueKey);
-	if (!identity) return {kind: 'gone'};
+	const stored = identities.get(issueKey);
+	if (stored.kind !== 'identity') {
+		logNoIdentity(issueKey, stored);
+		return stored.kind === 'unreadable'
+			? {kind: 'unreadable', error: stored.error}
+			: {kind: 'gone'};
+	}
+
+	const {worktreePath} = stored.identity;
 	try {
-		const stats = await Bun.file(identity.worktreePath).stat();
+		const stats = await Bun.file(worktreePath).stat();
 		return stats.isDirectory()
-			? {kind: 'found', path: identity.worktreePath}
+			? {kind: 'found', path: worktreePath}
 			: {kind: 'gone'};
 	} catch (error) {
 		return ['ENOENT', 'ENOTDIR'].includes(
