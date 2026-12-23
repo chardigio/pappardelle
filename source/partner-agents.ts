@@ -33,6 +33,7 @@ import {
 } from './partner-automations.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {childrenOf, type Stations} from './station.ts';
 import {claudeProjectDir} from './space-state.ts';
 
@@ -591,21 +592,24 @@ export function partnerAgentRows(
  * Give each configured partner the identity a space gets when idow creates
  * it. A partner has no idow run: without this a runtime that looks a space
  * up by its stored names (tmux) can start nothing for it. A partner that has
- * an identity keeps its names, since its session may run under them.
+ * an identity keeps it, since its session may run under those names.
  */
 export async function recordPartnerIdentities(
-	/** The TUI's moves them with main; a verb may run from another clone. */
-	record: SpaceIdentityDao['record'],
+	identities: Pick<SpaceIdentityDao, 'get' | 'record'>,
 	config: Pick<PappardelleConfig, 'agents'> | null | undefined,
 	space: {repo: string; mainRoot: string; socket: string},
 ): Promise<void> {
+	// A verb may run from another clone, and only a TUI start moves main.
+	const main = identities.get(MAIN_WORKTREE_KEY);
+	const worktreePath =
+		main.kind === 'identity' ? main.identity.worktreePath : space.mainRoot;
 	for (const agent of listPartnerAgents(config)) {
 		// One at a time: the store takes one writer.
-		await record(
+		await identities.record(
 			newSpaceIdentity({
 				repo: space.repo,
 				key: agent.name,
-				worktreePath: space.mainRoot,
+				worktreePath,
 				socket: space.socket,
 			}),
 		);

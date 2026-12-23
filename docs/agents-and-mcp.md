@@ -52,7 +52,7 @@ pappardelle holds
 pappardelle schedule STE-20 --after-limit
 ```
 
-The MCP server serves the space whose worktree it was started in, and a partner agent in the main checkout. It ignores a `PAPPARDELLE_SPACE` that names a space recorded in another worktree: OpenCode's shared service starts every directory's server with the environment of the agent that started the service. The CLI trusts `PAPPARDELLE_SPACE` wherever it runs, so an agent can `cd` elsewhere.
+The MCP server serves the space whose worktree it was started in, and a partner agent in the main checkout. It ignores a `PAPPARDELLE_SPACE` from another space or another repo: OpenCode's shared service starts every directory's server with the environment of the agent that started the service. In a directory no space is stored for, such as a child repo cloned into a space's worktree, a worktree an agent made, or an attach partner's own repo, `PAPPARDELLE_SPACE` still names the space. The CLI trusts it wherever it runs, so an agent can `cd` elsewhere.
 
 `space get` reads from Pappardelle's stores (`PAPPARDELLE_SPACE`, else the worktree or main checkout holding cwd) so scripts never have to construct session names or worktree paths from issue keys. Run `pappardelle space --help` and `pappardelle companion --help` for all options.
 

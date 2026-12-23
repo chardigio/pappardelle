@@ -42,11 +42,11 @@ export interface SpaceIdentityDao {
 	 */
 	record(identity: SpaceIdentity): Promise<void>;
 	/**
-	 * Point main, or a partner agent, which runs in main's checkout, at the
-	 * checkout and socket a TUI starts with. Unlike a space's worktree, that
-	 * checkout can be moved or cloned again.
+	 * Point main at the checkout and socket a TUI starts with. Unlike a space,
+	 * main's checkout can be moved or cloned again. The partner agents stored in
+	 * that checkout follow, those taken out of the config included.
 	 */
-	moveWithMain(identity: SpaceIdentity): Promise<void>;
+	moveMain(identity: SpaceIdentity): Promise<void>;
 	/**
 	 * Give stored identities whose session names hold a `#` the names a new
 	 * space gets. Recorded before `#` was spelled as `_`, those names were

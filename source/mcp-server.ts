@@ -35,6 +35,7 @@ import {
 	callerSpace,
 	mainRootOf,
 	repoNameOf,
+	sessionRepo,
 	type CallerSpace,
 	type CheckoutLookup,
 } from './space-target.ts';
@@ -320,9 +321,8 @@ const cliArgv = (args: readonly string[]) =>
  */
 const spawnCli = (
 	key: string | undefined,
-	repoName: string | undefined,
+	repo: string | undefined,
 ): RunCli => {
-	const repo = process.env['PAPPARDELLE_REPO']?.trim() || repoName;
 	const env =
 		key === undefined || repo === undefined
 			? process.env
@@ -655,7 +655,7 @@ export async function runMcpServer(
 			name: partner.name,
 			...(partner.description ? {description: partner.description} : {}),
 		},
-		runCli: spawnCli(key, repoName),
+		runCli: spawnCli(key, sessionRepo(process.env, repoName)),
 		onWatchResult: wake?.seen,
 	});
 	await server.connect(new StdioServerTransport());

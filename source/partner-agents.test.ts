@@ -16,7 +16,7 @@ import {
 	validatePartnerAgents as validatePartners,
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
-import type {SpaceIdentity} from './space-identity.ts';
+import {newSpaceIdentity, type SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
 import {WHOLE_CONFIG} from './config-checks.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
@@ -525,14 +525,25 @@ test('a held partner keeps its row after the configured ones, marked removed', (
 	]);
 });
 
-test('each partner gets a stored identity in the main root, since no idow run records one', async () => {
+test("each partner gets a stored identity at main's stored checkout, not the clone a verb runs in", async () => {
 	const recorded: SpaceIdentity[] = [];
 	await recordPartnerIdentities(
-		async identity => {
-			recorded.push(identity);
+		{
+			get: key => ({
+				kind: 'identity',
+				identity: newSpaceIdentity({
+					repo: 'repo',
+					key,
+					worktreePath: '/repo',
+					socket: 'sock',
+				}),
+			}),
+			async record(identity) {
+				recorded.push(identity);
+			},
 		},
 		{agents: {trotbot: {}, reviewer: {}}},
-		{repo: 'repo', mainRoot: '/repo', socket: 'sock'},
+		{repo: 'repo', mainRoot: '/clone/repo', socket: 'sock'},
 	);
 	expect(
 		recorded.map(identity => [identity.key, identity.worktreePath]),

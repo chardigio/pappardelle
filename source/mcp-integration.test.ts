@@ -18,6 +18,7 @@ import {until, untilValue} from '../test/helpers/wait.ts';
 import {createStateDaos} from './state-daos.ts';
 import {prepareStateDb} from './state-prepare.ts';
 import {closeStateDb, stateDbPath} from './state-db.ts';
+import {newSpaceIdentity} from './space-identity.ts';
 import {sessionEnv} from './spawn-env.ts';
 
 const entry = path.join(import.meta.dirname, 'mcp-cli.ts');
@@ -338,6 +339,26 @@ test("with another space's environment, the server and its tools go by the direc
 		arguments: {},
 	});
 	expect(text(marked)).toBe('KEY-2 is now a station chef');
+});
+
+test('a partner in the main checkout keeps its name', async () => {
+	const f = fixture();
+	fs.appendFileSync(
+		path.join(f.repo, '.pappardelle.yml'),
+		'agents:\n  bot: {}\n',
+	);
+	const {spaceIdentities} = await stateDaos(f);
+	for (const key of ['main', 'bot'])
+		await spaceIdentities.record(
+			newSpaceIdentity({
+				repo: 'project',
+				key,
+				worktreePath: f.repo,
+				socket: 's',
+			}),
+		);
+	const bot = await connect(f, envOf('bot', f));
+	expect(bot.getInstructions()).toContain('You are bot, a partner');
 });
 
 test("main's tools act as main when its environment names no space", async () => {

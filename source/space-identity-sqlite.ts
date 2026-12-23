@@ -105,17 +105,26 @@ export class SqliteSpaceIdentityDao implements SpaceIdentityDao {
 		});
 	}
 
-	async moveWithMain(identity: SpaceIdentity): Promise<void> {
+	async moveMain(identity: SpaceIdentity): Promise<void> {
 		await this.openDb().write(() => {
-			this.openDb()
-				.db.query(
-					`INSERT INTO space_identities (repo, ${COLUMNS})
+			const {db} = this.openDb();
+			db.query(
+				`UPDATE space_identities SET worktree_path = ?3, tmux_socket = ?4
+				WHERE repo = ?1 AND key <> ?2 AND worktree_path = (
+					SELECT worktree_path FROM space_identities WHERE repo = ?1 AND key = ?2)`,
+			).run(
+				identity.repo,
+				identity.key,
+				identity.worktreePath,
+				identity.tmux.socket,
+			);
+			db.query(
+				`INSERT INTO space_identities (repo, ${COLUMNS})
 					VALUES (?, ?, ?, ?, ?, ?)
 					ON CONFLICT (repo, key) DO UPDATE SET
 						worktree_path = excluded.worktree_path,
 						tmux_socket = excluded.tmux_socket`,
-				)
-				.run(...this.values(identity));
+			).run(...this.values(identity));
 		});
 	}
 

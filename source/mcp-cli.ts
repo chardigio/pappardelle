@@ -12,8 +12,10 @@ import {readStateSettings} from './state-env.ts';
 import {prepareStateDb} from './state-prepare.ts';
 
 // PAPPARDELLE_MAIN_REPO_ROOT may be another repo's until dropOthersEnv has run,
-// so git alone says where this is. The .envrc may name the state database, and
-// is loaded for good only after the drop: it never replaces a set variable.
+// so git alone says where this is. The stores still take main from it: main's
+// identity must not be seeded in a child repo cloned into a space. The .envrc
+// may name the state database, and is loaded for good only after the drop: it
+// never replaces a set variable.
 const here = readCheckout({});
 const envWithEnvrc = {...process.env};
 await loadRepoEnvrc(here, envWithEnvrc);

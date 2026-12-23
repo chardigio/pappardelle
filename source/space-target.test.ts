@@ -9,7 +9,6 @@ import {
 	resolveTargetSpace,
 	type GitRevParse,
 } from './space-target.ts';
-import {recordPartnerIdentities} from './partner-agents.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {sessionEnv} from './spawn-env.ts';
 import {stateDaosByRepo} from './state-daos.ts';
@@ -158,29 +157,25 @@ async function twoRepos() {
 		);
 		if (key !== 'main') await registry.add(key);
 	};
-	const startTui = async (mainRoot: string) => {
-		const {spaceIdentities} = daos('repo');
-		const move = async (identity: ReturnType<typeof newSpaceIdentity>) =>
-			spaceIdentities.moveWithMain(identity);
-		const main = {repo: 'repo', key: 'main', worktreePath: mainRoot};
-		await move(newSpaceIdentity({...main, socket: 's'}));
-		await recordPartnerIdentities(
-			move,
-			{agents: {bot: {}}},
-			{repo: 'repo', mainRoot, socket: 's'},
-		);
-	};
-
-	await startTui(at('repo'));
+	await record('repo', 'main', at('repo'));
+	await daos('repo').spaceIdentities.record(
+		newSpaceIdentity({
+			repo: 'repo',
+			key: 'bot',
+			worktreePath: at('repo'),
+			socket: 's',
+		}),
+	);
 	await record('repo', 'STA-1', at('trees', 'STA-1'));
 	await record('repo', 'STA-2', at('trees', 'STA-2'));
 	await record('other', 'main', at('repo', 'other'));
+	const all = (key: string): NodeJS.ProcessEnv => ({
+		...sessionEnv(key, 'repo', at('repo'), 'rex'),
+		HOME: '/home/me',
+	});
 	/** What is left of `key`'s environment for a server started in `cwd`. */
 	const left = async (key: string, cwd: string, repoName = 'repo') => {
-		const env: NodeJS.ProcessEnv = {
-			...sessionEnv(key, 'repo', at('repo'), 'rex'),
-			HOME: '/home/me',
-		};
+		const env = all(key);
 		await dropOthersEnv({
 			env,
 			cwd,
@@ -193,23 +188,23 @@ async function twoRepos() {
 		return env;
 	};
 
-	const all = (key: string) => ({
-		...sessionEnv(key, 'repo', at('repo'), 'rex'),
-		HOME: '/home/me',
-	});
-	return {at, startTui, left, all};
+	return {at, record, left, all};
 }
 
 test("another space's environment is dropped where a space or main is recorded", async () => {
 	const {at, left} = await twoRepos();
-	const dropped = {PAPPARDELLE_BACKEND: 'rex', HOME: '/home/me'};
+	const dropped = {
+		PAPPARDELLE_MAIN_REPO_ROOT: at('repo'),
+		PAPPARDELLE_BACKEND: 'rex',
+		HOME: '/home/me',
+	};
 	expect(await left('STA-1', at('trees', 'STA-2'))).toStrictEqual(dropped);
 	expect(await left('STA-1', at('repo', 'src'))).toStrictEqual(dropped);
 	expect(await left('main', at('trees', 'STA-1'))).toStrictEqual(dropped);
 	expect(await left('bot', at('trees', 'STA-1'))).toStrictEqual(dropped);
 });
 
-test("another repo's environment is dropped with its backend, also in a repo nested in its main checkout", async () => {
+test("another repo's environment is dropped with its main checkout and backend, also in a repo nested in its main checkout", async () => {
 	const {at, left} = await twoRepos();
 	const nested = at('repo', 'other');
 	for (const key of ['STA-1', 'main', 'bot'])
@@ -228,23 +223,26 @@ test('a session in its own worktree keeps its environment, a partner in the main
 	expect(await left('bot', at('repo'))).toStrictEqual(all('bot'));
 });
 
-test('a partner keeps its name in a main checkout that moved', async () => {
-	const {at, startTui, left} = await twoRepos();
-	await startTui(at('moved', 'repo'));
-	expect(await left('bot', at('moved', 'repo'))).toMatchObject({
-		PAPPARDELLE_SPACE: 'bot',
-	});
+test('an attach partner keeps its name in a repo of its own', async () => {
+	const {at, left, all} = await twoRepos();
+	expect(await left('bot', at('bots', 'bot'), 'bot')).toStrictEqual(all('bot'));
 });
 
-test('where nobody is recorded, a space keeps its helpers and the child repos in its worktree', async () => {
-	const {at, left, all} = await twoRepos();
+test('a space keeps its helpers and the child repos in its worktree, one with a main of its own too', async () => {
+	const {at, record, left, all} = await twoRepos();
 	expect(await left('STA-1', at('by-hand'))).toStrictEqual(all('STA-1'));
 	const child = at('trees', 'STA-1', 'child');
 	at('trees', 'STA-1', 'child', '.git');
 	expect(await left('STA-1', child, 'child')).toStrictEqual(all('STA-1'));
+
+	await record('child', 'main', child);
+	expect(await left('STA-1', child, 'child')).toStrictEqual(all('STA-1'));
 });
 
-test('a name with no stored identity is kept', async () => {
+test("a name with no stored identity is kept in its repo and dropped in another repo's main", async () => {
 	const {at, left, all} = await twoRepos();
 	expect(await left('crabby', at('repo'))).toStrictEqual(all('crabby'));
+	expect(await left('crabby', at('repo', 'other'), 'other')).toStrictEqual({
+		HOME: '/home/me',
+	});
 });

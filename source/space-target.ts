@@ -1,8 +1,12 @@
 import path from 'node:path';
-import {BACKEND_ENV_VAR} from './backend.ts';
 import {NotInGitRepoError} from './config-errors.ts';
 import {sameFile} from './same-file.ts';
-import {isUnderWorktree, type SpaceIdentityDao} from './space-identity.ts';
+import {
+	isUnderWorktree,
+	type SpaceIdentityDao,
+	type SpaceIdentityLookup,
+} from './space-identity.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {runProcessSync, succeeded} from './subprocess.ts';
 import {callerFromEnv} from './supervise-log.ts';
 
@@ -159,15 +163,20 @@ export async function callerSpace(options: {
 }
 
 /**
+ * The repo of the session `env` comes from. One started in a nested repo has a
+ * git dir that names that repo, so its own space's repo is in its environment.
+ */
+export function sessionRepo<T extends string | undefined>(
+	env: NodeJS.ProcessEnv,
+	repoName: T,
+): string | T {
+	return env['PAPPARDELLE_REPO']?.trim() || repoName;
+}
+
+/**
  * Takes another space's variables out of `env`, so the directory names the
  * space. OpenCode's shared service starts every directory's MCP server with
  * the environment of the agent that started the service.
- *
- * Whose worktree `cwd` is in decides. A partner is recorded in the main
- * checkout, so its name counts there. Where nobody is recorded the environment
- * keeps its say within its repo, since a space's agent may start a helper in a
- * worktree it made, and in a child repo cloned into its worktree. A space with
- * no identity was not started by Pappardelle, so nothing says it is elsewhere.
  */
 export async function dropOthersEnv(options: {
 	env: NodeJS.ProcessEnv;
@@ -180,22 +189,60 @@ export async function dropOthersEnv(options: {
 	const named = callerFromEnv(env);
 	if (named.kind !== 'space' || checkout.kind !== 'checkout') return;
 	const {repoName} = checkout.checkout;
-	const namedRepo = env['PAPPARDELLE_REPO']?.trim() || repoName;
-	const own = identities(namedRepo).get(named.key);
-	if (own.kind !== 'identity') return;
-
-	const sameRepo = namedRepo === repoName;
-	const {worktreePath} = own.identity;
-	const here = await identities(repoName).atPath(cwd);
-	const counts =
-		here.kind === 'identity'
-			? sameRepo && (await sameFile(worktreePath, here.identity.worktreePath))
-			: sameRepo || (await isUnderWorktree(worktreePath, cwd));
-	if (counts) return;
+	const sameRepo = sessionRepo(env, repoName) === repoName;
+	const belongs = await belongsAt(cwd, {
+		key: named.key,
+		sameRepo,
+		own: identities(sessionRepo(env, repoName)),
+		here: await identities(repoName).atPath(cwd),
+	});
+	if (belongs) return;
 
 	delete env['PAPPARDELLE_SPACE'];
 	delete env['PAPPARDELLE_REPO'];
+	if (sameRepo) return;
+	// The main checkout and backend are the same for every space of a repo.
 	delete env['PAPPARDELLE_MAIN_REPO_ROOT'];
-	// A rail started on another backend for one run hands it to its own repo.
-	if (!sameRepo) Reflect.deleteProperty(env, BACKEND_ENV_VAR);
+	delete env['PAPPARDELLE_BACKEND'];
+}
+
+/**
+ * Whether a session of `key` may be running at `cwd`, where `here` is the
+ * space or main stored for it, if any. A partner is stored in the main
+ * checkout, and a key with no identity in a directory of its repo may be a
+ * session Pappardelle didn't start.
+ */
+async function belongsAt(
+	cwd: string,
+	session: {
+		key: string;
+		sameRepo: boolean;
+		own: Pick<SpaceIdentityDao, 'get'>;
+		here: SpaceIdentityLookup;
+	},
+): Promise<boolean> {
+	const {key, sameRepo, own, here} = session;
+	const identity = own.get(key);
+	if (identity.kind !== 'identity') return sameRepo || here.kind !== 'identity';
+	const {worktreePath} = identity.identity;
+	const main = own.get(MAIN_WORKTREE_KEY);
+	const inMain =
+		main.kind === 'identity' && main.identity.worktreePath === worktreePath;
+
+	// A space's agent may work in a child repo cloned into its worktree, and in
+	// a worktree it made. An attach partner runs in a directory of its own.
+	if (here.kind === 'identity') {
+		if (sameRepo) return sameFile(worktreePath, here.identity.worktreePath);
+		return (
+			!inMain &&
+			here.identity.key === MAIN_WORKTREE_KEY &&
+			isUnderWorktree(worktreePath, cwd)
+		);
+	}
+
+	return (
+		sameRepo ||
+		(inMain && key !== MAIN_WORKTREE_KEY) ||
+		isUnderWorktree(worktreePath, cwd)
+	);
 }
