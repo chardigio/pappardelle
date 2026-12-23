@@ -243,6 +243,25 @@ test('a program on the pty gets the environment it is given, without what was de
 	expect(stdout).toContain('[gone] [given]');
 });
 
+test('a program that exits with input it never read keeps nothing running', () => {
+	const script = `
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
+		const raw = Promise.withResolvers();
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; echo raw; sleep 0.5; exit 7'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => raw.resolve());
+		await raw.promise;
+		for (let paste = 0; paste < 3; paste++) void program.write('x'.repeat(200_000));
+		const status = await program.exited;
+		await program.close();
+		process.exitCode = status;
+	`;
+	const {status} = spawnSync(process.execPath, ['-e', script], {
+		timeout: 10_000,
+		killSignal: 'SIGKILL',
+	});
+	expect(status).toBe(7);
+});
+
 test('a closed program that outlived its hangup keeps nothing running', () => {
 	// sleep ignores the hangup, as a shell that survives its own does, and
 	// keeps the program's side of the pty open.
