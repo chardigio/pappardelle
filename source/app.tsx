@@ -4171,7 +4171,7 @@ function sendResultMessage(
 		}
 
 		case 'no-composer': {
-			return `✗ Not sent: ${targetSpace}'s input box isn't on screen; a dialog may be open`;
+			return `✗ Not sent: ${targetSpace} has a dialog open`;
 		}
 
 		case 'unsubmitted': {

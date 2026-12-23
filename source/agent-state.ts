@@ -176,7 +176,7 @@ const COMPOSER_AGENTS = new Set([
 // macOS names the native Claude install's process by its version.
 const CLAUDE_VERSION = /^\d+\.\d+\.\d+$/;
 
-/** Whether a screen of this agent without an input box has something else in its place. */
+/** Whether this is an agent whose input box Pappardelle can read, on screen now or not. */
 export function hasReadableComposer(
 	facts: Pick<AgentFacts, 'reported' | 'currentCommand'>,
 ): boolean {

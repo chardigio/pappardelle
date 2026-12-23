@@ -194,7 +194,7 @@ async function pressed(
 	return outcome.kind === 'sent';
 }
 
-/** Empty the composer when it may hold something. In Claude, the clear also leaves shell mode. */
+/** Empty the composer when it may hold something. In Claude and OpenCode, the clear also leaves shell mode. */
 async function clearComposer(
 	agent: Agent,
 	{agy, enterInsert = false}: {agy: boolean; enterInsert?: boolean},
@@ -334,6 +334,8 @@ function sendBlocker(
  *
  * An agent that has exited to the shell may have left its last frame, input
  * box and all, on screen; what would be typed there goes to the shell.
+ *
+ * `clear` hands on the facts it read, null when the agent's session is gone.
  */
 async function reportsBlocked(
 	{runtime, space}: Agent,
@@ -360,19 +362,16 @@ async function reportsBlocked(
 		: {kind: 'blocked'};
 }
 
+type SendRefusal = Exclude<SendResult, 'sent'>;
+
 /** The screen a send may type into, or why it may not. */
 async function checkSend(
 	agent: Agent,
 	force: boolean,
 ): Promise<
-	| {kind: 'open'; screen: AgentScreen}
-	| {
-			kind: 'refused';
-			result: Exclude<SendResult, 'sent'>;
-	  }
+	{kind: 'open'; screen: AgentScreen} | {kind: 'refused'; result: SendRefusal}
 > {
-	const refused = (result: Exclude<SendResult, 'sent'>) =>
-		({kind: 'refused', result}) as const;
+	const refused = (result: SendRefusal) => ({kind: 'refused', result}) as const;
 	const seen = await look(agent);
 	if (seen.kind === 'no-session') return refused('no-session');
 	// Unread, the screen may hold a prompt the keys would answer.
@@ -424,16 +423,15 @@ export async function submitPrompt(
 				// between the check and the paste.
 				const force = options.force ?? false;
 				let check = await checkSend(agent, force);
-				if (
-					check.kind === 'refused' &&
-					check.result === 'no-composer' &&
-					(await waitForScreen(
+				if (check.kind === 'refused' && check.result === 'no-composer') {
+					await waitForScreen(
 						agent,
 						COMPOSER_DRAWN_POLLS,
 						screen => screen.composer !== null || showsPrompt(screen),
-					))
-				)
+					);
 					check = await checkSend(agent, force);
+				}
+
 				return check.kind === 'open'
 					? submit(agent, text, check.screen)
 					: check.result;
@@ -585,8 +583,7 @@ export async function pressAgentKeys(
 
 		const answers = keys.some(key => !isNamed(key, 'Escape'));
 		if (answers) {
-			if (screen.permission || screen.question || screen.agyDialog)
-				return {kind: 'prompt'};
+			if (showsPrompt(screen)) return {kind: 'prompt'};
 			const blocked = await reportsBlocked(agent, screen);
 			if (blocked.kind === 'exited') return {kind: 'exited'};
 			if (blocked.kind === 'blocked') return {kind: 'prompt'};
