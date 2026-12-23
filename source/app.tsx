@@ -3747,7 +3747,7 @@ export default function App({
 			paneRows,
 			bannerHeight,
 			NATIVE_CHROME_ROWS + agentCount + (statusShown ? STATUS_ROWS : 0),
-			firstSpaceLines(spaceHeights, linesPerItem),
+			firstSpaceLines(spaceHeights),
 			0,
 		);
 	const chromeRows = nativeBorders
@@ -3782,7 +3782,6 @@ export default function App({
 		paneRows,
 		bannerHeight,
 		agentRows: agentsShown.visibleCount + (nativeBorders ? chromeRows : 0),
-		linesPerItem,
 		frameRows: nativeBorders ? (isMerged ? NATIVE_CHROME_ROWS : 0) : undefined,
 		statusShown,
 	});
