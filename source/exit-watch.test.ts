@@ -9,6 +9,7 @@ function watchedPane() {
 	const due: Array<() => void> = [];
 	const pane = {
 		front: AGENT,
+		program: 'zsh',
 		checks: 0,
 		exits: 0,
 		/** Lets the time after some output pass, and the check it leads to finish. */
@@ -32,9 +33,9 @@ function watchedPane() {
 				};
 			},
 		},
-		async foreground() {
+		async front() {
 			pane.checks++;
-			return pane.front;
+			return {group: pane.front, program: pane.program};
 		},
 	});
 	return {pane, watch};
@@ -111,4 +112,22 @@ test('a watch that stopped reports no exit, not even from a check under way', as
 	watch.output();
 	await pane.settle();
 	expect(pane.exits).toBe(0);
+});
+
+test('an agent that replaced the shell with exec never reads as ended', async () => {
+	const {pane, watch} = watchedPane();
+	watch.event('prompt');
+	watch.event('report');
+	watch.output();
+	await pane.settle();
+	pane.front = SHELL;
+	watch.output();
+	await pane.settle();
+	expect(watch.atShell).toBe(true);
+
+	pane.program = 'codex';
+	watch.event('report');
+	watch.output();
+	await pane.settle();
+	expect(watch.atShell).toBe(false);
 });

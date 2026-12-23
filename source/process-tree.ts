@@ -1,4 +1,4 @@
-// What the resume monitor reads about processes, the same on Linux and
+// What the pane monitors read about processes, the same on Linux and
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
 import {dlopen, FFIType} from 'bun:ffi';
@@ -146,26 +146,51 @@ export async function processStarted(pid: number): Promise<string | undefined> {
 		: undefined;
 }
 
-/**
- * The process group in front on the terminal of `pid`, or undefined when the
- * OS won't say.
- */
-export async function foregroundGroup(
+export type TerminalFront = {
+	/** The process group in front on the terminal. */
+	group: number;
+	/** What the process asked about runs: `exec` changes it, its pid stays. */
+	program: string;
+};
+
+/** The front of the terminal `pid` runs on, or undefined when the OS won't say. */
+export async function terminalFront(
 	pid: number,
-): Promise<number | undefined> {
+): Promise<TerminalFront | undefined> {
 	if (process.platform === 'linux') {
 		try {
 			const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
 			// The name, in parentheses, may hold spaces and parentheses. After it:
 			// state, ppid, pgrp, session, tty_nr, tpgid.
-			return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[5]);
+			const nameEnd = stat.lastIndexOf(')');
+			return frontOf(
+				stat.slice(nameEnd + 2).split(' ')[5],
+				stat.slice(stat.indexOf('(') + 1, nameEnd),
+			);
 		} catch {
 			return undefined;
 		}
 	}
 
-	const result = await runProcess('ps', ['-o', 'tpgid=', '-p', String(pid)]);
-	return succeeded(result) ? Number(result.stdout) : undefined;
+	const result = await runProcess(
+		'ps',
+		['-o', 'tpgid=,comm=', '-p', String(pid)],
+		{env: psEnv()},
+	);
+	const [, group, program] = succeeded(result)
+		? (/^\s*(-?\d+)\s+(.+?)\s*$/.exec(result.stdout) ?? [])
+		: [];
+	return frontOf(group, program);
+}
+
+/** A process with no terminal has no group in front: -1 on Linux, 0 on macOS. */
+function frontOf(
+	group: string | undefined,
+	program: string | undefined,
+): TerminalFront | undefined {
+	return program && Number(group) > 0
+		? {group: Number(group), program}
+		: undefined;
 }
 
 /**
