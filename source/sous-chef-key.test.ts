@@ -7,11 +7,11 @@ import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
 import {teardown} from '../test/helpers/teardown.ts';
 import {testState} from '../test/helpers/state.ts';
+import {tmuxRunnerOn} from '../test/helpers/tmux-test.ts';
 import {until, untilValue, watcherReady} from '../test/helpers/wait.ts';
-import {installSousChefKey, type AsyncTmuxRunner} from './tmux.ts';
+import {installSousChefKey} from './tmux.ts';
 import {highlightShellCommand, type HighlightRequest} from './highlight.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const exec = promisify(execFile);
 
@@ -23,13 +23,7 @@ async function fixture() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-sous-chef-'));
 	const socket = path.join(dir, 'outer');
 	const env = {...process.env, TMUX: '', HOME: dir};
-	const tmuxRun: AsyncTmuxRunner = async args =>
-		tmuxResult(
-			await runProcess('tmux', ['-S', socket, ...args], {
-				env,
-				timeoutMs: 5000,
-			}),
-		);
+	const tmuxRun = tmuxRunnerOn(socket, {env});
 	const run = async (args: string[]) =>
 		tmuxStdout(args, await tmuxRun(args)).trim();
 

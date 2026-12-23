@@ -4,11 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {runProcess} from './subprocess.ts';
 import {innerKillSession, type AsyncTmuxRunner} from './tmux.ts';
-import {tmuxResult} from './tmux-result.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -165,13 +163,8 @@ tmuxTest(
 			path.join(os.tmpdir(), 'pappardelle-close-tmux-'),
 		);
 		const socket = path.join(dir, 'socket');
-		const run: AsyncTmuxRunner = async args =>
-			tmuxResult(
-				await runProcess('tmux', ['-S', socket, ...args.slice(2)], {
-					env: {...process.env, TMUX: ''},
-					timeoutMs: 5000,
-				}),
-			);
+		const tmuxRun = tmuxRunnerOn(socket);
+		const run: AsyncTmuxRunner = async args => tmuxRun(args.slice(2));
 		teardown(async () => {
 			try {
 				await execFileAsync('tmux', ['-S', socket, 'kill-server']);

@@ -338,17 +338,12 @@ touch "$IDOW_TEST_WORKSPACE/background-finished"`,
 	} finally {
 		fs.writeFileSync(path.join(fixture.workspace, 'release'), '');
 		await result;
-		for (
-			let i = 0;
-			i < 100 &&
-			!fs.existsSync(path.join(fixture.workspace, 'background-finished'));
-			i++
-		)
-			await delay(10);
 	}
-	expect(
-		fs.existsSync(path.join(fixture.workspace, 'background-finished')),
-	).toBe(true);
+
+	await until(
+		() => fs.existsSync(path.join(fixture.workspace, 'background-finished')),
+		{what: 'the background hook to finish'},
+	);
 	const logDir = path.join(fixture.home, 'Library/Logs/stardust-workspace');
 	const files = fs
 		.readdirSync(logDir)

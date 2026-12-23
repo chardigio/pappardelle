@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {untilValue} from '../test/helpers/wait.ts';
 import {PANE_FRAME_SIZE, PANE_TITLE_OPTION} from './pane-frame-options.ts';
@@ -19,12 +19,10 @@ import {
 	statusResyncChannel,
 	terminalFocusChannel,
 	watchStatusResync,
-	type AsyncTmuxRunner,
 	tmuxViewer,
 } from './tmux.ts';
 import {closeTuiLayout} from './tui-sessions.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 import {INNER_SOCKET} from './state-env.ts';
 
 const exec = promisify(execFile);
@@ -34,13 +32,7 @@ const exec = promisify(execFile);
 async function isolatedPane(width: number) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-setup-'));
 	const socket = path.join(dir, 'outer');
-	const tmuxRun: AsyncTmuxRunner = async args =>
-		tmuxResult(
-			await runProcess('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeoutMs: 5000,
-			}),
-		);
+	const tmuxRun = tmuxRunnerOn(socket);
 	const run = async (args: string[]) =>
 		tmuxStdout(args, await tmuxRun(args)).trim();
 	const saved = {

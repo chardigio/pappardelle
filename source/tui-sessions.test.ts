@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {test, expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {syncTmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
 	FAKE_CLI_PATH,
@@ -26,8 +26,7 @@ import {
 	restartTuis,
 	tuiLaunchCommand,
 } from './tui-sessions.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcessSync} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const COMMAND =
 	"'/node' '--no-env-file' '--config=/dev/null' '/build/dist/cli.js'";
@@ -698,20 +697,13 @@ tmuxTest(
 	'a pane counts as respawned only while another process runs in it',
 	() => {
 		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-respawn-'));
-		const tmux = (args: readonly string[]) =>
-			tmuxResult(
-				runProcessSync(
-					'tmux',
-					['-S', path.join(dir, 'outer'), '-f', '/dev/null', ...args],
-					{env: {...process.env, TMUX: ''}, timeoutMs: 5000},
-				),
-			);
+		const tmux = syncTmuxRunnerOn(path.join(dir, 'outer'));
 
 		teardown(() => {
 			tmux(['kill-server']);
 			fs.rmSync(dir, {recursive: true, force: true});
 		});
-		tmux(['new-session', '-d', '-s', 'fixture', 'sleep 60']);
+		tmux(['-f', '/dev/null', 'new-session', '-d', '-s', 'fixture', 'sleep 60']);
 		const read = (format: string) => {
 			const args = ['display-message', '-p', '-t', '=fixture:', format];
 			return tmuxStdout(args, tmux(args)).trim();

@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import {closeSync, createReadStream, writeSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
+import {until, untilValue} from '../test/helpers/wait.ts';
 import {
 	exitStatus,
 	loadPty,
@@ -33,12 +34,11 @@ async function run(pty: Pty, argv: string[], input?: string) {
 		writeSync(pty.master, input);
 	}
 
-	let status: number | undefined;
-	for (let attempt = 0; attempt < 100 && status === undefined; attempt++) {
-		await delay(50);
-		status = exitStatus(pid);
-	}
-
+	const status = await untilValue(
+		() => exitStatus(pid),
+		value => value !== undefined,
+		{what: 'the program to exit', frame: () => output, intervalMs: 50},
+	);
 	await delay(100);
 	reader.destroy();
 	closeSync(pty.slave);
@@ -135,14 +135,17 @@ test('a hangup reaches every process of the program, an interactive shell in a j
 		size,
 		() => undefined,
 	);
-	for (let attempt = 0; attempt < 100 && loops() === ''; attempt++)
-		await delay(50);
-	expect(loops()).not.toBe('');
+	await until(() => loops() !== '', {
+		what: 'the loop to start',
+		intervalMs: 50,
+	});
 	program.kill('SIGHUP');
 	await program.exited;
-	for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
-		await delay(50);
-	expect(loops()).toBe('');
+	const left = await untilValue(loops, pids => pids === '', {
+		what: 'the loop to end',
+		intervalMs: 50,
+	});
+	expect(left).toBe('');
 });
 
 // Bun keeps a variable deleted from process.env in the environment a

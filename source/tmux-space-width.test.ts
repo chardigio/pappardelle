@@ -5,7 +5,7 @@ import {promisify} from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import {expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {
 	dropDraggedWidths,
@@ -13,13 +13,11 @@ import {
 	reconcilePaneLayout,
 	setSpaceCompanionDragHandler,
 	setSpaceCompanionWidth,
-	type AsyncTmuxRunner,
 	tmuxViewer,
 } from './tmux.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {answering} from '../test/helpers/process-outcome.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 
 const exec = promisify(execFile);
 
@@ -34,13 +32,7 @@ tmuxTest(
 	async () => {
 		const dir = fs.mkdtempSync(`${tmpdir()}/psw-`);
 		const socket = path.join(dir, 's');
-		const tmuxRun: AsyncTmuxRunner = async args =>
-			tmuxResult(
-				await runProcess('tmux', ['-S', socket, ...args], {
-					env: {...process.env, TMUX: ''},
-					timeoutMs: 5000,
-				}),
-			);
+		const tmuxRun = tmuxRunnerOn(socket);
 		const run = async (args: string[]) => tmuxStdout(args, await tmuxRun(args));
 
 		const {spaces} = await testTmuxState();
