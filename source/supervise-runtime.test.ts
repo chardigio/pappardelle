@@ -1,7 +1,7 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
-import {writeFileSync} from 'node:fs';
+import {mkdirSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
@@ -14,7 +14,7 @@ import {
 	testCheckout,
 	spacesNamedBy,
 } from '../test/helpers/state.ts';
-import {setTestEnv} from '../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
@@ -29,6 +29,8 @@ import {
 import {sanitizedSideEnv} from './side-command.ts';
 import {systemProcesses} from './process-tree.ts';
 import {stateDbPath} from './state-db.ts';
+import {newSpaceIdentity} from './space-identity.ts';
+import {claudeProjectDir} from './space-state.ts';
 
 const NO_TRACKER = {
 	getIssueLineage: async () => unreachable('the tracker is not stubbed'),
@@ -147,15 +149,13 @@ test("beside a held OpenCode partner, main and the partner are typed into and re
 	});
 });
 
-test("main's prompts are not looked up in the session a removed OpenCode partner left behind", async () => {
-	const state = await testState();
-	const fake = await terminalCore();
-	setTestEnv('HC_SOCKET', fake.socket);
-	const dir = tempDir('main-opencode-');
+/** An `opencode` whose service runs and lists the sessions in `listing`, with no prompt pending. */
+function stubOpencode() {
+	const dir = tempDir('stub-opencode-');
 	const listing = path.join(dir, 'sessions.json');
-	const opencode = path.join(dir, 'opencode');
+	const command = path.join(dir, 'opencode');
 	writeFileSync(
-		opencode,
+		command,
 		`#!/bin/sh
 case "$*" in
 'service status') echo http://127.0.0.1:4096 ;;
@@ -165,6 +165,29 @@ esac
 `,
 		{mode: 0o755},
 	);
+	return {
+		command,
+		dir,
+		list(...sessions: Array<{id: string; directory: string; at: number}>) {
+			writeFileSync(
+				listing,
+				JSON.stringify({
+					data: sessions.map(({id, directory, at}) => ({
+						id,
+						location: {directory},
+						time: {updated: at, idle: at, viewed: at},
+					})),
+				}),
+			);
+		},
+	};
+}
+
+test("main's prompts are not looked up in the session a removed OpenCode partner left behind", async () => {
+	const state = await testState();
+	const fake = await terminalCore();
+	setTestEnv('HC_SOCKET', fake.socket);
+	const {command, dir, list} = stubOpencode();
 	const deps = await defaultSuperviseDeps(
 		async raw => raw,
 		'herdr',
@@ -172,7 +195,7 @@ esac
 		fixedConfig(
 			testConfig({
 				agent_profile: 'oc',
-				agent_profiles: {oc: {command: opencode}},
+				agent_profiles: {oc: {command}},
 			}),
 		),
 		testCheckout(state.repo),
@@ -185,28 +208,125 @@ esac
 			kind: 'start',
 			prepare: async () => ({
 				kind: 'prepared',
-				launch: {command: opencode, reportExit: false, cwd: dir, env: {}},
+				launch: {command, reportExit: false, cwd: dir, env: {}},
 			}),
 		},
 	);
 	fake.report(fake.terminals[0]!.address, {state: 'idle', app: 'opencode'});
 	const ended = fake.terminals[0]!.status_ms!;
-	const session = (id: string, at: number) => ({
-		id,
-		location: {directory: dir},
-		time: {updated: at, idle: at, viewed: at},
-	});
-	const lookup = async (...sessions: Array<ReturnType<typeof session>>) => {
-		writeFileSync(listing, JSON.stringify({data: sessions}));
+	const lookup = async () => {
 		const prompts = await deps.prompts('main');
 		return prompts.read({permission: null, question: null});
 	};
 
-	const main = session('ses_main', ended);
-	expect(await lookup(main)).toEqual({kind: 'none'});
-	expect(
-		await lookup(session('ses_partner', ended + 60_000), main),
-	).toMatchObject({kind: 'unavailable'});
+	const main = {id: 'ses_main', directory: dir, at: ended};
+	list(main);
+	expect(await lookup()).toEqual({kind: 'none'});
+	list({id: 'ses_partner', directory: dir, at: ended + 60_000}, main);
+	expect(await lookup()).toMatchObject({kind: 'unavailable'});
+});
+
+test("an attach partner's prompts are not looked up in main's OpenCode session", async () => {
+	const state = await testState();
+	const checkout = testCheckout(state.repo);
+	const {command, dir, list} = stubOpencode();
+	const tmux = path.join(dir, 'tmux');
+	writeFileSync(
+		tmux,
+		`#!/bin/sh
+printf '0\\t42\\t1700000000\\topencode\\t%s\\n' '${checkout.mainRoot}'
+`,
+		{mode: 0o755},
+	);
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command}},
+				agents: {bot: {attach: {socket: 'bots', session: 'bot', tmux}}},
+			}),
+		),
+		checkout,
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	list({id: 'ses_main', directory: checkout.mainRoot, at: Date.now()});
+	const prompts = await deps.prompts('bot');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'unavailable',
+	});
+});
+
+test("a held Claude partner's prompt is read from its own transcript, not the newest in the main checkout's folder", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'held',
+		kind: 'partner',
+	});
+	const checkout = testCheckout(state.repo);
+	await state.daos.spaceIdentities.record(
+		newSpaceIdentity({
+			repo: state.repo,
+			key: 'held',
+			worktreePath: checkout.mainRoot,
+			socket: state.innerSocket,
+		}),
+	);
+	const folder = claudeProjectDir(checkout.mainRoot);
+	mkdirSync(folder, {recursive: true});
+	const now = Date.now();
+	for (const [session, writtenAt] of [
+		['main-session', now],
+		['held-session', now - 60_000],
+	] as const) {
+		const file = path.join(folder, `${session}.jsonl`);
+		writeFileSync(
+			file,
+			JSON.stringify({
+				timestamp: new Date(writtenAt).toISOString(),
+				message: {
+					content: [
+						{
+							type: 'tool_use',
+							id: session,
+							name: 'Bash',
+							input: {command: `echo ${session}`},
+						},
+					],
+				},
+			}),
+		);
+		utimesSync(file, writtenAt / 1000, writtenAt / 1000);
+		teardown(() => {
+			rmSync(file, {force: true});
+		});
+	}
+
+	await writeClaudeStatus(state, {
+		sessionId: 'held-session',
+		workspaceName: 'repo-held',
+		status: 'waiting_for_approval',
+		lastUpdate: now,
+		cwd: checkout.mainRoot,
+	});
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(testConfig({})),
+		checkout,
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	const prompts = await deps.prompts('held');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'prompt',
+		prompt: {action: {command: 'echo held-session'}},
+	});
 });
 
 test("a configured OpenCode partner's prompts are read from the screen, since it has a server of its own", async () => {

@@ -82,7 +82,7 @@ export function lastLine(text: string): string {
 
 /** An agent's current or last turn, as its status reports tell it. */
 export type ReportedTurn =
-	/** `sessions`: the ids it gave with the report; empty when none are known. */
+	/** `sessions`: the ids it gave of those in the turn; empty when it gave none. */
 	| {kind: 'running'; sessions: readonly string[]}
 	/** `at`: when its status last changed, in epoch ms. */
 	| {kind: 'ended'; at: number}

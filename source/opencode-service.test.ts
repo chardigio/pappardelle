@@ -8,12 +8,12 @@ const ENDED = 1_798_009_871_379;
 
 type Listed = {
 	id: string;
-	time: {updated: number; busy?: number; idle?: number; viewed?: number};
+	time: {updated: number; idle?: number; viewed?: number};
 };
 
 const finished = (id: string, at: number): Listed => ({
 	id,
-	time: {updated: at, busy: at - 5000, idle: at, viewed: at},
+	time: {updated: at, idle: at, viewed: at},
 });
 
 const named = async (turn: ReportedTurn | null, sessions: Listed[]) => {
@@ -49,10 +49,17 @@ test('the last viewed session is not taken when its last turn ended at another t
 	expect(await named(null, [LATER, MAIN])).toBe('ses_partner');
 });
 
+test("a turn that ended after the report is another session's, however soon after", async () => {
+	const soon = finished('ses_partner', ENDED + 1000);
+	expect(
+		await named({kind: 'ended', at: ENDED + 300}, [soon, MAIN]),
+	).toBeNull();
+});
+
 test('a turn that ends in a background tab does not name its session over the last viewed one', async () => {
 	const background: Listed = {
 		id: 'ses_background',
-		time: {updated: ENDED, busy: ENDED - 5000, idle: ENDED, viewed: 1},
+		time: {updated: ENDED, idle: ENDED, viewed: 1},
 	};
 	expect(
 		await named({kind: 'ended', at: ENDED}, [
@@ -63,28 +70,12 @@ test('a turn that ends in a background tab does not name its session over the la
 });
 
 test('while the agent is in a turn, only a session it reported is taken', async () => {
-	const running: Listed = {
-		id: 'ses_main',
-		time: {...MAIN.time, busy: ENDED + 5000},
-	};
 	// A partner removed mid-turn leaves a session that never went idle.
-	const killed: Listed = {
-		id: 'ses_partner',
-		time: {updated: ENDED + 60_000, busy: ENDED + 50_000},
-	};
+	const killed: Listed = {id: 'ses_partner', time: {updated: ENDED + 60_000}};
 	const reported: ReportedTurn = {kind: 'running', sessions: ['ses_main']};
-	expect(await named(reported, [running])).toBe('ses_main');
-	expect(await named(reported, [killed, running])).toBeNull();
-});
-
-test('a report without session ids takes the last viewed session only while it is in a turn', async () => {
-	const turn: ReportedTurn = {kind: 'running', sessions: []};
-	const running: Listed = {
-		id: 'ses_main',
-		time: {...MAIN.time, busy: ENDED + 5000},
-	};
-	expect(await named(turn, [running])).toBe('ses_main');
-	expect(await named(turn, [LATER, running])).toBeNull();
+	expect(await named(reported, [MAIN])).toBe('ses_main');
+	expect(await named(reported, [killed, MAIN])).toBeNull();
+	expect(await named({kind: 'running', sessions: []}, [MAIN])).toBeNull();
 });
 
 test('no session is taken from an agent that has reported no turn', async () => {
@@ -95,6 +86,7 @@ test('the sessions in a turn are the ids OpenCode reports beside its own status,
 	const store = new ProgramStatusStore();
 	store.apply({state: 'working', id: '', app: 'opencode'});
 	store.apply({state: 'working', id: 'ses_main', app: 'opencode'});
+	store.apply({state: 'idle', id: 'ses_other', app: 'opencode'});
 	expect(idsInTurn(store.records())).toEqual(['ses_main']);
 	store.apply({state: 'clear', id: 'ses_main'});
 	store.apply({state: 'idle', id: '', app: 'opencode'});

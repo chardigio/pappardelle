@@ -129,15 +129,16 @@ export function parseProgramReport(
 }
 
 /**
- * The ids of the records in a turn. An agent that reports each session apart,
- * such as OpenCode, names it there, a subagent's as `root/child`.
+ * The sessions in a turn, by the agent's own ids. An agent that reports each
+ * session apart, such as OpenCode, names it in the record's id, before the
+ * path of any subagent.
  */
 export function idsInTurn(
 	records: ReadonlyArray<{state: string; id?: string}>,
 ): string[] {
 	return records
 		.filter(({state}) => state === 'working' || state === 'blocked')
-		.flatMap(({id}) => id?.split('/') ?? [])
+		.flatMap(({id}) => id?.split('/', 1) ?? [])
 		.filter(Boolean);
 }
 
