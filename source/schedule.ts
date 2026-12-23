@@ -49,6 +49,8 @@ export type FireResult =
 	| 'skipped_draft'
 	/** The message is in the agent's input box but did not submit. */
 	| 'unsubmitted'
+	/** The message was pasted but not seen in the agent's input box. */
+	| 'unconfirmed'
 	| 'exited'
 	| 'no_session'
 	/** The runtime could not be reached; a one-shot tries again later. */
@@ -133,6 +135,15 @@ export function isDismissableDialog(report: AgentStateReport): boolean {
 	);
 }
 
+/** Whether the text went into the agent, submitted or not, as far as is known. */
+function wentIn(
+	outcome: SendOutcome,
+): outcome is 'sent' | 'unsubmitted' | 'unconfirmed' {
+	return (
+		outcome === 'sent' || outcome === 'unsubmitted' || outcome === 'unconfirmed'
+	);
+}
+
 async function sendNext(
 	job: Job,
 	text: string,
@@ -145,9 +156,8 @@ async function sendNext(
 
 	const queued = deps.store.queued(job.key);
 	const outcome = await deps.send(job.key, queued ?? text);
-	// Only once it's in the agent's box, so a refused send keeps it for the
-	// next try.
-	if ((outcome === 'sent' || outcome === 'unsubmitted') && queued !== null) {
+	// Only once it went in, so a refused send keeps it for the next try.
+	if (wentIn(outcome) && queued !== null) {
 		await deps.store.clearQueued(job.key);
 	}
 
@@ -214,9 +224,11 @@ async function fireOneShot(
 	// Codex keeps the limit message on screen after the reset until
 	// something is sent, so a passed reset sends even though it's showing.
 	const outcome = await sendNext(job, job.message, report, deps);
-	if (outcome === 'sent') {
+	// Text left in the agent's box is not sent again: a retry would find its own
+	// text there as a draft, or deliver it twice once a person submits it.
+	if (wentIn(outcome)) {
 		await finish(job, deps);
-		return 'sent';
+		return outcome;
 	}
 
 	if (outcome === 'no-session') {
@@ -229,24 +241,12 @@ async function fireOneShot(
 		return 'exited';
 	}
 
-	// The text is in the agent's box; sent again, it would go twice once a
-	// person submits it.
-	if (outcome === 'unsubmitted') {
-		await finish(job, deps);
-		return 'unsubmitted';
-	}
-
 	await rearm(job, new Date(now.getTime() + RETRY_MS), deps, outcome);
 	return 'retrying';
 }
 
 function nudgeResult(outcome: SendOutcome): FireResult {
-	if (
-		outcome === 'sent' ||
-		outcome === 'unsubmitted' ||
-		outcome === 'unavailable'
-	)
-		return outcome;
+	if (wentIn(outcome) || outcome === 'unavailable') return outcome;
 	return outcome === 'draft' ? 'skipped_draft' : 'waiting';
 }
 

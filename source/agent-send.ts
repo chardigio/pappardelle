@@ -53,6 +53,13 @@ export type AgentSendResult =
 	| 'no-composer'
 	/** The text showed in the input box and was still there after two Enters. */
 	| 'unsubmitted'
+	/**
+	 * The text was pasted but never seen in the input box, say because a dialog
+	 * took its place, or a key after the paste failed. It may be in the box, so
+	 * sending it again could deliver it twice.
+	 */
+	| 'unconfirmed'
+	/** The text did not go in. */
 	| 'failed';
 
 /** What a send came to: nothing was typed when the runtime was unavailable. */
@@ -80,15 +87,16 @@ export type KeyPressResult =
 // left behind (say after an agent rejected a command) was submitted with the
 // prompt. Each round empties one line wherever the cursor is: C-e and C-k pull
 // the next line up, C-u clears it, and BSpace joins it to the line above. A
-// round on an empty composer does nothing. Rounds bound the draft that can be
-// cleared; 200 lines send in a few milliseconds, and Claude Code collapses a
-// longer paste into one placeholder that a single round removes.
+// round on an empty composer does nothing.
 //
-// The rounds go out in many small presses, not one. Claude Code reads a large
-// chunk of input as a paste: C-k then becomes a newline before the prompt, and
-// the prompt does not submit (STA-3087). 8 rounds in one write submitted and 16
-// failed, so 4 rounds per press keeps a margin. Each press is a separate write,
-// and the chunks stayed apart also while the agent streamed output.
+// The rounds go out in small presses. Claude Code reads a large chunk of input
+// as a paste: C-k then becomes a newline before the prompt, and the prompt does
+// not submit (STA-3087). 8 rounds in one write submitted and 16 failed, so 4
+// rounds per press keeps a margin. Presses also can't pile up: Claude 2.1.357
+// takes every key while at most 6 presses (96 bytes) wait for it, and from 7 on
+// drops some, which left long drafts half cleared (pappardelle-r10m.5). So a
+// box that can be read gets its next press once the last one shows in it, and
+// only one that can't gets a fixed number of rounds.
 export const CLEAR_COMPOSER_ROUNDS = 200;
 export const CLEAR_COMPOSER_ROUNDS_PER_CALL = 4;
 const clearChunk = (keys: readonly AgentKey[]) =>
@@ -109,18 +117,19 @@ const CLEAR_AGY_COMPOSER_CHUNK = clearChunk([
 const CLEAR_COMPOSER_CALLS =
 	CLEAR_COMPOSER_ROUNDS / CLEAR_COMPOSER_ROUNDS_PER_CALL;
 
-// A send reads the agent's screen every 50 ms. A Codex session that has taken
-// no prompt yet works through the clear keys at about 100 a second, 7.5-9 s
-// for a forced send (pappardelle-hrdr), so up to 12 s for a box to read empty
-// after them. For agy (AGY_CLEARED_POLLS, 2 s), if initial readline clear keys
-// fail in vim normal mode, submit enters insert mode once and falls back to
-// CLEARED_POLLS (12 s). A paste into an empty box showed within 100 ms; 3 s is
-// margin. Then up to 2 s after each Enter for the text to leave. Even with the
-// normal-mode fallback plus calls between reads, a send's hold on the send
-// lock stays under the tmux runtime's lease.
+// A send reads the agent's screen every 50 ms. Clearing a draft takes Claude
+// about 0.1 s for 4 lines, and a Codex session that has taken no prompt yet
+// works through the clear keys at about 100 a second (pappardelle-hrdr), so a
+// box has up to 12 s to read empty. A press that changed nothing in 0.5 s is
+// repeated: rows that all read the same hide that some of them went. An agy box
+// that stays the same for 2 s is in vim normal mode, which ignores the clear
+// keys. A paste into an empty box showed within 100 ms; 3 s is margin. Then up
+// to 2 s after each Enter for the text to leave. Even with the calls between
+// reads, a send's hold on the send lock stays under the tmux runtime's lease.
 const SCREEN_POLL_MS = 50;
 const CLEARED_POLLS = 240;
-const AGY_CLEARED_POLLS = 40;
+const CLEAR_AGAIN_POLLS = 10;
+const AGY_NORMAL_MODE_POLLS = 40;
 const PASTE_SHOWN_POLLS = 60;
 const ENTER_TAKEN_POLLS = 40;
 // Claude's SessionStart hook, which a caller may have waited for, runs some
@@ -198,22 +207,68 @@ async function pressed(
 	return outcome.kind === 'sent';
 }
 
-/** Empty the composer when it may hold something. In Claude and OpenCode, the clear also leaves shell mode. */
-async function clearComposer(
+const clearKeys = ({agyComposer}: AgentScreen) =>
+	agyComposer ? CLEAR_AGY_COMPOSER_CHUNK : CLEAR_COMPOSER_CHUNK;
+
+/** `draft`: text a person typed showed up, which only a forced send clears. */
+type ClearResult = 'cleared' | 'draft' | 'failed';
+
+/** Clear an input box that can't be read, with a fixed number of presses. */
+async function clearUnreadComposer(
 	agent: Agent,
-	{agy, enterInsert = false}: {agy: boolean; enterInsert?: boolean},
-): Promise<boolean> {
-	if (enterInsert && !(await pressed(agent, [char('i')]))) return false;
-	const chunk = agy ? CLEAR_AGY_COMPOSER_CHUNK : CLEAR_COMPOSER_CHUNK;
+	before: AgentScreen,
+): Promise<ClearResult> {
 	for (let call = 0; call < CLEAR_COMPOSER_CALLS; call++) {
-		if (!(await pressed(agent, chunk))) return false;
+		if (!(await pressed(agent, clearKeys(before)))) return 'failed';
 	}
 
-	return true;
+	return 'cleared';
 }
 
 const emptied = (screen: AgentScreen) =>
 	screen.composer === '' && !screen.shellMode;
+
+/**
+ * Clear an input box that can be read until it reads empty. In Claude and
+ * OpenCode, that also leaves shell mode. Each press waits until the box reads
+ * the same twice after the last one, so presses never pile up in the agent,
+ * and none goes to a dialog that takes the box's place.
+ */
+async function clearComposer(
+	agent: Agent,
+	before: AgentScreen,
+	force: boolean,
+): Promise<ClearResult> {
+	const reading = ({shellMode, composer}: AgentScreen) =>
+		`${shellMode ? '!' : ' '}${String(composer)}`;
+	let previous = reading(before);
+	let pressedAt: string | undefined;
+	let unchanged = 0;
+	for (let poll = 0; poll < CLEARED_POLLS; poll++) {
+		if (poll > 0) await agent.sleep(SCREEN_POLL_MS);
+		const screen = await readScreen(agent);
+		if (typeof screen?.composer !== 'string' || showsPrompt(screen)) continue;
+		if (emptied(screen)) return 'cleared';
+		if (!force && draftIn(screen) !== null) return 'draft';
+		const now = reading(screen);
+		unchanged = now === previous ? unchanged + 1 : 0;
+		previous = now;
+		if (unchanged === 0) continue;
+		if (now === pressedAt && unchanged % CLEAR_AGAIN_POLLS !== 0) continue;
+		// Vim normal mode shows no label, so only a draft that survived the clear
+		// keys gets the `i` that enters insert mode.
+		if (
+			before.agyComposer &&
+			unchanged === AGY_NORMAL_MODE_POLLS &&
+			!(await pressed(agent, [char('i')]))
+		)
+			return 'failed';
+		if (!(await pressed(agent, clearKeys(before)))) return 'failed';
+		pressedAt = now;
+	}
+
+	return 'failed';
+}
 
 /**
  * Paste `text` and press Enter. When the agent's input box can be read, a box
@@ -228,36 +283,20 @@ const emptied = (screen: AgentScreen) =>
 async function pasteAndSubmit(
 	agent: Agent,
 	paste: (text: string) => Promise<boolean>,
-	text: string,
-	before: AgentScreen,
-): Promise<'sent' | 'unsubmitted' | 'failed'> {
+	{text, before, force}: {text: string; before: AgentScreen; force: boolean},
+): Promise<'sent' | 'draft' | 'unsubmitted' | 'unconfirmed' | 'failed'> {
 	const watched = typeof before.composer === 'string';
-	const clear = before.composer !== '' || before.shellMode;
-	const agy = Boolean(before.agyComposer);
-	if (clear && !(await clearComposer(agent, {agy}))) return 'failed';
-	if (watched && clear) {
-		let cleared = await waitForScreen(
-			agent,
-			agy ? AGY_CLEARED_POLLS : CLEARED_POLLS,
-			emptied,
-		);
-		if (!cleared && agy) {
-			// Agy's vim normal mode ignores readline clear keys without showing a
-			// mode label, so only a draft that survived them gets `i` + re-clear.
-			const current = await readScreen(agent);
-			if (current?.agyComposer && draftIn(current) !== null) {
-				if (!(await clearComposer(agent, {agy: true, enterInsert: true})))
-					return 'failed';
-				cleared = await waitForScreen(agent, CLEARED_POLLS, emptied);
-			}
-		}
-
-		if (!cleared) return 'failed';
+	if (before.composer !== '' || before.shellMode) {
+		const cleared = await (watched
+			? clearComposer(agent, before, force)
+			: clearUnreadComposer(agent, before));
+		if (cleared !== 'cleared') return cleared;
 	}
 
 	if (!(await paste(text))) return 'failed';
+	// The text went in, so from here on no outcome may read as if it hadn't.
 	const enter = async () => pressed(agent, [named('Enter')]);
-	if (!watched) return (await enter()) ? 'sent' : 'failed';
+	if (!watched) return (await enter()) ? 'sent' : 'unconfirmed';
 	// A long paste can be drawn over several reads.
 	let previous: AgentScreen['composer'] = null;
 	const shown = await waitForScreen(agent, PASTE_SHOWN_POLLS, ({composer}) => {
@@ -267,13 +306,13 @@ async function pasteAndSubmit(
 	});
 	// Unseen, the text may not be in the box at all, and Enter could land on
 	// whatever took its place.
-	if (!shown) return 'failed';
+	if (!shown) return 'unconfirmed';
 	let current: AgentScreen | null = shown;
 	for (let attempt = 0; attempt < ENTER_ATTEMPTS; attempt++) {
 		// A slash command opens agy's completion popup, which consumes Escape
 		// before vim insert mode sees it (and Enter would select from the popup).
 		if (current?.agyComposer?.completionMenu) {
-			if (!(await pressed(agent, [named('Escape')]))) return 'failed';
+			if (!(await pressed(agent, [named('Escape')]))) return 'unconfirmed';
 			current =
 				(await waitForScreen(
 					agent,
@@ -287,7 +326,7 @@ async function pasteAndSubmit(
 
 		// In agy's vim insert mode Enter adds a line; it submits from normal mode.
 		if (current?.agyComposer?.vimInsert) {
-			if (!(await pressed(agent, [named('Escape')]))) return 'failed';
+			if (!(await pressed(agent, [named('Escape')]))) return 'unconfirmed';
 			await waitForScreen(
 				agent,
 				ENTER_TAKEN_POLLS,
@@ -295,7 +334,7 @@ async function pasteAndSubmit(
 			);
 		}
 
-		if (!(await enter())) return 'failed';
+		if (!(await enter())) return 'unconfirmed';
 		const taken = await waitForScreen(
 			agent,
 			ENTER_TAKEN_POLLS,
@@ -441,7 +480,7 @@ export async function submitPrompt(
 				}
 
 				return check.kind === 'open'
-					? submit(agent, text, check.screen)
+					? submit(agent, text, check.screen, force)
 					: check.result;
 			},
 			{...options.lock, leaseMs: runtime.sendLeaseMs},
@@ -457,6 +496,7 @@ async function submit(
 	agent: Agent,
 	text: string,
 	screen: AgentScreen,
+	force: boolean,
 ): Promise<AgentSendResult> {
 	const {runtime, space} = agent;
 	const entry = runtime.textEntry;
@@ -467,8 +507,7 @@ async function submit(
 				const outcome = await entry.paste(space, pasted);
 				return outcome.kind === 'pasted';
 			},
-			text,
-			screen,
+			{text, before: screen, force},
 		);
 	}
 

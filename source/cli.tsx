@@ -1573,6 +1573,10 @@ function sendRefusal(
 			return `Not submitted: the text is in ${issueKey}'s input box but two Enters did not send it. Check it with \`pappardelle screen ${issueKey}\` before sending again`;
 		}
 
+		case 'unconfirmed': {
+			return `Not confirmed: the text was pasted into ${issueKey} but not seen in its input box, so it may still be there. Check it with \`pappardelle screen ${issueKey}\` before sending again`;
+		}
+
 		case 'no-session': {
 			return `No agent is running in ${issueKey}`;
 		}
@@ -1586,7 +1590,7 @@ function sendRefusal(
 		}
 
 		case 'failed': {
-			return `Failed to send to ${issueKey}. The text may still have reached its input box: check it with \`pappardelle screen ${issueKey}\``;
+			return `Failed to send to ${issueKey}. The text did not go in, but --force may have cleared part of a draft there: check it with \`pappardelle screen ${issueKey}\``;
 		}
 	}
 }

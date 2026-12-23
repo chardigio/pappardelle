@@ -2947,6 +2947,10 @@ function messageProblem(
 					return `Not submitted: the message is in ${key}'s input box but two Enters did not send it. Check \`pappardelle screen ${key}\` before sending again`;
 				}
 
+				case 'unconfirmed': {
+					return `Not confirmed: the message was pasted into ${key} but not seen in its input box, so it may still be there. Check \`pappardelle screen ${key}\` before sending again`;
+				}
+
 				case 'failed':
 				case 'unavailable': {
 					return `Failed to message ${key}. Check \`pappardelle screen ${key}\` before sending again`;

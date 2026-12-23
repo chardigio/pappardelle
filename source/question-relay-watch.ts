@@ -97,7 +97,11 @@ export async function watchRelayGroup(deps: RelayWatchDeps): Promise<void> {
 				return;
 			}
 
-			if (sent === 'unsubmitted' || sent === 'no-session') {
+			if (
+				sent === 'unsubmitted' ||
+				sent === 'unconfirmed' ||
+				sent === 'no-session'
+			) {
 				await stampDialogEnded(deps);
 				return;
 			}

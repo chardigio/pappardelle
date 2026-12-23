@@ -319,7 +319,11 @@ export class AutomationDelivery {
 			case 'refused': {
 				this.putBack(partner, queue, batch);
 				// What may now sit in the input box is ours to type over next time.
-				if (outcome.reason === 'unsubmitted' || outcome.reason === 'failed')
+				if (
+					outcome.reason === 'unsubmitted' ||
+					outcome.reason === 'unconfirmed' ||
+					outcome.reason === 'failed'
+				)
 					queue.unsent = body;
 				this.record(queue, {
 					key: partner,

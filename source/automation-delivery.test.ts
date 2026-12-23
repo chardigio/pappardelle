@@ -155,10 +155,10 @@ test('an idle pane with no input box drawn yet is not typed into', async () => {
 	expect(h.sent).toHaveLength(1);
 });
 
-test("its own unsubmitted body is typed over, a person's draft is not", async () => {
+test("its own body left in the box is typed over, a person's draft is not", async () => {
 	const h = harness();
 	h.delivery.enqueue(out('a'));
-	h.nextSend('unsubmitted');
+	h.nextSend('unconfirmed');
 	await h.at(COALESCE_MS);
 	const body = h.sent[0]!.text;
 	h.nextSend('sent');
