@@ -649,8 +649,8 @@ test("a send into a dialog Pappardelle doesn't recognise types nothing, even for
 		['2.1.357', picker],
 		['claude', `› Message from @sous-chef: hi\n\n● Hello.\n\n${picker}`],
 		['codex', agentScreenFixture('codex-179-status-after-turn')],
-		// A draft taller than its box, scrolled past the `❯`.
-		['claude', agentScreenFixture('claude-357-draft-scrolled')],
+		// Enter in Codex's /rename makes the message the thread's name.
+		['codex', agentScreenFixture('codex-179-rename')],
 		// A permission prompt whose question a 24x12 pane cuts off.
 		['claude', agentScreenFixture('claude-357-permission-cut-24x12')],
 	] as const) {
@@ -663,6 +663,18 @@ test("a send into a dialog Pappardelle doesn't recognise types nothing, even for
 			expect(calls, command).toStrictEqual([]);
 		}
 	}
+});
+
+// pappardelle-r10m.4: the `❯` of a draft taller than its box is off the screen.
+test('a send leaves a scrolled Claude draft alone', async () => {
+	const {runner, calls} = makeAgentRunner(
+		'claude',
+		agentScreenFixture('claude-357-draft-scrolled'),
+	);
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'draft',
+	);
+	expect(calls).toStrictEqual([]);
 });
 
 test('an agent that reports its app is known under any launcher', async () => {
