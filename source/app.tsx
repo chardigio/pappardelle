@@ -3070,10 +3070,15 @@ export default function App({
 						return;
 					}
 
-					await partnerSessions.current.start({
-						...partnerStartTarget(key),
-						...options,
-					});
+					const start = async () =>
+						partnerSessions.current.start({
+							...partnerStartTarget(key),
+							...options,
+						});
+					// In turn with the shows of the selected row, one of which may be queued.
+					await (selectedSpaceNameRef.current === key
+						? attachmentTask.exclusive(start)
+						: start());
 					// The viewer's attach ended with the session the relaunch replaced.
 					if (selectedSpaceNameRef.current === key)
 						partnerSessions.current.reshow();

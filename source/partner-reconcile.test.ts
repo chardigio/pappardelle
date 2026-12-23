@@ -63,7 +63,9 @@ function kitchen(
 			},
 			async startSessions(key, options) {
 				starts.push(options?.relaunch ? `${key} (relaunch)` : key);
-				if (!sessions.has(key)) sessions.set(key, RUNNING);
+				const atShell = sessions.get(key)?.currentCommand === 'zsh';
+				if (!sessions.has(key) || (options?.relaunch && atShell))
+					sessions.set(key, RUNNING);
 			},
 			async forgetConversation(key) {
 				forgot.push(key);
@@ -514,6 +516,146 @@ test('re-adding a held partner takes its removed line down and has it shown agai
 	expect(k.lines).toEqual([]);
 	expect(k.added).toEqual(['bot']);
 	expect([...k.sessions.keys()]).toEqual(['bot']);
+});
+
+/** A partner with an open child, so it is held once it is taken out of agents:. */
+async function heldKitchen(config = withAgents({bot: {}})) {
+	const {daos} = await testState({spaces: ['KID-1']});
+	await daos.spaceParents.record({
+		key: 'KID-1',
+		parent: 'bot',
+		kind: 'partner',
+	});
+	const k = kitchen(daos, config, []);
+	k.sessions.set('bot', OLD_LAUNCH);
+	return {...k, closeChild: async () => daos.registry.remove('KID-1')};
+}
+
+const OLD_LAUNCH: AgentFacts = {...RUNNING, pid: 1};
+const AT_SHELL: AgentFacts = {...OLD_LAUNCH, currentCommand: 'zsh'};
+
+for (const [what, entry, forgot] of [
+	['launch', {description: 'two'}, []],
+	['first prompt', {initialization_command: 'triage'}, ['bot']],
+] as const) {
+	for (const [state, facts] of [
+		['running', OLD_LAUNCH],
+		['back at its shell', AT_SHELL],
+		['gone', undefined],
+	] as const) {
+		test(`a held partner added back with a new ${what} runs it, when its agent was ${state}`, async () => {
+			const k = await heldKitchen();
+			await k.reconciler.reconcile(withAgents({}));
+			if (facts) k.sessions.set('bot', facts);
+			else k.sessions.delete('bot');
+
+			const back = withAgents({bot: entry});
+			expect(await k.reconciler.reconcile(back)).toBe('settled');
+			expect(k.sessions.get('bot')).toEqual(RUNNING);
+			expect(k.forgot).toEqual([...forgot]);
+
+			await k.reconciler.reconcile(back);
+			expect(k.starts).toHaveLength(1);
+		});
+	}
+}
+
+test('a held partner added back unchanged keeps the agent it runs', async () => {
+	const k = await heldKitchen();
+	await k.reconciler.reconcile(withAgents({}));
+	await k.reconciler.reconcile(withAgents({bot: {}}));
+	expect(k.sessions.get('bot')).toEqual(OLD_LAUNCH);
+});
+
+test('a held partner that stopped is started when it is added back unchanged', async () => {
+	const k = await heldKitchen();
+	await k.reconciler.reconcile(withAgents({}));
+	k.sessions.delete('bot');
+	await k.reconciler.reconcile(withAgents({bot: {}}));
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
+
+	await k.reconciler.reconcile(withAgents({}));
+	k.sessions.set('bot', AT_SHELL);
+	await k.reconciler.reconcile(withAgents({bot: {}}));
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
+});
+
+test('a partner held since before the TUI started is started when added back if it stopped, and else left alone', async () => {
+	const back = withAgents({bot: {description: 'two'}});
+	for (const [facts, after] of [
+		[OLD_LAUNCH, OLD_LAUNCH],
+		[AT_SHELL, RUNNING],
+	]) {
+		const k = await heldKitchen(withAgents({}));
+		await k.reconciler.reconcile(withAgents({}));
+		k.sessions.set('bot', facts!);
+		k.runtime.listed = false;
+		expect(await k.reconciler.reconcile(back)).toBe('retry');
+		expect(k.sessions.get('bot')).toEqual(facts!);
+
+		k.runtime.listed = true;
+		expect(await k.reconciler.reconcile(back)).toBe('settled');
+		expect(k.sessions.get('bot')).toEqual(after!);
+	}
+});
+
+test('an attach partner held since before the TUI started is shown on the session it is added back with', async () => {
+	const k = await heldKitchen(withAgents({}));
+	await k.reconciler.reconcile(withAgents({}));
+	await k.reconciler.reconcile(
+		withAgents({bot: {attach: {socket: 'bot', session: 'new'}}}),
+	);
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
+});
+
+test('a held partner whose close failed partway is started when it is added back unchanged', async () => {
+	const k = await heldKitchen();
+	await k.reconciler.reconcile(withAgents({}));
+	await k.closeChild();
+	k.runtime.kills = false;
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('retry');
+
+	k.runtime.kills = true;
+	expect(await k.reconciler.reconcile(withAgents({bot: {}}))).toBe('settled');
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
+});
+
+test('a removed partner whose close failed runs the new first prompt it is added back with', async () => {
+	const {daos} = await testState();
+	const k = kitchen(daos, withAgents({bot: {}}), ['bot']);
+	k.runtime.kills = false;
+	await k.reconciler.reconcile(withAgents({}));
+	k.runtime.kills = true;
+	await k.reconciler.reconcile(
+		withAgents({bot: {initialization_command: 'triage'}}),
+	);
+	expect(k.forgot).toEqual(['bot']);
+	expect(k.starts).toEqual(['bot']);
+});
+
+test('a held partner added back changed waits until its old session can be closed', async () => {
+	const k = await heldKitchen();
+	await k.reconciler.reconcile(withAgents({}));
+	k.runtime.kills = false;
+	const back = withAgents({bot: {description: 'two'}});
+	expect(await k.reconciler.reconcile(back)).toBe('retry');
+	expect(k.starts).toEqual([]);
+
+	k.runtime.kills = true;
+	expect(await k.reconciler.reconcile(back)).toBe('settled');
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
+});
+
+test('an edit still waiting when its partner is held is applied once it is added back', async () => {
+	const k = await heldKitchen();
+	const edited = withAgents({bot: {description: 'two'}});
+	k.runtime.listed = false;
+	expect(await k.reconciler.reconcile(edited)).toBe('retry');
+	expect(await k.reconciler.reconcile(withAgents({}))).toBe('settled');
+
+	k.runtime.listed = true;
+	expect(await k.reconciler.reconcile(edited)).toBe('settled');
+	expect(k.sessions.get('bot')).toEqual(RUNNING);
 });
 
 test('a launched partner added to agents: starts at once', async () => {
