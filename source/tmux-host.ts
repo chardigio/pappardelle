@@ -59,6 +59,7 @@ import {
 	watchTerminalFocus,
 	type AsyncTmuxRunner,
 	tmuxViewer,
+	watchAgentReplaced,
 	type PaneLayout,
 	type TmuxSpaces,
 	type TmuxViewer,
@@ -226,6 +227,10 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 				place.pane ? panePid(place.pane) : undefined,
 			]);
 			void removeStaleParking();
+			if (railPid === undefined)
+				log.warn(
+					"tmux did not name the rail pane's pid; a restart may end its own new session",
+				);
 			if (!layout) {
 				return {
 					kind: 'standalone',
@@ -426,8 +431,14 @@ export function tmuxLayoutSession(
 				layout.agentViewerPaneId,
 				deps.run,
 			);
+			const stopReplaced = watchAgentReplaced(
+				viewer,
+				() => events.agentReplaced?.(),
+				deps.run,
+			);
 			setSpaceCompanionDragHandler(viewer, events.drag ?? null);
 			return () => {
+				stopReplaced();
 				stopFocus();
 				stopResync();
 				stopAgentSize?.();

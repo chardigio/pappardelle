@@ -3669,6 +3669,9 @@ export default function App({
 						dialogRequest.current.revision,
 					);
 				},
+				agentReplaced() {
+					setAttachmentRevision(revision => revision + 1);
+				},
 				drag(key, columns) {
 					spaceWidth.current.dragged(
 						key,

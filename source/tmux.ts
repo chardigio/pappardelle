@@ -666,7 +666,7 @@ function viewerStartArgs(
 		'-t',
 		paneId,
 		FRAME_COMMAND_OPTION,
-		`${titled}${command}; exec "$SHELL" -l`,
+		`${titled}${command}`,
 		';',
 		'wait-for',
 		'-S',
@@ -1680,6 +1680,73 @@ export function watchAgentViewerSize(
 	};
 }
 
+const STARTUP_GATE_OPTION = '@pappardelle_startup_gate';
+
+const INNER_SESSIONS = 'inner-sessions';
+// Neither a session's name nor its id holds a colon.
+const INNER_SESSIONS_FORMAT = `#{S:#{session_name}:#{session_id}:#{${STARTUP_GATE_OPTION}}:}`;
+
+/**
+ * The id of each session `INNER_SESSIONS_FORMAT` listed, by name. One whose
+ * agent waits at its startup gate is left out: attaching to it would release
+ * the gate before its launcher has given the pane its monitor.
+ */
+function startedSessions(listing: string): Map<string, string> {
+	const fields = listing.split(':');
+	const started = new Map<string, string>();
+	for (let index = 0; index + 2 < fields.length; index += 3)
+		if (!fields[index + 2]) started.set(fields[index]!, fields[index + 1]!);
+	return started;
+}
+
+/**
+ * Calls `onReplaced` when something outside the TUI ended the agent session of
+ * the space on screen and made it again, which ended its viewer's client. A
+ * session that only ends leaves its viewer alone, as does a client the user
+ * detached. Watching again replaces the last watch. Without a control client
+ * the viewer stays ended until the space is shown again.
+ */
+export function watchAgentReplaced(
+	viewer: TmuxViewer,
+	onReplaced: () => void,
+	run: AsyncTmuxRunner = runTmux,
+): () => void {
+	const {innerSocket, daos} = viewer.spaces;
+	const client = controlClientsEnabled
+		? controlClient(innerTmuxArgs([], innerSocket))
+		: undefined;
+	if (!client) return () => {};
+	let known = new Map<string, string>();
+	client.onSubscription(INNER_SESSIONS, listing => {
+		const before = known;
+		known = startedSessions(listing);
+		const key = viewer.currentlyViewingSpace;
+		if (key === null) return;
+		const agent = spaceSessionNames(daos.spaceIdentities, key)?.agent;
+		const id = agent && known.get(agent);
+		if (!id || id === before.get(agent)) return;
+		void agentViewerLost(viewer, run).then(lost => {
+			if (lost && viewer.currentlyViewingSpace === key) onReplaced();
+		});
+	});
+	// Not `run`: tmux reports to the client that subscribed.
+	void readTmux(
+		runTmux,
+		innerTmuxArgs(
+			['refresh-client', '-B', `${INNER_SESSIONS}::${INNER_SESSIONS_FORMAT}`],
+			innerSocket,
+		),
+	).catch((error: unknown) => {
+		log.warn(
+			'Could not follow the inner sessions',
+			error instanceof Error ? error : undefined,
+		);
+	});
+	return () => {
+		client.onSubscription(INNER_SESSIONS, null);
+	};
+}
+
 /**
  * Pane frames dim when their pane loses focus, and they learn that from the
  * focus reports tmux sends only while `focus-events` is on. The option is
@@ -2525,7 +2592,7 @@ export async function showInViewers(
 	issueKey: string,
 	request: ViewerRequest,
 ): Promise<ShowOutcome> {
-	const {agentViewerPaneId, listPaneId} = layout;
+	const {agentViewerPaneId} = layout;
 	const companionViewerPaneId = viewer.closedCompanionPanes.has(
 		layout.companionViewerPaneId,
 	)
@@ -2556,6 +2623,10 @@ export async function showInViewers(
 		traceDone?.();
 		return {kind: 'shown'};
 	}
+	// A viewer attached again for the space on screen leaves the focus where the
+	// user has it, which may be the companion.
+	const listPaneId =
+		viewer.currentlyViewingSpace === issueKey ? undefined : layout.listPaneId;
 	// An interrupted switch may have moved only one pane. Never let the
 	// previous space's cache short-circuit the next request in that case.
 	viewer.currentlyViewingSpace = null;
@@ -4528,7 +4599,6 @@ export function envFlags(env: Readonly<Record<string, string>>): string[] {
 	]);
 }
 
-const STARTUP_GATE_OPTION = '@pappardelle_startup_gate';
 
 // The inner server loads the user's tmux.conf. With destroy-unattached on,
 // tmux destroys every session no client is viewing, which is every background
