@@ -101,6 +101,69 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 	expect(await deps.messageChannel?.('bot', 'main')).toBeNull();
 });
 
+test("beside a held OpenCode partner, main and the partner are typed into and read from the screen, not through OpenCode's service", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: 'opencode'}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	expect(await deps.messageChannel('main', 'STA-1')).toMatchObject({
+		name: 'opencode-api',
+	});
+
+	await state.daos.spaceState.write('bot', {
+		agentProfile: {name: 'oc', isClaude: false},
+	});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'bot',
+		kind: 'partner',
+	});
+	expect(await deps.messageChannel('main', 'bot')).toBeNull();
+	expect(await deps.messageChannel('bot', 'main')).toBeNull();
+	expect(await deps.messageChannel('STA-1', 'main')).toMatchObject({
+		name: 'opencode-api',
+	});
+	const prompts = await deps.prompts('main');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'unavailable',
+	});
+});
+
+test("a configured OpenCode partner's prompts are read from the screen, since it has a server of its own", async () => {
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: 'opencode'}},
+				agents: {bot: {}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	const prompts = await deps.prompts('bot');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'unavailable',
+		reason: expect.stringContaining('a server of its own'),
+	});
+});
+
 test('a supervised wait ends early when a hook status or a native status changes', async () => {
 	const state = await testState();
 	const deps = await defaultSuperviseDeps(

@@ -32,6 +32,7 @@ import {
 	findPartnerAgent,
 	partnerAgentProfile,
 	partnerTranscript,
+	sharesOpencodeDirectory,
 } from './partner-agents.ts';
 import {fileCallsDao} from './pending-calls.ts';
 import {promptsFor, screenOnly} from './prompts-for.ts';
@@ -440,6 +441,23 @@ export async function defaultSuperviseDeps(
 			: getSpaceAgentProfile(config, key, spaceState.read(key));
 	};
 	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
+	const besideOpencodePartner = (config: PappardelleConfig, key: string) => {
+		const read = readStations({registry, spaceParents});
+		if (read.kind === 'unreadable') {
+			log.warn(
+				"Main's session may be a partner's: the spaces could not be read",
+				read.error instanceof Error ? read.error : undefined,
+			);
+			return key === MAIN_WORKTREE_KEY;
+		}
+
+		return sharesOpencodeDirectory(
+			config,
+			read.stations,
+			key,
+			partner => spaceState.read(partner)?.agentProfile,
+		);
+	};
 	const endpointOf = async (config: PappardelleConfig, key: string) => {
 		const profile = profileOf(config, key);
 		// `codex queue` hands a message to the recorded thread, and Codex records
@@ -455,6 +473,7 @@ export async function defaultSuperviseDeps(
 				: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
 			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? mainRoot,
+			sharesOpencodeDirectory: () => besideOpencodePartner(config, key),
 		});
 	};
 	const pendingCalls = fileCallsDao();

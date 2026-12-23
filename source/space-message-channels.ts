@@ -217,9 +217,9 @@ export function channelFor(
 ): NativeChannel | null {
 	switch (endpoint.kind) {
 		case 'opencode': {
-			return endpoint.ownServer
-				? null
-				: opencodeApiChannel(endpoint.command, sender, run);
+			return endpoint.unreachable === null
+				? opencodeApiChannel(endpoint.command, sender, run)
+				: null;
 		}
 
 		case 'codex': {

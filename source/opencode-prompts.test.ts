@@ -42,7 +42,6 @@ function service(routes: Record<string, ChannelRunResult>) {
 				run,
 			),
 			cwd: CWD,
-			ownServer: false,
 		}),
 		calls,
 	};
@@ -129,24 +128,12 @@ test('a pending form is its questions, each with its own options and a typed ans
 	});
 });
 
-test('nothing pending is none, and a TUI with its own server is out of reach', async () => {
+test('nothing pending is none', async () => {
 	const {prompts} = service({
 		[`GET ${SESSION}/permission`]: NONE,
 		[`GET ${SESSION}/form`]: NONE,
 	});
 	expect(await prompts.read(nothingShown)).toEqual({kind: 'none'});
-
-	const own = opencodePrompts({
-		service: opencodeService(
-			{executable: 'opencode', env: {}, cwd: CWD},
-			async () => {
-				throw new Error('a TUI with its own server is never asked');
-			},
-		),
-		cwd: CWD,
-		ownServer: true,
-	});
-	expect(await own.read(nothingShown)).toMatchObject({kind: 'unavailable'});
 });
 
 test('with no service running the prompts are unavailable, and no service is started', async () => {
@@ -160,7 +147,6 @@ test('with no service running the prompts are unavailable, and no service is sta
 			},
 		),
 		cwd: CWD,
-		ownServer: false,
 	});
 	expect(await prompts.read(nothingShown)).toEqual({
 		kind: 'unavailable',

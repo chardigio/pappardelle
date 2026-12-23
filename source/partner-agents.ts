@@ -1,6 +1,7 @@
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {
+	checkAgentProfile,
 	getCompanionCommand,
 	getDangerouslySkipPermissions,
 	getNamedAgentProfile,
@@ -35,7 +36,8 @@ import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {childrenOf, type Stations} from './station.ts';
-import {claudeProjectDir} from './space-state.ts';
+import {claudeProjectDir, type LaunchedAgentProfile} from './space-state.ts';
+import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 
 /**
  * A session that runs outside Pappardelle, on its own tmux server. The
@@ -366,6 +368,34 @@ export function heldPartners(
 	return [...unconfigured].filter(
 		partner => childrenOf(stations, partner).length > 0,
 	);
+}
+
+/**
+ * Whether `key` runs in the main checkout beside a partner launched on
+ * OpenCode, whose service knows a session by its directory alone and could
+ * take the partner's for `key`'s. A stopped partner counts: its session stays
+ * the last viewed until main's next turn.
+ */
+export function sharesOpencodeDirectory(
+	config: PappardelleConfig,
+	stations: Stations,
+	key: string,
+	/** What Pappardelle last launched a partner on; an attach partner has none. */
+	lastLaunched: (partner: string) => LaunchedAgentProfile | undefined,
+): boolean {
+	const held = heldPartners(config, stations);
+	if (key !== MAIN_WORKTREE_KEY && !held.includes(key)) return false;
+	const configured = listPartnerAgents(config)
+		.filter(agent => !agent.attach)
+		.map(agent => agent.name);
+	return [...configured, ...held].some(partner => {
+		const last = lastLaunched(partner);
+		if (!last) return false;
+		// A profile deleted along with its partner may have been OpenCode's.
+		return checkAgentProfile(config, last.name).kind === 'known'
+			? isOpencodeCommand(getNamedAgentProfile(config, last.name).command)
+			: !last.isClaude;
+	});
 }
 
 /**

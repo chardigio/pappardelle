@@ -134,12 +134,10 @@ function formAnswer(
 export function opencodePrompts({
 	service,
 	cwd,
-	ownServer,
 }: {
 	service: OpencodeService;
 	/** The agent's directory, which its session's paths are relative to. */
 	cwd: string;
-	ownServer: boolean;
 }): AgentPrompts {
 	const pending = async () => {
 		const session = await service.session();
@@ -170,12 +168,6 @@ export function opencodePrompts({
 		// Replies to questions aren't read back yet.
 		answer: async () => ({kind: 'untracked'}),
 		async read(shown) {
-			if (ownServer)
-				return {
-					kind: 'unavailable',
-					reason:
-						'OpenCode runs a server of its own, which Pappardelle has no way to reach',
-				};
 			const found = await pending();
 			if (found.kind === 'unavailable') return found;
 			const prompts = [
