@@ -2164,6 +2164,18 @@ test('plan-approval prompt relays Yes options without classifier, hook wait, or 
 	);
 });
 
+test('no report repeats a command as it was drawn', async () => {
+	for (const args of [
+		['state', 'STA-1', '--json'],
+		['watch', '--until', 'blocked', '--json', '--', 'STA-1'],
+	]) {
+		const h = await harness([fixture('codex-permission-command')]);
+		expect(await h.run(...args)).toBe(0);
+		expect(h.out[0]!).toContain('"command"');
+		expect(h.out[0]!).not.toContain('"drawn"');
+	}
+});
+
 test('watch reports a prompt by what answers or relays it, and cuts a long command short', async () => {
 	const longEdit = fixture('claude-permission-edit').replace(
 		' 3  }\n',

@@ -701,6 +701,13 @@ function watchedCommand(command: string): string {
 	].join('\n');
 }
 
+/** A report without how its prompt was laid out, which only the gate reads. */
+function reportJson(report: AgentStateReport): string {
+	if (!report.permission) return JSON.stringify(report, null, 2);
+	const {drawn: _drawn, width: _width, ...permission} = report.permission;
+	return JSON.stringify({...report, permission}, null, 2);
+}
+
 function watchedPermission({
 	options,
 	command,
@@ -2275,7 +2282,7 @@ async function execute(
 				if (isNotAsked(tabs)) return reportNotAsked(tabs, deps);
 				deps.out(
 					command.json
-						? JSON.stringify(
+						? reportJson(
 								tabs
 									? {
 											...report,
@@ -2284,8 +2291,6 @@ async function execute(
 											tabs: tabs.tabs,
 										}
 									: report,
-								null,
-								2,
 							)
 						: [
 								formatState(report),
@@ -2313,7 +2318,7 @@ async function execute(
 			if (isNotAsked(report)) return reportNotAsked(report, deps);
 			deps.out(
 				command.json
-					? JSON.stringify(report, null, 2)
+					? reportJson(report)
 					: `${report.timedOut ? 'Still ' : ''}${formatState(report)}\n\n${paneText(report.screen)}`,
 			);
 			return 0;

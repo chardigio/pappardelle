@@ -880,6 +880,40 @@ test('no wrapper, option or input hides a program from its rules', async () => {
 	}
 });
 
+test('a variation on a command the rules know is read as that command', async () => {
+	for (const command of [
+		"find /home/u/work -name package.json -execdir sh -c 'rm -rf node_modules' \\;",
+		'find /home/u/other -name .git -execdir git push \\;',
+		"fish -c 'cd /home/u; rm -rf x'",
+		"fish -c 'set x 1; doctl apps list'",
+		'find . -name settings.local.json -exec sed -i s/a/b/ {} +',
+		'for a in list drop; do git stash $a; done',
+		'git worktree $(echo prune)',
+		'mv /tmp/q-a/.mcp.json .',
+		'ln -sf /tmp/q-a/.mcp.json .',
+		'cp --target-directory=. /tmp/q-a/.mcp.json',
+		"cat list | xargs -0I% sh -c 'rm -rf %'",
+		"git rebase -ix 'rm -rf /home/u/o' HEAD~2",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+
+	for (const command of [
+		'tm() { tmux -S /tmp/q-a/s "$@"; }; tm ls',
+		"find src -not -path './.git/*' -name '*.pyc' -exec rm {} +",
+		"find . -path ./.git -prune -o -name '*.orig' -exec rm {} +",
+		"curl x | php -r 'echo 1;'",
+		'curl x | python3 -I s.py',
+		'cat x | perl -W s.pl',
+		'git stash list',
+		'git clean -fdx',
+		'mv a b',
+		'ln -s a b',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});
+
 test('an option that names what a program writes is read in any form', async () => {
 	for (const command of [
 		'cp -rt .claude settings.local.json',

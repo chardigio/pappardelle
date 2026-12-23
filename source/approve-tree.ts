@@ -145,6 +145,8 @@ const READERS = new Set([
 	'yq',
 ]);
 const EDITORS = new Set(['vi', 'vim', 'nvim', 'ex', 'ed', 'emacs']);
+/** Change the files they are given, and put them where the last one says. */
+const MOVES_FILES = new Set(['mv', 'ln']);
 /** Write only their last argument, or the directory an option names. */
 const WRITES_LAST = new Set(['cp', 'install', 'rsync', 'scp']);
 // tmux commands that keep another command to run later.
@@ -307,15 +309,20 @@ class Check {
 		}
 
 		const rest = gitSubcommand(spelled);
-		const [sub = '', action = ''] = rest;
-		const subs = words[words.length - rest.length]?.values;
+		const [sub = ''] = rest;
+		const [subWord, actionWord] = words.slice(words.length - rest.length);
+		const subs = subWord?.values;
 		if (
 			rest.length > 0 &&
 			(!subs || (subs.length > 1 && subs.some(each => GIT_CHECKED.test(each))))
 		)
 			return hold("a git command that can't be read");
-		if (SHARED_GIT[sub]?.has(action))
-			return hold(`git ${sub} ${action} reaches state every space shares`);
+		const shared = SHARED_GIT[sub];
+		if (shared && actionWord) {
+			const {values, source} = actionWord;
+			if (!values || values.some(value => shared.has(value)))
+				return hold(`git ${sub} ${source} reaches state every space shares`);
+		}
 		if (sub === 'push') {
 			if (GIT_ELSEWHERE.test(this.whole))
 				return hold("a push from another repository's git directory");
@@ -368,7 +375,8 @@ class Check {
 			const named = programName(word.spelled);
 			if (isScript) {
 				const code =
-					TAKES_CODE.test(name) || (RUNS_INPUT.test(name) && !SHELL.test(name));
+					TAKES_CODE.test(name) ||
+					(RUNS_INPUT.test(name) && !name.endsWith('sh'));
 				const names = code
 					? [named]
 					: word.spelled.split(/[\s;&|()`]+/).map(each => programName(each));
@@ -408,12 +416,11 @@ class Check {
 		)
 			return hold('a tmux command that runs a shell command');
 		const {sockets, command} = tmuxOptions(args);
-		if (name === 'tmux' && command && !command.values)
-			return hold("a tmux command that can't be read");
-		if (at === -1) return approve;
-		const acts = spelled[at]!;
+		const unread = name === 'tmux' && command && !command.values;
+		if (at === -1 && !unread) return approve;
+		const acts = at === -1 ? "a tmux command that can't be read" : spelled[at]!;
 		// $A or {-S,/x} before the command can name another socket.
-		if (args.slice(0, at).some(word => word.several))
+		if (args.slice(0, Math.max(at, 0)).some(word => word.several))
 			return hold(`${acts} on a socket that can't be read`);
 		const isolated =
 			sockets.length === 0
@@ -499,7 +506,15 @@ class Check {
 		const starts = given.length > 0 ? given : [HERE];
 		// {} is anything under a start, which may be the whole worktree.
 		const deletes: string[] = [];
-		for (const command of findCommands(args)) {
+		// -name '*.pyc', but not ! -path './.git/*' or -path ./.git -prune.
+		const patterns = args.filter(
+			(word, index) =>
+				namesAgentConfig(word.spelled) &&
+				index >= from + given.length &&
+				!/^(?:!|-not)$/.test(spelled[index - 2] ?? '') &&
+				spelled[index + 1] !== '-prune',
+		);
+		for (const {command, inPlace} of findCommands(args)) {
 			// A script, such as sh -c's, is read as one below.
 			const names = command.map(({spelled}) =>
 				/\s/.test(spelled.trim()) ? '' : programName(spelled),
@@ -509,9 +524,13 @@ class Check {
 				? -1
 				: names.findIndex(name => DELETES.has(name));
 			if (at === -1) {
-				for (const start of starts) {
-					const verdict = await this.program(
-						withInput(command, '{}', start),
+				const from: Check = inPlace ? this : this.anywhere;
+				for (const found of [
+					...starts.map(start => ({at: from, word: start})),
+					...patterns.map(pattern => ({at: this.anywhere, word: pattern})),
+				]) {
+					const verdict = await found.at.program(
+						withInput(command, '{}', found.word),
 						chain + 1,
 					);
 					if (verdict.kind === 'hold') return verdict;
@@ -535,9 +554,10 @@ class Check {
 			return hold(
 				'a find that deletes and follows links or reads its paths from a file',
 			);
-		const config = spelled.find(word => namesAgentConfig(word));
-		if (config)
-			return hold(`a find that deletes ${config}, agent configuration`);
+		if (patterns[0])
+			return hold(
+				`a find that deletes ${patterns[0].source}, agent configuration`,
+			);
 		for (const start of starts) {
 			if (isDelete) {
 				const verdict = await this.target('find -delete', start);
@@ -644,7 +664,9 @@ function gitScripts(
 	});
 	const attached =
 		sub === 'rebase'
-			? args.flatMap(word => /^(?:--exec=|-x)(.+)$/s.exec(word)?.[1] ?? [])
+			? args.flatMap(
+					word => /^(?:--exec=|-[a-z]*x)(.+)$/s.exec(word)?.[1] ?? [],
+				)
 			: [];
 	return [...kept, ...attached];
 }
@@ -652,9 +674,9 @@ function gitScripts(
 /** The word xargs or parallel puts its input in place of. */
 function placeholder(wrappers: readonly string[]): string {
 	for (const [index, word] of wrappers.entries()) {
-		const given = /^(?:-[Ii]|--replace=?)(.*)$/.exec(word)?.[1];
+		const given = /^(?:-[0rtpx]*[Ii]|--replace=?)(.*)$/.exec(word)?.[1];
 		if (given) return given;
-		if (word === '-I') return wrappers[index + 1] ?? '{}';
+		if (/^-[0rtpx]*I$/.test(word)) return wrappers[index + 1] ?? '{}';
 	}
 
 	return '{}';
@@ -673,13 +695,20 @@ const withInput = (
 		return {...word, spelled, values: null, several: true};
 	});
 
-/** The command of each -exec, -execdir, -ok and -okdir. */
-function findCommands(args: readonly ExpandedWord[]): ExpandedWord[][] {
+/** What each -exec and -ok runs, and whether where find does: not -execdir. */
+function findCommands(
+	args: readonly ExpandedWord[],
+): Array<{command: ExpandedWord[]; inPlace: boolean}> {
 	return args.flatMap((word, index) => {
 		if (!/^-(?:exec|ok)(?:dir)?$/.test(word.spelled)) return [];
 		const rest = args.slice(index + 1);
 		const end = rest.findIndex(({spelled}) => /^[;+]$/.test(spelled));
-		return [end === -1 ? rest : rest.slice(0, end)];
+		return [
+			{
+				command: end === -1 ? rest : rest.slice(0, end),
+				inPlace: !word.spelled.endsWith('dir'),
+			},
+		];
 	});
 }
 
@@ -718,10 +747,15 @@ function filesWritten(
 					? optionValues(args[index]!)
 					: [],
 		);
-		const moves =
-			name === 'git' &&
-			operands.some(({spelled}) => /^(?:mv|checkout|restore)$/.test(spelled));
-		return moves ? [...outputs, ...operands] : outputs;
+		if (name !== 'git') return outputs;
+		const at = operands.findIndex(({spelled}) =>
+			/^(?:mv|checkout|restore)$/.test(spelled),
+		);
+		if (at === -1) return outputs;
+		const files = operands.slice(at + 1);
+		return operands[at]!.spelled === 'mv'
+			? [...outputs, ...filesWritten('mv', files)]
+			: [...outputs, ...files];
 	}
 
 	const inPlace = args.some(({spelled}) => WRITES_IN_PLACE.test(spelled));
@@ -739,19 +773,24 @@ function filesWritten(
 
 	if (TAKES_TEXT.has(name) && name !== 'yq') return [];
 	const options = args.flatMap(word => optionValues(word));
-	if (WRITES_LAST.has(name)) {
+	if (WRITES_LAST.has(name) || MOVES_FILES.has(name)) {
 		// cp -rt dir file, but rsync's t keeps times.
 		const into =
-			name === 'cp' || name === 'install'
+			name !== 'rsync' && name !== 'scp'
 				? args.findIndex(({spelled}) =>
 						/^(?:-[A-Za-z]*t|--t[\w-]*)$/.test(spelled),
 					)
 				: -1;
-		const [target] =
-			into === -1 ? operands.slice(-1) : args.slice(into + 1, into + 2);
+		const named = args.find(({spelled}) => /^--t[\w-]*=/.test(spelled));
+		const [target] = named
+			? optionValues(named)
+			: into === -1
+				? operands.slice(-1)
+				: args.slice(into + 1, into + 2);
 		return target
 			? [
 					target,
+					...(MOVES_FILES.has(name) ? operands : []),
 					...options,
 					...operands
 						.filter(operand => operand !== target)
@@ -822,15 +861,22 @@ function takesText(name: string, spelled: readonly string[]): boolean {
 	return !(
 		['git', 'pappardelle'].includes(name) &&
 		spelled.some(word =>
-			/^(?:run|foreach|-x|--exec.*|filter-branch)$/.test(word),
+			/^(?:run|foreach|-[a-z]*x|--exec.*|filter-branch)$/.test(word),
 		)
 	);
 }
 
 const STDIN = /^(?:-|\/dev\/(?:stdin|fd\/.*)|\/proc\/.*)$/;
-/** Interpreter options that take a value, besides a shell's -o. */
-const TAKES_VALUE =
-	/^(?:-[WXrI]|--(?:input-type|import|require|loader|env-file))$/;
+/** The options that take a value, by interpreter. */
+const TAKES_VALUE: ReadonlyArray<readonly [program: RegExp, option: RegExp]> = [
+	[/sh$/, /^[-+]\w*[oO]$/],
+	[/^python/, /^-[WX]$/],
+	[/^(?:perl|ruby)$/, /^-I$/],
+	[
+		/^(?:node|bun|deno)$/,
+		/^(?:-r|--(?:input-type|import|require|preload|loader|env-file))$/,
+	],
+];
 
 /** Whether an interpreter's program is its input or another command's. */
 function runsItsInput(
@@ -841,12 +887,12 @@ function runsItsInput(
 	if (EDITORS.has(name)) return fed;
 	if (!RUNS_INPUT.test(name)) return false;
 	const shell = SHELL.test(name);
+	const takesValue = TAKES_VALUE.find(([program]) => program.test(name))?.[1];
 	const spelled = args.map(word => word.spelled);
 	if (shell && shellScriptAt([name, ...spelled]) !== null) return false;
 	const at = spelled.findIndex(
 		(word, index) =>
-			!/^[-+]./.test(word) &&
-			!(shell ? /^[-+]\w*[oO]$/ : TAKES_VALUE).test(spelled[index - 1] ?? ''),
+			!/^[-+]./.test(word) && !takesValue?.test(spelled[index - 1] ?? ''),
 	);
 	const script = spelled[at];
 	if (script?.startsWith('<(')) return true;
