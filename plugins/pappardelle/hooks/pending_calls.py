@@ -15,6 +15,8 @@ from typing import Any, Optional
 # Ids name the call's file, so nothing that could leave the directory.
 CALL_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
+TOOL_IN_MESSAGE = re.compile(r"permission to use (\S+)")
+
 
 def pending_calls_dir(scratch: Path, workspace: str) -> Path:
     return scratch / "pending-calls" / workspace
@@ -38,6 +40,33 @@ def record_call(directory: Path, call: str, tool: str, tool_input: Any, cwd: Opt
 def finish_call(directory: Path, call: str) -> None:
     if CALL_ID.match(call):
         (directory / f"{call}.json").unlink(missing_ok=True)
+
+
+def pending_tools(directory: Path) -> set[str]:
+    """The tools of the calls that haven't finished."""
+    tools = set()
+    for entry in directory.glob("[!.]*.json"):
+        try:
+            tools.add(json.loads(entry.read_text())["tool"])
+        except FileNotFoundError:
+            # Finished since the listing.
+            continue
+    return tools
+
+
+def prompting_tool(message: Optional[str], directory: Optional[Path]) -> Optional[str]:
+    """The tool a Claude permission_prompt notification is for, or None when
+    that can't be told.
+
+    Claude sends one for every dialog, AskUserQuestion's too, and since 2.1.331
+    its message names no tool. The dialog's call is among the unfinished ones,
+    so the tool is known when they are all calls to the same one.
+    """
+    named = TOOL_IN_MESSAGE.search(message or "")
+    if named:
+        return named.group(1).rstrip(".")
+    tools = pending_tools(directory) if directory else set()
+    return tools.pop() if len(tools) == 1 else None
 
 
 def clear_calls(directory: Path) -> None:

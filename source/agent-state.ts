@@ -188,6 +188,24 @@ export function hasReadableComposer(
 	);
 }
 
+/**
+ * Whether Claude's `blocked` has outlived its dialog. Claude reports nothing
+ * when a prompt is approved, only when the approved command ends, and nothing
+ * at all when a question is dismissed. Its dialogs take the place of its input
+ * box, so with the box on screen none is open.
+ */
+export function isStaleClaudeBlock(
+	status: ProgramStatusInfo,
+	screen: Pick<AgentScreen, 'composer'>,
+): boolean {
+	return (
+		status.app === 'claude-code' &&
+		status.status === 'blocked' &&
+		status.kind !== 'auth' &&
+		screen.composer !== null
+	);
+}
+
 export function classifyAgent(
 	status: ProgramStatusInfo | null,
 	screen: AgentScreen | null,
@@ -213,7 +231,7 @@ export function classifyAgent(
 	// Claude's hook or OSC says it's blocked for prompts the screen doesn't parse.
 	// Agy keeps OSC blocked/permission "Approve plan" while showing its open
 	// composer under `N artifact · /artifact to review`; that is not a modal prompt.
-	if (status?.status === 'blocked') {
+	if (status?.status === 'blocked' && !isStaleClaudeBlock(status, screen)) {
 		if (status.kind === 'question') return 'question';
 		if (status.kind === 'auth') return 'auth';
 		if (!isAgyArtifactBanner(status, screen)) return 'permission';

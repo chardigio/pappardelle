@@ -375,6 +375,35 @@ class TestStatusDetermination:
         assert bash["cwd"] == SPACE_999
         assert isinstance(bash["at"], int)
 
+    def test_a_question_s_notification_names_no_tool_so_it_comes_from_the_pending_call(self):
+        """The rail tells a question from a permission by currentTool == 'AskUserQuestion'."""
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["status"] == "waiting_for_approval"
+        assert result["currentTool"] == "AskUserQuestion"
+
+    def test_calls_to_different_tools_leave_the_prompting_one_out(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["status"] == "waiting_for_approval"
+        assert "currentTool" not in result
+
+    def test_calls_to_one_tool_name_it(self):
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
+        self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_use_id="toolu_2"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["currentTool"] == "Bash"
+
     def test_a_finished_call_is_no_longer_pending(self):
         self._run_hook_with_input(self._recorded("claude-pre-edit.json"))
         self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
