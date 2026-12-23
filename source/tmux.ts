@@ -4599,7 +4599,6 @@ export function envFlags(env: Readonly<Record<string, string>>): string[] {
 	]);
 }
 
-
 // The inner server loads the user's tmux.conf. With destroy-unattached on,
 // tmux destroys every session no client is viewing, which is every background
 // agent. With exit-unattached on, the server exits once no client is attached,

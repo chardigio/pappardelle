@@ -207,8 +207,8 @@ tmuxTest(
 		const viewers = () =>
 			runInner('list-clients', '-F', '#{session_name}').split('\n');
 		expect(viewers()).toContain(agent);
-		const [, , companion] = panes();
-		runOuter('select-pane', '-t', companion!);
+		const companion = panes()[2]!;
+		runOuter('select-pane', '-t', companion);
 
 		runInner('kill-session', '-t', `=${agent}:`);
 		// tmux reports a change within a second.
@@ -216,8 +216,22 @@ tmuxTest(
 		expect(replaced).toBe(0);
 
 		// As a launcher makes it: held at its gate until its monitor runs.
-		const gate = ['set-option', '-t', `=${agent}:`, '@pappardelle_startup_gate'];
-		runInner('new-session', '-d', '-s', agent, 'sleep 600', ';', ...gate, 'held');
+		const gate = [
+			'set-option',
+			'-t',
+			`=${agent}:`,
+			'@pappardelle_startup_gate',
+		];
+		runInner(
+			'new-session',
+			'-d',
+			'-s',
+			agent,
+			'sleep 600',
+			';',
+			...gate,
+			'held',
+		);
 		await Bun.sleep(1500);
 		expect(replaced).toBe(0);
 		runInner(...gate, '');
@@ -231,7 +245,7 @@ tmuxTest(
 		expect(replaced).toBe(1);
 		expect(
 			runOuter('display-message', '-p', '-t', 'fixture:', '#{pane_id}'),
-		).toBe(companion!);
+		).toBe(companion);
 	},
 	REAL_TMUX_TIMEOUT_MS,
 );

@@ -377,14 +377,10 @@ export class PtyProcess {
 	 * does not reliably wake it, so what it waits behind is dropped.
 	 */
 	private async endWrite(): Promise<void> {
-		let writing = true;
-		const ended = this.writing.then(() => {
-			writing = false;
-		});
-		while (writing) {
+		const ended = this.writing.then(() => true);
+		do {
 			libc().pty_drop_input(this.pty.slave);
-			await Promise.race([ended, Bun.sleep(1)]);
-		}
+		} while (!(await Promise.race([ended, Bun.sleep(1).then(() => false)])));
 	}
 
 	/**

@@ -325,7 +325,13 @@ for (const launcher of ['tui', 'shell'] as const) {
 			h.launch(launcher, h.blockedAgent);
 			h.tmux('send-keys', '-t', '=agent-repo-TEST-1:', 'reply', 'Enter');
 			const pid = h
-				.tmux('display-message', '-p', '-t', '=agent-repo-TEST-1:', '#{pane_pid}')
+				.tmux(
+					'display-message',
+					'-p',
+					'-t',
+					'=agent-repo-TEST-1:',
+					'#{pane_pid}',
+				)
 				.trim();
 			await untilUp(
 				() => h.status()?.pane.pid === pid && h.status()?.atShell === true,
