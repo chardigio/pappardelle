@@ -34,7 +34,6 @@ import {
 } from './partner-automations.ts';
 import {shellQuote} from './shell-quote.ts';
 import {newSpaceIdentity, type SpaceIdentityDao} from './space-identity.ts';
-import {MAIN_WORKTREE_KEY} from './space-utils.ts';
 import {childrenOf, type Stations} from './station.ts';
 import {claudeProjectDir, type LaunchedAgentProfile} from './space-state.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
