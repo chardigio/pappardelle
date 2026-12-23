@@ -263,13 +263,23 @@ interceptInput(renderer, process.stdin, (chunk, parse) => {
 		else parse(Buffer.from(segment.bytes));
 	}
 
-	// The rest of a sequence the read ended in arrives at once if it is coming.
-	if (inputRouter.isHolding)
-		heldInput = setTimeout(() => {
-			const held = inputRouter.release();
-			if (held) childPty.current?.write(held);
-		}, 3);
+	if (!process.stdin.isPaused()) releaseHeldInput();
 });
+// The program was too far behind for its input to be read until now.
+process.stdin.on('resume', () => {
+	inputRouter.readAgain();
+	releaseHeldInput();
+});
+
+// The rest of a sequence the read ended in arrives at once if it is coming.
+function releaseHeldInput(): void {
+	if (!inputRouter.isHolding) return;
+	heldInput = setTimeout(() => {
+		const held = inputRouter.release();
+		if (held) childPty.current?.write(held);
+	}, 3);
+}
+
 // The terminal a paste came from has already made it safe to paste. The
 // embedded terminal's own encoding would replace Escape, Ctrl+C and Delete in
 // it with spaces, so only its bracketing is used: what it puts around a
@@ -495,6 +505,7 @@ for (const signal of ['SIGHUP', 'SIGTERM', 'SIGINT'] as const) {
 }
 
 childPty.current = child;
+child.holdBack(process.stdin);
 // Bun runs on while a top-level await is pending, and a child that outlives
 // its hangup never exits for this process to see, so its exit is not awaited
 // here.

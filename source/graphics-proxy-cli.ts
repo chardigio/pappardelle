@@ -10,10 +10,15 @@ import {GRAPHICS_FILES} from './companion-graphics-env.ts';
 import {GraphicsStream} from './graphics-stream.ts';
 import {FileTransfers, frameFileWriter} from './pane-frame-file-transfer.ts';
 import {PROGRAM_TTY_OPTION} from './proxied-program.ts';
-import {loadPty, PtyProcess, setTerminalModes, windowSize} from './pty.ts';
+import {
+	loadPty,
+	PtyProcess,
+	setTerminalModes,
+	windowSize,
+	writeTerminal,
+} from './pty.ts';
 import {runProcess} from './subprocess.ts';
 import {createLogger} from './logger.ts';
-import {inOrder} from './in-order.ts';
 import {tmuxArgv} from './tmux-argv.ts';
 
 const log = createLogger('graphics-proxy');
@@ -27,8 +32,7 @@ process.on('exit', () => files?.dispose());
 const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
-const inTurn = inOrder();
-let written: Promise<unknown> = Promise.resolve();
+let written: Promise<void> = Promise.resolve();
 
 // The hangup handlers below go in before the program starts.
 const started: {program?: PtyProcess} = {};
@@ -107,15 +111,9 @@ function runProgram(): void {
 	const program = new PtyProcess(
 		command,
 		windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-		bytes => {
-			if (!stream) {
-				process.stdout.write(bytes);
-				return;
-			}
-
-			written = inTurn(async () =>
-				process.stdout.write(await rewrite(stream, bytes)),
-			);
+		async bytes => {
+			written = passOn(bytes);
+			return written;
 		},
 	);
 	started.program = program;
@@ -143,6 +141,10 @@ function runProgram(): void {
 		// A hangup in progress finishes once what the program started is gone too.
 		if (!hangingUp) await finish(status);
 	});
+}
+
+async function passOn(bytes: Buffer): Promise<void> {
+	return writeTerminal(stream ? await rewrite(stream, bytes) : bytes);
 }
 
 // The program's output goes on as it came rather than not at all.
