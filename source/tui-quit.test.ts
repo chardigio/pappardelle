@@ -1,9 +1,14 @@
+import {readdirSync, readFileSync} from 'node:fs';
+import path from 'node:path';
 import {test, expect} from 'bun:test';
 import {createTestRenderer} from '@opentui/core/testing';
 import type {HostOutcome} from './backend-port.ts';
+import {loadPty, PtyProcess} from './pty.ts';
 import {StatusReporter} from './status-report.ts';
 import {quitTui, tuiClosed} from './tui-quit.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
+import {until} from '../test/helpers/wait.ts';
 
 async function testRenderer() {
 	const {renderer} = await createTestRenderer({exitOnCtrlC: false});
@@ -91,4 +96,81 @@ test('a layout that never answers holds the exit no longer than the timeout', as
 	const slow = slowLayout();
 	void quitTui(renderer, slow.layout, new StatusReporter(() => true), 20);
 	expect(await settled(tuiClosed(renderer))).toBe(true);
+});
+
+// As `pappardelle restart` does to the TUI it replaces.
+test('hanging up the terminal closes the layout and exits without a crash', async () => {
+	const home = tempDir('pappardelle-home-');
+	const moduleUrl = (file: string) =>
+		JSON.stringify(Bun.pathToFileURL(path.resolve('source', file)).href);
+	const script = `const {captureStderr, createLogger, setStderrTerminalPassthrough} = await import(${moduleUrl('logger.ts')});
+const {quitOnSignals, rendererExitSignals, renderTui} = await import(${moduleUrl('render-tui.ts')});
+const {rendererOutput} = await import(${moduleUrl('renderer-output.ts')});
+const {StatusReporter, statusReportWriter} = await import(${moduleUrl('status-report.ts')});
+const {quitTui, tuiClosed} = await import(${moduleUrl('tui-quit.ts')});
+captureStderr();
+setStderrTerminalPassthrough(false);
+const {renderer} = await renderTui(null, {
+	renderer: {exitOnCtrlC: false, exitSignals: rendererExitSignals},
+});
+const layout = {
+	async close() {
+		createLogger('test').info('layout closed');
+		return {kind: 'done'};
+	},
+};
+const reporter = new StatusReporter(statusReportWriter(() => rendererOutput(renderer), 1));
+quitOnSignals(() => {
+	void quitTui(renderer, layout, reporter);
+});
+process.stdout.write('ready');
+await tuiClosed(renderer);`;
+	await loadPty();
+	let output = '';
+	const program = new PtyProcess(
+		[process.execPath, '-e', script],
+		{rows: 24, cols: 80, xPixels: 0, yPixels: 0},
+		bytes => {
+			output += bytes.toString();
+		},
+		{...process.env, HOME: home},
+	);
+	teardown(async () => program.kill('SIGKILL'));
+	await until(() => output.includes('ready'), {
+		what: 'the TUI to start',
+		frame: () => output,
+		timeoutMs: 20_000,
+	});
+	await program.close();
+	expect(await program.exited).toBe(0);
+
+	const logs = path.join(home, '.pappardelle', 'logs');
+	const logged = readdirSync(logs)
+		.map(name => readFileSync(path.join(logs, name), 'utf8'))
+		.join('');
+	expect(logged).toContain('[test] layout closed');
+	expect(logged).not.toContain('[crash]');
+});
+
+test('a layout that throws as it closes does not fail the quit', async () => {
+	const renderer = await testRenderer();
+	const layout = {
+		async close(): Promise<HostOutcome> {
+			throw new Error('no server');
+		},
+	};
+	await quitTui(renderer, layout, new StatusReporter(() => true));
+	expect(await settled(tuiClosed(renderer))).toBe(true);
+});
+
+test('a renderer that fails while nothing is quitting fails the TUI', async () => {
+	const renderer = await testRenderer();
+	const failure = new Error('output failed');
+	Object.defineProperty(renderer, 'closed', {
+		async get() {
+			throw failure;
+		},
+	});
+	const failed = await tuiClosed(renderer).catch((error: unknown) => error);
+	expect(failed).toBe(failure);
 });
