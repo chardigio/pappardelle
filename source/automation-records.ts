@@ -70,7 +70,7 @@ export function keepRecord<K, V>(
 				log.warn(`Could not record ${what}`, error as Error);
 				// The next save takes them along, under what changed since.
 				unsaved = new Map([...changes, ...unsaved]);
-				retry = setTimeout(() => void save(), retryMs);
+				retry = setTimeout(save, retryMs);
 				retry.unref();
 				break;
 			}

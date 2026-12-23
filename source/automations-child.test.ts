@@ -137,7 +137,10 @@ function childDeps(
 			send: async () => 'sent',
 			log() {},
 		},
-		openRecords: async () => (await testState()).daos.automationRecords,
+		async openRecords() {
+			const {daos} = await testState();
+			return daos.automationRecords;
+		},
 		emit() {},
 		sleep: async () => Bun.sleep(1),
 		waitForChange: async () => Bun.sleep(1),
@@ -165,7 +168,8 @@ test('a child waits while another holds the lock, runs once it has it, and lets 
 });
 
 test('a child whose records cannot be opened keeps the lock and runs once they can be', async () => {
-	const {automationRecords} = (await testState()).daos;
+	const {daos} = await testState();
+	const {automationRecords} = daos;
 	let opens = 0;
 	let waits = 0;
 	const child = childDeps([{held: true, async release() {}}], {
@@ -188,7 +192,8 @@ test('a child whose records cannot be opened keeps the lock and runs once they c
 });
 
 test('a child stopped while its records open starts no run', async () => {
-	const {automationRecords} = (await testState()).daos;
+	const {daos} = await testState();
+	const {automationRecords} = daos;
 	const child = childDeps([{held: true, async release() {}}], {
 		async openRecords() {
 			child.stop();
@@ -210,7 +215,8 @@ test('a child stopped while its records open starts no run', async () => {
 
 test('what a child records is stored before it lets the lock go, for the next one to read', async () => {
 	const home = tempDir('automations-child-');
-	const {automationRecords} = (await testState()).daos;
+	const {daos} = await testState();
+	const {automationRecords} = daos;
 	const read = () => [
 		...automationRecords.lastRuns.read(),
 		...automationRecords.failures.read(),
@@ -284,7 +290,8 @@ test('a child stopped while it waits for the lock ends without it', async () => 
 });
 
 test("a script given an ended one's pid is recorded as running", async () => {
-	const {scriptGroups} = (await testState()).daos.automationRecords;
+	const {daos} = await testState();
+	const {scriptGroups} = daos.automationRecords;
 	const groups = await takeOverScriptGroups(scriptGroups);
 	groups.ended(process.pid);
 	groups.started(process.pid, 'reviewer/inbox');
@@ -298,7 +305,8 @@ test("a script given an ended one's pid is recorded as running", async () => {
 
 test('a child that takes over ends the script groups a killed one left, and only those', async () => {
 	const dir = tempDir('automations-child-');
-	const {scriptGroups} = (await testState()).daos.automationRecords;
+	const {daos} = await testState();
+	const {scriptGroups} = daos.automationRecords;
 	const pidFile = path.join(dir, 'grandchild');
 	const left = Bun.spawn(
 		['sh', '-c', `sleep 30 & echo $! > ${pidFile}; wait`],
