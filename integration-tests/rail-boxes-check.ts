@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {homedir} from 'node:os';
-import {rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import {render} from '../test/helpers/opentui-render.ts';
@@ -19,6 +19,7 @@ import {
 	requireCheckout,
 	type Checkout,
 } from '../source/space-target.ts';
+import {newSpaceIdentity} from '../source/space-identity.ts';
 import {createStateDaos, type StateDaos} from '../source/state-daos.ts';
 import {prepareStateDb} from '../source/state-prepare.ts';
 import {
@@ -146,7 +147,11 @@ try {
 	tracker.getIssueCached = key => issues.get(key) ?? null;
 	tracker.getIssues = async keys =>
 		new Map(keys.map(key => [key, issues.get(key) ?? null]));
-	vcs.getBulkRailStatus = async () => new Map();
+	const polls: Array<Map<string, string>> = [];
+	vcs.getBulkRailStatus = async (_keys, worktrees) => {
+		polls.push(new Map(worktrees));
+		return new Map();
+	};
 
 	await seed(3, 3);
 	await mount();
@@ -208,6 +213,30 @@ try {
 		'escape restores both boxes after a one-write search',
 		lines => topBorder(lines, 'rail') > 0,
 	);
+	await view!.stdin.write('/fixture-2\u001B[27u/fixture-3');
+	await expectFrame(
+		'a search closed and reopened in one write starts empty',
+		lines =>
+			/\/ fixture-3 *│$/.test(lines[1]!) && lines[0]!.endsWith(' 1 match ─╮'),
+	);
+	await view!.stdin.write('\u001B');
+	await expectFrame(
+		'escape restores both boxes after a reopened search',
+		lines => topBorder(lines, 'rail') > 0,
+	);
+	// The keypad's keys under the kitty keyboard protocol: /, 2 and Enter.
+	await view!.stdin.write('\u001B[57410u\u001B[57401u');
+	await expectFrame('the keypad types a search', lines =>
+		/\/ 2 *│$/.test(lines[1]!),
+	);
+	await view!.stdin.write('\u001B[57414ux');
+	await expectFrame("the keypad's Enter selects the match", lines =>
+		lines.some(line => line.includes('Close space fixture-2?')),
+	);
+	await view!.stdin.write('\u001B');
+	await expectFrame('the close dialog closes', lines =>
+		lines.every(line => !line.includes('Close space')),
+	);
 	// A dialog opened by a key takes the rest of the write: the second ? closes
 	// the help the first one opened.
 	await view!.stdin.write('??');
@@ -230,6 +259,42 @@ try {
 		lines => lines.some(line => line.includes('Close space fixture-1?')),
 	);
 	await view!.stdin.write('\u001B');
+	await expectFrame('the clicked space dialog closes', lines =>
+		lines.every(line => !line.includes('Close space')),
+	);
+
+	await view!.stdin.write('/');
+	const matches = await expectFrame('an empty search lists every row', lines =>
+		lines[0]!.endsWith(' 4 matches ─╮'),
+	);
+	const match = matches.findIndex(line => line.includes('fixture-2'));
+	await view!.stdin.write(
+		`\u001B[<0;6;${match + 1}M\u001B[<0;6;${match + 1}m\rx`,
+	);
+	await expectFrame(
+		'a click on a match then Enter in one write selects that match',
+		lines => lines.some(line => line.includes('Close space fixture-2?')),
+	);
+	await view!.stdin.write('\u001B');
+
+	// The first poll after start runs before the rows have their worktrees.
+	const worktreePath = path.join(harness.root, 'fixture-1');
+	mkdirSync(worktreePath);
+	await daos.spaceIdentities.record(
+		newSpaceIdentity({repo, key: 'fixture-1', worktreePath, socket: 'none'}),
+	);
+	polls.length = 0;
+	await mount();
+	await untilSeen(
+		() => polls.length,
+		count => count > 0,
+		'the first PR poll',
+	);
+	assert.deepEqual(
+		[...polls[0]!],
+		[['fixture-1', worktreePath]],
+		"the first PR poll reads the space's worktree",
+	);
 
 	await seed(60);
 	await mount();
@@ -341,6 +406,21 @@ try {
 	await expectFrame(
 		'an 8-row pane keeps its rows as the selection enters the rail box',
 		lines => topBorder(lines, 'rail') === 4 && lines[6]!.includes('fixture-7'),
+	);
+
+	// Seven rows leave the list one, which goes to a space, not its header.
+	await seed(3);
+	await mount({width: 40, height: 7});
+	await expectFrame(
+		'a 7-row pane shows a space with the selection on main',
+		lines =>
+			topBorder(lines, 'rail') === 4 &&
+			lines[5]!.includes('fixture-3') &&
+			lines[6]!.startsWith('╰─'),
+	);
+	await mount({width: 40, height: 6});
+	await expectFrame('a 6-row pane draws no row over its border', lines =>
+		/^╰─+╯$/.test(lines[5] ?? ''),
 	);
 
 	// A partner agent's children sit under its row in the workspace box, out of

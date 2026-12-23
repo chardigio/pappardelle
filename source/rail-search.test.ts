@@ -62,7 +62,7 @@ test('a key typed in full comes ahead of longer keys that start with it', () => 
 });
 
 function step(search: RailSearch, name: string, rows = searchable) {
-	return searchKeyStep(search, rows, press(name), true);
+	return searchKeyStep(search, rows, press(name));
 }
 
 test('Enter selects the highlighted match and closes the search', () => {
@@ -103,27 +103,7 @@ test('the arrows move the highlight within the matches', () => {
 	expect(step({...search, index: 1}, 'down').search?.index).toBe(1);
 });
 
-test('text typed before the input is drawn joins the query', () => {
-	const typed = searchKeyStep(
-		{query: 'st', index: 1},
-		searchable,
-		press('a'),
-		false,
-	);
-	expect(typed.search).toStrictEqual({query: 'sta', index: 0});
-});
-
-test('Backspace before the input is drawn removes the last character', () => {
-	const erased = searchKeyStep(
-		{query: 'sta', index: 1},
-		searchable,
-		press('backspace'),
-		false,
-	);
-	expect(erased.search).toStrictEqual({query: 'st', index: 0});
-});
-
-test('once the input is drawn, typed text is left to it', () => {
+test('typed text is left to the search input', () => {
 	const search = {query: 'st', index: 1};
 	expect(step(search, 'a').search).toBe(search);
 });
