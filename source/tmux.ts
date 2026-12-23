@@ -1657,7 +1657,7 @@ export function watchAgentViewerSize(
 	if (!client) return () => {};
 	client.onSubscription(AGENT_VIEWER_SIZE, size => {
 		const [cols = 0, rows = 0] = size.split(' ').map(Number);
-		// No layout makes the agent viewer narrower, so it was dragged nearly shut.
+		// Beside a companion no layout makes it narrower, so it was dragged nearly shut.
 		if (cols >= MIN_CLAUDE_WIDTH)
 			void setInnerDefaultSize({cols, rows}, viewer.spaces.innerSocket, run);
 	});
