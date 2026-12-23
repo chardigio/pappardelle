@@ -17,10 +17,12 @@ import {
 	type ConfigError,
 	type KeyPath,
 } from './config-errors.ts';
+import {findDeprecatedClaudeFields} from './config-deprecation.ts';
 import {STATUS_NOTIFICATIONS_MODES} from './status-notifications.ts';
 import {
 	AGENT_PROFILE_LAUNCH_FIELDS,
 	builtinAgentDefaults,
+	isClaudeAgentProfile,
 	LAUNCH_FIELDS,
 	PROMPT_PLACEHOLDER,
 } from './config-launch-flags.ts';
@@ -323,6 +325,7 @@ export function configErrors(
 					...validateAgentLaunchTemplates(
 						name,
 						agentProfile as Partial<AgentProfileConfig>,
+						cfg,
 						checks,
 					),
 				);
@@ -706,28 +709,35 @@ function validateAgentProfileEnv(name: string, env: unknown): ConfigError[] {
  * A template must carry its placeholder, or the configured value would be
  * silently dropped, so `''` is only accepted with no value to drop; and a
  * value with no template, built in or configured, has no way to reach the CLI.
+ * A claude agent profile that sets no value gets the deprecated `claude.*` one.
  */
 function validateAgentLaunchTemplates(
 	name: string,
 	agentProfile: Partial<AgentProfileConfig>,
+	config: Record<string, unknown>,
 	checks: ConfigChecks,
 ): ConfigError[] {
 	if (typeof agentProfile.command !== 'string') return [];
 	const errors: ConfigError[] = [];
-	const builtin = builtinAgentDefaults({
+	const definition = {
 		command: agentProfile.command,
 		is_claude: agentProfile.is_claude,
-	});
+	};
+	const builtin = builtinAgentDefaults(definition);
+	const inherited = isClaudeAgentProfile(definition)
+		? findDeprecatedClaudeFields(config).map(({field}) => field as string)
+		: [];
 	for (const field of AGENT_PROFILE_LAUNCH_FIELDS) {
 		const templateField = `${field}_args` as const;
 		const template = agentProfile[templateField];
 		const placeholder = `{${field}}`;
 		const value = agentProfile[field];
-		const isCleared = template === '' && !value;
+		const hasNoValue =
+			value === '' || (value === undefined && !inherited.includes(field));
 		if (
 			typeof template === 'string' &&
-			!isCleared &&
-			!template.includes(placeholder)
+			!template.includes(placeholder) &&
+			!(template === '' && hasNoValue)
 		) {
 			errors.push(
 				configError(

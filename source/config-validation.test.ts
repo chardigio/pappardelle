@@ -2784,6 +2784,23 @@ test("validateConfig accepts '' as a flag template only while its value is unset
 	]);
 });
 
+test("validateConfig rejects '' as a claude flag template when claude.* sets the value", () => {
+	const errors = (claude: Record<string, string>) =>
+		configErrors(
+			agentProfilesConfig({
+				claude: {effort: 'high'},
+				agent_profiles: {
+					claude: {command: 'claude', effort_args: '', ...claude},
+					codex: {command: 'codex', effort_args: ''},
+				},
+			}),
+		).map(error => configErrorText(error));
+	expect(errors({})).toStrictEqual([
+		'agent_profiles.claude.effort_args: must contain {effort}',
+	]);
+	expect(errors({effort: ''})).toStrictEqual([]);
+});
+
 test('validateConfig rejects a top-level agent_profile reference to an unknown name', () => {
 	const error = thrownBy(
 		() => validateConfig(agentProfilesConfig({agent_profile: 'codex'})),
