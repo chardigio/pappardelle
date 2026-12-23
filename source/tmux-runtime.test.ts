@@ -181,7 +181,11 @@ tmuxTest(
 		await untilValue(
 			() => tmuxStdout(foreground, inner(foreground)).trim(),
 			command => command === 'cat',
-			{what: 'the agent to run', timeoutMs: REAL_TMUX_TIMEOUT_MS},
+			{
+				what: 'the agent to run',
+				timeoutMs: REAL_TMUX_TIMEOUT_MS,
+				intervalMs: 50,
+			},
 		);
 		const facts = async () => {
 			const lookup = await rail.agentFacts(space);
