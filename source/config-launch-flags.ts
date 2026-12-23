@@ -1,6 +1,7 @@
 import path from 'node:path';
 import {BUILTIN_AGENTS, type BuiltinAgentDefaults} from './builtin-agents.ts';
 import type {AgentProfileConfig, ResolvedAgentProfile} from './config.ts';
+import {expandHome} from './expand-home.ts';
 import {shellQuote} from './shell-quote.ts';
 
 /**
@@ -237,19 +238,28 @@ function stripOuterQuotes(value: string): string {
 /**
  * Unwraps leading `VAR=val` assignments and `env` wrappers from an agent
  * launch command string, returning the target command word, assigned env vars,
- * and any explicitly unset env var names.
+ * and any explicitly unset env var names. Given the `home` of the shell that
+ * runs the command, a leading `~/` is expanded as that shell does.
  */
-export function unwrapCommand(command: string): UnwrappedCommand | null {
+export function unwrapCommand(
+	command: string,
+	home?: string,
+): UnwrappedCommand | null {
 	const tokens = command.trim().split(/\s+/).filter(Boolean);
 	const env = new Map<string, string>();
 	const unset: string[] = [];
+	const expand = (value: string, from = home) =>
+		home === undefined ? value : expandHome(value, from);
 	let inEnv = false;
 
 	for (let index = 0; index < tokens.length; index++) {
 		const token = tokens[index]!;
 		if (ENV_ASSIGNMENT.test(token)) {
 			const eq = token.indexOf('=');
-			env.set(token.slice(0, eq), stripOuterQuotes(token.slice(eq + 1)));
+			env.set(
+				token.slice(0, eq),
+				stripOuterQuotes(expand(token.slice(eq + 1), env.get('HOME'))),
+			);
 			continue;
 		}
 
@@ -270,7 +280,7 @@ export function unwrapCommand(command: string): UnwrappedCommand | null {
 			continue;
 		}
 
-		return {word: token, env: Object.fromEntries(env), unset};
+		return {word: expand(token), env: Object.fromEntries(env), unset};
 	}
 
 	return null;

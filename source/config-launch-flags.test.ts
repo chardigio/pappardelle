@@ -144,6 +144,24 @@ test('isClaudeCommand matches bare names and paths, not wrappers', () => {
 	expect(isClaudeCommand('my-claude-wrapper')).toBe(false);
 });
 
+test('unwrapCommand given a home expands ~/ where the shell does', () => {
+	expect(
+		unwrapCommand(
+			`A=~/a HOME=~/work CODEX_HOME=~/.codex QUOTED="~/q" ~/bin/codex`,
+			'/home/me',
+		),
+	).toStrictEqual({
+		word: '/home/me/bin/codex',
+		env: {
+			A: '/home/me/a',
+			HOME: '/home/me/work',
+			CODEX_HOME: '/home/me/work/.codex',
+			QUOTED: '~/q',
+		},
+		unset: [],
+	});
+});
+
 test('unwrapCommand, isAgyCommand, and builtinAgentDefaults handle env wrappers', () => {
 	expect(
 		unwrapCommand('/usr/bin/env -u BAR FOO="1" /usr/local/bin/agy'),

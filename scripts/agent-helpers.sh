@@ -36,6 +36,33 @@ is_agy_command() {
     [[ "$(agent_command_name "$1")" == "agy" ]]
 }
 
+# agy_home <agent command> <worktree> [NAME=VALUE]...: the HOME agy runs with,
+# as agentHome in source/side-command.ts finds it: set by the command, else by
+# the profile's env given after it, else this one's. A relative one is under
+# the worktree, where agy starts.
+agy_home() {
+    local home="$HOME" worktree="$2" token
+    local -a tokens
+    read -ra tokens <<< "$1"
+    shift 2
+    for token in "$@"; do
+        [[ "$token" == HOME=?* ]] && home="${token#HOME=}"
+    done
+    for token in "${tokens[@]}"; do
+        if [[ "$token" == HOME=?* ]]; then
+            token="${token#HOME=}"
+            # shellcheck disable=SC2088 # the literal ~/, which the pane's shell expands
+            [[ "$token" == "~/"* ]] && token="$home/${token:2}"
+            token="${token#[\"\']}"
+            home="${token%[\"\']}"
+        elif [[ "${token##*/}" == agy ]]; then
+            break
+        fi
+    done
+    [[ "$home" == /* ]] || home="$worktree/$home"
+    printf '%s\n' "$home"
+}
+
 is_codex_command() {
     [[ "$(agent_command_name "$1")" == "codex" ]]
 }

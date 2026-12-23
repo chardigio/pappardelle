@@ -227,7 +227,7 @@ test('sanitizedSideEnv strips PAPPARDELLE_*, TMUX*, and REX_* while preserving u
 	});
 });
 
-test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards env/unset/model, and handles errors', async () => {
+test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, forwards env/unset/model, and handles errors', async () => {
 	const now = () => new Date('2026-11-24T08:00:00Z');
 	const baseEnv: NodeJS.ProcessEnv = {
 		HOME: '/home/qa',
@@ -263,7 +263,7 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 		return result;
 	};
 
-	const gemini = await readAgyQuota('~/bin/agy', {
+	const gemini = await readAgyQuota('/home/qa/bin/agy', {
 		baseEnv,
 		env: {FOO: 'bar'},
 		unset: ['DROP_ME'],
@@ -278,7 +278,7 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 		env: {HOME: '/home/qa', PATH: '/bin', FOO: 'bar'},
 	});
 
-	const claude = await readAgyQuota('~/bin/agy', {
+	const claude = await readAgyQuota('/home/qa/bin/agy', {
 		baseEnv,
 		model: 'claude-sonnet-4-6',
 		now,
@@ -294,7 +294,9 @@ test('readAgyQuota strips PAPPARDELLE_*, TMUX*, and REX_*, expands ~/, forwards 
 	});
 
 	result = {kind: 'error'};
-	expect(await readAgyQuota('~/bin/agy', {baseEnv, now, run})).toStrictEqual({
+	expect(
+		await readAgyQuota('/home/qa/bin/agy', {baseEnv, now, run}),
+	).toStrictEqual({
 		kind: 'error',
 	});
 });

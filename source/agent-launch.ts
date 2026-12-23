@@ -58,6 +58,7 @@ import {createLogger} from './logger.ts';
 import type {PaneLaunchFiles} from './resume-launch.ts';
 import {restoreScript} from './resume-panes.ts';
 import {readStations} from './space-parents-sqlite.ts';
+import {agentHome, profileSideCommand} from './side-command.ts';
 import {spaceRole} from './space-role.ts';
 import {agentSessionEnv, sessionEnv} from './spawn-env.ts';
 import type {StateDaos} from './state-daos.ts';
@@ -402,6 +403,13 @@ function settingsObject(
 	return parsed as Record<string, unknown>;
 }
 
+function agySettingsPath(home: string): string {
+	return (
+		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
+		join(home, '.gemini', 'antigravity-cli', 'settings.json')
+	);
+}
+
 /**
  * Pre-trust a directory for Antigravity CLI (agy) by adding it to
  * `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`.
@@ -409,26 +417,22 @@ function settingsObject(
  */
 export async function pretrustDirectoryForAgy(
 	worktreePath: string,
-	settingsPath?: string,
+	settingsPath = agySettingsPath(homedir()),
 ): Promise<void> {
-	const resolvedSettingsPath =
-		settingsPath ??
-		process.env['PAPPARDELLE_AGY_SETTINGS_PATH'] ??
-		join(homedir(), '.gemini', 'antigravity-cli', 'settings.json');
 	await oneAtATime(async () => {
 		try {
-			let targetPath = resolvedSettingsPath;
+			let targetPath = settingsPath;
 			let fileMode = 0o600;
 			let raw: string | undefined;
 			try {
-				targetPath = await realpath(resolvedSettingsPath);
+				targetPath = await realpath(settingsPath);
 				const {mode} = await stat(targetPath);
 				fileMode = mode % 0o1000;
 				raw = await Bun.file(targetPath).text();
 			} catch (err) {
 				if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
 					log.warn(
-						`Failed to read agy settings (${resolvedSettingsPath})`,
+						`Failed to read agy settings (${settingsPath})`,
 						err instanceof Error ? err : undefined,
 					);
 					return;
@@ -694,7 +698,8 @@ export async function prepareAgentLaunch(
 	if (profile.isClaude) {
 		await pretrustDirectoryForClaude(cwd);
 	} else if (isAgyCommand(profile.command)) {
-		await pretrustDirectoryForAgy(cwd);
+		const agyEnv = profileSideCommand(profile)?.env ?? {};
+		await pretrustDirectoryForAgy(cwd, agySettingsPath(agentHome(agyEnv, cwd)));
 	}
 
 	if (launch?.rules) {
