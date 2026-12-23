@@ -25,11 +25,17 @@ import type {IssueTrackerProvider} from './providers/types.ts';
 import {resolveBase} from './spaces-command.ts';
 import type {Checkout} from './space-target.ts';
 import type {ConfigRepository} from './config-repository.ts';
-import {isAgyCommand, isCodexCommand} from './config-launch-flags.ts';
+import {
+	isAgyCommand,
+	isCodexCommand,
+	isOpencodeCommand,
+} from './config-launch-flags.ts';
 import {profileSideCommand, sideCommandSpawn} from './side-command.ts';
 import {agentEndpoint} from './agent-endpoint.ts';
 import {
 	findPartnerAgent,
+	heldPartners,
+	listPartnerAgents,
 	partnerAgentProfile,
 	partnerTranscript,
 } from './partner-agents.ts';
@@ -440,6 +446,24 @@ export async function defaultSuperviseDeps(
 			: getSpaceAgentProfile(config, key, spaceState.read(key));
 	};
 	const sousChefMode = () => lastGood()?.sous_chef?.enabled === true;
+	// OpenCode's service knows a space's session by its directory alone, and main
+	// and the partners Pappardelle launches share the main checkout. A stopped
+	// partner counts: its session stays the last viewed until main's next turn.
+	const sharesOpencodeDirectory = (config: PappardelleConfig, key: string) => {
+		const read = readStations({registry, spaceParents});
+		if (read.kind === 'unreadable') return true;
+		// Nothing records an agent profile for an attach partner.
+		const held = heldPartners(config, read.stations).filter(
+			name => spaceState.read(name)?.agentProfile,
+		);
+		if (key !== MAIN_WORKTREE_KEY && !held.includes(key)) return false;
+		const launched = listPartnerAgents(config)
+			.filter(agent => !agent.attach)
+			.map(agent => agent.name);
+		return [...launched, ...held].some(name =>
+			isOpencodeCommand(profileOf(config, name).command),
+		);
+	};
 	const endpointOf = async (config: PappardelleConfig, key: string) => {
 		const profile = profileOf(config, key);
 		// `codex queue` hands a message to the recorded thread, and Codex records
@@ -455,6 +479,9 @@ export async function defaultSuperviseDeps(
 				: agentSessions.sessionRecord(key, profile.name),
 			processes: () => systemProcesses.processes(),
 			cwd: (await agentCwd(key)) ?? (await worktreeOf(key)) ?? mainRoot,
+			sharesOpencodeDirectory:
+				isOpencodeCommand(profile.command) &&
+				sharesOpencodeDirectory(config, key),
 		});
 	};
 	const pendingCalls = fileCallsDao();

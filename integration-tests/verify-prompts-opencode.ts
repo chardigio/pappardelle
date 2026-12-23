@@ -189,7 +189,6 @@ try {
 	const prompts = opencodePrompts({
 		service: opencodeService({executable: opencodeBin, env, cwd: project}),
 		cwd: project,
-		ownServer: false,
 	});
 	// No session until the first message.
 	const before = await prompts.read(nothingShown);

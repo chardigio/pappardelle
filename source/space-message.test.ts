@@ -111,6 +111,7 @@ async function message(options: {
 			session: await recorded(options.session),
 			processes: () => LIVE,
 			cwd: options.cwd ?? '/work/STA-1',
+			sharesOpencodeDirectory: false,
 			baseEnv: options.baseEnv ?? {PATH: '/usr/bin', HOME: '/home/me'},
 		}),
 		'main',
