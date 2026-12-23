@@ -10,6 +10,7 @@ import {
 	type PermissionPrompt,
 	type QuestionDialog,
 } from './agent-screen.ts';
+import {couldRun} from './shell-parser.ts';
 
 export type StructuredFrom =
 	| 'claude-hook'
@@ -124,31 +125,45 @@ const MAX_UNCERTAIN_BREAKS = 6;
 const MARGINS = 8;
 
 /**
- * Every command the lines on screen may be. An agent wraps a line where the
- * next word, or the next piece of one, didn't fit, with nothing to show it. So
- * a break is one the command has unless the word after it could have run past
- * the room for a line, which is no less than its longest line takes; then it
- * may also stand for a space, or for nothing. Null when there are too many to
- * check.
+ * Every command the lines on screen may be, but those no shell would run. An
+ * agent wraps a line where the next word, or the next piece of one, didn't
+ * fit, with nothing to show it. So a break is one the command has unless the
+ * word after it could have run past the room for a line, which is no less than
+ * its longest line takes; then it may also stand for a space, or for nothing.
+ * Null when there are too many to check.
  */
 export function screenReadings(permission: PermissionPrompt): string[] | null {
 	const lines = permission.command.split('\n');
-	const ends = (permission.drawn ?? lines).map(line => Bun.stringWidth(line));
-	const room = Math.max(...ends, (permission.width ?? 0) - MARGINS);
+	const drawn = permission.drawn ?? lines;
+	const ends = drawn.map(line => Bun.stringWidth(line));
+	const indents = drawn.map(line => /^\s*/.exec(line)![0].length);
+	const margin = Math.min(...indents.slice(1));
+	const least = (permission.width ?? 0) - MARGINS;
+	const room = Math.max(...ends, least);
+	// Claude breaks a word only when it is too long for a line of its own.
+	const breaksWords = permission.source === 'agy' || least <= 0 ? 0 : least;
 	let readings = [lines[0]!];
 	let uncertain = 0;
 	for (const [index, line] of lines.slice(1).entries()) {
-		const word = Bun.stringWidth(/^\s*\S*/.exec(line)![0]);
+		const [lead = '', word = ''] = /^(\s*)(\S*)/.exec(line)!.slice(1);
+		const next = Bun.stringWidth(lead + word);
 		// A wide character that doesn't fit leaves a column empty.
-		const mayWrap = line !== '' && ends[index]! + 1 + word >= room;
+		const mayWrap = line !== '' && ends[index]! + 1 + next >= room;
 		if (mayWrap && ++uncertain > MAX_UNCERTAIN_BREAKS) return null;
-		const gaps = mayWrap ? ['\n', ' ', ''] : ['\n'];
+		const tail = /\S*$/.exec(lines[index]!)![0];
+		const gaps = mayWrap ? ['\n', ' '] : ['\n'];
+		// The rest of a broken word starts where the lines do.
+		const mayBreak =
+			indents[index + 1] === margin &&
+			Bun.stringWidth(tail + word) >= breaksWords;
+		if (mayWrap && mayBreak) gaps.push('');
 		readings = readings.flatMap(reading =>
 			gaps.map(gap => reading + gap + (gap === '' ? line.trimStart() : line)),
 		);
 	}
 
-	return readings;
+	const run = readings.filter(reading => couldRun(reading));
+	return run.length > 0 ? run : readings;
 }
 
 function screenQuestions(question: QuestionDialog): AskedQuestion[] {

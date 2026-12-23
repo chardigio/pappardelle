@@ -260,7 +260,7 @@ class Check {
 		const stopped = hardStop(spelled);
 		if (stopped) return hold(stopped);
 		// r{m,} and /bin/r[m] run rm.
-		if (/[{*?]|\[./.test(name) && name !== '[[')
+		if (first.several && /[{*?]|\[./.test(name))
 			return hold("the program it runs can't be read");
 		// watch 'cd /x; rm y' runs its argument as a script.
 		if (/\s/.test(first.spelled.trim()))

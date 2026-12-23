@@ -16,7 +16,13 @@ import type {
 	PermissionPrompt,
 } from './agent-screen.ts';
 import type {AgentStateReport} from './agent-state.ts';
-import {checkApproval, placeOf, type ApprovalPolicy} from './approve-policy.ts';
+import {
+	checkApproval,
+	checkText,
+	placeOf,
+	type ApprovalPolicy,
+	type ApprovalVerdict,
+} from './approve-policy.ts';
 import {holdFor, type HeldPrompt, type Hold} from './holds.ts';
 import {
 	screenAction,
@@ -161,15 +167,14 @@ export function optionKeys(
 const ANSWERS_PROMPTS =
 	/(?:\b|__)(?:space_hold_resolve|space_answer|space_press_keys)\b/;
 
-/** Why the first of the readings of a command that must be held is, or null. */
+/** Why the first of `commands` that `check` holds is held, or null. */
 async function firstHold(
-	readings: ReadonlyArray<string | null>,
-	policy: ApprovalPolicy,
-	startDir: string | null,
+	commands: ReadonlyArray<string | null>,
+	check: (command: string) => Promise<ApprovalVerdict>,
 ): Promise<string | null> {
-	for (const command of new Set(readings)) {
+	for (const command of new Set(commands)) {
 		if (command === null) continue;
-		const verdict = await checkApproval(command, policy, {startDir});
+		const verdict = await check(command);
 		if (verdict.kind === 'hold') return verdict.reason;
 	}
 
@@ -443,10 +448,10 @@ export async function decideAnswer(
 	// wrong prompt can't make it look safer than it is.
 	const onScreen = structured ? screenAction(permission) : null;
 	if (onScreen?.kind === 'command') {
+		const startDir = action.kind === 'command' ? action.cwd : null;
 		const held = await firstHold(
 			[onScreen.joined, onScreen.command],
-			policy,
-			action.kind === 'command' ? action.cwd : null,
+			async command => checkText(command, policy, startDir),
 		);
 		if (held) return hold(held);
 	}
@@ -477,16 +482,22 @@ export async function decideAnswer(
 		}
 
 		case 'command': {
-			const readings = structured ? [] : screenReadings(permission);
+			const {cwd} = action;
+			const drawn = structured ? [] : [action.joined, action.command];
+			const readings = structured
+				? [action.command]
+				: screenReadings(permission);
 			if (!readings)
 				return hold(
 					"it wraps on screen, and its wraps can't be told from its line breaks",
 				);
-			const held = await firstHold(
-				[action.joined, action.command, ...readings],
-				policy,
-				action.cwd,
-			);
+			const held =
+				(await firstHold(drawn, async command =>
+					checkText(command, policy, cwd),
+				)) ??
+				(await firstHold(readings, async command =>
+					checkApproval(command, policy, {startDir: cwd}),
+				));
 			if (held) return hold(held);
 			break;
 		}

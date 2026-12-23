@@ -608,8 +608,11 @@ export async function checkApproval(
 			});
 }
 
-/** The rules over the command's text, split into segments. */
-async function checkText(
+/**
+ * The rules over the command's text, split into segments. Alone, for a command
+ * as a screen wraps it, whose line breaks the parser would take for its own.
+ */
+export async function checkText(
 	command: string,
 	policy: ApprovalPolicy,
 	startDir: string | null,

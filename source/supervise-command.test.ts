@@ -1047,6 +1047,36 @@ test('a Codex command wrapped onto two lines is read as one, so its delete is pl
 	expect(h.classified).toStrictEqual([]);
 });
 
+test('an everyday command is approved however its lines are drawn', async () => {
+	const lines = (...drawn: string[]) =>
+		fixture('codex-permission-command').replace(
+			/ {2}\$ .*\n/,
+			`  $ ${drawn.join('\n    ')}\n`,
+		);
+	const recorded = agentWithPrompt({
+		...codexDelete(),
+		action: {
+			kind: 'command',
+			command: 'for f in one.ts two.ts; do wc -l "$f" | sort; done',
+			cwd: worktree,
+			joined: null,
+		},
+	} as PendingPrompt);
+	const wrapped = await harness(
+		[lines('for f in one.ts two.ts;', 'do wc -l "$f"', '| sort; done')],
+		{prompts: recorded.prompts},
+	);
+	expect(await wrapped.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(recorded.replies).toStrictEqual([{kind: 'approval', grant: 'once'}]);
+
+	// With no record, the lines a loop needs are still its own.
+	const loop = await harness([
+		lines('for f in a b; do', '  echo "$f"', 'done'),
+	]);
+	expect(await loop.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(loop.pressed).toStrictEqual([['y']]);
+});
+
 test('a digit Claude takes as a move of its selection is followed by Enter', async () => {
 	// The prompt is still up after the digit, with the chosen option selected.
 	const moved = permission('doctl account get')

@@ -592,9 +592,19 @@ test('a break the pane could have made is read as a break, a space and nothing',
 		'rm -rf /tmp/q-a/. ./../home',
 		'rm -rf /tmp/q-a/../../home',
 	]);
-	expect(readings('rm -rf /tmp/q-a/lo\nng/x', {width: 25})).toContain(
+	expect(readings('rm -rf /tmp/q-a/lo\nng/x', {width: 20})).toContain(
 		'rm -rf /tmp/q-a/long/x',
 	);
+	// Claude would have put a word this short on a line of its own.
+	expect(readings('git push origin sd-x\nls', {width: 25})).toStrictEqual([
+		'git push origin sd-x\nls',
+		'git push origin sd-x ls',
+	]);
+	// No shell runs a line that starts with a pipe.
+	expect(readings('cat /tmp/q-a/log.txt\n| head', {width: 25})).toStrictEqual([
+		'cat /tmp/q-a/log.txt | head',
+		'cat /tmp/q-a/log.txt| head',
+	]);
 	// There was room for the next word, so the command has this break.
 	expect(readings('cd /tmp/q-a\nrm -rf x', {width: 80})).toStrictEqual([
 		'cd /tmp/q-a\nrm -rf x',

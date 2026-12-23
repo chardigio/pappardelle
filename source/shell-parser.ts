@@ -2,7 +2,15 @@
 // and throws UnreadableShell for the rest (a syntax only one of them has, an
 // unclosed quote, a heredoc with no end), so a caller never acts on a guess.
 
-export class UnreadableShell extends Error {}
+export class UnreadableShell extends Error {
+	constructor(
+		message: string,
+		/** Whether bash and zsh would both refuse it too. */
+		readonly invalid = false,
+	) {
+		super(message);
+	}
+}
 
 /** A piece of a word. `quoted`: the shell neither splits nor globs it. */
 export type WordPart =
@@ -105,9 +113,8 @@ export const DECLARES = new Set([
 	'export',
 	'readonly',
 ]);
-// Words that only make sense somewhere else, or that start a syntax of one
-// shell (coproc is bash's, the rest zsh's).
-const MISPLACED = new Set([
+/** Words that only make sense after another. */
+const ENDS_BLOCK = new Set([
 	'then',
 	'else',
 	'elif',
@@ -115,13 +122,10 @@ const MISPLACED = new Set([
 	'do',
 	'done',
 	'esac',
-	'in',
 	'}',
-	'coproc',
-	'foreach',
-	'end',
-	'repeat',
 ]);
+/** Words that start a syntax of one shell: coproc is bash's, the rest zsh's. */
+const MISPLACED = new Set(['in', 'coproc', 'foreach', 'end', 'repeat']);
 const MAX_DEPTH = 40;
 
 type PendingHeredoc = {
@@ -147,8 +151,8 @@ class Parser {
 
 	parseAll(): Script {
 		const script = this.script([]);
-		if (this.at < this.source.length) this.fail(`an unexpected ${this.char}`);
-		if (this.heredocs.length > 0) this.fail('a heredoc that never ends');
+		if (this.at < this.source.length) this.unexpected();
+		if (this.heredocs.length > 0) this.refuse('a heredoc that never ends');
 		return script;
 	}
 
@@ -163,8 +167,23 @@ class Parser {
 		return this.source[this.at] ?? '';
 	}
 
+	/** For a syntax that isn't known, which one of the shells may accept. */
 	private fail(why: string): never {
 		throw new UnreadableShell(why);
+	}
+
+	/** For what neither shell accepts. */
+	private refuse(why: string): never {
+		throw new UnreadableShell(why, true);
+	}
+
+	private unexpected(): never {
+		if (this.char === '') this.refuse('an unfinished command');
+		const why = `an unexpected ${this.char === '\n' ? 'line break' : this.char}`;
+		// zsh knows &| and &!, and globs with (.
+		const before = this.source[this.at - 1] ?? '';
+		if (/[|;&)\n]/.test(this.char) && !/[&|]/.test(before)) this.refuse(why);
+		this.fail(why);
 	}
 
 	private looking(text: string): boolean {
@@ -212,7 +231,7 @@ class Parser {
 				this.fail('a heredoc whose end line is indented');
 		}
 
-		this.fail('a heredoc that never ends');
+		this.refuse('a heredoc that never ends');
 	}
 
 	/** Past spaces and line continuations. */
@@ -246,6 +265,8 @@ class Parser {
 
 	private expect(word: string) {
 		this.lines();
+		if (this.at >= this.source.length) this.refuse(`a command with no ${word}`);
+		// zsh has short forms of if and the loops without them.
 		if (this.reserved() !== word) this.fail(`no ${word} where one belongs`);
 		this.at += word.length;
 	}
@@ -279,7 +300,7 @@ class Parser {
 					this.at < this.source.length &&
 					!(ends.includes('esac') && this.caseEnd())
 				) {
-					this.fail(`an unexpected ${this.char}`);
+					this.unexpected();
 				}
 
 				statements.push({node, background});
@@ -429,6 +450,7 @@ class Parser {
 			}
 
 			default: {
+				if (ENDS_BLOCK.has(reserved)) this.refuse(`an unexpected ${reserved}`);
 				if (MISPLACED.has(reserved)) this.fail(`an unexpected ${reserved}`);
 				return null;
 			}
@@ -436,7 +458,7 @@ class Parser {
 	}
 
 	private closeParen() {
-		if (this.char !== ')') this.fail('a ( that never closes');
+		if (this.char !== ')') this.refuse('a ( that never closes');
 		this.at++;
 	}
 
@@ -537,7 +559,8 @@ class Parser {
 			const body = this.script(['esac']);
 			const end = this.caseEnd();
 			if (end) this.at += end.length;
-			else if (this.reserved() !== 'esac') this.fail('a case that never ends');
+			else if (this.reserved() !== 'esac')
+				this.refuse('a case that never ends');
 			branches.push({patterns, body, continues: end !== null && end !== ';;'});
 		}
 
@@ -549,7 +572,7 @@ class Parser {
 		const words: Word[] = [];
 		for (;;) {
 			this.lines();
-			if (this.at >= this.source.length) this.fail('a [[ that never closes');
+			if (this.at >= this.source.length) this.refuse('a [[ that never closes');
 			if (this.match(/\]\](?=[\s;&|()<>]|$)/y)) {
 				this.at += 2;
 				return {kind: 'test', words};
@@ -629,11 +652,7 @@ class Parser {
 		}
 
 		if (assignments.length + words.length + redirects.length === 0)
-			this.fail(
-				this.char === ''
-					? 'an unfinished command'
-					: `an unexpected ${this.char}`,
-			);
+			this.unexpected();
 		return command;
 	}
 
@@ -676,7 +695,7 @@ class Parser {
 		for (;;) {
 			this.lines();
 			if (this.char === ')') break;
-			if (this.at >= this.source.length) this.fail('a ( that never closes');
+			if (this.at >= this.source.length) this.refuse('a ( that never closes');
 			words.push(this.word());
 		}
 
@@ -710,7 +729,7 @@ class Parser {
 			switch (char) {
 				case '\\': {
 					if (this.at + 1 >= this.source.length)
-						this.fail('a backslash with nothing after it');
+						this.refuse('a backslash with nothing after it');
 					if (!this.looking('\\\n'))
 						addText(parts, this.source[this.at + 1]!, true);
 					this.at += 2;
@@ -747,12 +766,7 @@ class Parser {
 			}
 		}
 
-		if (this.at === start)
-			this.fail(
-				this.char === ''
-					? 'an unfinished command'
-					: `an unexpected ${this.char}`,
-			);
+		if (this.at === start) this.unexpected();
 		return {
 			source: this.source.slice(start, this.at),
 			parts,
@@ -761,7 +775,7 @@ class Parser {
 
 	private singleQuoted(): string {
 		const end = this.source.indexOf("'", this.at + 1);
-		if (end === -1) this.fail('a quote that never closes');
+		if (end === -1) this.refuse('a quote that never closes');
 		const text = this.source.slice(this.at + 1, end);
 		if (this.heredocs.length > 0 && text.includes('\n'))
 			this.fail('a heredoc around a line break');
@@ -772,7 +786,7 @@ class Parser {
 	/** One piece of a double-quoted string or a heredoc body. */
 	private quotedPart(parts: WordPart[]) {
 		const {char} = this;
-		if (char === '') this.fail('a quote that never closes');
+		if (char === '') this.refuse('a quote that never closes');
 		if (char === '\n' && this.heredocs.length > 0)
 			this.fail('a heredoc around a line break');
 		if (char === '$') {
@@ -796,7 +810,7 @@ class Parser {
 		this.outerWaits ||= this.heredocs.length > 0;
 		this.heredocs = [];
 		const script = this.script([]);
-		if (this.heredocs.length > 0) this.fail('a heredoc that never ends');
+		if (this.heredocs.length > 0) this.refuse('a heredoc that never ends');
 		this.closeParen();
 		this.heredocs = outer.heredocs;
 		this.outerWaits = outer.waits;
@@ -806,7 +820,7 @@ class Parser {
 	private backticks(quoted: boolean): WordPart {
 		let text = '';
 		for (this.at++; this.char !== '`'; this.at++) {
-			if (this.char === '') this.fail('a backtick that never closes');
+			if (this.char === '') this.refuse('a backtick that never closes');
 			const next = this.source[this.at + 1] ?? '';
 			if (
 				this.char === '\\' &&
@@ -841,7 +855,7 @@ class Parser {
 			// Its escapes can spell any character.
 			for (this.at++; this.char !== "'"; this.at++) {
 				if (this.char === '\\') this.at++;
-				if (this.char === '') this.fail('a quote that never closes');
+				if (this.char === '') this.refuse('a quote that never closes');
 			}
 
 			this.at++;
@@ -873,7 +887,7 @@ class Parser {
 		this.at = start;
 		if (/[\s|]/.test(this.char)) this.fail('a ${ …; } substitution');
 		while (this.char !== '}') {
-			if (this.char === '') this.fail('a ${ that never closes');
+			if (this.char === '') this.refuse('a ${ that never closes');
 			if (this.char === "'") {
 				// Whether this is a quote depends on the operator and the shell.
 				if (quoted) this.fail('a quote inside a quoted ${…}');
@@ -978,3 +992,13 @@ function addText(parts: WordPart[], text: string, quoted: boolean) {
 /** Throws UnreadableShell for a syntax it doesn't know. */
 export const parseShell = (command: string): Script =>
 	new Parser(command).parseAll();
+
+/** Whether a shell could run it at all, known syntax or not. */
+export function couldRun(command: string): boolean {
+	try {
+		parseShell(command);
+		return true;
+	} catch (error) {
+		return !(error instanceof UnreadableShell && error.invalid);
+	}
+}
