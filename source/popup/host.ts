@@ -12,7 +12,6 @@ import {
 } from './terminal.ts';
 import {heldCommandScript} from './held-command.ts';
 import type {PopupLayer, ShownPopup} from './layer.ts';
-import {shellQuote} from '../shell-quote.ts';
 import {tmuxArgv} from '../tmux-argv.ts';
 
 const log = createLogger('popup');
@@ -96,12 +95,13 @@ const showInTmux =
  * can be read. Resolves with the command's exit code.
  */
 export async function runCommandPopup(
-	{host}: PopupLayer,
+	popups: PopupLayer,
 	command: string,
 	{cwd, title}: {cwd: string; title: string},
 ): Promise<number | undefined> {
-	if (host) {
-		return host.runCommand(command, {cwd, title});
+	if (popups.isClosed) return undefined;
+	if (popups.host) {
+		return popups.host.runCommand(command, {cwd, title});
 	}
 
 	const client = await findPopupClient();
@@ -119,10 +119,14 @@ export async function runCommandPopup(
 		cwd,
 		'-e',
 		`PATH=${process.env['PATH'] ?? ''}`,
-		// tmux runs it with the user's default-shell, which may be fish or csh.
-		`exec /bin/sh -c ${shellQuote(heldCommandScript(command))}`,
+		// Separate arguments, which tmux runs without the user's default-shell:
+		// fish reads quotes nested this deep differently.
+		'/bin/sh',
+		'-c',
+		heldCommandScript(command),
 	];
 	await popupClosesLanded();
+	if (popups.isClosed) return undefined;
 	const popup = await runProcess('tmux', tmuxArgv(args), {output: 'ignore'});
 	if (neverStarted(popup)) {
 		log.warn(

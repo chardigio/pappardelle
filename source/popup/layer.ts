@@ -21,9 +21,10 @@ export function createPopupLayer(host: PopupHost | null): PopupLayer {
 }
 
 /**
- * Close every popup on screen, and those still opening once they show. An open
- * popup keeps a read pending on its terminal, which would keep a quitting
- * TUI's process running and the popup on the client, taking its keys.
+ * Close every dialog on screen, and those still opening once they show, and
+ * open no more popups. An open one keeps a read pending on its terminal, which
+ * would keep a quitting TUI's process running and the popup on the client,
+ * taking its keys.
  */
 export function closePopupLayer(layer: PopupLayer): void {
 	layer.isClosed = true;

@@ -45,7 +45,7 @@ process.env['PATH'] = `${root}:${process.env['PATH'] ?? ''}`;
 const tmux = (args: string[]) =>
 	execFileSync('tmux', ['-S', socket, ...args], {encoding: 'utf8'});
 
-async function settles(promise: Promise<void>, ms: number) {
+async function settles(promise: Promise<unknown>, ms: number) {
 	return Promise.race([
 		promise.then(() => true),
 		Bun.sleep(ms).then(() => false),
@@ -149,6 +149,8 @@ try {
 	assert.ok(await settles(second.closed, 3000), 'second popup stayed open');
 	console.log('PASS a popup opened right after a close stays open');
 
+	// No popup command may depend on the user's default-shell.
+	tmux(['set-option', '-g', 'default-shell', Bun.which('false')!]);
 	const failing = runCommandPopup(
 		createPopupLayer(null),
 		"echo 'no such model'; exit 3",
@@ -161,10 +163,7 @@ try {
 	});
 	assert.ok(clientOutput.includes('no such model'));
 	assert.equal(
-		await settles(
-			failing.then(() => undefined),
-			500,
-		),
+		await settles(failing, 500),
 		false,
 		'the popup of a failed command closed before its output could be read',
 	);

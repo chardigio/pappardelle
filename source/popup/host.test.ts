@@ -1,6 +1,6 @@
 import {test, expect} from 'bun:test';
 import {spawnSync} from 'node:child_process';
-import {openPopup, type ShowPopup} from './host.ts';
+import {openPopup, runCommandPopup, type ShowPopup} from './host.ts';
 import {closePopupLayer} from './layer.ts';
 import type {PopupActions, PopupSpec} from './spec.ts';
 import type {PopupSize} from './size.ts';
@@ -337,7 +337,8 @@ test('a popup still opening when the TUI quits closes once it shows', async () =
 	releaseShow();
 
 	expect(await result).toBe('cancelled');
-	expect((await tmux.dialog).closes()).toBe(1);
+	const dialog = await tmux.dialog;
+	expect(dialog.closes()).toBe(1);
 	expect(services.popups.shown.size).toBe(0);
 });
 
@@ -362,4 +363,23 @@ test('a popup asked for just before the TUI quits never opens', async () => {
 
 	expect(await result).toBe('cancelled');
 	expect(opened).toBe(false);
+});
+
+test('a command popup asked for as the TUI quits never opens', async () => {
+	const {popups} = memoryTuiServices();
+	let ran = false;
+	popups.host = {
+		clientSize: async () => ({cols: 100, rows: 40}),
+		openTerminal: async () => undefined,
+		async runCommand() {
+			ran = true;
+			return 0;
+		},
+	};
+	closePopupLayer(popups);
+
+	expect(
+		await runCommandPopup(popups, 'true', {cwd: '/', title: 'check'}),
+	).toBeUndefined();
+	expect(ran).toBe(false);
 });

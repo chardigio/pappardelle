@@ -11,7 +11,7 @@ import {
 	closeSpaceContent,
 	cycleChoice,
 	defaultChoiceKey,
-	STATE_ROW_ONE_LINE_COLS,
+	isStateRowSplit,
 	type ChildSpace,
 	type StateChoice,
 } from '../close-state-choice.ts';
@@ -159,7 +159,7 @@ export default function CloseSpaceDialog({
 				<Gap />
 			</>
 		) : null;
-	const isNarrow = dialogRowWidth(area) < STATE_ROW_ONE_LINE_COLS;
+	const isNarrow = isStateRowSplit(dialogRowWidth(area));
 
 	if (!pickable) {
 		return (

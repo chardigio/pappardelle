@@ -10,7 +10,7 @@ import {
 	canPickCloseState,
 	closeLayout,
 	closeSpaceContent,
-	STATE_ROW_ONE_LINE_COLS,
+	isStateRowSplit,
 	type CloseLayout,
 } from '../close-state-choice.ts';
 import {agentPickerHeight, agentPickerWidth} from '../agent-profile-picker.ts';
@@ -82,7 +82,7 @@ function closeHint(picksState: boolean): string {
 }
 
 function closeStateRows(inner: number): number {
-	return inner < STATE_ROW_ONE_LINE_COLS ? 2 : 1;
+	return isStateRowSplit(inner) ? 2 : 1;
 }
 
 /** The cells a row has in a dialog drawn `area` wide, inside its border and padding. */
@@ -120,15 +120,15 @@ export function closeSpaceText(
 	const {title, detail} = content;
 	const inner = dialogRowWidth(area);
 	let missing = closeControlRows(content, inner, picksState) - area.height;
-	const fits = (rows: number): boolean => {
+	const keeps = (rows: number): boolean => {
 		if (missing <= 0) return true;
 		missing -= rows;
 		return false;
 	};
 
-	const hasPadding = fits(VERTICAL_PADDING);
-	const hasTitle = fits(lines(title, inner));
-	const hasDetail = !detail || fits(lines(detail, inner));
+	const hasPadding = keeps(VERTICAL_PADDING);
+	const hasTitle = keeps(lines(title, inner));
+	const hasDetail = !detail || keeps(lines(detail, inner));
 	return {
 		title: hasTitle ? title : undefined,
 		detail: hasDetail ? detail : undefined,

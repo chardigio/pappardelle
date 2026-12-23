@@ -1535,7 +1535,7 @@ async function main(): Promise<number> {
 			popups,
 		},
 		onFailedViewClose(renderer) {
-			void quitTui(renderer, layout, popups, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		},
 		ready: firstRailPaint.promise,
 	});

@@ -1083,7 +1083,7 @@ export default function App({
 	// that teardown must still find a listener.
 	useEffect(() => {
 		const quit = () => {
-			void quitTui(renderer, layout, popups, statusReporter);
+			void quitTui(renderer, {layout, popups, statusReporter});
 		};
 
 		quitOnCtrlC(renderer, quit);
@@ -2390,7 +2390,7 @@ export default function App({
 					break;
 				}
 				case 'q': {
-					void quitTui(renderer, layout, popups, statusReporter);
+					void quitTui(renderer, {layout, popups, statusReporter});
 					break;
 				}
 				case '?': {

@@ -259,7 +259,8 @@ test('a Close Space dialog with too few rows gives up its padding, title and not
 		'Esccancel',
 	]);
 	// No room even for those: the keys stay whole.
-	expect((await draw(three, {width: 26, height: 7})).slice(-3)).toStrictEqual([
+	const cramped = await draw(three, {width: 26, height: 7});
+	expect(cramped.slice(-3)).toStrictEqual([
 		'←/→changestate·',
 		'y/Enterconfirm·n/',
 		'Esccancel',
