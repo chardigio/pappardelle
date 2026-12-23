@@ -17,12 +17,13 @@ test("a test run gets none of the developer's sockets, sessions or credentials",
 		CLAUDE_CODE_OAUTH_TOKEN: 'secret',
 		ANTHROPIC_API_KEY: 'secret',
 		GH_TOKEN: 'secret',
+		AWS_SECRET_ACCESS_KEY: 'secret',
 	});
 	expect(env).toMatchObject(kept);
 	expect(Object.values(env).join('\n')).not.toMatch(/secret|\/run\/user/);
 });
 
-/** Runs `bun test` on a test file with `body`, as a run's workers do. */
+/** Runs `bun test` on a test file with `body`, under the run's own preloads. */
 async function runTestFile(
 	body: string,
 	env: Record<string, string> = {},

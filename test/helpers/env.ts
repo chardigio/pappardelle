@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Whether a test run drops an inherited variable. A run started inside a
+ * Whether an inherited variable is a space's own. A run started inside a
  * space, or by a timer service, inherits that space's PAPPARDELLE_*, and the
  * state ones (PAPPARDELLE_STATE_DB, PAPPARDELLE_STATUS_SOCKET, ...) point past
  * any HOME at the real database. A test run keeps only its own
@@ -81,7 +81,7 @@ export function isDroppedForTestRuns(name: string): boolean {
 	return (
 		isHostPappardelleEnv(name) ||
 		droppedForTestRuns.has(name) ||
-		/_(?:API_KEY|TOKEN)$/.test(name)
+		/API_KEY|ACCESS_KEY|SECRET|TOKEN|CREDENTIALS/.test(name)
 	);
 }
 
