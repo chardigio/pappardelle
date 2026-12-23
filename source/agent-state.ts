@@ -201,7 +201,6 @@ export function isStaleClaudeBlock(
 	return (
 		status.app === 'claude-code' &&
 		status.status === 'blocked' &&
-		status.kind !== 'auth' &&
 		screen.composer !== null
 	);
 }

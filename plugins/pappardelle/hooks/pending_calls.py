@@ -17,6 +17,10 @@ CALL_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 TOOL_IN_MESSAGE = re.compile(r"permission to use (\S+)")
 
+# Claude's calls that stay unfinished while the calls inside them open the
+# dialogs: a script, the wait for it, and a foreground subagent.
+WRAPPERS = {"REPL", "Poll", "Agent"}
+
 
 def pending_calls_dir(scratch: Path, workspace: str) -> Path:
     return scratch / "pending-calls" / workspace
@@ -42,19 +46,21 @@ def finish_call(directory: Path, call: str) -> None:
         (directory / f"{call}.json").unlink(missing_ok=True)
 
 
-def pending_tools(directory: Path) -> set[str]:
-    """The tools of the calls that haven't finished."""
-    tools = set()
+def pending_tools(directory: Path) -> dict[str, str]:
+    """The tool of each call that hasn't finished, by the call's id."""
+    tools = {}
     for entry in directory.glob("[!.]*.json"):
         try:
-            tools.add(json.loads(entry.read_text())["tool"])
+            tools[entry.stem] = json.loads(entry.read_text())["tool"]
         except FileNotFoundError:
             # Finished since the listing.
             continue
     return tools
 
 
-def prompting_tool(message: Optional[str], directory: Optional[Path]) -> Optional[str]:
+def prompting_tool(
+    message: Optional[str], directory: Optional[Path], transcript: Optional[Path] = None
+) -> Optional[str]:
     """The tool a Claude permission_prompt notification is for, or None when
     that can't be told.
 
@@ -65,7 +71,13 @@ def prompting_tool(message: Optional[str], directory: Optional[Path]) -> Optiona
     named = TOOL_IN_MESSAGE.search(message or "")
     if named:
         return named.group(1).rstrip(".")
-    tools = pending_tools(directory) if directory else set()
+    pending = pending_tools(directory) if directory else {}
+    calls = {call: tool for call, tool in pending.items() if tool not in WRAPPERS}
+    if transcript and len(set(calls.values())) > 1:
+        # A declined call fires no event, but its result is in the transcript.
+        results = transcript.read_text(errors="replace")
+        calls = {call: tool for call, tool in calls.items() if f'"tool_use_id":"{call}"' not in results}
+    tools = set(calls.values())
     return tools.pop() if len(tools) == 1 else None
 
 

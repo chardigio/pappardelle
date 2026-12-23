@@ -168,8 +168,11 @@ def track_pending_call(input_data: dict[str, Any], workspace: str) -> None:
 def prompting_tool(input_data: dict[str, Any], workspace: Optional[str]) -> Optional[str]:
     """The tool a permission_prompt notification is for, as far as it can be told."""
     directory = pending_calls.pending_calls_dir(hook_scratch_dir(), workspace) if workspace else None
+    transcript = input_data.get("transcript_path")
     try:
-        return pending_calls.prompting_tool(input_data.get("message"), directory)
+        return pending_calls.prompting_tool(
+            input_data.get("message"), directory, Path(transcript) if transcript else None
+        )
     except (OSError, ValueError, KeyError) as e:
         log_debug(f"Reading the pending calls failed: {e}")
         return None
@@ -233,8 +236,8 @@ def main() -> None:
             notification_type = input_data.get("notification_type")
             # The plugin has no PermissionRequest hook (STA-3151): Claude Code ignores
             # CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS while one exists. This
-            # notification comes some 6 s after any dialog opens, AskUserQuestion's too,
-            # and the UI tells a question from a permission by the tool.
+            # notification comes some 6 s after a dialog opens, and the UI tells a
+            # question from a permission by the tool.
             if notification_type == "permission_prompt":
                 status = "waiting_for_approval"
                 tool_name = prompting_tool(input_data, workspace)

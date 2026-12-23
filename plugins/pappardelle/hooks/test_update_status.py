@@ -169,8 +169,8 @@ class TestStatusDetermination:
         """A permission_prompt Notification sets 'waiting_for_approval' and keeps the tool name.
 
         STA-3151: the plugin has no PermissionRequest hook, because Claude Code ignores
-        CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS while one exists. The
-        Notification event carries the tool only inside its message text.
+        CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS while one exists.
+        Claude before 2.1.331 names the tool in the message.
         """
         input_data = self._create_hook_input(
             hook_event="Notification",
@@ -394,6 +394,32 @@ class TestStatusDetermination:
         assert result is not None
         assert result["status"] == "waiting_for_approval"
         assert "currentTool" not in result
+
+    def test_a_script_s_calls_are_told_from_the_script_and_the_wait_for_it(self):
+        for tool in ("REPL", "Poll"):
+            self._run_hook_with_input(self._recorded("claude-pre-bash.json", tool_name=tool, tool_use_id=f"toolu_{tool}"))
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json", tool_use_id="repl_1"))
+
+        result = self._run_hook_with_input(self._recorded("claude-notification-permission.json"))
+
+        assert result is not None
+        assert result["currentTool"] == "AskUserQuestion"
+
+    def test_a_call_declined_earlier_in_the_turn_is_not_taken_for_the_prompting_one(self, tmp_path: Path):
+        """Declined with a note, Claude's turn goes on, and no event tells of it."""
+        bash = self._recorded("claude-pre-bash.json")
+        self._run_hook_with_input(bash)
+        self._run_hook_with_input(self._recorded("claude-pre-ask-user-question.json"))
+        transcript = tmp_path / "transcript.jsonl"
+        declined = {"type": "tool_result", "is_error": True, "tool_use_id": bash["tool_use_id"]}
+        transcript.write_text(json.dumps({"message": {"content": [declined]}}, separators=(",", ":")) + "\n")
+
+        result = self._run_hook_with_input(
+            self._recorded("claude-notification-permission.json", transcript_path=str(transcript))
+        )
+
+        assert result is not None
+        assert result["currentTool"] == "AskUserQuestion"
 
     def test_calls_to_one_tool_name_it(self):
         self._run_hook_with_input(self._recorded("claude-pre-bash.json"))
