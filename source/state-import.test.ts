@@ -443,6 +443,7 @@ test('processes that open a database with files to import at once import them on
 	const runs = await Promise.all(
 		Array.from({length: 4}, async () => {
 			const child = Bun.spawn([process.execPath, '-e', opener], {
+				env: process.env,
 				stdout: 'pipe',
 				stderr: 'pipe',
 			});
