@@ -1409,14 +1409,13 @@ function parsePermission(
 			.join('\n')
 			.replace(/^\n+|\n+$/g, '');
 	};
-	// Claude counts the rows off the top of the screen, but not in every version.
-	// Its rule sits over the header, and its box opens below it, so either one
-	// missing says the same. Codex draws neither.
-	if (
-		hiddenRowsAt !== -1 ||
-		(ruleAt === -1 && hasBox) ||
-		(boxEnd !== -1 && boxStart === boxEnd)
-	) {
+	// Claude's rule sits over the header, and its box opens below it. A
+	// command's own lines can draw a rule too, so a box that only closes is
+	// the surer sign. Codex draws neither.
+	const isCodex = lines
+		.slice(prompt.end + 1)
+		.some(line => CODEX_SELECTED.test(line));
+	if ((ruleAt === -1 && !isCodex) || (boxEnd !== -1 && boxStart === boxEnd)) {
 		// Without the box's top, every line above its bottom is command.
 		const boxed = hasBox
 			? body.slice(boxStart + 1, boxEnd)

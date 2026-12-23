@@ -70,6 +70,17 @@ test('a prompt taller than the screen is cut off, with no tool and only the end 
 	]);
 });
 
+test("a prompt with its whole command off the screen is cut off, though Claude doesn't say so", () => {
+	const capture = agentScreenFixture('claude-permission-cut-off').split('\n');
+	const warning = capture.findIndex(line => line.includes('Dangerous rm'));
+	const {permission} = parseAgentScreen(
+		capture.slice(warning).join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(permission).toMatchObject({tool: '', command: '', cutOff: true});
+});
+
 test('an Edit prompt gives the file and the diff', () => {
 	const {permission} = screen('claude-permission-edit');
 	expect(permission?.tool).toBe('Edit file');
