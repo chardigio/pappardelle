@@ -12,7 +12,7 @@ import {
 	readSettings,
 } from '../source/backends.ts';
 import type {TerminalBackend} from '../source/backend-port.ts';
-import {clearRecentErrors} from '../source/logger.ts';
+import {clearRecentErrors, createLogger} from '../source/logger.ts';
 import {StatusReporter} from '../source/status-report.ts';
 import {
 	readCheckout,
@@ -341,6 +341,19 @@ try {
 	await seed(3);
 	await nativeRail(6, [title, main, partner, rail, 'In Progress', 'fixture-3']);
 	await nativeRail(7, [title, agents, main, partner, rail, 'In Progress']);
+	// The error count sits at the right end of the title row, so the divider
+	// keeps its row.
+	createLogger('rail-boxes-check').error('Fixture fault');
+	await expectFrame(
+		'an error count shares the title row of a 7-row native-border rail',
+		lines =>
+			lines[0]!.includes(title) &&
+			/ 1 error \(e\)$/.test(lines[0]!) &&
+			[agents, main, partner, rail, 'In Progress'].every((row, index) =>
+				lines[index + 1]?.includes(row),
+			),
+	);
+	clearRecentErrors();
 	writeFileSync(
 		path.join(harness.root, '.pappardelle.yml'),
 		'version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n  ops:\n    description: Keeps the deploys going\n',
