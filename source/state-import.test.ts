@@ -356,7 +356,7 @@ test('a registry file that is not a registry stops the import until it is fixed'
 	expect(reopened.registry.openSpaces()).toEqual(['A-1']);
 });
 
-test('a highlight request, hook statuses and program status snapshots left in files are deleted, not imported', async () => {
+test('a highlight request, hook statuses, the SQLite flag and program status snapshots left in files are deleted, not imported', async () => {
 	const stateDir = fileHome();
 	const target = write(stateDir, 'repos/repo/highlight-target', 'A-1\tfocus\n');
 	const snapshot = `program-status/repo/A-1--${'a'.repeat(32)}.json`;
@@ -364,6 +364,7 @@ test('a highlight request, hook statuses and program status snapshots left in fi
 	const left = [
 		write(stateDir, 'claude-status/repo-A-1.json', {status: 'working'}),
 		write(stateDir, 'pr-link.stamp', ''),
+		write(stateDir, 'state-flag.json', {sqliteState: true}),
 		write(stateDir, snapshot, {version: 1}),
 	];
 
@@ -380,19 +381,6 @@ test('a highlight request, hook statuses and program status snapshots left in fi
 	expect([target, ...left].filter(file => fs.existsSync(file))).toEqual([]);
 	expect(fs.existsSync(path.join(stateDir, 'claude-status'))).toBe(false);
 	expect(fs.existsSync(lease)).toBe(true);
-});
-
-// A status monitor started by an older build follows this file, and with the
-// flag off writes snapshot files nothing reads now.
-test('the import tells status monitors from an older build to use the status daemon', async () => {
-	const stateDir = fileHome();
-	write(stateDir, 'state-flag.json', {sqliteState: false});
-
-	const reopened = await daos(stateDir, 'repo');
-	expect(reopened.registry.openSpaces()).toEqual([]);
-	expect(
-		JSON.parse(fs.readFileSync(path.join(stateDir, 'state-flag.json'), 'utf8')),
-	).toEqual({sqliteState: true, db: path.join(stateDir, 'state.db')});
 });
 
 test('a file written after the import is never read', async () => {
