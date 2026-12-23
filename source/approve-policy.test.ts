@@ -587,3 +587,234 @@ test('the fixes for those evasions leave everyday commands alone', async () => {
 		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
 	}
 });
+
+// The rules over the parsed command. The text rules pass all but a few of these.
+test('a variable that may hold something else by the time of the rm holds', async () => {
+	for (const command of [
+		'D=$(mktemp -d); printf -v "D" /home/u; rm -rf $D/x',
+		'D=$(mktemp -d); declare -n R=D; R=/home/u; rm -rf $D/x',
+		'D=$(mktemp -d); select D in /home/u; do rm -rf $D/x; done',
+		'false && D=/tmp/q-a/b; rm -rf $D/home',
+		'false || D=/tmp/q-a/b; rm -rf $D/home',
+		'true || D=/tmp/q-a/b; rm -rf $D/home',
+		'echo x | D=/tmp/q-a/b; rm -rf $D/home',
+		'D=/tmp/q-a/b & rm -rf $D/home',
+		'D=/tmp/q-a/$X; rm -rf $D/home',
+		'D=$(mktemp -d /bad/XXX); rm -rf $D/home',
+		'D=$(mktemp -d); rm -rf $D/x',
+		'D=$(mktemp -d); rm -rf "$D/x"',
+		'strace rm -rf /home/u/x',
+		'D=/tmp/q-a; unset D; rm -rf $D/x',
+		'D=/tmp/q-a; getopts ab D; rm -rf $D/x',
+		'D=/tmp/q-a; D[0]=; rm -rf $D/home',
+		"sg docker -c 'rm -rf /home/u/x'",
+		"nix-shell --run 'rm -rf /home/u/x'",
+		"nix-shell --run 'doctl apps list'",
+		'find /home/u -name x -exec rm {} +',
+		'find $X -exec rm -rf {} \\;',
+		'D=/tmp/q-a; wait -p D; rm -rf $D/x',
+		'shopt -s cdable_vars; X=/home/u; cd X; rm -rf *',
+		'echo /home/u/x | xargs rm -rf dist',
+		'D=/tmp/q-a; for i in 1 2; do rm -rf $D/x; D=/home/u; done',
+		'f() { D=/home/u; }; D=/tmp/q-a; f; rm -rf $D/x',
+		'D=/tmp/q-a; : ${D:=/x}; ((D=1)); rm -rf $D/x',
+		`D=/tmp/q-a; trap 'rm -rf "$D"/x' EXIT; D=/home/u`,
+		'D=/tmp/q-a; [ -n x ] && D=/home/u; rm -rf $D/x',
+		"bash -c 'false && D=/tmp/q-a/b; rm -rf $D/home'",
+		'D=/tmp/q-a/b; if x; then D=/home/u; fi; rm -rf $D/x',
+		'case x in a) D=/tmp/q-a;; esac; rm -rf $D/x',
+		'D=/tmp/q-a; case x in a) D=/home;; esac; rm -rf $D/x',
+		'D=/tmp/q-a; echo /home | read D; rm -rf $D/x',
+		'D=$(mktemp -d) || return 1; rm -rf $D/x',
+		'D=$(mktemp -d || echo /home); rm -rf $D/x',
+		'cd /home/u/x; false || cd /tmp/q-a; rm -rf *',
+		'rm -rf /tmp/q-a/$(echo ..)/x',
+		'TMPDIR=/home/u; D=$(mktemp -d); rm -rf $D',
+		'mapfile -t D < x; rm -rf $D',
+		'D=/tmp/q-a; readonly D; D=/home/u; rm -rf $D/x',
+		'D=/tmp/q-a;read -r D<<<"/home"; rm -rf $D/x',
+		'D=/tmp/q-a; export D=/home/u; rm -rf $D/x',
+		'D=/tmp/q-a; local -n D; rm -rf $D/x',
+		'exit() { :; }; D=$(mktemp -d) || exit; rm -rf $D/x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a tmux socket in any form getopt takes, a hook and a kept command hold', async () => {
+	for (const command of [
+		'tmux -S /tmp/q-a/s -S/tmp/tmux-1000/default kill-server',
+		'tmux -S /tmp/q-a/s -uS /tmp/tmux-1000/default kill-server',
+		'tmux -S /tmp/q-a/s -uS/tmp/tmux-1000/default kill-server',
+		'tmux -S/path kill-server',
+		'tmux -S /tmp/q-a/s set-hook -g session-created "run-shell x"',
+		"tmux -S /tmp/q-a/s set -g default-command 'rm -rf /home/u/x'",
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a program that can write agent configuration holds, however it names it', async () => {
+	for (const command of [
+		'echo x | tee --append .claude/settings.local.json',
+		'patch .claude/settings.local.json x.diff',
+		'patch -o .claude/settings.json a b',
+		'tar -C .claude -xf x.tar',
+		'tar -xf x.tar --directory=.claude',
+		'tar xf x.tar -C .claude/',
+		'cp --target-directory=.claude settings.local.json',
+		'cp --target-directory .claude x',
+		'cp -t.claude x',
+		'cp x .claude/',
+		'cp --targ=.claude x',
+		'(cd .claude && tar xf ../x.tar)',
+		"vim -c 'w .claude/settings.local.json' x",
+		'ex -c "w .mcp.json" x',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a deploy or publish under any of the tools that do it holds', async () => {
+	for (const command of [
+		'terragrunt apply',
+		'gh repo delete o/r',
+		'terragrunt destroy',
+		'eksctl create cluster',
+		'ansible-playbook x.yml',
+		'docker compose push',
+		'docker-compose push',
+		'nerdctl push x',
+		'crane push x',
+		'oras push x',
+		'poetry publish',
+		'uv publish',
+		'flit publish',
+		'hatch publish',
+		'python -m twine upload dist/*',
+		'lerna publish',
+		'npx changeset publish',
+		'mvn deploy',
+		'gradle publish',
+		'./gradlew publish',
+		'dotnet nuget push x',
+		'vsce publish',
+		'cargo release',
+		'deno run npm:wrangler deploy',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('a delete or hard stop holds behind a program the rules do not know', async () => {
+	for (const wrapper of [
+		'/usr/bin/time -o f',
+		'strace -f',
+		'toybox',
+		'gdb --args',
+		'valgrind',
+		'firejail',
+		'bwrap --bind / /',
+		'fakeroot',
+		'xvfb-run -a',
+		'dbus-run-session --',
+		'ssh-agent',
+		'numactl -N 0',
+		'cpulimit -l 5',
+		'torsocks',
+		'proxychains',
+		'caffeinate',
+		'arch -x86_64',
+		'sandbox-exec -p x',
+		'uv run',
+		'poetry run',
+		'pipenv run',
+		'chroot /x',
+		'nsenter -t 1',
+		'direnv exec .',
+		'mise exec --',
+		'dotenv',
+		'op run --',
+		'doppler run --',
+		'entr',
+	]) {
+		for (const command of ['rm -rf /home/u/x', 'doctl apps list']) {
+			expect(await approved(`${wrapper} ${command}`), wrapper).toBe(false);
+		}
+	}
+});
+
+// The parser can read these, and pappardelle-eqm2 asks whether to approve them.
+test('shapes the text rules hold stay held though the parser can read them', async () => {
+	for (const command of [
+		'S=/tmp/q-a/s; tmux -S $S kill-server',
+		'for s in /tmp/q-a/s /tmp/q-b/s; do tmux -S $s kill-server; done',
+		'stop() { tmux -S /tmp/q-a/s kill-server; tmux kill-server; }; ls',
+		'rm -rf "$(mktemp -d)"',
+		'(cd /tmp/q-a && ls); rm -rf dist; cd sub; cd ..; rm -rf dist',
+		'rg kill-server source',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(false);
+	}
+});
+
+test('syntax the parser does not know holds', async () => {
+	for (const command of ['echo "a', 'ls )', 'repeat 3 ls', 'eval "ls $X"']) {
+		expect(await checkApproval(command, policy), command).toMatchObject({
+			kind: 'hold',
+			reason: expect.stringMatching(/^it can't be read for certain: /),
+		});
+	}
+});
+
+test('the rules over the parsed command leave everyday commands alone', async () => {
+	for (const command of [
+		'D=$(mktemp -d) && rm -rf $D/x',
+		'D=$(mktemp -d) || exit 1; rm -rf $D/x',
+		'D=$(mktemp -d); rm -rf "$D"',
+		'D=$(mktemp -d /tmp/q-XXXX); rm -rf "$D"',
+		`D=$(mktemp -d); trap 'rm -rf "$D"' EXIT; bun test`,
+		'D=$(mktemp -d); cleanup() { rm -rf "$D"; }; trap cleanup EXIT; bun test',
+		'D=$(mktemp -d); trap "rm -rf $D" EXIT; ls',
+		'D=/tmp/q-a; mkdir -p $D && cd /tmp/q-a && rm -rf out',
+		'D=/tmp/q-a; rm -rf $D/x',
+		'D=/tmp/q-a; for i in 1 2 3; do echo $i; rm -rf $D/x; done',
+		'D=/tmp/q-a; if [ -d x ]; then rm -rf "$D"; else ls; fi',
+		'D=/tmp/q-a; ls | while read -r f; do echo $f; done; rm -rf $D',
+		'tar -czf /tmp/q-a/x.tgz .claude',
+		'tar -xf x.tar -C /tmp/q-a',
+		'cp .claude/settings.json /tmp/q-a/',
+		'cp -t /tmp/q-a .mcp.json',
+		'tee -a out.log',
+		'patch -p1 < x.diff',
+		'gh repo view o/r',
+		'find . -name "*.orig" -exec rm {} +',
+		'find dist -exec rm -rf {} +',
+		'grep -rn doctl source',
+		'npm install',
+		'git log --grep="sudo"',
+		'uv run pytest',
+		'terragrunt plan',
+		'docker compose up -d',
+		'gradle build',
+		'mvn test',
+		'cargo build --release',
+		'poetry install',
+		'brew install doctl',
+		'git commit -m "rm -rf /home"',
+		'strace ls',
+		'xvfb-run bun test',
+		'set -euo pipefail; bun test',
+		'shopt -s nullglob; ls *.x',
+		'tmux -S /tmp/q-a/s new-session -d "bun test"',
+		'echo a | xargs grep x',
+		'timeout 5 rm -rf dist',
+		'git stash list',
+		'X=1; echo $((X+1))',
+		'ls .claude/skills | wc -l',
+		'git add .claude/settings.json',
+		'python3 -m json.tool package.json > /tmp/q-a/o',
+	]) {
+		expect(await approved(command), `${JSON.stringify(command)}`).toBe(true);
+	}
+});

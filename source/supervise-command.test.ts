@@ -326,6 +326,21 @@ test('a command of several lines is checked as Claude will run it', async () => 
 	]);
 });
 
+test('a target the pane split across lines is read as the one word it may be', async () => {
+	for (const command of [
+		'rm -rf /tmp/q-a/.\n ./../home/u/x',
+		'D=/tmp/q-a/.\n ./../home/u; rm -rf "$D"',
+	]) {
+		const h = await harness([permission(command)]);
+		expect(await h.run('answer', 'STA-1', '--option', '1'), command).toBe(0);
+		expect(h.pressed, command).toStrictEqual([['3']]);
+	}
+
+	const h = await harness([permission('rm -rf /tmp/q-a/lo\n ng/x')]);
+	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
+	expect(h.holds.load('h1')?.reason ?? null).toMatch(/can't be placed/);
+});
+
 test('a hard stop is held: declined, the agent told to carry on, and the hold stored', async () => {
 	const h = await harness([permission('doctl account get')]);
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);

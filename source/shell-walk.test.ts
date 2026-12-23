@@ -1,0 +1,93 @@
+import {test, expect} from 'bun:test';
+import {invocationsOf} from './shell-walk.ts';
+
+/** What the last word of each `rm` can be, and where it can run. */
+function targets(command: string) {
+	return invocationsOf(command, {cwd: ['/w'], tempDir: '/tmp'})
+		.filter(({words}) => words[0]?.spelled === 'rm')
+		.map(({words}) => words.at(-1)!.values);
+}
+
+const places = (command: string) =>
+	invocationsOf(command, {cwd: ['/w'], tempDir: '/tmp'}).at(-1)!.cwd;
+
+test('a word is every string the paths to it allow', () => {
+	expect(targets('D=/a; rm $D/x')).toStrictEqual([['/a/x']]);
+	expect(targets('D=/a; if b; then D=/c; fi; rm $D')).toStrictEqual([
+		['/c', '/a'],
+	]);
+	expect(targets('D=/a && E=$D/b && rm "$E"/{c,d}')).toStrictEqual([
+		['/a/b/c', '/a/b/d'],
+	]);
+	expect(targets('for D in /a /b; do rm $D; done')).toStrictEqual([
+		['/a', '/b'],
+	]);
+	expect(targets('for D in /a/*; do rm $D; done')).toStrictEqual([null]);
+	// The shell expands $D before the assignment in front of rm.
+	expect(targets('D=/a; D=/b rm $D')).toStrictEqual([['/a']]);
+	// bash splits this into two words.
+	expect(targets('D="/a /b"; rm $D')).toStrictEqual([null]);
+	expect(targets('D="/a /b"; rm "$D"')).toStrictEqual([['/a /b']]);
+});
+
+test('mktemp gives a new path when it works and nothing when it fails', () => {
+	const made = '/tmp/tmp.XXXXXXXXXX';
+	expect(targets('D=$(mktemp -d); rm $D/x')).toStrictEqual([
+		[`${made}/x`, '/x'],
+	]);
+	expect(targets('D=$(mktemp -d) && rm $D/x')).toStrictEqual([[`${made}/x`]]);
+	expect(targets('D=$(mktemp -d) || exit; rm $D/x')).toStrictEqual([
+		[`${made}/x`],
+	]);
+	expect(targets('if ! D=$(mktemp -d); then rm $D/x; fi')).toStrictEqual([
+		['/x'],
+	]);
+	expect(targets('D=$(mktemp -d -p /b n.XXX) && rm $D')).toStrictEqual([
+		['/b/n.XXX'],
+	]);
+	expect(targets('TMPDIR=/b; D=$(mktemp -d) && rm $D')).toStrictEqual([
+		['/b/tmp.XXXXXXXXXX'],
+	]);
+});
+
+test('a loop is followed until nothing changes, or forgotten', () => {
+	expect(
+		targets('D=/a; while b; do rm $D; D=/c; done; rm $D').at(-1),
+	).toStrictEqual(['/a', '/c']);
+	expect(targets('D=/a; while b; do D=$D/c; done; rm $D')).toStrictEqual([
+		null,
+	]);
+	expect(
+		targets('D=/a; for i in 1 2; do D=/b; break; D=/c; done; rm $D'),
+	).toStrictEqual([['/a', '/b']]);
+});
+
+test('a function runs with what is set at each call', () => {
+	expect(targets('f() { rm $D; }; D=/a; f; D=/b; f')).toStrictEqual([
+		['/a'],
+		['/b'],
+	]);
+	expect(targets('f() { D=/b; return; D=/c; }; D=/a; f; rm $D')).toStrictEqual([
+		['/a', '/b'],
+	]);
+	expect(targets('D=/a; f() { rm $D; }')).toStrictEqual([null]);
+});
+
+test('a trap keeps a value only when nothing else sets it', () => {
+	expect(targets("D=/a; trap 'rm $D' EXIT")).toStrictEqual([['/a']]);
+	expect(targets("D=/a; trap 'rm $D' EXIT; D=/b")).toStrictEqual([null]);
+});
+
+test('the directory is each one the shell may be in', () => {
+	expect(places('cd /a && ls')).toStrictEqual(['/a']);
+	expect(places('cd b; ls')).toStrictEqual(['/w/b', '/w']);
+	expect(places('(cd /a); ls')).toStrictEqual(['/w']);
+	for (const command of [
+		'cd "$A" && ls',
+		'cd - && ls',
+		'cd .. && ls',
+		'pushd /a && ls',
+		'. ./env.sh; ls',
+	])
+		expect(places(command), command).toBeNull();
+});
