@@ -1,8 +1,6 @@
 import {readStatus} from '../test/helpers/tmux-status.ts';
 import {fixedConfig} from '../test/helpers/memory-config-source.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
-import type {PappardelleConfig} from './config.ts';
-import type {LaunchedAgentProfile} from './space-state.ts';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
@@ -103,77 +101,67 @@ test("a message goes on a Codex space's queue, and is typed to a Codex partner, 
 	expect(await deps.messageChannel?.('bot', 'main')).toBeNull();
 });
 
-test('OpenCode main and a held partner are typed into, and their prompts read from the screen, while a launched partner is on OpenCode', async () => {
-	const nothingShown = {permission: null, question: null};
-	const reach = async (
-		agents: PappardelleConfig['agents'],
-		held?: LaunchedAgentProfile,
-	) => {
-		const state = await testState({spaces: ['STA-1']});
-		if (held) {
-			await state.daos.spaceState.write('gone', {agentProfile: held});
-			await state.daos.spaceParents.record({
-				key: 'STA-1',
-				parent: 'gone',
-				kind: 'partner',
-			});
-		}
-
-		const deps = await defaultSuperviseDeps(
-			async raw => raw,
-			'tmux',
-			state.daos,
-			fixedConfig(
-				testConfig({
-					agent_profile: 'oc',
-					agent_profiles: {
-						oc: {command: 'opencode'},
-						claude: {command: 'claude'},
-					},
-					agents,
-				}),
-			),
-			testCheckout(state.repo),
-			NO_TRACKER,
-			await readSettings(process.env),
-		);
-		return {
-			deps,
-			channel: async (key: string) =>
-				(await deps.messageChannel(key, 'STA-2'))?.name ?? 'typed',
-		};
-	};
-
-	const attach = {socket: 'bots', session: 'bot'};
-	for (const agents of [
-		undefined,
-		{bot: {agent_profile: 'claude'}},
-		{bot: {attach}},
-	]) {
-		const {channel} = await reach(agents);
-		expect(await channel('main')).toBe('opencode-api');
-	}
-
-	const partner = await reach({bot: {}});
-	expect(await partner.channel('main')).toBe('typed');
-	expect(await partner.channel('STA-1')).toBe('opencode-api');
-	const prompts = await partner.deps.prompts('main');
-	expect(await prompts.read(nothingShown)).toEqual({
-		kind: 'unavailable',
-		reason:
-			"OpenCode's service can't tell its session from another agent's in the same directory",
+test("beside a held OpenCode partner, main and the partner are typed into and read from the screen, not through OpenCode's service", async () => {
+	const state = await testState({spaces: ['STA-1']});
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: 'opencode'}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	expect(await deps.messageChannel('main', 'STA-1')).toMatchObject({
+		name: 'opencode-api',
 	});
-	const own = await partner.deps.prompts('bot');
-	expect(await own.read(nothingShown)).toMatchObject({
+
+	await state.daos.spaceState.write('bot', {
+		agentProfile: {name: 'oc', isClaude: false},
+	});
+	await state.daos.spaceParents.record({
+		key: 'STA-1',
+		parent: 'bot',
+		kind: 'partner',
+	});
+	expect(await deps.messageChannel('main', 'bot')).toBeNull();
+	expect(await deps.messageChannel('bot', 'main')).toBeNull();
+	expect(await deps.messageChannel('STA-1', 'main')).toMatchObject({
+		name: 'opencode-api',
+	});
+	const prompts = await deps.prompts('main');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
+		kind: 'unavailable',
+	});
+});
+
+test("a configured OpenCode partner's prompts are read from the screen, since it has a server of its own", async () => {
+	const state = await testState();
+	const deps = await defaultSuperviseDeps(
+		async raw => raw,
+		'tmux',
+		state.daos,
+		fixedConfig(
+			testConfig({
+				agent_profile: 'oc',
+				agent_profiles: {oc: {command: 'opencode'}},
+				agents: {bot: {}},
+			}),
+		),
+		testCheckout(state.repo),
+		NO_TRACKER,
+		await readSettings(process.env),
+	);
+	const prompts = await deps.prompts('bot');
+	expect(await prompts.read({permission: null, question: null})).toMatchObject({
 		kind: 'unavailable',
 		reason: expect.stringContaining('a server of its own'),
 	});
-
-	const held = await reach(undefined, {name: 'oc', isClaude: false});
-	expect(await held.channel('main')).toBe('typed');
-	expect(await held.channel('gone')).toBe('typed');
-	const claude = await reach(undefined, {name: 'claude', isClaude: true});
-	expect(await claude.channel('main')).toBe('opencode-api');
 });
 
 test('a supervised wait ends early when a hook status or a native status changes', async () => {

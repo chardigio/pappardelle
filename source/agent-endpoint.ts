@@ -86,8 +86,8 @@ export type AgentEndpoint =
 	| {
 			kind: 'opencode';
 			command: ChannelCommand;
-			/** Why OpenCode's service can't say which session the agent shows, or null when it can. */
-			sessionUnknown: string | null;
+			/** Why its session can't be reached through OpenCode's service, or null when it can. */
+			unreachable: string | null;
 	  }
 	| {kind: 'agy'; brainDir: string; conversationId: string | null}
 	| {kind: 'other'};
@@ -108,7 +108,7 @@ export function agentEndpoint(target: {
 	/** The agent's directory, where its side commands run. */
 	cwd: string;
 	/** Whether another OpenCode agent's sessions are in that directory too. */
-	sharesOpencodeDirectory: boolean;
+	sharesOpencodeDirectory: () => boolean;
 	baseEnv?: NodeJS.ProcessEnv;
 }): AgentEndpoint {
 	const {command: program} = target.profile;
@@ -125,9 +125,9 @@ export function agentEndpoint(target: {
 		return {
 			kind: 'opencode',
 			command,
-			sessionUnknown: hasOwnOpencodeServer(target.profile)
+			unreachable: hasOwnOpencodeServer(target.profile)
 				? 'OpenCode runs a server of its own, which Pappardelle has no way to reach'
-				: target.sharesOpencodeDirectory
+				: target.sharesOpencodeDirectory()
 					? "OpenCode's service can't tell its session from another agent's in the same directory"
 					: null,
 		};
