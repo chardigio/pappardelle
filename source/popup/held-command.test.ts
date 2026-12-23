@@ -18,7 +18,10 @@ async function runHeld(command: string, statusPath?: string) {
 		},
 		{...process.env},
 	);
-	teardown(async () => program.kill('SIGKILL'));
+	teardown(async () => {
+		await program.kill('SIGKILL');
+		await program.close();
+	});
 	void program.exited.then(exit => {
 		code = exit;
 	});
