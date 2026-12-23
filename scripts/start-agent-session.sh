@@ -514,8 +514,8 @@ prepare_launch() {
 
 # Sizes a session made detached. Below tmux 3.6 it starts at the size of some
 # attached client, whatever default-size or -x and -y say; see defaultSizeArgs
-# in source/tmux.ts.
-BEFORE_TMUX_3_6='#{m/r:^(next-)?3\.[45],#{version}}'
+# and BEFORE_TMUX_3_6 in source.
+BEFORE_TMUX_3_6='#{m/r:^(3\.[45]|next-3\.[456]),#{version}}'
 RESIZE_TO_DEFAULT='resize-window -t #{window_id} -x #{s/x.*//:default-size} -y #{s/.*x//:default-size} ; set-option -wu -t #{window_id} window-size'
 
 # The command that starts the inner server sets the server's working
@@ -533,11 +533,11 @@ new_inner_session() {
     local resize
     printf -v resize 'run-shell -C -t %q %q' "=$session:" "$RESIZE_TO_DEFAULT"
     (cd "$HOME" && tmux "${TMUX_SOCKET_ARGS[@]}" new-session -d -s "$session" -c "${WORKTREE_PATH//#/##}" "${SESSION_ENV[@]}" "$@" \; \
-        if-shell -F "$BEFORE_TMUX_3_6" "$resize" \; \
         set-option -t "=$session:" status off \; \
         set-option -g destroy-unattached off \; \
         set-option -s exit-unattached off \; \
-        set-option -s exit-empty off)
+        set-option -s exit-empty off \; \
+        if-shell -F "$BEFORE_TMUX_3_6" "$resize")
 }
 
 # A live legacy claude-<REPO>-<KEY> session is the same space mid-upgrade:

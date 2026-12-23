@@ -377,6 +377,7 @@ export function tmuxLayoutSession(
 						await syncCompanionSplits(viewer, layout, viewing, {run: deps.run});
 				} else {
 					layout = reconciled.layout;
+					// Replaces the watch on the viewer that is gone.
 					if (stopAgentSize)
 						stopAgentSize = watchAgentViewerSize(
 							viewer,

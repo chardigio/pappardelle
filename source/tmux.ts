@@ -255,7 +255,7 @@ import {
 	type SpaceSessionNames,
 } from './space-identity.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
-import type {PaneWidth} from './layout-sizing.ts';
+import {MIN_CLAUDE_WIDTH, type PaneWidth} from './layout-sizing.ts';
 import {
 	DEFAULT_GEOMETRY,
 	planLayout,
@@ -1656,10 +1656,12 @@ export function watchAgentViewerSize(
 	const client = controlClientsEnabled ? controlClient([]) : undefined;
 	if (!client) return () => {};
 	client.onSubscription(AGENT_VIEWER_SIZE, size => {
-		const [cols, rows] = size.split(' ').map(Number);
-		if (cols && rows)
+		const [cols = 0, rows = 0] = size.split(' ').map(Number);
+		// No layout makes the agent viewer narrower, so it was dragged nearly shut.
+		if (cols >= MIN_CLAUDE_WIDTH)
 			void setInnerDefaultSize({cols, rows}, viewer.spaces.innerSocket, run);
 	});
+	// Not `run`: tmux reports to the client that subscribed.
 	void readTmux(runTmux, [
 		'refresh-client',
 		'-B',
@@ -4555,7 +4557,8 @@ function hideStatusBarArgs(sessionName: string): string[] {
 // Below tmux 3.6 a detached new-session starts at the size of some attached
 // client, whatever default-size or its own -x and -y say, so the window is
 // resized as soon as it is made. resize-window pins the window at its size;
-// unset, it follows the next client that shows it.
+// unset, it follows the next client that shows it. Last in its command list:
+// `run-shell -C` lets the server do other work before what follows it.
 function defaultSizeArgs(sessionName: string): string[] {
 	const resize =
 		'resize-window -t #{window_id} -x #{s/x.*//:default-size} -y #{s/.*x//:default-size} ; set-option -wu -t #{window_id} window-size';
@@ -4742,9 +4745,9 @@ export async function ensureAgentSession(
 					exactSessionTarget(sessionName),
 					STARTUP_GATE_OPTION,
 					gate,
-					...defaultSizeArgs(sessionName),
 					...hideStatusBarArgs(sessionName),
 					...INNER_SERVER_KEEP_ALIVE_ARGS,
+					...defaultSizeArgs(sessionName),
 				],
 				spaces.innerSocket,
 			),
@@ -4798,7 +4801,6 @@ function companionSessionArgs(
 		tmuxFormatLiteral(launch.cwd),
 		...envFlags(launch.env),
 		...companionLaunchArgs(launch.command, launchFiles(resume)),
-		...defaultSizeArgs(sessionName),
 		...(resume
 			? [
 					';',
@@ -4966,6 +4968,7 @@ export async function createCompanionSplit(
 		...(split.size === undefined
 			? []
 			: [';', ...splitOptionArgs(session, 'size', split.size)]),
+		...defaultSizeArgs(session),
 	];
 	const created = await runner(createArgs);
 	const ok = created.status === 0;
@@ -5030,13 +5033,16 @@ export async function ensureCompanionSession(
 		await readTmux(
 			run,
 			innerTmuxArgs(
-				companionSessionArgs(
-					spaces,
-					sessionName,
-					identity,
-					prepared.launch,
-					resume,
-				),
+				[
+					...companionSessionArgs(
+						spaces,
+						sessionName,
+						identity,
+						prepared.launch,
+						resume,
+					),
+					...defaultSizeArgs(sessionName),
+				],
 				spaces.innerSocket,
 			),
 		).catch(async (error: unknown) => {

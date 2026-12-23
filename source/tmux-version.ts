@@ -35,9 +35,11 @@ export async function readTmuxVersion(): Promise<TmuxVersion | null> {
 
 /**
  * A tmux format that is true on a server below 3.6, for a command that server
- * runs itself. Goes, with what it guards, once MIN_TMUX_VERSION is 3.6.
+ * runs itself. A `next-3.6` build may lack what 3.6 brought, so it counts.
+ * Goes, with what it guards here and in scripts/start-agent-session.sh, once
+ * MIN_TMUX_VERSION is 3.6.
  */
-export const BEFORE_TMUX_3_6 = String.raw`#{m/r:^(next-)?3\.[45],#{version}}`;
+export const BEFORE_TMUX_3_6 = String.raw`#{m/r:^(3\.[45]|next-3\.[456]),#{version}}`;
 
 export type TmuxRelease = {major: number; minor: number; letter?: string};
 

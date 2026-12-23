@@ -208,12 +208,17 @@ tmuxTest(
 		runOuter('resize-pane', '-t', companion!, '-x', '60');
 		await defaultSizeFollows(agentViewer!);
 
-		const unzoomed = runInner('show-options', '-gv', 'default-size');
+		const kept = runInner('show-options', '-gv', 'default-size');
 		runOuter('resize-pane', '-Z', '-t', agentViewer!);
 		// tmux reports a change within a second.
 		await Bun.sleep(1500);
-		expect(runInner('show-options', '-gv', 'default-size')).toBe(unzoomed);
+		expect(runInner('show-options', '-gv', 'default-size')).toBe(kept);
 		runOuter('resize-pane', '-Z', '-t', agentViewer!);
+
+		// An agent started while its viewer is nearly shut would wrap there.
+		runOuter('resize-pane', '-t', companion!, '-x', '150');
+		await Bun.sleep(1500);
+		expect(runInner('show-options', '-gv', 'default-size')).toBe(kept);
 
 		runOuter('resize-window', '-t', 'fixture:', '-x', '80', '-y', '60');
 		expect(await session.reconcile(false, INPUTS)).toMatchObject({
