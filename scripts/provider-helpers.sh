@@ -106,7 +106,7 @@ beads_id_prefixes() {
 is_beads_issue_key() {
     local input="$1" config_path="$2" beads_config="${3-}" prefix input_prefix
 
-    [[ "$input" =~ ^[a-zA-Z0-9_]+(-[a-zA-Z0-9_]+)+(\.[0-9]+){0,3}$ ]] || return 1
+    [[ "$input" =~ ^-?[a-zA-Z0-9_]+(-[a-zA-Z0-9_]+)+(\.[0-9]+){0,3}$ ]] || return 1
 
     # Split on the LAST hyphen: a beads prefix may contain hyphens of its own,
     # since it defaults to the repo directory name.

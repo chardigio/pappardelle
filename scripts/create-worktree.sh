@@ -113,6 +113,10 @@ if [[ ! -d "$WORKTREE_PATH" ]]; then
     if git show-ref --verify --quiet "refs/heads/$ISSUE_KEY"; then
         log "Branch $ISSUE_KEY already exists, reusing it"
         git worktree add "$WORKTREE_PATH" "$ISSUE_KEY" >&2 2>&1
+    elif ! git check-ref-format --branch "$ISSUE_KEY" >/dev/null 2>&1; then
+        # beads takes an ID such as -eird-1, git no branch that starts with a dash.
+        echo "Error: git allows no branch named $ISSUE_KEY, so the issue can't have a space" >&2
+        exit 1
     elif [[ -n "$BASE_BRANCH" ]] && git show-ref --verify --quiet "refs/heads/$BASE_BRANCH"; then
         # The parent's work may never have been pushed, so the start point is
         # its local branch and nothing is fetched. A base that is gone was

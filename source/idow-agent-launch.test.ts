@@ -117,11 +117,10 @@ test.each(['herdr', 'herdr-app'])(
 		const command = args[args.indexOf('--') + 1]!;
 		expect(command).toMatch(/^claude .*--name test-abc/);
 		expect(tmuxArgs).toContain(command);
-		expect(args.slice(0, 6)).toStrictEqual([
+		expect(args.slice(0, 5)).toStrictEqual([
 			'--repo',
 			'main checkout',
-			'--key',
-			'test-abc',
+			'--key=test-abc',
 			'--worktree',
 			fixture.workspace,
 		]);
@@ -138,6 +137,36 @@ test.each(['herdr', 'herdr-app'])(
 		expect(fs.existsSync(path.join(fixture.home, '.pappardelle/repos'))).toBe(
 			false,
 		);
+	},
+);
+
+// beads takes an ID such as -eird-1, which every command idow runs could read
+// as an option, and idow itself as a description to file.
+test.each([{issueKey: '-eird-1'}, {input: '-eird-1'}])(
+	'idow opens a beads key that starts with a dash from %p',
+	async run => {
+		const fixture = setup(false, {realStartAgentSession: true});
+		fs.writeFileSync(
+			path.join(fixture.main, '.pappardelle.local.yml'),
+			stringify({team_prefix: '-eird'}),
+		);
+		const {socket} = await terminalCore();
+
+		await fixture.run({
+			...run,
+			extraEnv: {PAPPARDELLE_BACKEND: 'herdr', HC_SOCKET: socket},
+		});
+
+		expect(
+			fs
+				.readFileSync(path.join(fixture.runtimeCalls, 'start-space'), 'utf8')
+				.split('\n'),
+		).toContain('--key=-eird-1');
+		const {daos} = await idowState(fixture);
+		expect(daos.spaceState.read('-eird-1')).toMatchObject({
+			profile: 'dev',
+			agentProfile: {name: 'claude', isClaude: true},
+		});
 	},
 );
 
