@@ -417,6 +417,8 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		if (
 			!snapshot ||
 			snapshot.exited ||
+			// The agent ended after the listing, which still names it.
+			snapshot.atShell ||
 			!(await status.snapshots.monitored(key, found.pane.generation))
 		)
 			return 'stale';
@@ -448,35 +450,10 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		return {kind: 'agent', facts};
 	};
 
-	/**
-	 * The facts with the pane's foreground command read now: a monitored
-	 * pane's listing is the one taken when its monitor attached, so it still
-	 * names the agent after it exits to its shell.
-	 */
-	const currentAgentFacts = async (
-		space: SpaceRef,
-	): Promise<AgentFactsLookup> => {
-		const lookup = await agentFacts(space);
-		const names = identities.get(space.key);
-		if (lookup.kind !== 'agent' || names.kind !== 'identity') return lookup;
-		const session = names.identity.tmux.agentSession;
-		const listed = await listAgentPanes(session);
-		const pane = listed instanceof Map ? listed.get(session) : undefined;
-		if (!pane) return lookup;
-		return {
-			kind: 'agent',
-			facts: {
-				...lookup.facts,
-				currentCommand: pane.command,
-				exited: pane.dead,
-			},
-		};
-	};
-
 	return {
 		async ensureAgent(space, start) {
 			if (start.kind === 'start' && start.relaunch) {
-				const lookup = await currentAgentFacts(space);
+				const lookup = await agentFacts(space);
 				if (lookup.kind === 'agent' && !agentRuns(lookup.facts)) {
 					const ended = await endAgentSession(spaces, space.key, runners.run);
 					if (ended.kind !== 'killed') return ended;
