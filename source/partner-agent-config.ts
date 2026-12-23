@@ -1,6 +1,6 @@
 // A partner agent's entry under `agents:` in the config: its shape and the
-// checks on it. Kept apart from partner-agents.ts, which reads the loaded
-// config, so that config-validation.ts can check an entry without importing it.
+// checks on it. Kept apart from partner-agents.ts, which imports config.ts, so
+// that config-validation.ts can check an entry without an import cycle.
 
 import {
 	mayBeElsewhere,
