@@ -74,7 +74,11 @@ export class PartnerReconciler {
 	private readonly unclosed = new Set<string>();
 	/** The config a partner still runs on, while a later one is not applied to it. */
 	private readonly behind = new Map<string, PappardelleConfig>();
-	/** The config a partner taken out of `agents:` still runs on, until it is closed or added back. */
+	/**
+	 * The config a partner taken out of `agents:` still runs on, until it is
+	 * closed or added back. One without its entry when it was already held as
+	 * this process started, so what it runs on isn't known.
+	 */
 	private readonly ranOn = new Map<string, PappardelleConfig>();
 	/** Why a partner could not be read or closed, so a retry says it once. */
 	private readonly failures = new Map<string, string>();
@@ -161,6 +165,14 @@ export class PartnerReconciler {
 		log.warn(line);
 	}
 
+	private unread(name: string, {reason}: Unavailable): false {
+		this.failed(
+			name,
+			`Could not tell whether partner ${name} runs, so its edit waits: ${reason}`,
+		);
+		return false;
+	}
+
 	/** Takes back what was kept and said about a partner that could not be read or closed. */
 	private recovered(name: string): void {
 		this.unclosed.delete(name);
@@ -219,10 +231,12 @@ export class PartnerReconciler {
 		for (const name of configured)
 			if (!previous?.agents?.[name]) this.deps.added(name);
 
-		if (previous)
-			for (const name of Object.keys(previous.agents ?? {}))
-				if (!configured.has(name) && !this.ranOn.has(name))
-					this.ranOn.set(name, this.behind.get(name) ?? previous);
+		for (const name of [...Object.keys(previous?.agents ?? {}), ...held]) {
+			const ran = this.behind.get(name) ?? previous ?? next;
+			if (ran && !configured.has(name) && !this.ranOn.has(name))
+				this.ranOn.set(name, ran);
+		}
+
 		for (const name of gone) {
 			log.info(`Closing partner ${name}: it is no longer in agents:`);
 			const closed = await this.close(name);
@@ -274,12 +288,20 @@ export class PartnerReconciler {
 			agent?.initialization_command !== was.initialization_command;
 		const launchKey = (config: PappardelleConfig) =>
 			partnerLaunchKey(config, this.deps.repoName, name, this.deps.home);
-		const newLaunch = ran !== undefined && launchKey(ran) !== launchKey(next);
+		const newLaunch =
+			ran !== undefined &&
+			was !== undefined &&
+			launchKey(ran) !== launchKey(next);
 		if (!this.unclosed.has(name) && !newFirstPrompt && !newLaunch) {
 			if (added && !agent?.attach) {
+				if (ran) {
+					const listing = await this.deps.agents();
+					if (listing.kind === 'unavailable') return this.unread(name, listing);
+				}
+
 				log.info(`Starting partner ${name}: it was added to agents:`);
-				// Held, it may still have a session, with its agent back at the shell.
-				await this.start(name, was ? {relaunch: true} : undefined);
+				// One taken out may still have a session, with its agent back at the shell.
+				await this.start(name, ran ? {relaunch: true} : undefined);
 			}
 
 			return true;
@@ -287,27 +309,23 @@ export class PartnerReconciler {
 
 		// An attach partner's viewer follows its target whether or not that
 		// session is up yet, and an added partner is to run either way.
-		const state: PartnerRunState =
-			attach || added ? {kind: 'up'} : await this.launchState(name);
-		const up = state.kind === 'up';
-		let done = !up || (await this.close(name));
-		if (state.kind === 'unavailable') {
-			done = false;
-			this.failed(
-				name,
-				`Could not tell whether partner ${name} runs, so its edit waits: ${state.reason}`,
-			);
-		}
+		const state = attach || added ? undefined : await this.launchState(name);
+		const restarts = !state || state.kind === 'up';
+		const done =
+			state?.kind === 'unavailable'
+				? this.unread(name, state)
+				: !restarts || (await this.close(name));
 
 		// Also when the edit has to wait: only this process knows it does, and
 		// any start before then is to run the new first prompt.
 		if (newFirstPrompt) await this.deps.forgetConversation(name);
-		if (!done || !up) return done;
-		log.info(
-			newFirstPrompt
-				? `Starting partner ${name} fresh: its first prompt changed`
-				: `Restarting partner ${name}: its launch changed`,
-		);
+		if (!done || !restarts) return done;
+		if (newFirstPrompt)
+			log.info(`Starting partner ${name} fresh: its first prompt changed`);
+		else
+			log.info(
+				`Restarting partner ${name}: ${newLaunch ? 'its launch changed' : 'an earlier close of it was not finished'}`,
+			);
 		await this.start(name);
 		return true;
 	}

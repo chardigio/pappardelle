@@ -12,6 +12,7 @@ import {
 } from '../source/backends.ts';
 import {planConfigMigrations} from '../source/config-migration.ts';
 import {getRecentErrors} from '../source/logger.ts';
+import {heldLine} from '../source/partner-reconcile.ts';
 import {newSpaceIdentity} from '../source/space-identity.ts';
 import {readCheckout, requireCheckout} from '../source/space-target.ts';
 import {createStateDaos} from '../source/state-daos.ts';
@@ -182,7 +183,7 @@ try {
 	await services.config.refresh();
 	await untilSeen(
 		() => getRecentErrors().map(entry => entry.message),
-		lines => lines.some(line => line.startsWith('bot was removed')),
+		lines => lines.includes(heldLine('bot')),
 		'the removed partner is held for its starting child',
 	);
 	assert.notEqual(await run('bot'), null);
@@ -207,9 +208,7 @@ try {
 	await daos.registry.reserveStart('kid-2', opsSetup.pid);
 	const holdOps = async () => {
 		const held = () =>
-			getRecentErrors().some(entry =>
-				entry.message.startsWith('ops was removed'),
-			);
+			getRecentErrors().some(entry => entry.message === heldLine('ops'));
 		writeConfig({});
 		await services.config.refresh();
 		await untilSeen(held, Boolean, 'the removed partner is held for its child');

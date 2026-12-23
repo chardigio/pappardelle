@@ -3,7 +3,6 @@ import {testConfig} from '../test/helpers/config-fixtures.ts';
 import {testState} from '../test/helpers/state.ts';
 import type {AgentFacts, AgentListing} from './backend-port.ts';
 import type {PappardelleConfig} from './config.ts';
-import type {PartnerAgentConfig} from './partner-agents.ts';
 import {
 	closedLine,
 	heldLine,
@@ -519,15 +518,15 @@ test('re-adding a held partner takes its removed line down and has it shown agai
 	expect([...k.sessions.keys()]).toEqual(['bot']);
 });
 
-/** A partner on `entry` that was taken out of agents: and is held for its child. */
-async function heldKitchen(entry: PartnerAgentConfig = {}) {
+/** A partner with an open child, so it is held once it is taken out of agents:. */
+async function heldKitchen(agents: PappardelleConfig['agents'] = {bot: {}}) {
 	const {daos} = await testState({spaces: ['KID-1']});
 	await daos.spaceParents.record({
 		key: 'KID-1',
 		parent: 'bot',
 		kind: 'partner',
 	});
-	const k = kitchen(daos, withAgents({bot: entry}), []);
+	const k = kitchen(daos, withAgents(agents), []);
 	k.sessions.set('bot', OLD_LAUNCH);
 	return {...k, closeChild: async () => daos.registry.remove('KID-1')};
 }
@@ -579,6 +578,25 @@ test('a held partner that stopped is started when it is added back unchanged', a
 	k.sessions.set('bot', AT_SHELL);
 	await k.reconciler.reconcile(withAgents({bot: {}}));
 	expect(k.sessions.get('bot')).toEqual(RUNNING);
+});
+
+test('a partner held since before the TUI started is started when added back if it stopped, and else left alone', async () => {
+	const back = withAgents({bot: {description: 'two'}});
+	for (const [facts, after] of [
+		[OLD_LAUNCH, OLD_LAUNCH],
+		[AT_SHELL, RUNNING],
+	]) {
+		const k = await heldKitchen({});
+		await k.reconciler.reconcile(withAgents({}));
+		k.sessions.set('bot', facts!);
+		k.runtime.listed = false;
+		expect(await k.reconciler.reconcile(back)).toBe('retry');
+		expect(k.sessions.get('bot')).toEqual(facts!);
+
+		k.runtime.listed = true;
+		expect(await k.reconciler.reconcile(back)).toBe('settled');
+		expect(k.sessions.get('bot')).toEqual(after!);
+	}
 });
 
 test('a held partner whose close failed partway is started when it is added back unchanged', async () => {
