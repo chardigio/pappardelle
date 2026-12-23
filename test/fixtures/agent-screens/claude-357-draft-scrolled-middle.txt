@@ -1,0 +1,40 @@
+
+[38;2;215;119;87m ▐[48;2;0;0;0m▛███▛█[39m[49m   [1mClaude Code[0m [38;2;168;168;168mv2.1.357
+[38;2;215;119;87m▝▜[48;2;0;0;0m█████[49m█▀[39m  [38;2;168;168;168mOpus 5.6 · API Usage Billing
+[38;2;215;119;87m ▝▝   ▝▝ [39m  [38;2;168;168;168m/tmp/claude-1000/s/105639814341/scratchpad/q/repo
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[39m                                              [38;2;255;193;7mscroll wheel is sending arrow keys · pageup/pagedown to scroll
+[38;2;136;136;136m───[39m [38;2;168;168;168m↑ 5 more[39m [38;2;136;136;136m─────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  draft line 6                                                                                                
+  draft line 7                                                                                                
+  draft line 8                                                                                                
+  draft line 9                                                                                                
+  draft line 10                                                                                               
+  draft line 11                                                                                               
+  draft line 12                                                                                               
+  [7md[0mraft line 13                                                                                               
+  draft line 14                                                                                               
+  draft line 15                                                                                               
+  draft line 16                                                                                               
+  draft line 17                                                                                               
+  draft line 18                                                                                               
+  draft line 19                                                                                               
+  draft line 20 
+[38;2;136;136;136m───[39m [38;2;168;168;168m↓ 11 more[39m [38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;2;255;193;7m⏵⏵ auto mode on[38;2;168;168;168m (shift+tab to cycle)[39m               

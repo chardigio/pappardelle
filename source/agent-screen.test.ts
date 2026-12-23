@@ -283,6 +283,83 @@ test("Codex's input box is found beside its Command Center, unless that has the 
 	expect(screen('codex-179-sidebar-list').composer).toBeNull();
 });
 
+// pappardelle-r10m.1: a send to a thread at /rename became the thread's name.
+test('a Codex dialog or panel that has the keyboard is not its input box', () => {
+	for (const name of [
+		'codex-179-rename',
+		'codex-179-hooks',
+		'codex-179-experimental',
+		'codex-179-title',
+		'codex-179-keymap',
+		'codex-179-plugins',
+		'codex-179-diff',
+		'codex-179-side',
+		'codex-179-history-search',
+	]) {
+		for (const styled of [true, false]) {
+			// Only styles tell the box a side panel dimmed from one in use.
+			if (!styled && /diff|side/.test(name)) continue;
+			expect(
+				parseAgentScreen(agentScreenFixture(name), NOW, {styled}).composer,
+				`${name}, styled: ${styled}`,
+			).toBeNull();
+		}
+	}
+});
+
+test("a Codex draft is read over all its lines, without the box's scroll arrows", () => {
+	expect(screen('codex-179-draft-wrapped').composer).toBe(
+		'a draft that is long enough to\nwrap in a narrow pane at least\nonce or twice over',
+	);
+	expect(screen('codex-179-draft-rule').composer).toBe(
+		'row 1\nrow 2\nrow 3\n────────────\nrow 4\nrow 5\nrow 6',
+	);
+	expect(screen('codex-179-draft-scrolled').composer).toBe(
+		Array.from({length: 24}, (_, index) => `line ${index + 16}`).join('\n'),
+	);
+	// Codex 0.170 drew no rules around its box.
+	expect(
+		parseAgentScreen(
+			agentScreenFixture('codex-draft').replace(
+				'I have not sent yet',
+				'I have not\n  sent yet ↑',
+			),
+			NOW,
+			{styled: true},
+		).composer,
+	).toBe('a draft I have not\nsent yet ↑');
+});
+
+test("Codex's input box is found in a column beside wide characters", () => {
+	const wide = agentScreenFixture('codex-179-sidebar-draft')
+		.split('\n')
+		.map(line =>
+			line.includes('half typed draft') ? line.replace('    ', '日本') : line,
+		)
+		.join('\n');
+	expect(parseAgentScreen(wide, NOW, {styled: true}).composer).toBe(
+		'half typed draft',
+	);
+});
+
+test('a Claude draft that scrolls in its box, or comes from its history, is a draft', () => {
+	const rows = (from: number, to: number) =>
+		Array.from(
+			{length: to - from + 1},
+			(_, index) => `draft line ${from + index}`,
+		).join('\n');
+	expect(screen('claude-357-draft-scrolled').composer).toBe(rows(11, 24));
+	expect(screen('claude-357-draft-scrolled-middle').composer).toBe(rows(6, 20));
+	expect(screen('claude-357-draft-history').composer).toBe('second message');
+});
+
+test("Claude's placeholder is not a draft with the cursor drawn on its first letter", () => {
+	expect(screen('claude-357-placeholder-cursor').composer).toBe('');
+	expect(screen('claude-357-draft-cursor-home').composer).toBe(
+		'typed over the hint',
+	);
+});
+
 test("a Codex dialog holds the keyboard, so there's no composer to read", () => {
 	const wide = screen('codex-limit-wide');
 	expect(wide.codexDialog).toMatchObject({
