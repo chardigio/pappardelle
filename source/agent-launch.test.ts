@@ -162,6 +162,10 @@ test("an agy agent's worktree is trusted in the home agy runs with", async () =>
 			home: path.join(profileHome, 'work'),
 		},
 		{
+			profile: {command: 'HOME=$HOME/other agy', env: {HOME: profileHome}},
+			home: path.join(profileHome, 'other'),
+		},
+		{
 			profile: {command: 'agy', env: {HOME: '.agy-home'}},
 			home: path.join(worktree, '.agy-home'),
 		},

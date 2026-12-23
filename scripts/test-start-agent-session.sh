@@ -1162,6 +1162,9 @@ agy_trusted_in "a relative profile HOME is under the worktree" "$AGY_WT3/.agy-ho
     --agent-command agy --agent-env "HOME=.agy-home"
 agy_trusted_in "a HOME in the command wins over the profile's" "$AGY_HOME/work" \
     --agent-command "HOME=~/work agy" --agent-env "HOME=$AGY_HOME"
+# shellcheck disable=SC2016 # the pane's shell expands it
+agy_trusted_in 'a $HOME in the command is the shell'"'"'s, whatever is set before it' "$AGY_HOME/other" \
+    --agent-command 'CONF=~/.config/agy HOME="$HOME/other" agy' --agent-env "HOME=$AGY_HOME"
 
 for k in agy1 agy2 agy3 agy4 agy5 agy6; do
     tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=agent-$TEST_REPO-${TEST_PREFIX}-${k}:" 2>/dev/null || true

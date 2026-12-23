@@ -160,6 +160,21 @@ test('unwrapCommand given a home expands ~/ where the shell does', () => {
 		},
 		unset: [],
 	});
+	expect(
+		unwrapCommand(
+			`A=$HOME/a B="${'$'}{HOME}/b" C='$HOME/c' D=$HOMEWORK/d codex`,
+			'/home/me',
+		)?.env,
+	).toStrictEqual({
+		A: '/home/me/a',
+		B: '/home/me/b',
+		C: '$HOME/c',
+		D: '$HOMEWORK/d',
+	});
+	// The shell expands env's arguments before env sets HOME.
+	expect(
+		unwrapCommand('env HOME=~/work CODEX_HOME=~/.codex codex', '/home/me')?.env,
+	).toStrictEqual({HOME: '/home/me/work', CODEX_HOME: '/home/me/.codex'});
 });
 
 test('unwrapCommand, isAgyCommand, and builtinAgentDefaults handle env wrappers', () => {

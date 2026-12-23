@@ -1,7 +1,6 @@
 import path from 'node:path';
 import {BUILTIN_AGENTS, type BuiltinAgentDefaults} from './builtin-agents.ts';
 import type {AgentProfileConfig, ResolvedAgentProfile} from './config.ts';
-import {expandHome} from './expand-home.ts';
 import {shellQuote} from './shell-quote.ts';
 
 /**
@@ -227,6 +226,9 @@ export type UnwrappedCommand = {
 	unset: string[];
 };
 
+/** A home at the start of a command's word: `~`, or `$HOME`, which double quotes don't stop. */
+const LEADING_HOME = /^(?:~|("?)\$(?:HOME|{HOME}))(?=["/]|$)/;
+
 function stripOuterQuotes(value: string): string {
 	return value.length >= 2 &&
 		((value.startsWith("'") && value.endsWith("'")) ||
@@ -239,7 +241,7 @@ function stripOuterQuotes(value: string): string {
  * Unwraps leading `VAR=val` assignments and `env` wrappers from an agent
  * launch command string, returning the target command word, assigned env vars,
  * and any explicitly unset env var names. Given the `home` of the shell that
- * runs the command, a leading `~/` is expanded as that shell does.
+ * runs the command, a leading `~` or `$HOME` is expanded as that shell does.
  */
 export function unwrapCommand(
 	command: string,
@@ -249,16 +251,20 @@ export function unwrapCommand(
 	const env = new Map<string, string>();
 	const unset: string[] = [];
 	const expand = (value: string, from = home) =>
-		home === undefined ? value : expandHome(value, from);
+		home === undefined
+			? value
+			: value.replace(LEADING_HOME, (_, quote = '') => `${quote}${from}`);
 	let inEnv = false;
 
 	for (let index = 0; index < tokens.length; index++) {
 		const token = tokens[index]!;
 		if (ENV_ASSIGNMENT.test(token)) {
 			const eq = token.indexOf('=');
+			// The shell expands env's arguments before env sets anything.
+			const shellHome = inEnv ? home : env.get('HOME');
 			env.set(
 				token.slice(0, eq),
-				stripOuterQuotes(expand(token.slice(eq + 1), env.get('HOME'))),
+				stripOuterQuotes(expand(token.slice(eq + 1), shellHome)),
 			);
 			continue;
 		}

@@ -37,11 +37,15 @@ is_agy_command() {
 }
 
 # agy_home <agent command> <worktree> [NAME=VALUE]...: the HOME agy runs with,
-# as agentHome in source/side-command.ts finds it: set by the command, else by
-# the profile's env given after it, else this one's. A relative one is under
-# the worktree, where agy starts.
+# set by the command, else by the profile's env given after it, else this one's.
+# A relative one is under the worktree, where agy starts. Mirrors unwrapCommand
+# (source/config-launch-flags.ts), profileSideCommand and agentHome
+# (source/side-command.ts).
 agy_home() {
     local home="$HOME" worktree="$2" token
+    # A leading ~ or $HOME, which the pane's shell expands.
+    # shellcheck disable=SC2016
+    local leading_home='^(~|"?\$(HOME|\{HOME\}))(["/].*)?$'
     local -a tokens
     read -ra tokens <<< "$1"
     shift 2
@@ -51,11 +55,10 @@ agy_home() {
     for token in "${tokens[@]}"; do
         if [[ "$token" == HOME=?* ]]; then
             token="${token#HOME=}"
-            # shellcheck disable=SC2088 # the literal ~/, which the pane's shell expands
-            [[ "$token" == "~/"* ]] && token="$home/${token:2}"
+            [[ "$token" =~ $leading_home ]] && token="$home${BASH_REMATCH[3]}"
             token="${token#[\"\']}"
             home="${token%[\"\']}"
-        elif [[ "${token##*/}" == agy ]]; then
+        elif [[ "$token" != *=* && "${token##*/}" == agy ]]; then
             break
         fi
     done
