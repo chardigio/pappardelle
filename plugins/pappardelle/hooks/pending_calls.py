@@ -18,8 +18,8 @@ CALL_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 TOOL_IN_MESSAGE = re.compile(r"permission to use (\S+)")
 
 # Claude's calls that stay unfinished while the calls inside them open the
-# dialogs: a script, the wait for it, and a foreground subagent.
-WRAPPERS = {"REPL", "Poll", "Agent"}
+# dialogs: a script and the wait for it.
+WRAPPERS = {"REPL", "Poll"}
 
 
 def pending_calls_dir(scratch: Path, workspace: str) -> Path:
@@ -72,12 +72,11 @@ def prompting_tool(
     if named:
         return named.group(1).rstrip(".")
     pending = pending_tools(directory) if directory else {}
-    calls = {call: tool for call, tool in pending.items() if tool not in WRAPPERS}
-    if transcript and len(set(calls.values())) > 1:
+    if transcript and len(set(pending.values())) > 1:
         # A declined call fires no event, but its result is in the transcript.
         results = transcript.read_text(errors="replace")
-        calls = {call: tool for call, tool in calls.items() if f'"tool_use_id":"{call}"' not in results}
-    tools = set(calls.values())
+        pending = {call: tool for call, tool in pending.items() if f'"tool_use_id":"{call}"' not in results}
+    tools = set(pending.values()) - WRAPPERS
     return tools.pop() if len(tools) == 1 else None
 
 
