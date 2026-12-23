@@ -512,6 +512,12 @@ prepare_launch() {
     fi
 }
 
+# Sizes a session made detached. Below tmux 3.6 it starts at the size of some
+# attached client, whatever default-size or -x and -y say; see defaultSizeArgs
+# in source/tmux.ts.
+BEFORE_TMUX_3_6='#{m/r:^(next-)?3\.[45],#{version}}'
+RESIZE_TO_DEFAULT='resize-window -t #{window_id} -x #{s/x.*//:default-size} -y #{s/.*x//:default-size} ; set-option -wu -t #{window_id} window-size'
+
 # The command that starts the inner server sets the server's working
 # directory. Started from a worktree that is later removed, tmux next-3.9
 # starts every later session in that deleted directory, even with -c.
@@ -524,7 +530,10 @@ new_inner_session() {
     # which kill agents no client is viewing, and exit-empty (on by default)
     # makes a space started as the last one closes race the server's exit;
     # see INNER_SERVER_KEEP_ALIVE_ARGS in source/tmux.ts.
+    local resize
+    printf -v resize 'run-shell -C -t %q %q' "=$session:" "$RESIZE_TO_DEFAULT"
     (cd "$HOME" && tmux "${TMUX_SOCKET_ARGS[@]}" new-session -d -s "$session" -c "${WORKTREE_PATH//#/##}" "${SESSION_ENV[@]}" "$@" \; \
+        if-shell -F "$BEFORE_TMUX_3_6" "$resize" \; \
         set-option -t "=$session:" status off \; \
         set-option -g destroy-unattached off \; \
         set-option -s exit-unattached off \; \

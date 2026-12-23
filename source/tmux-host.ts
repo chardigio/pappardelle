@@ -54,6 +54,7 @@ import {
 	showInViewers,
 	syncCompanionSplits,
 	takePendingSplitSync,
+	watchAgentViewerSize,
 	watchStatusResync,
 	watchTerminalFocus,
 	type AsyncTmuxRunner,
@@ -284,6 +285,7 @@ export function tmuxLayoutSession(
 	const {viewer} = deps;
 	let layout = initial;
 	let shownKey: string | null = null;
+	let stopAgentSize: (() => void) | null = null;
 	const paneOf = (role: PaneRole): string =>
 		role === 'rail'
 			? layout.listPaneId
@@ -375,6 +377,12 @@ export function tmuxLayoutSession(
 						await syncCompanionSplits(viewer, layout, viewing, {run: deps.run});
 				} else {
 					layout = reconciled.layout;
+					if (stopAgentSize)
+						stopAgentSize = watchAgentViewerSize(
+							viewer,
+							layout.agentViewerPaneId,
+							deps.run,
+						);
 					// The new viewers show the space again, splits included.
 					takePendingSplitSync(viewer);
 				}
@@ -408,10 +416,17 @@ export function tmuxLayoutSession(
 				events.resync();
 				events.relayout?.();
 			});
+			stopAgentSize = watchAgentViewerSize(
+				viewer,
+				layout.agentViewerPaneId,
+				deps.run,
+			);
 			setSpaceCompanionDragHandler(viewer, events.drag ?? null);
 			return () => {
 				stopFocus();
 				stopResync();
+				stopAgentSize?.();
+				stopAgentSize = null;
 				setSpaceCompanionDragHandler(viewer, null);
 			};
 		},

@@ -33,6 +33,12 @@ export async function readTmuxVersion(): Promise<TmuxVersion | null> {
 		: {version: binary.replace(/^tmux /, ''), source: 'binary'};
 }
 
+/**
+ * A tmux format that is true on a server below 3.6, for a command that server
+ * runs itself. Goes, with what it guards, once MIN_TMUX_VERSION is 3.6.
+ */
+export const BEFORE_TMUX_3_6 = String.raw`#{m/r:^(next-)?3\.[45],#{version}}`;
+
 export type TmuxRelease = {major: number; minor: number; letter?: string};
 
 /** Null for builds without a release number, such as `master`. */

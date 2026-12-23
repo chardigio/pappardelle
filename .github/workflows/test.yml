@@ -121,6 +121,12 @@ jobs:
       - name: Verify status reports reach the terminal through tmux
         run: bun run test:integration status-report
 
+      - name: Verify sessions start at the viewer's size
+        run: bun run test:unit source/tmux-session-size.test.ts
+
+      - name: Verify the sessions idow starts
+        run: ./scripts/test-start-agent-session.sh
+
   shell-tests:
     name: Shell Tests
     runs-on: ubuntu-latest

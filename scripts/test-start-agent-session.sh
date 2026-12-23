@@ -750,6 +750,31 @@ tmux -L "$SHIM_SOCKET11" kill-server 2>/dev/null || true
 
 # ==========================================================================
 
+# A space can start while the rail shows others, so clients of other sizes are
+# attached to the inner server. The rail keeps default-size at its viewer's.
+section "the sessions start at default-size while clients of other sizes are attached"
+SIZE_KEY="${TEST_PREFIX}-1150"
+SIZE_OUTER="pappardelle_outer_test_$$"
+tmux -L "$PAPPARDELLE_TMUX_SOCKET" new-session -d -s shown "sleep 600"
+for size in "30 40" "120 60"; do
+    tmux -L "$SIZE_OUTER" -f /dev/null new-session -d -x "${size% *}" -y "${size#* }" \
+        "env -u TMUX tmux -L '$PAPPARDELLE_TMUX_SOCKET' attach -t '=shown:'"
+done
+two_clients() { [[ "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" list-clients -F client | wc -l)" -eq 2 ]]; }
+if ! wait_until two_clients; then fail "two clients attach"; fi
+SIZE_BEFORE=$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" show-options -gv default-size)
+tmux -L "$PAPPARDELLE_TMUX_SOCKET" set-option -g default-size 73x21
+start_session --issue-key "$SIZE_KEY" --repo-name "$TEST_REPO" --worktree "$WORKTREE_PATH11" --no-agent 2>/dev/null
+for session in "agent-${TEST_REPO}-${SIZE_KEY}" "companion-${TEST_REPO}-${SIZE_KEY}"; do
+    assert_eq "${session%%-*} session starts at default-size" "73x21" \
+        "$(tmux -L "$PAPPARDELLE_TMUX_SOCKET" display-message -p -t "=$session:" '#{window_width}x#{window_height}')"
+    tmux -L "$PAPPARDELLE_TMUX_SOCKET" kill-session -t "=$session:" 2>/dev/null || true
+done
+tmux -L "$SIZE_OUTER" kill-server 2>/dev/null || true
+tmux -L "$PAPPARDELLE_TMUX_SOCKET" set-option -g default-size "$SIZE_BEFORE" \; kill-session -t =shown:
+
+# ==========================================================================
+
 # A live legacy claude-<repo>-<key> session is renamed to the
 # agent- name instead of a duplicate being created beside it.
 section "legacy claude-* session is renamed, not duplicated"
