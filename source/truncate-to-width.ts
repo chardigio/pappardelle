@@ -91,3 +91,35 @@ export function truncateRunsToWidth<Run extends {text: string}>(
 
 	return kept;
 }
+
+/**
+ * Two groups of runs on one line: `lead` at the left and `trailing` against the
+ * right edge. When both do not fit, the lead gives up its cells first, because
+ * the trailing group holds the state that the reader must act on.
+ */
+export function alignRunsRight<Run extends {text: string}>(
+	lead: Run[],
+	trailing: Run[],
+	maxCells: number,
+	widthMethod: WidthMethod,
+): Array<Run | {text: string}> {
+	const cells = (runs: Run[]) =>
+		displayWidths(
+			runs.map(run => run.text),
+			widthMethod,
+		).reduce((sum, width) => sum + width, 0);
+	const trailingCells = cells(trailing);
+	if (trailingCells === 0)
+		return truncateRunsToWidth(lead, maxCells, widthMethod);
+	if (trailingCells >= maxCells)
+		return truncateRunsToWidth(trailing, maxCells, widthMethod);
+
+	// One cell always separates the two groups.
+	const shownLead = truncateRunsToWidth(
+		lead,
+		maxCells - trailingCells - 1,
+		widthMethod,
+	);
+	const gap = maxCells - cells(shownLead) - trailingCells;
+	return [...shownLead, {text: ' '.repeat(gap)}, ...trailing];
+}
