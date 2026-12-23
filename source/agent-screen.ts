@@ -203,12 +203,20 @@ const INPUT_RULE = /^\s*[─━]{8,}/;
 const DASHED_RULE = /^\s*╌{8,}\s*$/;
 // Below 25 columns the first line of a question ends at `to`.
 const PROMPT_QUESTION = /^\s*(?:Do you want to|Would you like to)(?:\s|$)/;
-/** What a file prompt asks, up to the file's name. */
+/**
+ * What a file prompt asks, up to the file's name. Joined across a wrap, the
+ * name can lose the space before it.
+ */
 export const FILE_QUESTION =
-	/^Do you want to (?:create|make this edit to|overwrite) /;
-// The rule under a prompt in a named session. A narrow pane leaves it a few
-// dashes: `─────── qa-named-space ─`.
-const SESSION_RULE = /^─+(?: .+ ─)?\s*$/;
+	/^Do you want to (?:create|make this edit to|overwrite)/;
+// A Yes or No with a note. A narrow pane loses the space after the comma of an
+// empty one (`Yes,and tell Claude…`), then wraps the comma to the next line.
+const NOTED = /^(?:Yes|No)(?:,|and |tell )/;
+/** What a tool prompt asks; Fetch and the rest word their own. */
+const TOOL_QUESTION = 'Do you want to proceed?';
+// The rule under a prompt in a named session, a few dashes long in a narrow
+// pane: `─────── qa-named-space ─`. The input box's rule has no name.
+const SESSION_RULE = /^─+ .+ ─\s*$/;
 // Codex's highlighted option, the one row of a prompt drawn at the left edge.
 const CODEX_SELECTED = /^›\s*\d+\.\s/;
 const PLAN_APPROVAL_LEAD = /^\s*Claude has written up a plan\b/;
@@ -1230,7 +1238,7 @@ function wrapGap(
 }
 
 // The longest a permission question wraps, in the narrowest pane Claude draws.
-const PROMPT_QUESTION_LINES = 3;
+const PROMPT_QUESTION_LINES = 4;
 
 /**
  * Claude's permission question, which a narrow pane wraps before its `?`
@@ -1296,10 +1304,10 @@ function readNotes(
 	question: string,
 	options: PromptOption[],
 ): Pick<PermissionPrompt, 'options' | 'noteOpen'> {
-	if (question !== 'Do you want to proceed?' && !FILE_QUESTION.test(question))
+	if (question !== TOOL_QUESTION && !FILE_QUESTION.test(question))
 		return {options};
 	const hasNote = ({number, label}: PromptOption) =>
-		label.startsWith(number === 1 ? 'Yes, ' : 'No, ');
+		NOTED.test(label) && label.startsWith(number === 1 ? 'Yes' : 'No');
 	return {
 		options: options.map(option =>
 			option.number === 1 && hasNote(option)

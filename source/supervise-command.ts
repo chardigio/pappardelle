@@ -41,6 +41,7 @@ import {
 	holdPlan,
 	keysShown,
 	matchesSubagentManage,
+	NOTE_OPEN_VERDICT,
 	noteOpenMessage,
 	numberKeys,
 	optionKeys,
@@ -1368,6 +1369,23 @@ const isPromptlessBlocked = (report: AgentStateReport): boolean =>
 		report.state === 'auth');
 
 /**
+ * Refuses an option when the cursor went into a note after the prompt was
+ * read, which `promptShown` leaves out: the note's row keeps its label.
+ */
+async function noteOpened(
+	report: AgentStateReport,
+	key: string,
+	entry: ActionEntry,
+	deps: SuperviseDeps,
+	log: (entry: SuperviseEntry) => Promise<void>,
+): Promise<boolean> {
+	if (!report.permission?.noteOpen) return false;
+	await log({...entry, verdict: NOTE_OPEN_VERDICT});
+	deps.err(noteOpenMessage(key));
+	return true;
+}
+
+/**
  * Declines a prompt for the chef: presses its No (or Escape), tells the
  * agent to carry on, and records the hold. A retry of a prompt already held
  * reuses its open hold.
@@ -1390,10 +1408,7 @@ async function holdPrompt(
 		return 1;
 	}
 
-	if (now.permission?.noteOpen) {
-		deps.err(noteOpenMessage(key));
-		return POLICY_REFUSED_EXIT;
-	}
+	if (await noteOpened(now, key, entry, deps, log)) return POLICY_REFUSED_EXIT;
 
 	const {permission} = before;
 	const deny = permission?.options.find(option => option.kind === 'deny');
@@ -2115,10 +2130,8 @@ async function answerSpace(
 			return 1;
 		}
 
-		if (judged.permission?.noteOpen) {
-			deps.err(noteOpenMessage(key));
+		if (await noteOpened(judged, key, entry, deps, log))
 			return POLICY_REFUSED_EXIT;
-		}
 
 		allowed = verdict.reason ?? '';
 		entry.verdict = allowed ? `allowed: ${allowed}` : 'allowed';
@@ -2133,13 +2146,14 @@ async function answerSpace(
 			return 1;
 		}
 
-		// promptShown excludes `selected`, so recheck the cursor in case it moved
-		// back into a note, or on a plan approval onto the feedback row.
-		if (current.permission?.noteOpen && command.options[0] !== undefined) {
-			deps.err(noteOpenMessage(key));
+		if (
+			command.options[0] !== undefined &&
+			(await noteOpened(current, key, entry, deps, log))
+		)
 			return POLICY_REFUSED_EXIT;
-		}
 
+		// promptShown excludes `selected`, so recheck the cursor on plan
+		// approvals in case it moved onto the feedback row before pressing.
 		if (
 			current.permission?.kind === 'plan_approval' &&
 			!command.force &&

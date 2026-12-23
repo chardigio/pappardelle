@@ -2244,6 +2244,10 @@ test('a menu in the transcript that reads like a permission prompt is not one', 
 	expect(screen('claude-357-reply-menu-model-picker').permission).toBe(null);
 });
 
+test("a menu the chef is typing is not a permission prompt when a short pane ends at the input box's rule", () => {
+	expect(screen('claude-357-draft-menu-short').permission).toBe(null);
+});
+
 test('a menu in the transcript of Codex or OpenCode is not a permission prompt', () => {
 	const menu = ['  Would you like to continue?', '', '  1. Yes', '  2. No', ''];
 	const codex = [...menu, '› keep my draft', '', '  gpt-6 · ~/x'].join('\n');
@@ -2315,6 +2319,33 @@ test('a Yes with a note after it approves only this call, and an open note is to
 		noteOpen: true,
 		options: [{}, {}, {}, {label: 'No, use bun instead', kind: 'deny'}],
 	});
+});
+
+test('an empty note is read in a pane too narrow for the space or comma before it', () => {
+	for (const name of ['34', '23']) {
+		const {permission} = screen(`claude-357-amend-yes-empty-${name}`);
+		expect(permission?.noteOpen, name).toBe(true);
+		expect(permission?.options[0]?.kind, name).toBe('approve_once');
+	}
+
+	expect(screen('claude-357-amend-no-empty-34').permission?.noteOpen).toBe(
+		true,
+	);
+});
+
+test('a note on a file prompt is read where a narrow pane wraps the file name', () => {
+	for (const name of [
+		'claude-357-amend-create-23',
+		'claude-357-amend-create-22',
+	]) {
+		const {permission} = screen(name);
+		expect(permission?.tool, name).toBe('Create file');
+		expect(permission?.noteOpen, name).toBe(true);
+		expect(permission?.options[0], name).toMatchObject({
+			label: 'Yes, amend note',
+			kind: 'approve_once',
+		});
+	}
 });
 
 test("a row Claude words like a note is not one: Fetch's No takes a digit, and a plugin's Yes installs it", () => {

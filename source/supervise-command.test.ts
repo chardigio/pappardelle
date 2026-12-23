@@ -2174,6 +2174,10 @@ test('no option is chosen while the cursor is in a note on the prompt, where the
 	h.called('Bash', {command: 'touch x.txt'});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(0);
 	expect(h.pressed).toStrictEqual([['1']]);
+
+	const escape = await harness([open]);
+	expect(await escape.run('answer', 'STA-1', '--keys', 'Escape')).toBe(0);
+	expect(escape.pressed).toStrictEqual([['Escape']]);
 });
 
 test('a prompt is not held while the cursor is in a note on it', async () => {
@@ -2183,11 +2187,13 @@ test('a prompt is not held while the cursor is in a note on it', async () => {
 		pushes('claude-357-amend-yes-left'),
 		pushes('claude-357-amend-yes'),
 	]);
+	h.classifierSays({kind: 'hold', reason: 'pushes'});
 	h.called('Bash', {command: 'git push'});
 	expect(await h.run('answer', 'STA-1', '--option', '1')).toBe(
 		POLICY_REFUSED_EXIT,
 	);
 	expect(h.pressed).toStrictEqual([]);
+	expect(h.logged[0]).toMatchObject({verdict: 'refused: a note is open'});
 	expect(h.err[0]).toContain("A note is open on STA-1's prompt");
 	expect(h.holds.list()).toStrictEqual([]);
 });
