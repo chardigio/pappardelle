@@ -1260,7 +1260,7 @@ async function main(): Promise<number> {
 		// The reap below keeps only the programs of spaces with an identity.
 		const identitiesDone = startupTrace.current?.begin('outer-cleanup');
 		await daos.spaceIdentities
-			.moveMain(
+			.moveCheckout(
 				mainIdentity({
 					repo: repoName,
 					mainRoot,

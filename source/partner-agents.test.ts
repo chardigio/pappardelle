@@ -16,10 +16,10 @@ import {
 	validatePartnerAgents as validatePartners,
 } from './partner-agents.ts';
 import type {PappardelleConfig, ResolvedAgentProfile} from './config.ts';
-import type {SpaceIdentity} from './space-identity.ts';
 import type {Stations} from './station.ts';
 import {WHOLE_CONFIG} from './config-checks.ts';
 import {testConfig} from '../test/helpers/config-fixtures.ts';
+import {testState} from '../test/helpers/state.ts';
 
 const REFERENCES = {
 	agentProfiles: new Set(['claude', 'codex']),
@@ -525,27 +525,39 @@ test('a held partner keeps its row after the configured ones, marked removed', (
 	]);
 });
 
-test('each partner gets a stored identity in the main root, since no idow run records one', async () => {
-	const recorded: SpaceIdentity[] = [];
-	await recordPartnerIdentities(
-		{
-			async record(identity) {
-				recorded.push(identity);
+test("each partner is stored at main's stored checkout, not the clone a verb runs in, and keeps its session names", async () => {
+	const {
+		daos: {spaceIdentities},
+	} = await testState();
+	const stored = async (key: string, worktreePath: string, session: string) =>
+		spaceIdentities.record({
+			repo: 'repo',
+			key,
+			worktreePath,
+			tmux: {
+				socket: 'sock',
+				agentSession: session,
+				companionSession: `${session}-companion`,
 			},
-		},
+		});
+	await stored('main', '/repo', 'agent-main');
+	await stored('reviewer', '/repo-before-it-moved', 'agent-reviewer');
+
+	await recordPartnerIdentities(
+		spaceIdentities,
 		{agents: {trotbot: {}, reviewer: {}}},
-		{repo: 'repo', mainRoot: '/repo', socket: 'sock'},
+		{repo: 'repo', mainRoot: '/clone/repo', socket: 'clone-sock'},
 	);
-	expect(
-		recorded.map(identity => [identity.key, identity.worktreePath]),
-	).toEqual([
-		['trotbot', '/repo'],
-		['reviewer', '/repo'],
-	]);
-	expect(recorded[0]!.tmux.socket).toBe('sock');
-	expect(recorded[0]!.tmux.agentSession).not.toBe(
-		recorded[1]!.tmux.agentSession,
-	);
+
+	expect(spaceIdentities.get('trotbot')).toMatchObject({
+		identity: {worktreePath: '/repo', tmux: {socket: 'sock'}},
+	});
+	expect(spaceIdentities.get('reviewer')).toMatchObject({
+		identity: {
+			worktreePath: '/repo',
+			tmux: {socket: 'sock', agentSession: 'agent-reviewer'},
+		},
+	});
 });
 
 test("an attach partner's harness is its own agent profile's, not the top-level one", () => {
