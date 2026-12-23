@@ -256,7 +256,9 @@ test('add refuses a first prompt for an attach partner, which Pappardelle never 
 		'--initialization-command=hi',
 	]);
 	expect(result.code).toBe(1);
-	expect(result.err).toContain('initialization_command does not apply');
+	expect(result.err).toContain(
+		'agents.trot.initialization_command: does not apply to an attach agent',
+	);
 });
 
 test('remove takes the partner out of every repo file that has it and drops an emptied agents:', async () => {

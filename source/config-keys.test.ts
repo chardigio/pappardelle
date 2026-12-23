@@ -93,3 +93,13 @@ test('the example config and the documented ones have no unknown key', () => {
 		),
 	).toStrictEqual([]);
 });
+
+test('an anchor under a name with a space is not an unknown key', () => {
+	expect(
+		unknown(`
+shared bits: &shared {emoji: A}
+other bits: 1
+profiles: {api: {<<: *shared}}
+`),
+	).toStrictEqual(['"other bits"']);
+});

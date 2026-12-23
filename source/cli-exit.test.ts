@@ -102,7 +102,7 @@ test(
 		const result = await run(cli('space', 'get', '5'), {cwd: repo});
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain(
-			'5 needs team_prefix from .pappardelle.yml, which is invalid',
+			'5 needs team_prefix from the config, which is invalid',
 		);
 	},
 	TEST_TIMEOUT_MS,

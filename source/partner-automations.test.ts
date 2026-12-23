@@ -3,9 +3,13 @@ import {
 	inWindow,
 	parseAutomation,
 	parseWindow,
-	validateAutomations,
+	validateAutomations as validate,
 	type AutomationWindow,
 } from './partner-automations.ts';
+import {configErrorText} from './config-errors.ts';
+
+const validateAutomations = (...args: Parameters<typeof validate>) =>
+	validate(...args).map(error => configErrorText(error));
 
 const at = (text: string) => new Date(text);
 // 2026-12-21 is a Monday.
@@ -28,7 +32,7 @@ test('a valid list has no errors, and a multi-line run is fine', () => {
 					ignore: ['^bot: ', '\\d+ skipped'],
 				},
 			],
-			'agents.x',
+			['agents', 'x'],
 		),
 	).toEqual([]);
 });
@@ -50,7 +54,7 @@ test('each broken field is named', () => {
 				{name: 'one', run: 'x', ignore: 'bot'},
 				{name: 'some', run: 'x', ignore: ['', '(bot', '\bbot\b', 7]},
 			],
-			'agents.x',
+			['agents', 'x'],
 		),
 	).toEqual([
 		'agents.x.automations[0].name: required: lowercase letters, digits, - or _, starting with a letter',
@@ -69,7 +73,7 @@ test('each broken field is named', () => {
 		'agents.x.automations[11].ignore[2]: has a control character, as "\\b" gives in double quotes; use single quotes',
 		'agents.x.automations[11].ignore[3]: required non-empty regular expression',
 	]);
-	expect(validateAutomations({name: 'x'}, 'agents.x')).toEqual([
+	expect(validateAutomations({name: 'x'}, ['agents', 'x'])).toEqual([
 		'agents.x.automations: must be a list',
 	]);
 });

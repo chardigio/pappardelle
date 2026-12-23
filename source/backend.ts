@@ -21,6 +21,7 @@
 //               detached blocks are moved into and out of the rail's window
 
 import {CliExit} from './cli-exit.ts';
+import {inlineConfigErrors, type ConfigError} from './config-errors.ts';
 
 export const BACKEND_NAMES = ['tmux', 'herdr', 'herdr-app', 'rex'] as const;
 
@@ -37,13 +38,13 @@ export type BackendChoice =
 	| {kind: 'chosen'; name: TerminalBackendName}
 	| {kind: 'invalid-env'; value: string}
 	| {kind: 'invalid-config'; value: string}
-	| {kind: 'unreadable-config'; path: string; errors: string[]};
+	| {kind: 'unreadable-config'; path: string; errors: ConfigError[]};
 
 /** What the config layers say of `backend:`, as `backendSetting` reads them. */
 export type BackendSetting =
 	| {kind: 'named'; value: string}
 	| {kind: 'unnamed'}
-	| {kind: 'unreadable'; path: string; errors: string[]};
+	| {kind: 'unreadable'; path: string; errors: ConfigError[]};
 
 export function parseBackendName(
 	value: string | undefined,
@@ -110,7 +111,7 @@ export function invalidBackendMessage(
 		}
 
 		case 'unreadable-config': {
-			return `The backend is unknown: ${choice.path} could not be read (${choice.errors.join('; ')}). Fix it, or set ${BACKEND_ENV_VAR}.`;
+			return `The backend is unknown: ${choice.path} could not be read (${inlineConfigErrors(choice.errors)}). Fix it, or set ${BACKEND_ENV_VAR}.`;
 		}
 	}
 }

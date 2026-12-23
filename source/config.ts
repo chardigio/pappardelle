@@ -21,6 +21,7 @@ import type {
 } from './providers/types.ts';
 import type {PaneWidth, PaneWidths} from './layout-sizing.ts';
 import {DEFAULT_SPLIT, type SplitDirection} from './companion-splits.ts';
+import {errorMessage} from './error-message.ts';
 import {logger} from './logger.ts';
 import type {SpaceRole} from './space-role.ts';
 import {MAIN_WORKTREE_KEY} from './space-utils.ts';
@@ -31,7 +32,13 @@ import {
 	succeeded,
 	type ProcessOutcome,
 } from './subprocess.ts';
-import {ConfigValidationError} from './config-errors.ts';
+import {
+	configErrorText,
+	ConfigValidationError,
+	thrownConfigErrors,
+	type ConfigError,
+	type KeyPath,
+} from './config-errors.ts';
 import type {Checkout, CheckoutLookup} from './space-target.ts';
 import {
 	initializationCommandConflictErrors,
@@ -702,9 +709,7 @@ export function parseConfigLayer(
 	// Warnings such as an unknown tag are mistakes in the file, and `yaml`
 	// would otherwise drop the tag and keep the value.
 	const problem = document.errors[0] ?? document.warnings[0];
-	if (problem) {
-		throw new ConfigValidationError([`${label}: ${problem.message}`]);
-	}
+	if (problem) throw unusableFile(label, problem.message);
 
 	let parsed: unknown;
 	try {
@@ -712,15 +717,19 @@ export function parseConfigLayer(
 		// YAML an alias is a copy: rewriting one place must leave the others.
 		parsed = unshareAliases(document.toJS());
 	} catch (error) {
-		const msg = error instanceof Error ? error.message : String(error);
-		throw new ConfigValidationError([`${label}: ${msg}`]);
+		throw unusableFile(label, errorMessage(error));
 	}
 	if (parsed === null || parsed === undefined) return null;
 	if (typeof parsed !== 'object' || Array.isArray(parsed)) {
-		throw new ConfigValidationError([`${label}: the top level must be a map`]);
+		throw unusableFile(label, 'the top level must be a map');
 	}
 
 	return parsed as Record<string, unknown>;
+}
+
+/** An error about a whole file rather than one of its keys. */
+function unusableFile(file: string, message: string): ConfigValidationError {
+	return new ConfigValidationError([{file, path: [], message}]);
 }
 
 function unshareAliases(value: unknown): unknown {
@@ -764,18 +773,16 @@ export function buildConfigFromLayers(
 export function partialConfigErrors(
 	files: ConfigLayerFile[],
 	checks: ConfigChecks,
-): string[] {
+): ConfigError[] {
 	const layers = structuredClone(parsedLayers(files)).filter(
 		({layer}) => layer,
 	);
 	const conflictErrors = commandSpellingConflicts(layers);
 	if (conflictErrors.length > 0) return conflictErrors;
-	const {errors} = checkedMerge(layers, checks);
-	return layers.length === 1
-		? errors.map(error => `${layers[0]!.label}: ${error}`)
-		: errors;
+	return checkedMerge(layers, checks).errors;
 }
 
+/** A file that exists; its layer is null when it holds no document. */
 type ParsedLayer = {label: string; layer: Record<string, unknown> | null};
 
 /**
@@ -786,7 +793,7 @@ type ParsedLayer = {label: string; layer: Record<string, unknown> | null};
  * runs per layer too: a home config still on the deprecated spelling must
  * not brick a project that has migrated.
  */
-function commandSpellingConflicts(layers: ParsedLayer[]): string[] {
+function commandSpellingConflicts(layers: ParsedLayer[]): ConfigError[] {
 	return layers.flatMap(({layer, label}) =>
 		layer ? initializationCommandConflictErrors(layer, label) : [],
 	);
@@ -795,15 +802,14 @@ function commandSpellingConflicts(layers: ParsedLayer[]): string[] {
 function checkedMerge(
 	layers: ParsedLayer[],
 	checks: ConfigChecks,
-): {merged: Record<string, unknown>; errors: string[]} {
+): {merged: Record<string, unknown>; errors: ConfigError[]} {
 	for (const {layer} of layers)
 		if (layer) renameDeprecatedInitializationCommand(layer);
 	const merged = mergeConfigLayers(layers.map(({layer}) => layer));
 	const errors = configErrors(merged, checks);
 	return {
 		merged,
-		errors:
-			errors.length > 0 ? labelErrorsByLayer(errors, layers, checks) : errors,
+		errors: errors.length > 0 ? withFiles(errors, layers, checks) : errors,
 	};
 }
 
@@ -811,20 +817,21 @@ function checkedMerge(
  * Name the file an error comes from: the one file whose absence from the
  * merge makes the error go away, when that file's value is also the one the
  * merged config holds at the error's key, or at the nearest key around it
- * when the key itself is missing (a jira tracker with no base_url). An error
- * that no single file explains, like a duplicate spread over two files, one
- * whose wording depends on another file (a keybinding's index), or one that
- * only goes away because a file holds what the key is checked against (the
- * profiles a default_profile names), keeps no file name. A single-file
- * config's errors are already about that file.
+ * when the key itself is missing (a jira tracker with no base_url). A value
+ * that is as wrong without the file that sets it, set wrong in two files or
+ * required, is that file's too. An error that no single file explains, like a
+ * duplicate spread over two files, one whose wording depends on another file
+ * (a keybinding's index), or one that only goes away because a file holds
+ * what the key is checked against (the profiles a default_profile names),
+ * names no file. A single-file config's errors are all about that file.
  */
-function labelErrorsByLayer(
-	errors: string[],
+function withFiles(
+	errors: ConfigError[],
 	layers: ParsedLayer[],
 	checks: ConfigChecks,
-): string[] {
-	const files = layers.filter(({layer}) => layer);
-	if (files.length < 2) return errors;
+): ConfigError[] {
+	if (layers.length < 2)
+		return errors.map(error => ({...error, file: layers[0]?.label}));
 	// configErrors fills in defaults, so each merge gets its own copies.
 	const mergeCopies = (without?: string) =>
 		mergeConfigLayers(
@@ -835,65 +842,68 @@ function labelErrorsByLayer(
 			),
 		);
 	const merged = mergeCopies();
-	const errorsWithout = files.map(({label}) => ({
+	const errorsWithout = layers.map(({label}) => ({
 		label,
-		errors: new Set(configErrors(mergeCopies(label), checks)),
+		errors: new Set(
+			configErrors(mergeCopies(label), checks).map(error =>
+				configErrorText(error),
+			),
+		),
 	}));
+	// Lists from more than one file are merged into one, so its indexes name no file's entries.
+	const keybindingsReindexed =
+		layers.filter(({layer}) => layer?.['keybindings'] !== undefined).length > 1;
 	return errors.map(error => {
-		const sources = errorsWithout.filter(({errors}) => !errors.has(error));
-		// The merged keybindings list is re-indexed, so its indexes name no file's entries.
-		if (sources.length !== 1 || error.startsWith('keybindings[')) return error;
-		const keys = keyPathIn(merged, error.split(': ', 1)[0]!);
+		const text = configErrorText(error);
+		const sources = errorsWithout.filter(({errors}) => !errors.has(text));
+		if (
+			sources.length > 1 ||
+			(keybindingsReindexed &&
+				error.path[0] === 'keybindings' &&
+				error.path.length > 1)
+		)
+			return error;
+		const keys = existingKeys(merged, error.path);
 		if (keys.length === 0) return error;
-		const winner = files.findLast(({layer}) => hasKeyPath(layer, keys));
-		return winner?.label === sources[0]!.label
-			? `${winner.label}: ${error}`
-			: error;
+		const winner = layers.findLast(({layer}) => hasKeyPath(layer, keys));
+		const isExplained =
+			sources.length === 1
+				? winner?.label === sources[0]!.label
+				: isSetWhole(merged, error.path);
+		return isExplained ? {...error, file: winner?.label} : error;
 	});
 }
 
-/**
- * The keys of `config` an error's path runs through, as far as they exist.
- * The path is written with '.' and [n], but names can hold either (an agent
- * profile called gpt-4.1), so each level takes its longest key that the rest
- * of the path starts with.
- */
-function keyPathIn(config: unknown, errorPath: string): string[] {
-	const keys: string[] = [];
+/** Whether `path` holds a value the last file to set it gave whole, not a map merged from several. */
+function isSetWhole(config: unknown, path: KeyPath): boolean {
+	const value = valueAt(config, path);
+	return (
+		value !== undefined &&
+		(value === null || typeof value !== 'object' || Array.isArray(value))
+	);
+}
+
+/** The start of `path` that `config` holds. */
+function existingKeys(config: unknown, path: KeyPath): KeyPath {
+	const missing = path.findIndex(
+		(_, index) => !hasKeyPath(config, path.slice(0, index + 1)),
+	);
+	return missing === -1 ? path : path.slice(0, missing);
+}
+
+function hasKeyPath(config: unknown, keys: KeyPath): boolean {
+	return valueAt(config, keys) !== undefined;
+}
+
+function valueAt(config: unknown, keys: KeyPath): unknown {
 	let node = config;
-	let rest = errorPath;
-	while (rest && node && typeof node === 'object') {
-		const key = leadingKey(node, rest);
-		if (key === undefined || !Object.hasOwn(node, key)) break;
-		keys.push(key);
-		rest = rest.slice(Array.isArray(node) ? `[${key}]`.length : key.length);
-		if (rest.startsWith('.')) rest = rest.slice(1);
-		node = (node as Record<string, unknown>)[key];
-	}
-
-	return keys;
-}
-
-function leadingKey(node: object, errorPath: string): string | undefined {
-	if (Array.isArray(node)) return /^\[(\d+)]/.exec(errorPath)?.[1];
-	return Object.keys(node)
-		.filter(
-			name =>
-				errorPath.startsWith(name) &&
-				['', '.', '['].includes(errorPath.charAt(name.length)),
-		)
-		.sort((a, b) => b.length - a.length)[0];
-}
-
-function hasKeyPath(value: unknown, keys: string[]): boolean {
-	let node = value;
 	for (const key of keys) {
 		if (!node || typeof node !== 'object' || !Object.hasOwn(node, key))
-			return false;
+			return undefined;
 		node = (node as Record<string, unknown>)[key];
 	}
 
-	return true;
+	return node;
 }
 
 /** The agent_profiles of raw layers, merged as the config merges them. */
@@ -914,7 +924,7 @@ export function mergedAgentProfiles(
 export type ConfigLoad =
 	| {kind: 'missing'}
 	| {kind: 'valid'; config: PappardelleConfig}
-	| {kind: 'invalid'; errors: string[]};
+	| {kind: 'invalid'; errors: ConfigError[]};
 
 export type ConfigPaths = {
 	homeConfigDir?: string;
@@ -947,7 +957,7 @@ export type ConfigLayerFile =
 			content: string;
 			layer: Record<string, unknown> | null;
 	  }
-	| {kind: 'invalid'; label: string; path: string; errors: string[]};
+	| {kind: 'invalid'; label: string; path: string; errors: ConfigError[]};
 
 /**
  * The config files, always home, project and local in that order, labeled
@@ -980,12 +990,7 @@ export async function readConfigLayers(
 					kind: 'invalid',
 					label,
 					path: filePath,
-					errors:
-						error instanceof ConfigValidationError
-							? error.errors
-							: [
-									`${label}: ${error instanceof Error ? error.message : String(error)}`,
-								],
+					errors: thrownConfigErrors(error, label),
 				};
 			}
 		}),
@@ -1007,12 +1012,14 @@ export function layerOf(file: ConfigLayerFile): Record<string, unknown> | null {
 }
 
 /** Why each invalid file was left out of the merge. */
-export function layerErrors(files: ConfigLayerFile[]): string[] {
+export function layerErrors(files: ConfigLayerFile[]): ConfigError[] {
 	return files.flatMap(file => (file.kind === 'invalid' ? file.errors : []));
 }
 
 export function parsedLayers(files: ConfigLayerFile[]): ParsedLayer[] {
-	return files.map(file => ({label: file.label, layer: layerOf(file)}));
+	return files
+		.filter(file => file.kind !== 'missing')
+		.map(file => ({label: file.label, layer: layerOf(file)}));
 }
 
 // ============================================================================

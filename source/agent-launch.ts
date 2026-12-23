@@ -43,6 +43,7 @@ import {
 	type PappardelleConfig,
 	type ResolvedAgentProfile,
 } from './config.ts';
+import type {ConfigError} from './config-errors.ts';
 import {
 	bindResumeArgs,
 	isAgyCommand,
@@ -134,7 +135,7 @@ export type SpaceLaunch =
 			companionCommand: string;
 	  }
 	| {kind: 'last-run-unreadable'; companionCommand: string}
-	| {kind: 'held-back'; errors: readonly string[]};
+	| {kind: 'held-back'; errors: readonly ConfigError[]};
 
 /** What the stores remember of a space's launches. */
 export type StoredLaunch = {

@@ -133,7 +133,7 @@ test('outside a repo a home file that does not parse, or has a wrong type, is in
 	const mistyped = await checkOutside('sous_chef:\n  enabled: "yes"\n');
 	expect(mistyped.code).toBe(1);
 	expect(mistyped.out).toContain(
-		'~/.pappardelle/.pappardelle.yml: sous_chef.enabled: must be a boolean',
+		'Invalid ~/.pappardelle/.pappardelle.yml configuration:\n  - sous_chef.enabled: must be a boolean',
 	);
 });
 
