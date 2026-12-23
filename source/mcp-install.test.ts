@@ -151,7 +151,6 @@ test.each([
 	},
 );
 
-// Codex 0.179.0's `mcp add` keeps only the command and args of a server.
 const codexAdds = (calls: Array<[string, string[]]>) =>
 	calls.filter(([binary, args]) => binary === 'codex' && args[0] === 'mcp');
 
@@ -193,27 +192,69 @@ test.each([
 	},
 );
 
-test('a server command that cannot be changed in place is left with a word on what to do', async () => {
-	const mine =
-		'[mcp_servers.pappardelle]\nurl = "http://localhost:1"\n[mcp_servers.pappardelle.tools.space_send]\napproval_mode = "prompt"\n';
-	const f = fixture({files: {[CODEX]: mine}});
-	expect(await installMcpServer(f.deps)).toBe(1);
-	expect(f.files.get(CODEX)).toBe(mine);
-	expect(
-		f.printed.some(
-			line =>
-				line.includes('by hand') &&
-				line.includes(CODEX) &&
-				line.includes('"/shim/pappardelle"'),
-		),
-	).toBe(true);
-});
+const PROMPTED =
+	'[mcp_servers.pappardelle.tools.space_send]\napproval_mode = "prompt"\n';
+
+test.each([
+	[
+		'a url',
+		`[mcp_servers.pappardelle]\nurl = "http://localhost:1"\n${PROMPTED}`,
+	],
+	[
+		'a comment in its args',
+		`[mcp_servers.pappardelle]\ncommand = "/old"\nargs = [\n"serve", # mine\n]\n${PROMPTED}`,
+	],
+	[
+		'a number only Codex can read',
+		`n = 9223372036854775807\n${REGISTERED}${PROMPTED}`,
+	],
+])(
+	'a Codex server with %s is left with a word on what to do',
+	async (_, mine) => {
+		const f = fixture({files: {[CODEX]: mine}});
+		expect(await installMcpServer(f.deps)).toBe(1);
+		expect(codexAdds(f.calls)).toStrictEqual([]);
+		expect(f.files.get(CODEX)).toBe(mine);
+		expect(
+			f.printed.some(
+				line =>
+					line.includes('by hand') &&
+					line.includes(CODEX) &&
+					line.includes('"/shim/pappardelle"'),
+			),
+		).toBe(true);
+	},
+);
 
 test('a default approval mode the user set is not overridden tool by tool', async () => {
 	const mine = `${REGISTERED}default_tools_approval_mode = "prompt"\n`;
 	const f = fixture({files: {[CODEX]: mine}});
 	expect(await installMcpServer(f.deps)).toBe(0);
 	expect(f.files.get(CODEX)).toBe(mine);
+});
+
+test('a Codex config that cannot be written is reported, and the rest still run', async () => {
+	const f = fixture({
+		files: {[CODEX]: `${REGISTERED}${PROMPTED}`.replace('/shim', '/old')},
+	});
+	const {writeFile} = f.deps;
+	f.deps.writeFile = async (file, content) => {
+		if (file === CODEX) throw new Error('EACCES');
+		await writeFile(file, content);
+	};
+
+	expect(await installMcpServer(f.deps)).toBe(1);
+	expect(f.printed.some(line => line.includes('EACCES'))).toBe(true);
+	expect(f.calls.map(([binary]) => binary)).toContain('pi');
+});
+
+test('a Codex that does not run is reported', async () => {
+	const f = fixture({
+		failing: ['codex'],
+		files: {[CODEX]: `${REGISTERED}${PROMPTED}`},
+	});
+	expect(await installMcpServer(f.deps)).toBe(1);
+	expect(f.files.get(CODEX)).toBe(`${REGISTERED}${PROMPTED}`);
 });
 
 test('settings left by a Codex that is gone are not touched', async () => {

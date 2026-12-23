@@ -1,8 +1,8 @@
 // `pappardelle mcp install`: registers `pappardelle mcp` with the agents that
 // can't load the Claude Code plugin, through each one's own `mcp add` so their
-// config files keep their comments and symlinks. Codex's drops the settings the
-// user gave the server, so a server that has any is changed in place. Claude
-// Code gets the server and its auto-approval from the plugin instead.
+// config files keep their comments and symlinks. A server Codex already has is
+// changed in place instead. Claude Code gets the server and its auto-approval
+// from the plugin instead.
 
 import {mkdir, writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
@@ -31,59 +31,53 @@ export type McpInstallDeps = {
 
 type Registration = 'registered' | 'not-installed' | 'failed';
 
-function addServer(
-	deps: McpInstallDeps,
-	binary: string,
-	args: string[],
-): Registration {
-	const result = deps.run(binary, args);
-	if (result.kind === 'not-found') return 'not-installed';
-	return succeeded(result) ? 'registered' : 'failed';
+function registrationOf(outcome: ProcessOutcome): Registration {
+	if (outcome.kind === 'not-found') return 'not-installed';
+	return succeeded(outcome) ? 'registered' : 'failed';
 }
 
 function codexConfigFile(deps: McpInstallDeps): string {
 	return path.join(deps.codexHome, 'config.toml');
 }
 
-/** Whether the server has settings that `codex mcp add` would drop. */
-function hasOwnSettings(config: string): boolean {
+/**
+ * Whether `codex mcp add` could drop something from `config`: Codex 0.179.0
+ * keeps only the command and args of a server it already has.
+ */
+function mcpAddLosesSettings(config: string): boolean {
 	try {
 		const {command, args, ...settings} = registeredServer(config) ?? {};
 		return Object.keys(settings).length > 0;
 	} catch {
-		// Codex can't read it either, so its `mcp add` fails and changes nothing.
-		return false;
+		// Codex reads some TOML that Bun doesn't, such as a 64-bit integer.
+		return config.includes(MCP_SERVER);
 	}
 }
 
-async function registerInCodex(deps: McpInstallDeps): Promise<Registration> {
+async function registerInCodex(
+	deps: McpInstallDeps,
+	add: () => Registration,
+): Promise<Registration> {
 	const file = codexConfigFile(deps);
 	const config = (await deps.readFile(file)) ?? '';
 	const args = ['mcp'];
-	if (!hasOwnSettings(config)) {
-		return addServer(deps, 'codex', [
-			'mcp',
-			'add',
-			MCP_SERVER,
-			'--',
-			deps.serverCommand,
-			...args,
-		]);
-	}
-
-	if (deps.run('codex', ['--version']).kind === 'not-found')
-		return 'not-installed';
-
 	const updated = withServerCommand(config, deps.serverCommand, args);
-	if (updated === undefined) {
+	if (updated === undefined && !mcpAddLosesSettings(config)) return add();
+
+	const codex = registrationOf(deps.run('codex', ['--version']));
+	if (codex !== 'registered') return codex;
+
+	try {
+		if (updated === undefined)
+			throw new Error('its entry is written in a way Pappardelle cannot edit');
+		if (updated !== config) await deps.writeFile(file, updated);
+		return 'registered';
+	} catch (error) {
 		deps.print(
-			`Could not change how Codex starts ${MCP_SERVER} and keep your settings for it; in ${file}, set its command to ${JSON.stringify(deps.serverCommand)} and its args to ${JSON.stringify(args)} by hand.`,
+			`Could not change how Codex starts ${MCP_SERVER} without losing your settings for it (${error instanceof Error ? error.message : String(error)}); in ${file}, set its command to ${JSON.stringify(deps.serverCommand)} and its args to ${JSON.stringify(args)} by hand.`,
 		);
 		return 'failed';
 	}
-
-	if (updated !== config) await deps.writeFile(file, updated);
-	return 'registered';
 }
 
 async function approveInCodex(deps: McpInstallDeps): Promise<void> {
@@ -141,7 +135,12 @@ async function approveInAgy(deps: McpInstallDeps): Promise<void> {
 
 type Agent = {
 	binary: string;
-	register: (deps: McpInstallDeps) => Registration | Promise<Registration>;
+	addArgs: (serverCommand: string) => string[];
+	/** Replaces a plain `mcp add`, which `add` runs. */
+	register?: (
+		deps: McpInstallDeps,
+		add: () => Registration,
+	) => Promise<Registration>;
 	approve?: (deps: McpInstallDeps) => Promise<void>;
 };
 
@@ -150,49 +149,41 @@ type Agent = {
 const AGENTS: Agent[] = [
 	{
 		binary: 'codex',
+		addArgs: command => ['mcp', 'add', MCP_SERVER, '--', command, 'mcp'],
 		register: registerInCodex,
 		approve: approveInCodex,
 	},
 	{
 		binary: 'opencode',
-		register: deps =>
-			addServer(deps, 'opencode', [
-				'mcp',
-				'add',
-				'--global',
-				MCP_SERVER,
-				'--',
-				deps.serverCommand,
-				'mcp',
-			]),
+		addArgs: command => [
+			'mcp',
+			'add',
+			'--global',
+			MCP_SERVER,
+			'--',
+			command,
+			'mcp',
+		],
 	},
 	{
 		binary: 'agy',
-		register: deps =>
-			addServer(deps, 'agy', [
-				'mcp',
-				'add',
-				MCP_SERVER,
-				deps.serverCommand,
-				'mcp',
-			]),
+		addArgs: command => ['mcp', 'add', MCP_SERVER, command, 'mcp'],
 		approve: approveInAgy,
 	},
 	{
 		binary: 'pi',
 		// Pi's default, codemode, hides tools from the model until a script looks
 		// them up, and an agent can't be proactive with tools it hasn't seen.
-		register: deps =>
-			addServer(deps, 'pi', [
-				'mcp',
-				'add',
-				MCP_SERVER,
-				'--exposure',
-				'direct',
-				'--',
-				deps.serverCommand,
-				'mcp',
-			]),
+		addArgs: command => [
+			'mcp',
+			'add',
+			MCP_SERVER,
+			'--exposure',
+			'direct',
+			'--',
+			command,
+			'mcp',
+		],
 	},
 ];
 
@@ -200,7 +191,9 @@ const AGENTS: Agent[] = [
 export async function installMcpServer(deps: McpInstallDeps): Promise<number> {
 	let status = 0;
 	for (const agent of AGENTS) {
-		const registration = await agent.register(deps);
+		const add = () =>
+			registrationOf(deps.run(agent.binary, agent.addArgs(deps.serverCommand)));
+		const registration = (await agent.register?.(deps, add)) ?? add();
 		if (registration === 'not-installed') continue;
 		if (registration === 'failed') {
 			deps.print(

@@ -29,20 +29,27 @@ export function registeredServer(config: string): RegisteredServer | undefined {
 	return parsed.mcp_servers?.[MCP_SERVER];
 }
 
-// A string on one line, or an array without a `]` in its strings.
-const TOML_VALUE = String.raw`"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\[[^\]]*\]`;
+// A string on one line, or an array with no comment, and no `]` or `#` in its
+// strings.
+const TOML_VALUE = String.raw`"(?:[^"\\\n]|\\.)*"|'[^'\n]*'|\[[^\]#]*\]`;
 
 /**
  * `config` with one value of the registered server changed and the rest of the
- * text as it was, or undefined when the value isn't written in a way this can
- * change.
+ * text as it was, or undefined when there is no such server or the value isn't
+ * written in a way this can change.
  */
 function withServerValue(
 	config: string,
 	key: 'command' | 'args',
 	value: string | string[],
 ): string | undefined {
-	const wanted = Bun.TOML.parse(config) as CodexConfig;
+	let wanted: CodexConfig;
+	try {
+		wanted = Bun.TOML.parse(config) as CodexConfig;
+	} catch {
+		return undefined;
+	}
+
 	const server = wanted.mcp_servers?.[MCP_SERVER];
 	if (!server) return undefined;
 	if (isDeepStrictEqual(server[key], value)) return config;
