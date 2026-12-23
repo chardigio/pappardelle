@@ -32,8 +32,9 @@ import {wakeLockPath} from './tui-marker.ts';
 import {recordIdentities, testState} from '../test/helpers/state.ts';
 import {exited} from '../test/helpers/process-outcome.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {isAlive} from '../test/helpers/processes.ts';
+import {isAlive, stopPids} from '../test/helpers/processes.ts';
 import {sendHookEvent, serveTestDaemon} from '../test/helpers/status-daemon.ts';
+import {rejectionOf} from '../test/helpers/thrown.ts';
 import {until} from '../test/helpers/wait.ts';
 
 const projectRoot = path.resolve(import.meta.dirname, '..');
@@ -342,12 +343,15 @@ test('CLI --wait begun before any status daemon runs succeeds once one starts an
 	expect(code, stderr).toBe(0);
 });
 
-test("space_open over MCP keeps idow's output off the protocol channel", async () => {
-	const f = await fixture();
+/** A client of the fixture's own MCP server. */
+async function mcpClient(
+	f: Awaited<ReturnType<typeof fixture>>,
+	overrides: NodeJS.ProcessEnv,
+): Promise<Client> {
 	const client = new Client({name: 'test', version: '1'});
 	// This suite may itself run inside a space.
 	const env = Object.fromEntries(
-		Object.entries(f.env).filter(
+		Object.entries({...f.env, ...overrides}).filter(
 			(entry): entry is [string, string] =>
 				entry[1] !== undefined && entry[0] !== 'PAPPARDELLE_SPACE',
 		),
@@ -357,11 +361,17 @@ test("space_open over MCP keeps idow's output off the protocol channel", async (
 			command: f.cli[0]!,
 			args: [...f.cli.slice(1), 'mcp'],
 			cwd: f.repo,
-			env: {...env, IDOW_TEST_BYTES: '200000'},
+			env,
 			stderr: 'ignore',
 		}),
 	);
 	teardown(async () => client.close());
+	return client;
+}
+
+test("space_open over MCP keeps idow's output off the protocol channel", async () => {
+	const f = await fixture();
+	const client = await mcpClient(f, {IDOW_TEST_BYTES: '200000'});
 
 	const result = await client.callTool({
 		name: 'space_open',
@@ -1191,6 +1201,69 @@ test('CLI takes a Linear URL wherever it takes an issue key: to resume a worktre
 	expect(child.code).toBe(1);
 	expect(child.stderr).toMatch(/STE-1 is not open/);
 });
+
+/** A `bd` that never answers, its work done by a child of its own as the npm package's is. */
+function stubHungBd(f: Awaited<ReturnType<typeof fixture>>) {
+	const pidFile = path.join(f.root, 'bd.pids');
+	const env = stubCommand(
+		f,
+		'bd',
+		`#!/bin/sh
+sleep 300 &
+echo "$$ $!" > '${pidFile}.new'
+mv '${pidFile}.new' '${pidFile}'
+wait
+`,
+	);
+	const started = async () => {
+		await until(() => fs.existsSync(pidFile), {
+			what: 'the hung bd',
+			timeoutMs: 20_000,
+		});
+		const pids = fs.readFileSync(pidFile, 'utf8').trim().split(' ').map(Number);
+		teardown(async () => stopPids(pids, 0));
+		return pids;
+	};
+	return {env, started};
+}
+
+test('CLI signalled while a tracker CLI hangs takes it along and starts nothing', async () => {
+	const f = await withSousChef('beads');
+	const bd = stubHungBd(f);
+	const child = f.start(['ste-a1b2'], bd.env);
+	child.stdin.end();
+	child.stdout.resume();
+	child.stderr.resume();
+	const closed = once(child, 'close');
+	const pids = await bd.started();
+	child.kill('SIGTERM');
+	expect(await closed).toStrictEqual([null, 'SIGTERM']);
+	await until(() => !pids.some(pid => isAlive(pid)), {
+		what: 'the hung bd to end',
+	});
+	expect(fs.existsSync(f.record)).toBe(false);
+}, 30_000);
+
+test('a cancelled space_open takes a hung tracker CLI along', async () => {
+	const f = await withSousChef('beads');
+	const bd = stubHungBd(f);
+	const client = await mcpClient(f, bd.env);
+	const cancel = new AbortController();
+	const call = rejectionOf(
+		client.callTool(
+			{name: 'space_open', arguments: {input: 'ste-a1b2'}},
+			undefined,
+			{signal: cancel.signal},
+		),
+	);
+	const pids = await bd.started();
+	cancel.abort();
+	await call;
+	await until(() => !pids.some(pid => isAlive(pid)), {
+		what: 'the hung bd to end',
+	});
+	expect(fs.existsSync(f.record)).toBe(false);
+}, 30_000);
 
 test('CLI says it is reading the tracker while the tracker has not answered, and only when it asks', async () => {
 	const f = await withSousChef('beads');
