@@ -406,6 +406,7 @@ export function defaultPluginInstallDeps(
 			}
 		},
 		async writeFile(file, content) {
+			await mkdir(path.dirname(file), {recursive: true});
 			await writeFile(file, content);
 		},
 		async exists(file) {
