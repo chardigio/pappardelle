@@ -173,7 +173,7 @@ export function rexRuntime(deps: {
 				signal,
 				statusFilter,
 				resume,
-				// Only the daemon's report carries the launch wrapper's exit mark.
+				// Only the daemon's report says that the agent ended.
 				backAtShell: async ({block, process}) =>
 					!agentRuns(
 						agentFactsOf(
