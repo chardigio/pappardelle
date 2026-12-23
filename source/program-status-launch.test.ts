@@ -13,7 +13,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {expect} from 'bun:test';
 import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
-import {isAlive, stopProcessesNaming} from '../test/helpers/processes.ts';
+import {stopProcessesNaming} from '../test/helpers/processes.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
@@ -21,6 +21,7 @@ import {
 	subscribeRaw,
 	type RawConnection,
 } from '../test/helpers/status-daemon.ts';
+import {isPidAlive} from './file-lock.ts';
 import {shellQuoteStatus} from './program-status-monitor.ts';
 
 const project = path.resolve(import.meta.dirname, '..');
@@ -96,7 +97,7 @@ function fixture(python: boolean, staleNode = false) {
 		// kill-server returns before pane processes exit, and an exiting pane can
 		// still write under the directory while it is being removed.
 		const deadline = Date.now() + 5000;
-		while (panePids.some(pid => isAlive(pid)) && Date.now() < deadline) {
+		while (panePids.some(pid => isPidAlive(pid)) && Date.now() < deadline) {
 			await delay(50);
 		}
 

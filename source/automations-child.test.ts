@@ -1,7 +1,7 @@
 import {expect, test} from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until, untilValue} from '../test/helpers/wait.ts';
@@ -13,6 +13,7 @@ import {
 } from './automations-child.ts';
 import type {ScriptSpec} from './automation-runner.ts';
 import type {PappardelleConfig} from './config.ts';
+import {isPidAlive} from './file-lock.ts';
 import type {PidLock} from './tui-marker.ts';
 
 test('a long-lived script sends its lines, and stopping it ends what it started too, even what ignores SIGTERM', async () => {
@@ -52,7 +53,7 @@ test('a long-lived script sends its lines, and stopping it ends what it started 
 	const outcome = await run.ended;
 	expect(outcome.kind).toBe('signaled');
 	expect(ended).toHaveLength(1);
-	await until(() => !isAlive(grandchild), {what: 'the grandchild to end'});
+	await until(() => !isPidAlive(grandchild), {what: 'the grandchild to end'});
 });
 
 test('stopping a long-lived script lets go of output something outside its group still holds', async () => {
@@ -91,7 +92,7 @@ child.unref();
 	teardown(async () => stopPids([escaped], 0));
 	await run.stop();
 	await run.ended;
-	expect(isAlive(escaped)).toBe(true);
+	expect(isPidAlive(escaped)).toBe(true);
 });
 
 function childDeps(
@@ -291,8 +292,8 @@ test('a child that takes over ends the script groups a killed one left, and only
 
 	await takeOverScriptGroups(file);
 	expect([...(await runningAutomations(file))]).toEqual([]);
-	await until(() => !isAlive(left.pid) && !isAlive(grandchild), {
+	await until(() => !isPidAlive(left.pid) && !isPidAlive(grandchild), {
 		what: 'the left group to end',
 	});
-	expect(isAlive(reused.pid)).toBe(true);
+	expect(isPidAlive(reused.pid)).toBe(true);
 });

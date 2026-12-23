@@ -24,6 +24,7 @@
 // the window does not adopt them into a tab behind the person's back) shown in
 // those panes.
 
+import {isRecord} from '../is-record.ts';
 import type {Geometry} from '../layout-plan.ts';
 import {
 	answerField,
@@ -253,10 +254,6 @@ export type AppNode =
 			children: AppNode[];
 	  }
 	| {kind: 'other'; id: string; weight: number};
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function parseNode(raw: unknown): AppNode | null {
 	if (!isRecord(raw) || typeof raw['id'] !== 'string') return null;

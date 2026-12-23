@@ -1,10 +1,11 @@
 import {expect, test} from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
-import {isAlive, stopPids} from '../test/helpers/processes.ts';
+import {stopPids} from '../test/helpers/processes.ts';
 import {teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {until} from '../test/helpers/wait.ts';
+import {isPidAlive} from './file-lock.ts';
 import {automationStateDir, RAN_MARKER} from './partner-agents.ts';
 import type {AutomationConfig} from './partner-automations.ts';
 import {dryRunAutomation} from './partner-dry-run.ts';
@@ -114,7 +115,7 @@ test('a dry run of a long-lived automation prints each line until it is stopped,
 	teardown(async () => stopPids([child], 0));
 	h.stop();
 	expect(await running).toBe(0);
-	await until(() => !isAlive(child), {what: 'the script to end'});
+	await until(() => !isPidAlive(child), {what: 'the script to end'});
 });
 
 test('a dry run of a long-lived automation ends by itself when its time is up', async () => {
