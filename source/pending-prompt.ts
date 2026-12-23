@@ -6,6 +6,7 @@
 import path from 'node:path';
 import type {PromptLookup, ShownPrompt} from './agent-prompts.ts';
 import {
+	FILE_QUESTION,
 	onReviewStep,
 	type PermissionPrompt,
 	type QuestionDialog,
@@ -67,8 +68,6 @@ export const flat = (text: string) => text.replaceAll(/\s+/g, ' ').trim();
 
 const FILE_HEADER =
 	/^(?:Edit|Create|Write|Overwrite|Read) file$|^Edit notebook$|^File access$/;
-// What a file prompt asks when its header is off the screen.
-const FILE_QUESTION = /^Do you want to (?:create|make this edit to|overwrite) /;
 // agy's mark for the lines it folds out of a tall command.
 const AGY_HIDDEN_LINES = /^⋯ \(\d+ lines? hidden\)$/;
 
@@ -92,6 +91,7 @@ export function screenAction(permission: PermissionPrompt): ApprovalAction {
 			files: [permission.filePath],
 			reading: permission.tool === 'Read file',
 		};
+	// A tall file prompt's header is off the screen, its question on it.
 	if (
 		FILE_HEADER.test(permission.tool) ||
 		(!permission.tool && FILE_QUESTION.test(permission.question))

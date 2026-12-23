@@ -2260,3 +2260,144 @@ test("an agent's own `Ready to code?` in scrollback doesn't hide an older Claude
 	);
 	expect(parsed.permission?.kind).toBe('plan_approval');
 });
+
+test('a menu in the transcript that reads like a permission prompt is not one', () => {
+	expect(screen('claude-357-reply-menu-draft')).toMatchObject({
+		permission: null,
+		composer: 'keep my draft',
+	});
+	expect(screen('claude-357-sent-menu')).toMatchObject({
+		permission: null,
+		composer: '',
+	});
+	expect(screen('claude-357-reply-menu-model-picker').permission).toBe(null);
+});
+
+test("a menu the chef is typing is not a permission prompt when a short pane ends at the input box's rule", () => {
+	expect(screen('claude-357-draft-menu-short').permission).toBe(null);
+});
+
+test('a menu in the transcript of Codex or OpenCode is not a permission prompt', () => {
+	const menu = ['  Would you like to continue?', '', '  1. Yes', '  2. No', ''];
+	const codex = [...menu, '› keep my draft', '', '  gpt-6 · ~/x'].join('\n');
+	expect(parseAgentScreen(codex, NOW, {styled: true})).toMatchObject({
+		permission: null,
+		composer: 'keep my draft',
+	});
+	const opencode = `${menu.join('\n')}\n${agentScreenFixture('opencode-idle')}`;
+	expect(parseAgentScreen(opencode, NOW, {styled: true})).toMatchObject({
+		permission: null,
+		composer: '',
+	});
+});
+
+test("a permission prompt over a named session's rule is read, down to a pane that leaves the rule a few dashes", () => {
+	for (const name of [
+		'claude-357-permission-named-26',
+		'claude-357-permission-named-24',
+	])
+		expect(screen(name).permission, name).toMatchObject({
+			tool: 'Bash command',
+			command: 'touch x.txt',
+			question: 'Do you want to proceed?',
+		});
+});
+
+test('a Codex approval worded unlike its command and patch prompts is still a permission', () => {
+	const {permission} = parseAgentScreen(
+		[
+			'• Working on it',
+			'',
+			'  Would you like to grant these permissions?',
+			'',
+			'› 1. Yes, just this once (y)',
+			'  2. No, and tell Codex what to do differently (esc)',
+			'',
+			'  Press enter to confirm or esc to cancel',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	);
+	expect(permission?.question).toBe(
+		'Would you like to grant these permissions?',
+	);
+});
+
+test('a Yes with a note after it approves only this call, and an open note is told apart from one the cursor left', () => {
+	const read = (name: string) => {
+		const {options, noteOpen} = screen(name).permission!;
+		return {first: options[0], noteOpen};
+	};
+
+	expect(read('claude-357-amend-yes-empty')).toMatchObject({
+		first: {
+			label: 'Yes, and tell Claude what to do next',
+			kind: 'approve_once',
+		},
+		noteOpen: true,
+	});
+	expect(read('claude-357-amend-yes')).toMatchObject({
+		first: {label: 'Yes, amend note', kind: 'approve_once'},
+		noteOpen: true,
+	});
+	expect(read('claude-357-amend-yes-left')).toMatchObject({
+		first: {label: 'Yes, amend note', kind: 'approve_once'},
+		noteOpen: undefined,
+	});
+	expect(screen('claude-357-amend-no').permission).toMatchObject({
+		noteOpen: true,
+		options: [{}, {}, {}, {label: 'No, use bun instead', kind: 'deny'}],
+	});
+});
+
+test('an empty note is read in a pane too narrow for the space or comma before it', () => {
+	for (const name of ['34', '23']) {
+		const {permission} = screen(`claude-357-amend-yes-empty-${name}`);
+		expect(permission?.noteOpen, name).toBe(true);
+		expect(permission?.options[0]?.kind, name).toBe('approve_once');
+	}
+
+	expect(screen('claude-357-amend-no-empty-34').permission?.noteOpen).toBe(
+		true,
+	);
+});
+
+test('a note on a file prompt is read where a narrow pane wraps the file name', () => {
+	for (const name of [
+		'claude-357-amend-create-23',
+		'claude-357-amend-create-22',
+	]) {
+		const {permission} = screen(name);
+		expect(permission?.tool, name).toBe('Create file');
+		expect(permission?.noteOpen, name).toBe(true);
+		expect(permission?.options[0], name).toMatchObject({
+			label: 'Yes, amend note',
+			kind: 'approve_once',
+		});
+	}
+});
+
+test("a row Claude words like a note is not one: Fetch's No takes a digit, and a plugin's Yes installs it", () => {
+	const onNo = agentScreenFixture('claude-357-permission-fetch')
+		.replace('❯', ' ')
+		.replace(/ {3}(?=\S*3\. )/, ' ❯ ');
+	const fetch = parseAgentScreen(onNo, NOW, {styled: true}).permission;
+	expect(fetch?.options[2]?.selected).toBe(true);
+	expect(fetch?.noteOpen).toBeUndefined();
+
+	const plugin = parseAgentScreen(
+		[
+			'────────',
+			' Plugin recommendation',
+			'',
+			' Would you like to install it?',
+			' ❯ 1. Yes, install kotlin-lsp',
+			'   2. No',
+			'',
+			' Esc to cancel',
+		].join('\n'),
+		NOW,
+		{styled: true},
+	).permission;
+	expect(plugin?.options[0]?.kind).toBe('approve_always');
+});
