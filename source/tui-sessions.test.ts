@@ -460,7 +460,7 @@ async function quit(
 		repo: 'app',
 		closeLayout: deps,
 		relaunch: deps,
-		railPid: () => undefined,
+		railPid: undefined,
 		socket: null,
 	}).close();
 }

@@ -1,15 +1,16 @@
 import {execFile} from 'node:child_process';
+import {chmodSync, mkdirSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
-import {INPUTS} from '../test/helpers/host-contract.ts';
+import {INPUTS, readySession} from '../test/helpers/host-contract.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {rebuildLayout, type AsyncTmuxRunner, tmuxViewer} from './tmux.ts';
-import {tmuxLayoutSession} from './tmux-host.ts';
+import {tmuxLayoutHost, tmuxLayoutSession} from './tmux-host.ts';
 import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 import {runProcess} from './subprocess.ts';
 
@@ -65,7 +66,7 @@ async function wideSession() {
 			print: () => unreachable('the rail is not rerun'),
 			waitForKey: () => unreachable('the rail is not rerun'),
 		},
-		railPid: () => undefined,
+		railPid: undefined,
 		socket: null,
 		run: tmuxRun,
 	});
@@ -130,5 +131,61 @@ tmuxTest(
 			kind: 'reconciled',
 			companionColumns: 138,
 		});
+	},
+);
+
+tmuxTest(
+	"a TUI hung up by a restart leaves its replacement's panes alone, however slowly tmux named its own pid",
+	async () => {
+		const dir = tempDir('tmux-host-');
+		const outer = path.join(dir, 'outer');
+		const state = await testTmuxState({innerSocket: path.join(dir, 'inner')});
+		const bin = path.join(dir, 'bin');
+		mkdirSync(bin);
+		writeFileSync(
+			path.join(bin, 'tmux'),
+			`#!/bin/sh
+for arg do
+	case "$arg" in
+	-C) exit 1 ;;
+	'#{pane_pid}') sleep 0.5 ;;
+	esac
+done
+exec '${Bun.which('tmux')}' "$@"
+`,
+		);
+		chmodSync(path.join(bin, 'tmux'), 0o755);
+		const tmux = tmuxOn(outer);
+		teardown(() => tmuxOn(state.spaces.innerSocket)('kill-server'));
+		teardown(() => tmux('kill-server'));
+		tmux('new-session', '-d', '-s', 'fixture', '-x', '200', '-y', '50');
+		const rail = tmux('display-message', '-p', '#{pane_id}').stdout.trim();
+		setTestEnv('PATH', `${bin}:${process.env['PATH']}`);
+		setTestEnv('TMUX', `${outer},0,0`);
+		setTestEnv('TMUX_PANE', rail);
+		const session = await readySession(
+			tmuxLayoutHost({
+				spaces: state.spaces,
+				place: {
+					socket: outer,
+					pane: rail,
+					tmpdir: null,
+					onDefault: false,
+					onInner: false,
+				},
+				tuiMarker: {read: () => null},
+				repo: state.repo,
+			}),
+		);
+		const panes = () =>
+			tmux('list-panes', '-t', 'fixture:', '-F', '#{pane_id}').stdout;
+		const laidOut = panes();
+		tmux('respawn-pane', '-k', '-t', rail, 'sleep 600');
+		// Long enough for a lookup still under way to be answered.
+		await Bun.sleep(700);
+
+		await session.close();
+		expect(laidOut.trim().split('\n')).toHaveLength(3);
+		expect(panes()).toBe(laidOut);
 	},
 );

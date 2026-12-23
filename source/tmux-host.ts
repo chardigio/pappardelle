@@ -102,8 +102,8 @@ export type TmuxSessionDeps = {
 	closeLayout: CloseLayoutDeps;
 	/** What a rerun after an install needs besides closing the layout. */
 	relaunch: Omit<RestartOwnTuiDeps, keyof CloseLayoutDeps>;
-	/** The rail process's pid as its pane started it, once read. */
-	railPid: () => string | undefined;
+	/** The pid the rail's pane started, or undefined when tmux did not say. */
+	railPid: string | undefined;
 	/** The user's tmux server the rail's window is on. */
 	socket: string | null;
 	run?: AsyncTmuxRunner;
@@ -219,7 +219,12 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 			// The viewer frames start with the layout, and their command line
 			// says whether the terminal reads image files.
 			await prepareCompanionGraphics(viewer);
-			const layout = await setupPappardellLayout(viewer, inputs);
+			// Known before the layout is handed out: read later, it could be the
+			// pid of a restart's TUI in the same pane.
+			const [layout, railPid] = await Promise.all([
+				setupPappardellLayout(viewer, inputs),
+				place.pane ? panePid(place.pane) : undefined,
+			]);
 			void removeStaleParking();
 			if (!layout) {
 				return {
@@ -228,10 +233,6 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 				};
 			}
 
-			let railPid: string | undefined;
-			void panePid(layout.listPaneId).then(pid => {
-				railPid = pid;
-			});
 			return {
 				kind: 'ready',
 				layout: tmuxLayoutSession(layout, {
@@ -255,7 +256,7 @@ export function tmuxLayoutHost(deps: TmuxHostDeps): LayoutHost {
 						},
 						waitForKey,
 					},
-					railPid: () => railPid,
+					railPid,
 					socket: place.socket,
 				}),
 			};
@@ -299,12 +300,15 @@ export function tmuxLayoutSession(
 		shownKey === null || width === null ? null : {key: shownKey, width};
 
 	const close = async () => {
-		const pid = deps.railPid();
 		// `pappardelle restart` reruns the TUI in this pane: closing the layout
 		// would kill the session its replacement just started in.
 		if (
-			pid &&
-			paneRespawned(layout.listPaneId, pid, deps.closeLayout.layoutTmux)
+			deps.railPid &&
+			paneRespawned(
+				layout.listPaneId,
+				deps.railPid,
+				deps.closeLayout.layoutTmux,
+			)
 		)
 			return {kind: 'done'} as const;
 		closeTuiLayout(deps.repo, layout, deps.closeLayout);
