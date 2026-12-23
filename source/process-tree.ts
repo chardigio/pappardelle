@@ -2,7 +2,7 @@
 // macOS: `ps` for the tree and `/proc` or `lsof` for a working directory.
 
 import {dlopen, FFIType} from 'bun:ffi';
-import {readFile, readlink} from 'node:fs/promises';
+import {readlink} from 'node:fs/promises';
 import path from 'node:path';
 import {createLogger} from './logger.ts';
 import {
@@ -159,7 +159,7 @@ export async function terminalFront(
 ): Promise<TerminalFront | undefined> {
 	if (process.platform === 'linux') {
 		try {
-			const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+			const stat = await Bun.file(`/proc/${pid}/stat`).text();
 			// The name, in parentheses, may hold spaces and parentheses. After it:
 			// state, ppid, pgrp, session, tty_nr, tpgid.
 			const nameEnd = stat.lastIndexOf(')');
