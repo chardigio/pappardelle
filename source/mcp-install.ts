@@ -86,7 +86,13 @@ async function approveInCodex(deps: McpInstallDeps): Promise<void> {
 	try {
 		const server = registeredServer(config);
 		// The user chose what happens to a tool they didn't name.
-		if (server?.default_tools_approval_mode !== undefined) return;
+		if (server?.default_tools_approval_mode !== undefined) {
+			deps.print(
+				`Left ${MCP_SERVER}'s tool approvals in ${file} alone, since you set its default_tools_approval_mode.`,
+			);
+			return;
+		}
+
 		const approved = new Set(Object.keys(server?.tools ?? {}));
 		// A second header for the same table makes Codex reject the file.
 		for (const tool of AUTO_APPROVED_TOOLS) {

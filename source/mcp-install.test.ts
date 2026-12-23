@@ -231,6 +231,12 @@ test('a default approval mode the user set is not overridden tool by tool', asyn
 	const f = fixture({files: {[CODEX]: mine}});
 	expect(await installMcpServer(f.deps)).toBe(0);
 	expect(f.files.get(CODEX)).toBe(mine);
+	expect(
+		f.printed.some(
+			line =>
+				line.includes('default_tools_approval_mode') && line.includes(CODEX),
+		),
+	).toBe(true);
 });
 
 test('a Codex config that cannot be written is reported, and the rest still run', async () => {
