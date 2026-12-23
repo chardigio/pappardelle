@@ -3054,7 +3054,13 @@ export default function App({
 					// can name a shell that has since started the agent.
 					return backend.runtime.agents(repoName);
 				},
-				closeSessions: async key => partnerSessions.current.close(key),
+				async closeSessions(key) {
+					const closed = await partnerSessions.current.close(key);
+					// The close took the row off screen, and what it left up shows again.
+					if (closed.kind !== 'killed' && selectedSpaceNameRef.current === key)
+						setAttachmentRevision(revision => revision + 1);
+					return closed;
+				},
 				async startSessions(key, options) {
 					// The selected row starts as it is shown; starting it here as well
 					// would race that start for the same tmux session. A relaunch ends

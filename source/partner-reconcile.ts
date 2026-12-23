@@ -40,13 +40,13 @@ export const LAUNCH_MS = 30_000;
  */
 export type PartnerReconcileOutcome = 'settled' | 'retry';
 
-type AgentState =
+type PartnerRunState =
 	| {kind: 'up'}
 	/** With when its terminal was made, null when it has none. */
 	| {kind: 'down'; startedAtMs: number | null}
 	| Unavailable;
 
-function agentState(listing: AgentListing, name: string): AgentState {
+function partnerRunState(listing: AgentListing, name: string): PartnerRunState {
 	if (listing.kind === 'unavailable') return listing;
 	const facts = listing.facts.get(name);
 	// A shell in front means the agent is gone, mark or no mark.
@@ -69,8 +69,9 @@ export function closedLine(name: string): string {
 
 export class PartnerReconciler {
 	private config: PappardelleConfig | null;
-	/** Partners out of `agents:` that are still up: for their children, or because closing them failed. */
 	private held = new Set<string>();
+	/** Partners whose close failed, maybe after it had ended their agent. */
+	private readonly unclosed = new Set<string>();
 	/** The config a partner still runs on, while a later one is not applied to it. */
 	private readonly behind = new Map<string, PappardelleConfig>();
 	/** Why a partner could not be read or closed, so a retry says it once. */
@@ -89,10 +90,10 @@ export class PartnerReconciler {
 	 * Close the partners taken out of `agents:` once no child holds them,
 	 * start the launched ones added to it, restart the running ones whose
 	 * launch changed, start a running one fresh whose first prompt changed
-	 * (a stopped one starts fresh when next started), and say
-	 * when one is held. A partner that can't be read or closed is left for
-	 * the next call.
-	 * Calls run one after another, each against the config the last one left.
+	 * (a stopped one starts fresh when next started), and say when one is
+	 * held. A partner that can't be read or closed is left for the next call.
+	 * Calls run one after another, each comparing a partner with the config
+	 * last applied to it.
 	 */
 	async reconcile(
 		config: PappardelleConfig | null,
@@ -113,7 +114,7 @@ export class PartnerReconciler {
 			if (!agent || agent.attach || this.held.has(name)) return;
 			if (
 				why === 'no-session' &&
-				agentState(await this.deps.agents(), name).kind === 'up'
+				partnerRunState(await this.deps.agents(), name).kind === 'up'
 			)
 				return;
 			log.info(`Starting partner ${name} for its automations: ${why}`);
@@ -137,29 +138,43 @@ export class PartnerReconciler {
 	/**
 	 * Whether a changed launch restarts the partner. One started a moment ago,
 	 * by anyone, counts as up: until its agent is, it has no terminal, or one
-	 * with a shell in front, as a stopped partner does.
+	 * with a shell in front, as a stopped partner does. So does one that was up
+	 * when its close failed.
 	 */
-	private async launchState(name: string): Promise<AgentState> {
-		if (this.launching(this.startedAt.get(name))) return {kind: 'up'};
-		const state = agentState(await this.deps.agents(), name);
+	private async launchState(name: string): Promise<PartnerRunState> {
+		if (this.unclosed.has(name) || this.launching(this.startedAt.get(name)))
+			return {kind: 'up'};
+		const state = partnerRunState(await this.deps.agents(), name);
 		return state.kind === 'down' && this.launching(state.startedAtMs)
 			? {kind: 'up'}
 			: state;
 	}
 
 	private failed(name: string, line: string): void {
-		if (this.failures.get(name) === line) return;
+		const said = this.failures.get(name);
+		if (said === line) return;
+		if (said !== undefined) this.deps.dismiss(said);
 		this.failures.set(name, line);
 		log.warn(line);
+	}
+
+	/** Takes back what was kept and said about a partner that could not be read or closed. */
+	private recovered(name: string): void {
+		this.unclosed.delete(name);
+		const line = this.failures.get(name);
+		if (line === undefined) return;
+		this.failures.delete(name);
+		this.deps.dismiss(line);
 	}
 
 	private async close(name: string): Promise<boolean> {
 		const closed = await this.deps.closeSessions(name);
 		if (closed.kind === 'killed') {
-			this.failures.delete(name);
+			this.recovered(name);
 			return true;
 		}
 
+		this.unclosed.add(name);
 		this.failed(name, `Could not close partner ${name}: ${closed.reason}`);
 		return false;
 	}
@@ -182,9 +197,11 @@ export class PartnerReconciler {
 		const configured = new Set(Object.keys(next?.agents ?? {}));
 		const held = new Set(heldPartners(next, stations));
 		const gone = new Set(
-			[...Object.keys(previous?.agents ?? {}), ...this.held].filter(
-				name => !configured.has(name) && !held.has(name),
-			),
+			[
+				...Object.keys(previous?.agents ?? {}),
+				...this.held,
+				...this.unclosed,
+			].filter(name => !configured.has(name) && !held.has(name)),
 		);
 		// The start of a child that fails never opened a space, so no watch
 		// hears it end.
@@ -194,7 +211,7 @@ export class PartnerReconciler {
 		for (const name of held)
 			if (!this.held.has(name)) this.deps.raise(heldLine(name));
 		const wasHeld = this.held;
-		this.held = new Set([...held, ...gone]);
+		this.held = held;
 		for (const name of wasHeld)
 			if (configured.has(name)) this.deps.dismiss(heldLine(name));
 		for (const name of configured)
@@ -202,12 +219,12 @@ export class PartnerReconciler {
 
 		for (const name of gone) {
 			log.info(`Closing partner ${name}: it is no longer in agents:`);
-			if (!(await this.close(name))) continue;
-			this.held.delete(name);
-			if (wasHeld.has(name)) {
+			const closed = await this.close(name);
+			if (!wasHeld.has(name)) continue;
+			if (closed) {
 				this.deps.dismiss(heldLine(name));
 				this.deps.raise(closedLine(name));
-			}
+			} else held.add(name);
 		}
 
 		for (const name of this.behind.keys())
@@ -219,11 +236,11 @@ export class PartnerReconciler {
 			for (const name of configured)
 				if (await this.apply(name, this.behind.get(name)!, next)) {
 					this.behind.delete(name);
-					this.failures.delete(name);
+					this.recovered(name);
 				}
 		}
 
-		return childStarting || this.held.size > held.size || this.behind.size > 0
+		return childStarting || this.unclosed.size > 0 || this.behind.size > 0
 			? 'retry'
 			: 'settled';
 	}
@@ -254,21 +271,23 @@ export class PartnerReconciler {
 
 		// An attach partner's viewer follows its target whether or not that
 		// session is up yet.
-		const state: AgentState = attach
+		const state: PartnerRunState = attach
 			? {kind: 'up'}
 			: await this.launchState(name);
+		const up = state.kind === 'up';
+		let done = !up || (await this.close(name));
 		if (state.kind === 'unavailable') {
+			done = false;
 			this.failed(
 				name,
 				`Could not tell whether partner ${name} runs, so its edit waits: ${state.reason}`,
 			);
-			return false;
 		}
 
-		const up = state.kind === 'up';
-		if (up && !(await this.close(name))) return false;
+		// Also when the edit has to wait: only this process knows it does, and
+		// any start before then is to run the new first prompt.
 		if (newFirstPrompt) await this.deps.forgetConversation(name);
-		if (!up) return true;
+		if (!done || !up) return done;
 		log.info(
 			newFirstPrompt
 				? `Starting partner ${name} fresh: its first prompt changed`
