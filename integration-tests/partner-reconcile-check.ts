@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {chmodSync, writeFileSync} from 'node:fs';
+import path from 'node:path';
+import React from 'react';
+import {render} from '../test/helpers/opentui-render.ts';
+import App from '../source/app.tsx';
+import {
+	createBackend,
+	processBackendDeps,
+	readSettings,
+} from '../source/backends.ts';
+import {planConfigMigrations} from '../source/config-migration.ts';
+import {getRecentErrors} from '../source/logger.ts';
+import {newSpaceIdentity} from '../source/space-identity.ts';
+import {readCheckout, requireCheckout} from '../source/space-target.ts';
+import {createStateDaos} from '../source/state-daos.ts';
+import {prepareStateDb} from '../source/state-prepare.ts';
+import {StatusReporter} from '../source/status-report.ts';
+import {requireStarted, startProcess} from '../source/subprocess.ts';
+import {TuiServicesProvider} from '../source/tui-services.tsx';
+import {fileTuiServices} from '../test/helpers/tui-services.ts';
+import {StatusHarness, untilSeen} from './program-status-harness.ts';
+
+// Edits to `agents:` under a running TUI: one made while the partners could
+// not be read is applied once they can, one made while a partner another
+// process started is still at its shell restarts it, and a removed partner
+// closes once the start of its last child has failed.
+
+const harness = new StatusHarness();
+const originalDirectory = process.cwd();
+const child = 'kid-1';
+let view: Awaited<ReturnType<typeof render>> | undefined;
+
+// Stands for the child's idow.
+const setup = requireStarted(startProcess('sleep', ['600']));
+
+try {
+	execFileSync('git', ['init', '--quiet', harness.root]);
+	process.chdir(harness.root);
+	const checkout = requireCheckout(readCheckout(process.env));
+	const repo = checkout.repoName;
+	const agent = path.join(harness.root, 'stub-agent');
+	writeFileSync(agent, '#!/bin/sh\nexec cat\n');
+	chmodSync(agent, 0o755);
+	const writeConfig = (descriptions: Record<string, string>) => {
+		writeFileSync(
+			path.join(harness.root, '.pappardelle.yml'),
+			JSON.stringify({
+				version: 1,
+				default_profile: 'fixture',
+				profiles: {fixture: {display_name: 'Fixture', keywords: []}},
+				agent_profiles: {stub: {command: agent}},
+				agent_profile: 'stub',
+				agents: Object.fromEntries(
+					Object.entries(descriptions).map(([name, description]) => [
+						name,
+						{description},
+					]),
+				),
+			}),
+		);
+	};
+
+	writeConfig({bot: 'one', ops: 'one'});
+	const stateDir = path.join(harness.root, 'state');
+	await prepareStateDb({stateDir});
+	const daos = createStateDaos({repo, stateDir});
+	const session = (name: string) =>
+		newSpaceIdentity({
+			repo,
+			key: name,
+			worktreePath: harness.root,
+			socket: harness.socket,
+		}).tmux.agentSession;
+	/** Which run of the partner's agent this is and what is in front there, or null when it has no session. */
+	const run = async (name: string) => {
+		const listed = await harness.tmuxCall([
+			'list-panes',
+			'-t',
+			`=${session(name)}:`,
+			'-F',
+			'#{pane_pid} #{pane_current_command}',
+		]);
+		return listed.status === 0 ? listed.stdout.trim() : null;
+	};
+
+	/** Starts a partner's session as another process would, with `command` in front. */
+	const start = async (name: string, command: string) => {
+		await harness.tmux(['new-session', '-d', '-s', session(name), command]);
+		return untilSeen(
+			async () => run(name),
+			seen => seen?.endsWith(` ${command}`) ?? false,
+			`${name} runs ${command}`,
+		);
+	};
+
+	const untilRestarted = async (
+		name: string,
+		before: string | null,
+		what: string,
+	) =>
+		untilSeen(
+			async () => run(name),
+			seen => seen !== null && seen !== before && seen.endsWith(' cat'),
+			what,
+			25_000,
+		);
+
+	const services = await fileTuiServices(daos.spaceState, checkout);
+	services.providers.vcs.getBulkRailStatus = async () => new Map();
+	const backend = createBackend(
+		'tmux',
+		await processBackendDeps(daos, {
+			settings: await readSettings(process.env),
+			config: services.config,
+			checkout,
+		}),
+	);
+	let readable = true;
+	let refusedReads = 0;
+	const {agents} = backend.runtime;
+	backend.runtime.agents = async name => {
+		if (readable) return agents(name);
+		refusedReads++;
+		return {kind: 'unavailable', reason: 'fixture'};
+	};
+
+	const bot = await start('bot', 'cat');
+	view = await render(
+		React.createElement(
+			TuiServicesProvider,
+			{services},
+			React.createElement(App, {
+				startupMigrationPlan: planConfigMigrations(
+					services.config.current().layers,
+				),
+				daos,
+				backend,
+				layout: null,
+				isStandalone: false,
+				commitSha: 'fixture',
+				installedVersion: null,
+				statusReporter: new StatusReporter(() => true),
+			}),
+		),
+	);
+	await untilSeen(
+		async () => {
+			await view!.renderOnce();
+			return view!.lastFrame();
+		},
+		shown => shown.includes('bot') && shown.includes('ops'),
+		'the rail lists the partners',
+	);
+
+	readable = false;
+	const refusedBefore = refusedReads;
+	writeConfig({bot: 'two', ops: 'one'});
+	await services.config.refresh();
+	await untilSeen(
+		() => refusedReads,
+		reads => reads > refusedBefore,
+		'the edit is met with partners that cannot be read',
+	);
+	assert.equal(await run('bot'), bot);
+	readable = true;
+	await untilRestarted('bot', bot, 'the edit is applied once they can be read');
+	console.log('PASS actual App: an edit waits until the partners can be read');
+
+	const ops = await start('ops', 'sh');
+	writeConfig({bot: 'two', ops: 'two'});
+	await services.config.refresh();
+	await untilRestarted('ops', ops, 'the partner still launching is restarted');
+	console.log('PASS actual App: an edit restarts a partner still launching');
+
+	await daos.spaceParents.record({key: child, parent: 'bot', kind: 'partner'});
+	await daos.registry.reserveStart(child, setup.pid);
+	writeConfig({ops: 'two'});
+	await services.config.refresh();
+	await untilSeen(
+		() => getRecentErrors().map(entry => entry.message),
+		lines => lines.some(line => line.startsWith('bot was removed')),
+		'the removed partner is held for its starting child',
+	);
+	assert.notEqual(await run('bot'), null);
+	setup.kill();
+	await setup.exited;
+	await untilSeen(
+		async () => run('bot'),
+		seen => seen === null,
+		'the held partner closes once the start of its child has failed',
+		25_000,
+	);
+	console.log(
+		'PASS actual App: a held partner goes once that start has failed',
+	);
+} catch (error) {
+	console.error(view?.lastFrame());
+	throw error;
+} finally {
+	setup.kill();
+	view?.unmount();
+	process.chdir(originalDirectory);
+	await harness.cleanup();
+}
