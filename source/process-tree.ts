@@ -24,7 +24,8 @@ export type ProcessInfo = {
 };
 
 export interface ProcessInspector {
-	processes(): Map<number, ProcessInfo>;
+	/** Every process, or undefined when they could not be listed. */
+	processes(): Map<number, ProcessInfo> | undefined;
 	/** A process's working directory, or undefined when the OS won't say. */
 	cwd(pid: number): Promise<string | undefined>;
 	/** The id of a process's session, or undefined once it has exited. */
@@ -87,37 +88,38 @@ async function lsofCwd(pid: number): Promise<string | undefined> {
 	return name?.slice(1) || undefined;
 }
 
-// On Linux CI a listing taken while a pane's terminal was torn down came back
-// empty now and then, which left a hung-up program running, so a failed one
-// is taken again. Undefined means try again.
+// On Linux CI ps failed now and then while a pane's terminal was torn down,
+// which left a hung-up program running, so a failed one is run again.
 function listingAfter(
 	result: ProcessOutcome,
 	attempt: number,
 ): Map<number, ProcessInfo> | undefined {
 	if (succeeded(result)) return parsePsListing(result.stdout);
 	log.warn(`ps failed (attempt ${attempt}): ${processFailure(result)}`);
-	return attempt === PS_ATTEMPTS ? new Map() : undefined;
+	return undefined;
 }
 
-async function listProcesses(): Promise<Map<number, ProcessInfo>> {
-	for (let attempt = 1; ; attempt++) {
+async function listProcesses(): Promise<Map<number, ProcessInfo> | undefined> {
+	for (let attempt = 1; attempt <= PS_ATTEMPTS; attempt++) {
 		const listing = listingAfter(
 			await runProcess('ps', PS_EVERY_PROCESS, {env: psEnv()}),
 			attempt,
 		);
 		if (listing) return listing;
 	}
+	return undefined;
 }
 
 export const systemProcesses: ProcessInspector = {
 	processes() {
-		for (let attempt = 1; ; attempt++) {
+		for (let attempt = 1; attempt <= PS_ATTEMPTS; attempt++) {
 			const listing = listingAfter(
 				runProcessSync('ps', PS_EVERY_PROCESS, {env: psEnv()}),
 				attempt,
 			);
 			if (listing) return listing;
 		}
+		return undefined;
 	},
 	async cwd(pid) {
 		if (process.platform === 'linux') {
@@ -155,19 +157,22 @@ export function signalSession(
 	sessionId: number,
 	signal: NodeJS.Signals = 'SIGHUP',
 	inspector: ProcessInspector = systemProcesses,
-): number {
-	return signalListed(sessionId, signal, inspector.processes(), {inspector});
+): void {
+	const processes = inspector.processes();
+	if (processes) signalListed(sessionId, signal, processes, {inspector});
 }
 
 /** signalSession's hangup for the TUI, which a blocking ps would freeze. */
 export async function hangUpSession(
 	sessionId: number,
 	send: SendSignal = sendSignal,
-): Promise<number> {
-	return signalListed(sessionId, 'SIGHUP', await listProcesses(), {
-		inspector: systemProcesses,
-		send,
-	});
+): Promise<void> {
+	const processes = await listProcesses();
+	if (processes)
+		signalListed(sessionId, 'SIGHUP', processes, {
+			inspector: systemProcesses,
+			send,
+		});
 }
 
 type SendSignal = (pid: number, signal: NodeJS.Signals) => void;
@@ -222,7 +227,9 @@ export async function endSession(
 ): Promise<void> {
 	const deadline = Date.now() + SESSION_END_MS;
 	for (let round = 1; ; round++) {
-		const left = signalSession(sessionId, signal, inspector);
+		const processes = inspector.processes();
+		const left =
+			processes && signalListed(sessionId, signal, processes, {inspector});
 		if (left === 0) {
 			log.debug(
 				`Session ${sessionId} ended after ${round} ${round === 1 ? 'round' : 'rounds'} of ${signal}`,
@@ -232,7 +239,9 @@ export async function endSession(
 
 		if (Date.now() >= deadline) {
 			log.warn(
-				`Session ${sessionId} still had ${left} ${left === 1 ? 'process' : 'processes'} after ${SESSION_END_MS} ms of ${signal}`,
+				left === undefined
+					? `Could not list the processes of session ${sessionId} to send ${signal}`
+					: `Session ${sessionId} still had ${left} ${left === 1 ? 'process' : 'processes'} after ${SESSION_END_MS} ms of ${signal}`,
 			);
 			return;
 		}

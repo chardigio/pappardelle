@@ -263,14 +263,16 @@ export class ResumeRecords {
 	) {
 		// A monitor starts with its pane, a moment before the launch clears the
 		// records of the pane's last run, so it keeps only those whose owner
-		// still runs under this pane.
+		// still runs under this pane. Without a listing it keeps them all, and
+		// checkOwners drops those whose owner is gone.
 		const initial = options.initial?.records ?? [];
 		const processes =
 			initial.length > 0 ? options.inspector.processes() : undefined;
 		for (const record of initial)
 			if (
-				processes?.get(record.pid)?.started === record.started &&
-				depthBelow(processes, record.pid, options.panePid) !== undefined
+				!processes ||
+				(processes.get(record.pid)?.started === record.started &&
+					depthBelow(processes, record.pid, options.panePid) !== undefined)
 			)
 				this.records.set(record.pid, record);
 		for (const [pid, time] of Object.entries(options.initial?.times ?? {}))
@@ -301,12 +303,12 @@ export class ResumeRecords {
 		}
 
 		const processes = this.options.inspector.processes();
-		const owner = processes.get(pid);
-		const depth = owner && depthBelow(processes, pid, this.options.panePid);
+		const owner = processes?.get(pid);
+		const depth = processes && depthBelow(processes, pid, this.options.panePid);
 		if (!owner || owner.uid !== this.options.uid || depth === undefined) {
 			this.records.delete(pid);
 			this.save();
-			return 'rejected: owner';
+			return processes ? 'rejected: owner' : 'rejected: no process listing';
 		}
 		const record = {
 			pid,
@@ -347,6 +349,7 @@ export class ResumeRecords {
 	checkOwners(): void {
 		if (this.records.size === 0) return;
 		const processes = this.options.inspector.processes();
+		if (!processes) return;
 		for (const record of this.records.values()) {
 			const owner = processes.get(record.pid);
 			if (owner?.started === record.started || this.drops.has(record.pid))

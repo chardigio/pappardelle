@@ -19,8 +19,9 @@ function fakeTree(
 	const cwds = new Map<number, string>();
 	// Directories are not read until this resolves.
 	let lookups: Promise<void> = Promise.resolve();
+	let isListable = true;
 	const inspector: ProcessInspector = {
-		processes: () => new Map(tree),
+		processes: () => (isListable ? new Map(tree) : undefined),
 		async cwd(pid) {
 			await lookups;
 			return cwds.get(pid);
@@ -31,6 +32,9 @@ function fakeTree(
 		tree,
 		cwds,
 		inspector,
+		failListings(fail = true) {
+			isListable = !fail;
+		},
 		holdLookups() {
 			const {promise, resolve} = Promise.withResolvers<void>();
 			lookups = promise;
@@ -58,12 +62,13 @@ function manualTimers() {
 	};
 }
 
-function setup(initial?: ResumeState) {
-	const {tree, cwds, inspector, holdLookups} = fakeTree([
+function setup(initial?: ResumeState, isListable = true) {
+	const {tree, cwds, inspector, holdLookups, failListings} = fakeTree([
 		[PANE, 1],
 		[200, PANE],
 		[300, 200],
 	]);
+	failListings(!isListable);
 	const timers = manualTimers();
 	const saves: ResumeState[] = [];
 	const records = new ResumeRecords({
@@ -74,7 +79,7 @@ function setup(initial?: ResumeState) {
 		save: state => saves.push(structuredClone(state)),
 		initial,
 	});
-	return {tree, cwds, timers, saves, records, holdLookups};
+	return {tree, cwds, timers, saves, records, holdLookups, failListings};
 }
 
 /** `records.handle`, once what it started has settled. */
@@ -198,6 +203,50 @@ test('an owner that exits is dropped after the grace window, a reused pid counts
 	expect(timers.pending).toBe(2);
 	expect(saves.at(-1)!.records).toHaveLength(2);
 	timers.fire();
+	expect(saves.at(-1)!.records).toStrictEqual([]);
+});
+
+test('a listing that failed says nothing about the owners, so no record is dropped', async () => {
+	const {records, tree, timers, saves, failListings} = setup();
+	await handled(records, set(300, 10));
+	failListings();
+	records.checkOwners();
+	expect(timers.pending).toBe(0);
+	failListings(false);
+	tree.delete(300);
+	records.checkOwners();
+	timers.fire();
+	expect(saves.at(-1)!.records).toStrictEqual([]);
+});
+
+test('a monitor that could not list the processes keeps the stored records until it can', () => {
+	const stored = (pid: number): ResumeRecord => ({
+		pid,
+		started: 'a',
+		uid: UID,
+		depth: 1,
+		time: 50,
+		argv: [String(pid)],
+		cwdSource: 'report',
+	});
+	const {records, timers, saves, failListings} = setup(
+		{records: [stored(200), stored(999)], times: {}},
+		false,
+	);
+	expect(saves).toStrictEqual([]);
+	failListings(false);
+	records.checkOwners();
+	timers.fire();
+	expect(saves.at(-1)!.records.map(record => record.pid)).toStrictEqual([200]);
+});
+
+test('a report whose owner could not be looked up is not kept, nor is the record it replaces', async () => {
+	const {records, saves, failListings} = setup();
+	await handled(records, set(300, 10, ['old']));
+	failListings();
+	expect(await handled(records, set(300, 11, ['new']))).toBe(
+		'rejected: no process listing',
+	);
 	expect(saves.at(-1)!.records).toStrictEqual([]);
 });
 
