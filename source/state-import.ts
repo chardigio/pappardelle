@@ -132,9 +132,9 @@ async function legacyFiles(
 
 /**
  * What no store imports: hook status and its pending-files scratch, the
- * pr-link stamp's file, the flag that told status monitors to use the
- * database, and the snapshot files they wrote before the status daemon held
- * them. A pane's lease beside them is still in use.
+ * pr-link stamp's file, the flag that told hooks and status monitors the
+ * SQLite state was on, and the snapshot files monitors wrote before the status
+ * daemon held them. A pane's lease beside them is still in use.
  */
 async function obsoleteFiles(stateDir: string): Promise<string[]> {
 	const statusDir = path.join(stateDir, 'program-status');

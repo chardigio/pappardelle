@@ -1432,7 +1432,7 @@ Builds before this one kept this state in JSON files under `~/.pappardelle/repos
 - The first time the database is opened, everything in those files that the database doesn't already hold is imported, and the files are deleted. `install.sh` does this, so the files are gone once an update finishes
 - A file that can't be read as state is kept where it is, and the import logs it
 - After an update, restart every running Pappardelle TUI. One still on the older build no longer sees the state it kept in files
-- An agent pane started by a build from before 2026-11-26 shows no program status until its agent is relaunched. Claude hook status still works there
+- An agent pane started by a build older than v4.1.29 reports no program status until its agent is relaunched
 - `experimental.sqliteState` is ignored. A config that still sets it gets a deprecation warning naming the file to delete it from
 
 ### Status daemon
