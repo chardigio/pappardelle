@@ -27,7 +27,10 @@ import type {
 	VcsConfig,
 } from './config.ts';
 import type {AutomationConfig} from './partner-automations.ts';
-import type {PartnerAgentAttach, PartnerAgentConfig} from './partner-agents.ts';
+import type {
+	PartnerAgentAttach,
+	PartnerAgentConfig,
+} from './partner-agent-config.ts';
 import type {IssueTrackerConfig, VcsHostConfig} from './providers/types.ts';
 import type {RailGroupConfig} from './rail-groups.ts';
 
