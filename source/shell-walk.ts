@@ -6,6 +6,7 @@
 
 import path from 'node:path';
 import {
+	DECLARES,
 	parseShell,
 	scriptsOf,
 	UnreadableShell,
@@ -35,21 +36,25 @@ export type ExpandedWord = {
 	values: Values;
 	/** Whether some of it comes from a command: $(…), backticks or <(…). */
 	fromCommand: boolean;
+	/** Whether the shell may make several words of it, or none. */
+	several: boolean;
 };
 
 export type Invocation = {
-	/** The variables set for this command only. */
-	prefixed: readonly string[];
 	words: readonly ExpandedWord[];
 	redirects: ReadonlyArray<{op: string; target: ExpandedWord}>;
 	/** Where the shell can be when it runs. */
 	cwd: Values;
+	/** Whether a pipe, a heredoc or another command is its input. */
+	fed: boolean;
 };
 
 export type WalkOptions = {
 	cwd: Values;
 	/** Where mktemp makes its files; null when that isn't known. */
 	tempDir: string | null;
+	/** Whether its own input is a pipe, a heredoc or another command. */
+	fed?: boolean;
 };
 
 const MAX_VALUES = 64;
@@ -134,8 +139,11 @@ const loseAll = (state: State): State => ({
 	cwd: null,
 });
 
-/** Only flat lists such as {a,b,}. A range or a nested list isn't read. */
-function expandBraces(text: string): string[] | null {
+/**
+ * Every word that flat lists such as {a,b,} make of a bare word, or null for a
+ * range, a nested list or more than `most` words.
+ */
+export function expandBraces(text: string, most: number): string[] | null {
 	const open = text.indexOf('{');
 	const close = text.indexOf('}');
 	if (open === -1) return close === -1 ? [text] : null;
@@ -143,8 +151,8 @@ function expandBraces(text: string): string[] | null {
 	const options = text.slice(open + 1, close).split(',');
 	if (options.length < 2 || options.some(option => option.includes('{')))
 		return null;
-	const rest = expandBraces(text.slice(close + 1));
-	if (!rest) return null;
+	const rest = expandBraces(text.slice(close + 1), most);
+	if (!rest || rest.length * options.length > most) return null;
 	return options.flatMap(option =>
 		rest.map(tail => text.slice(0, open) + option + tail),
 	);
@@ -152,7 +160,7 @@ function expandBraces(text: string): string[] | null {
 
 // Characters a bare word may hold and still be read here. Anything else
 // ([ ] classes, ~, zsh glob operators) isn't followed.
-const PLAIN_BARE = /^[\w./@%+=:,*?{}-]*$/;
+export const PLAIN_BARE = /^[\w./@%+=:,*?{}-]*$/;
 
 // Builtins that set the variables named in their arguments. The zsh ones
 // come with its modules.
@@ -184,7 +192,6 @@ const SETS_BY_OPTION = new Map([
 	['compgen', /^-V/],
 	['stat', /^-[AH]/],
 ]);
-const DECLARES = new Set(['declare', 'typeset', 'local', 'export', 'readonly']);
 /** Words before a command that leave it the shell's own to run. */
 const PRECOMMANDS = new Set([
 	'command',
@@ -194,7 +201,7 @@ const PRECOMMANDS = new Set([
 	'-',
 	'exec',
 ]);
-const MOVES = new Set(['cd', 'pushd', 'popd']);
+const MOVES = new Set(['cd', 'chdir', 'pushd', 'popd']);
 // Shell options that change neither what a word expands to beyond what is
 // followed here nor which variables are set.
 const PLAIN_OPTIONS = new Set([
@@ -222,122 +229,124 @@ const textOf = (word: Word): string | null =>
 		? word.parts.map(part => (part.kind === 'text' ? part.text : '')).join('')
 		: null;
 
-/** What a script can change, wherever in it that is. */
-type Changes = {
-	/** How many places set each variable. */
-	names: Map<string, number>;
-	/** Whether something unread can set any of them. */
-	all: boolean;
-	moves: boolean;
-};
+/** Whether a redirect gives a command input that isn't a file. */
+const feeds = ({op, target}: Redirect): boolean =>
+	op.includes('<') &&
+	(!op.endsWith('<') ||
+		op.includes('<<') ||
+		target.parts.some(part => part.kind === 'process'));
 
-function changesIn(node: ShellNode, changes: Changes) {
-	const set = (name: string) => {
-		changes.names.set(name, (changes.names.get(name) ?? 0) + 1);
-	};
-
-	const inScript = (script: Script) => {
-		for (const statement of script) changesIn(statement.node, changes);
-	};
-
-	const inWords = (words: readonly Word[]) => {
-		for (const part of words.flatMap(({parts}) => parts))
-			if (part.kind === 'opaque') for (const name of part.sets) set(name);
-	};
-
-	const inRedirects = (redirects: readonly Redirect[]) => {
-		for (const {target} of redirects) inWords([target]);
-	};
-
+/** The commands and loops directly inside a node, and the words it expands. */
+function insideOf(node: ShellNode): {nodes: ShellNode[]; words: Word[]} {
+	const of = (...scripts: Script[]) =>
+		scripts.flatMap(script => script.map(statement => statement.node));
+	const targets = (redirects: readonly Redirect[]) =>
+		redirects.map(({target}) => target);
 	switch (node.kind) {
 		case 'simple': {
-			for (const {name} of node.assignments) set(name);
-			inWords([...node.assignments.map(({value}) => value), ...node.words]);
-			inRedirects(node.redirects);
-			const words = node.words.map(word => textOf(word));
-			const at = words.findIndex(word => !PRECOMMANDS.has(word ?? ''));
-			const program = words[at] ?? '';
-			if (MOVES.has(program)) changes.moves = true;
-			if (['eval', 'source', '.'].includes(program)) {
-				changes.all = true;
-				changes.moves = true;
-			}
-
-			for (const name of setByBuiltin(program, words.slice(at + 1)) ?? [])
-				set(name);
-			if (setByBuiltin(program, words.slice(at + 1)) === null)
-				changes.all = true;
-			return;
+			return {
+				nodes: [],
+				words: [
+					...node.assignments.map(({value}) => value),
+					...node.words,
+					...targets(node.redirects),
+				],
+			};
 		}
 
 		case 'pipeline': {
-			for (const each of node.nodes) changesIn(each, changes);
-			return;
+			return {nodes: node.nodes, words: []};
 		}
 
 		case 'and':
 		case 'or': {
-			changesIn(node.left, changes);
-			changesIn(node.right, changes);
-			return;
+			return {nodes: [node.left, node.right], words: []};
 		}
 
 		case 'not': {
-			changesIn(node.node, changes);
-			return;
+			return {nodes: [node.node], words: []};
 		}
 
 		case 'subshell':
 		case 'group': {
-			inScript(node.script);
-			return;
+			return {nodes: of(node.script), words: []};
 		}
 
 		case 'redirected': {
-			changesIn(node.node, changes);
-			inRedirects(node.redirects);
-			return;
+			return {nodes: [node.node], words: targets(node.redirects)};
 		}
 
 		case 'if': {
-			inScript(node.condition);
-			inScript(node.then);
-			inScript(node.otherwise);
-			return;
+			return {
+				nodes: of(node.condition, node.then, node.otherwise),
+				words: [],
+			};
 		}
 
 		case 'loop': {
-			inScript(node.condition);
-			inScript(node.body);
-			return;
+			return {nodes: of(node.condition, node.body), words: []};
 		}
 
 		case 'for': {
-			set(node.name);
-			inWords(node.words ?? []);
-			inScript(node.body);
-			return;
+			return {nodes: of(node.body), words: node.words ?? []};
 		}
 
 		case 'case': {
-			inWords([node.subject]);
-			for (const {patterns, body} of node.branches) {
-				inWords(patterns);
-				inScript(body);
-			}
-
-			return;
+			return {
+				nodes: of(...node.branches.map(({body}) => body)),
+				words: [
+					node.subject,
+					...node.branches.flatMap(({patterns}) => patterns),
+				],
+			};
 		}
 
 		case 'test': {
-			inWords(node.words);
-			return;
+			return {nodes: [], words: node.words};
 		}
 
 		case 'function': {
-			changesIn(node.body, changes);
+			return {nodes: [node.body], words: []};
 		}
 	}
+}
+
+/** The variables expanding `words` sets, as ${D:=x} and $((D = 1)) do. */
+const setByExpanding = (words: readonly Word[]): string[] =>
+	words.flatMap(({parts}) =>
+		parts.flatMap(part => (part.kind === 'opaque' ? part.sets : [])),
+	);
+
+/** What a function can change in the shell that calls it. */
+type Changes = {
+	names: Set<string>;
+	/** Whether something unread can set any variable. */
+	all: boolean;
+	moves: boolean;
+};
+
+function changesIn(
+	node: ShellNode,
+	changes: Changes = {names: new Set(), all: false, moves: false},
+): Changes {
+	const {nodes, words} = insideOf(node);
+	const set = [...setByExpanding(words)];
+	if (node.kind === 'for') set.push(node.name);
+	if (node.kind === 'simple') {
+		set.push(...node.assignments.map(({name}) => name));
+		const texts = node.words.map(word => textOf(word));
+		const at = texts.findIndex(word => !PRECOMMANDS.has(word ?? ''));
+		const program = texts[at] ?? '';
+		const byBuiltin = setByBuiltin(program, texts.slice(at + 1));
+		set.push(...(byBuiltin ?? []));
+		const unread = ['eval', 'source', '.'].includes(program);
+		changes.all ||= unread || byBuiltin === null;
+		changes.moves ||= unread || MOVES.has(program);
+	}
+
+	for (const name of set) changes.names.add(name);
+	for (const inner of nodes) changesIn(inner, changes);
+	return changes;
 }
 
 /**
@@ -376,11 +385,10 @@ class Walker {
 	readonly invocations: Invocation[] = [];
 	readonly functions = new Map<string, ShellFunction[]>();
 	private readonly called = new Set<string>();
-	private readonly whole: Changes = {
-		names: new Map(),
-		all: false,
-		moves: false,
-	};
+	/** The traps set in this shell, each in every state it can run in. */
+	private traps = new Map<string, State>();
+	/** Whether a pipe or a heredoc is the input of what runs. */
+	private fed = false;
 	/** An IFS other than the shell's own splits a value anywhere. */
 	private readonly splitsAnywhere: boolean;
 	private readonly mentionsCdpath: boolean;
@@ -394,16 +402,14 @@ class Walker {
 		command: string,
 		private readonly options: WalkOptions,
 	) {
+		this.fed = options.fed ?? false;
 		this.splitsAnywhere = /\bIFS\b/.test(command);
 		this.mentionsCdpath = /\bcdpath\b/i.test(command);
 		this.mentionsTmpdir = /\bTMPDIR\b/.test(command);
 	}
 
 	walk(script: Script) {
-		for (const {node} of script) {
-			changesIn(node, this.whole);
-			this.collect(node);
-		}
+		for (const {node} of script) this.collect(node);
 
 		const start: State = {
 			variables: new Map(),
@@ -411,79 +417,25 @@ class Walker {
 			lost: false,
 			cwd: this.options.cwd,
 		};
-		this.script(script, start);
+		this.isolated(() => this.script(script, start));
 		// One that is never called may still run some other way, such as from a
 		// hook, so its body is read with nothing known.
 		for (const [name, definitions] of this.functions)
 			if (!this.called.has(name))
 				for (const {body} of definitions)
-					this.inCall(() => this.node(body, loseAll(start)));
+					this.isolated(() =>
+						this.inCall(() => this.node(body, loseAll(start))),
+					);
 	}
 
 	/** The functions a script defines, however deep. */
 	private collect(node: ShellNode) {
-		const each = (script: Script) => {
-			for (const statement of script) this.collect(statement.node);
-		};
-
-		switch (node.kind) {
-			case 'function': {
-				const known = this.functions.get(node.name) ?? [];
-				this.functions.set(node.name, [...known, node]);
-				this.collect(node.body);
-				return;
-			}
-
-			case 'pipeline': {
-				for (const inner of node.nodes) this.collect(inner);
-				return;
-			}
-
-			case 'and':
-			case 'or': {
-				this.collect(node.left);
-				this.collect(node.right);
-				return;
-			}
-
-			case 'not':
-			case 'redirected': {
-				this.collect(node.node);
-				return;
-			}
-
-			case 'subshell':
-			case 'group': {
-				each(node.script);
-				return;
-			}
-
-			case 'if': {
-				each(node.condition);
-				each(node.then);
-				each(node.otherwise);
-				return;
-			}
-
-			case 'loop': {
-				each(node.condition);
-				each(node.body);
-				return;
-			}
-
-			case 'for': {
-				each(node.body);
-				return;
-			}
-
-			case 'case': {
-				for (const {body} of node.branches) each(body);
-				return;
-			}
-
-			case 'simple':
-			case 'test':
-		}
+		if (node.kind === 'function')
+			this.functions.set(node.name, [
+				...(this.functions.get(node.name) ?? []),
+				node,
+			]);
+		for (const inner of insideOf(node).nodes) this.collect(inner);
 	}
 
 	private script(script: Script, state: State | null): Outcome {
@@ -507,7 +459,10 @@ class Walker {
 		// Code after an exit doesn't run; what it says is still checked.
 		const state = reached ?? loseAll(EMPTY);
 		const outcome = this.reachable(node, state);
-		return reached ? outcome : either(null);
+		if (!reached) return either(null);
+		for (const [script, set] of this.traps)
+			this.traps.set(script, join(set, outcome.ok, outcome.failed)!);
+		return outcome;
 	}
 
 	private reachable(node: ShellNode, state: State): Outcome {
@@ -518,8 +473,11 @@ class Walker {
 
 			case 'pipeline': {
 				let after: State | null = state;
-				for (const each of node.nodes) {
-					const outcome = this.isolated(() => this.node(each, state));
+				for (const [index, each] of node.nodes.entries()) {
+					const outcome = this.isolated(() => {
+						this.fed ||= index > 0;
+						return this.node(each, state);
+					});
 					// zsh runs the last command in the shell itself.
 					after = join(after, outcome.ok, outcome.failed);
 				}
@@ -554,7 +512,12 @@ class Walker {
 			}
 
 			case 'redirected': {
-				return this.node(node.node, this.redirects(node.redirects, state));
+				const before = this.redirects(node.redirects, state);
+				const {fed} = this;
+				this.fed ||= node.redirects.some(redirect => feeds(redirect));
+				const outcome = this.node(node.node, before);
+				this.fed = fed;
+				return outcome;
 			}
 
 			case 'if': {
@@ -586,7 +549,7 @@ class Walker {
 						(all, word) => union(all, literalValues(word)),
 						[],
 					) ?? null;
-				const before = this.withSets(node.words ?? [], state);
+				const before = forget(state, setByExpanding(node.words ?? []));
 				return this.repeated(before, head => {
 					const body = this.script(node.body, assign(head, node.name, values));
 					return {next: join(body.ok, body.failed), done: head};
@@ -595,7 +558,7 @@ class Walker {
 
 			case 'case': {
 				this.expansions([node.subject], state);
-				let after = this.withSets([node.subject], state);
+				let after = forget(state, setByExpanding([node.subject]));
 				const before = after;
 				let falls: State | null = null;
 				for (const {patterns, body, continues} of node.branches) {
@@ -611,16 +574,15 @@ class Walker {
 
 			case 'test': {
 				this.expansions(node.words, state);
-				return either(this.withSets(node.words, state));
+				return either(forget(state, setByExpanding(node.words)));
 			}
 
 			case 'function': {
 				// It can be called at any point from here.
-				const changes: Changes = {names: new Map(), all: false, moves: false};
-				changesIn(node.body, changes);
+				const changes = changesIn(node.body);
 				const after = changes.all
 					? loseAll(state)
-					: forget(state, changes.names.keys());
+					: forget(state, changes.names);
 				return {
 					ok: changes.moves ? {...after, cwd: null} : after,
 					failed: null,
@@ -639,10 +601,12 @@ class Walker {
 		let head = start;
 		let done: State | null = null;
 		for (let index = 0; ; index++) {
+			const traps = this.traps.size;
 			const result = pass(head);
 			done = join(result.done, ...this.loop.breaks);
 			const next = join(head, result.next, ...this.loop.breaks)!;
-			if (same(next, head)) break;
+			// A trap set in one pass can run in any state of the next.
+			if (same(next, head) && this.traps.size === traps) break;
 			head = index < MAX_LOOP_PASSES ? next : loseAll(next);
 		}
 
@@ -650,14 +614,22 @@ class Walker {
 		return either(done);
 	}
 
-	/** Runs in a shell of its own, which a break or return can't leave. */
+	/**
+	 * Runs in a shell of its own, which a break or return can't leave, with its
+	 * own traps, and then reads those.
+	 */
 	private isolated(run: () => Outcome): Outcome {
-		const {loop, call} = this;
+		const {loop, call, traps, fed} = this;
 		this.loop = null;
 		this.call = null;
+		this.traps = new Map();
 		const outcome = run();
+		for (const [script, state] of this.traps)
+			this.isolated(() => this.script(parseShell(script), state));
 		this.loop = loop;
 		this.call = call;
+		this.traps = traps;
+		this.fed = fed;
 		return outcome;
 	}
 
@@ -680,20 +652,12 @@ class Walker {
 
 	/** Reads the commands that expanding `words` runs. */
 	private expansions(words: readonly Word[], state: State) {
-		for (const script of words.flatMap(({parts}) =>
-			parts.flatMap(part => scriptsOf(part)),
-		))
-			this.isolated(() => this.script(script, state));
-	}
-
-	/** `state` without the variables that expanding `words` sets. */
-	private withSets(words: readonly Word[], state: State): State {
-		return forget(
-			state,
-			words.flatMap(({parts}) =>
-				parts.flatMap(part => (part.kind === 'opaque' ? part.sets : [])),
-			),
-		);
+		for (const part of words.flatMap(({parts}) => parts))
+			for (const script of scriptsOf(part))
+				this.isolated(() => {
+					this.fed ||= part.kind === 'process';
+					return this.script(script, state);
+				});
 	}
 
 	private redirects(redirects: readonly Redirect[], state: State): State {
@@ -703,16 +667,16 @@ class Walker {
 			parts: body,
 		}));
 		this.expansions([...targets, ...bodies], state);
-		const after = this.withSets([...targets, ...bodies], state);
+		const after = forget(state, setByExpanding([...targets, ...bodies]));
 		if (redirects.length > 0)
 			this.invocations.push({
-				prefixed: [],
 				words: [],
 				redirects: redirects.map(({op, target}) => ({
 					op,
 					target: this.expand(target, after),
 				})),
 				cwd: state.cwd,
+				fed: false,
 			});
 		return after;
 	}
@@ -722,19 +686,19 @@ class Walker {
 		this.expansions([...values, ...node.words], start);
 		const state = this.redirects(
 			node.redirects,
-			this.withSets([...values, ...node.words], start),
+			forget(start, setByExpanding([...values, ...node.words])),
 		);
 		if (node.words.length === 0) return this.assignments(node, state);
 
 		const words = node.words.map(word => this.expand(word, state));
 		this.invocations.push({
-			prefixed: node.assignments.map(({name}) => name),
 			words,
 			redirects: node.redirects.map(({op, target}) => ({
 				op,
 				target: this.expand(target, state),
 			})),
 			cwd: state.cwd,
+			fed: this.fed || node.redirects.some(redirect => feeds(redirect)),
 		});
 		// D=x f sets D for f, and in some shells after it.
 		const inner = node.assignments.reduce(
@@ -818,7 +782,8 @@ class Walker {
 		}
 
 		switch (program) {
-			case 'cd': {
+			case 'cd':
+			case 'chdir': {
 				const cwd = prefixed ? null : this.moved(argWords, state.cwd);
 				return {ok: {...state, cwd}, failed: state};
 			}
@@ -962,27 +927,15 @@ class Walker {
 		return cwd?.map(from => path.posix.join(from, target)) ?? null;
 	}
 
-	/**
-	 * The command a trap runs, at any point after this. A variable keeps its
-	 * value there only when nothing else in the command sets it.
-	 */
+	/** Keeps the command a trap runs, to read once its shell ends. */
 	private trap(args: readonly ExpandedWord[], state: State) {
-		const [first] = args;
-		if (!first || /^-/.test(first.spelled) || args.length === 1) return;
+		const [first, ...signals] =
+			args[0]?.spelled === '--' ? args.slice(1) : args;
+		if (!first || first.spelled.startsWith('-') || signals.length === 0) return;
 		const script = scriptIn(first);
 		if (script === null)
 			throw new UnreadableShell("a trap on words that aren't known");
-		const {names, all, moves} = this.whole;
-		const later = [...names].filter(([, count]) => count > 1);
-		const then = all
-			? loseAll(state)
-			: forget(
-					state,
-					later.map(([name]) => name),
-				);
-		this.isolated(() =>
-			this.script(parseShell(script), moves ? {...then, cwd: null} : then),
-		);
+		this.traps.set(script, join(this.traps.get(script) ?? null, state)!);
 	}
 
 	private expand(
@@ -995,6 +948,7 @@ class Walker {
 	): ExpandedWord {
 		let values: Values = [''];
 		let spelled = '';
+		let several = false;
 		const append = (more: Values) => {
 			if (values && more && values.length * more.length <= MAX_VALUES)
 				values = values.flatMap(value => more.map(each => value + each));
@@ -1016,8 +970,9 @@ class Walker {
 							? null
 							: part.quoted || assigns
 								? [part.text]
-								: expandBraces(part.text),
+								: expandBraces(part.text, MAX_VALUES),
 					);
+					several ||= !part.quoted && /[{*?[]/.test(part.text);
 					spelled += part.text;
 					break;
 				}
@@ -1025,12 +980,15 @@ class Walker {
 				case 'parameter': {
 					const known = this.parameter(part, state, assigns);
 					append(known);
+					several ||= !part.quoted && !known;
 					spelled += known?.length === 1 ? known[0]! : `$${part.name}`;
 					break;
 				}
 
 				case 'substitution': {
-					append(this.made(part, state, substitution));
+					const made = this.made(part, state, substitution);
+					append(made);
+					several ||= !part.quoted && !made;
 					spelled += '$(…)';
 					break;
 				}
@@ -1043,6 +1001,7 @@ class Walker {
 
 				case 'opaque': {
 					append(null);
+					several = true;
 					spelled += '${…}';
 				}
 			}
@@ -1055,6 +1014,7 @@ class Walker {
 			fromCommand: word.parts.some(
 				part => part.kind === 'substitution' || part.kind === 'process',
 			),
+			several,
 		};
 	}
 
@@ -1175,12 +1135,7 @@ function keepsMeaning(program: string, args: ReadonlyArray<string | null>) {
 			arg =>
 				arg !== null &&
 				(/^-[squ]+$/.test(arg) ||
-					PLAIN_OPTIONS.has(
-						arg
-							.toLowerCase()
-							.replaceAll('_', '')
-							.replace(/^no(?=nomatch)/, ''),
-					) ||
+					PLAIN_OPTIONS.has(arg.toLowerCase().replaceAll('_', '')) ||
 					PLAIN_OPTIONS.has(arg)),
 		);
 	// Past -- or a first word, they are the positional parameters.

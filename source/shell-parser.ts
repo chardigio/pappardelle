@@ -98,7 +98,13 @@ const ENDS_WORD = new Set([
 	'>',
 ]);
 /** Builtins whose arguments may be array assignments. */
-const DECLARES = new Set(['declare', 'typeset', 'local', 'export', 'readonly']);
+export const DECLARES = new Set([
+	'declare',
+	'typeset',
+	'local',
+	'export',
+	'readonly',
+]);
 // Words that only make sense somewhere else, or that start a syntax of one
 // shell (coproc is bash's, the rest zsh's).
 const MISPLACED = new Set([

@@ -44,6 +44,16 @@ export const KILL =
 	/\b(?:kill-(?:se|p|w)[\w-]*|kill[pw]|respawn-?(?:pane|p|window|w)|unlink-?w[\w-]*)\b/;
 export const TYPES_INTO =
 	/^(?:send-?k[\w-]*|send|paste-?b[\w-]*|run(?:-shell)?|if(?:-shell)?)$/;
+/** tmux commands that run a shell command, or a file of tmux commands. */
+export const TMUX_RUNS =
+	/^(?:run(?:-shell)?|if(?:-shell)?|display-?p\w*|popup|source(?:-file)?|pipe-?p\w*|confirm(?:-before)?)$/;
+export const QKILL =
+	"qkill kills every tmux server its glob finds, which can be the user's through a link";
+export const SHELL = /^(?:ba|da|k|z)?sh$/;
+export const RUNS_INPUT =
+	/^(?:(?:ba|da|k|z|fi)?sh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
+/** A git directory given by the environment, so a push isn't the space's. */
+export const GIT_ELSEWHERE = /\bGIT_(?:DIR|WORK_TREE)=/;
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 /** A word as the shell reads it for a name: r''m and \\rm are rm. */
 export function bare(word: string): string {
@@ -333,6 +343,12 @@ export function gitSubcommand(args: string[]): string[] {
 	return args.slice(index);
 }
 
+/** Whether a gh command moves a branch on GitHub, as a push would. */
+export const movesBranch = (args: readonly string[]): boolean =>
+	programName(args[0] ?? '') === 'gh' &&
+	(args.some(word => word.includes('/git/refs/heads/')) ||
+		(args[1] === 'repo' && args[2] === 'sync'));
+
 // Every space shares the repository's stash and worktree list.
 export const SHARED_GIT: Record<string, ReadonlySet<string>> = {
 	stash: new Set(['clear', 'drop', 'pop']),
@@ -552,7 +568,7 @@ export const DELETES = new Set([
 
 /** The index of the command `bash -c` runs, or null when `args` isn't one. */
 export function shellScriptAt(args: readonly string[]): number | null {
-	if (!/^(?:ba|da|k|z)?sh$/.test(programName(args[0] ?? ''))) return null;
+	if (!SHELL.test(programName(args[0] ?? ''))) return null;
 	const option = args.findIndex(
 		(word, index) => index > 0 && /^-\w*c\w*$/.test(word),
 	);

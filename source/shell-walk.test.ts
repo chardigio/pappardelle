@@ -73,13 +73,23 @@ test('a function runs with what is set at each call', () => {
 	expect(targets('D=/a; f() { rm $D; }')).toStrictEqual([null]);
 });
 
-test('a trap keeps a value only when nothing else sets it', () => {
+test('a trap can run in every state from where it is set', () => {
 	expect(targets("D=/a; trap 'rm $D' EXIT")).toStrictEqual([['/a']]);
-	expect(targets("D=/a; trap 'rm $D' EXIT; D=/b")).toStrictEqual([null]);
+	expect(targets("D=/a; trap -- 'rm $D' EXIT; D=/b")).toStrictEqual([
+		['/a', '/b'],
+	]);
+	// The second mktemp can fail after the first set the trap.
+	expect(
+		targets(
+			"for i in 1 2; do D=$(mktemp -d) || exit; trap 'rm $D/x' EXIT; done",
+		),
+	).toStrictEqual([null]);
+	expect(targets("(D=/a; trap 'rm $D' EXIT); D=/b")).toStrictEqual([['/a']]);
 });
 
 test('the directory is each one the shell may be in', () => {
 	expect(places('cd /a && ls')).toStrictEqual(['/a']);
+	expect(places('chdir /a && ls')).toStrictEqual(['/a']);
 	expect(places('cd b; ls')).toStrictEqual(['/w/b', '/w']);
 	expect(places('(cd /a); ls')).toStrictEqual(['/w']);
 	for (const command of [

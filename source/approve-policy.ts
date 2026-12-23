@@ -13,6 +13,7 @@ import {
 	bare,
 	below,
 	DELETES,
+	GIT_ELSEWHERE,
 	gitSubcommand,
 	hardStop,
 	hold,
@@ -20,17 +21,22 @@ import {
 	isAgentConfig,
 	KILL,
 	mayClimb,
+	movesBranch,
 	placeOf,
 	programName,
 	pushToMain,
+	QKILL,
 	resolveReal,
+	RUNS_INPUT,
 	SHARED_GIT,
 	shellScriptAt,
+	TMUX_RUNS,
 	TYPES_INTO,
 	type ApprovalPolicy,
 	type ApprovalVerdict,
 } from './approve-rules.ts';
 import {checkTree} from './approve-tree.ts';
+import {expandBraces, PLAIN_BARE} from './shell-walk.ts';
 
 export {
 	placeOf,
@@ -44,9 +50,6 @@ const WORD = /(?:"[^"]*"|'[^']*'|[^\s"'])+/g;
 function unquote(word: string): string {
 	return word.replace(/^(["'])(.*)\1$/, '$2');
 }
-
-const RUNS_INPUT =
-	/^(?:(?:ba|da|k|z|fi)?sh|python[\d.]*|node|bun|deno|perl|ruby|php|osascript)$/;
 
 /**
  * The command without its heredoc bodies, which are text fed to a program,
@@ -359,9 +362,6 @@ async function isolatedTmux(
 	return false;
 }
 
-// Characters a bare word may hold and still be read here. Anything else
-// (expansions, [ ] classes, ~, zsh glob operators) needs a person.
-const PLAIN_BARE = /^[\w./@%+=:,*?{}-]*$/;
 const LEADING_VARIABLE = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/;
 const MAX_EXPANSIONS = 256;
 
@@ -371,23 +371,6 @@ const MAX_EXPANSIONS = 256;
  * anything else that expands.
  */
 type Target = {variable: string | undefined; paths: string[]};
-
-// Only flat lists such as {a,b,}. A range like {1..3} or a nested list is
-// left for a person.
-function expandBraces(text: string): string[] | null {
-	const open = text.indexOf('{');
-	const close = text.indexOf('}');
-	if (open === -1) return close === -1 ? [text] : null;
-	if (close < open) return null;
-	const options = text.slice(open + 1, close).split(',');
-	if (options.length < 2 || options.some(option => option.includes('{')))
-		return null;
-	const rest = expandBraces(text.slice(close + 1));
-	if (!rest) return null;
-	return options.flatMap(option =>
-		rest.map(tail => text.slice(0, open) + option + tail),
-	);
-}
 
 function readTarget(word: string): Target | null {
 	let variable: string | undefined;
@@ -408,7 +391,10 @@ function readTarget(word: string): Target | null {
 		let expanded: string[] | null;
 		if (quote === "'") expanded = [text];
 		else if (quote === '"') expanded = /[$`\\]/.test(text) ? null : [text];
-		else expanded = PLAIN_BARE.test(text) ? expandBraces(text) : null;
+		else
+			expanded = PLAIN_BARE.test(text)
+				? expandBraces(text, MAX_EXPANSIONS)
+				: null;
 		if (!expanded) return null;
 		paths = paths.flatMap(path => expanded.map(more => path + more));
 		if (paths.length > MAX_EXPANSIONS) return null;
@@ -632,7 +618,9 @@ export async function checkApproval(
 	const verdict = await checkText(command, policy, startDir);
 	return verdict.kind === 'hold'
 		? verdict
-		: checkTree(command, policy, startDir === null ? null : [startDir]);
+		: checkTree(command, policy, {
+				cwd: startDir === null ? null : [startDir],
+			});
 }
 
 /** The rules over the command's text, split into segments. */
@@ -694,24 +682,14 @@ async function checkText(
 		const prefixed = new Set<string>();
 		while (words[0] && ASSIGNMENT.test(words[0]))
 			prefixed.add(words.shift()!.split('=')[0]!);
-		if (words[0] === 'qkill')
-			return hold(
-				"qkill kills every tmux server its glob finds, which can be the user's through a link",
-			);
+		if (words[0] === 'qkill') return hold(QKILL);
 		const kill = KILL.exec(segment);
 		if (kill && !(await isolatedTmux(words, word => KILL.test(word), policy)))
 			return hold(`${kill[0]} outside an isolated socket`);
 		const tmux = ['tmux', 'qtmux', 'qenv'].includes(words[0] ?? '');
 		// These run a shell command, or a config file of commands, which can
 		// reach the user's server whatever socket they start on.
-		if (
-			tmux &&
-			words.some(word =>
-				/^(?:run(?:-shell)?|if(?:-shell)?|display-?p\w*|popup|source(?:-file)?|pipe-?p\w*|confirm(?:-before)?)$/.test(
-					word,
-				),
-			)
-		)
+		if (tmux && words.some(word => TMUX_RUNS.test(word)))
 			return hold('a tmux command that runs a shell command');
 		if (
 			tmux &&
@@ -780,18 +758,9 @@ async function checkText(
 			if (inner.kind === 'hold') return inner;
 		}
 
-		if (
-			program === 'git' &&
-			args.includes('push') &&
-			/\bGIT_(?:DIR|WORK_TREE)=/.test(text)
-		)
+		if (program === 'git' && args.includes('push') && GIT_ELSEWHERE.test(text))
 			return hold("a push from another repository's git directory");
-		if (
-			program === 'gh' &&
-			(args.some(word => word.includes('/git/refs/heads/')) ||
-				(args[1] === 'repo' && args[2] === 'sync'))
-		)
-			return hold('it moves a branch on GitHub directly');
+		if (movesBranch(args)) return hold('it moves a branch on GitHub directly');
 
 		const scope: Scope = {
 			inside: await spaceVariables(text, before, policy),
