@@ -1,12 +1,9 @@
 import {test, expect} from 'bun:test';
-import type {ConfigLoad, PappardelleConfig} from './config.ts';
+import {testConfig} from '../test/helpers/config-fixtures.ts';
+import type {ConfigLoad} from './config.ts';
 import {cliSpaceKey} from './cli-space-key.ts';
 
-const config: PappardelleConfig = {
-	version: 1,
-	team_prefix: 'ABC',
-	profiles: {},
-};
+const config = testConfig({team_prefix: 'ABC'});
 const valid: ConfigLoad = {kind: 'valid', config};
 const invalid: ConfigLoad = {
 	kind: 'invalid',

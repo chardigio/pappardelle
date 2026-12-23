@@ -11,9 +11,9 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {newSpaceIdentity, sessionNamesFor} from './space-identity.ts';
-import {test, expect, afterAll, beforeEach} from 'bun:test';
+import {test, expect, beforeEach} from 'bun:test';
 import {answering, tmuxRefused} from '../test/helpers/process-outcome.ts';
-import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, setTestEnv, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {LatestTask} from './latest-task.ts';
 import {
@@ -97,22 +97,14 @@ const SPACES = [
 // command, so the launch tests failed there and passed upstream (STA-3087).
 // An empty repository gives every checkout the default config. A space sets
 // PAPPARDELLE_MAIN_REPO_ROOT, which would point the lookup back at its repo.
-const emptyRepository = mkdtempSync(join(tmpdir(), 'pappa-attach-repo-'));
+const cleanup = fileTeardown();
+const emptyRepository = tempDir('pappa-attach-repo-', cleanup);
 spawnSync('git', ['init', '-q', emptyRepository]);
 process.chdir(emptyRepository);
 delete process.env['PAPPARDELLE_MAIN_REPO_ROOT'];
-afterAll(() => {
-	rmSync(emptyRepository, {recursive: true, force: true});
-});
 
 // A new agent session's launch is recorded in the stores.
-const stateTeardowns: Array<() => unknown> = [];
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
-});
-const derived = await testTmuxSpaces(TEST_REPO, SPACES, fn =>
-	stateTeardowns.push(fn),
-);
+const derived = await testTmuxSpaces(TEST_REPO, SPACES, cleanup);
 await derived.daos.spaceIdentities.record(
 	newSpaceIdentity({
 		repo: TEST_REPO,

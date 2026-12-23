@@ -1,20 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {afterAll, beforeAll, expect, test} from 'bun:test';
+import {beforeAll, expect, test} from 'bun:test';
 import {testState, type TestState} from '../test/helpers/state.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {INNER_SOCKET} from './state-env.ts';
 import {newSpaceIdentity} from './space-identity.ts';
 import {lookUpWorktree} from './tmux.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestState;
 beforeAll(async () => {
-	state = await testState({cleanup: fn => stateTeardowns.push(fn)});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
+	state = await testState({cleanup});
 });
 
 async function storedAt(key: string, worktreePath: string): Promise<void> {

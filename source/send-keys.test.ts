@@ -1,6 +1,6 @@
 import path from 'node:path';
-import {test, expect, beforeAll, afterAll} from 'bun:test';
-import {teardown} from '../test/helpers/teardown.ts';
+import {test, expect, beforeAll} from 'bun:test';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {untilValue} from '../test/helpers/wait.ts';
@@ -15,16 +15,11 @@ import {sendViaTmux} from '../test/helpers/send-via-tmux.ts';
 import {tmuxResult} from './tmux-result.ts';
 import {runProcessSync} from './subprocess.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestTmuxState;
 const {sendKeysToSpaceAgent} = sendViaTmux(() => state.spaces);
 beforeAll(async () => {
-	state = await testTmuxSpaces('repo', ['STA-1'], fn =>
-		stateTeardowns.push(fn),
-	);
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
+	state = await testTmuxSpaces('repo', ['STA-1'], cleanup);
 });
 
 function sentKeys(calls: readonly string[][]): Array<string | undefined> {

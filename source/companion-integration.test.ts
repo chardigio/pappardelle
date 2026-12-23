@@ -1,11 +1,13 @@
 // `pappardelle companion` against a real tmux server. The server runs on its
 // own socket in a short temp directory, never the user's servers, and is
 // killed through that socket only.
-import {tmpdir} from 'node:os';
-import {spawnSync} from 'node:child_process';
-import {mkdtempSync, realpathSync, rmSync} from 'node:fs';
-import {expect, beforeAll, afterAll} from 'bun:test';
-import {hasTmux, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {expect, beforeAll} from 'bun:test';
+import {
+	hasTmux,
+	syncTmuxRunnerOn,
+	tmuxStdoutOn,
+	tmuxTest,
+} from '../test/helpers/tmux-test.ts';
 import {rejectionOf} from '../test/helpers/thrown.ts';
 import type {CompanionPanes} from './backend-port.ts';
 import {
@@ -17,29 +19,25 @@ import {
 	runInCompanion,
 	sendCompanionKeys,
 } from './companion.ts';
-import type {OuterTmuxRunner} from './tmux.ts';
 import {tmuxCompanionPanes} from './tmux-companion-panes.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
 import {killProcessesNaming} from '../test/helpers/processes.ts';
+import {fileTeardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {REAL_TMUX_TIMEOUT_MS, until} from '../test/helpers/wait.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcessSync} from './subprocess.ts';
 
-const dir = realpathSync(mkdtempSync(`${tmpdir()}/pc-`));
+const cleanup = fileTeardown();
+const dir = tempDir('pc-', cleanup);
 const socket = `${dir}/s`;
-const env = {...process.env, SHELL: '/bin/sh'};
+const runner = syncTmuxRunnerOn(socket);
+const tmux = tmuxStdoutOn(socket);
+cleanup(() => {
+	runner(['kill-server']);
+	killProcessesNaming(socket);
+});
 
 // The launch wrapper starts $SHELL -ic; keep it from sourcing the user's zshrc.
 process.env['SHELL'] = '/bin/sh';
-
-const runner: OuterTmuxRunner = args =>
-	tmuxResult(
-		runProcessSync('tmux', ['-S', socket, ...args], {env, timeoutMs: 5000}),
-	);
-
-function tmux(...args: string[]): string {
-	return tmuxStdout(args, runner(args)).trim();
-}
 
 const SPACE = {repo: 'itest', key: 'KEY-1'};
 const COMPANION = 'companion-itest-KEY-1';
@@ -68,11 +66,10 @@ beforeAll(() => {
 	tmux('new-session', '-d', '-s', AGENT, '-c', dir, 'sleep 600');
 });
 
-const stateTeardowns: Array<() => unknown> = [];
 let panes: CompanionPanes;
 beforeAll(async () => {
 	const state = await testTmuxState({
-		cleanup: fn => stateTeardowns.push(fn),
+		cleanup,
 		repo: 'itest',
 		spaces: ['KEY-1'],
 	});
@@ -80,15 +77,6 @@ beforeAll(async () => {
 		spaces: state.spaces,
 		run: runner,
 	});
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
-});
-
-afterAll(() => {
-	spawnSync('tmux', ['-S', socket, 'kill-server'], {env});
-	killProcessesNaming(socket);
-	rmSync(dir, {recursive: true, force: true});
 });
 
 const sessions = () =>

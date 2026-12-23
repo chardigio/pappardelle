@@ -1,11 +1,10 @@
 import {execFile, spawn, spawnSync} from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {expect} from 'bun:test';
-import {tmuxTest} from '../test/helpers/tmux-test.ts';
+import {tmuxRunnerOn, tmuxTest} from '../test/helpers/tmux-test.ts';
 import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {untilValue} from '../test/helpers/wait.ts';
 import {PANE_FRAME_SIZE, PANE_TITLE_OPTION} from './pane-frame-options.ts';
 import {testTmuxState} from '../test/helpers/state.ts';
@@ -19,12 +18,10 @@ import {
 	statusResyncChannel,
 	terminalFocusChannel,
 	watchStatusResync,
-	type AsyncTmuxRunner,
 	tmuxViewer,
 } from './tmux.ts';
 import {closeTuiLayout} from './tui-sessions.ts';
-import {tmuxResult, tmuxStdout} from './tmux-result.ts';
-import {runProcess} from './subprocess.ts';
+import {tmuxStdout} from './tmux-result.ts';
 import {INNER_SOCKET} from './state-env.ts';
 
 const exec = promisify(execFile);
@@ -32,15 +29,9 @@ const exec = promisify(execFile);
 // The setup runs tmux through the process environment, as the TUI does from
 // inside its pane, so each case points that environment at a server of its own.
 async function isolatedPane(width: number) {
-	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-setup-'));
+	const dir = tempDir('papp-setup-');
 	const socket = path.join(dir, 'outer');
-	const tmuxRun: AsyncTmuxRunner = async args =>
-		tmuxResult(
-			await runProcess('tmux', ['-S', socket, ...args], {
-				env: {...process.env, TMUX: ''},
-				timeoutMs: 5000,
-			}),
-		);
+	const tmuxRun = tmuxRunnerOn(socket);
 	const run = async (args: string[]) =>
 		tmuxStdout(args, await tmuxRun(args)).trim();
 	const saved = {
@@ -58,8 +49,6 @@ async function isolatedPane(width: number) {
 		try {
 			await exec('tmux', ['-S', socket, 'kill-server']);
 		} catch {}
-
-		fs.rmSync(dir, {recursive: true, force: true});
 	});
 	await run([
 		'-f',
