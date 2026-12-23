@@ -128,6 +128,9 @@ async function expectFrame(
 const topBorder = (lines: string[], title: string) =>
 	lines.findIndex(line => line.startsWith(`╭─ ${title}`));
 
+const startsWithRows = (rows: string[]) => (lines: string[]) =>
+	rows.every((row, index) => lines[index]?.includes(row));
+
 try {
 	execFileSync('git', ['init', '--quiet', harness.root]);
 	process.chdir(harness.root);
@@ -289,7 +292,7 @@ try {
 		clearRecentErrors();
 		await expectFrame(
 			`a ${height}-row native-border rail draws ${rows.join(', ')}`,
-			lines => rows.every((row, index) => lines[index]?.includes(row)),
+			startsWithRows(rows),
 		);
 	};
 	const [title, agents, main, partner, rail] = [
@@ -323,10 +326,15 @@ try {
 	const message = 'Config reloaded';
 	await expectFrame(
 		"a message takes the agents divider's row in a 7-row native-border rail",
-		lines =>
-			[title, message, main, partner, rail, 'In Progress', 'fixture-3'].every(
-				(row, index) => lines[index]?.includes(row),
-			),
+		startsWithRows([
+			title,
+			message,
+			main,
+			partner,
+			rail,
+			'In Progress',
+			'fixture-3',
+		]),
 	);
 
 	// Eight rows hold the group header or the status row beside a space, not
@@ -399,8 +407,11 @@ try {
 	);
 
 	// Partner edits apply to the running rail, with no remount.
-	const withAgents = (agents: string) =>
-		`version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${agents}`;
+	const withAgents = (
+		agents: string,
+		{layout = 'single_line', primary = 'key'} = {},
+	) =>
+		`version: 1\ndefault_profile: fixture\nlist_view:\n  group_by: status\n  layout: ${layout}\n  primary: ${primary}\nprofiles:\n  fixture:\n    display_name: Fixture\n    keywords: []\nagents:\n${agents}`;
 	const ops = '  ops:\n    description: Keeps the deploys moving\n';
 	const qa = '  qa:\n    description: Tries the builds\n';
 	writeFileSync(
@@ -459,53 +470,17 @@ try {
 		lines.every(line => !/ qa\b/.test(line)),
 	);
 
-	// A station taller than half the rows the boxes share scrolls inside the
-	// workspace box, so the rail box keeps its rows.
-	await seed(60);
-	for (let n = 1; n <= 30; n++)
-		await daos.spaceParents.record({
-			key: `fixture-${n}`,
-			parent: 'ops',
-			kind: 'partner',
-		});
-	await mount();
-	const railRange = (lines: string[]) =>
-		lines.some(line => /^╭─ rail.* 1-\d+\/30 ─╮$/.test(line));
-	const tall = await expectFrame(
-		'a station taller than its share shows its range and leaves the rail box its rows',
-		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
-	);
-	assert.match(tall[2]!, /main/, 'the box starts at its top');
-	assert.equal(
-		topBorder(tall, 'rail'),
-		20,
-		'the rail box takes the other half',
-	);
-	for (let step = 0; step < 20; step++) await view!.stdin.write('j');
-	await expectFrame(
-		'the workspace box scrolls with a selection among the children',
-		lines => / (?!1-)\d+-\d+\/32 ─╮$/.test(lines[0]!) && railRange(lines),
-	);
-
-	await mount({width: 22});
-	await expectFrame(
-		'a 22-column rail still shows both ranges',
-		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
-	);
-
-	// With every open space under a partner, a message takes the empty rail
-	// box's spare line and every child row on screen stays.
-	const stationOnly = async (edited: string) => {
+	// With every open space under a partner, a message shows beside every child
+	// row an idle rail does.
+	const leadRowsWith = async (primary: 'key' | 'title') => {
 		writeFileSync(
 			path.join(harness.root, '.pappardelle.yml'),
-			withAgents(`  ops:\n    description: ${edited}\n`).replace(
-				'list_view:\n',
-				'list_view:\n  layout: two_line\n',
-			),
+			withAgents(ops, {layout: 'two_line', primary}),
 		);
 		await services!.config.refresh();
 	};
 
+	const blank = `│${' '.repeat(38)}│`;
 	const [first, second, third] = [
 		'3 Rail fixture 3',
 		'2 Rail fixture 2',
@@ -540,21 +515,62 @@ try {
 			children: 3,
 			height: 10,
 			nativeBorders: false,
-			idle: [title, '', main, 'ops +3', first, second, '╰', '╭─ rail'],
+			idle: [title, blank, main, 'ops +3', first, second, '╰', '╭─ rail'],
 			busy: [title, message, main, 'ops +3', first, second, '╰', '╭─ rail'],
 		},
 	]) {
-		const drawn = (rows: string[]) => (lines: string[]) =>
-			rows.every((row, index) => lines[index]?.includes(row));
 		const at = `a ${height}-row ${nativeBorders ? 'native-border' : 'framed'} rail with only ${children} of a partner's children`;
 		await seed(children);
-		await stationOnly('Keeps the deploys moving');
+		for (let n = 1; n <= children; n++)
+			await daos.spaceParents.record({
+				key: `fixture-${n}`,
+				parent: 'ops',
+				kind: 'partner',
+			});
+		await leadRowsWith('key');
 		await mount({width: 40, height, nativeBorders});
 		clearRecentErrors();
-		await expectFrame(`${at}, idle`, drawn(idle));
-		await stationOnly('Keeps the deploys going');
-		await expectFrame(`${at}, with a message`, drawn(busy));
+		await expectFrame(`${at}, idle`, startsWithRows(idle));
+		await leadRowsWith('title');
+		await expectFrame(`${at}, with a message`, startsWithRows(busy));
 	}
+
+	writeFileSync(path.join(harness.root, '.pappardelle.yml'), withAgents(ops));
+	await services!.config.refresh();
+
+	// A station taller than half the rows the boxes share scrolls inside the
+	// workspace box, so the rail box keeps its rows.
+	await seed(60);
+	for (let n = 1; n <= 30; n++)
+		await daos.spaceParents.record({
+			key: `fixture-${n}`,
+			parent: 'ops',
+			kind: 'partner',
+		});
+	await mount();
+	const railRange = (lines: string[]) =>
+		lines.some(line => /^╭─ rail.* 1-\d+\/30 ─╮$/.test(line));
+	const tall = await expectFrame(
+		'a station taller than its share shows its range and leaves the rail box its rows',
+		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
+	);
+	assert.match(tall[2]!, /main/, 'the box starts at its top');
+	assert.equal(
+		topBorder(tall, 'rail'),
+		20,
+		'the rail box takes the other half',
+	);
+	for (let step = 0; step < 20; step++) await view!.stdin.write('j');
+	await expectFrame(
+		'the workspace box scrolls with a selection among the children',
+		lines => / (?!1-)\d+-\d+\/32 ─╮$/.test(lines[0]!) && railRange(lines),
+	);
+
+	await mount({width: 22});
+	await expectFrame(
+		'a 22-column rail still shows both ranges',
+		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
+	);
 
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),

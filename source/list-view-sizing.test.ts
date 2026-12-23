@@ -16,6 +16,7 @@ import {
 	railWindow,
 	spaceCountLabel,
 	optionalRowFits,
+	STATUS_ROWS,
 	agentWindow,
 	agentCountLabel,
 } from './list-view-sizing.ts';
@@ -869,14 +870,17 @@ test('the workspace box scrolls with a selection inside it, and shows its top wi
 	expect(station({cursorRow: 30}).scrollOffset).toBe(0);
 });
 
-// Two frames, or a native-border rail's title and two dividers.
-for (const [host, chromeRows, frameRows] of [
-	['framed', 4, 2],
-	['native-border', 3, 0],
-] as const) {
+// Two frames, or the title and two dividers a native-border rail draws among
+// its agent rows.
+for (const {host, frameRows, dividerRows} of [
+	{host: 'framed', frameRows: 2, dividerRows: 0},
+	{host: 'native-border', frameRows: 0, dividerRows: 3},
+]) {
 	test(`a partner's children leave the status row its row in a ${host} rail with no other space`, () => {
 		const agents = 2;
-		const shortest = chromeRows + agents + 1 + 1;
+		const chromeRows = 2 * frameRows + dividerRows;
+		const emptyRailLine = 1;
+		const shortest = chromeRows + agents + STATUS_ROWS + emptyRailLine;
 		for (let paneRows = shortest; paneRows <= shortest + 8; paneRows++) {
 			const {visibleCount} = station({
 				rows: agents + 5,
@@ -891,11 +895,13 @@ for (const [host, chromeRows, frameRows] of [
 				cursorRow: -1,
 				paneRows,
 				bannerHeight: 0,
-				agentRows: visibleCount + chromeRows - 2 * frameRows,
+				agentRows: visibleCount + dividerRows,
 				frameRows,
 			});
 			expect(statusFits, `${paneRows} rows`).toBe(true);
-			expect(listRows, `${paneRows} rows`).toBeGreaterThanOrEqual(1);
+			expect(listRows, `${paneRows} rows`).toBeGreaterThanOrEqual(
+				emptyRailLine,
+			);
 		}
 	});
 }
