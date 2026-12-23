@@ -211,7 +211,7 @@ test("another repo's environment is dropped with its backend, also in a repo nes
 		HOME: '/home/me',
 	};
 	const nested = at('repo', 'other');
-	for (const key of ['STA-1', 'main', 'bot'])
+	for (const key of ['STA-1', 'main'])
 		expect(await left(key, nested, 'other')).toStrictEqual(dropped);
 	expect(await left('STA-1', at('elsewhere'), 'elsewhere')).toStrictEqual(
 		dropped,
@@ -227,9 +227,13 @@ test('a session in its own worktree keeps its environment, a partner in the main
 	expect(await left('bot', at('repo'))).toStrictEqual(all('bot'));
 });
 
-test('an attach partner keeps its name in a repo of its own', async () => {
-	const {at, left, all} = await twoRepos();
-	expect(await left('bot', at('bots', 'bot'), 'bot')).toStrictEqual(all('bot'));
+test('an attach partner keeps its name in a repo of its own, one with a main of its own too', async () => {
+	const {at, record, left, all} = await twoRepos();
+	const own = at('bots', 'bot');
+	expect(await left('bot', own, 'bot')).toStrictEqual(all('bot'));
+
+	await record('bot', 'main', own);
+	expect(await left('bot', own, 'bot')).toStrictEqual(all('bot'));
 });
 
 test('a space keeps its helpers and the child repos in its worktree, one with a main of its own too', async () => {

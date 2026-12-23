@@ -208,9 +208,8 @@ export async function dropOthersEnv(options: {
 
 /**
  * Whether a session of `key` may be running at `cwd`, where `here` is the
- * space or main stored for it, if any. A partner is stored in the main
- * checkout, and a key with no identity in a directory of its repo may be a
- * session Pappardelle didn't start.
+ * space or main stored for it, if any. A key with no identity in a directory
+ * of its repo may be a session Pappardelle didn't start.
  */
 async function belongsAt(
 	cwd: string,
@@ -225,24 +224,27 @@ async function belongsAt(
 	const identity = own.get(key);
 	if (identity.kind !== 'identity') return sameRepo || here.kind !== 'identity';
 	const {worktreePath} = identity.identity;
-	const main = own.get(MAIN_WORKTREE_KEY);
-	const inMain =
-		main.kind === 'identity' && main.identity.worktreePath === worktreePath;
-
-	// A space's agent may work in a child repo cloned into its worktree, and in
-	// a worktree it made. An attach partner runs in a directory of its own.
-	if (here.kind === 'identity') {
-		if (sameRepo) return sameFile(worktreePath, here.identity.worktreePath);
+	// A space's agent may work in a worktree it made. A partner is stored in the
+	// main checkout.
+	if (sameRepo)
 		return (
-			!inMain &&
-			here.identity.key === MAIN_WORKTREE_KEY &&
-			isUnderWorktree(worktreePath, cwd)
+			here.kind !== 'identity' ||
+			sameFile(worktreePath, here.identity.worktreePath)
 		);
-	}
-
+	const isMain = key === MAIN_WORKTREE_KEY;
+	const main = own.get(MAIN_WORKTREE_KEY);
+	// An attach partner may run in a repo of its own. A launched one has its own
+	// server, so its name never reaches another repo.
+	if (
+		!isMain &&
+		main.kind === 'identity' &&
+		main.identity.worktreePath === worktreePath
+	)
+		return true;
+	// A child repo cloned into a space is the space's, even with a main stored.
 	return (
-		sameRepo ||
-		(inMain && key !== MAIN_WORKTREE_KEY) ||
+		(here.kind !== 'identity' ||
+			(!isMain && here.identity.key === MAIN_WORKTREE_KEY)) &&
 		isUnderWorktree(worktreePath, cwd)
 	);
 }
