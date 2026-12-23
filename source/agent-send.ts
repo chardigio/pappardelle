@@ -141,6 +141,7 @@ const CLEAR_AGAIN_POLLS = 5;
 // A multiple of the above, so the `i` goes in with a press.
 const AGY_NORMAL_MODE_POLLS = 8 * CLEAR_AGAIN_POLLS;
 const PASTE_SHOWN_POLLS = 60;
+const PASTE_LEFT_POLLS = 10;
 const ENTER_TAKEN_POLLS = 40;
 // Claude's SessionStart hook, which a caller may have waited for, runs some
 // 60 ms before its box is drawn; 2 s is margin for a loaded machine.
@@ -259,7 +260,7 @@ async function clearComposer(
 		const screen = await readScreen(agent);
 		if (typeof screen?.composer !== 'string' || showsPrompt(screen)) continue;
 		if (emptied(screen)) {
-			// Blank rows read as empty; one more press takes any the draft began with.
+			// Blank rows read as empty; one more press takes up to 4 of them.
 			return !force || (await pressed(agent, clearKeys(before)))
 				? 'cleared'
 				: 'failed';
@@ -312,8 +313,12 @@ async function pasteAndSubmit(
 	if (!(await paste(text))) {
 		// Rex pastes a long text in pieces, and a call can time out after it typed.
 		// The box was empty, so what it holds now is the text.
-		const left = watched ? await readScreen(agent) : null;
-		return left?.composer ? 'unconfirmed' : 'failed';
+		const left =
+			watched &&
+			(await waitForScreen(agent, PASTE_LEFT_POLLS, ({composer}) =>
+				Boolean(composer),
+			));
+		return left ? 'unconfirmed' : 'failed';
 	}
 
 	// The text went in, so from here on no outcome may read as if it hadn't.
