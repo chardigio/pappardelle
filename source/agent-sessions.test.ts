@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {promisify} from 'node:util';
 import {test, expect} from 'bun:test';
-import {teardown} from '../test/helpers/teardown.ts';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {storeTest} from '../test/helpers/store-test.ts';
 import {
 	recordAgentSessions,
@@ -187,10 +187,7 @@ storeTest(
 // could write back what it read before the other's change.
 test('a session recorded by the hook and a profile renamed by another process both survive', async () => {
 	// The hook finds the files under its home directory.
-	const home = fs.mkdtempSync(path.join(os.tmpdir(), 'papp-hook-home-'));
-	teardown(() => {
-		fs.rmSync(home, {recursive: true, force: true});
-	});
+	const home = tempDir('papp-hook-home-');
 	const state = await testState({stateDir: path.join(home, '.pappardelle')});
 	const f = fixture(state);
 	const dbPath = stateDbPath(state.stateDir);
