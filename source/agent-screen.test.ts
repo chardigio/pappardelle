@@ -2393,6 +2393,16 @@ test('a menu in a scrolled draft is still a draft when a short pane cuts off the
 		permission: null,
 		composer: 'Do you want to keep it?\n1. Yes',
 	});
+	const withRule = [
+		'────────',
+		'❯ Ask:',
+		'  ────────',
+		'  Do you want to?',
+		'  1. Yes',
+	];
+	expect(
+		parseAgentScreen(withRule.join('\n'), NOW, {styled: true}).permission,
+	).toBe(null);
 });
 
 test('a prompt with its command off the top of a short pane is cut off, and the count of hidden rows is in no option', () => {

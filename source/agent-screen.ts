@@ -1366,23 +1366,21 @@ function parsePermission(
 	const hiddenRowsAt = lines.findIndex(
 		(line, index) => index > prompt.end && HIDDEN_ROWS.test(line),
 	);
-	const hasHiddenRows = hiddenRowsAt !== -1;
 	const options = readOptions(lines, prompt.end + 1, {
 		joinWrapped: true,
 		optionPattern: FOLDED_OPTION,
 		width,
-		...(hasHiddenRows ? {end: hiddenRowsAt} : {}),
+		...(hiddenRowsAt === -1 ? {} : {end: hiddenRowsAt}),
 	});
 	if (options.length === 0) return null;
-	// The prompt's own rule is its first row, so with rows hidden a rule on
-	// screen is a line of the command.
-	const ruleAt = hasHiddenRows
-		? -1
-		: lastIndex(lines.slice(0, questionAt), line => RULE.test(line));
+	// Claude's own rule is at the left edge; one in a command or a draft is
+	// indented.
+	const ruleAt = lastIndex(lines.slice(0, questionAt), line =>
+		COL0_RULE.test(line),
+	);
 	// A draft can read like a prompt, and a short pane cuts off the rule under
 	// its box.
-	if (!hasHiddenRows && claudeInputAt(lines.slice(0, questionAt + 1)) > ruleAt)
-		return null;
+	if (claudeInputAt(lines.slice(0, questionAt + 1)) > ruleAt) return null;
 	const body = lines.slice(ruleAt + 1, questionAt);
 	const boxStart = body.findIndex(line => DASHED_RULE.test(line));
 	const boxEnd = lastIndex(body, line => DASHED_RULE.test(line));
