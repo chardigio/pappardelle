@@ -149,7 +149,7 @@ try {
 	assert.ok(await settles(second.closed, 3000), 'second popup stayed open');
 	console.log('PASS a popup opened right after a close stays open');
 
-	// No popup command may depend on the user's default-shell.
+	// A command popup runs whatever the user's default-shell is.
 	tmux(['set-option', '-g', 'default-shell', Bun.which('false')!]);
 	const failing = runCommandPopup(
 		createPopupLayer(null),
