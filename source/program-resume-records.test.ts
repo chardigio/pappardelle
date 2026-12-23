@@ -32,8 +32,8 @@ function fakeTree(
 		tree,
 		cwds,
 		inspector,
-		failListings(fail = true) {
-			isListable = !fail;
+		setListable(listable: boolean) {
+			isListable = listable;
 		},
 		holdLookups() {
 			const {promise, resolve} = Promise.withResolvers<void>();
@@ -63,12 +63,12 @@ function manualTimers() {
 }
 
 function setup(initial?: ResumeState, isListable = true) {
-	const {tree, cwds, inspector, holdLookups, failListings} = fakeTree([
+	const {tree, cwds, inspector, holdLookups, setListable} = fakeTree([
 		[PANE, 1],
 		[200, PANE],
 		[300, 200],
 	]);
-	failListings(!isListable);
+	setListable(isListable);
 	const timers = manualTimers();
 	const saves: ResumeState[] = [];
 	const records = new ResumeRecords({
@@ -79,7 +79,7 @@ function setup(initial?: ResumeState, isListable = true) {
 		save: state => saves.push(structuredClone(state)),
 		initial,
 	});
-	return {tree, cwds, timers, saves, records, holdLookups, failListings};
+	return {tree, cwds, timers, saves, records, holdLookups, setListable};
 }
 
 /** `records.handle`, once what it started has settled. */
@@ -207,12 +207,12 @@ test('an owner that exits is dropped after the grace window, a reused pid counts
 });
 
 test('a listing that failed says nothing about the owners, so no record is dropped', async () => {
-	const {records, tree, timers, saves, failListings} = setup();
+	const {records, tree, timers, saves, setListable} = setup();
 	await handled(records, set(300, 10));
-	failListings();
+	setListable(false);
 	records.checkOwners();
 	expect(timers.pending).toBe(0);
-	failListings(false);
+	setListable(true);
 	tree.delete(300);
 	records.checkOwners();
 	timers.fire();
@@ -229,21 +229,21 @@ test('a monitor that could not list the processes keeps the stored records until
 		argv: [String(pid)],
 		cwdSource: 'report',
 	});
-	const {records, timers, saves, failListings} = setup(
+	const {records, timers, saves, setListable} = setup(
 		{records: [stored(200), stored(999)], times: {}},
 		false,
 	);
 	expect(saves).toStrictEqual([]);
-	failListings(false);
+	setListable(true);
 	records.checkOwners();
 	timers.fire();
 	expect(saves.at(-1)!.records.map(record => record.pid)).toStrictEqual([200]);
 });
 
 test('a report whose owner could not be looked up is not kept, nor is the record it replaces', async () => {
-	const {records, saves, failListings} = setup();
+	const {records, saves, setListable} = setup();
 	await handled(records, set(300, 10, ['old']));
-	failListings();
+	setListable(false);
 	expect(await handled(records, set(300, 11, ['new']))).toBe(
 		'rejected: no process listing',
 	);

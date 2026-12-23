@@ -1,4 +1,4 @@
-import {existsSync} from 'node:fs';
+import {existsSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {stopProcessesNaming} from './processes.ts';
 import {teardown} from './teardown.ts';
@@ -6,22 +6,23 @@ import {tempDir} from './temp-dir.ts';
 import {until} from './wait.ts';
 
 /**
- * Runs a program that writes 2 MB through `relay`, into a pipe nobody reads.
- * It gets to the end only if the relay keeps what the pipe doesn't take.
+ * Runs a program that writes 2 MB through `relay`, into a pipe not read before
+ * `read` is called. The program gets to the end before that only if the
+ * relay keeps what the pipe doesn't take.
  */
 export function unreadOutput(
 	relay: string[],
 	env: Record<string, string> = {},
 ) {
 	const dir = tempDir('unread-output-');
-	const [started, written] = ['started', 'written'].map(name =>
-		path.join(dir, name),
-	) as [string, string];
+	const [started, written, reading] = ['started', 'written', 'reading'].map(
+		name => path.join(dir, name),
+	) as [string, string, string];
 	const pipeline = Bun.spawn(
 		[
 			'/bin/sh',
 			'-c',
-			`"$@" | sleep 60 # ${dir}`,
+			`"$@" | { until [ -e ${reading} ]; do sleep 0.05; done; cat >/dev/null; }`,
 			'sh',
 			...relay,
 			'--',
@@ -43,5 +44,12 @@ export function unreadOutput(
 				timeoutMs: 20_000,
 			}),
 		isAllWritten: () => existsSync(written),
+		async read() {
+			writeFileSync(reading, '');
+			await until(() => existsSync(written), {
+				what: 'the program to write the rest',
+				timeoutMs: 10_000,
+			});
+		},
 	};
 }

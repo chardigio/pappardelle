@@ -32,13 +32,11 @@ process.on('exit', () => files?.dispose());
 const stream = files
 	? new GraphicsStream(new FileTransfers(files.write))
 	: undefined;
-let written: Promise<void> = Promise.resolve();
 
 // The hangup handlers below go in before the program starts.
 const started: {program?: PtyProcess} = {};
 
 async function finish(status: number): Promise<void> {
-	await written;
 	await started.program?.close();
 	process.stdin.pause();
 	setTerminalModes('sane');
@@ -111,10 +109,7 @@ function runProgram(): void {
 	const program = new PtyProcess(
 		command,
 		windowSize(STDIN) ?? {rows: 24, cols: 80, xPixels: 0, yPixels: 0},
-		async bytes => {
-			written = passOn(bytes);
-			return written;
-		},
+		async bytes => writeTerminal(stream ? await rewrite(stream, bytes) : bytes),
 	);
 	started.program = program;
 	if (process.env['TMUX_PANE'])
@@ -141,10 +136,6 @@ function runProgram(): void {
 		// A hangup in progress finishes once what the program started is gone too.
 		if (!hangingUp) await finish(status);
 	});
-}
-
-async function passOn(bytes: Buffer): Promise<void> {
-	return writeTerminal(stream ? await rewrite(stream, bytes) : bytes);
 }
 
 // The program's output goes on as it came rather than not at all.

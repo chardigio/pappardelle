@@ -25,4 +25,5 @@ test('a program waits for a terminal that is not reading, instead of its output 
 	await filtered.started();
 	await delay(1500);
 	expect(filtered.isAllWritten()).toBe(false);
+	await filtered.read();
 }, 30_000);

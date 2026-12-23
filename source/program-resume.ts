@@ -306,6 +306,7 @@ export class ResumeRecords {
 		const owner = processes?.get(pid);
 		const depth = processes && depthBelow(processes, pid, this.options.panePid);
 		if (!owner || owner.uid !== this.options.uid || depth === undefined) {
+			// The record it had goes too: its owner has said it is out of date.
 			this.records.delete(pid);
 			this.save();
 			return processes ? 'rejected: owner' : 'rejected: no process listing';

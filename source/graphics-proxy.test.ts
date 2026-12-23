@@ -245,6 +245,7 @@ test(
 		await proxied.started();
 		await delay(1500);
 		expect(proxied.isAllWritten()).toBe(false);
+		await proxied.read();
 	},
 	PROXY_TEST_TIMEOUT_MS,
 );

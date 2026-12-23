@@ -307,12 +307,12 @@ export class PtyProcess {
 	 * background can print a line now and then for as long as it likes.
 	 */
 	private async lastOutput(): Promise<void> {
-		const waited = this.waited() + LAST_OUTPUT_MS;
-		const passedOn = this.passedOnBytes + LAST_OUTPUT_BYTES;
+		const waitLimit = this.waited() + LAST_OUTPUT_MS;
+		const byteLimit = this.passedOnBytes + LAST_OUTPUT_BYTES;
 		while (
 			!this.closed &&
-			this.waited() < waited &&
-			this.passedOnBytes < passedOn
+			this.waited() < waitLimit &&
+			this.passedOnBytes < byteLimit
 		)
 			await Bun.sleep(10);
 	}
@@ -366,8 +366,8 @@ export class PtyProcess {
 	}
 
 	/**
-	 * Stops reading `input`, where what is written comes from, while the
-	 * program is far behind on it: the rest stays in the kernel, and whoever
+	 * Names `input` as where what is written comes from. From then on it is not
+	 * read while the program is far behind on it: the rest stays in the kernel, and whoever
 	 * sends it waits, instead of this process holding all of it.
 	 */
 	holdBack(input: NodeJS.ReadStream): void {

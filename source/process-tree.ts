@@ -52,6 +52,7 @@ function loadGetsid(): ((pid: number) => number) | null {
 	}
 }
 
+// ps can fail once while a pane's terminal is torn down.
 const PS_ATTEMPTS = 3;
 const PS_COLUMNS = 'pid=,ppid=,uid=,lstart=';
 const PS_EVERY_PROCESS = ['-A', '-o', PS_COLUMNS];
@@ -88,8 +89,6 @@ async function lsofCwd(pid: number): Promise<string | undefined> {
 	return name?.slice(1) || undefined;
 }
 
-// On Linux CI ps failed now and then while a pane's terminal was torn down,
-// which left a hung-up program running, so a failed one is run again.
 function listingAfter(
 	result: ProcessOutcome,
 	attempt: number,
