@@ -380,7 +380,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
 	defineTool({
 		name: 'space_send',
 		description:
-			"Type a prompt into a space's agent TUI as if the user did: clears the input line, types the text literally, presses Enter. Slash commands are prompts. For a message from you to another agent, use space_message (or SendMessage between Claude spaces). Fails with No active session when the agent's session isn't running: reopen with space_open (resume and wait) first. Fails when the agent's input box isn't on screen: a person may have a dialog such as /model open, so leave it to them and retry later. Fails with Not submitted when the text reached the input box but didn't send: it is still there, so look at space_screen before sending again, since a resend would see it as a draft",
+			"Type a prompt into a space's agent TUI as if the user did: clears the input line, types the text literally, presses Enter. Slash commands are prompts. For a message from you to another agent, use space_message (or SendMessage between Claude spaces). Fails with No active session when the agent's session isn't running: reopen with space_open (resume and wait) first. Fails when the agent's input box isn't on screen: a person may have a dialog such as /model open, so leave it to them and retry later. Fails with Not submitted when the text reached the input box but didn't send: it is still there, so look at space_screen before sending again, since a resend would see it as a draft. Fails with Not confirmed when the text was pasted but not seen in the input box: look at space_screen before sending again, since it may be there or already sent",
 		inputSchema: {
 			key,
 			text: z.string().min(1),

@@ -2641,11 +2641,14 @@ function parseOpencodeComposer(
 	const footer =
 		lines.findIndex((next, index) => index > at && OPENCODE_EDGE.test(next)) -
 		1;
-	return lines
+	const rows = lines
 		.slice(at, footer - 1)
-		.map(next => next.slice(next.indexOf('┃') + 1).trim())
-		.filter(Boolean)
-		.join('\n');
+		.map(next => next.slice(next.indexOf('┃') + 1).trim());
+	// An empty box is one row high; one scrolled to blank rows is as high as
+	// its draft makes it.
+	return (
+		rows.filter(Boolean).join('\n') || (rows.length > 1 ? BLANK_DRAFT : '')
+	);
 }
 
 function parseCodexDialog(raw: string[], lines: string[]): CodexDialog | null {

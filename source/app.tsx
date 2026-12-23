@@ -4178,6 +4178,10 @@ function sendResultMessage(
 			return `✗ Not submitted: the text is in ${targetSpace}'s composer`;
 		}
 
+		case 'unconfirmed': {
+			return `✗ Not confirmed: the text may be in ${targetSpace}'s composer`;
+		}
+
 		case 'failed': {
 			return '✗ Failed to send to the agent';
 		}

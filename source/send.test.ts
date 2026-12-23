@@ -419,6 +419,110 @@ test('a forced send pastes only once the cleared box reads empty', async () => {
 	expect(enters(calls)).toBe(1);
 });
 
+/**
+ * Claude with `draft` in a box that shows its last 10 rows. As Claude 2.1.357
+ * does, it takes the first 6 presses that arrive between two draws and drops
+ * the rest.
+ */
+function claudeWithDraft(draft: readonly string[]) {
+	const rows = [...draft];
+	let waiting = 0;
+	const rule = '─'.repeat(40);
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen({pasted, enters}) {
+			rows.length = Math.max(0, rows.length - 4 * Math.min(waiting, 6));
+			waiting = 0;
+			const typed = pasted && enters === 0 ? ['hi'] : rows;
+			const above = typed.length - 10;
+			return [
+				above > 0 ? `─── ↑ ${above} more ${rule}` : rule,
+				...typed
+					.slice(-10)
+					.map((row, i) => `${i === 0 && above <= 0 ? '❯' : ' '} ${row}`),
+				...(typed.length === 0 ? ['❯ '] : []),
+				rule,
+			].join('\n');
+		},
+	});
+	return {
+		rows,
+		calls,
+		runner: ((args, input) => {
+			if (args.includes('C-u')) waiting++;
+			return runner(args, input);
+		}) satisfies SendTmuxRunner,
+	};
+}
+
+// pappardelle-r10m.5
+test.each([
+	['rows', (row: number) => `row ${row}`],
+	['rows that read the same', () => 'again'],
+])(
+	'a forced send clears all of a long draft of %s, though Claude drops presses that pile up',
+	async (_, rowText) => {
+		const {runner, rows, calls} = claudeWithDraft(
+			Array.from({length: 60}, (_, row) => rowText(row + 1)),
+		);
+		expect(
+			await sendToSpaceAgent('STA-1', 'hi', {
+				runner,
+				lockDir,
+				sleep,
+				force: true,
+			}),
+		).toBe('sent');
+		expect(rows).toStrictEqual([]);
+		expect(enters(calls)).toBe(1);
+	},
+);
+
+test('a forced send leaves none of the blank rows a draft began with', async () => {
+	const {runner, rows} = claudeWithDraft(['', '', '', 'foo', 'bar']);
+	expect(
+		await sendToSpaceAgent('STA-1', '/compact', {
+			runner,
+			lockDir,
+			sleep,
+			force: true,
+		}),
+	).toBe('sent');
+	expect(rows).toStrictEqual([]);
+});
+
+test('a paste that fails with text in the box is unconfirmed', async () => {
+	const {runner} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		failOn: args => args[0] === 'paste-buffer',
+		screen: ({pasted}) =>
+			agentScreenFixture(pasted ? 'claude-357-draft-scrolled' : 'codex-sent'),
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'unconfirmed',
+	);
+});
+
+test('no clearing key goes to a dialog that replaces the box while a forced send clears it', async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: ({cleared}) =>
+			agentScreenFixture(
+				cleared ? 'claude-357-model-picker' : 'claude-357-draft-scrolled',
+			),
+	});
+	expect(
+		await sendToSpaceAgent('STA-1', 'hi', {
+			runner,
+			lockDir,
+			sleep,
+			force: true,
+		}),
+	).toBe('failed');
+	expect(calls.filter(args => args.includes('C-u'))).toHaveLength(1);
+	expect(calls.some(args => args[0] === 'paste-buffer')).toBe(false);
+});
+
 // The draft left by an unsubmitted send, sent again with --force.
 test('a forced send of the same text as the draft is sent', async () => {
 	const {runner, calls} = makeRunner({
@@ -456,6 +560,18 @@ test("a send clears Claude's empty shell-mode box, so the prompt is not run as a
 		'sent',
 	);
 	expect(calls.some(args => args.includes('C-u'))).toBe(true);
+});
+
+test("a send leaves a command typed while it clears Claude's empty shell-mode box", async () => {
+	const {runner, calls} = makeRunner({
+		sessions: ['agent-r-STA-1'],
+		screen: ({cleared}) =>
+			agentScreenFixture(cleared ? 'claude-shell-draft' : 'claude-shell-empty'),
+	});
+	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
+		'draft',
+	);
+	expect(calls.filter(args => args.includes('C-u'))).toHaveLength(1);
 });
 
 test('a send presses Enter again when the first leaves the text in the box', async () => {
@@ -584,13 +700,13 @@ test('a send whose text stays in the box after two Enters is unsubmitted', async
 	expect(enters(calls)).toBe(2);
 });
 
-test('a send presses no Enter when the pasted text never shows in the box', async () => {
+test('a send whose pasted text never shows in the box is unconfirmed, and gets no Enter', async () => {
 	const {runner, calls} = makeRunner({
 		sessions: ['agent-r-STA-1'],
 		screen: agentScreenFixture('codex-sent'),
 	});
 	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
-		'failed',
+		'unconfirmed',
 	);
 	expect(enters(calls)).toBe(0);
 });
@@ -604,7 +720,7 @@ test('a send presses nothing more when a dialog replaces the box before the past
 				: agentScreenFixture('claude-placeholder'),
 	});
 	expect(await sendToSpaceAgent('STA-1', 'hi', {runner, lockDir, sleep})).toBe(
-		'failed',
+		'unconfirmed',
 	);
 	expect(enters(calls)).toBe(0);
 });

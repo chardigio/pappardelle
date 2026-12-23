@@ -290,16 +290,18 @@ test('the note is sent again until it goes in, and kept for space_answer when it
 	);
 	expect(retried.relays.list()).toStrictEqual([]);
 
-	const refused = harness({
-		keys,
-		spaces: {'STA-696': [idle('STA-696')]},
-		relayer: [mirror(keys)],
-		sends: ['unsubmitted'],
-	});
-	await refused.run();
-	expect(refused.sent).toHaveLength(1);
-	expect(refused.relays.get('STA-696')?.state.kind).toBe('resolved');
-	expect(refused.relays.get('STA-696')?.dialogEndedAt).not.toBe(null);
+	for (const outcome of ['unsubmitted', 'unconfirmed'] as const) {
+		const refused = harness({
+			keys,
+			spaces: {'STA-696': [idle('STA-696')]},
+			relayer: [mirror(keys)],
+			sends: [outcome],
+		});
+		await refused.run();
+		expect(refused.sent).toHaveLength(1);
+		expect(refused.relays.get('STA-696')?.state.kind).toBe('resolved');
+		expect(refused.relays.get('STA-696')?.dialogEndedAt).not.toBe(null);
+	}
 });
 
 test('a relay the relayer answered keeps the dialog up: the chef answered it there', async () => {
