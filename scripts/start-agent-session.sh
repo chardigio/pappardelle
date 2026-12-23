@@ -450,9 +450,12 @@ new_launch_session() {
     fi
     if [[ "$session" == "$AGENT_SESSION" && ${#STATUS_MONITOR[@]} -gt 0 ]]; then
         STATUS_GATE="pappardelle-status-$$"
+        # Waits only while the session names the gate, so respawn-pane, which
+        # runs the same command again, doesn't wait for a signal long sent.
         # shellcheck disable=SC2016 # expanded by the inner sh, not here
         new_inner_session "$session" "$@" \
-            /bin/sh -c 'tmux "$1" "$2" wait-for "$3"; shift 3; exec "$@"' sh "${TMUX_SOCKET_ARGS[@]}" "$STATUS_GATE" \
+            /bin/sh -c 'tmux "$1" "$2" if-shell -F -t "$TMUX_PANE" "$3" "wait-for $4"; shift 4; exec "$@"' sh "${TMUX_SOCKET_ARGS[@]}" \
+            "#{==:#{${STARTUP_GATE_OPTION}},${STATUS_GATE}}" "$STATUS_GATE" \
             "${PANE_ARGV[@]}" \
             ';' set-option -t "=$session:" "$STARTUP_GATE_OPTION" "$STATUS_GATE" ||
             { discard_launch; return 1; }

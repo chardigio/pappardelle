@@ -216,13 +216,15 @@ if tmux has-session -t "=$VIEW_SESSION:" 2>/dev/null; then
     # exit, and a new-session that reaches the server on its way out fails with
     # it. One invocation, so nothing else reaches the window in between.
     tmux kill-pane -a -t "=$VIEW_SESSION:^" \; \
-        respawn-pane -k -t "=$VIEW_SESSION:^" -c "$START_DIR" "$AGENT_PANE"
+        respawn-pane -k -t "=$VIEW_SESSION:^" -c "$START_DIR" "$AGENT_PANE" \; \
+        split-window -d -h -t "=$VIEW_SESSION:^" -c "$START_DIR" "$COMPANION_PANE"
+    exec tmux attach -t "=$VIEW_SESSION:"
 fi
 
-tmux has-session -t "=$VIEW_SESSION:" 2>/dev/null ||
-    tmux new-session -d -s "$VIEW_SESSION" -c "$START_DIR" "$AGENT_PANE"
-tmux split-window -d -h -t "=$VIEW_SESSION:^" -c "$START_DIR" "$COMPANION_PANE"
-exec tmux attach -t "=$VIEW_SESSION:"
+# Created attached: with destroy-unattached on in the user's tmux.conf, a
+# viewer made detached is gone before the split and the attach reach it.
+exec tmux new-session -s "$VIEW_SESSION" -c "$START_DIR" "$AGENT_PANE" \; \
+    split-window -d -h -t "=$VIEW_SESSION:^" -c "$START_DIR" "$COMPANION_PANE"
 LAUNCHER_END
 } > "$CMD_FILE"
 chmod +x "$CMD_FILE"

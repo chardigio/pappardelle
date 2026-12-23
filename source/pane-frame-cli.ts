@@ -438,7 +438,8 @@ learnCellSize(terminalCellSize());
 // which only the child can see, so the child publishes it before starting and
 // signals the rail, which is waiting for it. A child without a program yet
 // waits for the rail's signal first, so that its tty still appears only once
-// the program is about to run.
+// the program is about to run. The shell that follows the program is added
+// here, as tmux 3.4 prints an option's `$SHELL` with a backslash before it.
 const child = new PtyProcess(
 	[
 		...childEnv,
@@ -446,7 +447,7 @@ const child = new PtyProcess(
 			? [
 					'/bin/sh',
 					'-c',
-					't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4")"',
+					't=$(tty); tmux -S "$1" wait-for "$5" && exec /bin/sh -c "$(tmux -S "$1" set-option -p -t "$2" "$3" "$t" \\; wait-for -S "$6" \\; show-option -pqv -t "$2" "$4"); exec \\"\\$SHELL\\" -l"',
 					'sh',
 					outerSocket,
 					paneId,

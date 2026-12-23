@@ -402,6 +402,12 @@ export type LayoutEvents = {
 	 * panes out again.
 	 */
 	relayout?(): void;
+	/**
+	 * Only tmux emits it: something outside the TUI replaced the agent session
+	 * of the space on screen, whose viewer ended with the old one. Showing the
+	 * space again attaches it.
+	 */
+	agentReplaced?(): void;
 };
 
 /** Whether `companion width` can set the companion column's width. */

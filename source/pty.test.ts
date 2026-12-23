@@ -3,7 +3,6 @@ import {spawnSync} from 'node:child_process';
 import {closeSync, createReadStream, writeSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {test, expect} from 'bun:test';
-import {teardown} from '../test/helpers/teardown.ts';
 import {until} from '../test/helpers/wait.ts';
 import {
 	exitStatus,
@@ -113,7 +112,10 @@ test("input a program isn't reading doesn't stop its output being read", () => {
 	expect(Number(stdout)).toBeGreaterThan(0);
 });
 
-/** Starts a program in raw mode, so its output comes as it wrote it. */
+/**
+ * Starts a program in raw mode, so its output comes as it wrote it, and ends
+ * it with the block it is used in: two open at once hang on 2 CPUs.
+ */
 function start(
 	script: string,
 	onData: (bytes: Buffer) => Promise<void> | void,
@@ -123,11 +125,12 @@ function start(
 		size,
 		onData,
 	);
-	teardown(async () => {
-		await program.kill('SIGKILL');
-		await program.close();
+	return Object.assign(program, {
+		async [Symbol.asyncDispose]() {
+			await program.kill('SIGKILL');
+			await program.close();
+		},
 	});
-	return program;
 }
 
 test('a program that exits leaves none of its output behind, however slowly it is taken', async () => {
@@ -149,7 +152,7 @@ test('a program that exits leaves none of its output behind, however slowly it i
 	];
 	for (const terminal of terminals) {
 		output = '';
-		const program = start(
+		await using program = start(
 			"head -c 60000 /dev/zero | tr '\\0' x; printf END; exit 3",
 			terminal,
 		);
@@ -164,8 +167,9 @@ test('something left running in the background does not hold up the exit', async
 		'while :; do echo tick; sleep 0.02; done',
 		'exec yes',
 	]) {
-		const program = start(`(${background}) & sleep 0.3; exit 3`, async () =>
-			delay(5),
+		await using program = start(
+			`(${background}) & sleep 0.3; exit 3`,
+			async () => delay(5),
 		);
 		const startedAt = performance.now();
 		expect(await program.exited).toBe(3);
@@ -176,7 +180,7 @@ test('something left running in the background does not hold up the exit', async
 test('no more output is read while what was read is still being taken', async () => {
 	let read = 0;
 	const taken = Promise.withResolvers<void>();
-	start('exec yes', async bytes => {
+	await using _program = start('exec yes', async bytes => {
 		read += bytes.length;
 		return taken.promise;
 	});
@@ -220,6 +224,7 @@ test('a hangup reaches every process of the program, an interactive shell in a j
 	for (let attempt = 0; attempt < 40 && loops() !== ''; attempt++)
 		await delay(50);
 	expect(loops()).toBe('');
+	await program.close();
 });
 
 // Bun keeps a variable deleted from process.env in the environment a
@@ -241,6 +246,25 @@ test('a program on the pty gets the environment it is given, without what was de
 		env: {...process.env, PTY_TEST_SECRET: 'leaked'},
 	});
 	expect(stdout).toContain('[gone] [given]');
+});
+
+test('a program that exits with input it never read keeps nothing running', () => {
+	const script = `
+		import {loadPty, PtyProcess} from ${JSON.stringify(new URL('pty.ts', import.meta.url).pathname)};
+		await loadPty();
+		const raw = Promise.withResolvers();
+		const program = new PtyProcess(['/bin/sh', '-c', 'stty raw -echo; echo raw; sleep 0.5; exit 7'], {rows: 24, cols: 80, xPixels: 0, yPixels: 0}, () => raw.resolve());
+		await raw.promise;
+		for (let paste = 0; paste < 3; paste++) void program.write('x'.repeat(200_000));
+		const status = await program.exited;
+		await program.close();
+		process.exitCode = status;
+	`;
+	const {status} = spawnSync(process.execPath, ['-e', script], {
+		timeout: 10_000,
+		killSignal: 'SIGKILL',
+	});
+	expect(status).toBe(7);
 });
 
 test('a closed program that outlived its hangup keeps nothing running', () => {

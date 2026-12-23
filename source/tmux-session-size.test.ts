@@ -1,18 +1,14 @@
 // The size a space's sessions start at while no client shows them, on a real
 // inner server with clients of other sizes attached, as the TUI's viewers are.
-import path from 'node:path';
 import {expect} from 'bun:test';
-import {INPUTS, readySession} from '../test/helpers/host-contract.ts';
-import {stopProcessesNaming} from '../test/helpers/processes.ts';
-import {testTmuxState} from '../test/helpers/state.ts';
-import {setTestEnv, teardown} from '../test/helpers/teardown.ts';
-import {tempDir} from '../test/helpers/temp-dir.ts';
-import {tmuxOn, tmuxTest} from '../test/helpers/tmux-test.ts';
+import {INPUTS} from '../test/helpers/host-contract.ts';
+import {teardown} from '../test/helpers/teardown.ts';
+import {KEY, laidOut, servers} from '../test/helpers/tmux-layout.ts';
+import {tmuxTest} from '../test/helpers/tmux-test.ts';
 import {REAL_TMUX_TIMEOUT_MS, untilValue} from '../test/helpers/wait.ts';
 import type {StartPolicy} from './backend-port.ts';
 import {PANE_FRAME_SIZE} from './pane-frame-options.ts';
 import {sessionNamesFor} from './space-identity.ts';
-import {tmuxLayoutHost} from './tmux-host.ts';
 import {innerSendRunner} from './tmux-send.ts';
 import {parseTmuxVersion} from './tmux-version.ts';
 import {
@@ -21,29 +17,6 @@ import {
 	ensureCompanionSession,
 	storedIdentity,
 } from './tmux.ts';
-
-const KEY = 'KEY-1';
-
-async function servers() {
-	const dir = tempDir('papp-size-');
-	const inner = path.join(dir, 'inner');
-	const outer = path.join(dir, 'outer');
-	const state = await testTmuxState({innerSocket: inner, spaces: [KEY]});
-	setTestEnv('TMUX', undefined);
-	setTestEnv('SHELL', '/bin/sh');
-	teardown(async () => stopProcessesNaming(state.stateDir, 0));
-	const on = (socket: string) => {
-		const tmux = tmuxOn(socket);
-		teardown(() => tmux('kill-server'));
-		return (...args: string[]) => {
-			const {status, stdout, stderr} = tmux(...args);
-			if (status !== 0) throw new Error(`tmux ${args[0]}: ${stderr}`);
-			return stdout.trim();
-		};
-	};
-
-	return {dir, state, outer, runInner: on(inner), runOuter: on(outer), inner};
-}
 
 const sizeOf = (tmux: (...args: string[]) => string, target: string) =>
 	tmux(
@@ -132,45 +105,6 @@ tmuxTest(
 	},
 	REAL_TMUX_TIMEOUT_MS * 2,
 );
-
-async function laidOut() {
-	const {state, outer, runInner, runOuter} = await servers();
-	runOuter(
-		'new-session',
-		'-d',
-		'-s',
-		'fixture',
-		'-x',
-		'200',
-		'-y',
-		'50',
-		';',
-		'set-option',
-		'-g',
-		'status',
-		'off',
-	);
-	const rail = runOuter('display-message', '-p', '#{pane_id}');
-	setTestEnv('TMUX', `${outer},0,0`);
-	setTestEnv('TMUX_PANE', rail);
-	const session = await readySession(
-		tmuxLayoutHost({
-			spaces: state.spaces,
-			place: {
-				socket: outer,
-				pane: rail,
-				tmpdir: null,
-				onDefault: false,
-				onInner: false,
-			},
-			tuiMarker: {read: () => null},
-			repo: state.repo,
-		}),
-	);
-	const panes = () =>
-		runOuter('list-panes', '-t', rail, '-F', '#{pane_id}').split('\n');
-	return {runInner, runOuter, rail, session, panes};
-}
 
 tmuxTest(
 	"a later session starts at the agent viewer's size after only the border beside it moved, also once the layout was rebuilt",

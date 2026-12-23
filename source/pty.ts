@@ -24,6 +24,7 @@ const symbols = {
 	pty_open: {args: ['ptr', 'ptr', 'ptr', 'ptr'], returns: 'int'},
 	pty_get_size: {args: ['int', 'ptr'], returns: 'int'},
 	pty_set_size: {args: ['int', 'ptr'], returns: 'int'},
+	pty_drop_input: {args: ['int'], returns: 'int'},
 	pty_spawn: {args: ['int', 'int', 'ptr', 'ptr'], returns: 'int'},
 	pty_reap: {args: ['int'], returns: 'int'},
 } as const;
@@ -164,10 +165,14 @@ export function exitStatus(pid: number): number | undefined {
 	return status < 0 ? undefined : status;
 }
 
-async function writeAll(fd: number, bytes: Uint8Array): Promise<void> {
+async function writeAll(
+	fd: number,
+	bytes: Uint8Array,
+	stopped: () => boolean = () => false,
+): Promise<void> {
 	let offset = 0;
 	try {
-		while (offset < bytes.length) {
+		while (offset < bytes.length && !stopped()) {
 			const written = await writeAsync(fd, bytes, offset);
 			offset += written;
 		}
@@ -323,7 +328,7 @@ export class PtyProcess {
 		this.untakenInput += bytes.length;
 		if (this.untakenInput > MAX_UNTAKEN_INPUT) this.input?.pause();
 		this.writing = this.writing.then(async () => {
-			await writeAll(this.pty.master, bytes);
+			await writeAll(this.pty.master, bytes, () => this.closed);
 			this.untakenInput -= bytes.length;
 			if (this.untakenInput <= MAX_UNTAKEN_INPUT && !this.closed)
 				this.input?.resume();
@@ -353,6 +358,7 @@ export class PtyProcess {
 		// end, but one that outlives this process is left to init.
 		this.exitPoll.unref();
 		this.input?.pause();
+		await this.endWrite();
 		// The stream closes the master once the read it has in flight ends, and
 		// that read waits for the program's side to be written to or closed
 		// everywhere: a program that outlived its hangup still has it open. A
@@ -363,6 +369,19 @@ export class PtyProcess {
 		await new Promise(resolve => {
 			fsClose(this.pty.slave, resolve);
 		});
+	}
+
+	/**
+	 * Ends the write in flight. One that waits for a program that stopped
+	 * reading holds the master open, and closing the program's side does not
+	 * reliably wake it, so what it waits behind is dropped, again and again as
+	 * the write puts more there.
+	 */
+	private async endWrite(): Promise<void> {
+		const ended = this.writing.then(() => true);
+		do {
+			libc().pty_drop_input(this.pty.slave);
+		} while (!(await Promise.race([ended, Bun.sleep(1).then(() => false)])));
 	}
 
 	/**
