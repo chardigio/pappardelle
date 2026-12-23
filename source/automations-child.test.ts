@@ -187,6 +187,27 @@ test('a child whose records cannot be opened keeps the lock and runs once they c
 	expect(child.released()).toBe(true);
 });
 
+test('a child stopped while its records open starts no run', async () => {
+	const {automationRecords} = (await testState()).daos;
+	const child = childDeps([{held: true, async release() {}}], {
+		async openRecords() {
+			child.stop();
+			return automationRecords;
+		},
+		config: () =>
+			({
+				agents: {
+					reviewer: {
+						automations: [{name: 'poll', run: 'true', every: '24h'}],
+					},
+				},
+			}) as unknown as PappardelleConfig,
+	});
+	await runAutomations(child.deps);
+	expect(automationRecords.lastRuns.read().size).toBe(0);
+	expect(child.released()).toBe(true);
+});
+
 test('what a child records is stored before it lets the lock go, for the next one to read', async () => {
 	const home = tempDir('automations-child-');
 	const {automationRecords} = (await testState()).daos;

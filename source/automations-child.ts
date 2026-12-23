@@ -242,7 +242,8 @@ export async function runAutomations(
 			}
 		}
 
-		if (!kept) return;
+		// Stopped meanwhile: a due run would count as run without having run.
+		if (!kept || state.stopped) return;
 		const {groups, lastRuns, failures} = kept;
 		const runner = new AutomationRunner({
 			...deps.runner,
