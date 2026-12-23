@@ -36,11 +36,11 @@ import {tmuxResult, tmuxStdout} from './tmux-result.ts';
 /** tmux as it fails when it is not installed. */
 const missingTmux: AsyncTmuxRunner = async () => tmuxResult(NOT_FOUND);
 
-async function tmuxHarness() {
+/** A tmux server of the test's own, and the space `key` named on it. */
+async function serverWithSpace(key: string) {
 	const root = tempDir('tmux-runtime-');
 	const socket = path.join(root, 's');
 	const state = await testTmuxState({repo: TEST_REPO, innerSocket: socket});
-	const inner = innerTmuxRunner(socket);
 	// The panes' monitors write to the state and start a status daemon of
 	// their own when the state's goes, so they end first. kill-server returns
 	// before they have.
@@ -48,8 +48,13 @@ async function tmuxHarness() {
 		spawnSync('tmux', ['-S', socket, 'kill-server']);
 		await stopProcessesNaming(state.stateDir);
 	});
-	const space = {repo: state.repo, key: 'RT-1'};
-	await recordIdentities(state, [space.key]);
+	const space = {repo: state.repo, key};
+	await recordIdentities(state, [key]);
+	return {root, socket, state, inner: innerTmuxRunner(socket), space};
+}
+
+async function tmuxHarness() {
+	const {root, socket, state, inner, space} = await serverWithSpace('RT-1');
 	const deps = async (
 		tmux: Omit<BackendDeps['tmux'], 'status'>,
 		env: NodeJS.ProcessEnv = {},
@@ -142,16 +147,7 @@ companionPanesContract(
 tmuxTest(
 	'the rail sends nothing to the shell of an agent that ended since its last refresh',
 	async () => {
-		const root = tempDir('tmux-exit-');
-		const socket = path.join(root, 's');
-		const state = await testTmuxState({repo: TEST_REPO, innerSocket: socket});
-		teardown(async () => {
-			spawnSync('tmux', ['-S', socket, 'kill-server']);
-			await stopProcessesNaming(state.stateDir);
-		});
-		const space = {repo: state.repo, key: 'RT-3'};
-		await recordIdentities(state, [space.key]);
-		const inner = innerTmuxRunner(socket);
+		const {root, state, inner, space} = await serverWithSpace('RT-3');
 		const rail = tmuxRuntime({
 			spaces: state.spaces,
 			runners: {inner, outer: defaultOuterTmuxRunner},
@@ -180,17 +176,29 @@ tmuxTest(
 				launch: {command, reportExit: false, cwd: root, env: {}},
 			}),
 		});
-		const reported = async () => {
+		const foreground = ['list-panes', '-a', '-F', '#{pane_current_command}'];
+		// Before the rail looks: it would keep a listing that names the shell.
+		await untilValue(
+			() => tmuxStdout(foreground, inner(foreground)).trim(),
+			command => command === 'cat',
+			{what: 'the agent to run', timeoutMs: REAL_TMUX_TIMEOUT_MS},
+		);
+		const facts = async () => {
 			const lookup = await rail.agentFacts(space);
-			return lookup.kind === 'agent' ? lookup.facts.reported : null;
+			return lookup.kind === 'agent' ? lookup.facts : null;
 		};
-		await untilValue(reported, report => report?.info.status === 'idle', {
-			what: 'the agent to report itself idle',
-			timeoutMs: REAL_TMUX_TIMEOUT_MS,
-		});
+		const running = await untilValue(
+			facts,
+			seen => seen?.reported?.info.status === 'idle',
+			{
+				what: 'the agent to report itself idle',
+				timeoutMs: REAL_TMUX_TIMEOUT_MS,
+			},
+		);
+		expect(running?.currentCommand).toBe('cat');
 
 		writeFileSync(quit, '');
-		await untilValue(reported, report => report?.atShell === true, {
+		await untilValue(facts, seen => seen?.reported?.atShell === true, {
 			what: "the agent's exit mark",
 			timeoutMs: REAL_TMUX_TIMEOUT_MS,
 		});

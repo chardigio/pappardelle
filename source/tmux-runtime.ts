@@ -402,7 +402,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		return factsOf(found.agent, found.pane, snapshot);
 	};
 
-	/** The facts of the pane the rail already monitors, while its monitor still may publish. */
+	/** The facts of the pane the rail already monitors, while its monitor still may publish and its agent has not ended. */
 	const knownFacts = async (
 		key: string,
 		session: string,
@@ -417,7 +417,7 @@ export function tmuxRuntime(deps: TmuxRuntimeDeps): TerminalRuntime {
 		if (
 			!snapshot ||
 			snapshot.exited ||
-			// The agent ended after the listing, which still names it.
+			// The listing may predate the agent's exit.
 			snapshot.atShell ||
 			!(await status.snapshots.monitored(key, found.pane.generation))
 		)
