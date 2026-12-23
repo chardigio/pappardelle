@@ -200,10 +200,10 @@ export async function dropOthersEnv(options: {
 
 	delete env['PAPPARDELLE_SPACE'];
 	delete env['PAPPARDELLE_REPO'];
-	if (sameRepo) return;
-	// The main checkout and backend are the same for every space of a repo.
-	delete env['PAPPARDELLE_MAIN_REPO_ROOT'];
-	delete env['PAPPARDELLE_BACKEND'];
+	// The other session's may be from before the main checkout moved.
+	env['PAPPARDELLE_MAIN_REPO_ROOT'] = checkout.checkout.mainRoot;
+	// A rail started on another backend for one run hands it to its own repo.
+	if (!sameRepo) delete env['PAPPARDELLE_BACKEND'];
 }
 
 /**

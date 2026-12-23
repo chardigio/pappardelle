@@ -181,7 +181,7 @@ async function twoRepos() {
 			cwd,
 			checkout: {
 				kind: 'checkout',
-				checkout: {repoName, repoRoot: cwd, mainRoot: cwd},
+				checkout: {repoName, repoRoot: cwd, mainRoot: '/from-git'},
 			},
 			identities: repo => daos(repo).spaceIdentities,
 		});
@@ -194,7 +194,7 @@ async function twoRepos() {
 test("another space's environment is dropped where a space or main is recorded", async () => {
 	const {at, left} = await twoRepos();
 	const dropped = {
-		PAPPARDELLE_MAIN_REPO_ROOT: at('repo'),
+		PAPPARDELLE_MAIN_REPO_ROOT: '/from-git',
 		PAPPARDELLE_BACKEND: 'rex',
 		HOME: '/home/me',
 	};
@@ -204,14 +204,18 @@ test("another space's environment is dropped where a space or main is recorded",
 	expect(await left('bot', at('trees', 'STA-1'))).toStrictEqual(dropped);
 });
 
-test("another repo's environment is dropped with its main checkout and backend, also in a repo nested in its main checkout", async () => {
+test("another repo's environment is dropped with its backend, also in a repo nested in its main checkout", async () => {
 	const {at, left} = await twoRepos();
+	const dropped = {
+		PAPPARDELLE_MAIN_REPO_ROOT: '/from-git',
+		HOME: '/home/me',
+	};
 	const nested = at('repo', 'other');
 	for (const key of ['STA-1', 'main', 'bot'])
-		expect(await left(key, nested, 'other')).toStrictEqual({HOME: '/home/me'});
-	expect(await left('STA-1', at('elsewhere'), 'elsewhere')).toStrictEqual({
-		HOME: '/home/me',
-	});
+		expect(await left(key, nested, 'other')).toStrictEqual(dropped);
+	expect(await left('STA-1', at('elsewhere'), 'elsewhere')).toStrictEqual(
+		dropped,
+	);
 });
 
 test('a session in its own worktree keeps its environment, a partner in the main checkout too', async () => {
@@ -242,7 +246,7 @@ test('a space keeps its helpers and the child repos in its worktree, one with a 
 test("a name with no stored identity is kept in its repo and dropped in another repo's main", async () => {
 	const {at, left, all} = await twoRepos();
 	expect(await left('crabby', at('repo'))).toStrictEqual(all('crabby'));
-	expect(await left('crabby', at('repo', 'other'), 'other')).toStrictEqual({
-		HOME: '/home/me',
-	});
+	expect(await left('crabby', at('repo', 'other'), 'other')).not.toHaveProperty(
+		'PAPPARDELLE_SPACE',
+	);
 });

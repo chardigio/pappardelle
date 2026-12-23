@@ -412,7 +412,7 @@ test('main follows its checkout when a TUI starts there, not when a space is ope
 		kind: 'identity',
 		identity: first,
 	});
-	await f.state.daos.spaceIdentities.moveMain(moved);
+	await f.state.daos.spaceIdentities.moveCheckout(moved);
 	expect(f.state.daos.spaceIdentities.get('main')).toStrictEqual({
 		kind: 'identity',
 		identity: moved,
