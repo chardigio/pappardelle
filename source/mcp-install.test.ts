@@ -126,11 +126,25 @@ test('Codex config that does not parse is left alone', async () => {
 	await installMcpServer(f.deps);
 	expect(f.files.get(CODEX)).toBe('[nope');
 	expect(
-		f.printed.some(
-			line => line.includes('Could not parse') && line.includes(CODEX),
-		),
+		f.printed.some(line => line.includes('by hand') && line.includes(CODEX)),
 	).toBe(true);
 });
+
+test.each([
+	['an inline server', '[mcp_servers]\npappardelle = {command = "x"}\n'],
+	['inline tools', '[mcp_servers.pappardelle]\ntools = {}\n'],
+	['tools that are not a table', '[mcp_servers.pappardelle]\ntools = true\n'],
+])(
+	'Codex config with %s is left as it was, with a word on what to do',
+	async (_, config) => {
+		const f = fixture({files: {[CODEX]: config}});
+		expect(await installMcpServer(f.deps)).toBe(0);
+		expect(f.files.get(CODEX)).toBe(config);
+		expect(
+			f.printed.some(line => line.includes('by hand') && line.includes(CODEX)),
+		).toBe(true);
+	},
+);
 
 test('agy allows each auto-approved tool and keeps existing settings and rules', async () => {
 	const f = fixture({

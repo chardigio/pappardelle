@@ -26,20 +26,23 @@ export type McpInstallDeps = {
 async function approveInCodex(deps: McpInstallDeps): Promise<void> {
 	const file = path.join(deps.codexHome, 'config.toml');
 	let config = (await deps.readFile(file)) ?? '';
-	let approved: Record<string, unknown>;
 	try {
-		approved = registeredServer(config)?.tools ?? {};
+		const approved = new Set(
+			Object.keys(registeredServer(config)?.tools ?? {}),
+		);
+		// A second header for the same table makes Codex reject the file.
+		for (const tool of AUTO_APPROVED_TOOLS) {
+			if (!approved.has(tool))
+				config += `\n[mcp_servers.${MCP_SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
+		}
+
+		// So does a header that extends an inline table or a value.
+		registeredServer(config);
 	} catch {
 		deps.print(
-			`Could not parse ${file}; approve ${MCP_SERVER}'s companion and supervision tools there by hand.`,
+			`Could not add approvals to ${file}; approve ${MCP_SERVER}'s companion and supervision tools there by hand.`,
 		);
 		return;
-	}
-
-	// A second header for the same table makes Codex reject the file.
-	for (const tool of AUTO_APPROVED_TOOLS) {
-		if (!(tool in approved))
-			config += `\n[mcp_servers.${MCP_SERVER}.tools.${tool}]\napproval_mode = "approve"\n`;
 	}
 
 	await deps.writeFile(file, config);
