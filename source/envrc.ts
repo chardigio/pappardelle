@@ -4,37 +4,56 @@ import type {CheckoutLookup} from './space-target.ts';
 
 const log = createLogger('envrc');
 
+/** Whether the variable is a setting of Pappardelle's, which idow leaves to this reader. */
+export function isOwnSetting(name: string): boolean {
+	return name.startsWith('PAPPARDELLE_');
+}
+
+const OPENS_BLOCK = /^\s*(?:if|case|for|while|until)\b|\{\s*$/;
+const CLOSES_BLOCK = /(?:^|;)\s*(?:fi|esac|done)\b|^\s*\}/;
+
 /**
  * What the `export NAME=value` lines of an `.envrc` set, each value as bash
  * reads it, or null for a value that takes a shell to read. Other lines, such
- * as direnv's `dotenv` or `use node`, are skipped. A value may use what `env` or
- * a line above it sets; as when it is loaded, `env` wins.
+ * as direnv's `dotenv` or `use node`, are skipped, except that a Pappardelle
+ * setting is null where only a shell can tell whether it is set. A value may
+ * use what `env` or a line above it sets; as when it is loaded, `env` wins.
  */
 export function parseEnvrc(
 	content: string,
-	env: NodeJS.ProcessEnv = {},
+	env: NodeJS.ProcessEnv,
 ): Map<string, string | null> {
 	const exported = new Map<string, string | null>();
 	const lookup = (name: string) => env[name] ?? exported.get(name) ?? undefined;
+	let depth = 0;
 	for (const line of content.split('\n')) {
-		let rest = /^\s*export(\s.*)$/.exec(line.trimEnd())?.[1] ?? '';
-		for (;;) {
+		if (OPENS_BLOCK.test(line)) depth++;
+		let rest = line.trimEnd();
+		const start = /^\s*export(?=\s)/.exec(rest);
+		if (start) rest = rest.slice(start[0].length);
+		while (start) {
 			const assignment = /^\s+([A-Za-z_]\w*)=(.*)$/.exec(rest);
-			if (!assignment) break;
+			if (!assignment || (depth > 0 && isOwnSetting(assignment[1]!))) break;
 			const word = readWord(assignment[2]!, lookup);
 			exported.set(assignment[1]!, word?.value ?? null);
 			if (!word) break;
 			({rest} = word);
 		}
 
-		if (/^\s*#/.test(line)) continue;
-		// One set in any other way, such as after `&&`, isn't skipped unsaid.
-		for (const [, name] of line.matchAll(/\b(PAPPARDELLE_\w+)=/g))
-			if (!exported.has(name!)) exported.set(name!, null);
+		if (CLOSES_BLOCK.test(line)) depth = Math.max(0, depth - 1);
+		if (/^\s*#/.test(rest)) continue;
+		for (const [, name] of rest.matchAll(/(?<![\w$])(PAPPARDELLE_\w+)=/g))
+			exported.set(name!, null);
 	}
 
 	return exported;
 }
+
+/** One piece of a word outside double quotes, and one inside them. */
+const PIECE =
+	/(?<quote>")|'(?<single>[^']*)'|\\(?<escaped>.)|(?<home>(?<=^|:)~(?![^/:\s]))|\$(?:(?<name>[A-Za-z_]\w*)|\{(?<braced>[A-Za-z_]\w*)\})|(?<plain>[^\s$`"'\\;&|<>()~]|(?<!^)~|\$(?![\w{([?!#@*$'"-]))/y;
+const QUOTED_PIECE =
+	/(?<quote>")|\\(?<escaped>[$`"\\])|\$(?:(?<name>[A-Za-z_]\w*)|\{(?<braced>[A-Za-z_]\w*)\})|(?<plain>[^$`"]|\$(?![\w{([?!#@*$-]))/y;
 
 /**
  * The word `text` starts with, as bash reads the value of an assignment, and
@@ -47,48 +66,28 @@ function readWord(
 ): {value: string; rest: string} | null {
 	let value = '';
 	let quoted = false;
-	let rest = text;
-	const take = (pattern: RegExp) => {
-		const match = pattern.exec(rest);
-		if (match) rest = rest.slice(match[0].length);
-		return match;
-	};
-
-	while (rest !== '' && (quoted || !/^\s/.test(rest))) {
-		if (take(/^"/)) {
-			quoted = !quoted;
-			continue;
-		}
-
-		const variable = take(/^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/);
-		const home =
-			!quoted && /(?:^|:)$/.test(text.slice(0, text.length - rest.length))
-				? take(/^~(?=[/:\s]|$)/)
-				: null;
-		if (variable ?? home) {
-			const found = lookup(variable?.[1] ?? variable?.[2] ?? 'HOME');
-			// An unset name may be one the .envrc sets without exporting it.
-			if (found === undefined) return null;
-			value += found;
-			continue;
-		}
-
-		const literal = quoted
-			? (take(/^\\([$`"\\])/) ?? take(/^([^$`"]|\$(?![\w{([?!#@*$-]))/))
-			: (take(/^'([^']*)'/) ??
-				take(/^\\(.)/) ??
-				take(/^([^$`'\\;&|<>()~]|\$(?![\w{([?!#@*$'"-]))/) ??
-				(value === '' ? null : take(/^(~)/)));
-		if (!literal) return null;
-		value += literal[1]!;
+	let at = 0;
+	for (;;) {
+		const pattern = quoted ? QUOTED_PIECE : PIECE;
+		pattern.lastIndex = at;
+		const piece = pattern.exec(text)?.groups;
+		if (!piece) break;
+		at = pattern.lastIndex;
+		if (piece['quote']) quoted = !quoted;
+		const variable = piece['home']
+			? 'HOME'
+			: (piece['name'] ?? piece['braced']);
+		const read =
+			variable === undefined
+				? (piece['single'] ?? piece['escaped'] ?? piece['plain'] ?? '')
+				: lookup(variable);
+		// An unset name may be one the .envrc sets without exporting it.
+		if (read === undefined) return null;
+		value += read;
 	}
 
-	return quoted ? null : {value, rest};
-}
-
-/** Whether the variable is a setting of Pappardelle's, which idow leaves to this reader. */
-export function isOwnSetting(name: string): boolean {
-	return name.startsWith('PAPPARDELLE_');
+	const rest = text.slice(at);
+	return !quoted && /^(?:\s|$)/.test(rest) ? {value, rest} : null;
 }
 
 export type RepoEnvrc = {
@@ -99,8 +98,8 @@ export type RepoEnvrc = {
 };
 
 /**
- * Reads the `.envrc` of each root, an earlier one winning over a later one.
- * `$PWD` in a file is the directory it is in, as under direnv.
+ * Reads the `.envrc` of each root, an earlier one winning over a later one,
+ * also where its value is left unread. `$PWD` in a file is the directory it is in, as under direnv.
  */
 export async function readRepoEnvrc(
 	roots: string[],
@@ -119,6 +118,7 @@ export async function readRepoEnvrc(
 		const before: NodeJS.ProcessEnv = {...env, ...added, PWD: root};
 		for (const [name, value] of parseEnvrc(content, before)) {
 			if (before[name] !== undefined) continue;
+			if (unread.some(other => other.name === name)) continue;
 			if (value === null) unread.push({name, file});
 			else added[name] = value;
 		}
@@ -132,10 +132,10 @@ async function readEnvrc(file: string): Promise<string> {
 		return await Bun.file(file).text();
 	} catch (e: unknown) {
 		// ENOENT is the expected no-.envrc case — silent. Anything else (EACCES
-		// after a chmod, EISDIR, EMFILE, etc.) gets logged so a stuck-Loading
-		// regression is traceable instead of silently falling back to disk creds.
+		// after a chmod, EISDIR, EMFILE, etc.) is a warning, since the credentials,
+		// database or backend in use may not be the ones the file names.
 		if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-			log.debug(`Failed to read ${file}: ${String(e)}`);
+			log.warn(`Failed to read ${file}`, e as Error);
 		}
 
 		return '';
@@ -162,6 +162,11 @@ export async function loadRepoEnvrc(
 		env,
 	);
 	Object.assign(env, added);
+	reportUnread(unread);
+}
+
+/** Lists the variables left unread in the rail, and Pappardelle's own on stderr too. */
+export function reportUnread(unread: RepoEnvrc['unread']): void {
 	for (const {name, file} of unread) {
 		const message = `${file}: ignored ${name}, whose value takes a shell to read. Write the value out, or use only $NAME and ~ in it`;
 		// Without one of its own, Pappardelle may be on another database or

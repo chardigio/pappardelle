@@ -1403,12 +1403,14 @@ status_notifications?: 'sous_chef' | 'all' | 'off';
 
 ## Repo `.envrc`
 
-Pappardelle reads the `export NAME=value` lines of the repo's `.envrc`, with or without direnv, so a repo can have its own `LINCTL_API_KEY`, `PAPPARDELLE_BACKEND` and so on. `idow` and every `pappardelle` command read it the same way.
+Pappardelle reads the `export NAME=value` lines of the repo's `.envrc`, with or without direnv, so a repo can have its own `LINCTL_API_KEY`, `PAPPARDELLE_BACKEND` and so on.
 
-- What the environment already sets wins, so `PAPPARDELLE_BACKEND=tmux pappardelle` is a one-run override of the `.envrc` too. Next is the `.envrc` of the checkout the command runs in, then the main checkout's, for a space's worktree with none of its own or one that sets less
+- The `.envrc` of the checkout the command runs in comes first, then the main checkout's for what it doesn't set, since a space's worktree often has none of its own
+- What the environment already sets wins, so `PAPPARDELLE_BACKEND=tmux pappardelle` is a one-run override of the `.envrc` too
 - A value is read as bash reads it: quotes, backslashes, `~`, `$NAME` and `${NAME}`. `$PWD` is the directory of the `.envrc`
 - Pappardelle runs nothing to read a value, so not one such as `$(op read …)` or `${NAME:-default}`. It leaves the variable unset and lists a notice in the rail's errors (`e`), unless direnv has already set it
-- `idow` sources the files in bash, so a space's setup commands get those values too. The exception is a `PAPPARDELLE_*` variable: `idow` and the commands all ignore one that takes a shell to read, and say so, so that they stay on the same database and backend
+- `idow` reads the `PAPPARDELLE_*` settings the same way, so a space is recorded in the database, and opened on the backend, that the commands use. One that takes a shell to read, or is set inside an `if`, is ignored by both, with a warning
+- `idow` gets every other variable by sourcing the files in bash, so the tracker CLI and setup commands also get the values only a shell can read. There the `.envrc` wins over the environment
 
 ## State Database
 

@@ -27,7 +27,7 @@ function repoWithEnvrc(envrc: string): Fixture {
 		path.join(fixture.main, '.pappardelle.local.yml'),
 		`post_workspace_init:
   - name: Env
-    run: env | grep -E '^(PAPPARDELLE_STATE_DB|PAPPARDELLE_BACKEND|TRACKER_KEY|FROM_FILE|AFTER_FAILURE|PATH)=' > "\${WORKTREE_PATH}/env"
+    run: env | grep -E '^(PAPPARDELLE_STATE_DB|PAPPARDELLE_BACKEND|TRACKER_KEY|FROM_FILE|PATH)=' > "\${WORKTREE_PATH}/env"
 `,
 	);
 	return fixture;
@@ -64,14 +64,13 @@ test("a database named with $HOME in the main checkout's .envrc holds a space op
 	).toBe(false);
 });
 
-test('what the environment sets wins over the .envrc', async () => {
+test('a Pappardelle setting in the environment wins over the .envrc', async () => {
 	const fixture = repoWithEnvrc(
-		'export PAPPARDELLE_STATE_DB="$HOME/file.db"\nexport PAPPARDELLE_BACKEND=rex\nexport TRACKER_KEY=file\n',
+		'export PAPPARDELLE_STATE_DB="$HOME/file.db"\nexport PAPPARDELLE_BACKEND=rex\n',
 	);
 	const env = {
 		PAPPARDELLE_STATE_DB: path.join(fixture.home, 'env.db'),
 		PAPPARDELLE_BACKEND: 'tmux',
-		TRACKER_KEY: 'env',
 	};
 	await fixture.run({
 		projectRoot: false,
@@ -88,7 +87,6 @@ test("a worktree's .envrc comes before the main checkout's, and neither moves th
 		[
 			'export TRACKER_KEY=main',
 			'export FROM_FILE=main',
-			'export UID=1',
 			'export REPO_ROOT="$PWD"',
 			'export PATH="$PWD/bin:$PATH"',
 			'',
@@ -98,56 +96,35 @@ test("a worktree's .envrc comes before the main checkout's, and neither moves th
 		path.join(fixture.linked, '.envrc'),
 		'export TRACKER_KEY=$(echo linked)\nexport PATH="$PWD/bin:$PATH"\n',
 	);
-	await fixture.run({open: true});
+	await fixture.run({open: true, extraEnv: {TRACKER_KEY: 'another repo'}});
 	const env = handedOn(fixture);
 	expect(env).toMatchObject({TRACKER_KEY: 'linked', FROM_FILE: 'main'});
-	expect(env['PATH']).toStartWith(`${fixture.linked}/bin:`);
-	expect(env['PATH']).not.toContain(`${fixture.main}/bin:`);
+	expect(env['PATH']).toStartWith(`${fixture.linked}/bin:${fixture.main}/bin:`);
 	expect(fs.readFileSync(path.join(fixture.workspace, 'roots'), 'utf8')).toBe(
 		`${fixture.main}\n${fixture.linked}\n`,
 	);
 });
 
-test('idow says so when an .envrc ends its shell', async () => {
-	const fixture = repoWithEnvrc(
-		'export PAPPARDELLE_STATE_DB=~/file.db\nexport TRACKER_KEY=x\nexit 1\n',
-	);
-	const output = await fixture.run();
-	expect(output).toContain('.envrc: ended the shell that read it');
-	const env = handedOn(fixture);
-	expect(env).not.toHaveProperty('TRACKER_KEY');
-	expect(env['PAPPARDELLE_STATE_DB']).toBe(path.join(fixture.home, 'file.db'));
-});
-
-test('idow runs what the .envrc needs a shell for, except for the settings every command reads', async () => {
+test('idow and the commands ignore a Pappardelle setting that takes a shell to read', async () => {
 	const fixture = repoWithEnvrc(
 		[
-			'set -e',
-			'export PAPPARDELLE_STATE_DB=$(echo "$HOME/command.db")',
-			'export TRACKER_KEY=$(echo "a = b=")',
+			'export BASE=$(echo "$HOME")',
+			'export PAPPARDELLE_STATE_DB="$BASE/command.db"',
 			'source ./more.env',
-			'export PATH="$PWD/bin:$PATH"',
-			'false',
-			'export AFTER_FAILURE=yes',
 			'',
 		].join('\n'),
 	);
 	fs.writeFileSync(
 		path.join(fixture.main, 'more.env'),
-		'export FROM_FILE=yes\n',
+		'export FROM_FILE=yes PAPPARDELLE_STATUS_SOCKET=/more.sock\n',
 	);
 	const output = await fixture.run();
-	expect(output).toContain(
-		`${path.join(fixture.main, '.envrc')}: ignored PAPPARDELLE_STATE_DB`,
-	);
-	const env = handedOn(fixture);
-	expect(env).not.toHaveProperty('PAPPARDELLE_STATE_DB');
-	expect(env).toMatchObject({
-		TRACKER_KEY: 'a = b=',
+	expect(output).toContain('Ignored PAPPARDELLE_STATUS_SOCKET');
+	// Set, but empty: a command idow runs has BASE, and would read it again.
+	expect(handedOn(fixture)).toMatchObject({
+		PAPPARDELLE_STATE_DB: '',
 		FROM_FILE: 'yes',
-		AFTER_FAILURE: 'yes',
 	});
-	expect(env['PATH']).toStartWith(`${fixture.main}/bin:`);
 	expect(await recordedProfile(fixture)).toBe('dev');
 	expect(fs.existsSync(path.join(fixture.home, 'command.db'))).toBe(false);
 });

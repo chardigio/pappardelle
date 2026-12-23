@@ -22,7 +22,9 @@ function makeTmpRepo(envrc: string | null): string {
 
 const HOME = '/home/me';
 
-function parse(content: string, env: NodeJS.ProcessEnv = {HOME}) {
+const homeEnv: NodeJS.ProcessEnv = {HOME};
+
+function parse(content: string, env = homeEnv) {
 	return Object.fromEntries(parseEnvrc(content, env));
 }
 
@@ -104,18 +106,31 @@ test('parseEnvrc: gives null for a value that takes a shell to read', () => {
 	}
 });
 
-test('parseEnvrc: gives null for a Pappardelle setting on a line it does not read', () => {
+test('parseEnvrc: gives null for a Pappardelle setting only a shell can tell is set', () => {
 	const input = `
 # PAPPARDELLE_BACKEND=rex
+export A=1 # PAPPARDELLE_BACKEND=rex
 PAPPARDELLE_STATE_DB=/x.db
-[[ -d /tmp ]] && export PAPPARDELLE_TMUX_SOCKET=x
+export PAPPARDELLE_TMUX_SOCKET=a
+[[ -d /tmp ]] && export PAPPARDELLE_TMUX_SOCKET=b
 export TOKEN=$(cmd) PAPPARDELLE_STATUS_SOCKET=/x.sock
+if [[ $OSTYPE == darwin* ]]; then
+  export PAPPARDELLE_REPO=mac
+  export IN_BLOCK=yes
+fi
+if true; then export PAPPARDELLE_SPACE=one-line; fi
+export PAPPARDELLE_BUN=/bun
 `;
 	expect(parse(input)).toStrictEqual({
+		A: '1',
 		PAPPARDELLE_STATE_DB: null,
 		PAPPARDELLE_TMUX_SOCKET: null,
 		TOKEN: null,
 		PAPPARDELLE_STATUS_SOCKET: null,
+		PAPPARDELLE_REPO: null,
+		IN_BLOCK: 'yes',
+		PAPPARDELLE_SPACE: null,
+		PAPPARDELLE_BUN: '/bun',
 	});
 });
 
@@ -154,9 +169,9 @@ test('loadRepoEnvrc: no-op when .envrc is absent', async () => {
 });
 
 test("loadRepoEnvrc: a worktree's .envrc wins, and the main checkout's fills the rest", async () => {
-	const repoRoot = makeTmpRepo('export BOTH=worktree');
+	const repoRoot = makeTmpRepo('export BOTH=worktree\nexport UNREAD=$(cmd)');
 	const mainRoot = makeTmpRepo(
-		'export BOTH=main\nexport MAIN_ONLY=main\nexport DB="$PWD/$BOTH.db"',
+		'export BOTH=main\nexport UNREAD=main\nexport MAIN_ONLY=main\nexport DB="$PWD/$BOTH.db"',
 	);
 	const env: NodeJS.ProcessEnv = {PWD: '/elsewhere'};
 	await loadRepoEnvrc(checkout(repoRoot, mainRoot), env);

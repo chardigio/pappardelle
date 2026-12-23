@@ -157,57 +157,46 @@ HOME_CONFIG_PATH="$HOME/.pappardelle/.pappardelle.yml"
 # shellcheck source=scripts/state-cli.sh
 source "$SCRIPT_DIR/state-cli.sh"
 
-# Per-repo env vars (e.g. a non-default LINCTL_API_KEY for a separate Linear
-# workspace) from the checkout's .envrc, then the main checkout's, so they reach
-# downstream tools like linctl even when pappardelle was launched from a shell
-# or long-running tmux server that didn't have direnv hooked. What is already
-# set wins.
-#
-# The PAPPARDELLE_* settings come from the binary's reader, so idow and every
-# pappardelle command are on the same database and backend.
+# The PAPPARDELLE_* settings of the checkout's .envrc and the main checkout's,
+# as every pappardelle command reads them, so the space is recorded in the
+# database the commands read. What is already set wins.
 ENVRC_SETTINGS=$(pappardelle_state envrc --project-root "$REPO_ROOT" --main-root "$MAIN_REPO_ROOT") || exit 1
 eval "$ENVRC_SETTINGS"
-# Bash reads the rest, which may need a shell ($(op read ...), a sourced file);
-# the direnv stdlib is not supported. Each file runs in a subshell, which hands
-# back its environment.
+ENVRC_KEPT=()
+while IFS= read -r ENVRC_NAME; do
+    ENVRC_KEPT+=("$ENVRC_NAME=${!ENVRC_NAME}")
+done < <(compgen -e PAPPARDELLE_)
+
+# Then source both, so per-repo env vars (e.g. a non-default LINCTL_API_KEY for
+# a separate Linear workspace) reach downstream tools like linctl. Mirrors what
+# direnv does, but works even when pappardelle was launched from a shell or
+# long-running tmux server that didn't have direnv hooked. The direnv stdlib is
+# not supported. The checkout's comes last, so that it wins.
 ENVRC_DIRS=("$REPO_ROOT")
-# The same file, or the worktree's own copy of it, has nothing to add.
-if ! cmp -s "$REPO_ROOT/.envrc" "$MAIN_REPO_ROOT/.envrc"; then
-    ENVRC_DIRS+=("$MAIN_REPO_ROOT")
+if [[ ! "$MAIN_REPO_ROOT" -ef "$REPO_ROOT" ]]; then
+    ENVRC_DIRS=("$MAIN_REPO_ROOT" "$REPO_ROOT")
 fi
-ENVRC_KEEPS_PATH=false
+ENVRC_ROOTS=("$REPO_ROOT" "$MAIN_REPO_ROOT")
 for ENVRC_DIR in "${ENVRC_DIRS[@]}"; do
     [[ -f "$ENVRC_DIR/.envrc" ]] || continue
-    ENVRC_ALREADY_SET=$'\n'"$(compgen -e)"$'\n'
-    ENVRC_WAS_READ=false
-    while IFS= read -r -d '' ENVRC_ENTRY; do
-        ENVRC_WAS_READ=true
-        ENVRC_NAME="${ENVRC_ENTRY%%=*}"
-        case "$ENVRC_NAME" in
-            # Always set; the first .envrc adds to it.
-            PATH) if [[ "$ENVRC_KEEPS_PATH" == true ]]; then continue; fi ;;
-            # What setup commands know the checkouts by, and what bash keeps readonly.
-            REPO_ROOT|MAIN_REPO_ROOT|UID|EUID|PPID) continue ;;
-            *) if [[ "$ENVRC_ALREADY_SET" == *$'\n'"$ENVRC_NAME"$'\n'* ]]; then continue; fi ;;
-        esac
-        if [[ "$ENVRC_NAME" == PAPPARDELLE_* ]]; then
-            print_warning "$ENVRC_DIR/.envrc: ignored $ENVRC_NAME, which takes a shell to read. Set it on an export line of its own, with the value written out or using only \$NAME and ~"
-            continue
-        fi
-        export "${ENVRC_NAME}=${ENVRC_ENTRY#*=}"
-    done < <(
-        cd "$ENVRC_DIR" || exit
-        unset OLDPWD
-        set +e
-        # shellcheck source=/dev/null
-        source ./.envrc >&2 || true
-        compgen -e | while IFS= read -r name; do printf '%s=%s\0' "$name" "${!name}"; done
-    )
-    if [[ "$ENVRC_WAS_READ" == false ]]; then
-        print_warning "$ENVRC_DIR/.envrc: ended the shell that read it, so only its PAPPARDELLE_ settings are used"
-    fi
-    ENVRC_KEEPS_PATH=true
+    pushd "$ENVRC_DIR" >/dev/null
+    set +e
+    # shellcheck source=/dev/null
+    source ./.envrc
+    set -e
+    popd >/dev/null
 done
+REPO_ROOT="${ENVRC_ROOTS[0]}"
+MAIN_REPO_ROOT="${ENVRC_ROOTS[1]}"
+
+# Sourcing changes no setting. One it adds came from a file the .envrc sources.
+while IFS= read -r ENVRC_NAME; do
+    if [[ " ${ENVRC_KEPT[*]%%=*} " != *" $ENVRC_NAME "* ]]; then
+        print_warning "Ignored $ENVRC_NAME, which the .envrc gets from another file. Set it in the .envrc itself"
+        unset "$ENVRC_NAME"
+    fi
+done < <(compgen -e PAPPARDELLE_)
+export "${ENVRC_KEPT[@]}"
 
 # Check for yq (YAML processor)
 if ! command -v yq &> /dev/null; then
