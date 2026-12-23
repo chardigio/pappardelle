@@ -106,11 +106,11 @@ export function codexQueueChannel(
 const OPENCODE_HOME_SCREEN = '█▀▀█ █▀▀█ █▀▀█ █▀▀▄';
 
 export function opencodeApiChannel(
-	command: ChannelCommand,
+	endpoint: AgentEndpoint & {kind: 'opencode'},
 	sender: string,
 	run: ChannelRun = runChannelCommand,
 ): NativeChannel {
-	const service = opencodeService(command, run);
+	const service = opencodeService(endpoint, run);
 	return {
 		name: 'opencode-api',
 		async deliver(body, report) {
@@ -218,7 +218,7 @@ export function channelFor(
 	switch (endpoint.kind) {
 		case 'opencode': {
 			return endpoint.unreachable === null
-				? opencodeApiChannel(endpoint.command, sender, run)
+				? opencodeApiChannel(endpoint, sender, run)
 				: null;
 		}
 
