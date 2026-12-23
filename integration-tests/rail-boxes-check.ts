@@ -493,6 +493,69 @@ try {
 		lines => lines[0]!.endsWith(' 1-17/32 ─╮') && railRange(lines),
 	);
 
+	// With every open space under a partner, a message takes the empty rail
+	// box's spare line and every child row on screen stays.
+	const stationOnly = async (edited: string) => {
+		writeFileSync(
+			path.join(harness.root, '.pappardelle.yml'),
+			withAgents(`  ops:\n    description: ${edited}\n`).replace(
+				'list_view:\n',
+				'list_view:\n  layout: two_line\n',
+			),
+		);
+		await services!.config.refresh();
+	};
+
+	const [first, second, third] = [
+		'3 Rail fixture 3',
+		'2 Rail fixture 2',
+		'1 Rail fixture 1',
+	];
+	for (const {children, height, nativeBorders, idle, busy} of [
+		{
+			children: 3,
+			height: 10,
+			nativeBorders: true,
+			idle: [title, agents, main, 'ops +3', first, second, third, rail],
+			busy: [
+				title,
+				message,
+				agents,
+				main,
+				'ops +3',
+				first,
+				second,
+				third,
+				rail,
+			],
+		},
+		{
+			children: 1,
+			height: 7,
+			nativeBorders: true,
+			idle: [title, agents, main, 'ops +1', rail],
+			busy: [title, message, agents, main, 'ops +1', rail],
+		},
+		{
+			children: 3,
+			height: 10,
+			nativeBorders: false,
+			idle: [title, '', main, 'ops +3', first, second, '╰', '╭─ rail'],
+			busy: [title, message, main, 'ops +3', first, second, '╰', '╭─ rail'],
+		},
+	]) {
+		const drawn = (rows: string[]) => (lines: string[]) =>
+			rows.every((row, index) => lines[index]?.includes(row));
+		const at = `a ${height}-row ${nativeBorders ? 'native-border' : 'framed'} rail with only ${children} of a partner's children`;
+		await seed(children);
+		await stationOnly('Keeps the deploys moving');
+		await mount({width: 40, height, nativeBorders});
+		clearRecentErrors();
+		await expectFrame(`${at}, idle`, drawn(idle));
+		await stationOnly('Keeps the deploys going');
+		await expectFrame(`${at}, with a message`, drawn(busy));
+	}
+
 	writeFileSync(
 		path.join(harness.root, 'rail-boxes.json'),
 		JSON.stringify({frames}, null, 2),

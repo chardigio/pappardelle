@@ -13,8 +13,6 @@
 /** Fixed-width characters per row (excluding issue key): icon(1) + space(1) + space(1) = 3 */
 export const ROW_FIXED_OVERHEAD = 3;
 
-export type LinesPerItem = 1 | 2;
-
 // ============================================================================
 // Scrolling / visibility
 // ============================================================================
@@ -28,20 +26,20 @@ export const NATIVE_CHROME_ROWS = 2;
 /** The status row, or the search row while searching. */
 export const STATUS_ROWS = 1;
 
+/** The lines the rail box keeps when it lists no space. */
+const EMPTY_RAIL_LINES = 1;
+
 /** A row of the list as the rail's sizing sees it. */
 type ListRow = {height: number; isSpace: boolean};
 
 /**
  * The lines the list takes down to its first space, a group header's among
- * them. With no space, the lines one would take.
+ * them.
  */
-export function firstSpaceLines(
-	rows: readonly ListRow[],
-	linesPerItem: LinesPerItem,
-): number {
+export function firstSpaceLines(rows: readonly ListRow[]): number {
 	const first = rows.findIndex(row => row.isSpace);
 	return Math.max(
-		linesPerItem,
+		EMPTY_RAIL_LINES,
 		rows.slice(0, first + 1).reduce((sum, row) => sum + row.height, 0),
 	);
 }
@@ -112,7 +110,6 @@ export function railWindow(layout: {
 	paneRows: number;
 	bannerHeight: number;
 	agentRows: number;
-	linesPerItem: LinesPerItem;
 	/**
 	 * Whether the status or search row has something to show.
 	 * The stacked rail and native-border rails drop an idle status row.
@@ -154,7 +151,7 @@ export function railWindow(layout: {
 			paneRows,
 			bannerHeight,
 			agentRows,
-			firstSpaceLines(rows, layout.linesPerItem),
+			firstSpaceLines(rows),
 			frameRows,
 		);
 	return windowFor(
@@ -201,7 +198,7 @@ export function agentWindow(layout: {
 	const budget = Math.max(
 		layout.agents,
 		Math.floor(shared / 2),
-		shared - Math.max(layout.railLines, 1),
+		shared - Math.max(layout.railLines, EMPTY_RAIL_LINES),
 	);
 	return calculateRowWindow(
 		Array.from({length: rows}, () => 1),
