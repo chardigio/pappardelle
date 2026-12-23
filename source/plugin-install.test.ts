@@ -1,4 +1,5 @@
 import {test, expect} from 'bun:test';
+import {tempDir} from '../test/helpers/temp-dir.ts';
 import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -370,6 +371,13 @@ test('a settings file with a byte order mark has its old hooks removed and is ba
 	expect(await installPlugin(deps)).toBe(0);
 	expect(files.get(`${SETTINGS}.pappardelle.bak`)).toBe(original);
 	expect(JSON.parse(files.get(SETTINGS)!)).toStrictEqual({});
+});
+
+test('a file is written where its directory does not exist yet', async () => {
+	const dir = tempDir('plugin-install-');
+	const file = path.join(dir, '.codex', 'hooks.json');
+	await defaultPluginInstallDeps(dir).writeFile(file, '{}\n');
+	expect(await Bun.file(file).text()).toBe('{}\n');
 });
 
 test('files are read with their byte order mark', async () => {
