@@ -1161,8 +1161,10 @@ test('restarted rail starting unowned after old rail detached panes restores sto
 	await newSession.show(space, startingRequest());
 	const rec = await newSession.reconcile(false, layoutInputs(null, 1, 138));
 	expect(rec.kind).toBe('reconciled');
-	if (rec.kind === 'reconciled' && !rec.plan.stacked) {
-		expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
+	if (rec.kind === 'reconciled') {
+		expect(rec.plan.stacked).toBe(false);
+		if (!rec.plan.stacked)
+			expect(rec.plan.companionWidth).toBeGreaterThanOrEqual(115);
 	}
 
 	await Bun.sleep(25);
@@ -1948,29 +1950,31 @@ test('toggleFloatingSpace rolls back move_block via detach_block when float_bloc
 		// Floating popup terminal opens a live PTY layer and restores rail focus on close.
 		expect(session.popup).toBeDefined();
 		const term = await session.popup!.openTerminal({width: 60, height: 16});
-		expect(term).toBeDefined();
-		if (term && !('cancelled' in term)) {
-			const viewPopup = await iso.client.call<RexSessionView>(
+		if (!term || 'cancelled' in term) {
+			expect.unreachable('the popup terminal did not open');
+			return;
+		}
+
+		const viewPopup = await iso.client.call<RexSessionView>(
+			'session.view',
+			undefined,
+			{sessionId},
+		);
+		expect(
+			viewPopup.ok &&
+				findWindowOfBlock(viewPopup.value, railBlockId)!.layers!.length,
+		).toBe(2);
+		term.close();
+		await until(async () => {
+			const v = await iso.client.call<RexSessionView>(
 				'session.view',
 				undefined,
 				{sessionId},
 			);
-			expect(
-				viewPopup.ok &&
-					findWindowOfBlock(viewPopup.value, railBlockId)!.layers!.length,
-			).toBe(2);
-			term.close();
-			await until(async () => {
-				const v = await iso.client.call<RexSessionView>(
-					'session.view',
-					undefined,
-					{sessionId},
-				);
-				return (
-					v.ok && findWindowOfBlock(v.value, railBlockId)!.layers!.length === 1
-				);
-			});
-		}
+			return (
+				v.ok && findWindowOfBlock(v.value, railBlockId)!.layers!.length === 1
+			);
+		});
 
 		// runCommand executes in a floating layer and returns exit code 0.
 		const code = await session.popup!.runCommand('true', {

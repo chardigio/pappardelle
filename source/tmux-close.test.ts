@@ -1,8 +1,9 @@
-import {test, expect, beforeAll, afterAll} from 'bun:test';
+import {test, expect, beforeAll} from 'bun:test';
 import {unreachable} from '../test/helpers/unreachable.ts';
 import {tearDownSpace} from './space-utils.ts';
 import {innerKillSession, killSpaceSessions, innerTmuxArgs} from './tmux.ts';
 import {testTmuxSpaces, type TestTmuxState} from '../test/helpers/state.ts';
+import {fileTeardown} from '../test/helpers/teardown.ts';
 import {tmuxResult} from './tmux-result.ts';
 import {
 	answering,
@@ -10,13 +11,10 @@ import {
 	tmuxRefused,
 } from '../test/helpers/process-outcome.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestTmuxState;
 beforeAll(async () => {
-	state = await testTmuxSpaces('fixture', ['A'], fn => stateTeardowns.push(fn));
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
+	state = await testTmuxSpaces('fixture', ['A'], cleanup);
 });
 
 test('kill targets exact inner sessions without probing first', async () => {

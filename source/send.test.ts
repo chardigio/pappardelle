@@ -12,9 +12,9 @@ import {
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {test, expect, beforeAll, afterAll} from 'bun:test';
+import {test, expect, beforeAll} from 'bun:test';
 import {terminalCore} from '../test/helpers/fake-terminal-core.ts';
-import {teardown} from '../test/helpers/teardown.ts';
+import {fileTeardown, teardown} from '../test/helpers/teardown.ts';
 import {tempDir} from '../test/helpers/temp-dir.ts';
 import {tmuxCommands} from '../test/helpers/tmux-command-list.ts';
 import {agentScreenFixture} from '../test/helpers/agent-screens.ts';
@@ -30,25 +30,17 @@ import {
 } from './agent-send.ts';
 import type {SendTmuxRunner} from './tmux.ts';
 
-const stateTeardowns: Array<() => unknown> = [];
+const cleanup = fileTeardown();
 let state: TestTmuxState;
 beforeAll(async () => {
-	state = await testTmuxSpaces('r', ['agc.17', 'STA-1'], fn =>
-		stateTeardowns.push(fn),
-	);
-});
-afterAll(async () => {
-	for (const step of stateTeardowns.reverse()) await step();
+	state = await testTmuxSpaces('r', ['agc.17', 'STA-1'], cleanup);
 });
 
 const {sendToSpaceAgent, sendKeysToSpaceAgent} = sendViaTmux(
 	() => state.spaces,
 );
 
-const lockDir = mkdtempSync(path.join(tmpdir(), 'pappa-send-test-'));
-afterAll(() => {
-	rmSync(lockDir, {recursive: true, force: true});
-});
+const lockDir = tempDir('pappa-send-test-', cleanup);
 
 function makeRunner(options: {
 	sessions?: string[];

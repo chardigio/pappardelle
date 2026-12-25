@@ -5,6 +5,7 @@
 
 SHELL_FIXTURES_HELPERS=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 SHELL_FIXTURES_ROOT=''
+SHELL_FIXTURES_AT_EXIT=':'
 
 # test_tmpdir VAR: sets VAR to a new empty directory, removed with every other
 # one when the script exits. Call it as a statement: in a command substitution
@@ -12,7 +13,7 @@ SHELL_FIXTURES_ROOT=''
 test_tmpdir() {
 	if [[ -z "$SHELL_FIXTURES_ROOT" ]]; then
 		SHELL_FIXTURES_ROOT=$(mktemp -d)
-		trap 'stop_fixture_processes; rm -rf "$SHELL_FIXTURES_ROOT"' EXIT
+		trap '"$SHELL_FIXTURES_AT_EXIT" || true; stop_fixture_processes; rm -rf "$SHELL_FIXTURES_ROOT"' EXIT
 		# bash skips the EXIT trap when a signal kills it.
 		trap 'exit 130' INT
 		trap 'exit 143' TERM
@@ -20,6 +21,12 @@ test_tmpdir() {
 	local dir
 	dir=$(mktemp -d "$SHELL_FIXTURES_ROOT/XXXXXX")
 	printf -v "$1" '%s' "$dir"
+}
+
+# at_exit FUNCTION: runs FUNCTION when a script that called test_tmpdir exits,
+# before its directories are removed. The last call wins.
+at_exit() {
+	SHELL_FIXTURES_AT_EXIT=$1
 }
 
 # stop_fixture_processes: ends every process whose command line names the
@@ -33,7 +40,7 @@ stop_fixture_processes() {
 	while IFS= read -r line; do
 		[[ "$line" == *"$SHELL_FIXTURES_ROOT"* ]] || continue
 		read -r pid _ <<<"$line"
-		[[ "$pid" != "$" ]] && pids="$pids $pid"
+		[[ "$pid" != "$$" ]] && pids="$pids $pid"
 	done <<<"$listing"
 	[[ -n "$pids" ]] || return 0
 	# shellcheck disable=SC2086 # one pid per word
@@ -71,16 +78,24 @@ write_config_layers() {
 	fi
 }
 
-# wait_until cmd...: runs cmd every 0.1 s until it succeeds, for up to 15 s.
-# A command typed into a tmux pane runs in an interactive shell that sources
-# the user's rc files first, so a fixed sleep is flaky under load.
+# wait_until cmd...: runs cmd every 0.1 s until it succeeds, giving up after
+# WAIT_UNTIL_SECS (15). A command typed into a tmux pane runs in an interactive
+# shell that sources the user's rc files first, so a fixed sleep is flaky under
+# load.
 wait_until() {
-	local _
-	for _ in $(seq 1 150); do
-		"$@" && return 0
+	local deadline=$((SECONDS + ${WAIT_UNTIL_SECS:-15}))
+	until "$@"; do
+		((SECONDS < deadline)) || return 1
 		sleep 0.1
 	done
-	return 1
+}
+
+# drop_space_env: unsets the PAPPARDELLE_* a run inside a space inherits, which
+# would point what the script starts at that space's repo, and the state ones
+# (PAPPARDELLE_STATE_DB, PAPPARDELLE_STATUS_SOCKET) past a throwaway HOME.
+drop_space_env() {
+	local name
+	for name in $(compgen -e | grep '^PAPPARDELLE_' | grep -v '^PAPPARDELLE_TEST_'); do unset "$name"; done
 }
 
 # run_under_tmux_guard "$0" "$@": runs the script again under
