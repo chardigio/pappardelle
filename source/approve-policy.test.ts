@@ -1269,3 +1269,41 @@ test('a command that only looks like one that makes links holds nothing', async 
 	])
 		expect(await approved(command), command).toBe(true);
 });
+
+test('a long loop in the space holds only what goes through what it made', async () => {
+	const names = Array.from({length: 16}, (_, index) => `f${index}`).join(' ');
+	const loop = `for f in ${names}; do cp -a "src/$f" "/tmp/q-a/s/$f"; done`;
+	expect(await approved(`${loop}; rm -rf /tmp/q-a/s/old`)).toBe(true);
+	expect(await approved(`${loop}; rm -rf /tmp/q-a/s/f3/x`)).toBe(false);
+	expect(
+		await approved(`ln -s /home/u l; ${loop}; git -C l push origin sd-x`),
+	).toBe(false);
+});
+
+test('a prompt with no known directory is taken to run in the worktree', async () => {
+	const judge = async (command: string) => {
+		const verdict = await checkApproval(command, policy, {startDir: null});
+		return verdict.kind === 'approve';
+	};
+
+	for (const command of [
+		'git checkout main && rm -rf /tmp/q-a/dist',
+		'cp -a src out && rm -rf /tmp/q-a/out',
+		'tar xf a.tgz && rm -rf /tmp/q-a/out',
+	])
+		expect(await judge(command), command).toBe(true);
+	for (const command of [
+		'ln -s /home/u /tmp/q-a/l; rm -rf /tmp/q-a/l/x',
+		'ln -s /tmp/q-a a; ln -s /home/u a/l; rm -rf /tmp/q-a/l/x',
+	])
+		expect(await judge(command), command).toBe(false);
+});
+
+test('a link to agent configuration outside the space holds a write', async () => {
+	expect(
+		await approved(
+			'ln -s /home/u/.claude /tmp/q-a/l; echo x > /tmp/q-a/l/settings.json',
+		),
+	).toBe(false);
+	expect(await approved('ln -sfn dot /tmp/q-a/home/.codex')).toBe(true);
+});

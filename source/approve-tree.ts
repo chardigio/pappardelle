@@ -185,7 +185,9 @@ export async function checkTree(
 			return found;
 		},
 	};
-	const links = new WrittenLinks(once);
+	const start =
+		surroundings.cwd ?? (policy.worktree ? [policy.worktree] : null);
+	const links = new WrittenLinks(once, surroundings.cwd ? null : start);
 	const verdict = await checkScript(command, once, links, surroundings);
 	if (verdict.kind === 'hold' || links.none) return verdict;
 	// Again, now that every link it can make is known, whichever runs first.
@@ -313,7 +315,7 @@ class Check {
 		if (own.kind === 'hold') return own;
 		// GIT_WORK_TREE and GIT_DIR put its files somewhere else.
 		const elsewhere = name === 'git' && GIT_ELSEWHERE.test(this.script.whole);
-		await this.links.add(words, elsewhere ? null : this.cwd);
+		await this.links.add(words, elsewhere ? null : this.runsIn);
 		const written = await this.writes(filesWritten(name, args), name);
 		return written.kind === 'hold' ? written : this.inner(name, words, chain);
 	}
@@ -598,7 +600,7 @@ class Check {
 							.map(word =>
 								word.spelled.includes('{}') ? {...word, values: null} : word,
 							),
-						from.cwd,
+						from.runsIn,
 					);
 				for (const found of [
 					...starts.map(start => ({at: from, word: start})),
@@ -686,12 +688,20 @@ class Check {
 				if (!targets && namesAgentConfig(value)) return held;
 				for (const target of targets ?? [])
 					if (await this.isAgentConfig(target, roots)) return held;
-				for (const target of targets ?? [value])
+				const placed = this.runsIn?.map(from =>
+					value.startsWith('/') ? value : `${from}/${value}`,
+				);
+				for (const target of placed ?? [value])
 					if (await this.linkedToAgentConfig(target, roots)) return held;
 			}
 		}
 
 		return approve;
+	}
+
+	/** Where the links a program makes are placed from. */
+	private get runsIn(): Values {
+		return this.cwd ?? this.links.start;
 	}
 
 	/** Whether a link the command makes can lead a write to agent config. */
@@ -716,7 +726,9 @@ class Check {
 					: path.posix.join(path.posix.dirname(at), to, rest);
 				if (
 					led.startsWith('/')
-						? await this.isAgentConfig(led, roots)
+						? (HOME_CONFIG.test(led) &&
+								!this.policy.roots.some(root => led.startsWith(root))) ||
+							(await this.isAgentConfig(led, roots))
 						: namesAgentConfig(led.replace(/^(?:\.\.\/)+/, ''))
 				)
 					return true;
@@ -934,6 +946,10 @@ function mayBeAgentConfig(relative: string): boolean {
 		name => glob.match(name) && isAgentConfig([name, ...rest].join('/')),
 	);
 }
+
+/** Agent configuration in a home directory: ~/.claude/settings.json. */
+const HOME_CONFIG =
+	/\/(?:\.claude(?:\/settings[^/]*\.json)?|\.codex(?:\/.*)?|\.mcp\.json)$/i;
 
 /** The same for a path from a directory that isn't known. */
 const namesAgentConfig = (relative: string): boolean =>

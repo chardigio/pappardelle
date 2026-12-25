@@ -38,6 +38,8 @@ type Passed = {
 	to: string | null;
 };
 
+/** How many ways a loop's cp $a $b can pair up before it is read in bulk. */
+const MAX_PAIRS = 20;
 /** Past either of these, the command can have made a link anywhere. */
 const MAX_MADE = 500;
 const MAX_SOURCES = 100;
@@ -72,7 +74,14 @@ export class WrittenLinks {
 	private readonly kept = new Set<string>();
 	private readonly copied = new Map<string, Promise<boolean>>();
 
-	constructor(private readonly policy: ApprovalPolicy) {}
+	/**
+	 * `start` is where the command begins: the worktree when no record says, as
+	 * an agent's prompt nearly always does.
+	 */
+	constructor(
+		private readonly policy: ApprovalPolicy,
+		readonly start: Values,
+	) {}
 
 	get none(): boolean {
 		return this.made.size === 0 && !this.anywhere;
@@ -336,6 +345,16 @@ function placed(
 	const alone = into !== undefined || operands.length === 1;
 	const sources = alone ? operands : operands.slice(0, -1);
 	const to = pathsOf(into ?? (alone ? HERE : last), cwd);
+	const pairs = sources.map(
+		({values}) => (values?.length ?? 1) * (to?.length ?? 1),
+	);
+	if (to && Math.max(...pairs) > MAX_PAIRS)
+		return to.flatMap((at): Made[] => [
+			links
+				? {kind: 'link', at, to: null}
+				: {kind: 'unpacked', at: path.posix.dirname(at), inUse: null},
+			{kind: 'unpacked', at, inUse: null, twin: true},
+		]);
 	return to
 		? to.flatMap(at =>
 				sources.flatMap((source): Made[] => {
