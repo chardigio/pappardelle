@@ -11,6 +11,7 @@ import {
 	readSettings,
 } from '../source/backends.ts';
 import {planConfigMigrations} from '../source/config-migration.ts';
+import {agentRuns} from '../source/agent-state.ts';
 import {getRecentErrors} from '../source/logger.ts';
 import {heldLine} from '../source/partner-reconcile.ts';
 import {newSpaceIdentity} from '../source/space-identity.ts';
@@ -235,10 +236,16 @@ try {
 
 	const stopped = await run('ops');
 	await harness.tmux(['send-keys', '-t', `=${session('ops')}:`, 'C-d']);
+	// Its exit report as well as its shell: until the pane's monitor has seen the
+	// exit, the partner still counts as running and isn't started.
 	await untilSeen(
-		async () => run('ops'),
-		seen => seen !== null && !seen.endsWith(' cat'),
-		'the agent of ops is back at its shell',
+		async () => agents(repo),
+		listing => {
+			const facts =
+				listing.kind === 'agents' ? listing.facts.get('ops') : undefined;
+			return facts !== undefined && !agentRuns(facts);
+		},
+		'the agent of ops is reported back at its shell',
 	);
 	await holdOps();
 	writeConfig({ops: 'three'});
