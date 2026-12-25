@@ -176,14 +176,28 @@ export function railWindow(layout: {
 	);
 }
 
-type RowWindow = {scrollOffset: number; visibleCount: number};
+type RowWindow = {
+	scrollOffset: number;
+	visibleCount: number;
+	/** Cut to its first rows because the selection is in the rail box. */
+	collapsed?: true;
+};
+
+/**
+ * The workspace box's rows while the selection is in the rail box. On a
+ * phone, a long list of partner agents would otherwise leave the rail box a
+ * few rows (STA-3426).
+ */
+export const COLLAPSED_AGENT_ROWS = 3;
 
 /**
  * The window over the workspace box's rows. The box shows every row while it
  * holds only main and the partner agents. A partner's children can outnumber
  * the pane's rows, so with them the box takes at most half the rows the two
  * boxes share, or what the rail box has no use for, and scrolls with a
- * selection inside it. With the selection in the rail box it shows its top.
+ * selection inside it. With the selection in the rail box it shows only its
+ * first `COLLAPSED_AGENT_ROWS`, so the rail box keeps the rows; a selection
+ * that moves up into the box shows every row again.
  */
 export function agentWindow(layout: {
 	/** The box's rows: main, the partner agents and their children. */
@@ -202,6 +216,13 @@ export function agentWindow(layout: {
 	chromeRows: number;
 }): RowWindow {
 	const {rows, cursorRow} = layout;
+	const inBox = cursorRow >= 0 && cursorRow < rows;
+	if (!inBox && rows > COLLAPSED_AGENT_ROWS)
+		return {
+			scrollOffset: 0,
+			visibleCount: COLLAPSED_AGENT_ROWS,
+			collapsed: true,
+		};
 	const shared =
 		layout.paneRows - layout.bannerHeight - layout.chromeRows - STATUS_ROWS;
 	const budget = Math.max(
@@ -211,21 +232,22 @@ export function agentWindow(layout: {
 	);
 	return calculateRowWindow(
 		Array.from({length: rows}, () => 1),
-		cursorRow >= 0 && cursorRow < rows ? cursorRow : 0,
+		inBox ? cursorRow : 0,
 		budget,
 	);
 }
 
 /**
  * The workspace box's count: its agents (`3 agents`), or the rows on screen
- * while a partner's children scroll (`4-9/23`).
+ * while a partner's children scroll (`4-9/23`). A collapsed box counts its
+ * agents: its rows are the top of the list, so a range would only repeat it.
  */
 export function agentCountLabel(
 	agents: number,
 	window: RowWindow,
 	rows: number,
 ): string | undefined {
-	if (window.visibleCount < rows)
+	if (window.visibleCount < rows && !window.collapsed)
 		return `${window.scrollOffset + 1}-${window.scrollOffset + window.visibleCount}/${rows}`;
 	return agents > 1 ? `${agents} agents` : undefined;
 }

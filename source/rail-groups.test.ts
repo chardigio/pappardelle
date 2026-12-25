@@ -12,6 +12,7 @@ import {
 	searchRailRows,
 	railSelectionAfterRemoval,
 	splitAgentRows,
+	sectionJumpRow,
 	type RailRow,
 	type StationPlace,
 } from './rail-groups.ts';
@@ -583,4 +584,78 @@ test('railSelectionAfterRemoval: the next row is the one the layout draws', () =
 			listed,
 		),
 	).toBe('STE-3');
+});
+
+const bots: SpaceData[] = ['ops', 'qa', 'docs', 'deploy'].map(name => ({
+	name,
+	worktreePath: '/r',
+	isPartnerAgent: true,
+}));
+const crew = [
+	main,
+	...bots,
+	issueSpace('STE-1', 'In Progress', 'started'),
+	issueSpace('STE-2', 'In Review', 'started'),
+];
+
+function rowName(rows: readonly RailRow[], index: number): string | undefined {
+	const row = rows[index];
+	return row?.kind === 'space' ? row.space.name : undefined;
+}
+
+test('PgUp goes from the tickets to the agent highlighted last, or to main', () => {
+	const rows = buildRailRows({displaySpaces: crew, groups: defaults});
+	const ticket = rows.findIndex(row => rowName([row], 0) === 'STE-2');
+	expect(
+		rowName(rows, sectionJumpRow(rows, ticket, 'up', {agents: 'docs'})),
+	).toBe('docs');
+	expect(rowName(rows, sectionJumpRow(rows, ticket, 'up', {}))).toBe('main');
+	// Gone, or a ticket's name, is no agent to go back to.
+	expect(
+		rowName(rows, sectionJumpRow(rows, ticket, 'up', {agents: 'gone'})),
+	).toBe('main');
+	expect(
+		rowName(rows, sectionJumpRow(rows, ticket, 'up', {agents: 'STE-1'})),
+	).toBe('main');
+});
+
+test('PgDown goes from the agents to the ticket highlighted last, or to the first ticket past the group header', () => {
+	const rows = buildRailRows({displaySpaces: crew, groups: defaults});
+	expect(
+		rowName(rows, sectionJumpRow(rows, 2, 'down', {spaces: 'STE-2'})),
+	).toBe('STE-2');
+	expect(rowName(rows, sectionJumpRow(rows, 2, 'down', {}))).toBe('STE-1');
+	expect(
+		rowName(rows, sectionJumpRow(rows, 2, 'down', {spaces: 'deploy'})),
+	).toBe('STE-1');
+});
+
+test('PgUp in the agents, PgDown in the tickets, and PgDown with no tickets stay put', () => {
+	const rows = buildRailRows({displaySpaces: crew, groups: defaults});
+	expect(sectionJumpRow(rows, 2, 'up', {agents: 'main'})).toBe(-1);
+	expect(sectionJumpRow(rows, rows.length - 1, 'down', {})).toBe(-1);
+	const onlyAgents = flatRailRows([main, ...bots]);
+	expect(sectionJumpRow(onlyAgents, 0, 'down', {})).toBe(-1);
+});
+
+test("PgUp and PgDown treat a partner agent's children as agents, in the flat and the stacked rail too", () => {
+	for (const rows of [
+		buildRailRows({displaySpaces: partnerStation, groups: defaults}),
+		buildRailRows({
+			displaySpaces: partnerStation,
+			groups: defaults,
+			headers: false,
+		}),
+		flatRailRows(partnerStation),
+	]) {
+		const child = rows.findIndex(row => rowName([row], 0) === 'STE-30');
+		expect(sectionJumpRow(rows, child, 'up', {})).toBe(-1);
+		expect(
+			rowName(rows, sectionJumpRow(rows, child, 'down', {spaces: 'STE-15'})),
+		).toBe('STE-15');
+		const ticket = rows.findIndex(row => rowName([row], 0) === 'STE-15');
+		expect(
+			rowName(rows, sectionJumpRow(rows, ticket, 'up', {agents: 'STE-30'})),
+		).toBe('STE-30');
+	}
 });
